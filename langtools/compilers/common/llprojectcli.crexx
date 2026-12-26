@@ -1,0 +1,169 @@
+/* cREXX License (MIT). Shared project-file operations for the B and G commands. */
+options levelb
+namespace llprojectcli expose process
+import rxfnsb
+import rxfs
+import llprojdeps
+import llfileoutput
+
+/* Collect deterministic candidate list across primary dir, -s source roots, and -i binary roots. */
+collect_candidates: procedure = .void
+  arg primaryfile = .string, sourceroots = .string, binroots = .string, importrxas = .int, exedir = .string, expose clocs = .string[], expose cnames = .string[], expose ckinds = .string[], expose crootk = .string[], expose crooti = .int[], expose sroot_logical = .string[], expose broot_logical = .string[]
+  normprimary = changestr('\',primaryfile,'/')
+  if normprimary \== '' & rxfs..isfile(normprimary) then normprimary = changestr('\',rxfs..abspath(normprimary),'/')
+  pslash = max(lastpos('/',normprimary),lastpos('\',normprimary))
+  pdir = ''
+  if pslash > 0 then pdir = left(normprimary,pslash-1)
+  if pdir == '' & pslash > 0 then pdir = '/'
+  seen = .stem()
+  entries = .string[]; i = .int; ignored = .int; ent = .string; low = .string
+  full = .string; norm = .string; c = .int; first = .int; last = .int; dir = .string
+  ridx = .int; rkind = .string; lidx = .int; kind = .string
+  if pdir \== '' then do
+    assembler setattrs entries,0
+    if rxfs..listdir(pdir,entries) >= 0 then do
+      ignored = arraysort(entries)
+      do i = 1 to entries[0]
+        ent = entries[i]; low = lower(ent)
+        if right(low,6) \== '.crexx' & right(low,4) \== '.crx' & right(low,5) \== '.rexx' then iterate
+        full = pdir || '/' || ent
+        norm = full
+        if rxfs..isfile(full) then norm = changestr('\',rxfs..abspath(full),'/')
+        if norm == normprimary | seen.get(norm) \== '' then iterate
+        call seen.set(norm,'1')
+        c = clocs[0]+1; clocs[c] = pdir; cnames[c] = ent; ckinds[c] = 'source'
+        crootk[c] = 'primary-source'; crooti[c] = 0
+      end
+    end
+  end
+  first = 1; ridx = 0
+  do while first <= length(sourceroots)
+    last = pos(';',sourceroots,first)
+    if last = 0 then last = length(sourceroots)+1
+    dir = substr(sourceroots,first,last-first); first = last+1
+    if dir == '' then iterate
+    sroot_logical[sroot_logical[0]+1] = '@source/' || ridx
+    assembler setattrs entries,0
+    if rxfs..listdir(dir,entries) >= 0 then do
+      ignored = arraysort(entries)
+      do i = 1 to entries[0]
+        ent = entries[i]; low = lower(ent)
+        if right(low,6) \== '.crexx' & right(low,4) \== '.crx' & right(low,5) \== '.rexx' then iterate
+        full = changestr('\',dir,'/') || '/' || ent
+        norm = full
+        if rxfs..isfile(full) then norm = changestr('\',rxfs..abspath(full),'/')
+        if norm == normprimary | seen.get(norm) \== '' then iterate
+        call seen.set(norm,'1')
+        c = clocs[0]+1; clocs[c] = dir; cnames[c] = ent; ckinds[c] = 'source'
+        crootk[c] = 'source'; crooti[c] = ridx
+      end
+    end
+    ridx = ridx + 1
+  end
+  first = 1; ridx = 0
+  do while first <= length(binroots)
+    last = pos(';',binroots,first)
+    if last = 0 then last = length(binroots)+1
+    dir = substr(binroots,first,last-first); first = last+1
+    if dir == '' then iterate
+    rkind = 'binary'; lidx = ridx
+    if exedir \== '' & dir == exedir then do; rkind = 'executable'; lidx = 0; end
+    broot_logical[broot_logical[0]+1] = '@' || rkind || '/' || lidx
+    assembler setattrs entries,0
+    if rxfs..listdir(dir,entries) >= 0 then do
+      ignored = arraysort(entries)
+      do i = 1 to entries[0]
+        ent = entries[i]; low = lower(ent); kind = ''
+        if right(low,6) == '.rxbin' then kind = 'rxbin'
+        else if right(low,9) == '.rxplugin' then kind = 'rxplugin'
+        else if importrxas & right(low,5) == '.rxas' then kind = 'rxas'
+        if kind == '' then iterate
+        full = changestr('\',dir,'/') || '/' || ent
+        norm = full
+        if rxfs..isfile(full) then norm = changestr('\',rxfs..abspath(full),'/')
+        if seen.get(norm) \== '' then iterate
+        call seen.set(norm,'1')
+        c = clocs[0]+1; clocs[c] = dir; cnames[c] = ent; ckinds[c] = kind
+        crootk[c] = rkind; crooti[c] = lidx
+      end
+    end
+    ridx = ridx + 1
+  end
+  return
+
+/** Check an existing manifest before compilation or publish the selected
+ * files after a successful compile. Preserve the original source bytes
+ * even when the caller supplies an explicit language level. */
+process: procedure = .int
+  arg cmdname = .string, resolved = .string, rawsource = .binary, sourceroots = .string, artifacts = .string, exedir = .string, userimports = .string, optimise = .int, importrxas = .int, noexits = .int, levelcode = .int, autoload = .int, projdeps = .string, checkdeps = .string, importreport = .string
+  rawdep = .binary; cbytes = .binary
+  checker = .llprojdeps..manifest; ci = .int; cmode = .string; cpath = .string
+  dep = .llprojdeps..manifest; depmsg = .string
+  rep = .llprojdeps..report; ri = .int; csha = .string; cdot = .int
+  cmod = .string; cstage = .string; clogical = .string; repmsg = .string
+  clocs = .string[]; cnames = .string[]; ckinds = .string[]; crootk = .string[]; crooti = .int[]
+  sroot_log = .string[]; broot_log = .string[]
+  slash = max(lastpos('/',resolved),lastpos('\',resolved))
+  filename = substr(resolved,slash+1)
+  fileloc = ''
+  if slash > 0 then fileloc = left(resolved,slash-1)
+  dot = lastpos('.',filename)
+  srcext = ''
+  if dot > 1 then srcext = substr(filename,dot)
+
+  /* Fast dependency-manifest verification without running full compilation. */
+  if checkdeps \== '' then do
+    if \rxfs..isfile(checkdeps) then return 1
+    do
+      rawdep = readbinary(checkdeps)
+      call collect_candidates(resolved,sourceroots,artifacts,importrxas,exedir,clocs,cnames,ckinds,crootk,crooti,sroot_log,broot_log)
+      checker = .llprojdeps..manifest.from_existing(rawdep,clocs[0])
+      if checker.invalid() then return 1
+      call checker.begin(optimise,importrxas,noexits,levelcode,autoload,srcext,fileloc,filename,rawsource,sourceroots,artifacts,userimports)
+      do ci = 1 to clocs[0]
+        cmode = checker.recorded_mode(ci)
+        cpath = changestr('\',clocs[ci],'/') || '/' || cnames[ci]
+        if \rxfs..isfile(cpath) then return 1
+        cbytes = readbinary(cpath)
+        call checker.add_candidate(clocs[ci],cnames[ci],ckinds[ci],cmode,cbytes)
+        if checker.invalid() then return 1
+      end
+      if checker.matches() then return 0
+      return 1
+    on signal
+      return 1
+    end
+  end
+  call collect_candidates(resolved,sourceroots,artifacts,importrxas,exedir,clocs,cnames,ckinds,crootk,crooti,sroot_log,broot_log)
+  if projdeps \== '' then do
+    dep = .llprojdeps..manifest()
+    call dep.begin(optimise,importrxas,noexits,levelcode,autoload,srcext,fileloc,filename,rawsource,sourceroots,artifacts,userimports)
+    do ci = 1 to clocs[0]
+      cpath = changestr('\',clocs[ci],'/') || '/' || cnames[ci]
+      cbytes = readbinary(cpath)
+      call dep.add_candidate(clocs[ci],cnames[ci],ckinds[ci],'F',cbytes)
+    end
+    depmsg = llfileoutput..publish(dep.serialize(),projdeps)
+    if depmsg \== '' then do; say depmsg; return 1; end
+  end
+  if importreport \== '' then do
+    rep = .llprojdeps..report(cmdname,version(),filename,importrxas,exedir \== '')
+    do ri = 1 to sroot_log[0]; call rep.add_source_root(sroot_log[ri]); end
+    do ri = 1 to broot_log[0]; call rep.add_binary_root(broot_log[ri]); end
+    do ci = 1 to clocs[0]
+      cpath = changestr('\',clocs[ci],'/') || '/' || cnames[ci]
+      cbytes = readbinary(cpath)
+      csha = llprojdeps..sha256hex(cbytes)
+      cdot = lastpos('.',cnames[ci])
+      cmod = cnames[ci]
+      if cdot > 1 then cmod = left(cnames[ci],cdot-1)
+      cstage = 'binary'
+      if ckinds[ci] == 'rxplugin' then cstage = 'native'
+      else if ckinds[ci] == 'source' then cstage = 'source'
+      clogical = '@' || crootk[ci] || '/' || crooti[ci] || '/' || cnames[ci]
+      call rep.add_candidate(cstage,cmod,clogical,ckinds[ci],crootk[ci],crooti[ci],csha,'available',1,'candidate')
+    end
+    repmsg = llfileoutput..publish(rep.render(),importreport)
+    if repmsg \== '' then do; say repmsg; return 1; end
+  end
+  return 0

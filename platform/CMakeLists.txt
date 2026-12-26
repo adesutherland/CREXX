@@ -78,6 +78,9 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
     # Link the real front ends to an injected text-stream provider. These are
     # host interface tests, not an implementation of the CMS runtime/code page.
     foreach(tool IN ITEMS rxc rxas)
+        if(tool STREQUAL rxc AND NOT CREXX_BUILD_LEGACY_RXC)
+            continue()
+        endif()
         if(tool STREQUAL rxc)
             set(entry "${CMAKE_SOURCE_DIR}/compiler/rxc_main.c")
             set(frontend rxclib)
@@ -116,6 +119,7 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
             TARGETS platform_cms_directory_harness)
 
 
+    if(CREXX_BUILD_LEGACY_RXC)
     set(cms_text_command_args
             --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas-boot>
             --mock-rxc $<TARGET_FILE:rxc_cms_text_harness>
@@ -134,6 +138,7 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
             RUN_SERIAL TRUE TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS platform_cms_text
             TARGETS rxc rxas-boot rxlink rxbvm rxc_cms_text_harness rxas_cms_text_harness text_fixture_codec)
+    endif()
 endif()
 
 if(BUILD_TESTING)

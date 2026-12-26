@@ -34,7 +34,7 @@ endfunction()
 # directly in DEPENDS *also* makes every relink invalidate all its products.
 # For bytecode producers depend on the tool's semantic inputs instead. Keep
 # the target dependency as well, including for commands launched by a script.
-set(_crexx_build_tools rxc rxc-boot rxc-b rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxtvm
+set(_crexx_build_tools rxc rxc-boot rxc-b rxc-g rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxtvm
     rxvme rxbvme rxforge crexx-contract rxlang rxpp)
 set(_crexx_stamp_dir "${CMAKE_BINARY_DIR}/tool-inputs/$<CONFIG>")
 

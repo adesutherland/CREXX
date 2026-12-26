@@ -1,11 +1,6 @@
 name: Level G RXBIN (Mac ARM)
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - .github/versions/level-g.env
-      - .github/workflows/level-g.yml
   workflow_dispatch:
   workflow_call:
 
@@ -33,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat .github/versions/core-vm.env .github/versions/core-native.env .github/versions/legacy-rxc.env .github/versions/rxbin.env .github/versions/level-g.env >> "$GITHUB_ENV"
+          cat .github/versions/core-vm.env .github/versions/core-native.env .github/versions/rxbin.env .github/versions/level-g.env >> "$GITHUB_ENV"
           echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Get the VM, native plugins and shared B/L package
         run: |
@@ -48,11 +43,6 @@ jobs:
         run: |
           oras manifest fetch "$PACKAGE:$LEVEL_G_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
             grep -F ': not found' lookup.log
-      - name: Get legacy rxc for Level G syntax
-        if: steps.lookup.outputs.found != 'true'
-        run: |
-          oras pull "$REGISTRY/crexx-legacy-rxc-$PLATFORM:$LEGACY_RXC_VERSION"
-          cmake -E tar xzf legacy-rxc.tar.gz
       - name: Build Level G compiler and libraries
         if: steps.lookup.outputs.found != 'true'
         run: |
@@ -67,7 +57,8 @@ jobs:
           cmake -E tar xzf level-g.tar.gz
       - name: Compile and run the G branch example
         run: |
-          ./bin/rxbvm --no-autoload level-g/tools/rxc-g.rxbin bin/rxfs.rxplugin -a -i rxbin/lib -o branch.rxas research/level-l/compilers/examples/step05/branch-g.crexx
+          ./bin/rxbvm --no-autoload level-g/tools/rxc-g.rxbin bin/rxfs.rxplugin -a --run -- cmake/tests/platform-tools/branch-g.crexx | tr -d '\r' | grep -Fx yes
+          ./bin/rxbvm --no-autoload level-g/tools/rxc-g.rxbin bin/rxfs.rxplugin -a -i rxbin/lib -o branch.rxas cmake/tests/platform-tools/branch-g.crexx
           ./bin/rxbvm --no-autoload rxbin/tools/rxas.rxbin bin/rxfs.rxplugin -a branch
           ./bin/rxvm --no-autoload branch.rxbin rxbin/lib/library.rxbin | tr -d '\r' | grep -Fx yes
       - name: Check the G grapheme classes with the Rexx B compiler

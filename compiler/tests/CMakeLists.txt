@@ -13,51 +13,53 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set(CMAKE_C_STANDARD 90)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-add_executable(test_symbol_allocation test_symbol_allocation.c)
-get_target_property(symbol_test_includes rxclib INCLUDE_DIRECTORIES)
-target_include_directories(test_symbol_allocation PRIVATE ${symbol_test_includes})
-target_link_libraries(test_symbol_allocation PRIVATE rxclib)
-add_test(NAME symbol_allocation_failure COMMAND test_symbol_allocation)
-set_tests_properties(symbol_allocation_failure PROPERTIES
-        LABELS "unit;compiler;allocation" CREXX_PREP_TARGETS test_symbol_allocation)
+if(CREXX_BUILD_LEGACY_RXC)
+    add_executable(test_symbol_allocation test_symbol_allocation.c)
+    get_target_property(symbol_test_includes rxclib INCLUDE_DIRECTORIES)
+    target_include_directories(test_symbol_allocation PRIVATE ${symbol_test_includes})
+    target_link_libraries(test_symbol_allocation PRIVATE rxclib)
+    add_test(NAME symbol_allocation_failure COMMAND test_symbol_allocation)
+    set_tests_properties(symbol_allocation_failure PROPERTIES
+            LABELS "unit;compiler;allocation" CREXX_PREP_TARGETS test_symbol_allocation)
 
-add_executable(test_ast_allocation test_ast_allocation.c)
-target_include_directories(test_ast_allocation PRIVATE ${symbol_test_includes})
-target_link_libraries(test_ast_allocation PRIVATE rxclib)
-add_test(NAME ast_allocation_failure COMMAND test_ast_allocation)
-set_tests_properties(ast_allocation_failure PROPERTIES
-        LABELS "unit;compiler;allocation" CREXX_PREP_TARGETS test_ast_allocation)
+    add_executable(test_ast_allocation test_ast_allocation.c)
+    target_include_directories(test_ast_allocation PRIVATE ${symbol_test_includes})
+    target_link_libraries(test_ast_allocation PRIVATE rxclib)
+    add_test(NAME ast_allocation_failure COMMAND test_ast_allocation)
+    set_tests_properties(ast_allocation_failure PROPERTIES
+            LABELS "unit;compiler;allocation" CREXX_PREP_TARGETS test_ast_allocation)
 
-add_executable(test_call_result_allocation test_call_result_allocation.c)
-target_include_directories(test_call_result_allocation PRIVATE ${symbol_test_includes})
-target_link_libraries(test_call_result_allocation PRIVATE rxclib)
-add_test(NAME call_result_allocation_failure COMMAND test_call_result_allocation)
-set_tests_properties(call_result_allocation_failure PROPERTIES
-        LABELS "unit;compiler;allocation;calls"
-        CREXX_PREP_TARGETS test_call_result_allocation)
+    add_executable(test_call_result_allocation test_call_result_allocation.c)
+    target_include_directories(test_call_result_allocation PRIVATE ${symbol_test_includes})
+    target_link_libraries(test_call_result_allocation PRIVATE rxclib)
+    add_test(NAME call_result_allocation_failure COMMAND test_call_result_allocation)
+    set_tests_properties(call_result_allocation_failure PROPERTIES
+            LABELS "unit;compiler;allocation;calls"
+            CREXX_PREP_TARGETS test_call_result_allocation)
 
-add_executable(test_rxpa_allocation test_rxpa_allocation.c)
-target_include_directories(test_rxpa_allocation PRIVATE ${symbol_test_includes})
-target_link_libraries(test_rxpa_allocation PRIVATE rxclib)
-add_test(NAME rxpa_allocation_failure COMMAND test_rxpa_allocation)
-set_tests_properties(rxpa_allocation_failure PROPERTIES
-        LABELS "unit;compiler;allocation;mainframe"
-        CREXX_PREP_TARGETS test_rxpa_allocation)
+    add_executable(test_rxpa_allocation test_rxpa_allocation.c)
+    target_include_directories(test_rxpa_allocation PRIVATE ${symbol_test_includes})
+    target_link_libraries(test_rxpa_allocation PRIVATE rxclib)
+    add_test(NAME rxpa_allocation_failure COMMAND test_rxpa_allocation)
+    set_tests_properties(rxpa_allocation_failure PROPERTIES
+            LABELS "unit;compiler;allocation;mainframe"
+            CREXX_PREP_TARGETS test_rxpa_allocation)
 
-add_executable(test_frame_control_ast test_frame_control_ast.c)
-target_include_directories(test_frame_control_ast PRIVATE ${symbol_test_includes})
-target_link_libraries(test_frame_control_ast PRIVATE rxclib)
-add_test(NAME frame_control_ast COMMAND test_frame_control_ast)
-set_tests_properties(frame_control_ast PROPERTIES
-        LABELS "unit;compiler;levelc;control_flow"
-        CREXX_PREP_TARGETS test_frame_control_ast)
+    add_executable(test_frame_control_ast test_frame_control_ast.c)
+    target_include_directories(test_frame_control_ast PRIVATE ${symbol_test_includes})
+    target_link_libraries(test_frame_control_ast PRIVATE rxclib)
+    add_test(NAME frame_control_ast COMMAND test_frame_control_ast)
+    set_tests_properties(frame_control_ast PROPERTIES
+            LABELS "unit;compiler;levelc;control_flow"
+            CREXX_PREP_TARGETS test_frame_control_ast)
 
-add_executable(test_import_directory_errors test_import_directory_errors.c)
-target_include_directories(test_import_directory_errors PRIVATE ${symbol_test_includes})
-target_link_libraries(test_import_directory_errors PRIVATE rxclib)
-add_test(NAME import_directory_errors COMMAND test_import_directory_errors)
-set_tests_properties(import_directory_errors PROPERTIES
-    LABELS "unit;compiler;imports" CREXX_PREP_TARGETS test_import_directory_errors)
+    add_executable(test_import_directory_errors test_import_directory_errors.c)
+    target_include_directories(test_import_directory_errors PRIVATE ${symbol_test_includes})
+    target_link_libraries(test_import_directory_errors PRIVATE rxclib)
+    add_test(NAME import_directory_errors COMMAND test_import_directory_errors)
+    set_tests_properties(import_directory_errors PROPERTIES
+        LABELS "unit;compiler;imports" CREXX_PREP_TARGETS test_import_directory_errors)
+endif()
 
 # The test driver itself must be compiled as strict C90
 add_executable(crexx_test_driver src/test_driver.c)
@@ -66,7 +68,7 @@ add_executable(mutate_rxbin_feature mutate_rxbin_feature.c)
 add_executable(mutate_rxbin_float mutate_rxbin_float.c)
 target_link_libraries(mutate_rxbin_float PRIVATE rxbin)
 
-if(UNIX)
+if(UNIX AND CREXX_BUILD_LEGACY_RXC)
     add_executable(test_import_discovery_snapshot test_import_discovery_snapshot.c)
     target_link_libraries(test_import_discovery_snapshot PRIVATE rxclib Threads::Threads)
     target_include_directories(test_import_discovery_snapshot PRIVATE ${CMAKE_SOURCE_DIR}/compiler)
@@ -233,13 +235,15 @@ set_tests_properties(compiler_load_failures PROPERTIES
     LABELS "compiler;imports;regression" RUN_SERIAL TRUE
     CREXX_PREP_TARGETS "rxc;rxas;rxbvm;compiler_exit_bin;library")
 
-add_executable(test_project_dependencies test_project_dependencies.c)
-target_link_libraries(test_project_dependencies PRIVATE rxclib)
-target_include_directories(test_project_dependencies PRIVATE ${CMAKE_SOURCE_DIR}/compiler)
-add_test(NAME project_dependencies COMMAND test_project_dependencies)
-set_tests_properties(project_dependencies PROPERTIES
-        LABELS "compiler;imports;incremental;regression"
-        CREXX_PREP_TARGETS "test_project_dependencies")
+if(CREXX_BUILD_LEGACY_RXC)
+    add_executable(test_project_dependencies test_project_dependencies.c)
+    target_link_libraries(test_project_dependencies PRIVATE rxclib)
+    target_include_directories(test_project_dependencies PRIVATE ${CMAKE_SOURCE_DIR}/compiler)
+    add_test(NAME project_dependencies COMMAND test_project_dependencies)
+    set_tests_properties(project_dependencies PROPERTIES
+            LABELS "compiler;imports;incremental;regression"
+            CREXX_PREP_TARGETS "test_project_dependencies")
+endif()
 
 add_test(NAME binary_forward_dependencies
     COMMAND ${CMAKE_COMMAND}
@@ -344,11 +348,13 @@ set_tests_properties(binary_storage_selector_dependencies PROPERTIES
     LABELS "compiler;imports;incremental;binary;regression"
     CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvme;library;classlib;compiler_exit_bin")
 
-add_executable(test_import_resolution_report test_import_resolution_report.c)
-target_link_libraries(test_import_resolution_report PRIVATE rxclib)
-target_include_directories(test_import_resolution_report PRIVATE ${CMAKE_SOURCE_DIR}/compiler)
-add_test(NAME import_resolution_report COMMAND test_import_resolution_report)
-set_tests_properties(import_resolution_report PROPERTIES LABELS "compiler;imports;newbuild;stage0")
+if(CREXX_BUILD_LEGACY_RXC)
+    add_executable(test_import_resolution_report test_import_resolution_report.c)
+    target_link_libraries(test_import_resolution_report PRIVATE rxclib)
+    target_include_directories(test_import_resolution_report PRIVATE ${CMAKE_SOURCE_DIR}/compiler)
+    add_test(NAME import_resolution_report COMMAND test_import_resolution_report)
+    set_tests_properties(import_resolution_report PROPERTIES LABELS "compiler;imports;newbuild;stage0")
+endif()
 
 set(RXC_IMPORT_RESOLUTION_REPORT_CLI_SCRIPT
         "${CMAKE_CURRENT_BINARY_DIR}/rxc_import_resolution_report_cli.cmake")
@@ -398,12 +404,14 @@ add_test(NAME rxc_import_resolution_report_cli
 set_tests_properties(rxc_import_resolution_report_cli PROPERTIES
         LABELS "compiler;imports;newbuild;stage0")
 
-add_executable(test_rxcp_super_combiner test_rxcp_super_combiner.c)
-target_link_libraries(test_rxcp_super_combiner PRIVATE rxclib)
-target_include_directories(test_rxcp_super_combiner PRIVATE ${CMAKE_SOURCE_DIR}/compiler)
-add_test(NAME rxcp_super_combiner COMMAND test_rxcp_super_combiner)
-set_tests_properties(rxcp_super_combiner PROPERTIES LABELS "compiler;performance;nr09;qualification")
-crexx_register_test_prep_targets(TESTS rxcp_super_combiner TARGETS test_rxcp_super_combiner)
+if(CREXX_BUILD_LEGACY_RXC)
+    add_executable(test_rxcp_super_combiner test_rxcp_super_combiner.c)
+    target_link_libraries(test_rxcp_super_combiner PRIVATE rxclib)
+    target_include_directories(test_rxcp_super_combiner PRIVATE ${CMAKE_SOURCE_DIR}/compiler)
+    add_test(NAME rxcp_super_combiner COMMAND test_rxcp_super_combiner)
+    set_tests_properties(rxcp_super_combiner PROPERTIES LABELS "compiler;performance;nr09;qualification")
+    crexx_register_test_prep_targets(TESTS rxcp_super_combiner TARGETS test_rxcp_super_combiner)
+endif()
 
 # Compiler flags for optimization levels
 # Based on rxcpmain.c: -n is for No Optimising, and it's on by default.
@@ -4323,8 +4331,10 @@ add_test(NAME san007_imported_inline_payload_lifetime
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/san007_imported_inline_payload_lifetime.cmake)
 set_tests_properties(san007_imported_inline_payload_lifetime PROPERTIES
         LABELS "sanitizer;san-007;compiler;imports;inlining;regression")
-crexx_register_test_prep_targets(TESTS import_discovery_snapshot TARGETS test_import_discovery_snapshot)
-crexx_register_test_prep_targets(TESTS import_resolution_report TARGETS test_import_resolution_report)
+if(CREXX_BUILD_LEGACY_RXC)
+    crexx_register_test_prep_targets(TESTS import_discovery_snapshot TARGETS test_import_discovery_snapshot)
+    crexx_register_test_prep_targets(TESTS import_resolution_report TARGETS test_import_resolution_report)
+endif()
 crexx_register_test_prep_targets(
         TESTS san003_inline_scoped_array_actual_compile san004_task_pending_object_result_compile
         TARGETS rxc library classlib rxfnsg compiler_exit_bin)
@@ -9190,33 +9200,35 @@ target_compile_definitions(test_crexxsaa_arg_lengths PRIVATE
         CREXX_TEST_ARG_CACHE="${CMAKE_CURRENT_BINARY_DIR}/crexxsaa-arg-length-cache")
 add_dependencies(test_crexxsaa_arg_lengths crexxsaa_arg_length_hosted_bin compiler_host_imports crexxsaa rxc rxas)
 
-add_executable(test_source_provenance src/test_source_provenance.c)
-target_link_libraries(test_source_provenance PRIVATE rxclib)
-target_include_directories(test_source_provenance PRIVATE
-        ${CMAKE_SOURCE_DIR}/compiler
-        ${CMAKE_BINARY_DIR}/compiler
-        ${CMAKE_SOURCE_DIR}/assembler
-        ${CMAKE_SOURCE_DIR}/third_party/avl_tree
-        ${CMAKE_SOURCE_DIR}/platform
-        ${CMAKE_SOURCE_DIR}/third_party/utf8
-        ${CMAKE_SOURCE_DIR}/rxpa
-        ${CMAKE_SOURCE_DIR}/interpreter
-        ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
-        ${CMAKE_SOURCE_DIR}/binutils/include)
+if(CREXX_BUILD_LEGACY_RXC)
+    add_executable(test_source_provenance src/test_source_provenance.c)
+    target_link_libraries(test_source_provenance PRIVATE rxclib)
+    target_include_directories(test_source_provenance PRIVATE
+            ${CMAKE_SOURCE_DIR}/compiler
+            ${CMAKE_BINARY_DIR}/compiler
+            ${CMAKE_SOURCE_DIR}/assembler
+            ${CMAKE_SOURCE_DIR}/third_party/avl_tree
+            ${CMAKE_SOURCE_DIR}/platform
+            ${CMAKE_SOURCE_DIR}/third_party/utf8
+            ${CMAKE_SOURCE_DIR}/rxpa
+            ${CMAKE_SOURCE_DIR}/interpreter
+            ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
+            ${CMAKE_SOURCE_DIR}/binutils/include)
 
-add_executable(test_levelc_tree_boundary src/test_levelc_tree_boundary.c)
-target_link_libraries(test_levelc_tree_boundary PRIVATE rxclib)
-target_include_directories(test_levelc_tree_boundary PRIVATE
-        ${CMAKE_SOURCE_DIR}/compiler
-        ${CMAKE_BINARY_DIR}/compiler
-        ${CMAKE_SOURCE_DIR}/assembler
-        ${CMAKE_SOURCE_DIR}/third_party/avl_tree
-        ${CMAKE_SOURCE_DIR}/platform
-        ${CMAKE_SOURCE_DIR}/third_party/utf8
-        ${CMAKE_SOURCE_DIR}/rxpa
-        ${CMAKE_SOURCE_DIR}/interpreter
-        ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
-        ${CMAKE_SOURCE_DIR}/binutils/include)
+    add_executable(test_levelc_tree_boundary src/test_levelc_tree_boundary.c)
+    target_link_libraries(test_levelc_tree_boundary PRIVATE rxclib)
+    target_include_directories(test_levelc_tree_boundary PRIVATE
+            ${CMAKE_SOURCE_DIR}/compiler
+            ${CMAKE_BINARY_DIR}/compiler
+            ${CMAKE_SOURCE_DIR}/assembler
+            ${CMAKE_SOURCE_DIR}/third_party/avl_tree
+            ${CMAKE_SOURCE_DIR}/platform
+            ${CMAKE_SOURCE_DIR}/third_party/utf8
+            ${CMAKE_SOURCE_DIR}/rxpa
+            ${CMAKE_SOURCE_DIR}/interpreter
+            ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
+            ${CMAKE_SOURCE_DIR}/binutils/include)
+endif()
 
 if (ENABLE_PARSER_MODE)
     add_executable(test_highlight_cache src/test_highlight_cache.c)
@@ -9450,10 +9462,12 @@ set_tests_properties(crexxsaa_status PROPERTIES
 set_tests_properties(crexxsaa_arg_lengths PROPERTIES
         LABELS "compiler;stage3;levelc"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/bin")
-add_test(NAME source_provenance COMMAND test_source_provenance)
-set_tests_properties(source_provenance PROPERTIES LABELS "compiler;stage2")
-add_test(NAME levelc_tree_boundary COMMAND test_levelc_tree_boundary)
-set_tests_properties(levelc_tree_boundary PROPERTIES LABELS "compiler;stage2;levelc")
+if(CREXX_BUILD_LEGACY_RXC)
+    add_test(NAME source_provenance COMMAND test_source_provenance)
+    set_tests_properties(source_provenance PROPERTIES LABELS "compiler;stage2")
+    add_test(NAME levelc_tree_boundary COMMAND test_levelc_tree_boundary)
+    set_tests_properties(levelc_tree_boundary PROPERTIES LABELS "compiler;stage2;levelc")
+endif()
 
 add_test(NAME rxc_srcmap
         COMMAND ${CMAKE_COMMAND}
@@ -9768,7 +9782,6 @@ crexx_label_smoke_tests(
         dynamic_load
         crexxsaa_variables
         crexxsaa_status
-        source_provenance
         rxc_srcmap
         trace_stem_sugar
         source_semantics
@@ -9787,15 +9800,17 @@ crexx_register_test_prep_targets(
             crexxsaa_variables
             crexxsaa_status
             crexxsaa_arg_lengths
-            source_provenance levelc_tree_boundary
         TARGETS
             test_address_bridge
             test_address_callback_host
             test_dynamic_load
             test_crexxsaa_variables
             test_crexxsaa_status
-            test_crexxsaa_arg_lengths
-            test_source_provenance test_levelc_tree_boundary)
+            test_crexxsaa_arg_lengths)
+if(CREXX_BUILD_LEGACY_RXC)
+    crexx_label_smoke_tests(source_provenance PREP_TARGETS test_source_provenance)
+    crexx_register_test_prep_targets(TESTS levelc_tree_boundary TARGETS test_levelc_tree_boundary)
+endif()
 if(ENABLE_PARSER_MODE)
     crexx_register_test_prep_targets(
             TESTS rxc_help_syntaxhighlight syntaxhighlight_trace_keywords

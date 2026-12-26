@@ -13,35 +13,34 @@ a new package.
 | [CORE_VM_VERSION](../.github/versions/core-vm.env) | [Build or load native VMs](../.github/workflows/core-vm.yml) | [Build or load a package per platform](../.github/workflows/core-vm-platforms.yml) |
 | [CORE_NATIVE_VERSION](../.github/versions/core-native.env) | [Build or load core native tools](../.github/workflows/core-vm.yml) | [Build or load a separate package per platform](../.github/workflows/core-vm-platforms.yml) |
 | [BOOTSTRAP_VERSION](../.github/versions/bootstrap.env) | [Build or load the bootstrap](../.github/workflows/bootstrap.yml) | [Test local bootstraps without publishing](../.github/workflows/bootstrap-platforms.yml) |
-| [LEGACY_RXC_VERSION](../.github/versions/legacy-rxc.env) | [Build or load the legacy compiler](../.github/workflows/legacy-rxc.yml) | Same matrix, one native package per platform |
+| [LEGACY_RXC_VERSION](../.github/versions/legacy-rxc.env) | [Manual C compiler build only](../.github/workflows/legacy-rxc.yml) | Same matrix, one native package per platform |
 | [RXBIN_VERSION](../.github/versions/rxbin.env) | [Build or load Level B/L programs and libraries](../.github/workflows/rxbin.yml) | [Test local builds on manual dispatch only](../.github/workflows/rxbin-platforms.yml) |
 | [LEVEL_C_VERSION](../.github/versions/level-c.env) | [Build or load Classic Rexx](../.github/workflows/level-c.yml) | [Test local C builds on manual dispatch only](../.github/workflows/level-c-platforms.yml) |
-| [LEVEL_G_VERSION](../.github/versions/level-g.env) | [Build or load the incomplete G compiler and G library](../.github/workflows/level-g.yml) | [Test local G builds on manual dispatch only](../.github/workflows/level-g-platforms.yml) |
+| [LEVEL_G_VERSION](../.github/versions/level-g.env) | [Build or load the G compiler and G library](../.github/workflows/level-g.yml) | [Test local G builds on manual dispatch only](../.github/workflows/level-g-platforms.yml) |
 | [NATIVE_COMPONENTS_VERSION](../.github/versions/native-components.env) | [Build or load native runtime libraries, tools and plugins](../.github/workflows/native-components.yml) | Same matrix, one native package per platform |
 | [PORTABLE_TOOLS_VERSION](../.github/versions/portable-tools.env) | [Build or load the remaining portable libraries and tools](../.github/workflows/portable-tools.yml) | Use the Mac ARM images |
 | [PLATFORM_TOOLS_VERSION](../.github/versions/platform-tools.env) | [Install the launchers and SDK](../.github/workflows/platform-tools.yml) | Same matrix, one SDK per platform |
 | [EXAMPLES_VERSION](../.github/versions/examples.env) | [Build the examples and demos](../.github/workflows/examples.yml) | Use the Mac ARM examples |
 
-When changing several versions, publish the VM and core native packages
-first, then the bootstrap, then RXBIN. The legacy compiler can build
-independently. C and G can start together once RXBIN and the Mac ARM
-legacy compiler are available. Each Mac ARM workflow also accepts
-`workflow_call`.
+The coordinator builds or reuses the Mac ARM VM and core native tools,
+then bootstrap, then the B/L package. Level G compiles its own library
+worker and publishes the shared Unicode runtime. Classic takes that runtime
+from the Level G package. The optional C compiler has no mainline consumers.
 The other-platform bootstrap tests run on request or when their workflow
 changes. The B/L troubleshooting matrix builds a local bootstrap on each
 platform. The C and G troubleshooting matrices use the shared B/L package
-and the platform's native inputs. All three matrices have read-only package
+and the platform's native inputs. C also needs the shared G package. All three matrices have read-only package
 access.
 
-The portable tools job needs the Mac ARM VM, native tools, native components,
-legacy compiler and the three shared B/L, C and G packages. Extract them in
+The portable tools job needs the Mac ARM VM, native tools, native components
+and the three shared B/L, C and G packages. Extract them in
 one directory and pass its absolute path as `CREXX_DISTRIBUTION_ROOT` to a
 fresh Release configuration with testing, JIT and parser mode off.
 Build the `portable-tools` target and install the component of the same name
 under `portable/`. It contains the UI modules, vector and native class
 libraries, RexxScript, driver, build readers, debugger, preprocessor,
-disassembler, contract and profiling images. The legacy compiler is still
-needed for Level G sources such as the UI and the graph worker.
+disassembler, contract and profiling images. The public `rxc` selects a sibling
+Rexx compiler from `--level`, the source options or the file extension.
 
 With `CREXX_USE_PORTABLE_TOOLS=ON`, the platform build requires all the
 images listed in [the CMake inventory](../cmake/CrexxDistributionImages.cmake).
@@ -53,14 +52,13 @@ as well when new inputs should replace an existing package.
 After the portable images are available the two downstream jobs can run
 in parallel. The platform matrix builds the `platform-tools` target.
 The normal install graph still builds native dependencies for linking.
-The workflow copies the selected native components, VM, core tools and
-legacy compiler into the final `sdk/bin` before checking the installation.
+The workflow copies the selected native components, VM and core tools into the final `sdk/bin` before checking the installation.
 The checks load each expected plugin, compare the exported declarations,
 inspect SDK files and use the installed compilers, assembler, linker and VMs.
 
 The Mac examples job builds `stage-optional` and installs only the
 `examples` component into `samples/`. The custom `pprint` consumer uses
-legacy `rxc` for `RXCP_EXIT_MODULE`. The exit implementation and the
+Level G for `RXCP_EXIT_MODULE`. The exit implementation and the
 array formatting example use `rxc-b`. Both example programs run on the
 packaged VM. The LLM demos compile without calling external providers.
 
@@ -68,18 +66,16 @@ packaged VM. The LLM demos compile without calling external providers.
 
 [cREXX build](../.github/workflows/build.yml) orders the package jobs.
 The ARM bootstrap and B/L build depend only on the ARM VM and core native
-tools. The native and legacy matrices run alongside the compiler work.
+tools. The native matrix runs alongside the compiler work.
 The other-platform bootstrap and B/L, C and G troubleshooting builds stay
 outside the chain. No timer or ordinary source push starts it.
 
 Use the workflow picker once the workflow exists on the default branch.
-On `develop`, changing the coordinator or the manual
-[distribution version](../.github/versions/distribution.env) also starts
-the chain. Change the upstream versions first and wait for those jobs
-before incrementing dependent versions. Change the distribution version
-last. A version change on an individual workflow can start that stage by
-itself. Platform SDK jobs using the same runner type queue behind each other.
-Package versions select the inputs.
+On `develop`, change the coordinator or the relevant mainline package
+versions together to start a single ordered run. Increment the downstream
+versions, including [distribution](../.github/versions/distribution.env),
+when their inputs change. The optional legacy version has no push trigger.
+Individual package builders remain callable for manual troubleshooting.
 The checked-out source revision alone cannot establish that all packages
 were freshly built.
 
@@ -91,7 +87,7 @@ were freshly built.
 
   The `nightly` input runs **Standard functional tests**. The
   `comprehensive` input runs **All functional tests**, including
-  **Additional modes and legacy cases**. Neither input sets a schedule.
+  **Additional compiler and runtime modes**. Neither input sets a schedule.
   For the full selection, the [platform workflow](../.github/workflows/functional-qa-platform.yml)
   builds `qa-prep-comprehensive` once with native C/C++ optimisation,
   symbols and assertions. On MSVC this replaces the default Debug
@@ -134,8 +130,6 @@ cmake --build build --target native-components
 cmake --install build --component native-components --prefix host/native
 cmake --build build --target bootstrap-tools
 cmake --install build --component bootstrap-tools --prefix host/bootstrap
-cmake --build build --target legacy-rxc
-cmake --install build --component legacy-rxc --prefix host/legacy
 cmake -S . -B bl -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_RXBIN_HOST=host
 cmake --build bl --target bl-rxbin
 cmake --install bl --component bl-rxbin --prefix host/rxbin
@@ -148,7 +142,6 @@ and `llrxascataloggen` there. The shared Unicode and G builders require
 `rx_hash`. Classic Rexx uses `rxcstream` for stream I/O.
 The bootstrap archive contains `rxc-boot`,
 `rxas-boot` and the unlinked Level B `library-boot.rxbin` under `bootstrap/bin/`.
-The legacy compiler is packaged separately as `legacy/bin/rxc`.
 The bootstrap check compiles and assembles the Level B REVERSE test and
 runs it with the platform VM and this library.
 
@@ -164,28 +157,47 @@ cmake -S cmake/tests/native-components -B checks -G Ninja -DROOT="$PWD/host"
 ctest --test-dir checks --output-on-failure --no-tests=error
 ```
 
-Alternatively, extract all three input archives into `host/` and start
+### Optional C compiler
+
+Only the [manual action](../.github/workflows/legacy-rxc.yml) publishes
+`legacy/bin/rxc-legacy` for a platform. For a local build use a separate
+directory with the compatibility option enabled.
+
+```sh
+cmake -S . -B build-legacy -G Ninja -DCMAKE_BUILD_TYPE=Release -DCREXX_BUILD_LEGACY_RXC=ON -DBUILD_TESTING=OFF -DENABLE_PARSER_MODE=OFF
+cmake --build build-legacy --target rxc-legacy
+cmake --install build-legacy --component legacy-rxc --prefix host/legacy
+```
+
+This is the only build that configures Lemon and re2c. The old C editor
+adapter and tests that link the C frontend also require this option.
+The default SDK contains no legacy compiler. A missing Rexx compiler is
+an error, even when a legacy executable is available.
+
+### B/L programs and libraries
+
+To reuse the VM, native and bootstrap inputs, extract all three input archives into `host/` and start
 with the `bl` configure command. The `bl-rxbin` target runs the Rexx
 tools directly on the packaged VM. Mac ARM publishes one portable
-`crexx-rxbin` package. It contains the linked `rxc-b`, `rxlang`, `rxas`
+`crexx-rxbin` package. It contains the linked `rxc`, `rxc-b`, `rxlang`, `rxas`
 and `rxlink` images in `rxbin/tools/` and the B and L libraries in
 `rxbin/lib/`. The linked `library.rxbin`, compiler exits `rxcexits.rxbin`
 and shared classes `classlib.rxbin` are inputs to both Level C and Level G.
 Fresh and reused packages run REVERSE and StringArrayList and generate
 and assemble the Level L TinyExpr example.
 
-### Level C and Level G
+### Level G and Level C
 
-Use the `host/` directory above or extract the VM, core native, legacy
-compiler and B/L archives together there. Each build has one CMake target.
+Use the `host/` directory above or extract the VM, core native and B/L
+archives together there. Install G into the package root before building C.
 
 ```sh
-cmake -S . -B build-c -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_PACKAGE_ROOT=host -DCREXX_LEVEL_PACKAGE=c
-cmake --build build-c --target level-c
-cmake --install build-c --component level-c --prefix level-c
 cmake -S . -B build-g -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_PACKAGE_ROOT=host -DCREXX_LEVEL_PACKAGE=g
 cmake --build build-g --target level-g
-cmake --install build-g --component level-g --prefix level-g
+cmake --install build-g --component level-g --prefix host/level-g
+cmake -S . -B build-c -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_PACKAGE_ROOT=host -DCREXX_LEVEL_PACKAGE=c
+cmake --build build-c --target level-c
+cmake --install build-c --component level-c --prefix host/level-c
 ```
 
 Both builds use the packaged Rexx `rxc-b` for Level B sources, including
@@ -195,19 +207,24 @@ The Rexx assembler uses its default O1 setting. The Rexx linker produces
 the runnable tools and library images. The build derives plugin declarations
 with `rxpa-contract` for `rxc-b` to import.
 
-Legacy `rxc` handles the shared worker's Level G `task` syntax and the
-five Level G sources that the incomplete compiler cannot yet build
-(`packednumeric`, `unicode`, `http`, `httpserver` and `llm`). The C build
-needs only that worker. Reusing either package needs no legacy compiler.
+The new `rxc-g` compiles the task worker and G members including
+`unicode`, `http`, `httpserver` and `llm`. The B compiler builds the
+controller and `packednumeric`. The Classic build reuses `rxunicode-core`.
 
 * `crexx-level-c` contains `rxc-c`, `llrexx`, the Classic services,
   `rxfnsc` and the shared Unicode core. The workflow runs the same Classic
   program as a compiled, assembled and linked image and through `llrexx`.
-* `crexx-level-g` contains `rxc-g`, `llgcompiler` and `rxfnsg`. Only this
-  explicit target selects the unfinished G compiler under `research/`.
-  The workflow compiles and runs a branch with `rxc-g`, then uses `rxc-b`
+* `crexx-level-g` contains `rxc-g`, `llgcompiler`, `llgdynamic`, `rxfnsg` and
+  the shared Unicode core. Use a VM with `rxinvoke.member_catalogue` for
+  both compilation and source execution. The workflow checks the same
+  branch through assembly and direct execution, then uses `rxc-b`
   to check the G grapheme classes against Unicode's GraphemeBreakTest.
   Both packages use the shared classes from B/L.
+
+Use `crexx --run [--] file [arguments...]` to run Level G source directly
+without writing RXAS or RXBIN files. With `--run` first, the driver passes
+the entire argument vector to the installed `rxc-g` and returns its status.
+Ordinary builds continue to use the existing compiler selection.
 
 The older generation and laptop instructions below still refer to retired
 workflows and need review before use.
@@ -327,7 +344,7 @@ Once `fetch-tools` succeeds, run only the workflow matching what you edited. Eac
 
 Notes on selecting targets and tests:
 
-- **Default `rxc` compiler:** C `rxc` remains the default compiler for ordinary builds until the pure-Rexx Level G compiler enters default production; self-hosted `rxc-b` and `rxc-c` (and bootstrap `rxc-boot`) can be built and tested explicitly in `compiler-debug` or a full source build.
+- **Default compiler** — `rxc` is the Rexx dispatcher. Select `rxc-b`, `rxc-g` or `rxc-c` explicitly for a single language. The hand-written `rxc-boot` seeds the build.
 - **Library edits and consumer checks:** omitting `--target` on `lib-dev` builds `library`, `classlib`, `rxfnsg`, and `rxfnsc`. Because building a `.rxbin` image runs no tests on its own, pair your library edit with a focused `--test` regex (which replaces the default test filter and fails if no test name matches). List configured test names at any time with `ctest --test-dir cmake-build-lib -N`:
 
 ```sh

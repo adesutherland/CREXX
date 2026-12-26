@@ -111,7 +111,10 @@ foreach(_gui_host IN ITEMS ansi gtk)
         continue()
     endif()
     set(_gui_launcher_source "${CMAKE_CURRENT_SOURCE_DIR}/text_inspector_gui_macro_${_gui_host}.rxpp")
-    set(_gui_launcher_generated "${_text_inspector_generated_root}/text_inspector_gui_macro_${_gui_host}.crexx")
+    # Import the compiled TextInspector interface. Its RXPP output has
+    # source-map records that belong only to its own compilation.
+    file(MAKE_DIRECTORY "${_text_inspector_generated_root}/${_gui_host}")
+    set(_gui_launcher_generated "${_text_inspector_generated_root}/${_gui_host}/text_inspector_gui_macro_${_gui_host}.crexx")
     set(_gui_launcher_image "${CMAKE_CURRENT_BINARY_DIR}/text_inspector_gui_macro_${_gui_host}.rxbin")
     crexx_add_tool_command(OUTPUT "${_gui_launcher_generated}"
             COMMAND $<TARGET_FILE:rxpp> rxprecomp -I "${_gui_launcher_source}"

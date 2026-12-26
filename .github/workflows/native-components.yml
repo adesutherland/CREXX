@@ -1,11 +1,6 @@
 name: Native components (all platforms)
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - .github/versions/native-components.env
-      - .github/workflows/native-components.yml
   workflow_dispatch:
   workflow_call:
 

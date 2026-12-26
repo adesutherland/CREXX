@@ -1,11 +1,6 @@
 name: Portable tools and libraries (Mac ARM)
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - .github/versions/portable-tools.env
-      - .github/workflows/portable-tools.yml
   workflow_dispatch:
   workflow_call:
 

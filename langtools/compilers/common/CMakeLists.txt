@@ -53,6 +53,7 @@ foreach(_mode IN LISTS _llcomp_common_modes)
   _llcomp_compile_common(llscalar ${_mode} "${_cdir}" ${_llcomp_base})
   _llcomp_compile_common(lltypedimports ${_mode} "${_cdir}" ${_llcomp_base} "${CMAKE_BINARY_DIR}/langtools/common/llbinmeta.rxbin")
   _llcomp_compile_common(llsrcmap ${_mode} "${_cdir}" ${_llcomp_base})
+  _llcomp_compile_common(llprojdeps ${_mode} "${_cdir}" ${_llcomp_base})
   _llcomp_compile_common(lldynamicbudget ${_mode} "${_cdir}" "${CMAKE_BINARY_DIR}/bin/library.rxbin")
   _llcomp_compile_common(lldynamicobserve ${_mode} "${_cdir}" ${_llcomp_base}
     "${_cdir}/llsrcmap.rxbin" "${_cdir}/lltypedimports.rxbin")

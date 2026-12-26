@@ -22,5 +22,6 @@ foreach(name IN ITEMS rxfnsc rxunicode-core llctarget llccompiler llcdynamic llc
 endforeach()
 crexx_distribution_library(level-g rxfnsg)
 crexx_distribution_library(level-g llgcompiler)
+crexx_distribution_library(level-g llgdynamic)
 configure_file("${CMAKE_BINARY_DIR}/bin/llfileoutput.rxbin"
     "${CMAKE_BINARY_DIR}/langtools/common/llfileoutput.rxbin" COPYONLY)

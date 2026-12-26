@@ -546,6 +546,26 @@ static uint32_t ensure_proc_id(rxvm_jit_auto_state *st, proc_runtime *proc) {
     return init_proc_slot_at(st, proc, hslot, id, NULL);
 }
 
+static uint32_t lookup_existing_proc_id(const rxvm_jit_auto_state *st, const proc_runtime *proc) {
+    if (!proc || !proc->binarySpace || !proc->binarySpace->module ||
+        proc->binarySpace->module->native || proc->start == SIZE_MAX) {
+        return UINT32_MAX;
+    }
+    const bin_space *bs = proc->binarySpace;
+    const size_t spc = proc->start;
+    const size_t mask = AUTO_HASH_SLOTS - 1u;
+    uint64_t h = (((uint64_t)(uintptr_t)bs >> 4) * UINT64_C(11400714819323198485)) ^
+                 ((uint64_t)spc * UINT64_C(14029467366897019727));
+    size_t hslot = (size_t)(h & mask);
+    while (st->proc_hash[hslot].proc_id_plus1 != 0) {
+        if (st->proc_hash[hslot].bspace == bs && st->proc_hash[hslot].start_pc == spc) {
+            return st->proc_hash[hslot].proc_id_plus1 - 1u;
+        }
+        hslot = (hslot + 1u) & mask;
+    }
+    return UINT32_MAX;
+}
+
 /* Fixed and counted calls share the same binding decision. Only bytecode
  * targets have a global compiler procedure ID. */
 static rxvm_auto_op auto_call_target(rxvm_jit_auto_state *st, module *mod, size_t cell,
@@ -6669,7 +6689,8 @@ static void maybe_compile_batch_ex(rxvm_jit_auto_state *st, rxvm_context *ctx, i
         drain_bg_done(st);
     }
     st->next_epoch_heat = st->total_heat + st->epoch_quantum;
-    if (st->session_failed || ctx->initialized_module_count != ctx->num_modules || ctx->link_dirty)
+    if (st->session_failed || ctx->initialized_module_count != ctx->num_modules || ctx->link_dirty ||
+        st->semantic_generation != ctx->semantic_generation || st->module_count != ctx->num_modules)
         return;
 
     if (force_sync) {
@@ -10009,6 +10030,10 @@ static void invalidate_if_modules_changed(rxvm_jit_auto_state *st, rxvm_context 
     if (st->semantic_generation == ctx->semantic_generation &&
         st->module_count == ctx->num_modules)
         return;
+    /* Active forged/JIT frames on the C stack own warm_frames, proc_depth, and
+     * ORC code pages. Defer invalidation until jit_pin_depth returns to 0. */
+    if (ctx->reaper.jit_pin_depth > 0 || st->native_scope != NULL || st->cold_ret_depth > 0)
+        return;
     wait_bg_idle(st);
     for (uint32_t wi = 0; wi < st->wf_proc_count; ++wi) {
         st->wf_proc_seen[st->wf_procs[wi]] = 0;
@@ -10093,6 +10118,9 @@ void rxvm_jit_auto_on_backedge(rxvm_jit_auto_state *st, struct rxvm_context *ctx
         return;
     }
     invalidate_if_modules_changed(st, ctx);
+    if (st->semantic_generation != ctx->semantic_generation ||
+        st->module_count != ctx->num_modules)
+        return;
     if (__builtin_expect(AUTO_BG_HAS_DONE_ACQUIRE(st) != 0, 0)) {
         drain_bg_done(st);
     }
@@ -10126,14 +10154,18 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     if (__builtin_expect(AUTO_BG_HAS_DONE_ACQUIRE(st) != 0, 0)) {
         drain_bg_done(st);
     }
-    uint32_t pid = ensure_proc_id(st, callee);
+    int modules_deferred = (st->semantic_generation != ctx->semantic_generation ||
+                            st->module_count != ctx->num_modules);
+    uint32_t pid = modules_deferred
+        ? lookup_existing_proc_id(st, callee)
+        : ensure_proc_id(st, callee);
     if (pid == UINT32_MAX) return 0;
     int compact = st->procs[pid].has_guard_tokens;
     if (!compact && ctx->debug_mode) return 0;
 
     rxvm_auto_fn fn = st->abi.proc_entries[pid];
     if (!fn) {
-        if (!st->session_failed && st->procs[pid].state == AUTO_PROC_ELIGIBLE) {
+        if (!modules_deferred && !st->session_failed && st->procs[pid].state == AUTO_PROC_ELIGIBLE) {
             if (st->procs[pid].calls_seen < UINT32_MAX) st->procs[pid].calls_seen++;
             if (st->procs[pid].heat < UINT32_MAX - 32u) st->procs[pid].heat += 16u;
             st->total_heat += 16u;

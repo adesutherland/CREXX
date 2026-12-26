@@ -8,13 +8,13 @@ else()
   set(_ll_property_vm rxbvm)
 endif()
 crexx_add_fixture_command(OUTPUT "${_ll_property_work}/generator-linked.rxbin"
-  COMMAND $<TARGET_FILE:rxc> ${_ll_flags} -x --no-exe-import
+  COMMAND $<TARGET_FILE:rxc-b> ${_ll_flags} -x --no-exe-import
     -i "${_rxfnsl_import_root}" -o "${_ll_property_work}/generator"
     "${_ll_property_dir}/generate-properties.crexx"
   COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${_ll_property_work}/generator"
   COMMAND $<TARGET_FILE:rxlink> -s -o "${_ll_property_work}/generator-linked"
     "${_ll_property_work}/generator" "${_stage_bin}/library"
-  DEPENDS rxc rxas rxlink ${_stage_prefix}rxfnsl_imports ${_rxfnsl_import_files}
+  DEPENDS rxc-b rxas rxlink ${_stage_prefix}rxfnsl_imports ${_rxfnsl_import_files}
     "${_ll_property_dir}/generate-properties.crexx" VERBATIM)
 set(_ll_data_source "${_ll_property_work}/lludata.crexx")
 crexx_add_fixture_command(OUTPUT "${_ll_data_source}"

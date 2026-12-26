@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(CREXX_DISTRIBUTION_B "${CREXX_DISTRIBUTION_ROOT}")
+# The exit bundle is a B input to both other compilers.
+set(CREXX_DISTRIBUTION_B ON)
 
 # Keep the canonical exit bundle in /bin on the normal optimised path.
 # Opt/no-opt comparisons for exit consumers are emitted as suffixed test-only

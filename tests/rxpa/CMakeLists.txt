@@ -119,13 +119,15 @@ set_tests_properties(rxparse_cursor_native_boundary PROPERTIES
 crexx_register_test_prep_targets(TESTS rxparse_cursor_native_boundary
     TARGETS test_parse_cursor_native)
 
-add_executable(test_parse_cursor_imports EXCLUDE_FROM_ALL parse_cursor_imports.c)
-target_link_libraries(test_parse_cursor_imports PRIVATE rxclib)
-add_test(NAME rxparse_cursor_repeated_import COMMAND test_parse_cursor_imports)
-set_tests_properties(rxparse_cursor_repeated_import PROPERTIES
-    LABELS "parse;compiler;metadata;core;regression" TIMEOUT 0)
-crexx_register_test_prep_targets(TESTS rxparse_cursor_repeated_import
-    TARGETS test_parse_cursor_imports)
+if(CREXX_BUILD_LEGACY_RXC)
+    add_executable(test_parse_cursor_imports EXCLUDE_FROM_ALL parse_cursor_imports.c)
+    target_link_libraries(test_parse_cursor_imports PRIVATE rxclib)
+    add_test(NAME rxparse_cursor_repeated_import COMMAND test_parse_cursor_imports)
+    set_tests_properties(rxparse_cursor_repeated_import PROPERTIES
+        LABELS "parse;compiler;metadata;core;regression" TIMEOUT 0)
+    crexx_register_test_prep_targets(TESTS rxparse_cursor_repeated_import
+        TARGETS test_parse_cursor_imports)
+endif()
 
 add_executable(test_parse_cursor_bytes EXCLUDE_FROM_ALL parse_cursor_bytes.c
     ${CMAKE_SOURCE_DIR}/interpreter/rxvmparse.c ${CMAKE_SOURCE_DIR}/platform/rxinteger.c)
@@ -498,10 +500,12 @@ localize_test_plugin_output(_rxpa_objects)
 add_rxpa_provider_package(_rxpa_objects
         OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/providers")
 add_decl_plugin_target(_rxpa_objects rxpa_objects.c)
-add_executable(rxc_objects_static EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/compiler/rxc_main.c")
-target_include_directories(rxc_objects_static PRIVATE ${CMAKE_SOURCE_DIR}/platform)
-configure_linker_for_decl_lib(rxc_objects_static _rxpa_objects)
-target_link_libraries(rxc_objects_static rxclib _rxpa_objects_decl)
+if(CREXX_BUILD_LEGACY_RXC)
+    add_executable(rxc_objects_static EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/compiler/rxc_main.c")
+    target_include_directories(rxc_objects_static PRIVATE ${CMAKE_SOURCE_DIR}/platform)
+    configure_linker_for_decl_lib(rxc_objects_static _rxpa_objects)
+    target_link_libraries(rxc_objects_static rxclib _rxpa_objects_decl)
+endif()
 foreach(engine IN ITEMS rxbvm rxtvm)
     if(engine STREQUAL "rxtvm" AND MSVC)
         continue()
@@ -649,24 +653,26 @@ localize_test_plugin_output(_rxpa_bad_signatures)
 add_dependencies(_rxpa_bad_signatures rxpa library rxvm rxbvm rxc rxas)
 
 # Create a version of rxc that statically links the _rxpa_static library
-# Create static link module for rxc
-# The static declaration library
-add_decl_plugin_target(_rxpalink rxpa_staticlink.c)
-# The static link test - a version of rxc that statically links the _rxpa_decl library
-add_executable(rxc_staticlink "${CMAKE_SOURCE_DIR}/compiler/rxc_main.c")
-target_include_directories(rxc_staticlink PRIVATE ${CMAKE_SOURCE_DIR}/platform)
-# Ensure the linker includes the plugin
-configure_linker_for_decl_lib(rxc_staticlink _rxpalink)
-# Add the dependencies and link libraries
-add_dependencies(rxc_staticlink rxclib _rxpalink_decl rxpa library rxvm)
-target_link_libraries(rxc_staticlink rxclib _rxpalink_decl)
+if(CREXX_BUILD_LEGACY_RXC)
+    # Create static link module for rxc
+    # The static declaration library
+    add_decl_plugin_target(_rxpalink rxpa_staticlink.c)
+    # The static link test - a version of rxc that statically links the _rxpa_decl library
+    add_executable(rxc_staticlink "${CMAKE_SOURCE_DIR}/compiler/rxc_main.c")
+    target_include_directories(rxc_staticlink PRIVATE ${CMAKE_SOURCE_DIR}/platform)
+    # Ensure the linker includes the plugin
+    configure_linker_for_decl_lib(rxc_staticlink _rxpalink)
+    # Add the dependencies and link libraries
+    add_dependencies(rxc_staticlink rxclib _rxpalink_decl rxpa library rxvm)
+    target_link_libraries(rxc_staticlink rxclib _rxpalink_decl)
 
-add_decl_plugin_target(_rxpa_classdecl_static rxpa_classdecl.c)
-add_executable(rxc_classdecl_static "${CMAKE_SOURCE_DIR}/compiler/rxc_main.c")
-target_include_directories(rxc_classdecl_static PRIVATE ${CMAKE_SOURCE_DIR}/platform)
-configure_linker_for_decl_lib(rxc_classdecl_static _rxpa_classdecl_static)
-add_dependencies(rxc_classdecl_static rxclib _rxpa_classdecl_static_decl rxpa library rxvm)
-target_link_libraries(rxc_classdecl_static rxclib _rxpa_classdecl_static_decl)
+    add_decl_plugin_target(_rxpa_classdecl_static rxpa_classdecl.c)
+    add_executable(rxc_classdecl_static "${CMAKE_SOURCE_DIR}/compiler/rxc_main.c")
+    target_include_directories(rxc_classdecl_static PRIVATE ${CMAKE_SOURCE_DIR}/platform)
+    configure_linker_for_decl_lib(rxc_classdecl_static _rxpa_classdecl_static)
+    add_dependencies(rxc_classdecl_static rxclib _rxpa_classdecl_static_decl rxpa library rxvm)
+    target_link_libraries(rxc_classdecl_static rxclib _rxpa_classdecl_static_decl)
+endif()
 
 # Create static link module for rxvm
 # The static definition library
@@ -718,19 +724,21 @@ crexx_add_rexx_opt_matrix(
         RUNTIME_ARGS rx_rxpa_dynlink ${CMAKE_BINARY_DIR}/bin/library
 )
 
-add_custom_target(rxpa_staticlink_run ALL)
-crexx_add_rexx_opt_matrix(
-        NAME rxpa_staticlink_run
-        SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/rxpa_staticlink.crexx
-        TARGET_GROUP rxpa_staticlink_run
-        COMPILER_TARGET rxc_staticlink
-        IMPORT_PATHS "${_rxpa_base_import_root}"
-        RXC_FLAGS --no-exe-import
-        DEPENDS library compiler_exit_bin rxpa_base_fixture_imports
-            ${_rxpa_base_import_files} ${_rxpa_fixture_modules}
-        RUNNER testvm
-        RUNTIME_ARGS ${CMAKE_BINARY_DIR}/bin/library
-)
+if(CREXX_BUILD_LEGACY_RXC)
+    add_custom_target(rxpa_staticlink_run ALL)
+    crexx_add_rexx_opt_matrix(
+            NAME rxpa_staticlink_run
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/rxpa_staticlink.crexx
+            TARGET_GROUP rxpa_staticlink_run
+            COMPILER_TARGET rxc_staticlink
+            IMPORT_PATHS "${_rxpa_base_import_root}"
+            RXC_FLAGS --no-exe-import
+            DEPENDS library compiler_exit_bin rxpa_base_fixture_imports
+                ${_rxpa_base_import_files} ${_rxpa_fixture_modules}
+            RUNNER testvm
+            RUNTIME_ARGS ${CMAKE_BINARY_DIR}/bin/library
+    )
+endif()
 
 # Enable testing functionality
 enable_testing()
@@ -766,11 +774,13 @@ foreach(_mode IN ITEMS noopt opt)
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     )
 
-    add_test(
-            NAME rxpa_staticlink_compile_${_mode}
-            COMMAND rxc_staticlink --no-exe-import -i "${_rxpa_base_import_root}" ${_mode_flag} -o rxpa_staticlink_compile_${_mode} ${CMAKE_CURRENT_SOURCE_DIR}/rxpa_staticlink
-            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    )
+    if(CREXX_BUILD_LEGACY_RXC)
+        add_test(
+                NAME rxpa_staticlink_compile_${_mode}
+                COMMAND rxc_staticlink --no-exe-import -i "${_rxpa_base_import_root}" ${_mode_flag} -o rxpa_staticlink_compile_${_mode} ${CMAKE_CURRENT_SOURCE_DIR}/rxpa_staticlink
+                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        )
+    endif()
 
     add_test(
             NAME rxpa_classdecl_dynamic_compile_${_mode}
@@ -778,19 +788,20 @@ foreach(_mode IN ITEMS noopt opt)
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     )
 
-    add_test(
-            NAME rxpa_classdecl_static_compile_${_mode}
-            COMMAND $<TARGET_FILE:rxc_classdecl_static> --no-exe-import -i "${_rxpa_base_import_root}" ${_mode_flag} -o rxpa_classdecl_static_compile_${_mode} ${CMAKE_CURRENT_SOURCE_DIR}/rxpa_classdecl.crexx
-            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    )
+    if(CREXX_BUILD_LEGACY_RXC)
+        add_test(
+                NAME rxpa_classdecl_static_compile_${_mode}
+                COMMAND $<TARGET_FILE:rxc_classdecl_static> --no-exe-import -i "${_rxpa_base_import_root}" ${_mode_flag} -o rxpa_classdecl_static_compile_${_mode} ${CMAKE_CURRENT_SOURCE_DIR}/rxpa_classdecl.crexx
+                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        )
+    endif()
 endforeach()
 
-crexx_label_smoke_tests(
-        rxpa_dynlink_run_noopt
-        rxpa_staticlink_run_noopt
-        rxpa_classdecl_static_compile_opt
-        PREP_TARGETS rxc_classdecl_static
-)
+crexx_label_smoke_tests(rxpa_dynlink_run_noopt PREP_TARGETS rxc)
+if(CREXX_BUILD_LEGACY_RXC)
+    crexx_label_smoke_tests(rxpa_staticlink_run_noopt rxpa_classdecl_static_compile_opt
+        PREP_TARGETS rxc_classdecl_static)
+endif()
 
 # Function Tests
 # Create dynamic plugin module
@@ -990,8 +1001,10 @@ crexx_register_test_prep_targets(TESTS rxpa_invalid_manifest_is_legacy
 foreach(_qa_mode noopt opt)
     crexx_register_test_prep_targets(TESTS rxpa_dynlink_compile_${_qa_mode} TARGETS rxc _rxpa_dynlink library rxpa_dynlink_fixture_imports)
     crexx_register_test_prep_targets(TESTS rxpa_classdecl_dynamic_compile_${_qa_mode} TARGETS rxc _rxpa_classdecl library rxpa_classdecl_fixture_imports)
-    crexx_register_test_prep_targets(TESTS rxpa_staticlink_compile_${_qa_mode} TARGETS rxc_staticlink library rxpa_base_fixture_imports)
-    crexx_register_test_prep_targets(TESTS rxpa_classdecl_static_compile_${_qa_mode} TARGETS rxc_classdecl_static library rxpa_base_fixture_imports)
+    if(CREXX_BUILD_LEGACY_RXC)
+        crexx_register_test_prep_targets(TESTS rxpa_staticlink_compile_${_qa_mode} TARGETS rxc_staticlink library rxpa_base_fixture_imports)
+        crexx_register_test_prep_targets(TESTS rxpa_classdecl_static_compile_${_qa_mode} TARGETS rxc_classdecl_static library rxpa_base_fixture_imports)
+    endif()
 endforeach()
 
 # Read-only registration capture and native RXBIN delivery, including the

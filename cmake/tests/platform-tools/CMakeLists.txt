@@ -20,9 +20,14 @@ elseif(WIN32)
         "${bin}/rxvm.exe" "${bin}/${default_vm}.exe")
 endif()
 foreach(tool IN ITEMS crexx llrexx crexx-contract rxpp rxdb rxdas rxlang rxbuild
-        rxc-b rxc-c rxc-g rxas rxlink rxvm rxbvm rxvme rxbvme rexxscript rexxscript1)
+        rxc rxc-b rxc-c rxc-g rxas rxlink rxvm rxbvm rxvme rxbvme rexxscript rexxscript1)
     if(NOT EXISTS "${bin}/${tool}${exe}")
         message(FATAL_ERROR "Missing installed command: ${tool}")
+    endif()
+endforeach()
+foreach(retired IN ITEMS rxc-legacy rxc-c-legacy lemon re2c)
+    if(EXISTS "${bin}/${retired}${exe}")
+        message(FATAL_ERROR "Optional tool in the installed SDK: ${retired}")
     endif()
 endforeach()
 if(NOT CORE_ONLY)
@@ -31,12 +36,44 @@ endif()
 foreach(file IN ITEMS ${headers} bin/library.rxbin
         bin/classlib.rxbin bin/classlib_native.rxbin bin/rxfnsl.rxbin
         bin/rxfnsc.rxbin bin/rxfnsg.rxbin bin/ui.rxbin bin/rexxscript.rxbin
+        bin/llgcompiler.rxbin bin/llgdynamic.rxbin
         bin/veclib.rxbin bin/rexxscript1.rxbin share/crexx/ui/contracts/ui-contract.ts
         share/crexx/ui/contracts/ui-contract.schema.json share/crexx/ui/contracts/CATALOGUE.md)
     if(NOT EXISTS "${ROOT}/${file}")
         message(FATAL_ERROR "Missing installed file: ${file}")
     endif()
 endforeach()
+
+# Exercise the public command with just the installed siblings. Keep
+# source roots private so dependency checks have one known source each.
+foreach(level IN ITEMS b g)
+    set(work "${CMAKE_CURRENT_BINARY_DIR}/dispatch-${level}")
+    file(MAKE_DIRECTORY "${work}")
+    file(WRITE "${work}/original.txt" "options level${level}\nmain: procedure\n  say 'original'\n")
+    file(WRITE "${work}/changed.txt" "options level${level}\nmain: procedure\n  say 'changed'\n")
+    set(compiler "${bin}/rxc${exe}" -x --no-exe-import)
+    add_test(NAME reset-${level} COMMAND "${CMAKE_COMMAND}" -E copy original.txt sample.crexx)
+    add_test(NAME dispatch-${level} COMMAND ${compiler} --project-dependencies sample.dep
+        --import-resolution-report imports.json -o sample sample.crexx)
+    add_test(NAME reuse-${level} COMMAND ${compiler} --check-project-dependencies sample.dep sample.crexx)
+    add_test(NAME edit-${level} COMMAND "${CMAKE_COMMAND}" -E copy changed.txt sample.crexx)
+    add_test(NAME stale-${level} COMMAND ${compiler} --check-project-dependencies sample.dep sample.crexx)
+    set_tests_properties(reset-${level} dispatch-${level} reuse-${level} edit-${level} stale-${level}
+        PROPERTIES WORKING_DIRECTORY "${work}")
+    set_tests_properties(dispatch-${level} PROPERTIES DEPENDS reset-${level})
+    set_tests_properties(reuse-${level} PROPERTIES DEPENDS dispatch-${level})
+    set_tests_properties(edit-${level} PROPERTIES DEPENDS reuse-${level})
+    set_tests_properties(stale-${level} PROPERTIES DEPENDS edit-${level} WILL_FAIL TRUE)
+endforeach()
+add_test(NAME dispatch-classic COMMAND "${bin}/rxc${exe}" --no-exe-import -i "${bin}"
+    -o classic "${sources}/compiler/tests/rexx_src/levelc_labels_literals.rexx")
+add_test(NAME assemble-classic COMMAND "${bin}/rxas${exe}" classic)
+set_tests_properties(assemble-classic PROPERTIES DEPENDS dispatch-classic)
+add_test(NAME dispatch-explicit COMMAND "${bin}/rxc${exe}" --level levelg --no-exe-import
+    -i "${bin}" -o dispatch-explicit "${CMAKE_CURRENT_LIST_DIR}/branch-g.crexx")
+add_test(NAME dispatch-invalid COMMAND "${bin}/rxc${exe}" --level unknown
+    -o dispatch-invalid "${CMAKE_CURRENT_LIST_DIR}/branch-g.crexx")
+set_tests_properties(dispatch-invalid PROPERTIES WILL_FAIL TRUE)
 
 # Build a fresh independent program using just the installed commands.
 add_test(NAME compile-b COMMAND "${bin}/rxc-b${exe}" -x --no-exe-import -i "${bin}"
@@ -57,6 +94,11 @@ set_tests_properties(script PROPERTIES PASS_REGULAR_EXPRESSION "^42[\r\n]+$")
 add_test(NAME classic COMMAND "${bin}/llrexx${exe}"
     "${sources}/compiler/tests/rexx_src/levelc_labels_literals.rexx")
 set_tests_properties(classic PROPERTIES PASS_REGULAR_EXPRESSION "double")
+add_test(NAME run-g COMMAND "${bin}/crexx${exe}" --run --
+    "${CMAKE_CURRENT_LIST_DIR}/branch-g.crexx" -n "" "two words" demo.graph.build)
+set_tests_properties(run-g PROPERTIES
+    ENVIRONMENT "CREXX_HOME=${ROOT}"
+    PASS_REGULAR_EXPRESSION "^4[|]-n[|][|]two words[|]demo[.]graph[.]build[\r\n]+$")
 
 set(INSTALLED_SDK ON)
 add_subdirectory(../native-components providers)

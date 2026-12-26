@@ -1,0 +1,225 @@
+/* cREXX License (MIT). Level G structured concurrency contracts and RXTB helpers.
+ * Enforces Gate F transferability, codec, receiver, and parallel-scope rules,
+ * computes 80-byte RXTB v1 relocation placeholders via llrxgraph, and supplies
+ * the 25-signal parallel controller abort mask (excluding POSIX_CHLD). */
+options levelb
+namespace llgtask expose is_concurrency_mention is_channelvalue_type has_channel_codec is_transferable_type validate_task_declaration arg_builder_method factory_arg_method result_scope_method task_signature placeholder_hex abort_signal_count abort_signal_name
+import rxfnsb
+import llprojdeps
+import llgfront
+
+/** Return 1 when a lowered identifier or type token names a public concurrency
+ * interface/class that triggers implicit concurrency import in Level G. */
+is_concurrency_mention: procedure = .int
+  arg text = .string
+  t = text
+  if left(t,1) == '.' then t = substr(t,2)
+  if left(t,13) == 'concurrency..' then return 1
+  select t
+    when 'taskpool' then return 1
+    when 'taskscope' then return 1
+    when 'task' then return 1
+    when 'tasktarget' then return 1
+    when 'taskwork' then return 1
+    when 'taskcontext' then return 1
+    when 'completion' then return 1
+    when 'channel' then return 1
+    when 'channelrequest' then return 1
+    when 'channelvalue' then return 1
+    when 'channelcodec' then return 1
+    when 'byteendpoint' then return 1
+    when 'serviceref' then return 1
+    when 'transferbuffer' then return 1
+    when 'taskarguments' then return 1
+    otherwise return 0
+  end
+
+/** Return 1 when type t is or implements concurrency.channelvalue. */
+is_channelvalue_type: procedure = .int
+  arg uref = reference .llgfront..unit, t = .string
+  u = dereference uref
+  at = u.actualtype(t)
+  if u.isarray(at) | left(at,10) == 'reference ' then return 0
+  if at == '.concurrency..channelvalue' then return 1
+  return u.implements(at,'.concurrency..channelvalue')
+
+/** Return 1 when t is a concrete class providing both:
+ *   to_channel: method = .concurrency..channelvalue  (0 required arguments)
+ *   from_channel: factory(v = .concurrency..channelvalue) (1 required argument) */
+has_channel_codec: procedure = .int
+  arg uref = reference .llgfront..unit, t = .string
+  u = dereference uref
+  pto = .int; pfr = .int; k = .int
+  at = u.actualtype(t)
+  if at == '' | at == '.void' | at == '.object' then return 0
+  if at == '.int' | at == '.float' | at == '.string' | at == '.decimal' | at == '.boolean' | at == '.binary' then return 0
+  if u.isarray(at) | left(at,10) == 'reference ' then return 0
+  if \u.known(at) | u.isinterface(at) then return 0
+  pto = u.resolve('to_channel',at)
+  if pto <= 0 | u.role(pto) \== 'method' then return 0
+  if \is_channelvalue_type(uref,u.result(pto)) then return 0
+  do k = 1 to u.argc(pto)
+    if \u.optional(pto,k) then return 0
+  end
+  pfr = u.resolve('from_channel',at)
+  if pfr <= 0 | u.role(pfr) \== 'factory' then return 0
+  if u.argc(pfr) < 1 | u.exposed(pfr,1) then return 0
+  if \is_channelvalue_type(uref,u.ptype(pfr,1)) then return 0
+  do k = 2 to u.argc(pfr)
+    if \u.optional(pfr,k) then return 0
+  end
+  return 1
+
+/** Return 1 when t is transferable across a task boundary. */
+is_transferable_type: procedure = .int
+  arg uref = reference .llgfront..unit, t = .string, allow_void = 0
+  u = dereference uref
+  at = u.actualtype(t)
+  if allow_void & at == '.void' then return 1
+  if u.isarray(at) | left(at,10) == 'reference ' then return 0
+  if at == '.boolean' | at == '.int' | at == '.string' | at == '.binary' then return 1
+  if is_channelvalue_type(uref,at) then return 1
+  return has_channel_codec(uref,at)
+
+/** Validate a : task procedure or method declaration, setting diag on failure. */
+validate_task_declaration: procedure = .int
+  arg uref = reference .llgfront..unit, p = .int, expose diag = .string
+  u = dereference uref
+  j = .int; ft = .string; rt = .string
+  diag = ''
+  if u.role(p) == 'method' then do
+    if \has_channel_codec(uref,u.owner(p)) then do
+      diag = 'TASK: #TASK_NONTRANSFERABLE_RECEIVER: task method receiver ' || u.owner(p) || ' requires concrete to_channel and from_channel'
+      return 0
+    end
+  end
+  if u.vararg(p) then do
+    diag = 'TASK: #TASK_REFERENCE_TYPE: task callable cannot accept variadic arguments'
+    return 0
+  end
+  do j = 1 to u.argc(p)
+    if u.exposed(p,j) then do
+      diag = 'TASK: #TASK_EXPOSED_ARGUMENT: task formal ' || u.param(p,j) || ' cannot be expose'
+      return 0
+    end
+    ft = u.actualtype(u.ptype(p,j))
+    if left(ft,10) == 'reference ' then do
+      diag = 'TASK: #TASK_REFERENCE_TYPE: task formal ' || u.param(p,j) || ' cannot be a reference'
+      return 0
+    end
+    if \is_transferable_type(uref,ft,0) then do
+      diag = 'TASK: #TASK_NONTRANSFERABLE_TYPE: task formal ' || u.param(p,j) || ' has non-transferable type ' || ft
+      return 0
+    end
+  end
+  rt = u.actualtype(u.result(p))
+  if left(rt,10) == 'reference ' then do
+    diag = 'TASK: #TASK_REFERENCE_TYPE: task result cannot be a reference'
+    return 0
+  end
+  if \is_transferable_type(uref,rt,1) then do
+    diag = 'TASK: #TASK_NONTRANSFERABLE_TYPE: task result has non-transferable type ' || rt
+    return 0
+  end
+  return 1
+
+/** Select concurrency.taskarguments method for a task call argument of type t. */
+arg_builder_method: procedure = .string
+  arg uref = reference .llgfront..unit, t = .string
+  u = dereference uref
+  at = u.actualtype(t)
+  if u.isarray(at) | left(at,10) == 'reference ' then return ''
+  select at
+    when '.boolean' then return 'add_boolean'
+    when '.int' then return 'add_integer'
+    when '.string' then return 'add_string'
+    when '.binary' then return 'add_binary'
+    otherwise nop
+  end
+  if is_channelvalue_type(uref,at) | has_channel_codec(uref,at) then return 'add_channel_value'
+  return ''
+
+/** Select concurrency.taskarguments method for a taskwork factory argument of type t. */
+factory_arg_method: procedure = .string
+  arg uref = reference .llgfront..unit, t = .string
+  u = dereference uref
+  at = u.actualtype(t)
+  if u.isarray(at) | left(at,10) == 'reference ' then return ''
+  select at
+    when '.boolean' then return 'add_boolean'
+    when '.int' then return 'add_integer'
+    when '.string' then return 'add_string'
+    when '.binary' then return 'add_binary'
+    otherwise nop
+  end
+  if is_channelvalue_type(uref,at) then return 'add_value'
+  return ''
+
+/** Select concurrency.taskscope result materialization method for task return type t. */
+result_scope_method: procedure = .string
+  arg uref = reference .llgfront..unit, t = .string
+  u = dereference uref
+  at = u.actualtype(t)
+  if u.isarray(at) | left(at,10) == 'reference ' then return ''
+  select at
+    when '.boolean' then return 'result_integer'
+    when '.int' then return 'result_integer'
+    when '.string' then return 'result_string'
+    when '.binary' then return 'result_binary'
+    otherwise nop
+  end
+  if is_channelvalue_type(uref,at) | has_channel_codec(uref,at) then return 'result_value'
+  return ''
+
+/** Format canonical source-facing task signature "<result> <fqn>(<args>)". */
+task_signature: procedure = .string
+  arg uref = reference .llgfront..unit, p = .int
+  u = dereference uref
+  return u.wireresult(p) || ' ' || u.identity(p) || '(' || u.arguments(p) || ')'
+
+/** Compute uppercase 160-hex-character (80-byte) RXTB v1 placeholder for symbol. */
+placeholder_hex: procedure = .string
+  arg fqn = .string
+  digest = .binary; out = .binary; i = .int
+  digest = llprojdeps..sha256(fqn as .binary)
+  i = 80; assembler bresize out,i
+  do i = 0 to 79
+    <at..u8>(i) out = <at..u8>(i <and> 31) digest <xor> ((i*91 + 49) <and> 255)
+  end
+  return upper(bin2x(out))
+
+/** Count of controller signals caught by DO PARALLEL's structured abort guard. */
+abort_signal_count: procedure = .int
+  return 25
+
+/** 1-based signal name for DO PARALLEL's structured abort guard (excludes POSIX_CHLD). */
+abort_signal_name: procedure = .string
+  arg index = .int
+  select index
+    when 1 then return 'FAILURE'
+    when 2 then return 'ERROR'
+    when 3 then return 'OVERFLOW_UNDERFLOW'
+    when 4 then return 'DIVISION_BY_ZERO'
+    when 5 then return 'CONVERSION_ERROR'
+    when 6 then return 'INVALID_ARGUMENTS'
+    when 7 then return 'OUT_OF_RANGE'
+    when 8 then return 'UNICODE_ERROR'
+    when 9 then return 'REFERENCE_INVALID'
+    when 10 then return 'OBJECT_NOT_INITIALIZED'
+    when 11 then return 'RXBIN_CORRUPTION'
+    when 12 then return 'UNKNOWN_INSTRUCTION'
+    when 13 then return 'FUNCTION_NOT_FOUND'
+    when 14 then return 'NOT_IMPLEMENTED'
+    when 15 then return 'INVALID_SIGNAL_CODE'
+    when 16 then return 'NOTREADY'
+    when 17 then return 'QUIT'
+    when 18 then return 'TERM'
+    when 19 then return 'POSIX_INT'
+    when 20 then return 'POSIX_HUP'
+    when 21 then return 'POSIX_USR1'
+    when 22 then return 'POSIX_USR2'
+    when 23 then return 'CHANNEL_ERROR'
+    when 24 then return 'TASK_FAILURE'
+    when 25 then return 'OTHER'
+    otherwise return ''
+  end

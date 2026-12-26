@@ -1604,12 +1604,12 @@ httpconnectionowner: class implements .taskwork
           current_path = redirected_path
           iterate
         end
-        error = "HTTP status " || http_status || "; redirect not followed"
-        if preserves_method = 0 & safe_rewrite = 0 then error = error || ": unsafe method rewrite is disabled"
-        else if idempotent = 0 then error = error || ": Idempotency-Key required"
-        else if redirects >= _redirects then error = error || ": redirect limit reached"
-        else error = error || ": cross-origin or invalid Location"
-        return http_response_wire(0, http_status, response_headers, decoded_body, error, attempts, redirects, ambiguous)
+        redirect_error = "HTTP status " || http_status || "; redirect not followed"
+        if preserves_method = 0 & safe_rewrite = 0 then redirect_error = redirect_error || ": unsafe method rewrite is disabled"
+        else if idempotent = 0 then redirect_error = redirect_error || ": Idempotency-Key required"
+        else if redirects >= _redirects then redirect_error = redirect_error || ": redirect limit reached"
+        else redirect_error = redirect_error || ": cross-origin or invalid Location"
+        return http_response_wire(0, http_status, response_headers, decoded_body, redirect_error, attempts, redirects, ambiguous)
       end
       if http_retryable_status(http_status) & idempotent & retries < _retries then do
         retries = retries + 1
@@ -1799,19 +1799,19 @@ httpconnectionowner: class implements .taskwork
     delivered = 0
     do forever
       if binlength(_pending) > 0 then do
-        chunk = _pending
+        pending_chunk = _pending
         _pending = ''x as .binary
-        if binlength(chunk) > _maximum_response - delivered then do
+        if binlength(pending_chunk) > _maximum_response - delivered then do
           _last_transport = -22
           _last_error = "HTTP streamed response exceeds the configured body ceiling"
           return 0
         end
-        if _http_endpoint_write_chunks(endpoint, chunk, 256, _response_timeout) = 0 then do
+        if _http_endpoint_write_chunks(endpoint, pending_chunk, 256, _response_timeout) = 0 then do
           _last_transport = -26
           _last_error = "HTTP response stream was cancelled or exceeded its write deadline"
           return 0
         end
-        delivered = delivered + binlength(chunk)
+        delivered = delivered + binlength(pending_chunk)
       end
       chunk = socketrecvb(_socket, 8192)
       state = socketstatus(_socket)

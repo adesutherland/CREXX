@@ -187,7 +187,8 @@ option(CREXX_ALLOW_NETWORK_DOWNLOADS
 set(DSLSH_LOCAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../DSL-Syntax-Highlighter"
         CACHE PATH "Path to a local DSL-Syntax-Highlighter checkout")
 option(DSLSH_PREFER_LOCAL "Prefer a local/sibling DSL-Syntax-Highlighter checkout when present" ON)
-if(MSVC)
+option(CREXX_BUILD_LEGACY_RXC "Build the optional C compiler and its parser generators" OFF)
+if(MSVC OR NOT CREXX_BUILD_LEGACY_RXC)
     set(CREXX_PARSER_MODE_DEFAULT OFF)
 elseif(DSLSH_PREFER_LOCAL AND EXISTS "${DSLSH_LOCAL_DIR}/codebuffer/CMakeLists.txt")
     set(CREXX_PARSER_MODE_DEFAULT ON)
@@ -203,6 +204,9 @@ set(DSLSH_GIT_REPOSITORY "https://github.com/adesutherland/DSL-Syntax-Highlighte
 set(DSLSH_GIT_TAG "develop"
         CACHE STRING "DSL-Syntax-Highlighter Git branch, tag, or commit SHA")
 
+if(ENABLE_PARSER_MODE AND NOT CREXX_BUILD_LEGACY_RXC)
+    message(FATAL_ERROR "The C editor adapter requires CREXX_BUILD_LEGACY_RXC=ON")
+endif()
 if (ENABLE_PARSER_MODE)
     if(DSLSH_PREFER_LOCAL AND EXISTS "${DSLSH_LOCAL_DIR}/codebuffer/CMakeLists.txt")
         message(STATUS "Using local DSL-Syntax-Highlighter at ${DSLSH_LOCAL_DIR}")
@@ -249,38 +253,40 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxToolDependencies.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxImportRoots.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxQaFixtures.cmake)
 
-# CREXX only uses re2c itself for scanner generation; do not build the
-# language alias binaries by default.
-foreach(re2c_alias IN ITEMS D GO HS JAVA JS OCAML PY RUST SWIFT V ZIG)
-    set(RE2C_BUILD_RE2${re2c_alias} OFF CACHE BOOL "Build re2c language alias" FORCE)
-endforeach()
-add_subdirectory(third_party/re2c)
-add_subdirectory(third_party/lemon)
-# Lemon resolves lempar.c next to its executable. Its PRE_BUILD rule copies
-# the template into the target binary directory, including on multi-config.
-if(CMAKE_CONFIGURATION_TYPES)
-    set_property(TARGET lemon PROPERTY RUNTIME_OUTPUT_DIRECTORY
-        "${CMAKE_BINARY_DIR}/third_party/lemon$<0:>")
-endif()
-set_property(TARGET lemon APPEND PROPERTY LINK_DEPENDS
-    "${CMAKE_SOURCE_DIR}/third_party/lemon/lempar.c")
+if(CREXX_BUILD_LEGACY_RXC)
+    # CREXX only uses re2c itself for scanner generation; do not build the
+    # language alias binaries by default.
+    foreach(re2c_alias IN ITEMS D GO HS JAVA JS OCAML PY RUST SWIFT V ZIG)
+        set(RE2C_BUILD_RE2${re2c_alias} OFF CACHE BOOL "Build re2c language alias" FORCE)
+    endforeach()
+    add_subdirectory(third_party/re2c)
+    add_subdirectory(third_party/lemon)
+    # Lemon resolves lempar.c next to its executable. Its PRE_BUILD rule copies
+    # the template into the target binary directory, including on multi-config.
+    if(CMAKE_CONFIGURATION_TYPES)
+        set_property(TARGET lemon PROPERTY RUNTIME_OUTPUT_DIRECTORY
+            "${CMAKE_BINARY_DIR}/third_party/lemon$<0:>")
+    endif()
+    set_property(TARGET lemon APPEND PROPERTY LINK_DEPENDS
+        "${CMAKE_SOURCE_DIR}/third_party/lemon/lempar.c")
 
-# Suppress warnings for external dependencies (re2c, lemon) across compilers
-# We do this here (top-level) so it applies regardless of how their subdirs are configured
-if (TARGET lemon)
-    target_compile_options(lemon PRIVATE
-        $<$<C_COMPILER_ID:MSVC>:/w>
-        $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>
-    )
-endif()
-foreach(ext_tgt IN ITEMS re2c re2go re2c_objects_autogen re2c_objects_autogen_ver_to_vernum)
-    if (TARGET ${ext_tgt})
-        target_compile_options(${ext_tgt} PRIVATE
+    # Suppress warnings for external dependencies (re2c, lemon) across compilers
+    # We do this here (top-level) so it applies regardless of how their subdirs are configured
+    if (TARGET lemon)
+        target_compile_options(lemon PRIVATE
             $<$<C_COMPILER_ID:MSVC>:/w>
             $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>
         )
     endif()
-endforeach()
+    foreach(ext_tgt IN ITEMS re2c re2go re2c_objects_autogen re2c_objects_autogen_ver_to_vernum)
+        if (TARGET ${ext_tgt})
+            target_compile_options(${ext_tgt} PRIVATE
+                $<$<C_COMPILER_ID:MSVC>:/w>
+                $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>
+            )
+        endif()
+    endforeach()
+endif()
 
 # Set global output directory for all binaries and libraries
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -443,7 +449,7 @@ if(BUILD_REXX_DIAGRAM)
     add_subdirectory(packages/rexx-diagram)
 endif()
 option(CREXX_BUILD_RESEARCH_COMPILERS "Build experimental Level L source compilers" OFF)
-set(CREXX_RESEARCH_LANGUAGES "C;G" CACHE STRING "Experimental compiler languages to build")
+set(CREXX_RESEARCH_LANGUAGES "C" CACHE STRING "Experimental compiler languages to build")
 add_subdirectory(langtools)
 if(CREXX_BUILD_TARGET_IO)
   add_subdirectory(research/level-l/toolchain)

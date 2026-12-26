@@ -1,11 +1,6 @@
 name: Level C RXBIN (Mac ARM)
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - .github/versions/level-c.env
-      - .github/workflows/level-c.yml
   workflow_dispatch:
   workflow_call:
 
@@ -33,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat .github/versions/core-vm.env .github/versions/core-native.env .github/versions/legacy-rxc.env .github/versions/rxbin.env .github/versions/level-c.env >> "$GITHUB_ENV"
+          cat .github/versions/core-vm.env .github/versions/core-native.env .github/versions/level-g.env .github/versions/rxbin.env .github/versions/level-c.env >> "$GITHUB_ENV"
           echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Get the VM, native plugins and shared B/L package
         run: |
@@ -48,11 +43,11 @@ jobs:
         run: |
           oras manifest fetch "$PACKAGE:$LEVEL_C_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
             grep -F ': not found' lookup.log
-      - name: Get the legacy compiler
+      - name: Get the shared Unicode runtime built by Level G
         if: steps.lookup.outputs.found != 'true'
         run: |
-          oras pull "$REGISTRY/crexx-legacy-rxc-$PLATFORM:$LEGACY_RXC_VERSION"
-          cmake -E tar xzf legacy-rxc.tar.gz
+          oras pull "$REGISTRY/crexx-level-g:$LEVEL_G_VERSION"
+          cmake -E tar xzf level-g.tar.gz
       - name: Build Level C compiler and libraries
         if: steps.lookup.outputs.found != 'true'
         run: |

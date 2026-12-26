@@ -112,6 +112,14 @@ if  platformUpper = 'WINDOWS' then dirsep = '\'
  
  rxpath=rxpath||dirsep /* to avoid having to start -l with a slash */
 
+ /* In source mode even a .build argument belongs to the program. */
+ if fn[1] == '--run' then do
+   gCompiler = rxpath || 'bin' || dirsep || 'rxc-g'
+   if platformUpper == 'WINDOWS' then gCompiler = gCompiler || '.exe'
+   address crexx 'run :gCompiler :fn[]'
+   return rc
+ end
+
  /* A .graph.build file belongs to the separate graph plan runner. Keep this
   * dispatch before the ordinary .build suffix because .graph.build also ends
   * in .build. The graph reader owns its own options and target selection. */
@@ -2095,6 +2103,7 @@ say
 say 'The following options are available:'
 say
 say '-help              -- display (this) help info'
+say '--run [--] file [args...]  Run Level G source directly. Use as the first option.'
 say '-args              -- pass remaining argv entries to the program (final option)'
 say '-version           -- display the version number'
 say '-exec              -- execute the compiled rxbin (default)'

@@ -363,7 +363,8 @@ imports: class
 
   scandir: method = .void
     arg dir = .string, allowrxas = 0, exactonly = 0
-    i = .int; entries = .string[]
+    i = .int; choice = .int; maxchoice = .int; hit = .int; at = .int
+    entries = .string[]; preferred = .string; preferred2 = .string; candidate = .string
     if dir == '' then return
     if exactonly then do; if \anyunfound() then return; end
     else if _incomplete = 0 & \allowrxas then return
@@ -377,12 +378,16 @@ imports: class
     do i = 1 to _ns[0]
       ns = _ns[i]
       if complete(ns) then iterate
-      preferred = ns
+      preferred = ns; preferred2 = ''
       select
         when ns == 'rxfnsb' | ns == '_rxsysb' then preferred = 'library'
         when ns == 'rexxvalue' | ns == 'rexxstem' | ns == 'rexxpool' | ns == 'rexxactivation' | ns == 'rexxdostate' | left(ns,11) == 'rexxclassic' then preferred = 'rxfnsc'
-        when ns == 'rxfnsg' | ns == 'rxint' | ns == 'rxdecimal' | left(ns,7) == '_rxhttp' then preferred = 'rxfnsg'
-        when left(ns,9) == 'rxunicode' then preferred = 'rxunicode-core'
+        when ns == 'rxfnsg' | ns == 'rxint' | ns == 'rxinteger' | ns == 'rxdecimal' | left(ns,7) == '_rxhttp' then preferred = 'rxfnsg'
+        when ns == 'rxunicode' then do
+          preferred = 'rxunicode-core'
+          preferred2 = 'rxfnsg'
+        end
+        when left(ns,9) == 'rxunicode' | ns == '_rxunicode' then preferred = 'rxunicode-core'
         when left(ns,10) == 'rexxscript' then preferred = 'rexxscript'
         when ns == 'llirexecute' then preferred = 'rxfnsl-execute'
         when ns == 'llrxasassemble' | ns == 'llrxasinput' | ns == 'llrxasrecords' | ns == 'llrxasprojection' | ns == 'llrxasgrammar' then preferred = 'rxfnsl-rxas-assemble'
@@ -391,10 +396,13 @@ imports: class
         when left(ns,2) == 'll' then preferred = 'rxfnsl'
         otherwise nop
       end
-      do choice = 1 to 2
+      maxchoice = 2
+      if preferred2 \== '' then maxchoice = 3
+      hit = 0
+      do choice = 1 to maxchoice
         candidate = ns
         if choice = 2 then candidate = preferred
-        hit = 0
+        else if choice = 3 then candidate = preferred2
         at = _index.get('path:' || dir || '/' || candidate || '.rxbin')
         if at > 0 then do; hit = 1; call inspect(dir || '/' || entries[at],1); end
         else if rxfs..isfile(dir || '/contracts/' || candidate || '.rxbin') then do; hit = 1; call inspect(dir || '/contracts/' || candidate || '.rxbin',1); end
@@ -403,10 +411,13 @@ imports: class
           if cpath \== '' then do; hit = 1; call inspect(cpath,0); end
         end
         if _error \== '' then return
-        if hit & found(ns) then do
+        if preferred2 == '' & hit & found(ns) then do
           call markcomplete(ns)
           leave
         end
+      end
+      if preferred2 \== '' & hit & found(ns) & _index.get('path:' || dir || '/rxunicode-core.rxbin') > 0 & _index.get('path:' || dir || '/rxfnsg.rxbin') > 0 then do
+        call markcomplete(ns)
       end
     end
     if exactonly | (_incomplete = 0 & \allowrxas) then return
@@ -471,6 +482,7 @@ imports: class
           call addrow(11,'rxinvoke','rxinvoke.scalar','b','.unknown','','',0)
           call addrow(11,'rxinvoke','rxinvoke.invocation','b','.unknown','','',0)
           call addcore(cat,'rxinvoke','rxinvoke.catalogue.§factory')
+          call addcore(cat,'rxinvoke','rxinvoke.member_catalogue')
           call addcore(cat,'rxinvoke','rxinvoke.binding.§factory')
           call addcore(cat,'rxinvoke','rxinvoke.absent')
           call addcore(cat,'rxinvoke','rxinvoke.integer')
@@ -480,6 +492,7 @@ imports: class
           call addcore(cat,'rxinvoke','rxinvoke.text')
           call addcore(cat,'rxinvoke','rxinvoke.binary')
           call addcore(cat,'rxinvoke','rxinvoke.nominal')
+          call addcore(cat,'rxinvoke','rxinvoke.array')
           call addcore(cat,'rxinvoke','rxinvoke.scalar.kind')
           call addcore(cat,'rxinvoke','rxinvoke.scalar.asint')
           call addcore(cat,'rxinvoke','rxinvoke.scalar.asboolean')
@@ -488,6 +501,9 @@ imports: class
           call addcore(cat,'rxinvoke','rxinvoke.scalar.astext')
           call addcore(cat,'rxinvoke','rxinvoke.scalar.asbinary')
           call addcore(cat,'rxinvoke','rxinvoke.scalar.asnominal')
+          call addcore(cat,'rxinvoke','rxinvoke.scalar.arraylen')
+          call addcore(cat,'rxinvoke','rxinvoke.scalar.arrayget')
+          call addcore(cat,'rxinvoke','rxinvoke.scalar.arrayset')
           call addcore(cat,'rxinvoke','rxinvoke.prepare')
           call addcore(cat,'rxinvoke','rxinvoke.invoke')
           call addcore(cat,'rxinvoke','rxinvoke.invocation.state')
@@ -495,6 +511,7 @@ imports: class
           call addcore(cat,'rxinvoke','rxinvoke.invocation.present')
           call addcore(cat,'rxinvoke','rxinvoke.invocation.kind')
           call addcore(cat,'rxinvoke','rxinvoke.invocation.result')
+          call addcore(cat,'rxinvoke','rxinvoke.invocation.argument')
           call addcore(cat,'rxinvoke','rxinvoke.invocation.event')
           call addcore(cat,'rxinvoke','rxinvoke.invocation.discard')
           call markfound('rxinvoke')

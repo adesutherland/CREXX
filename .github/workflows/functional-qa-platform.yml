@@ -83,8 +83,8 @@ jobs:
         # The standard selection exceeds one hosted job on Intel Mac.
         suite: >-
           ${{ fromJSON(inputs.platform == 'macos-x86_64' &&
-              '["Compiler tests","Other standard tests","Additional modes and legacy cases"]' ||
-              '["Standard functional tests","Additional modes and legacy cases"]') }}
+              '["Compiler tests","Other standard tests","Additional compiler and runtime modes"]' ||
+              '["Standard functional tests","Additional compiler and runtime modes"]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -109,6 +109,6 @@ jobs:
       - name: Run the remaining standard tests
         if: matrix.suite == 'Other standard tests'
         run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^(essential|smoke|comprehensive)$' -LE '^(compiler|extended-qa)$'
-      - name: Run additional modes and legacy cases
-        if: matrix.suite == 'Additional modes and legacy cases'
+      - name: Run additional compiler and runtime modes
+        if: matrix.suite == 'Additional compiler and runtime modes'
         run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^extended-qa$'

@@ -1,12 +1,6 @@
 name: Core VMs (other platforms)
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - .github/versions/core-vm.env
-      - .github/versions/core-native.env
-      - .github/workflows/core-vm-platforms.yml
   workflow_dispatch:
   workflow_call:
 

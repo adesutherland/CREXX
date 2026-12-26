@@ -1,0 +1,2703 @@
+/* cREXX License (MIT). Direct Level G semantic-IR interpreter (bin/llgdynamic.rxbin).
+ * Executes validated llggraph..unit LLIR v2 modules directly over rxfnsl-execute
+ * (llirexecute), rxinvoke, rxparse, _rxsysb, lldynamicbudget, and lldynamicobserve
+ * with zero .rxas or .rxbin emission and zero rxfnsl-rxas/assembler/linker closure
+ * (CC-STEP-07, CC-AC-07, DEC-02).
+ *
+ * All interpreted storage cells (globals, frame slots, array elements, class
+ * attributes, references, and register links) live in a session-owned flat
+ * integer-handle arena so RXVM value-copy register transfers never detach
+ * mutated receivers, nested array rows, exposed arguments, or references. */
+options levelb
+namespace llgdynamic expose outcome runsource
+import rxfnsb
+import _rxsysb
+import rxfs
+import rxinvoke
+import rxparse
+import lllimits
+import llsource
+import llsrcmap
+import llscalar
+import lltypedimports
+import lldynamicbudget
+import lldynamicobserve
+import llir
+import llireffects
+import llirexecute
+import llgfront
+import llggraph
+import llgbody
+
+/* Process-wide registry of loaded external RXBIN paths so repeated embedded
+ * llgdynamic runs reuse loaded bytecode modules without duplicate loadmodule(). */
+init_loaded_modules: initialiser expose _loaded_rxbins
+  _loaded_rxbins = .stem()
+  return
+
+ensure_module_loaded: procedure = .int expose _loaded_rxbins
+  arg path = .string
+  norm = .string; rc = .int
+  if path == '' | \rxfs..isfile(path) then return 0
+  norm = changestr('\',rxfs..abspath(path),'/')
+  if _loaded_rxbins.get(norm) \== '' then return 1
+  rc = loadmodule(norm)
+  if rc > 0 then do
+    call _loaded_rxbins.set(norm,'1')
+    return 1
+  end
+  return 0
+
+/** Result of one bounded Level G direct IR execution request. */
+outcome: class
+  _status = .string
+  _exitcode = .int
+  _diagnostic = .string
+  _warnings = .string
+  _steps = .int
+  _bytes = .int
+  *: factory
+    arg status = 'done', exitcode = 0, diagnostic = '', warnings = '', steps = 0, bytes = 0
+    _status = status; _exitcode = exitcode; _diagnostic = diagnostic
+    _warnings = warnings; _steps = steps; _bytes = bytes
+    return
+  status: method = .string
+    return _status
+  exitcode: method = .int
+    return _exitcode
+  diagnostic: method = .string
+    return _diagnostic
+  warnings: method = .string
+    return _warnings
+  steps: method = .int
+    return _steps
+  usedbytes: method = .int
+    return _bytes
+
+/* Pending call frame handoff between precall and lifecycle.frameenter. */
+pending_call: class
+  _cell_ids = .int[]
+  _has_cell = .int[]
+  _arg_cids = .int[]
+  _arg_pres = .int[]
+  _total = .int
+  *: factory
+    arg total = 0
+    _total = total
+    return
+  totalargs: method = .int
+    return _total
+  setcell: method = .void
+    arg idx = .int, cid = .int
+    _cell_ids[idx] = cid; _has_cell[idx] = 1
+    return
+  hascell: method = .int
+    arg idx = .int
+    if idx < 1 | idx > _has_cell[0] then return 0
+    return _has_cell[idx]
+  cellid: method = .int
+    arg idx = .int
+    return _cell_ids[idx]
+  setarg: method = .void
+    arg idx = .int, cid = .int, pres = .int
+    _arg_cids[idx] = cid; _arg_pres[idx] = pres
+    return
+  argcid: method = .int
+    arg idx = .int
+    if idx < 1 | idx > _arg_cids[0] then return 0
+    return _arg_cids[idx]
+  argpres: method = .int
+    arg idx = .int
+    if idx < 1 | idx > _arg_pres[0] then return 0
+    return _arg_pres[idx]
+
+/* Pure-data redirect descriptor (no live reference_payload until dispatch). */
+redir_box: class
+  _kind = .string
+  _target_cid = .int
+  _srcs = .string
+  _srca = .string[]
+  *: factory
+    arg kind = 'none', src_s = '', src_a = .string[], target_cid = 0
+    _kind = kind; _srcs = src_s; _srca = src_a; _target_cid = target_cid
+    return
+  kind: method = .string
+    return _kind
+  targetcid: method = .int
+    return _target_cid
+  srcs: method = .string
+    return _srcs
+  srca: method = .string[]
+    return _srca
+
+/* Deferred ADDRESS request plan assembled across _address_new_request /
+ * add_binding_plan / _address_dispatch_request so redirects bind strictly to
+ * live stack locals during synchronous dispatch. */
+addr_plan: class
+  _env = .string
+  _cmd = .string
+  _has_in = .int
+  _bin = .redir_box
+  _has_out = .int
+  _bout = .redir_box
+  _has_err = .int
+  _berr = .redir_box
+  _nbinds = .int
+  _b_is_stem = .int[]
+  _b_bind = ._rxsysb..addressbinding[]
+  _b_int = .string[]
+  _b_ext = .string[]
+  _b_stem_cid = .int[]
+  *: factory
+    arg env_s = '', cmd_s = '', has_in = 0, bin_b = .redir_box, has_out = 0, bout_b = .redir_box, has_err = 0, berr_b = .redir_box
+    _env = env_s; _cmd = cmd_s
+    _has_in = has_in; if has_in then _bin = bin_b
+    _has_out = has_out; if has_out then _bout = bout_b
+    _has_err = has_err; if has_err then _berr = berr_b
+    _nbinds = 0
+    return
+  env: method = .string
+    return _env
+  cmd: method = .string
+    return _cmd
+  hasin: method = .int
+    return _has_in
+  bin: method = .redir_box
+    return _bin
+  hasout: method = .int
+    return _has_out
+  bout: method = .redir_box
+    return _bout
+  haserr: method = .int
+    return _has_err
+  berr: method = .redir_box
+    return _berr
+  addvar: method = .void
+    arg b = ._rxsysb..addressbinding
+    _nbinds = _nbinds + 1
+    _b_is_stem[_nbinds] = 0
+    _b_bind[_nbinds] = b
+    return
+  addstem: method = .void
+    arg int_n = .string, ext_n = .string, scid = .int
+    _nbinds = _nbinds + 1
+    _b_is_stem[_nbinds] = 1
+    _b_int[_nbinds] = int_n
+    _b_ext[_nbinds] = ext_n
+    _b_stem_cid[_nbinds] = scid
+    return
+  nbinds: method = .int
+    return _nbinds
+  isstem: method = .int
+    arg idx = .int
+    return _b_is_stem[idx]
+  varbind: method = ._rxsysb..addressbinding
+    arg idx = .int
+    return _b_bind[idx]
+  intname: method = .string
+    arg idx = .int
+    return _b_int[idx]
+  extname: method = .string
+    arg idx = .int
+    return _b_ext[idx]
+  stemcid: method = .int
+    arg idx = .int
+    return _b_stem_cid[idx]
+
+/* Encode/decode helpers between llirexecute..value and Rexx scalars / cell IDs. */
+encode_bool: procedure = .llirexecute..value
+  arg flag = .int
+  bits = '00'x as .binary
+  if flag <> 0 then bits = '01'x as .binary
+  return .llirexecute..value('core.boolean',bits)
+
+decode_bool: procedure = .int
+  arg v = .llirexecute..value
+  bits = v.bits()
+  if v.type() == 'core.boolean' then return (<at..u8>(0) bits) <> 0
+  return (<at..i64>(0) bits) <> 0
+
+encode_int: procedure = .llirexecute..value
+  arg n = .int, tname = 'g.integer'
+  bits = .binary
+  if tname == 'core.boolean' then return encode_bool(n <> 0)
+  call binresize bits,8
+  <at..i64>(0) bits = n
+  return .llirexecute..value('g.integer',bits)
+
+decode_int: procedure = .int
+  arg v = .llirexecute..value
+  bits = v.bits()
+  if v.type() == 'core.boolean' then return <at..u8>(0) bits
+  return <at..i64>(0) bits
+
+encode_text: procedure = .llirexecute..value
+  arg s = .string
+  return .llirexecute..value('g.text',s as .binary)
+
+decode_text: procedure = .string
+  arg v = .llirexecute..value
+  return v.bits() as .string
+
+encode_float: procedure = .llirexecute..value
+  arg f = .float
+  bits = .binary
+  call binresize bits,8
+  <at..f64>(0) bits = f
+  return .llirexecute..value('g.float',bits)
+
+decode_float: procedure = .float
+  arg v = .llirexecute..value
+  bits = v.bits()
+  if <blen>(bits) = 8 then return <at..f64>(0) bits
+  return 0.0
+
+encode_dec: procedure = .llirexecute..value
+  arg d = .string
+  if d == '' then d = '0'
+  return .llirexecute..value('g.decimal',d as .binary)
+
+decode_dec: procedure = .string
+  arg v = .llirexecute..value
+  s = v.bits() as .string
+  if s == '' then return '0'
+  return s
+
+encode_bin: procedure = .llirexecute..value
+  arg b = .binary
+  return .llirexecute..value('g.binary',b)
+
+decode_bin: procedure = .binary
+  arg v = .llirexecute..value
+  return v.bits()
+
+encode_obj_cid: procedure = .llirexecute..value
+  arg cid = .int
+  bits = .binary
+  call binresize bits,8
+  <at..i64>(0) bits = cid
+  return .llirexecute..value('g.object',bits)
+
+decode_obj_cid: procedure = .int
+  arg v = .llirexecute..value
+  bits = v.bits()
+  if <blen>(bits) = 8 then return <at..i64>(0) bits
+  return 0
+
+/* Evaluate arbitrary-precision decimal arithmetic under the frame's active NUMERIC settings. */
+eval_decimal_op: procedure = .string
+  arg op = .string, a = .string, b = .string, dgts = .int, fuz = .int, frm = .int
+  da = .decimal; db = .decimal; dr = .decimal; cmp = .int
+  if dgts >= 1 then assembler setnumdgts dgts
+  if fuz >= 0 & fuz < dgts then assembler setnumfuz fuz
+  if frm = 2 then numeric form engineering
+  else numeric form scientific
+  da = a as .decimal
+  if op == 'dneg' then do; dr = -da; return dr as .string; end
+  if op == 'dabs' then do
+    if da < 0d then dr = -da
+    else dr = da
+    return dr as .string
+  end
+  db = b as .decimal
+  select op
+    when 'dadd' then dr = da + db
+    when 'dsub' then dr = da - db
+    when 'dmult' then dr = da * db
+    when 'ddiv' then dr = da / db
+    when 'didiv' then dr = (da <idiv> db) as .decimal
+    when 'dmod' then dr = da // db
+    when 'dpow' then dr = da ** (b as .int)
+    when 'deq' then do; cmp = (da = db); return cmp as .string; end
+    when 'dne' then do; cmp = (da <> db); return cmp as .string; end
+    when 'dlt' then do; cmp = (da < db); return cmp as .string; end
+    when 'dlte' then do; cmp = (da <= db); return cmp as .string; end
+    when 'dgt' then do; cmp = (da > db); return cmp as .string; end
+    when 'dgte' then do; cmp = (da >= db); return cmp as .string; end
+    otherwise dr = 0d
+  end
+  return dr as .string
+
+hex_nibble: procedure = .int
+  arg b = .int
+  if b >= 48 & b <= 57 then return b - 48
+  if b >= 65 & b <= 70 then return b - 55
+  if b >= 97 & b <= 102 then return b - 87
+  return -1
+
+unquote_rxas_bytes: procedure = .binary
+  arg lit = .string
+  raw = lit as .binary; n = <blen>(raw); out = .binary
+  q = .int; i = 1; outpos = 0; ch = .int; nx = .int; h1 = .int; h2 = .int
+  if n < 2 then return raw
+  q = <at..u8>(0) raw
+  if q <> 34 & q <> 39 then return raw
+  call binresize out,n
+  do while i < n - 1
+    ch = <at..u8>(i) raw
+    if ch = 92 & i + 1 < n - 1 then do
+      nx = <at..u8>(i+1) raw
+      if (nx = 120 | nx = 88) & i + 3 < n - 1 then do
+        h1 = hex_nibble(<at..u8>(i+2) raw)
+        h2 = hex_nibble(<at..u8>(i+3) raw)
+        if h1 >= 0 & h2 >= 0 then do
+          <at..u8>(outpos) out = h1 * 16 + h2
+          outpos = outpos + 1; i = i + 4
+          iterate
+        end
+      end
+      select nx
+        when 110 then <at..u8>(outpos) out = 10
+        when 114 then <at..u8>(outpos) out = 13
+        when 116 then <at..u8>(outpos) out = 9
+        when 48 then <at..u8>(outpos) out = 0
+        otherwise <at..u8>(outpos) out = nx
+      end
+      outpos = outpos + 1; i = i + 2
+      iterate
+    end
+    if ch = q & i + 1 < n - 1 then if (<at..u8>(i+1) raw) = q then do
+      <at..u8>(outpos) out = q
+      outpos = outpos + 1; i = i + 2
+      iterate
+    end
+    <at..u8>(outpos) out = ch
+    outpos = outpos + 1; i = i + 1
+  end
+  call binresize out,outpos
+  return out
+
+unquote_rxas: procedure = .string
+  arg lit = .string
+  return (unquote_rxas_bytes(lit)) as .string
+
+decode_quoted_bytes: procedure = .binary
+  arg term = .string
+  t = strip(term)
+  if left(t,2) == '0x' | left(t,2) == '0X' then return x2b(substr(t,3))
+  if (right(t,1) == 'x' | right(t,1) == 'X') & length(t) >= 3 then do
+    return x2b(substr(t,2,length(t)-2))
+  end
+  return unquote_rxas_bytes(t)
+
+/* Session-owned Level G mutable execution state, referenced by runtime_service
+ * so llirexecute handler/lifecycle copies stay O(1) without deep-copying the arena. */
+runtime_state: class
+  _front = reference .llgfront..unit
+  _ir = reference .llggraph..unit
+  _ledger = reference .lldynamicbudget..ledger
+  _artifacts = .string
+  _cliargs = .string[]
+  _cli_cid = .int
+  /* Flat integer-handle cell arena (1.._ncells) */
+  _ncells = .int
+  _c_ival = .int[]
+  _c_fval = .float[]
+  _c_dval = .string[]
+  _c_sval = .string[]
+  _c_bval = .binary[]
+  _c_kind = .string[]
+  _c_type = .string[]
+  _c_uninit = .int[]
+  _c_flags = .int[]
+  _c_owner = .int[]
+  _c_link = .int[]
+  _c_ref = .int[]
+  _c_refframe = .int[]
+  _c_hasnat = .int[]
+  _c_nat = .rxinvoke..scalar[]
+  _c_hashost = .int[]
+  _c_host = .object[]
+  _c_acnt = .int[]
+  _c_attrs = .stem
+  /* Globals and frame stack */
+  _global_cids = .int[]
+  _depth = .int
+  _frame_fn = .int[]
+  _frame_serial = .int[]
+  _next_serial = .int
+  _live_frames = .stem
+  _frame_slot_cids = .int[]
+  _frame_slot_base = .int[]
+  _fn_first_slot = .int[]
+  _fn_slot_cnt = .int[]
+  _fn_slots_flat = .int[]
+  _slot_local_idx = .int[]
+  _frame_args = .object[]
+  _frame_dgts = .int[]
+  _frame_fuz = .int[]
+  _frame_frm = .int[]
+  _frame_std = .int[]
+  _frame_res = .int[]
+  _frame_sig_base = .int[]
+  _frame_sig_top = .int[]
+  _sig_arm = .int[]
+  _sig_slot = .int[]
+  _sig_mask = .string[]
+  _sig_ignored = .stem
+  _has_pending = .int
+  _pending = .pending_call
+  _bin_consts = .stem
+  _ext_binds = .rxinvoke..binding[]
+  _ext_map = .stem
+  _ext_res = .string[]
+  _ext_kind = .int[]
+  _addr_plans = .object[]
+  _cleaned = .int
+
+  *: factory
+    arg front = reference .llgfront..unit, ir = reference .llggraph..unit, ledger = reference .lldynamicbudget..ledger, artifacts = .string, cliargs = .string[]
+    iru = dereference ir
+    g = .int; s = .int; f = .int
+    _front = front; _ir = ir; _ledger = ledger
+    _artifacts = artifacts; _cliargs = cliargs; _cli_cid = 0
+    _ncells = 0; _c_attrs = .stem()
+    _depth = 0; _next_serial = 0; _has_pending = 0; _cleaned = 0
+    _live_frames = .stem(); _sig_ignored = .stem()
+    _bin_consts = .stem(); _ext_map = .stem()
+    do g = 1 to iru.globals()
+      _global_cids[g] = alloc_cell(0)
+    end
+    do f = 1 to iru.fncount()
+      _fn_first_slot[f] = _fn_slots_flat[0] + 1
+      _fn_slot_cnt[f] = 0
+      do s = 1 to iru.slotcount()
+        if iru.slotowner(s) = f then do
+          _fn_slot_cnt[f] = _fn_slot_cnt[f] + 1
+          _fn_slots_flat[_fn_slots_flat[0] + 1] = s
+          _slot_local_idx[s] = _fn_slot_cnt[f]
+        end
+      end
+    end
+    call load_binary_constants()
+    return
+
+  alloc_cell: method = .int
+    arg owner_frame = 0
+    empty_b = .binary
+    _ncells = _ncells + 1; cid = _ncells
+    _c_ival[cid] = 0; _c_fval[cid] = 0.0; _c_dval[cid] = '0'
+    _c_sval[cid] = ''; _c_bval[cid] = empty_b
+    _c_kind[cid] = ''; _c_type[cid] = ''; _c_uninit[cid] = 1; _c_flags[cid] = 0
+    _c_owner[cid] = owner_frame; _c_link[cid] = 0
+    _c_ref[cid] = 0; _c_refframe[cid] = 0
+    _c_hasnat[cid] = 0; _c_hashost[cid] = 0; _c_acnt[cid] = 0
+    return cid
+
+  deref_cid: method = .int
+    arg cid = .int
+    cur = cid; hops = 0
+    do while cur > 0 & _c_link[cur] > 0 & hops < 64
+      cur = _c_link[cur]
+      hops = hops + 1
+    end
+    return cur
+
+  reset_cell: method = .void
+    arg cid = .int
+    empty_b = .binary; empty_o = .object; empty_n = .rxinvoke..scalar; k = .int
+    do k = 1 to _c_acnt[cid]
+      call _c_attrs.set(cid || ':' || k,'')
+    end
+    _c_ival[cid] = 0; _c_fval[cid] = 0.0; _c_dval[cid] = '0'
+    _c_sval[cid] = ''; _c_bval[cid] = empty_b
+    _c_kind[cid] = ''; _c_type[cid] = ''; _c_uninit[cid] = 1
+    _c_ref[cid] = 0; _c_refframe[cid] = 0
+    if _c_hasnat[cid] then do; _c_nat[cid] = empty_n; _c_hasnat[cid] = 0; end
+    if _c_hashost[cid] then do; _c_host[cid] = empty_o; _c_hashost[cid] = 0; end
+    _c_acnt[cid] = 0
+    return
+
+  resize_cell_attrs: method = .void
+    arg cid = .int, n = .int
+    old = _c_acnt[cid]; k = .int; sub = .int
+    if n < 0 then n = 0
+    if n < old then do
+      do k = n + 1 to old
+        call _c_attrs.set(cid || ':' || k,'')
+      end
+    end
+    else if n > old then do
+      do k = old + 1 to n
+        sub = alloc_cell(_c_owner[cid])
+        call _c_attrs.set(cid || ':' || k,sub as .string)
+      end
+    end
+    _c_acnt[cid] = n
+    if _c_kind[cid] == '' then _c_kind[cid] = 'array'
+    _c_uninit[cid] = 0
+    return
+
+  min_cell_attrs: method = .void
+    arg cid = .int, n = .int
+    if n > _c_acnt[cid] then call resize_cell_attrs(cid,n)
+    else do
+      if _c_kind[cid] == '' then _c_kind[cid] = 'array'
+      _c_uninit[cid] = 0
+    end
+    return
+
+  attr_cid: method = .int
+    arg cid = .int, idx = .int
+    hit = .string; sub = .int
+    if idx > _c_acnt[cid] then call min_cell_attrs(cid,idx)
+    hit = _c_attrs.get(cid || ':' || idx)
+    if hit == '' then do
+      sub = alloc_cell(_c_owner[cid])
+      call _c_attrs.set(cid || ':' || idx,sub as .string)
+      return sub
+    end
+    return hit as .int
+
+  insert_cell_attrs: method = .void
+    arg cid = .int, idx = .int, cnt = .int
+    old = _c_acnt[cid]; k = .int; sub = .int
+    if cnt <= 0 then return
+    if idx < 1 then idx = 1
+    if idx > old + 1 then do
+      call resize_cell_attrs(cid,idx - 1)
+      old = _c_acnt[cid]
+    end
+    _c_acnt[cid] = old + cnt
+    do k = old to idx by -1
+      call _c_attrs.set(cid || ':' || (k + cnt),_c_attrs.get(cid || ':' || k))
+    end
+    do k = idx to idx + cnt - 1
+      sub = alloc_cell(_c_owner[cid])
+      call _c_attrs.set(cid || ':' || k,sub as .string)
+    end
+    if _c_kind[cid] == '' then _c_kind[cid] = 'array'
+    _c_uninit[cid] = 0
+    return
+
+  delete_cell_attrs: method = .void
+    arg cid = .int, idx = .int, cnt = .int
+    old = _c_acnt[cid]; actual = .int; k = .int
+    if cnt <= 0 | idx < 1 | idx > old then return
+    actual = cnt
+    if idx + actual - 1 > old then actual = old - idx + 1
+    do k = idx to old - actual
+      call _c_attrs.set(cid || ':' || k,_c_attrs.get(cid || ':' || (k + actual)))
+    end
+    do k = old - actual + 1 to old
+      call _c_attrs.set(cid || ':' || k,'')
+    end
+    _c_acnt[cid] = old - actual
+    return
+
+  copy_cid: method = .void
+    arg dst = .int, src = .int
+    k = .int; n = .int; src_sub = .int; dst_sub = .int
+    empty_o = .object; empty_n = .rxinvoke..scalar
+    if dst = src then return
+    do k = 1 to _c_acnt[dst]
+      call _c_attrs.set(dst || ':' || k,'')
+    end
+    _c_ival[dst] = _c_ival[src]
+    _c_fval[dst] = _c_fval[src]
+    _c_dval[dst] = _c_dval[src]
+    _c_sval[dst] = _c_sval[src]
+    _c_bval[dst] = _c_bval[src]
+    _c_kind[dst] = _c_kind[src]
+    _c_type[dst] = _c_type[src]
+    _c_uninit[dst] = _c_uninit[src]
+    _c_ref[dst] = _c_ref[src]
+    _c_refframe[dst] = _c_refframe[src]
+    _c_hasnat[dst] = _c_hasnat[src]
+    if _c_hasnat[src] then _c_nat[dst] = _c_nat[src]
+    else if dst <= _c_nat[0] then _c_nat[dst] = empty_n
+    _c_hashost[dst] = _c_hashost[src]
+    if _c_hashost[src] then _c_host[dst] = _c_host[src]
+    else if dst <= _c_host[0] then _c_host[dst] = empty_o
+    n = _c_acnt[src]
+    _c_acnt[dst] = n
+    do k = 1 to n
+      src_sub = attr_cid(src,k)
+      dst_sub = alloc_cell(_c_owner[dst])
+      call copy_cid(dst_sub,src_sub)
+      call _c_attrs.set(dst || ':' || k,dst_sub as .string)
+    end
+    return
+
+  set_cell_int: method = .void
+    arg cid = .int, v = .int
+    _c_ival[cid] = v; _c_uninit[cid] = 0
+    return
+  set_cell_float: method = .void
+    arg cid = .int, v = .float
+    _c_fval[cid] = v; _c_uninit[cid] = 0
+    return
+  set_cell_dec: method = .void
+    arg cid = .int, v = .string
+    _c_dval[cid] = v; _c_uninit[cid] = 0
+    return
+  set_cell_str: method = .void
+    arg cid = .int, v = .string
+    _c_sval[cid] = v; _c_uninit[cid] = 0
+    return
+  set_cell_bin: method = .void
+    arg cid = .int, v = .binary
+    _c_bval[cid] = v; _c_uninit[cid] = 0
+    return
+  set_cell_objuninit: method = .void
+    arg cid = .int, cls = .string
+    call reset_cell(cid)
+    _c_kind[cid] = 'obj'; _c_type[cid] = cls; _c_uninit[cid] = 1
+    return
+  set_cell_objinit: method = .void
+    arg cid = .int, cls = .string
+    _c_kind[cid] = 'obj'; _c_type[cid] = cls; _c_uninit[cid] = 0
+    return
+  set_cell_nat: method = .void
+    arg cid = .int, sc = .rxinvoke..scalar, wire = .string
+    call reset_cell(cid)
+    if sc.kind() == 'absent' then do
+      _c_kind[cid] = 'obj'; _c_type[cid] = wire; _c_uninit[cid] = 1
+      return
+    end
+    _c_kind[cid] = 'native'; _c_type[cid] = wire; _c_uninit[cid] = 0
+    _c_nat[cid] = sc; _c_hasnat[cid] = 1
+    return
+  set_cell_host: method = .void
+    arg cid = .int, h = .object, tag = .string
+    call reset_cell(cid)
+    _c_kind[cid] = 'host'; _c_type[cid] = tag; _c_uninit[cid] = 0
+    _c_host[cid] = h; _c_hashost[cid] = 1
+    return
+  set_cell_ref: method = .void
+    arg cid = .int, tgt_cid = .int, fid = .int
+    call reset_cell(cid)
+    _c_kind[cid] = 'ref'; _c_uninit[cid] = 0
+    _c_ref[cid] = tgt_cid; _c_refframe[cid] = fid
+    return
+
+  cell_to_value: method = .llirexecute..value
+    arg cid_in = .int, cat = .int
+    c = deref_cid(cid_in); snap = .int
+    select cat
+      when 2 then return encode_bool(_c_ival[c] <> 0)
+      when 3 then return encode_int(_c_ival[c])
+      when 4 then return encode_text(_c_sval[c])
+      when 5 then return encode_float(_c_fval[c])
+      when 6 then return encode_dec(_c_dval[c])
+      when 7 then return encode_bin(_c_bval[c])
+      otherwise do
+        snap = alloc_cell(0)
+        call copy_cid(snap,c)
+        return encode_obj_cid(snap)
+      end
+    end
+
+  value_to_cell: method = .void
+    arg v = .llirexecute..value, cat = .int, dst_in = .int
+    dst = deref_cid(dst_in); src_cid = .int
+    select cat
+      when 2 then call set_cell_int(dst,decode_bool(v))
+      when 3 then call set_cell_int(dst,decode_int(v))
+      when 4 then call set_cell_str(dst,decode_text(v))
+      when 5 then call set_cell_float(dst,decode_float(v))
+      when 6 then call set_cell_dec(dst,decode_dec(v))
+      when 7 then call set_cell_bin(dst,decode_bin(v))
+      otherwise do
+        src_cid = decode_obj_cid(v)
+        if src_cid > 0 then call copy_cid(dst,src_cid)
+        else call reset_cell(dst)
+      end
+    end
+    return
+
+  load_binary_constants: method = .void
+    iru = dereference _ir
+    meta = iru.metadata(); posline = 1; n = length(meta); nl = .int; line = .string
+    cname = .string; eqp = .int; hexpart = .string
+    do while posline <= n
+      nl = pos('0a'x,meta,posline)
+      if nl = 0 then nl = n + 1
+      line = strip(substr(meta,posline,nl-posline))
+      posline = nl + 1
+      if left(line,7) == '.const ' then do
+        eqp = pos('=',line)
+        if eqp > 8 then do
+          cname = strip(substr(line,8,eqp-8))
+          hexpart = strip(substr(line,eqp+1))
+          if left(hexpart,2) == '0x' | left(hexpart,2) == '0X' then do
+            call _bin_consts.set(cname,substr(hexpart,3))
+          end
+        end
+      end
+    end
+    return
+
+  init_slot_default: method = .void
+    arg cid = .int, t = .string
+    u = dereference _front
+    lowb = 1; elems = 0; sub = .string
+    if t == '.string' then call set_cell_str(cid,'')
+    else if t == '.int' | t == '.boolean' then call set_cell_int(cid,0)
+    else if t == '.float' then call set_cell_float(cid,0.0)
+    else if t == '.decimal' then call set_cell_dec(cid,'nan')
+    else if t == '.binary' then call set_cell_bin(cid,''x as .binary)
+    else if left(t,10) == 'reference ' then call reset_cell(cid)
+    else if u.isarray(t) then do
+      call reset_cell(cid)
+      sub = u.peeldim(t,lowb,elems)
+      if elems > 0 then call resize_cell_attrs(cid,elems)
+    end
+    else if t == '.object' then call set_cell_objuninit(cid,'object')
+    else call set_cell_objuninit(cid,u.classid(t))
+    return
+
+  frameenter: method = .void
+    arg functionId = .int, depth = .int
+    iru = dereference _ir; led = dereference _ledger
+    first_s = _fn_first_slot[functionId]; cnt_s = _fn_slot_cnt[functionId]
+    base = 0; s = .int; idx = .int; cid = .int; bor = .int; ros = .int
+    pc = .pending_call; has_pc = _has_pending; dgts = .int; fuz = .int; frm = .int; std = .int
+    fbytes = (cnt_s + 4) * 96; tid = .int
+    if has_pc then do; pc = _pending; _has_pending = 0; end
+    else pc = .pending_call(0)
+
+    tid = led.reserve(fbytes,'g.frame')
+    if tid = 0 then assembler signal 'FAILURE','LL_RESOURCE_LIMIT: dynamic frame slot ledger exhausted'
+
+    _depth = depth
+    _next_serial = _next_serial + 1
+    _frame_fn[depth] = functionId
+    _frame_serial[depth] = _next_serial
+    _frame_res[depth] = tid
+    call _live_frames.set(_next_serial as .string,'1')
+
+    if depth > 1 then base = _frame_slot_base[depth-1] + _fn_slot_cnt[_frame_fn[depth-1]]
+    _frame_slot_base[depth] = base
+
+    if depth = 1 & \has_pc & iru.fnarity(functionId) >= 1 then do
+      if _cli_cid <= 0 then _cli_cid = make_cliargs_cell()
+      pc = .pending_call(1)
+      call pc.setcell(1,_cli_cid)
+      call pc.setarg(1,_cli_cid,1)
+      has_pc = 1
+    end
+    _frame_args[depth] = pc as .object
+
+    do idx = 1 to cnt_s
+      s = _fn_slots_flat[first_s + idx - 1]
+      bor = iru.slotborrow(s)
+      ros = iru.slotroshare(s)
+      cid = alloc_cell(_next_serial)
+      call init_slot_default(cid,iru.slottype(s))
+      if bor > 0 & has_pc & pc.hascell(bor) then do
+        _c_link[cid] = pc.cellid(bor)
+        _c_flags[cid] = 256
+      end
+      else if bor > 0 then do
+        if has_pc & pc.argpres(bor) then do
+          call copy_cid(cid,pc.argcid(bor))
+          _c_flags[cid] = 256
+        end
+        else _c_flags[cid] = 512
+      end
+      else if ros > 0 & has_pc & pc.hascell(ros) then do
+        _c_link[cid] = pc.cellid(ros)
+        _c_flags[cid] = 256
+      end
+      else if ros > 0 & has_pc & pc.argpres(ros) then do
+        call copy_cid(cid,pc.argcid(ros))
+        _c_flags[cid] = 256
+      end
+      _frame_slot_cids[base + idx] = cid
+    end
+
+    dgts = iru.fndigits(functionId)
+    fuz = iru.fnfuzz(functionId)
+    frm = iru.fnnotation(functionId)
+    std = iru.fnstandard(functionId)
+    if dgts <= 0 then dgts = 18
+    if fuz < 0 then fuz = 0
+    if frm <= 0 then frm = 1
+    if std <= 0 then std = iru.defaultstandard()
+    _frame_dgts[depth] = dgts
+    _frame_fuz[depth] = fuz
+    _frame_frm[depth] = frm
+    _frame_std[depth] = std
+    if depth > 1 then _frame_sig_base[depth] = _frame_sig_top[depth - 1]
+    else _frame_sig_base[depth] = 0
+    _frame_sig_top[depth] = _frame_sig_base[depth]
+    return
+
+  frameleave: method = .void
+    arg functionId = .int, depth = .int, reason = .string
+    led = dereference _ledger
+    fid = _frame_serial[depth]; base = _frame_slot_base[depth]
+    cnt_s = _fn_slot_cnt[functionId]; idx = .int; empty = .object
+    call _live_frames.set(fid as .string,'')
+    do idx = 1 to cnt_s
+      _frame_slot_cids[base + idx] = 0
+    end
+    _frame_args[depth] = empty
+    if _frame_res[depth] > 0 then do
+      call led.release(_frame_res[depth])
+      _frame_res[depth] = 0
+    end
+    _frame_sig_top[depth] = _frame_sig_base[depth]
+    if _depth >= depth then _depth = depth - 1
+    return
+
+  make_cliargs_cell: method = .int
+    cid = .int; idx = .int
+    if _cli_cid > 0 then return _cli_cid
+    cid = alloc_cell(0)
+    call resize_cell_attrs(cid,_cliargs[0])
+    do idx = 1 to _cliargs[0]
+      call set_cell_str(attr_cid(cid,idx),_cliargs[idx])
+    end
+    _cli_cid = cid
+    return cid
+
+  cleanup: method = .void
+    arg reason = .string
+    if _cleaned then return
+    _cleaned = 1
+    assembler setattrs _ext_binds,0
+    assembler setattrs _c_nat,0
+    assembler setattrs _c_host,0
+    assembler setattrs _addr_plans,0
+    return
+
+  slot_cid: method = .int
+    arg s = .int
+    idx = _slot_local_idx[s]
+    return _frame_slot_cids[_frame_slot_base[_depth] + idx]
+
+  resolve_term_cid: method = .int
+    arg term = .string
+    pre = left(term,2); ch = left(term,1); num = .int; pc = .pending_call; cid = .int
+    if pre == '%s' | pre == '%e' then return slot_cid(substr(term,3) as .int)
+    if ch == 'g' then do
+      num = substr(term,2) as .int
+      return _global_cids[num + 1]
+    end
+    if ch == 'a' then do
+      num = substr(term,2) as .int
+      pc = _frame_args[_depth] as .pending_call
+      if num = 0 then do
+        cid = alloc_cell(_frame_serial[_depth])
+        if pc.totalargs() > 0 then call set_cell_int(cid,pc.totalargs())
+        else if _depth = 1 & _cliargs[0] > 0 then call set_cell_int(cid,1)
+        else call set_cell_int(cid,0)
+        return cid
+      end
+      if pc.hascell(num) then return pc.cellid(num)
+      if pc.argpres(num) then return pc.argcid(num)
+      cid = alloc_cell(_frame_serial[_depth])
+      _c_flags[cid] = 512
+      return cid
+    end
+    return alloc_cell(0)
+
+  ref_is_valid: method = .int
+    arg cid = .int
+    tgt = _c_ref[cid]; rf = _c_refframe[cid]
+    if tgt <= 0 | _c_owner[tgt] < 0 | rf < 0 then return 0
+    if rf = 0 then return 1
+    return _live_frames.get(rf as .string) == '1'
+
+  flush_redir_buf: method = .void
+    arg box = .redir_box, out_s = .string, expose out_a = .string[]
+    tcid = deref_cid(box.targetcid()); kd = box.kind(); n = .int; i = .int
+    if tcid <= 0 then return
+    if kd == 'out_str' then do
+      call set_cell_str(tcid,out_s)
+    end
+    else if kd == 'out_arr' then do
+      n = out_a[0]
+      call resize_cell_attrs(tcid,n)
+      do i = 1 to n
+        call set_cell_str(attr_cid(tcid,i),out_a[i])
+      end
+    end
+    return
+
+  /* Lazily load external .rxbin modules and resolve an external callable via rxinvoke. */
+  resolve_external_binding: method = .int
+    arg p = .int, expose err = .string
+    u = dereference _front
+    sym = u.symbol(p); key = lower(sym); hit = .string
+    ident = lower(u.identity(p)); ns = ''; dotp = pos('.',ident)
+    first = 1; last = .int; dir = .string
+    ignored = .int; names = .string[]; kinds = .int[]; owners = .string[]
+    results = .string[]; args = .string[]; provs = .string[]
+    role = .string; kd = 0; ow = ''; nm = sym; b = .rxinvoke..binding; idx = .int
+    cat = .rxinvoke..catalogue; ok = 0
+    err = ''
+    hit = _ext_map.get(key)
+    if hit \== '' then return hit as .int
+    if dotp > 1 then ns = left(ident,dotp-1)
+
+    do while first <= length(_artifacts)
+      last = pos(';',_artifacts,first)
+      if last = 0 then last = length(_artifacts) + 1
+      dir = substr(_artifacts,first,last-first); first = last + 1
+      if dir == '' | \rxfs..isdir(dir) then iterate
+      ignored = ensure_module_loaded(dir || '/library.rxbin')
+      if ns == 'data' | ns == 'concurrency' then do
+        ignored = ensure_module_loaded(dir || '/classlib.rxbin')
+      end
+      else if ns == 'rxunicode' | ns == 'rxfnsg' then do
+        ignored = ensure_module_loaded(dir || '/classlib.rxbin')
+        ignored = ensure_module_loaded(dir || '/rxunicode-core.rxbin')
+        ignored = ensure_module_loaded(dir || '/rxfnsg.rxbin')
+      end
+      else if ns == 'rxfnsc' then do
+        ignored = ensure_module_loaded(dir || '/rxfnsc.rxbin')
+      end
+      else if ns == 'rexxscript' then do
+        ignored = ensure_module_loaded(dir || '/rxfnsc.rxbin')
+        ignored = ensure_module_loaded(dir || '/rexxscript.rxbin')
+      end
+      else if ns \== '' & ns \== 'rxfnsb' & ns \== '_rxsysb' then do
+        ignored = ensure_module_loaded(dir || '/' || ns || '.rxbin')
+      end
+    end
+
+    role = u.role(p)
+    if role == 'method' then do
+      kd = 1; ow = u.classid(u.owner(p)); nm = u.name(p)
+    end
+    else if role == 'factory' then do
+      kd = 2; ow = u.classid(u.owner(p)); nm = u.name(p)
+    end
+    else do
+      kd = 0; ow = ''; nm = u.identity(p)
+    end
+    names[1] = nm; kinds[1] = kd; owners[1] = ow
+    results[1] = u.wireresult(p); args[1] = u.arguments(p); provs[1] = u.provider(p)
+    do
+      cat = rxinvoke..member_catalogue(names,kinds,owners,results,args,provs)
+      b = .rxinvoke..binding(cat,1)
+      ok = 1
+    on signal as bind_err
+      err = bind_err.message()
+      ok = 0
+    end
+    if \ok then return 0
+    idx = _ext_binds[0] + 1
+    _ext_binds[idx] = b
+    _ext_res[idx] = u.result(p)
+    _ext_kind[idx] = kd
+    call _ext_map.set(key,idx as .string)
+    return idx
+
+  cell_to_rxscalar: method = .rxinvoke..scalar
+    arg cid_in = .int, t = .string
+    u = dereference _front
+    c = deref_cid(cid_in); at = u.actualtype(t)
+    arr = .rxinvoke..scalar; n = .int; i = .int; sub_t = .string; lowb = 1; elems = 0
+    if u.isarray(at) then do
+      n = _c_acnt[c]
+      sub_t = u.peeldim(at,lowb,elems)
+      arr = rxinvoke..array(u.wiretype_of(at),n)
+      do i = 1 to n
+        call arr.arrayset(i,cell_to_rxscalar(attr_cid(c,i),sub_t))
+      end
+      return arr
+    end
+    select at
+      when '.int' then return rxinvoke..integer(_c_ival[c])
+      when '.boolean' then return rxinvoke..boolean(_c_ival[c] <> 0)
+      when '.float' then return rxinvoke..floating(_c_fval[c])
+      when '.decimal' then return rxinvoke..decimal(_c_dval[c] as .decimal)
+      when '.string' then return rxinvoke..text(_c_sval[c])
+      when '.binary' then return rxinvoke..binary(_c_bval[c])
+      otherwise do
+        if _c_hasnat[c] then return _c_nat[c]
+        return rxinvoke..absent()
+      end
+    end
+
+  rxscalar_to_cell: method = .void
+    arg sc = .rxinvoke..scalar, t = .string, dst_in = .int
+    u = dereference _front
+    dst = deref_cid(dst_in); at = u.actualtype(t); kd = sc.kind()
+    n = .int; i = .int; sub_t = .string; lowb = 1; elems = 0
+    if kd == 'array' | u.isarray(at) then do
+      n = sc.arraylen()
+      sub_t = u.peeldim(at,lowb,elems)
+      call resize_cell_attrs(dst,n)
+      do i = 1 to n
+        call rxscalar_to_cell(sc.arrayget(i),sub_t,attr_cid(dst,i))
+      end
+      return
+    end
+    select kd
+      when 'int' then call set_cell_int(dst,sc.asint())
+      when 'boolean' then do
+        if sc.asboolean() then call set_cell_int(dst,1)
+        else call set_cell_int(dst,0)
+      end
+      when 'float' then call set_cell_float(dst,sc.asfloat())
+      when 'decimal' then call set_cell_dec(dst,sc.asdecimal() as .string)
+      when 'string' then call set_cell_str(dst,sc.astext())
+      when 'binary' then call set_cell_bin(dst,sc.asbinary())
+      when 'nominal' then call set_cell_nat(dst,sc,u.wiretype_of(at))
+      otherwise call set_cell_objuninit(dst,u.classid(at))
+    end
+    return
+
+  raise_fail: method = .llirexecute..outcome
+    arg sig_name = .string, sig_msg = .string, origin = 0
+    uname = upper(strip(sig_name))
+    if uname == '' then uname = 'ERROR'
+    if _sig_ignored.get(uname) == '1' then return .llirexecute..outcome('normal')
+    return .llirexecute..outcome('failure',uname,sig_msg,''x as .binary,origin)
+
+  handle_rxsysb: method = .llirexecute..outcome
+    arg target = .string, site = .int, request = .llirexecute..request
+    iru = dereference _ir
+    first = iru.sitefirst(site); cnt = iru.sitecount(site)
+    ans = .llirexecute..outcome('normal'); outc = alloc_cell(_frame_serial[_depth])
+    in_idx = 0; c1 = .int; c2 = .int; c3 = .int; c4 = .int; c5 = .int
+    sa = .string[]; k = .int; rbox = .redir_box
+    r_in = ._rxsysb..addressredirect; r_out = ._rxsysb..addressredirect; r_err = ._rxsysb..addressredirect
+    b_in = .redir_box; b_out = .redir_box; b_err = .redir_box
+    has_bin = 0; has_bout = 0; has_berr = 0
+    out_s = ''; out_a = .string[]; err_s = ''; err_a = .string[]
+    aplan = .addr_plan; plan_id = 0; stem_ifaces = ._rxsysb..addressstem[]
+    env_s = ''; cmd_s = ''; req_obj = ._rxsysb..addressrequest; resp_obj = ._rxsysb..addressresponse
+    stem_obj = ._rxsysb..standardaddressstem; stem_iface = ._rxsysb..addressstem; bind_obj = ._rxsysb..addressbinding
+    vnames = .string[]; vcids = .int[]; vc = .int; tmp_s = .string; rc_v = 0
+    term = .string; pair_idx = 0; args_c = .int[]
+
+    do k = 1 to cnt
+      term = iru.part(first + k - 1)
+      if term == '%v' | term == '%o' then do
+        in_idx = in_idx + 1
+        vc = alloc_cell(_frame_serial[_depth])
+        call value_to_cell(request.at(in_idx),iru.category_of_val(request.at(in_idx).type()),vc)
+        args_c[k] = vc
+      end
+      else if left(term,2) == '%s' | left(term,2) == '%e' then do
+        args_c[k] = resolve_term_cid(term)
+      end
+      else do
+        vc = alloc_cell(_frame_serial[_depth])
+        _c_flags[vc] = 512
+        args_c[k] = vc
+      end
+    end
+
+    select target
+      when '_rxsysb._noredir' then do
+        rbox = .redir_box('none','',sa,0)
+        call set_cell_host(outc,rbox as .object,'_rxsysb.addressredirect')
+        call ans.add(cell_to_value(outc,8))
+        return ans
+      end
+      when '_rxsysb._string2redir' then do
+        c1 = deref_cid(args_c[1])
+        rbox = .redir_box('in_str',_c_sval[c1],sa,0)
+        call set_cell_host(outc,rbox as .object,'_rxsysb.addressredirect')
+        call ans.add(cell_to_value(outc,8))
+        return ans
+      end
+      when '_rxsysb._array2redir' then do
+        c1 = deref_cid(args_c[1])
+        do k = 1 to _c_acnt[c1]
+          sa[k] = _c_sval[attr_cid(c1,k)]
+        end
+        rbox = .redir_box('in_arr','',sa,0)
+        call set_cell_host(outc,rbox as .object,'_rxsysb.addressredirect')
+        call ans.add(cell_to_value(outc,8))
+        return ans
+      end
+      when '_rxsysb._redir2string' then do
+        c1 = deref_cid(args_c[1])
+        if _c_ref[c1] > 0 then rbox = .redir_box('out_str','',sa,_c_ref[c1])
+        else rbox = .redir_box('out_str','',sa,c1)
+        call set_cell_host(outc,rbox as .object,'_rxsysb.addressredirect')
+        call ans.add(cell_to_value(outc,8))
+        return ans
+      end
+      when '_rxsysb._redir2array' then do
+        c1 = deref_cid(args_c[1])
+        if _c_ref[c1] > 0 then rbox = .redir_box('out_arr','',sa,_c_ref[c1])
+        else rbox = .redir_box('out_arr','',sa,c1)
+        call set_cell_host(outc,rbox as .object,'_rxsysb.addressredirect')
+        call ans.add(cell_to_value(outc,8))
+        return ans
+      end
+      when '_rxsysb._address' then do
+        c1 = deref_cid(args_c[1]); env_s = _c_sval[c1]
+        c2 = deref_cid(args_c[2]); cmd_s = _c_sval[c2]
+        c3 = deref_cid(args_c[3]); c4 = deref_cid(args_c[4]); c5 = deref_cid(args_c[5])
+        r_in = _rxsysb.._noredir()
+        if _c_hashost[c3] then do
+          b_in = _c_host[c3] as .redir_box
+          if b_in.kind() == 'in_str' then r_in = _rxsysb.._string2redir(b_in.srcs())
+          else if b_in.kind() == 'in_arr' then r_in = _rxsysb.._array2redir(b_in.srca())
+        end
+        r_out = _rxsysb.._noredir()
+        if _c_hashost[c4] then do
+          b_out = _c_host[c4] as .redir_box; has_bout = 1
+          if b_out.kind() == 'out_str' then r_out = _rxsysb.._redir2string(reference out_s)
+          else if b_out.kind() == 'out_arr' then r_out = _rxsysb.._redir2array(reference out_a)
+        end
+        r_err = _rxsysb.._noredir()
+        if _c_hashost[c5] then do
+          b_err = _c_host[c5] as .redir_box; has_berr = 1
+          if b_err.kind() == 'out_str' then r_err = _rxsysb.._redir2string(reference err_s)
+          else if b_err.kind() == 'out_arr' then r_err = _rxsysb.._redir2array(reference err_a)
+        end
+        req_obj = _rxsysb.._address_new_request(env_s,cmd_s,r_in,r_out,r_err)
+        k = 6
+        do while k + 1 <= cnt
+          pair_idx = pair_idx + 1
+          vnames[pair_idx] = _c_sval[deref_cid(args_c[k])]
+          vc = deref_cid(args_c[k+1])
+          vcids[pair_idx] = vc
+          call req_obj.add_binding('var',vnames[pair_idx],vnames[pair_idx],_c_sval[vc],'')
+          k = k + 2
+        end
+        resp_obj = _rxsysb.._address_dispatch_request(req_obj)
+        if has_bout then call flush_redir_buf(b_out,out_s,out_a)
+        if has_berr then call flush_redir_buf(b_err,err_s,err_a)
+        do k = 1 to pair_idx
+          vc = vcids[k]
+          tmp_s = _c_sval[vc]
+          call _rxsysb.._address_apply_response_var(resp_obj,vnames[k],tmp_s)
+          call set_cell_str(vc,tmp_s)
+        end
+        rc_v = resp_obj.get_rc()
+        call ans.add(encode_int(rc_v))
+        return ans
+      end
+      when '_rxsysb._address_new_request' then do
+        c1 = deref_cid(args_c[1]); env_s = _c_sval[c1]
+        c2 = deref_cid(args_c[2]); cmd_s = _c_sval[c2]
+        c3 = deref_cid(args_c[3]); c4 = deref_cid(args_c[4]); c5 = deref_cid(args_c[5])
+        if _c_hashost[c3] then do; b_in = _c_host[c3] as .redir_box; has_bin = 1; end
+        if _c_hashost[c4] then do; b_out = _c_host[c4] as .redir_box; has_bout = 1; end
+        if _c_hashost[c5] then do; b_err = _c_host[c5] as .redir_box; has_berr = 1; end
+        aplan = .addr_plan(env_s,cmd_s,has_bin,b_in,has_bout,b_out,has_berr,b_err)
+        plan_id = _addr_plans[0] + 1
+        _addr_plans[plan_id] = aplan as .object
+        call set_cell_int(outc,plan_id)
+        _c_kind[outc] = 'addr_plan'
+        call ans.add(cell_to_value(outc,8))
+        return ans
+      end
+      when '_rxsysb.standardaddressstem.§factory' then do
+        stem_obj = ._rxsysb..standardaddressstem()
+        call set_cell_host(outc,stem_obj as .object,'_rxsysb.standardaddressstem')
+        call ans.add(cell_to_value(outc,8))
+        return ans
+      end
+      when '_rxsysb.standardaddressstem.set' then do
+        c1 = deref_cid(args_c[1]); c2 = deref_cid(args_c[2]); c3 = deref_cid(args_c[3])
+        stem_obj = _c_host[c1] as ._rxsysb..standardaddressstem
+        call stem_obj.set(_c_sval[c2],_c_sval[c3])
+        _c_host[c1] = stem_obj as .object
+        return ans
+      end
+      when '_rxsysb.addressbinding.§factory' then do
+        bind_obj = ._rxsysb..addressbinding(_c_sval[deref_cid(args_c[1])],_c_sval[deref_cid(args_c[2])],_c_sval[deref_cid(args_c[3])],_c_sval[deref_cid(args_c[4])],_c_sval[deref_cid(args_c[5])])
+        call set_cell_host(outc,bind_obj as .object,'_rxsysb.addressbinding')
+        call ans.add(cell_to_value(outc,8))
+        return ans
+      end
+      when '_rxsysb.addressbinding.set_stem_ref' then do
+        c1 = deref_cid(args_c[1]); c2 = deref_cid(args_c[2])
+        call resize_cell_attrs(c1,1)
+        if _c_ref[c2] > 0 then call set_cell_int(attr_cid(c1,1),_c_ref[c2])
+        else call set_cell_int(attr_cid(c1,1),c2)
+        return ans
+      end
+      when '_rxsysb.addressrequest.add_binding_plan' then do
+        c1 = deref_cid(args_c[1]); c2 = deref_cid(args_c[2])
+        plan_id = _c_ival[c1]
+        aplan = _addr_plans[plan_id] as .addr_plan
+        bind_obj = _c_host[c2] as ._rxsysb..addressbinding
+        if _c_acnt[c2] >= 1 then do
+          vc = deref_cid(_c_ival[attr_cid(c2,1)])
+          call aplan.addstem(bind_obj.get_internal_name(),bind_obj.get_external_alias(),vc)
+        end
+        else call aplan.addvar(bind_obj)
+        _addr_plans[plan_id] = aplan as .object
+        return ans
+      end
+      when '_rxsysb._address_dispatch_request' then do
+        c1 = deref_cid(args_c[1])
+        plan_id = _c_ival[c1]
+        aplan = _addr_plans[plan_id] as .addr_plan
+        r_in = _rxsysb.._noredir()
+        if aplan.hasin() then do
+          b_in = aplan.bin()
+          if b_in.kind() == 'in_str' then r_in = _rxsysb.._string2redir(b_in.srcs())
+          else if b_in.kind() == 'in_arr' then r_in = _rxsysb.._array2redir(b_in.srca())
+        end
+        r_out = _rxsysb.._noredir()
+        if aplan.hasout() then do
+          b_out = aplan.bout(); has_bout = 1
+          if b_out.kind() == 'out_str' then r_out = _rxsysb.._redir2string(reference out_s)
+          else if b_out.kind() == 'out_arr' then r_out = _rxsysb.._redir2array(reference out_a)
+        end
+        r_err = _rxsysb.._noredir()
+        if aplan.haserr() then do
+          b_err = aplan.berr(); has_berr = 1
+          if b_err.kind() == 'out_str' then r_err = _rxsysb.._redir2string(reference err_s)
+          else if b_err.kind() == 'out_arr' then r_err = _rxsysb.._redir2array(reference err_a)
+        end
+        req_obj = _rxsysb.._address_new_request(aplan.env(),aplan.cmd(),r_in,r_out,r_err)
+        do k = 1 to aplan.nbinds()
+          if aplan.isstem(k) then do
+            vc = deref_cid(aplan.stemcid(k))
+            stem_obj = _c_host[vc] as ._rxsysb..standardaddressstem
+            stem_ifaces[k] = stem_obj as ._rxsysb..addressstem
+            call req_obj.add_stem_binding_plan(aplan.intname(k),aplan.extname(k),stem_ifaces[k])
+          end
+          else call req_obj.add_binding_plan(aplan.varbind(k))
+        end
+        resp_obj = _rxsysb.._address_dispatch_request(req_obj)
+        do k = 1 to aplan.nbinds()
+          if aplan.isstem(k) then do
+            vc = deref_cid(aplan.stemcid(k))
+            _c_host[vc] = stem_ifaces[k] as .object
+          end
+        end
+        if has_bout then call flush_redir_buf(b_out,out_s,out_a)
+        if has_berr then call flush_redir_buf(b_err,err_s,err_a)
+        call set_cell_host(outc,resp_obj as .object,'_rxsysb.addressresponse')
+        call ans.add(cell_to_value(outc,8))
+        return ans
+      end
+      when '_rxsysb._address_apply_response_var' then do
+        c1 = deref_cid(args_c[1]); c2 = deref_cid(args_c[2]); c3 = deref_cid(args_c[3])
+        resp_obj = _c_host[c1] as ._rxsysb..addressresponse
+        tmp_s = _c_sval[c3]
+        call _rxsysb.._address_apply_response_var(resp_obj,_c_sval[c2],tmp_s)
+        call set_cell_str(c3,tmp_s)
+        return ans
+      end
+      when '_rxsysb._address_apply_response_request_stem' then do
+        c1 = deref_cid(args_c[1]); c2 = deref_cid(args_c[2]); c3 = deref_cid(args_c[3]); c4 = deref_cid(args_c[4])
+        resp_obj = _c_host[c1] as ._rxsysb..addressresponse
+        plan_id = _c_ival[c2]
+        aplan = _addr_plans[plan_id] as .addr_plan
+        vc = deref_cid(aplan.stemcid(_c_ival[c3]))
+        stem_iface = _c_host[vc] as ._rxsysb..addressstem
+        call _rxsysb.._address_apply_response_stem(resp_obj,_c_sval[c4],stem_iface)
+        _c_host[vc] = stem_iface as .object
+        return ans
+      end
+      when '_rxsysb.addressrequest.get_binding_stem_value' then do
+        c1 = deref_cid(args_c[1]); c2 = deref_cid(args_c[2]); c3 = deref_cid(args_c[3])
+        plan_id = _c_ival[c1]
+        aplan = _addr_plans[plan_id] as .addr_plan
+        vc = deref_cid(aplan.stemcid(_c_ival[c2]))
+        stem_iface = _c_host[vc] as ._rxsysb..addressstem
+        call ans.add(encode_text(stem_iface.get(_c_sval[c3])))
+        return ans
+      end
+      when '_rxsysb.addressresponse.get_rc' then do
+        c1 = deref_cid(args_c[1])
+        resp_obj = _c_host[c1] as ._rxsysb..addressresponse
+        call ans.add(encode_int(resp_obj.get_rc()))
+        return ans
+      end
+      otherwise return raise_fail('FUNCTION_NOT_FOUND','Unsupported _rxsysb helper ' || target,request.origin())
+    end
+
+  execute_external_call: method = .llirexecute..outcome
+    arg target = .string, out_cat = .int, site = .int, request = .llirexecute..request
+    u = dereference _front; iru = dereference _ir
+    p = u.findsymbol(target); bidx = 0; berr = ''; inv = .rxinvoke..invocation
+    first = iru.sitefirst(site); cnt = iru.sitecount(site)
+    cells = .rxinvoke..scalar[]; pres = .int[]; term = .string
+    in_idx = 0; k = .int; shift = 0; ftype = .string; tmpc = .int
+    ans = .llirexecute..outcome('normal')
+    ev = .object; rsig = .runtime_signal
+    sec = 'c2a7'x; sec_len = length(sec); tclean = target
+
+    if left(tclean,sec_len) == sec then tclean = substr(tclean,sec_len+1)
+    if left(tclean,8) == '_rxsysb.' then return handle_rxsysb(tclean,site,request)
+    if tclean == '__rxtrace_reset_display_state' then return ans
+
+    if p <= 0 then return raise_fail('FUNCTION_NOT_FOUND','Unresolved external callable ' || target,request.origin())
+    bidx = resolve_external_binding(p,berr)
+    if bidx <= 0 then return raise_fail('FUNCTION_NOT_FOUND','Cannot bind external callable ' || target || ': ' || berr,request.origin())
+
+    if _ext_kind[bidx] = 1 then shift = 1
+    do k = 1 to cnt
+      term = iru.part(first + k - 1)
+      if shift & k = 1 then ftype = u.owner(p)
+      else if (k - shift) <= u.argc(p) then ftype = u.ptype(p,k - shift)
+      else ftype = u.ptype(p,u.argc(p))
+      if u.vararg(p) & (k - shift) >= u.argc(p) then ftype = u.arraybase(ftype)
+
+      if term == '-' then do
+        cells[k] = rxinvoke..absent()
+        pres[k] = 0
+      end
+      else if term == '%v' | term == '%o' then do
+        in_idx = in_idx + 1
+        tmpc = alloc_cell(_frame_serial[_depth])
+        call value_to_cell(request.at(in_idx),iru.category(ftype),tmpc)
+        cells[k] = cell_to_rxscalar(tmpc,ftype)
+        pres[k] = 1
+      end
+      else do
+        tmpc = deref_cid(resolve_term_cid(term))
+        if left(term,2) == '%e' & (_c_flags[tmpc] <and> 512) <> 0 then do
+          cells[k] = rxinvoke..absent()
+          pres[k] = 0
+        end
+        else do
+          cells[k] = cell_to_rxscalar(tmpc,ftype)
+          pres[k] = 1
+        end
+      end
+    end
+
+    inv = rxinvoke..prepare(_ext_binds[bidx],cells,pres,cnt,16777216)
+    if inv.state() \== 'sealed' then do
+      call inv.discard()
+      return raise_fail('INVALID_ARGUMENTS','Failed to seal external call to ' || target,request.origin())
+    end
+    call rxinvoke..invoke(inv)
+    if inv.state() == 'failed' then do
+      ev = inv.event()
+      call inv.discard()
+      if ev is .runtime_signal then do
+        rsig = ev as .runtime_signal
+        return raise_fail(rsig.name(),rsig.message(),request.origin())
+      end
+      return raise_fail('ERROR','External call failed: ' || target,request.origin())
+    end
+    if inv.state() \== 'complete' then do
+      call inv.discard()
+      return raise_fail('ERROR','Incomplete external call: ' || target,request.origin())
+    end
+
+    do k = 1 to cnt
+      term = iru.part(first + k - 1)
+      if (left(term,2) == '%s' | left(term,2) == '%e') & pres[k] then do
+        if shift & k = 1 then ftype = u.owner(p)
+        else if (k - shift) <= u.argc(p) then do
+          if \u.exposed(p,k - shift) then iterate
+          ftype = u.ptype(p,k - shift)
+        end
+        else iterate
+        tmpc = deref_cid(resolve_term_cid(term))
+        call rxscalar_to_cell(inv.argument(k),ftype,tmpc)
+      end
+    end
+
+    if out_cat > 1 then do
+      tmpc = alloc_cell(_frame_serial[_depth])
+      call rxscalar_to_cell(inv.result(),_ext_res[bidx],tmpc)
+      call ans.add(cell_to_value(tmpc,out_cat))
+    end
+    call inv.discard()
+    return ans
+
+  request_out_t: method = .string
+    arg out_cat = .int
+    if out_cat = 2 then return 'core.boolean'
+    return 'g.integer'
+
+  execute_op: method = .llirexecute..outcome
+    arg mnem = .string, out_cat = .int, request = .llirexecute..request
+    u = dereference _front
+    ans = .llirexecute..outcome('normal')
+    ia = 0; ib = 0; fa = 0.0; fb = 0.0; sa = ''; sb = ''
+    ba = .binary; oa = 0; ob = 0
+    dgts = _frame_dgts[_depth]; fuz = _frame_fuz[_depth]; frm = _frame_frm[_depth]
+    dres = .string; cmp = 0; tmpb = .binary
+
+    select mnem
+      when 'iadd' then do; call ans.add(encode_int(decode_int(request.at(1)) + decode_int(request.at(2)))); return ans; end
+      when 'isub' then do; call ans.add(encode_int(decode_int(request.at(1)) - decode_int(request.at(2)))); return ans; end
+      when 'imult' then do; call ans.add(encode_int(decode_int(request.at(1)) * decode_int(request.at(2)))); return ans; end
+      when 'idiv' then do
+        ib = decode_int(request.at(2))
+        if ib = 0 then return raise_fail('DIVISION_BY_ZERO','Integer division by zero',request.origin())
+        call ans.add(encode_int(decode_int(request.at(1)) <idiv> ib)); return ans
+      end
+      when 'irem', 'imod' then do
+        ib = decode_int(request.at(2))
+        if ib = 0 then return raise_fail('DIVISION_BY_ZERO','Integer remainder by zero',request.origin())
+        call ans.add(encode_int(decode_int(request.at(1)) <mod> ib)); return ans
+      end
+      when 'ipow' then do; call ans.add(encode_int(decode_int(request.at(1)) ** decode_int(request.at(2)))); return ans; end
+      when 'ineg' then do; call ans.add(encode_int(-decode_int(request.at(1)))); return ans; end
+      when 'iabs' then do
+        ia = decode_int(request.at(1))
+        if ia < 0 then ia = -ia
+        call ans.add(encode_int(ia)); return ans
+      end
+      when 'iand' then do; call ans.add(encode_int(decode_int(request.at(1)) <and> decode_int(request.at(2)))); return ans; end
+      when 'ior' then do; call ans.add(encode_int(decode_int(request.at(1)) <or> decode_int(request.at(2)))); return ans; end
+      when 'ixor' then do; call ans.add(encode_int(decode_int(request.at(1)) <xor> decode_int(request.at(2)))); return ans; end
+      when 'inot' then do; call ans.add(encode_int(<not> decode_int(request.at(1)))); return ans; end
+      when 'ishl' then do; call ans.add(encode_int(decode_int(request.at(1)) <shl> decode_int(request.at(2)))); return ans; end
+      when 'ishr' then do; call ans.add(encode_int(decode_int(request.at(1)) <shr> decode_int(request.at(2)))); return ans; end
+      when 'ieq' then do; call ans.add(encode_int(decode_int(request.at(1)) = decode_int(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'ine' then do; call ans.add(encode_int(decode_int(request.at(1)) <> decode_int(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'ilt' then do; call ans.add(encode_int(decode_int(request.at(1)) < decode_int(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'ilte' then do; call ans.add(encode_int(decode_int(request.at(1)) <= decode_int(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'igt' then do; call ans.add(encode_int(decode_int(request.at(1)) > decode_int(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'igte' then do; call ans.add(encode_int(decode_int(request.at(1)) >= decode_int(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'and' then do; call ans.add(encode_int((decode_int(request.at(1)) <> 0) & (decode_int(request.at(2)) <> 0),request_out_t(out_cat))); return ans; end
+      when 'or' then do; call ans.add(encode_int((decode_int(request.at(1)) <> 0) | (decode_int(request.at(2)) <> 0),request_out_t(out_cat))); return ans; end
+      when 'not' then do; call ans.add(encode_int(decode_int(request.at(1)) = 0,request_out_t(out_cat))); return ans; end
+
+      when 'fadd' then do; call ans.add(encode_float(decode_float(request.at(1)) + decode_float(request.at(2)))); return ans; end
+      when 'fsub' then do; call ans.add(encode_float(decode_float(request.at(1)) - decode_float(request.at(2)))); return ans; end
+      when 'fmult' then do; call ans.add(encode_float(decode_float(request.at(1)) * decode_float(request.at(2)))); return ans; end
+      when 'fdiv' then do
+        fb = decode_float(request.at(2))
+        if fb = 0.0 then return raise_fail('DIVISION_BY_ZERO','Float division by zero',request.origin())
+        call ans.add(encode_float(decode_float(request.at(1)) / fb)); return ans
+      end
+      when 'fidiv' then do
+        fb = decode_float(request.at(2))
+        if fb = 0.0 then return raise_fail('DIVISION_BY_ZERO','Float division by zero',request.origin())
+        call ans.add(encode_float((decode_float(request.at(1)) <idiv> fb) as .float)); return ans
+      end
+      when 'fmod' then do
+        fb = decode_float(request.at(2))
+        if fb = 0.0 then return raise_fail('DIVISION_BY_ZERO','Float remainder by zero',request.origin())
+        call ans.add(encode_float(decode_float(request.at(1)) // fb)); return ans
+      end
+      when 'fpow' then do; call ans.add(encode_float(decode_float(request.at(1)) ** decode_float(request.at(2)))); return ans; end
+      when 'fneg' then do; call ans.add(encode_float(-decode_float(request.at(1)))); return ans; end
+      when 'fabs' then do
+        fa = decode_float(request.at(1))
+        if fa < 0.0 then fa = -fa
+        call ans.add(encode_float(fa)); return ans
+      end
+      when 'feq' then do; call ans.add(encode_int(decode_float(request.at(1)) = decode_float(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'fne' then do; call ans.add(encode_int(decode_float(request.at(1)) <> decode_float(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'flt' then do; call ans.add(encode_int(decode_float(request.at(1)) < decode_float(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'flte' then do; call ans.add(encode_int(decode_float(request.at(1)) <= decode_float(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'fgt' then do; call ans.add(encode_int(decode_float(request.at(1)) > decode_float(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'fgte' then do; call ans.add(encode_int(decode_float(request.at(1)) >= decode_float(request.at(2)),request_out_t(out_cat))); return ans; end
+
+      when 'dadd','dsub','dmult','ddiv','didiv','dmod','dpow','dneg','dabs','deq','dne','dlt','dlte','dgt','dgte' then do
+        sa = decode_dec(request.at(1))
+        sb = '0'
+        if request.size() >= 2 then sb = decode_dec(request.at(2))
+        dres = eval_decimal_op(mnem,sa,sb,dgts,fuz,frm)
+        if out_cat = 2 | out_cat = 3 then call ans.add(encode_int(dres as .int,request_out_t(out_cat)))
+        else call ans.add(encode_dec(dres))
+        return ans
+      end
+
+      when 'concat', 'sappend' then do; call ans.add(encode_text(decode_text(request.at(1)) || decode_text(request.at(2)))); return ans; end
+      when 'sconcat' then do; call ans.add(encode_text(decode_text(request.at(1)) || ' ' || decode_text(request.at(2)))); return ans; end
+      when 'seq' then do; call ans.add(encode_int(decode_text(request.at(1)) == decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'sne' then do; call ans.add(encode_int(decode_text(request.at(1)) \== decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'slt' then do; call ans.add(encode_int(decode_text(request.at(1)) << decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'slte' then do; call ans.add(encode_int(decode_text(request.at(1)) <<= decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'sgt' then do; call ans.add(encode_int(decode_text(request.at(1)) >> decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'sgte' then do; call ans.add(encode_int(decode_text(request.at(1)) >>= decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'req' then do; call ans.add(encode_int(decode_text(request.at(1)) = decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'rne' then do; call ans.add(encode_int(decode_text(request.at(1)) <> decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'rlt' then do; call ans.add(encode_int(decode_text(request.at(1)) < decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'rlte' then do; call ans.add(encode_int(decode_text(request.at(1)) <= decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'rgt' then do; call ans.add(encode_int(decode_text(request.at(1)) > decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'rgte' then do; call ans.add(encode_int(decode_text(request.at(1)) >= decode_text(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'bconcat' then do; call ans.add(encode_bin(decode_bin(request.at(1)) || decode_bin(request.at(2)))); return ans; end
+      when 'bineq' then do; call ans.add(encode_int(decode_bin(request.at(1)) = decode_bin(request.at(2)),request_out_t(out_cat))); return ans; end
+      when 'binne' then do; call ans.add(encode_int(decode_bin(request.at(1)) <> decode_bin(request.at(2)),request_out_t(out_cat))); return ans; end
+
+      when 'itos', 'btos' then do; call ans.add(encode_text(decode_int(request.at(1)) as .string)); return ans; end
+      when 'itof', 'btof' then do; call ans.add(encode_float(decode_int(request.at(1)) as .float)); return ans; end
+      when 'itod', 'btod' then do; call ans.add(encode_dec(decode_int(request.at(1)) as .string)); return ans; end
+      when 'itob', 'btoi' then do; call ans.add(encode_int(decode_int(request.at(1)) <> 0,request_out_t(out_cat))); return ans; end
+      when 'ftoi' then do; call ans.add(encode_int(decode_float(request.at(1)) as .int)); return ans; end
+      when 'ftos' then do; call ans.add(encode_text(decode_float(request.at(1)) as .string)); return ans; end
+      when 'ftod' then do; call ans.add(encode_dec(decode_float(request.at(1)) as .string)); return ans; end
+      when 'ftob' then do; call ans.add(encode_int(decode_float(request.at(1)) <> 0.0,request_out_t(out_cat))); return ans; end
+      when 'dtoi' then do; call ans.add(encode_int((decode_dec(request.at(1)) as .decimal) as .int)); return ans; end
+      when 'dtof' then do; call ans.add(encode_float((decode_dec(request.at(1)) as .decimal) as .float)); return ans; end
+      when 'dtos' then do; call ans.add(encode_text((decode_dec(request.at(1)) as .decimal) as .string)); return ans; end
+      when 'dtob' then do; call ans.add(encode_int((decode_dec(request.at(1)) as .decimal) <> 0d,request_out_t(out_cat))); return ans; end
+      when 'stoi' then do; call ans.add(encode_int(decode_text(request.at(1)) as .int)); return ans; end
+      when 'stof' then do; call ans.add(encode_float(decode_text(request.at(1)) as .float)); return ans; end
+      when 'stod' then do; call ans.add(encode_dec((decode_text(request.at(1)) as .decimal) as .string)); return ans; end
+      when 'stob' then do; call ans.add(encode_int((decode_text(request.at(1)) as .int) <> 0,request_out_t(out_cat))); return ans; end
+      when 'stobin' then do; call ans.add(encode_bin(decode_text(request.at(1)) as .binary)); return ans; end
+      when 'bintos' then do; call ans.add(encode_text(decode_bin(request.at(1)) as .string)); return ans; end
+
+      when 'blen' then do; call ans.add(encode_int(<blen>(decode_bin(request.at(1))))); return ans; end
+      when 'bslice' then do
+        ba = decode_bin(request.at(1)); ia = decode_int(request.at(2)); ib = decode_int(request.at(3))
+        if ib = 0 then tmpb = ''x as .binary
+        else tmpb = <at..binary>(ia,ib) ba
+        call ans.add(encode_bin(tmpb)); return ans
+      end
+      when 'bgetu8' then do; ba = decode_bin(request.at(1)); call ans.add(encode_int(<at..u8>(decode_int(request.at(2))) ba)); return ans; end
+      when 'bgets8', 'bgeti8' then do; ba = decode_bin(request.at(1)); call ans.add(encode_int(<at..i8>(decode_int(request.at(2))) ba)); return ans; end
+      when 'bgetu16' then do; ba = decode_bin(request.at(1)); call ans.add(encode_int(<at..u16>(decode_int(request.at(2))) ba)); return ans; end
+      when 'bgets16', 'bgeti16' then do; ba = decode_bin(request.at(1)); call ans.add(encode_int(<at..i16>(decode_int(request.at(2))) ba)); return ans; end
+      when 'bgetu32' then do; ba = decode_bin(request.at(1)); call ans.add(encode_int(<at..u32>(decode_int(request.at(2))) ba)); return ans; end
+      when 'bgets32', 'bgeti32' then do; ba = decode_bin(request.at(1)); call ans.add(encode_int(<at..i32>(decode_int(request.at(2))) ba)); return ans; end
+      when 'bgeti64', 'bgetu64' then do; ba = decode_bin(request.at(1)); call ans.add(encode_int(<at..i64>(decode_int(request.at(2))) ba)); return ans; end
+      when 'bgetf32' then do; ba = decode_bin(request.at(1)); call ans.add(encode_float(<at..f32>(decode_int(request.at(2))) ba)); return ans; end
+      when 'bgetf64' then do; ba = decode_bin(request.at(1)); call ans.add(encode_float(<at..f64>(decode_int(request.at(2))) ba)); return ans; end
+      when 'pgeti' then do
+        ba = decode_bin(request.at(1)); ia = decode_int(request.at(2))
+        if ia < 0 | ia >= (<blen>(ba) <idiv> 8) then return raise_fail('OUT_OF_RANGE','Packed int item index out of range',request.origin())
+        call ans.add(encode_int(<packed..int>(ia) ba)); return ans
+      end
+      when 'pgetf' then do
+        ba = decode_bin(request.at(1)); ia = decode_int(request.at(2))
+        if ia < 0 | ia >= (<blen>(ba) <idiv> 8) then return raise_fail('OUT_OF_RANGE','Packed float item index out of range',request.origin())
+        call ans.add(encode_float(<packed..float>(ia) ba)); return ans
+      end
+      when 'refvalid' then do
+        oa = decode_obj_cid(request.at(1))
+        cmp = 0
+        if oa > 0 then cmp = ref_is_valid(oa)
+        call ans.add(encode_int(cmp,request_out_t(out_cat))); return ans
+      end
+      when 'refsame' then do
+        oa = decode_obj_cid(request.at(1)); ob = decode_obj_cid(request.at(2))
+        if oa <= 0 | ob <= 0 | \ref_is_valid(oa) | \ref_is_valid(ob) then do
+          return raise_fail('REFERENCE_INVALID','Expired or null reference in <refsame>',request.origin())
+        end
+        cmp = (deref_cid(_c_ref[oa]) = deref_cid(_c_ref[ob]))
+        call ans.add(encode_int(cmp,request_out_t(out_cat))); return ans
+      end
+      when 'refcopy' then do
+        oa = decode_obj_cid(request.at(1))
+        if oa <= 0 | \ref_is_valid(oa) then do
+          return raise_fail('REFERENCE_INVALID','Cannot snapshot expired or null reference',request.origin())
+        end
+        call ans.add(cell_to_value(_c_ref[oa],out_cat)); return ans
+      end
+      when 'isinit' then do
+        if request.at(1).type() \== 'g.object' then cmp = 1
+        else do
+          oa = decode_obj_cid(request.at(1))
+          cmp = (oa > 0 & _c_uninit[oa] = 0)
+        end
+        call ans.add(encode_int(cmp,request_out_t(out_cat))); return ans
+      end
+      when 'typeof' then do
+        oa = decode_obj_cid(request.at(1))
+        if oa <= 0 | _c_uninit[oa] | _c_type[oa] == '' then call ans.add(encode_text('.object'))
+        else call ans.add(encode_text(u.wiretype_of(norm_class_type(_c_type[oa]))))
+        return ans
+      end
+      otherwise return raise_fail('UNKNOWN_INSTRUCTION','Unsupported Level G IR operator ' || mnem,request.origin())
+    end
+
+  norm_class_type: method = .string
+    arg t = .string
+    u = dereference _front
+    raw = strip(lower(t))
+    if raw == '' | raw == 'object' | raw == '.object' then return '.object'
+    if left(raw,1) \== '.' then do
+      if pos('.',raw) > 0 then raw = u.classref(raw)
+      else raw = '.' || raw
+    end
+    return u.actualtype(raw)
+
+  read_raw_int: method = .int
+    arg term = .string, expose in_idx = .int, request = .llirexecute..request
+    c = .int
+    if term == '%v' | term == '%o' then do
+      in_idx = in_idx + 1
+      return decode_int(request.at(in_idx))
+    end
+    if datatype(term,'W') then return term as .int
+    c = deref_cid(resolve_term_cid(term))
+    return _c_ival[c]
+
+  read_raw_str: method = .string
+    arg term = .string, expose in_idx = .int, request = .llirexecute..request
+    c = .int
+    if term == '%v' | term == '%o' then do
+      in_idx = in_idx + 1
+      return decode_text(request.at(in_idx))
+    end
+    if left(term,1) == '"' | left(term,1) == "'" then return unquote_rxas(term)
+    c = deref_cid(resolve_term_cid(term))
+    return _c_sval[c]
+
+  read_raw_bin: method = .binary
+    arg term = .string, expose in_idx = .int, request = .llirexecute..request
+    c = .int; hex = .string
+    if term == '%v' | term == '%o' then do
+      in_idx = in_idx + 1
+      return decode_bin(request.at(in_idx))
+    end
+    if left(term,2) == '%c' then do
+      hex = _bin_consts.get(substr(term,3))
+      return x2b(hex)
+    end
+    if left(term,2) == '0x' | left(term,2) == '0X' | left(term,1) == '"' | left(term,1) == "'" then do
+      return decode_quoted_bytes(term)
+    end
+    c = deref_cid(resolve_term_cid(term))
+    return _c_bval[c]
+
+  execute_raw: method = .llirexecute..outcome
+    arg mnem = .string, out_cat = .int, site = .int, request = .llirexecute..request
+    u = dereference _front; iru = dereference _ir
+    first = iru.sitefirst(site); cnt = iru.sitecount(site)
+    ans = .llirexecute..outcome('normal')
+    in_idx = 0; t1 = ''; t2 = ''; t3 = ''
+    c1 = 0; c2 = 0; outc = .int
+    iv1 = 0; iv2 = 0; iv3 = 0; fv = 0.0; sv1 = ''; sv2 = ''; bv1 = .binary; bv2 = .binary
+    desc = ''; pipe1 = .int; pipe2 = .int; mname = .string; cls_actual = .string
+    f = .int; found_f = 0; p = .int; bidx = 0; berr = ''
+    cur = .rxparse..cursor; rescount = 0; ev = 0; sl = 0
+
+    if cnt >= 1 then t1 = iru.part(first)
+    if cnt >= 2 then t2 = iru.part(first + 1)
+    if cnt >= 3 then t3 = iru.part(first + 2)
+
+    select mnem
+      when 'say' then do
+        say read_raw_str(t1,in_idx,request)
+        return ans
+      end
+      when 'exit' then do
+        if cnt >= 1 & t1 \== '' then iv1 = read_raw_int(t1,in_idx,request)
+        else iv1 = 0
+        return .llirexecute..outcome('transfer','EXIT',iv1 as .string,''x as .binary,request.origin())
+      end
+      when 'rxvers' then do
+        call ans.add(encode_text(version()))
+        return ans
+      end
+      when 'null' then do
+        if t1 == '%out' then do
+          if out_cat = 8 then do
+            outc = alloc_cell(_frame_serial[_depth])
+            call ans.add(encode_obj_cid(outc))
+          end
+          else if out_cat = 7 then call ans.add(encode_bin(''x as .binary))
+          else if out_cat = 4 then call ans.add(encode_text(''))
+          else call ans.add(encode_int(0,request_out_t(out_cat)))
+        end
+        else do
+          c1 = deref_cid(resolve_term_cid(t1))
+          call reset_cell(c1)
+        end
+        return ans
+      end
+      when 'objuninit' then do
+        sv1 = read_raw_str(t2,in_idx,request)
+        outc = alloc_cell(_frame_serial[_depth])
+        call set_cell_objuninit(outc,sv1)
+        call ans.add(encode_obj_cid(outc))
+        return ans
+      end
+      when 'objtype' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        sv1 = read_raw_str(t2,in_idx,request)
+        call set_cell_objinit(c1,sv1)
+        return ans
+      end
+      when 'checkinit' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        if _c_uninit[c1] then return raise_fail('OBJECT_NOT_INITIALIZED','Object receiver is uninitialized',request.origin())
+        return ans
+      end
+      when 'checktype' then do
+        if t1 == '%v' | t1 == '%o' then do; in_idx = in_idx + 1; c1 = decode_obj_cid(request.at(in_idx)); end
+        else c1 = deref_cid(resolve_term_cid(t1))
+        sv1 = read_raw_str(t2,in_idx,request)
+        if c1 > 0 & \_c_uninit[c1] & sv1 \== 'object' & sv1 \== '.object' then do
+          cls_actual = norm_class_type(_c_type[c1])
+          sv2 = norm_class_type(sv1)
+          if cls_actual \== sv2 & \u.implements(cls_actual,sv2) then do
+            return raise_fail('INVALID_ARGUMENTS','Object of type ' || cls_actual || ' cannot be cast to ' || sv1,request.origin())
+          end
+        end
+        return ans
+      end
+      when 'istype' then do
+        if t2 == '%v' | t2 == '%o' then do; in_idx = in_idx + 1; c1 = decode_obj_cid(request.at(in_idx)); end
+        else c1 = deref_cid(resolve_term_cid(t2))
+        sv1 = read_raw_str(t3,in_idx,request)
+        if c1 <= 0 | _c_uninit[c1] then iv1 = 0
+        else if sv1 == 'object' | sv1 == '.object' then iv1 = 1
+        else do
+          cls_actual = norm_class_type(_c_type[c1])
+          sv2 = norm_class_type(sv1)
+          iv1 = (cls_actual == sv2 | u.implements(cls_actual,sv2))
+        end
+        call ans.add(encode_int(iv1,request_out_t(out_cat)))
+        return ans
+      end
+      when 'resolvemethod' then do
+        c1 = deref_cid(resolve_term_cid(t2))
+        desc = read_raw_str(t3,in_idx,request)
+        if _c_uninit[c1] then return raise_fail('OBJECT_NOT_INITIALIZED','Cannot invoke method on uninitialized object',request.origin())
+        if desc == 'rxsig1|name|.string|' & _c_type[c1] == 'runtime_signal' then do
+          call ans.add(encode_int(-900001)); return ans
+        end
+        if desc == 'rxsig1|message|.string|' & _c_type[c1] == 'runtime_signal' then do
+          call ans.add(encode_int(-900002)); return ans
+        end
+        if desc == 'rxsig1|code|.int|' & _c_type[c1] == 'runtime_signal' then do
+          call ans.add(encode_int(-900003)); return ans
+        end
+        pipe1 = pos('|',desc)
+        pipe2 = pos('|',desc,pipe1 + 1)
+        mname = substr(desc,pipe1 + 1,pipe2 - pipe1 - 1)
+        cls_actual = norm_class_type(_c_type[c1])
+        p = u.resolve(mname,cls_actual)
+        if p <= 0 then return raise_fail('FUNCTION_NOT_FOUND','Method ' || mname || ' not found on ' || cls_actual,request.origin())
+        do f = 1 to iru.fncount()
+          if lower(iru.fnname(f)) == lower(u.symbol(p)) then do; found_f = f; leave; end
+        end
+        if found_f > 0 then call ans.add(encode_int(found_f))
+        else do
+          bidx = resolve_external_binding(p,berr)
+          if bidx <= 0 then return raise_fail('FUNCTION_NOT_FOUND','Cannot bind method ' || u.symbol(p) || ': ' || berr,request.origin())
+          call ans.add(encode_int(-bidx))
+        end
+        return ans
+      end
+      when 'load' then do
+        bv1 = read_raw_bin(t2,in_idx,request)
+        if t1 == '%out' then call ans.add(encode_bin(bv1))
+        else do
+          c1 = deref_cid(resolve_term_cid(t1))
+          call set_cell_bin(c1,bv1)
+        end
+        return ans
+      end
+      when 'icopy' then do
+        iv1 = read_raw_int(t2,in_idx,request)
+        if t1 == '%out' then call ans.add(encode_int(iv1,request_out_t(out_cat)))
+        else do; c1 = deref_cid(resolve_term_cid(t1)); call set_cell_int(c1,iv1); end
+        return ans
+      end
+      when 'fcopy' then do
+        if t2 == '%v' | t2 == '%o' then do; in_idx = in_idx + 1; fv = decode_float(request.at(in_idx)); end
+        else fv = _c_fval[deref_cid(resolve_term_cid(t2))]
+        if t1 == '%out' then call ans.add(encode_float(fv))
+        else do; c1 = deref_cid(resolve_term_cid(t1)); call set_cell_float(c1,fv); end
+        return ans
+      end
+      when 'dcopy' then do
+        if t2 == '%v' | t2 == '%o' then do; in_idx = in_idx + 1; sv1 = decode_dec(request.at(in_idx)); end
+        else sv1 = _c_dval[deref_cid(resolve_term_cid(t2))]
+        if t1 == '%out' then call ans.add(encode_dec(sv1))
+        else do; c1 = deref_cid(resolve_term_cid(t1)); call set_cell_dec(c1,sv1); end
+        return ans
+      end
+      when 'scopy' then do
+        sv1 = read_raw_str(t2,in_idx,request)
+        if t1 == '%out' then call ans.add(encode_text(sv1))
+        else do; c1 = deref_cid(resolve_term_cid(t1)); call set_cell_str(c1,sv1); end
+        return ans
+      end
+      when 'bcopy' then do
+        bv1 = read_raw_bin(t2,in_idx,request)
+        if t1 == '%out' then call ans.add(encode_bin(bv1))
+        else do; c1 = deref_cid(resolve_term_cid(t1)); call set_cell_bin(c1,bv1); end
+        return ans
+      end
+      when 'copy' then do
+        if t2 == '%v' | t2 == '%o' then do; in_idx = in_idx + 1; c2 = decode_obj_cid(request.at(in_idx)); end
+        else c2 = deref_cid(resolve_term_cid(t2))
+        if t1 == '%out' then call ans.add(cell_to_value(c2,8))
+        else do; c1 = deref_cid(resolve_term_cid(t1)); if c2 > 0 then call copy_cid(c1,c2); else call reset_cell(c1); end
+        return ans
+      end
+      when 'setflags' then do
+        c1 = resolve_term_cid(t1)
+        iv1 = read_raw_int(t2,in_idx,request)
+        if cnt >= 3 then do
+          iv2 = read_raw_int(t3,in_idx,request)
+          if iv1 <> 0 then _c_flags[c1] = _c_flags[c1] <or> iv2
+          else _c_flags[c1] = _c_flags[c1] <and> (<not> iv2)
+        end
+        else _c_flags[c1] = iv1
+        return ans
+      end
+      when 'getflags' then do
+        c1 = resolve_term_cid(t2)
+        iv1 = read_raw_int(t3,in_idx,request)
+        call ans.add(encode_int((_c_flags[c1] <and> iv1) <> 0,request_out_t(out_cat)))
+        return ans
+      end
+      when 'setattrs' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        iv1 = read_raw_int(t2,in_idx,request)
+        if iv1 < 0 then return raise_fail('OUT_OF_RANGE','Negative array size in setattrs',request.origin())
+        call resize_cell_attrs(c1,iv1)
+        return ans
+      end
+      when 'minattrs' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        iv1 = read_raw_int(t2,in_idx,request)
+        if iv1 < 0 then return raise_fail('OUT_OF_RANGE','Negative array size in minattrs',request.origin())
+        call min_cell_attrs(c1,iv1)
+        return ans
+      end
+      when 'getattrs' then do
+        c1 = deref_cid(resolve_term_cid(t2))
+        iv1 = _c_acnt[c1]
+        if cnt >= 3 then do
+          iv2 = read_raw_int(t3,in_idx,request)
+          if iv1 > 0 then iv1 = iv1 + iv2
+        end
+        call ans.add(encode_int(iv1))
+        return ans
+      end
+      when 'attrins' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        iv1 = read_raw_int(t2,in_idx,request)
+        iv2 = read_raw_int(t3,in_idx,request)
+        if iv1 < 1 then return raise_fail('OUT_OF_RANGE','Array insert index < 1',request.origin())
+        call insert_cell_attrs(c1,iv1,iv2)
+        return ans
+      end
+      when 'attrdel' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        iv1 = read_raw_int(t2,in_idx,request)
+        iv2 = read_raw_int(t3,in_idx,request)
+        if iv1 < 1 then return raise_fail('OUT_OF_RANGE','Array remove index < 1',request.origin())
+        call delete_cell_attrs(c1,iv1,iv2)
+        return ans
+      end
+      when 'link' then do
+        c1 = resolve_term_cid(t1)
+        c2 = deref_cid(resolve_term_cid(t2))
+        _c_link[c1] = c2
+        return ans
+      end
+      when 'attrlink' then do
+        c1 = resolve_term_cid(t1)
+        c2 = deref_cid(resolve_term_cid(t2))
+        iv1 = read_raw_int(t3,in_idx,request)
+        if iv1 < 1 then return raise_fail('OUT_OF_RANGE','Attribute index < 1',request.origin())
+        _c_link[c1] = attr_cid(c2,iv1)
+        return ans
+      end
+      when 'linkarg' then do
+        c1 = resolve_term_cid(t1)
+        iv1 = read_raw_int(t2,in_idx,request)
+        iv2 = read_raw_int(t3,in_idx,request)
+        c2 = resolve_term_cid('a' || (iv1 + iv2))
+        _c_link[c1] = deref_cid(c2)
+        return ans
+      end
+      when 'unlink' then do
+        c1 = resolve_term_cid(t1)
+        _c_link[c1] = 0
+        return ans
+      end
+      when 'attrgeti' then do
+        iv1 = read_raw_int(t2,in_idx,request)
+        c1 = deref_cid(resolve_term_cid(t3))
+        if iv1 < 1 then return raise_fail('OUT_OF_RANGE','Attribute index < 1',request.origin())
+        call ans.add(encode_int(_c_ival[attr_cid(c1,iv1)],request_out_t(out_cat)))
+        return ans
+      end
+      when 'attrgetf' then do
+        iv1 = read_raw_int(t2,in_idx,request)
+        c1 = deref_cid(resolve_term_cid(t3))
+        if iv1 < 1 then return raise_fail('OUT_OF_RANGE','Attribute index < 1',request.origin())
+        call ans.add(encode_float(_c_fval[attr_cid(c1,iv1)]))
+        return ans
+      end
+      when 'attrgetd' then do
+        iv1 = read_raw_int(t2,in_idx,request)
+        c1 = deref_cid(resolve_term_cid(t3))
+        if iv1 < 1 then return raise_fail('OUT_OF_RANGE','Attribute index < 1',request.origin())
+        call ans.add(encode_dec(_c_dval[attr_cid(c1,iv1)]))
+        return ans
+      end
+      when 'attrgets' then do
+        iv1 = read_raw_int(t2,in_idx,request)
+        c1 = deref_cid(resolve_term_cid(t3))
+        if iv1 < 1 then return raise_fail('OUT_OF_RANGE','Attribute index < 1',request.origin())
+        call ans.add(encode_text(_c_sval[attr_cid(c1,iv1)]))
+        return ans
+      end
+      when 'attrgetb' then do
+        iv1 = read_raw_int(t2,in_idx,request)
+        c1 = deref_cid(resolve_term_cid(t3))
+        if iv1 < 1 then return raise_fail('OUT_OF_RANGE','Attribute index < 1',request.origin())
+        call ans.add(encode_bin(_c_bval[attr_cid(c1,iv1)]))
+        return ans
+      end
+      when 'attrseti' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        iv1 = read_raw_int(t2,in_idx,request)
+        iv2 = read_raw_int(t3,in_idx,request)
+        call set_cell_int(attr_cid(c1,iv1),iv2)
+        return ans
+      end
+      when 'attrsetf' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        iv1 = read_raw_int(t2,in_idx,request)
+        if t3 == '%v' | t3 == '%o' then do; in_idx = in_idx + 1; fv = decode_float(request.at(in_idx)); end
+        else fv = _c_fval[deref_cid(resolve_term_cid(t3))]
+        call set_cell_float(attr_cid(c1,iv1),fv)
+        return ans
+      end
+      when 'attrsetd' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        iv1 = read_raw_int(t2,in_idx,request)
+        if t3 == '%v' | t3 == '%o' then do; in_idx = in_idx + 1; sv1 = decode_dec(request.at(in_idx)); end
+        else sv1 = _c_dval[deref_cid(resolve_term_cid(t3))]
+        call set_cell_dec(attr_cid(c1,iv1),sv1)
+        return ans
+      end
+      when 'attrsets' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        iv1 = read_raw_int(t2,in_idx,request)
+        sv1 = read_raw_str(t3,in_idx,request)
+        call set_cell_str(attr_cid(c1,iv1),sv1)
+        return ans
+      end
+      when 'attrsetb' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        iv1 = read_raw_int(t2,in_idx,request)
+        bv1 = read_raw_bin(t3,in_idx,request)
+        call set_cell_bin(attr_cid(c1,iv1),bv1)
+        return ans
+      end
+      when 'refmake', 'mkref' then do
+        c2 = deref_cid(resolve_term_cid(t2))
+        outc = alloc_cell(_frame_serial[_depth])
+        call set_cell_ref(outc,c2,_c_owner[c2])
+        if t1 == '%out' then call ans.add(encode_obj_cid(outc))
+        else do; c1 = deref_cid(resolve_term_cid(t1)); call copy_cid(c1,outc); end
+        return ans
+      end
+      when 'reflink' then do
+        c1 = resolve_term_cid(t1)
+        c2 = deref_cid(resolve_term_cid(t2))
+        if \ref_is_valid(c2) then do
+          return raise_fail('REFERENCE_INVALID','Cannot dereference expired or uninitialized reference',request.origin())
+        end
+        _c_link[c1] = _c_ref[c2]
+        return ans
+      end
+      when 'refexpire', 'endlife' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        _c_owner[c1] = -1
+        return ans
+      end
+      when 'ichkrng' then do
+        iv1 = read_raw_int(t1,in_idx,request)
+        iv2 = read_raw_int(t2,in_idx,request)
+        iv3 = read_raw_int(t3,in_idx,request)
+        if iv1 < iv2 | iv1 > iv3 then return raise_fail('OUT_OF_RANGE','Index ' || iv1 || ' out of range ' || iv2 || '..' || iv3,request.origin())
+        return ans
+      end
+      when 'bcheckrange' then do
+        bv1 = read_raw_bin(t1,in_idx,request)
+        iv1 = read_raw_int(t2,in_idx,request)
+        iv2 = read_raw_int(t3,in_idx,request)
+        if iv1 < 0 | iv2 < 0 | iv1 + iv2 > <blen>(bv1) then return raise_fail('OUT_OF_RANGE','Binary slice out of range',request.origin())
+        return ans
+      end
+      when 'bcmpb' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        bv1 = read_raw_bin(t2,in_idx,request)
+        bv2 = read_raw_bin(t3,in_idx,request)
+        assembler bcmpb iv1,bv1,bv2
+        call set_cell_int(c1,iv1)
+        return ans
+      end
+      when 'blen' then do
+        bv1 = read_raw_bin(t2,in_idx,request)
+        iv1 = <blen>(bv1)
+        if t1 == '%out' then call ans.add(encode_int(iv1))
+        else do; c1 = deref_cid(resolve_term_cid(t1)); call set_cell_int(c1,iv1); end
+        return ans
+      end
+      when 'bgetu8','bgets8','bgeti8','bgetu16','bgets16','bgeti16','bgetu32','bgets32','bgeti32','bgeti64','bgetu64','bgetf32','bgetf64','pgeti','pgetf' then do
+        bv1 = read_raw_bin(t2,in_idx,request)
+        iv1 = read_raw_int(t3,in_idx,request)
+        select mnem
+          when 'bgetu8' then do; iv2 = <at..u8>(iv1) bv1; out_cat = 3; end
+          when 'bgets8','bgeti8' then do; iv2 = <at..i8>(iv1) bv1; out_cat = 3; end
+          when 'bgetu16' then do; iv2 = <at..u16>(iv1) bv1; out_cat = 3; end
+          when 'bgets16','bgeti16' then do; iv2 = <at..i16>(iv1) bv1; out_cat = 3; end
+          when 'bgetu32' then do; iv2 = <at..u32>(iv1) bv1; out_cat = 3; end
+          when 'bgets32','bgeti32' then do; iv2 = <at..i32>(iv1) bv1; out_cat = 3; end
+          when 'bgeti64','bgetu64' then do; iv2 = <at..i64>(iv1) bv1; out_cat = 3; end
+          when 'bgetf32' then do; fv = <at..f32>(iv1) bv1; out_cat = 5; end
+          when 'bgetf64' then do; fv = <at..f64>(iv1) bv1; out_cat = 5; end
+          when 'pgeti' then do
+            if iv1 < 0 | iv1 >= (<blen>(bv1) <idiv> 8) then return raise_fail('OUT_OF_RANGE','Packed int item index out of range',request.origin())
+            iv2 = <packed..int>(iv1) bv1; out_cat = 3
+          end
+          otherwise do
+            if iv1 < 0 | iv1 >= (<blen>(bv1) <idiv> 8) then return raise_fail('OUT_OF_RANGE','Packed float item index out of range',request.origin())
+            fv = <packed..float>(iv1) bv1; out_cat = 5
+          end
+        end
+        if out_cat = 5 then do
+          if t1 == '%out' then call ans.add(encode_float(fv))
+          else do; c1 = deref_cid(resolve_term_cid(t1)); call set_cell_float(c1,fv); end
+        end
+        else do
+          if t1 == '%out' then call ans.add(encode_int(iv2))
+          else do; c1 = deref_cid(resolve_term_cid(t1)); call set_cell_int(c1,iv2); end
+        end
+        return ans
+      end
+      when 'bsetu8','bsets8','bseti8','bsetu16','bsets16','bseti16','bsetu32','bsets32','bseti32','bseti64','bsetu64','bsetf32','bsetf64','pseti','psetf' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        bv1 = _c_bval[c1]
+        iv1 = read_raw_int(t2,in_idx,request)
+        select mnem
+          when 'bsetu8' then do; iv2 = read_raw_int(t3,in_idx,request); <at..u8>(iv1) bv1 = iv2; end
+          when 'bsets8','bseti8' then do; iv2 = read_raw_int(t3,in_idx,request); <at..i8>(iv1) bv1 = iv2; end
+          when 'bsetu16' then do; iv2 = read_raw_int(t3,in_idx,request); <at..u16>(iv1) bv1 = iv2; end
+          when 'bsets16','bseti16' then do; iv2 = read_raw_int(t3,in_idx,request); <at..i16>(iv1) bv1 = iv2; end
+          when 'bsetu32' then do; iv2 = read_raw_int(t3,in_idx,request); <at..u32>(iv1) bv1 = iv2; end
+          when 'bsets32','bseti32' then do; iv2 = read_raw_int(t3,in_idx,request); <at..i32>(iv1) bv1 = iv2; end
+          when 'bseti64', 'bsetu64' then do; iv2 = read_raw_int(t3,in_idx,request); <at..i64>(iv1) bv1 = iv2; end
+          when 'pseti' then do
+            iv2 = read_raw_int(t3,in_idx,request)
+            if iv1 < 0 | iv1 >= (<blen>(bv1) <idiv> 8) then return raise_fail('OUT_OF_RANGE','Packed int item index out of range',request.origin())
+            <packed..int>(iv1) bv1 = iv2
+          end
+          when 'bsetf32' then do
+            if t3 == '%v' | t3 == '%o' then do; in_idx = in_idx + 1; fv = decode_float(request.at(in_idx)); end
+            else fv = _c_fval[deref_cid(resolve_term_cid(t3))]
+            <at..f32>(iv1) bv1 = fv
+          end
+          when 'psetf' then do
+            if t3 == '%v' | t3 == '%o' then do; in_idx = in_idx + 1; fv = decode_float(request.at(in_idx)); end
+            else fv = _c_fval[deref_cid(resolve_term_cid(t3))]
+            if iv1 < 0 | iv1 >= (<blen>(bv1) <idiv> 8) then return raise_fail('OUT_OF_RANGE','Packed float item index out of range',request.origin())
+            <packed..float>(iv1) bv1 = fv
+          end
+          otherwise do
+            if t3 == '%v' | t3 == '%o' then do; in_idx = in_idx + 1; fv = decode_float(request.at(in_idx)); end
+            else fv = _c_fval[deref_cid(resolve_term_cid(t3))]
+            <at..f64>(iv1) bv1 = fv
+          end
+        end
+        call set_cell_bin(c1,bv1)
+        return ans
+      end
+      when 'parseplan' then do
+        c1 = deref_cid(resolve_term_cid(t1))
+        sv1 = read_raw_str(t2,in_idx,request)
+        bv1 = read_raw_bin(t3,in_idx,request)
+        rescount = <at..u16>(6) bv1
+        cur = .rxparse..cursor(sv1,bv1)
+        do forever
+          ev = cur.next()
+          if ev = 0 then leave
+          if ev = 1 then do
+            sl = cur.slot()
+            if sl > 0 then call set_cell_str(attr_cid(c1,sl),cur.text())
+          end
+          else if ev = 2 then do
+            sl = rescount + cur.slot()
+            call cur.supply(_c_sval[attr_cid(c1,sl)])
+          end
+        end
+        call cur.close()
+        call resize_cell_attrs(c1,rescount)
+        return ans
+      end
+      when 'numsci' then do
+        _frame_dgts[_depth] = read_raw_int(t1,in_idx,request)
+        _frame_frm[_depth] = 1
+        return ans
+      end
+      when 'numeng' then do
+        _frame_dgts[_depth] = read_raw_int(t1,in_idx,request)
+        _frame_frm[_depth] = 2
+        return ans
+      end
+      when 'setnumdgts' then do; _frame_dgts[_depth] = read_raw_int(t1,in_idx,request); return ans; end
+      when 'setnumfuz' then do; _frame_fuz[_depth] = read_raw_int(t1,in_idx,request); return ans; end
+      when 'setnumfrm' then do; _frame_frm[_depth] = read_raw_int(t1,in_idx,request); return ans; end
+      when 'setnumcas' then return ans
+      when 'setnumstd' then do; _frame_std[_depth] = read_raw_int(t1,in_idx,request); return ans; end
+      when 'sigpop' then do
+        if _frame_sig_top[_depth] > _frame_sig_base[_depth] then _frame_sig_top[_depth] = _frame_sig_top[_depth] - 1
+        return ans
+      end
+      when 'sigpush', 'bpon', 'bpoff', 'sigcall', 'sigtrap' then return ans
+      when 'sigignore' then do
+        sv1 = upper(strip(read_raw_str(t1,in_idx,request)))
+        call _sig_ignored.set(sv1,'1')
+        return ans
+      end
+      when 'signalt' then do
+        sv1 = read_raw_str(t1,in_idx,request)
+        iv1 = read_raw_int(t2,in_idx,request)
+        if iv1 <> 0 then return raise_fail(sv1,sv1,request.origin())
+        return ans
+      end
+      when 'signal' then do
+        sv1 = read_raw_str(t1,in_idx,request)
+        sv2 = ''
+        if cnt >= 2 then do
+          if left(t2,2) == '%s' | left(t2,2) == '%e' then do
+            c2 = deref_cid(resolve_term_cid(t2))
+            if _c_acnt[c2] >= 2 then sv2 = _c_sval[attr_cid(c2,2)]
+            else sv2 = _c_sval[c2]
+          end
+          else sv2 = read_raw_str(t2,in_idx,request)
+        end
+        return raise_fail(sv1,sv2,request.origin())
+      end
+      otherwise return raise_fail('UNKNOWN_INSTRUCTION','Unsupported Level G raw instruction ' || mnem,request.origin())
+    end
+
+  val_to_gtype: method = .string
+    arg tname = .string
+    select tname
+      when 'core.boolean' then return '.boolean'
+      when 'g.integer' then return '.int'
+      when 'g.text' then return '.string'
+      when 'g.float' then return '.float'
+      when 'g.decimal' then return '.decimal'
+      when 'g.binary' then return '.binary'
+      otherwise return '.object'
+    end
+
+  execute_indirect_call: method = .llirexecute..outcome
+    arg site = .int, out_cat = .int, request = .llirexecute..request
+    iru = dereference _ir
+    ans = .llirexecute..outcome('normal')
+    tgt_id = decode_int(request.at(1))
+    first = iru.sitefirst(site) + 1; cnt = iru.sitecount(site) - 1
+    c = .int; in_idx = 1; k = .int; term = .string; tmpc = .int
+    inv = .rxinvoke..invocation; cells = .rxinvoke..scalar[]; pres = .int[]
+    if tgt_id = -900001 then do
+      c = deref_cid(resolve_term_cid(iru.part(first)))
+      call ans.add(encode_text(_c_sval[attr_cid(c,1)]))
+      return ans
+    end
+    if tgt_id = -900002 then do
+      c = deref_cid(resolve_term_cid(iru.part(first)))
+      call ans.add(encode_text(_c_sval[attr_cid(c,2)]))
+      return ans
+    end
+    if tgt_id = -900003 then do
+      c = deref_cid(resolve_term_cid(iru.part(first)))
+      call ans.add(encode_int(_c_ival[attr_cid(c,3)]))
+      return ans
+    end
+    if tgt_id >= 0 then return raise_fail('FUNCTION_NOT_FOUND','Unbound virtual method target ' || tgt_id,request.origin())
+    tgt_id = -tgt_id
+    do k = 1 to cnt
+      term = iru.part(first + k - 1)
+      if term == '-' then do; cells[k] = rxinvoke..absent(); pres[k] = 0; end
+      else if term == '%v' | term == '%o' then do
+        in_idx = in_idx + 1
+        tmpc = alloc_cell(_frame_serial[_depth])
+        call value_to_cell(request.at(in_idx),iru.category_of_val(request.at(in_idx).type()),tmpc)
+        cells[k] = cell_to_rxscalar(tmpc,val_to_gtype(request.at(in_idx).type()))
+        pres[k] = 1
+      end
+      else do
+        c = deref_cid(resolve_term_cid(term))
+        cells[k] = cell_to_rxscalar(c,norm_class_type(_c_type[c]))
+        pres[k] = 1
+      end
+    end
+    inv = rxinvoke..prepare(_ext_binds[tgt_id],cells,pres,cnt,16777216)
+    if inv.state() \== 'sealed' then do; call inv.discard(); return raise_fail('INVALID_ARGUMENTS','Failed to seal interface method call',request.origin()); end
+    call rxinvoke..invoke(inv)
+    if inv.state() \== 'complete' then do; call inv.discard(); return raise_fail('ERROR','External interface method call failed',request.origin()); end
+    c = deref_cid(resolve_term_cid(iru.part(first)))
+    call rxscalar_to_cell(inv.argument(1),norm_class_type(_c_type[c]),c)
+    if out_cat > 1 then do
+      tmpc = alloc_cell(_frame_serial[_depth])
+      call rxscalar_to_cell(inv.result(),_ext_res[tgt_id],tmpc)
+      call ans.add(cell_to_value(tmpc,out_cat))
+    end
+    call inv.discard()
+    return ans
+
+  dispatch: method = .llirexecute..outcome
+    arg request = .llirexecute..request
+    iru = dereference _ir
+    opview = request.operation()
+    site_bits = opview.attribute('site')
+    site = <at..i64>(0) site_bits
+    form = iru.dynform(site)
+    mnem = iru.sitemnemonic(site)
+    out_cat = iru.dyncat(site)
+    ans = .llirexecute..outcome('normal')
+    s = .int; c = .int; flt = .llirexecute..outcome
+    first = .int; cnt = .int; k = .int; in_idx = 0; term = .string
+    pc = .pending_call; tmpc = .int; mask_s = .string; prob_s = 0
+
+    select form
+      when 'dyn_load' then do
+        s = iru.dynindex(site)
+        call ans.add(cell_to_value(slot_cid(s),out_cat))
+        return ans
+      end
+      when 'dyn_store' then do
+        s = iru.dynindex(site)
+        call value_to_cell(request.at(1),iru.category(iru.slottype(s)),slot_cid(s))
+        return ans
+      end
+      when 'dyn_hasflag' then do
+        s = iru.dynindex(site)
+        c = deref_cid(slot_cid(s))
+        call ans.add(encode_bool((_c_flags[c] <and> 512) = 0))
+        return ans
+      end
+      when 'sigpusharm' then do
+        first = iru.sitefirst(site); cnt = iru.sitecount(site)
+        prob_s = 0; mask_s = 'OTHER'
+        do k = 1 to cnt
+          term = iru.part(first + k - 1)
+          if left(term,2) == '%s' then prob_s = substr(term,3) as .int
+          else if left(term,1) == '"' | left(term,1) == "'" then mask_s = upper(unquote_rxas(term))
+        end
+        k = _frame_sig_top[_depth] + 1
+        _frame_sig_top[_depth] = k
+        _sig_arm[k] = iru.dynindex(site)
+        _sig_slot[k] = prob_s
+        _sig_mask[k] = mask_s
+        return ans
+      end
+      when 'sigdispatch' then do
+        if \request.hasfault() then return raise_fail('ERROR','Missing fault in signal router',request.origin())
+        flt = request.fault()
+        do k = _frame_sig_top[_depth] to _frame_sig_base[_depth] + 1 by -1
+          mask_s = _sig_mask[k]
+          if mask_s == 'OTHER' | mask_s == 'ANY' | upper(flt.code()) == mask_s then do
+            prob_s = _sig_slot[k]
+            if prob_s > 0 then do
+              c = deref_cid(slot_cid(prob_s))
+              call set_cell_objinit(c,'runtime_signal')
+              call resize_cell_attrs(c,3)
+              call set_cell_str(attr_cid(c,1),upper(flt.code()))
+              call set_cell_str(attr_cid(c,2),flt.message())
+              call set_cell_int(attr_cid(c,3),llggraph..signal_code(flt.code()))
+            end
+            call ans.add(encode_int(_sig_arm[k]))
+            return ans
+          end
+        end
+        return .llirexecute..outcome('failure',flt.code(),flt.message(),flt.payload(),0)
+      end
+      when 'truth' then do
+        call ans.add(encode_bool(decode_int(request.at(1)) <> 0))
+        return ans
+      end
+      when 'fromtruth' then do
+        call ans.add(encode_int(decode_bool(request.at(1)),request_out_t(out_cat)))
+        return ans
+      end
+      when 'barrier' then return ans
+      when 'precall' then do
+        first = iru.sitefirst(site); cnt = iru.sitecount(site)
+        if mnem == '__indirect__' then do; first = first + 1; cnt = cnt - 1; end
+        pc = .pending_call(cnt)
+        do k = 1 to cnt
+          term = iru.part(first + k - 1)
+          if left(term,2) == '%s' | left(term,2) == '%e' then do
+            c = deref_cid(resolve_term_cid(term))
+            if left(term,2) == '%e' & (_c_flags[c] <and> 512) <> 0 then do
+              call pc.setarg(k,0,0)
+            end
+            else do
+              call pc.setcell(k,c)
+              call pc.setarg(k,c,1)
+            end
+          end
+          else if term == '%v' | term == '%o' then do
+            in_idx = in_idx + 1
+            tmpc = alloc_cell(_frame_serial[_depth])
+            call value_to_cell(request.at(in_idx),iru.category_of_val(request.at(in_idx).type()),tmpc)
+            call pc.setarg(k,tmpc,1)
+          end
+          else call pc.setarg(k,0,0)
+        end
+        _pending = pc; _has_pending = 1
+        return ans
+      end
+      when 'op' then return execute_op(mnem,out_cat,request)
+      when 'raw' then return execute_raw(mnem,out_cat,site,request)
+      when 'direct', 'counted' then return execute_external_call(mnem,out_cat,site,request)
+      when 'indirect' then return execute_indirect_call(site,out_cat,request)
+      otherwise return raise_fail('NOT_IMPLEMENTED','Unsupported dynamic call form ' || form,request.origin())
+    end
+
+/* Lightweight 1-reference llirexecute..handler & lifecycle adapter. */
+runtime_service: class implements .llirexecute..handler .llirexecute..lifecycle
+  _state = reference .runtime_state
+  *: factory
+    arg state = reference .runtime_state
+    _state = state
+    return
+  frameenter: method = .void
+    arg functionId = .int, depth = .int
+    st = dereference _state
+    call st.frameenter(functionId,depth)
+    return
+  frameleave: method = .void
+    arg functionId = .int, depth = .int, reason = .string
+    st = dereference _state
+    call st.frameleave(functionId,depth,reason)
+    return
+  cleanup: method = .void
+    arg reason = .string
+    st = dereference _state
+    call st.cleanup(reason)
+    return
+  execute: method = .llirexecute..outcome
+    arg request = .llirexecute..request
+    st = dereference _state
+    return st.dispatch(request)
+
+wantsrcmap: procedure = .int
+  arg expose source = .binary
+  i = .int; w = .string; cend = .int; n = <blen>(source)
+  cap = .int; head = .string; nl = .int; cr = .int; semi = .int; cut = .int; clause = .string
+  if n < 14 then return 0
+  cap = n
+  if cap > 4096 then cap = 4096
+  head = (<at..binary>(0,cap) source) as .string
+  do forever
+    head = strip(head,'L')
+    if left(head,2) == '/*' then do
+      cend = pos('*/',head,3)
+      if cend = 0 then return 0
+      head = substr(head,cend+2)
+      iterate
+    end
+    leave
+  end
+  nl = pos('0a'x,head); cr = pos('0d'x,head); semi = pos(';',head)
+  cut = length(head) + 1
+  if nl > 0 & nl < cut then cut = nl
+  if cr > 0 & cr < cut then cut = cr
+  if semi > 0 & semi < cut then cut = semi
+  clause = lower(left(head,cut-1))
+  if word(clause,1) \== 'options' then return 0
+  do i = 2 to words(clause)
+    w = word(clause,i)
+    if left(w,1) == '#' | left(w,2) == '--' | left(w,2) == '//' then leave
+    if w == 'srcmap' then return 1
+  end
+  return 0
+
+format_compile_diag: procedure = .string
+  arg raw_source = .binary, filename = .string, err = .string, offset = .int, hasmap = .int, map_ref = reference .llsrcmap..prepared
+  split = pos(':',err); code = 'LL_G'; message = err
+  map = .llsrcmap..prepared; loc = .llsrcmap..location; out = .string
+  if split > 1 then do
+    code = left(err,split-1); message = strip(substr(err,split+1))
+  end
+  if hasmap then do
+    map = dereference map_ref
+    loc = map.location(offset,offset)
+    if loc.valid() then do
+      out = loc.filename() || ': ' || code || ': ' || message || ' at line ' || loc.line() || ', column ' || loc.column() || ' (byte ' || map.rawoffset(offset) || ')'
+      if loc.hastext() then out = out || '0a'x || '  ' || loc.text()
+      return out
+    end
+    return filename || ': ' || llsource..diagnostic(raw_source,map.rawoffset(offset),code,message)
+  end
+  return filename || ': ' || llsource..diagnostic(raw_source,offset,code,message)
+
+format_warnings: procedure = .string
+  arg clean_source = .binary, filename = .string, body_ref = reference .llgbody..builder, hasmap = .int, map_ref = reference .llsrcmap..prepared
+  body = dereference body_ref; map = .llsrcmap..prepared
+  out = ''; positions = .llsource..index; haspos = 0
+  wi = .int; wcnt = body.warnings(); woff = .int; poff = .int; wfile = .string
+  wline = .int; wcol = .int; pline = .int; pcol = .int; mapped = .int; pmapped = .int
+  loc = .llsrcmap..location; ploc = .llsrcmap..location
+  at = .llsource..position; pat = .llsource..position; entry = .string
+  if wcnt = 0 then return ''
+  if hasmap then map = dereference map_ref
+  do wi = 1 to wcnt
+    woff = body.warnoffset(wi); poff = body.warnprioroffset(wi); wfile = filename
+    wline = 1; wcol = 1; pline = 1; pcol = 1; mapped = 0; pmapped = 0
+    if hasmap then do
+      loc = map.location(woff,woff)
+      if loc.valid() then do; wfile = loc.filename(); wline = loc.line(); wcol = loc.column(); mapped = 1; end
+      ploc = map.location(poff,poff)
+      if ploc.valid() then do; pline = ploc.line(); pcol = ploc.column(); pmapped = 1; end
+    end
+    if \mapped | \pmapped then do
+      if \haspos then do; positions = .llsource..index(clean_source); haspos = 1; end
+      if \mapped then do; at = positions.position(woff); if at.error() == '' then do; wline = at.line(); wcol = at.column(); end; end
+      if \pmapped then do; pat = positions.position(poff); if pat.error() == '' then do; pline = pat.line(); pcol = pat.column(); end; end
+    end
+    entry = 'Warning in ' || wfile || ' @ ' || wline || ':' || wcol || ' - #NOT_IN_SAME_SCOPE: Implicit use creates a separate binding; the earlier same-named binding is at line ' || pline || ', column ' || pcol || '. Declare this binding explicitly if intentional., "' || body.warnsymbol(wi) || '"'
+    if out == '' then out = entry
+    else out = out || '0a'x || entry
+  end
+  return out
+
+format_runtime_diag: procedure = .string
+  arg filename = .string, res = .llirexecute..result, obs_ref = reference .lldynamicobserve..prepared, hasmap = .int, map_ref = reference .llsrcmap..prepared, graph_ref = reference .llir..module
+  obs = dereference obs_ref; graph = dereference graph_ref; map = .llsrcmap..prepared
+  op_id = res.operation(); orig_id = res.origin()
+  code = res.code(); msg = res.message()
+  f = filename; ln = 0; col = 0; txt = ''; out = .string
+  opv = .llir..opview; org = .llir..origin; loc = .llsrcmap..location
+  if code == '' then code = 'LL_G_RUNTIME'
+  if msg == '' then msg = code
+  if op_id > 0 then do
+    if hasmap then do
+      map = dereference map_ref
+      opv = graph.operation(op_id); org = opv.origin()
+      loc = map.location(org.first(),org.last())
+      if loc.valid() then do
+        f = loc.filename(); ln = loc.line(); col = loc.column()
+        if loc.hastext() then txt = loc.text()
+      end
+    end
+    if ln <= 0 then do
+      f = obs.filename(op_id); ln = obs.line(op_id); col = obs.column(op_id); txt = obs.text(op_id)
+    end
+  end
+  else if orig_id > 0 then do
+    ln = obs.lineOrigin(orig_id)
+  end
+  if f == '' then f = filename
+  if ln > 0 then do
+    if col > 0 then out = f || ':' || ln || ':' || col || ': ' || code || ': ' || msg
+    else out = f || ':' || ln || ': ' || code || ': ' || msg
+    if strip(txt) \== '' then out = out || '0a'x || '  ' || strip(txt)
+    return out
+  end
+  return f || ': ' || code || ': ' || msg
+
+/** Validate and execute a Level G source image directly over llirexecute. */
+runsource: procedure = .llgdynamic..outcome
+  arg source = .binary, filename = '<source>', cliargs = .string[], artifacts = '', sourceroots = '', primaryfile = '', noexits = 0, fuel = 500000, frames = 128, values = 250000, bytes = 67108864
+  workbudget = 536870912; cleansource = source
+  map = .llsrcmap..prepared; hasmap = 0; warns = ''
+  ledger = .lldynamicbudget..ledger; src_res = .lldynamicbudget..reservation
+  front = .llgfront..unit; ir = .llggraph..unit; body = .llgbody..builder
+  graph_ref = reference .llir..module; graph = .llir..module
+  store = .llir..arena; contract = .llir..contract
+  obs = .lldynamicobserve..prepared
+  manifest = .llirexecute..manifest; registry = .llirexecute..registry
+  state = .runtime_state; svc = .runtime_service; summary = .llireffects..summary
+  k = .int; i = .int; nin = .int; nout = .int; ctarget = .int; isexit = .int; ok = .int
+  plan = .llirexecute..plan; sess = .llirexecute..session
+  entry_fn = 0; init_fns = .int[]; f = .int; fname = .string; fkind = .string
+  arg_vals = .object[]; arg_pres = .int[]; fn_view = .llir..function
+  res = .llirexecute..result; exit_rc = 0; rval = .llirexecute..value; diag = ''
+
+  if fuel < 1 | frames < 1 | values < 1 | bytes < 4096 then do
+    return .outcome('limit',1,filename || ': LL_RESOURCE_LIMIT: dynamic execution budgets must be positive','')
+  end
+  ledger = .lldynamicbudget..ledger(bytes)
+  src_res = .lldynamicbudget..reservation(reference ledger,<blen>(source) + 256,'g.source')
+  if \src_res.valid() then do
+    return .outcome('limit',1,filename || ': LL_RESOURCE_LIMIT: source exceeds dynamic byte ledger','')
+  end
+
+  if wantsrcmap(source) then do
+    map = .llsrcmap..prepared(source,1,filename,bytes)
+    if map.status() <> 0 then do
+      call src_res.close()
+      return .outcome('compile_error',1,filename || ': ' || map.error(),'')
+    end
+    cleansource = map.bytes()
+    hasmap = map.active()
+  end
+
+  front = .llgfront..unit(cleansource,artifacts,filename,workbudget,512,bytes,sourceroots,primaryfile,0,'',1,noexits)
+  if front.status() <> 0 then do
+    diag = format_compile_diag(front.sourcebytes(),filename,front.error(),front.offset(),hasmap,reference map)
+    call src_res.close()
+    return .outcome('compile_error',1,diag,'')
+  end
+  cleansource = front.sourcebytes()
+  if front.procedures() = 0 then do
+    call src_res.close()
+    return .outcome('done',0,'','')
+  end
+
+  ir = .llggraph..unit(filename,cleansource,0,workbudget,bytes,65536)
+  call ir.declare(front)
+  if ir.error() \== '' then do
+    diag = format_compile_diag(source,filename,ir.error(),ir.offset(),hasmap,reference map)
+    call src_res.close()
+    return .outcome('compile_error',1,diag,'')
+  end
+  body = .llgbody..builder(front,ir,workbudget,512)
+  call body.run()
+  if ir.error() \== '' then do
+    diag = format_compile_diag(source,filename,ir.error(),ir.offset(),hasmap,reference map)
+    call src_res.close()
+    return .outcome('compile_error',1,diag,'')
+  end
+  if body.error() \== '' then do
+    diag = format_compile_diag(source,filename,body.error(),body.offset(),hasmap,reference map)
+    call src_res.close()
+    return .outcome('compile_error',1,diag,'')
+  end
+  if front.error() \== '' then do
+    diag = format_compile_diag(source,filename,front.error(),front.offset(),hasmap,reference map)
+    call src_res.close()
+    return .outcome('compile_error',1,diag,'')
+  end
+  warns = format_warnings(cleansource,filename,reference body,hasmap,reference map)
+
+  call ir.meta(front.meta())
+  if front.error() \== '' then do
+    diag = format_compile_diag(source,filename,front.error(),front.offset(),hasmap,reference map)
+    call src_res.close()
+    return .outcome('compile_error',1,diag,warns)
+  end
+
+  call ir.prepare_dynamic()
+  if ir.error() \== '' then do
+    diag = format_compile_diag(source,filename,ir.error(),ir.offset(),hasmap,reference map)
+    call src_res.close()
+    return .outcome('compile_error',1,diag,warns)
+  end
+
+  graph_ref = ir.module()
+  graph = dereference graph_ref
+  obs = .lldynamicobserve..prepared(graph_ref,bytes,'crexx.g.source.map')
+  if obs.status() <> 0 then do
+    call src_res.close()
+    return .outcome('limit',1,filename || ': ' || obs.error(),warns)
+  end
+
+  store = dereference graph.storage()
+  contract = dereference store.contract()
+  manifest = .llirexecute..manifest(graph_ref)
+  do i = 1 to ir.dynprotcount()
+    call manifest.protect(ir.dynprotop(i))
+  end
+  do i = 1 to ir.dynportcount()
+    call manifest.port(ir.dynportop(i),'transfer')
+  end
+  do i = 1 to ir.dyncallmapcount()
+    call manifest.callmap(ir.dyncallmapop(i),ir.dyncallmapformal(i),ir.dyncallmapin(i),ir.dyncallmappres(i))
+  end
+  if manifest.error() \== '' then do
+    call src_res.close()
+    return .outcome('rejected',1,filename || ': ' || manifest.error(),warns)
+  end
+
+  registry = .llirexecute..registry(contract)
+  call registry.type('g.integer',.llirexecute..encodedtype(.llir..intcodec()) as .object)
+  call registry.type('g.text',.llirexecute..encodedtype(.llscalar..textcodec()) as .object)
+  call registry.type('g.float',.llirexecute..encodedtype(.llscalar..floatcodec()) as .object)
+  call registry.type('g.decimal',.llirexecute..encodedtype(.llscalar..textcodec()) as .object)
+  call registry.type('g.binary',.llirexecute..encodedtype(.llir..bytescodec()) as .object)
+  call registry.type('g.object',.llirexecute..encodedtype(.llir..intcodec()) as .object)
+
+  state = .runtime_state(reference front,reference ir,reference ledger,artifacts,cliargs)
+  svc = .runtime_service(reference state)
+  call registry.handler('g.runtime',svc as .object)
+  call registry.lifecycle('g.runtime')
+
+  do k = 1 to ir.dynopcount()
+    nin = ir.dynopin(k); nout = ir.dynopout(k)
+    ctarget = ir.dynopcall(k); isexit = ir.dynopexit(k)
+    summary = .llireffects..summary(nin,nout,1)
+    do i = 1 to nin; call summary.operand(i,'value'); end
+    do i = 1 to nout; call summary.result(i,'normal'); end
+    if isexit then call summary.control('possible','possible','none')
+    else call summary.control('possible','none','none')
+    call summary.write('storage')
+    call summary.write('call')
+    ok = summary.seal()
+    if ctarget > 0 then call registry.call(ir.dynopname(k),ctarget,summary)
+    else do
+      call registry.operation(ir.dynopname(k),'g.runtime',summary,4194304)
+      if isexit then call registry.port(ir.dynopname(k),'transfer')
+    end
+  end
+  if registry.error() \== '' then do
+    call src_res.close()
+    return .outcome('rejected',1,filename || ': ' || registry.error(),warns)
+  end
+
+  plan = .llirexecute..plan(graph_ref,registry,workbudget,bytes,manifest)
+  if \plan.valid() then do
+    call src_res.close()
+    if plan.status() == 'limit' then return .outcome('limit',1,filename || ': ' || plan.message(),warns)
+    return .outcome('rejected',1,filename || ': ' || plan.message(),warns)
+  end
+
+  do f = 1 to ir.fncount()
+    fkind = ir.fnkind(f)
+    fname = lower(ir.fnname(f))
+    if fkind == '.initializer' then init_fns[init_fns[0]+1] = f
+    else if fname == '$main' | fname == 'main' then do
+      if entry_fn = 0 | fname == '$main' then entry_fn = f
+    end
+  end
+  if entry_fn = 0 then do
+    do f = 1 to ir.fncount()
+      if ir.fnkind(f) == 'b' & \ir.fnistask(f) then do; entry_fn = f; leave; end
+    end
+  end
+  if entry_fn = 0 then do
+    call src_res.close()
+    return .outcome('done',0,'',warns)
+  end
+
+  do i = 1 to init_fns[0]
+    assembler setattrs arg_vals,0; assembler setattrs arg_pres,0
+    sess = .llirexecute..session(plan,fuel,frames,values,bytes)
+    res = sess.start(init_fns[i],arg_vals,arg_pres)
+    if res.status() \== 'done' then do
+      diag = format_runtime_diag(filename,res,reference obs,hasmap,reference map,graph_ref)
+      call src_res.close()
+      if res.status() == 'limit' then return .outcome('limit',1,diag,warns,res.steps(),res.usedbytes())
+      return .outcome('runtime_error',1,diag,warns,res.steps(),res.usedbytes())
+    end
+  end
+
+  assembler setattrs arg_vals,0; assembler setattrs arg_pres,0
+  fn_view = plan.function(entry_fn)
+  if fn_view.arguments() >= 1 then do
+    if ir.fnformaltype(entry_fn,1) == '.string[*]' then do
+      arg_vals[1] = encode_obj_cid(state.make_cliargs_cell()) as .object
+      arg_pres[1] = 1
+      do i = 2 to fn_view.arguments()
+        arg_vals[i] = encode_obj_cid(0) as .object
+        arg_pres[i] = 0
+      end
+    end
+    else do i = 1 to fn_view.arguments()
+      arg_vals[i] = encode_obj_cid(0) as .object
+      arg_pres[i] = 0
+    end
+  end
+
+  sess = .llirexecute..session(plan,fuel,frames,values,bytes)
+  res = sess.start(entry_fn,arg_vals,arg_pres)
+  call src_res.close()
+
+  if res.status() == 'transferred' & res.code() == 'EXIT' then do
+    exit_rc = 0
+    if datatype(res.message(),'W') then exit_rc = res.message() as .int
+    return .outcome('done',exit_rc,'',warns,res.steps(),res.usedbytes())
+  end
+  if res.status() == 'done' then do
+    exit_rc = 0
+    if res.size() >= 1 & res.present(1) then do
+      rval = res.at(1)
+      if rval.type() == 'g.integer' | rval.type() == 'core.boolean' then exit_rc = decode_int(rval)
+    end
+    return .outcome('done',exit_rc,'',warns,res.steps(),res.usedbytes())
+  end
+
+  diag = format_runtime_diag(filename,res,reference obs,hasmap,reference map,graph_ref)
+  if res.status() == 'limit' then return .outcome('limit',1,diag,warns,res.steps(),res.usedbytes())
+  return .outcome('runtime_error',1,diag,warns,res.steps(),res.usedbytes())

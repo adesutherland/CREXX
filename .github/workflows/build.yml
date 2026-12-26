@@ -6,6 +6,15 @@ on:
     paths:
       - .github/workflows/build.yml
       - .github/versions/distribution.env
+      - .github/versions/core-vm.env
+      - .github/versions/rxbin.env
+      - .github/versions/level-g.env
+      - .github/versions/level-c.env
+      - .github/versions/native-components.env
+      - .github/versions/portable-tools.env
+      - .github/versions/platform-tools.env
+      - .github/versions/examples.env
+      - .github/versions/core-native.env
   workflow_dispatch:
     inputs:
       tier:
@@ -27,20 +36,18 @@ jobs:
     uses: ./.github/workflows/core-vm.yml
   platforms:
     uses: ./.github/workflows/core-vm-platforms.yml
-  legacy:
-    uses: ./.github/workflows/legacy-rxc.yml
   bootstrap:
     needs: arm
     uses: ./.github/workflows/bootstrap.yml
   rxbin:
     needs: bootstrap
     uses: ./.github/workflows/rxbin.yml
-  level-c:
-    needs: [rxbin, legacy]
-    uses: ./.github/workflows/level-c.yml
   level-g:
-    needs: [rxbin, legacy]
+    needs: rxbin
     uses: ./.github/workflows/level-g.yml
+  level-c:
+    needs: level-g
+    uses: ./.github/workflows/level-c.yml
   native:
     needs: [arm, platforms]
     uses: ./.github/workflows/native-components.yml

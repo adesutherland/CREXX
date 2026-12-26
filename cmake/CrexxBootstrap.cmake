@@ -17,7 +17,7 @@ set(CREXX_CORE_NATIVE_TOOLS rxpa-contract crexx-import-image llrxascataloggen)
 # These are host producers, separate from the product's own targets even in
 # a native build. Keep one list for the stage, install and import contracts.
 set(CREXX_BOOTSTRAP_TOOLS
-    rxc rxc-boot rxc-b rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxvme rxbvme rxforge
+    rxc rxc-boot rxc-b rxc-g rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxvme rxbvme rxforge
     rxlang rxpp llrxascataloggen
     crexx-import-image rxpa-contract crexx-provider-package crexx-contract)
 if(CREXX_THREADED_VM_SUPPORTED)
@@ -62,10 +62,12 @@ if(CREXX_RXBIN_HOST)
     # product build still creates its native launchers from the same images.
     set(_rxbin_rxlink "${CMAKE_BINARY_DIR}/langtools/rxlink/llrxlink-linked.rxbin")
     set(_rxbin_rxas "${CMAKE_BINARY_DIR}/langtools/rxas/llrxas-linked.rxbin")
+    set(_rxbin_rxc "${CMAKE_BINARY_DIR}/langtools/stage1-levelb/rxc-linked.rxbin")
     set(_rxbin_rxc-b "${CMAKE_BINARY_DIR}/langtools/stage1-levelb/rxc-b-linked.rxbin")
     set(_rxbin_rxlang "${CMAKE_BINARY_DIR}/langtools/bootstrap/L2/rxlang-linked.rxbin")
     set(_rxbin_target_rxlink llrxlink_bytecode)
     set(_rxbin_target_rxas llrxas_bytecode)
+    set(_rxbin_target_rxc rxc_bytecode)
     set(_rxbin_target_rxc-b rxc_b_bytecode)
     set(_rxbin_target_rxlang rxlang_bootstrap)
 endif()
@@ -134,7 +136,7 @@ if(CREXX_BOOTSTRAP_DIR)
     elseif(_format MATCHES "^FORMAT=[234]$")
         # The promoted Classic compiler is built from Rexx after the B/L
         # toolchain. Only a complete product host supplies it.
-        list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS rxc-c rxpp rxvme rxbvme)
+        list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS rxc-g rxc-c rxpp rxvme rxbvme)
         list(REMOVE_ITEM _crexx_runtime maclib.rexx macsys.rexx mathlib.rexx syslib.rexx)
         if(_format MATCHES "^FORMAT=[34]$")
             # FORMAT=4 supplies the Stage-1 toolchain without stale product

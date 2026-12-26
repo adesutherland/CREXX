@@ -15,12 +15,13 @@ function(crexx_distribution_command package name)
     crexx_install_targets(${name})
 endfunction()
 
-foreach(name IN ITEMS rxc-b rxas rxlink rxlang)
+foreach(name IN ITEMS rxc rxc-b rxas rxlink rxlang)
     crexx_distribution_command(rxbin "${name}")
 endforeach()
 crexx_distribution_command(level-c rxc-c)
 crexx_distribution_command(level-c llrexx)
 crexx_distribution_command(level-g rxc-g)
+add_dependencies(rxc rxc-b rxc-g rxc-c)
 # RexxScript generates its grammar directly with the portable Level L image.
 configure_file("${CREXX_DISTRIBUTION_ROOT}/rxbin/tools/rxlang.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/bootstrap/L2/rxlang-linked.rxbin" COPYONLY)

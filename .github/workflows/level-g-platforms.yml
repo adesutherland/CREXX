@@ -38,7 +38,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat .github/versions/core-vm.env .github/versions/core-native.env .github/versions/legacy-rxc.env .github/versions/rxbin.env .github/versions/level-g.env >> "$GITHUB_ENV"
+          cat .github/versions/core-vm.env .github/versions/core-native.env .github/versions/rxbin.env .github/versions/level-g.env >> "$GITHUB_ENV"
           echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Get the VM, native plugins and shared B/L package
         run: |
@@ -53,10 +53,6 @@ jobs:
         with:
           arch: x64
           toolset: '14.44'
-      - name: Get legacy rxc for Level G syntax
-        run: |
-          oras pull "$REGISTRY/crexx-legacy-rxc-$PLATFORM:$LEGACY_RXC_VERSION"
-          cmake -E tar xzf legacy-rxc.tar.gz
       - name: Build Level G compiler and libraries
         run: |
           echo "Building Level G $LEVEL_G_VERSION"
@@ -65,7 +61,8 @@ jobs:
           cmake --install build --component level-g --prefix level-g
       - name: Compile and run the G branch example
         run: |
-          ./bin/rxbvm --no-autoload level-g/tools/rxc-g.rxbin bin/rxfs.rxplugin -a -i rxbin/lib -o branch.rxas research/level-l/compilers/examples/step05/branch-g.crexx
+          ./bin/rxbvm --no-autoload level-g/tools/rxc-g.rxbin bin/rxfs.rxplugin -a --run -- cmake/tests/platform-tools/branch-g.crexx | tr -d '\r' | grep -Fx yes
+          ./bin/rxbvm --no-autoload level-g/tools/rxc-g.rxbin bin/rxfs.rxplugin -a -i rxbin/lib -o branch.rxas cmake/tests/platform-tools/branch-g.crexx
           ./bin/rxbvm --no-autoload rxbin/tools/rxas.rxbin bin/rxfs.rxplugin -a branch
           ./bin/rxvm --no-autoload branch.rxbin rxbin/lib/library.rxbin | tr -d '\r' | grep -Fx yes
       - name: Check the G grapheme classes with the Rexx B compiler

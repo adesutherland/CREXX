@@ -4,6 +4,7 @@ namespace llbcompilecli expose run resolve_input default_output peek_level
 import rxfnsb
 import rxfs
 import llbcompiler
+import llprojectcli
 import llfileoutput
 
 usage: procedure = .int
@@ -26,11 +27,9 @@ usage: procedure = .int
   say '  --level levelb            Language level (levelb)'
   say '  -E UTF8                   Source text encoding (UTF8)'
   say '  -dp                       Parse and validate without writing output'
-  if cmd == 'rxc' then do
-    say '  --syntaxhighlight         Editor syntax highlighting mode'
-    say '  --import-resolution-report <file>  Write import resolution report'
-    say '  --project-dependencies <file>      Write project dependency manifest'
-  end
+  say '  --project-dependencies <file>        Write project dependency manifest'
+  say '  --check-project-dependencies <file>  Verify project dependency manifest'
+  say '  --import-resolution-report <file>    Write import resolution JSON report'
   return 2
 
 append_list: procedure = .string
@@ -153,7 +152,8 @@ peek_level: procedure = .string
 run: procedure = .int
   arg argv = .string[], cmdname = 'rxc-b'
   sourcefile = ''; destination = ''; location = ''
-  artifacts = ''; sourceroots = ''; extraimports = ''
+  artifacts = ''; sourceroots = ''; extraimports = ''; levelcode = 0
+  projdeps = ''; checkdeps = ''; importreport = ''; exedir = ''
   optimise = 1; noexe = 0; noexits = 0; importrxas = 0; parseonly = 0; autoload = 1; explicitlevel = ''
   i = 1
   do while i <= argv[0]
@@ -216,7 +216,22 @@ run: procedure = .int
         if i > argv[0] then return usage(cmdname,'Missing level after --level')
         lvl = lower(argv[i])
         if lvl \== 'b' & lvl \== 'levelb' then return usage(cmdname,cmdname || ' supports only Level B (got ' || argv[i] || ')')
-        explicitlevel = 'b'
+        explicitlevel = 'b'; levelcode = 2
+      end
+      when option == '--project-dependencies' then do
+        i = i+1
+        if i > argv[0] | argv[i] == '' then return usage(cmdname,'Missing path after --project-dependencies')
+        projdeps = argv[i]
+      end
+      when option == '--check-project-dependencies' then do
+        i = i+1
+        if i > argv[0] | argv[i] == '' then return usage(cmdname,'Missing path after --check-project-dependencies')
+        checkdeps = argv[i]
+      end
+      when option == '--import-resolution-report' then do
+        i = i+1
+        if i > argv[0] | argv[i] == '' then return usage(cmdname,'Missing path after --import-resolution-report')
+        importreport = argv[i]
       end
       when option == '-E' | option == '-e' then do
         i = i+1
@@ -235,6 +250,8 @@ run: procedure = .int
     i = i+1
   end
 
+  if projdeps \== '' & checkdeps \== '' then return usage(cmdname,'Cannot combine --project-dependencies and --check-project-dependencies')
+  userimports = extraimports
   if sourcefile == '' then return usage(cmdname,'Missing input source file')
   if destination \== '' & sourcefile == destination then return usage(cmdname,'Output path matches source file')
 
@@ -262,7 +279,9 @@ run: procedure = .int
   end
 
   do
-    source = readbinary(resolved)
+    rawsource = readbinary(resolved)
+    if checkdeps \== '' then return llprojectcli..process(cmdname,resolved,rawsource,sourceroots,artifacts,exedir,userimports,optimise,importrxas,noexits,levelcode,autoload,projdeps,checkdeps,importreport)
+    source = rawsource
     if explicitlevel == 'b' & peek_level(source,'') == '' then do
       source = ('options levelb;' as .binary) || source
     end
@@ -274,6 +293,7 @@ run: procedure = .int
       message = llfileoutput..publish(result.output(),outpath)
       if message \== '' then do; say message; return 1; end
     end
+    if projdeps \== '' | importreport \== '' then return llprojectcli..process(cmdname,resolved,rawsource,sourceroots,artifacts,exedir,userimports,optimise,importrxas,noexits,levelcode,autoload,projdeps,checkdeps,importreport)
   on signal as problem
     say 'LL_B_INPUT: ' || sourcefile || ': ' || problem.name() || ' ' || problem.message()
     return 1

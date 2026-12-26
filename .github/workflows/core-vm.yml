@@ -3,12 +3,6 @@ name: Core VMs (Mac ARM)
 # Set CORE_VM_VERSION manually to 0.YY.MM.DD.counter to rebuild all platforms.
 # Each tag holds core-vm.tar.gz with bin/ ready to extract. Reuse ignores source changes.
 on:
-  push:
-    branches: [develop]
-    paths:
-      - .github/versions/core-vm.env
-      - .github/versions/core-native.env
-      - .github/workflows/core-vm.yml
   workflow_dispatch:
   workflow_call:
     inputs:

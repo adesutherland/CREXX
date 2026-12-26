@@ -1,0 +1,88 @@
+/* cREXX License (MIT). Level G direct source execution CLI (rxc-g --run).
+ * Parses [--] file [argument ...] identically across packed rxc-g --run and
+ * bytecode entrypoints, executing validated Level G semantic IR via llgdynamic
+ * with zero .rxas or .rxbin emission (CC-AC-07, DEC-02). */
+options levelb
+namespace llgruncli expose run
+import rxfnsb
+import rxfs
+import llgdynamic
+
+/** Execute a Level G source file directly from semantic IR.
+ * @param argv Arguments following the leading --run switch.
+ * @param cmdname Launcher command name for usage diagnostics.
+ * @return Program exit status (0..N), 1 on input/compile/runtime error, 2 on usage error.
+ */
+run: procedure = .int
+  arg argv = .string[], cmdname = 'rxc-g'
+  first = 1; filename = .string; fullpath = .string; slash = .int; pdir = .string
+  exedir = .string; impdirs = .string; cliargs = .string[]; i = .int
+  raw = .binary; read_ok = 0; res = .llgdynamic..outcome
+  if argv[0] > 0 then do
+    if argv[1] == '--' then first = 2
+    else if left(argv[1],1) == '-' then do
+      call lineout 'stderr','LL_G_RUN_OPTIONS: ' || cmdname || ' --run accepts only [--] file [argument ...]'
+      return 2
+    end
+  end
+  if first > argv[0] then do
+    call lineout 'stderr','Usage: ' || cmdname || ' --run [--] file [argument ...]'
+    return 2
+  end
+  filename = argv[first]
+  if filename == '' | \rxfs..isfile(filename) then do
+    call lineout 'stderr','LL_G_RUN_INPUT: ' || filename || ': source file not found'
+    return 1
+  end
+  fullpath = changestr('\',rxfs..abspath(filename),'/')
+  do
+    raw = readbinary(fullpath)
+    read_ok = 1
+  on signal as io_err
+    call lineout 'stderr','LL_G_RUN_INPUT: ' || filename || ': ' || io_err.name() || ': ' || io_err.message()
+    return 1
+  end
+  if \read_ok then return 1
+  if <blen>(raw) > 67108864 then do
+    call lineout 'stderr','LL_G_RUN_LIMIT: ' || filename || ': source exceeds 64 MiB run-mode limit'
+    return 1
+  end
+
+  slash = lastpos('/',fullpath)
+  pdir = ''
+  if slash > 1 then pdir = left(fullpath,slash-1)
+  else if slash = 1 then pdir = '/'
+
+  exedir = ''; altbin = .string
+  do
+    exedir = changestr('\',rxfs..loadpath(),'/')
+  on signal
+    exedir = ''
+  end
+  if exedir \== '' & \rxfs..isfile(exedir || '/library.rxbin') then do
+    altbin = exedir || '/../../../../bin'
+    if rxfs..isfile(altbin || '/library.rxbin') then exedir = changestr('\',rxfs..abspath(altbin),'/')
+    else do
+      altbin = exedir || '/../../../bin'
+      if rxfs..isfile(altbin || '/library.rxbin') then exedir = changestr('\',rxfs..abspath(altbin),'/')
+    end
+  end
+
+  impdirs = ''
+  if pdir \== '' then impdirs = pdir
+  if exedir \== '' & exedir \== pdir then do
+    if impdirs == '' then impdirs = exedir
+    else impdirs = impdirs || ';' || exedir
+  end
+
+  do i = first + 1 to argv[0]
+    cliargs[cliargs[0]+1] = argv[i]
+  end
+
+  res = llgdynamic..runsource(raw,filename,cliargs,impdirs,pdir,fullpath)
+  if res.warnings() \== '' then call lineout 'stderr',res.warnings()
+  if res.status() \== 'done' then do
+    if res.diagnostic() \== '' then call lineout 'stderr',res.diagnostic()
+    return 1
+  end
+  return res.exitcode()

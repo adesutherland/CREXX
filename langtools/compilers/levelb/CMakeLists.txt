@@ -2,8 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
 
 if(CREXX_BOOTSTRAP_PRODUCERS)
-  # Stage 0 seeds the promoted compiler. The public rxc stays with the C
-  # compiler until Level G and the compatibility surface are qualified.
+  # Seed the language compiler and the small public command independently.
   set(_llb_seed_spec "${CMAKE_CURRENT_SOURCE_DIR}/levelb.rxl")
   set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
     "${CMAKE_CURRENT_BINARY_DIR}/llbgrammar.rxas.lexer"
@@ -120,13 +119,19 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
     "${CMAKE_CURRENT_BINARY_DIR}/llbfront.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbir.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbbody.rxbin")
+  _llb_seed_compile(llprojdeps "${CMAKE_SOURCE_DIR}/langtools/compilers/common/llprojdeps.crexx"
+    ${_s0_base})
+  _llb_seed_compile(llprojectcli "${CMAKE_SOURCE_DIR}/langtools/compilers/common/llprojectcli.crexx"
+    ${_s0_base} "${_s0_io}" "${_seed_fs_import}" "${CMAKE_CURRENT_BINARY_DIR}/llprojdeps.rxbin")
   _llb_seed_compile(llbcompilecli "${CMAKE_CURRENT_SOURCE_DIR}/llbcompilecli.crexx"
     ${_s0_base} "${_s0_io}" "${_seed_fs_import}"
-    "${CMAKE_CURRENT_BINARY_DIR}/llbcompiler.rxbin")
+    "${CMAKE_CURRENT_BINARY_DIR}/llbcompiler.rxbin" "${CMAKE_CURRENT_BINARY_DIR}/llprojectcli.rxbin")
   _llb_seed_compile(rxc-b "${CMAKE_CURRENT_SOURCE_DIR}/rxc-b.crexx"
     "${_stage_bin}/library.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbcompilecli.rxbin")
   set(_llb_seed_closure
+    "${CMAKE_CURRENT_BINARY_DIR}/llprojdeps.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llprojectcli.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbcompilecli.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbcompiler.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbbody.rxbin"
@@ -145,6 +150,7 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
     "${_stage_bin}/rxfnsl.rxbin"
     "${_stage_bin}/library.rxbin")
   set(_llb_seed_targets
+    llb_seed_llprojectcli_module llb_seed_llprojdeps_module
     llb_seed_llbcompilecli_module llb_seed_llbcompiler_module
     llb_seed_llbbody_module llb_seed_llbir_module llb_seed_llbemit_module
     llb_seed_llbfront_module llb_seed_llbsymbols_module llb_seed_llbgrammar_module
@@ -175,6 +181,24 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
   target_link_libraries(rxc-b rxvml rxpashim)
   crexx_install_targets(rxc-b)
   add_executable(llrxc-b ALIAS rxc-b)
+
+  _llb_seed_compile(rxc "${CMAKE_CURRENT_SOURCE_DIR}/rxc.crexx"
+    "${_stage_bin}/library.rxbin" "${_seed_fs_import}")
+  crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked.rxbin"
+    COMMAND $<TARGET_FILE:rxlink> -s --no-inline --gc-procs
+      -o "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked"
+      "${CMAKE_CURRENT_BINARY_DIR}/rxc.rxbin" "${_stage_bin}/library.rxbin"
+    DEPENDS rxlink llb_seed_rxc_module "${CMAKE_CURRENT_BINARY_DIR}/rxc.rxbin"
+      ${_stage_prefix}library "${_stage_bin}/library.rxbin"
+    VERBATIM)
+  add_custom_target(rxc_bytecode DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked.rxbin")
+  crexx_add_packed_executable(rxc NO_GC_PROCS
+    IMAGE_STEM "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked"
+    STEM "${CMAKE_CURRENT_BINARY_DIR}/rxc-launcher")
+  add_dependencies(rxc rxc_bytecode rxc-b rxc-g rxc-c)
+  configure_linker_for_static_lib(rxc fs)
+  target_link_libraries(rxc rxvml rxpashim)
+  crexx_install_targets(rxc)
 
   return()
 endif()

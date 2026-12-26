@@ -17,8 +17,6 @@ runs:
         cmake -E tar xzf core-native.tar.gz
         oras pull "$REGISTRY/crexx-native-components-$CREXX_PLATFORM:$NATIVE_COMPONENTS_VERSION"
         cmake -E tar xzf native-components.tar.gz
-        oras pull "$REGISTRY/crexx-legacy-rxc-$CREXX_PLATFORM:$LEGACY_RXC_VERSION"
-        cmake -E tar xzf legacy-rxc.tar.gz
         oras pull "$REGISTRY/crexx-rxbin:$RXBIN_VERSION"
         cmake -E tar xzf rxbin.tar.gz
         oras pull "$REGISTRY/crexx-level-c:$LEVEL_C_VERSION"

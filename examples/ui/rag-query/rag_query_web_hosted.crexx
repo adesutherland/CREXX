@@ -1,6 +1,7 @@
 options levelg
 namespace rag_query_web_hosted
 import ui_web
+import ui_contract
 import rag_query_app
 main: procedure = .int
   arg arguments = .string[]

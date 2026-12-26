@@ -186,7 +186,7 @@ rexxscriptexit: class
             do i = 1 to expose_names[0]
                 name = expose_names[i]
                 if expose_arrays[i] = 1 then do
-                    call result.add_replacement_line("assembler SETATTRS " || name || ",0")
+                    call result.add_replacement_line("clear " || name)
                     call result.add_replacement_line("__rexxscript_array_count = rexxscript_value('" || name || ".0') + 0")
                     call result.add_replacement_line("__rexxscript_array_index = 1")
                     call result.add_replacement_line("do while __rexxscript_array_index <= __rexxscript_array_count")
@@ -202,7 +202,7 @@ rexxscriptexit: class
         if values_name <> "" then do
             /* The exposed-variable section can expand for arrays, so locate
              * the collection marker instead of calculating a fixed offset. */
-            call result.add_replacement_line("assembler SETATTRS " || values_name || ",0")
+            call result.add_replacement_line("clear " || values_name)
             call result.add_replacement_line("__rexxscript_collect_marker = .int")
             call result.add_replacement_line("__rexxscript_collect_scan = .int")
             call result.add_replacement_line("__rexxscript_collect_count = .int")

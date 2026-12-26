@@ -75,9 +75,10 @@ install(TARGETS rxc-boot rxas-boot RUNTIME DESTINATION bin COMPONENT bootstrap-t
 install(FILES "${_bootstrap_library}" DESTINATION bin RENAME library-boot.rxbin COMPONENT bootstrap-tools EXCLUDE_FROM_ALL)
 endif()
 
-# Keep the transitional native compiler independently removable.
-crexx_add_build_stage(legacy-rxc REQUIRED_TARGETS rxc)
-install(TARGETS rxc RUNTIME DESTINATION bin COMPONENT legacy-rxc EXCLUDE_FROM_ALL)
+if(CREXX_BUILD_LEGACY_RXC)
+    crexx_add_build_stage(legacy-rxc REQUIRED_TARGETS rxc-legacy)
+    install(TARGETS rxc-legacy RUNTIME DESTINATION bin COMPONENT legacy-rxc EXCLUDE_FROM_ALL)
+endif()
 
 # Native runtime and extension inputs for packaging. Select the installed
 # plugin targets from their owners so host-specific additions follow the
@@ -128,7 +129,7 @@ crexx_add_build_stage(stage-0-boot
 
 crexx_add_build_stage(stage-1-toolchain
         DESCRIPTION "Rexx tools built from Stage 0"
-        REQUIRED_TARGETS stage-0-boot rxlink rxas rxlang rxdas crexx-contract rxc-b rxc)
+        REQUIRED_TARGETS stage-0-boot rxlink rxas rxlang rxdas crexx-contract rxc-b)
 endif()
 
 crexx_add_build_stage(stage-c1-toolchain
@@ -174,7 +175,7 @@ if(CREXX_RXBIN_HOST)
     crexx_add_build_stage(bl-rxbin
             DESCRIPTION "Level B and L programs and libraries for the packaged VM"
             REQUIRED_TARGETS library compiler_exit_bin classlib stage-l-libraries rxlanglib llbcompiler llrxastext llfileoutput llbinmeta)
-    foreach(_tool IN ITEMS rxc-b rxlang rxas rxlink)
+    foreach(_tool IN ITEMS rxc rxc-b rxlang rxas rxlink)
         add_dependencies(bl-rxbin ${_rxbin_target_${_tool}})
         install(FILES "${_rxbin_${_tool}}" DESTINATION tools RENAME "${_tool}.rxbin"
                 COMPONENT bl-rxbin EXCLUDE_FROM_ALL)
@@ -205,9 +206,12 @@ crexx_add_build_stage(stage-product
             stage-1-toolchain
             rxvm
             compiler_exit_bin rxpp_support_files
-            rxc-b
+            rxc rxc-b
             rxc-c
+            rxc-g
             llbcompiler
+            llgcompiler
+            llgdynamic
             crexx-provider-package
             stage-c-rexx-tools
             stage-g-library

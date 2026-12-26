@@ -1,11 +1,6 @@
 name: Level B and L RXBIN (Mac ARM)
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - .github/versions/rxbin.env
-      - .github/workflows/rxbin.yml
   workflow_dispatch:
   workflow_call:
 

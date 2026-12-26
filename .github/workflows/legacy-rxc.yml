@@ -1,13 +1,7 @@
-name: Legacy rxc (all platforms)
+name: Optional C compiler (rxc-legacy)
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - .github/versions/legacy-rxc.env
-      - .github/workflows/legacy-rxc.yml
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -60,7 +54,7 @@ jobs:
       - name: Build the native legacy compiler
         if: steps.lookup.outputs.found != 'true'
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ matrix.cmake }}
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_BUILD_LEGACY_RXC=ON -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ matrix.cmake }}
           cmake --build build --target legacy-rxc
           cmake --install build --component legacy-rxc --prefix legacy
       - name: Reuse the published compiler
@@ -70,7 +64,7 @@ jobs:
           cmake -E tar xzf legacy-rxc.tar.gz
       - name: Compile the token definitions without an installed library
         run: |
-          ./legacy/bin/rxc -x --no-exe-import -o check-rxc compiler/exits/token.crexx
+          ./legacy/bin/rxc-legacy -x --no-exe-import -o check-rxc compiler/exits/token.crexx
           grep -Fq '"rxcp.bindingplan"' check-rxc.rxas
       - name: Publish the tested legacy compiler
         if: steps.lookup.outputs.found != 'true'

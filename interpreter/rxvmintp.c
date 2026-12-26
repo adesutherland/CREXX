@@ -3107,6 +3107,15 @@ static proc_runtime *resolve_runtime_method(rxvm_context *context,
     return called_function;
 }
 
+proc_runtime *rxvm_invoke_resolve_method(rxvm_context *context,
+                                         const char *class_name,
+                                         size_t class_name_length,
+                                         const char *descriptor,
+                                         size_t descriptor_length) {
+    return resolve_runtime_method(context, class_name, class_name_length,
+                                  descriptor, descriptor_length);
+}
+
 int rxvm_invoke_method_descriptor(rxvm_context *context,
                                   value *receiver,
                                   const char *method_descriptor,
@@ -5997,7 +6006,7 @@ static void interrupt_from_rxpa_signal(value *signal, value* interrupt_object[RX
 }
 
 int rxvm_native_requires_interpreter(const proc_runtime *procedure) {
-    return procedure && procedure->name && !strcmp(procedure->name, "rxinvoke.invoke");
+    return rxvm_invoke_is_submission_procedure(procedure);
 }
 
 rxvm_invocation *rxvm_scoped_native_call(rxvm_context *context, stack_frame *caller,

@@ -1,10 +1,6 @@
 name: Platform launchers and SDK (all platforms)
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - .github/versions/platform-tools.env
   workflow_dispatch:
   workflow_call:
 
@@ -69,7 +65,6 @@ jobs:
           cmake --install build --prefix sdk
           cmake -E copy_directory native/bin sdk/bin
           cmake -E copy_directory bin sdk/bin
-          cmake -E copy_directory legacy/bin sdk/bin
       - name: Reuse the published package
         if: steps.lookup.outputs.found == 'true'
         run: |

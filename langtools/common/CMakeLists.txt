@@ -7,10 +7,10 @@ crexx_add_import_root(llpublish_imports DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/l
   DEPENDS library-unlinked ${_seed_fs})
 set_property(TARGET llpublish_imports PROPERTY CREXX_SEED_FS_IMPORT "${_seed_fs_import}")
 crexx_add_tool_command(OUTPUT "${_publisher}"
-  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${CMAKE_CURRENT_BINARY_DIR}/llpublish-imports"
+  COMMAND $<TARGET_FILE:rxc-b> -x --no-exe-import -i "${CMAKE_CURRENT_BINARY_DIR}/llpublish-imports"
     -o llpublish "${CMAKE_CURRENT_SOURCE_DIR}/llpublish.crexx"
   COMMAND $<TARGET_FILE:rxas> llpublish
-  DEPENDS rxc rxas llpublish_imports ${_interfaces} llpublish.crexx VERBATIM)
+  DEPENDS rxc-b rxas llpublish_imports ${_interfaces} llpublish.crexx VERBATIM)
 add_custom_target(llpublish DEPENDS "${_publisher}")
 
 # Only the I/O package participates in bringing up the tools. Build
@@ -36,10 +36,10 @@ foreach(_module llfileoutput llrxastext llbinmeta)
   crexx_add_import_root(${_module}_imports DIRECTORY "${_stem}-imports"
     OUTPUT_VARIABLE _imports FILES ${_files} DEPENDS ${_deps})
   crexx_add_tool_command(OUTPUT "${_object}.rxbin"
-    COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_stem}-imports"
+    COMMAND $<TARGET_FILE:rxc-b> -x --no-exe-import -i "${_stem}-imports"
       -o "${_object}" "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx"
     COMMAND $<TARGET_FILE:rxas> "${_object}"
-    DEPENDS rxc rxas ${_module}_imports ${_imports} "${_module}.crexx" VERBATIM)
+    DEPENDS rxc-b rxas ${_module}_imports ${_imports} "${_module}.crexx" VERBATIM)
   add_custom_target(${_module} ALL DEPENDS "${_stem}.rxbin")
   install(FILES "${_stem}.rxbin" DESTINATION bin)
 endforeach()

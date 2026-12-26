@@ -1,0 +1,474 @@
+/* cREXX License (MIT). Repository Level G corpus qualification suite (CC-AC-06).
+ * Compiles and executes the production options levelg corpus through promoted
+ * Pure-Rexx bin/rxc-g (and bin/rxc-b for Level B peers) with zero legacy C rxc
+ * participation across rxbvm and rxtvm:
+ *   1. tools/build-system/levelg/build_stage_g_worker.crexx + full pure-Rexx
+ *      lib/rxfnsg/rexx/{unicode,http,httpserver,llm}.crexx build & link
+ *   2. lib/rxfnsg/tests_functional suites (packednumeric, Unicode 17 grapheme/codec,
+ *      HTTP service/codec/policy/pooled/server, LLM ollama/providers)
+ *   3. All 10 portable lib/ui modules + 6 lib/ui/tests_functional suites
+ *   4. lib/plugins/sqlite/rexx/rxsqlite_address.crexx + rxsqlite_address_test.crexx
+ *      and lib/plugins/globalv/rexx/globalv_address.crexx + globalv_address_test.crexx
+ *   5. driver/crexx_build_worker.crexx (sealed task + --project-dependencies),
+ *      tools/rxbuild/graph/graph_worker.crexx (parallel task wave), and
+ *      compiler/tests/rexx_src/parse_levelg_contract.crexx.
+ * 100% Pure Rexx (options levelb -x), zero Python/Node.js, zero WORDPOS. */
+options levelb
+import rxfnsb
+import rxfs
+
+init_counts: initialiser expose checks failures
+  checks = 0
+  failures = 0
+  return
+
+tool_path: procedure = .string
+  arg bindir = .string, stem = .string
+  cand = bindir || '/' || stem
+  if rxfs..isfile(cand) then return cand
+  if rxfs..isfile(cand || '.exe') then return cand || '.exe'
+  return cand
+
+ensure_dir: procedure = .int
+  arg dir = .string
+  slash = .int; parent = .string; ignored = .int; rc_mk = .int
+  if dir == '' | rxfs..isdir(dir) then return 0
+  slash = max(lastpos('/',dir),lastpos('\',dir))
+  if slash > 1 then do
+    parent = left(dir,slash-1)
+    if \rxfs..isdir(parent) then ignored = ensure_dir(parent)
+  end
+  rc_mk = rxfs..mkdir(dir)
+  if rc_mk = 0 | rxfs..isdir(dir) then return 0
+  return -1
+
+write_text: procedure = .int
+  arg path = .string, text = .string
+  slash = .int; ignored = .int; wrote = 0
+  slash = max(lastpos('/',path),lastpos('\',path))
+  if slash > 1 then ignored = ensure_dir(left(path,slash-1))
+  do
+    wrote = writebinary(path,text as .binary)
+  on signal
+    wrote = -1
+  end
+  return wrote >= 0
+
+norm_lf: procedure = .string
+  arg text = .string
+  return changestr('0d0a'x,text,'0a'x)
+
+run_cmd: procedure = .int
+  arg argv_ref = reference .string[], expose out = .string, expose err = .string
+  argv = dereference argv_ref
+  out = ''; err = ''
+  address crexx 'run :argv[]' output out error err
+  out = norm_lf(out)
+  err = norm_lf(err)
+  return rc
+
+record_check: procedure = .void expose checks failures
+  arg ok = .int, label = .string, detail = .string
+  checks = checks + 1
+  if \ok then do
+    failures = failures + 1
+    say 'FAIL|' || label || '|' || detail
+  end
+  return
+
+copy_file: procedure = .int
+  arg cmake = .string, src = .string, dst = .string
+  argv = .string[]; out = ''; err = ''
+  argv[1] = cmake; argv[2] = '-E'; argv[3] = 'copy_if_different'; argv[4] = src; argv[5] = dst
+  return run_cmd(reference argv,out,err)
+
+compile_module: procedure = .int
+  arg compiler = .string, rxas = .string, imp_dirs = .string, src = .string, out_stem = .string, noexits = .int, expose diag = .string
+  cargv = .string[]; aargv = .string[]; cout = ''; cerr = ''; aout = ''; aerr = ''
+  crc = .int; arc = .int
+  diag = ''
+  cargv[1] = compiler
+  if noexits then cargv[cargv[0]+1] = '-x'
+  cargv[cargv[0]+1] = '--no-exe-import'
+  cargv[cargv[0]+1] = '-i'
+  cargv[cargv[0]+1] = imp_dirs
+  cargv[cargv[0]+1] = '-o'
+  cargv[cargv[0]+1] = out_stem
+  cargv[cargv[0]+1] = src
+  crc = run_cmd(reference cargv,cout,cerr)
+  if crc <> 0 then do; diag = cout || cerr; return crc; end
+  aargv[1] = rxas
+  aargv[2] = '-o'
+  aargv[3] = out_stem
+  aargv[4] = out_stem || '.rxas'
+  arc = run_cmd(reference aargv,aout,aerr)
+  diag = cout || cerr || aout || aerr
+  return arc
+
+link_and_run: procedure = .int
+  arg rxlink = .string, vm = .string, bindir = .string, cmake = .string, out_stem = .string, libs_ref = reference .string[], args_ref = reference .string[], env_ref = reference .string[], expose run_out = .string, expose diag = .string
+  libs = dereference libs_ref
+  cliargs = dereference args_ref
+  envs = dereference env_ref
+  largv = .string[]; vargv = .string[]; lout = ''; lerr = ''; vout = ''; verr = ''
+  i = .int; lrc = .int; vrc = .int
+  run_out = ''; diag = ''
+  largv[1] = rxlink
+  largv[2] = '-s'
+  largv[3] = '-o'
+  largv[4] = out_stem || '-linked'
+  largv[5] = out_stem || '.rxbin'
+  do i = 1 to libs[0]
+    largv[largv[0]+1] = libs[i]
+  end
+  lrc = run_cmd(reference largv,lout,lerr)
+  if lrc <> 0 then do; diag = lout || lerr; return lrc; end
+
+  if envs[0] > 0 then do
+    vargv[1] = cmake; vargv[2] = '-E'; vargv[3] = 'env'
+    do i = 1 to envs[0]
+      vargv[vargv[0]+1] = envs[i]
+    end
+  end
+  vargv[vargv[0]+1] = vm
+  vargv[vargv[0]+1] = '-l'
+  vargv[vargv[0]+1] = bindir
+  vargv[vargv[0]+1] = out_stem || '-linked.rxbin'
+  if cliargs[0] > 0 then do
+    vargv[vargv[0]+1] = '-a'
+    do i = 1 to cliargs[0]
+      vargv[vargv[0]+1] = cliargs[i]
+    end
+  end
+  vrc = run_cmd(reference vargv,vout,verr)
+  run_out = vout
+  diag = lout || lerr || vout || verr
+  return vrc
+
+run_corpus_test: procedure = .void expose checks failures
+  arg label = .string, rxcg = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, cmake = .string, workdir = .string, imp_dirs = .string, src = .string, noexits = .int, libs_ref = reference .string[], args_ref = reference .string[], env_ref = reference .string[], expected = .string
+  stem = workdir || '/' || label
+  cdiag = ''; rdiag = ''; rout = ''
+  crc = compile_module(rxcg,rxas,imp_dirs,src,stem,noexits,cdiag)
+  if crc <> 0 then do
+    call record_check(0,label,'compile rc=' || crc || ': ' || cdiag)
+    return
+  end
+  rrc = link_and_run(rxlink,vm,bindir,cmake,stem,libs_ref,args_ref,env_ref,rout,rdiag)
+  ok = (rrc = 0 & pos('FAIL:',rout) = 0 & pos('PANIC:',rout) = 0 & (expected == '' | pos(expected,rout) > 0))
+  call record_check(ok,label,'rc=' || rrc || ' out=' || rout || ' diag=' || cdiag || rdiag)
+  return
+
+main: procedure = .int expose checks failures
+  arg argv = .string[]
+  bindir = ''; rootdir = ''; vm = ''; workdir = ''; cmake = 'cmake'
+  i = 1; opt = .string; ignored = .int
+  rxcg = .string; rxcb = .string; rxas = .string; rxlink = .string
+  empty = .string[]; diag1 = ''; diag2 = ''; out = ''; err = ''; rc1 = .int; rc2 = .int
+  sg_dir = .string; sg_bin = .string; sg_work = .string
+  sg_largv = .string[]; sg_vargv = .string[]
+  pure_rxfnsg = .string; rxfnsg_imp = .string; rxfnsg_libs = .string[]
+  udata_dir = .string; uargs1 = .string[]; uargs2 = .string[]
+  ui_dir = .string; ui_gen = .string; ui_bin = .string; gargv = .string[]
+  ui_mods = .string[]; ui_srcs = .string[]; ui_imp = .string; ui_ok = .int; m = .int
+  libs_ui1 = .string[]; libs_ui2 = .string[]; libs_ui3 = .string[]
+  libs_ui4 = .string[]; libs_ui5 = .string[]; libs_ui6 = .string[]; ui_cargs = .string[]
+  sq_dir = .string; sq_libs = .string[]
+  gv_dir = .string; gv_libs = .string[]; gv_envs = .string[]
+  wk_dir = .string; nl = '0a'x; wk_drv = .string; wk_libs = .string[]
+  gw_dir = .string; gw_drv = .string; gw_libs = .string[]
+  lib_only = .string[]
+
+  do while i <= argv[0]
+    opt = argv[i]
+    select
+      when opt == '--bin' then do; i = i + 1; bindir = argv[i]; end
+      when opt == '--root' then do; i = i + 1; rootdir = argv[i]; end
+      when opt == '--vm' then do; i = i + 1; vm = argv[i]; end
+      when opt == '--work' then do; i = i + 1; workdir = argv[i]; end
+      when opt == '--cmake' then do; i = i + 1; cmake = argv[i]; end
+      otherwise nop
+    end
+    i = i + 1
+  end
+  if bindir == '' | rootdir == '' | vm == '' | workdir == '' then do
+    say 'FAIL|usage|expected --bin --root --vm --work [--cmake]'
+    return 2
+  end
+  ignored = ensure_dir(workdir)
+  rxcg = tool_path(bindir,'rxc-g')
+  rxcb = tool_path(bindir,'rxc-b')
+  rxas = tool_path(bindir,'rxas')
+  rxlink = tool_path(bindir,'rxlink')
+  lib_only[1] = bindir || '/library.rxbin'
+
+  /* ========================================================================
+   * 1. Pure-Rexx Stage-G Builder (build_stage_g_worker via rxc-g + build_stage_g
+   *    via rxc-b) building all 9 lib/rxfnsg/rexx modules into pure rxfnsg.rxbin.
+   * ======================================================================== */
+  sg_dir = workdir || '/stage_g'
+  sg_bin = sg_dir || '/bin'
+  sg_work = sg_dir || '/work'
+  ignored = ensure_dir(sg_bin)
+  ignored = ensure_dir(sg_work)
+  ignored = copy_file(cmake,bindir || '/library.rxbin',sg_bin || '/library.rxbin')
+  ignored = copy_file(cmake,bindir || '/classlib.rxbin',sg_bin || '/classlib.rxbin')
+  ignored = copy_file(cmake,bindir || '/rxunicode-core.rxbin',sg_bin || '/rxunicode-core.rxbin')
+  if rxfs..isfile(bindir || '/rxfs.rxplugin') then do
+    ignored = copy_file(cmake,bindir || '/rxfs.rxplugin',sg_bin || '/rxfs.rxplugin')
+  end
+
+  rc1 = compile_module(rxcg,rxas,bindir,rootdir || '/tools/build-system/levelg/build_stage_g_worker.crexx',sg_dir || '/build_stage_g_worker',1,diag1)
+  rc2 = -1
+  if rc1 = 0 then do
+    rc2 = compile_module(rxcb,rxas,bindir || ';' || sg_dir,rootdir || '/tools/build-system/levelg/build_stage_g.crexx',sg_dir || '/build_stage_g',1,diag2)
+  end
+  call record_check((rc1 = 0 & rc2 = 0),'stage_g_worker_and_controller_compile',diag1 || diag2)
+
+  sg_largv[1] = rxlink; sg_largv[2] = '-s'; sg_largv[3] = '-o'; sg_largv[4] = sg_dir || '/build_stage_g_linked'
+  sg_largv[5] = sg_dir || '/build_stage_g.rxbin'
+  sg_largv[6] = sg_dir || '/build_stage_g_worker.rxbin'
+  sg_largv[7] = bindir || '/library.rxbin'
+  sg_largv[8] = bindir || '/classlib.rxbin'
+  rc1 = run_cmd(reference sg_largv,out,err)
+  diag1 = out || err
+
+  sg_vargv[1] = vm; sg_vargv[2] = '-l'; sg_vargv[3] = bindir
+  sg_vargv[4] = sg_dir || '/build_stage_g_linked.rxbin'
+  sg_vargv[5] = '-a'
+  sg_vargv[6] = rootdir || '/lib/rxfnsg/rexx'
+  sg_vargv[7] = sg_work
+  sg_vargv[8] = sg_bin
+  sg_vargv[9] = rxcg
+  sg_vargv[10] = rxas
+  sg_vargv[11] = rxlink
+  sg_vargv[12] = vm
+  sg_vargv[13] = cmake
+  sg_vargv[14] = 'Debug'
+  sg_vargv[15] = '4'
+  sg_vargv[16] = 'all'
+  sg_vargv[17] = rxcb
+  rc2 = -1
+  if rc1 = 0 then rc2 = run_cmd(reference sg_vargv,out,err)
+  pure_rxfnsg = sg_bin || '/rxfnsg.rxbin'
+  call record_check((rc1 = 0 & rc2 = 0 & rxfs..isfile(pure_rxfnsg)),'stage_g_pure_rexx_rxfnsg_build',diag1 || out || err)
+  if \rxfs..isfile(pure_rxfnsg) then pure_rxfnsg = bindir || '/rxfnsg.rxbin'
+
+  /* ========================================================================
+   * 2. lib/rxfnsg/tests_functional suites against pure-Rexx rxfnsg.rxbin
+   *    (including cross-level rxc-b <-> rxc-g rxfnsg interop).
+   * ======================================================================== */
+  rxfnsg_imp = sg_bin || ';' || bindir
+  rxfnsg_libs[1] = bindir || '/library.rxbin'
+  rxfnsg_libs[2] = bindir || '/classlib.rxbin'
+  rxfnsg_libs[3] = pure_rxfnsg
+
+  /* Stage ts_packed_numeric.crexx under options levelg to verify rxc-g's RXBIN
+   * .attr 0 (register.0.binary) import and <packed..*> ownership contract. */
+  ignored = write_text(workdir || '/ts_packed_numeric_g.crexx',changestr('options levelb',(readbinary(rootdir || '/lib/rxfnsg/tests_functional/ts_packed_numeric.crexx')) as .string,'options levelg'))
+  call run_corpus_test 'ts_packed_numeric', rxcg, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, workdir || '/ts_packed_numeric_g.crexx', 1, reference rxfnsg_libs, reference empty, reference empty, 'PASS: Level G packedfloat and packedint contract'
+
+  ignored = write_text(workdir || '/g_packed_unicode.crexx','options levelg' || nl || 'import rxfnsb' || nl || 'import rxfnsg' || nl || 'import rxunicode' || nl || 'main: procedure = .int' || nl || '  pf = .packedfloat(3)' || nl || '  call pf.set(0, 1.5); call pf.set(1, 2.5); call pf.set(2, 4.0)' || nl || '  cf = rxunicode..tocasefold("Straße")' || nl || '  gr = .graphemes("A" || "cc88"x || "B")' || nl || '  say "G_PACKED_UNICODE|" || pf.size() || "|" || (pf.get(0) + pf.get(1) + pf.get(2)) || "|" || cf || "|" || gr.count()' || nl || '  return 0' || nl)
+  call run_corpus_test 'g_packed_unicode', rxcg, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, workdir || '/g_packed_unicode.crexx', 1, reference rxfnsg_libs, reference empty, reference empty, 'G_PACKED_UNICODE|3|8|strasse|2'
+
+  udata_dir = rootdir || '/lib/rxfnsb/unicode/data'
+  uargs1[1] = udata_dir || '/unicode-17.0.0/auxiliary/GraphemeBreakTest.txt'
+  call run_corpus_test 'ts_unicode_grapheme', rxcb, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, rootdir || '/lib/rxfnsg/tests_functional/ts_unicode_grapheme.crexx', 1, reference rxfnsg_libs, reference uargs1, reference empty, 'PASS: rxunicode Unicode 17 default extended graphemes'
+
+  uargs2[1] = udata_dir || '/legacy/CP1252-2.0.0.txt'
+  uargs2[2] = udata_dir || '/legacy/CP437-2.0.0.txt'
+  uargs2[3] = udata_dir || '/legacy/CP850-2.0.0.txt'
+  uargs2[4] = udata_dir || '/legacy/IBM1047.txt'
+  uargs2[5] = 'boundary'
+  call run_corpus_test 'ts_unicode_codec', rxcb, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, rootdir || '/lib/rxfnsg/tests_functional/ts_unicode_codec.crexx', 1, reference rxfnsg_libs, reference uargs2, reference empty, 'PASS: rxunicode strict and replacement Unicode legacy codecs boundary'
+
+  call run_corpus_test 'ts_http_service_contract', rxcg, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, rootdir || '/lib/rxfnsg/tests_functional/ts_http_service_contract.crexx', 1, reference rxfnsg_libs, reference empty, reference empty, 'PASS: Level G HTTP service interface supplies the canonical dispatch adapter'
+  call run_corpus_test 'ts_http_codec', rxcg, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, rootdir || '/lib/rxfnsg/tests_functional/ts_http_codec.crexx', 1, reference rxfnsg_libs, reference empty, reference empty, 'PASS: rxfnsg HTTP gzip deflate bounded decoder'
+  call run_corpus_test 'ts_http_policy', rxcg, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, rootdir || '/lib/rxfnsg/tests_functional/ts_http_policy.crexx', 1, reference rxfnsg_libs, reference empty, reference empty, 'PASS: rxfnsg HTTP policy headers redirects retries ambiguity deadlines and limits'
+  call run_corpus_test 'ts_http_pooled', rxcg, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, rootdir || '/lib/rxfnsg/tests_functional/ts_http_pooled.crexx', 1, reference rxfnsg_libs, reference empty, reference empty, 'PASS: rxfnsg pooled HTTP reused one owned connection for four task requests'
+  call run_corpus_test 'ts_http_server', rxcg, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, rootdir || '/lib/rxfnsg/tests_functional/ts_http_server.crexx', 1, reference rxfnsg_libs, reference empty, reference empty, 'PASS: Level G HTTP server dispatched two bounded requests to task handlers'
+  call run_corpus_test 'ts_llm_ollama', rxcg, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, rootdir || '/lib/rxfnsg/tests_functional/ts_llm_ollama.crexx', 1, reference rxfnsg_libs, reference empty, reference empty, 'PASS: rxfnsg llm ollama helpers'
+  call run_corpus_test 'ts_llm_providers', rxcg, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, rootdir || '/lib/rxfnsg/tests_functional/ts_llm_providers.crexx', 1, reference rxfnsg_libs, reference empty, reference empty, 'PASS: rxfnsg llm provider helpers'
+  call run_corpus_test 'ts_llm_common', rxcg, rxas, rxlink, vm, bindir, cmake, workdir, rxfnsg_imp, rootdir || '/lib/rxfnsg/tests_functional/ts_llm_common.crexx', 1, reference rxfnsg_libs, reference empty, reference empty, 'PASS: common LLM drivers and optional plugin exception'
+
+  /* ========================================================================
+   * 3. All 10 portable lib/ui modules + 6 lib/ui functional suites.
+   * ======================================================================== */
+  ui_dir = workdir || '/ui'
+  ui_gen = ui_dir || '/contracts'
+  ui_bin = ui_dir || '/bin'
+  ignored = ensure_dir(ui_gen)
+  ignored = ensure_dir(ui_bin)
+
+  gargv[1] = cmake
+  gargv[2] = '-DCATALOGUE=' || rootdir || '/lib/ui/contracts/catalogue.json'
+  gargv[3] = '-DOUT=' || ui_gen
+  gargv[4] = '-P'
+  gargv[5] = rootdir || '/lib/ui/contracts/Generate.cmake'
+  rc1 = run_cmd(reference gargv,out,err)
+  call record_check((rc1 = 0 & rxfs..isfile(ui_gen || '/ui_catalog.crexx')),'ui_generate_catalog',out || err)
+
+  ui_mods[1] = 'ui';                ui_srcs[1] = rootdir || '/lib/ui/ui.crexx'
+  ui_mods[2] = 'ui_catalog';        ui_srcs[2] = ui_gen || '/ui_catalog.crexx'
+  ui_mods[3] = 'ui_contract';       ui_srcs[3] = rootdir || '/lib/ui/ui_contract.crexx'
+  ui_mods[4] = 'ui_scene';          ui_srcs[4] = rootdir || '/lib/ui/ui_scene.crexx'
+  ui_mods[5] = 'ui_web';            ui_srcs[5] = rootdir || '/lib/ui/ui_web.crexx'
+  ui_mods[6] = 'ui_dialogs';        ui_srcs[6] = rootdir || '/lib/ui/ui_dialogs.crexx'
+  ui_mods[7] = 'ui_terminal_view';  ui_srcs[7] = rootdir || '/lib/ui/ui_terminal_view.crexx'
+  ui_mods[8] = 'ui_local_resources';ui_srcs[8] = rootdir || '/lib/ui/ui_local_resources.crexx'
+  ui_mods[9] = 'ui_ansi';           ui_srcs[9] = rootdir || '/lib/ui/ui_ansi.crexx'
+  ui_mods[10] = 'ui_tui';           ui_srcs[10] = rootdir || '/lib/ui/ui_tui.crexx'
+
+  ui_imp = ui_bin || ';' || bindir
+  ui_ok = 1; diag1 = ''
+  do m = 1 to 10
+    rc1 = compile_module(rxcg,rxas,ui_imp,ui_srcs[m],ui_bin || '/' || ui_mods[m],0,diag2)
+    if rc1 <> 0 then do
+      ui_ok = 0
+      diag1 = diag1 || '[' || ui_mods[m] || ']: ' || diag2
+    end
+  end
+  call record_check(ui_ok,'lib_ui_all_10_modules_compile',diag1)
+
+  libs_ui1[1] = ui_bin || '/ui.rxbin'
+  libs_ui1[2] = bindir || '/library.rxbin'
+  call run_corpus_test 'ui_controls', rxcg, rxas, rxlink, vm, bindir, cmake, ui_dir, ui_imp, rootdir || '/lib/ui/tests_functional/test_ui_controls.crexx', 0, reference libs_ui1, reference empty, reference empty, 'PASS: shared UI choice and integer views'
+
+  libs_ui2[1] = ui_bin || '/ui_terminal_view.rxbin'
+  libs_ui2[2] = ui_bin || '/ui.rxbin'
+  libs_ui2[3] = bindir || '/library.rxbin'
+  call run_corpus_test 'ui_responsive', rxcg, rxas, rxlink, vm, bindir, cmake, ui_dir, ui_imp, rootdir || '/lib/ui/tests_functional/test_ui_responsive.crexx', 0, reference libs_ui2, reference empty, reference empty, 'PASS: responsive semantic workspace'
+
+  libs_ui3[1] = ui_bin || '/ui_scene.rxbin'
+  libs_ui3[2] = ui_bin || '/ui_contract.rxbin'
+  libs_ui3[3] = ui_bin || '/ui_catalog.rxbin'
+  libs_ui3[4] = ui_bin || '/ui.rxbin'
+  libs_ui3[5] = bindir || '/library.rxbin'
+  call run_corpus_test 'ui_scene_contract', rxcg, rxas, rxlink, vm, bindir, cmake, ui_dir, ui_imp, rootdir || '/lib/ui/tests_functional/test_ui_scene_contract.crexx', 0, reference libs_ui3, reference empty, reference empty, 'PASS: UI scene and support contract'
+
+  libs_ui4[1] = ui_bin || '/ui_local_resources.rxbin'
+  libs_ui4[2] = ui_bin || '/ui_contract.rxbin'
+  libs_ui4[3] = ui_bin || '/ui_catalog.rxbin'
+  libs_ui4[4] = ui_bin || '/ui.rxbin'
+  libs_ui4[5] = bindir || '/library.rxbin'
+  call run_corpus_test 'ui_scoped_write', rxcg, rxas, rxlink, vm, bindir, cmake, ui_dir, ui_imp, rootdir || '/lib/ui/tests_functional/test_ui_write.crexx', 0, reference libs_ui4, reference empty, reference empty, 'PASS: shared UI scoped text writes'
+
+  libs_ui5[1] = ui_bin || '/ui_contract.rxbin'
+  libs_ui5[2] = ui_bin || '/ui_catalog.rxbin'
+  libs_ui5[3] = ui_bin || '/ui.rxbin'
+  libs_ui5[4] = bindir || '/library.rxbin'
+  ui_cargs[1] = rootdir || '/lib/ui/contracts/conformance.jsonl'
+  call run_corpus_test 'ui_contract_v0', rxcg, rxas, rxlink, vm, bindir, cmake, ui_dir, ui_imp, rootdir || '/lib/ui/tests_functional/test_ui_contract_v0.crexx', 0, reference libs_ui5, reference ui_cargs, reference empty, 'PASS: UI v0 catalogue and session conformance'
+
+  libs_ui6[1] = ui_bin || '/ui_contract.rxbin'
+  libs_ui6[2] = ui_bin || '/ui_catalog.rxbin'
+  libs_ui6[3] = ui_bin || '/ui_local_resources.rxbin'
+  libs_ui6[4] = ui_bin || '/ui_tui.rxbin'
+  libs_ui6[5] = ui_bin || '/ui.rxbin'
+  libs_ui6[6] = bindir || '/library.rxbin'
+  call run_corpus_test 'ui_tui_contract', rxcg, rxas, rxlink, vm, bindir, cmake, ui_dir, ui_imp, rootdir || '/lib/ui/tests_functional/test_ui_tui.crexx', 0, reference libs_ui6, reference empty, reference empty, 'PASS: TUI drives semantic events'
+
+  /* ========================================================================
+   * 4. Native plugin Level G ADDRESS facades (rxsqlite_address & globalv_address).
+   * ======================================================================== */
+  sq_dir = workdir || '/sqlite'
+  ignored = ensure_dir(sq_dir)
+  rc1 = compile_module(rxcg,rxas,bindir,rootdir || '/lib/plugins/sqlite/rexx/rxsqlite_address.crexx',sq_dir || '/rxsqlite_address',0,diag1)
+  call record_check((rc1 = 0),'rxsqlite_address_compile',diag1)
+  sq_libs[1] = bindir || '/library.rxbin'
+  sq_libs[2] = bindir || '/classlib.rxbin'
+  sq_libs[3] = sq_dir || '/rxsqlite_address.rxbin'
+  call run_corpus_test 'rxsqlite_address_test', rxcg, rxas, rxlink, vm, bindir, cmake, sq_dir, sq_dir || ';' || bindir, rootdir || '/lib/plugins/sqlite/tests/rxsqlite_address_test.crexx', 0, reference sq_libs, reference empty, reference empty, 'PASS: ADDRESS SQLITE commands functions bindings output diagnostics instances=2'
+
+  gv_dir = workdir || '/globalv'
+  ignored = ensure_dir(gv_dir || '/home')
+  ignored = ensure_dir(gv_dir || '/session')
+  rc1 = compile_module(rxcg,rxas,bindir,rootdir || '/lib/plugins/globalv/rexx/globalv_address.crexx',gv_dir || '/rxglobalv_address',0,diag1)
+  call record_check((rc1 = 0),'globalv_address_compile',diag1)
+  gv_libs[1] = bindir || '/library.rxbin'
+  gv_libs[2] = bindir || '/classlib.rxbin'
+  gv_libs[3] = gv_dir || '/rxglobalv_address.rxbin'
+  gv_envs[1] = 'GLOBALV_HOME=' || gv_dir || '/home'
+  gv_envs[2] = 'GLOBALV_SESSION=' || gv_dir || '/session'
+  call run_corpus_test 'globalv_address_test', rxcg, rxas, rxlink, vm, bindir, cmake, gv_dir, gv_dir || ';' || bindir, rootdir || '/lib/plugins/globalv/tests/globalv_address_test.crexx', 0, reference gv_libs, reference empty, reference gv_envs, 'PASS: GLOBALV ADDRESS contract'
+
+  /* ========================================================================
+   * 5. Production Level G Task Workers & Language Conformance Files:
+   *    crexx_build_worker.crexx, tools/rxbuild/graph/graph_worker.crexx, and
+   *    compiler/tests/rexx_src/parse_levelg_contract.crexx.
+   * ======================================================================== */
+  wk_dir = workdir || '/workers'
+  ignored = ensure_dir(wk_dir || '/proj')
+  rc1 = compile_module(rxcg,rxas,bindir,rootdir || '/driver/crexx_build_worker.crexx',wk_dir || '/crexx_build_worker',0,diag1)
+  call record_check((rc1 = 0),'crexx_build_worker_compile',diag1)
+  ignored = write_text(wk_dir || '/proj/hello_proj.crexx','options levelg' || nl || 'main: procedure = .int' || nl || '  say "HELLO_PROJ"' || nl || '  return 0' || nl)
+  wk_drv = 'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import concurrency' || nl || ,
+    'import crexx_build_worker' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  rn = .string[]; rv = .channelvalue[]' || nl || ,
+    '  rn[1] = "stem";             rv[1] = .channelvalue.string_value("hello_proj")' || nl || ,
+    '  rn[2] = "source";           rv[2] = .channelvalue.string_value("' || changestr('\',wk_dir,'/') || '/proj/hello_proj.crexx")' || nl || ,
+    '  rn[3] = "sourceRoots";      rv[3] = .channelvalue.string_value("")' || nl || ,
+    '  rn[4] = "binaryRoots";      rv[4] = .channelvalue.string_value("' || changestr('\',bindir,'/') || '")' || nl || ,
+    '  rn[5] = "workDir";          rv[5] = .channelvalue.string_value("' || changestr('\',wk_dir,'/') || '/member_out")' || nl || ,
+    '  rn[6] = "rxc";              rv[6] = .channelvalue.string_value("' || changestr('\',rxcg,'/') || '")' || nl || ,
+    '  rn[7] = "rxas";             rv[7] = .channelvalue.string_value("' || changestr('\',rxas,'/') || '")' || nl || ,
+    '  rn[8] = "key";              rv[8] = .channelvalue.string_value("testkey123")' || nl || ,
+    '  rn[9] = "optimize";         rv[9] = .channelvalue.integer_value(1)' || nl || ,
+    '  rn[10] = "importRxas";      rv[10] = .channelvalue.integer_value(0)' || nl || ,
+    '  rn[11] = "diagnostics";     rv[11] = .channelvalue.string_value("")' || nl || ,
+    '  rn[12] = "diagnosticLocale";rv[12] = .channelvalue.string_value("")' || nl || ,
+    '  req = .channelvalue.record_value("crexx.build.project.compile", 1, rn, rv)' || nl || ,
+    '  pool = .taskpool.local(2, 8)' || nl || ,
+    '  scope = .taskscope.failfast(pool, -1)' || nl || ,
+    '  t = scope.submit(crexx_build_worker..compile_target(), req)' || nl || ,
+    '  done = scope.join()' || nl || ,
+    '  call scope.close()' || nl || ,
+    '  call pool.close()' || nl || ,
+    '  cur = crexx_build_worker..dependencies_current(req)' || nl || ,
+    '  say "WORKER_OK|" || done[1].succeeded() || "|" || done[1].value().as_integer() || "|" || cur' || nl || ,
+    '  return 0' || nl
+  ignored = write_text(wk_dir || '/test_crexx_worker.crexx',wk_drv)
+  rc2 = compile_module(rxcb,rxas,wk_dir || ';' || bindir,wk_dir || '/test_crexx_worker.crexx',wk_dir || '/test_crexx_worker',1,diag2)
+  wk_libs[1] = wk_dir || '/crexx_build_worker.rxbin'
+  wk_libs[2] = bindir || '/library.rxbin'
+  wk_libs[3] = bindir || '/classlib.rxbin'
+  out = ''; diag1 = ''
+  if rc1 = 0 & rc2 = 0 then do
+    rc2 = link_and_run(rxlink,vm,bindir,cmake,wk_dir || '/test_crexx_worker',reference wk_libs,reference empty,reference empty,out,diag1)
+  end
+  call record_check((rc1 = 0 & rc2 = 0 & pos('WORKER_OK|1|0|1',out) > 0),'crexx_build_worker_task_and_projdeps',out || diag2 || diag1)
+
+  gw_dir = workdir || '/graph_worker'
+  ignored = ensure_dir(gw_dir)
+  rc1 = compile_module(rxcg,rxas,bindir,rootdir || '/tools/rxbuild/graph/graph_worker.crexx',gw_dir || '/rxbuild_graph_worker',0,diag1)
+  call record_check((rc1 = 0),'rxbuild_graph_worker_compile',diag1)
+  gw_drv = 'options levelg' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import concurrency' || nl || ,
+    'import rxbuild_graph_worker' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  reqs = .channelvalue[]' || nl || ,
+    '  av = .channelvalue[]' || nl || ,
+    '  av[1] = .channelvalue.string_value("' || changestr('\',rxcg,'/') || '")' || nl || ,
+    '  av[2] = .channelvalue.string_value("--version")' || nl || ,
+    '  rn = .string[]; rv = .channelvalue[]' || nl || ,
+    '  rn[1] = "task"; rv[1] = .channelvalue.integer_value(1)' || nl || ,
+    '  rn[2] = "argv"; rv[2] = .channelvalue.array_value(av)' || nl || ,
+    '  r1 = .channelvalue.record_value("crexx.rxbuild.graph.command", 1, rn, rv)' || nl || ,
+    '  append reqs with r1' || nl || ,
+    '  wrc = rxbuild_graph_worker..run_wave(reqs, "ver", 2, 0)' || nl || ,
+    '  say "GRAPH_WAVE|" || wrc' || nl || ,
+    '  return wrc' || nl
+  ignored = write_text(gw_dir || '/test_graph_worker.crexx',gw_drv)
+  gw_libs[1] = gw_dir || '/rxbuild_graph_worker.rxbin'
+  gw_libs[2] = bindir || '/library.rxbin'
+  gw_libs[3] = bindir || '/classlib.rxbin'
+  call run_corpus_test 'rxbuild_graph_worker_wave', rxcg, rxas, rxlink, vm, bindir, cmake, gw_dir, gw_dir || ';' || bindir, gw_dir || '/test_graph_worker.crexx', 0, reference gw_libs, reference empty, reference empty, 'GRAPH_WAVE|0'
+
+  call run_corpus_test 'parse_levelg_contract', rxcg, rxas, rxlink, vm, bindir, cmake, workdir, bindir, rootdir || '/compiler/tests/rexx_src/parse_levelg_contract.crexx', 0, reference lib_only, reference empty, reference empty, 'PARSE_LEVELG_OK'
+
+  say 'LEVELG_CORPUS|checks=' || checks || '|failures=' || failures
+  return failures > 0

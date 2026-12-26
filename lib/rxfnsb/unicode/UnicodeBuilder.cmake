@@ -3,10 +3,7 @@
 
 # Only the task adapter uses Level G syntax. The controller, generators
 # and all generated library members are Level B.
-set(_unicode_compiler rxc)
-if(CREXX_LEVEL_PACKAGE)
-  set(_unicode_compiler rxc-b)
-endif()
+set(_unicode_compiler rxc-b)
 set(_unicode_root "${CMAKE_CURRENT_BINARY_DIR}/stage-unicode")
 set(_unicode_bootstrap_root "${_unicode_root}/bootstrap")
 set(_unicode_bootstrap_import_root "${_unicode_bootstrap_root}/imports")
@@ -84,7 +81,7 @@ crexx_add_tool_command(
           "${_unicode_bootstrap_root}/worker-source"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
           "${_unicode_worker_source}" "${_unicode_worker_copy}"
-  COMMAND $<TARGET_FILE:rxc>
+  COMMAND $<TARGET_FILE:rxc-g>
           --no-exe-import
           -i "${_unicode_bootstrap_import_root}"
           -o build_stage_g_worker
@@ -111,7 +108,7 @@ crexx_add_tool_command(
     "${_unicode_worker_source}"
     unicode_builder_imports
     ${_unicode_builder_import_files}
-    rxc ${_unicode_compiler} rxas
+    rxc-g ${_unicode_compiler} rxas
   WORKING_DIRECTORY "${_unicode_bootstrap_root}"
   COMMENT "Bootstrapping the Level B Unicode core builder ..."
   VERBATIM)

@@ -1,11 +1,6 @@
 name: Examples and demos (Mac ARM)
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - .github/versions/examples.env
-      - .github/workflows/examples.yml
   workflow_dispatch:
   workflow_call:
 

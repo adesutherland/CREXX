@@ -693,6 +693,11 @@ foreach(_lang IN LISTS _languages)
         set(_is_promoted TRUE)
         set(_ctl_path "${_promoted_compilers}/levelc/opt/service.ctl")
         _closures_resolve_path("${_build}/bin/llccompiler" _exp_cout)
+    elseif("${_lang}" STREQUAL "g")
+        set(_owner "levelg")
+        set(_is_promoted TRUE)
+        set(_ctl_path "${_promoted_compilers}/levelg/opt/service.ctl")
+        _closures_resolve_path("${_build}/bin/llgcompiler" _exp_cout)
     else()
         set(_owner "typed")
         set(_ctl_path "${_compilers}/${_owner}/opt/service.ctl")
@@ -783,6 +788,22 @@ foreach(_lang IN LISTS _languages)
         foreach(_cinp IN LISTS _c_inputs)
             if(NOT "${_cinp}" MATCHES "\\.rxbin$")
                 message(FATAL_ERROR "llbcompiler: non-rxbin input ${_cinp}")
+            endif()
+        endforeach()
+    elseif("${_lang}" STREQUAL "g")
+        _closures_assert_subset(
+            "llgcompiler core frontend selectors"
+            "llgcompiler;llgfront;llgsymbols;llgparse;llgexits;llggraph;llgtask;llgemit;llgbody"
+            "${_c_selectors}"
+        )
+        _closures_assert_disjoint(
+            "llgcompiler native contract exclusion"
+            "${_c_selectors}"
+            "rxcontract;llcontract;rxcexits;llcompilercontracts"
+        )
+        foreach(_cinp IN LISTS _c_inputs)
+            if(NOT "${_cinp}" MATCHES "\\.rxbin$")
+                message(FATAL_ERROR "llgcompiler: non-rxbin input ${_cinp}")
             endif()
         endforeach()
     endif()

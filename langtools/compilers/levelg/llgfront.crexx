@@ -1,0 +1,2860 @@
+/* cREXX License (MIT). Standalone Level G grammar and declaration binder.
+ * Admits explicit OPTIONS LEVELG and headerless .crexx/.crx/.rxpp sources,
+ * enforces automatic class layout (forbidding explicit register mappings in G
+ * source while importing .attr 0..N from Level B RXBIN packages), and tracks
+ * multi-dimensional and bounded array contracts in canonical ast_astr form. */
+options levelb
+namespace llgfront expose unit
+import rxfnsb
+import rxfs
+import llcore
+import llcomments
+import llsource
+import lllanguage
+import llast
+import lllimits
+import llggrammar
+import llgsymbols
+import llgexits
+import llbinmeta
+import llrxastext
+import lltypedimports
+
+/** Each mutable module overlay owns one stable Level G grammar definition.
+ * Construction is deferred until first use so unpacking the LFP1 image
+ * happens once per compiler process rather than once per scanned header. */
+prepare_language: initialiser expose _cached_language _cached_encoding _cached_state
+  _cached_language = .lllanguage..definition
+  _cached_encoding = 'utf8'
+  _cached_state = 0
+  return
+
+shared_language: procedure = reference .lllanguage..definition expose _cached_language _cached_encoding _cached_state
+  absent = reference .lllanguage..definition
+  if _cached_state = 2 then return reference _cached_language
+  if _cached_state = 3 then return absent
+  if _cached_state = 1 then do
+    detail = 'LL_BORROW_OWNER: recursive Level G language preparation'
+    assembler signal 'ERROR',detail
+    return absent
+  end
+  _cached_state = 1
+  candidate = llggrammar..language()
+  if initialized(candidate) = 0 then do; _cached_state = 3; return absent; end
+  if candidate.backend() <> 'lr1' | candidate.hasparser() = 0 then do; _cached_state = 3; return absent; end
+  _cached_encoding = candidate.encoding()
+  _cached_language = candidate
+  _cached_state = 2
+  return reference _cached_language
+
+shared_encoding: procedure = .string expose _cached_encoding
+  return _cached_encoding
+
+/** Immutable source layout and request-owned declaration index for Level G.
+ * Token IDs and procedure IDs start at one. Byte ranges are zero-based, half-open. */
+unit: class
+  _source = .binary
+  _artifacts = .string
+  _sourceroots = .string
+  _primaryfile = .string
+  _importrxas = .int
+  _extraimports = .string
+  _emitautoload = .int
+  _noexits = .int
+  _headeronly = .int
+  _floatmode = .int
+  _scriptproc = .int
+  _usestrace = .int
+  _hastasks = .int
+  _exits = .llgexits..bridge
+  _commentrules = .llcomments..rules
+  _nesting = .int
+  _ready = .int
+  _error = .string
+  _offset = .int
+  _work = .int
+  _cap = .int
+  _bytes = .int
+  _length = .int
+  _ns = .string
+  _module = .string
+  _index = .llgsymbols..names
+  _n = .int
+  _kind = .string[]
+  _text = .string[]
+  _raw = .string[]
+  _first = .int[]
+  _last = .int[]
+  _abut = .int[]
+  _paired = .int[]
+  _end = .int[]
+  _clause = .int[]
+  _node = .string[]
+  _header = .int[]
+  _script = .int
+  _scope = .string[]
+  _next = .int[]
+  _classes = .string[]
+  _ifaces = .int[]
+  _maxslot = .int[]
+  _attributes = .string[]
+  _atypes = .string[]
+  _aslot = .int[]
+  _aview = .int[]
+  _atrans = .string[]
+  _amask = .int[]
+  _awrite = .int[]
+  _provider = .string[]
+  _contract = .string[]
+  _decl = .int[]
+  _candidateclass = .string[]
+  _nextcandidate = .int[]
+  _bodies = .int
+  _procs = .int
+  _name = .string[]
+  _role = .string[]
+  _istask = .int[]
+  _symbol = .string[]
+  _identity = .string[]
+  _export = .string[]
+  _owner = .string[]
+  _abstract = .int[]
+  _external = .int[]
+  _native = .string[]
+  _required = .int[]
+  _autoload = .string[]
+  _body = .int[]
+  _stop = .int[]
+  _result = .string[]
+  _wireresult = .string[]
+  _args = .string[]
+  _base = .int[]
+  _argc = .int[]
+  _vararg = .int[]
+  _param = .string[]
+  _ptype = .string[]
+  _optional = .int[]
+  _exposed = .int[]
+  _dstart = .int[]
+  _dend = .int[]
+  _gname = .string[]
+  _gtype = .string[]
+  _globalwire = .string[]
+  _sharedconstants = .int
+  _metadata = .binary
+  _registermeta = .string
+  _used = .int
+  _public = .string[]
+  _depns = .string[]
+  _classic = .int
+  _links = .int[]
+
+  *: factory
+    arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1, noexits = 0
+    _index = .llgsymbols..names()
+    _module = lower(substr(filename,max(lastpos('/',filename),lastpos('\',filename))+1))
+    ext = lastpos('.',_module)
+    if ext > 1 then _module = left(_module,ext-1)
+    if \llbinmeta..validname(_module) then _module = 'program'
+    _cap = budget; _bytes = bytes; _length = <blen>(source)
+    _source = source; _artifacts = artifacts; _nesting = nesting
+    _sourceroots = sourceroots; _primaryfile = primaryfile
+    _importrxas = importrxas; _extraimports = extraimports
+    _emitautoload = emitautoload; _noexits = noexits
+    return
+
+  headeronly: factory
+    arg source = .binary, filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864
+    _index = .llgsymbols..names()
+    _module = lower(substr(filename,max(lastpos('/',filename),lastpos('\',filename))+1))
+    ext = lastpos('.',_module)
+    if ext > 1 then _module = left(_module,ext-1)
+    if \llbinmeta..validname(_module) then _module = 'program'
+    _cap = budget; _bytes = bytes; _length = <blen>(source)
+    _source = source; _artifacts = ''; _nesting = nesting
+    _headeronly = 1
+    return
+
+  run: method = .void
+    if _ready then return
+    _ready = 1
+    if _cap < 1 | _nesting < 1 | _bytes < 1 | _length > _bytes | _length > _cap then do
+      call fail(0,'LIMIT: source or request budget exceeded')
+      return
+    end
+    _exits = .llgexits..bridge(_artifacts,_noexits | _headeronly)
+    if _exits.error() \== '' then do
+      call fail(0,_exits.error())
+      return
+    end
+    call parse_source(_source,_nesting)
+    if _error == '' then call inventory(_artifacts)
+    return
+
+  status: method = .int
+    call run()
+    return _error \== ''
+  error: method = .string
+    call run()
+    return _error
+  offset: method = .int
+    call run()
+    return _offset
+  work: method = .int
+    call run()
+    return _work+_index.work()
+  module: method = .string
+    return _module
+  sourcebytes: method = .binary
+    return _source
+  usestrace: method = .int
+    return _usestrace
+  hastasks: method = .int
+    return _hastasks
+  hastaskmethod: method = .int
+    arg name = .string
+    return _index.get('task_method:' || lower(name)) > 0
+  peekproc: method = .int
+    arg name = .string, owner = ''
+    p = 0
+    if owner \== '' then p = _index.get('p:' || actualtype(owner) || ':' || name)
+    if p <= 0 then p = _index.get('p::' || name)
+    if p <= 0 & pos('..',name) = 0 then p = _index.get('p::' || _module || '..' || name)
+    if p < 0 then return 0
+    return p
+  exitsactive: method = .int
+    return _exits.active()
+  hasexitsite: method = .int
+    arg start_tok = .int
+    return _exits.has_site(start_tok)
+  exitbindingcount: method = .int
+    return _exits.binding_count()
+  exitbindingproc: method = .int
+    arg i = .int
+    c = _exits.binding_owner(i)
+    if c = 0 then return _scriptproc
+    return _index.get('clause_proc:' || c)
+  exitbindingname: method = .string
+    arg i = .int
+    return _exits.binding_name(i)
+  exitbindingtype: method = .string
+    arg i = .int
+    bt = _exits.binding_type(i)
+    bd = _exits.binding_dims(i)
+    if bt == '' | lower(bt) == '.unknown' then return '.unknown'
+    bt = actualtype(bt)
+    if bd > 0 & \isarray(bt) then bt = bt || open_array_suffix(bd)
+    return bt
+  processexit: method = .string
+    arg start_tok = .int, expose raws = .string[], expose vtypes = .string[], expose vdims = .int[], expose joins = .string[], expose repl = .string, expose err_tok_idx = .int, expose err_msg = .string
+    return _exits.process(start_tok,raws,vtypes,vdims,joins,repl,err_tok_idx,err_msg)
+  fail: method = .void
+    arg token = .int, detail = .string
+    if _error \== '' then return
+    _error = 'LL_COMPILER_' || detail
+    if token > 0 then _offset = start(token)
+    return
+
+  count: method = .int
+    return _n
+  text: method = .string
+    arg i = .int
+    if i < 1 | i > _n then return ''
+    return _text[i]
+  raw: method = .string
+    arg i = .int
+    if i < 1 | i > _n then return ''
+    return _raw[i]
+  kind: method = .string
+    arg i = .int
+    if i < 1 | i > _n then return ''
+    return _kind[i]
+  start: method = .int
+    arg i = .int
+    if i < 1 then return 0
+    if i > _n then return _length
+    return _first[i]
+  finish: method = .int
+    arg i = .int
+    if i < 1 then return 0
+    if i > _n then return _length
+    return _last[i]
+  abuts: method = .int
+    arg i = .int
+    if i < 2 | i > _n then return 0
+    return _abut[i]
+  match: method = .int
+    arg i = .int
+    if i < 1 | i > _n then return 0
+    return _paired[i]
+  endclause: method = .int
+    arg i = .int
+    if i < 1 | i > _n then return _n+1
+    return _end[i]
+  nextclause: method = .int
+    arg i = .int
+    return endclause(i)+1
+  numericclassic: method = .int
+    return _classic
+  floatmode: method = .int
+    return _floatmode
+  isscript: method = .int
+    arg p = .int
+    return p > 0 & p = _scriptproc
+
+  comments: method = .llcomments..rules
+    arg expose source = .binary, encoding = .string
+    i = .int; option = .string
+    rules = .llcomments..rules()
+    ok = rules.add('block','nested','/*','*/')
+    ok = rules.add('hash','line','#','')
+    prepared = .llsource..prepared(source,encoding,'','',_cap,0,rules,_cap)
+    if prepared.status() <> 0 then return rules
+    data = prepared.bytes(); byte = .int
+    first = 0
+    do while first < _length
+      byte = <at..u8>(first) data
+      if byte > 32 & byte <> 59 then leave
+      first = first+1
+    end
+    last = first
+    do while last < _length
+      byte = <at..u8>(last) data
+      if byte = 10 | byte = 13 | byte = 59 then leave
+      last = last+1
+    end
+    size = last-first
+    if size = 0 then return rules
+    initial = lower((<at..binary>(first,size) data) as .string)
+    if word(initial,1) \== 'options' then return rules
+    hash = 1; slash = 0; dash = 0
+    do i = 2 to words(initial)
+      option = word(initial,i)
+      if left(option,1) == '#' | left(option,2) == '--' | left(option,2) == '//' then leave
+      select option
+        when 'comments_dash' then dash = 1
+        when 'comments_nodash' then dash = 0
+        when 'comments_slash' then slash = 1
+        when 'comments_noslash' then slash = 0
+        when 'comments_hash' then hash = 1
+        when 'comments_nohash' then hash = 0
+        when 'comments_classic' then do; hash = 0; dash = 0; slash = 0; end
+        otherwise nop
+      end
+    end
+    rules = .llcomments..rules()
+    ok = rules.add('block','nested','/*','*/')
+    if hash then ok = rules.add('hash','line','#','')
+    if dash then ok = rules.add('dash','line','--','')
+    if slash then ok = rules.add('slash','line','//','')
+    return rules
+
+  normalize_op: method = .string
+    arg rawop = .string
+    s = lower(rawop)
+    s = changestr('~',s,'\')
+    s = changestr('^',s,'\')
+    s = changestr('c2ac'x,s,'\')
+    s = space(changestr('09'x,s,''),0)
+    if left(s,1) == '<' & pos('.[',s) > 0 & pos(',',s) = 0 then do
+      s = changestr('.[.',s,'..')
+      s = changestr(']>',s,'>')
+      s = changestr('::',s,'..')
+    end
+    else if left(s,1) == '<' then do
+      s = changestr('::',s,'..')
+    end
+    return s
+
+  parse_source: method = .void
+    arg expose source = .binary, nesting = .int
+    item = .llast..node
+    language_ref = shared_language()
+    if <refvalid>(language_ref) = 0 then do
+      call fail(0,'INVALID: Level G language preparation failed'); return
+    end
+    limits = .lllimits..policy()
+    if \limits.set('source.bytes',_cap) | \limits.set('scan.work',_cap) | \limits.set('parse.work',_cap) | \limits.set('tree.entries',_cap) then do
+      call fail(0,'LIMIT: ' || limits.error()); return
+    end
+    rules = comments(source,shared_encoding())
+    _commentrules = rules
+    parser = .lllanguage..request.borrowed(language_ref,source,limits,rules)
+    if parser.lex(0) <> 0 then do; _error = parser.error(); _offset = parser.offset(); return; end
+    tokens = parser.tokens()
+    _work = _length+tokens.size()
+    if tokens.size() > _cap | tokens.size() > _bytes <idiv> 80 then do
+      call fail(0,'LIMIT: token budget exceeded'); return
+    end
+    call layout(source,tokens,nesting)
+    if _error \== '' then return
+    if _n = 0 then do; call fail(0,'SYNTAX: empty Level G source'); return; end
+    classified = .llcore..stream.tokens(source)
+    call classify(classified)
+    if _error \== '' then return
+    if parser.parse_tokens(classified) <> 0 then do
+      _offset = parser.offset(); _error = 'LL_COMPILER_SYNTAX: ' || parser.error()
+      if left(parser.error(),18) == 'LL_RESOURCE_LIMIT:' then _error = parser.error()
+      return
+    end
+    ast = parser.ast()
+    if ast.status() <> 0 then do; _error = ast.error(); return; end
+    root = ast.root(); items = root.each('clauses')
+    clause = 0
+    do while items.next()
+      clause = clause+1; item = items.node()
+      _node[clause] = lower(item.kind())
+      if item.start() <> start(_clause[clause]) then do
+        call fail(_clause[clause],'INVALID: clause lost its source anchor'); return
+      end
+    end
+    _work = _work+ast.entries()+clause
+    if clause <> _clause[0] then call fail(0,'INVALID: incomplete clause projection')
+    return
+
+  layout: method = .void
+    arg expose source = .binary, expose tokens = .llcore..stream, nesting = .int
+    stack = .int[]; depth = 0; head = 1
+    first = .int; last = .int; value = .string; id = .int; i = .int; j = .int
+    suffixend = .int; sb = .int; hasdot = .int; size = .int; open = .int
+    in_exit = 0; exit_depth = 0; lowval = .string; nxtid = .int; is_lead = .int
+    prev_last = -1
+    src_len = <blen>(source)
+    do i = 0 to tokens.size()
+      if i = tokens.size() then do; id = 4; first = src_len; last = first; value = ''; end
+      else do
+        id = tokens.symbol(i); first = tokens.start(i); last = tokens.finish(i+1)
+        if id = 3 & i+1 < tokens.size() then do
+          if tokens.symbol(i+1) = 1 & tokens.start(i+1) = last then do
+            suffixend = tokens.finish(i+2)
+            if suffixend - last = 1 then do
+              sb = <at..u8>(last) source
+              if sb = 88 | sb = 120 | sb = 66 | sb = 98 then do
+                hasdot = 0
+                if suffixend < src_len then if (<at..u8>(suffixend) source) = 46 then hasdot = 1
+                if \hasdot then do
+                  last = suffixend; i = i+1
+                end
+              end
+            end
+          end
+        end
+        size = last-first; value = (<at..binary>(first,size) source) as .string
+      end
+      if id = 4 then do
+        if _n < head then iterate
+        if value \== ';' & i < tokens.size() then do
+          if _text[_n] == ',' then do; _n = _n-1; iterate; end
+          if _text[head] == 'constant' & _kind[_n] == 'string' & i+1 < tokens.size() then do
+            if tokens.symbol(i+1) = 3 then iterate
+          end
+          if in_exit then depth = exit_depth
+          if depth > 0 then iterate
+        end
+        if in_exit then do; depth = exit_depth; in_exit = 0; end
+      end
+      if \in_exit & id = 1 & _exits.active() then do
+        is_lead = (_n < head)
+        if \is_lead then do
+          if _text[_n] == 'then' | _text[_n] == 'else' | _text[_n] == 'otherwise' then is_lead = 1
+        end
+        if is_lead then do
+          lowval = lower(value)
+          if _exits.is_primary(lowval) then do
+            nxtid = 0
+            if i+1 < tokens.size() then nxtid = tokens.symbol(i+1)
+            if nxtid <> 16 & nxtid <> 26 then do
+              in_exit = 1; exit_depth = depth
+            end
+          end
+        end
+      end
+      _n = _n+1; _first[_n] = first; _last[_n] = last; _raw[_n] = value
+      _abut[_n] = (_n > head & first = prev_last); prev_last = last
+      _text[_n] = lower(value); _paired[_n] = 0
+      select id
+        when 1 then do; _kind[_n] = 'id'; _text[_n] = changestr('::',_text[_n],'..'); end
+        when 2 then _kind[_n] = 'number'
+        when 3 then do; _kind[_n] = 'string'; _text[_n] = value; end
+        when 4 then do
+          _kind[_n] = 'sep'; _text[_n] = ';'
+          _clause[_clause[0]+1] = head
+          do j = head to _n; _end[j] = _n; end
+          head = _n+1
+        end
+        when 5 then do; _kind[_n] = 'type'; _text[_n] = changestr('::',_text[_n],'..'); end
+        when 6 then _kind[_n] = 'presence'
+        otherwise do
+          _kind[_n] = 'op'
+          _text[_n] = normalize_op(value)
+        end
+      end
+      if id = 8 | id = 10 then do
+        depth = depth+1
+        if depth > nesting then do; call fail(_n,'LIMIT: expression nesting exceeded'); return; end
+        stack[depth] = _n
+      end
+      if id = 9 | id = 11 then do
+        if depth = 0 | (in_exit & depth <= exit_depth) then do
+          if \in_exit then do; call fail(_n,'SYNTAX: unmatched ' || value); return; end
+        end
+        else do
+          open = stack[depth]; depth = depth-1
+          _paired[_n] = open; _paired[open] = _n
+        end
+      end
+    end
+    if depth > 0 then call fail(stack[depth],'SYNTAX: unclosed delimiter')
+    _work = _work+_n
+    return
+
+  classify: method = .void
+    arg expose stream = .llcore..stream
+    label = .int; role = .string; head = .string; c = .int; first = .int; last = .int
+    i = .int; value = .string; id = .int; ok = .int
+    do c = 1 to _clause[0]
+      first = _clause[c]; last = _end[first]; head = _text[first]
+      label = text(first+1) == ':'; role = text(first+2)
+      do i = first to last
+        value = _text[i]
+        select
+          when i = last then id = 4
+          when i = first & label then id = 15
+          when i = first+2 & label then do
+            select value
+              when 'class' then id = 17
+              when 'interface' then id = 18
+              when 'procedure' then id = 19
+              when 'method' then id = 20
+              when 'factory' then id = 21
+              when 'match' then id = 28
+              when 'task' then id = 29
+              when 'initialiser' then id = 22
+              when 'initializer' then do; id = 22; _text[i] = 'initialiser'; end
+              otherwise do; call fail(i,'PROFILE: unsupported Level G declaration ' || value); return; end
+            end
+          end
+          when i = first & text(first+1) \== '=' & head == 'options' then id = 12
+          when i = first & text(first+1) \== '=' & head == 'namespace' then id = 13
+          when i = first & text(first+1) \== '=' & head == 'import' then id = 14
+          when i = first & head == 'arg' & text(first+1) \== '=' & text(first+1) \== '[' then id = 23
+          when value == 'expose' & i > first & (head == 'namespace' | label) then id = 24
+          when value == 'implements' & label & role == 'class' then id = 25
+          when _kind[i] == 'id' then id = 1
+          when _kind[i] == 'number' then id = 2
+          when _kind[i] == 'string' then id = 3
+          when _kind[i] == 'type' then id = 5
+          when _kind[i] == 'presence' then id = 6
+          when value == '(' & _paired[i] > i then id = 8
+          when value == ')' & _paired[i] > 0 & _paired[i] < i then id = 9
+          when value == '[' & _paired[i] > i then id = 10
+          when value == ']' & _paired[i] > 0 & _paired[i] < i then id = 11
+          when value == ':' then id = 16
+          when value == '=' then id = 26
+          when value == ',' then id = 27
+          otherwise id = 7
+        end
+        if _first[i] = _last[i] then ok = stream.synthetic(id,_first[i])
+        else ok = stream.append(id,_first[i],_last[i])
+        if \ok then do; call fail(i,'INVALID: ' || stream.error()); return; end
+      end
+    end
+    _work = _work+_n
+    return
+
+  procedures: method = .int
+    call run()
+    return _bodies
+  body: method = .int
+    arg p = .int
+    return _body[p]
+  stop: method = .int
+    arg p = .int
+    return _stop[p]
+  name: method = .string
+    arg p = .int
+    return _name[p]
+  symbol: method = .string
+    arg p = .int
+    return _symbol[p]
+  identity: method = .string
+    arg p = .int
+    return _identity[p]
+  exported: method = .string
+    arg p = .int
+    return _export[p]
+  result: method = .string
+    arg p = .int
+    return _result[p]
+  wireresult: method = .string
+    arg p = .int
+    return _wireresult[p]
+  owner: method = .string
+    arg p = .int
+    return _owner[p]
+  role: method = .string
+    arg p = .int
+    return _role[p]
+  istask: method = .int
+    arg p = .int
+    if p < 1 | p > _istask[0] then return 0
+    if _istask[p] > 0 then return 1
+    return _index.get('task:' || _identity[p]) > 0
+  imported: method = .int
+    arg p = .int
+    return _external[p]
+  provider: method = .string
+    arg p = .int
+    if p < 1 | p > _native[0] then return ''
+    return _native[p]
+  findsymbol: method = .int
+    arg sym = .string
+    id = _index.get('sym:' || lower(sym))
+    if id > 0 then return id
+    if left(sym,2) == '§' then return _index.get('sym:' || lower(substr(sym,3)))
+    return 0
+  first_candidate: method = .int
+    arg iface = .string
+    return _index.get('candidates:' || actualtype(iface))
+  candidate_class: method = .string
+    arg edge = .int
+    return _candidateclass[edge]
+  next_candidate: method = .int
+    arg edge = .int
+    return _nextcandidate[edge]
+  match_proc: method = .int
+    arg owner = .string, name = .string
+    return _index.get('match:' || actualtype(owner) || ':' || name)
+  abstract: method = .int
+    arg p = .int
+    return _abstract[p]
+
+  arguments: method = .string
+    arg p = .int
+    return _args[p]
+  argc: method = .int
+    arg p = .int
+    return _argc[p]
+  vararg: method = .int
+    arg p = .int
+    return _vararg[p]
+  param: method = .string
+    arg p = .int, j = .int
+    return _param[_base[p]+j]
+  ptype: method = .string
+    arg p = .int, j = .int
+    return _ptype[_base[p]+j]
+  optional: method = .int
+    arg p = .int, j = .int
+    return _optional[_base[p]+j]
+  exposed: method = .int
+    arg p = .int, j = .int
+    return _exposed[_base[p]+j]
+  defaultstart: method = .int
+    arg p = .int, j = .int
+    return _dstart[_base[p]+j]
+  defaultend: method = .int
+    arg p = .int, j = .int
+    return _dend[_base[p]+j]
+
+  globals: method = .int
+    return _gname[0]
+  globalid: method = .int
+    arg p = .int, name = .string
+    id = _index.get('g:' || name)
+    if id <= 0 then return -1
+    if _index.get('public:' || name) > 0 | _index.get('visible:' || p || ':' || name) > 0 then return id-1
+    return -1
+  globalbyname: method = .int
+    arg name = .string
+    id = _index.get('g:' || name)
+    if id <= 0 then return -1
+    return id-1
+  globaltype: method = .string
+    arg p = .int, name = .string
+    id = globalid(p,name)
+    if id < 0 then return ''
+    return _gtype[id+1]
+
+  sharedconstant: method = .int
+    arg name = .string
+    if _sharedconstants = 0 then return 0
+    return _index.get('literal:' || name)
+
+  registerglobal: method = .void
+    arg name = .string, type = '', external = '', declared = ''
+    key = 'g:' || name
+    id = _index.get(key)
+    if id = 0 then do
+      id = _gname[0]+1; _gname[id] = _module || '.' || name; _gtype[id] = ''
+      _globalwire[id] = declared
+      if external \== '' then _gname[id] = external
+      call _index.put(key,id)
+    end
+    if _gtype[id] == '' then _gtype[id] = type
+    return
+
+  /* Parse signed integer bound string, setting ok=1 on valid 32-bit bound. */
+  parse_dim_int: method = .int
+    arg s = .string, expose ok = .int
+    ok = 0
+    t = strip(s)
+    sign = 1
+    if left(t,1) == '-' then do; sign = -1; t = substr(t,2); end
+    else if left(t,1) == '+' then t = substr(t,2)
+    t = strip(t)
+    if t == '' | verify(t,'0123456789') > 0 | length(t) > 10 then return 0
+    v = t as .int
+    if v > 2147483647 then return 0
+    ok = 1
+    return sign * v
+
+  /* Normalize the interior of [...] into canonical ast_astr form ("*", "5",
+   * "0 to 9", "0 to *", "*,*"). Sets ok=0 on invalid bounds. */
+  canon_dims: method = .string
+    arg inside = .string, expose ok = .int
+    out = ''; start = 1; n = length(inside); i = .int; seg = .string
+    topos = .int; low_s = .string; high_s = .string; lok = 0; hok = 0
+    lowv = .int; highv = .int; cntv = .int; part = .string
+    ok = 1
+    do i = 1 to n+1
+      if i <= n & substr(inside,i,1) \== ',' then iterate
+      seg = strip(substr(inside,start,i-start))
+      start = i+1
+      if seg == '' | seg == '*' then part = '*'
+      else do
+        topos = pos(' to ',lower(seg))
+        if topos > 0 then do
+          low_s = strip(left(seg,topos-1))
+          high_s = strip(substr(seg,topos+4))
+          lowv = parse_dim_int(low_s,lok)
+          if \lok then do; ok = 0; return ''; end
+          if high_s == '*' then do
+            if lowv = 1 then part = '*'
+            else part = lowv || ' to *'
+          end
+          else do
+            highv = parse_dim_int(high_s,hok)
+            if \hok | highv < lowv then do; ok = 0; return ''; end
+            if lowv = 1 then part = (highv - lowv + 1) as .string
+            else part = lowv || ' to ' || highv
+          end
+        end
+        else do
+          cntv = parse_dim_int(seg,lok)
+          if \lok | cntv < 1 then do; ok = 0; return ''; end
+          part = cntv as .string
+        end
+      end
+      if out == '' then out = part
+      else out = out || ',' || part
+    end
+    return out
+
+  isarray: method = .int
+    arg t = .string
+    if left(t,10) == 'reference ' then return 0
+    return right(t,1) == ']' & pos('[',t) > 1
+
+  arraydims: method = .int
+    arg t = .string
+    i = .int; c = 1
+    if \isarray(t) then return 0
+    bpos = pos('[',t)
+    do i = bpos+1 to length(t)-1
+      if substr(t,i,1) == ',' then c = c+1
+    end
+    return c
+
+  arraybase: method = .string
+    arg t = .string
+    if \isarray(t) then return t
+    return left(t,pos('[',t)-1)
+
+  array_compatible: method = .int
+    arg from = .string, to = .string
+    dims = .int; fbase = .string; tbase = .string
+    fcur = .string; tcur = .string; d = .int
+    flow = 0; felems = 0; tlow = 0; telems = 0
+    if \isarray(from) | \isarray(to) then return 0
+    dims = arraydims(from)
+    if dims <> arraydims(to) then return 0
+    fbase = actualtype(arraybase(from)); tbase = actualtype(arraybase(to))
+    if fbase \== tbase & \implements(fbase,tbase) then return 0
+    fcur = from; tcur = to
+    do d = 1 to dims
+      fcur = peeldim(fcur,flow,felems)
+      tcur = peeldim(tcur,tlow,telems)
+      if flow <> tlow then return 0
+      if telems <> 0 & felems <> telems then return 0
+    end
+    return 1
+
+  /* Peel first dimension from canonical .T[d1,d2,...], returning .T[d2,...]
+   * or .T, with lowb = 1-based/custom base and elems = 0 (open) or count > 0. */
+  peeldim: method = .string
+    arg t = .string, expose lowb = .int, expose elems = .int
+    bpos = .int; base = .string; inside = .string; cpos = .int
+    d1 = .string; rest = .string; topos = .int; lok = .int; hok = .int
+    hs = .string; hv = .int
+    lowb = 1; elems = 0
+    if \isarray(t) then return t
+    bpos = pos('[',t)
+    base = left(t,bpos-1)
+    inside = substr(t,bpos+1,length(t)-bpos-1)
+    cpos = pos(',',inside)
+    if cpos > 0 then do
+      d1 = left(inside,cpos-1)
+      rest = base || '[' || substr(inside,cpos+1) || ']'
+    end
+    else do
+      d1 = inside
+      rest = base
+    end
+    d1 = strip(d1)
+    if d1 == '*' | d1 == '' then do
+      lowb = 1; elems = 0
+    end
+    else do
+      topos = pos(' to ',d1)
+      if topos > 0 then do
+        lok = 0; hok = 0
+        lowb = parse_dim_int(left(d1,topos-1),lok)
+        hs = strip(substr(d1,topos+4))
+        if hs == '*' then elems = 0
+        else do
+          hv = parse_dim_int(hs,hok)
+          elems = hv - lowb + 1
+        end
+      end
+      else do
+        lok = 0
+        lowb = 1
+        elems = parse_dim_int(d1,lok)
+      end
+    end
+    return rest
+
+  actualtype: method = .string
+    arg name = .string, provider = ''
+    dok = 0; cdims = .string
+    name = strip(lower(name))
+    prefix = ''; suffix = ''
+    if left(name,10) == 'reference ' then do; prefix = 'reference '; name = strip(substr(name,11)); end
+    at = pos('[',name)
+    if at > 0 & right(name,1) == ']' then do
+      cdims = canon_dims(substr(name,at+1,length(name)-at-1),dok)
+      if dok then suffix = '[' || cdims || ']'
+      else suffix = substr(name,at)
+      name = strip(left(name,at-1))
+    end
+    if provider == '' then do
+      if _floatmode = 1 & name == '.float' then name = '.decimal'
+      else if _floatmode = 2 & name == '.decimal' then name = '.float'
+    end
+    id = 0
+    if provider \== '' & left(name,1) == '.' & pos('..',name) = 0 then do
+      id = _index.get('type:.' || provider || '.' || name)
+    end
+    if id = 0 then id = _index.get('type:' || name)
+    if id > 0 then name = _classes[id]
+    return prefix || name || suffix
+
+  classid: method = .string
+    arg name = .string
+    t = substr(actualtype(name),2)
+    if pos('..',t) = 0 then return _module || '.' || t
+    return changestr('..',t,'.')
+  classref: method = .string
+    arg identity = .string
+    ns = left(identity,pos('.',identity)-1)
+    short = substr(identity,length(ns)+2)
+    if ns == _module & _ns == '' then return '.' || short
+    return '.' || ns || '..' || short
+  wiretype_of: method = .string
+    arg t = .string
+    dok = 0; cdims = .string
+    prefix = ''; suffix = ''
+    if left(t,10) == 'reference ' then do; prefix = 'reference '; t = strip(substr(t,11)); end
+    at = pos('[',t)
+    if at > 0 & right(t,1) == ']' then do
+      cdims = canon_dims(substr(t,at+1,length(t)-at-1),dok)
+      if dok then suffix = '[' || cdims || ']'
+      else suffix = substr(t,at)
+      t = strip(left(t,at-1))
+    end
+    if _index.get('type:' || t) > 0 then t = '.' || changestr('.',classid(t),'..')
+    return prefix || t || suffix
+
+  isinterface: method = .int
+    arg name = .string
+    id = _index.get('type:' || name)
+    if id <= 0 then return 0
+    return _ifaces[id]
+
+  known: method = .int
+    arg name = .string
+    dok = 0; ignored = .string
+    orig = name
+    if left(name,10) == 'reference ' then do
+      name = strip(substr(name,11))
+      if name == '.void' | left(name,10) == 'reference ' then return 0
+    end
+    if left(name,6) == '.void[' then return 0
+    at = pos('[',name)
+    if at > 0 then do
+      if right(name,1) \== ']' then return 0
+      ignored = canon_dims(substr(name,at+1,length(name)-at-1),dok)
+      if \dok then return 0
+      name = strip(left(name,at-1))
+    end
+    select name
+      when '.int' then return 1
+      when '.string' then return 1
+      when '.float' then return 1
+      when '.decimal' then return 1
+      when '.binary' then return 1
+      when '.boolean' then return 1
+      when '.object' then return 1
+      when '.void' then return 1
+      when '.signal' then return 1
+      when '.runtime_signal' then return 1
+      otherwise nop
+    end
+    if _headeronly & wiretype(orig) then return 1
+    return _index.get('type:' || name) > 0
+
+  attrs: method = .int
+    arg owner = .string
+    id = _index.get('type:' || owner)
+    if id <= 0 then return 0
+    return _maxslot[id]
+  attrid: method = .int
+    arg owner = .string, name = .string
+    return _index.get('a:' || actualtype(owner) || ':' || name)
+  slotbyid: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _aslot[0] then return 0
+    return _aslot[aid]
+  attrtypebyid: method = .string
+    arg aid = .int
+    if aid < 1 | aid > _atypes[0] then return ''
+    return _atypes[aid]
+  attrviewbyid: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _aview[0] then return 0
+    return _aview[aid]
+  attrtransbyid: method = .string
+    arg aid = .int
+    if aid < 1 | aid > _atrans[0] then return ''
+    return _atrans[aid]
+  attrmaskbyid: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _amask[0] then return 0
+    return _amask[aid]
+  attrwritebyid: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _awrite[0] then return 0
+    return _awrite[aid]
+  slot: method = .int
+    arg owner = .string, name = .string
+    key = _index.get('a:' || actualtype(owner) || ':' || name)
+    if key = 0 then return 0
+    return _aslot[key]
+  attrtype: method = .string
+    arg owner = .string, name = .string
+    key = _index.get('a:' || actualtype(owner) || ':' || name)
+    if key = 0 then return ''
+    return _atypes[key]
+  attribute: method = .string
+    arg owner = .string, slot = .int
+    key = _index.get('slot:' || actualtype(owner) || ':' || slot)
+    if key = 0 then return ''
+    return _attributes[key]
+  implements: method = .int
+    arg owner = .string, contract = .string
+    return _index.get('impl:' || actualtype(owner) || ':' || actualtype(contract)) > 0
+
+  registerclass: method = .void
+    arg owner = .string, iface = .int, at = .int, direct = 1
+    id = _index.get('type:' || owner)
+    if id > 0 then do
+      if at > 0 then call fail(at,'BIND: duplicate type ' || owner)
+      return
+    end
+    id = _classes[0]+1; _classes[id] = owner; _ifaces[id] = iface; _maxslot[id] = 0
+    call _index.put('type:' || owner,id)
+    sep = lastpos('..',owner)
+    if sep > 0 then do
+      short = substr(owner,sep+1)
+      key = 'type:' || short
+      tkey = 'trans_type:' || short
+      prior = _index.get(key)
+      if at > 0 then do
+        call _index.put(key,id)
+        call _index.put(tkey,0)
+      end
+      else if direct then do
+        if prior = 0 | _index.get(tkey) > 0 then do
+          call _index.put(key,id)
+          call _index.put(tkey,0)
+        end
+        else if prior > 0 then if _index.get('local:' || _classes[prior]) = 0 then call _index.put(key,-1)
+      end
+      else do
+        if prior = 0 then do
+          call _index.put(key,id)
+          call _index.put(tkey,1)
+        end
+        else if prior > 0 & _index.get(tkey) > 0 then call _index.put(key,-1)
+      end
+    end
+    if at > 0 then call _index.put('local:' || owner,at)
+    return
+
+  registerfield: method = .void
+    arg owner = .string, name = .string, type = .string, slot = .int, at = .int, view = 0, vtrans = '', mask = 0, writable = 1
+    id = _index.get('type:' || owner)
+    if id <= 0 then do; call fail(at,'BIND: missing attribute owner ' || owner); return; end
+    /* Allow imported RXBIN .attr 0 (at = 0) from Level B classes such as packedfloat. */
+    if slot < 0 | (at > 0 & slot = 0 & view = 0) | slot > 2147483647 then do
+      call fail(at,'TYPE: invalid stored slot ' || name); return
+    end
+    key = 'a:' || owner || ':' || name
+    if _index.get(key) <> 0 then do
+      if at > 0 then call fail(at,'BIND: duplicate attribute ' || name)
+      return
+    end
+    j = _attributes[0]+1; _attributes[j] = name; _aslot[j] = slot; _atypes[j] = type
+    _aview[j] = view; _atrans[j] = vtrans; _amask[j] = mask; _awrite[j] = writable
+    call _index.put(key,j)
+    if slot > 0 then do
+      call _index.put('slot:' || owner || ':' || slot,j)
+      if _maxslot[id] < slot then _maxslot[id] = slot
+    end
+    return
+
+  registerimpl: method = .void
+    arg owner = .string, contract = .string, at = .int
+    key = 'impl:' || owner || ':' || contract
+    if _index.get(key) > 0 then return
+    call _index.put(key,1)
+    if at > 0 then do
+      i = _provider[0]+1; _provider[i] = owner; _contract[i] = contract; _decl[i] = at
+    end
+    else do
+      key = 'candidates:' || contract
+      edge = _candidateclass[0]+1; _candidateclass[edge] = owner
+      _nextcandidate[edge] = _index.get(key); call _index.put(key,edge)
+    end
+    return
+
+  line: method = .void
+    arg text = .string
+    bytes = (text || '0a'x) as .binary
+    size = _used+<blen>(bytes)
+    if size > _bytes then do; call fail(0,'LIMIT: metadata byte budget exceeded'); return; end
+    capacity = <blen>(_metadata)
+    if size > capacity then do
+      capacity = capacity*2
+      if capacity < 256 then capacity = 256
+      if capacity < size then capacity = size
+      if capacity > _bytes then capacity = _bytes
+      assembler bresize _metadata,capacity
+    end
+    assembler bupdate _metadata,_used,bytes
+    _used = size
+    return
+  meta: method = .string
+    if _used = 0 then return ''
+    return (<at..binary>(0,_used) _metadata) as .string
+  quoted: method = .string
+    arg text = .string
+    bytes = text as .binary
+    return llrxastext..quote(bytes)
+  quotedbytes: method = .string
+    arg bytes = .binary
+    return llrxastext..quote(bytes)
+
+  is_stmt_keyword: method = .int
+    arg w = .string
+    select w
+      when 'return' then return 1
+      when 'nop' then return 1
+      when 'say' then return 1
+      when 'call' then return 1
+      when 'assembler' then return 1
+      when 'numeric' then return 1
+      when 'parse' then return 1
+      when 'append' then return 1
+      when 'insert' then return 1
+      when 'remove' then return 1
+      when 'clear' then return 1
+      when 'signal' then return 1
+      when 'address' then return 1
+      when 'if' then return 1
+      when 'then' then return 1
+      when 'else' then return 1
+      when 'select' then return 1
+      when 'when' then return 1
+      when 'otherwise' then return 1
+      when 'do' then return 1
+      when 'loop' then return 1
+      when 'end' then return 1
+      when 'on' then return 1
+      when 'leave' then return 1
+      when 'iterate' then return 1
+      when 'arg' then return 1
+      when 'constant' then return 1
+      when 'exit' then return 1
+      when 'task' then return 1
+      when 'interpret' then return 1
+      when 'exitcompiler' then return 1
+      when 'procedure' then return 1
+      when 'pull' then return 1
+      when 'push' then return 1
+      when 'queue' then return 1
+      when 'drop' then return 1
+      when 'trace' then return 1
+      otherwise return 0
+    end
+
+  is_conc_token: method = .int
+    arg text = .string
+    t = text
+    if left(t,1) == '.' then t = substr(t,2)
+    if left(t,13) == 'concurrency..' then return 1
+    select t
+      when 'taskpool' then return 1
+      when 'taskscope' then return 1
+      when 'task' then return 1
+      when 'tasktarget' then return 1
+      when 'taskwork' then return 1
+      when 'taskcontext' then return 1
+      when 'completion' then return 1
+      when 'channel' then return 1
+      when 'channelrequest' then return 1
+      when 'channelvalue' then return 1
+      when 'channelcodec' then return 1
+      when 'byteendpoint' then return 1
+      when 'serviceref' then return 1
+      when 'transferbuffer' then return 1
+      when 'taskarguments' then return 1
+      otherwise return 0
+    end
+
+  /* Run Stage A pre_process on all uncertified exit clauses, collecting imports,
+   * hoisted variable bindings, and file_tail helpers before import resolution. */
+  preprocess_exits: method = .void
+    arg impref = reference .llgsymbols..imports, expose extraneeds = .string[]
+    imp = dereference impref
+    cur_routine = 0; c = .int; first = .int; last = .int; st = .int; skw = .string
+    sth = .int; scur = .int; sh = .string; raws = .string[]; joins = .string[]
+    req_imps = .string[]; err_idx = 0; err_msg = ''; k = .int; idx = .int; rc = .int; ins = .string
+    do c = 1 to _node[0]
+      first = _clause[c]; last = _end[first]
+      if _node[c] == 'routine' then do; cur_routine = c; iterate; end
+      if _node[c] == 'options' | _node[c] == 'namespace' | _node[c] == 'import' | _node[c] == 'class' | _node[c] == 'interface' | _node[c] == 'arguments' then iterate
+      st = first
+      do while st < last
+        skw = _text[st]
+        if skw == 'else' | skw == 'otherwise' then do; st = st+1; iterate; end
+        if skw == 'if' | skw == 'when' then do
+          sth = 0; scur = st+1
+          do while scur < last
+            if _text[scur] == 'then' then do; sth = scur; leave; end
+            if _paired[scur] > scur then scur = _paired[scur]
+            scur = scur+1
+          end
+          if sth = 0 then do; st = last; leave; end
+          st = sth+1; iterate
+        end
+        leave
+      end
+      if st >= last | _kind[st] \== 'id' then iterate
+      sh = _text[st]
+      if text(st+1) == ':' | text(st+1) == '=' then iterate
+      if \_exits.is_primary(sh) then iterate
+      assembler setattrs raws,0; assembler setattrs joins,0
+      do k = st to last-1
+        idx = raws[0] + 1
+        raws[idx] = _raw[k]
+        if k = st then joins[idx] = ''
+        else if _first[k] = _last[k-1] then joins[idx] = 'concat'
+        else joins[idx] = 'sconcat'
+      end
+      rc = _exits.preprocess(st,cur_routine,raws,joins,req_imps,err_idx,err_msg)
+      if rc < 0 then do
+        call fail(min(last-1,st + max(1,err_idx) - 1),'EXIT: ' || err_msg)
+        return
+      end
+      do k = 1 to req_imps[0]
+        ins = req_imps[k]
+        if ins \== '' & _index.get('import:' || ins) = 0 then do
+          extraneeds[extraneeds[0]+1] = ins
+          call _index.put('import:' || ins,st)
+          call imp.want(ins,1,0)
+        end
+      end
+    end
+    return
+
+  /** Lex, classify, and parse an interpolated exit replacement fragment strictly
+   * as Level G statements, appending anchored tokens [frag_first .. frag_stop-1]. */
+  append_fragment: method = .int
+    arg frag_text = .string, anchor_first = .int, anchor_last = .int, expose tokmap = .int[], expose frag_first = .int, expose frag_stop = .int
+    frag_bytes = frag_text as .binary; flen = <blen>(frag_bytes)
+    language_ref = shared_language()
+    limits = .lllimits..policy()
+    item = .llast..node
+    stack = .int[]; depth = 0; base_n = _n; head = base_n + 1
+    i = .int; j = .int; id = .int; first = .int; last = .int; suffixend = .int
+    sb = .int; hasdot = .int; size = .int; value = .string; open = .int
+    src_first = .int; src_last = .int; mapped_idx = .int; mtok = .int; prev_last = -1
+    fclauses = .int[]; c = .int; cfirst = .int; clast = .int; chead = .string; clabel = .int; ok = .int
+    frag_first = 0; frag_stop = 0
+    if <refvalid>(language_ref) = 0 then do
+      call fail(anchor_first,'EXIT: #EXIT_BRIDGE_PARSE_FAILED: language unavailable'); return 0
+    end
+    if \limits.set('source.bytes',_cap) | \limits.set('scan.work',_cap) | \limits.set('parse.work',_cap) | \limits.set('tree.entries',_cap) then do
+      call fail(anchor_first,'LIMIT: ' || limits.error()); return 0
+    end
+    parser = .lllanguage..request.borrowed(language_ref,frag_bytes,limits,_commentrules)
+    if parser.lex(0) <> 0 then do
+      call fail(anchor_first,'EXIT: #EXIT_BRIDGE_PARSE_FAILED: ' || parser.error()); return 0
+    end
+    tokens = parser.tokens()
+    _work = _work + flen + tokens.size()
+    src_first = start(anchor_first); src_last = finish(anchor_last)
+    do i = 0 to tokens.size()
+      if i = tokens.size() then do; id = 4; first = flen; last = first; value = ''; end
+      else do
+        id = tokens.symbol(i); first = tokens.start(i); last = tokens.finish(i+1)
+        if id = 3 & i+1 < tokens.size() then do
+          if tokens.symbol(i+1) = 1 & tokens.start(i+1) = last then do
+            suffixend = tokens.finish(i+2)
+            if suffixend - last = 1 then do
+              sb = <at..u8>(last) frag_bytes
+              if sb = 88 | sb = 120 | sb = 66 | sb = 98 then do
+                hasdot = 0
+                if suffixend < flen then if (<at..u8>(suffixend) frag_bytes) = 46 then hasdot = 1
+                if \hasdot then do; last = suffixend; i = i+1; end
+              end
+            end
+          end
+        end
+        size = last - first; value = (<at..binary>(first,size) frag_bytes) as .string
+      end
+      if id = 4 then do
+        if _n < head then iterate
+        if value \== ';' & i < tokens.size() then do
+          if _text[_n] == ',' then do; _n = _n-1; iterate; end
+          if depth > 0 then iterate
+        end
+      end
+      mapped_idx = 0
+      if first + 1 >= 1 & first + 1 <= tokmap[0] then mapped_idx = tokmap[first + 1]
+      if mapped_idx > 0 & (anchor_first + mapped_idx - 1) <= anchor_last then do
+        mtok = anchor_first + mapped_idx - 1
+        src_first = start(mtok); src_last = finish(mtok)
+      end
+      else do
+        src_first = start(anchor_first); src_last = finish(anchor_last)
+      end
+      _n = _n + 1; _first[_n] = src_first; _last[_n] = src_last; _raw[_n] = value
+      _abut[_n] = (_n > head & first = prev_last); prev_last = last
+      _text[_n] = lower(value); _paired[_n] = 0
+      select id
+        when 1 then do; _kind[_n] = 'id'; _text[_n] = changestr('::',_text[_n],'..'); end
+        when 2 then _kind[_n] = 'number'
+        when 3 then do; _kind[_n] = 'string'; _text[_n] = value; end
+        when 4 then do
+          _kind[_n] = 'sep'; _text[_n] = ';'
+          fclauses[fclauses[0]+1] = head
+          do j = head to _n; _end[j] = _n; end
+          head = _n + 1
+        end
+        when 5 then do; _kind[_n] = 'type'; _text[_n] = changestr('::',_text[_n],'..'); end
+        when 6 then _kind[_n] = 'presence'
+        otherwise do
+          _kind[_n] = 'op'
+          _text[_n] = normalize_op(value)
+        end
+      end
+      if id = 8 | id = 10 then do
+        depth = depth + 1
+        if depth > _nesting then do; call fail(anchor_first,'LIMIT: expression nesting exceeded'); return 0; end
+        stack[depth] = _n
+      end
+      if id = 9 | id = 11 then do
+        if depth = 0 then do; call fail(anchor_first,'EXIT: #EXIT_BRIDGE_PARSE_FAILED: unmatched ' || value); return 0; end
+        open = stack[depth]; depth = depth - 1
+        _paired[_n] = open; _paired[open] = _n
+      end
+    end
+    if depth > 0 then do; call fail(anchor_first,'EXIT: #EXIT_BRIDGE_PARSE_FAILED: unclosed delimiter'); return 0; end
+    if fclauses[0] = 0 then do
+      frag_first = base_n + 1; frag_stop = base_n + 1
+      return 1
+    end
+    classified = .llcore..stream.tokens(frag_bytes)
+    do c = 1 to fclauses[0]
+      cfirst = fclauses[c]; clast = _end[cfirst]; chead = _text[cfirst]
+      clabel = (cfirst + 1 < clast & _text[cfirst+1] == ':')
+      if clabel | (chead == 'options' & text(cfirst+1) \== '=') | (chead == 'namespace' & text(cfirst+1) \== '=') | (chead == 'import' & text(cfirst+1) \== '=') then do
+        call fail(anchor_first,'EXIT: #EXIT_BRIDGE_BAD_REPLACEMENT_SHAPE: declarations not allowed in exit replacement')
+        return 0
+      end
+      do i = cfirst to clast
+        value = _text[i]
+        select
+          when i = clast then id = 4
+          when _kind[i] == 'id' then id = 1
+          when _kind[i] == 'number' then id = 2
+          when _kind[i] == 'string' then id = 3
+          when _kind[i] == 'type' then id = 5
+          when _kind[i] == 'presence' then id = 6
+          when value == '(' & _paired[i] > i then id = 8
+          when value == ')' & _paired[i] > 0 & _paired[i] < i then id = 9
+          when value == '[' & _paired[i] > i then id = 10
+          when value == ']' & _paired[i] > 0 & _paired[i] < i then id = 11
+          when value == ':' then id = 16
+          when value == '=' then id = 26
+          when value == ',' then id = 27
+          otherwise id = 7
+        end
+        ok = classified.synthetic(id,0)
+        if \ok then do; call fail(anchor_first,'EXIT: ' || classified.error()); return 0; end
+      end
+    end
+    if parser.parse_tokens(classified) <> 0 then do
+      call fail(anchor_first,'EXIT: #EXIT_BRIDGE_PARSE_FAILED: ' || parser.error()); return 0
+    end
+    ast = parser.ast()
+    if ast.status() <> 0 then do; call fail(anchor_first,'EXIT: ' || ast.error()); return 0; end
+    root = ast.root(); items = root.each('clauses')
+    do while items.next()
+      item = items.node()
+      if lower(item.kind()) \== 'statement' then do
+        call fail(anchor_first,'EXIT: #EXIT_BRIDGE_BAD_REPLACEMENT_SHAPE: expected executable statement')
+        return 0
+      end
+    end
+    frag_first = base_n + 1; frag_stop = _n + 1
+    return 1
+
+  inventory: method = .void
+    arg roots = .string
+    imports = .llgsymbols..imports(_bytes,lllimits..remaining(_cap,_work))
+    needs = .int[]; matches = .int[]; implicit = 0; owner = ''; previous = 0; own = 0
+    n = _node[0]; c = .int; i = .int; first = .int; last = .int; head = .string; role = .string
+    seen_level = ''; seen_hash = 0; seen_dash = 0; seen_slash = 0; seen_num = 0
+    need_rxfnsb = 0; need_data = 0; need_conc = 0
+    st = .int; skw = .string; sth = .int; scur = .int; sh = .string; sk = .string
+    needaddr = .int; si = .int; tk = .int; tv = .string
+    extraneeds = .string[]; efirst = .int; elast = .int; ens = .string; optimp = .int
+    at = .int; pslash = .int; pdir = .string; tag = .int; iname = .string; ins = .string
+    idirect = .int; abstract = .int; name = .string; p = .int; q = .int
+    hi = .int; helper_tail = .string; ext_source = .binary
+
+    if \_headeronly & _exits.active() then do
+      call preprocess_exits(reference imports,extraneeds)
+      if _error \== '' then return
+      if _exits.helper_count() > 0 then do
+        helper_tail = ''
+        do hi = 1 to _exits.helper_count()
+          helper_tail = helper_tail || '0a'x || _exits.helper_source(hi)
+        end
+        ext_source = _source || (helper_tail as .binary)
+        _source = ext_source; _length = <blen>(ext_source)
+        _n = 0
+        assembler setattrs _clause,0; assembler setattrs _node,0; assembler setattrs _header,0
+        call parse_source(_source,_nesting)
+        if _error \== '' then return
+        n = _node[0]
+      end
+    end
+
+    do c = 1 to n
+      first = _clause[c]; last = _end[first]; head = _text[first]
+      select
+        when _node[c] == 'options' then do
+          if c <> 1 then do; call fail(first,'PROFILE: OPTIONS must be first'); return; end
+          do i = first+1 to last-1
+            select _text[i]
+              when 'levelg' then do
+                if seen_level \== '' & seen_level \== 'g' then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting level options'); return; end
+                seen_level = 'g'
+              end
+              when 'levelb' then do
+                if \_headeronly then do; call fail(i,'PROFILE: #UNSUPPORTED_LEVEL: Level B source requires rxc-b'); return; end
+                if seen_level \== '' & seen_level \== 'b' then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting level options'); return; end
+                seen_level = 'b'
+              end
+              when 'levelc', 'classic', 'levell', 'levela', 'leveld' then do
+                call fail(i,'PROFILE: #UNSUPPORTED_LEVEL: unsupported language level ' || _text[i]); return
+              end
+              when 'srcmap' then nop
+              when 'nosrcmap' then nop
+              when 'comments_dash' then do
+                if seen_dash < 0 then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting comment options'); return; end
+                seen_dash = 1
+              end
+              when 'comments_nodash' then do
+                if seen_dash > 0 then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting comment options'); return; end
+                seen_dash = -1
+              end
+              when 'comments_slash' then do
+                if seen_slash < 0 then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting comment options'); return; end
+                seen_slash = 1
+              end
+              when 'comments_noslash' then do
+                if seen_slash > 0 then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting comment options'); return; end
+                seen_slash = -1
+              end
+              when 'comments_hash' then do
+                if seen_hash < 0 then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting comment options'); return; end
+                seen_hash = 1
+              end
+              when 'comments_nohash' then do
+                if seen_hash > 0 then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting comment options'); return; end
+                seen_hash = -1
+              end
+              when 'comments_classic' then do
+                if seen_hash > 0 | seen_dash > 0 | seen_slash > 0 then do
+                  call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting comment options'); return
+                end
+                seen_hash = -1; seen_dash = -1; seen_slash = -1
+              end
+              when 'comments_nested' then nop
+              when 'comments_nonested' then nop
+              when 'floats_binary' then do
+                if _floatmode = 1 then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting float options'); return; end
+                _floatmode = 2
+              end
+              when 'floats_decimal' then do
+                if _floatmode = 2 then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting float options'); return; end
+                _floatmode = 1
+              end
+              when 'numeric_common' then do
+                if seen_num = 2 then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting numeric options'); return; end
+                seen_num = 1; _classic = 0
+              end
+              when 'numeric_classic' then do
+                if seen_num = 1 then do; call fail(i,'PROFILE: #INCOMPATIBLE_OPTIONS: conflicting numeric options'); return; end
+                seen_num = 2; _classic = 1
+              end
+              otherwise do; call fail(i,'PROFILE: unsupported Level G option ' || _text[i]); return; end
+            end
+          end
+          iterate
+        end
+        when _node[c] == 'namespace' then do
+          if previous > 0 | _ns \== '' then do; call fail(first,'BIND: misplaced NAMESPACE'); return; end
+          _ns = _text[first+1]; _module = _ns
+          if roots \== '' | _sourceroots \== '' | _primaryfile \== '' then own = first+1
+          do i = first+3 to last-1
+            call _index.put('public:' || _text[i],i)
+            _public[_public[0]+1] = _text[i]
+          end
+          iterate
+        end
+        when _node[c] == 'import' then do
+          if previous > 0 then do; call fail(first,'BIND: misplaced IMPORT'); return; end
+          needs[needs[0]+1] = first+1
+          _depns[_depns[0]+1] = _text[first+1]
+          call _index.put('import:' || _text[first+1],first+1)
+          call imports.want(_text[first+1])
+          iterate
+        end
+        when _node[c] == 'class' | _node[c] == 'interface' then do
+          owner = classref(_module || '.' || head)
+          call registerclass(owner,_node[c] == 'interface',first)
+          do tk = first+3 to last-1
+            if is_conc_token(_text[tk]) then need_conc = 1
+          end
+        end
+        when _node[c] == 'routine' then do
+          role = _text[first+2]
+          do tk = first+3 to last-1
+            if is_conc_token(_text[tk]) then need_conc = 1
+          end
+          if role == 'task' then do
+            need_conc = 1; _hastasks = 1
+          end
+          else if role == 'procedure' | role == 'initialiser' then owner = ''
+          else if owner == '' then do; call fail(first,'BIND: missing class for ' || role); return; end
+          if role == 'match' then do
+            if isinterface(owner) then do; call fail(first,'TYPE: match requires a concrete class'); return; end
+            matches[matches[0]+1] = c
+          end
+          if head == '*' & role \== 'factory' & role \== 'match' then do; call fail(first,'BIND: invalid routine name'); return; end
+        end
+        when _node[c] == 'arguments' then do
+          do tk = first+1 to last-1
+            if is_conc_token(_text[tk]) then need_conc = 1
+          end
+          if previous > 0 then iterate
+          _script = c
+        end
+        otherwise do
+          if text(first+1) \== '=' then do
+            if head == 'interpret' | head == 'exitcompiler' then do
+              call fail(first,'PROFILE: ' || head || ' is outside Level G')
+              return
+            end
+          end
+          do tk = first to last-1
+            tv = _text[tk]
+            if tv == '<eq>' then need_data = 1
+            else if is_conc_token(tv) then need_conc = 1
+            else if _kind[tk] == 'id' then do
+              if tv == 'signal' | tv == 'parse' | tv == 'pull' | tv == 'push' | tv == 'queue' | tv == 'trace' then do
+                need_rxfnsb = 1
+                if tv == 'trace' & text(tk+1) \== '=' then _usestrace = 1
+              end
+              else if tv == 'task' | tv == 'parallel' then need_conc = 1
+            end
+          end
+          if implicit = 0 then do
+            st = first
+            do while st < last
+              skw = _text[st]
+              if skw == 'else' | skw == 'otherwise' then do; st = st+1; iterate; end
+              if skw == 'if' | skw == 'when' then do
+                sth = 0; scur = st+1
+                do while scur < last
+                  if _text[scur] == 'then' then do; sth = scur; leave; end
+                  if _paired[scur] > scur then scur = _paired[scur]
+                  scur = scur+1
+                end
+                if sth = 0 then do; st = last; leave; end
+                st = sth+1; iterate
+              end
+              leave
+            end
+            if st < last then do
+              sh = _text[st]; sk = _kind[st]; needaddr = 0
+              if sh == 'address' & text(st+1) \== '=' then needaddr = 1
+              else if _exits.active() & sk == 'id' & _exits.is_primary(sh) & text(st+1) \== ':' & text(st+1) \== '=' then needaddr = 0
+              else if sk == 'string' | sk == 'number' | sh == '(' then needaddr = 1
+              else if sk == 'id' & \is_stmt_keyword(sh) then do
+                si = st+1
+                do while si < last
+                  if _text[si] == '[' & _paired[si] > si then si = _paired[si]+1
+                  else if left(_text[si],1) == '.' then si = si+1
+                  else leave
+                end
+                if text(si) \== '=' & text(si) \== '(' & \(si > st+1 & kind(si-1) == 'type' & si = last) then needaddr = 1
+              end
+              if needaddr then do
+                implicit = st
+                call _index.put('import:_rxsysb',st)
+                call imports.want('_rxsysb')
+              end
+            end
+          end
+          if previous > 0 then iterate
+          _script = c
+        end
+      end
+      if _error \== '' then return
+      if previous > 0 then _next[previous] = c
+      previous = c; _scope[c] = owner; _header[_header[0]+1] = c
+    end
+    if previous = 0 then do; call fail(_n,'SYNTAX: no Level G declarations or statements'); return; end
+    _next[previous] = n+1; _clause[n+1] = _n+1
+
+    if \_headeronly then do
+      if need_rxfnsb & _index.get('import:rxfnsb') = 0 then do
+        call _index.put('import:rxfnsb',1); call imports.want('rxfnsb',0,1)
+      end
+      if need_data & _index.get('import:data') = 0 then do
+        call _index.put('import:data',1); call imports.want('data',0,1)
+      end
+      if need_conc & _index.get('import:concurrency') = 0 then do
+        call _index.put('import:concurrency',1); call imports.want('concurrency',0,1)
+      end
+    end
+
+    if \_headeronly & _extraimports \== '' then do
+      efirst = 1
+      do while efirst <= length(_extraimports)
+        elast = pos(';',_extraimports,efirst)
+        if elast = 0 then elast = length(_extraimports)+1
+        ens = lower(strip(substr(_extraimports,efirst,elast-efirst)))
+        efirst = elast+1
+        optimp = 0
+        if left(ens,1) == '?' then do; optimp = 1; ens = substr(ens,2); end
+        if ens \== '' & _index.get('import:' || ens) = 0 then do
+          if \optimp then extraneeds[extraneeds[0]+1] = ens
+          call _index.put('import:' || ens,1)
+          call imports.want(ens,\optimp,optimp)
+        end
+      end
+    end
+    if \_headeronly & own > 0 then do
+      call _index.put('import:' || _ns,own)
+      call imports.want(_ns,0)
+      call imports.marksplit(_ns)
+    end
+    if \_headeronly & (needs[0] > 0 | extraneeds[0] > 0 | implicit > 0 | own > 0 | need_rxfnsb | need_data | need_conc) then do
+      at = implicit
+      if at = 0 then at = own
+      if at = 0 then at = 1
+      if needs[0] > 0 then at = needs[1]
+      call imports.readcore()
+      if _sourceroots \== '' then call scan_sources(_sourceroots,_primaryfile,reference imports)
+      if _error \== '' then return
+      call imports.readcore()
+      if roots \== '' then call imports.read(roots,0,1)
+      if imports.error() \== '' then do; call fail(at,imports.error()); return; end
+      if _primaryfile \== '' & (imports.pending() > 0 | own > 0) then do
+        pslash = max(lastpos('/',_primaryfile),lastpos('\',_primaryfile))
+        if pslash > 0 then do
+          pdir = left(_primaryfile,pslash-1)
+          if pdir == '' then pdir = '/'
+          call scan_sources(pdir,_primaryfile,reference imports)
+          if _error \== '' then return
+          call imports.readcore()
+        end
+      end
+      if roots \== '' & (imports.incomplete() > 0 | _importrxas) then do
+        call imports.read(roots,_importrxas,0)
+        if imports.error() \== '' then do; call fail(at,imports.error()); return; end
+      end
+      /* Imported :task methods/procedures (tag 19, e.g. httpclient.post in rxfnsg)
+       * require the concurrency runtime types even when the caller omits 'task'. */
+      if roots \== '' & _index.get('import:concurrency') = 0 then do
+        do i = 1 to imports.count()
+          if imports.kind(i) = 19 then do
+            need_conc = 1
+            leave
+          end
+        end
+        if need_conc then do
+          call _index.put('import:concurrency',1)
+          call imports.want('concurrency',0,1)
+          call imports.read(roots,0,1)
+          if imports.error() \== '' then do; call fail(at,imports.error()); return; end
+        end
+      end
+      _work = _work+imports.work()
+      if _work > _cap then do; call fail(at,'LIMIT: import work budget exceeded'); return; end
+      do i = 1 to needs[0]
+        first = needs[i]
+        if _text[first] \== _ns & \imports.found(_text[first]) then do; call fail(first,'IMPORT: missing namespace ' || _text[first]); return; end
+      end
+      do i = 1 to extraneeds[0]
+        if extraneeds[i] \== _ns & \imports.found(extraneeds[i]) then do; call fail(1,'IMPORT: missing namespace ' || extraneeds[i]); return; end
+      end
+      if implicit > 0 then if \imports.found('_rxsysb') then do
+        call fail(implicit,'IMPORT: ADDRESS requires _rxsysb'); return
+      end
+      do i = 1 to imports.count()
+        tag = imports.kind(i)
+        if tag = 11 | tag = 13 then do
+          iname = lower(imports.name(i))
+          ins = left(iname,pos('.',iname)-1)
+          idirect = (_index.get('import:' || ins) > 0 | ins == _ns)
+          call registerclass(classref(iname),tag = 13,0,idirect)
+        end
+      end
+    end
+    call collect_shared_constants()
+    if _error \== '' then return
+    do abstract = 0 to 1
+      do i = 1 to _header[0]
+        c = _header[i]
+        if _node[c] == 'class' | _node[c] == 'interface' then do
+          if \abstract then call class_header(c)
+        end
+        else call routine_header(c,abstract)
+        if _error \== '' then return
+      end
+      if \abstract then _bodies = _procs
+    end
+    do i = 1 to matches[0]
+      c = matches[i]; first = _clause[c]; name = _text[first]
+      p = _index.get('match:' || _scope[c] || ':' || name)
+      q = _index.get('p:' || _scope[c] || ':' || name)
+      if q <= 0 then do; call fail(first,'TYPE: match requires a paired factory ' || name); return; end
+      if _role[q] \== 'factory' then do; call fail(first,'TYPE: match requires a paired factory ' || name); return; end
+      if \sameformals(p,q) then do; call fail(first,'TYPE: match arguments differ from paired factory ' || name); return; end
+    end
+    if \_headeronly then do
+      call import_rows(imports)
+      if _error \== '' then return
+      call check_interfaces()
+      if _error \== '' then return
+      do p = 1 to _bodies
+        if _role[p] == 'factory' & implements(_owner[p],'.concurrency..taskwork') then do
+          _istask[p] = 1; _hastasks = 1
+        end
+        if _istask[p] & _role[p] == 'method' then call _index.put('task_method:' || _name[p],1)
+      end
+      do p = _bodies + 1 to _procs
+        if _role[p] == 'factory' & implements(_owner[p],'.concurrency..taskwork') then do
+          _istask[p] = 1; _hastasks = 1
+          call _index.put('task:' || _identity[p],1)
+        end
+        if (_istask[p] | _index.get('task:' || _identity[p]) > 0) then do
+          _hastasks = 1
+          if _role[p] == 'method' then call _index.put('task_method:' || _name[p],1)
+        end
+      end
+    end
+    else do
+      do p = 1 to _bodies
+        if _role[p] == 'factory' then do
+          if implements(_owner[p],'.taskwork') | implements(_owner[p],'.concurrency..taskwork') then _istask[p] = 1
+        end
+      end
+    end
+    if \_headeronly then do
+      if _usestrace then do
+        call registerglobal('__rxtrace_in_handler','.int')
+        call registerglobal('__rxtrace_first_source_file','.string')
+        call registerglobal('__rxtrace_last_source_file','.string')
+        p = resolve('rxfnsb.._trace_current_mode')
+        p = resolve('rxfnsb.._trace_should_trace_module')
+        p = resolve('rxfnsb.._trace_context_from_raw')
+        p = resolve('rxfnsb.._trace_should_trace_context')
+        p = resolve('rxfnsb.._trace_needs_breakpoints')
+        p = resolve('rxfnsb.._trace_current_format')
+        p = resolve('rxfnsb..right')
+        p = resolve('rxfnsb.._trace_escape_text')
+        p = resolve('rxfnsb.._trace_should_emit_key')
+        p = resolve('rxfnsb.._trace_write_line')
+        p = resolve('module','.rxfnsb..trace_interrupt_raw')
+        p = resolve('asm_line','.rxfnsb..tracecontext')
+        p = resolve('address','.rxfnsb..tracecontext')
+        p = resolve('has_source','.rxfnsb..tracecontext')
+        p = resolve('source','.rxfnsb..tracecontext')
+        p = resolve('line','.rxfnsb..tracecontext')
+        p = resolve('column','.rxfnsb..tracecontext')
+        p = resolve('source_file','.rxfnsb..tracecontext')
+      end
+    end
+    call global_bindings()
+    if _work+_index.work() > _cap then call fail(0,'LIMIT: declaration work budget exceeded')
+    return
+
+  /* Parse multi-dimensional bracketed suffix tokens [first..closeb-1] into
+   * canonical ast_astr text; sets ok=1 on valid array dimensions. */
+  read_dims: method = .string
+    arg first = .int, closeb = .int, expose ok = .int
+    raw = ''; i = .int; tok = .string
+    ok = 0
+    do i = first to closeb-1
+      tok = _text[i]
+      if tok == ',' then raw = raw || ','
+      else if tok == 'to' then raw = raw || ' to '
+      else if tok == '*' | tok == '-' | tok == '+' | _kind[i] == 'number' then raw = raw || tok
+      else return ''
+    end
+    return canon_dims(raw,ok)
+
+  readtype: method = .string
+    arg first = .int, last = .int
+    dok = 0; cdims = .string; closeb = .int
+    ref = ''
+    if text(first) == 'reference' then do; ref = 'reference '; first = first+1; end
+    if kind(first) \== 'type' then return ''
+    t = actualtype(_text[first]); first = first+1
+    if first = last then return ref || t
+    if text(first) == '[' then do
+      closeb = _paired[first]
+      if closeb = last-1 & closeb > first then do
+        cdims = read_dims(first+1,closeb,dok)
+        if dok then return ref || t || '[' || cdims || ']'
+      end
+    end
+    return ''
+
+  is_explicit_type_rhs: method = .int
+    arg first = .int, last = .int
+    if first >= last then return 0
+    if first+1 < last & text(last-2) == 'as' & kind(last-1) == 'type' then return 1
+    if readtype(first,last) \== '' then return 1
+    if kind(first) == 'type' & first+1 < last then do
+      if (text(first+1) == '[' | text(first+1) == '(') & _paired[first+1] = last-1 then return 1
+    end
+    return 0
+
+  /* Count comma-separated subscripts inside [openb..closeb] (1 for 1-D). */
+  count_subscripts: method = .int
+    arg openb = .int, closeb = .int
+    dims = 1; depth = 0; k = .int; tk = .string
+    do k = openb+1 to closeb-1
+      tk = _text[k]
+      if tk == '(' | tk == '[' then depth = depth+1
+      else if (tk == ')' | tk == ']') & depth > 0 then depth = depth-1
+      else if depth = 0 & tk == ',' then dims = dims+1
+    end
+    return dims
+
+  open_array_suffix: method = .string
+    arg dims = .int
+    k = .int; s = '*'
+    do k = 2 to dims
+      s = s || ',*'
+    end
+    return '[' || s || ']'
+
+  infer: method = .string
+    arg first = .int, last = .int, p = 0
+    declared = .string; fk = .int; subcnt = .int; d = .int; lowb = 0; elems = 0
+    if first >= last then return '.string'
+    if first+1 < last & text(last-2) == 'as' then do
+      castt = readtype(last-1,last)
+      if castt \== '' then return castt
+      return actualtype(text(last-1))
+    end
+    if text(first) == 'reference' then do
+      declared = readtype(first,last)
+      if declared \== '' then return declared
+      if first+2 = last & kind(first+1) == 'id' then do
+        inner = infer(first+1,last,p)
+        if inner \== '' & left(inner,10) \== 'reference ' then return 'reference ' || inner
+      end
+    end
+    if text(first) == '-' | text(first) == '+' then first = first+1
+    if kind(first) == 'type' then do
+      declared = readtype(first,last)
+      if declared \== '' then return declared
+      if first+2 < last & text(first+1) == '[' & _paired[first+1] = last-1 then do
+        subcnt = count_subscripts(first+1,last-1)
+        return actualtype(text(first)) || open_array_suffix(subcnt)
+      end
+      if first+1 < last & text(first+1) == '(' & _paired[first+1] = last-1 then do
+        return actualtype(text(first))
+      end
+      if first+2 < last & kind(first+1) == 'type' & abuts(first+1) & pos('..',text(first+1)) = 0 then do
+        if text(first+2) == '(' & _paired[first+2] = last-1 then return actualtype(text(first))
+      end
+      if first+1 = last then return actualtype(text(first))
+    end
+    if kind(first) == 'number' then do
+      val = text(first)
+      if left(val,2) == '0x' then return '.int'
+      if right(val,1) == 'd' then return '.decimal'
+      if pos('.',val) <> 0 | pos('e',val) <> 0 then return '.float'
+      return '.int'
+    end
+    if kind(first) == 'id' then do
+      idname = text(first)
+      if first+2 = last & text(first+1) == '.0' & abuts(first+1) then return '.int'
+      if first+1 < last & text(first+1) == '(' & _paired[first+1] = last-1 then do
+        callee = _index.get('p::' || idname)
+        if callee > 0 then if _result[callee] \== '' & _result[callee] \== '.void' then return _result[callee]
+        if idname == 'length' | idname == 'pos' | idname == 'lastpos' | idname == 'words' | idname == 'wordindex' | idname == 'wordlength' | idname == 'datatype' then return '.int'
+      end
+      if p > 0 then do
+        if first+1 = last then do
+          gt = globaltype(p,idname)
+          if gt \== '' then return gt
+          do fk = 1 to _argc[p]
+            if param(p,fk) == idname then return ptype(p,fk)
+          end
+        end
+        if first+2 < last & text(first+1) == '[' & _paired[first+1] = last-1 then do
+          arraytype = globaltype(p,idname)
+          if arraytype == '' then do
+            do fk = 1 to _argc[p]
+              if param(p,fk) == idname then do; arraytype = ptype(p,fk); leave; end
+            end
+          end
+          if isarray(arraytype) then do
+            subcnt = count_subscripts(first+1,last-1)
+            do d = 1 to subcnt
+              if \isarray(arraytype) then leave
+              arraytype = peeldim(arraytype,lowb,elems)
+            end
+            return arraytype
+          end
+        end
+      end
+    end
+    return '.string'
+
+  class_header: method = .void
+    arg c = .int
+    i = .int; k = .int; j = .int; first = .int; last = .int; name = .string
+    type = .string; slot = .int; view = .int; vtrans = .string; mask = .int; writable = .int
+    num = .string; vname = .string; pname = .string; contract = .string
+    owner = _scope[c]; first = _clause[c]; last = _end[first]
+    lhs = quoted(classid(owner))
+    call line('.meta ' || lhs || '="b" ".unknown" .' || _node[c])
+    do i = first+4 to last-1
+      contract = actualtype(_text[i])
+      if \_headeronly & \isinterface(contract) then do; call fail(i,'TYPE: expected an interface ' || contract); return; end
+      call registerimpl(owner,contract,i)
+      call line('.meta ' || lhs || '=' || quoted(classid(contract)) || ' .implements')
+    end
+    do k = c+1 to _next[c]-1
+      first = _clause[k]; last = _end[first]; name = _text[first]
+      if _kind[first] \== 'id' | text(first+1) \== '=' | isinterface(owner) then do
+        call fail(first,'TYPE: expected explicitly typed stored attribute'); return
+      end
+      j = first+2
+      do while j < last
+        if _text[j] == 'with' then leave
+        j = j+1
+      end
+      type = readtype(first+2,j)
+      if type == '' | type == '.void' | \known(type) then do
+        call fail(first,'TYPE: stored attribute requires an explicit type for ' || name)
+        return
+      end
+      slot = attrs(owner)+1; view = 0; vtrans = ''; mask = 0; writable = 1
+      if j < last then do
+        if \_headeronly then do
+          call fail(j,'PROFILE: #REGISTER_MAPPING_ONLY_LEVELB: explicit register attribute mapping is only permitted in Level B')
+          return
+        end
+        if (j+3 <> last & j+4 <> last & j+5 <> last) | text(j+1) \== 'register' | kind(j+2) \== 'number' | left(text(j+2),1) \== '.' then do
+          call fail(j,'TYPE: invalid register attribute mapping'); return
+        end
+        num = substr(text(j+2),2)
+        if \datatype(num,'W') then do; call fail(j,'TYPE: invalid register index'); return; end
+        slot = num as .int
+        if j+4 = last then do
+          if kind(j+3) \== 'type' then do; call fail(j+3,'TYPE: invalid register view'); return; end
+          view = 1; vname = text(j+3)
+          select vname
+            when '.int' then vtrans = 'icopy'
+            when '.boolean' then vtrans = 'icopy'
+            when '.float' then vtrans = 'fcopy'
+            when '.string' then vtrans = 'scopy'
+            when '.decimal' then vtrans = 'dcopy'
+            when '.binary' then vtrans = 'bcopy'
+            when '.object' then vtrans = 'copy'
+            otherwise do; call fail(j+3,'TYPE: invalid register view ' || vname); return; end
+          end
+        end
+        else if j+5 = last then do
+          if text(j+3) \== '.flags' | kind(j+4) \== 'type' then do
+            call fail(j+3,'TYPE: invalid register flag view'); return
+          end
+          if type \== '.int' then do; call fail(j+3,'TYPE: register flag view requires .int'); return; end
+          view = 2; pname = text(j+4)
+          select pname
+            when '.vm' then do; mask = 255; writable = 0; end
+            when '.compiler' then do; mask = 768; writable = 0; end
+            when '.language' then do; mask = 64512; writable = 0; end
+            when '.library' then do; mask = 16711680; writable = 1; end
+            when '.user' then do; mask = 2130706432; writable = 1; end
+            when '.public' then do; mask = 2147418112; writable = 1; end
+            when '.readable' then do; mask = 2147483647; writable = 0; end
+            otherwise do; call fail(j+4,'TYPE: invalid register flag partition ' || pname); return; end
+          end
+        end
+      end
+      call registerfield(owner,name,type,slot,first,view,vtrans,mask,writable)
+      if _error \== '' then return
+      if slot > 0 then call line('.meta ' || quoted(classid(owner) || '.' || name) || '="b" ' || quoted(wiretype_of(type)) || ' .attr ' || slot)
+    end
+    return
+
+  newproc: method = .int
+    arg name = .string, role = .string, owner = .string, type = .string, abstract = .int, at = .int, wire = '', declared = '', istask = 0
+    key = 'p:' || owner || ':' || name
+    if role == 'match' then key = 'match:' || owner || ':' || name
+    prior = _index.get(key)
+    external = wire \== ''
+    if prior <> 0 & \external then do; call fail(at,'BIND: duplicate routine ' || name); return 0; end
+    _procs = _procs+1; p = _procs
+    _name[p] = name; _role[p] = role; _owner[p] = owner; _result[p] = type; _istask[p] = istask
+    if external then _wireresult[p] = declared
+    else _wireresult[p] = wiretype_of(type)
+    _abstract[p] = abstract; _external[p] = external
+    _base[p] = _param[0]; _argc[p] = 0; _vararg[p] = 0; _args[p] = ''
+    _body[p] = 0; _stop[p] = 0; _export[p] = ''; _native[p] = ''; _required[p] = 0; _autoload[p] = ''; public = .string
+    if owner == '' then do
+      public = name
+      _symbol[p] = name; _identity[p] = _module || '.' || name
+    end
+    else do
+      public = substr(owner,lastpos('.',owner)+1)
+      member = name
+      if role == 'factory' | role == 'match' then do
+        member = '§' || role
+        if name \== '*' then member = member || '.' || name
+      end
+      _identity[p] = classid(owner) || '.' || member
+      _symbol[p] = '§' || _identity[p]
+    end
+    if external then do
+      _identity[p] = wire; _symbol[p] = '§' || wire
+    end
+    else if _index.get('public:' || public) > 0 & role \== 'initialiser' then _export[p] = _identity[p]
+    if prior = 0 then call _index.put(key,p)
+    else if prior > 0 then if _external[prior] then call _index.put(key,-1)
+    if _index.get('sym:' || lower(_symbol[p])) = 0 then call _index.put('sym:' || lower(_symbol[p]),p)
+    if _index.get('sym:' || lower(_identity[p])) = 0 then call _index.put('sym:' || lower(_identity[p]),p)
+    if owner == '' then call _index.put('p::' || changestr('.',lower(_identity[p]),'..'),p)
+    if isinterface(owner) then do
+      key = 'members:' || owner
+      _links[p] = _index.get(key)
+      call _index.put(key,p)
+    end
+    return p
+
+  resolve: method = .int
+    arg name = .string, owner = ''
+    p = _index.get('p:' || actualtype(owner) || ':' || name)
+    if p < 0 then do; call fail(0,'BIND: ambiguous callable ' || name); return 0; end
+    if p = 0 then return 0
+    if _abstract[p] & _role[p] == 'factory' then do
+      key = 'used:' || p
+      if _index.get(key) = 0 then do
+        call _index.put(key,1)
+        edge = _index.get('candidates:' || _owner[p])
+        do while edge > 0
+          q = _index.get('p:' || _candidateclass[edge] || ':' || name)
+          if q > 0 then if _external[q] & _role[q] == 'factory' then do
+            if _native[q] \== '' then call import_dependency(q)
+          end
+          _work = _work+1; edge = _nextcandidate[edge]
+        end
+      end
+    end
+    else if _external[p] & \_abstract[p] then call import_dependency(p)
+    if _error \== '' then return 0
+    return p
+
+  import_dependency: method = .void
+    arg p = .int
+    aux = .int
+    key = 'used:' || p
+    if _index.get(key) > 0 then return
+    call _index.put(key,1)
+    call line(_symbol[p] || '() .expose=' || _identity[p])
+    call line('.meta ' || quoted(_identity[p]) || '="b" ' || quoted(_wireresult[p]) || ' ' || _symbol[p] || '() ' || quoted(_args[p]))
+    if _index.get('task:' || _identity[p]) > 0 | (_role[p] == 'factory' & implements(_owner[p],'.concurrency..taskwork')) then do
+      tkind = 'procedure'
+      if _role[p] == 'method' then tkind = 'method'
+      else if _role[p] == 'factory' then tkind = 'factory'
+      call line('.task ' || quoted(_identity[p]) || ' ' || tkind)
+      if _role[p] == 'method' & _owner[p] \== '' then do
+        aux = _index.get('p:' || actualtype(_owner[p]) || ':from_channel')
+        if aux > 0 then if _external[aux] then call import_dependency(aux)
+      end
+      else if _role[p] == 'factory' & _owner[p] \== '' then do
+        aux = _index.get('p:' || actualtype(_owner[p]) || ':run')
+        if aux > 0 then if _external[aux] then call import_dependency(aux)
+      end
+    end
+    if _native[p] \== '' then do
+      option = '.provider'
+      if \_required[p] then option = '.provider.optional'
+      call line('.meta ' || quoted(_identity[p]) || '=' || quoted(option) || ' ' || quoted(_native[p]))
+    end
+    else if _emitautoload & _autoload[p] \== '' then do
+      call line('.meta ' || quoted(_identity[p]) || '=".autoload" ' || quoted(_autoload[p]))
+    end
+    return
+
+  collect_shared_constants: method = .void
+    i = .int; j = .int; k = .int; m = .int; c = .int; at = .int; last = .int
+    limit = .int; split = .int; item = .int; cname = .string
+    do i = 1 to _header[0]
+      c = _header[i]
+      if _node[c] \== 'routine' | c = _script then iterate
+      at = _clause[c]; last = _end[at]; limit = _next[c]
+      split = last
+      do split = at+3 to last-1
+        if _text[split] == 'expose' then leave
+      end
+      if split >= last then iterate
+      k = c+1
+      do while k < limit
+        if _text[_clause[k]] \== 'numeric' then leave
+        k = k+1
+      end
+      if k < limit & _node[k] == 'arguments' then k = k+1
+      do j = k to limit-1
+        item = _clause[j]
+        if _text[item] == 'constant' & text(item+2) == '=' then do
+          cname = text(item+1)
+          do m = split+1 to last-1
+            if _text[m] == cname then do
+              if sharedconstant(cname) > 0 then do; call fail(m,'BIND: duplicate constant ' || cname); return; end
+              call _index.put('literal:' || cname,item+3)
+              _sharedconstants = _sharedconstants+1
+            end
+          end
+        end
+      end
+    end
+    return
+
+  routine_header: method = .void
+    arg c = .int, phase = .int
+    i = .int; j = .int; k = .int; m = .int; cend = .int; split = .int; istask = 0; variable = .string
+    owner = _scope[c]; at = _clause[c]; last = _end[at]
+    first = c+1; limit = _next[c]
+    name = _text[at]; role = text(at+2); type = '.void'
+    if c = _script then do
+      first = c; name = 'main'; role = 'procedure'; type = '.int'; owner = ''
+    end
+    else if role == 'task' then do
+      istask = 1
+      if owner == '' then role = 'procedure'
+      else role = 'method'
+    end
+    k = first
+    do while k < limit
+      if _text[_clause[k]] \== 'numeric' then leave
+      k = k+1
+    end
+    args = 0
+    if k < limit then do
+      if _node[k] == 'arguments' then do; args = _clause[k]; k = k+1; end
+    end
+    abstract = isinterface(owner) & k = limit
+    if phase <> abstract then return
+    do j = k to limit-1
+      if _node[j] == 'arguments' then do; call fail(_clause[j],'ARG: misplaced or duplicate declaration'); return; end
+    end
+    if istask & isinterface(owner) & \abstract then do
+      call fail(at,'TYPE: interface task method cannot have a body')
+      return
+    end
+    if role == 'factory' then do
+      if isinterface(owner) & \abstract then do
+        call fail(at,'TYPE: interface factory cannot have a body')
+        return
+      end
+      type = owner
+    end
+    if role == 'match' then type = '.int'
+    split = last
+    if c <> _script then do
+      do split = at+3 to last-1
+        if _text[split] == 'expose' then leave
+      end
+      if split > at+3 then do
+        type = readtype(at+4,split)
+        if \known(type) | role == 'factory' | role == 'match' then do
+          call fail(at+4,'TYPE: invalid result declaration for ' || name); return
+        end
+      end
+    end
+    if role == 'initialiser' then do
+      if type \== '.void' | args > 0 | _index.get('public:' || name) > 0 then do
+        call fail(at,'TYPE: initialiser must be private and take no arguments'); return
+      end
+    end
+    p = newproc(name,role,owner,type,abstract,at,'','',istask)
+    if p = 0 then return
+    call _index.put('clause_proc:' || c,p)
+    if c = _script then _scriptproc = p
+    do i = split+1 to last-1
+      variable = _text[i]
+      if sharedconstant(variable) > 0 then iterate
+      call registerglobal(variable)
+      call _index.put('visible:' || p || ':' || variable,1)
+    end
+    if args > 0 then do
+      call formals(p,args)
+      if _error \== '' then return
+      if args = _clause[first] then first = first+1
+    end
+    else if role == 'procedure' & owner == '' then do
+      /* Argumentless procedures accept incoming string arguments when PARSE ... ARG
+       * or arg[] is used: root main receives RXVM's a1 = .string[*] argv array, while
+       * ordinary procedures receive variadic ... = .string positional registers. */
+      do j = _clause[first] to _clause[limit]-1
+        if _text[j] == 'arg' & (text(j+1) == '[' | text(j+1) == '(') then do
+          if name == 'main' then do
+            call addformal(p,'__cli_args','.string[*]',0,0)
+            _args[p] = '__cli_args=.string[*]'
+          end
+          else do
+            call addformal(p,'...','.string',0,0)
+            _args[p] = '...=.string'
+          end
+          leave
+        end
+        if _text[j] == 'parse' then do
+          cend = min(_clause[limit],_end[j])
+          m = j+1
+          do while m < cend
+            if _text[m] == 'upper' | _text[m] == 'lower' | _text[m] == 'trim' | _text[m] == 'log' | _text[m] == 'trace' then m = m+1
+            else if _text[m] == 'into' then m = m+2
+            else leave
+          end
+          if m < cend & _text[m] == 'arg' then do
+            if name == 'main' then do
+              call addformal(p,'__cli_args','.string[*]',0,0)
+              _args[p] = '__cli_args=.string[*]'
+            end
+            else do
+              call addformal(p,'...','.string',0,0)
+              _args[p] = '...=.string'
+            end
+            leave
+          end
+        end
+      end
+    end
+    _body[p] = _clause[first]; _stop[p] = _clause[limit]
+    if isinterface(owner) then do
+      member = role
+      if \abstract then member = 'method final'
+      call line('.meta ' || quoted(classid(owner)) || '=' || quoted(member) || ' ' || quoted(name) || ' ' || quoted(_wireresult[p]) || ' ' || quoted(_args[p]) || ' .member')
+    end
+    return
+
+  addformal: method = .void
+    arg p = .int, name = .string, type = .string, ref = .int, optional = .int, first = 0, last = 0
+    j = _param[0]+1; _param[j] = name; _ptype[j] = type
+    _optional[j] = optional; _exposed[j] = ref
+    _dstart[j] = first; _dend[j] = last
+    if name == '...' then _vararg[p] = 1
+    else _argc[p] = _argc[p]+1
+    return
+
+  formals: method = .void
+    arg p = .int, at = .int
+    endat = _end[at]; i = at+1; parts = .string[]
+    first = .int; last = .int; j = .int; type = .string; start = .int
+    ref = .int; optional = .int; name = .string; key = .string; part = .string
+    do while i < endat
+      start = i
+      ref = _text[i] == 'expose'
+      if ref then i = i+1
+      optional = kind(i) == 'presence'; name = text(i)
+      if optional then name = substr(name,2)
+      else if kind(i) \== 'id' & name \== '...' then do
+        call fail(i,'ARG: expected a formal name'); return
+      end
+      key = 'arg:' || p || ':' || name
+      if _index.get(key) > 0 then do; call fail(i,'ARG: duplicate formal ' || name); return; end
+      call _index.put(key,i)
+      i = i+1; first = 0; last = 0; type = '.string'
+      if i < endat & text(i) == '=' then do
+        i = i+1; j = i
+        do while j < endat
+          if _text[j] == ',' then leave
+          if _paired[j] > j then j = _paired[j]
+          j = j+1
+        end
+        if i = j then do; call fail(i,'ARG: missing argument type or default'); return; end
+        type = readtype(i,j)
+        if type == '' then do
+          first = i; last = j; optional = 1; type = infer(i,j)
+        end
+        if \known(type) | type == '.void' then do; call fail(i,'TYPE: invalid formal type ' || type); return; end
+        i = j
+      end
+      if name == '...' & (i < endat | optional) then do
+        call fail(start,'ARG: variadic tail must be last and cannot be optional'); return
+      end
+      call addformal(p,name,type,ref,optional,first,last)
+      part = name || '=' || wiretype_of(type)
+      if optional then part = '?' || part
+      if ref then part = 'expose ' || part
+      if parts[0] > 0 then part = ',' || part
+      parts[parts[0]+1] = part
+      if i < endat then do
+        if _text[i] \== ',' | i+1 = endat then do; call fail(i,'ARG: expected comma and formal'); return; end
+        i = i+1
+      end
+    end
+    _args[p] = joined(parts,at)
+    return
+
+  joined: method = .string
+    arg expose parts = .string[], at = .int
+    j = .int; offset = .int
+    total = 0; fragment = .binary; result = .binary
+    do j = 1 to parts[0]
+      fragment = parts[j] as .binary; total = total+<blen>(fragment)
+    end
+    if total > _bytes then do; call fail(at,'LIMIT: metadata byte budget exceeded'); return ''; end
+    assembler bresize result,total
+    offset = 0
+    do j = 1 to parts[0]
+      fragment = parts[j] as .binary
+      assembler bupdate result,offset,fragment
+      offset = offset+<blen>(fragment)
+    end
+    return result as .string
+
+  import_rows: method = .void
+    arg expose table = .llgsymbols..imports
+    name = .string; wire = .string; owner = .string; role = .string; p = .int; ns = .string
+    i = .int; t = .string; declared = .string; globalkeys = 0; dot = .int; from_source = .int
+    tag = .int; sep = .int; at = .int; direct = .int; leaf = .string; local = .int; req = .int
+    token = .int; gdecl = .string; gt = .string; j = .int; link = .string
+    do i = 1 to table.count()
+      tag = table.kind(i)
+      wire = table.name(i); name = lower(wire); sep = pos('.',name)
+      ns = left(name,sep-1); at = _index.get('import:' || ns)
+      direct = (at > 0 | ns == _ns)
+      if \llbinmeta..validname(wire) then do; call fail(at,'IMPORT: invalid metadata identity'); return; end
+      if ns == _ns then do
+        leaf = substr(name,sep+1)
+        dot = pos('.',leaf)
+        if dot > 0 then leaf = left(leaf,dot-1)
+        if _index.get('local:' || classref(ns || '.' || leaf)) > 0 then iterate
+        local = _index.get('p::' || ns || '..' || leaf)
+        if local > 0 then if \_external[local] then iterate
+        if _index.get('g:' || leaf) > 0 then iterate
+      end
+      select tag
+        when 7 then do
+          if table.second(i) \== 'b' & table.second(i) \== 'g' then iterate
+          owner = ''; role = 'procedure'
+          name = substr(name,sep+1)
+          sep = pos('.',name)
+          if sep = 0 & \direct then iterate
+          if sep > 0 then do
+            owner = classref(ns || '.' || left(name,sep-1)); name = substr(name,sep+1)
+            role = 'method'
+            if name == '§factory' | left(name,9) == '§factory.' then do
+              role = 'factory'
+              if name == '§factory' then name = '*'
+              else name = substr(name,10)
+            end
+            else if name == '§match' | left(name,7) == '§match.' then do
+              role = 'match'
+              if name == '§match' then name = '*'
+              else name = substr(name,8)
+            end
+          end
+          if _index.get('wire:' || wire) > 0 then iterate
+          call _index.put('wire:' || wire,1)
+          from_source = (table.slot(i) < 0)
+          declared = table.third(i)
+          t = actualtype(declared,ns)
+          if from_source then declared = wiretype_of(t)
+          p = newproc(name,role,owner,t,0,0,wire,declared)
+          req = table.slot(i)
+          if from_source then req = 0
+          _native[p] = table.fourth(i); _required[p] = req
+          if from_source | _native[p] \== '' then _autoload[p] = ''
+          else _autoload[p] = table.autoload(i)
+          call signature(p,table.fifth(i),at,from_source)
+        end
+        when 8 then do
+          if \direct then iterate
+          if \globalkeys then do
+            do token = 1 to _n
+              if _kind[token] == 'id' then call _index.put('token:' || _text[token],1)
+            end
+            globalkeys = 1
+          end
+          name = substr(name,sep+1)
+          if _index.get('token:' || name) = 0 & _index.get('token:' || ns || '..' || name) = 0 then iterate
+          from_source = (table.slot(i) < 0)
+          gdecl = table.third(i)
+          gt = actualtype(gdecl,ns)
+          if from_source then gdecl = wiretype_of(gt)
+          call registerglobal(ns || '..' || name,gt,wire,gdecl)
+          j = _index.get('g:' || ns || '..' || name)
+          call _index.put('public:' || ns || '..' || name,1)
+          if _index.get('g:' || name) = 0 then do
+            call _index.put('g:' || name,j)
+            call _index.put('public:' || name,1)
+          end
+        end
+        when 12 then do
+          dot = lastpos('.',name); owner = classref(left(name,dot-1))
+          if \known(owner) then iterate
+          call registerfield(owner,substr(name,dot+1),actualtype(table.third(i),ns),table.slot(i),0)
+        end
+        when 14 then do
+          link = lower(table.second(i))
+          if left(link,1) == '.' then do
+            call registerimpl(classref(name),actualtype(link,ns),0)
+          end
+          else do
+            if pos('.',link) <= 1 | \llbinmeta..validname(link) then do
+              call fail(at,'IMPORT: invalid interface identity for ' || wire); return
+            end
+            call registerimpl(classref(name),classref(link),0)
+          end
+        end
+        when 19 then do
+          call _index.put('task:' || wire,max(at,1))
+          _hastasks = 1
+        end
+        otherwise nop
+      end
+      if _error \== '' then return
+    end
+    do i = 1 to table.count()
+      if table.kind(i) <> 15 then iterate
+      owner = classref(lower(table.name(i)))
+      if _index.get('local:' || owner) > 0 then iterate
+      name = lower(table.third(i))
+      if _index.get('p:' || owner || ':' || name) > 0 then iterate
+      role = table.second(i)
+      if role \== 'method' & role \== 'factory' then iterate
+      wire = table.name(i) || '.' || name
+      ns = lower(left(wire,pos('.',wire)-1))
+      from_source = (table.slot(i) < 0)
+      declared = table.fourth(i)
+      t = actualtype(declared,ns)
+      if from_source then declared = wiretype_of(t)
+      p = newproc(name,role,owner,t,1,0,wire,declared)
+      call signature(p,table.fifth(i),_index.get('import:' || ns),from_source)
+      if _error \== '' then return
+    end
+    return
+
+  wiretype: method = .int
+    arg t = .string
+    dok = 0; ignored = .string
+    if left(t,10) == 'reference ' then t = strip(substr(t,11))
+    at = pos('[',t)
+    if at > 0 then do
+      if right(t,1) \== ']' then return 0
+      ignored = canon_dims(substr(t,at+1,length(t)-at-1),dok)
+      if \dok then return 0
+      t = strip(left(t,at-1))
+    end
+    if t == '.void' | left(t,1) \== '.' then return 0
+    t = substr(t,2)
+    if \llbinmeta..validname(t) | left(t,1) == '.' | right(t,1) == '.' then return 0
+    if pos('...',t) > 0 | pos('.',changestr('..',t,'')) > 0 then return 0
+    return 1
+
+  clean_sig_args: method = .string
+    arg raw = .string
+    i = .int; ch = .string
+    out = ''; quote = ''; space_pending = 0; n = length(raw)
+    do i = 1 to n
+      ch = substr(raw,i,1)
+      if quote \== '' then do
+        out = out || ch
+        if ch == quote then quote = ''
+        iterate
+      end
+      if ch == ' ' | ch == '09'x then do
+        if out \== '' then space_pending = 1
+        iterate
+      end
+      if ch == '=' | ch == ',' then do
+        space_pending = 0
+        out = out || ch
+        iterate
+      end
+      if space_pending then do
+        if right(out,1) \== '=' & right(out,1) \== ',' then out = out || ' '
+        space_pending = 0
+      end
+      if ch == '"' | ch == "'" then quote = ch
+      out = out || ch
+    end
+    return out
+
+  /* Use lltypedimports..project to decode multi-dimensional [*,*] and bounded
+   * array formals cleanly without splitting on inner dimension commas. */
+  signature: method = .void
+    arg p = .int, args = .string, at = .int, from_source = 0
+    fields = .string[]; proj = .lltypedimports..signature; parts = .string[]
+    i = .int; type = .string; formal = .string; ref = .int; optional = .int
+    key = .string; part = .string; ns = .string
+    if _result[p] \== '.void' & \wiretype(_result[p]) then do
+      call fail(at,'IMPORT: invalid result type for ' || _identity[p]); return
+    end
+    fields = lltypedimports..project('f',_wireresult[p],args,'b',0,0,1048576,4194304)
+    proj = .lltypedimports..signature.projected(fields)
+    if proj.error() \== '' then do
+      call fail(at,'IMPORT: invalid callable contract ' || _identity[p] || ': ' || proj.error()); return
+    end
+    _args[p] = args
+    if _native[p] \== '' then _args[p] = clean_sig_args(args)
+    ns = lower(left(_identity[p],pos('.',_identity[p])-1))
+    do i = 1 to proj.arguments()
+      formal = lower(proj.paramname(i))
+      type = actualtype(proj.type(i),ns)
+      ref = proj.exposed(i)
+      optional = proj.optional(i)
+      if proj.vararg(i) then do
+        if i < proj.arguments() | optional then do
+          call fail(at,'IMPORT: invalid variadic contract ' || _identity[p]); return
+        end
+      end
+      else do
+        key = 'arg:' || p || ':' || formal
+        if \llbinmeta..validname(formal) | pos('.',formal) > 0 | _index.get(key) > 0 then do
+          call fail(at,'IMPORT: invalid or duplicate argument name for ' || _identity[p]); return
+        end
+        call _index.put(key,i)
+      end
+      if \wiretype(type) then do; call fail(at,'IMPORT: invalid argument type for ' || _identity[p]); return; end
+      call addformal(p,formal,type,ref,optional)
+      if from_source then do
+        part = formal || '=' || wiretype_of(type)
+        if optional then part = '?' || part
+        if ref then part = 'expose ' || part
+        if parts[0] > 0 then part = ',' || part
+        parts[parts[0]+1] = part
+      end
+    end
+    if from_source then _args[p] = joined(parts,at)
+    return
+
+  sameformals: method = .int
+    arg p = .int, q = .int
+    j = .int
+    if _argc[p] <> _argc[q] | _vararg[p] <> _vararg[q] then return 0
+    do j = 1 to _argc[p]+_vararg[p]
+      if ptype(p,j) \== ptype(q,j) | optional(p,j) <> optional(q,j) | exposed(p,j) <> exposed(q,j) then return 0
+    end
+    return 1
+
+  check_interfaces: method = .void
+    i = .int; owner = .string; contract = .string; at = .int; p = .int
+    key = .string; q = .int; bad = .int
+    do i = 1 to _provider[0]
+      owner = _provider[i]; contract = _contract[i]; at = _decl[i]
+      p = _index.get('members:' || contract)
+      do while p > 0
+        key = 'p:' || owner || ':' || _name[p]
+        q = _index.get(key)
+        if \_abstract[p] then do
+          if q > 0 then do; call fail(at,'TYPE: cannot override final method ' || _name[p]); return; end
+          call _index.put(key,p)
+        end
+        else do
+          if q <= 0 then do; call fail(at,'TYPE: missing implementation ' || _name[p]); return; end
+          bad = _role[p] \== _role[q] | _istask[p] <> _istask[q] | \sameformals(p,q)
+          if _role[p] \== 'factory' & _result[p] \== _result[q] then do
+            if _index.get('impl:' || actualtype(_result[q]) || ':' || actualtype(_result[p])) <= 0 then bad = 1
+          end
+          if bad then do; call fail(at,'TYPE: incompatible implementation ' || _name[p]); return; end
+        end
+        p = _links[p]
+      end
+    end
+    return
+
+  global_bindings: method = .void
+    i = .int; name = .string; slot = .int; mode = .int; phase = .int; p = .int
+    e = .int; s = .int; kw = .string; th = .int; cur = .int; isdecl = .int
+    eqpos = .int; closepos = .int; subcnt = .int; elem = .string
+    records = .string[]; short = .string; reg = .string; row = .string
+    do i = 1 to _public[0]
+      name = _public[i]
+      if _index.get('p::' || name) > 0 | _index.get('type:.' || name) > 0 | sharedconstant(name) > 0 then iterate
+      call registerglobal(name)
+    end
+    if _gname[0] = 0 then return
+    do mode = 1 to 3
+      do phase = 1 to 2
+        do p = 1 to _bodies
+          if (_role[p] == 'initialiser') <> (phase = 1) then iterate
+          i = _body[p]
+          do while i < _stop[p]
+            e = _end[i]; s = i
+            do while s < e
+              kw = _text[s]
+              if kw == 'else' | kw == 'otherwise' then do; s = s+1; iterate; end
+              if kw == 'if' | kw == 'when' then do
+                th = 0; cur = s+1
+                do while cur < e
+                  if _text[cur] == 'then' then do; th = cur; leave; end
+                  if _paired[cur] > cur then cur = _paired[cur]
+                  cur = cur+1
+                end
+                if th = 0 then do; s = e; leave; end
+                s = th+1; iterate
+              end
+              leave
+            end
+            if s < e & _kind[s] == 'id' then do
+              name = _text[s]
+              if mode <= 2 & text(s+1) == '=' then do
+                slot = globalid(p,name)+1
+                if slot > 0 then if _gtype[slot] == '' then do
+                  isdecl = is_explicit_type_rhs(s+2,e)
+                  if (mode = 1 & isdecl) | (mode = 2 & \isdecl) then do
+                    _gtype[slot] = infer(s+2,e,p)
+                  end
+                end
+              end
+              else if mode = 3 then do
+                eqpos = 0; subcnt = 1
+                if text(s+1) == '[' then do
+                  closepos = _paired[s+1]
+                  if closepos > s+1 & text(closepos+1) == '=' then do
+                    eqpos = closepos+1
+                    subcnt = count_subscripts(s+1,closepos)
+                  end
+                end
+                else if left(text(s+1),1) == '.' & text(s+1) \== '.0' & abuts(s+1) & text(s+2) == '=' then do
+                  eqpos = s+2
+                end
+                if eqpos > 0 & eqpos+1 < e then do
+                  slot = globalid(p,name)+1
+                  if slot > 0 then if _gtype[slot] == '' then do
+                    elem = infer(eqpos+1,e,p)
+                    if elem \== '' & \isarray(elem) & left(elem,10) \== 'reference ' then do
+                      _gtype[slot] = elem || open_array_suffix(subcnt)
+                    end
+                  end
+                end
+              end
+            end
+            i = e+1
+          end
+        end
+      end
+    end
+    do i = 1 to _gname[0]
+      name = _gname[i]; short = substr(name,pos('.',name)+1)
+      if _gtype[i] == '' then _gtype[i] = '.string'
+      reg = 'g' || (i-1)
+      if _index.get('public:' || short) > 0 | name \== _module || '.' || short then call line(reg || ' .expose=' || name)
+      if _globalwire[i] == '' then _globalwire[i] = wiretype_of(_gtype[i])
+      row = '.meta ' || quoted(name) || '="b" ' || quoted(_globalwire[i]) || ' ' || reg
+      if i > 1 then row = '0a'x || row
+      records[i] = row
+    end
+    _registermeta = joined(records,0)
+    return
+
+  registermeta: method = .string
+    return _registermeta
+
+  peek_namespace: method = .string
+    arg expose raw = .binary, expose ns_clause = .string, expose safe_skip = .int
+    clauses = .int; nl = .int; line = .string; semi = .int; low = .string
+    w1 = .string; padopt = .string; low_pad = .string
+    ns_clause = ''; safe_skip = 0
+    n = <blen>(raw)
+    if n < 12 then return ''
+    full_text = ''
+    do
+      full_text = raw as .string
+    on signal unicode_error
+      return ''
+    end
+    cap = length(full_text)
+    if cap > 8192 then src_text = left(full_text,8192)
+    else src_text = full_text
+    do forever
+      cstart = pos('/*',src_text)
+      if cstart = 0 then leave
+      cend = pos('*/',src_text,cstart+2)
+      if cend = 0 then do; src_text = left(src_text,cstart-1); leave; end
+      src_text = left(src_text,cstart-1) || ' ' || substr(src_text,cend+2)
+    end
+    posline = 1; tlen = length(src_text); cl_text = ''; ns = ''
+    do clauses = 1 to 8 while posline <= tlen
+      nl = pos('0a'x,src_text,posline)
+      if nl = 0 then nl = tlen+1
+      line = substr(src_text,posline,nl-posline)
+      posline = nl+1
+      if right(line,1) == '0d'x then line = left(line,length(line)-1)
+      line = strip(translate(line,' ','09'x))
+      if line == '' | left(line,1) == '#' | left(line,2) == '--' | left(line,2) == '//' then iterate
+      do while line \== ''
+        semi = pos(';',line)
+        if semi > 0 then do; cl_text = strip(left(line,semi-1)); line = strip(substr(line,semi+1)); end
+        else do; cl_text = line; line = ''; end
+        if cl_text == '' then iterate
+        low = lower(cl_text)
+        w1 = word(low,1)
+        if w1 == 'options' then do
+          padopt = ' ' || low || ' '
+          if pos(' levelc ',padopt) > 0 | pos(' classic ',padopt) > 0 | pos(' levell ',padopt) > 0 then return ''
+          iterate
+        end
+        if w1 == 'import' then iterate
+        if w1 == 'namespace' then do
+          ns = word(low,2)
+          if ns \== '' & ns \== '_rxsysb' & word(low,3) == 'expose' & words(low) >= 4 & ,
+             pos(',',low) = 0 & pos('#',low) = 0 & pos('--',low) = 0 & pos('//',low) = 0 then do
+            ns_clause = low
+            low_pad = ' ' || translate(lower(full_text),'     ','090a0d'x || ':;') || ' '
+            if pos(' class ',low_pad) = 0 & pos(' interface ',low_pad) = 0 & pos(' task ',low_pad) = 0 then safe_skip = 1
+          end
+          return ns
+        end
+        return ''
+      end
+    end
+    return ''
+
+  exportrows: method = .void
+    arg table = reference .llgsymbols..imports
+    i = .int; s = .int; p = .int; owner = .string; cid = .string; short = .string
+    ocid = .string; ccid = .string; kindtag = .int; akey = .int
+    fqn = .string; dot = .int; wt = .string
+    imp = dereference table
+    if _ns == '' then return
+    first = imp.count()+1
+    do i = 1 to _classes[0]
+      owner = _classes[i]
+      if _index.get('local:' || owner) = 0 then iterate
+      cid = classid(owner)
+      short = substr(cid,lastpos('.',cid)+1)
+      if _index.get('public:' || short) = 0 then iterate
+      kindtag = 11
+      if _ifaces[i] then kindtag = 13
+      call imp.addrow(kindtag,_ns,cid,'b','.unknown','','',0)
+    end
+    do i = 1 to _provider[0]
+      ocid = classid(_provider[i])
+      if _index.get('type:' || _contract[i]) > 0 | pos('..',_contract[i]) > 0 then ccid = classid(_contract[i])
+      else ccid = _contract[i]
+      short = substr(ocid,lastpos('.',ocid)+1)
+      if _index.get('public:' || short) = 0 then iterate
+      call imp.addrow(14,_ns,ocid,ccid,'','','',0)
+    end
+    do i = 1 to _classes[0]
+      owner = _classes[i]
+      if _index.get('local:' || owner) = 0 | _ifaces[i] then iterate
+      cid = classid(owner)
+      short = substr(cid,lastpos('.',cid)+1)
+      if _index.get('public:' || short) = 0 then iterate
+      do s = 0 to _maxslot[i]
+        akey = _index.get('slot:' || owner || ':' || s)
+        if akey > 0 then do
+          call imp.addrow(12,_ns,cid || '.' || _attributes[akey],'b',wiretype_of(_atypes[akey]),'','',_aslot[akey])
+        end
+      end
+    end
+    do p = 1 to _procs
+      if _external[p] then iterate
+      if _abstract[p] & isinterface(_owner[p]) then do
+        ocid = classid(_owner[p])
+        short = substr(ocid,lastpos('.',ocid)+1)
+        if _index.get('public:' || short) > 0 then do
+          call imp.addrow(15,_ns,ocid,_role[p],_name[p],_wireresult[p],_args[p],-1)
+        end
+        iterate
+      end
+      if _export[p] \== '' then do
+        call imp.addrow(7,_ns,_identity[p],'b',_wireresult[p],'',_args[p],-1)
+        if _istask[p] then call imp.addrow(19,_ns,_identity[p],'','','','',0)
+        if isinterface(_owner[p]) then do
+          ocid = classid(_owner[p])
+          call imp.addrow(15,_ns,ocid,'method final',_name[p],_wireresult[p],_args[p],-1)
+        end
+      end
+    end
+    do i = 1 to _gname[0]
+      fqn = _gname[i]
+      dot = pos('.',fqn)
+      short = fqn
+      if dot > 0 then short = substr(fqn,dot+1)
+      if _index.get('public:' || short) = 0 then iterate
+      wt = _globalwire[i]
+      if wt == '' then wt = '.string'
+      call imp.addrow(8,_ns,fqn,'b',wt,'','',-1)
+    end
+    if imp.count() >= first then call imp.markfound(_ns)
+    do i = 1 to _depns[0]
+      call imp.want(_depns[i],0)
+    end
+    return
+
+  scan_sources: method = .void
+    arg roots = .string, primaryfile = .string, table = reference .llgsymbols..imports
+    mt = .int; mk = .string; mv = .string; mdot = .int; slast = .int; dir = .string
+    entries = .string[]; i = .int; k = .int; ent = .string; lowent = .string
+    full = .string; normfull = .string; dot = .int; raw = .binary
+    ns_clause = .string; can_skip = .int; filens = .string
+    cand_full = .string[]; cand_norm = .string[]; cand_ent = .string[]
+    cand_raw = .binary[]; cand_ns = .string[]; cand_clause = .string[]
+    cand_skip = .int[]; cand_done = .int[]
+    progress = .int; prev_ns = .int; needed = .int; ew = .int; esym = .string
+    sub = .unit
+    imp = dereference table
+    if _index.get('mentions_ready') = 0 then do
+      call _index.put('mentions_ready',1)
+      do mt = 1 to _n
+        mk = _kind[mt]
+        if mk == 'id' | mk == 'type' then do
+          mv = _text[mt]
+          if mk == 'type' & left(mv,1) == '.' then mv = substr(mv,2)
+          call _index.put('mention:' || mv,1)
+          mdot = lastpos('..',mv)
+          if mdot > 0 then call _index.put('mention:' || substr(mv,mdot+2),1)
+        end
+      end
+    end
+    normprimary = changestr('\',primaryfile,'/')
+    if normprimary \== '' & rxfs..isfile(normprimary) then normprimary = changestr('\',rxfs..abspath(normprimary),'/')
+    sfirst = 1
+    do while sfirst <= length(roots) & _error == ''
+      slast = pos(';',roots,sfirst)
+      if slast = 0 then slast = length(roots)+1
+      dir = substr(roots,sfirst,slast-sfirst); sfirst = slast+1
+      if dir == '' then iterate
+      assembler setattrs entries,0
+      if rxfs..listdir(dir,entries) < 0 then iterate
+      ignored = arraysort(entries)
+      assembler setattrs cand_full,0; assembler setattrs cand_norm,0; assembler setattrs cand_ent,0
+      assembler setattrs cand_raw,0; assembler setattrs cand_ns,0; assembler setattrs cand_clause,0
+      assembler setattrs cand_skip,0; assembler setattrs cand_done,0
+      do i = 1 to entries[0] while _error == ''
+        ent = entries[i]; lowent = lower(ent)
+        if right(lowent,6) \== '.crexx' & right(lowent,4) \== '.crx' & right(lowent,5) \== '.rexx' then iterate
+        full = changestr('\',dir,'/') || '/' || ent
+        normfull = full
+        if rxfs..isfile(full) then normfull = changestr('\',rxfs..abspath(full),'/')
+        if normprimary \== '' & normfull == normprimary then do
+          dot = lastpos('.',ent)
+          if dot > 1 then call imp.marksource(left(ent,dot-1))
+          iterate
+        end
+        raw = imp.readfile(full)
+        if imp.error() \== '' then do; call fail(1,imp.error()); return; end
+        ns_clause = ''; can_skip = 0
+        filens = peek_namespace(raw,ns_clause,can_skip)
+        if filens == '' then iterate
+        k = cand_full[0]+1
+        cand_full[k] = full; cand_norm[k] = normfull; cand_ent[k] = ent
+        cand_raw[k] = raw; cand_ns[k] = filens; cand_clause[k] = ns_clause
+        cand_skip[k] = can_skip; cand_done[k] = 0
+      end
+      progress = 1
+      do while progress & _error == ''
+        progress = 0
+        prev_ns = imp.nscount()
+        call imp.setscan(1)
+        do k = 1 to cand_full[0] while _error == ''
+          if cand_done[k] then iterate
+          filens = cand_ns[k]
+          if \imp.wanted(filens) | (\imp.scanning(filens) & filens \== _ns) then iterate
+          cand_done[k] = 1
+          if imp.seenpath('seen_src:' || cand_norm[k]) then iterate
+          ent = cand_ent[k]; full = cand_full[k]
+          dot = lastpos('.',ent)
+          if dot > 1 then call imp.marksource(left(ent,dot-1))
+          if cand_skip[k] then do
+            call imp.markfound(filens)
+            needed = 0
+            do ew = 4 to words(cand_clause[k])
+              esym = word(cand_clause[k],ew)
+              if _index.get('mention:' || esym) > 0 | _index.get('mention:' || filens || '..' || esym) > 0 then do
+                needed = 1
+                leave
+              end
+            end
+            if \needed then iterate
+          end
+          sub = .unit.headeronly(cand_raw[k],ent,lllimits..remaining(_cap,_work),_nesting,_bytes)
+          if sub.status() <> 0 then do
+            call fail(1,'IMPORT: ' || sub.error() || ' in ' || full)
+            call imp.setscan(0)
+            return
+          end
+          _work = _work + sub.work()
+          call sub.exportrows(table)
+        end
+        call imp.setscan(0)
+        if imp.nscount() > prev_ns then progress = 1
+      end
+    end
+    return

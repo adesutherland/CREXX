@@ -12,7 +12,7 @@ endif()
 
 # Leave the native compiler, system tools and SDK available. Never inherit a
 # cREXX installation or a VM library search path from the calling shell.
-set(programs crexx rxc rxc-boot rxc-b rxc-c rxas rxas-boot rxlink rxdas rxvm rxbvm rxtvm
+set(programs crexx rxc rxc-boot rxc-b rxc-g rxc-c rxas rxas-boot rxlink rxdas rxvm rxbvm rxtvm
     rxcpack rxforge rxlang rxpp rxvme rxbvme
     crexx-contract crexx-import-image llrxascataloggen rxpa-contract crexx-provider-package)
 cmake_path(CONVERT "$ENV{PATH}" TO_CMAKE_PATH_LIST paths)
@@ -51,7 +51,7 @@ set(configure "${CMAKE_COMMAND}" -G Ninja -S "${source}" "-DCMAKE_MAKE_PROGRAM=$
     "-DCMAKE_BUILD_TYPE=${CONFIG}" -DCREXX_ENABLE_JIT=OFF -DCREXX_BUILD_TIMESTAMP=20000101T000000Z
     -DCREXX_BUILD_COMMIT=0123456789abcdef0123456789abcdef01234567)
 set(stage1 bin/rxc-b bin/rxlink bin/rxas bin/rxlang bin/rxdas bin/crexx-contract)
-set(product ${stage1} bin/rxc bin/rxas-boot
+set(product ${stage1} bin/rxc bin/rxc-g bin/rxc-c bin/rxas-boot
     bin/rxforge bin/rxbvm bin/rxtvm bin/rxvm bin/library.rxbin)
 run(${configure} -B "${native}")
 foreach(stage IN ITEMS stage-0-boot stage-1-toolchain stage-product)
@@ -88,7 +88,7 @@ endforeach()
 message(STATUS "Installing and moving the bootstrap component")
 run("${CMAKE_COMMAND}" --install "${native}" --component bootstrap --prefix "${work}/initial")
 file(RENAME "${work}/initial" "${bundle}")
-require_files("${bundle}" bootstrap.manifest bin/rxc bin/rxc-boot bin/rxc-b bin/rxas-boot bin/rxlink bin/rxfs.rxplugin bin/library.rxbin)
+require_files("${bundle}" bootstrap.manifest bin/rxc bin/rxc-boot bin/rxc-b bin/rxc-g bin/rxc-c bin/rxas-boot bin/rxlink bin/rxfs.rxplugin bin/library.rxbin)
 file(READ "${bundle}/bootstrap.manifest" manifest)
 string(FIND "${manifest}" "${work}" absolute)
 if(NOT absolute EQUAL -1 OR NOT manifest MATCHES "\nRXBIN=008\n")
@@ -112,7 +112,10 @@ run(${configure} -B "${target}" "-DCREXX_BOOTSTRAP_DIR=${bundle}")
 run("${NINJA}" -C "${target}" -t commands stage-product)
 string(REPLACE "\"" "" commands "${output}")
 string(REPLACE "\\ " " " commands "${commands}")
-foreach(tool IN ITEMS rxc rxc-boot rxc-b rxas-boot rxas rxlink rxcpack)
+if(commands MATCHES "/(rxc-legacy|lemon|re2c)([.]exe)?[ /]" OR commands MATCHES "compiler/rxc_main[.]c")
+    message(FATAL_ERROR "Optional C frontend or generator in the production graph")
+endif()
+foreach(tool IN ITEMS rxc rxc-boot rxc-b rxc-g rxas-boot rxas rxlink rxcpack)
     string(FIND "${commands}" "${bundle}/bin/${tool} " position)
     if(position EQUAL -1)
         message(FATAL_ERROR "Missing relocated producer ${tool}")
@@ -192,14 +195,14 @@ message(STATUS "Byte parity and both VM executions passed")
 # Capture actual output edges, including producers whose identical output
 # publication would preserve the file timestamp. Require real recompilation.
 file(STRINGS "${target}/.ninja_log" before REGEX "[.]rxbin\t")
-foreach(edit IN ITEMS compiler/rxcp_emit_core.c interpreter/rxvmactive.c)
+foreach(edit IN ITEMS compiler/boot/rxc_boot_body.c interpreter/rxvmactive.c)
     if(NOT EXISTS "${source}/${edit}" OR IS_SYMLINK "${source}/${edit}")
         message(FATAL_ERROR "Expected a private source copy: ${edit}")
     endif()
     file(TOUCH_NOCREATE "${source}/${edit}")
 endforeach()
 run("${NINJA}" -C "${target}" -j "${JOBS}" -v stage-product)
-if(NOT output MATCHES "rxcp_emit_core[.]c[.]o" OR NOT output MATCHES "rxvmactive[.]c[.]o")
+if(NOT output MATCHES "rxc_boot_body[.]c[.]o" OR NOT output MATCHES "rxvmactive[.]c[.]o")
     message(FATAL_ERROR "Expected both compiler and VM to rebuild")
 endif()
 file(STRINGS "${target}/.ninja_log" after REGEX "[.]rxbin\t")

@@ -16,11 +16,26 @@
    Steward Wave-1 `CC-STEP-04` isolated window assignment (Build Steward,
    18 December 2026).
 
-4. **20 December 2026 interim delivery decision (Adrian).** Keep the C
+4. **20 December 2026 interim delivery decision (superseded below).** Keep the C
    compiler as public `rxc` through Level G readiness. The same executable
    serves direct callers, RXBUILD, ordinary `crexx` and project workers.
    Keep `rxc-boot` for Stage 0 and invoke the promoted `rxc-b` and `rxc-c`
    explicitly for their own products and acceptance tests.
+
+5. **26 December 2026 mainline cutover (Adrian).** Merge the promoted G
+   compiler, then keep the C compiler and its Lemon and re2c generators only
+   for an explicit compatibility build. The public `rxc` routes to the Rexx
+   compilers. No automatic legacy fallback or legacy package is permitted.
+
+**CC-STEP-08 delivery order and checks.** Use the same source and package
+selection on Mac ARM, Intel Mac, Linux, MinGW and MSVC. First verify B/L
+independently, then compile G from B/L before building the shared Unicode
+worker and the C and G libraries. Check the installed dispatcher with each
+dialect, explicit selection, errors and a fresh source run. Check defaults
+without research, the C frontend or generator trees. Exercise the separate
+manual legacy target and its own checks. Qualify package consumers with the
+matching VM before publishing the version changes on develop. Keep further
+release, sanitizer and full language conformance gates open.
 
 **CC-STEP-03 interim publication gate (CC-AC-03/04/05/06/09).** Before
 publication verify a clean installed prefix on macOS, Linux and Windows.
@@ -29,9 +44,11 @@ exercise compiler exits, project dependency checks and RexxScript, and check
 the promoted compilers directly. Require the G0 inventories to match the
 actual Stage 0 and Stage 1 producers. The public command must continue to
 produce RXAS without assembling or executing a program.
-Defer the default switch until Level G is qualified and CC-STEP-08 is
-reviewed. At that point prefer a single selection policy shared with
-`crexx`, retaining the direct compiler interface for scripts and editors.
+Under CC-STEP-08 keep a single selection policy shared with `crexx`.
+Compile B project requests with the B frontend. Share G's Rexx dependency
+manifest and import report service with the B CLI. Verify a new manifest,
+an unchanged check and rejection after a source change in both dialects.
+Preserve direct compiler interfaces for scripts and editors.
 
 For Windows source compatibility, recognise CRLF as one physical line end
 in the bootstrap and promoted Level B scanners, preserving byte offsets,
@@ -159,6 +176,14 @@ with `research/` absent:
   Tier-2 `RXI1` sealing/optimisation and Tier-3 cross-module splicing/`--gc-procs`.
   `interpreter/rxvminvoke.c` owns the VM `rxinvoke` call bridge.
 
+**CC-STEP-07 package and driver checks (CC-AC-06/07).** Import both G
+services into the SDK. Forward a leading `crexx --run` to the sibling
+`rxc-g` before build-file selection. Preserve the argument vector and
+exit status. Check source execution, empty and option-like arguments,
+build-file suffixes, a missing input and absence of emitted files.
+Keep the ordinary compiler selection unchanged. Verify the package with
+the matching VM on each host before switching published versions.
+
 ### Stable acceptance criteria (`CC-AC-01` – `CC-AC-10`)
 
 | Criterion | Observable pass condition and verification check |
@@ -171,7 +196,7 @@ with `research/` absent:
 | **CC-AC-06** | Promoted `bin/rxc-g` (authored 100% in `options levelb -x`) compiles all repository `options levelg` libraries, drivers and suites (`lib/rxfnsg/*`, `lib/ui/*`, `rxsqlite_address`, `globalv_address`, `crexx_build_worker`, `graph_worker`, OOP, multi-dim/mutating arrays, `PARSE`, `TASK`/`DO PARALLEL` `RXTB`, and user exits) and passes on `rxbvm` and `rxtvm` on threaded hosts (`rxbvm` on MSVC). |
 | **CC-AC-07** | `rxc-g --run [--] file [argument ...]` (and embedded `llgdynamic` over `llirexecute` + `rxinvoke`) executes Level G programs (scalars, classes/interfaces, arrays, references, `ON SIGNAL`, `ADDRESS`, `PARSE` and compiled B/G/RXPA calls) directly from source with zero `.rxas`/`.rxbin` emission, bounded fuel/memory refusal, cleanup/module release, accurate `.srcmap` line diagnostics and AOT outcome parity. |
 | **CC-AC-08** | `llperf scale` verifies $0 < \alpha \le 1.15$ across $N = 16..256$ equivalent procedures/classes for `rxc-b`, `rxc-g` and `rxc-c`; Release `rxforge -O2` builds meet Pure-Rexx performance budgets; representative emitted RXAS witnesses match handwritten targets for Tier-1 `llirinline`/`formalborrow`/`switchplan` and Tier-2 `rxas` `RXI1` sealing. |
-| **CC-AC-09** | `CrexxClassicUnicode.cmake` (switched to vendored Unicode 17.0.0 data), `--syntaxhighlight` / `rxpp-sh`, `rxcp_windows_argv.h`, mainframe manifests, `rxc_cms_text_harness`, `tests/rxpa` static harnesses and `cmake/tests/bootstrap/verify.cmake` are migrated off `rxclib`; legacy C `rxc`/`rxc-c`, `third_party/lemon`, `third_party/re2c` and `platform/encoding.re` are removed; `check_install_inventory.py` and `check_production_isolation.py` pass with `research/` absent. |
+| **CC-AC-09** | Ordinary source, installed SDK, automatic workflows and normal QA use the Rexx compilers with no C frontend or parser generator inputs. Verify the bootstrap, compiler exits, highlighting, native providers, mainframe harnesses and installed command selection. Only an explicit legacy build may use the C frontend, `third_party/lemon`, `third_party/re2c` or `platform/encoding.re`. |
 | **CC-AC-10** | Zero compiler warnings and clean normal Debug/Release plus maintained macOS/Linux ASan/LSan component-memory gates (`tools/asan-run.sh` on `rxc-boot`, `rxas-boot`, `rxbvm`/`rxtvm`, `rxinvoke`, `rxforge`) with any finding logged as `SAN-nnn` in `docs/SANITIZER-WORKLIST.md`. |
 
 ### Sequenced steps, dependencies and gates (`CC-STEP-01` – `CC-STEP-09`)
@@ -182,10 +207,10 @@ with `research/` absent:
 | **CC-STEP-02 — implemented** | Extracted `langtools/compilers/common/` (`llscalar`, pure-Rexx `lltypedimports` over `llrxbin`/`llbinmeta` + `llrxascatalog.core_declaration`, `llsrcmap`, `lldynamicbudget`, `lldynamicobserve`); retired `langtools/native/rxcontract.c` (`llcontract` cleaned from `langtools/CMakeLists.txt`, `CrexxPackExecutable.cmake`, `CrexxBuildStages.cmake`, `ports/single-threaded/CMakeLists.txt` and `test_cmake_catalogue.py`); renamed legacy C `rxc-c` to `rxc-c-legacy` at `compiler/CMakeLists.txt` (preserving `rxcc_lib` + `test_rxcc_frontend` until `CC-STEP-08`) and promoted pure-Rexx `langtools/compilers/levelc/` (`bin/rxc-c`, `bin/llrexx`, `bin/llrexx.rxbin`, `bin/llctarget.rxbin`, `bin/llcbrowser.rxbin`, `bin/llccompiler.rxbin`, `bin/llcdynamic.rxbin`) in `stage-c-rexx-tools` / `stage-product`; added RXAS-owner-approved counted-`CALL` `LINK` signal-unwind veto in `lib/rxfnsl/rxas/llrxi1splice.crexx` with dual handwritten RXAS witness in `langtools/rxlink/tests/check_llrxlink_parity.crexx`. The AppleClang Debug panel passed with research enabled, including all 87 `^llcompiler_c_` registrations. The production configuration separately passed promoted compiler smoke on both VMs, typed import projection, package closure, linker parity, research isolation and install inventory. The compiler owner still needs to make the 87 cases runnable with `research/` absent and verify `CC-AC-05` on macOS, Linux, MinGW and MSVC (`rxbvm` only on MSVC). The maintained two-host `CC-AC-10` sanitizer panel remains open. |
 | **CC-STEP-03 — implemented** | Enabled `crexx_add_staged_subdirectory(analysis)` in `lib/rxfnsl/CMakeLists.txt` (`seed_rxfnsl_analysis`); promoted `langtools/compilers/levelb/` (`bin/rxc-b`, `bin/llbcompiler.rxbin` with public C `bin/rxc` preserved until the Level G gate); closed remaining Level B deltas (`DO ... FOR`, mid-body `NUMERIC`, `ASSEMBLER DO...END` and `func()` operands, `with register.0` views/flags, non-destructive `setflags 256` (`REGTP_VAL`) preserving library/user register flags, `.string -> .boolean` `stoi`+`itob` `CONVERSION_ERROR`, `.binary` `bcopy` component transport, `options ... srcmap`, cached `--lexer-in` Unicode 17.0.0 XID lexing, sibling `.crexx` + split-namespace `-i` `.rxbin`/`--import-rxas`/`contracts/*.rxbin` discovery, CLI driver flags); switched `CrexxToolDependencies.cmake` `CREXX_BOOTSTRAP_PRODUCERS=ON` `rxc -> rxc-boot` and `CrexxBuildStages.cmake` Stage-1 `bin/rxc-b` and `bin/rxc`, with default `CREXX_FORGE_DEBUG_TOOLS=ON` AOT forging for native Debug tool executables and `--forge-tools` on `llcompiler_b_generations`. AppleClang Debug passed full Stage-0/Stage-1/Stage-Product build warning-free, `levelb_promoted_smoke_{rxbvm,rxtvm}` (`35/35`), product/install inventories, package closures, `production_research_isolation` (`research/`-absent), all `^llcompiler_b_` checks including `llcompiler_b_generations` (`438` files, byte-exact `G1 == G2`, `opt_level=1|forged=1`, dual-VM `rxbvm` + `rxtvm` `G2` consumer), `rexxscript` suites and build-system audit (`21/21`). Linux, MinGW and MSVC proof (`CC-AC-03`, `CC-AC-04`), expanded `levelg` generation closure (`CC-AC-03` (b)), Release timing verification (`CC-AC-08`) and the maintained two-host `CC-AC-10` sanitizer panel remain open. |
 | **CC-STEP-04 — implemented** | Authorised isolated window (`compiler/boot/**` + `add_subdirectory(boot)` in `compiler/CMakeLists.txt` only; **no default producer switch, dispatcher edit or target retirement in this step**). Implemented C99 `rxc-boot` (scanner, recursive-descent/Pratt parser, RXBIN/sibling/`.rxas` contract binder, unoptimised RXAS emitter, `ITERATE` `sigpop`, call-result register isolation and native `ADDRESS` `:name[]` array/stem request lowering). The standalone `rxc_boot_regressions` test needs no Level B library. The smoke tier also prepares the library for `rxc_boot_address`. AppleClang Debug and Release, focused sanitizer checks and the baseline `GEN-01` convergence and dual-VM checks in `CC-AC-03` (a) passed. GCC, MinGW and MSVC proof under `CC-AC-02`, the promoted compiler closure in `CC-AC-03` (b) and the maintained two-host `CC-AC-10` panel remain open. |
-| **CC-STEP-05 — todo** | Depends on `CC-STEP-02` and `CC-STEP-03`. Seed `langtools/compilers/levelg/` (`levelg.rxl`, `llgfront`, `llgbody`, `llggraph`, `llgemit`, 100% `options levelb -x`) from the proven typed B core, removing `ASSEMBLER` and `with register.N`, enforcing automatic class layout, Unicode 17.0.0 XID lexing, `llsrcmap`, multi-dim/mutating arrays, `<eq>`, `ON SIGNAL`, `ADDRESS` and built-in `PARSE`/`PULL`/`PUSH`/`QUEUE`/`TRACE`, retiring `typed/` (`CC-AC-01`, `CC-AC-06`). |
-| **CC-STEP-06 — todo** | Depends on `CC-STEP-05`. Implement `llgtask.crexx` (`task`, overlapping task calls, `DO PARALLEL [USING ...]`, `llrxgraph` `RXTB` sealing) and `llgexits.crexx` (Level B exit execution with strict Level G fragment re-parsing); qualify all repository `options levelg` libraries, workers and tests (`CC-AC-06`). |
-| **CC-STEP-07 — todo** | Depends on `CC-STEP-05` (coordinating any `interpreter/rxvminvoke.c` method/factory/array/`expose` marshaling extension with RXVM/Build Steward). Implement `llgdynamic.crexx` on `rxfnsl-execute` (`llirexecute` + `rxinvoke`), wire `rxc-g --run` / `crexx --run` / bounded embedded runner, and verify AOT parity, fuel/memory limits and cleanup (`CC-AC-07`, `CC-AC-10`). |
-| **CC-STEP-08 — todo** | Depends on `CC-STEP-04`, `CC-STEP-05`, `CC-STEP-06` and coordinator retirement review. Migrate `CrexxClassicUnicode.cmake`, `--syntaxhighlight` / `rxpp-sh`, `rxcp_windows_argv.h`, mainframe manifests, `rxc_cms_text_harness`, `tests/rxpa` static harnesses and `cmake/tests/bootstrap/verify.cmake`; delete legacy C `rxc`/`rxc-c`, `third_party/lemon`, `third_party/re2c` and `platform/encoding.re` (`CC-AC-09`). |
+| **CC-STEP-05 — implemented** | Seeded `langtools/compilers/levelg/` (`levelg.rxl`, `llgsymbols`, `llgparse`, `llgfront`, `llggraph`, `llgbody`, `llgemit`, `llgcompiler`, `llgcompilecli`, `rxc-g`, `README.md`, 100% `options levelb -x`) over shared Level L services, forbidding `ASSEMBLER` and explicit `with register.N` in G sources while importing Level B `.attr 0..N` RXBIN layouts (`packedfloat`/`packedint`), enforcing automatic class layout, Unicode 17.0.0 XID lexing, `llsrcmap`, multi-dimensional/bounded/mutating arrays (`APPEND`/`INSERT`/`REMOVE`/`CLEAR`), `<eq>`, `<packed..*>` catchable `OUT_OF_RANGE` `ichkrng` guards, `ON SIGNAL`, `ADDRESS` and built-in `PARSE` (`rxparse.cursor`)/`PULL`/`PUSH`/`QUEUE`/`TRACE`, and retired `research/level-l/compilers/{typed,levelg}/` (`CC-AC-01`, `CC-AC-06`, `CC-AC-08`). AppleClang Debug passed `levelg_promoted_smoke_{rxbvm,rxtvm}` (`54/54`), `levelg_product_inventory`, `levelg_package_closures`, representative RXAS witness checks and `work_scaling_16_256` ($\alpha \in [1.005, 1.031] \le 1.15$). Cross-platform Linux/MinGW/MSVC proof, `research/`-absent isolation and Release timings remain open (`CC-STEP-09`). |
+| **CC-STEP-06 — implemented** | Implemented `llgtask.crexx` (`: task` procedures/methods, interface `: task` contracts, receiver-typed homonymous `: task` vs ordinary method resolution, overlapping task calls, `DO PARALLEL [USING ...]`, `llrxgraph` 80-byte `RXTB` v1 task-barrier sealing, soft `concurrency` contract auto-loading for imported `tag 19` task callables) and `llgexits.crexx` (Exit Protocol V2 pre-scan/plan/process execution of Level B exits via `rxinvoke` with strict Level G fragment re-parsing and `extraneeds` import splicing); applied approved corpus cleanups (`lib/rxfnsg/rexx/packednumeric.crexx`, `lib/rxfnsg/rexx/llm.crexx`, `tools/build-system/levelg/build_stage_g.crexx`, `compiler/exits/query/Query.crexx`, `compiler/exits/rexxscript/RexxScript.crexx`) and split `rxunicode` (`rxunicode-core` + `rxfnsg`) lookup in `llbsymbols.crexx` (`CC-AC-06`). AppleClang Debug passed `levelg_corpus_{rxbvm,rxtvm}` (`31/31`, including pure-Rexx Stage-G `rxfnsg.rxbin`, `rxfnsg` math/packed/Unicode/HTTP/LLM suites, all 10 portable `lib/ui` modules + 6 UI suites, `rxsqlite_address`, `globalv_address`, `crexx_build_worker` and `graph_worker`). Linux, MinGW and MSVC qualification remain open. |
+| **CC-STEP-07 — implemented** | Extended `interpreter/rxvminvoke.{c,h}`, `interpreter/rxvmload.c` and `interpreter/rxvmintp.c` (`rxinvoke.member_catalogue` procedure/method/factory/interface dispatch, multi-D array & `expose` writeback, active RXPA session TLS context) and deferred `rxvm_jit_auto.c` `warm_frames` invalidation when `loadmodule()` runs inside an active forged caller's cold subcall; implemented `llgdynamic.crexx` and `llgruncli.crexx` (`bin/rxc-g --run [--] file [arg ...]` and `bin/llgdynamic.rxbin`, verified free of `rxfnsl-rxas`/assembler/linker closure) over `rxfnsl-execute` (`llirexecute` + `rxinvoke`) (`CC-AC-07`, `CC-AC-10`). AppleClang Debug and focused AppleClang ASan (`tools/asan-run.sh` on `rxbvm`, `rxtvm`, `fs`, `cstream`, `_rxpa_invoke_native`) passed `rxpa_invocation_{core,native,values}_{rxbvm,rxtvm}` and `levelg_dynamic_{rxbvm,rxtvm}` (`13/13` checks on both normal Debug and ASan `rxbvm`/`rxtvm` with zero warnings and `live_allocations=0`). Build Steward `CrexxLevelPackage.cmake` (`llgdynamic`) and `driver/crexx.crexx` (`--run`) wiring, Linux ASan/LSan leak proof and Windows qualification remain open. |
+| **CC-STEP-08 — in progress** | After CC-STEP-04 through 07, move the public command and library producers to Rexx. Isolate compiler-specific C services and generator targets under the optional `rxc-legacy` build. Check independent native consumers and the default and manual Actions paths (CC-AC-09). |
 | **CC-STEP-09 — todo** | Depends on `CC-STEP-07` and `CC-STEP-08`. Complete per-compiler guides and the Definitive Comparison Matrix, run `llperf scale` ($\alpha \le 1.15$) and Release `rxforge -O2` timings, verify `research/`-absent build/install/smoke/comprehensive and macOS/Linux ASan/LSan panels, and hand off to `crexx-build-steward` (`CC-AC-01`, `CC-AC-08`, `CC-AC-10`). |
 
 ## LLCOMP-STEP07C — Native provider contracts
