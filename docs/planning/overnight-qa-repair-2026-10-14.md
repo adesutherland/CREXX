@@ -81,9 +81,9 @@ and test inputs when verifying a repair.
 * `compiler_load_failures` must see the required failure diagnostic and
   no emitted assembly, including when Windows reports the compiler's
   signed exit status. A failure to start the compiler must fail the test.
-* `rxlang_lexical_reuse_cli` compares generated text with the same newline
-  convention for the file and standard output. Compare binary capsules
-  and manifests byte for byte.
+* `rxlang_lexical_reuse_cli` compares the generated file with standard
+  output byte for byte, including line endings. Binary capsules and
+  manifests must also match exactly.
 * `classic_stream_lifecycle` must allow exclusive access after the first
   stream closes. After provider initialization, both complete VM sessions
   must return the process to its original handle count.

@@ -157,9 +157,7 @@ cli: procedure = .string expose tool
     call arrayappend args, opt2
     call arrayappend args, path2
   end
-  /* Match read_text_file's treatment of Windows text output. The lexer
-   * capsule and manifest still use exact binary comparisons. */
-  return changestr('0d0a'x, run(tool, args, expected), '0a'x)
+  return run(tool, args, expected)
 
 exercise_cli: procedure expose work spec current changed
   nl = '0a'x
@@ -297,7 +295,9 @@ wrapped: procedure expose events cmake cache manifest output current
   last = lines[lines[0]]
   call require min(wordpos('--lexer-in', last), 1) = expect_in, 'Unexpected lexer reuse in ' || last
   call require wordpos('--lexer-out', last) > 0, 'Missing --lexer-out in ' || last
-  call require qa_common..read_text_file(output) == current, 'Incorrect generated output'
+  /* The CLI capture and generated file must agree byte for byte, including
+   * Windows line endings. read_text_file would normalize just the file. */
+  call require bincompare(readbinary(output), current as .binary) = 0, 'Incorrect generated output'
   call require rxfs..isfile(cache) & rxfs..isfile(manifest), 'Missing cache or manifest'
   return
 
@@ -348,7 +348,7 @@ build_checks: procedure expose work vm image wrapper cmake spec current generato
   args[1] = '--build'; args[2] = build; args[3] = '--parallel'; args[4] = '2'
   start = events_seen()
   call run cmake, args
-  call require events_seen() = start + 1 & qa_common..read_text_file(product) == current, 'Missing custom producer'
+  call require events_seen() = start + 1 & bincompare(readbinary(product), current as .binary) = 0, 'Missing custom producer'
   call run cmake, args
   call require events_seen() = start + 1, 'Unexpected regeneration on no-op build'
   call require rxfs..delete(product || '.lexer') = 0, 'Missing optional cache'
@@ -392,10 +392,10 @@ exercise_cache: procedure expose work tool events cache manifest output current 
   metadata = readbinary(manifest)
   call write_text spec, 'not a specification'
   call run cmake, wrapper_args(), 0
-  call require bincompare(readbinary(cache), bytes) = 0 & bincompare(readbinary(manifest), metadata) = 0 & qa_common..read_text_file(output) == current, 'Failed generation damaged output'
+  call require bincompare(readbinary(cache), bytes) = 0 & bincompare(readbinary(manifest), metadata) = 0 & bincompare(readbinary(output), current as .binary) = 0, 'Failed generation damaged output'
   call write_text spec, changed
   call concurrent
-  call require bincompare(readbinary(cache), bytes) = 0 & bincompare(readbinary(manifest), metadata) = 0 & qa_common..read_text_file(output) == current, 'Concurrent generation changed output'
+  call require bincompare(readbinary(cache), bytes) = 0 & bincompare(readbinary(manifest), metadata) = 0 & bincompare(readbinary(output), current as .binary) = 0, 'Concurrent generation changed output'
   call build_checks
   identity = work || '/prepared.identity'
   call write_text identity, copies('a', 64) || '0a'x
