@@ -85,19 +85,23 @@ were freshly built.
 
 * [Functional QA](../.github/workflows/functional-qa.yml) defaults to
   `packages`. It tests the installed commands, the platform providers and
-  the same precompiled examples on each available VM. The other choices
-  run source checks in a fresh Debug tree on each platform. Select
-  `comprehensive` for extended functional coverage. The
-  [platform workflow](../.github/workflows/functional-qa-platform.yml)
+  the same precompiled examples on each available VM. Use this selection
+  for routine builds. The other choices currently prepare a fresh Debug
+  source tree on all five platforms. Reserve source builds for troubleshooting.
+
+  The `nightly` input runs **Standard functional tests**. The
+  `comprehensive` input runs **All functional tests**, including
+  **Additional modes and legacy cases**. Neither input sets a schedule.
+  For the full selection, the [platform workflow](../.github/workflows/functional-qa-platform.yml)
   builds `qa-prep-comprehensive` once with native C/C++ optimisation,
   symbols and assertions. On MSVC this replaces the default Debug
   runtime checks (`/RTC1`) with `/O2`. Other tiers use the ordinary
   `qa-<tier>` target and flags.
 
   To fit the six-hour job limit, two jobs on the same platform restore
-  that run's prepared tree at the same workspace path. One runs the
-  nightly selection (essential, smoke and comprehensive excluding
-  `extended-qa`). The other runs `extended-qa`. Together they cover
+  that run's prepared tree at the same workspace path. Standard tests
+  cover essential, smoke and comprehensive cases excluding `extended-qa`.
+  The other job runs `extended-qa`. Together they cover
   `qa-comprehensive`. CTest adds required fixtures to each selection.
   The temporary artifact expires after one day. Stress, measurement,
   qualification and the separate optimizer parity sweep are independent.

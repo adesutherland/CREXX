@@ -25,6 +25,10 @@ defaults:
 
 jobs:
   verify:
+    name: >-
+      ${{ inputs.tier == 'comprehensive' && 'Prepare all functional tests' ||
+          inputs.tier == 'nightly' && 'Standard functional tests' ||
+          inputs.tier == 'packages' && 'Installed package checks' || inputs.tier }}
     runs-on: ${{ inputs.os }}
     steps:
       - uses: actions/checkout@v5
@@ -50,7 +54,7 @@ jobs:
         run: |
           cmake -S . -B qa -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ inputs.cmake }}
           cmake --build qa --target "qa-$TIER"
-      - name: Prepare comprehensive QA once with native optimisation and assertions
+      - name: Prepare all functional tests with native optimisation and assertions
         if: inputs.tier == 'comprehensive'
         env:
           DEBUG_FLAGS: ${{ inputs.platform == 'windows-msvc' && '-Zi -O2' || '-g -O2' }}
@@ -68,7 +72,8 @@ jobs:
           retention-days: 1
           overwrite: true
 
-  comprehensive:
+  functional:
+    name: ${{ matrix.suite == 'nightly' && 'Standard functional tests' || 'Additional modes and legacy cases' }}
     if: inputs.tier == 'comprehensive'
     needs: verify
     runs-on: ${{ inputs.os }}
@@ -91,9 +96,9 @@ jobs:
       # CTest stores absolute paths. Restore the tree at the original location
       # on the same runner image and keep executables and symlinks intact.
       - run: cmake -E tar xf qa.tar
-      - name: Run the nightly selection
+      - name: Run standard functional tests
         if: matrix.suite == 'nightly'
         run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^(essential|smoke|comprehensive)$' -LE '^extended-qa$'
-      - name: Run the extended selection
+      - name: Run additional modes and legacy cases
         if: matrix.suite == 'extended'
         run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^extended-qa$'
