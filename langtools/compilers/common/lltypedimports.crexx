@@ -773,7 +773,7 @@ parse_pool_section: procedure = .int
     if at > extent - 24 then return -1
     pool = <at..u32>(at) data; id = <at..u32>(at + 4) data; kind = <at..u32>(at + 8) data
     size = <at..i64>(at + 16) data; key = pool * 1000001 + id
-    if pool >= pools | id > 1000000 | kind > 22 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> is_meta then return -1
+    if pool >= pools | id > 1000000 | kind > 23 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> is_meta then return -1
     n = keys[0] + 1; keys[n] = key; kinds[n] = kind; starts[n] = at + 24; lengths[n] = size
     previous = key; at = at + 24 + size
     padding = (8 - at <mod> 8) <mod> 8

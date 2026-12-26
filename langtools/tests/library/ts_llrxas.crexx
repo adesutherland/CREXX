@@ -314,6 +314,10 @@ check_jumptables: procedure = .int
   call target.recordline('ret 0')
   result = target.finish()
   failures = failures + check(result.valid() = 0 & pos('LL_RXAS_JTABLE',result.error()) > 0,'unknown .jtable mode rejected')
+
+  /* 6. .extends metadata envelope admitted in header and body, rejected in import. */
+  failures = failures + check(llrxas..metadataform('SSL','.extends',0) = 1 & llrxas..metadataform('SSL','.extends',2) = 1,'.extends metadataform admitted in header and body')
+  failures = failures + check(llrxas..metadataform('SSL','.extends',1) = 0 & llrxas..metadataform('SSL','.bogus',0) = 0,'.extends metadataform rejected in import and unknown marker')
   return failures
 
 joined_records: procedure = .string

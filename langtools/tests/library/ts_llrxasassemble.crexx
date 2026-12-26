@@ -226,6 +226,132 @@ main: procedure = .int
   replay_o1 = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit', , , , 1)
   failures = failures + check(replay_o1.status() == 'ok' & same_bytes(o1_img, replay_o1.output().chunk(1)), 'reusable service deterministic after errors', checks)
 
+  /* 5. META_EXTENDS (23) single class inheritance, interface extension DAG, RXI1 splice re-render, and negative graph checks. */
+  failures = failures + extends_checks(svc, nl, checks)
+
   say 'LLRXASASSEMBLE|checks=' || checks || '|failures=' || failures
   if failures > 0 then return 1
   return 0
+
+extends_checks: procedure = .int
+  arg svc = .llrxasassemble..service, nl = .string, expose checks = .int
+  failures = 0
+  ext_src = ,
+    '.globals=0' || nl || ,
+    '.meta "ext.ib"="b" ".unknown" .interface' || nl || ,
+    '.meta "ext.ib"="final method" "tag" ".int" "" .member' || nl || ,
+    '.meta "ext.ib"="method" "val" ".int" "" .member' || nl || ,
+    '.meta "ext.is"="b" ".unknown" .interface' || nl || ,
+    '.meta "ext.is"="ext.ib" .extends' || nl || ,
+    '.meta "ext.base"="b" ".unknown" .class' || nl || ,
+    '.meta "ext.base"="ext.is" .implements' || nl || ,
+    '.meta "ext.sub"="b" ".unknown" .class' || nl || ,
+    '.meta "ext.sub"="ext.base" .extends' || nl || ,
+    'ib_tag() .locals=1 .expose=ext.ib.tag' || nl || ,
+    '  .meta "ext.ib.tag"="b" ".int" ib_tag() ""' || nl || ,
+    '  ret 7' || nl || ,
+    'base_val() .locals=1 .expose=ext.base.val' || nl || ,
+    '  .meta "ext.base.val"="b" ".int" base_val() ""' || nl || ,
+    '  ret 11' || nl || ,
+    'sub_extra() .locals=1 .expose=ext.sub.extra' || nl || ,
+    '  .meta "ext.sub.extra"="b" ".int" sub_extra() ""' || nl || ,
+    '  ret 13' || nl || ,
+    'main() .locals=2' || nl || ,
+    '  call r1,sub_extra()' || nl || ,
+    '  ret r1' || nl
+  ext_o1 = svc.assemble(ext_src as .binary, 'ext.rxas', 'ts:ext', , , , 1)
+  failures = failures + check(ext_o1.status() == 'ok', 'META_EXTENDS hierarchy assembles at O1', checks)
+  if ext_o1.status() == 'ok' then do
+    ext_img = ext_o1.output().chunk(1)
+    dec = .llrxbin..image()
+    failures = failures + check(dec.decode(ext_img), 'META_EXTENDS RXBIN008 decodes cleanly', checks)
+    if dec.decode(ext_img) then do
+      pp = dec.pooldata(); gg = dec.graphdata()
+      n23 = 0
+      do r = 0 to pp.records(0) - 1
+        if pp.kind(0, r) = 23 then n23 = n23 + 1
+      end
+      failures = failures + check(n23 = 2, 'pool retains both class and interface META_EXTENDS=23 records', checks)
+      /* Table 4 has 3 edges (rel 3, rel 1, rel 2); Table 7 has ib.tag on ib/is/base/sub, base.val on base/sub, sub.extra on sub (7 rows); Table 6 keeps declaring owner_type. */
+      failures = failures + check(gg.count(4) = 3 & gg.count(7) = 7, '3-stage complete_views materializes inherited class and interface dispatches', checks)
+      owner_preserved = 1
+      do c = 0 to gg.count(6) - 1
+        if gg.field(6, c, 3) = 4294967295 then iterate
+        /* None of ib.tag or base.val should have owner_type overwritten to ext.sub unless its symbol starts with ext.sub. */
+        cname = gg.string_bytes(gg.field(6, c, 1)) as .string
+        tname = gg.string_bytes(gg.field(1, gg.field(6, c, 3), 1)) as .string
+        if left(cname, length(tname) + 1) \== tname || '.' then owner_preserved = 0
+      end
+      failures = failures + check(owner_preserved, 'Table 6 callable owner_type preserves declaring type across Stage A/C inheritance', checks)
+    end
+    /* Verify llrxi1splice RXAS re-renderer emits .extends and re-assembles cleanly. */
+    sp_svc = .llrxi1splice..service()
+    call sp_svc.register_sealed_rxbin(ext_img)
+    sp_res = sp_svc.splice_rxbin(ext_img)
+    failures = failures + check(sp_res.error() == '' & pos('.extends', sp_res.rxas_text()) > 0, 'llrxi1splice re-renders .meta .extends header lines', checks)
+    if sp_res.error() == '' then do
+      ext_re = svc.assemble(sp_res.rxas_text() as .binary, 'ext-re.rxas', 'ts:ext-re', , , , 0)
+      failures = failures + check(ext_re.status() == 'ok', 're-rendered .extends RXAS re-assembles cleanly', checks)
+    end
+  end
+
+  /* Verify RXFLAG_HEAP_HANDLE (8388608) registers stay pinned against DCE and slot reuse at O2, while ordinary setflags 768 still DCEs. */
+  cat = .llrxascatalog..catalog()
+  root_src = ,
+    'probe() .locals=1' || nl || ,
+    '  ret 0' || nl || ,
+    'main() .locals=4' || nl || ,
+    '  load r1,2002' || nl || ,
+    '  setflags r1,8388608' || nl || ,
+    '  load r2,9999' || nl || ,
+    '  setflags r2,768' || nl || ,
+    '  call r0,probe()' || nl || ,
+    '  load r3,77' || nl || ,
+    '  ret r3' || nl
+  root_o2 = svc.assemble(root_src as .binary, 'root.rxas', 'ts:root', , , , 2)
+  failures = failures + check(root_o2.status() == 'ok', 'RXFLAG_HEAP_HANDLE fixture assembles at O2', checks)
+  if root_o2.status() == 'ok' then do
+    root_img = root_o2.output().chunk(1)
+    failures = failures + check(has_immediate(cat, root_img, 2002) & has_immediate(cat, root_img, 8388608), 'O2 preserves RXFLAG_HEAP_HANDLE load and setflags', checks)
+    failures = failures + check(\has_immediate(cat, root_img, 9999) & \has_immediate(cat, root_img, 768), 'O2 still eliminates dead non-root setflags 768 register', checks)
+  end
+
+  /* Verify FIBER* frame/park barriers and SIG*M bitmask policy brackets are retained as real calls at O2 (never inlined across frame boundaries). */
+  fib_src = ,
+    'reply_worker() .locals=4' || nl || ,
+    '  load r1,"ACK"' || nl || ,
+    '  fiberfork r2,r3,0,r1' || nl || ,
+    '  ret 0' || nl || ,
+    'main() .locals=2' || nl || ,
+    '  call r0,reply_worker()' || nl || ,
+    '  ret 0' || nl
+  fib_o2 = svc.assemble(fib_src as .binary, 'fib.rxas', 'ts:fib', , , , 2)
+  failures = failures + check(fib_o2.status() == 'ok' & has_opcode(cat, fib_o2.output().chunk(1), cat.find('call', 'RP')), 'O2 retains CALL frame boundary for FIBERFORK REPLY callee', checks)
+
+  mask_src = ,
+    'mask_worker() .locals=3' || nl || ,
+    '  load r0,"ALPHA"' || nl || ,
+    '  load r0,"BETA"' || nl || ,
+    '  load r0,"FAILURE"' || nl || ,
+    '  sigpushm 2' || nl || ,
+    '  sigpopm 2' || nl || ,
+    '  ret 7' || nl || ,
+    'main() .locals=2' || nl || ,
+    '  call r1,mask_worker()' || nl || ,
+    '  ret 0' || nl
+  mask_o2 = svc.assemble(mask_src as .binary, 'mask.rxas', 'ts:mask', , , , 2)
+  failures = failures + check(mask_o2.status() == 'ok' & has_opcode(cat, mask_o2.output().chunk(1), cat.find('call', 'RP')), 'O2 retains CALL boundary for SIGPUSHM/SIGPOPM bitmask callee even with colliding pool string ID', checks)
+
+  /* Negative .extends cases: undeclared parent, kind mismatch, multi-base class, and cycle. */
+  bad_undecl = '.meta "n.c"="b" ".unknown" .class' || nl || '.meta "n.c"="n.missing" .extends' || nl || 'main() .locals=1' || nl || '  ret 0' || nl
+  failures = failures + check(svc.assemble(bad_undecl as .binary, 'u.rxas', 'ts:u').status() == 'invalid', 'reject .extends to undeclared base type', checks)
+
+  bad_kind = '.meta "n.c"="b" ".unknown" .class' || nl || '.meta "n.i"="b" ".unknown" .interface' || nl || '.meta "n.c"="n.i" .extends' || nl || 'main() .locals=1' || nl || '  ret 0' || nl
+  failures = failures + check(svc.assemble(bad_kind as .binary, 'k.rxas', 'ts:k').status() == 'invalid', 'reject class .extends interface kind mismatch', checks)
+
+  bad_multi = '.meta "n.a"="b" ".unknown" .class' || nl || '.meta "n.b"="b" ".unknown" .class' || nl || '.meta "n.c"="b" ".unknown" .class' || nl || '.meta "n.c"="n.a" .extends' || nl || '.meta "n.c"="n.b" .extends' || nl || 'main() .locals=1' || nl || '  ret 0' || nl
+  failures = failures + check(svc.assemble(bad_multi as .binary, 'm.rxas', 'ts:m').status() == 'invalid', 'reject class with multiple base classes', checks)
+
+  bad_cycle = '.meta "n.a"="b" ".unknown" .class' || nl || '.meta "n.b"="b" ".unknown" .class' || nl || '.meta "n.a"="n.b" .extends' || nl || '.meta "n.b"="n.a" .extends' || nl || 'main() .locals=1' || nl || '  ret 0' || nl
+  failures = failures + check(svc.assemble(bad_cycle as .binary, 'c.rxas', 'ts:c').status() == 'invalid', 'reject cyclic class .extends', checks)
+  return failures

@@ -93,7 +93,7 @@ parse_rxbin_pool: procedure = .int
     if at > extent - 24 then return -1
     pool = <at..u32>(at) data; id = <at..u32>(at + 4) data; kind = <at..u32>(at + 8) data
     size = <at..i64>(at + 16) data; key = pool * 1000001 + id
-    if pool >= pools | id > 1000000 | kind > 22 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> is_meta then return -1
+    if pool >= pools | id > 1000000 | kind > 23 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> is_meta then return -1
     n = keys[0] + 1; keys[n] = key; kinds[n] = kind; starts[n] = at + 24; lengths[n] = size
     previous = key; at = at + 24 + size
     padding = (8 - at <mod> 8) <mod> 8
@@ -561,7 +561,7 @@ imports: class
     i = .int; has_core = 0; ns = .string
     do i = 1 to _ns[0]
       ns = _ns[i]
-      if \complete(ns) & (ns == 'rxparse' | ns == 'rxinvoke') then has_core = 1
+      if \complete(ns) & (ns == 'rxparse' | ns == 'rxinvoke' | ns == '_rxroots' | ns == '_rxcheckpoint') then has_core = 1
     end
     if \has_core then return
     do i = 1 to _ns[0]
@@ -623,6 +623,21 @@ imports: class
           call markfound('rxinvoke')
         end
         call markcomplete('rxinvoke')
+      end
+      else if ns == '_rxroots' then do
+        if \found('_rxroots') then do
+          call addrow(7,'_rxroots','_rxroots.collect_handles','b','.int','rxroots','expose out=.binary',1)
+          call markfound('_rxroots')
+        end
+        call markcomplete('_rxroots')
+      end
+      else if ns == '_rxcheckpoint' then do
+        if \found('_rxcheckpoint') then do
+          call addrow(7,'_rxcheckpoint','_rxcheckpoint.arm','b','.int','rxcheckpoint','symbol=.string',1)
+          call addrow(7,'_rxcheckpoint','_rxcheckpoint.pending','b','.int','rxcheckpoint','',1)
+          call markfound('_rxcheckpoint')
+        end
+        call markcomplete('_rxcheckpoint')
       end
     end
     return
@@ -850,7 +865,7 @@ imports: class
       tag = kinds[midx]; mst = starts[midx]; mlen = lengths[midx]
       if tag < 7 then do; _error = 'IMPORT: invalid metadata'; return; end
       id = <at..u32>(mst + 4) meta_sec
-      if tag <> 7 & tag <> 8 & (tag < 11 | tag > 15) & tag <> 19 & tag <> 20 then iterate
+      if tag <> 7 & tag <> 8 & (tag < 11 | tag > 15) & tag <> 19 & tag <> 20 & tag <> 23 then iterate
       if mlen < 20 then iterate
       name = pool_sem_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 16) meta_sec)
       dot = pos('.',name)
@@ -884,7 +899,7 @@ imports: class
       _kind[r] = tag; _name[r] = name; _owner[r] = owner; _autoload[r] = ''
       if tag = 19 then iterate
       _second[r] = pool_sem_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 20) meta_sec)
-      if tag = 14 then iterate
+      if tag = 14 | tag = 23 then iterate
       _third[r] = pool_sem_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 24) meta_sec)
       if tag = 15 then _fifth[r] = pool_sem_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 32) meta_sec)
       if tag = 15 then _fourth[r] = pool_sem_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 28) meta_sec)

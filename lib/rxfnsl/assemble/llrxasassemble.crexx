@@ -1046,7 +1046,9 @@ binding: class
         call body.number(intfield(item,5),8)
       end
       when signature = 'SSK' then do
-        kind = 14; if textfield(item,3) <> '.implements' then call _fuel.fail('unknown implements metadata marker')
+        option = textfield(item,3); kind = 14
+        if option = '.extends' then kind = 23
+        else if option <> '.implements' then call _fuel.fail('unknown relationship metadata marker')
         call body.number(string(textfield(item,1))); call body.number(string(textfield(item,2)))
       end
       when signature = 'SSSSSK' then do

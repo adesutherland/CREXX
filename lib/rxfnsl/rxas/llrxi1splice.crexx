@@ -145,14 +145,14 @@ trace_bank: procedure = .int
 /** Check the destination and ordinary signal effects of a dead op1 write.
  * The caller must separately discharge any terminal check. */
 is_pure_dead_write_op: procedure = .int
-  arg op = .int, fbase = .int, opfacts_ref = reference .binary
+  arg op = .int, fbase = .int, op_dcopy = .int, opfacts_ref = reference .binary
   opfacts = .binary
   flw = .int; imp = .int; sem = .int; ctx_w = .int; obs = .int; peff = .int; rkind = .int
   bmask = .int; wmask = .int; maysig = .int
   /* A private binary literal may disappear after immediate substitution.
    * Decimal LOAD still needs the ordinary plugin and numeric effect checks. */
   if op = 9 | op = 1 | op = 2 | op = 3 | op = 139 | op = 300 | op = 301 then return 1
-  if op = 5 | op = 6 | op = 7 | op = 8 | op = 340 | op = 432 then return 1
+  if op = 5 | op = 6 | op = 7 | op = 8 | op = 340 | op = op_dcopy then return 1
   opfacts = dereference opfacts_ref
   flw = <packed..int>(fbase + 1) opfacts
   imp = <packed..int>(fbase + 2) opfacts
@@ -607,6 +607,8 @@ service: class
   _forge_unboxed_op = .binary
   _op_obs_flags = .binary
   _op_bctp = .int
+  _op_load_dec = .int
+  _op_dcopy = .int
   _provider_by_sym = .int[]
   _func_by_sym = .int[]
   _meta_tail = .int[]
@@ -656,7 +658,10 @@ service: class
 
   *: factory
     arg init_tables = 1, ?shared_cap = .llrxi1capsule..service
-    sz = .int; op = .int; base = .int
+    sz = .int; sz_a8 = .int; op = .int; base = .int
+    off_imm_var = .int; off_cmp_br = .int; off_id_rule = .int; off_same_noop = .int
+    off_def_comp1 = .int; off_deriv_mask = .int; off_win_op = .int; off_table_op = .int
+    off_ret_store = .int; off_forge_unbox = .int; off_obs_flags = .int
     catalog = .llrxascatalog..catalog
     scalars = .binary
     _reg_cap = 256
@@ -680,9 +685,12 @@ service: class
     _flag_pubtest = <packed..int>(6) _flag_bands
     _flag_source_w = (<packed..int>(2) _flag_bands) <or> (<packed..int>(3) _flag_bands)
 
-    /* Unpack precomputed 530-opcode Pass 1/2/3 tables from llrxascatalog in O(1). */
+    /* Unpack precomputed N-opcode Pass 1/2/3 tables from llrxascatalog in O(1). */
     sz = (<blen>(_opfacts)) <idiv> 160
+    sz_a8 = ((sz + 7) <idiv> 8) * 8
     catalog = .llrxascatalog..catalog()
+    _op_load_dec = catalog.find('load', 'RD')
+    _op_dcopy = catalog.find('dcopy', 'RR')
     scalars = catalog.opfactsslice(0, 192)
     _flag_readable = <packed..int>(1) scalars
     _op_checkinit = <packed..int>(2) scalars
@@ -700,17 +708,28 @@ service: class
     _attrlink_reg = <packed..int>(14) scalars
     _imp_inc = catalog.opfactsslice(120, 24)
     _imp_dec = catalog.opfactsslice(144, 24)
-    _imm_var = catalog.opfactsslice(118968, sz * 12 * 8)
-    _cmp_br = catalog.opfactsslice(169848, sz * 6 * 8)
-    _id_rule = catalog.opfactsslice(195288, sz * 8)
-    _same_noop = catalog.opfactsslice(199528, sz * 8)
-    _def_comp1 = catalog.opfactsslice(203768, sz * 8)
-    _deriv_mask = catalog.opfactsslice(208008, sz * 8)
-    _window_operand = catalog.opfactsslice(212248, sz)
-    _table_op = catalog.opfactsslice(212784, sz)
-    _return_store = catalog.opfactsslice(213320, sz)
-    _forge_unboxed_op = catalog.opfactsslice(213856, sz)
-    _op_obs_flags = catalog.opfactsslice(214392, sz)
+    off_imm_var = 248 + sz * 224
+    off_cmp_br = off_imm_var + sz * 96
+    off_id_rule = off_cmp_br + sz * 48
+    off_same_noop = off_id_rule + sz * 8
+    off_def_comp1 = off_same_noop + sz * 8
+    off_deriv_mask = off_def_comp1 + sz * 8
+    off_win_op = off_deriv_mask + sz * 8
+    off_table_op = off_win_op + sz_a8
+    off_ret_store = off_table_op + sz_a8
+    off_forge_unbox = off_ret_store + sz_a8
+    off_obs_flags = off_forge_unbox + sz_a8
+    _imm_var = catalog.opfactsslice(off_imm_var, sz * 12 * 8)
+    _cmp_br = catalog.opfactsslice(off_cmp_br, sz * 6 * 8)
+    _id_rule = catalog.opfactsslice(off_id_rule, sz * 8)
+    _same_noop = catalog.opfactsslice(off_same_noop, sz * 8)
+    _def_comp1 = catalog.opfactsslice(off_def_comp1, sz * 8)
+    _deriv_mask = catalog.opfactsslice(off_deriv_mask, sz * 8)
+    _window_operand = catalog.opfactsslice(off_win_op, sz)
+    _table_op = catalog.opfactsslice(off_table_op, sz)
+    _return_store = catalog.opfactsslice(off_ret_store, sz)
+    _forge_unboxed_op = catalog.opfactsslice(off_forge_unbox, sz)
+    _op_obs_flags = catalog.opfactsslice(off_obs_flags, sz)
 
     /* Counted and fixed-argument calls leave any components not assigned by RET in the result object. */
     do op = 0 to sz - 1
@@ -747,10 +766,16 @@ service: class
     _forge_unboxed_op = fub; _op_obs_flags = obsf; _op_bctp = obctp
     return
 
+  share_dec_ops: method = .void
+    arg oldec = .int, odcp = .int
+    _op_load_dec = oldec; _op_dcopy = odcp
+    return
+
   /** Construct an isolated per-module worker sharing pre-cached ISA tables in O(1). */
   clone_worker: method = .service
     w = .service(0)
     call w.share_isa_tables(_svc, _opfacts, _isa_digest, _flag_fx, _comp_fx, _flag_bands, _flag_private, _flag_lang, _flag_public, _flag_pubtest, _flag_source_w, _flag_readable, _window_operand, _table_op, _return_store, _attrlink_imm, _attrlink_reg, _imm_var, _id_rule, _cmp_br, _deriv_mask, _def_comp1, _same_noop, _imp_inc, _imp_dec, _op_checkinit, _op_isinit, _op_objtype, _op_objuninit, _op_inc_reg, _op_dec_reg, _op_parseplan, _op_fextr, _op_dextr, _op_linkparent, _forge_unboxed_op, _op_obs_flags, _op_bctp)
+    call w.share_dec_ops(_op_load_dec, _op_dcopy)
     return w
 
   /** Return the underlying capsule service instance. */
@@ -1702,6 +1727,10 @@ service: class
               end
               if op = 300 | op = 301 | op = _op_checkinit | op = _op_objtype | op = _op_objuninit | op = 42 then do
                 <packed..int>(tok) has_exp_flag = 1
+                if j = 0 & ((op = 301 & (((<at..i64>((w + 2) * 8) s_cells) <and> 8388608) <> 0)) | (op = 300 & (((<at..i64>((w + 3) * 8) s_cells) <and> 8388608) <> 0))) then do
+                  <packed..int>(tok) is_pinned_val = 1
+                  <packed..int>(tok) is_pinned_slot = 1
+                end
               end
               else if j < 4 & (((<at..u8>(op) _op_obs_flags) <and> (1 <shl> j)) <> 0) then do
                 <packed..int>(tok) has_exp_flag = 1
@@ -2894,7 +2923,7 @@ service: class
         end
       end
     end
-    else if op = 1 | op = 2 | op = 3 | op = 139 | op = 431 then do
+    else if op = 1 | op = 2 | op = 3 | op = 139 | op = _op_load_dec then do
       tok = <at..i64>((w + 1) * 8) s_cells
       iv = <at..i64>((w + 2) * 8) s_cells
       sx = -1
@@ -4309,6 +4338,7 @@ service: class
             else if op = 301 | op = 9 then do
               ref_r = <at..i64>((w + 1) * 8) s_cells
               if ref_r >= 0 & ref_r < cur_locals then do
+                if op = 301 & (((<at..i64>((w + 2) * 8) s_cells) <and> 8388608) <> 0) then <packed..int>(ref_r) ref_bad = 1
                 if (<packed..int>(ref_r) ref_def_i) >= 0 & (<packed..int>(ref_r) ref_def_i) < (<packed..int>(b) blk_start) then <packed..int>(ref_r) ref_bad = 1
                 /* NULL clears a descriptor. SETFLAGS preserves its value. */
                 if op = 9 & (<packed..int>(ref_r) ref_def_i) >= 0 then do
@@ -5143,7 +5173,7 @@ service: class
           if nxt_i >= 0 & copy_tmp_dead <> 0 then do
             nw = <packed..int>(nxt_i) s_iwords
             cop_v = <at..u32>(nw * 8) s_cells
-            if cop_v = 5 | cop_v = 6 | cop_v = 7 | cop_v = 8 | cop_v = 340 | cop_v = 432 then do
+            if cop_v = 5 | cop_v = 6 | cop_v = 7 | cop_v = 8 | cop_v = 340 | cop_v = _op_dcopy then do
               copy_r_dst = <at..i64>((nw + 1) * 8) s_cells
               copy_r_src = <at..i64>((nw + 2) * 8) s_cells
               if copy_r_src >= first_fold_dst & copy_r_src < cur_locals & wmask = 1 & (((<packed..int>(op * 6 + 1) _comp_fx) <and> 1023) <> 0) & (rmask <and> 1) = 0 & flw = 0 & peff = 0 & bmask = 0 & (sem <and> 2174) = 0 & (<at..i64>((w + 1) * 8) s_cells) = copy_r_src then do
@@ -5247,7 +5277,7 @@ service: class
                   eff_m = (<packed..int>(op * 6 + 1) _comp_fx) <or> (<packed..int>(op * 6) _comp_fx)
                   if ((<packed..int>(r_dst) live_reg) <and> eff_m) = 0 then do
                     removable = .int
-                    removable = is_pure_dead_write_op(op, fbase, reference _opfacts)
+                    removable = is_pure_dead_write_op(op, fbase, _op_dcopy, reference _opfacts)
                     if removable & (spack <and> (1 <shl> 29)) <> 0 then do
                       removable = 0
                       if ((<packed..int>(fbase+18) _opfacts) <and> 15) = 1 & ((spack <shr> 4) <and> 15) = 4 then do
@@ -5289,7 +5319,7 @@ service: class
 
           /* 5. Update intra-block backward liveness state across surviving instruction i. */
           copy_tmp_dead = 0; copy_dst_after = 0
-          if op = 5 | (full_opt & (op = 6 | op = 7 | op = 8 | op = 340 | op = 432)) then do
+          if op = 5 | (full_opt & (op = 6 | op = 7 | op = 8 | op = 340 | op = _op_dcopy)) then do
             copy_r_dst = <at..i64>((w + 1) * 8) s_cells
             copy_r_src = <at..i64>((w + 2) * 8) s_cells
             if copy_r_dst >= 0 & copy_r_dst < cur_locals then copy_dst_after = <packed..int>(copy_r_dst) live_reg
@@ -5516,7 +5546,7 @@ service: class
         do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
           if (<packed..int>(i) tombstone) <> 0 then iterate
           w = <packed..int>(i) s_iwords; op = <at..u32>(w * 8) s_cells
-          if (op = 5 | (full_opt & (op = 6 | op = 7 | op = 8 | op = 340 | op = 432))) & nxt_i >= 0 then do
+          if (op = 5 | (full_opt & (op = 6 | op = 7 | op = 8 | op = 340 | op = _op_dcopy))) & nxt_i >= 0 then do
             r_dst = <at..i64>((w + 1) * 8) s_cells; r_src = <at..i64>((w + 2) * 8) s_cells
             if r_dst = r_src then do
               <packed..int>(i) tombstone = 1
@@ -5895,6 +5925,9 @@ service: class
               end
               if op = 300 | op = 301 | op = _op_checkinit | op = _op_objtype | op = _op_objuninit | op = 42 then do
                 <packed..int>(tok) has_exp_flag = 1
+                if j = 0 & ((op = 301 & (((<at..i64>((w + 2) * 8) s_cells) <and> 8388608) <> 0)) | (op = 300 & (((<at..i64>((w + 3) * 8) s_cells) <and> 8388608) <> 0))) then do
+                  <packed..int>(tok) is_pinned_slot = 1
+                end
               end
               else if j < 4 & (((<at..u8>(op) _op_obs_flags) <and> (1 <shl> j)) <> 0) then do
                 <packed..int>(tok) has_exp_flag = 1
@@ -8562,6 +8595,12 @@ service: class
         sym_s = pool_str(sym_id, reference c_off_buf, reference c_len_buf, reference c_data)
         opt_s = pool_str(opt_id, reference c_off_buf, reference c_len_buf, reference c_data)
         mod_hdr_len = buf_append_str(mod_hdr_buf, mod_hdr_len, '.meta ' || escape_rxas_string(sym_s) || '=' || escape_rxas_string(opt_s) || ' .implements' || nl)
+      end
+      else if rec_kind = 23 then do
+        sym_id = <at..u32>(16) record; opt_id = <at..u32>(20) record
+        sym_s = pool_str(sym_id, reference c_off_buf, reference c_len_buf, reference c_data)
+        opt_s = pool_str(opt_id, reference c_off_buf, reference c_len_buf, reference c_data)
+        mod_hdr_len = buf_append_str(mod_hdr_buf, mod_hdr_len, '.meta ' || escape_rxas_string(sym_s) || '=' || escape_rxas_string(opt_s) || ' .extends' || nl)
       end
       else if rec_kind = 15 then do
         sym_id = <at..u32>(16) record; opt_id = <at..u32>(20) record; func_id = <at..u32>(24) record

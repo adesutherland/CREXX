@@ -443,18 +443,20 @@ imports: class
     return
 
   addcore: method = .void
-    arg expose cat = .llrxascatalog..catalog, ns = .string, sym = .string
-    row = cat.core_declaration(ns,sym)
+    arg expose cat = .llrxascatalog..catalog, ns = .string, sym = .string, prov = ''
+    if prov == '' then prov = ns
+    row = cat.core_declaration(prov,sym)
     if row[0] >= 8 then call addrow(7,ns,row[2],row[7],row[5],row[1],row[6],1)
     return
 
-  /** Populate mandatory VM-core declarations (rxparse, rxinvoke) from the
-   * generated llrxascatalog owner without touching filesystem roots. */
+  /** Populate mandatory VM-core declarations (rxparse, rxinvoke, _rxroots,
+   * _rxcheckpoint) from the generated llrxascatalog owner without touching
+   * filesystem roots. */
   readcore: method = .void
     i = .int; has_core = 0
     do i = 1 to _ns[0]
       ns = _ns[i]
-      if \complete(ns) & (ns == 'rxparse' | ns == 'rxinvoke') then has_core = 1
+      if \complete(ns) & (ns == 'rxparse' | ns == 'rxinvoke' | ns == '_rxroots' | ns == '_rxcheckpoint') then has_core = 1
     end
     if \has_core then return
     cat = .llrxascatalog..catalog()
@@ -517,6 +519,21 @@ imports: class
           call markfound('rxinvoke')
         end
         call markcomplete('rxinvoke')
+      end
+      else if ns == '_rxroots' then do
+        if \found('_rxroots') then do
+          call addcore(cat,'_rxroots','_rxroots.collect_handles','rxroots')
+          call markfound('_rxroots')
+        end
+        call markcomplete('_rxroots')
+      end
+      else if ns == '_rxcheckpoint' then do
+        if \found('_rxcheckpoint') then do
+          call addcore(cat,'_rxcheckpoint','_rxcheckpoint.arm','rxcheckpoint')
+          call addcore(cat,'_rxcheckpoint','_rxcheckpoint.pending','rxcheckpoint')
+          call markfound('_rxcheckpoint')
+        end
+        call markcomplete('_rxcheckpoint')
       end
     end
     return
@@ -666,7 +683,7 @@ imports: class
       data = pools.payload(pool,id); tag = pools.kind(pool,id)
       if tag < 7 then do; _error = 'IMPORT: invalid metadata'; return; end
       record = id; id = <at..u32>(4) data
-      if tag <> 7 & tag <> 8 & (tag < 11 | tag > 15) & tag <> 19 & tag <> 20 then iterate
+      if tag <> 7 & tag <> 8 & (tag < 11 | tag > 15) & tag <> 19 & tag <> 20 & tag <> 23 then iterate
       name = llrxgraph..semantic_string(pools,pool,<at..u32>(16) data)
       dot = pos('.',name)
       if dot <= 1 then iterate
@@ -699,7 +716,7 @@ imports: class
       _kind[r] = tag; _name[r] = name; _owner[r] = owner; _autoload[r] = ''
       if tag = 19 then iterate
       _second[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(20) data)
-      if tag = 14 then iterate
+      if tag = 14 | tag = 23 then iterate
       _third[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(24) data)
       if tag = 15 then _fifth[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(32) data)
       if tag = 15 then _fourth[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(28) data)

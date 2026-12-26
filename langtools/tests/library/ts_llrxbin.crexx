@@ -178,7 +178,7 @@ invalid_images: procedure = .int
   raw = original; at = <at..i64>(200) raw
   <at..u32>(at + 60) raw = 5
   failures = failures + refused(raw,'META_INLINE payload references exposed procedure kind 6')
-  raw = original; <at..u32>(at + 24) raw = 23
+  raw = original; <at..u32>(at + 24) raw = 24
   failures = failures + refused(raw,'retired metadata kind')
   raw = original; at = <at..i64>(280) raw; <at..u32>(at + 8) raw = 2
   return failures + refused(raw,'mismatched RXG8 and RXI8 counts')

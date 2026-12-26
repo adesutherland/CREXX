@@ -314,8 +314,8 @@ catalog: class
       end
       pool = <at..u32>(at) data; id = <at..u32>(at + 4) data; kind = <at..u32>(at + 8) data
       size = <at..i64>(at + 16) data; key = pool * 1000001 + id
-      /* rxbin.h const_pool_type ends at META_AUTOLOAD (22). */
-      if pool >= pools | id > 1000000 | kind > 22 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> metadata then do
+      /* rxbin.h const_pool_type ends at META_EXTENDS (23). */
+      if pool >= pools | id > 1000000 | kind > 23 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> metadata then do
         call fail('invalid or unordered record'); return
       end
       n = _keys[0] + 1; _keys[n] = key; _kind[n] = kind; _start[n] = at + 24; _length[n] = size; _pool[n] = pool
@@ -479,16 +479,16 @@ catalog: class
   preparerows: method = .void
     if _rowsready | _error <> '' then return
     kind = .int
-    /* Two bounded 23-entry integer vectors, then two integers per locator. */
-    if reservebytes(368) = 0 then return
-    if reservework(46) = 0 then return
-    do kind = 1 to 23
+    /* Two bounded 24-entry integer vectors, then two integers per locator. */
+    if reservebytes(384) = 0 then return
+    if reservework(48) = 0 then return
+    do kind = 1 to 24
       _rowheads[kind] = 0; _rowtails[kind] = 0
     end
     if reservework(_keys[0] - _constantcount) = 0 then return
     do row = _constantcount + 1 to _keys[0]
       kind = _kind[row]
-      if kind <> 7 & kind <> 11 & kind <> 12 & kind <> 13 & kind <> 14 & kind <> 15 & kind <> 21 & kind <> 22 then iterate
+      if kind <> 7 & kind <> 11 & kind <> 12 & kind <> 13 & kind <> 14 & kind <> 15 & kind <> 21 & kind <> 22 & kind <> 23 then iterate
       if reservebytes(16) = 0 then return
       if reservework(5) = 0 then return
       slot = _sourcerows[0] + 1; bucket = kind + 1
@@ -895,7 +895,7 @@ catalog: class
     if kind = 11 | kind = 13 then do; fields = 3; size = 28; end
     if kind = 12 then do; fields = 4; size = 36; end
     if kind = 15 then do; fields = 5; size = 36; end
-    if kind = 14 | kind = 21 | kind = 22 then do; fields = 2; size = 24; end
+    if kind = 14 | kind = 21 | kind = 22 | kind = 23 then do; fields = 2; size = 24; end
     if ordinal < 1 | ordinal > fields then do
       /* Preserve the legacy refusal precedence for unsupported requests. */
       if _bounded then do

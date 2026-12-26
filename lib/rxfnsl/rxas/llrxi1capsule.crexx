@@ -675,17 +675,31 @@ service: class
   _graph_stamp = .binary
   _graph_cidx = .binary
   _cur_stamp = .int
+  _op_count = .int
+  _op_fiberfork_i = .int
+  _op_fiberfork_p = .int
+  _op_fiberpark = .int
+  _op_fiberyield = .int
 
   *: factory
     cat = .llrxascatalog..catalog
     scalars = .binary
+    off_opfacts = .int; off_flag_fx = .int; off_comp_fx = .int
     cat = .llrxascatalog..catalog()
+    _op_count = cat.count()
+    _op_fiberfork_i = cat.find('fiberfork','RRIR')
+    _op_fiberfork_p = cat.find('fiberfork','RRPR')
+    _op_fiberpark = cat.find('fiberpark','RRR')
+    _op_fiberyield = cat.find('fiberyield','RR')
     scalars = cat.opfactsslice(0, 8)
     _isa_digest = <packed..int>(0) scalars
     _flag_bands = cat.opfactsslice(192, 56)
-    _opfacts = cat.opfactsslice(248, 84800)
-    _flag_fx = cat.opfactsslice(85048, 8480)
-    _comp_fx = cat.opfactsslice(93528, 25440)
+    off_opfacts = 248
+    off_flag_fx = off_opfacts + _op_count * 160
+    off_comp_fx = off_flag_fx + _op_count * 16
+    _opfacts = cat.opfactsslice(off_opfacts, _op_count * 160)
+    _flag_fx = cat.opfactsslice(off_flag_fx, _op_count * 16)
+    _comp_fx = cat.opfactsslice(off_comp_fx, _op_count * 48)
     _var_pos = 0; _var_end = 0; _var_have_q = 0; _var_q = 0; _var_ok = 1
     _cur_stamp = 0
     return
@@ -694,21 +708,21 @@ service: class
   isa_digest: method = .int
     return _isa_digest
 
-  /** Query one pre-cached integer fact slot (0..19) for opcode 0..529. */
+  /** Query one pre-cached integer fact slot (0..19) for opcode 0..count-1. */
   opcode_fact: method = .int
     arg op = .int, slot = .int
-    if op < 0 | op >= 530 | slot < 0 | slot > 19 then return -1
+    if op < 0 | op >= _op_count | slot < 0 | slot > 19 then return -1
     return <packed..int>(op * 20 + slot) _opfacts
 
-  /** Borrow the pre-cached 530 x 20 <packed..int> opcode facts table. */
+  /** Borrow the pre-cached N x 20 <packed..int> opcode facts table. */
   opfacts_table: method = .binary
     return _opfacts
 
-  /** Borrow the pre-cached 530 x 2 <packed..int> flag may-write & band-replace table. */
+  /** Borrow the pre-cached N x 2 <packed..int> flag may-write & band-replace table. */
   flag_fx_table: method = .binary
     return _flag_fx
 
-  /** Borrow the pre-cached 530 x 6 <packed..int> 11-bit component+flag kill/effect/read table. */
+  /** Borrow the pre-cached N x 6 <packed..int> 11-bit component+flag kill/effect/read table. */
   comp_fx_table: method = .binary
     return _comp_fx
 
@@ -716,15 +730,15 @@ service: class
   flag_bands_table: method = .binary
     return _flag_bands
 
-  /** Query the canonical mnemonic string for opcode 0..529 (lazily populated on demand). */
+  /** Query the canonical mnemonic string for opcode 0..count-1 (lazily populated on demand). */
   opcode_mnemonic: method = .string
     arg op = .int
     cat = .llrxascatalog..catalog
     i = .int
-    if op < 0 | op >= 530 then return ''
+    if op < 0 | op >= _op_count then return ''
     if _mnemonics[0] = 0 then do
       cat = .llrxascatalog..catalog()
-      do i = 0 to 529
+      do i = 0 to _op_count - 1
         _mnemonics[i + 1] = cat.mnemonic(i)
       end
     end
@@ -2052,7 +2066,7 @@ service: class
     previous = NONE; id = head; n = 0; limit = pools.records(pool)
     do while id <> NONE
       tag = pools.kind(pool,id)
-      if n >= limit | tag < 7 | tag > 22 then return bad
+      if n >= limit | tag < 7 | tag > 23 then return bad
       row = pools.payload(pool,id)
       if <at..u32>(0) row <> previous then return bad
       n = n + 1; ids[n] = id
@@ -2394,8 +2408,8 @@ service: class
         wmask = <packed..int>(fbase + 13) _opfacts
         spack = <packed..int>(fbase + 15) _opfacts
 
-        /* DUTY-REFLECT: observations != 0, internal ops, exit*, dcall, dynamic linkarg, counted window. */
-        if obs <> 0 | op = 0 | op = 305 | op = 306 then do; rej = 3; leave; end
+        /* DUTY-REFLECT: observations != 0, internal ops, fiber frame/park barriers, exit*, dcall, dynamic linkarg, counted window. */
+        if obs <> 0 | op = 0 | op = 305 | op = 306 | op = _op_fiberfork_i | op = _op_fiberfork_p | op = _op_fiberpark | op = _op_fiberyield then do; rej = 3; leave; end
         if flw = 3 & rkind = 0 then do; rej = 3; leave; end
         if op = 42 | op = 296 | op = 297 | imp = 7 then do; rej = 3; leave; end
         if (spack <and> (1 <shl> 28)) <> 0 then do; rej = 10; leave; end
@@ -2568,6 +2582,7 @@ service: class
           end
           else do
             if pop_idx >= ar then do; rej = 5; leave; end
+            if ((spack <shr> (pop_idx * 4)) <and> 15) <> 7 then do; rej = 5; leave; end
             sym_id = <at..i64>((w + pop_idx + 1) * 8) cells
             if sym_id < 0 | sym_id > max_id | ov_pool_kind(pools,pool_idx,sym_id,ov_kind) <> 0 then do
               rej = 5; leave
@@ -3899,7 +3914,7 @@ service: class
     w = 0; insns = 0
     do while w < c_words
       op = var_read(reference blob, 0)
-      if _var_ok = 0 | op < 0 | op >= 530 then return .decoded_capsule('LL_RXI1_DECODE: invalid opcode')
+      if _var_ok = 0 | op < 0 | op >= _op_count then return .decoded_capsule('LL_RXI1_DECODE: invalid opcode')
       ar = <packed..int>(op * 20) _opfacts
       spack = <packed..int>(op * 20 + 15) _opfacts
       if w + ar >= c_words then return .decoded_capsule('LL_RXI1_DECODE: cell word overflow')
