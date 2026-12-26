@@ -38,6 +38,12 @@ typedef struct rxvm_link_implements {
     string_constant *interface_name;
 } rxvm_link_implements;
 
+typedef struct rxvm_link_extends {
+    string_constant *sub_name;
+    string_constant *parent_name;
+    size_t next;
+} rxvm_link_extends;
+
 struct rxvm_link_index {
     rxvm_context *context;
     rxvm_link_function *functions;
@@ -53,6 +59,10 @@ struct rxvm_link_index {
     size_t num_implements;
     size_t *implements_slots;
     size_t implements_capacity;
+    rxvm_link_extends *extends;
+    size_t num_extends;
+    size_t *extends_slots;
+    size_t extends_capacity;
 };
 
 static string_constant *rxvm_link_string(module *mod, size_t offset) {
@@ -133,6 +143,8 @@ void rxvm_link_index_free(rxvm_link_index *index) {
     (void)rxvm_memory_release(index->owners);
     (void)rxvm_memory_release(index->implements);
     (void)rxvm_memory_release(index->implements_slots);
+    (void)rxvm_memory_release(index->extends);
+    (void)rxvm_memory_release(index->extends_slots);
     (void)rxvm_memory_release(index);
     rxvm_memory_leave(previous);
 }
@@ -143,9 +155,11 @@ rxvm_link_index *rxvm_link_index_build(rxvm_context *context) {
     size_t num_functions = 0;
     size_t num_members = 0;
     size_t num_implements = 0;
+    size_t num_extends = 0;
     size_t function_capacity;
     size_t owner_capacity;
     size_t implements_capacity;
+    size_t extends_capacity;
     size_t mod_index;
     size_t i;
 
@@ -161,6 +175,7 @@ rxvm_link_index *rxvm_link_index_build(rxvm_context *context) {
             if (meta->base.type == META_FUNC) count = &num_functions;
             else if (meta->base.type == META_MEMBER) count = &num_members;
             else if (meta->base.type == META_IMPLEMENTS) count = &num_implements;
+            else if (meta->base.type == META_EXTENDS) count = &num_extends;
             if (count) {
                 if (*count == SIZE_MAX) return 0;
                 (*count)++;
@@ -170,7 +185,8 @@ rxvm_link_index *rxvm_link_index_build(rxvm_context *context) {
     }
     if (!rxvm_link_capacity(num_functions, sizeof(size_t), &function_capacity) ||
         !rxvm_link_capacity(num_members, sizeof(rxvm_link_owner), &owner_capacity) ||
-        !rxvm_link_capacity(num_implements, sizeof(size_t), &implements_capacity)) return 0;
+        !rxvm_link_capacity(num_implements, sizeof(size_t), &implements_capacity) ||
+        !rxvm_link_capacity(num_extends, sizeof(size_t), &extends_capacity)) return 0;
 
     worker = context->worker.memory_worker;
     index = rxvm_memory_calloc_bytes(worker, 1, sizeof(*index));
@@ -179,6 +195,7 @@ rxvm_link_index *rxvm_link_index_build(rxvm_context *context) {
     index->function_capacity = function_capacity;
     index->owner_capacity = owner_capacity;
     index->implements_capacity = implements_capacity;
+    index->extends_capacity = extends_capacity;
     index->functions = rxvm_memory_calloc_bytes(worker, num_functions ? num_functions : 1u,
                                                 sizeof(*index->functions));
     index->name_slots = rxvm_memory_calloc_bytes(worker, function_capacity, sizeof(size_t));
@@ -189,8 +206,12 @@ rxvm_link_index *rxvm_link_index_build(rxvm_context *context) {
     index->implements = rxvm_memory_calloc_bytes(worker, num_implements ? num_implements : 1u,
                                                  sizeof(*index->implements));
     index->implements_slots = rxvm_memory_calloc_bytes(worker, implements_capacity, sizeof(size_t));
+    index->extends = rxvm_memory_calloc_bytes(worker, num_extends ? num_extends : 1u,
+                                              sizeof(*index->extends));
+    index->extends_slots = rxvm_memory_calloc_bytes(worker, extends_capacity, sizeof(size_t));
     if (!index->functions || !index->name_slots || !index->procedure_slots ||
-        !index->members || !index->owners || !index->implements || !index->implements_slots) {
+        !index->members || !index->owners || !index->implements || !index->implements_slots ||
+        !index->extends || !index->extends_slots) {
         rxvm_link_index_free(index);
         return 0;
     }
@@ -199,6 +220,7 @@ rxvm_link_index *rxvm_link_index_build(rxvm_context *context) {
         index->procedure_slots[i] = SIZE_MAX;
     }
     for (i = 0; i < implements_capacity; i++) index->implements_slots[i] = SIZE_MAX;
+    for (i = 0; i < extends_capacity; i++) index->extends_slots[i] = SIZE_MAX;
 
     for (mod_index = 0; mod_index < context->num_modules; mod_index++) {
         module *mod = context->modules[mod_index];
@@ -282,6 +304,28 @@ rxvm_link_index *rxvm_link_index_build(rxvm_context *context) {
                     while (index->implements_slots[slot] != SIZE_MAX) slot = (slot + 1u) & (implements_capacity - 1u);
                     index->implements_slots[slot] = implements_index;
                 }
+            } else if (meta->base.type == META_EXTENDS) {
+                meta_extends_constant *ext = (meta_extends_constant *)meta;
+                string_constant *sub_name = rxvm_link_string(mod, ext->symbol);
+                string_constant *parent_name = rxvm_link_string(mod, ext->parent_symbol);
+
+                if (sub_name && parent_name) {
+                    size_t slot = rxvm_link_name_hash(sub_name->string, sub_name->string_len, 0) &
+                                  (extends_capacity - 1u);
+                    size_t ext_index = index->num_extends++;
+
+                    index->extends[ext_index].sub_name = sub_name;
+                    index->extends[ext_index].parent_name = parent_name;
+                    index->extends[ext_index].next = SIZE_MAX;
+                    while (index->extends_slots[slot] != SIZE_MAX &&
+                           !rxvm_link_name_equals(index->extends[index->extends_slots[slot]].sub_name->string,
+                                                  index->extends[index->extends_slots[slot]].sub_name->string_len,
+                                                  sub_name->string, sub_name->string_len, 0)) {
+                        slot = (slot + 1u) & (extends_capacity - 1u);
+                    }
+                    index->extends[ext_index].next = index->extends_slots[slot];
+                    index->extends_slots[slot] = ext_index;
+                }
             }
             meta_index = meta->next;
         }
@@ -364,15 +408,14 @@ meta_func_constant *rxvm_link_index_find_function(rxvm_context *context,
     return 0;
 }
 
-int rxvm_link_index_class_implements(rxvm_context *context,
-                                     const rxvm_link_index *index,
-                                     const char *class_name,
-                                     size_t class_name_length,
-                                     const char *interface_name,
-                                     size_t interface_name_length) {
+static int rxvm_link_direct_implements(rxvm_context *context,
+                                       const rxvm_link_index *index,
+                                       const char *class_name,
+                                       size_t class_name_length,
+                                       const char *interface_name,
+                                       size_t interface_name_length) {
     size_t mod_index;
 
-    if (!context || !class_name || !interface_name) return 0;
     if (index && index->context == context) {
         size_t slot = rxvm_link_implements_hash(class_name, class_name_length,
                                                interface_name, interface_name_length) &
@@ -408,6 +451,208 @@ int rxvm_link_index_class_implements(rxvm_context *context,
         }
     }
     return 0;
+}
+
+int rxvm_link_index_parent_type(rxvm_context *context,
+                                const rxvm_link_index *index,
+                                const char *type_name,
+                                size_t type_name_length,
+                                const char **out_parent,
+                                size_t *out_parent_length) {
+    size_t mod_index;
+
+    if (!context || !type_name || !type_name_length) return 0;
+    if (index && index->context == context) {
+        size_t slot = rxvm_link_name_hash(type_name, type_name_length, 0) &
+                      (index->extends_capacity - 1u);
+        while (index->extends_slots[slot] != SIZE_MAX) {
+            const rxvm_link_extends *entry = &index->extends[index->extends_slots[slot]];
+            if (rxvm_link_name_equals(entry->sub_name->string, entry->sub_name->string_len,
+                                      type_name, type_name_length, 0)) {
+                if (out_parent) *out_parent = entry->parent_name->string;
+                if (out_parent_length) *out_parent_length = entry->parent_name->string_len;
+                return 1;
+            }
+            slot = (slot + 1u) & (index->extends_capacity - 1u);
+        }
+        return 0;
+    }
+    for (mod_index = 0; mod_index < context->num_modules; mod_index++) {
+        module *mod = context->modules[mod_index];
+        int meta_index = mod ? mod->meta_head : -1;
+        while (meta_index != -1) {
+            meta_entry *meta = (meta_entry *)(mod->segment.const_pool + meta_index);
+            if (meta->base.type == META_EXTENDS) {
+                meta_extends_constant *ext = (meta_extends_constant *)meta;
+                string_constant *sub_sym = rxvm_link_string(mod, ext->symbol);
+                string_constant *parent_sym = rxvm_link_string(mod, ext->parent_symbol);
+                if (sub_sym && parent_sym &&
+                    rxvm_link_name_equals(sub_sym->string, sub_sym->string_len,
+                                          type_name, type_name_length, 0)) {
+                    if (out_parent) *out_parent = parent_sym->string;
+                    if (out_parent_length) *out_parent_length = parent_sym->string_len;
+                    return 1;
+                }
+            }
+            meta_index = meta->next;
+        }
+    }
+    return 0;
+}
+
+static int rxvm_link_extends_transitively(rxvm_context *context,
+                                          const rxvm_link_index *index,
+                                          const char *sub_name,
+                                          size_t sub_length,
+                                          const char *target_name,
+                                          size_t target_length,
+                                          int depth) {
+    size_t mod_index;
+
+    if (depth > 32) return 0;
+    if (rxvm_link_name_equals(sub_name, sub_length, target_name, target_length, 0)) return 1;
+    if (index && index->context == context) {
+        size_t slot = rxvm_link_name_hash(sub_name, sub_length, 0) &
+                      (index->extends_capacity - 1u);
+        while (index->extends_slots[slot] != SIZE_MAX) {
+            size_t cur = index->extends_slots[slot];
+            const rxvm_link_extends *head = &index->extends[cur];
+            if (rxvm_link_name_equals(head->sub_name->string, head->sub_name->string_len,
+                                      sub_name, sub_length, 0)) {
+                while (cur != SIZE_MAX) {
+                    const rxvm_link_extends *e = &index->extends[cur];
+                    if (rxvm_link_extends_transitively(context, index,
+                                                       e->parent_name->string,
+                                                       e->parent_name->string_len,
+                                                       target_name, target_length,
+                                                       depth + 1)) {
+                        return 1;
+                    }
+                    cur = e->next;
+                }
+                return 0;
+            }
+            slot = (slot + 1u) & (index->extends_capacity - 1u);
+        }
+        return 0;
+    }
+    for (mod_index = 0; mod_index < context->num_modules; mod_index++) {
+        module *mod = context->modules[mod_index];
+        int meta_index = mod ? mod->meta_head : -1;
+        while (meta_index != -1) {
+            meta_entry *meta = (meta_entry *)(mod->segment.const_pool + meta_index);
+            if (meta->base.type == META_EXTENDS) {
+                meta_extends_constant *ext = (meta_extends_constant *)meta;
+                string_constant *sub_sym = rxvm_link_string(mod, ext->symbol);
+                string_constant *parent_sym = rxvm_link_string(mod, ext->parent_symbol);
+                if (sub_sym && parent_sym &&
+                    rxvm_link_name_equals(sub_sym->string, sub_sym->string_len,
+                                          sub_name, sub_length, 0)) {
+                    if (rxvm_link_extends_transitively(context, index,
+                                                       parent_sym->string,
+                                                       parent_sym->string_len,
+                                                       target_name, target_length,
+                                                       depth + 1)) {
+                        return 1;
+                    }
+                }
+            }
+            meta_index = meta->next;
+        }
+    }
+    return 0;
+}
+
+static int rxvm_link_class_implements_any_extending(rxvm_context *context,
+                                                    const rxvm_link_index *index,
+                                                    const char *class_name,
+                                                    size_t class_length,
+                                                    const char *target_iface,
+                                                    size_t target_iface_len) {
+    size_t mod_index;
+
+    if (rxvm_link_direct_implements(context, index, class_name, class_length,
+                                    target_iface, target_iface_len)) {
+        return 1;
+    }
+    if (index && index->context == context) {
+        for (size_t i = 0; i < index->num_implements; ++i) {
+            const rxvm_link_implements *entry = &index->implements[i];
+            if (rxvm_link_name_equals(entry->class_name->string, entry->class_name->string_len,
+                                      class_name, class_length, 0) &&
+                rxvm_link_extends_transitively(context, index,
+                                               entry->interface_name->string,
+                                               entry->interface_name->string_len,
+                                               target_iface, target_iface_len, 0)) {
+                return 1;
+            }
+        }
+        return 0;
+    }
+    for (mod_index = 0; mod_index < context->num_modules; mod_index++) {
+        module *mod = context->modules[mod_index];
+        int meta_index = mod ? mod->meta_head : -1;
+        while (meta_index != -1) {
+            meta_entry *meta = (meta_entry *)(mod->segment.const_pool + meta_index);
+            if (meta->base.type == META_IMPLEMENTS) {
+                meta_implements_constant *impl = (meta_implements_constant *)meta;
+                string_constant *cls = rxvm_link_string(mod, impl->symbol);
+                string_constant *ifc = rxvm_link_string(mod, impl->interface_symbol);
+                if (cls && ifc &&
+                    rxvm_link_name_equals(cls->string, cls->string_len,
+                                          class_name, class_length, 0) &&
+                    rxvm_link_extends_transitively(context, index,
+                                                   ifc->string, ifc->string_len,
+                                                   target_iface, target_iface_len, 0)) {
+                    return 1;
+                }
+            }
+            meta_index = meta->next;
+        }
+    }
+    return 0;
+}
+
+int rxvm_link_index_class_implements(rxvm_context *context,
+                                     const rxvm_link_index *index,
+                                     const char *class_name,
+                                     size_t class_name_length,
+                                     const char *interface_name,
+                                     size_t interface_name_length) {
+    const char *cur = class_name;
+    size_t cur_len = class_name_length;
+    int depth = 0;
+
+    if (!context || !class_name || !interface_name) return 0;
+    while (cur && cur_len > 0 && depth++ < 64) {
+        if (rxvm_link_class_implements_any_extending(context, index, cur, cur_len,
+                                                     interface_name, interface_name_length)) {
+            return 1;
+        }
+        const char *parent = 0;
+        size_t parent_len = 0;
+        if (!rxvm_link_index_parent_type(context, index, cur, cur_len, &parent, &parent_len)) {
+            break;
+        }
+        cur = parent;
+        cur_len = parent_len;
+    }
+    return 0;
+}
+
+int rxvm_link_index_type_is_subtype(rxvm_context *context,
+                                    const rxvm_link_index *index,
+                                    const char *actual_name,
+                                    size_t actual_length,
+                                    const char *target_name,
+                                    size_t target_length) {
+    if (!context || !actual_name || !target_name) return 0;
+    if (rxvm_link_extends_transitively(context, index, actual_name, actual_length,
+                                       target_name, target_length, 0)) {
+        return 1;
+    }
+    return rxvm_link_index_class_implements(context, index, actual_name, actual_length,
+                                            target_name, target_length);
 }
 
 void rxvm_link_member_cursor_init(rxvm_link_member_cursor *cursor,

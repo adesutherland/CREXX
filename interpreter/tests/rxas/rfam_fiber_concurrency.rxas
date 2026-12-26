@@ -1,0 +1,167 @@
+/* RFAM-AC-04: Cooperative intra-context rxfiber regression suite
+ * (FIBERFORK REPLY RRIR & SPAWN RRPR, FIBERPARK wake_tag + CLOCK timeout,
+ * FIBERYIELD wake + FIFO rotation, rxforge AOT park unwind, and catchable deadlock). */
+
+.globals=2
+
+main() .locals=12 .expose=global.main
+   ieq r0,a0,0
+   brt mode_reply_spawn,r0
+   getattrs r0,a1
+   ieq r0,r0,0
+   brt mode_reply_spawn,r0
+   attrgets r2,1,a1
+   seq r1,r2,"reply_and_spawn"
+   brt mode_reply_spawn,r1
+   seq r1,r2,"timed_park"
+   brt mode_timed_park,r1
+   seq r1,r2,"deadlock_catch"
+   brt mode_deadlock_catch,r1
+   seq r1,r2,"c_pin_park"
+   brt mode_c_pin_park,r1
+
+   say "UNKNOWN_FIBER_MODE"
+   ret 3
+
+mode_reply_spawn:
+   load g0,""
+   load g1,""
+
+   /* Call reply_worker("alpha"): returns early via FIBERFORK REPLY (mode=0, parent first) */
+   load r1,1
+   load r2,"alpha"
+   setflags r2,768
+   call r3,reply_worker(),r1
+
+   /* Immediately overwrite caller arg slot r2 to prove REPLY cloned child's a1! */
+   load r2,"CLOBBERED_BY_PARENT"
+   concat g0,g0,"P1:"
+
+   /* Spawn async worker procedure via FIBERFORK RRPR */
+   load r4,"S"
+   fiberfork r5,r6,spawned_worker(),r4
+   ieq r7,r5,0
+   brf fail_spawn,r7
+
+   /* Yield with wake_tag=0 -> FIFO runs reply_worker (parks on tag 42), then spawned_worker */
+   load r8,0
+   fiberyield r5,r8
+
+   /* Now reply_worker is parked on tag 42; wake tag 42 and yield! */
+   load r8,42
+   fiberyield r5,r8
+
+   /* Drain remaining runnable slices */
+   load r8,0
+   fiberyield r5,r8
+   fiberyield r5,r8
+
+   concat r9,"RFAM_FIBER_OK|reply=",r3
+   concat r9,r9,"|child_arg="
+   append r9,g1
+   concat r9,r9,"|order="
+   append r9,g0
+   say r9
+   ret 0
+
+fail_spawn:
+   say "FAIL_SPAWN"
+   ret 1
+
+mode_timed_park:
+   /* Mask 2048 = 1 << (RXSIGNAL_NOT_IMPLEMENTED(12) - 1) for CLOCK-less rxlean */
+   sigpushm 2048
+   sigcatchm no_clock_degraded,r4,2048
+   load r2,99
+   load r3,2000
+   fiberpark r1,r2,r3
+   sigpopm 2048
+   ieq r5,r1,1
+   brf fail_timed,r5
+   say "RFAM_TIMED_PARK_OK|mode=clock|stat=1"
+   ret 0
+
+no_clock_degraded:
+   sigpopm 2048
+   say "RFAM_TIMED_PARK_OK|mode=noclock_degraded"
+   ret 0
+
+fail_timed:
+   say "FAIL_TIMED_PARK"
+   itos r1
+   say r1
+   ret 2
+
+mode_deadlock_catch:
+   /* Spawn one peer that parks on tag 501, then park main on tag 502 with 0 timers */
+   load r4,501
+   fiberfork r1,r2,deadlock_peer(),r4
+   load r3,0
+   fiberyield r1,r3
+
+   /* Mask 2 = 1 << (RXSIGNAL_FAILURE(2) - 1) */
+   sigpushm 2
+   sigcatchm caught_deadlock,r5,2
+   load r2,502
+   load r3,0
+   fiberpark r1,r2,r3
+   say "FAIL_DEADLOCK_NOT_RAISED"
+   ret 4
+
+caught_deadlock:
+   sigpopm 2
+   /* Wake parked peer on 501 so all fibers terminate cleanly */
+   load r2,501
+   fiberyield r1,r2
+   say "RFAM_DEADLOCK_CAUGHT_OK"
+   ret 0
+
+mode_c_pin_park:
+   load r1,0
+   call r2,c_pinned_park_entry(),r1
+   ret r2
+
+/* Detached REPLY worker: returns "ACK:"||a1 to parent, then parks inside a
+ * nested helper call (exercising rxforge AOT deopt unwind on FIBERPARK!). */
+reply_worker() .locals=6
+   concat r1,"ACK:",a1
+   fiberfork r2,r3,0,r1
+   concat g0,g0,"R1:"
+   load r4,1
+   load r5,42
+   setflags r5,768
+   call r2,nested_park_helper(),r4
+   scopy g1,a1
+   concat g0,g0,"R2"
+   ret 0
+
+nested_park_helper() .locals=5
+   icopy r2,a1
+   load r3,0
+   fiberpark r1,r2,r3
+   concat g0,g0,"W1:"
+   ret r1
+
+/* Async SPAWN target retained via RRPR procedure operand under rxlink --gc-procs & rxforge -s */
+spawned_worker() .locals=5 .expose=rfam_fiber.spawned_worker
+   .meta "rfam_fiber.spawned_worker"="b" ".int" spawned_worker() "tag=.string"
+   append g0,a1
+   concat g0,g0,"1:"
+   load r2,0
+   fiberyield r1,r2
+   append g0,a1
+   concat g0,g0,"2:"
+   ret 0
+
+deadlock_peer() .locals=4
+   icopy r2,a1
+   load r3,0
+   fiberpark r1,r2,r3
+   ret 0
+
+c_pinned_park_entry() .locals=4 .expose=rfam_fiber.c_pinned_park_entry
+   .meta "rfam_fiber.c_pinned_park_entry"="b" ".int" c_pinned_park_entry() ""
+   load r2,88
+   load r3,0
+   fiberpark r1,r2,r3
+   ret r1

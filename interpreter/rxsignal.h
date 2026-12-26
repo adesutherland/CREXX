@@ -90,7 +90,10 @@ typedef char crexx_signal_mask_must_fit_sig_atomic_t[
 #define RXSIGNAL_INLINE static
 #endif
 
-/* Valid signal codes 1..31 occupy the non-sign bits 0..30. */
+/* Valid signal codes 1..31 occupy the non-sign bits 0..30.
+ * Bit 31 (RXVM_ATTN_CHECKPOINT) is the merged 1-bit clause-checkpoint attention flag. */
+#define RXVM_ATTN_CHECKPOINT ((sig_atomic_t)0x80000000u)
+
 RXSIGNAL_INLINE sig_atomic_t rxsignal_mask(int signal_code) {
     if (signal_code <= RXSIGNAL_NONE || signal_code >= RXSIGNAL_MAX) return 0;
     return (sig_atomic_t)((sig_atomic_t)1 << (signal_code - 1));

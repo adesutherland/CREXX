@@ -576,6 +576,207 @@ static int remember_provider(const rx_provider_binding *binding, void *data) {
     return 1;
 }
 
+static const char *skip_json_ws(const char *p) {
+    while (p && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) ++p;
+    return p;
+}
+
+static const char *parse_json_string_alloc(const char *p, char **out_str) {
+    const char *start;
+    size_t cap, len = 0u;
+    char *buf;
+    if (out_str) *out_str = NULL;
+    p = skip_json_ws(p);
+    if (!p || *p != '"') return NULL;
+    start = ++p;
+    while (*p && *p != '"') {
+        if (*p == '\\' && p[1]) p += 2;
+        else ++p;
+    }
+    if (*p != '"') return NULL;
+    cap = (size_t)(p - start) + 1u;
+    buf = (char *)malloc(cap);
+    if (!buf) RX_PANIC_OOM("rxforge json string", cap, start);
+    p = start;
+    while (*p && *p != '"') {
+        if (*p == '\\' && p[1]) {
+            ++p;
+            switch (*p) {
+                case 'n': buf[len++] = '\n'; break;
+                case 'r': buf[len++] = '\r'; break;
+                case 't': buf[len++] = '\t'; break;
+                default:  buf[len++] = *p;   break;
+            }
+            ++p;
+        } else {
+            buf[len++] = *p++;
+        }
+    }
+    buf[len] = '\0';
+    if (out_str) *out_str = buf;
+    else free(buf);
+    return p + 1;
+}
+
+static const char *find_json_top_array(const char *json, const char *field_name) {
+    const char *p = skip_json_ws(json);
+    int depth = 0;
+    if (!p || *p != '{') return NULL;
+    while (*p) {
+        if (*p == '"') {
+            char *key = NULL;
+            const char *after = parse_json_string_alloc(p, depth == 1 ? &key : NULL);
+            if (!after) { free(key); return NULL; }
+            p = skip_json_ws(after);
+            if (depth == 1 && *p == ':') {
+                const char *val = skip_json_ws(p + 1);
+                if (key && strcmp(key, field_name) == 0) {
+                    free(key);
+                    return (*val == '[') ? (val + 1) : NULL;
+                }
+                free(key);
+                p = val;
+                continue;
+            }
+            free(key);
+            continue;
+        }
+        if (*p == '{' || *p == '[') ++depth;
+        else if (*p == '}' || *p == ']') --depth;
+        ++p;
+    }
+    return NULL;
+}
+
+static void append_native_provider_manifest_deps(const char *archive_path,
+                                                 const char *provider_id,
+                                                 int is_msvc,
+                                                 str_list *out_force_args) {
+    char *dir = file_dir(archive_path);
+    char manifest_path[MAXFILEPATH * 2];
+    FILE *fp;
+    long fsize;
+    char *json;
+    const char *arr;
+    int has_runtime_or_link_files = 0;
+
+    if (!dir || !provider_id) { free(dir); return; }
+    snprintf(manifest_path, sizeof(manifest_path), "%s/%s.native.json", dir, provider_id);
+    fp = fopen(manifest_path, "rb");
+    if (!fp) { free(dir); return; }
+    if (fseek(fp, 0, SEEK_END) != 0 || (fsize = ftell(fp)) <= 0 || fsize > 4L * 1024L * 1024L ||
+        fseek(fp, 0, SEEK_SET) != 0) {
+        fclose(fp);
+        free(dir);
+        return;
+    }
+    json = (char *)malloc((size_t)fsize + 1u);
+    if (!json) RX_PANIC_OOM("rxforge native.json", (size_t)fsize + 1u, manifest_path);
+    if (fread(json, 1u, (size_t)fsize, fp) != (size_t)fsize) {
+        free(json);
+        fclose(fp);
+        free(dir);
+        return;
+    }
+    json[fsize] = '\0';
+    fclose(fp);
+
+    arr = find_json_top_array(json, "link_libraries");
+    if (arr) {
+        const char *p = skip_json_ws(arr);
+        while (p && *p && *p != ']') {
+            p = skip_json_ws(p);
+            if (*p == '{') {
+                ++p;
+                while (*p && *p != '}') {
+                    if (*p == '"') {
+                        char *k = NULL;
+                        p = parse_json_string_alloc(p, &k);
+                        if (!p) { free(k); break; }
+                        p = skip_json_ws(p);
+                        if (*p == ':') {
+                            p = skip_json_ws(p + 1);
+                            if (k && strcmp(k, "path") == 0 && *p == '"') {
+                                char *rel = NULL;
+                                p = parse_json_string_alloc(p, &rel);
+                                if (rel && *rel && !strchr(rel, '/') && !strchr(rel, '\\') &&
+                                    strcmp(rel, ".") != 0 && strcmp(rel, "..") != 0) {
+                                    char *full = join_path2(dir, rel);
+                                    str_list_push_unique(out_force_args, full);
+                                    free(full);
+                                    has_runtime_or_link_files = 1;
+                                }
+                                free(rel);
+                                free(k);
+                                continue;
+                            }
+                        }
+                        free(k);
+                    } else {
+                        ++p;
+                    }
+                }
+                if (*p == '}') ++p;
+            } else {
+                ++p;
+            }
+            p = skip_json_ws(p);
+            if (p && *p == ',') p = skip_json_ws(p + 1);
+        }
+    }
+
+    arr = find_json_top_array(json, "runtime_files");
+    if (arr) {
+        const char *p = skip_json_ws(arr);
+        if (p && *p && *p != ']') has_runtime_or_link_files = 1;
+    }
+
+    arr = find_json_top_array(json, "system_libs");
+    if (arr) {
+        const char *p = skip_json_ws(arr);
+        while (p && *p && *p != ']') {
+            char *entry = NULL;
+            if (*p != '"') break;
+            p = parse_json_string_alloc(p, &entry);
+            if (entry && *entry) {
+                if (!is_msvc && strncmp(entry, "-framework ", 11u) == 0 && entry[11] != '\0') {
+                    size_t n = strlen("-Wl,-framework,") + strlen(entry + 11u) + 1u;
+                    char *flag = (char *)malloc(n);
+                    if (!flag) RX_PANIC_OOM("rxforge framework flag", n, entry);
+                    snprintf(flag, n, "-Wl,-framework,%s", entry + 11u);
+                    str_list_push_unique(out_force_args, flag);
+                    free(flag);
+                } else if (!is_msvc && strncmp(entry, "-weak_framework ", 16u) == 0 && entry[16] != '\0') {
+                    size_t n = strlen("-Wl,-weak_framework,") + strlen(entry + 16u) + 1u;
+                    char *flag = (char *)malloc(n);
+                    if (!flag) RX_PANIC_OOM("rxforge weak_framework flag", n, entry);
+                    snprintf(flag, n, "-Wl,-weak_framework,%s", entry + 16u);
+                    str_list_push_unique(out_force_args, flag);
+                    free(flag);
+                } else {
+                    str_list_push_unique(out_force_args, entry);
+                }
+            }
+            free(entry);
+            p = skip_json_ws(p);
+            if (p && *p == ',') p = skip_json_ws(p + 1);
+        }
+    }
+
+#ifndef _WIN32
+    if (!is_msvc && has_runtime_or_link_files) {
+# ifdef __APPLE__
+        str_list_push_unique(out_force_args, "-Wl,-rpath,@loader_path");
+# else
+        str_list_push_unique(out_force_args, "-Wl,-rpath,$ORIGIN");
+# endif
+    }
+#endif
+
+    free(json);
+    free(dir);
+}
+
 static int collect_static_providers(const rxvm_context *ctx,
                                     const char *sdk_bin,
                                     const char *provider_search,
@@ -632,6 +833,9 @@ static int collect_static_providers(const rxvm_context *ctx,
                 goto done;
             }
             append_force_load_archive(out_force_args, arc, is_msvc, wasm_dirs != NULL);
+            if (!wasm_dirs) {
+                append_native_provider_manifest_deps(arc, id, is_msvc, out_force_args);
+            }
             free(arc);
         }
     }

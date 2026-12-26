@@ -1,0 +1,187 @@
+/* RFAM-AC-02: RXG8 single class inheritance (Base -> Mid -> Leaf) and
+ * DAG interface extension (NamedIf + MetricIf -> RichIf) regression witness. */
+
+.meta "rfam.named_if"="b" ".unknown" .interface
+.meta "rfam.named_if"="method" "tag" ".string" "" .member
+
+.meta "rfam.metric_if"="b" ".unknown" .interface
+.meta "rfam.metric_if"="method" "score" ".int" "bias=.int" .member
+
+.meta "rfam.rich_if"="b" ".unknown" .interface
+.meta "rfam.rich_if"="rfam.named_if" .extends
+.meta "rfam.rich_if"="rfam.metric_if" .extends
+.meta "rfam.rich_if"="method" "leaf_label" ".string" "" .member
+
+.meta "rfam.base"="b" ".unknown" .class
+.meta "rfam.base"="rfam.rich_if" .implements
+.meta "rfam.base._seed"="b" ".int" .attr 1
+
+.meta "rfam.mid"="b" ".unknown" .class
+.meta "rfam.mid"="rfam.base" .extends
+
+.meta "rfam.leaf"="b" ".unknown" .class
+.meta "rfam.leaf"="rfam.mid" .extends
+
+.meta "rfam.unused_sib"="b" ".unknown" .class
+.meta "rfam.unused_sib"="rfam.base" .extends
+
+.globals=0
+
+main() .locals=12 .expose=global.main
+   load r1,1
+   load r2,5
+   setflags r2,768
+   call r0,§rfam.leaf.§factory(),r1
+
+   /* Transitive ISTYPE & CHECKTYPE across 2-hop class and 2-parent interface DAG */
+   istype r3,r0,"rfam.leaf"
+   ieq r4,r3,1
+   brf fail_type_leaf,r4
+
+   istype r3,r0,"rfam.mid"
+   ieq r4,r3,1
+   brf fail_type_mid,r4
+
+   istype r3,r0,"rfam.base"
+   ieq r4,r3,1
+   brf fail_type_base,r4
+
+   istype r3,r0,".rfam..rich_if"
+   ieq r4,r3,1
+   brf fail_type_rich,r4
+
+   istype r3,r0,".rfam..named_if"
+   ieq r4,r3,1
+   brf fail_type_named,r4
+
+   istype r3,r0,".rfam..metric_if"
+   ieq r4,r3,1
+   brf fail_type_metric,r4
+
+   istype r3,r0,"rfam.unused_sib"
+   ieq r4,r3,0
+   brf fail_type_unused,r4
+
+   checktype r0,"rfam.base"
+   checktype r0,".rfam..named_if"
+   checktype r0,".rfam..metric_if"
+
+   /* Hot polymorphic dispatch loop exercising inherited root, mid override, and leaf override */
+   load r8,6
+   load r9,0
+dispatch_loop:
+   /* 1. Inherited 2 hops from rfam.base */
+   load r1,1
+   link r2,r0
+   setflags r2,256
+   resolvemethod r5,r2,"rxsig1|tag|.string|"
+   dcall r5,r5,r1
+   unlink r2
+
+   /* 2. Inherited 1 hop from rfam.mid (overriding rfam.base.score) */
+   load r1,2
+   link r2,r0
+   setflags r2,256
+   load r3,7
+   setflags r3,768
+   resolvemethod r6,r2,"rxsig1|score|.int|bias=.int"
+   dcall r6,r6,r1
+   unlink r2
+   iadd r9,r9,r6
+
+   /* 3. Overridden directly on rfam.leaf */
+   load r1,1
+   link r2,r0
+   setflags r2,256
+   resolvemethod r7,r2,"rxsig1|leaf_label|.string|"
+   dcall r7,r7,r1
+   unlink r2
+
+   bct dispatch_loop,r8
+
+   seq r4,r5,"base-tag"
+   brf fail_tag,r4
+   /* 6 * (100 + 5 + 7) = 6 * 112 = 672 */
+   ieq r4,r9,672
+   brf fail_score,r4
+   seq r4,r7,"leaf-ok"
+   brf fail_leaf,r4
+
+   say "RFAM_EXTENDS_OK|base-tag|672|leaf-ok"
+   ret 0
+
+fail_type_leaf:
+   say "FAIL_ISTYPE_LEAF"
+   ret 1
+fail_type_mid:
+   say "FAIL_ISTYPE_MID"
+   ret 2
+fail_type_base:
+   say "FAIL_ISTYPE_BASE"
+   ret 3
+fail_type_rich:
+   say "FAIL_ISTYPE_RICH"
+   ret 4
+fail_type_named:
+   say "FAIL_ISTYPE_NAMED"
+   ret 5
+fail_type_metric:
+   say "FAIL_ISTYPE_METRIC"
+   ret 6
+fail_type_unused:
+   say "FAIL_ISTYPE_UNUSED"
+   ret 7
+fail_tag:
+   say "FAIL_TAG"
+   say r5
+   ret 8
+fail_score:
+   say "FAIL_SCORE"
+   itos r9
+   say r9
+   ret 9
+fail_leaf:
+   say "FAIL_LEAF"
+   say r7
+   ret 10
+
+§rfam.leaf.§factory() .locals=3
+   .meta "rfam.leaf.§factory"="b" ".leaf" §rfam.leaf.§factory() "seed=.int"
+   setattrs r1,2
+   objtype r1,"rfam.leaf"
+   attrseti r1,1,a1
+   ret r1
+
+§rfam.base.tag() .locals=2
+   .meta "rfam.base.tag"="b" ".string" §rfam.base.tag() ""
+   ret "base-tag"
+
+§rfam.base.score() .locals=3
+   .meta "rfam.base.score"="b" ".int" §rfam.base.score() "bias=.int"
+   attrgeti r1,1,a1
+   iadd r1,r1,10
+   iadd r1,r1,a2
+   ret r1
+
+§rfam.base.leaf_label() .locals=2
+   .meta "rfam.base.leaf_label"="b" ".string" §rfam.base.leaf_label() ""
+   ret "base-leaf"
+
+§rfam.mid.score() .locals=3
+   .meta "rfam.mid.score"="b" ".int" §rfam.mid.score() "bias=.int"
+   attrgeti r1,1,a1
+   iadd r1,r1,100
+   iadd r1,r1,a2
+   ret r1
+
+§rfam.leaf.leaf_label() .locals=2
+   .meta "rfam.leaf.leaf_label"="b" ".string" §rfam.leaf.leaf_label() ""
+   ret "leaf-ok"
+
+/* Unreachable sibling override: rxforge -s must strip this body cleanly */
+§rfam.unused_sib.score() .locals=4
+   .meta "rfam.unused_sib.score"="b" ".int" §rfam.unused_sib.score() "bias=.int"
+   load r1,"UNREACHABLE_STRIPPED_SIBLING_LITERAL_PAYLOAD"
+   load r2,9999
+   iadd r2,r2,a2
+   ret r2

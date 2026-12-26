@@ -106,6 +106,12 @@ static const expected_row examples[] = {
     {"rxfs", "rxfs.isfile", ".int", "path=.string", 1u, RX_CORE_BINDING_EXTERNAL},
     {"rxinvoke", "rxinvoke.prepare", ".rxinvoke..invocation",
      "binding=.rxinvoke..binding,cells=.rxinvoke..scalar[*],presence=.int[*],extent=.int,bytebudget=.int",
+     1u, RX_CORE_BINDING_MANDATORY},
+    {"rxroots", "_rxroots.collect_handles", ".int", "expose out=.binary",
+     1u, RX_CORE_BINDING_MANDATORY},
+    {"rxcheckpoint", "_rxcheckpoint.arm", ".int", "symbol=.string",
+     1u, RX_CORE_BINDING_MANDATORY},
+    {"rxcheckpoint", "_rxcheckpoint.pending", ".int", "",
      1u, RX_CORE_BINDING_MANDATORY}
 };
 

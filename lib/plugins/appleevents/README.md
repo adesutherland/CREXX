@@ -51,11 +51,13 @@ export PATH="$PWD/build/stage/bin:$PATH"
 ```
 
 With the installed tools on PATH, run a program in your working directory
-or package it as a native executable.
+or package it as a native or forged executable.
 
 ```sh
 crexx -l rxappleevents_address program.crexx
 crexx -native -l rxappleevents_address program.crexx
+./program
+crexx --forge -l rxappleevents_address program.crexx
 ./program
 ```
 
@@ -69,11 +71,11 @@ headers and this checkout's RXPA headers. From `lib/plugins/appleevents` run
 cmake -S . -B build
 cmake --build build -j4
 ctest --test-dir build --output-on-failure
-./run.sh tests/smoke.crexx
-AE_NATIVE=1 ./run.sh tests/smoke.crexx
 ```
 
-The standalone runner uses `build/run` as its working directory. Set
+The pure-Rexx test harness (`tests/run.crexx`) supports interpreted (`AE_NATIVE=0`),
+`rxcpack` native (`AE_NATIVE=1`), and `rxforge` AOT (`AE_NATIVE=2`) execution
+using `providers/rxappleevents.native.json` declarative framework metadata. Set
 `AE_WORK` to an absolute, separate scratch directory for a concurrent run.
 
 ## Query and create presentations
@@ -137,11 +139,20 @@ chosen theme provides title and body placeholders.
   It does not bound arbitrary script execution. A timeout leaves the
   outcome uncertain. The provider never retries a mutation.
 
-AppleScript failures retain their signed codes, including -1743 for
-Automation denial and -1712 for timeout. Local errors use -30001 for
-control operations, -30002 for bindings or invalid input, -30003 for
-unsupported replies, -30004 for an unspecified script error, -30005 for
-off-main execution and -30006 for target or batch lookup.
+AppleScript failures retain their signed codes, including -128 for user
+cancellation, -1708 for an unhandled event, -1712 for timeout, -1728 for
+an object not found, and -1743 for Automation denial. Local errors use
+-30001 for control operations, -30002 for bindings or invalid input,
+-30003 for unsupported replies, -30004 for an unspecified script error,
+-30005 for off-main execution, and -30006 for target or batch lookup.
+The provider advertises `RXPA_PROCEDURE_CAP_SESSION_AFFINE | RXPA_PROCEDURE_CAP_MAIN_THREAD`
+so worker-thread VM contexts fail fast (or dispatch through an embedder
+main-thread executor) before invoking `NSAppleScript`. In `ADDRESS`
+responses, application/script execution errors (`-128`, `-1708`, `-1728`,
+`-30003`, `-30004`, and AppleScript compile/runtime codes) raise the
+`"ERROR"` condition, while control, binding, thread-affinity, target-lookup,
+permission, and transport failures (`-1712`, `-1743`, `-30001`, `-30002`,
+`-30005`, `-30006`) raise `"FAILURE"`.
 
 ## Verification and permissions
 

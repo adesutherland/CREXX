@@ -113,6 +113,11 @@ typedef int (*rxvm_executor_output_writer)(
         size_t length,
         void *userdata);
 
+typedef int (*rxvm_executor_main_thread_fn)(
+        void (*work)(void *),
+        void *work_userdata,
+        void *userdata);
+
 /* Start workers in an existing runtime and attach them to its already sealed
  * immutable program generation. PROVIDER_LOCATION is copied before workers
  * start; each worker resolves the generation's declared providers through that
@@ -132,6 +137,18 @@ rxvm_executor *rxvm_executor_create_attached_with_output(
         const char *provider_location,
         rxvm_executor_output_writer output_writer,
         void *output_userdata,
+        size_t worker_count,
+        size_t queue_capacity,
+        rxvm_executor_result *result_out);
+
+rxvm_executor *rxvm_executor_create_attached_with_callbacks(
+        struct rxvm_runtime *runtime,
+        const struct rxvm_program_generation *generation,
+        const char *provider_location,
+        rxvm_executor_output_writer output_writer,
+        void *output_userdata,
+        rxvm_executor_main_thread_fn main_thread_executor,
+        void *main_thread_userdata,
         size_t worker_count,
         size_t queue_capacity,
         rxvm_executor_result *result_out);

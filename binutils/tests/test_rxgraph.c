@@ -800,5 +800,219 @@ int main(void) {
         free(error);
         rx_graph_release(&graph);
     }
+
+    /* Multi-base INHERITS_CLASS rejection (out-degree > 1) */
+    builder = rx_graph_builder_create();
+    ok &= require(builder != 0, "create multi-base rejection builder");
+    if (builder) {
+        RxGraphId sub = rx_graph_builder_add_type(builder, "graph_test.multi_sub", RX_GRAPH_TYPE_CLASS, 0u);
+        RxGraphId b1 = rx_graph_builder_add_type(builder, "graph_test.base1", RX_GRAPH_TYPE_CLASS, 0u);
+        RxGraphId b2 = rx_graph_builder_add_type(builder, "graph_test.base2", RX_GRAPH_TYPE_CLASS, 0u);
+        ok &= require(rx_graph_builder_add_edge(builder, sub, b1, RX_GRAPH_REL_INHERITS_CLASS, 0u, 0u) &&
+                      rx_graph_builder_add_edge(builder, sub, b2, RX_GRAPH_REL_INHERITS_CLASS, 0u, 1u),
+                      "build multi-base fixture");
+        graph = rx_graph_builder_finish(builder);
+        error = 0;
+        ok &= require(graph && !rx_graph_validate(graph, &error) && error &&
+                      strstr(error, "multiple"),
+                      "reject multiple class inheritance");
+        free(error);
+        rx_graph_release(&graph);
+    }
+
+    /* EXTENDS_INTERFACE cycle rejection */
+    builder = rx_graph_builder_create();
+    ok &= require(builder != 0, "create interface-cycle builder");
+    if (builder) {
+        RxGraphId i1 = rx_graph_builder_add_type(builder, "graph_test.if1", RX_GRAPH_TYPE_INTERFACE, 0u);
+        RxGraphId i2 = rx_graph_builder_add_type(builder, "graph_test.if2", RX_GRAPH_TYPE_INTERFACE, 0u);
+        ok &= require(rx_graph_builder_add_edge(builder, i1, i2, RX_GRAPH_REL_EXTENDS_INTERFACE, 0u, 0u) &&
+                      rx_graph_builder_add_edge(builder, i2, i1, RX_GRAPH_REL_EXTENDS_INTERFACE, 0u, 1u),
+                      "build cyclic interface extension fixture");
+        graph = rx_graph_builder_finish(builder);
+        error = 0;
+        ok &= require(graph && !rx_graph_validate(graph, &error) && error &&
+                      strstr(error, "cycle"),
+                      "report interface extension cycle");
+        free(error);
+        rx_graph_release(&graph);
+    }
+
+    /* 3-stage transitive EXTENDS_INTERFACE + IMPLEMENTS + INHERITS_CLASS via META_EXTENDS & declaring owner preservation */
+    {
+        enum { pool_cap = 32768 };
+        unsigned char *pool = (unsigned char *)calloc(1u, pool_cap);
+        ok &= require(pool != 0, "allocate META_EXTENDS test pool");
+        if (pool) {
+            size_t used = 0u;
+            int mhead = -1, mtail = -1, phead = -1, ptail = -1;
+            #define ALIGN8(n) (((n) + 7u) & ~(size_t)7u)
+            #define ADD_STR(txt) ({ \
+                size_t len__ = strlen(txt); \
+                size_t sz__ = ALIGN8(offsetof(string_constant, string) + len__ + 1u); \
+                size_t off__ = used; \
+                string_constant *s__ = (string_constant *)(pool + off__); \
+                s__->base.size_in_pool = sz__; s__->base.type = STRING_CONST; \
+                s__->string_len = len__; memcpy(s__->string, (txt), len__ + 1u); \
+                used += sz__; off__; })
+            #define ADD_PROC(nm, start_pc) ({ \
+                size_t len__ = strlen(nm); \
+                size_t sz__ = ALIGN8(offsetof(proc_constant, name) + len__ + 1u); \
+                size_t off__ = used; \
+                proc_constant *p__ = (proc_constant *)(pool + off__); \
+                p__->base.size_in_pool = sz__; p__->base.type = PROC_CONST; \
+                p__->locals = 2; p__->start = (start_pc); p__->exposed = -1; p__->next = -1; \
+                if (ptail < 0) phead = (int)off__; \
+                else ((proc_constant *)(pool + ptail))->next = (int)off__; \
+                ptail = (int)off__; \
+                memcpy(p__->name, (nm), len__ + 1u); \
+                used += sz__; off__; })
+            #define LINK_META(rec_ptr, off_val, kind_val, sz_val) do { \
+                (rec_ptr)->base.base.size_in_pool = (sz_val); \
+                (rec_ptr)->base.base.type = (kind_val); \
+                (rec_ptr)->base.prev = mtail; (rec_ptr)->base.next = -1; \
+                if (mtail < 0) mhead = (int)(off_val); \
+                else ((meta_entry *)(pool + mtail))->next = (int)(off_val); \
+                mtail = (int)(off_val); } while (0)
+
+            size_t s_opt = ADD_STR("b");
+            size_t s_unk = ADD_STR(".unknown");
+            size_t s_int = ADD_STR(".int");
+            size_t s_empty = ADD_STR("");
+            size_t s_method = ADD_STR("method");
+            size_t s_fmethod = ADD_STR("final method");
+            size_t s_base_if = ADD_STR("graph_test.base_if");
+            size_t s_sub_if = ADD_STR("graph_test.sub_if");
+            size_t s_base_cls = ADD_STR("graph_test.base_cls");
+            size_t s_mid_cls = ADD_STR("graph_test.mid_cls");
+            size_t s_leaf_cls = ADD_STR("graph_test.leaf_cls");
+            size_t s_defm = ADD_STR("defm");
+            size_t s_basem = ADD_STR("basem");
+            size_t s_overm = ADD_STR("overm");
+
+            size_t p_def = ADD_PROC("graph_test.base_if.defm", 0u);
+            size_t p_base = ADD_PROC("graph_test.base_cls.basem", 4u);
+            size_t p_over_b = ADD_PROC("graph_test.base_cls.overm", 8u);
+            size_t p_over_m = ADD_PROC("graph_test.mid_cls.overm", 12u);
+
+            size_t s_fn_def = ADD_STR("graph_test.base_if.defm");
+            size_t s_fn_base = ADD_STR("graph_test.base_cls.basem");
+            size_t s_fn_over_b = ADD_STR("graph_test.base_cls.overm");
+            size_t s_fn_over_m = ADD_STR("graph_test.mid_cls.overm");
+
+            #define EMIT_IFACE(sym_off) do { \
+                size_t o__ = used; meta_interface_constant *r__ = (meta_interface_constant *)(pool + o__); \
+                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_INTERFACE, ALIGN8(sizeof(*r__))); \
+                r__->symbol = (sym_off); r__->option = s_opt; r__->type = s_unk; } while (0)
+            #define EMIT_CLASS(sym_off) do { \
+                size_t o__ = used; meta_class_constant *r__ = (meta_class_constant *)(pool + o__); \
+                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_CLASS, ALIGN8(sizeof(*r__))); \
+                r__->symbol = (sym_off); r__->option = s_opt; r__->type = s_unk; } while (0)
+            #define EMIT_EXTENDS(sub_off, par_off) do { \
+                size_t o__ = used; meta_extends_constant *r__ = (meta_extends_constant *)(pool + o__); \
+                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_EXTENDS, ALIGN8(sizeof(*r__))); \
+                r__->symbol = (sub_off); r__->parent_symbol = (par_off); } while (0)
+            #define EMIT_IMPL(cls_off, if_off) do { \
+                size_t o__ = used; meta_implements_constant *r__ = (meta_implements_constant *)(pool + o__); \
+                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_IMPLEMENTS, ALIGN8(sizeof(*r__))); \
+                r__->symbol = (cls_off); r__->interface_symbol = (if_off); } while (0)
+            #define EMIT_MEMBER(own_off, k_off, m_off) do { \
+                size_t o__ = used; meta_member_constant *r__ = (meta_member_constant *)(pool + o__); \
+                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_MEMBER, ALIGN8(sizeof(*r__))); \
+                r__->owner = (own_off); r__->kind = (k_off); r__->member = (m_off); r__->type = s_int; r__->args = s_empty; } while (0)
+            #define EMIT_FUNC(sym_off, p_off) do { \
+                size_t o__ = used; meta_func_constant *r__ = (meta_func_constant *)(pool + o__); \
+                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_FUNC, ALIGN8(sizeof(*r__))); \
+                r__->symbol = (sym_off); r__->option = s_opt; r__->type = s_int; r__->func = (p_off); r__->args = s_empty; } while (0)
+
+            EMIT_IFACE(s_base_if);
+            EMIT_IFACE(s_sub_if);
+            EMIT_CLASS(s_base_cls);
+            EMIT_CLASS(s_mid_cls);
+            EMIT_CLASS(s_leaf_cls);
+            EMIT_EXTENDS(s_sub_if, s_base_if);
+            EMIT_IMPL(s_base_cls, s_sub_if);
+            EMIT_EXTENDS(s_mid_cls, s_base_cls);
+            EMIT_EXTENDS(s_leaf_cls, s_mid_cls);
+            EMIT_MEMBER(s_base_if, s_fmethod, s_defm);
+            EMIT_MEMBER(s_base_if, s_method, s_basem);
+            EMIT_MEMBER(s_sub_if, s_method, s_overm);
+            EMIT_MEMBER(s_base_cls, s_method, s_basem);
+            EMIT_MEMBER(s_base_cls, s_method, s_overm);
+            EMIT_MEMBER(s_mid_cls, s_method, s_overm);
+            EMIT_FUNC(s_fn_def, p_def);
+            EMIT_FUNC(s_fn_base, p_base);
+            EMIT_FUNC(s_fn_over_b, p_over_b);
+            EMIT_FUNC(s_fn_over_m, p_over_m);
+
+            bin_code dummy_code[16];
+            memset(dummy_code, 0, sizeof(dummy_code));
+            module_file mf;
+            memset(&mf, 0, sizeof(mf));
+            mf.header.constant_size = used;
+            mf.header.instruction_size = 16u;
+            mf.header.proc_head = phead;
+            mf.header.expose_head = -1;
+            mf.header.meta_head = mhead;
+            mf.name = "graph_test";
+            mf.description = "test";
+            mf.constant = pool;
+            mf.instructions = dummy_code;
+            module_file *mods[1] = { &mf };
+
+            error = 0;
+            graph = rx_graph_build_crexx(mods, 1u, &error);
+            ok &= require(graph != 0 && error == 0, "build 3-stage META_EXTENDS graph");
+            free(error);
+            if (graph) {
+                RxGraphId t_base_if = rx_graph_find_type(graph, "graph_test.base_if");
+                RxGraphId t_sub_if = rx_graph_find_type(graph, "graph_test.sub_if");
+                RxGraphId t_base_cls = rx_graph_find_type(graph, "graph_test.base_cls");
+                RxGraphId t_leaf_cls = rx_graph_find_type(graph, "graph_test.leaf_cls");
+                RxMemberId m_def = rx_graph_find_member(graph, "rxsig1|defm|.int|");
+                RxMemberId m_base = rx_graph_find_member(graph, "rxsig1|basem|.int|");
+                RxMemberId m_over = rx_graph_find_member(graph, "rxsig1|overm|.int|");
+                RxCallableId c_def = rx_graph_find_callable(graph, "graph_test.base_if.defm");
+                RxCallableId c_base = rx_graph_find_callable(graph, "graph_test.base_cls.basem");
+                RxCallableId c_over_b = rx_graph_find_callable(graph, "graph_test.base_cls.overm");
+                RxCallableId c_over_m = rx_graph_find_callable(graph, "graph_test.mid_cls.overm");
+                RxGraphCallableView v_def, v_base;
+                ok &= require(rx_graph_dispatch(graph, t_leaf_cls, m_def) == c_def &&
+                              rx_graph_dispatch(graph, t_leaf_cls, m_base) == c_base &&
+                              rx_graph_dispatch(graph, t_leaf_cls, m_over) == c_over_m &&
+                              rx_graph_dispatch(graph, t_base_cls, m_over) == c_over_b,
+                              "inherit and override dispatches across EXTENDS_INTERFACE, IMPLEMENTS, and INHERITS_CLASS");
+                ok &= require(rx_graph_callable(graph, c_def, &v_def) && v_def.owner_type == t_base_if &&
+                              rx_graph_callable(graph, c_base, &v_base) && v_base.owner_type == t_base_cls,
+                              "preserve declaring owner_type in Table 6 across dispatch inheritance");
+                ok &= require(rx_graph_type_supports(graph, t_leaf_cls, t_base_cls) &&
+                              rx_graph_type_supports(graph, t_leaf_cls, t_sub_if) &&
+                              rx_graph_type_supports(graph, t_leaf_cls, t_base_if) &&
+                              !rx_graph_type_supports(graph, t_base_cls, t_leaf_cls),
+                              "transitive assignability across class and interface hierarchies");
+                rx_graph_release(&graph);
+            }
+
+            /* Negative check: kind mismatch (CLASS .extends INTERFACE) rejected by rx_graph_build_crexx */
+            EMIT_EXTENDS(s_leaf_cls, s_base_if);
+            mf.header.constant_size = used;
+            error = 0;
+            graph = rx_graph_build_crexx(mods, 1u, &error);
+            ok &= require(graph == 0 && error != 0, "reject CLASS extending INTERFACE in META_EXTENDS");
+            free(error);
+
+            #undef EMIT_FUNC
+            #undef EMIT_MEMBER
+            #undef EMIT_IMPL
+            #undef EMIT_EXTENDS
+            #undef EMIT_CLASS
+            #undef EMIT_IFACE
+            #undef LINK_META
+            #undef ADD_PROC
+            #undef ADD_STR
+            #undef ALIGN8
+            free(pool);
+        }
+    }
     return ok ? 0 : 1;
 }

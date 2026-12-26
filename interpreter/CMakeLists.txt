@@ -8,13 +8,17 @@ find_package(Threads REQUIRED)
 
 # Normal product tests exercise the local tools. The focused ASan pair
 # assembles standalone inputs with the donor's installed bootstrap tools.
+set(_qa_compiler rxc)
 set(_qa_assembler rxas)
+set(_qa_linker rxlink)
 set(_qa_disassembler rxdas)
 if(CREXX_QA_RXVM_ONLY)
     if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES OR NOT TARGET crexx-host-rxas)
         message(FATAL_ERROR "RXVM-only QA requires ASan and the ordinary bootstrap")
     endif()
+    crexx_resolve_producer(_qa_compiler rxc)
     crexx_resolve_producer(_qa_assembler rxas)
+    crexx_resolve_producer(_qa_linker rxlink)
     crexx_resolve_producer(_qa_disassembler rxdas)
     set(_qa_forge_options --no-stdlib)
 endif()
@@ -92,6 +96,10 @@ set(RXVM_CORE_OBJECT_SOURCES
         rxvmparse_bindings.h
         rxvminvoke.c
         rxvminvoke.h
+        rxvmroots.c
+        rxvmroots.h
+        rxvmfiber.c
+        rxvmfiber.h
         rxvmhandlerpolicy.h
         rxvmhandlers_core.inc
         rxvmhandlers_control.inc
@@ -684,7 +692,7 @@ if(NOT CREXX_VM_PROFILING)
             rxvmintp.c rxvmparse.c rxvmparse_cursor.c
             rxvmlinkindex.c rxvmmetaindex.c rxvmworker.c rxvmprogram.c
             rxvmactive.c rxvmload.c interrupt_single.c
-            rxvminvoke.c resource_single.c
+            rxvminvoke.c rxvmroots.c rxvmfiber.c resource_single.c
             rxenv.c exitfunc.c rxpacallmethod.c rxpafuncs.c
             rxvml/rxvm_run.c rxvml.c
             rxvmref.c rxpacompat.c rxvmmemory.c
@@ -696,7 +704,7 @@ if(NOT CREXX_VM_PROFILING)
             ../platform/text_codec.c ../platform/oom.c ../platform/rxinteger.c
             ../third_party/avl_tree/avl_tree.c ../rxpa/rxpa.c
             ../binutils/rxbin.c ../binutils/rxbin008.c ../binutils/rxsignature.c
-            ../binutils/rxcore_bindings.c ../binutils/rxcore_parse_decl.c ../binutils/rxcore_invoke_decl.c
+            ../binutils/rxcore_bindings.c ../binutils/rxcore_parse_decl.c ../binutils/rxcore_invoke_decl.c ../binutils/rxcore_roots_decl.c
             ../binutils/rxcontract.c ../binutils/rxsha256.c ../binutils/rxgraph.c)
 
     set(RXLEAN_COMPILE_DEFS
@@ -1390,6 +1398,12 @@ add_test(NAME rxpa_worker_startup_transition
 set_tests_properties(rxpa_worker_startup_transition PROPERTIES
         TIMEOUT 0 LABELS "interpreter;worker;plugins;rxpa;regression")
 crexx_register_test_prep_targets(TESTS rxpa_worker_startup_transition
+        TARGETS test_rxpa_concurrency)
+add_test(NAME rxpa_main_thread_affinity
+        COMMAND test_rxpa_concurrency main-thread)
+set_tests_properties(rxpa_main_thread_affinity PROPERTIES
+        TIMEOUT 0 LABELS "interpreter;worker;plugins;rxpa;regression")
+crexx_register_test_prep_targets(TESTS rxpa_main_thread_affinity
         TARGETS test_rxpa_concurrency)
 set_tests_properties(rxvmmemory_allocator PROPERTIES
         LABELS "interpreter;memory")
@@ -2503,7 +2517,7 @@ crexx_add_tool_command(
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Assembling out-of-range opcode base fixture ...")
 set(_retired_process_opcode_bins)
-foreach(_retired_process_opcode IN ITEMS 530 682)
+foreach(_retired_process_opcode IN ITEMS 546 682)
     set(_retired_process_opcode_bin
             "tests_retired_process_opcode_${_retired_process_opcode}.rxbin")
     add_custom_command(
@@ -2522,7 +2536,7 @@ endforeach()
 add_custom_target(test_retired_process_opcode_bin ALL
         DEPENDS ${_retired_process_opcode_bins})
 add_dependencies(test_retired_process_opcode_bin rxbvm)
-foreach(_retired_process_opcode IN ITEMS 530 682)
+foreach(_retired_process_opcode IN ITEMS 546 682)
     crexx_add_vm_expected_failure_test(
             NAME retired_process_opcode_${_retired_process_opcode}_rxbvm
             RUNNER $<TARGET_FILE:rxbvm>
@@ -3672,6 +3686,46 @@ if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripte
             TARGETS rxas rxlean rxlean_lib library)
     crexx_label_smoke_tests(rxvm_rxlean_graceful_caps
             PREP_TARGETS rxas rxlean rxlean_lib library)
+
+    set(_rfam_jit_backend "")
+    set(_rfam_forge_exe "")
+    set(_rfam_prep_common rxlean rxlean_lib library compiler_exit_bin)
+    if(NOT CREXX_QA_RXVM_ONLY)
+        list(APPEND _rfam_prep_common rxc rxas rxlink)
+    endif()
+    if(_crexx_build_jit_orc)
+        set(_rfam_jit_backend "$<TARGET_FILE:rxvm_jit_orc>")
+        set(_rfam_forge_exe "$<TARGET_FILE:rxforge>")
+        list(APPEND _rfam_prep_common ${_rxforge_test_prep_targets})
+    endif()
+    foreach(_rfam_vm IN ITEMS rxbvm rxtvm)
+        if(TARGET ${_rfam_vm})
+            crexx_add_driver_test(rxvm_rfam_p0_${_rfam_vm} test_rxvm_rfam_p0
+                        $<TARGET_FILE:${_qa_compiler}>
+                        $<TARGET_FILE:${_qa_assembler}>
+                        $<TARGET_FILE:${_qa_linker}>
+                        $<TARGET_FILE:${_rfam_vm}>
+                        "${CMAKE_BINARY_DIR}/bin"
+                        $<TARGET_FILE:rxlean>
+                        "${_rfam_jit_backend}"
+                        "${_rfam_forge_exe}"
+                        "${_rxlean_test_cc}"
+                        $<TARGET_FILE:rxlean_lib>
+                        "${CMAKE_BINARY_DIR}/generated" ${_rxlean_test_flags})
+            if(CREXX_QA_RXVM_ONLY)
+                set_property(TEST rxvm_rfam_p0_${_rfam_vm}
+                        PROPERTY CREXX_RXVM_PREP_TARGETS ${_rfam_vm} rxlean rxlean_lib library compiler_exit_bin)
+            endif()
+            set_tests_properties(rxvm_rfam_p0_${_rfam_vm} PROPERTIES
+                    LABELS "interpreter;rxas;rxlean;rxforge;concurrency;regression"
+                    PASS_REGULAR_EXPRESSION "RXVM_RFAM_P0_PASS"
+                    TIMEOUT 0)
+            crexx_register_test_prep_targets(TESTS rxvm_rfam_p0_${_rfam_vm}
+                    TARGETS ${_rfam_vm} ${_rfam_prep_common})
+            crexx_label_smoke_tests(rxvm_rfam_p0_${_rfam_vm}
+                    PREP_TARGETS ${_rfam_vm} ${_rfam_prep_common})
+        endif()
+    endforeach()
 endif()
 
 # Count real dispatches separately. LLVM execution and VM counters cannot

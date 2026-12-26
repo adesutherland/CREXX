@@ -43,6 +43,8 @@
 #include "rxvmlinkindex.h"
 #include "rxvmmetaindex.h"
 #include "rxvmchannel.h"
+#include "rxvmroots.h"
+#include "rxvmfiber.h"
 #include "jit/rxvm_jit_auto.h"
 #include "rxastree.h"
 #include "rxvmvars.h"
@@ -398,6 +400,7 @@ static int rxinimod_common(rxvm_context *context,
     if (!context || !runtime) return 0;
     rxvm_parse_cursor_init();
     rxvm_invoke_init();
+    rxvm_roots_init();
 #if (defined(CREXX_VM_CLASSIC_PROVIDERS) || defined(CREXX_VM_CLASSIC_FULL_PROVIDERS)) && defined(CREXX_VM_STATIC_ONLY)
     { extern void crexx_cstream_init(void); crexx_cstream_init(); }
 #endif
@@ -481,6 +484,8 @@ static int rxinimod_common(rxvm_context *context,
     context->active.say_exit_bytes = 0;
     context->active.output_writer = 0;
     context->active.output_userdata = 0;
+    context->main_thread_executor = 0;
+    context->main_thread_userdata = 0;
     context->active.pending_interrupts = 0;
     context->active.compatibility_interrupts = 0;
     context->active.external_mailbox_owner = 0;
@@ -505,6 +510,20 @@ static int rxinimod_common(rxvm_context *context,
     memset(context->forge_package_mod_begin, 0, sizeof(context->forge_package_mod_begin));
     memset(context->forge_package_mod_end, 0, sizeof(context->forge_package_mod_end));
     context->snapshot_main_proc = 0;
+    context->fibers = 0;
+    context->c_entry_root_frame = 0;
+    context->checkpoint_proc = 0;
+    context->checkpoint_symbol = 0;
+    context->checkpoint_generation = 0u;
+    context->active_jit_state = 0;
+    context->active_jit_scan_frames = 0;
+    context->auto_subcall_depth = 0u;
+    context->checkpoint_armed = 0u;
+    context->checkpoint_active = 0u;
+    context->heap_handles_ever_used = 0u;
+    context->main_thread_executor = 0;
+    context->main_thread_userdata = 0;
+    context->is_worker_context = 0u;
 
     /* Support 128 modules initially - this grows automatically */
     context->module_buffer_size = 128;
@@ -565,6 +584,9 @@ void rxfremod(rxvm_context *context) {
         abort();
     }
 
+    rxvm_fiber_cleanup_execution(context);
+    rxvm_roots_free_context(context);
+
 #ifndef CREXX_VM_SINGLE_THREADED
     rxvm_channel_context_destroy(context);
 #endif
@@ -584,6 +606,8 @@ void rxfremod(rxvm_context *context) {
     context->active.say_exit_bytes = 0;
     context->active.output_writer = 0;
     context->active.output_userdata = 0;
+    context->main_thread_executor = 0;
+    context->main_thread_userdata = 0;
 
     /* Free Symbol Search Trees */
     DEBUG("Free Symbol Search Trees\n");
@@ -2790,7 +2814,10 @@ static void bind_rxpa_runtime_policy(rxvm_context *context,
                                      rxpa_session_instance *session_instance) {
     runtime->native_capabilities = capabilities;
     if ((capabilities & RXPA_PLUGIN_CAP_PROCESS_REENTRANT) != 0u) {
-        runtime->native_invoker = rxvm_callfunc_direct;
+        runtime->native_invoker =
+                (capabilities & RXPA_PROCEDURE_CAP_MAIN_THREAD) != 0u
+                        ? rxvm_callfunc_direct_main_thread
+                        : rxvm_callfunc_direct;
     } else if ((capabilities & RXPA_PROCEDURE_CAP_SESSION_AFFINE) != 0u &&
                session_instance) {
         rxpa_session_call_binding *binding;
@@ -2809,7 +2836,12 @@ static void bind_rxpa_runtime_policy(rxvm_context *context,
     } else if (!rxpa_compatibility_bind_legacy(
                        &context->rxpa_compatibility,
                        &runtime->native_invoker,
-                       rxvm_callfunc_legacy_direct, rxvm_callfunc)) {
+                       (capabilities & RXPA_PROCEDURE_CAP_MAIN_THREAD) != 0u
+                               ? rxvm_callfunc_legacy_direct_main_thread
+                               : rxvm_callfunc_legacy_direct,
+                       (capabilities & RXPA_PROCEDURE_CAP_MAIN_THREAD) != 0u
+                               ? rxvm_callfunc_main_thread
+                               : rxvm_callfunc)) {
         RX_PANIC_OOM("bind legacy rxpa procedure",
                      sizeof(runtime->native_invoker), runtime->name);
     }
@@ -2909,7 +2941,8 @@ static uint32_t sanitize_manifest_procedure_capabilities(
     }
     capabilities = manifest->procedure_capabilities(procedure_name);
     if ((capabilities & ~RXPA_PROCEDURE_CAP_KNOWN_V2) != 0u ||
-        capabilities == RXPA_PROCEDURE_CAP_KNOWN_V2) {
+        (capabilities & RXPA_PROCEDURE_CAP_MUTUAL_EXCLUSION_MASK) ==
+                RXPA_PROCEDURE_CAP_MUTUAL_EXCLUSION_MASK) {
         return 0u;
     }
     if ((capabilities & RXPA_PROCEDURE_CAP_SESSION_AFFINE) != 0u &&

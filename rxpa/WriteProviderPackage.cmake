@@ -55,16 +55,21 @@ set(system_dependencies "^/System/Library/" "${crexx_windows_system_dll_regex}"
 if(platform STREQUAL "Darwin")
     list(APPEND system_dependencies "^/usr/lib/")
 endif()
-file(GET_RUNTIME_DEPENDENCIES LIBRARIES ${scan_files}
-    DIRECTORIES "${output}" ${runtime_search_directories}
-    RESOLVED_DEPENDENCIES_VAR dependencies
-    UNRESOLVED_DEPENDENCIES_VAR missing
-    CONFLICTING_DEPENDENCIES_PREFIX package_conflicts
-    PRE_EXCLUDE_REGEXES
-        "libclang_rt\\..*" "libasan\\.so.*" "libubsan\\.so.*" "libtsan\\.so.*"
-        "api-ms-.*" "ext-ms-.*" "[Nn][Vv][Cc][Uu][Dd][Aa]\\.dll" "[Vv][Uu][Ll][Kk][Aa][Nn]-1\\.dll"
-        "libcuda\\.so.*" "libvulkan\\.so.*"
-    POST_EXCLUDE_REGEXES ${system_dependencies})
+set(dependencies "")
+set(missing "")
+set(package_conflicts_FILENAMES "")
+if(scan_files)
+    file(GET_RUNTIME_DEPENDENCIES LIBRARIES ${scan_files}
+        DIRECTORIES "${output}" ${runtime_search_directories}
+        RESOLVED_DEPENDENCIES_VAR dependencies
+        UNRESOLVED_DEPENDENCIES_VAR missing
+        CONFLICTING_DEPENDENCIES_PREFIX package_conflicts
+        PRE_EXCLUDE_REGEXES
+            "libclang_rt\\..*" "libasan\\.so.*" "libubsan\\.so.*" "libtsan\\.so.*"
+            "api-ms-.*" "ext-ms-.*" "[Nn][Vv][Cc][Uu][Dd][Aa]\\.dll" "[Vv][Uu][Ll][Kk][Aa][Nn]-1\\.dll"
+            "libcuda\\.so.*" "libvulkan\\.so.*"
+        POST_EXCLUDE_REGEXES ${system_dependencies})
+endif()
 if(missing)
     message(FATAL_ERROR "Unresolved inference package dependencies: ${missing}")
 endif()
@@ -122,4 +127,14 @@ if(backend_files)
 endif()
 string(JOIN "," runtime_json ${runtime_entries})
 string(JOIN "," link_json ${link_entries})
-file(WRITE "${output}/${provider}.native.json" "{${common},\"link_libraries\":[${link_json}],\"runtime_files\":[${runtime_json}]}\n")
+set(system_libs_tail "")
+if(DEFINED system_libs AND system_libs)
+    set(system_lib_entries "")
+    foreach(lib IN LISTS system_libs)
+        json_string(quoted_lib "${lib}")
+        list(APPEND system_lib_entries "${quoted_lib}")
+    endforeach()
+    string(JOIN "," system_libs_json ${system_lib_entries})
+    set(system_libs_tail ",\"system_libs\":[${system_libs_json}]")
+endif()
+file(WRITE "${output}/${provider}.native.json" "{${common},\"link_libraries\":[${link_json}],\"runtime_files\":[${runtime_json}]${system_libs_tail}}\n")

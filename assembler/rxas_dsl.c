@@ -89,6 +89,7 @@ static CB_NodeType map_c_token_to_cb_type(Assembler_Token *t) {
         case KW_ATTR:
         case KW_INTERFACE:
         case KW_IMPLEMENTS:
+        case KW_EXTENDS:
         case KW_MEMBER:
         case KW_LOCALS:
         case KW_TRACEEVENT:
@@ -296,7 +297,7 @@ int rxas_parser_mode_main(int stdio_mode, int port, const char *file_name, int d
 
     const char *rxas_config = 
         "[.rxas]\n"
-        "keywords=.globals,.expose,.meta,.class,.attr,.interface,.implements,.member,.locals,.const,.task,.line,.srcstep,.traceevent\n"
+        "keywords=.globals,.expose,.meta,.class,.attr,.interface,.implements,.extends,.member,.locals,.const,.task,.line,.srcstep,.traceevent\n"
         "operators=:\n"
         "line_comment=*\n"
         "quotes=\"\n";

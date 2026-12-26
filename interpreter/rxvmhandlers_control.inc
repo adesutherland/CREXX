@@ -336,6 +336,183 @@ RXVM_HANDLER(SIGPOP_STRING, VM_ADVANCE(1);
             }
             DISPATCH;
 
+)
+
+/* Trappable signals occupy bits 1..30 (signal codes 2..31); bit 0 (RXSIGNAL_KILL)
+ * and bits >= 31 (plus empty/negative masks) are rejected as terminal instruction errors. */
+RXVM_HANDLER(SIGPUSHM_INT, VM_ADVANCE(1);
+            DEBUG("TRACE - SIGPUSHM 0x%llx\n", (unsigned long long)op1I);
+            {
+                rxinteger raw_mask = op1I;
+                uint32_t mask;
+                unsigned char sig;
+                if (raw_mask <= 0 || ((uint64_t)raw_mask & ~UINT64_C(0x7FFFFFFE)) != 0u) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE,
+                                                  "Invalid or untrappable signal bitmask");
+                }
+                mask = (uint32_t)raw_mask;
+                for (sig = 2; sig < RXSIGNAL_MAX; ++sig) {
+                    if (mask & ((uint32_t)1u << (sig - 1u))) {
+                        if (!rxsignal_push_handler(current_frame, sig))
+                            RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                    }
+                }
+            }
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(SIGCATCHM_ID_REG_INT, VM_ADVANCE(3);
+            DEBUG("TRACE - SIGCATCHM 0x%x,R%d,0x%llx\n", (unsigned int)REG_IDX(1), (int)REG_IDX(2), (unsigned long long)op3I);
+            {
+                rxinteger raw_mask = op3I;
+                uint32_t mask;
+                unsigned char sig;
+                if (raw_mask <= 0 || ((uint64_t)raw_mask & ~UINT64_C(0x7FFFFFFE)) != 0u) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE,
+                                                  "Invalid or untrappable signal bitmask");
+                }
+                if (!runtime_procedure_contains(current_module, current_frame->procedure, REG_IDX(1)))
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS, "Invalid signal branch target");
+                if (REG_IDX(2) >= current_frame->number_locals)
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS, "Invalid signal destination register");
+                if (!rxsignal_ensure_private_interrupt_table(current_frame))
+                    RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                mask = (uint32_t)raw_mask;
+                for (sig = 2; sig < RXSIGNAL_MAX; ++sig) {
+                    if (mask & ((uint32_t)1u << (sig - 1u))) {
+                        if (enable_interrupt((int)sig) != 0)
+                            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "Unable to install native signal mode");
+                        current_frame->interrupt_table[sig - 1u].response = RXSIGNAL_RESPONSE_BRANCH_VALUE;
+                        current_frame->interrupt_table[sig - 1u].jump = REG_IDX(1);
+                        current_frame->interrupt_table[sig - 1u].function = 0;
+                        current_frame->interrupt_table[sig - 1u].frame = current_frame;
+                        current_frame->interrupt_table[sig - 1u].value_register = REG_IDX(2);
+                        current_frame->interrupt_table[sig - 1u].stack_marker = current_frame->interrupt_stack;
+                    }
+                }
+            }
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(SIGPOPM_INT, VM_ADVANCE(1);
+            DEBUG("TRACE - SIGPOPM 0x%llx\n", (unsigned long long)op1I);
+            {
+                rxinteger raw_mask = op1I;
+                uint32_t mask;
+                unsigned char sig;
+                if (raw_mask <= 0 || ((uint64_t)raw_mask & ~UINT64_C(0x7FFFFFFE)) != 0u) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE,
+                                                  "Invalid or untrappable signal bitmask");
+                }
+                mask = (uint32_t)raw_mask;
+                for (sig = RXSIGNAL_MAX - 1; sig >= 2; --sig) {
+                    if (mask & ((uint32_t)1u << (sig - 1u))) {
+                        rxsignal_pop_result pop_result = rxsignal_pop_handler(current_frame, sig);
+                        if (pop_result == RXSIGNAL_POP_NO_MEMORY) RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                        if (pop_result == RXSIGNAL_POP_NATIVE_ERROR)
+                            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "Unable to restore native signal mode");
+                        if (pop_result == RXSIGNAL_POP_NOT_FOUND)
+                            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE,
+                                                          "Invalid signal instruction bitmask or missing save");
+                    }
+                }
+            }
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(FIBERFORK_REG_REG_INT_REG,
+            if (context->auto_subcall_depth != 0u) RXVM_HANDLER_FINISH();
+            VM_ADVANCE(4);
+            DEBUG("TRACE - FIBERFORK(REPLY) R%lu,R%lu,%d,R%lu\n", REG_IDX(1), REG_IDX(2), (int)op3I, REG_IDX(4));
+            {
+                stack_frame *target_frame__ = current_frame;
+                size_t next_pc_idx__ = VM_CANONICAL_INDEX(next_pc);
+                const char *err_msg__ = 0;
+                int ferr__ = rxvm_fiber_fork_reply(context, &target_frame__, next_pc_idx__,
+                                                   REG_IDX(1), REG_IDX(2), op3I, op4R,
+                                                   &next_pc_idx__, &err_msg__);
+                if (target_frame__ != current_frame) {
+                    VM_ACTIVATE_FRAME(target_frame__, RXVM_TRANSITION_BRANCH);
+                    rxvm_restore_frame_numeric_context(current_frame);
+                }
+                VM_SELECT_INDEX(next_pc_idx__, RXVM_TRANSITION_BRANCH);
+                if (ferr__ != 0) SET_SIGNAL_MSG(ferr__, err_msg__ ? err_msg__ : "FIBERFORK REPLY failed");
+            }
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(FIBERFORK_REG_REG_PROC_REG,
+            if (context->auto_subcall_depth != 0u) RXVM_HANDLER_FINISH();
+            VM_ADVANCE(4);
+            {
+                proc_runtime *entry_proc__ = PROC_OP(3);
+                const char *err_msg__ = 0;
+                DEBUG("TRACE - FIBERFORK(SPAWN) R%lu,R%lu,%s(),R%lu\n",
+                      REG_IDX(1), REG_IDX(2),
+                      entry_proc__ && entry_proc__->name ? entry_proc__->name : "<null>",
+                      REG_IDX(4));
+                if (entry_proc__ && entry_proc__->binarySpace &&
+                    context->initialized_module_count != context->num_modules &&
+                    rxvm_ensure_callee_initialized(context, current_module, entry_proc__) != 0) {
+                    set_int(op1R, RXVM_FIBER_ERR_INVALID_MODE);
+                    SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Module initialization failed");
+                    DISPATCH;
+                }
+                int ferr__ = rxvm_fiber_fork_spawn(context, current_frame, entry_proc__,
+                                                   op4R, op1R, op2R, &err_msg__);
+                if (ferr__ != 0) SET_SIGNAL_MSG(ferr__, err_msg__ ? err_msg__ : "FIBERFORK SPAWN failed");
+            }
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(FIBERPARK_REG_REG_REG,
+            if (context->auto_subcall_depth != 0u) RXVM_HANDLER_FINISH();
+            VM_ADVANCE(3);
+            DEBUG("TRACE - FIBERPARK R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            {
+                stack_frame *target_frame__ = current_frame;
+                size_t next_pc_idx__ = VM_CANONICAL_INDEX(next_pc);
+                const char *err_msg__ = 0;
+                int ferr__ = rxvm_fiber_park(context, &target_frame__, next_pc_idx__,
+                                             REG_IDX(1), op2RI, op3RI,
+                                             &next_pc_idx__, &err_msg__);
+                if (target_frame__ != current_frame) {
+                    VM_ACTIVATE_FRAME(target_frame__, RXVM_TRANSITION_BRANCH);
+                    rxvm_restore_frame_numeric_context(current_frame);
+                }
+                VM_SELECT_INDEX(next_pc_idx__, RXVM_TRANSITION_BRANCH);
+                if (ferr__ != 0) SET_SIGNAL_MSG(ferr__, err_msg__ ? err_msg__ : "FIBERPARK failed");
+            }
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(FIBERYIELD_REG_REG,
+            if (context->auto_subcall_depth != 0u) RXVM_HANDLER_FINISH();
+            VM_ADVANCE(2);
+            DEBUG("TRACE - FIBERYIELD R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+            {
+                stack_frame *target_frame__ = current_frame;
+                size_t next_pc_idx__ = VM_CANONICAL_INDEX(next_pc);
+                rxinteger wake_tag__ = op2RI;
+                const char *err_msg__ = 0;
+                int ferr__ = rxvm_fiber_yield(context, &target_frame__, next_pc_idx__,
+                                              op1R, wake_tag__,
+                                              &next_pc_idx__, &err_msg__);
+                if (target_frame__ != current_frame) {
+                    VM_ACTIVATE_FRAME(target_frame__, RXVM_TRANSITION_BRANCH);
+                    rxvm_restore_frame_numeric_context(current_frame);
+                }
+                VM_SELECT_INDEX(next_pc_idx__, RXVM_TRANSITION_BRANCH);
+                if (ferr__ != 0) SET_SIGNAL_MSG(ferr__, err_msg__ ? err_msg__ : "FIBERYIELD failed");
+            }
+            DISPATCH;
+
         /* RXSIGNAL_STRING Signal type op1 */
 
 )
@@ -913,6 +1090,19 @@ RXVM_HANDLER(METALOADDATA_REG_REG_REG, VM_ADVANCE(3);
                                              (string_constant *) (pool + x));
                             x = (rxinteger) ((meta_autoload_constant *)
                                     (pool + i))->artifact;
+                            set_const_string(op1R->attributes[j]->attributes[1],
+                                             (string_constant *) (pool + x));
+                            break;
+                        case META_EXTENDS:
+                            set_null_string(op1R->attributes[j],
+                                            ".meta_extends");
+                            set_num_attributes(op1R->attributes[j], 2);
+                            x = (rxinteger) ((meta_extends_constant *)
+                                    (pool + i))->symbol;
+                            set_const_string(op1R->attributes[j]->attributes[0],
+                                             (string_constant *) (pool + x));
+                            x = (rxinteger) ((meta_extends_constant *)
+                                    (pool + i))->parent_symbol;
                             set_const_string(op1R->attributes[j]->attributes[1],
                                              (string_constant *) (pool + x));
                             break;
@@ -2745,11 +2935,28 @@ RXVM_HANDLER(RET,
                 VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent, RXVM_TRANSITION_RETURN);
                 if (!current_frame) {
                     DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                    complete_root_arguments(context, temp_frame);
-                    rc = 0;
+                    if (!rxvm_fiber_active_is_child(context)) {
+                        complete_root_arguments(context, temp_frame);
+                        arguments_array = 0; /* We have freed it in the loop above */
+                    }
+                    stack_frame *next_fiber_frame__ = 0;
+                    size_t next_fiber_pc__ = 0;
+                    int deadlock_sig__ = 0;
+                    const char *deadlock_msg__ = 0;
+                    int switched__ = context->fibers
+                        ? rxvm_fiber_on_root_return(context, temp_frame, 0, &rc,
+                                                    &next_fiber_frame__, &next_fiber_pc__,
+                                                    &deadlock_sig__, &deadlock_msg__)
+                        : (rc = 0, 0);
                     free_frame(temp_frame);
                     rxvm_reaper_defer_retirements(context, 1u);
-                    arguments_array = 0; /* We have freed it in the loop above */
+                    if (switched__) {
+                        VM_ACTIVATE_FRAME(next_fiber_frame__, RXVM_TRANSITION_RETURN);
+                        rxvm_restore_frame_numeric_context(current_frame);
+                        VM_SELECT_INDEX(next_fiber_pc__, RXVM_TRANSITION_RETURN);
+                        if (deadlock_sig__) SET_SIGNAL_MSG(deadlock_sig__, deadlock_msg__);
+                        DISPATCH;
+                    }
                     RXVM_HANDLER_FINISH();
                 }
                 rxvm_restore_frame_numeric_context(current_frame);
@@ -2810,6 +3017,11 @@ RXVM_HANDLER(RET_REG,
                     if (reference_result) {
                         rxvm_mark_reference_lifetime_ancestors(current_frame->parent);
                     }
+                    if (__builtin_expect((op1R->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+                        if (current_frame->parent) {
+                            current_frame->parent->reference_lifetime_flags |= RXVM_FRAME_HEAP_HANDLE_DIRTY;
+                        }
+                    }
                 }
                 /* back to the parents stack frame */
                 if (current_frame->invocation) rxvm_invoke_complete(current_frame->invocation, 1);
@@ -2818,13 +3030,29 @@ RXVM_HANDLER(RET_REG,
                 if (!current_frame) {
                     DEBUG("TRACE - RETURNING FROM MAIN()\n");
                     /* Exiting - grab the int rc */
-                    if (temp_frame->return_reg) rc = (int) (temp_frame->return_reg->int_value);
-                    else rc = return_rc;
-
-                    complete_root_arguments(context, temp_frame);
+                    int frame_rc__ = temp_frame->return_reg ? (int)(temp_frame->return_reg->int_value) : return_rc;
+                    if (!rxvm_fiber_active_is_child(context)) {
+                        complete_root_arguments(context, temp_frame);
+                        arguments_array = 0; /* We have freed it in the loop above */
+                    }
+                    stack_frame *next_fiber_frame__ = 0;
+                    size_t next_fiber_pc__ = 0;
+                    int deadlock_sig__ = 0;
+                    const char *deadlock_msg__ = 0;
+                    int switched__ = context->fibers
+                        ? rxvm_fiber_on_root_return(context, temp_frame, frame_rc__, &rc,
+                                                    &next_fiber_frame__, &next_fiber_pc__,
+                                                    &deadlock_sig__, &deadlock_msg__)
+                        : (rc = frame_rc__, 0);
                     free_frame(temp_frame);
                     rxvm_reaper_defer_retirements(context, 1u);
-                    arguments_array = 0; /* We have freed it in the loop above */
+                    if (switched__) {
+                        VM_ACTIVATE_FRAME(next_fiber_frame__, RXVM_TRANSITION_RETURN);
+                        rxvm_restore_frame_numeric_context(current_frame);
+                        VM_SELECT_INDEX(next_fiber_pc__, RXVM_TRANSITION_RETURN);
+                        if (deadlock_sig__) SET_SIGNAL_MSG(deadlock_sig__, deadlock_msg__);
+                        DISPATCH;
+                    }
                     RXVM_HANDLER_FINISH();
                 }
                 rxvm_restore_frame_numeric_context(current_frame);
@@ -2871,11 +3099,28 @@ RXVM_HANDLER(RET_FLOAT,
                 VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent, RXVM_TRANSITION_RETURN);
                 if (!current_frame) {
                     DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                    complete_root_arguments(context, temp_frame);
-                    rc = 0;
+                    if (!rxvm_fiber_active_is_child(context)) {
+                        complete_root_arguments(context, temp_frame);
+                        arguments_array = 0; /* We have freed it in the loop above */
+                    }
+                    stack_frame *next_fiber_frame__ = 0;
+                    size_t next_fiber_pc__ = 0;
+                    int deadlock_sig__ = 0;
+                    const char *deadlock_msg__ = 0;
+                    int switched__ = context->fibers
+                        ? rxvm_fiber_on_root_return(context, temp_frame, 0, &rc,
+                                                    &next_fiber_frame__, &next_fiber_pc__,
+                                                    &deadlock_sig__, &deadlock_msg__)
+                        : (rc = 0, 0);
                     free_frame(temp_frame);
                     rxvm_reaper_defer_retirements(context, 1u);
-                    arguments_array = 0; /* We have freed it in the loop above */
+                    if (switched__) {
+                        VM_ACTIVATE_FRAME(next_fiber_frame__, RXVM_TRANSITION_RETURN);
+                        rxvm_restore_frame_numeric_context(current_frame);
+                        VM_SELECT_INDEX(next_fiber_pc__, RXVM_TRANSITION_RETURN);
+                        if (deadlock_sig__) SET_SIGNAL_MSG(deadlock_sig__, deadlock_msg__);
+                        DISPATCH;
+                    }
                     RXVM_HANDLER_FINISH();
                 }
                 rxvm_restore_frame_numeric_context(current_frame);
@@ -2925,11 +3170,28 @@ RXVM_HANDLER(RET_STRING,
                 VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent, RXVM_TRANSITION_RETURN);
                 if (!current_frame) {
                     DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                    complete_root_arguments(context, temp_frame);
-                    rc = 0;
+                    if (!rxvm_fiber_active_is_child(context)) {
+                        complete_root_arguments(context, temp_frame);
+                        arguments_array = 0;
+                    }
+                    stack_frame *next_fiber_frame__ = 0;
+                    size_t next_fiber_pc__ = 0;
+                    int deadlock_sig__ = 0;
+                    const char *deadlock_msg__ = 0;
+                    int switched__ = context->fibers
+                        ? rxvm_fiber_on_root_return(context, temp_frame, 0, &rc,
+                                                    &next_fiber_frame__, &next_fiber_pc__,
+                                                    &deadlock_sig__, &deadlock_msg__)
+                        : (rc = 0, 0);
                     free_frame(temp_frame);
                     rxvm_reaper_defer_retirements(context, 1u);
-                    arguments_array = 0;
+                    if (switched__) {
+                        VM_ACTIVATE_FRAME(next_fiber_frame__, RXVM_TRANSITION_RETURN);
+                        rxvm_restore_frame_numeric_context(current_frame);
+                        VM_SELECT_INDEX(next_fiber_pc__, RXVM_TRANSITION_RETURN);
+                        if (deadlock_sig__) SET_SIGNAL_MSG(deadlock_sig__, deadlock_msg__);
+                        DISPATCH;
+                    }
                     RXVM_HANDLER_FINISH();
                 }
                 rxvm_restore_frame_numeric_context(current_frame);
@@ -2949,6 +3211,16 @@ RXVM_HANDLER(RET_STRING,
 RXVM_HANDLER(MOVE_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - MOVE R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             move_value(op1R, op2R);
+            if (__builtin_expect((op1R->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+                current_frame->reference_lifetime_flags |= RXVM_FRAME_HEAP_HANDLE_DIRTY;
+                if (op1R != current_frame->baselocals[REG_IDX(1)]) {
+                    stack_frame *hf__ = current_frame->parent;
+                    while (hf__) {
+                        hf__->reference_lifetime_flags |= RXVM_FRAME_HEAP_HANDLE_DIRTY;
+                        hf__ = hf__->parent;
+                    }
+                }
+            }
             DISPATCH;
 
 

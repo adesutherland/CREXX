@@ -36,4 +36,5 @@
 #define FLOAT                           32
 #define CHAR                            33
 #define DECIMAL                         34
+#define KW_EXTENDS                      35
 #endif

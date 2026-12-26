@@ -131,7 +131,7 @@ set(vm_sources
     interpreter/rxvmintp.c interpreter/rxvmparse.c interpreter/rxvmparse_cursor.c
     interpreter/rxvmlinkindex.c interpreter/rxvmmetaindex.c interpreter/rxvmworker.c interpreter/rxvmprogram.c
     interpreter/rxvmactive.c interpreter/rxvmload.c ${_single_interrupt_source}
-    interpreter/rxvminvoke.c ports/single-threaded/resource_single.c
+    interpreter/rxvminvoke.c interpreter/rxvmroots.c interpreter/rxvmfiber.c ports/single-threaded/resource_single.c
     interpreter/rxenv.c interpreter/exitfunc.c interpreter/rxpacallmethod.c interpreter/rxpafuncs.c
     interpreter/rxvml/rxvm_run.c
     ${_single_extra_sources}
@@ -142,7 +142,7 @@ set(vm_sources
     interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decContext.c
     platform/platform.c platform/platform_tso.c platform/platform_native.c platform/text_codec.c platform/oom.c platform/rxinteger.c third_party/avl_tree/avl_tree.c rxpa/rxpa.c
     binutils/rxbin.c binutils/rxbin008.c binutils/rxsignature.c
-    binutils/rxcore_bindings.c binutils/rxcore_parse_decl.c binutils/rxcore_invoke_decl.c
+    binutils/rxcore_bindings.c binutils/rxcore_parse_decl.c binutils/rxcore_invoke_decl.c binutils/rxcore_roots_decl.c
     binutils/rxcontract.c
     binutils/rxsha256.c binutils/rxgraph.c)
 list(TRANSFORM vm_sources PREPEND "${CREXX_SOURCE}/")

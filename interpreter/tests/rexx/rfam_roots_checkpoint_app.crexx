@@ -1,0 +1,159 @@
+/* RFAM-AC-03: Level B consumer exercising RXFLAG_HEAP_HANDLE (8388608),
+ * mandatory core bindings _rxroots.collect_handles and _rxcheckpoint.{arm,pending},
+ * active + forged + parked-fiber root scanning, zero false retention after
+ * frame exit and recycled-frame re-entry, and re-entrancy-safe checkpoints. */
+options levelb
+namespace rfam_roots_app expose on_checkpoint
+import _rxroots
+import _rxcheckpoint
+import rfam_fiber_helper
+
+HandleBox: class
+  slot = .int
+  *: factory
+    arg id = .int
+    slot = id
+    return
+  get_slot: method = .int
+    return slot
+
+tag_box: procedure
+  arg expose box = .HandleBox
+  a = .int
+  assembler attrlink a,box,1
+  assembler setflags a,8388608
+  assembler unlink a
+  return
+
+has_handle: procedure = .int
+  arg buf = .binary, count = .int, needle = .int
+  i = .int; off = 0; v = 0
+  do i = 1 to count
+    off = (i - 1) * 8
+    assembler bgeti64 v,buf,off
+    if v = needle then return 1
+  end
+  return 0
+
+count_occurrences: procedure = .int
+  arg buf = .binary, count = .int, needle = .int
+  i = .int; off = 0; v = 0; hits = 0
+  do i = 1 to count
+    off = (i - 1) * 8
+    assembler bgeti64 v,buf,off
+    if v = needle then hits = hits + 1
+  end
+  return hits
+
+inner_scope: procedure = .int
+  arg aliased = .int
+  local_h = 2002
+  assembler setflags local_h,8388608
+  buf = .binary
+  n = collect_handles(buf)
+  if has_handle(buf, n, 1001) <> 1 then return -11
+  if count_occurrences(buf, n, 1001) <> 1 then return -12
+  if has_handle(buf, n, 2002) <> 1 then return -13
+  if has_handle(buf, n, 3003) <> 1 then return -14
+  if has_handle(buf, n, 777001) <> 1 then return -15
+  if has_handle(buf, n, 9009) <> 1 then return -16
+  return n
+
+/* Re-enters the recycled stack_frame / warm_frame left by inner_scope and
+ * writes a plain integer without RXFLAG_HEAP_HANDLE to verify zero false retention. */
+recycle_probe: procedure = .int
+  arg plain = .int
+  scratch = plain + 0
+  if scratch <> 555555 then return -1
+  buf = .binary
+  n = collect_handles(buf)
+  if has_handle(buf, n, 2002) <> 0 then return -21
+  if has_handle(buf, n, 555555) <> 0 then return -22
+  if has_handle(buf, n, 1001) <> 1 then return -23
+  if has_handle(buf, n, 3003) <> 1 then return -24
+  if has_handle(buf, n, 777001) <> 1 then return -25
+  if has_handle(buf, n, 9009) <> 1 then return -26
+  return n
+
+on_checkpoint: procedure expose ckpt_hits ckpt_reentry_err
+  if pending() <> 0 then ckpt_reentry_err = 1
+  ckpt_hits = ckpt_hits + 1
+  if ckpt_hits = 1 then do
+    /* Re-arm from inside the active checkpoint callback: must NOT recurse
+     * during this inner loop, and must fire once after on_checkpoint returns! */
+    if arm('rfam_roots_app.on_checkpoint') <> 1 then ckpt_reentry_err = 2
+    if pending() <> 1 then ckpt_reentry_err = 3
+    j = .int; spin = 0
+    do j = 1 to 6
+      spin = spin + j
+    end
+    if ckpt_hits <> 1 | spin <> 21 then ckpt_reentry_err = 4
+  end
+  return
+
+outer_scope: procedure = .int expose g_handle
+  outer_h = 1001
+  assembler setflags outer_h,8388608
+  box = .HandleBox(3003)
+  call tag_box box
+
+  cid = spawn_parked_handle(777001, 77)
+  if cid <= 1 then return -1
+
+  live_n = inner_scope(outer_h)
+  if live_n < 5 then return live_n
+
+  post_inner_n = recycle_probe(555555)
+  if post_inner_n < 4 then return post_inner_n
+
+  call wake_parked_handle 77
+  buf = .binary
+  post_fiber_n = collect_handles(buf)
+  if has_handle(buf, post_fiber_n, 777001) <> 0 then return -31
+  if has_handle(buf, post_fiber_n, 2002) <> 0 then return -32
+  if has_handle(buf, post_fiber_n, 1001) <> 1 then return -33
+  if has_handle(buf, post_fiber_n, 3003) <> 1 then return -34
+  if has_handle(buf, post_fiber_n, 9009) <> 1 then return -35
+  if box.get_slot() <> 3003 then return -36
+  if live_n <> 5 | post_inner_n <> 4 | post_fiber_n <> 3 then return -37
+  return 0
+
+main: procedure = .int expose g_handle ckpt_hits ckpt_reentry_err
+  g_handle = 9009
+  assembler setflags g_handle,8388608
+  ckpt_hits = 0
+  ckpt_reentry_err = 0
+
+  rc_roots = outer_scope()
+  if rc_roots <> 0 then do
+    say 'FAIL_ROOTS|' || rc_roots
+    return 1
+  end
+
+  /* After outer_scope exits, 1001 and 3003 must also be completely cleared! */
+  buf = .binary
+  final_n = collect_handles(buf)
+  if final_n <> 1 | has_handle(buf, final_n, 9009) <> 1 then do
+    say 'FAIL_FINAL_ROOTS|' || final_n
+    return 2
+  end
+
+  /* _rxcheckpoint: negative symbol rejection, back-edge drain, re-entrant re-arm, and disarm */
+  /* Runtime-guarded reachability anchor so rxc-b, rxlink --gc-procs, and rxforge -s retain on_checkpoint */
+  if ckpt_reentry_err = -999 then call on_checkpoint
+  if arm('rfam_roots_app.does_not_exist') <> -1 then return 3
+  if pending() <> 0 then return 4
+  if arm('rfam_roots_app.on_checkpoint') <> 1 then return 5
+
+  i = .int; acc = 0
+  do i = 1 to 12
+    acc = acc + i
+  end
+  if ckpt_reentry_err <> 0 | ckpt_hits <> 2 | pending() <> 0 | acc <> 78 then do
+    say 'FAIL_CHECKPOINT|err=' || ckpt_reentry_err || '|hits=' || ckpt_hits || '|pend=' || pending()
+    return 7
+  end
+  if arm('') <> 0 | pending() <> 0 then return 8
+
+  say 'RFAM_ROOTS_CHECKPOINT_OK|live=5|post_inner=4|post_fiber=3|final=1|ckpt=' || ckpt_hits
+  return 0

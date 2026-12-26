@@ -3,6 +3,7 @@
 #include "rxvmentry.h"
 #include "rxvmparse_bindings.h"
 #include "rxvminvoke.h"
+#include "rxvmroots.h"
 #include "rxas-catalog-liveness.h"
 #include <errno.h>
 #include "rxas_local_rules.h"
@@ -82,10 +83,18 @@ static void core_methods(FILE *out) {
         if (row->kind == RXVM_INVOKE_BIND_FUNCTION)
             core_row(out, rxvm_invoke_provider_id, row->symbol, row->type, row->args);
     }
+    for (i = 0; i < rxvm_roots_binding_count; ++i) {
+        const rxvm_core_func_binding *row = &rxvm_roots_bindings[i];
+        core_row(out, row->provider_id, row->symbol, row->type, row->args);
+    }
     fputs("    if provider == ", out);
     quoted(out, rxvm_parse_cursor_provider_id);
     fputs(" | provider == ", out);
     quoted(out, rxvm_invoke_provider_id);
+    fputs(" | provider == ", out);
+    quoted(out, rxvm_roots_provider_id);
+    fputs(" | provider == ", out);
+    quoted(out, rxvm_checkpoint_provider_id);
     fputs(" then return -1\n    return 0\n", out);
     fputs("  /** Mandatory VM-core callable declaration projection, or empty on miss. */\n"
           "  core_declaration: method = .string[]\n"
@@ -138,6 +147,22 @@ static void core_methods(FILE *out) {
         fputs("; out[4] = ", out);
         quoted(out, owner);
         fputs("\n      out[5] = ", out);
+        quoted(out, row->type);
+        fputs("; out[6] = ", out);
+        quoted(out, row->args);
+        fputs("; out[7] = 'b'; out[8] = '0'\n      return out\n    end\n", out);
+    }
+    for (i = 0; i < rxvm_roots_binding_count; ++i) {
+        const rxvm_core_func_binding *row = &rxvm_roots_bindings[i];
+        fputs("    if symbol == ", out);
+        quoted(out, row->symbol);
+        fputs(" then do\n      if provider \\== ", out);
+        quoted(out, row->provider_id);
+        fputs(" then return out\n      out[1] = ", out);
+        quoted(out, row->provider_id);
+        fputs("; out[2] = ", out);
+        quoted(out, row->symbol);
+        fputs("; out[3] = '0'; out[4] = ''\n      out[5] = ", out);
         quoted(out, row->type);
         fputs("; out[6] = ", out);
         quoted(out, row->args);
@@ -498,23 +523,25 @@ static void hex_branch_fusions(FILE *out) {
 }
 
 enum {
+    OPFACTS_N_OPS            = OP_MAX_INSTRUCTIONS,
+    OPFACTS_N_ALIGN8         = (OP_MAX_INSTRUCTIONS + 7) & ~7,
     OPFACTS_OFF_SCALARS      = 0,
     OPFACTS_OFF_FLAG_BANDS   = 192,
     OPFACTS_OFF_CAP_OPFACTS  = 248,
-    OPFACTS_OFF_FLAG_FX      = 85048,
-    OPFACTS_OFF_CAP_COMP_FX  = 93528,
-    OPFACTS_OFF_IMM_VAR      = 118968,
-    OPFACTS_OFF_CMP_BR       = 169848,
-    OPFACTS_OFF_ID_RULE      = 195288,
-    OPFACTS_OFF_SAME_NOOP    = 199528,
-    OPFACTS_OFF_DEF_COMP1    = 203768,
-    OPFACTS_OFF_DERIV_MASK   = 208008,
-    OPFACTS_OFF_WIN_OP       = 212248,
-    OPFACTS_OFF_TABLE_OP     = 212784,
-    OPFACTS_OFF_RET_STORE    = 213320,
-    OPFACTS_OFF_FORGE_UNBOX  = 213856,
-    OPFACTS_OFF_OBS_FLAGS    = 214392,
-    OPFACTS_TOTAL_BYTES      = 214928
+    OPFACTS_OFF_FLAG_FX      = OPFACTS_OFF_CAP_OPFACTS + OPFACTS_N_OPS * 20 * 8,
+    OPFACTS_OFF_CAP_COMP_FX  = OPFACTS_OFF_FLAG_FX + OPFACTS_N_OPS * 2 * 8,
+    OPFACTS_OFF_IMM_VAR      = OPFACTS_OFF_CAP_COMP_FX + OPFACTS_N_OPS * 6 * 8,
+    OPFACTS_OFF_CMP_BR       = OPFACTS_OFF_IMM_VAR + OPFACTS_N_OPS * 12 * 8,
+    OPFACTS_OFF_ID_RULE      = OPFACTS_OFF_CMP_BR + OPFACTS_N_OPS * 6 * 8,
+    OPFACTS_OFF_SAME_NOOP    = OPFACTS_OFF_ID_RULE + OPFACTS_N_OPS * 8,
+    OPFACTS_OFF_DEF_COMP1    = OPFACTS_OFF_SAME_NOOP + OPFACTS_N_OPS * 8,
+    OPFACTS_OFF_DERIV_MASK   = OPFACTS_OFF_DEF_COMP1 + OPFACTS_N_OPS * 8,
+    OPFACTS_OFF_WIN_OP       = OPFACTS_OFF_DERIV_MASK + OPFACTS_N_OPS * 8,
+    OPFACTS_OFF_TABLE_OP     = OPFACTS_OFF_WIN_OP + OPFACTS_N_ALIGN8,
+    OPFACTS_OFF_RET_STORE    = OPFACTS_OFF_TABLE_OP + OPFACTS_N_ALIGN8,
+    OPFACTS_OFF_FORGE_UNBOX  = OPFACTS_OFF_RET_STORE + OPFACTS_N_ALIGN8,
+    OPFACTS_OFF_OBS_FLAGS    = OPFACTS_OFF_FORGE_UNBOX + OPFACTS_N_ALIGN8,
+    OPFACTS_TOTAL_BYTES      = OPFACTS_OFF_OBS_FLAGS + OPFACTS_N_ALIGN8
 };
 
 static int find_sorted_opcode(const Lookup *lookup, size_t lookup_count,
@@ -541,6 +568,7 @@ static unsigned char forge_unboxed_mask(const char *name, const char *sig_s) {
     if (!strcmp(name, "itof") && !strcmp(sig_s, "RR"))
         return 15u;
     if (!strcmp(name, "iadd") || !strcmp(name, "isub") || !strcmp(name, "imult") ||
+        !strcmp(name, "iaddw") || !strcmp(name, "isubw") || !strcmp(name, "imulw") ||
         !strcmp(name, "idiv") || !strcmp(name, "imod") || !strcmp(name, "inc") ||
         !strcmp(name, "dec") || !strcmp(name, "inc0") || !strcmp(name, "inc1") ||
         !strcmp(name, "inc2") || !strcmp(name, "dec0") || !strcmp(name, "dec1") ||
@@ -550,7 +578,8 @@ static unsigned char forge_unboxed_mask(const char *name, const char *sig_s) {
         !strcmp(name, "igte") || !strcmp(name, "ilt") || !strcmp(name, "ilte"))
         return 15u;
     if (!strcmp(name, "iand") || !strcmp(name, "ior") || !strcmp(name, "ixor") ||
-        !strcmp(name, "ishl") || !strcmp(name, "ishr") || !strcmp(name, "inot") ||
+        !strcmp(name, "ishl") || !strcmp(name, "ishr") || !strcmp(name, "iushr") ||
+        !strcmp(name, "isext") || !strcmp(name, "inot") ||
         !strcmp(name, "and") || !strcmp(name, "or") || !strcmp(name, "not"))
         return 15u;
     if (!strcmp(name, "brt") || !strcmp(name, "brf") || !strcmp(name, "brtf") ||
@@ -636,7 +665,7 @@ static int hex_opfacts_blob(FILE *out, const Lookup *lookup, size_t lookup_count
     int op;
     size_t i;
 
-    if (OP_MAX_INSTRUCTIONS != 530) return 0;
+    if (OP_MAX_INSTRUCTIONS <= 0) return 0;
     blob = (unsigned char *)calloc(OPFACTS_TOTAL_BYTES, 1u);
     if (!blob) return 0;
 
@@ -887,7 +916,8 @@ static int hex_opfacts_blob(FILE *out, const Lookup *lookup, size_t lookup_count
         }
         if ((sem_v & 2) != 0 && ar >= 3u) rmask |= 1;
 
-        is_comm = (!strcmp(name, "iadd") || !strcmp(name, "imult") || !strcmp(name, "ieq") ||
+        is_comm = (!strcmp(name, "iadd") || !strcmp(name, "imult") ||
+                   !strcmp(name, "iaddw") || !strcmp(name, "imulw") || !strcmp(name, "ieq") ||
                    !strcmp(name, "ine") || !strcmp(name, "iand") || !strcmp(name, "ior") ||
                    !strcmp(name, "ixor") || !strcmp(name, "fadd") || !strcmp(name, "fmult") ||
                    !strcmp(name, "feq") || !strcmp(name, "fne") || !strcmp(name, "seq") ||

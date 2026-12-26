@@ -1709,6 +1709,205 @@ static int test_dynamic_session_factory_failure(const char *directory,
     return 0;
 }
 
+static int mt_probe_calls;
+static int mt_trampoline_calls;
+static int mt_reject_mode;
+
+static uint32_t mt_test_capabilities(const char *procedure_name) {
+    if (strcmp(procedure_name, "rfam.mt_session_op") == 0) {
+        return RXPA_PROCEDURE_CAP_SESSION_AFFINE |
+               RXPA_PROCEDURE_CAP_MAIN_THREAD;
+    }
+    if (strcmp(procedure_name, "rfam.mt_reentrant_op") == 0) {
+        return RXPA_PROCEDURE_CAP_PROCESS_REENTRANT |
+               RXPA_PROCEDURE_CAP_MAIN_THREAD |
+               RXPA_PROCEDURE_CAP_ASYNC_WAITABLE;
+    }
+    if (strcmp(procedure_name, "rfam.mt_conflict_op") == 0) {
+        return RXPA_PROCEDURE_CAP_PROCESS_REENTRANT |
+               RXPA_PROCEDURE_CAP_SESSION_AFFINE |
+               RXPA_PROCEDURE_CAP_MAIN_THREAD;
+    }
+    return 0u;
+}
+
+static int mt_session_enter(void *opaque_session, uint32_t capabilities,
+                            void **previous) {
+    if (!opaque_session || !previous ||
+        (capabilities & RXPA_PROCEDURE_CAP_SESSION_AFFINE) == 0u) return -1;
+    *previous = current_test_session;
+    current_test_session = (test_plugin_session *)opaque_session;
+    return 0;
+}
+
+static void mt_probe_proc(rxinteger numargs, rxpa_attribute_value *args,
+                          rxpa_attribute_value result,
+                          rxpa_attribute_value signal) {
+    (void)numargs;
+    (void)args;
+    mt_probe_calls++;
+    if (result) set_int((value *)result, 4242);
+    if (signal) {
+        set_int((value *)signal, SIGNAL_NONE);
+        set_null_string((value *)signal, "");
+    }
+}
+
+static int mt_trampoline_executor(void (*work)(void *), void *work_userdata,
+                                  void *userdata) {
+    int *counter = (int *)userdata;
+    if (counter) (*counter)++;
+    if (mt_reject_mode) return -1;
+    work(work_userdata);
+    return 0;
+}
+
+static int invoke_mt_proc(rxvm_context *context, const char *name,
+                          rxinteger *out_ret, rxinteger *out_sig,
+                          char *out_msg, size_t out_msg_cap) {
+    proc_runtime *procedure = context_find_procedure(context, name);
+    rxvm_memory_worker *previous_worker;
+    rxvm_context *previous_context;
+    value ret_val;
+    value sig_val;
+    if (!procedure) return -1;
+    value_init(&ret_val);
+    value_init(&sig_val);
+    previous_worker = rxvm_memory_enter(context->worker.memory_worker);
+    if (rxvm_worker_begin_execution(&context->worker) !=
+            RXVM_WORKER_TRANSITION_OK) {
+        rxvm_memory_leave(previous_worker);
+        clear_value(&sig_val);
+        clear_value(&ret_val);
+        return -1;
+    }
+    rxpa_compatibility_execution_enter(&context->rxpa_compatibility);
+    previous_context = rxvm_active_context_enter(context);
+    rxvm_call_native_procedure(procedure, 0, NULL, &ret_val, &sig_val);
+    rxvm_active_context_leave(previous_context);
+    rxpa_compatibility_execution_leave(&context->rxpa_compatibility);
+    (void)rxvm_worker_end_execution(&context->worker);
+    rxvm_memory_leave(previous_worker);
+    if (out_ret) *out_ret = ret_val.int_value;
+    if (out_sig) *out_sig = sig_val.int_value;
+    if (out_msg && out_msg_cap > 0u) {
+        size_t n = sig_val.string_length < out_msg_cap - 1u
+                ? sig_val.string_length : out_msg_cap - 1u;
+        if (n && sig_val.string_value) memcpy(out_msg, sig_val.string_value, n);
+        out_msg[n] = '\0';
+    }
+    clear_value(&sig_val);
+    clear_value(&ret_val);
+    return 0;
+}
+
+static int test_main_thread_affinity(void) {
+    static const rxpa_plugin_manifest_v2 manifest = {
+        sizeof(rxpa_plugin_manifest_v2), RXPA_PLUGIN_MANIFEST_ABI_V2,
+        "rfam-mt-probe", mt_test_capabilities,
+        test_session_create, test_session_destroy,
+        mt_session_enter, test_session_leave, 0
+    };
+    rxvm_context context;
+    rxinteger ret = 0, sig = 0;
+    char msg[128];
+    int failed = 0;
+
+    gate_init(&session_gate);
+    mt_probe_calls = 0;
+    mt_trampoline_calls = 0;
+    mt_reject_mode = 0;
+
+    rxvm_register_static_plugin_manifest_v2(&manifest);
+    rxvm_addfunc_for_plugin("rfam-mt-probe", mt_probe_proc,
+                            "rfam.mt_session_op", "b", ".int", "");
+    rxvm_addfunc_for_plugin("rfam-mt-probe", mt_probe_proc,
+                            "rfam.mt_reentrant_op", "b", ".int", "");
+    rxvm_addfunc_for_plugin("rfam-mt-probe", mt_probe_proc,
+                            "rfam.mt_conflict_op", "b", ".int", "");
+
+    memset(&context, 0, sizeof(context));
+    rxinimod(&context);
+    if (rxldmodp(&context) <= 0 ||
+        context_procedure_capabilities(&context, "rfam.mt_session_op") !=
+                (RXPA_PROCEDURE_CAP_SESSION_AFFINE | RXPA_PROCEDURE_CAP_MAIN_THREAD) ||
+        context_procedure_invoker(&context, "rfam.mt_session_op") !=
+                rxvm_callfunc_session ||
+        context_procedure_capabilities(&context, "rfam.mt_reentrant_op") !=
+                (RXPA_PROCEDURE_CAP_PROCESS_REENTRANT |
+                 RXPA_PROCEDURE_CAP_MAIN_THREAD |
+                 RXPA_PROCEDURE_CAP_ASYNC_WAITABLE) ||
+        context_procedure_invoker(&context, "rfam.mt_reentrant_op") !=
+                rxvm_callfunc_direct_main_thread ||
+        context_procedure_capabilities(&context, "rfam.mt_conflict_op") != 0u) {
+        fprintf(stderr, "MAIN_THREAD capability binding check failed\n");
+        failed = 1;
+        goto done;
+    }
+
+    /* 1. Calling on the main context succeeds directly without trampoline. */
+    if (invoke_mt_proc(&context, "rfam.mt_session_op", &ret, &sig, msg, sizeof(msg)) != 0 ||
+        sig != SIGNAL_NONE || ret != 4242 || mt_probe_calls != 1) {
+        fprintf(stderr, "Main-thread direct session call failed: sig=%lld ret=%lld\n",
+                (long long)sig, (long long)ret);
+        failed = 1;
+        goto done;
+    }
+
+    /* 2. Worker context without main_thread_executor fails fast with SIGNAL_FAILURE. */
+    context.is_worker_context = 1u;
+    if (invoke_mt_proc(&context, "rfam.mt_session_op", &ret, &sig, msg, sizeof(msg)) != 0 ||
+        sig != SIGNAL_FAILURE || strstr(msg, "main thread") == NULL ||
+        mt_probe_calls != 1) {
+        fprintf(stderr, "Off-main session fail-fast check failed: sig=%lld msg=%s\n",
+                (long long)sig, msg);
+        failed = 1;
+        goto done;
+    }
+    if (invoke_mt_proc(&context, "rfam.mt_reentrant_op", &ret, &sig, msg, sizeof(msg)) != 0 ||
+        sig != SIGNAL_FAILURE || strstr(msg, "main thread") == NULL ||
+        mt_probe_calls != 1) {
+        fprintf(stderr, "Off-main reentrant fail-fast check failed: sig=%lld msg=%s\n",
+                (long long)sig, msg);
+        failed = 1;
+        goto done;
+    }
+
+    /* 3. Worker context WITH main_thread_executor dispatches synchronously. */
+    context.main_thread_executor = mt_trampoline_executor;
+    context.main_thread_userdata = &mt_trampoline_calls;
+    if (invoke_mt_proc(&context, "rfam.mt_session_op", &ret, &sig, msg, sizeof(msg)) != 0 ||
+        sig != SIGNAL_NONE || ret != 4242 || mt_trampoline_calls != 1 ||
+        mt_probe_calls != 2) {
+        fprintf(stderr, "Main-thread trampoline session dispatch failed: sig=%lld ret=%lld tramp=%d\n",
+                (long long)sig, (long long)ret, mt_trampoline_calls);
+        failed = 1;
+        goto done;
+    }
+    if (invoke_mt_proc(&context, "rfam.mt_reentrant_op", &ret, &sig, msg, sizeof(msg)) != 0 ||
+        sig != SIGNAL_NONE || ret != 4242 || mt_trampoline_calls != 2 ||
+        mt_probe_calls != 3) {
+        fprintf(stderr, "Main-thread trampoline reentrant dispatch failed\n");
+        failed = 1;
+        goto done;
+    }
+
+    /* 4. Trampoline refusal surfaces SIGNAL_FAILURE cleanly. */
+    mt_reject_mode = 1;
+    if (invoke_mt_proc(&context, "rfam.mt_session_op", &ret, &sig, msg, sizeof(msg)) != 0 ||
+        sig != SIGNAL_FAILURE || mt_trampoline_calls != 3 || mt_probe_calls != 3) {
+        fprintf(stderr, "Main-thread trampoline rejection check failed: sig=%lld\n",
+                (long long)sig);
+        failed = 1;
+        goto done;
+    }
+
+done:
+    rxfremod(&context);
+    gate_destroy(&session_gate);
+    return failed;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         if (argc == 5 && strcmp(argv[1], "bundled") == 0) {
@@ -1780,6 +1979,9 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "recursive") == 0) return test_recursive_legacy_call();
     if (strcmp(argv[1], "reentrant") == 0) {
         return test_call_policy(RXPA_PLUGIN_CAP_PROCESS_REENTRANT, 2);
+    }
+    if (strcmp(argv[1], "main-thread") == 0) {
+        return test_main_thread_affinity();
     }
     fprintf(stderr, "Unknown test mode: %s\n", argv[1]);
     return 1;

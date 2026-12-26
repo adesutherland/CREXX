@@ -25,5 +25,7 @@ set_property(GLOBAL PROPERTY CREXX_RXAS_CATALOG_FINGERPRINT "${_crexx_catalog_fi
 # instruction schema digest carried by RXI1 capsules.
 list(APPEND _crexx_catalog_inputs
   "${CMAKE_SOURCE_DIR}/binutils/rxcore_parse_decl.c"
-  "${CMAKE_SOURCE_DIR}/binutils/rxcore_invoke_decl.c")
+  "${CMAKE_SOURCE_DIR}/binutils/rxcore_invoke_decl.c"
+  "${CMAKE_SOURCE_DIR}/binutils/rxcore_roots_decl.c"
+  "${CMAKE_SOURCE_DIR}/interpreter/rxvmroots.h")
 set_property(GLOBAL PROPERTY CREXX_RXAS_CATALOG_INPUTS "${_crexx_catalog_inputs}")

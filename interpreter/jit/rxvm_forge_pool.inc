@@ -74,6 +74,8 @@ static const snap_pool_layout snap_pool_layouts[] = {
         SNAP_TEXT(meta_initializer_constant, symbol), SNAP_FIELD(meta_initializer_constant, function, SNAP_PROC)}},
     [META_AUTOLOAD] = {sizeof(meta_autoload_constant), {
         SNAP_TEXT(meta_autoload_constant, symbol), SNAP_TEXT(meta_autoload_constant, artifact)}},
+    [META_EXTENDS] = {sizeof(meta_extends_constant), {
+        SNAP_TEXT(meta_extends_constant, symbol), SNAP_TEXT(meta_extends_constant, parent_symbol)}},
 };
 #undef SNAP_TEXT
 #undef SNAP_OPTIONAL_TEXT
@@ -105,7 +107,7 @@ static int snap_keep_meta(enum const_pool_type type, const snap_pool_needs *need
             return needs->debug;
         case META_INLINE: return needs->inline_payload;
         case META_FUNC: return needs->callables || needs->contracts;
-        case META_CLASS: case META_INTERFACE: case META_IMPLEMENTS:
+        case META_CLASS: case META_INTERFACE: case META_IMPLEMENTS: case META_EXTENDS:
         case META_MEMBER: case META_ATTR:
             return needs->contracts;
         default: return 1; /* initializer, autoload, task and provider records */

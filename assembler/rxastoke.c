@@ -285,7 +285,7 @@ const char *rxas_tpn(int type) {
         TOKEN(KW_CLASS), TOKEN(KW_ATTR), TOKEN(KW_INTERFACE), TOKEN(KW_IMPLEMENTS),
         TOKEN(KW_MEMBER), TOKEN(KW_CONST), TOKEN(COMMA), TOKEN(KW_LOCALS),
         TOKEN(LABEL), TOKEN(KW_SRCSTEP), TOKEN(KW_TRACEEVENT), TOKEN(FLOAT),
-        TOKEN(CHAR), TOKEN(DECIMAL)
+        TOKEN(CHAR), TOKEN(DECIMAL), TOKEN(KW_EXTENDS)
     };
 #undef TOKEN
     return type > 0 && (size_t)type < sizeof(names) / sizeof(*names) ? names[type] : "?";

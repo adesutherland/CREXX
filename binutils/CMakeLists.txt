@@ -13,6 +13,7 @@ add_library(rxbin STATIC
         rxcore_bindings.c
         rxcore_parse_decl.c
         rxcore_invoke_decl.c
+        rxcore_roots_decl.c
         rxcontract.c
         rxjtable.c
         rxsha256.c

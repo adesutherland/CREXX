@@ -371,12 +371,17 @@ say addresscall("keynote", "error")
 
 | RC | What to check |
 | --- | --- |
-| `-1743` | Check Automation permission for the host and the intended application. |
-| `-1712` | The event timed out. Check the document before trying again. The application may already have made the change. |
-| `-30001` | Check the order of `BEGIN`, `EXECUTE` and `CANCEL`. Use the same alias throughout. |
-| `-30002` | Check the spelling and initial value of each placeholder. Cancel an invalid batch before starting over. |
-| `-30003` | The script returned an object or collection. End the batch with a simple value such as `return count of slides of deckRef`. |
-| `-30006` | Check the installed edition and bundle identifier. For a batch, also check that the commands went to the same environment. |
+| `-128` | The operation was cancelled by the user (`ERROR`). |
+| `-1708` | The target application did not handle the event (`ERROR`). Check its Script Editor dictionary. |
+| `-1712` | The event timed out (`FAILURE`). Check the document before trying again. The application may already have made the change. |
+| `-1728` | The requested slide, document, or object could not be found (`ERROR`). |
+| `-1743` | Check Automation permission for the host and the intended application (`FAILURE`). |
+| `-30001` | Check the order of `BEGIN`, `EXECUTE` and `CANCEL` (`FAILURE`). Use the same alias throughout. |
+| `-30002` | Check the spelling and initial value of each placeholder (`FAILURE`). Cancel an invalid batch before starting over. |
+| `-30003` | The script returned an object or collection (`ERROR`). End the batch with a simple value such as `return count of slides of deckRef`. |
+| `-30004` | AppleScript reported an unspecified compile or runtime error (`ERROR`). Check `addresscall(env, "error")`. |
+| `-30005` | Apple Events must run on the macOS main thread (`FAILURE`). |
+| `-30006` | Check the installed edition and bundle identifier (`FAILURE`). For a batch, also check that the commands went to the same environment. |
 
 If a script creates a document and then reports an unsupported reply,
 look in Keynote before running it again. The document may already exist.

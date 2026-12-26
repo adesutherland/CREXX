@@ -27,6 +27,12 @@
 //
 #include <stdlib.h>
 #include <string.h>
+#if defined(__APPLE__) && !defined(CREXX_VM_SINGLE_THREADED)
+#include <pthread.h>
+#elif defined(__linux__) && !defined(CREXX_VM_SINGLE_THREADED)
+#include <unistd.h>
+#include <sys/syscall.h>
+#endif
 
 #include "crexxpa.h"
 #include "rxpacompat.h"
@@ -230,11 +236,90 @@ void rxvm_callfunc_direct(void* function, int args, value** argv,
     rxpa_compat_pool_slot = saved_compat_slot;
 }
 
+static int rxpa_context_is_off_main_thread(const rxvm_context *context) {
+    if (context && context->is_worker_context != 0u) return 1;
+#if defined(__APPLE__) && !defined(CREXX_VM_SINGLE_THREADED)
+    if (pthread_main_np() == 0) return 1;
+#elif defined(__linux__) && !defined(CREXX_VM_SINGLE_THREADED) && defined(SYS_gettid)
+    if ((pid_t)syscall(SYS_gettid) != getpid()) return 1;
+#endif
+    return 0;
+}
+
+typedef struct rxpa_main_thread_call_task {
+    rxvm_context *context;
+    rxvm_native_invoker inner_invoker;
+    void *target;
+    int args;
+    value **argv;
+    value *ret;
+    value *signal;
+} rxpa_main_thread_call_task;
+
+static void rxpa_main_thread_call_work(void *opaque) {
+    rxpa_main_thread_call_task *task = (rxpa_main_thread_call_task *)opaque;
+    rxvm_memory_worker *prev_mem = NULL;
+    rxvm_context *prev_ctx = NULL;
+    if (!task || !task->inner_invoker) return;
+    if (task->context) {
+        prev_mem = rxvm_memory_enter(task->context->worker.memory_worker);
+        prev_ctx = rxvm_active_context_enter(task->context);
+    }
+    task->inner_invoker(task->target, task->args, task->argv, task->ret, task->signal);
+    if (task->context) {
+        rxvm_active_context_leave(prev_ctx);
+        rxvm_memory_leave(prev_mem);
+    }
+}
+
+static void rxpa_invoke_on_main_thread(rxvm_native_invoker inner_invoker,
+                                       void *target, int args, value **argv,
+                                       value *ret, value *signal) {
+    rxvm_context *context = rxvm_active_context_current();
+    if (!rxpa_context_is_off_main_thread(context)) {
+        inner_invoker(target, args, argv, ret, signal);
+        return;
+    }
+    if (!context || !context->main_thread_executor) {
+        rxpa_set_signal(signal, SIGNAL_FAILURE,
+                        "RXPA procedure requires the main thread");
+        return;
+    }
+    {
+        rxpa_main_thread_call_task task;
+        task.context = context;
+        task.inner_invoker = inner_invoker;
+        task.target = target;
+        task.args = args;
+        task.argv = argv;
+        task.ret = ret;
+        task.signal = signal;
+        if (context->main_thread_executor(rxpa_main_thread_call_work,
+                                          &task,
+                                          context->main_thread_userdata) != 0) {
+            rxpa_set_signal(signal, SIGNAL_FAILURE,
+                            "RXPA main-thread dispatch rejected");
+        }
+    }
+}
+
+void rxvm_callfunc_direct_main_thread(void* function, int args, value** argv,
+                                      value* ret, value* signal) {
+    rxpa_invoke_on_main_thread(rxvm_callfunc_direct, function,
+                               args, argv, ret, signal);
+}
+
 void rxvm_callfunc_legacy_direct(void* function, int args, value** argv,
                                  value* ret, value* signal) {
     rxpa_compatibility_callback_enter();
     rxvm_callfunc_direct(function, args, argv, ret, signal);
     rxpa_compatibility_callback_leave();
+}
+
+void rxvm_callfunc_legacy_direct_main_thread(void* function, int args, value** argv,
+                                             value* ret, value* signal) {
+    rxpa_invoke_on_main_thread(rxvm_callfunc_legacy_direct, function,
+                               args, argv, ret, signal);
 }
 
 void rxvm_callfunc(void* function, int args, value** argv, value* ret,
@@ -244,19 +329,19 @@ void rxvm_callfunc(void* function, int args, value** argv, value* ret,
     rxpa_compatibility_leave();
 }
 
-void rxvm_callfunc_session(void* opaque_binding, int args, value** argv,
-                           value* ret, value* signal) {
+void rxvm_callfunc_main_thread(void* function, int args, value** argv,
+                               value* ret, value* signal) {
+    rxpa_invoke_on_main_thread(rxvm_callfunc, function,
+                               args, argv, ret, signal);
+}
+
+static void rxvm_callfunc_session_body(void* opaque_binding, int args, value** argv,
+                                       value* ret, value* signal) {
     rxpa_session_call_binding *binding =
             (rxpa_session_call_binding *)opaque_binding;
     void *previous = NULL;
     int enter_rc;
 
-    if (!binding || !binding->function || !binding->instance ||
-        !binding->instance->enter || !binding->instance->leave) {
-        rxpa_set_signal(signal, SIGNAL_FAILURE,
-                        "Invalid RXPA session call binding");
-        return;
-    }
     enter_rc = binding->instance->enter(
             binding->instance->session,
             binding->procedure_capabilities, &previous);
@@ -270,12 +355,37 @@ void rxvm_callfunc_session(void* opaque_binding, int args, value** argv,
     binding->instance->leave(previous);
 }
 
+void rxvm_callfunc_session(void* opaque_binding, int args, value** argv,
+                           value* ret, value* signal) {
+    rxpa_session_call_binding *binding =
+            (rxpa_session_call_binding *)opaque_binding;
+
+    if (!binding || !binding->function || !binding->instance ||
+        !binding->instance->enter || !binding->instance->leave) {
+        rxpa_set_signal(signal, SIGNAL_FAILURE,
+                        "Invalid RXPA session call binding");
+        return;
+    }
+    if ((binding->procedure_capabilities &
+         RXPA_PROCEDURE_CAP_MAIN_THREAD) != 0u) {
+        rxpa_invoke_on_main_thread(rxvm_callfunc_session_body,
+                                   opaque_binding, args, argv, ret, signal);
+        return;
+    }
+    rxvm_callfunc_session_body(opaque_binding, args, argv, ret, signal);
+}
+
 /* Direct capability entry retained for focused policy tests. Ordinary VM
  * handlers use the invoker selected when the native procedure is loaded. */
 void rxvm_callfunc_capabilities(void* function, uint32_t capabilities,
                                 int args, value** argv, value* ret,
                                 value* signal) {
-    if ((capabilities & RXPA_PLUGIN_CAP_PROCESS_REENTRANT) != 0u) {
+    if ((capabilities & RXPA_PROCEDURE_CAP_MAIN_THREAD) != 0u) {
+        rxpa_invoke_on_main_thread(
+                (capabilities & RXPA_PLUGIN_CAP_PROCESS_REENTRANT) != 0u
+                        ? rxvm_callfunc_direct : rxvm_callfunc,
+                function, args, argv, ret, signal);
+    } else if ((capabilities & RXPA_PLUGIN_CAP_PROCESS_REENTRANT) != 0u) {
         rxvm_callfunc_direct(function, args, argv, ret, signal);
     } else {
         rxvm_callfunc(function, args, argv, ret, signal);

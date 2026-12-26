@@ -74,6 +74,7 @@ crexx_qa_driver(interpreter/tests/test_rxvm_copy_cow_and_bytecopy.crexx USES jit
 crexx_qa_driver(interpreter/tests/test_rxvm_decimal_regression_pack.crexx USES jit_aot_fixtures)
 crexx_qa_driver(interpreter/tests/test_rxvm_dispatch_coverage.crexx USES jit_aot_fixtures)
 crexx_qa_driver(interpreter/tests/test_rxvm_jit_aot.crexx USES jit_aot_fixtures)
+crexx_qa_driver(interpreter/tests/test_rxvm_rfam_p0.crexx USES jit_aot_fixtures)
 crexx_qa_driver(interpreter/tests/test_rxvm_safety_panics.crexx USES jit_aot_fixtures)
 crexx_qa_driver(langtools/tests/check_bootstrap_build.crexx)
 crexx_qa_driver(langtools/tests/check_borrowed_rxas.crexx)

@@ -203,7 +203,7 @@ static int scan_directive(char *p, char *end, char **cursor) {
         {"task", KW_TASK}, {"meta", KW_META}, {"const", KW_CONST},
         {"jtable", KW_JTABLE}, {"jcase", KW_JCASE}, {"class", KW_CLASS},
         {"attr", KW_ATTR}, {"interface", KW_INTERFACE},
-        {"implements", KW_IMPLEMENTS}, {"member", KW_MEMBER}
+        {"implements", KW_IMPLEMENTS}, {"extends", KW_EXTENDS}, {"member", KW_MEMBER}
     };
     size_t i;
     for (i = 0; i < sizeof(directives) / sizeof(directives[0]); ++i) {

@@ -1,0 +1,502 @@
+/* RFAM-R1 P0 end-to-end regression driver covering RFAM-AC-01..04 across
+ * rxbvm/rxtvm (--no-jit and --jit), rxforge (-O2 and -s stripped), and rxlean. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import jit_aot_fixtures
+
+trim_out: procedure = .string
+  arg text = .string
+  return strip(changestr('0d0a'x, text, '0a'x), 'B', '0a'x)
+
+binary_contains_ascii: procedure = .int
+  arg haystack = .binary, needle_text = .string
+  needle = needle_text as .binary
+  hlen = binlength(haystack)
+  nlen = binlength(needle)
+  if nlen <= 0 | hlen < nlen then return 0
+  first_b = 0; zero_i = 0
+  assembler getbyte first_b,needle,zero_i
+  limit = hlen - nlen
+  pos_i = .int
+  j = .int
+  hb = 0; nb = 0
+  do pos_i = 0 to limit
+    assembler getbyte hb,haystack,pos_i
+    if hb <> first_b then iterate
+    matched = 1
+    do j = 1 to nlen - 1
+      off = pos_i + j
+      assembler getbyte hb,haystack,off
+      assembler getbyte nb,needle,j
+      if hb <> nb then do
+        matched = 0
+        leave
+      end
+    end
+    if matched = 1 then return 1
+  end
+  return 0
+
+run_expect: procedure = .string expose root
+  arg exe = .string, argv = .string[], failure = 0, needle = ''
+  out = vm_command(exe, argv, root, -failure)
+  combined = out || vm_stderr()
+  if needle \== '' then call require pos(needle, combined) > 0, exe || ' missing "' || needle || '" in: ' || combined
+  return trim_out(out)
+
+build_vm_args: procedure = .string[]
+  arg mode = .string, target = .string, has_tail = 0
+  args = .string[]
+  if mode == '--no-autoload' then do
+    args[1] = '--no-autoload'; args[2] = target
+    if has_tail = 1 then args[3] = '-a'
+  end
+  else if mode \== '' then do
+    args[1] = mode; args[2] = '--no-autoload'; args[3] = target
+    if has_tail = 1 then args[4] = '-a'
+  end
+  return args
+
+check_core_ops_engine: procedure expose core_stem panic_cases
+  arg exe = .string, mode = ''
+  args = build_vm_args(mode, core_stem, 0)
+  out = run_expect(exe, args, 0, 'RFAM_CORE_OPS_OK')
+  call require out == 'RFAM_CORE_OPS_OK', out
+
+  base = build_vm_args(mode, core_stem, 1)
+  idx = base[0] + 1
+  i = .int
+  do i = 1 to words(panic_cases)
+    base[idx] = word(panic_cases, i)
+    out = run_expect(exe, base, 1, 'VM ERROR:')
+    call require pos('UNREACHABLE', out) = 0, base[idx] || ' ' || out
+  end
+  return
+
+check_extends_engine: procedure expose ext_stem
+  arg exe = .string, mode = ''
+  args = build_vm_args(mode, ext_stem, 0)
+  out = run_expect(exe, args, 0, 'RFAM_EXTENDS_OK|base-tag|672|leaf-ok')
+  call require out == 'RFAM_EXTENDS_OK|base-tag|672|leaf-ok', out
+  return
+
+check_negative_extends: procedure expose rxas vm root
+  nl = '0a'x
+  cases = .string[]
+  /* 1. Class inheritance cycle */
+  cases[1] = '.meta "neg.a"="b" ".unknown" .class' || nl || ,
+             '.meta "neg.b"="b" ".unknown" .class' || nl || ,
+             '.meta "neg.a"="neg.b" .extends' || nl || ,
+             '.meta "neg.b"="neg.a" .extends' || nl || ,
+             '.globals=0' || nl || 'main() .locals=1' || nl || '  ret 0' || nl
+  /* 2. Multiple base classes (single class inheritance enforced) */
+  cases[2] = '.meta "neg.b1"="b" ".unknown" .class' || nl || ,
+             '.meta "neg.b2"="b" ".unknown" .class' || nl || ,
+             '.meta "neg.sub"="b" ".unknown" .class' || nl || ,
+             '.meta "neg.sub"="neg.b1" .extends' || nl || ,
+             '.meta "neg.sub"="neg.b2" .extends' || nl || ,
+             '.globals=0' || nl || 'main() .locals=1' || nl || '  ret 0' || nl
+  /* 3. Class extending an interface via .extends */
+  cases[3] = '.meta "neg.ifc"="b" ".unknown" .interface' || nl || ,
+             '.meta "neg.cls"="b" ".unknown" .class' || nl || ,
+             '.meta "neg.cls"="neg.ifc" .extends' || nl || ,
+             '.globals=0' || nl || 'main() .locals=1' || nl || '  ret 0' || nl
+  /* 4. Interface extending a class via .extends */
+  cases[4] = '.meta "neg.cls"="b" ".unknown" .class' || nl || ,
+             '.meta "neg.ifc"="b" ".unknown" .interface' || nl || ,
+             '.meta "neg.ifc"="neg.cls" .extends' || nl || ,
+             '.globals=0' || nl || 'main() .locals=1' || nl || '  ret 0' || nl
+  i = .int
+  do i = 1 to 4
+    src_path = root || '/neg_ext_' || i || '.rxas'
+    stem_path = root || '/neg_ext_' || i
+    bytes = cases[i] as .binary
+    call require writebinary(src_path, bytes) = binlength(bytes), src_path
+    a_args = .string[]; a_args[1] = '-n'; a_args[2] = '-o'; a_args[3] = stem_path; a_args[4] = src_path
+    out = ''; err = ''
+    rc_asm = qa_common..run_tool_capture(rxas, a_args, out, err, root)
+    if rc_asm = 0 & rxfs..isfile(stem_path || '.rxbin') = 1 then do
+      /* C rxas emits raw META_EXTENDS records; VM/rxgraph load MUST reject malformed graphs! */
+      v_args = .string[]; v_args[1] = '--no-autoload'; v_args[2] = stem_path
+      call vm_command vm, v_args, root, -1
+    end
+  end
+  return
+
+check_roots_engine: procedure expose roots_linked
+  arg exe = .string, mode = ''
+  args = build_vm_args(mode, roots_linked, 0)
+  out = run_expect(exe, args, 0, 'RFAM_ROOTS_CHECKPOINT_OK|live=5|post_inner=4|post_fiber=3|final=1|ckpt=2')
+  call require out == 'RFAM_ROOTS_CHECKPOINT_OK|live=5|post_inner=4|post_fiber=3|final=1|ckpt=2', out
+  return
+
+check_fiber_engine: procedure expose fiber_linked
+  arg exe = .string, mode = '', expect_noclock = 0
+  args = build_vm_args(mode, fiber_linked, 1)
+  idx = args[0] + 1
+
+  args[idx] = 'reply_and_spawn'
+  out = run_expect(exe, args, 0, 'RFAM_FIBER_OK|reply=ACK:alpha|child_arg=alpha|')
+  call require pos('order=P1:R1:S1:W1:S2:R2', out) > 0 | pos('order=P1:R1:S1:S2:W1:R2', out) > 0, out
+
+  args[idx] = 'timed_park'
+  if expect_noclock = 1 then do
+    out = run_expect(exe, args, 0, 'RFAM_TIMED_PARK_OK|mode=noclock_degraded')
+  end
+  else do
+    out = run_expect(exe, args, 0, 'RFAM_TIMED_PARK_OK|mode=clock|stat=1')
+  end
+
+  args[idx] = 'deadlock_catch'
+  out = run_expect(exe, args, 0, 'RFAM_DEADLOCK_CAUGHT_OK')
+  return
+
+check_chan_fiber_interop: procedure expose rxas vm root
+  nl = '0a'x
+  src_path = root || '/chan_fiber.rxas'
+  stem_path = root || '/chan_fiber'
+  cfg_hex = '0x5258435601000000a1000000000000000900000085000000000000001d00000000000000' || ,
+            '63726578782e6368616e6e656c2e6c6f63616c2d7461736b2d706f6f6c0100000002000000' || ,
+            '00000000110000000000000061646d697373696f6e43617061636974790300000008000000' || ,
+            '0000000001000000000000000b00000000000000776f726b6572436f756e74030000000800' || ,
+            '0000000000000100000000000000'
+  env_hex = '0x5258435601000000b601000000000000090000009a010000000000001900000000000000' || ,
+            '63726578782e6368616e6e656c2e7461736b2d696e766f6b65010000000200000000000000' || ,
+            '0900000000000000617267756d656e74730800000015000000000000000100000000000000' || ,
+            '06000000010000000000000031060000000000000074617267657409000000210100000000' || ,
+            '0000190000000000000063726578782e6368616e6e656c2e7461736b2d7461726765740100' || ,
+            '000005000000000000000a0000000000000063616c6c61626c654964030000000800000000' || ,
+            '00000000000000000000001000000000000000666163746f7279417267756d656e74730800' || ,
+            '0000080000000000000000000000000000000b00000000000000696d616765446967657374' || ,
+            '07000000200000000000000000000000000000000000000000000000000000000000000000' || ,
+            '0000000000000004000000000000006b696e64030000000800000000000000010000000000' || ,
+            '00000f000000000000007369676e6174757265446967657374070000002000000000000000' || ,
+            '0000000000000000000000000000000000000000000000000000000000000000'
+  tbind = '0x77777777777777777777777777777777777777777777777777777777777777777777777777777777' || ,
+          '77777777777777777777777777777777777777777777777777777777777777777777777777777777'
+  /* Tier-2 local OS-thread channel (provider=1) interleaved with Tier-1 rxfiber */
+  code = '.globals=1' || nl || ,
+    '.meta "chanfib.identity"="b" ".int" identity() "number=.string"' || nl || ,
+    '.meta "chanfib.identity"=".task1" ' || tbind || nl || ,
+    'identity() .locals=1 .expose=chanfib.identity' || nl || ,
+    '  stoi a1' || nl || ,
+    '  ret a1' || nl || ,
+    'seal_task() .locals=9' || nl || ,
+    '  blen r0,a1' || nl || ,
+    '  load r1,131' || nl || ,
+    '  isub r2,r0,r1' || nl || ,
+    '  load r3,0' || nl || ,
+    '  bslice r4,a1,r3,r2' || nl || ,
+    '  load r3,12' || nl || ,
+    '  load r5,32' || nl || ,
+    '  bslice r6,a2,r3,r5' || nl || ,
+    '  bconcat r4,r4,r6' || nl || ,
+    '  iadd r3,r2,r5' || nl || ,
+    '  isub r7,r0,r5' || nl || ,
+    '  isub r8,r7,r3' || nl || ,
+    '  bslice r6,a1,r3,r8' || nl || ,
+    '  bconcat r4,r4,r6' || nl || ,
+    '  load r3,44' || nl || ,
+    '  bslice r6,a2,r3,r5' || nl || ,
+    '  bconcat r4,r4,r6' || nl || ,
+    '  ret r4' || nl || ,
+    'bg_ticker() .locals=4' || nl || ,
+    '  inc g0' || nl || ,
+    '  load r2,0' || nl || ,
+    '  fiberyield r1,r2' || nl || ,
+    '  inc g0' || nl || ,
+    '  ret 0' || nl || ,
+    'main() .locals=24 .expose=global.main' || nl || ,
+    '  load g0,0' || nl || ,
+    '  load r4,' || cfg_hex || nl || ,
+    '  load r2,1' || nl || ,
+    '  load r3,11' || nl || ,
+    '  chanopen r0,r1,r2,r3,r4' || nl || ,
+    '  ieq r5,r0,0' || nl || ,
+    '  brf bad_chan,r5' || nl || ,
+    '  load r6,1' || nl || ,
+    '  fiberfork r0,r7,bg_ticker(),r6' || nl || ,
+    '  load r4,' || env_hex || nl || ,
+    '  load r20,2' || nl || ,
+    '  copy r21,r4' || nl || ,
+    '  load r22,' || tbind || nl || ,
+    '  call r4,seal_task(),r20' || nl || ,
+    '  load r8,0' || nl || ,
+    '  chanstart r0,r11,r1,r4,r8' || nl || ,
+    '  ieq r5,r0,0' || nl || ,
+    '  brf bad_chan,r5' || nl || ,
+    '  fiberyield r0,r8' || nl || ,
+    '  load r9,-1' || nl || ,
+    '  chanwait r0,r12,r1,r9' || nl || ,
+    '  ieq r5,r0,0' || nl || ,
+    '  brf bad_chan,r5' || nl || ,
+    '  fiberyield r0,r8' || nl || ,
+    '  chanrelease r0,r1,r11' || nl || ,
+    '  load r3,1' || nl || ,
+    '  chanclose r0,r1,r3' || nl || ,
+    '  ieq r5,r0,0' || nl || ,
+    '  brf bad_chan,r5' || nl || ,
+    '  load r18,229' || nl || ,
+    '  bgeti64 r16,r12,r18' || nl || ,
+    '  ieq r5,r16,1' || nl || ,
+    '  brf bad_chan,r5' || nl || ,
+    '  ieq r5,g0,2' || nl || ,
+    '  brf bad_chan,r5' || nl || ,
+    '  say "RFAM_CHAN_FIBER_INTEROP_OK"' || nl || ,
+    '  ret 0' || nl || ,
+    'bad_chan:' || nl || ,
+    '  say "FAIL_CHAN_FIBER"' || nl || ,
+    '  ret 1' || nl
+  bytes = code as .binary
+  call require writebinary(src_path, bytes) = binlength(bytes), src_path
+  call assemble_rxas rxas, stem_path, src_path, 0
+  args = .string[]; args[1] = '--no-jit'; args[2] = '--no-autoload'; args[3] = stem_path
+  out = run_expect(vm, args, 0, 'RFAM_CHAN_FIBER_INTEROP_OK')
+  call require out == 'RFAM_CHAN_FIBER_INTEROP_OK', out
+  return
+
+check_c_boundary_pin: procedure expose repo rxc rxas rxlink vm bin_dir root cc cc_flags lean_archive fiber_linked generated ext
+  nl = '0a'x
+  /* 1. Root frame FIBERFORK REPLY rejection (c_entry_root_frame / parent == NULL) */
+  pin_rxas = root || '/root_reply_reject.rxas'
+  pin_stem = root || '/root_reply_reject'
+  pin_code = '.globals=0' || nl || ,
+    'main() .locals=6 .expose=global.main' || nl || ,
+    '  sigpushm 2' || nl || ,
+    '  sigcatchm caught_root_reply,r5,2' || nl || ,
+    '  load r3,99' || nl || ,
+    '  fiberfork r1,r2,0,r3' || nl || ,
+    '  say "FAIL_ROOT_REPLY_ALLOWED"' || nl || ,
+    '  ret 1' || nl || ,
+    'caught_root_reply:' || nl || ,
+    '  sigpopm 2' || nl || ,
+    '  ieq r4,r1,-3' || nl || ,
+    '  brf bad_code,r4' || nl || ,
+    '  say "ROOT_REPLY_REJECT_OK"' || nl || ,
+    '  ret 0' || nl || ,
+    'bad_code:' || nl || ,
+    '  say "BAD_ROOT_REPLY_STATUS"' || nl || ,
+    '  ret 2' || nl
+  b = pin_code as .binary
+  call require writebinary(pin_rxas, b) = binlength(b), pin_rxas
+  call assemble_rxas rxas, pin_stem, pin_rxas, 0
+  pin_args = .string[]; pin_args[1] = '--no-jit'; pin_args[2] = '--no-autoload'; pin_args[3] = pin_stem
+  call run_expect vm, pin_args, 0, 'ROOT_REPLY_REJECT_OK'
+
+  /* 2. Nested C callback pin rejection (execution_depth == 2 via rxvml_address_register_callback_environment) */
+  if cc == '' | lean_archive == '' then return
+  if rxfs..isfile(lean_archive) <> 1 then return
+
+  cb_rexx = root || '/cb_driver.crexx'
+  cb_stem = root || '/cb_driver'
+  cb_linked = root || '/cb_linked'
+  cb_src = 'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  address cpin "TRY_NESTED_FIBER_PARK"' || nl || ,
+    '  if rc = 77 then say "NESTED_C_PIN_REJECT_OK"' || nl || ,
+    '  return 0' || nl
+  cb_bytes = cb_src as .binary
+  call require writebinary(cb_rexx, cb_bytes) = binlength(cb_bytes), cb_rexx
+  c_args = .string[]; c_args[1] = '-i'; c_args[2] = bin_dir; c_args[3] = '-o'; c_args[4] = cb_stem; c_args[5] = cb_rexx
+  call vm_command rxc, c_args, root
+  call assemble_rxas rxas, cb_stem, cb_stem || '.rxas', 0
+  l_args = .string[]; l_args[1] = '-o'; l_args[2] = cb_linked; l_args[3] = fiber_linked; l_args[4] = cb_stem; l_args[5] = bin_dir || '/library'
+  call vm_command rxlink, l_args, root
+
+  c_file = root || '/c_pin_check.c'
+  c_exe = root || '/c_pin_check' || ext
+  c_code = '#include "rxvml.h"' || nl || ,
+    '#include <stdio.h>' || nl || ,
+    'static int on_cpin_cmd(rxvml_context *ctx, const rxvml_address_request *req, rxvml_address_response *resp, void *ud) {' || nl || ,
+    '  rxvml_value *res = NULL;' || nl || ,
+    '  int rc;' || nl || ,
+    '  (void)req; (void)ud;' || nl || ,
+    '  /* Re-entering FIBERPARK while C callback frame is active on the host stack must fail! */' || nl || ,
+    '  rc = rxvml_call_procedure_descriptor(ctx, "rxsig1|rfam_fiber.c_pinned_park_entry|.int|", 0, NULL, &res);' || nl || ,
+    '  if (res) rxvml_value_free(res);' || nl || ,
+    '  resp->rc = (rc != 0) ? 77 : 99;' || nl || ,
+    '  return 0;' || nl || ,
+    '}' || nl || ,
+    'int main(int argc, char **argv) {' || nl || ,
+    '  rxvml_context *ctx;' || nl || ,
+    '  int prog_rc = -1;' || nl || ,
+    '  if (argc != 2) return 2;' || nl || ,
+    '  ctx = rxvml_create(NULL, 0);' || nl || ,
+    '  if (!ctx) return 3;' || nl || ,
+    '  if (rxvml_load_module_file(ctx, argv[1]) <= 0) return 4;' || nl || ,
+    '  if (rxvml_address_register_callback_environment(ctx, "CPIN", "CPIN", on_cpin_cmd, NULL, NULL) != 0) return 5;' || nl || ,
+    '  if (rxvml_run(ctx, 0, NULL, &prog_rc) != 0 || prog_rc != 0) return 6;' || nl || ,
+    '  rxvml_destroy(ctx);' || nl || ,
+    '  return 0;' || nl || ,
+    '}' || nl
+  c_bytes = c_code as .binary
+  call require writebinary(c_file, c_bytes) = binlength(c_bytes), c_file
+
+  cc_args = .string[]
+  i = .int
+  do i = 1 to cc_flags[0]
+    call arrayappend cc_args, cc_flags[i]
+  end
+  call arrayappend cc_args, '-I' || repo || '/interpreter'
+  call arrayappend cc_args, '-I' || repo || '/binutils/include'
+  call arrayappend cc_args, '-I' || repo || '/platform'
+  if generated \== '' then call arrayappend cc_args, '-I' || generated
+  call arrayappend cc_args, c_file
+  call arrayappend cc_args, lean_archive
+  if rxfs..windows() <> 1 then call arrayappend cc_args, '-lm'
+  call arrayappend cc_args, '-o'
+  call arrayappend cc_args, c_exe
+  call vm_command cc, cc_args, root
+
+  run_args = .string[]; run_args[1] = cb_linked || '.rxbin'
+  call run_expect c_exe, run_args, 0, 'NESTED_C_PIN_REJECT_OK'
+  return
+
+exercise: procedure expose repo rxc rxas rxlink vm bin_dir rxlean backend forge cc cc_flags lean_archive generated root ext ,
+                           core_stem ext_stem roots_linked fiber_linked panic_cases tiers
+  call reset_jit
+
+  /* 1. Assemble RFAM-AC-01 & RFAM-AC-02 RXAS suites */
+  core_stem = root || '/rfam_core_ops'
+  call assemble_rxas rxas, core_stem, repo || '/interpreter/tests/rxas/rfam_core_ops.rxas', 0
+
+  ext_stem = root || '/rfam_extends_graph'
+  call assemble_rxas rxas, ext_stem, repo || '/interpreter/tests/rxas/rfam_extends_graph.rxas', 0
+  call check_negative_extends
+
+  /* 2. Compile & link RFAM-AC-03 Level B roots + checkpoint consumer with --gc-procs */
+  helper_stem = root || '/rfam_fiber_helper'
+  call assemble_rxas rxas, helper_stem, repo || '/interpreter/tests/rxas/rfam_roots_fiber_helper.rxas', 0
+
+  app_stem = root || '/rfam_roots_app'
+  c_args = .string[]
+  c_args[1] = '-i'; c_args[2] = root || ';' || bin_dir
+  c_args[3] = '-o'; c_args[4] = app_stem
+  c_args[5] = repo || '/interpreter/tests/rexx/rfam_roots_checkpoint_app.crexx'
+  call vm_command rxc, c_args, root
+  call assemble_rxas rxas, app_stem, app_stem || '.rxas', 0
+
+  roots_linked = root || '/rfam_roots_linked'
+  l_args = .string[]
+  l_args[1] = '--gc-procs'; l_args[2] = '-o'; l_args[3] = roots_linked
+  l_args[4] = app_stem; l_args[5] = helper_stem
+  call vm_command rxlink, l_args, root
+
+  /* 3. Assemble & --gc-procs link RFAM-AC-04 fiber suite (proving RRPR proc retention!) */
+  fiber_raw = root || '/rfam_fiber_raw'
+  call assemble_rxas rxas, fiber_raw, repo || '/interpreter/tests/rxas/rfam_fiber_concurrency.rxas', 0
+  fiber_linked = root || '/rfam_fiber_linked'
+  l2_args = .string[]
+  l2_args[1] = '--gc-procs'; l2_args[2] = '-o'; l2_args[3] = fiber_linked; l2_args[4] = fiber_raw
+  call vm_command rxlink, l2_args, root
+
+  call check_c_boundary_pin
+
+  /* Tier A: Interpreter (--no-jit) */
+  call check_core_ops_engine vm, '--no-jit'
+  call check_extends_engine vm, '--no-jit'
+  call check_roots_engine vm, '--no-jit'
+  call check_fiber_engine vm, '--no-jit', 0
+  call check_chan_fiber_interop
+  tiers = tiers + 1
+
+  /* Tier B: rxlean freestanding compact VM */
+  if rxlean \== '' & rxfs..isfile(rxlean) = 1 then do
+    call check_core_ops_engine rxlean, '--no-autoload'
+    call check_extends_engine rxlean, '--no-autoload'
+    call check_roots_engine rxlean, '--no-autoload'
+    call check_fiber_engine rxlean, '--no-autoload', 1
+    tiers = tiers + 1
+  end
+
+  /* Tier C: Live LLVM ORC --jit (HOT_THRESHOLD=1) */
+  if backend \== '' & rxfs..isfile(backend) = 1 then do
+    call set_variable 'CREXX_RXVM_JIT_BACKEND', backend
+    call set_variable 'CREXX_RXVM_JIT_HOT_THRESHOLD', '1'
+    call check_core_ops_engine vm, '--jit'
+    call check_extends_engine vm, '--jit'
+    call check_roots_engine vm, '--jit'
+    call check_fiber_engine vm, '--jit', 0
+    call reset_jit
+    tiers = tiers + 1
+  end
+
+  /* Tier D: rxforge -O2 -s (stripped standalone AOT executables!) */
+  if forge \== '' & rxfs..isfile(forge) = 1 then do
+    core_exe = root || '/forged_core' || ext
+    f_args = .string[]; f_args[1] = '-O2'; f_args[2] = '-s'; f_args[3] = '-o'; f_args[4] = core_exe; f_args[5] = core_stem || '.rxbin'
+    call vm_command forge, f_args, root
+    call check_core_ops_engine core_exe
+
+    ext_exe = root || '/forged_ext' || ext
+    f_args[4] = ext_exe; f_args[5] = ext_stem || '.rxbin'
+    call vm_command forge, f_args, root
+    call check_extends_engine ext_exe
+    ext_bytes = readbinary(ext_exe)
+    call require binary_contains_ascii(ext_bytes, 'UNREACHABLE_STRIPPED_SIBLING_LITERAL_PAYLOAD') = 0, ,
+      'rxforge -s failed to strip unreachable sibling override literal'
+
+    roots_exe = root || '/forged_roots' || ext
+    f_args[4] = roots_exe; f_args[5] = roots_linked || '.rxbin'
+    call vm_command forge, f_args, root
+    call check_roots_engine roots_exe
+
+    fiber_exe = root || '/forged_fiber' || ext
+    f_args[4] = fiber_exe; f_args[5] = fiber_linked || '.rxbin'
+    call vm_command forge, f_args, root
+    call check_fiber_engine fiber_exe, '', 0
+    tiers = tiers + 1
+  end
+  return
+
+main: procedure = .int expose repo rxc rxas rxlink vm bin_dir rxlean backend forge cc cc_flags lean_archive generated root ext ,
+                              core_stem ext_stem roots_linked fiber_linked panic_cases tiers
+  arg argv = .string[]
+  repo = getenv('CREXX_REPO_ROOT')
+  n = argv[0]
+  if n >= 2 then do
+    if argv[n-1] == '--source' then do
+      repo = argv[n]
+      n = n - 2
+    end
+  end
+  if n < 5 | repo == '' then return 2
+  repo = qa_common..physical_dir_path(repo)
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  rxc = rxfs..abspath(argv[1])
+  rxas = rxfs..abspath(argv[2])
+  rxlink = rxfs..abspath(argv[3])
+  vm = rxfs..abspath(argv[4])
+  bin_dir = rxfs..abspath(argv[5])
+  rxlean = ''; backend = ''; forge = ''; cc = ''; lean_archive = ''; generated = ''
+  cc_flags = .string[]
+  if n >= 6 & argv[6] \== '' then rxlean = rxfs..abspath(argv[6])
+  if n >= 7 & argv[7] \== '' then backend = rxfs..abspath(argv[7])
+  if n >= 8 & argv[8] \== '' then forge = rxfs..abspath(argv[8])
+  if n >= 9 & argv[9] \== '' then cc = argv[9]
+  if n >= 10 & argv[10] \== '' then lean_archive = rxfs..abspath(argv[10])
+  if n >= 11 & argv[11] \== '' then generated = rxfs..abspath(argv[11])
+  i = .int
+  do i = 12 to n
+    if argv[i] \== '' then call arrayappend cc_flags, argv[i]
+  end
+
+  panic_cases = 'iushr_neg iushr_64 isext_0 isext_65 sigpushm_zero sigpushm_kill sigpushm_bit31 sigcatchm_kill sigpopm_unmatched'
+  tiers = 0
+  parent = qa_common..physical_dir_path('.')
+  root = parent || '/rxvm-rfam-p0-' || random(10000, 99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,failure,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, root) <> 0 then return 1
+  if result = 0 then say 'RXVM_RFAM_P0_PASS|vm=' || qa_common..base_name(vm) || '|tiers=' || tiers
+  return result

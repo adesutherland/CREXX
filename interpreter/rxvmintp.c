@@ -63,6 +63,8 @@
 #include <string.h>
 #include "rxsignature.h"
 #include "rxvmlinkindex.h"
+#include "rxvmroots.h"
+#include "rxvmfiber.h"
 #include "rxvmmetaindex.h"
 #include "rxvmfile.h"
 #include "rxvmparse.h"
@@ -1601,9 +1603,11 @@ static int runtime_value_matches_object_type(rxvm_context *context,
                                                          normalized_type_name,
                                                          strlen(normalized_type_name));
         } else {
-            matches = (object_type_name_length == strlen(normalized_type_name) &&
-                       memcmp(object_type_name, normalized_type_name,
-                              object_type_name_length) == 0);
+            matches = rxvm_link_index_type_is_subtype(context, 0,
+                                                        object_type_name,
+                                                        object_type_name_length,
+                                                        normalized_type_name,
+                                                        strlen(normalized_type_name));
         }
     }
 
@@ -3009,6 +3013,22 @@ void rxvm_rebuild_interface_method_registry(rxvm_context *context) {
                             }
 
                             class_proc = rxvm_link_index_resolve_procedure(context, index, class_proc_name, strlen(class_proc_name));
+                            if (!class_proc) {
+                                const char *sup_cls = class_symbol->string;
+                                size_t sup_len = class_symbol->string_len;
+                                int sup_depth = 0;
+                                while (!class_proc && sup_depth++ < 64 &&
+                                       rxvm_link_index_parent_type(context, index, sup_cls, sup_len,
+                                                                   &sup_cls, &sup_len)) {
+                                    char *sup_proc_name = build_runtime_member_name(
+                                            sup_cls, sup_len,
+                                            member_symbol->string, member_symbol->string_len);
+                                    if (!sup_proc_name) break;
+                                    class_proc = rxvm_link_index_resolve_procedure(
+                                            context, index, sup_proc_name, strlen(sup_proc_name));
+                                    rxvm_internal_free(sup_proc_name);
+                                }
+                            }
                             interface_proc = rxvm_link_index_resolve_procedure(context, index, interface_proc_name, strlen(interface_proc_name));
                             rxvm_internal_free(class_proc_name);
                             rxvm_internal_free(interface_proc_name);
@@ -3101,6 +3121,35 @@ static proc_runtime *resolve_runtime_method(rxvm_context *context,
     if (called_function &&
         !runtime_proc_matches_signature(context, 0, called_function, &expected_signature)) {
         called_function = 0;
+    }
+    if (!called_function) {
+        const char *sup_cls = class_name;
+        size_t sup_len = class_name_length;
+        int sup_depth = 0;
+        while (!called_function && sup_depth++ < 64 &&
+               rxvm_link_index_parent_type(context, 0, sup_cls, sup_len, &sup_cls, &sup_len)) {
+            size_t lo = 0, hi = context->num_interface_methods;
+            while (lo < hi) {
+                size_t mid = lo + (hi - lo) / 2;
+                rxvm_interface_method_entry *ent = &context->interface_methods[mid];
+                int cmp = compare_runtime_interface_method_key(
+                        sup_cls, sup_len, descriptor, descriptor_length, ent);
+                if (cmp < 0) hi = mid;
+                else if (cmp > 0) lo = mid + 1;
+                else { called_function = ent->method_proc; break; }
+            }
+            if (called_function) break;
+            proc_name = build_runtime_member_name(sup_cls, sup_len,
+                                                  expected_signature.name,
+                                                  strlen(expected_signature.name));
+            if (!proc_name) break;
+            called_function = rxvm_link_index_resolve_procedure(context, 0, proc_name, strlen(proc_name));
+            rxvm_internal_free(proc_name);
+            if (called_function &&
+                !runtime_proc_matches_signature(context, 0, called_function, &expected_signature)) {
+                called_function = 0;
+            }
+        }
     }
     rx_sig_free(&expected_signature);
     rxvm_internal_free(descriptor_text);
@@ -4681,6 +4730,10 @@ RX_INLINE stack_frame *frame_f(
         this->locals[i] = value_buffer;
         this->baselocals[i] = value_buffer;
         this->locals[i]->int_value = no_args;
+        for (j = i + 1; j < nominal_num_locals; j++) {
+            this->locals[j] = 0;
+            this->baselocals[j] = 0;
+        }
 #ifdef CREXX_VM_PROFILING
         rxvm_profile_record_frame_phase(
                 RXVM_PROFILE_FRAME_ARGUMENT_COUNT_RESET, 0,
@@ -4847,6 +4900,7 @@ RX_INLINE void free_frame(stack_frame *frame) {
      * surviving policy after releasing an unsaved child-private table too. */
     if (restore_native_modes) rxsignal_restore_native_interrupt_modes(frame->parent);
     rxvm_release_frame_reference_lifetimes(frame);
+    rxvm_clear_frame_heap_handles(frame);
     if (frame->invocation) {
         rxvm_invoke_abandon(frame->invocation);
         rxvm_invoke_unpin(frame->invocation);
@@ -4917,6 +4971,28 @@ static void complete_root_arguments(rxvm_context *context, stack_frame *frame) {
         }
     }
     free_external_entry_arguments(frame);
+}
+
+stack_frame *rxvm_fiber_host_alloc_frame(proc_runtime *procedure,
+                                         int no_args,
+                                         stack_frame *template_parent) {
+    return frame_f(procedure, no_args, template_parent, 0, 0);
+}
+
+void rxvm_fiber_host_free_frame(stack_frame *frame) {
+    if (frame) free_frame(frame);
+}
+
+void rxvm_fiber_host_free_root_args(stack_frame *frame) {
+    free_external_entry_arguments(frame);
+}
+
+int rxvm_fiber_host_own_interrupt_table(stack_frame *frame) {
+    return rxsignal_ensure_private_interrupt_table(frame);
+}
+
+void rxvm_fiber_host_mark_ref_ancestors(stack_frame *frame) {
+    if (frame) rxvm_mark_reference_lifetime_ancestors(frame);
 }
 
 static int rxvm_restore_call_argument_mapping(
@@ -7027,6 +7103,7 @@ static void rxvm_auto_hook_free_frame(stack_frame *frame) {
 static void rxvm_auto_hook_clean_warm_frame(stack_frame *frame) {
     if (!frame) return;
     rxvm_release_frame_reference_lifetimes(frame);
+    rxvm_clear_frame_heap_handles(frame);
     if (rxvm_native_payload_scan_required() && frame->procedure) {
         size_t owned = (size_t)rxvm_owned_local_count(frame->procedure);
         for (size_t i = 0; i < owned; ++i) {
@@ -7329,7 +7406,9 @@ static int rxvm_auto_hook_run_cold_frame(void *raw_env, stack_frame *child_frame
     sentinel_parent->parent = NULL;
     sentinel_parent->return_pc = NULL;
     env->subcall_depth = d + 1u;
+    env->context->auto_subcall_depth = d + 1u;
     (void)rxvm_run_owned_core(env->context, 0, NULL, env->events, &sub);
+    env->context->auto_subcall_depth = d;
     env->subcall_depth = d;
     diagnostic_callout_leave(&scope);
     if (scratch == temporary) {
@@ -7370,6 +7449,12 @@ static void rxvm_ignore_native_event(rxvm_auto_host_env *env, unsigned code,
 static int rxvm_auto_poll_compact(void *host_env, const stack_frame *caller,
                                   const module *mod, uint32_t pc) {
     rxvm_auto_host_env *env = host_env;
+    if (*env->active_pending & RXVM_ATTN_CHECKPOINT) {
+        int cp_sig = rxvm_checkpoint_poll(env->context, (stack_frame *)caller);
+        if (cp_sig > RXSIGNAL_NONE && cp_sig < RXSIGNAL_MAX) {
+            rxvm_signal_pending_or(env->active_pending, rxsignal_mask(cp_sig));
+        }
+    }
     for (unsigned code = 1; code < RXSIGNAL_MAX; ++code) {
         sig_atomic_t mask = rxsignal_mask(code);
         if (!(*env->active_pending & mask)) continue;
@@ -7493,7 +7578,11 @@ rxvm_sparse_safepoint_kinds[OP_MAX_INSTRUCTIONS] = {
     RXVM_SPARSE_BOUNDARY(RET_REG),
     RXVM_SPARSE_BOUNDARY(RET_INT),
     RXVM_SPARSE_BOUNDARY(RET_FLOAT),
-    RXVM_SPARSE_BOUNDARY(RET_STRING)
+    RXVM_SPARSE_BOUNDARY(RET_STRING),
+    RXVM_SPARSE_BOUNDARY(FIBERFORK_REG_REG_INT_REG),
+    RXVM_SPARSE_BOUNDARY(FIBERFORK_REG_REG_PROC_REG),
+    RXVM_SPARSE_BOUNDARY(FIBERPARK_REG_REG_REG),
+    RXVM_SPARSE_BOUNDARY(FIBERYIELD_REG_REG)
 #undef RXVM_SPARSE_BOUNDARY
 #undef RXVM_SPARSE_BACKEDGE
 };
@@ -7632,6 +7721,10 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     rxvm_memory_worker *previous_memory_worker = 0;
     volatile sig_atomic_t pending_interrupts = 0;
     volatile sig_atomic_t *previous_pending_interrupts = 0;
+    stack_frame *saved_c_entry_root = context->c_entry_root_frame;
+    void *saved_active_jit_state = context->active_jit_state;
+    void (*saved_active_jit_scan)(void *, void (*)(stack_frame *, void *), void *) =
+            context->active_jit_scan_frames;
 #ifndef CREXX_VM_SINGLE_THREADED
     volatile sig_atomic_t *compatibility_interrupts =
             context->active.compatibility_interrupts;
@@ -7865,6 +7958,8 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                     auto_host_env_box->address_map = address_map;
                     rxvm_jit_auto_set_host_env(jit_auto, auto_host_env_box, &pending_interrupts);
                 }
+                context->active_jit_state = jit_auto;
+                context->active_jit_scan_frames = rxvm_jit_auto_scan_active_frames;
             }
             if (stripped && !auto_host_env_box) {
                 fprintf(stderr, "ERROR: cannot prepare stripped native entries\n");
@@ -7980,6 +8075,10 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     }
 
     /* Load VM Plugins */
+    context->c_entry_root_frame = current_frame;
+    if (rxvm_checkpoint_is_armed(context) && !context->checkpoint_active) {
+        rxvm_signal_pending_or(&pending_interrupts, RXVM_ATTN_CHECKPOINT);
+    }
     DEBUG("Load VM Plugins\n");
     current_frame->decimal = (decplugin*)rxvmplugin_instance_set_get(
             &context->plugin_instances, RXVM_PLUGIN_DECIMAL);
@@ -8051,6 +8150,14 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     if (context->active.external_mailbox_claim) {
         pending_interrupts |= context->active.external_mailbox_claim(
                 context->active.external_mailbox_owner);
+    }
+    if ((selected ? selected : pending_interrupts) & RXVM_ATTN_CHECKPOINT) {
+        selected &= (sig_atomic_t)~RXVM_ATTN_CHECKPOINT;
+        rxvm_signal_pending_and(&pending_interrupts, (sig_atomic_t)~RXVM_ATTN_CHECKPOINT);
+        int cp_sig__ = rxvm_checkpoint_poll(context, current_frame);
+        if (cp_sig__ > RXSIGNAL_NONE && cp_sig__ < RXSIGNAL_MAX) {
+            rxvm_signal_pending_or(&pending_interrupts, rxsignal_mask(cp_sig__));
+        }
     }
     DEBUG("TRACE - SIGNAL FIRED - CHECK HANDLER\n");
 
@@ -8653,6 +8760,8 @@ START_OF_INSTRUCTIONS
 #endif
 #ifdef RXVM_AUTO_JIT
     if (jit_auto) {
+        context->active_jit_state = saved_active_jit_state;
+        context->active_jit_scan_frames = saved_active_jit_scan;
         rxvm_jit_auto_destroy(jit_auto);
         jit_auto = NULL;
     }
@@ -8671,12 +8780,16 @@ START_OF_INSTRUCTIONS
                 last_interrupted_address[last_interrupt], interrupt_object[last_interrupt],
                 &diagnostic_owners[last_interrupt]);
         temp_frame = current_frame->parent;
-        if (context->ext_proc && !current_frame->parent) {
+        if ((context->ext_proc || rxvm_fiber_active_is_child(context)) &&
+            !current_frame->parent) {
             free_external_entry_arguments(current_frame);
         }
         free_frame(current_frame);
         rxvm_reaper_defer_retirements(context, 1u);
         current_frame = temp_frame;
+    }
+    if (context->fibers && context->worker.execution_depth == 1u) {
+        rxvm_fiber_cleanup_execution(context);
     }
 
     /* Scoped signal-policy restoration may reapply native modes while frames
@@ -8767,6 +8880,9 @@ START_OF_INSTRUCTIONS
     }
     if (rxvm_signal_leave_execution(context, &pending_interrupts,
                                     previous_pending_interrupts) != 0) abort();
+    context->c_entry_root_frame = saved_c_entry_root;
+    context->active_jit_state = saved_active_jit_state;
+    context->active_jit_scan_frames = saved_active_jit_scan;
 
     return rc;
 }
@@ -9034,4 +9150,61 @@ static int run_external_diagnostic_status(rxvm_context *context, int argc,
      * or nonzero EXIT leaves the fresh external return cell untouched. */
     if (status && (!context->ext_ret || (int)context->ext_ret->int_value != status)) return status;
     return 0;
+}
+
+uint64_t rxvm_fiber_host_monotonic_ns(rxvm_context *context) {
+    return context ? rxvm_reaper_clock(&context->reaper) : 0u;
+}
+
+int rxvm_host_run_checkpoint_procedure(rxvm_context *context,
+                                       proc_runtime *procedure) {
+    proc_runtime *saved_ext_proc;
+    int saved_ext_argc;
+    value **saved_ext_args;
+    value *saved_ext_ret;
+    uint32_t saved_subcall_depth;
+    value *ret_cell;
+    char *dummy_argv[] = {"rxcheckpoint"};
+    int run_status;
+
+    if (!context || !procedure || !procedure->binarySpace || procedure->start == SIZE_MAX) {
+        return 0;
+    }
+    ret_cell = value_f_in(context->worker.memory_worker);
+    if (!ret_cell) return RXSIGNAL_FAILURE;
+
+    saved_ext_proc = context->ext_proc;
+    saved_ext_argc = context->ext_argc;
+    saved_ext_args = context->ext_args;
+    saved_ext_ret = context->ext_ret;
+    saved_subcall_depth = context->auto_subcall_depth;
+
+    context->ext_proc = procedure;
+    context->ext_argc = 0;
+    context->ext_args = 0;
+    context->ext_ret = ret_cell;
+    context->auto_subcall_depth = 0u;
+
+    if (context->initialized_module_count != context->num_modules &&
+        rxvm_ensure_callee_initialized(context, 0, procedure) != 0) {
+        context->ext_proc = saved_ext_proc;
+        context->ext_argc = saved_ext_argc;
+        context->ext_args = saved_ext_args;
+        context->ext_ret = saved_ext_ret;
+        context->auto_subcall_depth = saved_subcall_depth;
+        value_free(ret_cell);
+        return RXSIGNAL_FAILURE;
+    }
+
+    run_status = run_external_diagnostic_status(context, 0, dummy_argv, NULL);
+
+    context->ext_proc = saved_ext_proc;
+    context->ext_argc = saved_ext_argc;
+    context->ext_args = saved_ext_args;
+    context->ext_ret = saved_ext_ret;
+    context->auto_subcall_depth = saved_subcall_depth;
+    value_free(ret_cell);
+
+    if (run_status > RXSIGNAL_NONE && run_status < RXSIGNAL_MAX) return run_status;
+    return run_status ? RXSIGNAL_FAILURE : 0;
 }

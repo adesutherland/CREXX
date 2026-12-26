@@ -1,4 +1,5 @@
 options levelg comments_dash
+import _rxsysb
 import rxfnsb
 out = .string
 address appleevents "return 1" output out
@@ -124,5 +125,26 @@ address numbersclassic "return 1" output out
 if rc <> 0 | addresscall("numbersclassic","bundleid") \== "com.apple.iWork.Numbers" then return 53
 address numbersstudio "return 1" output out
 if rc <> 0 | addresscall("numbersstudio","bundleid") \== "com.apple.Numbers" then return 54
+
+-- Multi-line .string[] stdout & stderr redirection + ERROR vs FAILURE condition distinction
+lines_out = .string[]
+address keynote 'return "alpha" & linefeed & "beta"' output lines_out
+if rc <> 0 | lines_out[0] <> 2 | lines_out[1] \== "alpha" | lines_out[2] \== "beta" then return 55
+if addresscall("keynote","condition") \== "" then return 55
+
+err_lines = .string[]
+address keynote "EXECUTE" error err_lines
+if rc <> -30001 | addresscall("keynote","condition") \== "FAILURE" | err_lines[0] <> 1 then return 56
+
+none_redir = .addressredirect.none()
+resp_deny = _address_dispatch_request(.addressrequest("KEYNOTE", "deny", none_redir, none_redir, none_redir))
+if resp_deny.get_rc() <> -1743 | resp_deny.get_condition_name() \== "FAILURE" | addresscall("keynote","condition") \== "FAILURE" then return 57
+
+resp_decode = _address_dispatch_request(.addressrequest("KEYNOTE", "return {1, 2}", none_redir, none_redir, none_redir))
+if resp_decode.get_rc() <> -30003 | resp_decode.get_condition_name() \== "ERROR" | addresscall("keynote","condition") \== "ERROR" then return 58
+
+resp_syntax = _address_dispatch_request(.addressrequest("KEYNOTE", "return (", none_redir, none_redir, none_redir))
+if resp_syntax.get_rc() == 0 | resp_syntax.get_condition_name() \== "ERROR" | addresscall("keynote","condition") \== "ERROR" then return 59
+
 say "ADDRESS Apple Events passed"
 return 0

@@ -2168,9 +2168,10 @@ static rxvm_channel_status channel_local_open(
         free(shared);
         return RXVM_CHANNEL_RESOURCE_EXHAUSTED;
     }
-    shared->executor = rxvm_executor_create_attached_with_output(
+    shared->executor = rxvm_executor_create_attached_with_callbacks(
             context->worker.runtime, generation, context->provider_location,
             context->active.output_writer, context->active.output_userdata,
+            context->main_thread_executor, context->main_thread_userdata,
             worker_count,
             admission_capacity, &executor_result);
     if (!shared->executor) {

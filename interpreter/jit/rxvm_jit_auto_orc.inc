@@ -1152,6 +1152,19 @@ struct AutoProcLower {
             case AUTO_ALU_SHR:
                 guard_true(ir.CreateICmpULT(rhs, ir.getInt64(64)), pc);
                 return ir.CreateAShr(lhs, rhs);
+            case AUTO_ALU_USHR:
+                guard_true(ir.CreateICmpULT(rhs, ir.getInt64(64)), pc);
+                return ir.CreateLShr(lhs, rhs);
+            case AUTO_ALU_SEXT: {
+                auto *lo_ok = ir.CreateICmpSGE(rhs, ir.getInt64(1));
+                auto *hi_ok = ir.CreateICmpSLE(rhs, ir.getInt64(64));
+                guard_true(ir.CreateAnd(lo_ok, hi_ok), pc);
+                auto *sh = ir.CreateSub(ir.getInt64(64), rhs);
+                return ir.CreateAShr(ir.CreateShl(lhs, sh), sh);
+            }
+            case AUTO_ALU_ADDW: return ir.CreateAdd(lhs, rhs);
+            case AUTO_ALU_SUBW: return ir.CreateSub(lhs, rhs);
+            case AUTO_ALU_MULW: return ir.CreateMul(lhs, rhs);
             case AUTO_ALU_LAND: {
                 auto *b = ir.CreateAnd(ir.CreateICmpNE(lhs, ir.getInt64(0)),
                                        ir.CreateICmpNE(rhs, ir.getInt64(0)));
@@ -2894,6 +2907,22 @@ struct AutoProcLower {
                     }
                     auto *cell = read_ptr(ins.r0, ins.pc, true);
                     emit_settp(cell, ins.imm);
+                    if ((uimm & UINT32_C(0x00800000)) != 0u) {
+                        if (desc.needs_warm_frame) {
+                            auto *wf = ir.CreateLoad(ptr, wf_var);
+                            auto *rf_ptr = byte_gep(wf, lay.frame_ref_flags_offset);
+                            auto *rf_old = ir.CreateLoad(i8, rf_ptr);
+                            ir.CreateStore(ir.CreateOr(rf_old, ir.getInt8(RXVM_JIT_HEAP_HANDLE_DIRTY)), rf_ptr);
+                        }
+                        auto *hlp_ty = llvm::FunctionType::get(
+                            i32, {ptr, i32, i32, i32, ptr, ptr, ptr, ptr, i64}, false);
+                        auto *np = llvm::ConstantPointerNull::get(ptr);
+                        (void)ir.CreateCall(
+                            ext_cb("rxvm_auto_cb_exec_helper", hlp_ty),
+                            {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(ins.pc),
+                             ir.getInt32(ins.aux),
+                             cell, np, np, np, ir.getInt64(ins.imm)});
+                    }
                     break;
                 }
                 case AUTO_OP_GETANDTP: {
