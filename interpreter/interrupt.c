@@ -122,6 +122,7 @@
     /* Type for the signal handler function */
     typedef void (*OsSignalHandlerFunc)(int);
     static OsSignalHandlerFunc g_original_os_handlers[MAX_OS_SIGNALS];
+    static volatile LONG g_console_closing;
 #else
     static struct sigaction g_original_os_actions[MAX_OS_SIGNALS];
 #endif
@@ -824,6 +825,8 @@ static void vm_master_signal_handler(int signum /* OS Signal Number */) {
     if (vm_signal > RXSIGNAL_NONE && vm_signal < RXSIGNAL_MAX) {
 #ifdef _WIN32
         if (!g_process_main_interrupts) return FALSE;
+        if (signum == CTRL_CLOSE_EVENT)
+            InterlockedExchange(&g_console_closing, 1);
 #endif
         rxvm_signal_raise_process_main((unsigned char)vm_signal);
 #ifdef _WIN32
@@ -1101,8 +1104,11 @@ void cleanup_vm_signals(void) {
         return;
     }
 #ifdef _WIN32
-    /* Install our handler */
-    if (!SetConsoleCtrlHandler(vm_master_signal_handler, FALSE))
+    /* During console close the callback is waiting for process exit.
+     * Removing it here waits on console dispatch and stalls main-thread
+     * teardown until Windows forcibly terminates the process. */
+    if (!InterlockedCompareExchange(&g_console_closing, 0, 0) &&
+        !SetConsoleCtrlHandler(vm_master_signal_handler, FALSE))
     {
         fprintf(stderr, "ERROR: Could not unload console control handler. GetLastError: %lu\n", GetLastError());
     }
