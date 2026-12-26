@@ -1,0 +1,76 @@
+/* Exercise the delivery CLI with isolated files. This test never requests a
+ * signature or a release and does not need a GitHub token. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import qa_workspace
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+check: procedure expose folder incoming
+  arg name = .string, expected = .int
+  args = .string[]
+  args[1] = 'scripts/crexx-qa.sh'; args[2] = 'scripts/deliver.crexx'
+  args[3] = 'rehearse'; args[4] = incoming; args[5] = folder || '/' || name
+  out = ''; err = ''
+  rc = qa_common..run_tool_capture('bash',args,out,err)
+  call require rc = expected, name || ' returned ' || rc || ' ' || err
+  return
+
+cases: procedure expose folder incoming
+  version = getenv('DISTRIBUTION_VERSION')
+  sha = getenv('GITHUB_SHA')
+  targets = 'macos-arm64.zip macos-arm64.pkg sdk-macos-arm64.zip macos-x86_64.zip macos-x86_64.pkg sdk-macos-x86_64.zip ' || ,
+            'linux-x64.zip linux-x64.deb windows-x64.zip windows-x64-unsigned-setup.exe sdk-windows-x64.zip'
+  names = .string[]; item = ''; host = ''; prefix = ''; i = .int; file = ''
+  do i = 1 to words(targets)
+    item = word(targets,i)
+    prefix = 'CREXX-'
+    if left(item,4) == 'sdk-' then do
+      prefix = 'CREXX-sdk-'
+      item = substr(item,5)
+    end
+    host = left(item,pos('.',item)-1)
+    if left(host,7) == 'windows' then host = 'windows-x64'
+    file = incoming || '/' || host || '/' || prefix || version || '-' || item
+    call require qa_common..write_text_file(file,word(targets,i)) = 0, file
+    if prefix == 'CREXX-' then names[i] = prefix || 'dev-snapshot-' || item
+    else names[i] = prefix || sha || '-' || item
+  end
+  call check 'ready',0
+  do i = 1 to names[0]
+    call require qa_common..read_text_file(folder || '/ready/' || names[i]) == word(targets,i), names[i]
+  end
+  call check 'ready',1
+  call require rxfs..move(file,file || '.wrong') = 0, 'Rename fixture'
+  call check 'missing',1
+  call require qa_common..write_text_file(file,'content') = 0, file
+  call check 'extra',1
+  call require rxfs..move(file || '.wrong',folder || '/aside') = 0, 'Move fixture'
+  call require qa_common..write_text_file(file,'') = 0, file
+  call check 'empty',1
+  return
+
+main: procedure = .int expose folder incoming
+  folder = ''; err = ''; rc = 1
+  if qa_workspace..create_workspace('',folder,err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  incoming = folder || '/incoming'
+  do
+    call cases
+    rc = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_workspace..cleanup_workspace(folder,err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  if rc = 0 then say 'Delivery checks passed for 11 files and four refusal cases'
+  return rc

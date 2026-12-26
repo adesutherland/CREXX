@@ -119,9 +119,37 @@ were freshly built.
   the extracted files and runs the installed tools before storing the
   downloads as a versioned package and a run artifact.
 
-These are unsigned build candidates. Extracting an installer verifies its
-payload only. Signing, notarization, system installation, optional llama.rexx
-packages, book PDFs, release publication and branch promotion remain separate.
+Extracting an installer verifies its payload only. System installation,
+optional llama.rexx packages, book PDFs and branch promotion remain separate.
+
+### Manual signing and delivery
+
+The [build](../.github/workflows/build.yml) defaults to unsigned downloads.
+Only a manual dispatch can request [delivery](../.github/workflows/delivery.yml).
+Selecting delivery includes downloads even if the downloads box is clear.
+It uses the four artifacts from this run after installed QA and CodeQL.
+The normal version rules still apply. Advance affected package versions
+before qualifying changed inputs.
+
+| Delivery | Effect |
+| --- | --- |
+| `unsigned` | Ordinary build. No signing or release work. |
+| `rehearse` | Inspect both Mac architectures and check the eleven files without signing or publishing. |
+| `sign` | On develop or master, sign and notarize both [Mac](packaging/macos-signing-notarization.md) Core and SDK ZIPs and the rebuilt installers. Retain them as run artifacts. |
+| `dev-snapshot` | On develop, sign and replace the moving GitHub pre-release with the journaled snapshot publisher. SDK names contain the commit ID. |
+| `release` | Run against a separately approved, existing version tag at the master tip. Use its matching `docs/releases/<tag>.md`. Create a new GitHub Release. Tags containing a hyphen publish as prereleases. |
+
+For either publication, qualify the same revision first with successful
+`smoke` and `optimizer-parity` builds on all five platforms. The preflight
+checks prior run results and the publication job repeats the checks before
+writing. A stale branch, missing tag or missing qualification stops delivery.
+The workflow never promotes a branch or creates a numbered tag.
+
+For a read-only rehearsal, run `gh workflow run build.yml --ref develop -f delivery=rehearse`.
+The two Mac jobs use the packaged ARM bootstrap to process each archive.
+The [Windows](packaging/windows-nsis.md) ZIP, SDK and unsigned NSIS installer
+and the Linux ZIP and DEB retain their checked bytes. Certum signing stays
+with the maintainer. This delivery does not run an external deployment service.
 
 For a local build from source, use a fresh directory with no installed
 cREXX tools or downloaded packages required.

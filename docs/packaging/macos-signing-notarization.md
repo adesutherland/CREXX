@@ -1,24 +1,16 @@
 # macOS Signing And Notarization Setup
 
-Status: maintainer procedure. Verify secret names against
-`.github/workflows/build.yml` before changing the workflow.
+The [manual delivery choices](../qa-bootstrap.md#manual-signing-and-delivery)
+use the [delivery workflow](../../.github/workflows/delivery.yml).
+Ordinary builds produce unsigned archives. Choose `sign` to prepare signed
+artifacts without updating a GitHub release. Choose `rehearse` to check
+inputs without using Developer ID credentials.
 
-This document describes the Apple Developer credentials and GitHub Actions
-secrets needed to sign and notarize CREXX macOS release assets.
-
-When the required secrets are present, the current workflow signs Mach-O files
-in the macOS ZIP payloads, submits the ZIPs to Apple notarization, then builds a
-signed `.pkg` installer from the same signed payload, submits the `.pkg` to
-Apple notarization, staples the ticket, verifies the installer, and uploads it
-alongside the ZIP. The ZIP notarization is useful provenance for portable
-archives, but the stapled `.pkg` is the normal no-network installation artifact
-for CREXX.
-
-For a macOS install that Gatekeeper can validate without contacting Apple during
-installation, use the signed, notarized, and stapled `.pkg` built from the
-signed Mach-O payload. When secrets are absent, for example in a fork, the
-workflow logs the missing setup, skips the affected signing/notarization work,
-and still uploads the ZIP asset. It does not upload an unstapled `.pkg`.
+For each Mac architecture the [signer](../../scripts/sign_macos.crexx)
+checks the Mach-O files in Core and the SDK. It signs the files, verifies
+the signatures and builds the installer from signed Core. Apple must accept
+both ZIPs and the installer. The workflow staples and verifies the installer
+before uploading the set. Use the stapled package for offline installation.
 
 ## Required Apple Account Access
 
@@ -161,18 +153,12 @@ secrets when they are available:
 | `APPLE_DEVELOPER_ID_IDENTITY` | Exact Developer ID Application identity name |
 | `APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_BASE64` | Base64 text for `DeveloperIDInstaller.p12` |
 | `APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_PASSWORD` | Export password for `DeveloperIDInstaller.p12` |
-| `APPLE_DEVELOPER_ID_INSTALLER_IDENTITY` | Optional Developer ID Installer identity name used for diagnostics; package signing derives the actual identity from the imported `.p12` |
 | `APPLE_ID` | Apple ID email used for notarization |
 | `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for notarization |
 | `APPLE_TEAM_ID` | Apple Developer Team ID |
 
-Missing Application signing secrets cause the macOS signing and notarization
-steps to be skipped. The build still succeeds and uploads an unsigned ZIP.
-Missing Installer secrets cause `.pkg` creation to be skipped. Missing
-notarization secrets after a successful signing step cause ZIP notarization to
-be skipped and prevent `.pkg` upload, because the workflow only publishes a
-package after notarization, stapling, and `spctl --type install` verification
-succeed.
+A missing signing identity, rejected submission or failed verification stops
+signed delivery. The unsigned build artifacts remain available for diagnosis.
 
 ## Recommended CREXX Distribution Flow
 
@@ -243,13 +229,10 @@ printf '%s' "$APPLE_TEAM_ID" | gh secret set APPLE_TEAM_ID
 
 gh secret set APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_BASE64 < DeveloperIDInstaller.p12.base64
 printf '%s' "$APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_PASSWORD" | gh secret set APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_PASSWORD
-printf '%s' "$APPLE_DEVELOPER_ID_INSTALLER_IDENTITY" | gh secret set APPLE_DEVELOPER_ID_INSTALLER_IDENTITY
 ```
 
-`APPLE_DEVELOPER_ID_INSTALLER_IDENTITY` is optional. When present, it must not
-include shell quotes. The workflow prints a warning if it does not match the
-Common Name extracted from the Installer `.p12`, then uses the extracted Common
-Name for `pkgbuild --sign`.
+The signing job selects the Developer ID Installer identity from the imported
+certificate for `productbuild --sign`.
 
 List configured secret names without revealing values:
 
@@ -313,7 +296,7 @@ It retries only ticket-service exit 68, independently for `staple` and
 A validation retry does not repeat successful stapling. Other errors or exhausted
 retries fail packaging, and the subsequent Gatekeeper assessment remains required.
 Notarization acceptance alone does not establish that these checks passed.
-`python3 -B scripts/test-macos-stapling.py` checks the retry and failure policy
+`bash scripts/crexx-qa.sh scripts/test_macos_stapling.crexx` checks the retry and failure policy
 with controlled commands, without signing credentials or Apple service access.
 
 ## Sources

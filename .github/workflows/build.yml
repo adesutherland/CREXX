@@ -26,6 +26,11 @@ on:
         description: Stage verified unsigned downloads
         type: boolean
         default: true
+      delivery:
+        description: Optional delivery after verified downloads
+        type: choice
+        default: unsigned
+        options: [unsigned, rehearse, sign, dev-snapshot, release]
 
 permissions:
   contents: read
@@ -71,6 +76,17 @@ jobs:
       security-events: write
     uses: ./.github/workflows/codeql.yml
   downloads:
-    if: github.event_name == 'push' || inputs.downloads
+    if: github.event_name == 'push' || inputs.downloads || inputs.delivery != 'unsigned'
     needs: [qa, codeql]
     uses: ./.github/workflows/packaging.yml
+  delivery:
+    if: github.event_name == 'workflow_dispatch' && inputs.delivery != 'unsigned'
+    needs: downloads
+    permissions:
+      actions: read
+      packages: read
+      contents: write
+    uses: ./.github/workflows/delivery.yml
+    secrets: inherit
+    with:
+      mode: ${{ inputs.delivery }}

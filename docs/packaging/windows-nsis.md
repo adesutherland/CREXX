@@ -1,16 +1,13 @@
-# Windows NSIS Installers For CREXX Beta 3
+# Windows NSIS Installers For CREXX
 
-This guide describes Windows NSIS packaging for `1.0.0-beta.3` and the moving
-development snapshot. Versioned-release installer publication is a maintainer
-operation; the release asset list records which signed downloads are available.
+The [package build](../../.github/workflows/packaging.yml) extracts and checks
+an unsigned MSVC Core installer. [Manual delivery](../qa-bootstrap.md#manual-signing-and-delivery)
+uses that installer, the Core ZIP and the SDK ZIP. The hosted job has no
+Certum login. Windows signing remains a separate maintainer operation.
 
-The moving dev snapshot automatically publishes unsigned NSIS installers and
-portable Windows ZIPs for the core and optional Vulkan llama plugin. Windows CI checks silent
-installation, reinstall, file hashes, tool versions, the installed hello example,
-and uninstallation before publishing. The llama setup also passes installed
-provider checks and preserves the core, user models and environment on removal.
-Install the core first, then the matching llama setup. Versioned-release installer publication
-remains a maintainer operation.
+The older paired Core and Vulkan signing procedure below needs a matching
+plugin, manager and source identity. A Core-only run does not supply them.
+Check those prerequisites before using the paired procedure.
 
 The current development core owns `bin/crexx-provider-package.exe`. Optional
 plugin packaging uses that manifest-verified copy and rejects a core that omits
@@ -18,7 +15,7 @@ it; an independently compiled plugin-lane helper is never shipped over it.
 Shared runtime files still require identical bytes and ordinary plugin/core
 overlap checks remain in force.
 
-Snapshot asset names are explicit:
+The snapshot uses these asset names. The optional plugin names apply only to paired deliveries.
 
 - `CREXX-dev-snapshot-windows-x64-unsigned-setup.exe`: automatic tester installer.
 - `CREXX-dev-snapshot-windows-x64.zip`: automatic portable payload.
@@ -29,13 +26,10 @@ Snapshot asset names are explicit:
 - `llama.rexx-dev-snapshot-windows-x64-vulkan-signed-setup.exe`: optional signed plugin installer.
 - `llama.rexx-dev-snapshot-windows-x64-vulkan-signed.zip`: optional signed portable plugin.
 
-A new snapshot replaces the unsigned assets and removes previous signed assets
-and the legacy ambiguous `CREXX-dev-snapshot-windows-x64-setup.exe`. Signed and
-unsigned downloads coexist until the next snapshot. Release notes include the
-source commit and checksums for the automatic assets; installed BUILDINFO and
-VERSION identify the payload commit.
+The snapshot publisher retires stale signed Windows Core assets when
+refreshing the unsigned Core. Optional plugin delivery is independent.
 
-## Sign And Publish The Current Snapshot On macOS
+## Paired signing procedure on macOS
 
 Install `makensis`, `jsign`, `osslsigncode`, GitHub CLI and Python 3. Use the
 existing Certum SimplySign login and `scripts/provider.macos.cfg` configuration.

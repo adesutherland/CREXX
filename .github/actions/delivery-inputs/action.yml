@@ -1,0 +1,25 @@
+name: Load the four delivery packages
+description: Use the Mac outputs and the original Windows and Linux downloads from this run
+inputs:
+  mode:
+    required: true
+    description: Delivery choice
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.mode }}-macos-arm64
+        path: incoming/macos-arm64
+    - uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.mode }}-macos-x86_64
+        path: incoming/macos-x86_64
+    - uses: actions/download-artifact@v4
+      with:
+        name: CREXX-${{ env.DISTRIBUTION_VERSION }}-linux-x64
+        path: incoming/linux-x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: CREXX-${{ env.DISTRIBUTION_VERSION }}-windows-x64
+        path: incoming/windows-x64

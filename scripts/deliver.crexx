@@ -1,0 +1,148 @@
+/* Deliver only the four verified download sets from this workflow run.
+ * Keep the moving snapshot's transactional replacement and commit-named SDKs.
+ * A numbered release consumes an existing tag. This tool never creates one. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+import publish_snapshot
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+github: procedure = .string
+  arg args = .string[]
+  out = ''; err = ''
+  rc = qa_common..run_tool_capture('gh', args, out, err)
+  call require rc = 0, 'GitHub ' || args[1] || ' failed ' || err
+  return strip(changestr('0d'x,out,''), 'T', '0a'x)
+
+query: procedure = .string expose repo
+  arg endpoint = .string, selector = .string
+  args = .string[]
+  args[1] = 'api'; args[2] = 'repos/' || repo || '/' || endpoint
+  args[3] = '--jq'; args[4] = selector
+  if left(endpoint,8) == 'actions/' then args[5] = '--paginate'
+  return github(args)
+
+/* The ordinary package build already depends on CodeQL. Reuse successful
+ * source checks on this commit without rebuilding the toolchain to sign it. */
+qualification: procedure expose sha
+  runs = .string[]; names = .string[]
+  call qa_common..split_lines query('actions/workflows/build.yml/runs?head_sha=' || sha || '&status=success&per_page=100', '.workflow_runs[].id'), runs
+  smoke = 0; parity = 0; i = .int; j = .int
+  do i = 1 to runs[0]
+    if runs[i] == '' then iterate
+    jobs = query('actions/runs/' || runs[i] || '/jobs?per_page=100', '.jobs[] | select(.conclusion == "success") | .name')
+    call qa_common..split_lines jobs, names
+    s = 1; p = 1
+    do j = 1 to 5
+      host = word('macos-arm64 macos-x86_64 linux-x64 windows-msvc windows-mingw',j)
+      prefix = 'qa / ' || host || ' / '
+      if qa_common..array_contains(names,prefix || 'smoke') = 0 then s = 0
+      if qa_common..array_contains(names,prefix || 'optimizer-parity') = 0 then p = 0
+    end
+    if s then smoke = 1
+    if p then parity = 1
+    if smoke & parity then return
+  end
+  call require smoke, 'Missing successful smoke build for ' || sha
+  call require parity, 'Missing successful optimizer-parity build for ' || sha
+  return
+
+authorize: procedure expose mode sha tag repo
+  ref = getenv('GITHUB_REF')
+  call require getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch', 'Manual delivery only'
+  call require lower(repo) == 'adesutherland/crexx', 'Unexpected repository'
+  call require length(sha) = 40 & verify(sha,'0123456789abcdef') = 0, 'Invalid revision'
+  if mode == 'release' then do
+    call require left(ref,11) == 'refs/tags/v', 'Select an existing v tag for release'
+    tag = substr(ref,11)
+    call require length(tag) > 1 & verify(tag,'v0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-+') = 0, 'Invalid tag'
+    call require rxfs..isfile('docs/releases/' || tag || '.md'), 'Missing release notes for ' || tag
+    call require query('commits/master','.sha') == sha, 'Tag does not match master'
+    call require query('commits/' || tag,'.sha') == sha, 'Tag moved'
+  end
+  else do
+    call require ref == 'refs/heads/develop' | (mode == 'sign' & ref == 'refs/heads/master'), 'Choose the develop branch for the snapshot'
+    call require query('commits/' || substr(ref,12),'.sha') == sha, 'Branch advanced'
+  end
+  if mode == 'dev-snapshot' | mode == 'release' then call qualification
+  return
+
+stage: procedure expose dest source version tag sha files
+  arg host = .string, ext = .string, sdk = 0
+  prefix = 'CREXX-'; label = tag
+  if sdk then do
+    prefix = 'CREXX-sdk-'
+    if tag == 'dev-snapshot' then label = sha
+  end
+  file = source || '/' || host || '/' || prefix || version || '-' || host || ext
+  name = prefix || label || '-' || host || ext
+  call require rxfs..pathkind(file) = 1 & qa_common..file_size(file) > 0, 'Missing or empty ' || file
+  call require qa_common..copy_file_excl(file,dest || '/' || name) = 0, 'Cannot stage ' || name
+  call require rxhash..sha256filehex(file) == rxhash..sha256filehex(dest || '/' || name), 'Changed bytes in ' || name
+  call arrayappend files, name
+  say 'Verified' name
+  return
+
+assemble: procedure expose dest source version files
+  call require rxfs..pathkind(dest) = 0 & rxfs..isdir(source), 'Use an existing input and fresh output directory'
+  call require qa_common..mkdir_p(dest) = 0, 'Cannot create ' || dest
+  i = .int; host = ''; names = .string[]
+  do i = 1 to 4
+    host = word('macos-arm64 macos-x86_64 linux-x64 windows-x64',i)
+    count = rxfs..listdir(source || '/' || host,names)
+    call require count = 2 + (i <> 3), 'Unexpected asset count for ' || host
+    call stage host,'.zip'
+    if i <> 3 then call stage host,'.zip',1
+    if i <= 2 then call stage host,'.pkg'
+    if i = 3 then call stage host,'.deb'
+    if i = 4 then call stage host,'-unsigned-setup.exe'
+  end
+  return
+
+numbered: procedure expose files tag dest
+  args = .string[]
+  args[1] = 'release'; args[2] = 'create'; args[3] = tag; args[4] = '--verify-tag'
+  args[5] = '--title'; args[6] = 'CREXX ' || substr(tag,2)
+  args[7] = '--notes-file'; args[8] = 'docs/releases/' || tag || '.md'
+  if pos('-',tag) > 0 then call arrayappend args, '--prerelease'
+  i = .int
+  do i = 1 to files[0]
+    call arrayappend args, dest || '/' || files[i]
+  end
+  say github(args)
+  return
+
+main: procedure = .int expose mode sha repo tag version source dest files
+  arg argv = .string[]
+  if argv[0] < 1 then return 2
+  mode = argv[1]; sha = getenv('GITHUB_SHA'); repo = getenv('GITHUB_REPOSITORY')
+  version = getenv('DISTRIBUTION_VERSION'); tag = 'dev-snapshot'
+  source = ''; dest = ''; files = .string[]
+  if mode \== 'rehearse' & mode \== 'sign' & mode \== 'dev-snapshot' & mode \== 'release' then return 2
+  do
+    call require version \== '' & verify(version,'0123456789.') = 0, 'Missing distribution version'
+    if mode \== 'rehearse' then call authorize
+    if argv[0] = 1 then return 0
+    if argv[0] <> 3 then return 2
+    source = argv[2]; dest = argv[3]
+    call require length(sha) = 40 & verify(sha,'0123456789abcdef') = 0, 'Invalid source SHA'
+    call assemble
+    if mode == 'release' then call numbered
+    else if mode == 'dev-snapshot' then do
+      prior = ''; err = ''; nl = '0a'x
+      body = 'Development build ' || sha || nl || 'Package version ' || version || nl || ,
+             'Mac installers are signed and notarized. Windows files are unsigned. Optional add-ons and books are separate.'
+      rc = publish_snapshot..publish_snapshot_dir(repo,sha,'CREXX Dev Snapshot ' || version,body,dest,'',prior,err)
+      call require rc = 0, err
+    end
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message()
+    return 1
+  end
+  return 0

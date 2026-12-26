@@ -1,0 +1,20 @@
+name: Load the Mac ARM Rexx runner
+description: Reuse the same core VM, native plugins and bootstrap as the build
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/packages
+    - shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        mkdir delivery-kit
+        cd delivery-kit
+        oras pull "$REGISTRY/crexx-core-vm-macos-arm64:$CORE_VM_VERSION"
+        oras pull "$REGISTRY/crexx-core-native-macos-arm64:$CORE_NATIVE_VERSION"
+        oras pull "$REGISTRY/crexx-bootstrap-macos-arm64:$BOOTSTRAP_VERSION"
+        cmake -E tar xzf core-vm.tar.gz
+        cmake -E tar xzf core-native.tar.gz
+        cmake -E tar xzf bootstrap.tar.gz
+        cmake -E copy bootstrap/bin/rxc-boot bootstrap/bin/rxas-boot bin/
+        cmake -E copy bootstrap/bin/library-boot.rxbin bin/library.rxbin
+        echo "CREXX_BOOTSTRAP_DIR=$PWD" >> "$GITHUB_ENV"
