@@ -72,6 +72,26 @@ without Node.js or Python on PATH.
   validation remain uncovered. Standalone provider package checks use a
   prepared Rexx driver. Remaining Python tools have separate migration work.
 
+### M6.5 Windows verification
+
+Run the same checks on MSVC and MinGW using the platform VMs and
+matching portable bytecode. Rebuild only the affected native targets
+and test inputs when verifying a repair.
+
+* `compiler_load_failures` must see the required failure diagnostic and
+  no emitted assembly, including when Windows reports the compiler's
+  signed exit status. A failure to start the compiler must fail the test.
+* `rxlang_lexical_reuse_cli` compares generated text with the same newline
+  convention for the file and standard output. Compare binary capsules
+  and manifests byte for byte.
+* `classic_stream_lifecycle` must allow exclusive access after the first
+  stream closes. After provider initialization, both complete VM sessions
+  must return the process to its original handle count.
+* `TERM` requires all four output lines and the program's exit code 2.
+  `crexx_process_runtime` requires a diagnostic on a rejected child
+  directory, successful reuse of the redirections and an unchanged parent
+  directory.
+
 ### M6.1 entry points to verify
 
 Start with the user's command or workflow and follow the processes it

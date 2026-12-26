@@ -14,8 +14,10 @@ invoke: procedure = .string expose root
   out = ''; err = ''
   status = qa_common..run_tool_capture(tool, args, out, err, root)
   detail = tool || ' rc=' || status || ' ' || out || err
+  /* rxc calls exit(-1) on a mandatory load failure. Windows preserves
+   * that signed result, while POSIX reports 255. A failed launch is 127. */
   if ok = 1 then call require status = 0, detail
-  else call require status > 0 & status <> 127, detail
+  else call require status <> 127 & (status = -1 | status > 0), detail
   if diagnostic \== '' then call require pos(diagnostic, err) > 0, 'Expected ' || diagnostic || ' in ' || detail
   return changestr('0d0a'x, out, '0a'x)
 

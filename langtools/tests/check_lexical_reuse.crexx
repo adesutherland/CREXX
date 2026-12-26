@@ -157,7 +157,9 @@ cli: procedure = .string expose tool
     call arrayappend args, opt2
     call arrayappend args, path2
   end
-  return run(tool, args, expected)
+  /* Match read_text_file's treatment of Windows text output. The lexer
+   * capsule and manifest still use exact binary comparisons. */
+  return changestr('0d0a'x, run(tool, args, expected), '0a'x)
 
 exercise_cli: procedure expose work spec current changed
   nl = '0a'x
@@ -294,7 +296,8 @@ wrapped: procedure expose events cmake cache manifest output current
   call require lines[0] = before + 1, 'Expected exactly one invocation'
   last = lines[lines[0]]
   call require min(wordpos('--lexer-in', last), 1) = expect_in, 'Unexpected lexer reuse in ' || last
-  call require wordpos('--lexer-out', last) > 0 & qa_common..read_text_file(output) == current, 'Incorrect generated output'
+  call require wordpos('--lexer-out', last) > 0, 'Missing --lexer-out in ' || last
+  call require qa_common..read_text_file(output) == current, 'Incorrect generated output'
   call require rxfs..isfile(cache) & rxfs..isfile(manifest), 'Missing cache or manifest'
   return
 
