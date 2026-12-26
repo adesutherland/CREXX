@@ -98,11 +98,13 @@ were freshly built.
   runtime checks (`/RTC1`) with `/O2`. Other tiers use the ordinary
   `qa-<tier>` target and flags.
 
-  To fit the six-hour job limit, two jobs on the same platform restore
-  that run's prepared tree at the same workspace path. Standard tests
-  cover essential, smoke and comprehensive cases excluding `extended-qa`.
-  The other job runs `extended-qa`. Together they cover
-  `qa-comprehensive`. CTest adds required fixtures to each selection.
+  Each test job restores the same prepared tree on its platform at the
+  original workspace path. Standard tests cover essential, smoke and
+  comprehensive cases excluding `extended-qa`. On Intel Mac, the six-hour
+  job limit requires two standard jobs. One runs cases labelled `compiler`
+  and the other runs the remaining cases. Every platform runs `extended-qa`
+  separately. Together these jobs cover `qa-comprehensive`. CTest adds
+  required fixtures to each selection.
   The temporary artifact expires after one day. Stress, measurement,
   qualification and the separate optimizer parity sweep are independent.
 * [CodeQL](../.github/workflows/codeql.yml) runs on the native targets.

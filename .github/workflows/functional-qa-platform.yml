@@ -73,14 +73,18 @@ jobs:
           overwrite: true
 
   functional:
-    name: ${{ matrix.suite == 'nightly' && 'Standard functional tests' || 'Additional modes and legacy cases' }}
+    name: ${{ matrix.suite }}
     if: inputs.tier == 'comprehensive'
     needs: verify
     runs-on: ${{ inputs.os }}
     strategy:
       fail-fast: false
       matrix:
-        suite: [nightly, extended]
+        # The standard selection exceeds one hosted job on Intel Mac.
+        suite: >-
+          ${{ fromJSON(inputs.platform == 'macos-x86_64' &&
+              '["Compiler tests","Other standard tests","Additional modes and legacy cases"]' ||
+              '["Standard functional tests","Additional modes and legacy cases"]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -97,8 +101,14 @@ jobs:
       # on the same runner image and keep executables and symlinks intact.
       - run: cmake -E tar xf qa.tar
       - name: Run standard functional tests
-        if: matrix.suite == 'nightly'
+        if: matrix.suite == 'Standard functional tests'
         run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^(essential|smoke|comprehensive)$' -LE '^extended-qa$'
+      - name: Run standard compiler tests
+        if: matrix.suite == 'Compiler tests'
+        run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^(essential|smoke|comprehensive)$' -L '^compiler$' -LE '^extended-qa$'
+      - name: Run the remaining standard tests
+        if: matrix.suite == 'Other standard tests'
+        run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^(essential|smoke|comprehensive)$' -LE '^(compiler|extended-qa)$'
       - name: Run additional modes and legacy cases
-        if: matrix.suite == 'extended'
+        if: matrix.suite == 'Additional modes and legacy cases'
         run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^extended-qa$'
