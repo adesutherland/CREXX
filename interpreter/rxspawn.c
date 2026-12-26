@@ -4107,26 +4107,21 @@ int launchChild(SHELLDATA* data, char **errorText) {
                        flags,pszNewEnvironment,wideWorkingDirectory,
                        &si.StartupInfo,&data->ChildProcessInfo))
     {
-        if (GetLastError() == 2) // File not found
-        {
-            windows_release_startup_attributes(&si);
-            rxspawn_memory_free(wideApplicationPath);
-            rxspawn_memory_free(wideWorkingDirectory);
-            rxspawn_memory_free(wideFilePath);
-            rxspawn_memory_free(pszNewEnvironment);
-            CleanUp(data);
-            return SHELLSPAWN_NOFOUND;
+        /* Save the Win32 error before releasing the startup handles. */
+        DWORD launch_error = GetLastError();
+        if (errorText) {
+            *errorText = malloc(80);
+            if (*errorText)
+                snprintf(*errorText, 80, "CreateProcessW failed (Windows error %lu)",
+                         (unsigned long)launch_error);
         }
-        else
-        {
-            windows_release_startup_attributes(&si);
-            rxspawn_memory_free(wideApplicationPath);
-            rxspawn_memory_free(wideWorkingDirectory);
-            rxspawn_memory_free(wideFilePath);
-            rxspawn_memory_free(pszNewEnvironment);
-            CleanUp(data);
-            return SHELLSPAWN_FAILURE;
-        }
+        windows_release_startup_attributes(&si);
+        rxspawn_memory_free(wideApplicationPath);
+        rxspawn_memory_free(wideWorkingDirectory);
+        rxspawn_memory_free(wideFilePath);
+        rxspawn_memory_free(pszNewEnvironment);
+        CleanUp(data);
+        return launch_error == ERROR_FILE_NOT_FOUND ? SHELLSPAWN_NOFOUND : SHELLSPAWN_FAILURE;
     }
     if (data->ChildJob) {
         if (!AssignProcessToJobObject(

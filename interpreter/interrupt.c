@@ -822,9 +822,18 @@ static void vm_master_signal_handler(int signum /* OS Signal Number */) {
 
     /* Check if the VM signal code is valid for the bitmask */
     if (vm_signal > RXSIGNAL_NONE && vm_signal < RXSIGNAL_MAX) {
+#ifdef _WIN32
+        if (!g_process_main_interrupts) return FALSE;
+#endif
         rxvm_signal_raise_process_main((unsigned char)vm_signal);
 #ifdef _WIN32
-        return g_process_main_interrupts != NULL;
+        /* Returning from a close callback terminates the process. Let the
+         * VM main thread handle TERM and exit with the program's status.
+         * Windows runs this callback on its own thread and enforces its
+         * console shutdown deadline if the program does not exit. */
+        if (signum == CTRL_CLOSE_EVENT)
+            WaitForSingleObject(GetCurrentProcess(), INFINITE);
+        return TRUE;
 #endif
     }
 

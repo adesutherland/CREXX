@@ -1049,6 +1049,13 @@ worker poll process-global state. Other contexts retain only their local word.
 Propagation to multiple workers uses explicit channel communication outside
 the raw OS callback.
 
+For a Windows console close, the callback signals TERM and waits for the
+main process to exit. Returning immediately lets Windows terminate the
+process before the program can return its status. The Windows console
+shutdown deadline still applies. Ctrl+C and Ctrl+Break return immediately
+after signaling. If Windows refuses to launch a child, the process provider
+reports the original `CreateProcessW` error number to the caller.
+
 Every concurrently executing worker has its own stack/register set, frame
 recycler, module globals, native/plugin instances, reference/socket registries
 and procedure-affine state.
