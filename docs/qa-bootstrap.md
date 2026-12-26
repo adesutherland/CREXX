@@ -8,6 +8,12 @@ day and increment the counter for another build that day. Keep the version
 unchanged to reuse the published package. Source edits alone never select
 a new package.
 
+The core native package supplies `llrxascataloggen`. Its compiled-in VM
+declarations become part of the B/L compilers and assembler. When a core
+binding changes, advance the VM, core native and B/L versions together.
+The B/L workflow checks the generator for `rxinvoke.member_catalogue` before
+building or loading B/L.
+
 | Version | Mac ARM | Linux x64, Intel Mac, Windows MinGW and MSVC |
 | --- | --- | --- |
 | [CORE_VM_VERSION](../.github/versions/core-vm.env) | [Build or load native VMs](../.github/workflows/core-vm.yml) | [Build or load a package per platform](../.github/workflows/core-vm-platforms.yml) |

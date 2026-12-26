@@ -36,6 +36,10 @@ jobs:
           cmake -E tar xzf core-vm.tar.gz
           oras pull "$REGISTRY/crexx-core-native-$PLATFORM:$CORE_NATIVE_VERSION"
           cmake -E tar xzf core-native.tar.gz
+      - name: Check the packaged generator exports the Level G member catalogue
+        run: |
+          ./bin/llrxascataloggen "$RUNNER_TEMP/catalog.crexx"
+          grep -F "'rxinvoke.member_catalogue'" "$RUNNER_TEMP/catalog.crexx"
       - name: Look up the RXBIN version
         id: lookup
         run: |
