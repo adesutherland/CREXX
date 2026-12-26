@@ -9,6 +9,8 @@ target_include_directories(stream_probe PRIVATE $<TARGET_PROPERTY:stream_recheck
 target_link_libraries(stream_probe PRIVATE rxvml rxpashim)
 set_target_properties(stream_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 if(MINGW)
+    get_filename_component(gnu_bin "${CMAKE_C_COMPILER}" DIRECTORY)
+    file(COPY "${gnu_bin}/libgcc_s_seh-1.dll" "${gnu_bin}/libwinpthread-1.dll" DESTINATION "${CMAKE_BINARY_DIR}")
     target_link_options(stream_recheck PRIVATE -static)
     target_link_options(stream_probe PRIVATE -static)
     add_executable(stream_shared EXCLUDE_FROM_ALL .github/recheck-handles.c)
