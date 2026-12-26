@@ -18,7 +18,7 @@ jobs:
       matrix:
         include:
           - platform: windows-mingw
-            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXE_LINKER_FLAGS=-static
+            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
             flags: -g -O2
           - platform: windows-msvc
             cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
@@ -46,23 +46,29 @@ jobs:
         with:
           arch: x64
           toolset: '14.44'
-      - name: Relink the native VMs and driver with packaged RXBINs
+      - name: Build the stream client with packaged RXBINs
         env:
           DEBUG_FLAGS: ${{ matrix.flags }}
         run: |
           oras pull "$REGISTRY/crexx-portable-tools:$PORTABLE_TOOLS_VERSION"
           cmake -E tar xzf portable-tools.tar.gz
           cmake -S . -B recheck -G Ninja -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_C_FLAGS_DEBUG=$DEBUG_FLAGS" "-DCMAKE_CXX_FLAGS_DEBUG=$DEBUG_FLAGS" -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_DISTRIBUTION_ROOT=. -DCREXX_USE_PORTABLE_TOOLS=ON "-DCMAKE_PROJECT_CREXX_INCLUDE=$GITHUB_WORKSPACE/.github/recheck-windows.cmake" ${{ matrix.cmake }}
-          cmake --build recheck --target rxvm rxbvm rxvme rxbvme crexx stream_recheck stream_probe
-          cmake -E copy recheck/bin/rxvm.exe recheck/bin/rxbvm.exe recheck/bin/rxvme.exe recheck/bin/rxbvme.exe recheck/bin/crexx.exe qa/bin
+          cmake --build recheck --target stream_recheck stream_probe
           cmake -E copy recheck/stream_recheck.exe qa/compiler/tests/test_classic_stream_lifecycle.exe
-      - name: Compile only the two changed Rexx test drivers
+      - name: Compile the lexer test driver
         run: |
-          qa/bin/rxc --no-exe-import -i qa/qa-drivers/imports -i qa/qa-drivers/qa_common -o qa/qa-drivers/compiler_load_failures/compiler_load_failures compiler/tests/compiler_load_failures.crexx
-          qa/bin/rxas-boot -o qa/qa-drivers/compiler_load_failures/compiler_load_failures qa/qa-drivers/compiler_load_failures/compiler_load_failures
           qa/bin/rxc --no-exe-import -i qa/qa-drivers/imports -i qa/qa-drivers/qa_workspace -i qa/qa-drivers/qa_plan -i qa/qa-drivers/qa_common -o qa/qa-drivers/check_lexical_reuse/check_lexical_reuse langtools/tests/check_lexical_reuse.crexx
           qa/bin/rxas-boot -o qa/qa-drivers/check_lexical_reuse/check_lexical_reuse qa/qa-drivers/check_lexical_reuse/check_lexical_reuse
       - name: Measure native handles across consecutive VM sessions
         run: recheck/stream_probe.exe "$PWD/qa/bin" "$PWD/recheck/probe.dat"
-      - name: Recheck the stream, console shutdown and process cases
-        run: ctest --test-dir qa --parallel 1 --no-tests=error --output-on-failure -R '^(classic_stream_lifecycle|TERM|crexx_process_runtime)$'
+      - name: Compare MinGW runtime dependencies
+        if: matrix.platform == 'windows-mingw'
+        run: |
+          gcc -v
+          cmake --build recheck --target stream_shared
+          objdump -p recheck/stream_probe.exe | grep 'DLL Name'
+          objdump -p recheck/stream_shared.exe | grep 'DLL Name'
+          objdump -p qa/bin/rxcstream.rxplugin | grep 'DLL Name'
+          recheck/stream_shared.exe "$PWD/qa/bin" "$PWD/recheck/shared.dat"
+      - name: Recheck stream lifetime and lexer output
+        run: ctest --test-dir qa --parallel 1 --no-tests=error --output-on-failure -R '^(classic_stream_lifecycle|rxlang_lexical_reuse_cli)$'
