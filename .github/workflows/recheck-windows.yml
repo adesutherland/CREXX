@@ -18,7 +18,7 @@ jobs:
       matrix:
         include:
           - platform: windows-mingw
-            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_MODULE_LINKER_FLAGS=-static
+            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
             flags: -g -O2
     name: ${{ matrix.platform }}
     defaults:
@@ -38,22 +38,28 @@ jobs:
       - uses: ./.github/actions/tool-inputs
         with:
           platform: ${{ matrix.platform }}
-      - name: Build the stream client with packaged RXBINs
+      - name: Relink MinGW hosts with normal executable linkage
         env:
           DEBUG_FLAGS: ${{ matrix.flags }}
         run: |
           oras pull "$REGISTRY/crexx-portable-tools:$PORTABLE_TOOLS_VERSION"
           cmake -E tar xzf portable-tools.tar.gz
           cmake -S . -B recheck -G Ninja -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_C_FLAGS_DEBUG=$DEBUG_FLAGS" "-DCMAKE_CXX_FLAGS_DEBUG=$DEBUG_FLAGS" -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_DISTRIBUTION_ROOT=. -DCREXX_USE_PORTABLE_TOOLS=ON "-DCMAKE_PROJECT_CREXX_INCLUDE=$GITHUB_WORKSPACE/.github/recheck-windows.cmake" ${{ matrix.cmake }}
-          cmake --build recheck --target stream_recheck stream_probe stream_shared cstream
+          cmake --build recheck --target stream_recheck stream_probe stream_shared cstream fs rxvm rxbvm rxvme rxbvme crexx
+          cmake -E copy recheck/bin/rxvm.exe recheck/bin/rxbvm.exe recheck/bin/rxvme.exe recheck/bin/rxbvme.exe recheck/bin/crexx.exe qa/bin
           cmake -E copy recheck/stream_recheck.exe qa/compiler/tests/test_classic_stream_lifecycle.exe
-      - name: Test the matching GNU runtime and original provider
+      - name: Check shared GCC runtime and both self-contained providers separately
         run: |
-          recheck/stream_probe.exe "$PWD/qa/bin" "$PWD/recheck/probe.dat"
+          objdump -p recheck/stream_recheck.exe | grep 'DLL Name'
           recheck/stream_shared.exe "$PWD/qa/bin" "$PWD/recheck/shared.dat"
-      - name: Test a self-contained provider with the ordinary static host
+          cmake -E copy_directory qa/bin pair
+          cmake -E copy recheck/bin/rxcstream.rxplugin recheck/bin/rxfs.rxplugin pair
+          recheck/stream_probe.exe "$PWD/pair" "$PWD/recheck/probe.dat"
+      - name: Compile the two Rexx test drivers
         run: |
-          objdump -p recheck/bin/rxcstream.rxplugin | grep 'DLL Name'
-          cmake -E copy recheck/bin/rxcstream.rxplugin qa/bin/rxcstream.rxplugin
-          recheck/stream_probe.exe "$PWD/qa/bin" "$PWD/recheck/probe.dat"
-          ctest --test-dir qa --parallel 1 --no-tests=error --output-on-failure -R '^classic_stream_lifecycle$'
+          qa/bin/rxc --no-exe-import -i qa/qa-drivers/imports -i qa/qa-drivers/qa_common -o qa/qa-drivers/compiler_load_failures/compiler_load_failures compiler/tests/compiler_load_failures.crexx
+          qa/bin/rxas-boot -o qa/qa-drivers/compiler_load_failures/compiler_load_failures qa/qa-drivers/compiler_load_failures/compiler_load_failures
+          qa/bin/rxc --no-exe-import -i qa/qa-drivers/imports -i qa/qa-drivers/qa_workspace -i qa/qa-drivers/qa_plan -i qa/qa-drivers/qa_common -o qa/qa-drivers/check_lexical_reuse/check_lexical_reuse langtools/tests/check_lexical_reuse.crexx
+          qa/bin/rxas-boot -o qa/qa-drivers/check_lexical_reuse/check_lexical_reuse qa/qa-drivers/check_lexical_reuse/check_lexical_reuse
+      - name: Run the five affected tests with the original providers
+        run: PATH="$PWD/qa/bin:$PATH" ctest --test-dir qa --parallel 1 --no-tests=error --output-on-failure -R '^(compiler_load_failures|classic_stream_lifecycle|rxlang_lexical_reuse_cli|TERM|crexx_process_runtime)$'
