@@ -1,0 +1,45 @@
+name: Finish the interrupted Intel Mac tests
+
+on:
+  push:
+    branches: [develop]
+    paths: [.github/workflows/recheck-intel.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  finish:
+    name: ${{ matrix.group }}
+    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      # These CTest numbers belong only to the frozen qa.tar below.
+      matrix:
+        include:
+          - group: Classic and Unicode
+            cases: '1770,1779,1780,2097,2098,2114,2129,2144,2173,2174,2200,2201,2241,2686,2690,2691,2695,2696'
+          - group: HTTP and TLS
+            cases: '2736,2738,2740,2742,2744,2746,2748,2750,2752,2754,2756,2758,2760,2762,2764,2766,2768,2770'
+          - group: Language tools and providers
+            cases: '2920,2921,2939,2988,2989,2990,2991,3017,3018,3019,3020,3021,3022,3023,3024,3038,3039,3040,3041,3066,3067,3076,3077,3078,3079,3080,3081,3082,3083,3084,3085,3136,3137,3138,3139,3140,3141,3142,3152,3181,3282,3283,3284,3285,3286,3564'
+          - group: Driver and processes
+            cases: '3628,3632,3633,3634,3635,3636,3637,3638,3639,3640,3641,3642,3643,3644,3645,3646,3647,3648,3649,3650,3651,3652'
+          - group: Build graph
+            cases: '3655,3656,3657,3658,3659,3660'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: abebd816bddda2442dd5d8d069e47e4dea1003eb
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51865738170
+          name: qa-macos-x86_64
+      - run: cmake -E tar xf qa.tar
+      - name: Run unfinished tests and their setup fixtures
+        env:
+          CASES: ${{ matrix.cases }}
+        run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -I "0,0,1,$CASES"
