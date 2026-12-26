@@ -1671,3 +1671,9 @@ packaged runtime includes `rxcstream`, `rxfs` and Unicode support (standalone
 `rxunicode-core`, or the existing combined G aggregate); explicit bytecode
 module paths do not themselves configure the provider search path. The SAY,
 ADDRESS, ARG and CALL embedding fixtures now exercise this installed layout.
+
+MinGW hosts that create and destroy multiple RXVML sessions with dynamic
+providers should use the toolchain's default executable linkage. The host
+and providers must share the same thread runtime. Forcing `-static` on the
+host can leave process handles behind each time a provider unloads. Put the
+matching MinGW runtime DLLs beside the host or first on its DLL search path.

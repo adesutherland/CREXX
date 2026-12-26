@@ -10255,6 +10255,11 @@ add_test(NAME classic_stream_lifecycle COMMAND test_classic_stream_lifecycle
 set_tests_properties(classic_stream_lifecycle PROPERTIES
     LABELS "compiler;levelc;unicode;streams;comprehensive"
     RUN_SERIAL TRUE CREXX_PREP_TARGETS "test_classic_stream_lifecycle")
+if(MINGW)
+    # This host lives outside bin. Prefer the staged MinGW runtime to Git's DLLs.
+    set_tests_properties(classic_stream_lifecycle PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/bin")
+endif()
 
 # Include the late Classic fixtures and their producers in directory QA prep.
 crexx_force_raw_diagnostics_for_directory_tests()

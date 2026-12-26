@@ -29,7 +29,8 @@ jobs:
           - { platform: macos-x86_64, os: macos-15-intel }
           - platform: windows-mingw
             os: windows-2025
-            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXE_LINKER_FLAGS=-static
+            # Embedded test hosts share the thread runtime with loadable providers.
+            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
           - platform: windows-msvc
             os: windows-2025
             cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
