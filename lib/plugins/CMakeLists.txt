@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.24)
 
 project(plugins NONE)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    # Metal and Apple Events both compile Objective-C in sibling directories.
+    enable_language(OBJC)
+endif()
+
 find_package(Threads REQUIRED)
 include(${CMAKE_SOURCE_DIR}/rxpa/RXPluginFunction.cmake)
 
