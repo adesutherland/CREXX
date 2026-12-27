@@ -64,14 +64,9 @@ main: procedure = .int
   version = ''
   assembler rxvers version
   if translate(word(version,1)) = 'WINDOWS' then sep = '\'
-  module_path = loadpath()
-  slash = max(lastpos('/',module_path),lastpos('\\',module_path))
-  if runtime_bin <> '' then bin = runtime_bin
-  else if slash > 0 then do
-    root = left(module_path,slash-1)
-    bin = root || sep || 'bin'
-  end
-  else bin = '.'
+  /* LOADPATH already returns the directory containing the launcher. */
+  bin = runtime_bin
+  if bin = '' then bin = loadpath()
   if expand_image = '' then expand_image = bin || sep || 'rxexpand.rxbin'
   if grammar_image = '' then grammar_image = bin || sep || 'rxexpandgrammar.rxbin'
   runner = bin || sep || 'rxvme'
@@ -82,7 +77,7 @@ main: procedure = .int
   call append_arg expand_args, '-l'
   library_root = bin
   if grammar_image <> '' then do
-    grammar_slash = max(lastpos('/',grammar_image),lastpos('\\',grammar_image))
+    grammar_slash = max(lastpos('/',grammar_image),lastpos('\',grammar_image))
     if grammar_slash > 0 then library_root = left(grammar_image,grammar_slash-1)
   end
   call append_arg expand_args, library_root
