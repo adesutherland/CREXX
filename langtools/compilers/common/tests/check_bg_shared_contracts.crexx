@@ -1,0 +1,1797 @@
+/* cREXX License (MIT). Maintained 4-way shared Level B / Level G contract suite.
+ *
+ * Maps independent expected values, failure diagnostics, warning codes, and
+ * source line/column locations from published contracts across:
+ *   1. Stage-0 rxc-boot (7-bit ASCII Level B subset, default & -n)
+ *   2. Promoted bin/rxc-b (default optimisation & -n)
+ *   3. Promoted bin/rxc-g compiled AOT (default optimisation & -n)
+ *   4. Promoted bin/rxc-g --run direct semantic-IR execution
+ *
+ * Reuses scripts/lib/qa_common.crexx with zero Python/Node.js and zero WORDPOS
+ * (CC-BG-AC01, CC-BG-AC02). */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+tool_path: procedure = .string
+  arg bindir = .string, stem = .string
+  cand = qa_common..join_path(bindir, stem)
+  if rxfs..isfile(cand) = 1 then return cand
+  if rxfs..isfile(cand || '.exe') = 1 then return cand || '.exe'
+  return cand
+
+norm_lf: procedure = .string
+  arg text = .string
+  return changestr('0d0a'x, text, '0a'x)
+
+record_check: procedure = .void expose checks failures
+  arg ok = .int, label = .string, detail = .string
+  checks = checks + 1
+  if \ok then do
+    failures = failures + 1
+    say 'FAIL|' || label || '|' || changestr('0a'x, strip(detail), ' \n ')
+  end
+  return
+
+with_options: procedure = .string
+  arg dialect = .string, extra_opts = .string, body = .string
+  nl = '0a'x
+  hdr = 'options ' || dialect
+  if strip(extra_opts) \== '' then hdr = hdr || ' ' || strip(extra_opts)
+  return hdr || nl || body
+
+compile_link_run_one: procedure = .int
+  arg compiler = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, workdir = .string, stem = .string, src = .string, opt_flag = .string, is_g = .int, expose run_out = .string, expose comp_err = .string, expose full_diag = .string
+  srcpath = qa_common..join_path(workdir, stem || '.crexx')
+  outstem = qa_common..join_path(workdir, stem)
+  rxaspath = outstem || '.rxas'
+  rxbinpath = outstem || '.rxbin'
+  linkedstem = outstem || '-linked'
+  linkedpath = linkedstem || '.rxbin'
+  run_out = ''; comp_err = ''; full_diag = ''
+  if qa_common..write_text_file(srcpath, src) <> 0 then do
+    full_diag = 'cannot write ' || srcpath
+    return -1
+  end
+
+  cargs = .string[]
+  cargs[1] = '-x'
+  cargs[2] = '--no-exe-import'
+  if opt_flag \== '' then cargs[cargs[0] + 1] = opt_flag
+  cargs[cargs[0] + 1] = '-i'
+  cargs[cargs[0] + 1] = bindir
+  cargs[cargs[0] + 1] = '-o'
+  cargs[cargs[0] + 1] = outstem
+  cargs[cargs[0] + 1] = srcpath
+  cout = ''; cerr = ''
+  crc = qa_common..run_tool_capture(compiler, cargs, cout, cerr)
+  cout = norm_lf(cout); cerr = norm_lf(cerr)
+  comp_err = cerr
+  if crc <> 0 then do
+    full_diag = cout || cerr
+    return crc
+  end
+
+  aargs = .string[]
+  if opt_flag == '-n' then aargs[aargs[0] + 1] = '-n'
+  aargs[aargs[0] + 1] = '-o'
+  aargs[aargs[0] + 1] = outstem
+  aargs[aargs[0] + 1] = rxaspath
+  aout = ''; aerr = ''
+  arc = qa_common..run_tool_capture(rxas, aargs, aout, aerr)
+  if arc <> 0 then do
+    full_diag = norm_lf(aout || aerr)
+    return arc
+  end
+
+  largs = .string[]
+  if opt_flag == '-n' then largs[largs[0] + 1] = '--no-inline'
+  largs[largs[0] + 1] = '-o'
+  largs[largs[0] + 1] = linkedstem
+  largs[largs[0] + 1] = rxbinpath
+  largs[largs[0] + 1] = qa_common..join_path(bindir, 'library.rxbin')
+  if is_g & rxfs..isfile(qa_common..join_path(bindir, 'classlib.rxbin')) = 1 then do
+    largs[largs[0] + 1] = qa_common..join_path(bindir, 'classlib.rxbin')
+  end
+  lout = ''; lerr = ''
+  lrc = qa_common..run_tool_capture(rxlink, largs, lout, lerr)
+  if lrc <> 0 then do
+    full_diag = norm_lf(lout || lerr)
+    return lrc
+  end
+
+  vargs = .string[]
+  vargs[1] = '--no-autoload'
+  vargs[2] = linkedpath
+  vout = ''; verr = ''
+  vrc = qa_common..run_tool_capture(vm, vargs, vout, verr)
+  run_out = norm_lf(vout)
+  full_diag = norm_lf(verr)
+  return vrc
+
+run_direct_g: procedure = .int
+  arg rxcg = .string, bindir = .string, workdir = .string, stem = .string, src = .string, expose run_out = .string, expose run_err = .string
+  srcpath = qa_common..join_path(workdir, stem || '.crexx')
+  rxaspath = qa_common..join_path(workdir, stem || '.rxas')
+  rxbinpath = qa_common..join_path(workdir, stem || '.rxbin')
+  run_out = ''; run_err = ''
+  if rxfs..isfile(rxaspath) = 1 then ignored = qa_common..unlink_any(rxaspath)
+  if rxfs..isfile(rxbinpath) = 1 then ignored = qa_common..unlink_any(rxbinpath)
+  if qa_common..write_text_file(srcpath, src) <> 0 then do
+    run_err = 'cannot write ' || srcpath
+    return -1
+  end
+  dargs = .string[]
+  dargs[1] = '--run'
+  dargs[2] = '--'
+  dargs[3] = srcpath
+  dout = ''; derr = ''
+  drc = qa_common..run_tool_capture(rxcg, dargs, dout, derr)
+  run_out = norm_lf(dout)
+  run_err = norm_lf(derr)
+  if rxfs..isfile(rxaspath) = 1 | rxfs..isfile(rxbinpath) = 1 then do
+    run_err = run_err || ' [UNEXPECTED .rxas/.rxbin artifact emitted in --run]'
+    return -2
+  end
+  return drc
+
+verify_four_way_positive: procedure = .void expose checks failures
+  arg label = .string, include_boot = .int, extra_opts = .string, body = .string, expected_out = .string, expected_warn = .string, rxcboot = .string, rxcb = .string, rxcg = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, workdir = .string
+  src_b = with_options('levelb', extra_opts, body)
+  src_g = with_options('levelg', extra_opts, body)
+  out = ''; cerr = ''; diag = ''; rc = 0; w_ok = 1
+
+  if include_boot then do
+    rc = compile_link_run_one(rxcboot, rxas, rxlink, vm, bindir, workdir, label || '_boot', src_b, '', 0, out, cerr, diag)
+    w_ok = (expected_warn == '' & pos('#NOT_IN_SAME_SCOPE', cerr) = 0) | (expected_warn \== '' & pos(expected_warn, cerr) > 0)
+    call record_check((rc = 0 & out == expected_out & w_ok), label || '_boot', 'rc=' || rc || ' out=' || out || ' warn=' || cerr || ' diag=' || diag)
+  end
+
+  rc = compile_link_run_one(rxcb, rxas, rxlink, vm, bindir, workdir, label || '_b_opt', src_b, '', 0, out, cerr, diag)
+  w_ok = (expected_warn == '' & pos('#NOT_IN_SAME_SCOPE', cerr) = 0) | (expected_warn \== '' & pos(expected_warn, cerr) > 0)
+  call record_check((rc = 0 & out == expected_out & w_ok), label || '_b_opt', 'rc=' || rc || ' out=' || out || ' warn=' || cerr || ' diag=' || diag)
+
+  rc = compile_link_run_one(rxcb, rxas, rxlink, vm, bindir, workdir, label || '_b_noopt', src_b, '-n', 0, out, cerr, diag)
+  w_ok = (expected_warn == '' & pos('#NOT_IN_SAME_SCOPE', cerr) = 0) | (expected_warn \== '' & pos(expected_warn, cerr) > 0)
+  call record_check((rc = 0 & out == expected_out & w_ok), label || '_b_noopt', 'rc=' || rc || ' out=' || out || ' warn=' || cerr || ' diag=' || diag)
+
+  rc = compile_link_run_one(rxcg, rxas, rxlink, vm, bindir, workdir, label || '_g_opt', src_g, '', 1, out, cerr, diag)
+  w_ok = (expected_warn == '' & pos('#NOT_IN_SAME_SCOPE', cerr) = 0) | (expected_warn \== '' & pos(expected_warn, cerr) > 0)
+  call record_check((rc = 0 & out == expected_out & w_ok), label || '_g_opt', 'rc=' || rc || ' out=' || out || ' warn=' || cerr || ' diag=' || diag)
+
+  rc = compile_link_run_one(rxcg, rxas, rxlink, vm, bindir, workdir, label || '_g_noopt', src_g, '-n', 1, out, cerr, diag)
+  w_ok = (expected_warn == '' & pos('#NOT_IN_SAME_SCOPE', cerr) = 0) | (expected_warn \== '' & pos(expected_warn, cerr) > 0)
+  call record_check((rc = 0 & out == expected_out & w_ok), label || '_g_noopt', 'rc=' || rc || ' out=' || out || ' warn=' || cerr || ' diag=' || diag)
+
+  rc = run_direct_g(rxcg, bindir, workdir, label || '_g_run', src_g, out, cerr)
+  w_ok = (expected_warn == '' & pos('#NOT_IN_SAME_SCOPE', cerr) = 0) | (expected_warn \== '' & pos(expected_warn, cerr) > 0)
+  call record_check((rc = 0 & out == expected_out & w_ok), label || '_g_run', 'rc=' || rc || ' out=' || out || ' err=' || cerr)
+  return
+
+verify_four_way_runtime_halt: procedure = .void expose checks failures
+  arg label = .string, include_boot = .int, body = .string, expected_out = .string, exp_vm_rc = .int, diag_needle1 = .string, diag_needle2 = .string, loc_vm = .string, loc_grun = .string, forbid_needle = .string, rxcboot = .string, rxcb = .string, rxcg = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, workdir = .string
+  src_b = with_options('levelb', '', body)
+  src_g = with_options('levelg', '', body)
+  out = ''; cerr = ''; diag = ''; rc = 0; ok = 0; ldiag = .string
+
+  if include_boot then do
+    rc = compile_link_run_one(rxcboot, rxas, rxlink, vm, bindir, workdir, label || '_boot', src_b, '', 0, out, cerr, diag)
+    ldiag = lower(diag)
+    ok = (rc = exp_vm_rc) & (out == expected_out) & (pos(lower(diag_needle1), ldiag) > 0) & (pos(lower(diag_needle2), ldiag) > 0) & (pos(lower(loc_vm), ldiag) > 0)
+    if forbid_needle \== '' then ok = ok & (pos(lower(forbid_needle), lower(out || diag)) = 0)
+    call record_check(ok, label || '_boot', 'rc=' || rc || ' out=' || out || ' diag=' || diag)
+  end
+
+  rc = compile_link_run_one(rxcb, rxas, rxlink, vm, bindir, workdir, label || '_b_opt', src_b, '', 0, out, cerr, diag)
+  ldiag = lower(diag)
+  ok = (rc = exp_vm_rc) & (out == expected_out) & (pos(lower(diag_needle1), ldiag) > 0) & (pos(lower(diag_needle2), ldiag) > 0) & (pos(lower(loc_vm), ldiag) > 0)
+  if forbid_needle \== '' then ok = ok & (pos(lower(forbid_needle), lower(out || diag)) = 0)
+  call record_check(ok, label || '_b_opt', 'rc=' || rc || ' out=' || out || ' diag=' || diag)
+
+  rc = compile_link_run_one(rxcb, rxas, rxlink, vm, bindir, workdir, label || '_b_noopt', src_b, '-n', 0, out, cerr, diag)
+  ldiag = lower(diag)
+  ok = (rc = exp_vm_rc) & (out == expected_out) & (pos(lower(diag_needle1), ldiag) > 0) & (pos(lower(diag_needle2), ldiag) > 0) & (pos(lower(loc_vm), ldiag) > 0)
+  if forbid_needle \== '' then ok = ok & (pos(lower(forbid_needle), lower(out || diag)) = 0)
+  call record_check(ok, label || '_b_noopt', 'rc=' || rc || ' out=' || out || ' diag=' || diag)
+
+  rc = compile_link_run_one(rxcg, rxas, rxlink, vm, bindir, workdir, label || '_g_opt', src_g, '', 1, out, cerr, diag)
+  ldiag = lower(diag)
+  ok = (rc = exp_vm_rc) & (out == expected_out) & (pos(lower(diag_needle1), ldiag) > 0) & (pos(lower(diag_needle2), ldiag) > 0) & (pos(lower(loc_vm), ldiag) > 0)
+  if forbid_needle \== '' then ok = ok & (pos(lower(forbid_needle), lower(out || diag)) = 0)
+  call record_check(ok, label || '_g_opt', 'rc=' || rc || ' out=' || out || ' diag=' || diag)
+
+  rc = compile_link_run_one(rxcg, rxas, rxlink, vm, bindir, workdir, label || '_g_noopt', src_g, '-n', 1, out, cerr, diag)
+  ldiag = lower(diag)
+  ok = (rc = exp_vm_rc) & (out == expected_out) & (pos(lower(diag_needle1), ldiag) > 0) & (pos(lower(diag_needle2), ldiag) > 0) & (pos(lower(loc_vm), ldiag) > 0)
+  if forbid_needle \== '' then ok = ok & (pos(lower(forbid_needle), lower(out || diag)) = 0)
+  call record_check(ok, label || '_g_noopt', 'rc=' || rc || ' out=' || out || ' diag=' || diag)
+
+  rc = run_direct_g(rxcg, bindir, workdir, label || '_g_run', src_g, out, cerr)
+  ldiag = lower(cerr)
+  ok = (rc <> 0) & (out == expected_out) & (pos(lower(diag_needle1), ldiag) > 0) & (pos(lower(diag_needle2), ldiag) > 0) & (pos(lower(loc_grun), ldiag) > 0)
+  if forbid_needle \== '' then ok = ok & (pos(lower(forbid_needle), lower(out || cerr)) = 0)
+  call record_check(ok, label || '_g_run', 'rc=' || rc || ' out=' || out || ' err=' || cerr)
+  return
+
+expect_compile_reject: procedure = .void expose checks failures
+  arg label = .string, compiler = .string, bindir = .string, workdir = .string, src = .string, needle1 = .string, needle2 = ''
+  srcpath = qa_common..join_path(workdir, 'neg_' || label || '.crexx')
+  outstem = qa_common..join_path(workdir, 'neg_' || label)
+  rxaspath = outstem || '.rxas'
+  if rxfs..isfile(rxaspath) = 1 then ignored = qa_common..unlink_any(rxaspath)
+  wrc = qa_common..write_text_file(srcpath, src)
+  cargs = .string[]
+  cargs[1] = '-x'
+  cargs[2] = '--no-exe-import'
+  cargs[3] = '-i'
+  cargs[4] = bindir
+  cargs[5] = '-o'
+  cargs[6] = outstem
+  cargs[7] = srcpath
+  cout = ''; cerr = ''
+  crc = qa_common..run_tool_capture(compiler, cargs, cout, cerr)
+  combined = lower(norm_lf(cout || cerr))
+  ok = (wrc = 0) & (crc <> 0) & (rxfs..isfile(rxaspath) = 0) & (pos(lower(needle1), combined) > 0)
+  if needle2 \== '' then ok = ok & (pos(lower(needle2), combined) > 0)
+  call record_check(ok, 'reject_' || label, 'rc=' || crc || ' diag=' || combined)
+  return
+
+expect_direct_g_reject: procedure = .void expose checks failures
+  arg label = .string, rxcg = .string, bindir = .string, workdir = .string, src = .string, needle1 = .string, needle2 = ''
+  dout = ''; derr = ''
+  drc = run_direct_g(rxcg, bindir, workdir, 'neg_dyn_' || label, src, dout, derr)
+  combined = lower(dout || derr)
+  ok = (drc <> 0) & (pos(lower(needle1), combined) > 0)
+  if needle2 \== '' then ok = ok & (pos(lower(needle2), combined) > 0)
+  call record_check(ok, 'reject_grun_' || label, 'rc=' || drc || ' diag=' || combined)
+  return
+
+expect_four_way_reject: procedure = .void expose checks failures
+  arg label = .string, include_boot = .int, body = .string, needle1 = .string, needle2 = .string, rxcboot = .string, rxcb = .string, rxcg = .string, bindir = .string, workdir = .string
+  src_b = with_options('levelb', '', body)
+  src_g = with_options('levelg', '', body)
+  if include_boot then call expect_compile_reject label || '_boot', rxcboot, bindir, workdir, src_b, needle1, needle2
+  call expect_compile_reject label || '_b', rxcb, bindir, workdir, src_b, needle1, needle2
+  call expect_compile_reject label || '_g', rxcg, bindir, workdir, src_g, needle1, needle2
+  call expect_direct_g_reject label, rxcg, bindir, workdir, src_g, needle1, needle2
+  return
+
+main: procedure = .int expose checks failures
+  arg argv = .string[]
+  bindir = ''; rootdir = ''; vm = ''; workdir = ''
+  i = 1
+  do while i <= argv[0]
+    if argv[i] == '--bin' & i + 1 <= argv[0] then do; i = i + 1; bindir = argv[i]; end
+    else if argv[i] == '--root' & i + 1 <= argv[0] then do; i = i + 1; rootdir = argv[i]; end
+    else if argv[i] == '--vm' & i + 1 <= argv[0] then do; i = i + 1; vm = argv[i]; end
+    else if argv[i] == '--work' & i + 1 <= argv[0] then do; i = i + 1; workdir = argv[i]; end
+    i = i + 1
+  end
+  if bindir == '' | vm == '' | workdir == '' then do
+    call qa_common..write_stderr 'BG_SHARED_CONTRACTS|FAIL|missing --bin, --vm, or --work'
+    return 1
+  end
+  if qa_common..mkdir_p(workdir) <> 0 then do
+    call qa_common..write_stderr 'BG_SHARED_CONTRACTS|FAIL|cannot create workdir ' || workdir
+    return 1
+  end
+
+  run_root = qa_common..join_path(workdir, 'scratch')
+  if rxfs..pathkind(run_root) <> 0 then ignored = qa_common..remove_tree_verified(workdir, run_root)
+  if qa_common..mkdir_p(run_root) <> 0 then do
+    call qa_common..write_stderr 'BG_SHARED_CONTRACTS|FAIL|cannot create scratch ' || run_root
+    return 1
+  end
+
+  rxcboot = tool_path(bindir, 'rxc-boot')
+  rxcb = tool_path(bindir, 'rxc-b')
+  rxcg = tool_path(bindir, 'rxc-g')
+  rxas = tool_path(bindir, 'rxas')
+  rxlink = tool_path(bindir, 'rxlink')
+  nl = '0a'x
+  not_glyph = 'c2ac'x
+  comb_acute = 'cc81'x
+  checks = 0
+  failures = 0
+
+  /* -------------------------------------------------------------------------
+   * 1. Shared numeric promotion (numeric_common & numeric_classic), 4d ** 2.0d,
+   *    both operand orders of '2.5'+3, '2'/3 vs 5/2, unary +/- IEEE -0.0,
+   *    invalid conversion traps, and x=.int followed by x=42 (CC-BG-AC01/02).
+   * ------------------------------------------------------------------------- */
+  arith_common_body = ,
+    'import rxfnsb' || nl || ,
+    'is_neg_zero: procedure = .int' || nl || ,
+    '  arg z = -0.0' || nl || ,
+    '  pb = .binary' || nl || ,
+    '  call binresize pb, <sizeof..float>' || nl || ,
+    '  <packed..float>(0) pb = z' || nl || ,
+    '  return (<packed..int>(0) pb) < 0' || nl || ,
+    'trap_conv: procedure = .int' || nl || ,
+    '  arg which = .int' || nl || ,
+    '  bad = 0.0' || nl || ,
+    '  do' || nl || ,
+    '    select which' || nl || ,
+    '      when 1 then bad = +"abc"' || nl || ,
+    '      when 2 then bad = -"abc"' || nl || ,
+    '      when 3 then bad = "abc" + 1' || nl || ,
+    '      when 4 then bad = 1 + "abc"' || nl || ,
+    '      when 5 then bad = "2.5" <idiv> "bad"' || nl || ,
+    '      otherwise bad = -""' || nl || ,
+    '    end' || nl || ,
+    '  on signal conversion_error' || nl || ,
+    '    return 1' || nl || ,
+    '  end' || nl || ,
+    '  return 0' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  x = .int' || nl || ,
+    '  x = 42' || nl || ,
+    '  svar = "4.25"; traps = 0; k = .int' || nl || ,
+    '  say x || "|" || (5 / 2) || "|" || ("2" / 3) || "|" || ("2.5" + 3) || "|" || (3 + "2.5") || "|" || ("7.5" % 2) || "|" || ("7.5" <idiv> 2) || "|" || (7.5 <idiv> "2")' || nl || ,
+    '  say (4d ** 2.0d) || "|" || (("0.1" + 0.2d) = 0.3d) || "|" || ((0.1d + "0.2") = 0.3d) || "|" || ("1" / 4d) || "|" || (2d ** "3") || "|" || ("2" ** 3d)' || nl || ,
+    '  say ((+"42") + 0.5) || "|" || ((-"42") - 0.5) || "|" || (-svar) || "|" || is_neg_zero(-0.0) || is_neg_zero(-"0.0") || is_neg_zero() || is_neg_zero(-"-0.0")' || nl || ,
+    '  do k = 1 to 6' || nl || ,
+    '    traps = traps + trap_conv(k)' || nl || ,
+    '  end' || nl || ,
+    '  say "TRAPS=" || traps' || nl || ,
+    '  return 0' || nl
+  arith_common_exp = ,
+    '42|2|0.666666666666667|5.5|5.5|1.5|3|3' || nl || ,
+    '16|1|1|0.25|8|8' || nl || ,
+    '42.5|-42.5|-4.25|1110' || nl || ,
+    'TRAPS=6' || nl
+  call verify_four_way_positive 'arith_common', 1, 'numeric_common', arith_common_body, arith_common_exp, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  arith_classic_body = ,
+    'main: procedure = .int' || nl || ,
+    '  say (5 / 2) || "|" || ("2" / 3) || "|" || (7 % 3) || "|" || ("7.5" % 2) || "|" || (7.5 % "2") || "|" || (7 // 3) || "|" || ("7.5" // 2) || "|" || (-2 ** 2) || "|" || (-"2" ** 2) || "|" || (4d ** 2.0d)' || nl || ,
+    '  return 0' || nl
+  arith_classic_exp = '2.5|0.666666666666667|2|3|3|1|1.5|4|4|16' || nl
+  call verify_four_way_positive 'arith_classic', 1, 'numeric_classic', arith_classic_body, arith_classic_exp, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  /* -------------------------------------------------------------------------
+   * 2. Reconciled counted-DO, typed shadowing vs untyped reuse, block shadowing,
+   *    loop-local expiry -> post-loop taken-constant + #NOT_IN_SAME_SCOPE warning,
+   *    named/unnamed LEAVE & ITERATE, and refexpire at block exit (CC-BG-AC02).
+   * ------------------------------------------------------------------------- */
+  scope_clean_body = ,
+    'grab_ref: procedure = reference .string' || nl || ,
+    '  arg expose slot = .string' || nl || ,
+    '  return reference slot' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  /* Untyped DO reuses visible outer variable; typed DO shadows & restores it. */' || nl || ,
+    '  i = 100; s1 = 0' || nl || ,
+    '  do i = .int(1) to 3' || nl || ,
+    '    s1 = s1 + i' || nl || ,
+    '  end' || nl || ,
+    '  after_shadow = i' || nl || ,
+    '  s2 = 0' || nl || ,
+    '  do i = 1 to 3' || nl || ,
+    '    s2 = s2 + i' || nl || ,
+    '  end' || nl || ,
+    '  after_reuse = i' || nl || ,
+    '  /* Explicit inner-block declaration shadows outer x without warning. */' || nl || ,
+    '  x = 77; inner_x = 0' || nl || ,
+    '  do' || nl || ,
+    '    x = .int' || nl || ,
+    '    x = 19' || nl || ,
+    '    inner_x = x' || nl || ,
+    '  end' || nl || ,
+    '  /* Named LEAVE / ITERATE across nested shadowed loops + float/decimal counted DO. */' || nl || ,
+    '  acc = 0; outk = .int' || nl || ,
+    '  do outk = 1 to 4' || nl || ,
+    '    do ink = .int(1) to 4' || nl || ,
+    '      if ink = 2 then iterate ink' || nl || ,
+    '      if outk = 3 & ink = 3 then leave outk' || nl || ,
+    '      acc = acc + outk * 10 + ink' || nl || ,
+    '    end' || nl || ,
+    '  end' || nl || ,
+    '  dsum = 0.0d' || nl || ,
+    '  do dv = .decimal(0.5d) to 1.5d by 0.5d' || nl || ,
+    '    dsum = dsum + dv' || nl || ,
+    '  end' || nl || ,
+    '  /* Direct reference and expose-captured reference both expire at block END. */' || nl || ,
+    '  r1 = reference .int; r2 = reference .string; live_ok = 0' || nl || ,
+    '  do' || nl || ,
+    '    b1 = .int(55); b2 = .string("live")' || nl || ,
+    '    r1 = reference b1; r2 = grab_ref(b2)' || nl || ,
+    '    live_ok = <refvalid>(r1) & <refvalid>(r2)' || nl || ,
+    '  end' || nl || ,
+    '  say s1 || ":" || after_shadow || "|" || s2 || ":" || after_reuse || "|" || inner_x || ":" || x || "|" || acc || "|" || dsum || "|" || live_ok || ":" || <refvalid>(r1) || ":" || <refvalid>(r2)' || nl || ,
+    '  return 0' || nl
+  scope_clean_exp = '6:100|6:4|19:77|137|3|1:0:0' || nl
+  call verify_four_way_positive 'scope_shadow_refexpire', 1, '', scope_clean_body, scope_clean_exp, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  /* Implicit loop-local j expires at END -> post-loop j resolves as taken constant "j"
+   * and emits non-fatal #NOT_IN_SAME_SCOPE naming line 4 (original loop header). */
+  scope_warn_body = ,
+    'main: procedure = .int' || nl || ,
+    '  tot = 0' || nl || ,
+    '  do j = 1 to 3' || nl || ,
+    '    tot = tot + j' || nl || ,
+    '  end' || nl || ,
+    '  say tot || "|" || j' || nl || ,
+    '  return 0' || nl
+  scope_warn_exp = '6|j' || nl
+  call verify_four_way_positive 'scope_disjoint_warn', 1, '', scope_warn_body, scope_warn_exp, '#NOT_IN_SAME_SCOPE', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  /* -------------------------------------------------------------------------
+   * 3. Typed SYNTAX -> ERROR (3) vs distinct CLASSIC_SYNTAX (28), catch-all
+   *    2..30, >= 3 handler arms, .signal("syntax", ...) in both inline and
+   *    variable forms, error line/column locations, and handler restoration.
+   * ------------------------------------------------------------------------- */
+  sig_body = ,
+    'import rxfnsb' || nl || ,
+    'test_select: procedure = .string' || nl || ,
+    '  arg mode = .int' || nl || ,
+    '  s = .signal("syntax", "obj-syn")' || nl || ,
+    '  do' || nl || ,
+    '    select mode' || nl || ,
+    '      when 1 then signal syntax "kw-syn"' || nl || ,
+    '      when 2 then signal error "kw-err"' || nl || ,
+    '      when 3 then signal classic_syntax "kw-csyn"' || nl || ,
+    '      when 4 then signal .signal("syntax", "fac-syn")' || nl || ,
+    '      when 5 then signal s' || nl || ,
+    '      otherwise signal other "kw-other"' || nl || ,
+    '    end' || nl || ,
+    '  on signal syntax as e1' || nl || ,
+    '    return "SYN:" || e1.code() || ":" || e1.message() || ":" || (e1.line() > 0)' || nl || ,
+    '  on signal classic_syntax as e2' || nl || ,
+    '    return "CSYN:" || e2.code() || ":" || e2.message() || ":" || (e2.line() > 0)' || nl || ,
+    '  on signal as e3' || nl || ,
+    '    return "ALL:" || e3.code() || ":" || e3.name() || ":" || e3.message() || ":" || (e3.line() > 0)' || nl || ,
+    '  end' || nl || ,
+    '  return "NONE"' || nl || ,
+    'test_restore: procedure = .string' || nl || ,
+    '  outer = "unset"' || nl || ,
+    '  do' || nl || ,
+    '    do' || nl || ,
+    '      nop' || nl || ,
+    '    on signal error' || nl || ,
+    '      outer = "wrong-inner"' || nl || ,
+    '    end' || nl || ,
+    '    /* Inner handler must have been popped on normal exit! */' || nl || ,
+    '    signal syntax "to-outer"' || nl || ,
+    '  on signal error as oe' || nl || ,
+    '    outer = "OUTER:" || oe.code() || ":" || oe.message()' || nl || ,
+    '  end' || nl || ,
+    '  return outer' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  say test_select(1) || "|" || test_select(2) || "|" || test_select(3)' || nl || ,
+    '  say test_select(4) || "|" || test_select(5) || "|" || test_select(6)' || nl || ,
+    '  say test_restore()' || nl || ,
+    '  return 0' || nl
+  sig_exp = ,
+    'SYN:3:kw-syn:1|SYN:3:kw-err:1|CSYN:28:kw-csyn:1' || nl || ,
+    'SYN:3:fac-syn:1|SYN:3:obj-syn:1|ALL:30:OTHER:kw-other:1' || nl || ,
+    'OUTER:3:to-outer' || nl
+  call verify_four_way_positive 'signals_syntax_3_vs_28', 1, '', sig_body, sig_exp, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  /* ASCII backslash logical NOT and strict not-less / not-greater (\<<, \>>) across all 4 engines. */
+  not_ascii_body = ,
+    'main: procedure = .int' || nl || ,
+    '  say (\0) || (\1) || (2 \= 3) || ("ab" \== "ab ") || (3 \< 2) || (2 \> 3) || ("b" \<< "a") || ("a" \>> "b")' || nl || ,
+    '  return 0' || nl
+  not_ascii_exp = '10111111' || nl
+  call verify_four_way_positive 'logical_not_ascii', 1, '', not_ascii_body, not_ascii_exp, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  /* -------------------------------------------------------------------------
+   * 4. Promoted B & G Unicode contracts: U+00AC (¬) logical NOT + comparisons,
+   *    and Unicode 17.0.0 XID_Start / XID_Continue (combining acute U+0301 in
+   *    identifier continuation); rxc-boot stays 7-bit ASCII-only (CC-BG-AC02).
+   * ------------------------------------------------------------------------- */
+  not_u00ac_body = ,
+    'main: procedure = .int' || nl || ,
+    '  say (' || not_glyph || '0) || (' || not_glyph || '1) || (2 ' || not_glyph || '= 3) || ("ab" ' || not_glyph || '== "ab ") || (3 ' || not_glyph || '< 2) || (2 ' || not_glyph || '> 3) || ("b" ' || not_glyph || '<< "a") || ("a" ' || not_glyph || '>> "b")' || nl || ,
+    '  return 0' || nl
+  call verify_four_way_positive 'logical_not_u00ac', 0, '', not_u00ac_body, '10111111' || nl, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  xid_cont_body = ,
+    'main: procedure = .int' || nl || ,
+    '  cafe' || comb_acute || '_x = 19' || nl || ,
+    '  αβ_2 = 23' || nl || ,
+    '  say cafe' || comb_acute || '_x + αβ_2' || nl || ,
+    '  return 0' || nl
+  call verify_four_way_positive 'unicode_xid_combining', 0, '', xid_cont_body, '42' || nl, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  /* Stage-0 rxc-boot remains strictly 7-bit ASCII for source tokens. */
+  call expect_compile_reject 'boot_u00ac_ascii_only', rxcboot, bindir, run_root, with_options('levelb', '', not_u00ac_body), 'unexpected character', 'line 3'
+  call expect_compile_reject 'boot_xid_ascii_only', rxcboot, bindir, run_root, with_options('levelb', '', xid_cont_body), 'unexpected character', 'line 3'
+
+  /* Multi-procedure exposed module-global array typing & mutation regression:
+   * Procedure 2 must start at top lexical scope (_active = 1, _nextscope = 0)
+   * so explicit type declarations on exposed module globals type the shared
+   * module global rather than creating or expiring a block-local shadow. */
+  multi_proc_glob_body = ,
+    'p1: procedure = .int' || nl || ,
+    '  return 0' || nl || ,
+    'p2: procedure = .void expose g_names g_ids' || nl || ,
+    '  g_names = .string[]' || nl || ,
+    '  g_ids = .int[]' || nl || ,
+    '  g_names[1] = "alpha"' || nl || ,
+    '  g_ids[1] = 77' || nl || ,
+    '  return' || nl || ,
+    'p3: procedure = .string expose g_names g_ids' || nl || ,
+    '  return g_names[1] || ":" || g_ids[1]' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  z = p1()' || nl || ,
+    '  call p2' || nl || ,
+    '  say p3() || ":" || z' || nl || ,
+    '  return 0' || nl
+  call verify_four_way_positive 'multi_proc_exposed_globals', 1, '', multi_proc_glob_body, 'alpha:77:0' || nl, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  /* DO ... ON SIGNAL ... END scope & lifetime regression:
+   *   - Variables, dereferences, and references bound in the protected DO body
+   *     stay in lexical scope and remain live inside ON SIGNAL handler arms
+   *     and expire only at END;
+   *   - An inner non-matching ON SIGNAL arm cleanly relays an unmatched signal
+   *     to an outer matching ON SIGNAL handler with preserved source line. */
+  do_onsig_scope_body = ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  r_do = reference .int; out_msg = ""' || nl || ,
+    '  do' || nl || ,
+    '    b_tag = "body-live"' || nl || ,
+    '    b_num = .int(91)' || nl || ,
+    '    r_do = reference b_num' || nl || ,
+    '    b_alias = dereference r_do' || nl || ,
+    '    do' || nl || ,
+    '      signal division_by_zero "inner-div0"' || nl || ,
+    '    on signal conversion_error' || nl || ,
+    '      b_tag = "wrong-arm"' || nl || ,
+    '    end' || nl || ,
+    '  on signal division_by_zero as de' || nl || ,
+    '    out_msg = b_tag || ":" || b_alias || ":" || <refvalid>(r_do) || ":" || de.message() || ":" || (de.line() > 0)' || nl || ,
+    '  end' || nl || ,
+    '  say out_msg || ":" || <refvalid>(r_do)' || nl || ,
+    '  return 0' || nl
+  call verify_four_way_positive 'do_body_scope_in_on_signal', 1, '', do_onsig_scope_body, 'body-live:91:1:inner-div0:1:0' || nl, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  /* Gate 1B Signal Regressions (signal_handling.md 70-72 & 286-288, levelb-signal.md 9-13,
+   * interpreter/rxvmentry.h RXVM_PROGRAM_DEFAULT_SIGNALS, rxvmintp.c:5927):
+   *   1. SIGNAL OFF restores VM root response (HALT for SYNTAX/ERROR, IGNORE for
+   *      POSIX_USR1, SILENT_HALT for CANCEL) rather than unconditional sigignore.
+   *   2. Nearer ON SIGNAL / SIGNAL ON handlers override an ignored default (POSIX_USR1),
+   *      restore after END, and isolate/restore policies across procedure calls,
+   *      with exact 1-based line:column on caught .signal objects.
+   *   3. Unknown dynamic signal name in .signal(name,"tag"); signal x triggers a
+   *      non-maskable, non-ignorable INVALID_SIGNAL_CODE (13) VM instruction error
+   *      at signal x, distinct from explicitly raising valid code 13. */
+  sigoff_halt_body = ,
+    'main: procedure = .int' || nl || ,
+    '  signal off syntax' || nl || ,
+    '  signal error "must halt"' || nl || ,
+    '  say "fell through"' || nl || ,
+    '  return 0' || nl
+  call verify_four_way_runtime_halt 'sigoff_syntax_restores_halt', 1, sigoff_halt_body, '', 3, 'error', 'must halt', ':4:', ':4:3:', 'fell through', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  sigon_off_restore_halt_body = ,
+    'import rxfnsb' || nl || ,
+    'h_err: procedure = .signalaction' || nl || ,
+    '  arg e = .signal' || nl || ,
+    '  say "TRAP:" || e.name() || ":" || e.message() || "@" || e.line() || ":" || e.column()' || nl || ,
+    '  return .signalaction.skip()' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal on syntax call h_err' || nl || ,
+    '  signal error "first_caught"' || nl || ,
+    '  signal off syntax' || nl || ,
+    '  signal error "second_halts"' || nl || ,
+    '  say "fell through"' || nl || ,
+    '  return 0' || nl
+  call verify_four_way_runtime_halt 'sigon_then_off_restores_halt', 1, sigon_off_restore_halt_body, 'TRAP:ERROR:first_caught@9:3' || nl, 3, 'error', 'second_halts', ':11:', ':11:3:', 'fell through', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  sigoff_modes_body = ,
+    'import rxfnsb' || nl || ,
+    'h_all: procedure = .signalaction' || nl || ,
+    '  arg e = .signal' || nl || ,
+    '  say e.name() || ":" || e.code() || ":" || e.message() || "@" || e.line() || ":" || e.column()' || nl || ,
+    '  return .signalaction.skip()' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal on syntax, posix_usr1, cancel call h_all' || nl || ,
+    '  signal syntax "s1"' || nl || ,
+    '  signal posix_usr1 "u1"' || nl || ,
+    '  signal cancel "c1"' || nl || ,
+    '  signal off posix_usr1' || nl || ,
+    '  signal posix_usr1 "u2_ignored"' || nl || ,
+    '  say "AFTER_USR1_OFF"' || nl || ,
+    '  signal off cancel' || nl || ,
+    '  signal cancel "c2_silent_halt"' || nl || ,
+    '  say "FELL_THROUGH_CANCEL"' || nl || ,
+    '  return 9' || nl
+  exp_sigoff_modes = ,
+    'ERROR:3:s1@9:3' || nl || ,
+    'POSIX_USR1:23:u1@10:3' || nl || ,
+    'CANCEL:18:c1@11:3' || nl || ,
+    'AFTER_USR1_OFF' || nl
+  call verify_four_way_positive 'sigoff_ignore_and_silent_halt_restore', 1, '', sigoff_modes_body, exp_sigoff_modes, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  usr1_override_and_call_restore_body = ,
+    'import rxfnsb' || nl || ,
+    'h_usr1: procedure = .signalaction' || nl || ,
+    '  arg e = .signal' || nl || ,
+    '  say "CALLER_TRAP:" || e.name() || ":" || e.message() || "@" || e.line() || ":" || e.column()' || nl || ,
+    '  return .signalaction.skip()' || nl || ,
+    'child_off: procedure = .void' || nl || ,
+    '  signal off posix_usr1' || nl || ,
+    '  signal posix_usr1 "child_ignored"' || nl || ,
+    '  do' || nl || ,
+    '    signal posix_usr1 "child_inner"' || nl || ,
+    '    say "fell_through_child"' || nl || ,
+    '  on signal posix_usr1 as ce' || nl || ,
+    '    say "CHILD_DO:" || ce.name() || ":" || ce.message() || "@" || ce.line() || ":" || ce.column()' || nl || ,
+    '  end' || nl || ,
+    '  signal posix_usr1 "child_after_end"' || nl || ,
+    '  say "CHILD_DONE"' || nl || ,
+    '  return' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal off posix_usr1' || nl || ,
+    '  do' || nl || ,
+    '    signal posix_usr1 "inner"' || nl || ,
+    '    say "fell through"' || nl || ,
+    '  on signal posix_usr1 as e' || nl || ,
+    '    say e.name() || ":" || e.message() || "@" || e.line() || ":" || e.column()' || nl || ,
+    '  end' || nl || ,
+    '  signal posix_usr1 "after_end_ignored"' || nl || ,
+    '  signal on posix_usr1 call h_usr1' || nl || ,
+    '  call child_off' || nl || ,
+    '  signal posix_usr1 "caller_restored"' || nl || ,
+    '  return 0' || nl
+  exp_usr1_override = ,
+    'POSIX_USR1:inner@22:5' || nl || ,
+    'CHILD_DO:POSIX_USR1:child_inner@11:5' || nl || ,
+    'CHILD_DONE' || nl || ,
+    'CALLER_TRAP:POSIX_USR1:caller_restored@30:3' || nl
+  call verify_four_way_positive 'nearer_handler_overrides_ignored_and_restores', 1, '', usr1_override_and_call_restore_body, exp_usr1_override, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  dyn_unknown_sig_body = ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  name = "not_a_signal"' || nl || ,
+    '  x = .signal(name, "tag")' || nl || ,
+    '  do' || nl || ,
+    '    signal x' || nl || ,
+    '    say "fell through"' || nl || ,
+    '  on signal invalid_signal_code' || nl || ,
+    '    say "wrongly_caught_13"' || nl || ,
+    '  on signal' || nl || ,
+    '    say "wrongly_caught_any"' || nl || ,
+    '  end' || nl || ,
+    '  return 0' || nl
+  call verify_four_way_runtime_halt 'dynamic_unknown_signal_inst_error', 1, dyn_unknown_sig_body, '', 13, 'invalid_signal_code', 'invalid signal name', ':7:', ':7:5:', 'not_a_signal', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  valid_code13_body = ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  cname = "invalid_signal_code"' || nl || ,
+    '  x = .signal(cname, "dyn13")' || nl || ,
+    '  signal invalid_signal_code "ignored_lit"' || nl || ,
+    '  signal x' || nl || ,
+    '  do' || nl || ,
+    '    signal x' || nl || ,
+    '    say "fell_through"' || nl || ,
+    '  on signal invalid_signal_code as e' || nl || ,
+    '    say e.name() || ":" || e.code() || ":" || e.message() || "@" || e.line() || ":" || e.column()' || nl || ,
+    '  end' || nl || ,
+    '  signal x' || nl || ,
+    '  say "AFTER_END_13"' || nl || ,
+    '  return 0' || nl
+  call verify_four_way_positive 'explicit_valid_code13_maskable_and_default_ignored', 1, '', valid_code13_body, 'INVALID_SIGNAL_CODE:13:dyn13@9:5' || nl || 'AFTER_END_13' || nl, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  /* Gate 1B Follow-up Regressions (signal_handling.md 460-505, RXVM_INTERPRETER.md 630-656):
+   *   A1. Outer ON SIGNAL branch unwind restores saved policies from discarded inner DO blocks.
+   *   A2. Multi-tag inner DO and cross-frame callee inner DO unwind restores all saved caller policies.
+   *   B1. Signal delivery is suspended during a SIGNAL ON handler, delivering deferred signal on return.
+   *   B2. Suspended delivery across handler callees preserves object payloads, resume origin,
+   *       ignored-pending clearing, and 1..31 signal-code priority order. */
+  unwind_restore_body = ,
+    'import rxfnsb' || nl || ,
+    'h: procedure = .signalaction' || nl || ,
+    '  arg e = .signal' || nl || ,
+    '  say "restored:" || e.message()' || nl || ,
+    '  return .signalaction.skip()' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal on posix_usr1 call h' || nl || ,
+    '  do' || nl || ,
+    '    do' || nl || ,
+    '      signal error "escape"' || nl || ,
+    '    on signal posix_usr1' || nl || ,
+    '      say "STALE"' || nl || ,
+    '      return 5' || nl || ,
+    '    end' || nl || ,
+    '  on signal error as e' || nl || ,
+    '    say "outer:" || e.message() || ":" || e.line() || ":" || e.column()' || nl || ,
+    '  end' || nl || ,
+    '  signal posix_usr1 "after"' || nl || ,
+    '  say "done"' || nl || ,
+    '  return 0' || nl
+  exp_unwind_restore = ,
+    'outer:escape:11:7' || nl || ,
+    'restored:after' || nl || ,
+    'done' || nl
+  call verify_four_way_positive 'outer_unwind_restores_discarded_inner_policy', 1, 'numeric_common', unwind_restore_body, exp_unwind_restore, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  unwind_multitag_body = ,
+    'import rxfnsb' || nl || ,
+    'h_multi: procedure = .signalaction' || nl || ,
+    '  arg e = .signal' || nl || ,
+    '  say "restored:" || e.name() || ":" || e.message() || "@" || e.line() || ":" || e.column()' || nl || ,
+    '  return .signalaction.skip()' || nl || ,
+    'callee_escape: procedure = .void' || nl || ,
+    '  signal off posix_usr1' || nl || ,
+    '  do' || nl || ,
+    '    signal failure "from_callee"' || nl || ,
+    '  on signal posix_usr2' || nl || ,
+    '    say "STALE_CALLEE"' || nl || ,
+    '  end' || nl || ,
+    '  return' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal on posix_usr1, posix_usr2 call h_multi' || nl || ,
+    '  do' || nl || ,
+    '    do' || nl || ,
+    '      call callee_escape' || nl || ,
+    '    on signal posix_usr1, posix_usr2' || nl || ,
+    '      say "STALE_INNER"' || nl || ,
+    '      return 5' || nl || ,
+    '    end' || nl || ,
+    '  on signal error, failure as e' || nl || ,
+    '    say "outer:" || e.name() || ":" || e.message() || "@" || e.line() || ":" || e.column()' || nl || ,
+    '  end' || nl || ,
+    '  signal posix_usr1 "p1_ok"' || nl || ,
+    '  signal posix_usr2 "p2_ok"' || nl || ,
+    '  say "multi_done"' || nl || ,
+    '  return 0' || nl
+  exp_unwind_multitag = ,
+    'outer:FAILURE:from_callee@10:5' || nl || ,
+    'restored:POSIX_USR1:p1_ok@27:3' || nl || ,
+    'restored:POSIX_USR2:p2_ok@28:3' || nl || ,
+    'multi_done' || nl
+  call verify_four_way_positive 'outer_unwind_multitag_and_cross_frame_restore', 1, 'numeric_common', unwind_multitag_body, exp_unwind_multitag, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  suspended_handler_body = ,
+    'import rxfnsb' || nl || ,
+    'h: procedure = .signalaction' || nl || ,
+    '  arg e = .signal' || nl || ,
+    '  say "enter:" || e.message()' || nl || ,
+    '  if e.message() == "first" then signal error "second"' || nl || ,
+    '  say "exit:" || e.message()' || nl || ,
+    '  return .signalaction.skip()' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal on error call h' || nl || ,
+    '  signal error "first"' || nl || ,
+    '  say "done"' || nl || ,
+    '  return 0' || nl
+  exp_suspended_handler = ,
+    'enter:first' || nl || ,
+    'exit:first' || nl || ,
+    'enter:second' || nl || ,
+    'exit:second' || nl || ,
+    'done' || nl
+  call verify_four_way_positive 'suspended_handler_deferred_delivery', 1, 'numeric_common', suspended_handler_body, exp_suspended_handler, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  suspended_prio_body = ,
+    'import rxfnsb' || nl || ,
+    'Box: class' || nl || ,
+    '  tag = .string' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg t = .string' || nl || ,
+    '    tag = t; return' || nl || ,
+    '  get: method = .string' || nl || ,
+    '    return tag' || nl || ,
+    'CustomSig: class implements .signal' || nl || ,
+    '  _n = .string' || nl || ,
+    '  _m = .string' || nl || ,
+    '  _p = .object' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg name = .string, message = ""' || nl || ,
+    '    _n = name; _m = message; return' || nl || ,
+    '  setp: method = .void' || nl || ,
+    '    arg p = .object' || nl || ,
+    '    _p = p; return' || nl || ,
+    '  name: method = .string' || nl || ,
+    '    return _n' || nl || ,
+    '  code: method = .int' || nl || ,
+    '    return 23' || nl || ,
+    '  module: method = .int' || nl || ,
+    '    return 0' || nl || ,
+    '  address: method = .int' || nl || ,
+    '    return 0' || nl || ,
+    '  message: method = .string' || nl || ,
+    '    return _m' || nl || ,
+    '  payload: method = .object' || nl || ,
+    '    return _p' || nl || ,
+    '  file: method = .string' || nl || ,
+    '    return ""' || nl || ,
+    '  line: method = .int' || nl || ,
+    '    return 0' || nl || ,
+    '  column: method = .int' || nl || ,
+    '    return 0' || nl || ,
+    '  source: method = .string' || nl || ,
+    '    return ""' || nl || ,
+    'callee_raise: procedure = .void' || nl || ,
+    '  b = .Box("pl23")' || nl || ,
+    '  cs = .CustomSig("POSIX_USR1", "low23")' || nl || ,
+    '  call cs.setp(b as .object)' || nl || ,
+    '  signal cs' || nl || ,
+    '  signal invalid_signal_code "ign13"' || nl || ,
+    '  signal failure "high2"' || nl || ,
+    '  say "callee_done"' || nl || ,
+    '  return' || nl || ,
+    'h_prio: procedure = .signalaction' || nl || ,
+    '  arg e = .signal' || nl || ,
+    '  p = e.payload()' || nl || ,
+    '  ptag = "-"' || nl || ,
+    '  if initialized(p) & e.code() = 23 then do' || nl || ,
+    '    bx = p as .Box' || nl || ,
+    '    ptag = bx.get()' || nl || ,
+    '  end' || nl || ,
+    '  say "enter:" || e.name() || ":" || e.message() || ":" || ptag || "@" || e.line() || ":" || e.column()' || nl || ,
+    '  if e.message() == "first" then call callee_raise' || nl || ,
+    '  say "exit:" || e.message()' || nl || ,
+    '  return .signalaction.skip()' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal on error, failure, posix_usr1 call h_prio' || nl || ,
+    '  signal error "first"' || nl || ,
+    '  say "prio_done"' || nl || ,
+    '  return 0' || nl
+  exp_suspended_prio = ,
+    'enter:ERROR:first:-@63:3' || nl || ,
+    'callee_done' || nl || ,
+    'exit:first' || nl || ,
+    'enter:FAILURE:high2:-@64:3' || nl || ,
+    'exit:high2' || nl || ,
+    'enter:POSIX_USR1:low23:pl23@64:3' || nl || ,
+    'exit:low23' || nl || ,
+    'prio_done' || nl
+  call verify_four_way_positive 'suspended_handler_callee_priority_payload_and_origin', 1, 'numeric_common', suspended_prio_body, exp_suspended_prio, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  /* -------------------------------------------------------------------------
+   * 5. Shared Negative & Location Diagnostics across all 4 engines:
+   *    - #LOOP_CLASSES_NOT_SUPPORTED on non-fundamental loop header
+   *    - #SIGNAL_CANNOT_BE_MASKED for KILL (1) and BREAKPOINT (31)
+   *    - #SIGNAL_CANNOT_BE_RAISED for BREAKPOINT (31)
+   *    - #UNKNOWN_SIGNAL_NAME for unknown condition
+   *    - #INVALID_CONTROL_VARIABLE when named LEAVE targets shadowed control var
+   *    - Invalid XID start (combining mark U+0301 at start) & invalid UTF-8 byte
+   * ------------------------------------------------------------------------- */
+  loop_cls_body = ,
+    'Box: class' || nl || ,
+    '  v = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg n = 0' || nl || ,
+    '    v = n; return' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  do b = .Box(1) to 3' || nl || ,
+    '    nop' || nl || ,
+    '  end' || nl || ,
+    '  return 0' || nl
+  call expect_four_way_reject 'loop_class_header', 1, loop_cls_body, '#loop_classes_not_supported', 'line 8', rxcboot, rxcb, rxcg, bindir, run_root
+
+  mask_kill_body = ,
+    'main: procedure = .int' || nl || ,
+    '  do' || nl || ,
+    '    nop' || nl || ,
+    '  on signal kill' || nl || ,
+    '    nop' || nl || ,
+    '  end' || nl || ,
+    '  return 0' || nl
+  call expect_four_way_reject 'mask_kill', 1, mask_kill_body, '#signal_cannot_be_masked', 'line 5', rxcboot, rxcb, rxcg, bindir, run_root
+
+  mask_bp_body = ,
+    'main: procedure = .int' || nl || ,
+    '  do' || nl || ,
+    '    nop' || nl || ,
+    '  on signal breakpoint' || nl || ,
+    '    nop' || nl || ,
+    '  end' || nl || ,
+    '  return 0' || nl
+  call expect_four_way_reject 'mask_breakpoint', 1, mask_bp_body, '#signal_cannot_be_masked', 'line 5', rxcboot, rxcb, rxcg, bindir, run_root
+
+  sigoff_kill_body = ,
+    'main: procedure = .int' || nl || ,
+    '  signal off kill' || nl || ,
+    '  return 0' || nl
+  call expect_four_way_reject 'sigoff_kill', 1, sigoff_kill_body, '#signal_cannot_be_masked', 'line 3', rxcboot, rxcb, rxcg, bindir, run_root
+
+  raise_bp_body = ,
+    'main: procedure = .int' || nl || ,
+    '  signal breakpoint' || nl || ,
+    '  return 0' || nl
+  call expect_four_way_reject 'raise_breakpoint', 1, raise_bp_body, '#signal_cannot_be_raised', 'line 3', rxcboot, rxcb, rxcg, bindir, run_root
+
+  raise_fac_bp_body = ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal .signal("breakpoint", "no")' || nl || ,
+    '  return 0' || nl
+  call expect_four_way_reject 'raise_factory_breakpoint', 1, raise_fac_bp_body, '#signal_cannot_be_raised', 'line 4', rxcboot, rxcb, rxcg, bindir, run_root
+
+  unknown_sig_body = ,
+    'main: procedure = .int' || nl || ,
+    '  do' || nl || ,
+    '    nop' || nl || ,
+    '  on signal nonexistent_cond' || nl || ,
+    '    nop' || nl || ,
+    '  end' || nl || ,
+    '  return 0' || nl
+  call expect_four_way_reject 'unknown_signal_handler', 1, unknown_sig_body, '#unknown_signal_name', 'line 5', rxcboot, rxcb, rxcg, bindir, run_root
+
+  missing_sigon_handler_body = ,
+    'main: procedure = .int' || nl || ,
+    '  signal on other call missing_handler' || nl || ,
+    '  return 0' || nl
+  call expect_four_way_reject 'missing_signal_on_handler', 1, missing_sigon_handler_body, '#signal_handler_not_found', 'line 3', rxcboot, rxcb, rxcg, bindir, run_root
+
+  bad_sigon_handler_body = ,
+    'import rxfnsb' || nl || ,
+    'bad_h: procedure = .string' || nl || ,
+    '  arg e = .signal' || nl || ,
+    '  return "skip"' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal on other call bad_h' || nl || ,
+    '  return 0' || nl
+  call expect_four_way_reject 'bad_signal_on_handler_sig', 1, bad_sigon_handler_body, '#signal_handler_bad_signature', 'line 7', rxcboot, rxcb, rxcg, bindir, run_root
+
+  shadow_leave_body = ,
+    'main: procedure = .int' || nl || ,
+    '  do k = 1 to 3' || nl || ,
+    '    do' || nl || ,
+    '      k = .int(99)' || nl || ,
+    '      leave k' || nl || ,
+    '    end' || nl || ,
+    '  end' || nl || ,
+    '  return 0' || nl
+  call expect_four_way_reject 'leave_shadowed_control', 1, shadow_leave_body, '#invalid_control_variable', 'line 6', rxcboot, rxcb, rxcg, bindir, run_root
+
+  /* Combining mark U+0301 cannot start an identifier in any dialect. */
+  bad_xid_start_body = ,
+    'main: procedure = .int' || nl || ,
+    '  ' || comb_acute || 'x = 1' || nl || ,
+    '  return 0' || nl
+  call expect_four_way_reject 'bad_xid_start_combining', 1, bad_xid_start_body, 'line 3', 'column 3', rxcboot, rxcb, rxcg, bindir, run_root
+
+  /* Invalid raw UTF-8 byte sequence fails closed across all 4 engines. */
+  bad_utf8_b = ('options levelb' || nl || 'main: procedure = .int' || nl || '  x = ') as .binary || ('ff0a'x as .binary)
+  bad_utf8_g = ('options levelg' || nl || 'main: procedure = .int' || nl || '  x = ') as .binary || ('ff0a'x as .binary)
+  bad_b_path = qa_common..join_path(run_root, 'bad_utf8_b.crexx')
+  bad_g_path = qa_common..join_path(run_root, 'bad_utf8_g.crexx')
+  ignored = writebinary(bad_b_path, bad_utf8_b)
+  ignored = writebinary(bad_g_path, bad_utf8_g)
+  uargs = .string[]; uargs[1] = '-dp'; uargs[2] = '--no-exe-import'; uargs[3] = bad_b_path
+  uout = ''; uerr = ''
+  urc1 = qa_common..run_tool_capture(rxcboot, uargs, uout, uerr)
+  call record_check((urc1 <> 0), 'reject_bad_utf8_boot', uout || uerr)
+  urc2 = qa_common..run_tool_capture(rxcb, uargs, uout, uerr)
+  call record_check((urc2 <> 0), 'reject_bad_utf8_b', uout || uerr)
+  uargs[3] = bad_g_path
+  urc3 = qa_common..run_tool_capture(rxcg, uargs, uout, uerr)
+  call record_check((urc3 <> 0), 'reject_bad_utf8_g', uout || uerr)
+  dargs = .string[]; dargs[1] = '--run'; dargs[2] = '--'; dargs[3] = bad_g_path
+  urc4 = qa_common..run_tool_capture(rxcg, dargs, uout, uerr)
+  call record_check((urc4 <> 0), 'reject_bad_utf8_grun', uout || uerr)
+
+  /* -------------------------------------------------------------------------
+   * 6. Genuine DEC-01..05 Dialect Boundary Rejections (CC-BG-AC01):
+   *    - Level G rejects authored ASSEMBLER and 'with register.N'
+   *    - Level G rejects bare typeof(x) with #LEGACY_TYPEOF_SYNTAX (<typeof>(x) works)
+   *    - Level B rejects <eq>, PARSE, TASK, DO PARALLEL, multi-D/mutating arrays
+   * ------------------------------------------------------------------------- */
+  g_asm_src = with_options('levelg', '', 'main: procedure = .int' || nl || '  r = 0' || nl || '  assembler load r,1' || nl || '  return r' || nl)
+  call expect_compile_reject 'g_assembler', rxcg, bindir, run_root, g_asm_src, '#assembler_only_levelb', 'line 4'
+  call expect_direct_g_reject 'g_assembler', rxcg, bindir, run_root, g_asm_src, '#assembler_only_levelb', 'line 4'
+
+  g_reg_src = with_options('levelg', '', 'C: class' || nl || '  v = .int with register.0.int' || nl)
+  call expect_compile_reject 'g_register_mapping', rxcg, bindir, run_root, g_reg_src, '#register_mapping_only_levelb', 'line 3'
+  call expect_direct_g_reject 'g_register_mapping', rxcg, bindir, run_root, g_reg_src, '#register_mapping_only_levelb', 'line 3'
+
+  g_typeof_src = with_options('levelg', '', 'main: procedure = .int' || nl || '  x = 1' || nl || '  say typeof(x)' || nl || '  return 0' || nl)
+  call expect_compile_reject 'g_bare_typeof', rxcg, bindir, run_root, g_typeof_src, '#legacy_typeof_syntax', 'line 4'
+  call expect_direct_g_reject 'g_bare_typeof', rxcg, bindir, run_root, g_typeof_src, '#legacy_typeof_syntax', 'line 4'
+
+  call expect_compile_reject 'b_parse', rxcb, bindir, run_root, with_options('levelb', '', 's = "a b"; parse var s a b' || nl), 'parse', ''
+  call expect_compile_reject 'b_eq', rxcb, bindir, run_root, with_options('levelb', '', 'say (1 <eq> 1)' || nl), 'level b', ''
+  call expect_compile_reject 'b_doparallel', rxcb, bindir, run_root, with_options('levelb', '', 'do parallel i = 1 to 2' || nl || 'end' || nl), 'level b', ''
+  call expect_compile_reject 'b_multidim', rxcb, bindir, run_root, with_options('levelb', '', 'a = .int[2,2]' || nl || 'say 1' || nl), 'multi-dimensional', ''
+  call expect_compile_reject 'b_append', rxcb, bindir, run_root, with_options('levelb', '', 'a = .int[]; append a with 1' || nl), 'level b', ''
+
+  /* -------------------------------------------------------------------------
+   * 7. Shared Import Precedence, Multi-Container Archives, Malformed RXBIN /
+   *    Provider Conflicts & Shared CLI Manifests (CC-BG-AC03, CC-BG-AC04)
+   * ------------------------------------------------------------------------- */
+  call verify_shared_imports_and_cli rxcb, rxcg, tool_path(bindir, 'rxc'), rxas, rxlink, vm, bindir, run_root
+
+  if failures = 0 then do
+    ignored = qa_common..remove_tree_verified(workdir, run_root)
+    say 'BG_SHARED_CONTRACTS|checks=' || checks || '|failures=0'
+    return 0
+  end
+  say 'BG_SHARED_CONTRACTS|FAIL|checks=' || checks || '|failures=' || failures
+  return 1
+
+verify_shared_imports_and_cli: procedure = .void expose checks failures
+  arg rxcb = .string, rxcg = .string, rxc = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, run_root = .string
+  nl = '0a'x
+  imp_root = qa_common..join_path(run_root, 'step03_imports')
+  dir_a = qa_common..join_path(imp_root, 'dir_a')
+  dir_b = qa_common..join_path(imp_root, 'dir_b')
+  dir_cat = qa_common..join_path(imp_root, 'dir_concat')
+  dir_bad = qa_common..join_path(imp_root, 'dir_bad')
+  dir_cli = qa_common..join_path(imp_root, 'dir_cli')
+  ignored = qa_common..mkdir_p(dir_a)
+  ignored = qa_common..mkdir_p(dir_b)
+  ignored = qa_common..mkdir_p(dir_cat)
+  ignored = qa_common..mkdir_p(dir_bad)
+  ignored = qa_common..mkdir_p(dir_cli)
+
+  /* A. Ordered -i import precedence / shadowing (dir_a vs dir_b).
+   * dir_a exports 1-arg shadowns.pick(x=.int)=.int; dir_b exports 2-arg shadowns.pick(x=.int,y=.int)=.int. */
+  prov_a_src = 'options levelb' || nl || 'namespace shadowns expose pick' || nl || ,
+    'pick: procedure = .int' || nl || '  arg x = .int' || nl || '  return x + 10' || nl
+  prov_b_src = 'options levelb' || nl || 'namespace shadowns expose pick' || nl || ,
+    'pick: procedure = .int' || nl || '  arg x = .int, y = .int' || nl || '  return x + y + 200' || nl
+  ignored = qa_common..write_text_file(qa_common..join_path(imp_root, 'prov_a.crexx'), prov_a_src)
+  ignored = qa_common..write_text_file(qa_common..join_path(imp_root, 'prov_b.crexx'), prov_b_src)
+
+  cargs = .string[]; aargs = .string[]; cout = ''; cerr = ''
+  cargs[1] = '-x'; cargs[2] = '--no-exe-import'; cargs[3] = '-i'; cargs[4] = bindir
+  cargs[5] = '-o'; cargs[6] = qa_common..join_path(dir_a, 'shadowns'); cargs[7] = qa_common..join_path(imp_root, 'prov_a.crexx')
+  rc_pa = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[1] = '-o'; aargs[2] = qa_common..join_path(dir_a, 'shadowns'); aargs[3] = qa_common..join_path(dir_a, 'shadowns.rxas')
+  if rc_pa = 0 then rc_pa = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+  ignored = qa_common..unlink_any(qa_common..join_path(dir_a, 'shadowns.rxas'))
+
+  cargs[6] = qa_common..join_path(dir_b, 'shadowns'); cargs[7] = qa_common..join_path(imp_root, 'prov_b.crexx')
+  rc_pb = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[2] = qa_common..join_path(dir_b, 'shadowns'); aargs[3] = qa_common..join_path(dir_b, 'shadowns.rxas')
+  if rc_pb = 0 then rc_pb = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+  ignored = qa_common..unlink_any(qa_common..join_path(dir_b, 'shadowns.rxas'))
+  call record_check((rc_pa = 0 & rc_pb = 0), 'prep_shadow_providers', cout || cerr)
+
+  use_1_b = qa_common..join_path(imp_root, 'use_1_b.crexx')
+  use_2_b = qa_common..join_path(imp_root, 'use_2_b.crexx')
+  use_1_g = qa_common..join_path(imp_root, 'use_1_g.crexx')
+  use_2_g = qa_common..join_path(imp_root, 'use_2_g.crexx')
+  ignored = qa_common..write_text_file(use_1_b, 'options levelb' || nl || 'import shadowns' || nl || 'say shadowns..pick(32)' || nl)
+  ignored = qa_common..write_text_file(use_2_b, 'options levelb' || nl || 'import shadowns' || nl || 'say shadowns..pick(20, 22)' || nl)
+  ignored = qa_common..write_text_file(use_1_g, 'options levelg' || nl || 'import shadowns' || nl || 'say shadowns..pick(32)' || nl)
+  ignored = qa_common..write_text_file(use_2_g, 'options levelg' || nl || 'import shadowns' || nl || 'say shadowns..pick(20, 22)' || nl)
+
+  pargs = .string[]
+  pargs[1] = '-dp'; pargs[2] = '-x'; pargs[3] = '--no-exe-import'; pargs[4] = '-i'; pargs[5] = bindir || ';' || dir_a || ';' || dir_b; pargs[6] = use_1_b
+  rc1 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr)
+  pargs[6] = use_2_b
+  rc2 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr)
+  pargs[6] = use_1_g
+  rc3 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr)
+  pargs[6] = use_2_g
+  rc4 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr)
+  call record_check((rc1 = 0 & rc2 <> 0 & rc3 = 0 & rc4 <> 0), 'import_order_dir_a_shadows_dir_b', 'rc=' || rc1 || ',' || rc2 || ',' || rc3 || ',' || rc4)
+
+  pargs[5] = bindir || ';' || dir_b || ';' || dir_a
+  pargs[6] = use_2_b
+  rc5 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr)
+  pargs[6] = use_1_b
+  rc6 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr)
+  pargs[6] = use_2_g
+  rc7 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr)
+  pargs[6] = use_1_g
+  rc8 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr)
+  call record_check((rc5 = 0 & rc6 <> 0 & rc7 = 0 & rc8 <> 0), 'import_order_dir_b_shadows_dir_a', 'rc=' || rc5 || ',' || rc6 || ',' || rc7 || ',' || rc8)
+
+  /* B. Multi-container concatenated .rxbin package imported cleanly by rxc-b and rxc-g. */
+  m1_src = 'options levelb' || nl || 'namespace catns1 expose left_val' || nl || 'left_val: procedure = .int' || nl || '  return 19' || nl
+  m2_src = 'options levelb' || nl || 'namespace catns2 expose right_val' || nl || 'right_val: procedure = .int' || nl || '  return 23' || nl
+  ignored = qa_common..write_text_file(qa_common..join_path(imp_root, 'm1.crexx'), m1_src)
+  ignored = qa_common..write_text_file(qa_common..join_path(imp_root, 'm2.crexx'), m2_src)
+  cargs[6] = qa_common..join_path(imp_root, 'm1'); cargs[7] = qa_common..join_path(imp_root, 'm1.crexx')
+  rc_m1 = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[2] = qa_common..join_path(imp_root, 'm1'); aargs[3] = qa_common..join_path(imp_root, 'm1.rxas')
+  if rc_m1 = 0 then rc_m1 = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+  cargs[6] = qa_common..join_path(imp_root, 'm2'); cargs[7] = qa_common..join_path(imp_root, 'm2.crexx')
+  rc_m2 = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[2] = qa_common..join_path(imp_root, 'm2'); aargs[3] = qa_common..join_path(imp_root, 'm2.rxas')
+  if rc_m2 = 0 then rc_m2 = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+  if rc_m1 = 0 & rc_m2 = 0 then do
+    cat_bytes = readbinary(qa_common..join_path(imp_root, 'm1.rxbin')) || readbinary(qa_common..join_path(imp_root, 'm2.rxbin'))
+    ignored = writebinary(qa_common..join_path(dir_cat, 'bundle.rxbin'), cat_bytes)
+  end
+  cat_use_b = qa_common..join_path(imp_root, 'cat_use_b.crexx')
+  cat_use_g = qa_common..join_path(imp_root, 'cat_use_g.crexx')
+  ignored = qa_common..write_text_file(cat_use_b, 'options levelb' || nl || 'import catns1' || nl || 'import catns2' || nl || 'say catns1..left_val() + catns2..right_val()' || nl)
+  ignored = qa_common..write_text_file(cat_use_g, 'options levelg' || nl || 'import catns1' || nl || 'import catns2' || nl || 'say catns1..left_val() + catns2..right_val()' || nl)
+  pargs[5] = bindir || ';' || dir_cat
+  pargs[6] = cat_use_b
+  rc_cb = qa_common..run_tool_capture(rxcb, pargs, cout, cerr)
+  pargs[6] = cat_use_g
+  rc_cg = qa_common..run_tool_capture(rxcg, pargs, cout, cerr)
+  call record_check((rc_m1 = 0 & rc_m2 = 0 & rc_cb = 0 & rc_cg = 0), 'multi_container_rxbin_import_b_and_g', cout || cerr)
+
+  /* C. Malformed/truncated required .rxbin and conflicting tag-20 provider rejection. */
+  ignored = writebinary(qa_common..join_path(dir_bad, 'truncns.rxbin'), 'cReXx008short' as .binary)
+  bad_env = readbinary(qa_common..join_path(imp_root, 'm1.rxbin'))
+  <at..u8>(41) bad_env = 99
+  ignored = writebinary(qa_common..join_path(dir_bad, 'corruptns.rxbin'), bad_env)
+
+  conf_rxas = qa_common..join_path(imp_root, 'confns.rxas')
+  ignored = qa_common..write_text_file(conf_rxas, ,
+    '.globals=0' || nl || ,
+    'confns_fn() .expose=confns.fn' || nl || ,
+    '  .meta "confns.fn"="b" ".int" confns_fn() ""' || nl || ,
+    '  .meta "confns.fn"=".provider" "prov_one"' || nl || ,
+    '  .meta "confns.fn"=".provider" "prov_two"' || nl)
+  aargs[2] = qa_common..join_path(dir_bad, 'confns'); aargs[3] = conf_rxas
+  rc_conf_asm = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+
+  trunc_b = qa_common..join_path(imp_root, 'trunc_b.crexx')
+  trunc_g = qa_common..join_path(imp_root, 'trunc_g.crexx')
+  corrupt_b = qa_common..join_path(imp_root, 'corrupt_b.crexx')
+  corrupt_g = qa_common..join_path(imp_root, 'corrupt_g.crexx')
+  conf_b = qa_common..join_path(imp_root, 'conf_b.crexx')
+  conf_g = qa_common..join_path(imp_root, 'conf_g.crexx')
+  ignored = qa_common..write_text_file(trunc_b, 'options levelb' || nl || 'import truncns' || nl || 'say 1' || nl)
+  ignored = qa_common..write_text_file(trunc_g, 'options levelg' || nl || 'import truncns' || nl || 'say 1' || nl)
+  ignored = qa_common..write_text_file(corrupt_b, 'options levelb' || nl || 'import corruptns' || nl || 'say 1' || nl)
+  ignored = qa_common..write_text_file(corrupt_g, 'options levelg' || nl || 'import corruptns' || nl || 'say 1' || nl)
+  ignored = qa_common..write_text_file(conf_b, 'options levelb' || nl || 'import confns' || nl || 'say confns..fn()' || nl)
+  ignored = qa_common..write_text_file(conf_g, 'options levelg' || nl || 'import confns' || nl || 'say confns..fn()' || nl)
+
+  pargs[5] = bindir || ';' || dir_bad
+  pargs[6] = trunc_b
+  rt1 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); dt1 = lower(cout || cerr)
+  pargs[6] = trunc_g
+  rt2 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); dt2 = lower(cout || cerr)
+  call record_check((rt1 <> 0 & pos('ll_compiler_import', dt1) > 0 & pos('invalid rxbin 008', dt1) > 0 & rt2 <> 0 & pos('ll_compiler_import', dt2) > 0 & pos('invalid rxbin 008', dt2) > 0), 'reject_truncated_rxbin_b_and_g', dt1 || ' | ' || dt2)
+
+  pargs[6] = corrupt_b
+  rk1 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); dk1 = lower(cout || cerr)
+  pargs[6] = corrupt_g
+  rk2 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); dk2 = lower(cout || cerr)
+  call record_check((rk1 <> 0 & pos('ll_compiler_import', dk1) > 0 & rk2 <> 0 & pos('ll_compiler_import', dk2) > 0), 'reject_corrupt_rxbin_b_and_g', dk1 || ' | ' || dk2)
+
+  if rc_conf_asm = 0 then do
+    pargs[6] = conf_b
+    rf1 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); df1 = lower(cout || cerr)
+    pargs[6] = conf_g
+    rf2 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); df2 = lower(cout || cerr)
+    call record_check((rf1 <> 0 & pos('conflicting providers', df1) > 0 & rf2 <> 0 & pos('conflicting providers', df2) > 0), 'reject_conflicting_providers_b_and_g', df1 || ' | ' || df2)
+  end
+
+  /* D. Shared llprojectcli manifest, --check-project-dependencies, --import-resolution-report,
+   *    and public rxc dispatcher routing across Level B and Level G. */
+  cli_sib = qa_common..join_path(dir_cli, 'cli_helper.crexx')
+  cli_main = qa_common..join_path(dir_cli, 'cli_main.crexx')
+  cli_deps = qa_common..join_path(dir_cli, 'cli_main.deps')
+  cli_rep = qa_common..join_path(dir_cli, 'cli_main.report.json')
+  ignored = qa_common..write_text_file(cli_sib, 'options levelb' || nl || 'namespace cli_helper expose val' || nl || 'val: procedure = .int' || nl || '  return 42' || nl)
+  ignored = qa_common..write_text_file(cli_main, 'options levelb' || nl || 'import cli_helper' || nl || 'say cli_helper..val()' || nl)
+
+  dargs = .string[]
+  dargs[1] = '--no-exe-import'; dargs[2] = '-i'; dargs[3] = bindir
+  dargs[4] = '--project-dependencies'; dargs[5] = cli_deps
+  dargs[6] = '--import-resolution-report'; dargs[7] = cli_rep
+  dargs[8] = '-o'; dargs[9] = qa_common..join_path(dir_cli, 'cli_main'); dargs[10] = cli_main
+  drc = qa_common..run_tool_capture(rxcb, dargs, cout, cerr)
+  rep_body = ''
+  if rxfs..isfile(cli_rep) = 1 then rep_body = qa_common..read_text_file(cli_rep)
+  call record_check((drc = 0 & rxfs..isfile(cli_deps) = 1 & pos('"crexx.import-resolution-report/v1"', rep_body) > 0), 'rxcb_project_deps_and_report', cout || cerr)
+
+  chk_args = .string[]
+  chk_args[1] = '--no-exe-import'; chk_args[2] = '-i'; chk_args[3] = bindir
+  chk_args[4] = '--check-project-dependencies'; chk_args[5] = cli_deps; chk_args[6] = cli_main
+  chk_ok = qa_common..run_tool_capture(rxcb, chk_args, cout, cerr)
+  ignored = qa_common..write_text_file(cli_sib, 'options levelb' || nl || 'namespace cli_helper expose val' || nl || 'val: procedure = .int' || nl || '  return 99' || nl)
+  chk_stale = qa_common..run_tool_capture(rxcb, chk_args, cout, cerr)
+  call record_check((chk_ok = 0 & chk_stale <> 0), 'rxcb_project_deps_check_and_invalidation', 'ok=' || chk_ok || ' stale=' || chk_stale)
+
+  /* Public rxc dispatcher routes headerless .crx to rxc-g and options levelb to rxc-b. */
+  disp_g = qa_common..join_path(dir_cli, 'disp_auto.crx')
+  ignored = qa_common..write_text_file(disp_g, 'arr = .int[]; append arr with 42; say arr[1]' || nl)
+  rargs = .string[]
+  rargs[1] = '--no-exe-import'; rargs[2] = '-i'; rargs[3] = bindir
+  rargs[4] = '-l'; rargs[5] = dir_cli; rargs[6] = 'disp_auto'
+  rrc1 = qa_common..run_tool_capture(rxc, rargs, cout, cerr)
+  rargs[6] = 'cli_main'
+  rrc2 = qa_common..run_tool_capture(rxc, rargs, cout, cerr)
+  call record_check((rrc1 = 0 & rxfs..isfile(qa_common..join_path(dir_cli, 'disp_auto.rxas')) = 1 & rrc2 = 0), 'rxc_dispatcher_b_and_g_location_routing', cout || cerr)
+
+  /* E. Level G consumer importing and exercising Level B classes with
+   *    register.0 view attributes (register.0.int, register.0.flags.library,
+   *    register.0.flags.user, register.0.binary) and automatic 1-based stored
+   *    attributes via -i RXBIN (opt & rxc-g --run) and -s B source-header scan (-n). */
+  dir_bv = qa_common..join_path(imp_root, 'dir_bview')
+  dir_bv_src = qa_common..join_path(imp_root, 'dir_bview_src')
+  ignored = qa_common..mkdir_p(dir_bv)
+  ignored = qa_common..mkdir_p(dir_bv_src)
+  bv_prov_src = 'options levelb' || nl || ,
+    'namespace bviewns expose carrier binbox' || nl || ,
+    'import rxfnsb' || nl || ,
+    'carrier: class' || nl || ,
+    '  iv = .int with register.0.int' || nl || ,
+    '  lf = .int with register.0.flags.library' || nl || ,
+    '  uf = .int with register.0.flags.user' || nl || ,
+    '  tag = .string' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg n = .int, l = .int, f = .int, t = .string' || nl || ,
+    '    iv = n; lf = l; uf = f; tag = t' || nl || ,
+    '    return' || nl || ,
+    '  bump: method = .void' || nl || ,
+    '    arg delta = .int, nt = .string' || nl || ,
+    '    iv = iv + delta; tag = nt' || nl || ,
+    '    return' || nl || ,
+    '  report: method = .string' || nl || ,
+    '    return tag || ":" || iv || ":" || lf || ":" || uf' || nl || ,
+    'binbox: class' || nl || ,
+    '  _data = .binary with register.0.binary' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg nbytes = .int' || nl || ,
+    '    assembler bresize _data,nbytes' || nl || ,
+    '    return' || nl || ,
+    '  bytes: method = reference .binary' || nl || ,
+    '    return reference _data' || nl
+  bv_prov_file = qa_common..join_path(dir_bv_src, 'bviewns.crexx')
+  ignored = qa_common..write_text_file(bv_prov_file, bv_prov_src)
+  cargs[5] = '-o'; cargs[6] = qa_common..join_path(dir_bv, 'bviewns'); cargs[7] = bv_prov_file
+  rc_bvp = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[2] = qa_common..join_path(dir_bv, 'bviewns'); aargs[3] = qa_common..join_path(dir_bv, 'bviewns.rxas')
+  if rc_bvp = 0 then rc_bvp = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+  ignored = qa_common..unlink_any(qa_common..join_path(dir_bv, 'bviewns.rxas'))
+  call record_check((rc_bvp = 0), 'prep_b_register_view_provider', cout || cerr)
+
+  /* Compiled G (opt via -i RXBIN, and -n via -s B source-header scan) exercises both carrier and binbox. */
+  bv_use_aot = qa_common..join_path(imp_root, 'use_bview_aot.crexx')
+  ignored = qa_common..write_text_file(bv_use_aot, ,
+    'options levelg' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import bviewns' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  c = .bviewns..carrier(30, 196608, 83886080, "init")' || nl || ,
+    '  call c.bump(12, "aot")' || nl || ,
+    '  bx = .bviewns..binbox(16)' || nl || ,
+    '  b = dereference bx.bytes()' || nl || ,
+    '  <packed..int>(0) b = 19' || nl || ,
+    '  <packed..int>(1) b = 23' || nl || ,
+    '  tot = (<packed..int>(0) b) + (<packed..int>(1) b)' || nl || ,
+    '  say c.report() || "/" || tot' || nl || ,
+    '  return 0' || nl)
+  exp_bv_aot = 'aot:42:196608:83886080/42' || nl
+
+  gargs = .string[]; gaargs = .string[]; glargs = .string[]; gvargs = .string[]
+  gargs[1] = '-x'; gargs[2] = '--no-exe-import'; gargs[3] = '-i'; gargs[4] = bindir || ';' || dir_bv
+  gargs[5] = '-o'; gargs[6] = qa_common..join_path(imp_root, 'use_bview_opt'); gargs[7] = bv_use_aot
+  rc_g1 = qa_common..run_tool_capture(rxcg, gargs, cout, cerr)
+  gaargs[1] = '-o'; gaargs[2] = qa_common..join_path(imp_root, 'use_bview_opt'); gaargs[3] = qa_common..join_path(imp_root, 'use_bview_opt.rxas')
+  if rc_g1 = 0 then rc_g1 = qa_common..run_tool_capture(rxas, gaargs, cout, cerr)
+  glargs[1] = '-o'; glargs[2] = qa_common..join_path(imp_root, 'use_bview_opt_lnk')
+  glargs[3] = qa_common..join_path(imp_root, 'use_bview_opt.rxbin')
+  glargs[4] = qa_common..join_path(dir_bv, 'bviewns.rxbin')
+  glargs[5] = qa_common..join_path(bindir, 'library.rxbin')
+  if rc_g1 = 0 then rc_g1 = qa_common..run_tool_capture(rxlink, glargs, cout, cerr)
+  gvargs[1] = '--no-autoload'; gvargs[2] = qa_common..join_path(imp_root, 'use_bview_opt_lnk.rxbin')
+  if rc_g1 = 0 then rc_g1 = qa_common..run_tool_capture(vm, gvargs, cout, cerr)
+  call record_check((rc_g1 = 0 & cout == exp_bv_aot), 'g_consumes_b_register_view_class_opt', cout || cerr)
+
+  /* Compiled G -n importing B class header via -s source root (no bviewns.rxbin in -i!). */
+  gargs_n = .string[]; gaargs_n = .string[]
+  gargs_n[1] = '-n'; gargs_n[2] = '-x'; gargs_n[3] = '--no-exe-import'; gargs_n[4] = '-i'; gargs_n[5] = bindir
+  gargs_n[6] = '-s'; gargs_n[7] = dir_bv_src
+  gargs_n[8] = '-o'; gargs_n[9] = qa_common..join_path(imp_root, 'use_bview_noopt'); gargs_n[10] = bv_use_aot
+  rc_g2 = qa_common..run_tool_capture(rxcg, gargs_n, cout, cerr)
+  gaargs_n[1] = '-n'; gaargs_n[2] = '-o'; gaargs_n[3] = qa_common..join_path(imp_root, 'use_bview_noopt'); gaargs_n[4] = qa_common..join_path(imp_root, 'use_bview_noopt.rxas')
+  if rc_g2 = 0 then rc_g2 = qa_common..run_tool_capture(rxas, gaargs_n, cout, cerr)
+  glargs[2] = qa_common..join_path(imp_root, 'use_bview_noopt_lnk')
+  glargs[3] = qa_common..join_path(imp_root, 'use_bview_noopt.rxbin')
+  if rc_g2 = 0 then rc_g2 = qa_common..run_tool_capture(rxlink, glargs, cout, cerr)
+  gvargs[2] = qa_common..join_path(imp_root, 'use_bview_noopt_lnk.rxbin')
+  if rc_g2 = 0 then rc_g2 = qa_common..run_tool_capture(vm, gvargs, cout, cerr)
+  call record_check((rc_g2 = 0 & cout == exp_bv_aot), 'g_consumes_b_register_view_class_noopt_src_header', cout || cerr)
+
+  /* Direct rxc-g --run instantiating and mutating B register-view class via methods. */
+  bv_use_dyn = qa_common..join_path(dir_bv, 'use_bview_dyn.crexx')
+  ignored = qa_common..write_text_file(bv_use_dyn, ,
+    'options levelg' || nl || ,
+    'import bviewns' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  c = .bviewns..carrier(34, 196608, 83886080, "init")' || nl || ,
+    '  call c.bump(8, "dyn")' || nl || ,
+    '  say c.report()' || nl || ,
+    '  return 0' || nl)
+  grun_args = .string[]; grun_args[1] = '--run'; grun_args[2] = '--'; grun_args[3] = bv_use_dyn
+  rc_g3 = qa_common..run_tool_capture(rxcg, grun_args, cout, cerr)
+  call record_check((rc_g3 = 0 & cout == ('dyn:42:196608:83886080' || nl)), 'g_run_consumes_b_register_view_class', cout || cerr)
+
+  /* F. Order-independent shared provider/namespace selection, ambiguity diagnostic
+   *    preservation, RexxScript orders/exits, and shared multi-namespace bundles. */
+  call verify_order_independent_imports_and_ambiguity rxcb, rxcg, rxas, rxlink, vm, bindir, imp_root
+  return
+
+/* Helper: compile + assemble + link + run one B or G source against custom .rxbin libraries. */
+compile_link_run_custom: procedure = .int
+  arg compiler = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, workdir = .string, stem = .string, imp_dirs = .string, noexits = .int, src_path = .string, libs_ref = reference .string[], expose out = .string, expose diag = .string
+  libs = dereference libs_ref
+  cargs = .string[]; aargs = .string[]; largs = .string[]; vargs = .string[]
+  cout = ''; cerr = ''; aout = ''; aerr = ''; lout = ''; lerr = ''; vout = ''; verr = ''
+  base = qa_common..join_path(workdir, stem)
+  lnk = base || '_lnk'
+  i = .int; rc1 = .int
+  if noexits then cargs[cargs[0]+1] = '-x'
+  cargs[cargs[0]+1] = '--no-exe-import'
+  cargs[cargs[0]+1] = '-i'; cargs[cargs[0]+1] = imp_dirs
+  cargs[cargs[0]+1] = '-o'; cargs[cargs[0]+1] = base
+  cargs[cargs[0]+1] = src_path
+  rc1 = qa_common..run_tool_capture(compiler, cargs, cout, cerr)
+  if rc1 <> 0 then do; out = cout; diag = cout || cerr; return rc1; end
+  aargs[1] = '-o'; aargs[2] = base; aargs[3] = base || '.rxas'
+  rc1 = qa_common..run_tool_capture(rxas, aargs, aout, aerr)
+  if rc1 <> 0 then do; out = aout; diag = aout || aerr; return rc1; end
+  largs[1] = '-o'; largs[2] = lnk; largs[3] = base || '.rxbin'
+  do i = 1 to libs[0]
+    largs[largs[0]+1] = libs[i]
+  end
+  largs[largs[0]+1] = qa_common..join_path(bindir, 'library.rxbin')
+  rc1 = qa_common..run_tool_capture(rxlink, largs, lout, lerr)
+  if rc1 <> 0 then do; out = lout; diag = lout || lerr; return rc1; end
+  vargs[1] = '--no-autoload'; vargs[2] = lnk || '.rxbin'
+  rc1 = qa_common..run_tool_capture(vm, vargs, vout, verr)
+  out = vout; diag = cout || cerr || aout || aerr || lout || lerr || verr
+  return rc1
+
+verify_order_independent_imports_and_ambiguity: procedure = .void expose checks failures
+  arg rxcb = .string, rxcg = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, imp_root = .string
+  nl = '0a'x
+  ord_src = qa_common..join_path(imp_root, 'ord_src')
+  dir_ord = qa_common..join_path(imp_root, 'dir_ord')
+  dir_ord_split = qa_common..join_path(imp_root, 'dir_ord_split')
+  dir_amb = qa_common..join_path(imp_root, 'dir_amb')
+  dir_bund = qa_common..join_path(imp_root, 'dir_bund')
+  ignored = qa_common..mkdir_p(ord_src)
+  ignored = qa_common..mkdir_p(dir_ord)
+  ignored = qa_common..mkdir_p(dir_ord_split)
+  ignored = qa_common..mkdir_p(dir_amb)
+  ignored = qa_common..mkdir_p(dir_bund)
+
+  cargs = .string[]; aargs = .string[]; largs = .string[]; pargs = .string[]; rargs = .string[]
+  libs = .string[]; rs_libs = .string[]; cout = ''; cerr = ''; out = ''; diag = ''; lowdiag = .string
+  rc_p1 = .int; rc_p2 = .int; rc_pl = .int; rc1 = .int; rc2 = .int; rc3 = .int; rc4 = .int
+  rc5 = .int; rc6 = .int; rc7 = .int; rc8 = .int
+  f_b_first = .string; f_b_rev = .string; f_b_only = .string; f_b_qual = .string
+  f_g_first = .string; f_g_rev = .string; f_g_only = .string; f_g_qual = .string
+  f_g_split = .string; f_rs = .string; ctl_path = .string
+  f_amb_b1 = .string; f_amb_b2 = .string; f_amb_g1 = .string; f_amb_g2 = .string
+  f_amb_tb = .string; f_amb_tg = .string; f_amb_gb = .string; f_amb_gg = .string
+  f_amb_qb = .string; f_amb_qg = .string
+  f_sh_b1 = .string; f_sh_b2 = .string; f_sh_g1 = .string; f_sh_g2 = .string
+  f_st_b1 = .string; f_st_b2 = .string; f_st_g1 = .string; f_st_g2 = .string
+  d1 = .string; d2 = .string; d3 = .string; d4 = .string; d5 = .string; d6 = .string
+
+  /* 1. Self-contained compat-mirroring provider (compatpkg.rxbin) exporting both
+   *    namespace compatpkg AND a transitional namespace rxfnsb compat facade,
+   *    staged alongside library.rxbin in dir_ord AND alone in dir_ord_split. */
+  ignored = writebinary(qa_common..join_path(dir_ord, 'library.rxbin'), readbinary(qa_common..join_path(bindir, 'library.rxbin')))
+  ignored = qa_common..write_text_file(qa_common..join_path(ord_src, 'compat_core.crexx'), ,
+    'options levelb' || nl || ,
+    'namespace compatpkg expose compat_eval compat_box' || nl || ,
+    'compat_box: class' || nl || ,
+    '  _v = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg n = .int' || nl || ,
+    '    _v = n' || nl || ,
+    '    return' || nl || ,
+    '  get: method = .int' || nl || ,
+    '    return _v' || nl || ,
+    'compat_eval: procedure = .string' || nl || ,
+    '  arg n = .int' || nl || ,
+    '  b = .compat_box(n + 2)' || nl || ,
+    '  return "OK:" || b.get()' || nl)
+  ignored = qa_common..write_text_file(qa_common..join_path(ord_src, 'compat_rxfnsb.crexx'), ,
+    'options levelb' || nl || ,
+    'namespace rxfnsb expose compat_eval compat_box' || nl || ,
+    'import compatpkg' || nl || ,
+    'compat_box: class' || nl || ,
+    '  _inner = .compatpkg..compat_box' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg n = .int' || nl || ,
+    '    _inner = .compatpkg..compat_box(n)' || nl || ,
+    '    return' || nl || ,
+    '  get: method = .int' || nl || ,
+    '    return _inner.get()' || nl || ,
+    'compat_eval: procedure = .string' || nl || ,
+    '  arg n = .int' || nl || ,
+    '  return compatpkg..compat_eval(n)' || nl)
+
+  cargs[1] = '-x'; cargs[2] = '--no-exe-import'; cargs[3] = '-i'; cargs[4] = bindir
+  cargs[5] = '-o'; cargs[6] = qa_common..join_path(ord_src, 'compat_core'); cargs[7] = qa_common..join_path(ord_src, 'compat_core.crexx')
+  rc_p1 = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[1] = '-o'; aargs[2] = qa_common..join_path(ord_src, 'compat_core'); aargs[3] = qa_common..join_path(ord_src, 'compat_core.rxas')
+  if rc_p1 = 0 then rc_p1 = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+
+  cargs[4] = bindir || ';' || ord_src
+  cargs[6] = qa_common..join_path(ord_src, 'compat_rxfnsb'); cargs[7] = qa_common..join_path(ord_src, 'compat_rxfnsb.crexx')
+  rc_p2 = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[2] = qa_common..join_path(ord_src, 'compat_rxfnsb'); aargs[3] = qa_common..join_path(ord_src, 'compat_rxfnsb.rxas')
+  if rc_p2 = 0 then rc_p2 = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+
+  ctl_path = qa_common..join_path(ord_src, 'compatpkg.ctl')
+  ignored = qa_common..write_text_file(ctl_path, ,
+    'INPUT ' || qa_common..join_path(ord_src, 'compat_core.rxbin') || nl || ,
+    'INPUT ' || qa_common..join_path(ord_src, 'compat_rxfnsb.rxbin') || nl || ,
+    'INCLUDE compat_core' || nl || ,
+    'INCLUDE compat_rxfnsb' || nl || ,
+    'PRESERVE INLINE' || nl || ,
+    'OUTPUT ' || qa_common..join_path(dir_ord, 'compatpkg') || nl)
+  largs[1] = '-c'; largs[2] = ctl_path
+  rc_pl = -1
+  if rc_p1 = 0 & rc_p2 = 0 then rc_pl = qa_common..run_tool_capture(rxlink, largs, cout, cerr)
+  if rc_pl = 0 then do
+    ignored = writebinary(qa_common..join_path(dir_ord_split, 'compatpkg.rxbin'), readbinary(qa_common..join_path(dir_ord, 'compatpkg.rxbin')))
+  end
+  call record_check((rc_p1 = 0 & rc_p2 = 0 & rc_pl = 0), 'prep_compat_mirror_bundle', cout || cerr)
+
+  libs[1] = qa_common..join_path(dir_ord, 'compatpkg.rxbin')
+  f_b_first = qa_common..join_path(ord_src, 'b_rxfnsb_first.crexx')
+  f_b_rev = qa_common..join_path(ord_src, 'b_compat_first.crexx')
+  f_b_only = qa_common..join_path(ord_src, 'b_compat_only.crexx')
+  f_b_qual = qa_common..join_path(ord_src, 'b_compat_qual_dup.crexx')
+  ignored = qa_common..write_text_file(f_b_first, 'options levelb' || nl || 'import rxfnsb' || nl || 'import compatpkg' || nl || 'bx = .compat_box(40)' || nl || 'say substr(compat_eval(bx.get()), 1, 5)' || nl)
+  ignored = qa_common..write_text_file(f_b_rev, 'options levelb' || nl || 'import compatpkg' || nl || 'import rxfnsb' || nl || 'bx = .compat_box(40)' || nl || 'say substr(compat_eval(bx.get()), 1, 5)' || nl)
+  ignored = qa_common..write_text_file(f_b_only, 'options levelb' || nl || 'import compatpkg' || nl || 'bx = .compat_box(40)' || nl || 'say compat_eval(bx.get())' || nl)
+  ignored = qa_common..write_text_file(f_b_qual, 'options levelb' || nl || 'import compatpkg' || nl || 'import compatpkg' || nl || 'import rxfnsb' || nl || 'bx = .compatpkg..compat_box(40)' || nl || 'say compatpkg..compat_eval(bx.get())' || nl)
+
+  rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'b_ord1', dir_ord, 1, f_b_first, reference libs, out, diag)
+  call record_check((rc1 = 0 & out == ('OK:42' || nl)), 'b_import_order_rxfnsb_before_compat', diag)
+  rc2 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'b_ord2', dir_ord, 1, f_b_rev, reference libs, out, diag)
+  call record_check((rc2 = 0 & out == ('OK:42' || nl)), 'b_import_order_compat_before_rxfnsb', diag)
+  rc3 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'b_ord3', dir_ord, 1, f_b_only, reference libs, out, diag)
+  call record_check((rc3 = 0 & out == ('OK:42' || nl)), 'b_import_compat_without_rxfnsb', diag)
+  rc4 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'b_ord4', dir_ord, 1, f_b_qual, reference libs, out, diag)
+  call record_check((rc4 = 0 & out == ('OK:42' || nl)), 'b_import_compat_qualified_and_duplicate', diag)
+
+  f_g_first = qa_common..join_path(dir_ord, 'g_rxfnsb_first.crexx')
+  f_g_rev = qa_common..join_path(dir_ord, 'g_compat_first.crexx')
+  f_g_only = qa_common..join_path(dir_ord, 'g_compat_only.crexx')
+  f_g_qual = qa_common..join_path(dir_ord, 'g_compat_qual_dup.crexx')
+  f_g_split = qa_common..join_path(dir_ord_split, 'g_split_roots.crexx')
+  ignored = qa_common..write_text_file(f_g_first, 'options levelg' || nl || 'import rxfnsb' || nl || 'import compatpkg' || nl || 'bx = .compat_box(40)' || nl || 'say substr(compat_eval(bx.get()), 1, 5)' || nl)
+  ignored = qa_common..write_text_file(f_g_rev, 'options levelg' || nl || 'import compatpkg' || nl || 'import rxfnsb' || nl || 'bx = .compat_box(40)' || nl || 'say substr(compat_eval(bx.get()), 1, 5)' || nl)
+  ignored = qa_common..write_text_file(f_g_only, 'options levelg' || nl || 'import compatpkg' || nl || 'bx = .compat_box(40)' || nl || 'say compat_eval(bx.get())' || nl)
+  ignored = qa_common..write_text_file(f_g_qual, 'options levelg' || nl || 'import compatpkg' || nl || 'import compatpkg' || nl || 'import rxfnsb' || nl || 'bx = .compatpkg..compat_box(40)' || nl || 'say compatpkg..compat_eval(bx.get())' || nl)
+  ignored = qa_common..write_text_file(f_g_split, 'options levelg' || nl || 'import compatpkg' || nl || 'bx = .compat_box(40)' || nl || 'say substr(compat_eval(bx.get()), 1, 5)' || nl)
+
+  rc1 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'g_ord1', dir_ord, 0, f_g_first, reference libs, out, diag)
+  rargs[1] = '--run'; rargs[2] = '--'; rargs[3] = f_g_first
+  rc5 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr)
+  call record_check((rc1 = 0 & out == ('OK:42' || nl) & rc5 = 0 & cout == ('OK:42' || nl)), 'g_aot_and_run_rxfnsb_before_compat', diag || ' | ' || cout || cerr)
+
+  rc2 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'g_ord2', dir_ord, 0, f_g_rev, reference libs, out, diag)
+  rargs[3] = f_g_rev
+  rc6 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr)
+  call record_check((rc2 = 0 & out == ('OK:42' || nl) & rc6 = 0 & cout == ('OK:42' || nl)), 'g_aot_and_run_compat_before_rxfnsb', diag || ' | ' || cout || cerr)
+
+  rc3 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'g_ord3_ex', dir_ord, 0, f_g_only, reference libs, out, diag)
+  rc4 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'g_ord3_nx', dir_ord, 1, f_g_only, reference libs, d1, d2)
+  rargs[3] = f_g_only
+  rc7 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr)
+  call record_check((rc3 = 0 & out == ('OK:42' || nl) & rc4 = 0 & d1 == ('OK:42' || nl) & rc7 = 0 & cout == ('OK:42' || nl)), 'g_aot_and_run_compat_without_rxfnsb', diag || ' | ' || d2 || ' | ' || cout || cerr)
+
+  rc1 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'g_ord4', dir_ord, 0, f_g_qual, reference libs, out, diag)
+  rargs[3] = f_g_qual
+  rc8 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr)
+  call record_check((rc1 = 0 & out == ('OK:42' || nl) & rc8 = 0 & cout == ('OK:42' || nl)), 'g_aot_and_run_compat_qualified_and_duplicate', diag || ' | ' || cout || cerr)
+
+  /* Multi-root check: compatpkg.rxbin in dir_ord_split (no library.rxbin) + library.rxbin in bindir. */
+  rc1 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'g_split', dir_ord_split || ';' || bindir, 0, f_g_split, reference libs, out, diag)
+  rargs[3] = f_g_split
+  rc2 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr)
+  call record_check((rc1 = 0 & out == ('OK:42' || nl) & rc2 = 0 & cout == ('OK:42' || nl)), 'g_aot_and_run_multiroot_compat_before_soft_rxfnsb', diag || ' | ' || cout || cerr)
+
+  /* 2. Real bin/rexxscript.rxbin + bin/rxcexits.rxbin across rxc-b and rxc-g AOT when built. */
+  if rxfs..isfile(qa_common..join_path(bindir, 'rexxscript.rxbin')) = 1 & rxfs..isfile(qa_common..join_path(bindir, 'rxfnsc.rxbin')) = 1 & rxfs..isfile(qa_common..join_path(bindir, 'classlib.rxbin')) = 1 then do
+    rs_libs[1] = qa_common..join_path(bindir, 'classlib.rxbin')
+    rs_libs[2] = qa_common..join_path(bindir, 'rxfnsc.rxbin')
+    rs_libs[3] = qa_common..join_path(bindir, 'rexxscript.rxbin')
+
+    f_rs = qa_common..join_path(ord_src, 'rs_b_rev.crexx')
+    ignored = qa_common..write_text_file(f_rs, ,
+      'options levelb' || nl || ,
+      'import rexxscript' || nl || ,
+      'import rxfnsb' || nl || ,
+      'r = rexxscript_evaluate("a = 19 + 23; say ''ok''", 0)' || nl || ,
+      'va = rexxscript_value("a")' || nl || ,
+      'o = rexxscript_output()' || nl || ,
+      'ev = .rexxscriptevaluator()' || nl || ,
+      'r2 = ev.evaluate("b = 7", 0)' || nl || ,
+      'say substr(r[1], 1, 2) || ":" || va || ":" || o[1] || ":" || ev.value("b")' || nl)
+    rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'rs_b_rev', bindir, 1, f_rs, reference rs_libs, out, diag)
+    call record_check((rc1 = 0 & out == ('OK:42:ok:7' || nl)), 'b_real_rexxscript_before_rxfnsb', diag)
+
+    f_rs = qa_common..join_path(ord_src, 'rs_b_only.crexx')
+    ignored = qa_common..write_text_file(f_rs, ,
+      'options levelb' || nl || ,
+      'import rexxscript' || nl || ,
+      'r = rexxscript_evaluate("a = 40 + 2", 0)' || nl || ,
+      'say r[1] || ":" || rexxscript_value("a")' || nl)
+    rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'rs_b_only', bindir, 1, f_rs, reference rs_libs, out, diag)
+    call record_check((rc1 = 0 & out == ('OK:42' || nl)), 'b_real_rexxscript_without_rxfnsb', diag)
+
+    f_rs = qa_common..join_path(ord_src, 'rs_g_first.crexx')
+    ignored = qa_common..write_text_file(f_rs, ,
+      'options levelg' || nl || ,
+      'import rxfnsb' || nl || ,
+      'import rexxscript' || nl || ,
+      'r = rexxscript_evaluate("a = 19 + 23", 0)' || nl || ,
+      'say substr(r[1], 1, 2) || ":" || rexxscript_value("a")' || nl)
+    rc1 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'rs_g_first', bindir, 0, f_rs, reference rs_libs, out, diag)
+
+    f_rs = qa_common..join_path(ord_src, 'rs_g_rev.crexx')
+    ignored = qa_common..write_text_file(f_rs, ,
+      'options levelg' || nl || ,
+      'import rexxscript' || nl || ,
+      'import rxfnsb' || nl || ,
+      'r = rexxscript_evaluate("a = 19 + 23", 0)' || nl || ,
+      'say substr(r[1], 1, 2) || ":" || rexxscript_value("a")' || nl)
+    rc2 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'rs_g_rev', bindir, 0, f_rs, reference rs_libs, d1, d2)
+
+    f_rs = qa_common..join_path(ord_src, 'rs_g_only.crexx')
+    ignored = qa_common..write_text_file(f_rs, ,
+      'options levelg' || nl || ,
+      'import rexxscript' || nl || ,
+      'r = rexxscript_evaluate("a = 19 + 23", 0)' || nl || ,
+      'say r[1] || ":" || rexxscript_value("a")' || nl)
+    rc3 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'rs_g_only_ex', bindir, 0, f_rs, reference rs_libs, d3, d4)
+    rc4 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'rs_g_only_nx', bindir, 1, f_rs, reference rs_libs, d5, d6)
+    call record_check((rc1 = 0 & out == ('OK:42' || nl) & rc2 = 0 & d1 == ('OK:42' || nl) & rc3 = 0 & d3 == ('OK:42' || nl) & rc4 = 0 & d5 == ('OK:42' || nl)), 'g_real_rexxscript_both_orders_and_only', diag || ' | ' || d2 || ' | ' || d4 || ' | ' || d6)
+
+    if rxfs..isfile(qa_common..join_path(bindir, 'rxcexits.rxbin')) = 1 then do
+      f_rs = qa_common..join_path(ord_src, 'rs_g_exit_noimp.crexx')
+      ignored = qa_common..write_text_file(f_rs, ,
+        'options levelg' || nl || ,
+        'main: procedure = .int' || nl || ,
+        '  raw = .string[]' || nl || ,
+        '  REXXSCRIPT "a = 40 + 2" RESULT raw' || nl || ,
+        '  say raw[1] || ":" || rexxscript_value("a")' || nl || ,
+        '  return 0' || nl)
+      rc1 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'rs_g_exit1', bindir, 0, f_rs, reference rs_libs, out, diag)
+
+      f_rs = qa_common..join_path(ord_src, 'rs_g_exit_withimp.crexx')
+      ignored = qa_common..write_text_file(f_rs, ,
+        'options levelg' || nl || ,
+        'import rexxscript' || nl || ,
+        'import rexxscript' || nl || ,
+        'main: procedure = .int' || nl || ,
+        '  raw = .string[]' || nl || ,
+        '  REXXSCRIPT "a = 40 + 2" RESULT raw' || nl || ,
+        '  say raw[1] || ":" || rexxscript_value("a") || ":" || rexxscript..rexxscript_value("a")' || nl || ,
+        '  return 0' || nl)
+      rc2 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'rs_g_exit2', bindir, 0, f_rs, reference rs_libs, d1, d2)
+      call record_check((rc1 = 0 & out == ('OK:42' || nl) & rc2 = 0 & d1 == ('OK:42:42' || nl)), 'g_real_rexxscript_exit_injected_and_authored', diag || ' | ' || d2)
+    end
+  end
+
+  /* 3. Genuine cross-namespace ambiguity (callables, types, and exposed globals)
+   *    must report located LL_COMPILER_BIND ambiguity diagnostics (never unknown routine/type),
+   *    while qualified names disambiguate cleanly in both orders. */
+  ignored = qa_common..write_text_file(qa_common..join_path(ord_src, 'ambns1.crexx'), ,
+    'options levelb' || nl || ,
+    'namespace ambns1 expose clash_fn clash_box clash_glob' || nl || ,
+    'init1: initialiser expose clash_glob' || nl || ,
+    '  clash_glob = 19' || nl || ,
+    '  return' || nl || ,
+    'clash_box: class' || nl || ,
+    '  _x = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg v = .int' || nl || ,
+    '    _x = v' || nl || ,
+    '    return' || nl || ,
+    '  val: method = .int' || nl || ,
+    '    return _x' || nl || ,
+    'clash_fn: procedure = .int expose clash_glob' || nl || ,
+    '  return clash_glob' || nl)
+  ignored = qa_common..write_text_file(qa_common..join_path(ord_src, 'ambns2.crexx'), ,
+    'options levelb' || nl || ,
+    'namespace ambns2 expose clash_fn clash_box clash_glob' || nl || ,
+    'init2: initialiser expose clash_glob' || nl || ,
+    '  clash_glob = 23' || nl || ,
+    '  return' || nl || ,
+    'clash_box: class' || nl || ,
+    '  _x = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg v = .int' || nl || ,
+    '    _x = v' || nl || ,
+    '    return' || nl || ,
+    '  val: method = .int' || nl || ,
+    '    return _x' || nl || ,
+    'clash_fn: procedure = .int expose clash_glob' || nl || ,
+    '  return clash_glob' || nl)
+
+  cargs[1] = '-x'; cargs[2] = '--no-exe-import'; cargs[3] = '-i'; cargs[4] = bindir
+  cargs[5] = '-o'; cargs[6] = qa_common..join_path(dir_amb, 'ambns1'); cargs[7] = qa_common..join_path(ord_src, 'ambns1.crexx')
+  rc_p1 = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[1] = '-o'; aargs[2] = qa_common..join_path(dir_amb, 'ambns1'); aargs[3] = qa_common..join_path(dir_amb, 'ambns1.rxas')
+  if rc_p1 = 0 then rc_p1 = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+  ignored = qa_common..unlink_any(qa_common..join_path(dir_amb, 'ambns1.rxas'))
+
+  cargs[6] = qa_common..join_path(dir_amb, 'ambns2'); cargs[7] = qa_common..join_path(ord_src, 'ambns2.crexx')
+  rc_p2 = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[2] = qa_common..join_path(dir_amb, 'ambns2'); aargs[3] = qa_common..join_path(dir_amb, 'ambns2.rxas')
+  if rc_p2 = 0 then rc_p2 = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+  ignored = qa_common..unlink_any(qa_common..join_path(dir_amb, 'ambns2.rxas'))
+  call record_check((rc_p1 = 0 & rc_p2 = 0), 'prep_genuine_ambiguity_providers', cout || cerr)
+
+  f_amb_b1 = qa_common..join_path(ord_src, 'amb_fn_b1.crexx')
+  f_amb_b2 = qa_common..join_path(ord_src, 'amb_fn_b2.crexx')
+  f_amb_g1 = qa_common..join_path(dir_amb, 'amb_fn_g1.crexx')
+  f_amb_g2 = qa_common..join_path(dir_amb, 'amb_fn_g2.crexx')
+  ignored = qa_common..write_text_file(f_amb_b1, 'options levelb' || nl || 'import ambns1' || nl || 'import ambns2' || nl || 'main: procedure = .int' || nl || '  return clash_fn()' || nl)
+  ignored = qa_common..write_text_file(f_amb_b2, 'options levelb' || nl || 'import ambns2' || nl || 'import ambns1' || nl || 'main: procedure = .int' || nl || '  return clash_fn()' || nl)
+  ignored = qa_common..write_text_file(f_amb_g1, 'options levelg' || nl || 'import ambns1' || nl || 'import ambns2' || nl || 'main: procedure = .int' || nl || '  return clash_fn()' || nl)
+  ignored = qa_common..write_text_file(f_amb_g2, 'options levelg' || nl || 'import ambns2' || nl || 'import ambns1' || nl || 'main: procedure = .int' || nl || '  return clash_fn()' || nl)
+
+  pargs[1] = '-dp'; pargs[2] = '-x'; pargs[3] = '--no-exe-import'; pargs[4] = '-i'; pargs[5] = bindir || ';' || dir_amb
+  pargs[6] = f_amb_b1; rc1 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); d1 = lower(cout || cerr)
+  pargs[6] = f_amb_b2; rc2 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); d2 = lower(cout || cerr)
+  pargs[6] = f_amb_g1; rc3 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); d3 = lower(cout || cerr)
+  pargs[6] = f_amb_g2; rc4 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); d4 = lower(cout || cerr)
+  rargs[1] = '--run'; rargs[2] = '--'; rargs[3] = f_amb_g1
+  rc5 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr); d5 = lower(cout || cerr)
+  rargs[3] = f_amb_g2
+  rc6 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr); d6 = lower(cout || cerr)
+  call record_check((rc1 <> 0 & pos('ll_compiler_bind', d1) > 0 & pos('ambiguous callable clash_fn', d1) > 0 & pos('line 5', d1) > 0 & pos('unknown routine', d1) = 0 & rc2 <> 0 & pos('ambiguous callable clash_fn', d2) > 0 & pos('unknown routine', d2) = 0), 'b_ambiguous_callable_diagnostic_both_orders', d1 || ' | ' || d2)
+  call record_check((rc3 <> 0 & pos('ll_compiler_bind', d3) > 0 & pos('ambiguous callable clash_fn', d3) > 0 & pos('line 5', d3) > 0 & pos('unknown routine', d3) = 0 & rc4 <> 0 & pos('ambiguous callable clash_fn', d4) > 0 & rc5 <> 0 & pos('ambiguous callable clash_fn', d5) > 0 & rc6 <> 0 & pos('ambiguous callable clash_fn', d6) > 0), 'g_aot_and_run_ambiguous_callable_diagnostic_both_orders', d3 || ' | ' || d4 || ' | ' || d5 || ' | ' || d6)
+
+  f_amb_tb = qa_common..join_path(ord_src, 'amb_type_b.crexx')
+  f_amb_tg = qa_common..join_path(dir_amb, 'amb_type_g.crexx')
+  f_amb_gb = qa_common..join_path(ord_src, 'amb_glob_b.crexx')
+  f_amb_gg = qa_common..join_path(dir_amb, 'amb_glob_g.crexx')
+  ignored = qa_common..write_text_file(f_amb_tb, 'options levelb' || nl || 'import ambns1' || nl || 'import ambns2' || nl || 'main: procedure = .int' || nl || '  b = .clash_box(1)' || nl || '  return b.val()' || nl)
+  ignored = qa_common..write_text_file(f_amb_tg, 'options levelg' || nl || 'import ambns1' || nl || 'import ambns2' || nl || 'main: procedure = .int' || nl || '  b = .clash_box(1)' || nl || '  return b.val()' || nl)
+  ignored = qa_common..write_text_file(f_amb_gb, 'options levelb' || nl || 'import ambns1' || nl || 'import ambns2' || nl || 'main: procedure = .int' || nl || '  return clash_glob' || nl)
+  ignored = qa_common..write_text_file(f_amb_gg, 'options levelg' || nl || 'import ambns2' || nl || 'import ambns1' || nl || 'main: procedure = .int' || nl || '  return clash_glob' || nl)
+
+  pargs[6] = f_amb_tb; rc1 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); d1 = lower(cout || cerr)
+  pargs[6] = f_amb_tg; rc2 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); d2 = lower(cout || cerr)
+  rargs[3] = f_amb_tg; rc3 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr); d3 = lower(cout || cerr)
+  pargs[6] = f_amb_gb; rc4 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); d4 = lower(cout || cerr)
+  pargs[6] = f_amb_gg; rc5 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); d5 = lower(cout || cerr)
+  rargs[3] = f_amb_gg; rc6 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr); d6 = lower(cout || cerr)
+  call record_check((rc1 <> 0 & pos('ambiguous type .clash_box', d1) > 0 & pos('unknown', d1) = 0 & rc2 <> 0 & pos('ambiguous type .clash_box', d2) > 0 & rc3 <> 0 & pos('ambiguous type .clash_box', d3) > 0), 'b_and_g_ambiguous_type_diagnostic', d1 || ' | ' || d2 || ' | ' || d3)
+  call record_check((rc4 <> 0 & pos('ambiguous global clash_glob', d4) > 0 & rc5 <> 0 & pos('ambiguous global clash_glob', d5) > 0 & rc6 <> 0 & pos('ambiguous global clash_glob', d6) > 0), 'b_and_g_ambiguous_global_diagnostic', d4 || ' | ' || d5 || ' | ' || d6)
+
+  assembler setattrs libs,0
+  libs[1] = qa_common..join_path(dir_amb, 'ambns1.rxbin')
+  libs[2] = qa_common..join_path(dir_amb, 'ambns2.rxbin')
+  f_amb_qb = qa_common..join_path(ord_src, 'amb_qual_b.crexx')
+  f_amb_qg = qa_common..join_path(dir_amb, 'amb_qual_g.crexx')
+  ignored = qa_common..write_text_file(f_amb_qb, 'options levelb' || nl || 'import ambns1' || nl || 'import ambns2' || nl || 'b1 = .ambns1..clash_box(20)' || nl || 'b2 = .ambns2..clash_box(22)' || nl || 'say (ambns1..clash_fn() + ambns2..clash_fn()) || "|" || (b1.val() + b2.val()) || "|" || (ambns1..clash_glob + ambns2..clash_glob)' || nl)
+  ignored = qa_common..write_text_file(f_amb_qg, 'options levelg' || nl || 'import ambns2' || nl || 'import ambns1' || nl || 'b1 = .ambns1..clash_box(20)' || nl || 'b2 = .ambns2..clash_box(22)' || nl || 'say (ambns1..clash_fn() + ambns2..clash_fn()) || "|" || (b1.val() + b2.val()) || "|" || (ambns1..clash_glob + ambns2..clash_glob)' || nl)
+  rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'amb_qb', bindir || ';' || dir_amb, 1, f_amb_qb, reference libs, out, diag)
+  rc2 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'amb_qg', bindir || ';' || dir_amb, 0, f_amb_qg, reference libs, d1, d2)
+  /* Direct external raw global access under --run fails closed cleanly rather than reading 0,
+   * while qualified callables and classes disambiguate and execute cleanly under --run. */
+  rargs[3] = f_amb_qg
+  rc3 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr); d3 = lower(cout || cerr)
+  ignored = qa_common..write_text_file(f_amb_tg, 'options levelg' || nl || 'import ambns2' || nl || 'import ambns1' || nl || 'b1 = .ambns1..clash_box(20)' || nl || 'b2 = .ambns2..clash_box(22)' || nl || 'say (ambns1..clash_fn() + ambns2..clash_fn()) || "|" || (b1.val() + b2.val())' || nl)
+  rargs[3] = f_amb_tg
+  rc4 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr)
+  call record_check((rc1 = 0 & out == ('42|42|42' || nl) & rc2 = 0 & d1 == ('42|42|42' || nl) & rc3 <> 0 & pos('dynamic_external_global_unsupported', d3) > 0 & rc4 = 0 & cout == ('42|42' || nl)), 'b_g_and_run_qualified_disambiguation', diag || ' | ' || d2 || ' | ' || d3 || ' | ' || cout || cerr)
+
+  /* 4. Shared multi-namespace provider bundles:
+   *    (a) shared_ab.rxbin exporting shbund1 and shbund2 (neutral bundle filename),
+   *    (b) shstem1.rxbin exporting shstem1 and shstem2 (stem matches first namespace,
+   *        verifying deferred second-namespace recovery without dropping fallback rows). */
+  ignored = qa_common..write_text_file(qa_common..join_path(ord_src, 'shbund1.crexx'), 'options levelb' || nl || 'namespace shbund1 expose left_n' || nl || 'left_n: procedure = .int' || nl || '  return 19' || nl)
+  ignored = qa_common..write_text_file(qa_common..join_path(ord_src, 'shbund2.crexx'), 'options levelb' || nl || 'namespace shbund2 expose right_n' || nl || 'right_n: procedure = .int' || nl || '  return 23' || nl)
+  ignored = qa_common..write_text_file(qa_common..join_path(ord_src, 'shstem1.crexx'), 'options levelb' || nl || 'namespace shstem1 expose s1' || nl || 's1: procedure = .int' || nl || '  return 17' || nl)
+  ignored = qa_common..write_text_file(qa_common..join_path(ord_src, 'shstem2.crexx'), 'options levelb' || nl || 'namespace shstem2 expose s2' || nl || 's2: procedure = .int' || nl || '  return 25' || nl)
+
+  cargs[4] = bindir
+  cargs[6] = qa_common..join_path(ord_src, 'shbund1'); cargs[7] = qa_common..join_path(ord_src, 'shbund1.crexx')
+  rc1 = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[2] = qa_common..join_path(ord_src, 'shbund1'); aargs[3] = qa_common..join_path(ord_src, 'shbund1.rxas')
+  if rc1 = 0 then rc1 = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+
+  cargs[6] = qa_common..join_path(ord_src, 'shbund2'); cargs[7] = qa_common..join_path(ord_src, 'shbund2.crexx')
+  rc2 = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[2] = qa_common..join_path(ord_src, 'shbund2'); aargs[3] = qa_common..join_path(ord_src, 'shbund2.rxas')
+  if rc2 = 0 then rc2 = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+
+  ctl_path = qa_common..join_path(ord_src, 'shared_ab.ctl')
+  ignored = qa_common..write_text_file(ctl_path, ,
+    'INPUT ' || qa_common..join_path(ord_src, 'shbund1.rxbin') || nl || ,
+    'INPUT ' || qa_common..join_path(ord_src, 'shbund2.rxbin') || nl || ,
+    'INCLUDE shbund1' || nl || ,
+    'INCLUDE shbund2' || nl || ,
+    'PRESERVE INLINE' || nl || ,
+    'OUTPUT ' || qa_common..join_path(dir_bund, 'shared_ab') || nl)
+  largs[1] = '-c'; largs[2] = ctl_path
+  rc3 = -1
+  if rc1 = 0 & rc2 = 0 then rc3 = qa_common..run_tool_capture(rxlink, largs, cout, cerr)
+
+  cargs[6] = qa_common..join_path(ord_src, 'shstem1'); cargs[7] = qa_common..join_path(ord_src, 'shstem1.crexx')
+  rc4 = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[2] = qa_common..join_path(ord_src, 'shstem1'); aargs[3] = qa_common..join_path(ord_src, 'shstem1.rxas')
+  if rc4 = 0 then rc4 = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+
+  cargs[6] = qa_common..join_path(ord_src, 'shstem2'); cargs[7] = qa_common..join_path(ord_src, 'shstem2.crexx')
+  rc5 = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[2] = qa_common..join_path(ord_src, 'shstem2'); aargs[3] = qa_common..join_path(ord_src, 'shstem2.rxas')
+  if rc5 = 0 then rc5 = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+
+  ctl_path = qa_common..join_path(ord_src, 'shstem1.ctl')
+  ignored = qa_common..write_text_file(ctl_path, ,
+    'INPUT ' || qa_common..join_path(ord_src, 'shstem1.rxbin') || nl || ,
+    'INPUT ' || qa_common..join_path(ord_src, 'shstem2.rxbin') || nl || ,
+    'INCLUDE shstem1' || nl || ,
+    'INCLUDE shstem2' || nl || ,
+    'PRESERVE INLINE' || nl || ,
+    'OUTPUT ' || qa_common..join_path(dir_bund, 'shstem1') || nl)
+  largs[2] = ctl_path
+  rc6 = -1
+  if rc4 = 0 & rc5 = 0 then rc6 = qa_common..run_tool_capture(rxlink, largs, cout, cerr)
+  call record_check((rc3 = 0 & rc6 = 0), 'prep_shared_multinamespace_bundles', cout || cerr)
+
+  assembler setattrs libs,0
+  libs[1] = qa_common..join_path(dir_bund, 'shared_ab.rxbin')
+  f_sh_b1 = qa_common..join_path(ord_src, 'sh_b1.crexx')
+  f_sh_b2 = qa_common..join_path(ord_src, 'sh_b2.crexx')
+  f_sh_g1 = qa_common..join_path(dir_bund, 'sh_g1.crexx')
+  f_sh_g2 = qa_common..join_path(dir_bund, 'sh_g2.crexx')
+  ignored = qa_common..write_text_file(f_sh_b1, 'options levelb' || nl || 'import shbund1' || nl || 'import shbund2' || nl || 'say left_n() + right_n()' || nl)
+  ignored = qa_common..write_text_file(f_sh_b2, 'options levelb' || nl || 'import shbund2' || nl || 'import shbund1' || nl || 'say left_n() + right_n()' || nl)
+  ignored = qa_common..write_text_file(f_sh_g1, 'options levelg' || nl || 'import shbund1' || nl || 'import shbund2' || nl || 'say left_n() + right_n()' || nl)
+  ignored = qa_common..write_text_file(f_sh_g2, 'options levelg' || nl || 'import shbund2' || nl || 'import shbund1' || nl || 'say left_n() + right_n()' || nl)
+
+  rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'sh_b1', bindir || ';' || dir_bund, 1, f_sh_b1, reference libs, out, diag)
+  rc2 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'sh_b2', bindir || ';' || dir_bund, 1, f_sh_b2, reference libs, d1, d2)
+  rc3 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'sh_g1', bindir || ';' || dir_bund, 0, f_sh_g1, reference libs, d3, d4)
+  rc4 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'sh_g2', bindir || ';' || dir_bund, 0, f_sh_g2, reference libs, d5, d6)
+  rargs[1] = '--run'; rargs[2] = '--'; rargs[3] = f_sh_g1
+  rc5 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr)
+  rargs[3] = f_sh_g2
+  rc6 = qa_common..run_tool_capture(rxcg, rargs, lowdiag, cerr)
+  call record_check((rc1 = 0 & out == ('42' || nl) & rc2 = 0 & d1 == ('42' || nl) & rc3 = 0 & d3 == ('42' || nl) & rc4 = 0 & d5 == ('42' || nl) & rc5 = 0 & cout == ('42' || nl) & rc6 = 0 & lowdiag == ('42' || nl)), 'shared_bundle_both_orders_b_g_and_run', diag || ' | ' || d2 || ' | ' || d4 || ' | ' || d6 || ' | ' || cerr)
+
+  libs[1] = qa_common..join_path(dir_bund, 'shstem1.rxbin')
+  f_st_b1 = qa_common..join_path(ord_src, 'st_b1.crexx')
+  f_st_b2 = qa_common..join_path(ord_src, 'st_b2.crexx')
+  f_st_g1 = qa_common..join_path(dir_bund, 'st_g1.crexx')
+  f_st_g2 = qa_common..join_path(dir_bund, 'st_g2.crexx')
+  ignored = qa_common..write_text_file(f_st_b1, 'options levelb' || nl || 'import shstem1' || nl || 'import shstem2' || nl || 'say s1() + s2()' || nl)
+  ignored = qa_common..write_text_file(f_st_b2, 'options levelb' || nl || 'import shstem2' || nl || 'import shstem1' || nl || 'say s1() + s2()' || nl)
+  ignored = qa_common..write_text_file(f_st_g1, 'options levelg' || nl || 'import shstem1' || nl || 'import shstem2' || nl || 'say s1() + s2()' || nl)
+  ignored = qa_common..write_text_file(f_st_g2, 'options levelg' || nl || 'import shstem2' || nl || 'import shstem1' || nl || 'say s1() + s2()' || nl)
+
+  rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'st_b1', bindir || ';' || dir_bund, 1, f_st_b1, reference libs, out, diag)
+  rc2 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'st_b2', bindir || ';' || dir_bund, 1, f_st_b2, reference libs, d1, d2)
+  rc3 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'st_g1', bindir || ';' || dir_bund, 0, f_st_g1, reference libs, d3, d4)
+  rc4 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'st_g2', bindir || ';' || dir_bund, 0, f_st_g2, reference libs, d5, d6)
+  rargs[3] = f_st_g1
+  rc5 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr)
+  rargs[3] = f_st_g2
+  rc6 = qa_common..run_tool_capture(rxcg, rargs, lowdiag, cerr)
+  call record_check((rc1 = 0 & out == ('42' || nl) & rc2 = 0 & d1 == ('42' || nl) & rc3 = 0 & d3 == ('42' || nl) & rc4 = 0 & d5 == ('42' || nl) & rc5 = 0 & cout == ('42' || nl) & rc6 = 0 & lowdiag == ('42' || nl)), 'stem_named_bundle_deferred_second_ns_both_orders_b_g_and_run', diag || ' | ' || d2 || ' | ' || d4 || ' | ' || d6 || ' | ' || cerr)
+
+  /* Self-contained ll*-prefixed bundle (like llcbrowser.rxbin) bundling an
+   * auxiliary non-ll* namespace in an isolated import root without library.rxbin:
+   * Pass 2 must not skip an ll*.rxbin archive that has active deferred namespaces. */
+  ignored = qa_common..write_text_file(qa_common..join_path(ord_src, 'llstem1.crexx'), ,
+    'options levelb' || nl || 'namespace llstem1 expose lls1' || nl || 'lls1: procedure = .int; return 17' || nl)
+  cargs[5] = '-o'; cargs[6] = qa_common..join_path(ord_src, 'llstem1'); cargs[7] = qa_common..join_path(ord_src, 'llstem1.crexx')
+  rc4 = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  aargs[2] = qa_common..join_path(ord_src, 'llstem1'); aargs[3] = qa_common..join_path(ord_src, 'llstem1.rxas')
+  if rc4 = 0 then rc4 = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+  ctl_path = qa_common..join_path(ord_src, 'llstem1.ctl')
+  ignored = qa_common..write_text_file(ctl_path, ,
+    'INPUT ' || qa_common..join_path(ord_src, 'llstem1.rxbin') || nl || ,
+    'INPUT ' || qa_common..join_path(ord_src, 'shstem2.rxbin') || nl || ,
+    'INCLUDE llstem1' || nl || ,
+    'INCLUDE shstem2' || nl || ,
+    'PRESERVE INLINE' || nl || ,
+    'OUTPUT ' || qa_common..join_path(dir_bund, 'llstem1') || nl)
+  largs[2] = ctl_path
+  if rc4 = 0 then rc4 = qa_common..run_tool_capture(rxlink, largs, cout, cerr)
+  libs[1] = qa_common..join_path(dir_bund, 'llstem1.rxbin')
+  ignored = qa_common..write_text_file(f_st_b1, 'options levelb' || nl || 'import shstem2' || nl || 'import llstem1' || nl || 'say lls1() + s2()' || nl)
+  ignored = qa_common..write_text_file(f_st_g1, 'options levelg' || nl || 'import shstem2' || nl || 'import llstem1' || nl || 'say lls1() + s2()' || nl)
+  rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'llst_b1', bindir || ';' || dir_bund, 1, f_st_b1, reference libs, out, diag)
+  rc2 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'llst_g1', bindir || ';' || dir_bund, 0, f_st_g1, reference libs, d1, d2)
+  call record_check((rc4 = 0 & rc1 = 0 & out == ('42' || nl) & rc2 = 0 & d1 == ('42' || nl)), 'll_prefixed_bundle_deferred_non_ll_ns_b_and_g', cout || cerr || ' | ' || diag || ' | ' || d2)
+  return

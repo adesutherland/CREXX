@@ -625,6 +625,13 @@ foreach(_helper IN ITEMS llrxastext llbinmeta llfileoutput)
     endif()
     closures_check_imports("${_build}/langtools/common/${_helper}-imports" "${_helper_deps}" "")
 endforeach()
+if(NOT _languages OR "b" IN_LIST _languages OR "g" IN_LIST _languages)
+    closures_check_source_imports(
+        "${_build}/langtools/common/llcoredecl.crexx"
+        "rxfnsb"
+    )
+    closures_check_imports("${_build}/langtools/common/llcoredecl-imports" "${_base}" "")
+endif()
 
 # 5. Optional research target-io packages
 if(_target_io)
@@ -777,8 +784,13 @@ foreach(_lang IN LISTS _languages)
     if("${_lang}" STREQUAL "b")
         _closures_assert_subset(
             "llbcompiler core frontend selectors"
-            "llbcompiler;llbfront;llbsymbols;llbir;llbemit;llbbody"
+            "llbcompiler;llcompile;llbfront;llsymbols;llbir;llbemit;llbbody;llcoredecl"
             "${_c_selectors}"
+        )
+        _closures_assert_disjoint(
+            "llbcompiler foreign dialect exclusion"
+            "${_c_selectors}"
+            "llbsymbols;llgsymbols;llgfront;llgbody;llggraph;llgemit;lldialect;llfront;llbody;llprogir;llrxasemit"
         )
         _closures_assert_disjoint(
             "llbcompiler native contract exclusion"
@@ -793,8 +805,13 @@ foreach(_lang IN LISTS _languages)
     elseif("${_lang}" STREQUAL "g")
         _closures_assert_subset(
             "llgcompiler core frontend selectors"
-            "llgcompiler;llgfront;llgsymbols;llgparse;llgexits;llggraph;llgtask;llgemit;llgbody"
+            "llgcompiler;llcompile;llgfront;lltypedimports;llsymbols;llgparse;llgexits;llggraph;llgtask;llgemit;llgbody;llcoredecl"
             "${_c_selectors}"
+        )
+        _closures_assert_disjoint(
+            "llgcompiler foreign dialect exclusion"
+            "${_c_selectors}"
+            "llbsymbols;llgsymbols;llbfront;llbbody;llbir;llbemit;lldialect;llfront;llbody;llprogir;llrxasemit"
         )
         _closures_assert_disjoint(
             "llgcompiler native contract exclusion"
@@ -806,6 +823,36 @@ foreach(_lang IN LISTS _languages)
                 message(FATAL_ERROR "llgcompiler: non-rxbin input ${_cinp}")
             endif()
         endforeach()
+
+        # Verify Level G direct-execution package (dynamic.ctl -> bin/llgdynamic.rxbin)
+        # stays completely free of emitter, assembler, linker, and rxfnsl-rxas closure.
+        set(_g_dyn_ctl "${_promoted_compilers}/levelg/dynamic/opt/dynamic.ctl")
+        _closures_resolve_path("${_build}/bin/llgdynamic" _exp_g_dyn_out)
+        closures_parse_control("${_g_dyn_ctl}" _gd_inputs _gd_selectors _gd_output)
+        if(NOT "${_gd_output}" STREQUAL "${_exp_g_dyn_out}")
+            message(FATAL_ERROR "llgdynamic: unexpected output ${_gd_output} vs ${_exp_g_dyn_out}")
+        endif()
+        _closures_assert_subset(
+            "llgdynamic required selectors"
+            "llirgraph;llireffects;llirexecute;llcoredecl;lltypedimports;llsymbols;llgfront;llgbody;llgparse;llgexits;llggraph;llgtask;llgdynamic"
+            "${_gd_selectors}"
+        )
+        _closures_assert_subset(
+            "llgdynamic required SDK images"
+            "${_res_analysis_img};${_res_execute_img}"
+            "${_gd_inputs}"
+        )
+        if(_res_rxas_img IN_LIST _gd_inputs)
+            message(FATAL_ERROR "llgdynamic: forbidden rxfnsl-rxas.rxbin input")
+        endif()
+        if(_res_assemble_img IN_LIST _gd_inputs)
+            message(FATAL_ERROR "llgdynamic: forbidden rxfnsl-rxas-assemble.rxbin input")
+        endif()
+        _closures_assert_disjoint(
+            "llgdynamic forbidden emitter/assembler/linker selectors"
+            "${_gd_selectors}"
+            "llrxascatalog;llrxas;llrxbin;llrxgraph;llrxi1capsule;llrxi1splice;llrxlink;llrxasgrammar;llrxasrecords;llrxasprojection;llrxasinput;llrxasassemble;llbemit;llgemit;llrxasemit;lldialect;rxfnsl-rxas;rxfnsl-rxas-assemble"
+        )
     endif()
 endforeach()
 

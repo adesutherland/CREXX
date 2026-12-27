@@ -33,61 +33,119 @@ static void quoted(FILE *out, const char *text) {
 }
 
 /* Generate from the same DECL_ONLY objects that rx_core_binding_classify
- * reads. A core callable claimed by another provider is also a conflict. */
-static void core_row(FILE *out, const char *provider, const char *symbol,
-                     const char *type, const char *args) {
-    fputs("    if symbol == ", out);
+ * reads. A core callable claimed by another provider is also a conflict.
+ * Shared across llrxascatalog methods (as_methods=1) and standalone
+ * rxfnsl-rxas-free llcoredecl procedures (as_methods=0). */
+static void emit_core_binding_row(FILE *out, const char *body,
+                                  const char *provider, const char *symbol,
+                                  const char *type, const char *args) {
+    fputs(body, out);
+    fputs("if symbol == ", out);
     quoted(out, symbol);
-    fputs(" then do\n      if provider \\== ", out);
+    fputs(" then do\n", out);
+    fputs(body, out);
+    fputs("  if provider \\== ", out);
     quoted(out, provider);
-    fputs(" then return -1\n      if core_text(options_text) \\== 'b' then return -1\n"
-          "      if core_text(result_type) \\== core_text(", out);
+    fputs(" then return -1\n", out);
+    fputs(body, out);
+    fputs("  if core_text(options_text) \\== 'b' then return -1\n", out);
+    fputs(body, out);
+    fputs("  if core_text(result_type) \\== core_text(", out);
     quoted(out, type);
-    fputs(") then return -1\n      if core_text(arguments) \\== core_text(", out);
+    fputs(") then return -1\n", out);
+    fputs(body, out);
+    fputs("  if core_text(arguments) \\== core_text(", out);
     quoted(out, args);
-    fputs(") then return -1\n      return 1\n    end\n", out);
+    fputs(") then return -1\n", out);
+    fputs(body, out);
+    fputs("  return 1\n", out);
+    fputs(body, out);
+    fputs("end\n", out);
 }
 
-static void core_methods(FILE *out) {
+static void emit_core_decl_row(FILE *out, const char *body,
+                               const char *provider, const char *symbol,
+                               const char *kind_str, const char *owner,
+                               const char *type, const char *args) {
+    fputs(body, out);
+    fputs("if symbol == ", out);
+    quoted(out, symbol);
+    fputs(" then do\n", out);
+    fputs(body, out);
+    fputs("  if provider \\== ", out);
+    quoted(out, provider);
+    fputs(" then return out\n", out);
+    fputs(body, out);
+    fputs("  out[1] = ", out);
+    quoted(out, provider);
+    fputs("; out[2] = ", out);
+    quoted(out, symbol);
+    fputs("; out[3] = ", out);
+    quoted(out, kind_str);
+    fputs("; out[4] = ", out);
+    quoted(out, owner);
+    fputc('\n', out);
+    fputs(body, out);
+    fputs("  out[5] = ", out);
+    quoted(out, type);
+    fputs("; out[6] = ", out);
+    quoted(out, args);
+    fputs("; out[7] = 'b'; out[8] = '0'\n", out);
+    fputs(body, out);
+    fputs("  return out\n", out);
+    fputs(body, out);
+    fputs("end\n", out);
+}
+
+static void emit_core_declarations(FILE *out, int as_methods) {
+    const char *hdr = as_methods ? "  " : "";
+    const char *body = as_methods ? "    " : "  ";
+    const char *kind = as_methods ? "method" : "procedure";
+    const char *sep = as_methods ? "" : "\n";
     size_t i;
     /* Match rx_sig_provider_text_equal. Only whitespace around punctuation,
      * runs of whitespace and the unbounded array shorthand are trivia. */
-    fputs("  core_text: method = .string\n"
-          "    arg text = .string\n"
-          "    raw = text as .binary; buf = .binary; previous = .int; c = .int\n"
-          "    n = <blen>(raw); len = 2*n; used = 0; pending = 0; punct = 0\n"
-          "    assembler bresize buf,len\n"
-          "    do i = 0 to n-1\n"
-          "      c = <at..u8>(i) raw\n"
-          "      if c = 32 | (c >= 9 & c <= 13) then do; pending = 1; iterate; end\n"
-          "      next_punct = c = 61 | c = 44 | c = 91 | c = 93 | c = 42\n"
-          "      if pending & used > 0 & \\punct & \\next_punct then do\n"
-          "        <at..u8>(used) buf = 32; used = used + 1\n"
-          "      end\n"
-          "      if previous = 91 & c = 93 then do; <at..u8>(used) buf = 42; used = used+1; end\n"
-          "      <at..u8>(used) buf = c; used = used+1\n"
-          "      previous = c; pending = 0; punct = next_punct\n"
-          "    end\n"
-          "    assembler bresize buf,used\n"
-          "    return buf as .string\n"
-          "  /** 1 mandatory, 0 external, -1 conflicting mandatory claim. */\n"
-          "  core_binding: method = .int\n"
-          "    arg provider = .string, symbol = .string, options_text = .string, result_type = .string, arguments = .string\n", out);
+    fprintf(out,
+            "%score_text: %s = .string\n"
+            "%sarg text = .string\n"
+            "%sraw = text as .binary; buf = .binary; previous = .int; c = .int\n"
+            "%sn = <blen>(raw); len = 2*n; used = 0; pending = 0; punct = 0; i = .int; next_punct = .int\n"
+            "%sassembler bresize buf,len\n"
+            "%sdo i = 0 to n-1\n"
+            "%s  c = <at..u8>(i) raw\n"
+            "%s  if c = 32 | (c >= 9 & c <= 13) then do; pending = 1; iterate; end\n"
+            "%s  next_punct = c = 61 | c = 44 | c = 91 | c = 93 | c = 42\n"
+            "%s  if pending & used > 0 & \\punct & \\next_punct then do\n"
+            "%s    <at..u8>(used) buf = 32; used = used + 1\n"
+            "%s  end\n"
+            "%s  if previous = 91 & c = 93 then do; <at..u8>(used) buf = 42; used = used+1; end\n"
+            "%s  <at..u8>(used) buf = c; used = used+1\n"
+            "%s  previous = c; pending = 0; punct = next_punct\n"
+            "%send\n"
+            "%sassembler bresize buf,used\n"
+            "%sreturn buf as .string\n%s"
+            "%s/** 1 mandatory, 0 external, -1 conflicting mandatory claim. */\n"
+            "%score_binding: %s = .int\n"
+            "%sarg provider = .string, symbol = .string, options_text = .string, result_type = .string, arguments = .string\n",
+            hdr, kind, body, body, body, body, body, body, body, body,
+            body, body, body, body, body, body, body, body, body, sep,
+            hdr, hdr, kind, body);
     for (i = 0; i < rxvm_parse_cursor_binding_count; ++i) {
         const rxvm_parse_binding *row = &rxvm_parse_cursor_bindings[i];
         if (row->kind == RXVM_PARSE_BIND_FUNCTION)
-            core_row(out, rxvm_parse_cursor_provider_id, row->symbol, row->type, row->args);
+            emit_core_binding_row(out, body, rxvm_parse_cursor_provider_id, row->symbol, row->type, row->args);
     }
     for (i = 0; i < rxvm_invoke_binding_count; ++i) {
         const rxvm_invoke_binding *row = &rxvm_invoke_bindings[i];
         if (row->kind == RXVM_INVOKE_BIND_FUNCTION)
-            core_row(out, rxvm_invoke_provider_id, row->symbol, row->type, row->args);
+            emit_core_binding_row(out, body, rxvm_invoke_provider_id, row->symbol, row->type, row->args);
     }
     for (i = 0; i < rxvm_roots_binding_count; ++i) {
         const rxvm_core_func_binding *row = &rxvm_roots_bindings[i];
-        core_row(out, row->provider_id, row->symbol, row->type, row->args);
+        emit_core_binding_row(out, body, row->provider_id, row->symbol, row->type, row->args);
     }
-    fputs("    if provider == ", out);
+    fputs(body, out);
+    fputs("if provider == ", out);
     quoted(out, rxvm_parse_cursor_provider_id);
     fputs(" | provider == ", out);
     quoted(out, rxvm_invoke_provider_id);
@@ -95,11 +153,13 @@ static void core_methods(FILE *out) {
     quoted(out, rxvm_roots_provider_id);
     fputs(" | provider == ", out);
     quoted(out, rxvm_checkpoint_provider_id);
-    fputs(" then return -1\n    return 0\n", out);
-    fputs("  /** Mandatory VM-core callable declaration projection, or empty on miss. */\n"
-          "  core_declaration: method = .string[]\n"
-          "    arg provider = .string, symbol = .string\n"
-          "    out = .string[]\n", out);
+    fprintf(out, " then return -1\n%sreturn 0\n%s", body, sep);
+    fprintf(out,
+            "%s/** Mandatory VM-core callable declaration projection, or empty on miss. */\n"
+            "%score_declaration: %s = .string[]\n"
+            "%sarg provider = .string, symbol = .string\n"
+            "%sout = .string[]\n",
+            hdr, hdr, kind, body, body);
     for (i = 0; i < rxvm_parse_cursor_binding_count; ++i) {
         const rxvm_parse_binding *row = &rxvm_parse_cursor_bindings[i];
         const char *kind_str = "0", *owner = "";
@@ -108,23 +168,7 @@ static void core_methods(FILE *out) {
             owner = rxvm_parse_cursor_bindings[i - 1].symbol;
             kind_str = strcmp(rxvm_parse_cursor_bindings[i - 1].member_kind, "factory") == 0 ? "2" : "1";
         }
-        fputs("    if symbol == ", out);
-        quoted(out, row->symbol);
-        fputs(" then do\n      if provider \\== ", out);
-        quoted(out, rxvm_parse_cursor_provider_id);
-        fputs(" then return out\n      out[1] = ", out);
-        quoted(out, rxvm_parse_cursor_provider_id);
-        fputs("; out[2] = ", out);
-        quoted(out, row->symbol);
-        fputs("; out[3] = ", out);
-        quoted(out, kind_str);
-        fputs("; out[4] = ", out);
-        quoted(out, owner);
-        fputs("\n      out[5] = ", out);
-        quoted(out, row->type);
-        fputs("; out[6] = ", out);
-        quoted(out, row->args);
-        fputs("; out[7] = 'b'; out[8] = '0'\n      return out\n    end\n", out);
+        emit_core_decl_row(out, body, rxvm_parse_cursor_provider_id, row->symbol, kind_str, owner, row->type, row->args);
     }
     for (i = 0; i < rxvm_invoke_binding_count; ++i) {
         const rxvm_invoke_binding *row = &rxvm_invoke_bindings[i];
@@ -134,41 +178,17 @@ static void core_methods(FILE *out) {
             owner = rxvm_invoke_bindings[i - 1].symbol;
             kind_str = strcmp(rxvm_invoke_bindings[i - 1].member_kind, "factory") == 0 ? "2" : "1";
         }
-        fputs("    if symbol == ", out);
-        quoted(out, row->symbol);
-        fputs(" then do\n      if provider \\== ", out);
-        quoted(out, rxvm_invoke_provider_id);
-        fputs(" then return out\n      out[1] = ", out);
-        quoted(out, rxvm_invoke_provider_id);
-        fputs("; out[2] = ", out);
-        quoted(out, row->symbol);
-        fputs("; out[3] = ", out);
-        quoted(out, kind_str);
-        fputs("; out[4] = ", out);
-        quoted(out, owner);
-        fputs("\n      out[5] = ", out);
-        quoted(out, row->type);
-        fputs("; out[6] = ", out);
-        quoted(out, row->args);
-        fputs("; out[7] = 'b'; out[8] = '0'\n      return out\n    end\n", out);
+        emit_core_decl_row(out, body, rxvm_invoke_provider_id, row->symbol, kind_str, owner, row->type, row->args);
     }
     for (i = 0; i < rxvm_roots_binding_count; ++i) {
         const rxvm_core_func_binding *row = &rxvm_roots_bindings[i];
-        fputs("    if symbol == ", out);
-        quoted(out, row->symbol);
-        fputs(" then do\n      if provider \\== ", out);
-        quoted(out, row->provider_id);
-        fputs(" then return out\n      out[1] = ", out);
-        quoted(out, row->provider_id);
-        fputs("; out[2] = ", out);
-        quoted(out, row->symbol);
-        fputs("; out[3] = '0'; out[4] = ''\n      out[5] = ", out);
-        quoted(out, row->type);
-        fputs("; out[6] = ", out);
-        quoted(out, row->args);
-        fputs("; out[7] = 'b'; out[8] = '0'\n      return out\n    end\n", out);
+        emit_core_decl_row(out, body, row->provider_id, row->symbol, "0", "", row->type, row->args);
     }
-    fputs("    return out\n", out);
+    fprintf(out, "%sreturn out\n", body);
+}
+
+static void core_methods(FILE *out) {
+    emit_core_declarations(out, 1);
 }
 
 /* The native table is declarative input, not an optimizer service. Resolve
@@ -1079,6 +1099,100 @@ static int close_catalog_data(FILE *stream, const char *path) {
     return failed;
 }
 
+/* Generate rxfnsl-rxas-free VM core & root-signal declarations (llcoredecl)
+ * from the owning native headers via the single shared emit_core_declarations
+ * implementation so seed, promoted B/G/C, and llgdynamic share one authority. */
+static int generate_core_decl(const char *output) {
+    FILE *out = NULL;
+    char *temporary = NULL;
+    size_t path_size, i;
+    int temporary_owned = 0, write_failed = 0, result = 1;
+
+    if (!program_defaults_valid()) {
+        fputs("invalid VM default-entry inventory\n", stderr);
+        return 1;
+    }
+    path_size = strlen(output) + sizeof(".tmp");
+    temporary = (char *)malloc(path_size);
+    if (!temporary) {
+        fputs("core-decl output path allocation failed\n", stderr);
+        return 1;
+    }
+    snprintf(temporary, path_size, "%s.tmp", output);
+    out = fopen(temporary, "wb");
+    if (!out) {
+        perror(temporary);
+        free(temporary);
+        return 1;
+    }
+    temporary_owned = 1;
+
+    fputs("/* cREXX License (MIT). Generated; native VM core & signal metadata is the owner. */\n"
+          "options levelb\n"
+          "namespace llcoredecl expose core_binding core_declaration signal_code signal_name signal_default_response signal_off_mnemonic\n"
+          "import rxfnsb\n\n", out);
+    emit_core_declarations(out, 0);
+    fputs("\n"
+          "/** Map typed B/G signal name (including SYNTAX -> ERROR) to VM signal code 1..31, or 0. */\n"
+          "signal_code: procedure = .int\n"
+          "  arg name = .string\n"
+          "  u = upper(name)\n"
+          "  if u == 'SYNTAX' then return 3\n", out);
+    for (i = 0u; i < sizeof(entry_signals) / sizeof(entry_signals[0]); ++i) {
+        fputs("  if u == ", out); quoted(out, entry_signals[i].name);
+        fprintf(out, " then return %d\n", entry_signals[i].code);
+    }
+    fputs("  return 0\n\n"
+          "/** Map VM signal code 1..31 to its canonical signal name, or empty string. */\n"
+          "signal_name: procedure = .string\n"
+          "  arg code = .int\n", out);
+    for (i = 0u; i < sizeof(entry_signals) / sizeof(entry_signals[0]); ++i) {
+        fprintf(out, "  if code = %d then return ", entry_signals[i].code);
+        quoted(out, entry_signals[i].name);
+        fputc('\n', out);
+    }
+    fputs("  return ''\n\n"
+          "/** VM root default response (HALT, IGNORE, or SILENT_HALT) from RXVM_PROGRAM_DEFAULT_SIGNALS. */\n"
+          "signal_default_response: procedure = .string\n"
+          "  arg name = .string\n"
+          "  u = upper(name)\n"
+          "  if u == 'SYNTAX' then u = 'ERROR'\n", out);
+    for (i = 0u; i < sizeof(entry_signals) / sizeof(entry_signals[0]); ++i) {
+        fputs("  if u == ", out); quoted(out, entry_signals[i].name);
+        fputs(" then return ", out); quoted(out, entry_signals[i].response);
+        fputc('\n', out);
+    }
+    fputs("  return ''\n\n"
+          "/** RXAS policy instruction restoring a signal's VM root response on SIGNAL OFF. */\n"
+          "signal_off_mnemonic: procedure = .string\n"
+          "  arg name = .string\n"
+          "  resp = signal_default_response(name)\n"
+          "  if resp == 'HALT' then return 'sighalt'\n"
+          "  if resp == 'SILENT_HALT' then return 'sigshalt'\n"
+          "  if resp == 'IGNORE' then return 'sigignore'\n"
+          "  return ''\n", out);
+
+    write_failed = ferror(out);
+    if (fclose(out)) write_failed = 1;
+    out = NULL;
+    if (write_failed) {
+        perror(temporary);
+        goto cleanup;
+    }
+    if (replace_output(temporary, output)) {
+        perror(output);
+        goto cleanup;
+    }
+    temporary_owned = 0;
+    result = 0;
+
+cleanup:
+    if (out && fclose(out)) result = 1;
+    if (temporary_owned && remove(temporary)) perror(temporary);
+    free(temporary);
+    return result;
+}
+
 /* Optional storage projection of the existing native-owned textual rows. */
 typedef struct { uint32_t column, kind, offset; } TypedField;
 #define TYPED_FIELD(column,kind,offset) {column,LL_RXAS_TYPED_##kind,offset},
@@ -1275,10 +1389,11 @@ int main(int argc, char **argv) {
     uint32_t key_start[OP_MAX_INSTRUCTIONS], key_size[OP_MAX_INSTRUCTIONS];
     size_t lookup_count = 0, entry, abi_count = 1u;
     AbiTable abi_tables[ABI_TABLE_LIMIT] = { { { RXOP_ABI_UNKNOWN, NULL, 0u }, 0u, 0u } };
+    if (argc==3 && !strcmp(argv[1],"--core-decl")) return generate_core_decl(argv[2]);
     if (argc==3 && !strcmp(argv[1],"--typed-liveness")) { typed=1;output=argv[2]; }
-    else if (argc==2 && strcmp(argv[1],"--typed-liveness")) output=argv[1];
+    else if (argc==2 && strcmp(argv[1],"--typed-liveness") && strcmp(argv[1],"--core-decl")) output=argv[1];
     else {
-        fprintf(stderr, "usage: %s [--typed-liveness] OUTPUT\n", argv[0]);
+        fprintf(stderr, "usage: %s [--typed-liveness|--core-decl] OUTPUT\n", argv[0]);
         return 2;
     }
     if (!program_defaults_valid()) {

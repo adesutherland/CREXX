@@ -77,3 +77,10 @@ confirmed C `rxc` defects:
 - **`procedure_local` exit helper scope:** Like C `rxc`, Exit Protocol V2
   helpers support `file_tail` scope; `procedure_local` helper scope fails closed
   with `#EXIT_BRIDGE_UNSUPPORTED_HELPER_SCOPE`.
+- **Direct cross-module raw `gN` global registers in `--run`:** `rxinvoke`
+  bridges external compiled callables (procedures, factories, and methods),
+  whereas `rxlink` shared-pool global merging applies only to linked AOT
+  `.rxbin` images. Direct read/write of an imported external module's raw `gN`
+  global register under `rxc-g --run` (`llgdynamic`) fails closed with
+  `#DYNAMIC_EXTERNAL_GLOBAL_UNSUPPORTED`; expose a procedure/method accessor for
+  interpreted callers.

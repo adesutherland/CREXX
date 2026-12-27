@@ -7,61 +7,7 @@ import rxfnsb
 import rxfs
 import llir
 import llbcompiler
-
-tool_path: procedure = .string
-  arg bindir = .string, stem = .string
-  cand = bindir || '/' || stem
-  if rxfs..isfile(cand) then return cand
-  if rxfs..isfile(cand || '.exe') then return cand || '.exe'
-  return cand
-
-ensure_dir: procedure = .int
-  arg dir = .string
-  if dir == '' | rxfs..isdir(dir) then return 0
-  slash = max(lastpos('/',dir),lastpos('\',dir))
-  if slash > 1 then do
-    parent = left(dir,slash-1)
-    if \rxfs..isdir(parent) then ignored = ensure_dir(parent)
-  end
-  rc_mk = rxfs..mkdir(dir)
-  if rc_mk = 0 | rxfs..isdir(dir) then return 0
-  return -1
-
-write_text: procedure = .int
-  arg path = .string, text = .string
-  slash = max(lastpos('/',path),lastpos('\',path))
-  if slash > 1 then ignored = ensure_dir(left(path,slash-1))
-  wrote = 0
-  do
-    wrote = writebinary(path,text as .binary)
-  on signal
-    wrote = -1
-  end
-  return wrote >= 0
-
-read_text: procedure = .string
-  arg path = .string
-  if \rxfs..isfile(path) then return ''
-  raw = .binary
-  do
-    raw = readbinary(path)
-  on signal
-    return ''
-  end
-  return raw as .string
-
-norm_lf: procedure = .string
-  arg text = .string
-  return changestr('0d0a'x,text,'0a'x)
-
-run_cmd: procedure = .int
-  arg argv_ref = reference .string[], expose out = .string, expose err = .string
-  argv = dereference argv_ref
-  out = ''; err = ''
-  address crexx 'run :argv[]' output out error err
-  out = norm_lf(out)
-  err = norm_lf(err)
-  return rc
+import bg_test_harness
 
 record_check: procedure = .void expose checks failures
   arg ok = .int, label = .string, detail = .string
@@ -72,81 +18,35 @@ record_check: procedure = .void expose checks failures
   end
   return
 
+tool_path: procedure = .string
+  arg bindir = .string, stem = .string
+  return bg_test_harness..tool_path(bindir,stem)
+
+ensure_dir: procedure = .int
+  arg dir = .string
+  return bg_test_harness..ensure_dir(dir)
+
+write_text: procedure = .int
+  arg path = .string, text = .string
+  return bg_test_harness..write_text(path,text)
+
+read_text: procedure = .string
+  arg path = .string
+  return bg_test_harness..read_text(path)
+
+run_cmd: procedure = .int
+  arg argv_ref = reference .string[], expose out = .string, expose err = .string
+  return bg_test_harness..run_cmd(argv_ref,out,err)
+
 compile_link_run: procedure = .int
   arg compiler = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, workdir = .string, stem = .string, src = .string, extra_ref = reference .string[], expose run_out = .string, expose diag_out = .string
-  extra = dereference extra_ref
-  srcpath = workdir || '/' || stem || '.crexx'
-  rxaspath = workdir || '/' || stem || '.rxas'
-  rxbinpath = workdir || '/' || stem || '.rxbin'
-  linkedpath = workdir || '/' || stem || '-linked.rxbin'
-  if \write_text(srcpath,src) then do; diag_out = 'cannot write ' || srcpath; return -1; end
+  return bg_test_harness..compile_link_run(compiler,rxas,rxlink,vm,bindir,workdir,stem,src,extra_ref,run_out,diag_out)
 
-  cargv = .string[]
-  cargv[1] = compiler
-  cargv[2] = '--no-exe-import'
-  cargv[3] = '-i'
-  cargv[4] = bindir
-  do i = 1 to extra[0]
-    cargv[cargv[0]+1] = extra[i]
-  end
-  cargv[cargv[0]+1] = '-o'
-  cargv[cargv[0]+1] = workdir || '/' || stem
-  cargv[cargv[0]+1] = srcpath
-  cout = ''; cerr = ''
-  crc = run_cmd(reference cargv,cout,cerr)
-  diag_out = cout || cerr
-  if crc <> 0 then return crc
-
-  aargv = .string[]
-  aargv[1] = rxas
-  aargv[2] = '-o'
-  aargv[3] = workdir || '/' || stem
-  aargv[4] = rxaspath
-  aout = ''; aerr = ''
-  arc = run_cmd(reference aargv,aout,aerr)
-  if arc <> 0 then do; diag_out = aout || aerr; return arc; end
-
-  largv = .string[]
-  largv[1] = rxlink
-  largv[2] = '-s'
-  largv[3] = '-o'
-  largv[4] = workdir || '/' || stem || '-linked'
-  largv[5] = rxbinpath
-  largv[6] = bindir || '/library.rxbin'
-  lout = ''; lerr = ''
-  lrc = run_cmd(reference largv,lout,lerr)
-  if lrc <> 0 then do; diag_out = lout || lerr; return lrc; end
-
-  vargv = .string[]
-  vargv[1] = vm
-  vargv[2] = '--no-autoload'
-  vargv[3] = linkedpath
-  vout = ''; verr = ''
-  vrc = run_cmd(reference vargv,vout,verr)
-  run_out = vout
-  diag_out = verr
-  return vrc
-
-expect_reject: procedure = .void
+expect_reject: procedure = .void expose checks failures
   arg compiler = .string, bindir = .string, workdir = .string, stem = .string, src = .string, needle = .string
-  srcpath = workdir || '/neg_' || stem || '.crexx'
-  outstem = workdir || '/neg_' || stem
-  rxaspath = outstem || '.rxas'
-  if rxfs..isfile(rxaspath) then ignored = rxfs..delete(rxaspath)
-  okwrite = write_text(srcpath,src)
-  cargv = .string[]
-  cargv[1] = compiler
-  cargv[2] = '--no-exe-import'
-  cargv[3] = '-i'
-  cargv[4] = bindir
-  cargv[5] = '-o'
-  cargv[6] = outstem
-  cargv[7] = srcpath
-  cout = ''; cerr = ''
-  crc = run_cmd(reference cargv,cout,cerr)
-  combined = lower(cout || cerr)
-  ok = okwrite & crc <> 0 & \rxfs..isfile(rxaspath) & pos(lower(needle),combined) > 0
-  call record_check(ok, 'reject_' || stem, 'rc=' || crc || ' diag=' || strip(cout || cerr))
+  detail = ''
+  ok = bg_test_harness..check_reject(compiler,bindir,workdir,stem,src,needle,detail)
+  call record_check(ok, 'reject_' || stem, detail)
   return
 
 ladder_source: procedure = .binary
@@ -203,12 +103,23 @@ main: procedure = .int expose checks failures
   call record_check((small.status() <> 0 & small.output().bytes() = 0), 'service_byte_limit', small.diagnostic())
   reuse = .llbcompiler..request(oksrc,'','smoke.crexx')
   call record_check((reuse.status() = 0 & reuse.output().text() == req.output().text()), 'service_reuse', reuse.diagnostic())
+  hdronly = .llbcompiler..request(('options levelb' || nl || 'namespace hdr_b expose Token' || nl || 'Token: interface' || nl || '  id: method = .int' || nl) as .binary,'','hdr_b.crexx')
+  call record_check((hdronly.status() = 0 & pos('.globals=0',hdronly.output().text()) > 0 & pos('hdr_b.token',lower(hdronly.output().text())) > 0), 'service_header_only_meta', hdronly.diagnostic())
+  warnreq = .llbcompiler..request(('options levelb' || nl || 'do j = 1 to 2; end; say j' || nl) as .binary,bindir,'warn_b.crexx')
+  call record_check((warnreq.status() = 0 & warnreq.warningcount() = 1 & pos('#NOT_IN_SAME_SCOPE:',warnreq.warnings(0)) > 0 & pos('#NOT_IN_SAME_SCOPE line="',warnreq.warnings(1)) > 0), 'service_warnings_formatted_and_raw', warnreq.warnings(1))
+  tiny_imp = .llbcompiler..request(('options levelb' || nl || 'import rxfnsb' || nl || 'say length("hi")' || nl) as .binary,bindir,'tiny_imp.crexx',536870912,512,512)
+  call record_check((tiny_imp.status() <> 0 & tiny_imp.output().bytes() = 0 & pos('limit',lower(tiny_imp.diagnostic())) > 0), 'service_import_byte_budget', tiny_imp.diagnostic())
 
-  /* 2. CLI help/version/parse-only contracts on rxc-b and public C rxc. */
+  /* 2. CLI help/version/parse-only contracts on public rxc dispatcher and rxc-b independently. */
   hargv = .string[]; hargv[1] = rxc; hargv[2] = '-h'
   hout = ''; herr = ''
   hrc = run_cmd(reference hargv,hout,herr)
-  call record_check((hrc = 0 & pos('cREXX Compiler',hout) = 1 & pos('--no-exe-import',hout) > 0 & pos('--import-resolution-report',hout) > 0), 'rxc_help', hout)
+  call record_check((hrc = 0 & pos('Usage: rxc [options] source_file',hout) = 1 & pos('--level levelb|levelg|levelc',hout) > 0 & pos('--no-exe-import',hout) > 0 & pos('--import-resolution-report',hout) > 0 & pos('--project-dependencies',hout) > 0 & pos('--check-project-dependencies',hout) > 0), 'rxc_help', hout)
+
+  bhargv = .string[]; bhargv[1] = rxcb; bhargv[2] = '--help'
+  bhout = ''; bherr = ''
+  bhrc = run_cmd(reference bhargv,bhout,bherr)
+  call record_check((bhrc = 0 & pos('Usage: rxc-b [options] source_file',bhout) = 1 & pos('--level levelb',bhout) > 0 & pos('levelg',bhout) = 0 & pos('-n ',bhout) > 0 & pos('-dp ',bhout) > 0 & pos('--no-exe-import',bhout) > 0 & pos('--import-resolution-report',bhout) > 0 & pos('--project-dependencies',bhout) > 0 & pos('--check-project-dependencies',bhout) > 0), 'rxcb_help', bhout)
 
   bargv = .string[]; bargv[1] = rxcb; bargv[2] = '--version'
   bout = ''; berr = ''

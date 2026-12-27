@@ -39,9 +39,10 @@ scan: lexer input utf8
   hexdigit: charset = U+0030 to U+0039 | U+0041 to U+0046 | U+0061 to U+0066
   ascii_start: charset = U+0041 to U+005A | U+0061 to U+007A | '_'
   ascii_cont: charset = ascii_start | digit
-  idstart: charset = unicode.gc.L | '_' | '!' | '#' | '$' | '@'
-  idcont: charset = idstart | digit | '?'
+  idstart: charset = unicode.XID_Start | '_' | '!' | '#' | '$' | '@'
+  idcont: charset = unicode.XID_Continue | '_' | '!' | '#' | '$' | '@' | '?'
   hspace: charset = unicode.gc.Zs | U+0009 | U+000B | U+000C
+  notchar: charset = '\' | U+00AC
   sq: charset = scalar except (U+000A | U+000D | "'")
   dq: charset = scalar except (U+000A | U+000D | '"')
   ascii_name: pattern = ascii_start ascii_cont*
@@ -66,8 +67,8 @@ scan: lexer input utf8
   delimiter: rule = "," then emit comma
   intrinsic: rule = "<" ascii_name (".." ascii_name)? ">" then emit operator
   arithmetic: rule = ("+" | "-" | "*" | "/" | "%" | "//" | "**") then emit operator
-  comparison: rule = ("==" | "\==" | "\=" | "<>" | "><" | "<" | ">" | "<=" | ">=" | "<<" | ">>" | "<<=" | ">>=" | "\<" | "\>") then emit operator
-  logical: rule = ("&" | "|" | "&&" | "\" | "||") then emit operator
+  comparison: rule = ("==" | notchar "==" | notchar "=" | "<>" | "><" | "<" | ">" | "<=" | ">=" | "<<" | ">>" | "<<=" | ">>=" | notchar "<<" | notchar ">>" | notchar "<" | notchar ">") then emit operator
+  logical: rule = ("&" | "|" | "&&" | notchar | "||") then emit operator
   other: rule = ("." | "..." | "?") then emit operator
 
 parse: parser semantics contextfree input tokens start program backend lr1

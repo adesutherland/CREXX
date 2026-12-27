@@ -174,7 +174,7 @@ if(CREXX_RXBIN_HOST)
     # images belong in this package, including on a native build machine.
     crexx_add_build_stage(bl-rxbin
             DESCRIPTION "Level B and L programs and libraries for the packaged VM"
-            REQUIRED_TARGETS library compiler_exit_bin classlib stage-l-libraries rxlanglib llbcompiler llrxastext llfileoutput llbinmeta)
+            REQUIRED_TARGETS library compiler_exit_bin classlib stage-l-libraries rxlanglib llbcompiler llrxastext llfileoutput llbinmeta llcoredecl)
     foreach(_tool IN ITEMS rxc rxc-b rxlang rxas rxlink)
         add_dependencies(bl-rxbin ${_rxbin_target_${_tool}})
         install(FILES "${_rxbin_${_tool}}" DESTINATION tools RENAME "${_tool}.rxbin"
@@ -184,14 +184,14 @@ if(CREXX_RXBIN_HOST)
                           rxfnsl-rxas-assemble rxfnsl-execute)
         install(FILES "${CMAKE_BINARY_DIR}/bin/${_lib}.rxbin" DESTINATION lib COMPONENT bl-rxbin EXCLUDE_FROM_ALL)
     endforeach()
-    foreach(_lib IN ITEMS llrxastext llfileoutput llbinmeta)
+    foreach(_lib IN ITEMS llrxastext llfileoutput llbinmeta llcoredecl)
         install(FILES "${CMAKE_BINARY_DIR}/langtools/common/${_lib}.rxbin" DESTINATION lib COMPONENT bl-rxbin EXCLUDE_FROM_ALL)
     endforeach()
 endif()
 
 crexx_add_build_stage(stage-l-tools
         DESCRIPTION "Level L generator and callable tooling"
-        REQUIRED_TARGETS rxlanglib rxlang llrxastext llfileoutput llbinmeta llbcompiler
+        REQUIRED_TARGETS rxlanglib rxlang llrxastext llfileoutput llbinmeta llcoredecl llbcompiler
         OPTIONAL_TARGETS rxlink rxas rxdas crexx-contract rxc-b rxc)
 if(CREXX_BUILD_RESEARCH_COMPILERS)
     crexx_add_build_stage(stage-research-compilers

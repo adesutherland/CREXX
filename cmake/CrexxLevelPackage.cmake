@@ -20,7 +20,7 @@ foreach(_lib IN ITEMS library classlib rxfnsl rxfnsl-analysis rxfnsl-rxas rxfnsl
     crexx_package_input(${_target} "rxbin/lib/${_lib}.rxbin" "${_bin}/${_lib}.rxbin")
 endforeach()
 crexx_package_input(compiler_exit_bin rxbin/lib/rxcexits.rxbin "${_bin}/rxcexits.rxbin")
-foreach(_lib IN ITEMS llbinmeta llrxastext llfileoutput)
+foreach(_lib IN ITEMS llbinmeta llrxastext llfileoutput llcoredecl)
     crexx_package_input(${_lib} "rxbin/lib/${_lib}.rxbin" "${CMAKE_BINARY_DIR}/langtools/common/${_lib}.rxbin")
 endforeach()
 

@@ -226,12 +226,13 @@ if(NOT CREXX_LEVEL_L_STANDALONE)
       "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
       "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin"
       "${CMAKE_BINARY_DIR}/langtools/common/llbinmeta.rxbin"
+      "${CMAKE_BINARY_DIR}/langtools/common/llcoredecl.rxbin"
       "${CMAKE_BINARY_DIR}/langtools/compilers/common/opt/lltypedimports.rxbin")
     crexx_add_import_root(lltypedimports_projection_imports
       DIRECTORY "${_ll_contract_dir}/imports"
       OUTPUT_VARIABLE _ll_contract_staged
       FILES ${_ll_contract_inputs}
-      DEPENDS library rxfnsl rxfnsl_rxas llbinmeta llcomp_common_lltypedimports_opt
+      DEPENDS library rxfnsl rxfnsl_rxas llbinmeta llcoredecl llcomp_common_lltypedimports_opt
         ${_ll_contract_inputs})
     set(_ll_contract_test "${_ll_contract_dir}/projection")
     crexx_add_fixture_command(OUTPUT "${_ll_contract_test}-linked.rxbin"
@@ -248,7 +249,7 @@ if(NOT CREXX_LEVEL_L_STANDALONE)
     add_dependencies(lltypedimports_test fs _rxpa_objects)
     add_test(NAME lltypedimports_projection
       COMMAND $<TARGET_FILE:rxbvm> --no-autoload "${_ll_contract_test}-linked.rxbin"
-        -a $<TARGET_FILE:fs> $<TARGET_FILE:_rxpa_objects>)
+        -a $<TARGET_FILE:fs> $<TARGET_FILE:_rxpa_objects> "${_ll_contract_dir}")
     set_tests_properties(lltypedimports_projection PROPERTIES
       PASS_REGULAR_EXPRESSION "CONTRACT_PROJECT[|]checks=[0-9]+[|]failures=0"
       FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:"

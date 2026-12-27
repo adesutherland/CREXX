@@ -13,61 +13,7 @@ import rxfnsb
 import rxfs
 import llir
 import llgcompiler
-
-tool_path: procedure = .string
-  arg bindir = .string, stem = .string
-  cand = bindir || '/' || stem
-  if rxfs..isfile(cand) then return cand
-  if rxfs..isfile(cand || '.exe') then return cand || '.exe'
-  return cand
-
-ensure_dir: procedure = .int
-  arg dir = .string
-  if dir == '' | rxfs..isdir(dir) then return 0
-  slash = max(lastpos('/',dir),lastpos('\',dir))
-  if slash > 1 then do
-    parent = left(dir,slash-1)
-    if \rxfs..isdir(parent) then ignored = ensure_dir(parent)
-  end
-  rc_mk = rxfs..mkdir(dir)
-  if rc_mk = 0 | rxfs..isdir(dir) then return 0
-  return -1
-
-write_text: procedure = .int
-  arg path = .string, text = .string
-  slash = max(lastpos('/',path),lastpos('\',path))
-  if slash > 1 then ignored = ensure_dir(left(path,slash-1))
-  wrote = 0
-  do
-    wrote = writebinary(path,text as .binary)
-  on signal
-    wrote = -1
-  end
-  return wrote >= 0
-
-read_text: procedure = .string
-  arg path = .string
-  if \rxfs..isfile(path) then return ''
-  raw = .binary
-  do
-    raw = readbinary(path)
-  on signal
-    return ''
-  end
-  return raw as .string
-
-norm_lf: procedure = .string
-  arg text = .string
-  return changestr('0d0a'x,text,'0a'x)
-
-run_cmd: procedure = .int
-  arg argv_ref = reference .string[], expose out = .string, expose err = .string
-  argv = dereference argv_ref
-  out = ''; err = ''
-  address crexx 'run :argv[]' output out error err
-  out = norm_lf(out)
-  err = norm_lf(err)
-  return rc
+import bg_test_harness
 
 record_check: procedure = .void expose checks failures
   arg ok = .int, label = .string, detail = .string
@@ -78,93 +24,35 @@ record_check: procedure = .void expose checks failures
   end
   return
 
+tool_path: procedure = .string
+  arg bindir = .string, stem = .string
+  return bg_test_harness..tool_path(bindir,stem)
+
+ensure_dir: procedure = .int
+  arg dir = .string
+  return bg_test_harness..ensure_dir(dir)
+
+write_text: procedure = .int
+  arg path = .string, text = .string
+  return bg_test_harness..write_text(path,text)
+
+read_text: procedure = .string
+  arg path = .string
+  return bg_test_harness..read_text(path)
+
+run_cmd: procedure = .int
+  arg argv_ref = reference .string[], expose out = .string, expose err = .string
+  return bg_test_harness..run_cmd(argv_ref,out,err)
+
 compile_link_run: procedure = .int
-  arg compiler = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, workdir = .string, stem = .string, ext = .string, src = .string, extra_ref = reference .string[], linklibs_ref = reference .string[], cliargs_ref = reference .string[], expose run_out = .string, expose diag_out = .string, nostrip = 0
-  extra = dereference extra_ref
-  linklibs = dereference linklibs_ref
-  cliargs = dereference cliargs_ref
-  i = .int
-  run_out = ''; diag_out = ''
-  srcpath = workdir || '/' || stem || ext
-  rxaspath = workdir || '/' || stem || '.rxas'
-  rxbinpath = workdir || '/' || stem || '.rxbin'
-  linkedpath = workdir || '/' || stem || '-linked.rxbin'
-  if \write_text(srcpath,src) then do; diag_out = 'cannot write ' || srcpath; return -1; end
-
-  cargv = .string[]
-  cargv[1] = compiler
-  cargv[2] = '--no-exe-import'
-  cargv[3] = '-i'
-  cargv[4] = bindir
-  do i = 1 to extra[0]
-    cargv[cargv[0]+1] = extra[i]
-  end
-  cargv[cargv[0]+1] = '-o'
-  cargv[cargv[0]+1] = workdir || '/' || stem
-  cargv[cargv[0]+1] = srcpath
-  cout = ''; cerr = ''
-  crc = run_cmd(reference cargv,cout,cerr)
-  diag_out = cout || cerr
-  if crc <> 0 then return crc
-
-  aargv = .string[]
-  aargv[1] = rxas
-  aargv[2] = '-o'
-  aargv[3] = workdir || '/' || stem
-  aargv[4] = rxaspath
-  aout = ''; aerr = ''
-  arc = run_cmd(reference aargv,aout,aerr)
-  if arc <> 0 then do; diag_out = aout || aerr; return arc; end
-
-  largv = .string[]
-  largv[1] = rxlink
-  if \nostrip then largv[largv[0]+1] = '-s'
-  largv[largv[0]+1] = '-o'
-  largv[largv[0]+1] = workdir || '/' || stem || '-linked'
-  largv[largv[0]+1] = rxbinpath
-  largv[largv[0]+1] = bindir || '/library.rxbin'
-  do i = 1 to linklibs[0]
-    largv[largv[0]+1] = linklibs[i]
-  end
-  lout = ''; lerr = ''
-  lrc = run_cmd(reference largv,lout,lerr)
-  if lrc <> 0 then do; diag_out = lout || lerr; return lrc; end
-
-  vargv = .string[]
-  vargv[1] = vm
-  vargv[2] = '--no-autoload'
-  vargv[3] = linkedpath
-  if cliargs[0] > 0 then do
-    vargv[vargv[0]+1] = '-a'
-    do i = 1 to cliargs[0]
-      vargv[vargv[0]+1] = cliargs[i]
-    end
-  end
-  vout = ''; verr = ''
-  vrc = run_cmd(reference vargv,vout,verr)
-  run_out = vout
-  if vrc <> 0 then diag_out = diag_out || vout || verr
-  return vrc
+  arg compiler = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, workdir = .string, stem = .string, ext = .string, src = .string, extra_ref = reference .string[], linklibs_ref = reference .string[], cliargs_ref = reference .string[], expose run_out = .string, expose diag_out = .string, nostrip = 0, asm_noopt = 0
+  return bg_test_harness..compile_link_run_ext(compiler,rxas,rxlink,vm,bindir,workdir,stem,ext,src,extra_ref,linklibs_ref,cliargs_ref,run_out,diag_out,nostrip,asm_noopt)
 
 expect_reject: procedure = .void expose checks failures
   arg compiler = .string, bindir = .string, workdir = .string, stem = .string, src = .string, needle = .string
-  srcpath = workdir || '/neg_' || stem || '.crexx'
-  rxaspath = workdir || '/neg_' || stem || '.rxas'
-  if rxfs..isfile(rxaspath) then ignored = rxfs..delete(rxaspath)
-  okwrite = write_text(srcpath,src)
-  cargv = .string[]
-  cargv[1] = compiler
-  cargv[2] = '--no-exe-import'
-  cargv[3] = '-i'
-  cargv[4] = bindir
-  cargv[5] = '-o'
-  cargv[6] = workdir || '/neg_' || stem
-  cargv[7] = srcpath
-  cout = ''; cerr = ''
-  crc = run_cmd(reference cargv,cout,cerr)
-  combined = lower(cout || cerr)
-  ok = okwrite & crc <> 0 & \rxfs..isfile(rxaspath) & pos(lower(needle),combined) > 0
-  call record_check(ok,'reject_' || stem,'rc=' || crc || ' diag=' || cout || cerr)
+  detail = ''
+  ok = bg_test_harness..check_reject(compiler,bindir,workdir,stem,src,needle,detail)
+  call record_check(ok,'reject_' || stem,detail)
   return
 
 ladder_source: procedure = .binary
@@ -189,6 +77,119 @@ ladder_source: procedure = .binary
   end
   body = body || 'main: procedure = .int' || nl || '  return p1(4)' || nl
   return body as .binary
+
+verify_numeric_string_promotion: procedure = .void expose checks failures
+  arg rxcg = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, workdir = .string
+  nl = '0a'x
+  empty = .string[]; noopt = .string[]; noopt[1] = '-n'
+  out = ''; diag = ''; rxas_txt = ''
+  rc_opt = .int; rc_noopt = .int; rc_cls_opt = .int; rc_cls_noopt = .int; rc_wit = .int
+  has_idiv = .int; has_stof = .int; has_fdiv = .int; has_fmult_neg1 = .int
+
+  /* 1. Compile-time negative checks for non-numeric unary/binary operands and -9223372036854775808 tighter precedence. */
+  call expect_reject rxcg, bindir, workdir, 'min_int64_pow_common', ,
+    'options levelg numeric_common' || nl || 'say -9223372036854775808 ** 2' || nl, 'integer outside signed 64-bit range'
+  call expect_reject rxcg, bindir, workdir, 'min_int64_cast_float', ,
+    'options levelg' || nl || 'say -9223372036854775808 as .float' || nl, 'integer outside signed 64-bit range'
+  call expect_reject rxcg, bindir, workdir, 'unary_plus_binary', ,
+    'options levelg' || nl || 'b = "01"x as .binary' || nl || 'say +b' || nl, '#cannot_cast_binary'
+  call expect_reject rxcg, bindir, workdir, 'unary_minus_array', ,
+    'options levelg' || nl || 'a = .int[]' || nl || 'say -a' || nl, '#type_mismatch'
+  call expect_reject rxcg, bindir, workdir, 'unary_plus_reference', ,
+    'options levelg' || nl || 'n = 5' || nl || 'say +(reference n)' || nl, '#type_mismatch'
+  call expect_reject rxcg, bindir, workdir, 'unary_obj_tostring', ,
+    'options levelg' || nl || 'Tag: class' || nl || '  *: factory' || nl || '    return' || nl || '  tostring: method = .string' || nl || '    return "7"' || nl || 'say +.Tag()' || nl, '#bad_conversion'
+  call expect_reject rxcg, bindir, workdir, 'add_obj_tostring_str', ,
+    'options levelg' || nl || 'Tag: class' || nl || '  *: factory' || nl || '    return' || nl || '  tostring: method = .string' || nl || '    return "7"' || nl || 'say .Tag() + "1"' || nl, '#bad_conversion'
+
+  /* 2. options levelg numeric_common: both operand orders, decimal dominance, unary +/- & IEEE -0.0, traps, and opt vs -n (compiler + assembler). */
+  common_src = 'options levelg numeric_common' || nl || ,
+    'import rxfnsb' || nl || ,
+    'PropBox: class' || nl || ,
+    '  _s = .string' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg s = .string' || nl || ,
+    '    _s = s; return' || nl || ,
+    '  get: method = .string' || nl || ,
+    '    arg key = .string' || nl || ,
+    '    if key == "s" then return _s' || nl || ,
+    '    return ""' || nl || ,
+    'is_neg_zero: procedure = .int' || nl || ,
+    '  arg z = -0.0' || nl || ,
+    '  pb = .binary' || nl || ,
+    '  call binresize pb, <sizeof..float>' || nl || ,
+    '  <packed..float>(0) pb = z' || nl || ,
+    '  return (<packed..int>(0) pb) < 0' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  svar = "4.25"' || nl || ,
+    '  arr = .string[]; arr[1] = "1.5"' || nl || ,
+    '  pbox = .PropBox("3.5")' || nl || ,
+    '  traps = 0; bad = 0.0; lsum = 0.0' || nl || ,
+    '  say (5 / 2) || ":" || <typeof>(5 / 2) || "|" || ("2" / 3) || ":" || <typeof>("2" / 3) || "|" || (3 / "2") || ":" || <typeof>(3 / "2")' || nl || ,
+    '  say ("2.5" + 3) || "|" || (3 + "2.5") || "|" || ("5.5" - 2) || "|" || (2 - "5.5") || "|" || ("2.5" * 4) || "|" || (4 * "2.5") || "|" || ("7.5" % 2) || "|" || (7.5 % "2") || "|" || ("2" ** 3) || "|" || (2 ** "3") || "|" || ("7.5" <idiv> 2) || "|" || (7.5 <idiv> "2") || "|" || ("7.5" <mod> 2) || "|" || (7.5 <rem> "2") || "|" || ((1 = 1) + "2.5") || "|" || ("2.5" + (1 = 0))' || nl || ,
+    '  say (("0.1" + 0.2d) = 0.3d) || ":" || <typeof>("0.1" + 0.2d) || "|" || ((0.1d + "0.2") = 0.3d) || ":" || <typeof>(0.1d + "0.2") || "|" || ("1" / 4d) || "|" || (1d / "4") || "|" || (2d ** "3") || "|" || ("2" ** 3d)' || nl || ,
+    '  say (+"42") || ":" || <typeof>(+"42") || "|" || (-"42") || ":" || <typeof>(-"42") || "|" || (+(1 = 1)) || ":" || <typeof>(+(1 = 1)) || "|" || (-(1 = 1)) || ":" || <typeof>(-(1 = 1)) || "|" || (+1.5d) || ":" || <typeof>(+1.5d) || "|" || (-1.5d) || ":" || <typeof>(-1.5d) || "|" || (-svar) || "|" || (+arr[1]) || "|" || (-pbox.s) || "|" || is_neg_zero(-0.0) || is_neg_zero(-"0.0") || is_neg_zero() || is_neg_zero(-"-0.0") || is_neg_zero(+"0.0") || "|" || (-2 ** 2) || ":" || (-"2" ** 2) || "|" || (-9223372036854775808)' || nl || ,
+    '  do; bad = +"abc"; on signal conversion_error; traps = traps + 1; end' || nl || ,
+    '  do; bad = -"abc"; on signal conversion_error; traps = traps + 1; end' || nl || ,
+    '  do; bad = +("a" || "bc"); on signal conversion_error; traps = traps + 1; end' || nl || ,
+    '  do; bad = -("a" || "bc"); on signal conversion_error; traps = traps + 1; end' || nl || ,
+    '  do; bad = "abc" + 1; on signal conversion_error; traps = traps + 1; end' || nl || ,
+    '  do; bad = 1 + "abc"; on signal conversion_error; traps = traps + 1; end' || nl || ,
+    '  do; bad = -""; on signal conversion_error; traps = traps + 1; end' || nl || ,
+    '  do step_s = "1" to "2" by "0.5"' || nl || ,
+    '    lsum = lsum + step_s' || nl || ,
+    '  end' || nl || ,
+    '  say traps || "|" || ("16" <or> 1) || "|" || ("02" = 2) || "|" || ("02" == 2) || "|" || ("a"5) || "|" || lsum' || nl || ,
+    '  return 0' || nl
+  common_exp = '2:.int|0.666666666666667:.float|1.5:.float' || nl || ,
+    '5.5|5.5|3.5|-3.5|10|10|1.5|1.5|8|8|3|3|1.5|1.5|3.5|2.5' || nl || ,
+    '1:.decimal|1:.decimal|0.25|0.25|8|8' || nl || ,
+    '42:.float|-42:.float|1:.int|-1:.int|1.5:.decimal|-1.5:.decimal|-4.25|1.5|-3.5|11100|-4:-4|-9223372036854775808' || nl || ,
+    '7|17|1|0|a5|4.5' || nl
+  rc_opt = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_num_promo_common_opt','.crexx',common_src,reference empty,reference empty,reference empty,out,diag,0,0)
+  call record_check((rc_opt = 0 & out == common_exp),'numeric_string_promo_common_opt',out || diag)
+  rc_noopt = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_num_promo_common_noopt','.crexx',common_src,reference noopt,reference empty,reference empty,out,diag,0,1)
+  call record_check((rc_noopt = 0 & out == common_exp),'numeric_string_promo_common_noopt',out || diag)
+
+  /* 3. options levelg numeric_classic: separate expectations for /, %, //, and unary - vs ** precedence in opt and -n modes. */
+  classic_src = 'options levelg numeric_classic' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  say (5 / 2) || ":" || <typeof>(5 / 2) || "|" || ("2" / 3) || ":" || <typeof>("2" / 3)' || nl || ,
+    '  say (7 % 3) || ":" || <typeof>(7 % 3) || "|" || ("7.5" % 2) || ":" || <typeof>("7.5" % 2) || "|" || (7.5 % "2") || ":" || <typeof>(7.5 % "2")' || nl || ,
+    '  say (7 // 3) || ":" || <typeof>(7 // 3) || "|" || ("7.5" // 2) || ":" || <typeof>("7.5" // 2) || "|" || (7.5 // "2") || ":" || <typeof>(7.5 // "2")' || nl || ,
+    '  say (-2 ** 2) || "|" || (-"2" ** 2) || "|" || (-9223372036854775808 ** 1)' || nl || ,
+    '  return 0' || nl
+  classic_exp = '2.5:.float|0.666666666666667:.float' || nl || ,
+    '2:.int|3:.float|3:.float' || nl || ,
+    '1:.int|1.5:.float|1.5:.float' || nl || ,
+    '4|4|-9223372036854775808' || nl
+  rc_cls_opt = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_num_promo_classic_opt','.crexx',classic_src,reference empty,reference empty,reference empty,out,diag,0,0)
+  call record_check((rc_cls_opt = 0 & out == classic_exp),'numeric_string_promo_classic_opt',out || diag)
+  rc_cls_noopt = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_num_promo_classic_noopt','.crexx',classic_src,reference noopt,reference empty,reference empty,out,diag,0,1)
+  call record_check((rc_cls_noopt = 0 & out == classic_exp),'numeric_string_promo_classic_noopt',out || diag)
+
+  /* 4. Representative emitted RXAS witness on non-constant arguments:
+   *    - int / int under numeric_common emits idiv
+   *    - string / int emits stof + itof + fdiv
+   *    - unary -string emits stof + fmult ...,-1.0 (preserving IEEE -0.0). */
+  wit_src = 'options levelg numeric_common' || nl || ,
+    'probe: procedure = .string' || nl || ,
+    '  arg a = .int, b = .int, s = .string' || nl || ,
+    '  q1 = a / b' || nl || ,
+    '  q2 = s / b' || nl || ,
+    '  nq = -s' || nl || ,
+    '  return q1 || "|" || q2 || "|" || nq' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  say probe(5, 2, "2")' || nl || ,
+    '  return 0' || nl
+  rc_wit = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_num_promo_witness','.crexx',wit_src,reference noopt,reference empty,reference empty,out,diag,0,1)
+  rxas_txt = lower(read_text(workdir || '/g_num_promo_witness.rxas'))
+  has_idiv = pos('idiv ',rxas_txt) > 0
+  has_stof = pos('stof ',rxas_txt) > 0
+  has_fdiv = pos('fdiv ',rxas_txt) > 0
+  has_fmult_neg1 = pos('fmult ',rxas_txt) > 0 & pos('-1.0',rxas_txt) > 0
+  call record_check((rc_wit = 0 & out == ('2|1|-2' || nl) & has_idiv & has_stof & has_fdiv & has_fmult_neg1),'numeric_string_promo_rxas_witness',out || diag || '|rxas=' || rxas_txt)
+  return
 
 verify_work_scaling: procedure = .void expose checks failures
   /* CC-AC-08: Adjacent work ratio across N = 16, 32, 64, 128, 256 equivalent
@@ -516,9 +517,13 @@ main: procedure = .int expose checks failures
   rc_five_n = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_five_contracts_n','.crexx',five_src,reference five_extra_n,reference five_libs,reference empty,out,diag)
   call record_check((rc_five_n = 0 & out == five_exp),'five_scoping_lifetime_contracts_noopt',out || diag)
 
-  /* Verify llgcompiler..request service reports exact 1 #NOT_IN_SAME_SCOPE warning on `after_j = j`. */
+  /* Verify llgcompiler..request service reports exact 1 #NOT_IN_SAME_SCOPE warning on `after_j = j`, plus raw mode & header-only module. */
   wreq = .llgcompiler..request(('options levelg' || nl || 'do j = 1 to 2; end; say j' || nl) as .binary,bindir,'warn_scope.crexx')
-  call record_check((wreq.status() = 0 & wreq.warningcount() = 1 & pos('#NOT_IN_SAME_SCOPE',wreq.warnings(0)) > 0),'service_disjoint_scope_warning',wreq.warnings(0))
+  call record_check((wreq.status() = 0 & wreq.warningcount() = 1 & pos('#NOT_IN_SAME_SCOPE:',wreq.warnings(0)) > 0 & pos('#NOT_IN_SAME_SCOPE line="',wreq.warnings(1)) > 0),'service_disjoint_scope_warning',wreq.warnings(0))
+  ghdr = .llgcompiler..request(('options levelg' || nl || 'namespace hdr_g expose Kind' || nl || 'Kind: interface' || nl || '  label: method = .string' || nl) as .binary,'','hdr_g.crexx')
+  call record_check((ghdr.status() = 0 & pos('.globals=0',ghdr.output().text()) > 0 & pos('hdr_g.kind',lower(ghdr.output().text())) > 0),'service_header_only_meta',ghdr.diagnostic())
+  gtiny_imp = .llgcompiler..request(('options levelg' || nl || 'import rxfnsb' || nl || 'say length("hi")' || nl) as .binary,bindir,'tiny_imp_g.crexx',536870912,512,512)
+  call record_check((gtiny_imp.status() <> 0 & gtiny_imp.output().bytes() = 0 & pos('limit',lower(gtiny_imp.diagnostic())) > 0),'service_import_byte_budget',gtiny_imp.diagnostic())
 
   /* 8. Driver --project-dependencies, --check-project-dependencies, and --import-resolution-report. */
   dep_src = workdir || '/dep_main.crexx'
@@ -922,6 +927,7 @@ main: procedure = .int expose checks failures
   if rc_snp = 0 then rc_snc = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_samename_nontask','.crexx',sn_cons,reference sn_imp,reference sn_libs,reference empty,out,diag)
   call record_check((rc_snp = 0 & rc_snc = 0 & out == ('15|42' || nl)),'non_task_method_ignores_homonymous_task_method',out || diag)
 
+  call verify_numeric_string_promotion rxcg, rxas, rxlink, vm, bindir, workdir
   call verify_work_scaling
 
   say 'LEVELG_PROMOTED|checks=' || checks || '|failures=' || failures

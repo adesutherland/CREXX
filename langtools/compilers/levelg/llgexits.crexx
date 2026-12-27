@@ -8,15 +8,21 @@ namespace llgexits expose bridge classify_token interpolate
 import rxfnsb
 import rxfs
 import rxinvoke
-import llgsymbols
+import llsymbols
 
 /* Process-wide cached exit registry so repeated in-process compilations reuse
  * loaded exit modules and rxinvoke member catalogues without reloading RXBINs. */
-init_cache: initialiser expose _cache_key _cache_ready _cat _binds _exit_count _exit_cls _exit_kw _exit_fac _exit_desc _exit_prep _exit_proc _exit_map _exit_imp_base _exit_imp_cnt _exit_imps _kw_map _addkw_map _rxcp_tok_fac _rxcp_get
+init_cache: initialiser expose _cache_key _cache_ready _cat _binds _cat_names _cat_kinds _cat_owners _cat_results _cat_args _cat_provs _exit_count _exit_cls _exit_kw _exit_fac _exit_desc _exit_prep _exit_proc _exit_map _exit_imp_base _exit_imp_cnt _exit_imps _kw_map _addkw_map _rxcp_tok_fac _rxcp_get
   _cache_key = ''
   _cache_ready = 0
   _cat = .rxinvoke..catalogue
   _binds = .rxinvoke..binding[]
+  _cat_names = .string[]
+  _cat_kinds = .int[]
+  _cat_owners = .string[]
+  _cat_results = .string[]
+  _cat_args = .string[]
+  _cat_provs = .string[]
   _exit_count = 0
   _exit_cls = .string[]
   _exit_kw = .string[]
@@ -240,11 +246,11 @@ add_member_row: procedure = .int
   results[idx] = rt; args[idx] = ag; provs[idx] = pv
   return idx
 
-ensure_loaded: procedure = .int expose _cache_key _cache_ready _cat _binds _exit_count _exit_cls _exit_kw _exit_fac _exit_desc _exit_prep _exit_proc _exit_map _exit_imp_base _exit_imp_cnt _exit_imps _kw_map _addkw_map _rxcp_tok_fac _rxcp_get
+ensure_loaded: procedure = .int expose _cache_key _cache_ready _cat _binds _cat_names _cat_kinds _cat_owners _cat_results _cat_args _cat_provs _exit_count _exit_cls _exit_kw _exit_fac _exit_desc _exit_prep _exit_proc _exit_map _exit_imp_base _exit_imp_cnt _exit_imps _kw_map _addkw_map _rxcp_tok_fac _rxcp_get
   arg roots = .string, expose err = .string
   bundle = .string; lib_bundle = .string; extra_env = .string; extra_path = .string; key = .string
   rc = .int; scan_dirs = .string; bslash = .int; eslash = .int; fac_tag = .string
-  imp = .llgsymbols..imports; i = .int; tag = .int; iname = .string
+  imp = .llsymbols..imports; i = .int; tag = .int; iname = .string
   sig_res = .stem(); sig_args = .stem(); sig_prov = .stem()
   seen_cls = .stem(); classes = .string[]; has_map = .int[]; ci = .int; cls = .string
   names = .string[]; kinds = .int[]; owners = .string[]; results = .string[]; args = .string[]; provs = .string[]
@@ -265,7 +271,36 @@ ensure_loaded: procedure = .int expose _cache_key _cache_ready _cat _binds _exit
   end
   if bundle == '' & extra_path == '' then return 0
   key = bundle || '|' || extra_path
-  if _cache_ready & _cache_key == key then return _exit_count > 0
+  if _cache_ready & _cache_key == key then do
+    if _exit_count <= 0 then return 0
+    cells[1] = rxinvoke..integer(0); pres[1] = 1
+    cat_ok = 0
+    do
+      inv = rxinvoke..prepare(_binds[_exit_fac[1]],cells,pres,1,1048576)
+      call inv.discard()
+      cat_ok = 1
+    on signal
+      cat_ok = 0
+    end
+    if cat_ok then return 1
+    /* Another caller loaded modules into the VM since _cat was sealed; refresh
+     * the member catalogue and bindings in-place without reloading RXBINs. */
+    assembler setattrs _binds,0
+    do
+      _cat = rxinvoke..member_catalogue(_cat_names,_cat_kinds,_cat_owners,_cat_results,_cat_args,_cat_provs)
+      do i = 1 to _cat_names[0]
+        _binds[i] = .rxinvoke..binding(_cat,i)
+      end
+      cat_ok = 1
+    on signal
+      cat_ok = 0
+    end
+    if \cat_ok then do
+      err = 'EXIT_MODULE_LOAD_ERROR: failed to refresh Exit Protocol V2 bindings in ' || key
+      return 0
+    end
+    return 1
+  end
 
   if lib_bundle \== '' then rc = loadmodule(lib_bundle)
   if bundle \== '' then do
@@ -279,8 +314,8 @@ ensure_loaded: procedure = .int expose _cache_key _cache_ready _cat _binds _exit
     rc = loadmodule(extra_path)
   end
 
-  /* Inspect rxcexits (+ optional extra bundle) metadata via llgsymbols..imports. */
-  imp = .llgsymbols..imports(67108864,67108864)
+  /* Inspect rxcexits (+ optional extra bundle) metadata via llsymbols..imports. */
+  imp = .llsymbols..imports(67108864,67108864)
   call imp.want('rxcp',0,1)
   call imp.want('rxcpexits',0,1)
   if bundle \== '' then call imp.inspect(bundle,0)
@@ -381,6 +416,8 @@ ensure_loaded: procedure = .int expose _cache_key _cache_ready _cat _binds _exit
     else map_rows[ci] = 0
   end
 
+  _cat_names = names; _cat_kinds = kinds; _cat_owners = owners
+  _cat_results = results; _cat_args = args; _cat_provs = provs
   assembler setattrs _binds,0
   cat_ok = 0
   do

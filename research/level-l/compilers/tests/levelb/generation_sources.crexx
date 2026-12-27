@@ -1260,6 +1260,8 @@ queue_rex_sources: procedure = .void
   raw = .binary
   text = .binary
   ns_name = .string
+  comp_key = .string
+  existing_idx = .int
   expose_words = .string[]
   imports = .string[]
 
@@ -1274,11 +1276,19 @@ queue_rex_sources: procedure = .void
     unit_key = component || '/' || name
     call extract_namespace text, ns_name, expose_words
     if ns_name <> '' then do
-      if variant == 'ordinary' & map_find(ns_keys, ns_count, ns_name) > 0 then do
-        err = source || ': duplicate namespace ' || ns_name
+      comp_key = component || ':' || ns_name
+      if variant == 'ordinary' & map_find(ns_keys, ns_count, comp_key) > 0 then do
+        err = source || ': duplicate namespace ' || ns_name || ' in component ' || component
         return
       end
-      call map_put ns_keys, ns_vals, ns_count, ns_name, unit_key
+      call map_put ns_keys, ns_vals, ns_count, comp_key, unit_key
+      existing_idx = map_find(ns_keys, ns_count, ns_name)
+      if existing_idx > 0 then do
+        if variant == 'ordinary' then ns_vals[existing_idx] = '@ambiguous'
+      end
+      else do
+        call map_put ns_keys, ns_vals, ns_count, ns_name, unit_key
+      end
     end
     call extract_imports text, imports
     rex_count = rex_count + 1
@@ -1418,6 +1428,8 @@ source_inventory: procedure = .generation_inventory
   end
   ignored = inv.add_package('rxfnsl-analysis', members)
 
+  special_key = add_special_unit(inv, 'common', 'llcoredecl', 'generated/llcoredecl.crexx', lib_dep, empty_arr, ord_keys, ord_vals, ord_count)
+
   call arraydrop names
   names[1] = 'llbinmeta'
   names[2] = 'llfileoutput'
@@ -1451,12 +1463,16 @@ source_inventory: procedure = .generation_inventory
   llb_gram[1] = '--limit'
   llb_gram[2] = 'dfa.states=16384'
   llb_gram[3] = '--lexer-workers'
-  llb_gram[4] = '4'
+  llb_gram[4] = '0'
   special_key = add_special_unit(inv, 'llrxc-b', 'llbgrammar', langtools || '/compilers/levelb/levelb.rxl', empty_arr, llb_gram, ord_keys, ord_vals, ord_count)
 
   call arraydrop names
   names[1] = 'llscalar'
   names[2] = 'llsrcmap'
+  names[3] = 'llprojdeps'
+  names[4] = 'llsymbols'
+  names[5] = 'llcompile'
+  names[6] = 'llprojectcli'
   call queue_rex_sources root, 'llrxc-b', langtools || '/compilers/common', names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
   if err <> '' then do
     call inv.fail(err)
@@ -1509,9 +1525,14 @@ source_inventory: procedure = .generation_inventory
     do j = 1 to rex_imp_counts[i]
       slot = rex_imp_starts[i] + j - 1
       imp_name = rex_imp_items[slot]
-      idx = map_find(ord_keys, ord_count, imp_name)
+      idx = map_find(ord_keys, ord_count, rex_comp[i] || ':' || imp_name)
+      if idx = 0 then idx = map_find(ord_keys, ord_count, imp_name)
       if idx = 0 then do
         call inv.fail(rex_src[i] || ': missing namespace ' || imp_name || ' in ordinary inventory')
+        return inv
+      end
+      if ord_vals[idx] == '@ambiguous' then do
+        call inv.fail(rex_src[i] || ': ambiguous cross-component namespace ' || imp_name)
         return inv
       end
       call add_unique deps, ord_vals[idx]

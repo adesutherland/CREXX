@@ -389,6 +389,63 @@ main: procedure = .int expose checks failures
   assembler setattrs cli_args,0
   call verify_aot_and_run_parity 'compiled_rxunicode_and_oop_module', rxcg, rxas, rxlink, vm, bindir, workdir, ext_dir, src, reference ext_libs, reference cli_args, 0, exp
 
+  /* 7b. AOT vs --run parity: Level G numeric string-operand promotion (numeric_common & numeric_classic, decimal dominance, IEEE -0.0, traps). */
+  src = 'options levelg numeric_common' || nl || ,
+    'import rxfnsb' || nl || ,
+    'PropBox: class' || nl || ,
+    '  _s = .string' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg s = .string' || nl || ,
+    '    _s = s; return' || nl || ,
+    '  get: method = .string' || nl || ,
+    '    arg key = .string' || nl || ,
+    '    if key == "s" then return _s' || nl || ,
+    '    return ""' || nl || ,
+    'is_neg_zero: procedure = .int' || nl || ,
+    '  arg z = -0.0' || nl || ,
+    '  pb = .binary' || nl || ,
+    '  call binresize pb, <sizeof..float>' || nl || ,
+    '  <packed..float>(0) pb = z' || nl || ,
+    '  return (<packed..int>(0) pb) < 0' || nl || ,
+    'expect_conv_trap: procedure = .int' || nl || ,
+    '  arg kind = .int' || nl || ,
+    '  bad = 0.0' || nl || ,
+    '  do' || nl || ,
+    '    select kind' || nl || ,
+    '      when 1 then bad = +"abc"' || nl || ,
+    '      when 2 then bad = -"abc"' || nl || ,
+    '      when 3 then bad = -("a" || "bc")' || nl || ,
+    '      when 4 then bad = "abc" + 1' || nl || ,
+    '      when 5 then bad = 1 + "abc"' || nl || ,
+    '      otherwise bad = -""' || nl || ,
+    '    end' || nl || ,
+    '  on signal conversion_error' || nl || ,
+    '    return 1' || nl || ,
+    '  end' || nl || ,
+    '  return 0' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  svar = "4.25"; pbox = .PropBox("3.5"); traps = 0; k = .int' || nl || ,
+    '  say (5 / 2) || "|" || ("2" / 3) || "|" || ("2.5" + 3) || "|" || (3 + "2.5") || "|" || ("7.5" % 2) || "|" || ("7.5" <idiv> 2) || "|" || (7.5 <idiv> "2")' || nl || ,
+    '  say (("0.1" + 0.2d) = 0.3d) || "|" || ((0.1d + "0.2") = 0.3d) || "|" || ("1" / 4d) || "|" || (2d ** "3") || "|" || ("2" ** 3d)' || nl || ,
+    '  say (+"42") || ":" || <typeof>(+"42") || "|" || (-"42") || ":" || <typeof>(-"42") || "|" || (-svar) || "|" || (-pbox.s) || "|" || is_neg_zero(-0.0) || is_neg_zero(-"0.0") || is_neg_zero() || is_neg_zero(-"-0.0")' || nl || ,
+    '  do k = 1 to 6' || nl || ,
+    '    traps = traps + expect_conv_trap(k)' || nl || ,
+    '  end' || nl || ,
+    '  say "TRAPS=" || traps' || nl || ,
+    '  return 0' || nl
+  exp = '2|0.666666666666667|5.5|5.5|1.5|3|3' || nl || ,
+    '1|1|0.25|8|8' || nl || ,
+    '42:.float|-42:.float|-4.25|-3.5|1110' || nl || ,
+    'TRAPS=6' || nl
+  call verify_aot_and_run_parity 'numeric_string_promotion_common', rxcg, rxas, rxlink, vm, bindir, workdir, '', src, reference empty, reference empty, 0, exp
+
+  src = 'options levelg numeric_classic' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  say (5 / 2) || "|" || ("2" / 3) || "|" || (7 % 3) || "|" || ("7.5" % 2) || "|" || (7.5 % "2") || "|" || (7 // 3) || "|" || ("7.5" // 2) || "|" || (-2 ** 2) || "|" || (-"2" ** 2)' || nl || ,
+    '  return 0' || nl
+  exp = '2.5|0.666666666666667|2|3|3|1|1.5|4|4' || nl
+  call verify_aot_and_run_parity 'numeric_string_promotion_classic', rxcg, rxas, rxlink, vm, bindir, workdir, '', src, reference empty, reference empty, 0, exp
+
   /* 8. Embedded llgdynamic: deterministic fuel limit, frame-depth limit, byte-ledger limit, and RXPP srcmap line diagnostics. */
   src = 'options levelg' || nl || ,
     'main: procedure = .int' || nl || ,
@@ -421,5 +478,185 @@ main: procedure = .int expose checks failures
   res = llgdynamic..runsource(src as .binary,'generated.crexx',empty,bindir,'','',1)
   call record_check((res.status() == 'runtime_error' & pos('virtual_widget.rxpp:77',res.diagnostic()) > 0 & pos('DIVISION_BY_ZERO',res.diagnostic()) > 0),'embedded_srcmap_runtime_line_diag',res.status() || '|' || res.diagnostic())
 
+  /* Embedded llgdynamic signal outcome checks:
+   *   - SIGNAL OFF syntax -> ERROR halts with status='runtime_error', exitcode=3, exact file:4:3
+   *   - SIGNAL OFF cancel -> CANCEL halts silently with status='done', exitcode=0, diagnostic=''
+   *   - Unknown dynamic signal name -> non-maskable INVALID_SIGNAL_CODE (exitcode=13) at signal x (file:6:3) */
+  src = 'options levelg' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal off syntax' || nl || ,
+    '  signal error "must halt"' || nl || ,
+    '  return 0' || nl
+  res = llgdynamic..runsource(src as .binary,'sigoff_halt.crexx',empty,bindir,'','',1)
+  call record_check((res.status() == 'runtime_error' & res.exitcode() = 3 & pos('sigoff_halt.crexx:4:3: ERROR: must halt',res.diagnostic()) > 0),'embedded_sigoff_halt_diag',res.status() || '|' || res.exitcode() || '|' || res.diagnostic())
+
+  src = 'options levelg' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal off cancel' || nl || ,
+    '  signal cancel "quiet"' || nl || ,
+    '  return 9' || nl
+  res = llgdynamic..runsource(src as .binary,'sigoff_cancel.crexx',empty,bindir,'','',1)
+  call record_check((res.status() == 'done' & res.exitcode() = 0 & res.diagnostic() == ''),'embedded_sigoff_cancel_silent_halt',res.status() || '|' || res.exitcode() || '|' || res.diagnostic())
+
+  src = 'options levelg' || nl || ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  name = "not_a_signal"' || nl || ,
+    '  x = .signal(name, "tag")' || nl || ,
+    '  signal x' || nl || ,
+    '  return 0' || nl
+  res = llgdynamic..runsource(src as .binary,'unknown_dyn_sig.crexx',empty,bindir,'','',1)
+  call record_check((res.status() == 'runtime_error' & res.exitcode() = 13 & pos('unknown_dyn_sig.crexx:6:3: INVALID_SIGNAL_CODE: Invalid SIGNAL name (INVALID_SIGNAL_CODE)',res.diagnostic()) > 0 & pos('NOT_A_SIGNAL',res.diagnostic()) = 0),'embedded_unknown_dyn_sig_inst_error',res.status() || '|' || res.exitcode() || '|' || res.diagnostic())
+
+  /* Embedded llgdynamic: outer ON SIGNAL unwind policy restoration & bounded deferred-signal cycle refusal. */
+  src = 'options levelg numeric_common' || nl || ,
+    'import rxfnsb' || nl || ,
+    'h: procedure = .signalaction expose g_log' || nl || ,
+    '  arg e = .signal' || nl || ,
+    '  g_log = g_log || "H:" || e.message() || ";"' || nl || ,
+    '  if e.message() == "first" then signal error "second"' || nl || ,
+    '  g_log = g_log || "X:" || e.message() || ";"' || nl || ,
+    '  return .signalaction.skip()' || nl || ,
+    'main: procedure = .int expose g_log' || nl || ,
+    '  g_log = ""' || nl || ,
+    '  signal on error call h' || nl || ,
+    '  do' || nl || ,
+    '    do' || nl || ,
+    '      signal posix_usr1 "esc"' || nl || ,
+    '    on signal error' || nl || ,
+    '      return 9' || nl || ,
+    '    end' || nl || ,
+    '  on signal posix_usr1' || nl || ,
+    '    g_log = g_log || "O;"' || nl || ,
+    '  end' || nl || ,
+    '  signal error "first"' || nl || ,
+    '  if g_log == "O;H:first;X:first;H:second;X:second;" then return 0' || nl || ,
+    '  return 7' || nl
+  res = llgdynamic..runsource(src as .binary,'unwind_and_defer.crexx',empty,bindir,'','',1)
+  call record_check((res.status() == 'done' & res.exitcode() = 0),'embedded_unwind_and_deferred_handler',res.status() || '|' || res.exitcode() || '|' || res.diagnostic())
+
+  src = 'options levelg numeric_common' || nl || ,
+    'import rxfnsb' || nl || ,
+    'h_cycle: procedure = .signalaction' || nl || ,
+    '  arg e = .signal' || nl || ,
+    '  signal error "again"' || nl || ,
+    '  return .signalaction.skip()' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  signal on error call h_cycle' || nl || ,
+    '  signal error "start"' || nl || ,
+    '  return 0' || nl
+  res = llgdynamic..runsource(src as .binary,'defer_cycle.crexx',empty,bindir,'','',1,120,32,10000,8388608)
+  call record_check((res.status() == 'limit' & pos('LL_RESOURCE_LIMIT',res.diagnostic()) > 0),'embedded_deferred_signal_cycle_fuel_limit',res.status() || '|' || res.diagnostic())
+
+  call verify_order_independent_dynamic_imports tool_path(bindir,'rxc-b'), rxas, rxlink, bindir, workdir
+
   say 'LEVELG_DYNAMIC|checks=' || checks || '|failures=' || failures
   return failures > 0
+
+verify_order_independent_dynamic_imports: procedure = .void expose checks failures
+  arg rxcb = .string, rxas = .string, rxlink = .string, bindir = .string, workdir = .string
+  nl = '0a'x
+  empty = .string[]; cmd = .string[]; out = ''; err = ''
+  sdir = workdir || '/dyn_ord_src'; pdir = workdir || '/dyn_ord_pkg'
+  ignored = ensure_dir(sdir); ignored = ensure_dir(pdir)
+  src = .string; ctl = .string; d1 = .string; d2 = .string
+  rc1 = .int; rc2 = .int; rc3 = .int; rc4 = .int; rc5 = .int
+  r1 = .llgdynamic..outcome; r2 = .llgdynamic..outcome; r3 = .llgdynamic..outcome; r4 = .llgdynamic..outcome
+
+  /* 1. Embedded llgdynamic direct interpretation of RexxScript across both import orders,
+   *    no explicit rxfnsb, qualified/duplicate imports, and REXXSCRIPT exit injection. */
+  if rxfs..isfile(bindir || '/rexxscript.rxbin') & rxfs..isfile(bindir || '/rxfnsc.rxbin') & rxfs..isfile(bindir || '/classlib.rxbin') then do
+    src = 'options levelg' || nl || 'import rxfnsb' || nl || 'import rexxscript' || nl || ,
+      'main: procedure = .int' || nl || '  r = rexxscript_evaluate("a = 19 + 23", 0)' || nl || ,
+      '  if substr(r[1], 1, 2) == "OK" & rexxscript_value("a") == "42" then return 42' || nl || '  return 1' || nl
+    r1 = llgdynamic..runsource(src as .binary,'rs_dyn_ord1.crexx',empty,bindir,'','',0)
+
+    src = 'options levelg' || nl || 'import rexxscript' || nl || 'import rxfnsb' || nl || ,
+      'main: procedure = .int' || nl || '  r = rexxscript_evaluate("a = 19 + 23", 0)' || nl || ,
+      '  if substr(r[1], 1, 2) == "OK" & rexxscript_value("a") == "42" then return 42' || nl || '  return 1' || nl
+    r2 = llgdynamic..runsource(src as .binary,'rs_dyn_ord2.crexx',empty,bindir,'','',0)
+
+    src = 'options levelg' || nl || 'import rexxscript' || nl || ,
+      'main: procedure = .int' || nl || '  r = rexxscript_evaluate("a = 19 + 23", 0)' || nl || ,
+      '  if r[1] == "OK" & rexxscript_value("a") == "42" then return 42' || nl || '  return 1' || nl
+    r3 = llgdynamic..runsource(src as .binary,'rs_dyn_only_ex.crexx',empty,bindir,'','',0)
+    r4 = llgdynamic..runsource(src as .binary,'rs_dyn_only_nx.crexx',empty,bindir,'','',1)
+    call record_check((r1.status() == 'done' & r1.exitcode() = 42 & r2.status() == 'done' & r2.exitcode() = 42 & r3.status() == 'done' & r3.exitcode() = 42 & r4.status() == 'done' & r4.exitcode() = 42),'embedded_rexxscript_orders_and_no_rxfnsb',r1.diagnostic() || '|' || r2.diagnostic() || '|' || r3.diagnostic() || '|' || r4.diagnostic())
+
+    src = 'options levelg' || nl || 'import rexxscript' || nl || 'import rexxscript' || nl || ,
+      'main: procedure = .int' || nl || '  ev = .rexxscript..rexxscriptevaluator()' || nl || ,
+      '  r = ev.evaluate("a = 40 + 2", 0)' || nl || ,
+      '  if r[1] == "OK" & rexxscript..rexxscript_value("a") == "42" then return 42' || nl || '  return 1' || nl
+    r1 = llgdynamic..runsource(src as .binary,'rs_dyn_qual_dup.crexx',empty,bindir,'','',0)
+    call record_check((r1.status() == 'done' & r1.exitcode() = 42),'embedded_rexxscript_qualified_and_duplicate',r1.diagnostic())
+
+    if rxfs..isfile(bindir || '/rxcexits.rxbin') then do
+      src = 'options levelg' || nl || ,
+        'main: procedure = .int' || nl || '  raw = .string[]' || nl || ,
+        '  REXXSCRIPT "a = 40 + 2" RESULT raw' || nl || ,
+        '  if raw[1] == "OK" & rexxscript_value("a") == "42" then return 42' || nl || '  return 1' || nl
+      r1 = llgdynamic..runsource(src as .binary,'rs_dyn_exit1.crexx',empty,bindir,'','',0)
+
+      src = 'options levelg' || nl || 'import rexxscript' || nl || ,
+        'main: procedure = .int' || nl || '  raw = .string[]' || nl || ,
+        '  REXXSCRIPT "a = 40 + 2" RESULT raw' || nl || ,
+        '  if raw[1] == "OK" & rexxscript_value("a") == "42" then return 42' || nl || '  return 1' || nl
+      r2 = llgdynamic..runsource(src as .binary,'rs_dyn_exit2.crexx',empty,bindir,'','',0)
+      call record_check((r1.status() == 'done' & r1.exitcode() = 42 & r2.status() == 'done' & r2.exitcode() = 42),'embedded_rexxscript_exit_injected_and_authored',r1.diagnostic() || '|' || r2.diagnostic())
+    end
+  end
+
+  /* 2. Embedded llgdynamic: genuine ambiguity diagnostic preservation + shared bundle autoload. */
+  ignored = write_text(sdir || '/damb1.crexx','options levelb' || nl || 'namespace damb1 expose dfn' || nl || 'dfn: procedure = .int' || nl || '  return 19' || nl)
+  ignored = write_text(sdir || '/damb2.crexx','options levelb' || nl || 'namespace damb2 expose dfn' || nl || 'dfn: procedure = .int' || nl || '  return 23' || nl)
+  ignored = write_text(sdir || '/dbund1.crexx','options levelb' || nl || 'namespace dbund1 expose bleft' || nl || 'bleft: procedure = .int' || nl || '  return 19' || nl)
+  ignored = write_text(sdir || '/dbund2.crexx','options levelb' || nl || 'namespace dbund2 expose bright' || nl || 'bright: procedure = .int' || nl || '  return 23' || nl)
+
+  assembler setattrs cmd,0
+  cmd[1] = rxcb; cmd[2] = '-x'; cmd[3] = '--no-exe-import'; cmd[4] = '-i'; cmd[5] = bindir; cmd[6] = '-o'; cmd[7] = pdir || '/damb1'; cmd[8] = sdir || '/damb1.crexx'
+  rc1 = run_cmd(reference cmd,out,err)
+  assembler setattrs cmd,0; cmd[1] = rxas; cmd[2] = '-o'; cmd[3] = pdir || '/damb1'; cmd[4] = pdir || '/damb1.rxas'
+  if rc1 = 0 then rc1 = run_cmd(reference cmd,out,err)
+
+  assembler setattrs cmd,0
+  cmd[1] = rxcb; cmd[2] = '-x'; cmd[3] = '--no-exe-import'; cmd[4] = '-i'; cmd[5] = bindir; cmd[6] = '-o'; cmd[7] = pdir || '/damb2'; cmd[8] = sdir || '/damb2.crexx'
+  rc2 = run_cmd(reference cmd,out,err)
+  assembler setattrs cmd,0; cmd[1] = rxas; cmd[2] = '-o'; cmd[3] = pdir || '/damb2'; cmd[4] = pdir || '/damb2.rxas'
+  if rc2 = 0 then rc2 = run_cmd(reference cmd,out,err)
+
+  assembler setattrs cmd,0
+  cmd[1] = rxcb; cmd[2] = '-x'; cmd[3] = '--no-exe-import'; cmd[4] = '-i'; cmd[5] = bindir; cmd[6] = '-o'; cmd[7] = sdir || '/dbund1'; cmd[8] = sdir || '/dbund1.crexx'
+  rc3 = run_cmd(reference cmd,out,err)
+  assembler setattrs cmd,0; cmd[1] = rxas; cmd[2] = '-o'; cmd[3] = sdir || '/dbund1'; cmd[4] = sdir || '/dbund1.rxas'
+  if rc3 = 0 then rc3 = run_cmd(reference cmd,out,err)
+
+  assembler setattrs cmd,0
+  cmd[1] = rxcb; cmd[2] = '-x'; cmd[3] = '--no-exe-import'; cmd[4] = '-i'; cmd[5] = bindir; cmd[6] = '-o'; cmd[7] = sdir || '/dbund2'; cmd[8] = sdir || '/dbund2.crexx'
+  rc4 = run_cmd(reference cmd,out,err)
+  assembler setattrs cmd,0; cmd[1] = rxas; cmd[2] = '-o'; cmd[3] = sdir || '/dbund2'; cmd[4] = sdir || '/dbund2.rxas'
+  if rc4 = 0 then rc4 = run_cmd(reference cmd,out,err)
+
+  ctl = sdir || '/shared_dyn_ab.ctl'
+  ignored = write_text(ctl,'INPUT ' || sdir || '/dbund1.rxbin' || nl || 'INPUT ' || sdir || '/dbund2.rxbin' || nl || 'INCLUDE dbund1' || nl || 'INCLUDE dbund2' || nl || 'PRESERVE INLINE' || nl || 'OUTPUT ' || pdir || '/shared_dyn_ab' || nl)
+  assembler setattrs cmd,0; cmd[1] = rxlink; cmd[2] = '-c'; cmd[3] = ctl
+  rc5 = -1
+  if rc3 = 0 & rc4 = 0 then rc5 = run_cmd(reference cmd,out,err)
+  call record_check((rc1 = 0 & rc2 = 0 & rc5 = 0),'embedded_prep_ambiguity_and_bundle',out || err)
+
+  src = 'options levelg' || nl || 'import damb1' || nl || 'import damb2' || nl || 'main: procedure = .int' || nl || '  return dfn()' || nl
+  r1 = llgdynamic..runsource(src as .binary,'dyn_amb1.crexx',empty,pdir || ';' || bindir,'','',1)
+  src = 'options levelg' || nl || 'import damb2' || nl || 'import damb1' || nl || 'main: procedure = .int' || nl || '  return dfn()' || nl
+  r2 = llgdynamic..runsource(src as .binary,'dyn_amb2.crexx',empty,pdir || ';' || bindir,'','',1)
+  d1 = lower(r1.diagnostic()); d2 = lower(r2.diagnostic())
+  call record_check((r1.status() == 'compile_error' & pos('ll_compiler_bind',d1) > 0 & pos('ambiguous callable dfn',d1) > 0 & pos('unknown routine',d1) = 0 & r2.status() == 'compile_error' & pos('ambiguous callable dfn',d2) > 0),'embedded_ambiguous_callable_diag_preserved',d1 || '|' || d2)
+
+  src = 'options levelg' || nl || 'import damb1' || nl || 'import damb2' || nl || 'main: procedure = .int' || nl || '  return damb1..dfn() + damb2..dfn()' || nl
+  r1 = llgdynamic..runsource(src as .binary,'dyn_amb_qual.crexx',empty,pdir || ';' || bindir,'','',1)
+  call record_check((r1.status() == 'done' & r1.exitcode() = 42),'embedded_ambiguous_callable_qualified_ok',r1.diagnostic())
+
+  src = 'options levelg' || nl || 'import dbund1' || nl || 'import dbund2' || nl || 'main: procedure = .int' || nl || '  return bleft() + bright()' || nl
+  r1 = llgdynamic..runsource(src as .binary,'dyn_bund1.crexx',empty,pdir || ';' || bindir,'','',1)
+  src = 'options levelg' || nl || 'import dbund2' || nl || 'import dbund1' || nl || 'main: procedure = .int' || nl || '  return bleft() + bright()' || nl
+  r2 = llgdynamic..runsource(src as .binary,'dyn_bund2.crexx',empty,pdir || ';' || bindir,'','',1)
+  call record_check((r1.status() == 'done' & r1.exitcode() = 42 & r2.status() == 'done' & r2.exitcode() = 42),'embedded_shared_bundle_autoload_both_orders',r1.diagnostic() || '|' || r2.diagnostic())
+  return

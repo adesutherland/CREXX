@@ -16,6 +16,7 @@ import rxfs
 import rxinvoke
 import rxparse
 import lllimits
+import llcoredecl
 import llsource
 import llsrcmap
 import llscalar
@@ -44,7 +45,7 @@ ensure_module_loaded: procedure = .int expose _loaded_rxbins
   rc = loadmodule(norm)
   if rc > 0 then do
     call _loaded_rxbins.set(norm,'1')
-    return 1
+    return 2
   end
   return 0
 
@@ -307,7 +308,7 @@ eval_decimal_op: procedure = .string
     when 'ddiv' then dr = da / db
     when 'didiv' then dr = (da <idiv> db) as .decimal
     when 'dmod' then dr = da // db
-    when 'dpow' then dr = da ** (b as .int)
+    when 'dpow' then dr = da ** db
     when 'deq' then do; cmp = (da = db); return cmp as .string; end
     when 'dne' then do; cmp = (da <> db); return cmp as .string; end
     when 'dlt' then do; cmp = (da < db); return cmp as .string; end
@@ -429,12 +430,50 @@ runtime_state: class
   _frame_frm = .int[]
   _frame_std = .int[]
   _frame_res = .int[]
-  _frame_sig_base = .int[]
-  _frame_sig_top = .int[]
-  _sig_arm = .int[]
-  _sig_slot = .int[]
-  _sig_mask = .string[]
-  _sig_ignored = .stem
+  /* Per-frame 31-entry VM signal policy table & per-frame save stack (1..31 per frame).
+   * Mode codes: 1 = HALT, 2 = SILENT_HALT, 3 = IGNORE, 4 = BRANCH (ON SIGNAL), 5 = TRAP (SIGNAL ON). */
+  _sp = .int
+  _pol_mode = .int[]
+  _pol_owner = .int[]
+  _pol_arm = .int[]
+  _pol_slot = .int[]
+  _pol_mark = .int[]
+  _frame_save_base = .int[]
+  _frame_save_top = .int[]
+  _save_sc = .int[]
+  _save_mode = .int[]
+  _save_owner = .int[]
+  _save_arm = .int[]
+  _save_slot = .int[]
+  _save_mark = .int[]
+  _pend_br_depth = .int
+  _pend_br_arm = .int
+  _pend_br_slot = .int
+  _pend_br_mark = .int
+  _pend_sig_name = .string
+  _pend_sig_code = .int
+  _pend_sig_msg = .string
+  _pend_sig_pl = .int
+  _pend_sig_orig = .int
+  _term_kind = .string
+  _term_code = .string
+  _term_num = .int
+  _term_msg = .string
+  _term_orig = .int
+  _has_plan = .int
+  _plan = reference .llirexecute..plan
+  _max_fuel = .int
+  _rem_fuel = .int
+  _max_frames = .int
+  _max_values = .int
+  _max_bytes = .int
+  _trap_active = .int
+  _trap_resume_orig = .int
+  _has_pending_sigs = .int
+  _q_pending = .int[]
+  _q_msg = .string[]
+  _q_pl = .int[]
+  _q_orig = .int[]
   _has_pending = .int
   _pending = .pending_call
   _bin_consts = .stem
@@ -444,16 +483,32 @@ runtime_state: class
   _ext_kind = .int[]
   _addr_plans = .object[]
   _cleaned = .int
+  _finalizing = .int
+  _has_obs = .int
+  _obs = reference .lldynamicobserve..prepared
+  _has_map = .int
+  _map = reference .llsrcmap..prepared
+  _graph = reference .llir..module
+  _default_file = .string
+  _unhandled_origin = .int
+  _cur_op_id = .int
 
   *: factory
     arg front = reference .llgfront..unit, ir = reference .llggraph..unit, ledger = reference .lldynamicbudget..ledger, artifacts = .string, cliargs = .string[]
     iru = dereference ir
-    g = .int; s = .int; f = .int
+    g = .int; s = .int; f = .int; sc_init = .int
     _front = front; _ir = ir; _ledger = ledger
     _artifacts = artifacts; _cliargs = cliargs; _cli_cid = 0
     _ncells = 0; _c_attrs = .stem()
-    _depth = 0; _next_serial = 0; _has_pending = 0; _cleaned = 0
-    _live_frames = .stem(); _sig_ignored = .stem()
+    _depth = 0; _sp = 0; _next_serial = 0; _has_pending = 0; _cleaned = 0; _finalizing = 0; _unhandled_origin = 0; _cur_op_id = 0
+    _pend_br_depth = 0; _pend_sig_pl = 0; _pend_sig_orig = 0
+    _term_kind = ''; _term_code = ''; _term_num = 0; _term_msg = ''; _term_orig = 0
+    _has_plan = 0; _max_fuel = 500000; _rem_fuel = 500000; _max_frames = 128; _max_values = 250000; _max_bytes = 67108864
+    _trap_active = 0; _trap_resume_orig = 0; _has_pending_sigs = 0
+    do sc_init = 1 to 31
+      _q_pending[sc_init] = 0; _q_msg[sc_init] = ''; _q_pl[sc_init] = 0; _q_orig[sc_init] = 0
+    end
+    _live_frames = .stem()
     _bin_consts = .stem(); _ext_map = .stem()
     do g = 1 to iru.globals()
       _global_cids[g] = alloc_cell(0)
@@ -471,6 +526,43 @@ runtime_state: class
     end
     call load_binary_constants()
     return
+
+  set_observer: method = .void
+    arg obs_ref = reference .lldynamicobserve..prepared, graph_ref = reference .llir..module, default_file = .string, has_map = 0, map_ref = reference .llsrcmap..prepared
+    _obs = obs_ref; _graph = graph_ref; _default_file = default_file
+    _has_obs = 1; _has_map = has_map
+    if has_map then _map = map_ref
+    return
+
+  set_plan: method = .void
+    arg plan_ref = reference .llirexecute..plan, fuel = .int, frames = .int, values = .int, bytes = .int
+    _plan = plan_ref; _has_plan = 1
+    _max_fuel = fuel; _rem_fuel = fuel; _max_frames = frames; _max_values = values; _max_bytes = bytes
+    return
+
+  reset_terminal: method = .void
+    sc_r = .int
+    _term_kind = ''; _term_code = ''; _term_num = 0; _term_msg = ''; _term_orig = 0
+    _pend_br_depth = 0; _unhandled_origin = 0; _cur_op_id = 0
+    _rem_fuel = _max_fuel; _trap_active = 0; _trap_resume_orig = 0; _has_pending_sigs = 0
+    do sc_r = 1 to 31
+      _q_pending[sc_r] = 0; _q_msg[sc_r] = ''; _q_pl[sc_r] = 0; _q_orig[sc_r] = 0
+    end
+    return
+
+  terminal_kind: method = .string
+    return _term_kind
+  terminal_code: method = .string
+    return _term_code
+  terminal_num: method = .int
+    return _term_num
+  terminal_msg: method = .string
+    return _term_msg
+  terminal_origin: method = .int
+    return _term_orig
+
+  unhandled_origin: method = .int
+    return _unhandled_origin
 
   alloc_cell: method = .int
     arg owner_frame = 0
@@ -753,31 +845,34 @@ runtime_state: class
     first_s = _fn_first_slot[functionId]; cnt_s = _fn_slot_cnt[functionId]
     base = 0; s = .int; idx = .int; cid = .int; bor = .int; ros = .int
     pc = .pending_call; has_pc = _has_pending; dgts = .int; fuz = .int; frm = .int; std = .int
-    fbytes = (cnt_s + 4) * 96; tid = .int
+    fbytes = (cnt_s + 4) * 96; tid = .int; d = .int
+    sc = .int; pbase = .int; prev_pbase = .int; resp = .string; mode = .int
     if has_pc then do; pc = _pending; _has_pending = 0; end
     else pc = .pending_call(0)
 
     tid = led.reserve(fbytes,'g.frame')
     if tid = 0 then assembler signal 'FAILURE','LL_RESOURCE_LIMIT: dynamic frame slot ledger exhausted'
 
-    _depth = depth
+    _sp = _sp + 1
+    d = _sp
+    _depth = d
     _next_serial = _next_serial + 1
-    _frame_fn[depth] = functionId
-    _frame_serial[depth] = _next_serial
-    _frame_res[depth] = tid
+    _frame_fn[d] = functionId
+    _frame_serial[d] = _next_serial
+    _frame_res[d] = tid
     call _live_frames.set(_next_serial as .string,'1')
 
-    if depth > 1 then base = _frame_slot_base[depth-1] + _fn_slot_cnt[_frame_fn[depth-1]]
-    _frame_slot_base[depth] = base
+    if d > 1 then base = _frame_slot_base[d-1] + _fn_slot_cnt[_frame_fn[d-1]]
+    _frame_slot_base[d] = base
 
-    if depth = 1 & \has_pc & iru.fnarity(functionId) >= 1 then do
+    if d = 1 & \has_pc & iru.fnarity(functionId) >= 1 then do
       if _cli_cid <= 0 then _cli_cid = make_cliargs_cell()
       pc = .pending_call(1)
       call pc.setcell(1,_cli_cid)
       call pc.setarg(1,_cli_cid,1)
       has_pc = 1
     end
-    _frame_args[depth] = pc as .object
+    _frame_args[d] = pc as .object
 
     do idx = 1 to cnt_s
       s = _fn_slots_flat[first_s + idx - 1]
@@ -815,31 +910,59 @@ runtime_state: class
     if fuz < 0 then fuz = 0
     if frm <= 0 then frm = 1
     if std <= 0 then std = iru.defaultstandard()
-    _frame_dgts[depth] = dgts
-    _frame_fuz[depth] = fuz
-    _frame_frm[depth] = frm
-    _frame_std[depth] = std
-    if depth > 1 then _frame_sig_base[depth] = _frame_sig_top[depth - 1]
-    else _frame_sig_base[depth] = 0
-    _frame_sig_top[depth] = _frame_sig_base[depth]
+    _frame_dgts[d] = dgts
+    _frame_fuz[d] = fuz
+    _frame_frm[d] = frm
+    _frame_std[d] = std
+
+    /* Initialize or inherit per-frame 31-entry VM signal policy table. */
+    pbase = (d - 1) * 31
+    if d = 1 then do
+      do sc = 1 to 31
+        resp = llcoredecl..signal_default_response(llcoredecl..signal_name(sc))
+        mode = 1
+        if resp == 'SILENT_HALT' then mode = 2
+        else if resp == 'IGNORE' then mode = 3
+        _pol_mode[pbase + sc] = mode
+        _pol_owner[pbase + sc] = 0
+        _pol_arm[pbase + sc] = 0
+        _pol_slot[pbase + sc] = 0
+        _pol_mark[pbase + sc] = 0
+      end
+      _frame_save_base[1] = 0
+    end
+    else do
+      prev_pbase = (d - 2) * 31
+      do sc = 1 to 31
+        _pol_mode[pbase + sc] = _pol_mode[prev_pbase + sc]
+        _pol_owner[pbase + sc] = _pol_owner[prev_pbase + sc]
+        _pol_arm[pbase + sc] = _pol_arm[prev_pbase + sc]
+        _pol_slot[pbase + sc] = _pol_slot[prev_pbase + sc]
+        _pol_mark[pbase + sc] = _pol_mark[prev_pbase + sc]
+      end
+      _frame_save_base[d] = _frame_save_top[d - 1]
+    end
+    _frame_save_top[d] = _frame_save_base[d]
     return
 
   frameleave: method = .void
     arg functionId = .int, depth = .int, reason = .string
     led = dereference _ledger
-    fid = _frame_serial[depth]; base = _frame_slot_base[depth]
-    cnt_s = _fn_slot_cnt[functionId]; idx = .int; empty = .object
+    d = _sp; fid = .int; base = .int; cnt_s = _fn_slot_cnt[functionId]; idx = .int; empty = .object
+    if d <= 0 then return
+    fid = _frame_serial[d]; base = _frame_slot_base[d]
     call _live_frames.set(fid as .string,'')
     do idx = 1 to cnt_s
       _frame_slot_cids[base + idx] = 0
     end
-    _frame_args[depth] = empty
-    if _frame_res[depth] > 0 then do
-      call led.release(_frame_res[depth])
-      _frame_res[depth] = 0
+    _frame_args[d] = empty
+    if _frame_res[d] > 0 then do
+      call led.release(_frame_res[d])
+      _frame_res[d] = 0
     end
-    _frame_sig_top[depth] = _frame_sig_base[depth]
-    if _depth >= depth then _depth = depth - 1
+    _frame_save_top[d] = _frame_save_base[d]
+    _sp = d - 1
+    _depth = _sp
     return
 
   make_cliargs_cell: method = .int
@@ -855,12 +978,20 @@ runtime_state: class
 
   cleanup: method = .void
     arg reason = .string
-    if _cleaned then return
+    /* Sub-sessions (initialisers and SIGNAL ON trap invocations) finish while
+     * the enclosing runsource arena is still live; release native/host handles
+     * only when runsource enters final_cleanup(). */
+    if \_finalizing | _cleaned then return
     _cleaned = 1
     assembler setattrs _ext_binds,0
     assembler setattrs _c_nat,0
     assembler setattrs _c_host,0
     assembler setattrs _addr_plans,0
+    return
+
+  final_cleanup: method = .void
+    _finalizing = 1
+    call cleanup('final')
     return
 
   slot_cid: method = .int
@@ -922,41 +1053,52 @@ runtime_state: class
     arg p = .int, expose err = .string
     u = dereference _front
     sym = u.symbol(p); key = lower(sym); hit = .string
-    ident = lower(u.identity(p)); ns = ''; dotp = pos('.',ident)
+    ident = lower(u.identity(p)); ns = ''; autostem = u.autoload(p); dotp = pos('.',ident)
     first = 1; last = .int; dir = .string
     ignored = .int; names = .string[]; kinds = .int[]; owners = .string[]
     results = .string[]; args = .string[]; provs = .string[]
     role = .string; kd = 0; ow = ''; nm = sym; b = .rxinvoke..binding; idx = .int
-    cat = .rxinvoke..catalogue; ok = 0
+    cat = .rxinvoke..catalogue; ok = 0; loaded_new = 0
     err = ''
     hit = _ext_map.get(key)
     if hit \== '' then return hit as .int
     if dotp > 1 then ns = left(ident,dotp-1)
+    bundle = lower(autostem)
+    needs_classic = ns == 'rxfnsc' | ns == 'rexxscript' | bundle == 'rxfnsc' | bundle == 'rexxscript'
 
     do while first <= length(_artifacts)
       last = pos(';',_artifacts,first)
       if last = 0 then last = length(_artifacts) + 1
       dir = substr(_artifacts,first,last-first); first = last + 1
       if dir == '' | \rxfs..isdir(dir) then iterate
-      ignored = ensure_module_loaded(dir || '/library.rxbin')
+      if ensure_module_loaded(dir || '/library.rxbin') = 2 then loaded_new = 1
+      /* Loading rxfnsc immediately binds RexxClassicStream's Unicode calls.
+       * A packed host's working directory need not be the SDK directory. */
+      if needs_classic | bundle == 'rxfnsg' | ns == 'rxfnsg' | ns == 'rxunicode' then do
+        if ensure_module_loaded(dir || '/classlib.rxbin') = 2 then loaded_new = 1
+        if ensure_module_loaded(dir || '/rxunicode-core.rxbin') = 2 then loaded_new = 1
+      end
+      if needs_classic then do
+        if ensure_module_loaded(dir || '/rxfnsc.rxbin') = 2 then loaded_new = 1
+      end
+      if autostem \== '' then do
+        if ensure_module_loaded(dir || '/' || autostem || '.rxbin') = 2 then loaded_new = 1
+      end
       if ns == 'data' | ns == 'concurrency' then do
-        ignored = ensure_module_loaded(dir || '/classlib.rxbin')
+        if ensure_module_loaded(dir || '/classlib.rxbin') = 2 then loaded_new = 1
       end
       else if ns == 'rxunicode' | ns == 'rxfnsg' then do
-        ignored = ensure_module_loaded(dir || '/classlib.rxbin')
-        ignored = ensure_module_loaded(dir || '/rxunicode-core.rxbin')
-        ignored = ensure_module_loaded(dir || '/rxfnsg.rxbin')
+        if ensure_module_loaded(dir || '/rxfnsg.rxbin') = 2 then loaded_new = 1
       end
-      else if ns == 'rxfnsc' then do
-        ignored = ensure_module_loaded(dir || '/rxfnsc.rxbin')
+      else if ns \== '' & ns \== 'rxfnsb' & ns \== '_rxsysb' & ns \== 'rxfnsc' then do
+        if ensure_module_loaded(dir || '/' || ns || '.rxbin') = 2 then loaded_new = 1
       end
-      else if ns == 'rexxscript' then do
-        ignored = ensure_module_loaded(dir || '/rxfnsc.rxbin')
-        ignored = ensure_module_loaded(dir || '/rexxscript.rxbin')
-      end
-      else if ns \== '' & ns \== 'rxfnsb' & ns \== '_rxsysb' then do
-        ignored = ensure_module_loaded(dir || '/' || ns || '.rxbin')
-      end
+    end
+    if loaded_new then do
+      _ext_map = .stem()
+      assembler setattrs _ext_binds,0
+      assembler setattrs _ext_res,0
+      assembler setattrs _ext_kind,0
     end
 
     role = u.role(p)
@@ -1043,12 +1185,365 @@ runtime_state: class
     end
     return
 
+  push_sig_policy: method = .void
+    arg sc = .int
+    pidx = (_depth - 1) * 31 + sc; top = _frame_save_top[_depth] + 1
+    _frame_save_top[_depth] = top
+    _save_sc[top] = sc
+    _save_mode[top] = _pol_mode[pidx]
+    _save_owner[top] = _pol_owner[pidx]
+    _save_arm[top] = _pol_arm[pidx]
+    _save_slot[top] = _pol_slot[pidx]
+    _save_mark[top] = _pol_mark[pidx]
+    return
+
+  rebase_sig_markers: method = .void
+    arg removed_idx = .int, new_top = .int
+    base = _frame_save_base[_depth]; pbase = (_depth - 1) * 31
+    s = .int; p = .int; idx = .int
+    do s = 1 to 31
+      p = pbase + s
+      if _pol_owner[p] = _depth & _pol_mark[p] >= removed_idx then do
+        _pol_mark[p] = _pol_mark[p] - 1
+      end
+    end
+    do idx = base + 1 to new_top
+      if _save_owner[idx] = _depth & _save_mark[idx] >= removed_idx then do
+        _save_mark[idx] = _save_mark[idx] - 1
+      end
+    end
+    return
+
+  pop_sig_policy: method = .int
+    arg sc = .int
+    base = _frame_save_base[_depth]; top = _frame_save_top[_depth]
+    k = .int; m = .int; pidx = (_depth - 1) * 31 + sc
+    do k = top to base + 1 by -1
+      if _save_sc[k] = sc then do
+        _pol_mode[pidx] = _save_mode[k]
+        _pol_owner[pidx] = _save_owner[k]
+        _pol_arm[pidx] = _save_arm[k]
+        _pol_slot[pidx] = _save_slot[k]
+        _pol_mark[pidx] = _save_mark[k]
+        do m = k to top - 1
+          _save_sc[m] = _save_sc[m + 1]
+          _save_mode[m] = _save_mode[m + 1]
+          _save_owner[m] = _save_owner[m + 1]
+          _save_arm[m] = _save_arm[m + 1]
+          _save_slot[m] = _save_slot[m + 1]
+          _save_mark[m] = _save_mark[m + 1]
+        end
+        _frame_save_top[_depth] = top - 1
+        call rebase_sig_markers(k,top - 1)
+        return 1
+      end
+    end
+    return 0
+
+  unwind_sig_policy_to: method = .int
+    arg marker = .int
+    base = _frame_save_base[_depth]; top = .int; sc = .int; pidx = .int
+    if marker < base | marker > _frame_save_top[_depth] then return 0
+    do while _frame_save_top[_depth] > marker
+      top = _frame_save_top[_depth]
+      sc = _save_sc[top]
+      pidx = (_depth - 1) * 31 + sc
+      _pol_mode[pidx] = _save_mode[top]
+      _pol_owner[pidx] = _save_owner[top]
+      _pol_arm[pidx] = _save_arm[top]
+      _pol_slot[pidx] = _save_slot[top]
+      _pol_mark[pidx] = _save_mark[top]
+      _frame_save_top[_depth] = top - 1
+      call rebase_sig_markers(top,top - 1)
+    end
+    return 1
+
+  resume_origin_after: method = .int
+    arg orig_id = .int
+    obs = .lldynamicobserve..prepared
+    if \_has_obs | orig_id <= 0 then return orig_id
+    obs = dereference _obs
+    return obs.resumeOriginAfter(_cur_op_id,orig_id)
+
+  default_value_for_cat: method = .llirexecute..value
+    arg cat = .int
+    tmpc = .int
+    select cat
+      when 2 then return encode_bool(0)
+      when 3 then return encode_int(0)
+      when 4 then return encode_text('')
+      when 5 then return encode_float(0.0)
+      when 6 then return encode_dec('0')
+      when 7 then return encode_bin(''x as .binary)
+      otherwise do
+        tmpc = alloc_cell(0)
+        call set_cell_objuninit(tmpc,'object')
+        return encode_obj_cid(tmpc)
+      end
+    end
+
+  enqueue_pending_signal: method = .void
+    arg sc = .int, sig_msg = .string, pl_cid = .int, def_orig = .int
+    snap = .int
+    _q_pending[sc] = 1
+    _q_msg[sc] = sig_msg
+    _q_orig[sc] = def_orig
+    if pl_cid > 0 & \_c_uninit[pl_cid] & _c_kind[pl_cid] \== '' then do
+      snap = _q_pl[sc]
+      if snap <= 0 then snap = alloc_cell(0)
+      call copy_cid(snap,pl_cid)
+      _q_pl[sc] = snap
+    end
+    else _q_pl[sc] = 0
+    _has_pending_sigs = 1
+    return
+
+  claim_next_pending_signal: method = .int
+    arg expose out_name = .string, expose out_sc = .int, expose out_msg = .string, expose out_pl = .int, expose out_orig = .int
+    k = .int; pbase = .int
+    if \_has_pending_sigs | _depth <= 0 then do
+      _has_pending_sigs = 0
+      return 0
+    end
+    pbase = (_depth - 1) * 31
+    do k = 1 to 31
+      if _q_pending[k] then do
+        if _pol_mode[pbase + k] = 3 then do
+          _q_pending[k] = 0; _q_msg[k] = ''; _q_pl[k] = 0; _q_orig[k] = 0
+        end
+      end
+    end
+    do k = 1 to 31
+      if _q_pending[k] then do
+        out_sc = k
+        out_name = llcoredecl..signal_name(k)
+        out_msg = _q_msg[k]
+        out_pl = _q_pl[k]
+        out_orig = _q_orig[k]
+        _q_pending[k] = 0; _q_msg[k] = ''; _q_pl[k] = 0; _q_orig[k] = 0
+        return 1
+      end
+    end
+    _has_pending_sigs = 0
+    return 0
+
+  drain_pending_signals: method = .llirexecute..outcome
+    pname = ''; psc = 0; pmsg = ''; ppl = 0; porig = 0
+    if \claim_next_pending_signal(pname,psc,pmsg,ppl,porig) then return .llirexecute..outcome('normal')
+    return deliver_signal_loop(pname,psc,pmsg,ppl,porig,porig)
+
+  read_signalaction_kind: method = .string
+    arg cid_in = .int
+    u = dereference _front; iru = dereference _ir
+    c = deref_cid(cid_in); cls_actual = .string; p = .int; f = .int; found_f = 0
+    bidx = 0; berr = ''; cells = .rxinvoke..scalar[]; pres = .int[]
+    inv = .rxinvoke..invocation; pc = .pending_call; plan_v = .llirexecute..plan
+    sess = .llirexecute..session; h_args = .object[]; h_pres = .int[]
+    res = .llirexecute..result; rval = .llirexecute..value; saved_op_id = .int
+    if c <= 0 | _c_uninit[c] then return 'fail'
+    cls_actual = norm_class_type(_c_type[c])
+    p = u.resolve('kind',cls_actual)
+    if p <= 0 then return 'fail'
+    do f = 1 to iru.fncount()
+      if lower(iru.fnname(f)) == lower(u.symbol(p)) then do; found_f = f; leave; end
+    end
+    if found_f > 0 & _has_plan then do
+      plan_v = dereference _plan
+      pc = .pending_call(1)
+      call pc.setcell(1,c)
+      call pc.setarg(1,c,1)
+      _pending = pc; _has_pending = 1
+      h_args[1] = encode_obj_cid(c) as .object
+      h_pres[1] = 1
+      saved_op_id = _cur_op_id
+      sess = .llirexecute..session(plan_v,_max_fuel,max(4,_max_frames - _depth),_max_values,_max_bytes)
+      res = sess.start(found_f,h_args,h_pres)
+      _cur_op_id = saved_op_id
+      if res.status() == 'done' & res.size() >= 1 & res.present(1) then do
+        rval = res.at(1)
+        return decode_text(rval)
+      end
+      return 'fail'
+    end
+    bidx = resolve_external_binding(p,berr)
+    if bidx <= 0 then return 'fail'
+    cells[1] = cell_to_rxscalar(c,cls_actual)
+    pres[1] = 1
+    inv = rxinvoke..prepare(_ext_binds[bidx],cells,pres,1,16777216)
+    if inv.state() \== 'sealed' then do; call inv.discard(); return 'fail'; end
+    call rxinvoke..invoke(inv)
+    if inv.state() \== 'complete' then do; call inv.discard(); return 'fail'; end
+    berr = inv.result().astext()
+    call inv.discard()
+    return berr
+
+  raise_inst_error: method = .llirexecute..outcome
+    arg err_code = .string, err_num = .int, err_msg = .string, origin = 0
+    _term_kind = 'inst_error'
+    _term_code = err_code
+    _term_num = err_num
+    _term_msg = err_msg || ' (' || err_code || ')'
+    _term_orig = origin
+    return .llirexecute..outcome('failure','__VM_INST_ERROR__',_term_msg,''x as .binary,origin)
+
+  deliver_signal_loop: method = .llirexecute..outcome
+    arg init_name = .string, init_sc = .int, init_msg = .string, init_pl = .int, init_orig = .int, res_orig = .int
+    u = dereference _front
+    cur_name = init_name; cur_sc = init_sc; cur_msg = init_msg; cur_pl = init_pl; cur_orig = init_orig
+    pidx = .int; mode = .int; fn_id = .int; proc_p = .int; sig_cid = .int
+    pc = .pending_call; plan_v = .llirexecute..plan; sess = .llirexecute..session
+    h_args = .object[]; h_pres = .int[]; hres = .llirexecute..result
+    rcid = 0; akind = .string; bidx = 0; berr = ''
+    cells = .rxinvoke..scalar[]; pres = .int[]; inv = .rxinvoke..invocation
+    handled_skip = 0; saved_op_id = .int
+
+    do forever
+      pidx = (_depth - 1) * 31 + cur_sc
+      mode = _pol_mode[pidx]
+
+      /* 1. IGNORE: clear and check any remaining pending signals. */
+      if mode = 3 then do
+        if \claim_next_pending_signal(cur_name,cur_sc,cur_msg,cur_pl,cur_orig) then do
+          return .llirexecute..outcome('normal')
+        end
+        iterate
+      end
+
+      /* 2. SILENT_HALT (e.g. CANCEL root default): unwind all frames silently with exitcode = 0. */
+      if mode = 2 then do
+        _term_kind = 'silent_halt'; _term_code = cur_name; _term_num = 0; _term_msg = ''; _term_orig = cur_orig
+        return .llirexecute..outcome('failure','__VM_SILENT_HALT__','' ,''x as .binary,cur_orig)
+      end
+
+      /* 3. BRANCH (active DO ... ON SIGNAL arm in owner_depth <= _depth): unwind to owner_depth. */
+      if mode = 4 then do
+        _pend_br_depth = _pol_owner[pidx]
+        _pend_br_arm = _pol_arm[pidx]
+        _pend_br_slot = _pol_slot[pidx]
+        _pend_br_mark = _pol_mark[pidx]
+        _pend_sig_name = cur_name
+        _pend_sig_code = cur_sc
+        _pend_sig_msg = cur_msg
+        _pend_sig_pl = cur_pl
+        _pend_sig_orig = cur_orig
+        return .llirexecute..outcome('failure',cur_name,cur_msg,''x as .binary,cur_orig)
+      end
+
+      /* 4. TRAP (active procedure-scoped SIGNAL ON ... CALL handler): invoke with suspended delivery. */
+      handled_skip = 0
+      if mode = 5 then do
+        _rem_fuel = _rem_fuel - 1
+        if _rem_fuel <= 0 then do
+          _term_kind = 'limit'; _term_code = 'LL_RESOURCE_LIMIT'; _term_num = 1
+          _term_msg = 'LL_RESOURCE_LIMIT: dynamic fuel exhausted during signal handler delivery'
+          _term_orig = cur_orig
+          return .llirexecute..outcome('failure','__VM_FORCE_HALT__',_term_msg,''x as .binary,0)
+        end
+        fn_id = _pol_arm[pidx]; proc_p = _pol_slot[pidx]
+        if fn_id > 0 & _has_plan then do
+          if _depth + 1 > _max_frames then do
+            _term_kind = 'limit'; _term_code = 'LL_RESOURCE_LIMIT'; _term_num = 1
+            _term_msg = 'LL_RESOURCE_LIMIT: dynamic frame depth limit exceeded'; _term_orig = cur_orig
+            return .llirexecute..outcome('failure','__VM_FORCE_HALT__',_term_msg,''x as .binary,cur_orig)
+          end
+          sig_cid = alloc_cell(_frame_serial[_depth])
+          call populate_signal_cell(sig_cid,cur_name,cur_sc,cur_msg,cur_pl,cur_orig)
+          pc = .pending_call(1)
+          call pc.setcell(1,sig_cid)
+          call pc.setarg(1,sig_cid,1)
+          _pending = pc; _has_pending = 1
+          h_args[1] = encode_obj_cid(sig_cid) as .object
+          h_pres[1] = 1
+          plan_v = dereference _plan
+          _trap_active = _trap_active + 1
+          _trap_resume_orig = res_orig
+          saved_op_id = _cur_op_id
+          sess = .llirexecute..session(plan_v,_rem_fuel,_max_frames - _depth,_max_values,_max_bytes)
+          hres = sess.start(fn_id,h_args,h_pres)
+          _cur_op_id = saved_op_id
+          _trap_active = _trap_active - 1
+          _rem_fuel = _rem_fuel - hres.steps()
+          if hres.status() == 'transferred' & hres.code() == 'EXIT' then do
+            return .llirexecute..outcome('transfer','EXIT',hres.message(),''x as .binary,hres.origin())
+          end
+          if hres.status() == 'limit' then do
+            _term_kind = 'limit'; _term_code = 'LL_RESOURCE_LIMIT'; _term_num = 1
+            _term_msg = hres.message(); _term_orig = hres.origin()
+            return .llirexecute..outcome('failure','__VM_FORCE_HALT__',_term_msg,''x as .binary,0)
+          end
+          if hres.status() \== 'done' then do
+            if _term_kind == 'inst_error' then return .llirexecute..outcome('failure','__VM_INST_ERROR__',_term_msg,''x as .binary,0)
+            if _term_kind \== '' then return .llirexecute..outcome('failure','__VM_FORCE_HALT__',_term_msg,''x as .binary,0)
+            _term_kind = 'force_halt'; _term_code = hres.code(); _term_num = llcoredecl..signal_code(_term_code)
+            if _term_num <= 0 then _term_num = 1
+            _term_msg = hres.message(); _term_orig = hres.origin()
+            if _term_orig <= 0 then _term_orig = _unhandled_origin
+            return .llirexecute..outcome('failure','__VM_FORCE_HALT__',_term_msg,''x as .binary,0)
+          end
+          rcid = 0
+          if hres.size() >= 1 & hres.present(1) then rcid = decode_obj_cid(hres.at(1))
+          akind = read_signalaction_kind(rcid)
+          if akind == 'skip' then handled_skip = 1
+        end
+        else if proc_p > 0 then do
+          bidx = resolve_external_binding(proc_p,berr)
+          if bidx > 0 then do
+            sig_cid = alloc_cell(_frame_serial[_depth])
+            call populate_signal_cell(sig_cid,cur_name,cur_sc,cur_msg,cur_pl,cur_orig)
+            cells[1] = cell_to_rxscalar(sig_cid,u.ptype(proc_p,1))
+            pres[1] = 1
+            inv = rxinvoke..prepare(_ext_binds[bidx],cells,pres,1,16777216)
+            if inv.state() == 'sealed' then do
+              call rxinvoke..invoke(inv)
+              if inv.state() == 'complete' then do
+                rcid = alloc_cell(_frame_serial[_depth])
+                call rxscalar_to_cell(inv.result(),_ext_res[bidx],rcid)
+                call inv.discard()
+                if read_signalaction_kind(rcid) == 'skip' then handled_skip = 1
+              end
+              else call inv.discard()
+            end
+            else call inv.discard()
+          end
+        end
+      end
+
+      if handled_skip then do
+        if \claim_next_pending_signal(cur_name,cur_sc,cur_msg,cur_pl,cur_orig) then do
+          return .llirexecute..outcome('normal')
+        end
+        iterate
+      end
+
+      /* 5. HALT (or TRAP returning fail): unwind all frames without matching outer ON SIGNAL. */
+      _term_kind = 'force_halt'
+      _term_code = cur_name
+      _term_num = cur_sc
+      _term_msg = cur_msg
+      _term_orig = cur_orig
+      return .llirexecute..outcome('failure','__VM_FORCE_HALT__',cur_msg,''x as .binary,cur_orig)
+    end
+
+  raise_signal_full: method = .llirexecute..outcome
+    arg sig_name = .string, sig_msg = .string, pl_cid = .int, origin = 0
+    uname = upper(strip(sig_name)); sc = .int
+    if uname == '' | uname == 'SYNTAX' then uname = 'ERROR'
+    sc = llcoredecl..signal_code(uname)
+    if sc <= 0 then return raise_inst_error('INVALID_SIGNAL_CODE',13,'Invalid SIGNAL name',origin)
+    if _depth <= 0 then do
+      _term_kind = 'force_halt'; _term_code = uname; _term_num = sc; _term_msg = sig_msg; _term_orig = origin
+      return .llirexecute..outcome('failure','__VM_FORCE_HALT__',sig_msg,''x as .binary,origin)
+    end
+    /* Signal delivery is suspended while a SIGNAL ON handler or its callees execute. */
+    if _trap_active > 0 then do
+      call enqueue_pending_signal(sc,sig_msg,pl_cid,_trap_resume_orig)
+      return .llirexecute..outcome('normal')
+    end
+    return deliver_signal_loop(uname,sc,sig_msg,pl_cid,origin,resume_origin_after(origin))
+
   raise_fail: method = .llirexecute..outcome
     arg sig_name = .string, sig_msg = .string, origin = 0
-    uname = upper(strip(sig_name))
-    if uname == '' then uname = 'ERROR'
-    if _sig_ignored.get(uname) == '1' then return .llirexecute..outcome('normal')
-    return .llirexecute..outcome('failure',uname,sig_msg,''x as .binary,origin)
+    return raise_signal_full(sig_name,sig_msg,0,origin)
 
   handle_rxsysb: method = .llirexecute..outcome
     arg target = .string, site = .int, request = .llirexecute..request
@@ -1747,6 +2242,27 @@ runtime_state: class
         if desc == 'rxsig1|code|.int|' & _c_type[c1] == 'runtime_signal' then do
           call ans.add(encode_int(-900003)); return ans
         end
+        if desc == 'rxsig1|file|.string|' & _c_type[c1] == 'runtime_signal' then do
+          call ans.add(encode_int(-900004)); return ans
+        end
+        if desc == 'rxsig1|line|.int|' & _c_type[c1] == 'runtime_signal' then do
+          call ans.add(encode_int(-900005)); return ans
+        end
+        if desc == 'rxsig1|column|.int|' & _c_type[c1] == 'runtime_signal' then do
+          call ans.add(encode_int(-900006)); return ans
+        end
+        if desc == 'rxsig1|source|.string|' & _c_type[c1] == 'runtime_signal' then do
+          call ans.add(encode_int(-900007)); return ans
+        end
+        if desc == 'rxsig1|module|.int|' & _c_type[c1] == 'runtime_signal' then do
+          call ans.add(encode_int(-900008)); return ans
+        end
+        if desc == 'rxsig1|address|.int|' & _c_type[c1] == 'runtime_signal' then do
+          call ans.add(encode_int(-900009)); return ans
+        end
+        if desc == 'rxsig1|payload|.object|' & (_c_type[c1] == 'runtime_signal' | norm_class_type(_c_type[c1]) == '.rxfnsb..standard_signal') then do
+          call ans.add(encode_int(-900010)); return ans
+        end
         pipe1 = pos('|',desc)
         pipe2 = pos('|',desc,pipe1 + 1)
         mname = substr(desc,pipe1 + 1,pipe2 - pipe1 - 1)
@@ -2125,34 +2641,106 @@ runtime_state: class
       when 'setnumfrm' then do; _frame_frm[_depth] = read_raw_int(t1,in_idx,request); return ans; end
       when 'setnumcas' then return ans
       when 'setnumstd' then do; _frame_std[_depth] = read_raw_int(t1,in_idx,request); return ans; end
-      when 'sigpop' then do
-        if _frame_sig_top[_depth] > _frame_sig_base[_depth] then _frame_sig_top[_depth] = _frame_sig_top[_depth] - 1
+      when 'sigpush' then do
+        sv1 = upper(strip(read_raw_str(t1,in_idx,request)))
+        if sv1 == 'SYNTAX' then sv1 = 'ERROR'
+        iv1 = llcoredecl..signal_code(sv1)
+        if iv1 >= 1 & iv1 <= 31 then call push_sig_policy(iv1)
         return ans
       end
-      when 'sigpush', 'bpon', 'bpoff', 'sigcall', 'sigtrap' then return ans
+      when 'sigpop' then do
+        sv1 = upper(strip(read_raw_str(t1,in_idx,request)))
+        if sv1 == 'SYNTAX' then sv1 = 'ERROR'
+        iv1 = llcoredecl..signal_code(sv1)
+        if iv1 < 1 | iv1 > 31 then return raise_inst_error('INVALID_SIGNAL_CODE',13,'Invalid SIGPOP name',request.origin())
+        if \pop_sig_policy(iv1) then return raise_inst_error('INVALID_SIGNAL_CODE',13,'Missing signal save entry',request.origin())
+        if _trap_active = 0 & _has_pending_sigs then return drain_pending_signals()
+        return ans
+      end
+      when 'bpon', 'bpoff' then return ans
+      when 'sigcall', 'sigtrap' then do
+        sv1 = strip(t1)
+        if right(sv1,2) == '()' then sv1 = left(sv1,length(sv1) - 2)
+        do f = 1 to iru.sigtrapcount()
+          if iru.sigtrapthunk(f) == sv1 then do; sv1 = iru.sigtrapsym(f); leave; end
+        end
+        found_f = 0
+        do f = 1 to iru.fncount()
+          if lower(iru.fnname(f)) == lower(sv1) then do; found_f = f; leave; end
+        end
+        p = u.findsymbol(sv1)
+        sv2 = upper(strip(read_raw_str(t2,in_idx,request)))
+        if sv2 == 'SYNTAX' then sv2 = 'ERROR'
+        iv1 = llcoredecl..signal_code(sv2)
+        if iv1 >= 2 & iv1 <= 30 then do
+          iv2 = (_depth - 1) * 31 + iv1
+          _pol_mode[iv2] = 5
+          _pol_owner[iv2] = _depth
+          _pol_arm[iv2] = found_f
+          _pol_slot[iv2] = p
+          _pol_mark[iv2] = 0
+        end
+        return ans
+      end
+      when 'sighalt' then do
+        sv1 = upper(strip(read_raw_str(t1,in_idx,request)))
+        if sv1 == 'SYNTAX' then sv1 = 'ERROR'
+        iv1 = llcoredecl..signal_code(sv1)
+        if iv1 >= 1 & iv1 <= 31 then do
+          iv2 = (_depth - 1) * 31 + iv1
+          _pol_mode[iv2] = 1; _pol_owner[iv2] = 0; _pol_arm[iv2] = 0; _pol_slot[iv2] = 0; _pol_mark[iv2] = 0
+        end
+        return ans
+      end
+      when 'sigshalt' then do
+        sv1 = upper(strip(read_raw_str(t1,in_idx,request)))
+        if sv1 == 'SYNTAX' then sv1 = 'ERROR'
+        iv1 = llcoredecl..signal_code(sv1)
+        if iv1 >= 1 & iv1 <= 31 then do
+          iv2 = (_depth - 1) * 31 + iv1
+          _pol_mode[iv2] = 2; _pol_owner[iv2] = 0; _pol_arm[iv2] = 0; _pol_slot[iv2] = 0; _pol_mark[iv2] = 0
+        end
+        return ans
+      end
       when 'sigignore' then do
         sv1 = upper(strip(read_raw_str(t1,in_idx,request)))
-        call _sig_ignored.set(sv1,'1')
+        if sv1 == 'SYNTAX' then sv1 = 'ERROR'
+        iv1 = llcoredecl..signal_code(sv1)
+        if iv1 >= 2 & iv1 <= 31 then do
+          iv2 = (_depth - 1) * 31 + iv1
+          _pol_mode[iv2] = 3; _pol_owner[iv2] = 0; _pol_arm[iv2] = 0; _pol_slot[iv2] = 0; _pol_mark[iv2] = 0
+        end
         return ans
       end
       when 'signalt' then do
         sv1 = read_raw_str(t1,in_idx,request)
         iv1 = read_raw_int(t2,in_idx,request)
-        if iv1 <> 0 then return raise_fail(sv1,sv1,request.origin())
+        if iv1 <> 0 then do
+          iv2 = llcoredecl..signal_code(sv1)
+          if iv2 <= 0 | sv1 \== llcoredecl..signal_name(iv2) then do
+            return raise_inst_error('INVALID_SIGNAL_CODE',13,'Invalid SIGNAL name',request.origin())
+          end
+          return raise_signal_full(sv1,sv1,0,request.origin())
+        end
         return ans
       end
       when 'signal' then do
         sv1 = read_raw_str(t1,in_idx,request)
         sv2 = ''
+        c2 = 0
         if cnt >= 2 then do
           if left(t2,2) == '%s' | left(t2,2) == '%e' then do
             c2 = deref_cid(resolve_term_cid(t2))
-            if _c_acnt[c2] >= 2 then sv2 = _c_sval[attr_cid(c2,2)]
-            else sv2 = _c_sval[c2]
+            sv2 = _c_sval[c2]
+            if sv2 == '' & _c_acnt[c2] >= 2 then sv2 = _c_sval[attr_cid(c2,2)]
           end
           else sv2 = read_raw_str(t2,in_idx,request)
         end
-        return raise_fail(sv1,sv2,request.origin())
+        iv1 = llcoredecl..signal_code(sv1)
+        if iv1 <= 0 | sv1 \== llcoredecl..signal_name(iv1) then do
+          return raise_inst_error('INVALID_SIGNAL_CODE',13,'Invalid SIGNAL name',request.origin())
+        end
+        return raise_signal_full(sv1,sv2,c2,request.origin())
       end
       otherwise return raise_fail('UNKNOWN_INSTRUCTION','Unsupported Level G raw instruction ' || mnem,request.origin())
     end
@@ -2192,6 +2780,49 @@ runtime_state: class
       call ans.add(encode_int(_c_ival[attr_cid(c,3)]))
       return ans
     end
+    if tgt_id = -900004 then do
+      c = deref_cid(resolve_term_cid(iru.part(first)))
+      call ans.add(encode_text(_c_sval[attr_cid(c,4)]))
+      return ans
+    end
+    if tgt_id = -900005 then do
+      c = deref_cid(resolve_term_cid(iru.part(first)))
+      call ans.add(encode_int(_c_ival[attr_cid(c,5)]))
+      return ans
+    end
+    if tgt_id = -900006 then do
+      c = deref_cid(resolve_term_cid(iru.part(first)))
+      call ans.add(encode_int(_c_ival[attr_cid(c,6)]))
+      return ans
+    end
+    if tgt_id = -900007 then do
+      c = deref_cid(resolve_term_cid(iru.part(first)))
+      call ans.add(encode_text(_c_sval[attr_cid(c,7)]))
+      return ans
+    end
+    if tgt_id = -900008 | tgt_id = -900009 then do
+      call ans.add(encode_int(0))
+      return ans
+    end
+    if tgt_id = -900010 then do
+      c = deref_cid(resolve_term_cid(iru.part(first)))
+      if _c_type[c] == 'runtime_signal' & _c_acnt[c] >= 8 then do
+        if \_c_uninit[attr_cid(c,8)] then do
+          call ans.add(cell_to_value(attr_cid(c,8),8))
+          return ans
+        end
+      end
+      else if norm_class_type(_c_type[c]) == '.rxfnsb..standard_signal' & _c_acnt[c] >= 3 then do
+        if \_c_uninit[attr_cid(c,3)] then do
+          call ans.add(cell_to_value(attr_cid(c,3),8))
+          return ans
+        end
+      end
+      tmpc = alloc_cell(_frame_serial[_depth])
+      call set_cell_objuninit(tmpc,'object')
+      call ans.add(encode_obj_cid(tmpc))
+      return ans
+    end
     if tgt_id >= 0 then return raise_fail('FUNCTION_NOT_FOUND','Unbound virtual method target ' || tgt_id,request.origin())
     tgt_id = -tgt_id
     do k = 1 to cnt
@@ -2224,10 +2855,94 @@ runtime_state: class
     call inv.discard()
     return ans
 
+  execute_factory_call: method = .llirexecute..outcome
+    arg desc = .string, out_cat = .int, site = .int, request = .llirexecute..request
+    u = dereference _front
+    pipe1 = pos('|',desc); pipe2 = pos('|',desc,pipe1 + 1)
+    sel = ''; iface = ''; fname = '*'
+    dpos = .int; edge = .int; ccls = .string; fp = .int; mp = .int
+    best_fp = 0; best_score = 0; tied = 0; score = .int
+    mout = .llirexecute..outcome
+    if pipe1 <= 0 | pipe2 <= pipe1 then return raise_fail('INVALID_ARGUMENTS','Malformed interface factory descriptor ' || desc,request.origin())
+    sel = substr(desc,pipe1 + 1,pipe2 - pipe1 - 1)
+    dpos = pos('..',sel)
+    if dpos > 0 then do
+      iface = '.' || changestr('.',left(sel,dpos - 1),'..')
+      fname = substr(sel,dpos + 2)
+    end
+    else iface = '.' || changestr('.',sel,'..')
+    edge = u.first_candidate(iface)
+    do while edge > 0
+      ccls = u.candidate_class(edge)
+      fp = u.resolve(fname,ccls)
+      if fp > 0 then if \u.abstract(fp) then do
+        mp = u.match_proc(ccls,fname)
+        score = 1
+        if mp > 0 then do
+          mout = execute_external_call(u.symbol(mp),3,site,request)
+          if mout.status() \== 'normal' then return mout
+          score = decode_int(mout.at(1))
+        end
+        if score > best_score then do
+          best_score = score; best_fp = fp; tied = 0
+        end
+        else if score > 0 & score = best_score then tied = 1
+      end
+      edge = u.next_candidate(edge)
+    end
+    if best_fp <= 0 | best_score <= 0 then return raise_fail('FUNCTION_NOT_FOUND','No matching implementation for interface factory ' || sel,request.origin())
+    if tied then return raise_fail('FUNCTION_NOT_FOUND','Ambiguous interface factory implementation for ' || sel,request.origin())
+    return execute_external_call(u.symbol(best_fp),out_cat,site,request)
+
+  populate_signal_cell: method = .void
+    arg c = .int, sname = .string, sc = .int, smsg = .string, pl_cid = .int, orig_in = .int
+    obs = .lldynamicobserve..prepared; graph = .llir..module; map = .llsrcmap..prepared
+    opv = .llir..opview; org = .llir..origin; loc = .llsrcmap..location
+    f = _default_file; ln = 0; col = 0; txt = ''; op_id = 0; orig_id = orig_in
+    if orig_id <= 0 & _unhandled_origin > 0 then orig_id = _unhandled_origin
+    _unhandled_origin = 0
+    if _has_obs & orig_id > 0 then do
+      obs = dereference _obs
+      op_id = obs.opForOrigin(orig_id)
+      if op_id > 0 then do
+        if _has_map then do
+          graph = dereference _graph; map = dereference _map
+          opv = graph.operation(op_id); org = opv.origin()
+          loc = map.location(org.first(),org.last())
+          if loc.valid() then do
+            f = loc.filename(); ln = loc.line(); col = loc.column()
+            if loc.hastext() then txt = loc.text()
+          end
+        end
+        if ln <= 0 then do
+          f = obs.filename(op_id); ln = obs.line(op_id); col = obs.column(op_id); txt = obs.text(op_id)
+        end
+      end
+    end
+    call set_cell_objinit(c,'runtime_signal')
+    call resize_cell_attrs(c,8)
+    call set_cell_str(attr_cid(c,1),upper(sname))
+    call set_cell_str(attr_cid(c,2),smsg)
+    call set_cell_int(attr_cid(c,3),sc)
+    call set_cell_str(attr_cid(c,4),f)
+    call set_cell_int(attr_cid(c,5),ln)
+    call set_cell_int(attr_cid(c,6),col)
+    call set_cell_str(attr_cid(c,7),txt)
+    if pl_cid > 0 & \_c_uninit[pl_cid] & _c_kind[pl_cid] \== '' then call copy_cid(attr_cid(c,8),pl_cid)
+    else call set_cell_objuninit(attr_cid(c,8),'object')
+    return
+
+  populate_caught_signal: method = .void
+    arg c = .int, flt = .llirexecute..outcome
+    uname = upper(flt.code()); sc = llcoredecl..signal_code(uname)
+    call populate_signal_cell(c,uname,sc,flt.message(),0,flt.origin())
+    return
+
   dispatch: method = .llirexecute..outcome
     arg request = .llirexecute..request
     iru = dereference _ir
     opview = request.operation()
+    _cur_op_id = opview.id()
     site_bits = opview.attribute('site')
     site = <at..i64>(0) site_bits
     form = iru.dynform(site)
@@ -2257,38 +2972,84 @@ runtime_state: class
       end
       when 'sigpusharm' then do
         first = iru.sitefirst(site); cnt = iru.sitecount(site)
-        prob_s = 0; mask_s = 'OTHER'
+        prob_s = 0; mask_s = 'ANY'
         do k = 1 to cnt
           term = iru.part(first + k - 1)
           if left(term,2) == '%s' then prob_s = substr(term,3) as .int
           else if left(term,1) == '"' | left(term,1) == "'" then mask_s = upper(unquote_rxas(term))
         end
-        k = _frame_sig_top[_depth] + 1
-        _frame_sig_top[_depth] = k
-        _sig_arm[k] = iru.dynindex(site)
-        _sig_slot[k] = prob_s
-        _sig_mask[k] = mask_s
+        if mask_s == 'SYNTAX' then mask_s = 'ERROR'
+        s = iru.dynindex(site)
+        if mask_s == 'ANY' then do
+          do k = 2 to 30
+            c = (_depth - 1) * 31 + k
+            _pol_mode[c] = 4
+            _pol_owner[c] = _depth
+            _pol_arm[c] = s
+            _pol_slot[c] = prob_s
+            _pol_mark[c] = _frame_save_top[_depth]
+          end
+        end
+        else do
+          k = llcoredecl..signal_code(mask_s)
+          if k >= 2 & k <= 30 then do
+            c = (_depth - 1) * 31 + k
+            _pol_mode[c] = 4
+            _pol_owner[c] = _depth
+            _pol_arm[c] = s
+            _pol_slot[c] = prob_s
+            _pol_mark[c] = _frame_save_top[_depth]
+          end
+        end
         return ans
       end
       when 'sigdispatch' then do
         if \request.hasfault() then return raise_fail('ERROR','Missing fault in signal router',request.origin())
         flt = request.fault()
-        do k = _frame_sig_top[_depth] to _frame_sig_base[_depth] + 1 by -1
-          mask_s = _sig_mask[k]
-          if mask_s == 'OTHER' | mask_s == 'ANY' | upper(flt.code()) == mask_s then do
-            prob_s = _sig_slot[k]
+        mask_s = flt.code()
+        if mask_s == '__VM_INST_ERROR__' | mask_s == '__VM_SILENT_HALT__' | mask_s == '__VM_FORCE_HALT__' then do
+          return .llirexecute..outcome('failure',mask_s,flt.message(),flt.payload(),0)
+        end
+        if _pend_br_depth > 0 then do
+          if _depth > _pend_br_depth then do
+            return .llirexecute..outcome('failure',mask_s,flt.message(),flt.payload(),0)
+          end
+          if _depth = _pend_br_depth then do
+            if \unwind_sig_policy_to(_pend_br_mark) then do
+              return raise_inst_error('RXBIN_CORRUPTION',17,'Invalid signal save marker',0)
+            end
+            prob_s = _pend_br_slot
+            s = _pend_br_arm
+            _pend_br_depth = 0
             if prob_s > 0 then do
               c = deref_cid(slot_cid(prob_s))
-              call set_cell_objinit(c,'runtime_signal')
-              call resize_cell_attrs(c,3)
-              call set_cell_str(attr_cid(c,1),upper(flt.code()))
-              call set_cell_str(attr_cid(c,2),flt.message())
-              call set_cell_int(attr_cid(c,3),llggraph..signal_code(flt.code()))
+              call populate_signal_cell(c,_pend_sig_name,_pend_sig_code,_pend_sig_msg,_pend_sig_pl,_pend_sig_orig)
             end
-            call ans.add(encode_int(_sig_arm[k]))
+            else _unhandled_origin = 0
+            _pend_sig_pl = 0; _pend_sig_orig = 0
+            call ans.add(encode_int(s))
             return ans
           end
         end
+        /* Fallback for faults originated directly inside llirexecute (e.g. non-handler runtime fault). */
+        k = llcoredecl..signal_code(upper(mask_s))
+        if k >= 2 & k <= 30 then do
+          c = (_depth - 1) * 31 + k
+          if _pol_mode[c] = 4 & _pol_owner[c] = _depth then do
+            if \unwind_sig_policy_to(_pol_mark[c]) then do
+              return raise_inst_error('RXBIN_CORRUPTION',17,'Invalid signal save marker',0)
+            end
+            prob_s = _pol_slot[c]
+            s = _pol_arm[c]
+            if prob_s > 0 then do
+              tmpc = deref_cid(slot_cid(prob_s))
+              call populate_caught_signal(tmpc,flt)
+            end
+            call ans.add(encode_int(s))
+            return ans
+          end
+        end
+        if flt.origin() > 0 & _unhandled_origin = 0 then _unhandled_origin = flt.origin()
         return .llirexecute..outcome('failure',flt.code(),flt.message(),flt.payload(),0)
       end
       when 'truth' then do
@@ -2327,12 +3088,17 @@ runtime_state: class
         _pending = pc; _has_pending = 1
         return ans
       end
-      when 'op' then return execute_op(mnem,out_cat,request)
-      when 'raw' then return execute_raw(mnem,out_cat,site,request)
-      when 'direct', 'counted' then return execute_external_call(mnem,out_cat,site,request)
-      when 'indirect' then return execute_indirect_call(site,out_cat,request)
-      otherwise return raise_fail('NOT_IMPLEMENTED','Unsupported dynamic call form ' || form,request.origin())
+      when 'op' then flt = execute_op(mnem,out_cat,request)
+      when 'raw' then flt = execute_raw(mnem,out_cat,site,request)
+      when 'direct', 'counted' then flt = execute_external_call(mnem,out_cat,site,request)
+      when 'factory' then flt = execute_factory_call(mnem,out_cat,site,request)
+      when 'indirect' then flt = execute_indirect_call(site,out_cat,request)
+      otherwise flt = raise_fail('NOT_IMPLEMENTED','Unsupported dynamic call form ' || form,request.origin())
     end
+    if flt.status() == 'normal' & opview.results() = 1 & flt.size() = 0 then do
+      call flt.add(default_value_for_cat(out_cat))
+    end
+    return flt
 
 /* Lightweight 1-reference llirexecute..handler & lifecycle adapter. */
 runtime_service: class implements .llirexecute..handler .llirexecute..lifecycle
@@ -2442,8 +3208,42 @@ format_warnings: procedure = .string
   end
   return out
 
+format_terminal_diag: procedure = .string
+  arg filename = .string, code_in = .string, msg_in = .string, orig_id = .int, obs_ref = reference .lldynamicobserve..prepared, hasmap = .int, map_ref = reference .llsrcmap..prepared, graph_ref = reference .llir..module
+  obs = dereference obs_ref; graph = dereference graph_ref; map = .llsrcmap..prepared
+  code = code_in; msg = msg_in
+  f = filename; ln = 0; col = 0; txt = ''; op_id = 0; out = .string
+  opv = .llir..opview; org = .llir..origin; loc = .llsrcmap..location
+  if code == '' then code = 'LL_G_RUNTIME'
+  if msg == '' then msg = code
+  if orig_id > 0 then do
+    op_id = obs.opForOrigin(orig_id)
+    if op_id > 0 then do
+      if hasmap then do
+        map = dereference map_ref
+        opv = graph.operation(op_id); org = opv.origin()
+        loc = map.location(org.first(),org.last())
+        if loc.valid() then do
+          f = loc.filename(); ln = loc.line(); col = loc.column()
+          if loc.hastext() then txt = loc.text()
+        end
+      end
+      if ln <= 0 then do
+        f = obs.filename(op_id); ln = obs.line(op_id); col = obs.column(op_id); txt = obs.text(op_id)
+      end
+    end
+  end
+  if f == '' then f = filename
+  if ln > 0 then do
+    if col > 0 then out = f || ':' || ln || ':' || col || ': ' || code || ': ' || msg
+    else out = f || ':' || ln || ': ' || code || ': ' || msg
+    if strip(txt) \== '' then out = out || '0a'x || '  ' || strip(txt)
+    return out
+  end
+  return f || ': ' || code || ': ' || msg
+
 format_runtime_diag: procedure = .string
-  arg filename = .string, res = .llirexecute..result, obs_ref = reference .lldynamicobserve..prepared, hasmap = .int, map_ref = reference .llsrcmap..prepared, graph_ref = reference .llir..module
+  arg filename = .string, res = .llirexecute..result, obs_ref = reference .lldynamicobserve..prepared, hasmap = .int, map_ref = reference .llsrcmap..prepared, graph_ref = reference .llir..module, fallback_orig = 0
   obs = dereference obs_ref; graph = dereference graph_ref; map = .llsrcmap..prepared
   op_id = res.operation(); orig_id = res.origin()
   code = res.code(); msg = res.message()
@@ -2451,6 +3251,10 @@ format_runtime_diag: procedure = .string
   opv = .llir..opview; org = .llir..origin; loc = .llsrcmap..location
   if code == '' then code = 'LL_G_RUNTIME'
   if msg == '' then msg = code
+  if fallback_orig > 0 then do
+    orig_id = fallback_orig
+    op_id = 0
+  end
   if op_id > 0 then do
     if hasmap then do
       map = dereference map_ref
@@ -2466,7 +3270,21 @@ format_runtime_diag: procedure = .string
     end
   end
   else if orig_id > 0 then do
-    ln = obs.lineOrigin(orig_id)
+    op_id = obs.opForOrigin(orig_id)
+    if op_id > 0 then do
+      if hasmap then do
+        map = dereference map_ref
+        opv = graph.operation(op_id); org = opv.origin()
+        loc = map.location(org.first(),org.last())
+        if loc.valid() then do
+          f = loc.filename(); ln = loc.line(); col = loc.column()
+          if loc.hastext() then txt = loc.text()
+        end
+      end
+      if ln <= 0 then do
+        f = obs.filename(op_id); ln = obs.line(op_id); col = obs.column(op_id); txt = obs.text(op_id)
+      end
+    end
   end
   if f == '' then f = filename
   if ln > 0 then do
@@ -2493,7 +3311,7 @@ runsource: procedure = .llgdynamic..outcome
   plan = .llirexecute..plan; sess = .llirexecute..session
   entry_fn = 0; init_fns = .int[]; f = .int; fname = .string; fkind = .string
   arg_vals = .object[]; arg_pres = .int[]; fn_view = .llir..function
-  res = .llirexecute..result; exit_rc = 0; rval = .llirexecute..value; diag = ''
+  res = .llirexecute..result; exit_rc = 0; rval = .llirexecute..value; diag = ''; extra = ''
 
   if fuel < 1 | frames < 1 | values < 1 | bytes < 4096 then do
     return .outcome('limit',1,filename || ': LL_RESOURCE_LIMIT: dynamic execution budgets must be positive','')
@@ -2514,7 +3332,8 @@ runsource: procedure = .llgdynamic..outcome
     hasmap = map.active()
   end
 
-  front = .llgfront..unit(cleansource,artifacts,filename,workbudget,512,bytes,sourceroots,primaryfile,0,'',1,noexits)
+  if \noexits then extra = '?rxfnsb'
+  front = .llgfront..unit(cleansource,artifacts,filename,workbudget,512,bytes,sourceroots,primaryfile,0,extra,1,noexits)
   if front.status() <> 0 then do
     diag = format_compile_diag(front.sourcebytes(),filename,front.error(),front.offset(),hasmap,reference map)
     call src_res.close()
@@ -2565,6 +3384,20 @@ runsource: procedure = .llgdynamic..outcome
     call src_res.close()
     return .outcome('compile_error',1,diag,warns)
   end
+  do i = 1 to ir.sites()
+    if ir.siteform(i) == '' then iterate
+    do k = ir.sitefirst(i) to ir.sitefirst(i) + ir.sitecount(i) - 1
+      fname = ir.part(k)
+      if left(fname,1) == 'g' & datatype(substr(fname,2),'W') then do
+        ok = (substr(fname,2) as .int) + 1
+        if front.globalexternal(ok) then do
+          diag = filename || ': LL_G_DYNAMIC: #DYNAMIC_EXTERNAL_GLOBAL_UNSUPPORTED: direct external global access (' || front.globalname(ok) || ') requires AOT linking'
+          call src_res.close()
+          return .outcome('rejected',1,diag,warns)
+        end
+      end
+    end
+  end
 
   graph_ref = ir.module()
   graph = dereference graph_ref
@@ -2600,6 +3433,7 @@ runsource: procedure = .llgdynamic..outcome
   call registry.type('g.object',.llirexecute..encodedtype(.llir..intcodec()) as .object)
 
   state = .runtime_state(reference front,reference ir,reference ledger,artifacts,cliargs)
+  call state.set_observer(reference obs,graph_ref,filename,hasmap,reference map)
   svc = .runtime_service(reference state)
   call registry.handler('g.runtime',svc as .object)
   call registry.lifecycle('g.runtime')
@@ -2622,16 +3456,19 @@ runsource: procedure = .llgdynamic..outcome
     end
   end
   if registry.error() \== '' then do
+    call state.final_cleanup()
     call src_res.close()
     return .outcome('rejected',1,filename || ': ' || registry.error(),warns)
   end
 
   plan = .llirexecute..plan(graph_ref,registry,workbudget,bytes,manifest)
   if \plan.valid() then do
+    call state.final_cleanup()
     call src_res.close()
     if plan.status() == 'limit' then return .outcome('limit',1,filename || ': ' || plan.message(),warns)
     return .outcome('rejected',1,filename || ': ' || plan.message(),warns)
   end
+  call state.set_plan(reference plan,fuel,frames,values,bytes)
 
   do f = 1 to ir.fncount()
     fkind = ir.fnkind(f)
@@ -2647,22 +3484,42 @@ runsource: procedure = .llgdynamic..outcome
     end
   end
   if entry_fn = 0 then do
+    call state.final_cleanup()
     call src_res.close()
     return .outcome('done',0,'',warns)
   end
 
   do i = 1 to init_fns[0]
+    call state.reset_terminal()
     assembler setattrs arg_vals,0; assembler setattrs arg_pres,0
     sess = .llirexecute..session(plan,fuel,frames,values,bytes)
     res = sess.start(init_fns[i],arg_vals,arg_pres)
     if res.status() \== 'done' then do
-      diag = format_runtime_diag(filename,res,reference obs,hasmap,reference map,graph_ref)
+      call state.final_cleanup()
+      if state.terminal_kind() == 'silent_halt' then do
+        call src_res.close()
+        return .outcome('done',0,'',warns,res.steps(),res.usedbytes())
+      end
+      if state.terminal_kind() == 'limit' then do
+        diag = format_terminal_diag(filename,state.terminal_code(),state.terminal_msg(),state.terminal_origin(),reference obs,hasmap,reference map,graph_ref)
+        call src_res.close()
+        return .outcome('limit',1,diag,warns,res.steps(),res.usedbytes())
+      end
+      if state.terminal_kind() == 'inst_error' | state.terminal_kind() == 'force_halt' then do
+        diag = format_terminal_diag(filename,state.terminal_code(),state.terminal_msg(),state.terminal_origin(),reference obs,hasmap,reference map,graph_ref)
+        exit_rc = state.terminal_num()
+        if exit_rc <= 0 then exit_rc = 1
+        call src_res.close()
+        return .outcome('runtime_error',exit_rc,diag,warns,res.steps(),res.usedbytes())
+      end
+      diag = format_runtime_diag(filename,res,reference obs,hasmap,reference map,graph_ref,state.unhandled_origin())
       call src_res.close()
       if res.status() == 'limit' then return .outcome('limit',1,diag,warns,res.steps(),res.usedbytes())
       return .outcome('runtime_error',1,diag,warns,res.steps(),res.usedbytes())
     end
   end
 
+  call state.reset_terminal()
   assembler setattrs arg_vals,0; assembler setattrs arg_pres,0
   fn_view = plan.function(entry_fn)
   if fn_view.arguments() >= 1 then do
@@ -2682,8 +3539,12 @@ runsource: procedure = .llgdynamic..outcome
 
   sess = .llirexecute..session(plan,fuel,frames,values,bytes)
   res = sess.start(entry_fn,arg_vals,arg_pres)
+  call state.final_cleanup()
   call src_res.close()
 
+  if state.terminal_kind() == 'silent_halt' then do
+    return .outcome('done',0,'',warns,res.steps(),res.usedbytes())
+  end
   if res.status() == 'transferred' & res.code() == 'EXIT' then do
     exit_rc = 0
     if datatype(res.message(),'W') then exit_rc = res.message() as .int
@@ -2698,6 +3559,19 @@ runsource: procedure = .llgdynamic..outcome
     return .outcome('done',exit_rc,'',warns,res.steps(),res.usedbytes())
   end
 
-  diag = format_runtime_diag(filename,res,reference obs,hasmap,reference map,graph_ref)
+  if state.terminal_kind() == 'limit' then do
+    diag = format_terminal_diag(filename,state.terminal_code(),state.terminal_msg(),state.terminal_origin(),reference obs,hasmap,reference map,graph_ref)
+    return .outcome('limit',1,diag,warns,res.steps(),res.usedbytes())
+  end
+  if state.terminal_kind() == 'inst_error' | state.terminal_kind() == 'force_halt' then do
+    diag = format_terminal_diag(filename,state.terminal_code(),state.terminal_msg(),state.terminal_origin(),reference obs,hasmap,reference map,graph_ref)
+    exit_rc = state.terminal_num()
+    if exit_rc <= 0 then exit_rc = 1
+    return .outcome('runtime_error',exit_rc,diag,warns,res.steps(),res.usedbytes())
+  end
+
+  diag = format_runtime_diag(filename,res,reference obs,hasmap,reference map,graph_ref,state.unhandled_origin())
   if res.status() == 'limit' then return .outcome('limit',1,diag,warns,res.steps(),res.usedbytes())
-  return .outcome('runtime_error',1,diag,warns,res.steps(),res.usedbytes())
+  exit_rc = llcoredecl..signal_code(res.code())
+  if exit_rc <= 0 then exit_rc = 1
+  return .outcome('runtime_error',exit_rc,diag,warns,res.steps(),res.usedbytes())

@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Shared scalar codecs and checked declaration helpers. */
 options levelb
-namespace llscalar expose intadd inttext textcodec floatcodec decimalcodec scalarfold declare
+namespace llscalar expose intadd inttext textcodec floatcodec decimalcodec scalarfold declare is_arith_op promote_binary_arith promote_unary_arith select_arith_code loop_arith_type
 import rxfnsb
 import llir
 
@@ -183,3 +183,74 @@ decimalcodec: class implements .llir..typecodec
   format: method = .string
     arg bytes = .binary
     return bytes as .string
+
+/** Classify binary arithmetic operators shared across Level B and Level G.
+ * @param op normalized operator spelling
+ * @return 1 for binary arithmetic operators, 0 otherwise
+ */
+is_arith_op: procedure = .int
+  arg op = .string
+  return op == '+' | op == '-' | op == '*' | op == '/' | op == '%' | op == '//' | op == '**' | op == '<idiv>' | op == '<mod>' | op == '<rem>'
+
+/** Compute the promoted evaluation type for binary arithmetic in Level B and Level G.
+ * Decimal dominates float/string, and float/string (plus '/' under numeric_classic)
+ * promote to .float ahead of .int/.boolean.
+ * @param op normalized operator spelling
+ * @param l canonical left operand type
+ * @param r canonical right operand type
+ * @param classic 1 when options numeric_classic is active, 0 otherwise
+ * @return promoted scalar type (.decimal, .float, or .int)
+ */
+promote_binary_arith: procedure = .string
+  arg op = .string, l = .string, r = .string, classic = 0
+  if l == '.decimal' | r == '.decimal' then return '.decimal'
+  if l == '.float' | r == '.float' | l == '.string' | r == '.string' | (op == '/' & classic <> 0) then return '.float'
+  return '.int'
+
+/** Compute the promoted evaluation type for unary '+' and '-' in Level B and Level G.
+ * @param vt canonical operand type
+ * @return promoted scalar type (.decimal, .float, or .int)
+ */
+promote_unary_arith: procedure = .string
+  arg vt = .string
+  if vt == '.decimal' then return '.decimal'
+  if vt == '.float' | vt == '.string' then return '.float'
+  return '.int'
+
+/** Map a shared binary arithmetic operator to its LLIR/RXAS stem after promotion.
+ * @param op normalized operator spelling
+ * @param promoted_type promoted scalar type (.decimal, .float, or .int)
+ * @param classic 1 when options numeric_classic is active, 0 otherwise
+ * @return instruction stem (add, sub, mult, div, idiv, mod, pow) or ''
+ */
+select_arith_code: procedure = .string
+  arg op = .string, promoted_type = .string, classic = 0
+  select
+    when op == '+' then return 'add'
+    when op == '-' then return 'sub'
+    when op == '*' then return 'mult'
+    when op == '/' then return 'div'
+    when op == '**' then return 'pow'
+    when op == '<idiv>' | (op == '%' & classic <> 0) then do
+      if promoted_type == '.int' then return 'div'
+      return 'idiv'
+    end
+    when op == '%' | op == '//' | op == '<mod>' | op == '<rem>' then return 'mod'
+    otherwise nop
+  end
+  return ''
+
+/** Select the counted-DO arithmetic domain for a loop control variable type.
+ * @param t declared or inferred initializer type
+ * @param floats_decimal 1 when options floats_decimal is active, 0 otherwise
+ * @return .decimal, .float, or .int
+ */
+loop_arith_type: procedure = .string
+  arg t = .string, floats_decimal = 0
+  if t == '.decimal' then return '.decimal'
+  if t == '.float' then return '.float'
+  if t == '.string' then do
+    if floats_decimal <> 0 then return '.decimal'
+    return '.float'
+  end
+  return '.int'

@@ -6,6 +6,8 @@ options levelb
 namespace llgbody expose builder
 import rxfnsb
 import lllimits
+import llcoredecl
+import llscalar
 import llgfront
 import llggraph
 import llgparse
@@ -254,18 +256,15 @@ builder: class
 
   expirescope: method = .void
     arg scopeid = .int
-    vp = .int; vt = .string
+    vp = .int
     if scopeid <= 1 then return
     ir = dereference _draft
     if \ir.alive() then return
     n = _introduced[scopeid]
     do while n > 0
       vp = _varplace[n]
-      if vp > 0 then if _cell[vp] > 0 then do
-        vt = _type[vp]
-        if _reftaken[vp] > 0 | \simple(vt) | vt == '.binary' then do
-          call ir.raw('refexpire','%s' || _cell[vp])
-        end
+      if vp > 0 then if _cell[vp] > 0 & _reftaken[vp] > 0 then do
+        call ir.raw('refexpire','%s' || _cell[vp])
       end
       n = _prev[n]
     end
@@ -336,6 +335,7 @@ builder: class
     end
     global = u.globalid(_proc,name)
     if global >= 0 then return place(u.globaltype(_proc,name),0,'g' || global)
+    if u.ambiguous_global(name) then return fail('LL_COMPILER_BIND: ambiguous global ' || name,_pos-1)
     return 0
 
   dtype: method = .string
@@ -378,6 +378,7 @@ builder: class
     if _attrid[id] > 0 & u.attrviewbyid(_attrid[id]) = 2 then do
       return fail('TYPE: register flag view cannot be aliased')
     end
+    if _rootplace[id] > 0 then if _varscope[_rootplace[id]] > 1 then _reftaken[_rootplace[id]] = 1
     if _cell[id] > 0 then return _cell[id]
     if _key[id] == '' & left(_base[id],2) == '%s' then return substr(_base[id],3) as .int
     s = temp(_type[id])
@@ -403,6 +404,7 @@ builder: class
       owner = _propowner[id]
       if _propkey[id] < 0 then return fail('TYPE: default property assignment cannot be read')
       pget = u.resolve('get',owner)
+      if pget = 0 & u.error() \== '' then return fail(u.error(),_pos-1)
       if pget = 0 | u.argc(pget) < 1 then return fail('CALL: #INVALID_PUBLIC_ATTRIBUTE: unknown routine ' || owner || '.get')
       slots[1] = _propslot[id]; vals[1] = 0; opts[1] = 0
       slots[2] = 0; vals[2] = convert(_propkey[id],u.ptype(pget,1)); opts[2] = u.optional(pget,1)
@@ -451,6 +453,7 @@ builder: class
     if _propowner[id] \== '' then do
       owner = _propowner[id]
       pset = u.resolve('set',owner)
+      if pset = 0 & u.error() \== '' then do; call fail(u.error(),_pos-1); return; end
       if pset = 0 | u.argc(pset) < 2 then do; call fail('CALL: #INVALID_PUBLIC_ATTRIBUTE: unknown routine ' || owner || '.set'); return; end
       v = convert(source,u.ptype(pset,2))
       if _error \== '' then return
@@ -577,6 +580,7 @@ builder: class
     if t == '.string' | t == '.binary' then return ir.literal(t,'')
     if t == '.float' | t == '.decimal' then return ir.literal(t,'0.0')
     if t == '.int' | t == '.boolean' then return ir.literal(t,'0')
+    if u.ambiguous_type(t) then return fail('LL_COMPILER_BIND: ambiguous type ' || t,_pos-1)
     if t == '.void' | \u.known(t) then return fail('TYPE: unknown value type ' || t,_pos-1)
     if left(t,10) == 'reference ' then return ir.emit('null',t,'%out')
     if u.isarray(t) then do
@@ -621,9 +625,13 @@ builder: class
     if owner == '' & _owner \== '' then do
       id = u.resolve(name,_owner)
       if id > 0 then do; owner = _owner; receiver = _receiver; end
+      else if u.error() \== '' then return fail(u.error(),_pos-1)
     end
     if id = 0 then id = u.resolve(name,owner)
-    if id = 0 then return fail('CALL: unknown routine ' || owner || name)
+    if id = 0 then do
+      if u.error() \== '' then return fail(u.error(),_pos-1)
+      return fail('CALL: unknown routine ' || owner || name)
+    end
     if u.role(id) == 'initialiser' then return fail('CALL: initialiser cannot be called')
     if u.istask(id) & u.role(id) \== 'factory' & \(id = _proc & u.istask(_proc)) then do
       if u.abstract(id) then return fail('TASK: #TASK_DYNAMIC_TARGET: cannot invoke task method through an interface')
@@ -737,7 +745,7 @@ builder: class
       when op == '|' | op == '&&' then return 1
       when op == '&' then return 2
       when op == '=' | op == '<>' | op == '\=' | op == '==' | op == '\==' | op == '<refsame>' | op == '<eq>' | op == 'is' then return 3
-      when op == '<' | op == '>' | op == '<=' | op == '>=' | op == '\<' | op == '\>' | op == '><' | op == '<<' | op == '>>' | op == '<<=' | op == '>>=' then return 3
+      when op == '<' | op == '>' | op == '<=' | op == '>=' | op == '\<' | op == '\>' | op == '\<<' | op == '\>>' | op == '><' | op == '<<' | op == '>>' | op == '<<=' | op == '>>=' then return 3
       when op == '||' then return 4
       when op == '<or>' | op == '<set>' then return 5
       when op == '<xor>' then return 6
@@ -798,10 +806,10 @@ builder: class
       when op == '<>' | op == '\=' | op == '\==' | op == '><' then rel = 'ne'
       when op == '>' | op == '>>' then rel = 'gt'
       when op == '<' | op == '<<' then rel = 'lt'
-      when op == '>=' | op == '>>=' | op == '\<' then rel = 'gte'
+      when op == '>=' | op == '>>=' | op == '\<' | op == '\<<' then rel = 'gte'
       otherwise rel = 'lte'
     end
-    strict = op == '==' | op == '\==' | left(op,2) == '<<' | left(op,2) == '>>'
+    strict = op == '==' | op == '\==' | left(op,2) == '<<' | left(op,2) == '>>' | op == '\<<' | op == '\>>'
     select
       when l == '.binary' | r == '.binary' then do
         if rel \== 'eq' & rel \== 'ne' then return fail('TYPE: binary comparison must test equality')
@@ -837,23 +845,11 @@ builder: class
     end
     if op == '&&' then return ir.op('ixor','.boolean',convert(a,'.boolean'),convert(b,'.boolean'))
     t = '.int'
-    if op == '+' | op == '-' | op == '*' | op == '/' | op == '%' | op == '//' | op == '**' | op == '<idiv>' | op == '<mod>' | op == '<rem>' then do
-      if l == '.decimal' | r == '.decimal' then t = '.decimal'
-      else if l == '.float' | r == '.float' | (op == '/' & _classic) then t = '.float'
-    end
+    if llscalar..is_arith_op(op) then t = llscalar..promote_binary_arith(op,l,r,_classic)
     a = convert(a,t); b = convert(b,t)
     if _error \== '' then return 0
-    select
-      when op == '+' then code = 'add'
-      when op == '-' then code = 'sub'
-      when op == '*' then code = 'mult'
-      when op == '/' then code = 'div'
-      when op == '**' then code = 'pow'
-      when op == '<idiv>' | (op == '%' & _classic) then do
-        if t == '.int' then code = 'div'
-        else code = 'idiv'
-      end
-      when op == '%' | op == '//' | op == '<mod>' | op == '<rem>' then code = 'mod'
+    code = llscalar..select_arith_code(op,t,_classic)
+    if code == '' then select
       when op == '<set>' then code = 'or'
       when op == '<clear>' then do; code = 'and'; b = ir.op('inot','.int',b); end
       when op == '<has>' then do
@@ -1420,7 +1416,11 @@ builder: class
       if op == 'as' | op == 'is' then do
         t = read_inline_type()
         if t == '' then do; call fail('TYPE: expected dotted type'); leave; end
-        if t == '.void' | \u.known(t) then do; call fail('TYPE: invalid type ' || t,_pos-1); leave; end
+        if t == '.void' | \u.known(t) then do
+          if u.ambiguous_type(t) then call fail('LL_COMPILER_BIND: ambiguous type ' || t,_pos-1)
+          else call fail('TYPE: invalid type ' || t,_pos-1)
+          leave
+        end
         if left(dtype(a),10) == 'reference ' then do; call fail('TYPE: references cannot be cast or tested',_pos-1); leave; end
         if op == 'as' then a = convert(a,t,1)
         else do
@@ -1896,6 +1896,7 @@ builder: class
       if name == '*' & \u.known(t) & pos('..',substr(rawt,2)) > 0 then do
         if u.resolve(substr(rawt,2)) > 0 then return invoke(substr(rawt,2),'',0,1)
       end
+      if u.ambiguous_type(t) then return fail('LL_COMPILER_BIND: ambiguous type ' || t,_pos-1)
       return invoke(name,t,0,1)
     end
     return initial(t)
@@ -1985,7 +1986,7 @@ builder: class
     if _pos >= _stop then return fail('SYNTAX: expression expected')
     t = .string; x = .int; v = .int; field = .string; memory = .int; offset = .int
     needle = .int; cmp = .int; ordinal = .string; literal = .int; lhstok = .int
-    vt = .string; ignored = .int; pend = .string; pi = .int; pval = .int
+    vt = .string; ut = .string; cv = .int; ignored = .int; pend = .string; pi = .int; pval = .int
     if _pre_active > 0 then do
       pend = _pre_end.get(_pos as .string)
       if pend \== '' then do
@@ -2004,7 +2005,7 @@ builder: class
       when op == 'task' then return task_target_expr(at)
       when op == 'arg' & (token() == '(' | token() == '[') then x = variadicarg()
       when op == '+' | op == '-' | op == '\' | op == '<not>' then do
-        if op == '-' & token() == '9223372036854775808' then do
+        if op == '-' & token() == '9223372036854775808' & priority(token(1)) < 11+_classic & token(1) \== '[' & \(left(token(1),1) == '.' & u.abuts(_pos+1)) then do
           _pos = _pos+1
           return numbervalue('-9223372036854775808')
         end
@@ -2012,8 +2013,12 @@ builder: class
         if _error \== '' then return 0
         if op == '\' then return ir.op('not','.boolean',convert(v,'.boolean'))
         if op == '<not>' then return ir.op('inot','.int',convert(v,'.int'))
-        if op == '+' then return readvalue(v)
-        return combine('-',initial(dtype(v)),readvalue(v))
+        ut = llscalar..promote_unary_arith(dtype(v))
+        cv = convert(v,ut)
+        if _error \== '' then return 0
+        if op == '+' then return cv
+        if ut == '.float' then return ir.op('fmult','.float',cv,ir.literal('.float','-1.0'))
+        return combine('-',initial(ut),cv)
       end
       when op == 'reference' then do
         if left(token(),1) == '.' then do
@@ -2350,7 +2355,11 @@ builder: class
       if \dok then do; call fail('TYPE: invalid array bounds',at); return; end
       t = u.actualtype(token()) || '[' || cdims || ']'
       _pos = closepos+1
-      if \u.known(t) then do; call fail('TYPE: unknown array type ' || t,at); return; end
+      if \u.known(t) then do
+        if u.ambiguous_type(t) then call fail('LL_COMPILER_BIND: ambiguous type ' || t,at)
+        else call fail('TYPE: unknown array type ' || t,at)
+        return
+      end
       if dest = 0 then do
         dest = localcell(name,t,0,0,at,isshadow)
         call ir.raw('null',operand(dest))
@@ -3487,13 +3496,7 @@ builder: class
 
   looparithtype: method = .string
     arg t = .string
-    if t == '.decimal' then return '.decimal'
-    if t == '.float' then return '.float'
-    if t == '.string' then do
-      if _decimals then return '.decimal'
-      return '.float'
-    end
-    return '.int'
+    return llscalar..loop_arith_type(t,_decimals)
 
   repetition: method = .void
     arg start = .int, command = .string
@@ -3704,7 +3707,7 @@ builder: class
   savehandler: method = .void
     arg arm = .int, signalname = .string
     ir = dereference _draft
-    code = llggraph..signal_code(signalname)
+    code = llcoredecl..signal_code(signalname)
     if code = 0 then do; call fail('SIGNAL: #UNKNOWN_SIGNAL_NAME: unknown signal ' || signalname,arm); return; end
     if code = 1 | code = 31 then do; call fail('SIGNAL: #SIGNAL_CANNOT_BE_MASKED: signal ' || signalname || ' cannot be masked',arm); return; end
     _signals = _signals+1; _mask[_signals] = signalname; _arm[_signals] = arm
@@ -3726,7 +3729,7 @@ builder: class
       end
       _signalvar[arm] = slot
       if first = stop then do k = 2 to 30
-        call savehandler(arm,llggraph..signal_name(k))
+        call savehandler(arm,llcoredecl..signal_name(k))
       end
       else do k = first to stop-1
         if u.text(k) \== ',' then call savehandler(arm,signalidentity(u.text(k)))
@@ -3750,7 +3753,6 @@ builder: class
       call expirescope(bodyscope)
       if done > 0 then call ir.jump(done)
     end
-    call exitscope()
     active = _signals; _signals = saved
     arm = _handler[start]
     do while arm <> 0 & _error == ''
@@ -3758,7 +3760,6 @@ builder: class
       call ir.mark(_mark[arm])
       _links = body_links; _signals = active
       call cleanup(body_links,saved)
-      call expirescope(bodyscope)
       _signals = saved
       do m = all_end to all_start+1 by -1
         keep = 0
@@ -3778,58 +3779,121 @@ builder: class
       if ir.alive() then do
         call cleanup(base,saved)
         call expirescope(_active)
+        call expirescope(bodyscope)
         call ir.jump(done)
       end
       call exitscope()
       arm = _nextarm[arm]
     end
     _links = base
+    call exitscope()
     call expect('end')
     if done > 0 then call ir.mark(done)
     return
 
   raisesignal: method = .void
     ir = dereference _draft; u = dereference _unit
-    first = .int; last = .int; proc = .int; j = .int; sname = .string; sc = .int
+    first = .int; last = .int; proc = .int; j = .int; sname = .string; sc = .int; emitted = .int
+    htok = .int; argt = .string; rest = .string; thunksym = .string
     obj = .int; s = .int; msg = .int; code = .int; operands = .string; v = .int
+    litbody = .string; radix = .int; codeslot = .int; issyn = .int; synlbl = .int; joinlbl = .int
+    plfn = .int; plv = .int; carry = .int; msgfn = .int; msgv = .int
     vals = .int[]; slots = .int[]
     if take('on') then do
       first = _pos
       do while \boundary() & token() \== 'call'; _pos = _pos+1; end
       last = _pos-1
       if \expect('call') then return
+      htok = _pos
       proc = u.resolve(token()); _pos = _pos+1
-      if proc = 0 then do; call fail('SIGNAL: missing handler procedure'); return; end
+      if proc = 0 then do
+        if u.error() \== '' then call fail(u.error(),htok)
+        else call fail('SIGNAL: #SIGNAL_HANDLER_NOT_FOUND: unknown signal handler ' || u.raw(htok),htok)
+        return
+      end
+      argt = ''
+      if u.argc(proc) = 1 then argt = u.actualtype(u.ptype(proc,1))
+      rest = u.actualtype(u.result(proc))
+      if u.role(proc) \== 'procedure' | u.vararg(proc) | u.argc(proc) <> 1 | u.exposed(proc,1) | (argt \== '.rxfnsb..signal' & argt \== '.signal') | (rest \== '.rxfnsb..signalaction' & rest \== '.signalaction') then do
+        call fail('SIGNAL: #SIGNAL_HANDLER_BAD_SIGNATURE: bad signal handler signature ' || u.raw(htok),htok); return
+      end
+      thunksym = ir.register_sigtrap(u.symbol(proc))
+      emitted = 0
       do j = first to last
         if u.text(j) \== ',' then do
-          sname = signalidentity(u.text(j)); sc = llggraph..signal_code(sname)
+          sname = signalidentity(u.text(j)); sc = llcoredecl..signal_code(sname)
           if sc = 0 then do; call fail('SIGNAL: #UNKNOWN_SIGNAL_NAME: ' || sname,j); return; end
           if sc = 1 | sc = 31 then do; call fail('SIGNAL: #SIGNAL_CANNOT_BE_MASKED: ' || sname,j); return; end
-          call ir.raw('sigtrap',u.symbol(proc) || '(),"' || sname || '"')
+          call ir.raw('sigtrap',thunksym || '(),"' || sname || '"')
+          emitted = emitted + 1
         end
       end
+      if emitted = 0 then call fail('SIGNAL: expected signal name',first)
       return
     end
     if take('off') then do
       do until \take(',')
-        sname = signalidentity(token()); sc = llggraph..signal_code(sname)
+        sname = signalidentity(token()); sc = llcoredecl..signal_code(sname)
         if sc = 0 then do; call fail('SIGNAL: #UNKNOWN_SIGNAL_NAME: ' || sname,_pos); return; end
         if sc = 1 | sc = 31 then do; call fail('SIGNAL: #SIGNAL_CANNOT_BE_MASKED: ' || sname,_pos); return; end
-        call ir.raw('sigignore','"' || sname || '"'); _pos = _pos+1
+        call ir.raw(llcoredecl..signal_off_mnemonic(sname),'"' || sname || '"'); _pos = _pos+1
       end
       return
     end
-    sname = signalidentity(token())
-    if llggraph..signal_code(sname) = 0 then do
+    if (token() == '.signal' | token() == '.rxfnsb..signal') & token(1) == '(' & u.kind(_pos+2) == 'string' & (u.text(_pos+3) == ')' | u.text(_pos+3) == ',') then do
+      radix = literalparts(u.raw(_pos+2),litbody)
+      if _error \== '' then return
+      if radix then do
+        do
+          litbody = x2bin(litbody) as .string
+        on signal unicode_error
+          call fail('TYPE: invalid UTF-8 text literal',_pos+2); return
+        end
+      end
+      sname = signalidentity(strip(litbody)); sc = llcoredecl..signal_code(sname)
+      if sc = 0 then do; call fail('SIGNAL: #UNKNOWN_SIGNAL_NAME: ' || sname,_pos+2); return; end
+      if sc = 31 then do; call fail('SIGNAL: #SIGNAL_CANNOT_BE_RAISED: ' || sname,_pos+2); return; end
+      _pos = _pos+3
+      operands = '"' || sname || '"'
+      if take(',') then do
+        v = convert(expression(),'.string')
+        if _error \== '' then return
+        operands = operands || ',%v' || v
+      end
+      if \expect(')') then return
+      if _error == '' then call ir.raw('signal',operands)
+      return
+    end
+    sname = signalidentity(token()); sc = 0
+    if u.kind(_pos) == 'id' & \(token(1) == '(' & u.abuts(_pos+1)) & token(1) \== '[' & \(left(token(1),1) == '.' & u.abuts(_pos+1)) then do
+      sc = llcoredecl..signal_code(sname)
+    end
+    if sc = 0 then do
       obj = expression()
       if _error \== '' then return
       s = temp(dtype(obj)); call ir.store(s,readvalue(obj))
       msg = ir.emit('resolvemethod','.int','%out,%s' || s || ',"rxsig1|name|.string|"')
       vals[1] = 0; slots[1] = s
       code = ir.indirect(msg,'.string',vals,slots)
-      call ir.raw('signal','%v' || code || ',%s' || s)
+      codeslot = temp('.string'); call ir.store(codeslot,code)
+      issyn = ir.op('seq','.boolean',code,ir.literal('.string','SYNTAX'))
+      synlbl = ir.label(); joinlbl = ir.label()
+      call ir.branch(issyn,synlbl,joinlbl)
+      call ir.mark(synlbl)
+      call ir.store(codeslot,ir.literal('.string','ERROR'))
+      call ir.jump(joinlbl)
+      call ir.mark(joinlbl)
+      code = ir.read(codeslot)
+      plfn = ir.emit('resolvemethod','.int','%out,%s' || s || ',"rxsig1|payload|.object|"')
+      plv = ir.indirect(plfn,'.object',vals,slots)
+      carry = temp('.object'); call ir.store(carry,plv)
+      msgfn = ir.emit('resolvemethod','.int','%out,%s' || s || ',"rxsig1|message|.string|"')
+      msgv = ir.indirect(msgfn,'.string',vals,slots)
+      call ir.raw('scopy','%s' || carry || ',%v' || msgv)
+      call ir.raw('signal','%v' || code || ',%s' || carry)
       return
     end
+    if sc = 31 then do; call fail('SIGNAL: #SIGNAL_CANNOT_BE_RAISED: ' || sname,_pos); return; end
     _pos = _pos+1
     operands = '"' || sname || '"'
     if \boundary() then do

@@ -1,7 +1,16 @@
 /* cREXX License (MIT). Bounded portable RXBIN metadata reader. */
 options levelb
-namespace llbinmeta expose catalog callable validname
+namespace llbinmeta expose catalog callable archive validname
 import rxfnsb
+
+zero_bytes: procedure = .int
+  arg data_ref = reference .binary, start = .int, count = .int
+  data = dereference data_ref
+  at = .int
+  do at = start to start + count - 1
+    if (<at..u8>(at) data) <> 0 then return 0
+  end
+  return 1
 
 /** Check existing metadata identifier bytes without catalogue state or casing.
  * @param name complete metadata name, without trimming or component rules
@@ -27,6 +36,9 @@ validname: procedure = .int
  * Known execution/inline records retain checked envelopes but opaque payloads;
  * this projection does not validate an executable image. */
 catalog: class
+  _modules = .binary
+  _modulecount = .int
+  _wantmodules = .int
   _constants = .binary
   _metadata = .binary
   _keys = .int[]
@@ -67,7 +79,7 @@ catalog: class
   _rowlinks = .int[]
   *: factory
     arg image = .binary, budget = 16777216
-    _error = ''; _constantcount = 0; _pools = 0; _budget = budget
+    _error = ''; _constantcount = 0; _pools = 0; _modulecount = 0; _wantmodules = 0; _budget = budget
     _image = image; _ready = 0; _bounded = 0
     return
   /** Own a checked input snapshot under monotonic logical allowances.
@@ -78,7 +90,7 @@ catalog: class
    */
   bounded: factory
     arg image_ref = reference .binary, bytes = .int, work = .int
-    _error = ''; _constantcount = 0; _pools = 0; _budget = bytes
+    _error = ''; _constantcount = 0; _pools = 0; _modulecount = 0; _wantmodules = 0; _budget = bytes
     _bounded = 1; _bytecap = bytes; _workcap = work; _ready = 1
     if bytes < 0 then do; _error = 'LL_RESOURCE_LIMIT: metadata.bytes invalid budget'; return; end
     if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: metadata.work invalid budget'; return; end
@@ -90,6 +102,19 @@ catalog: class
     _consumed = extent
     if extent > work then do; _error = 'LL_RESOURCE_LIMIT: metadata.work budget ' || work; return; end
     _work = extent
+    _image = image; _ready = 0
+    return
+  /** Decode one RXBIN008 container including its Section 1 RXM8 module table
+   * under explicit logical byte and work allowances for expanded metadata. */
+  modules: factory
+    arg image_ref = reference .binary, bytes = .int, work = .int
+    _error = ''; _constantcount = 0; _pools = 0; _modulecount = 0; _wantmodules = 1
+    _bounded = 1; _bytecap = bytes; _workcap = work; _budget = 2147483647; _ready = 1
+    if bytes < 0 then do; _error = 'LL_RESOURCE_LIMIT: metadata.bytes invalid budget'; return; end
+    if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: metadata.work invalid budget'; return; end
+    if <refvalid>(image_ref) = 0 then do; _error = 'LL_RXBIN_IMPORT: image owner is not live'; return; end
+    image = dereference image_ref
+    _consumed = 0; _work = 0
     _image = image; _ready = 0
     return
   /** Reserved logical payload, excluding fixed control state and VM temporaries. */
@@ -169,10 +194,11 @@ catalog: class
       call fail('expected bounded RXBIN008 image'); return
     end
     /* Offset 12..15 is reserved zero in RXBIN 008 (feature_flags retired). */
-    if <at..u32>(8) image <> 64 | <at..u32>(12) image <> 0 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | <at..u32>(28) image = 0 | <at..i64>(32) image <> 64 then do
+    nmodules = <at..u32>(28) image
+    if <at..u32>(8) image <> 64 | <at..u32>(12) image <> 0 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | nmodules = 0 | <at..i64>(32) image <> 64 then do
       call fail('invalid RXBIN008 header'); return
     end
-    if bin2x(<at..binary>(40,24) image) <> copies('00',24) then do
+    if \zero_bytes(image_ref,40,24) then do
       call fail('nonzero reserved header'); return
     end
     previous = 304; expandedtotal = 0
@@ -186,7 +212,7 @@ catalog: class
       end
       if workranges(offset - previous,3) = 0 then return
       if offset > previous then do
-        if bin2x(<at..binary>(previous,offset - previous) image) <> copies('00',offset - previous) then do
+        if \zero_bytes(image_ref,previous,offset - previous) then do
           call fail('nonzero section padding'); return
         end
       end
@@ -194,7 +220,7 @@ catalog: class
       if flags = 0 & stored <> expanded then do
         call fail('uncompressed section length mismatch'); return
       end
-      if section = 3 | section = 4 then do
+      if section = 3 | section = 4 | (_wantmodules & section = 1) then do
         if reservebytes(expanded) = 0 then return
         if reservework(stored) = 0 then return
         bytes = .binary
@@ -202,7 +228,8 @@ catalog: class
         if flags = 1 then bytes = expandref(reference bytes,expanded)
         if _error <> '' then return
         if reservework(expanded) = 0 then return
-        if section = 3 then _constants = bytes
+        if section = 1 then _modules = bytes
+        else if section = 3 then _constants = bytes
         else _metadata = bytes
       end
     end
@@ -219,6 +246,29 @@ catalog: class
       if search(_keys[i],1,_constantcount) > 0 then do
         call fail('duplicate pool ID across record sections'); return
       end
+    end
+    if _wantmodules then do
+      modsize = <blen>(_modules)
+      if modsize < 16 + nmodules * 88 | (<at..binary>(0,4) _modules) <> 'RXM8' as .binary | <at..u32>(4) _modules <> 1 | <at..u32>(8) _modules <> nmodules then do
+        call fail('invalid RXM8 module directory'); return
+      end
+      if workranges(nmodules,4) = 0 then return
+      m = .int; mrow = .int; noff = .int; nlen = .int; mpool = .int
+      do m = 0 to nmodules - 1
+        mrow = 16 + m * 88
+        noff = <at..i64>(mrow) _modules; nlen = <at..i64>(mrow + 8) _modules
+        mpool = <at..u32>(mrow + 56) _modules
+        if noff < 16 + nmodules * 88 | nlen < 2 | noff > modsize | nlen > modsize - noff then do
+          call fail('invalid RXM8 module name'); return
+        end
+        if (<at..u8>(noff + nlen - 1) _modules) <> 0 then do
+          call fail('unterminated RXM8 module name'); return
+        end
+        if mpool >= _pools then do
+          call fail('RXM8 module pool outside constant pools'); return
+        end
+      end
+      _modulecount = nmodules
     end
     return
   expand: method = .binary
@@ -325,7 +375,7 @@ catalog: class
         call fail('record padding'); return
       end
       if padding > 0 then do
-        if bin2x(<at..binary>(at,padding) data) <> copies('00',padding) then do
+        if \zero_bytes(data_ref,at,padding) then do
           call fail('record padding'); return
         end
       end
@@ -947,6 +997,170 @@ catalog: class
       return text(_pool[i],<at..u32>(at + 12 + ordinal * 4) _metadata)
     end
     return ''
+  /** Whether error() represents a logical byte or work budget refusal. */
+  limiterror: method = .int
+    call run()
+    return left(_error,18) == 'LL_RESOURCE_LIMIT:'
+  /** Number of RXM8 module rows in this container (when constructed via modules()). */
+  modulecount: method = .int
+    call run()
+    if _error <> '' then return 0
+    return _modulecount
+  modulename: method = .string
+    arg m = .int
+    call run()
+    if _error <> '' | m < 0 | m >= _modulecount then return ''
+    mrow = 16 + m * 88
+    noff = <at..i64>(mrow) _modules; nlen = <at..i64>(mrow + 8) _modules
+    return (<at..binary>(noff,nlen - 1) _modules) as .string
+  modulewords: method = .int
+    arg m = .int
+    call run()
+    if _error <> '' | m < 0 | m >= _modulecount then return 0
+    return <at..i64>(16 + m * 88 + 48) _modules
+  modulepool: method = .int
+    arg m = .int
+    call run()
+    if _error <> '' | m < 0 | m >= _modulecount then return -1
+    return <at..u32>(16 + m * 88 + 56) _modules
+  moduleexposehead: method = .int
+    arg m = .int
+    call run()
+    if _error <> '' | m < 0 | m >= _modulecount then return 4294967295
+    return <at..u32>(16 + m * 88 + 72) _modules
+  modulemetahead: method = .int
+    arg m = .int
+    call run()
+    if _error <> '' | m < 0 | m >= _modulecount then return 4294967295
+    return <at..u32>(16 + m * 88 + 76) _modules
+  constantcount: method = .int
+    call run()
+    return _constantcount
+  metadatacount: method = .int
+    call run()
+    if _keys[0] <= _constantcount then return 0
+    return _keys[0] - _constantcount
+  constrecord: method = .int
+    arg pool = .int, id = .int
+    if _error <> '' | pool < 0 | pool >= _pools | id < 0 | id > 1000000 then return 0
+    return search(pool * 1000001 + id,1,_constantcount)
+  metarecord: method = .int
+    arg pool = .int, id = .int
+    if _error <> '' | pool < 0 | pool >= _pools | id < 0 | id > 1000000 then return 0
+    return search(pool * 1000001 + id,_constantcount + 1,_keys[0])
+  rowkind: method = .int
+    arg row = .int
+    if row < 1 | row > _keys[0] then return -1
+    return _kind[row]
+  rowlength: method = .int
+    arg row = .int
+    if row < 1 | row > _keys[0] then return 0
+    return _length[row]
+  /** Decode one constant-pool exposure record (tag 5 global or tag 6 callable).
+   * Returns 5, 6, or 0 if row is not a well-formed exposure record. */
+  exposure: method = .int
+    arg row = .int, expose next_id = .int, expose proc_id = .int, expose imported = .int, expose exp_name = .string
+    next_id = 4294967295; proc_id = 0; imported = 0; exp_name = ''
+    if row < 1 | row > _constantcount then return 0
+    tag = _kind[row]; est = _start[row]; elen = _length[row]
+    if tag = 5 then do
+      if elen < 12 then return 0
+      next_id = <at..u32>(est) _constants
+      if elen > 12 then exp_name = (<at..binary>(est + 12,elen - 12) _constants) as .string
+      return 5
+    end
+    if tag = 6 then do
+      if elen < 16 then return 0
+      next_id = <at..u32>(est) _constants
+      proc_id = <at..u32>(est + 4) _constants
+      imported = <at..u32>(est + 8) _constants
+      if imported > 1 | <at..u32>(est + 12) _constants <> elen - 16 then return 0
+      if elen > 16 then exp_name = (<at..binary>(est + 16,elen - 16) _constants) as .string
+      return 6
+    end
+    return 0
+  metanext: method = .int
+    arg row = .int
+    if row <= _constantcount | row > _keys[0] | _length[row] < 8 then return 4294967295
+    return <at..u32>(_start[row] + 4) _metadata
+  metau32: method = .int
+    arg row = .int, off = .int
+    if row <= _constantcount | row > _keys[0] | off < 0 | off + 4 > _length[row] then return 0
+    return <at..u32>(_start[row] + off) _metadata
+  metai64: method = .int
+    arg row = .int, off = .int
+    if row <= _constantcount | row > _keys[0] | off < 0 | off + 8 > _length[row] then return 0
+    return <at..i64>(_start[row] + off) _metadata
+  poolstring: method = .string
+    arg pool = .int, id = .int, expose ok = .int
+    res = peek(pool,id)
+    ok = (_peekerror == '')
+    return res
+
+/** Multi-container RXBIN008 archive view over one or more concatenated cReXx008
+ * envelopes, sharing catalog's LZSS expander, RXC8/RXD8 pool validator and RXM8
+ * module table decoder under monotonic logical byte and work allowances. */
+archive: class
+  _containers = .object[]
+  _consumed = .int
+  _work = .int
+  _error = .string
+  _limit = .int
+  *: factory
+    arg image_ref = reference .binary, bytes = .int, work = .int
+    _consumed = 0; _work = 0; _error = ''; _limit = 0
+    if bytes < 0 then do; _error = 'LL_RESOURCE_LIMIT: metadata.bytes invalid budget'; _limit = 1; return; end
+    if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: metadata.work invalid budget'; _limit = 1; return; end
+    if <refvalid>(image_ref) = 0 then do; _error = 'LL_RXBIN_IMPORT: image owner is not live'; return; end
+    raw = dereference image_ref
+    total = <blen>(raw)
+    if total < 304 then do
+      _error = 'LL_RXBIN_IMPORT: invalid RXBIN 008 header'; return
+    end
+    cursor = 0; magic = 'cReXx008' as .binary
+    slice = .binary; cat = .catalog; csize = .int; idx = .int
+    do while cursor < total
+      if total - cursor < 304 then do
+        _error = 'LL_RXBIN_IMPORT: invalid RXBIN 008 header'; return
+      end
+      if (<at..i64>(cursor) raw) <> (<at..i64>(0) magic) then do
+        _error = 'LL_RXBIN_IMPORT: invalid RXBIN 008 header'; return
+      end
+      csize = <at..i64>(cursor + 16) raw
+      if csize < 304 | csize > total - cursor then do
+        _error = 'LL_RXBIN_IMPORT: invalid RXBIN 008 header'; return
+      end
+      if cursor = 0 & csize = total then slice = raw
+      else slice = <at..binary>(cursor,csize) raw
+      cat = .catalog.modules(reference slice,bytes - _consumed,work - _work)
+      if cat.error() \== '' then do
+        _consumed = _consumed + cat.consumed()
+        _work = _work + cat.work()
+        _error = cat.error()
+        _limit = cat.limiterror()
+        return
+      end
+      _consumed = _consumed + cat.consumed()
+      _work = _work + cat.work()
+      idx = _containers[0] + 1
+      _containers[idx] = cat as .object
+      cursor = cursor + csize
+    end
+    return
+  error: method = .string
+    return _error
+  limiterror: method = .int
+    return _limit
+  consumed: method = .int
+    return _consumed
+  work: method = .int
+    return _work
+  containers: method = .int
+    return _containers[0]
+  container: method = .llbinmeta..catalog
+    arg idx = .int
+    if idx < 1 | idx > _containers[0] then return .catalog(''x,0)
+    return _containers[idx] as .llbinmeta..catalog
 
 /** Raw callable fields only. Language-specific type admission belongs to clients. */
 callable: class

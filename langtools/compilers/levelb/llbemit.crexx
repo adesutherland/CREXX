@@ -87,9 +87,70 @@ selector: class
   _scratch = .int
   _resolver = .int
   _next = .int
+  _sigtrap_syms = .string[]
+  _sigtrap_thunks = .string[]
+  _sigtrap_mod = .string
 
   *: factory
     _catalog = .llrxascatalog..catalog()
+    return
+
+  add_sigtrap: method = .string
+    arg procsym = .string, modname = .string
+    i = .int; raw = procsym as .binary; n = <blen>(raw); c = .int; clean = ''
+    thunk = .string
+    _sigtrap_mod = modname
+    do i = 0 to n-1
+      c = <at..u8>(i) raw
+      if (c >= 65 & c <= 90) | (c >= 97 & c <= 122) | (c >= 48 & c <= 57) | c = 95 then clean = clean || (d2c(c))
+      else clean = clean || '_'
+    end
+    thunk = '__rxsignal_' || clean
+    do i = 1 to _sigtrap_syms[0]
+      if _sigtrap_syms[i] == procsym then return _sigtrap_thunks[i]
+    end
+    i = _sigtrap_syms[0] + 1
+    _sigtrap_syms[i] = procsym
+    _sigtrap_thunks[i] = thunk
+    return thunk
+
+  emit_sigtrap_helpers: method = .void
+    i = .int; sym = .string; thunk = .string; mod = _sigtrap_mod; flbl = .string
+    if mod == '' then mod = 'program'
+    do i = 1 to _sigtrap_syms[0]
+      if \charge(320) then return
+      sym = _sigtrap_syms[i]; thunk = _sigtrap_thunks[i]
+      flbl = 'lbl_sigfail_' || i
+      call _out.line(thunk || '() .locals=8')
+      call _out.line('   .meta "' || mod || '.' || thunk || '"="b" ".string" ' || thunk || '() "raw=.object"')
+      call _out.line('   null r0')
+      call _out.line('   setattrs r0,5')
+      call _out.line('   objtype r0,"rxfnsb.runtime_signal"')
+      call _out.line('   load r2,1')
+      call _out.line('   attrseti r0,1,r2')
+      call _out.line('   attrlink r1,r0,5')
+      call _out.line('   copy r1,a1')
+      call _out.line('   unlink r1')
+      call _out.line('   copy r3,r0')
+      call _out.line('   setflags r3,256')
+      call _out.line('   call1 r4,' || sym || '(),r3')
+      call _out.line('   isinit r7,r4')
+      call _out.line('   brf ' || flbl || ',r7')
+      call _out.line('   resolvemethod r5,r4,"rxsig1|kind|.string|"')
+      call _out.line('   load r2,1')
+      call _out.line('   link r3,r4')
+      call _out.line('   setflags r3,256')
+      call _out.line('   dcall r6,r5,r2')
+      call _out.line('   unlink r3')
+      call _out.line('   load r7,"skip"')
+      call _out.line('   seq r7,r6,r7')
+      call _out.line('   brf ' || flbl || ',r7')
+      call _out.line('   load r7,"__rxsignal_skip"')
+      call _out.line('   ret r7')
+      call _out.line(flbl || ':')
+      call _out.line('   load r7,"__rxsignal_fail"')
+      call _out.line('   ret r7')
+    end
     return
 
   options: method = .void
@@ -279,6 +340,7 @@ selector: class
     do fn = 1 to code.functions() while _error == ''
       call body(fn)
     end
+    if _error == '' & _sigtrap_syms[0] > 0 then call emit_sigtrap_helpers()
     if _error \== '' then return rejected()
     image = _out.finish()
     if image.error() \== '' then do; call fail(image.error()); return rejected(); end
@@ -406,6 +468,7 @@ selector: class
 
   anchor: method = .void
     arg src = .llir..origin
+    flags = .int
     _origin = src.id()
     if _origin = 0 | _origin = _lastorigin then return
     _lastorigin = _origin; _offset = src.first()

@@ -20,11 +20,11 @@ dialect rules, boundaries, and legacy `rxc` bug exclusions are recorded in
 
 ```mermaid
 flowchart LR
-  SRC["UTF-8 Source + RXPP @[] Map"] --> FRONT["llgfront + levelg.rxl + llgsymbols"]
+  SRC["UTF-8 Source + RXPP @[] Map"] --> FRONT["llgfront + levelg.rxl + llsymbols"]
   IMP["RXBIN 008 + contracts/*.rxbin + -s Sources"] --> FRONT
   FRONT --> EXITS["llgexits (Exit Protocol V2 via rxinvoke)"]
   EXITS --> BODY["llgbody + llgparse + llgtask"]
-  BODY --> GRAPH["llggraph (Validated crexx.g LLIR v2 + llirinline)"]
+  BODY --> GRAPH["llggraph (Validated LLIR v2 + llirinline)"]
   GRAPH --> EMIT["llgemit (RXAS 1.0 + formalborrows + switchplan + .task)"]
   GRAPH --> DYN["llgdynamic (llirexecute + rxinvoke + rxparse)"]
 ```
@@ -32,16 +32,16 @@ flowchart LR
 | Module | Package Closure | Responsibility |
 |---|---|---|
 | `levelg.rxl` (`llggrammar`) | `llgcompiler`, `llgdynamic`, `rxc-g` | Level L `LFP1` packed Unicode 17.0.0 `XID_Start`/`XID_Continue` DFA (`--reuse-lexer`) and LR(1) clause-projection tables. |
-| `llgsymbols.crexx` | `llgcompiler`, `llgdynamic`, `rxc-g` | FNV-1a O(1) open-addressed declaration tables, pure-Rexx RXBIN 008 LZSS + `RXM8`/`RXC8`/`RXD8` / `contracts/*.rxbin` metadata projection, core `rxparse`/`rxinvoke` signatures, and optional `--import-rxas` header scanning. |
+| `common/llsymbols.crexx` (over `llbinmeta` + `llcoredecl`) | `llbcompiler`, `llgcompiler`, `llgdynamic`, `rxc-b`, `rxc-g` | Shared FNV-1a O(1) declaration tables, order-independent pure-Rexx RXBIN 008 LZSS + `RXM8`/`RXC8`/`RXD8` / `contracts/*.rxbin` metadata projection, generated `llcoredecl` VM/signal signatures, and optional `--import-rxas` header scanning (`0` `rxfnsl-rxas` imports). |
 | `llgparse.crexx` | `llgcompiler`, `llgdynamic`, `rxc-g` | Pure-Rexx `PARSE` template compiler emitting validated v1 static and v2 dynamic binary plans for `parseplan` and `rxparse.cursor` (`classic_numeric=0`). |
 | `llgexits.crexx` | `llgcompiler`, `llgdynamic`, `rxc-g` | Process-cached Exit Protocol V2 host over `loadmodule` and `rxinvoke.member_catalogue`. Skips certified built-in keywords, runs `describe()`, `pre_process(.token[])`, and `process(.token[])` in-process, and interpolates `{n}` token-mapped fragments for strict Level G re-parsing. |
-| `llgfront.crexx` | `llgcompiler`, `llgdynamic`, `rxc-g` | Two-pass `OPTIONS` / `NAMESPACE ... EXPOSE` / `IMPORT` binder, sibling & `-s` multi-file namespace discovery, automatic 1-based class slot layout, interface `implements` & `rxsig1` contract verification, and autoload hint tracking. |
+| `llgfront.crexx` | `llgcompiler`, `llgdynamic`, `rxc-g` | Level G two-pass `OPTIONS` / `NAMESPACE ... EXPOSE` / `IMPORT` binder, sibling & `-s` multi-file namespace discovery, automatic 1-based class slot layout (`#REGISTER_MAPPING_ONLY_LEVELB` in G source, importing compiled B register-view layouts), interface `implements` & `rxsig1` contract verification, and autoload hint tracking. |
 | `llgtask.crexx` | `llgcompiler`, `llgdynamic`, `rxc-g` | Gate F transferability and channel-codec checks, 80-byte SHA-256 XOR `RXTB` v1 placeholder computation, and the 25-signal parallel controller abort mask (excluding `POSIX_CHLD`). |
-| `llgbody.crexx` | `llgcompiler`, `llgdynamic`, `rxc-g` | Typed statement and expression resolver: OOP, 1-D & multi-D arrays, `APPEND`/`INSERT`/`REMOVE`/`CLEAR`, `<eq>`, `PARSE`, `PUSH`/`QUEUE`/`PULL`, `TRACE`, `ON SIGNAL`, `SIGNAL`, `ADDRESS`, `: task` routines, overlapping task expressions, and `DO PARALLEL [USING ...]`. |
-| `llggraph.crexx` | `llgcompiler`, `llgdynamic`, `rxc-g` | Validated `crexx.g` LLIR v2 module builder (`llirservices..optimise` + 1-generation non-recursive `llirinline`), decoupled from RXAS emission so AOT and `--run` share one frontend and IR model. |
+| `llgbody.crexx` (`+ common/llscalar.crexx`) | `llgcompiler`, `llgdynamic`, `rxc-g` | Level G typed statement and expression resolver: OOP, 1-D & multi-D arrays, `APPEND`/`INSERT`/`REMOVE`/`CLEAR`, `<eq>`, `PARSE`/`PUSH`/`QUEUE`/`PULL`/`TRACE`/task lowering, `ON SIGNAL`, `SIGNAL`, and `ADDRESS`. |
+| `llggraph.crexx` | `llgcompiler`, `llgdynamic`, `rxc-g` | Emitter-independent Level G LLIR v2 module builder (`llirservices..optimise` + 1-generation non-recursive `llirinline` + `prepare_dynamic()`), importing `rxfnsl-analysis` only so AOT and `--run` share one IR owner. |
 | `llgemit.crexx` | `llgcompiler`, `rxc-g` *(excluded from `llgdynamic`)* | Catalogue-checked `RXAS 1.0` selector over `llirgraph` and `llireffects` (`formalborrows`, `callabi`, `switchplan` `.jtable auto`), `llsrcmap` `.srcstep` anchors, synthesized `__rxtrace_handler` helpers, and `.task` `RXTB` directives. |
 | `llgdynamic.crexx` | `llgdynamic`, `rxc-g` *(excluded from `llgcompiler`)* | Direct Level G IR interpreter over `rxfnsl-execute` (`llirexecute`), `rxinvoke`, `rxparse`, `lldynamicbudget`, and `lldynamicobserve`. |
-| `llgcompiler.crexx`, `llgcompilecli.crexx`, `llgruncli.crexx`, `rxc-g.crexx` | Services & CLI | Bounded `.llgcompiler..request(...)` service (`bin/llgcompiler.rxbin`), `llprojdeps` manifest/report CLI (`llgcompilecli`), `--run` source CLI (`llgruncli`), and top-level `bin/rxc-g` dispatcher. |
+| `common/{llcompile,llprojectcli}.crexx`, `llgcompiler.crexx`, `llgcompilecli.crexx`, `llgruncli.crexx`, `rxc-g.crexx` | Services & CLI | Shared request/CLI lifecycle, bounded `.llgcompiler..request(...)` service (`bin/llgcompiler.rxbin`), `--run` source CLI (`llgruncli`), and top-level `bin/rxc-g` dispatcher. |
 
 ---
 
@@ -49,12 +49,12 @@ flowchart LR
 
 ### 1. Package closure isolation
 
-- `bin/llgcompiler.rxbin` contains the frontend, `llggraph`, and `llgemit`
-  (`rxfnsl-analysis` + `rxfnsl-rxas`), with **zero** static `rxcexits`,
-  `rxfnsl-execute`, or native `rxcontract` linkage.
-- `bin/llgdynamic.rxbin` contains the frontend, `llggraph`, and `llgdynamic`
-  (`rxfnsl-analysis` + `rxfnsl-execute`), with **zero** `llgemit`,
-  `rxfnsl-rxas`, assembler, or linker linkage.
+- `bin/llgcompiler.rxbin` contains `common/` support modules + `levelg`
+  frontend/body, `llggraph`, and `llgemit` (`rxfnsl-analysis` + `rxfnsl-rxas`), with
+  **zero** static `rxcexits`, `rxfnsl-execute`, or native `rxcontract` linkage.
+- `bin/llgdynamic.rxbin` contains `common/` support modules + `levelg`
+  frontend/body, `llggraph`, and `llgdynamic` (`rxfnsl-analysis` + `rxfnsl-execute`),
+  with **zero** `llgemit`, `rxfnsl-rxas`, assembler, or linker linkage.
 
 ### 2. Structured concurrency and `RXTB` v1 task sealing
 
@@ -75,7 +75,7 @@ flowchart LR
 
 - User exits in `rxcexits.rxbin` and `RXCP_EXIT_MODULE` remain compiled Level B
   classes (`rxcpexits.*`). `llgexits` loads exit bundles once per cache key via
-  `loadmodule`, inspects their RXBIN 008 contracts via `llgsymbols`, and invokes
+  `loadmodule`, inspects their RXBIN 008 contracts via `llsymbols`, and invokes
   `describe()`, `pre_process(.token[])`, and `process(.token[])` directly
   in-process through `rxinvoke..member_catalogue` with zero child VM spawns.
 - Certified keywords (`address`, `parse`, `pull`, `push`, `queue`, `signal`,

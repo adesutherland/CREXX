@@ -15,7 +15,8 @@ set(_llg_base "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/r
 set(_llg_infrastructure "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin"
   "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
 set(_llg_text "${CMAKE_BINARY_DIR}/langtools/common/llrxastext.rxbin"
-  "${CMAKE_BINARY_DIR}/langtools/common/llbinmeta.rxbin")
+  "${CMAKE_BINARY_DIR}/langtools/common/llbinmeta.rxbin"
+  "${CMAKE_BINARY_DIR}/langtools/common/llcoredecl.rxbin")
 set(_llg_io "${CMAKE_BINARY_DIR}/langtools/common/llfileoutput.rxbin")
 set(_llg_front "${CMAKE_CURRENT_BINARY_DIR}/frontends")
 file(MAKE_DIRECTORY "${_llg_front}")
@@ -65,6 +66,8 @@ function(_llg_compile NAME SOURCE MODE DIRECTORY)
       list(APPEND _producers llrxastext)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/langtools/common/llbinmeta.rxbin")
       list(APPEND _producers llbinmeta)
+    elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/langtools/common/llcoredecl.rxbin")
+      list(APPEND _producers llcoredecl)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/langtools/common/llfileoutput.rxbin")
       list(APPEND _producers llfileoutput)
     elseif(CREXX_RXBIN_HOST AND _file STREQUAL "${_seed_fs_import}")
@@ -115,33 +118,41 @@ foreach(_mode IN LISTS _llg_modes)
     "${_common}/lltypedimports.rxbin"
     "${_common}/llsrcmap.rxbin"
     "${_common}/llprojdeps.rxbin"
+    "${_common}/llsymbols.rxbin"
     ${_llg_text}
     "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin"
     "${_llg_front}/llggrammar.rxbin")
 
-  set(_mode_service_prep llcompiler_g_grammar
+  set(_mode_service_prep llcompiler_g_grammar llcoredecl
     llcomp_common_llscalar_${_mode}
     llcomp_common_lltypedimports_${_mode}
     llcomp_common_llsrcmap_${_mode}
-    llcomp_common_llprojdeps_${_mode})
+    llcomp_common_llprojdeps_${_mode}
+    llcomp_common_llsymbols_${_mode})
 
-  foreach(_part symbols parse exits front graph task body emit)
-    if(_part STREQUAL "emit")
-      list(APPEND _host "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
-    endif()
+  foreach(_part parse exits front graph task body)
     set(_module "llg${_part}")
     set(_native_imports)
-    if(_part MATCHES "^(symbols|exits|front)$")
+    if(_part STREQUAL "front" OR _part STREQUAL "exits")
       set(_native_imports "${_llg_fs_import}")
     endif()
     _llg_compile(${_module} "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx" ${_mode} "${_langdir}"
       ${_llg_base} ${_host} ${_native_imports})
     list(APPEND _mode_service_prep ${_llg_compiled_target})
     list(APPEND _host "${_langdir}/${_module}.rxbin")
-    if(_part STREQUAL "body")
-      set(_g_frontend_host ${_host})
-    endif()
   endforeach()
+  set(_g_frontend_host ${_host})
+
+  list(APPEND _host
+    "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin"
+    "${_common}/llcompile.rxbin")
+  list(APPEND _mode_service_prep
+    llcomp_common_llcompile_${_mode})
+
+  _llg_compile(llgemit "${CMAKE_CURRENT_SOURCE_DIR}/llgemit.crexx" ${_mode} "${_langdir}"
+    ${_llg_base} ${_host})
+  list(APPEND _mode_service_prep ${_llg_compiled_target})
+  list(APPEND _host "${_langdir}/llgemit.rxbin")
 
   _llg_compile(llgcompiler "${CMAKE_CURRENT_SOURCE_DIR}/llgcompiler.crexx" ${_mode} "${_langdir}"
     ${_llg_base} ${_host})
@@ -149,11 +160,8 @@ foreach(_mode IN LISTS _llg_modes)
   list(APPEND _mode_service_prep ${_service_target})
   list(APPEND _host "${_langdir}/llgcompiler.rxbin")
 
-  _llg_compile(llprojectcli "${CMAKE_SOURCE_DIR}/langtools/compilers/common/llprojectcli.crexx" ${_mode} "${_langdir}"
-    ${_llg_base} "${_common}/llprojdeps.rxbin" "${_llg_io}" "${_llg_fs_import}")
-  set(_project_cli_target ${_llg_compiled_target})
   _llg_compile(llgcompilecli "${CMAKE_CURRENT_SOURCE_DIR}/llgcompilecli.crexx" ${_mode} "${_langdir}"
-    ${_llg_base} ${_host} "${_llg_io}" "${_llg_fs_import}" "${_langdir}/llprojectcli.rxbin")
+    ${_llg_base} ${_host} "${_common}/llprojectcli.rxbin")
   set(_cli_target ${_llg_compiled_target})
 
   # Direct Level G semantic-IR interpreter closure (zero rxfnsl-rxas / assembler / linker).
@@ -176,7 +184,7 @@ foreach(_mode IN LISTS _llg_modes)
   add_custom_target(llcompiler_g_dynamic_${_mode} DEPENDS "${_dynamic_dir}/llgdynamic.rxbin")
   add_dependencies(llcompiler_g_dynamic_${_mode} ${_dynamic_target})
 
-  set(_g_cli_host ${_host} "${_langdir}/llprojectcli.rxbin" "${_langdir}/llgcompilecli.rxbin" "${_dynamic_dir}/llgruncli.rxbin")
+  set(_g_cli_host ${_host} "${_common}/llprojectcli.rxbin" "${_langdir}/llgcompilecli.rxbin" "${_dynamic_dir}/llgruncli.rxbin")
   foreach(_rt_in IN LISTS _dynamic_inputs)
     if(NOT _rt_in IN_LIST _g_cli_host AND NOT _rt_in IN_LIST _llg_base)
       list(APPEND _g_cli_host "${_rt_in}")
@@ -190,8 +198,10 @@ foreach(_mode IN LISTS _llg_modes)
   crexx_add_tool_command(OUTPUT "${_dir}/llrxc-g-linked.rxbin"
     COMMAND $<TARGET_FILE:rxlink> -s --gc-procs -o "${_dir}/llrxc-g-linked"
       "${_dir}/rxc-g.rxbin" ${_g_cli_host} "${_llg_io}" ${_llg_base}
-    DEPENDS rxlink ${_rxc_g_target} ${_project_cli_target} ${_cli_target} ${_run_cli_target} ${_dynamic_target}
-      llcomp_common_llprojdeps_${_mode} llcomp_common_lldynamicbudget_${_mode} llcomp_common_lldynamicobserve_${_mode}
+    DEPENDS rxlink ${_rxc_g_target} ${_cli_target} ${_run_cli_target} ${_dynamic_target}
+      llcomp_common_llprojdeps_${_mode} llcomp_common_llprojectcli_${_mode}
+      llcomp_common_llcompile_${_mode} llcomp_common_llsymbols_${_mode}
+      llcomp_common_lldynamicbudget_${_mode} llcomp_common_lldynamicobserve_${_mode}
       "${_dir}/rxc-g.rxbin" ${_g_cli_host} "${_llg_io}" ${_llg_base}
     VERBATIM)
   add_custom_target(llcompiler_llrxc-g_${_mode} DEPENDS "${_dir}/llrxc-g-linked.rxbin")
@@ -264,6 +274,8 @@ foreach(_mode IN LISTS _llg_modes)
       add_dependencies(rxc-g rxc_g_bytecode)
       set_target_properties(rxc-g PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
       configure_linker_for_static_lib(rxc-g fs)
+      # Direct execution can load RexxScript's Classic stream dependency.
+      configure_linker_for_static_lib(rxc-g cstream)
       target_link_libraries(rxc-g rxvml rxpashim)
       crexx_install_targets(rxc-g)
       add_executable(llrxc-g ALIAS rxc-g)
@@ -276,6 +288,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
   file(MAKE_DIRECTORY "${_llg_test_dir}")
   set(_llg_test_inputs
     ${_llg_base}
+    "${CMAKE_BINARY_DIR}/langtools/compilers/common/tests/bg_test_harness.rxbin"
     "${CMAKE_BINARY_DIR}/bin/llgcompiler.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
   _llg_compile(check_levelg_promoted
@@ -284,7 +297,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
   set(_llg_test_link_inputs ${_llg_test_inputs})
   list(FILTER _llg_test_link_inputs INCLUDE REGEX "\\.rxbin$")
   add_custom_target(levelg_promoted_test_image
-    DEPENDS ${_llg_compiled_target} llgcompiler library rxfnsl)
+    DEPENDS ${_llg_compiled_target} llcomp_common_bg_test_harness_opt llgcompiler library rxfnsl)
 
   _llg_compile(check_levelg_corpus
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_levelg_corpus.crexx"
@@ -363,6 +376,12 @@ if(BUILD_TESTING AND TARGET rxbvm)
     endif()
   endforeach()
 
+  add_test(NAME levelg_run_rexxscript
+    COMMAND $<TARGET_FILE:rxc-g> --run "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_rexxscript.crexx")
+  set_tests_properties(levelg_run_rexxscript PROPERTIES LABELS "level-l;levelg;compiler;dynamic")
+  crexx_label_smoke_tests(levelg_run_rexxscript
+    PREP_TARGETS rxc-g library classlib rxunicode_core rxfnsc rexxscript)
+
   add_test(NAME levelg_product_inventory
     COMMAND ${CMAKE_COMMAND}
       -DBUILD=${CMAKE_BINARY_DIR}
@@ -376,7 +395,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
   crexx_label_smoke_tests(levelg_product_inventory
     PREP_TARGETS rxc-g llgcompiler llgdynamic
       rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
-      rxlang rxlanglib rxlink rxas rxdas crexx-contract llrxastext llfileoutput llbinmeta)
+      rxlang rxlanglib rxlink rxas rxdas crexx-contract llrxastext llfileoutput llbinmeta llcoredecl)
 
   add_test(NAME levelg_package_closures
     COMMAND ${CMAKE_COMMAND}
@@ -392,12 +411,12 @@ if(BUILD_TESTING AND TARGET rxbvm)
     TIMEOUT 0
     LABELS "level-l;levelg;compiler;smoke")
   crexx_label_smoke_tests(levelg_package_closures
-    PREP_TARGETS llgcompiler llgcompiler_service_prep
+    PREP_TARGETS llgcompiler llgdynamic llgcompiler_service_prep
       rxfnsl rxfnsl_core_imports
       rxfnsl_analysis rxfnsl_analysis_members rxfnsl_analysis_imports
       rxfnsl_rxas rxfnsl_rxas_members rxfnsl_rxas_imports
       rxfnsl_rxas_assemble rxfnsl_assemble_members rxfnsl_assemble_imports
       rxfnsl_execute rxfnsl_execute_members rxfnsl_execute_imports
-      levell_base_imports llrxastext_imports llfileoutput_imports llbinmeta_imports
+      levell_base_imports llrxastext_imports llfileoutput_imports llbinmeta_imports llcoredecl_imports
       llrxlink_imports crexx-import-image)
 endif()

@@ -27,8 +27,8 @@ forbidden: procedure = .int
   end
   if name == 'rxcontract' | name == 'rxcexits' then return 1
   if owner == 'levelc' then return wordpos(name, 'llbcompiler llbfront llbgrammar lltparse lltfrontend lltir lltrxas llgcompiler llggrammar lltest') > 0
-  /* These three SDK namespaces belong to shared Level L. */
-  if name == 'llcore' | name == 'llcomments' | name == 'llbinmeta' then return 0
+  /* These shared Level L SDK and compiler-common namespaces are dialect-neutral. */
+  if name == 'llcore' | name == 'llcomments' | name == 'llbinmeta' | name == 'llcoredecl' | name == 'llcompile' then return 0
   if owner == 'common' & left(name, 3) == 'llb' then return 1
   if left(name, 3) == 'llc' | left(name, 3) == 'llg' | left(name, 6) == 'lltest' then return 1
   return wordpos(name, 'lltparse lltfrontend lltir lltrxas') > 0

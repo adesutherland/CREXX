@@ -111,6 +111,8 @@ endforeach()
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/check.rxs" "say 6 * 7\n")
 add_test(NAME script COMMAND "${bin}/rexxscript${exe}" check.rxs)
 set_tests_properties(script PROPERTIES PASS_REGULAR_EXPRESSION "^42[\r\n]+$")
+add_test(NAME run-g-rexxscript COMMAND "${bin}/rxc-g${exe}" --run
+    "${sources}/langtools/compilers/levelg/tests/run_rexxscript.crexx")
 add_test(NAME classic COMMAND "${bin}/llrexx${exe}"
     "${sources}/compiler/tests/rexx_src/levelc_labels_literals.rexx")
 set_tests_properties(classic PROPERTIES PASS_REGULAR_EXPRESSION "double")

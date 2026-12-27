@@ -390,14 +390,14 @@ if(BUILD_TESTING AND TARGET rxbvm)
   add_test(NAME rrxas_fast_scaling_rxbvm COMMAND ${CMAKE_COMMAND}
     "-DVM=$<TARGET_FILE:rxbvm>" "-DDRIVER=${_scaling_driver}-linked.rxbin"
     "-DRXAS=$<TARGET_FILE:llrxas>" "-DRXFS=${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
-    "-DLLBSYMBOLS=${CMAKE_BINARY_DIR}/langtools/compilers/levelb/opt/llbsymbols.rxas"
+    "-DLLBSYMBOLS=${CMAKE_BINARY_DIR}/langtools/compilers/common/opt/llsymbols.rxas"
     "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/fast/scaling"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-scaling.cmake")
   set_tests_properties(rrxas_fast_scaling_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "RXAS_FAST_SCALING_GATE[|]PASS"
     TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
   crexx_register_test_prep_targets(TESTS rrxas_fast_scaling_rxbvm
-    TARGETS rrxas_scaling_driver rxas rxbvm fs)
+    TARGETS rrxas_scaling_driver llcomp_common_llsymbols_opt rxas rxbvm fs)
 
   add_test(NAME rrxas_off_installed_rxbvm COMMAND ${CMAKE_COMMAND}
     "-DCOMMAND_BUILD=${CMAKE_BINARY_DIR}/langtools/rxas"

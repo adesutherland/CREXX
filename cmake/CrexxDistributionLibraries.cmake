@@ -14,7 +14,7 @@ function(crexx_distribution_library package name)
 endfunction()
 
 foreach(name IN ITEMS library rxfnsl rxfnsl-analysis rxfnsl-rxas rxfnsl-rxas-assemble
-        rxfnsl-execute llbcompiler rxlanglib llbinmeta llfileoutput llrxastext)
+        rxfnsl-execute llbcompiler rxlanglib llbinmeta llfileoutput llrxastext llcoredecl)
     crexx_distribution_library(rxbin "${name}")
 endforeach()
 foreach(name IN ITEMS rxfnsc rxunicode-core llctarget llccompiler llcdynamic llcbrowser)
@@ -25,3 +25,5 @@ crexx_distribution_library(level-g llgcompiler)
 crexx_distribution_library(level-g llgdynamic)
 configure_file("${CMAKE_BINARY_DIR}/bin/llfileoutput.rxbin"
     "${CMAKE_BINARY_DIR}/langtools/common/llfileoutput.rxbin" COPYONLY)
+configure_file("${CMAKE_BINARY_DIR}/bin/llcoredecl.rxbin"
+    "${CMAKE_BINARY_DIR}/langtools/common/llcoredecl.rxbin" COPYONLY)

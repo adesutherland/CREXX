@@ -1,267 +1,99 @@
-/* cREXX License (MIT). Reusable Level G compiler service (bin/llgcompiler.rxbin). */
+/* cREXX License (MIT). Reusable Level G compiler SDK facade (bin/llgcompiler.rxbin). */
 options levelb
-namespace llgcompiler expose request
+namespace llgcompiler expose request service
 import rxfnsb
-import lllimits
-import llsource
 import llsrcmap
 import llir
+import llcompile
 import llgfront
 import llggraph
 import llgbody
 import llgemit
 
-/** One bounded, in-memory Level G compilation request. Holds no file output
- * state; publishes a complete RXAS 1.0 image or zero-chunk failure diagnostic. */
-request: class
-  _source = .binary
-  _cleansource = .binary
-  _map = .llsrcmap..prepared
-  _hasmap = .int
-  _filename = .string
-  _output = .llir..output
-  _error = .string
-  _offset = .int
-  _work = .int
-  _limit = .int
-  _artifacts = .string
-  _sourceroots = .string
-  _primaryfile = .string
-  _importrxas = .int
-  _extraimports = .string
-  _emitautoload = .int
-  _noexits = .int
-  _nesting = .int
-  _bytes = .int
-  _registers = .int
-  _optimise = .int
-  _ready = .int
-  _warnat = .int[]
-  _warnprior = .int[]
-  _warnsym = .string[]
-
+g_pipeline: class implements .llcompile..pipeline
   *: factory
-    arg source = .binary, artifacts = '', filename = '<source>', budget = 536870912, nesting = 512, bytes = 268435456, registers = 65536, optimise = 1, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1, noexits = 0
-    _source = source; _cleansource = source; _filename = filename; _limit = budget
-    _artifacts = artifacts; _nesting = nesting; _bytes = bytes
-    _registers = registers; _optimise = optimise
-    _sourceroots = sourceroots; _primaryfile = primaryfile
-    _importrxas = importrxas; _extraimports = extraimports
-    _emitautoload = emitautoload; _noexits = noexits
-    if budget < 1 | nesting < 1 | bytes < 1 | registers < 1 then do
-      _error = 'LL_G_LIMIT: limits must be positive'; return
-    end
-    if optimise <> 0 & optimise <> 1 then do
-      _error = 'LL_G_OPTIONS: optimise must be zero or one'; return
-    end
     return
 
-  wantsrcmap: method = .int
-    i = .int; w = .string; cend = .int
-    n = <blen>(_source)
-    if n < 14 then return 0
-    cap = n
-    if cap > 4096 then cap = 4096
-    head = (<at..binary>(0,cap) _source) as .string
-    do forever
-      head = strip(head,'L')
-      if left(head,2) == '/*' then do
-        cend = pos('*/',head,3)
-        if cend = 0 then return 0
-        head = substr(head,cend+2)
-        iterate
-      end
-      leave
-    end
-    nl = pos('0a'x,head); cr = pos('0d'x,head); semi = pos(';',head)
-    cut = length(head)+1
-    if nl > 0 & nl < cut then cut = nl
-    if cr > 0 & cr < cut then cut = cr
-    if semi > 0 & semi < cut then cut = semi
-    clause = lower(left(head,cut-1))
-    if word(clause,1) \== 'options' then return 0
-    do i = 2 to words(clause)
-      w = word(clause,i)
-      if left(w,1) == '#' | left(w,2) == '--' | left(w,2) == '//' then leave
-      if w == 'srcmap' then return 1
-    end
-    return 0
-
-  run: method = .void
-    if _ready | _error \== '' then return
-    _ready = 1
-    policy = lllimits..beginpolicy(0)
-    do
-      call compile _artifacts,_nesting,_bytes,_registers,_optimise
-    on signal as problem
-      _error = 'LL_G_FAILURE: ' || problem.name() || ' ' || problem.message()
-    end
-    call lllimits..endpolicy policy
-    return
-
-  debit: method = .int
-    arg visits = .int
-    if \lllimits..admit('levelg.work',_limit,_work,visits) then do
-      _error = 'LL_G_LIMIT: exhausted compiler work'; return 0
-    end
-    _work = _work + visits
-    return 1
-
-  compile: method = .void
-    arg artifacts = .string, nesting = .int, bytes = .int, registers = .int, optimise = .int
+  execute: method = .llir..output
+    arg expose st = .llcompile..state, hasmap = .int, map_ref = reference .llsrcmap..prepared, ,
+        filename = .string, artifacts = .string, sourceroots = .string, primaryfile = .string, ,
+        importrxas = .int, extraimports = .string, emitautoload = .int, noexits = .int, ,
+        nesting = .int, bytes = .int, registers = .int, optimise = .int
+    chunks = .binary[]; origins = .int[]; empty = .llir..output(chunks,origins,0,'')
     image = .llir..output; wcount = .int; wi = .int
-    if \lllimits..admit('source.bytes',bytes,0,<blen>(_source)) then do
-      _error = 'LL_G_LIMIT: source byte limit exceeded'; return
-    end
-    _cleansource = _source
-    if wantsrcmap() then do
-      _map = .llsrcmap..prepared(_source,1,_filename,bytes)
-      if _map.status() <> 0 then do
-        _error = _map.error(); _offset = _map.offset(); return
-      end
-      _cleansource = _map.bytes()
-      _hasmap = _map.active()
-    end
-    front = .llgfront..unit(_cleansource,artifacts,_filename,_limit,nesting,bytes,_sourceroots,_primaryfile,_importrxas,_extraimports,_emitautoload,_noexits)
+    front = .llgfront..unit(st.cleansource(),artifacts,filename,st.limit(),nesting,bytes,sourceroots,primaryfile,importrxas,extraimports,emitautoload,noexits)
     if front.status() <> 0 then do
-      _error = front.error(); _offset = front.offset(); return
+      call st.fail(front.error(),front.offset()); return empty
     end
-    _cleansource = front.sourcebytes()
+    call st.setcleansource(front.sourcebytes())
     frontwork = front.work()
-    if \debit(frontwork) then return
+    if \st.debit(frontwork) then return empty
     if front.procedures() = 0 then do
       meta = front.meta()
-      if front.error() \== '' then do; _error = front.error(); _offset = front.offset(); return; end
-      if \debit(front.work() - frontwork + length(meta) + 16) then return
-      out = .llir..writer(bytes)
-      call out.line('.globals=' || front.globals())
-      if meta \== '' then call out.line(meta)
-      image = out.finish()
-      if image.error() \== '' then do; _error = image.error(); return; end
-      if image.bytes() = 0 then do; _error = 'LL_G_OUTPUT: empty module'; return; end
-      _output = image
-      return
+      if front.error() \== '' then do; call st.fail(front.error(),front.offset()); return empty; end
+      return st.emitheaderonly(front.globals(),meta,front.work() - frontwork,bytes)
     end
-    balance = lllimits..remaining(_limit,_work)
-    ir = .llggraph..unit(_filename,_cleansource,optimise,balance,bytes,registers)
+    balance = st.remaining()
+    ir = .llggraph..unit(filename,st.cleansource(),optimise,balance,bytes,registers)
     call ir.declare(front)
-    if ir.error() \== '' then do; _error = ir.error(); _offset = ir.offset(); return; end
+    if ir.error() \== '' then do; call st.fail(ir.error(),ir.offset()); return empty; end
     body = .llgbody..builder(front,ir,balance,nesting)
     call body.run()
-    if ir.error() \== '' then do; _error = ir.error(); _offset = ir.offset(); return; end
-    if body.error() \== '' then do; _error = body.error(); _offset = body.offset(); return; end
-    if front.error() \== '' then do; _error = front.error(); _offset = front.offset(); return; end
-    if \debit(body.work()) then return
+    if ir.error() \== '' then do; call st.fail(ir.error(),ir.offset()); return empty; end
+    if body.error() \== '' then do; call st.fail(body.error(),body.offset()); return empty; end
+    if front.error() \== '' then do; call st.fail(front.error(),front.offset()); return empty; end
+    if \st.debit(body.work()) then return empty
     call ir.meta(front.meta())
-    if front.error() \== '' then do; _error = front.error(); _offset = front.offset(); return; end
-    if \debit(front.work() - frontwork) then return
-    call ir.setbudget(lllimits..remaining(_limit,_work))
+    if front.error() \== '' then do; call st.fail(front.error(),front.offset()); return empty; end
+    if \st.debit(front.work() - frontwork) then return empty
+    call ir.setbudget(st.remaining())
     call ir.prepare()
-    if ir.error() \== '' then do; _error = ir.error(); _offset = ir.offset(); return; end
-    if \debit(ir.work()) then return
+    if ir.error() \== '' then do; call st.fail(ir.error(),ir.offset()); return empty; end
+    if \st.debit(ir.work()) then return empty
     emitter = .llgemit..selector()
-    if _hasmap then call emitter.setmap(reference _map)
-    image = emitter.render(reference ir,lllimits..remaining(_limit,_work))
-    if emitter.error() \== '' then do; _error = emitter.error(); _offset = emitter.offset(); return; end
-    if \debit(emitter.work()) then return
-    if image.error() \== '' then do; _error = image.error(); return; end
-    total = image.bytes()
-    if total = 0 then do; _error = 'LL_G_OUTPUT: empty module'; return; end
-    if \lllimits..admit('levelg.output',bytes,0,total) then do
-      _error = 'LL_G_LIMIT: output byte limit exceeded'; return
-    end
+    if hasmap then call emitter.setmap(map_ref)
+    image = emitter.render(reference ir,st.remaining())
+    if emitter.error() \== '' then do; call st.fail(emitter.error(),emitter.offset()); return empty; end
+    if \st.debit(emitter.work()) then return empty
     wcount = body.warnings()
     do wi = 1 to wcount
-      _warnat[wi] = body.warnoffset(wi)
-      _warnprior[wi] = body.warnprioroffset(wi)
-      _warnsym[wi] = body.warnsymbol(wi)
+      call st.addwarning(body.warnoffset(wi),body.warnprioroffset(wi),body.warnsymbol(wi))
     end
-    _output = image
-    return
+    return image
 
+/** One bounded, in-memory Level G compilation request over shared llcompile..session.
+ * Holds no file output state; publishes a complete RXAS 1.0 image or zero-chunk
+ * failure diagnostic. */
+request: class
+  _session = .llcompile..session
+  *: factory
+    arg source = .binary, artifacts = '', filename = '<source>', budget = 536870912, nesting = 512, bytes = 268435456, registers = 65536, optimise = 1, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1, noexits = 0
+    _session = .llcompile..session(.g_pipeline(),'G','levelg',source,artifacts,filename,budget,nesting,bytes,registers,optimise,sourceroots,primaryfile,importrxas,extraimports,emitautoload,noexits)
+    return
   status: method = .int
-    call run()
-    return _error \== ''
+    return _session.status()
   error: method = .string
-    call run()
-    return _error
+    return _session.error()
   offset: method = .int
-    call run()
-    if _hasmap then return _map.rawoffset(_offset)
-    return _offset
+    return _session.offset()
   work: method = .int
-    call run()
-    return _work
+    return _session.work()
   warningcount: method = .int
-    call run()
-    if _error \== '' then return 0
-    return _warnat[0]
+    return _session.warningcount()
   warnings: method = .string
     arg raw = 0
-    out = ''; positions = .llsource..index; haspos = 0
-    wi = .int; woff = .int; poff = .int; wfile = .string
-    wline = .int; wcol = .int; pline = .int; pcol = .int
-    mapped = .int; pmapped = .int
-    loc = .llsrcmap..location; ploc = .llsrcmap..location
-    at = .llsource..position; pat = .llsource..position
-    entry = .string
-    call run()
-    if _error \== '' | _warnat[0] = 0 then return ''
-    do wi = 1 to _warnat[0]
-      woff = _warnat[wi]; poff = _warnprior[wi]; wfile = _filename
-      wline = 1; wcol = 1; pline = 1; pcol = 1; mapped = 0; pmapped = 0
-      if _hasmap then do
-        loc = _map.location(woff,woff)
-        if loc.valid() then do
-          wfile = loc.filename(); wline = loc.line(); wcol = loc.column(); mapped = 1
-        end
-        ploc = _map.location(poff,poff)
-        if ploc.valid() then do
-          pline = ploc.line(); pcol = ploc.column(); pmapped = 1
-        end
-      end
-      if \mapped | \pmapped then do
-        if \haspos then do; positions = .llsource..index(_cleansource); haspos = 1; end
-        if \mapped then do
-          at = positions.position(woff)
-          if at.error() == '' then do; wline = at.line(); wcol = at.column(); end
-        end
-        if \pmapped then do
-          pat = positions.position(poff)
-          if pat.error() == '' then do; pline = pat.line(); pcol = pat.column(); end
-        end
-      end
-      if raw then do
-        entry = 'Warning in ' || wfile || ' @ ' || wline || ':' || wcol || ' - #NOT_IN_SAME_SCOPE line="' || pline || '" column="' || pcol || '", "' || _warnsym[wi] || '"'
-      end
-      else do
-        entry = 'Warning in ' || wfile || ' @ ' || wline || ':' || wcol || ' - #NOT_IN_SAME_SCOPE: Implicit use creates a separate binding; the earlier same-named binding is at line ' || pline || ', column ' || pcol || '. Declare this binding explicitly if intentional., "' || _warnsym[wi] || '"'
-      end
-      if out == '' then out = entry
-      else out = out || '0a'x || entry
-    end
-    return out
+    return _session.warnings(raw)
   diagnostic: method = .string
-    loc = .llsrcmap..location; out = .string
-    call run()
-    if _error == '' then return ''
-    split = pos(':',_error)
-    code = 'LL_G'; message = _error
-    if split > 1 then do
-      code = left(_error,split-1); message = strip(substr(_error,split+1))
-    end
-    if _hasmap then do
-      loc = _map.location(_offset,_offset)
-      if loc.valid() then do
-        out = loc.filename() || ': ' || code || ': ' || message || ' at line ' || loc.line() || ', column ' || loc.column() || ' (byte ' || _map.rawoffset(_offset) || ')'
-        if loc.hastext() then out = out || '0a'x || '  ' || loc.text()
-        return out
-      end
-      return _filename || ': ' || llsource..diagnostic(_source,_map.rawoffset(_offset),code,message)
-    end
-    return _filename || ': ' || llsource..diagnostic(_source,_offset,code,message)
+    return _session.diagnostic()
   output: method = .llir..output
-    call run()
-    if _error == '' then return _output
-    chunks = .binary[]; origins = .int[]
-    return .llir..output(chunks,origins,0,_error)
+    return _session.output()
+
+/** CLI compilation service adapter for llprojectcli..run_compile_cli. */
+service: class implements .llcompile..service
+  *: factory
+    return
+  compile: method = .llcompile..session
+    arg source = .binary, artifacts = .string, filename = .string, optimise = .int, ,
+        sourceroots = .string, primaryfile = .string, importrxas = .int, extraimports = .string, ,
+        emitautoload = .int, noexits = .int
+    return .llcompile..session(.g_pipeline(),'G','levelg',source,artifacts,filename,536870912,512,268435456,65536,optimise,sourceroots,primaryfile,importrxas,extraimports,emitautoload,noexits)

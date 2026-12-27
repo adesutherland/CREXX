@@ -10,7 +10,7 @@ import lllanguage
 import llast
 import lllimits
 import llbgrammar
-import llbsymbols
+import llsymbols
 import llrxgraph
 import llbinmeta
 import llrxastext
@@ -70,7 +70,7 @@ unit: class
   _length = .int
   _ns = .string
   _module = .string
-  _index = .llbsymbols..names
+  _index = .llsymbols..names
   _n = .int
   _kind = .string[]
   _text = .string[]
@@ -141,7 +141,7 @@ unit: class
 
   *: factory
     arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1
-    _index = .llbsymbols..names()
+    _index = .llsymbols..names()
     _module = lower(substr(filename,max(lastpos('/',filename),lastpos('\',filename))+1))
     ext = lastpos('.',_module)
     if ext > 1 then _module = left(_module,ext-1)
@@ -155,7 +155,7 @@ unit: class
 
   headeronly: factory
     arg source = .binary, filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864
-    _index = .llbsymbols..names()
+    _index = .llsymbols..names()
     _module = lower(substr(filename,max(lastpos('/',filename),lastpos('\',filename))+1))
     ext = lastpos('.',_module)
     if ext > 1 then _module = left(_module,ext-1)
@@ -187,6 +187,8 @@ unit: class
   work: method = .int
     call run()
     return _work+_index.work()
+  module: method = .string
+    return _module
   fail: method = .void
     arg token = .int, detail = .string
     if _error \== '' then return
@@ -384,7 +386,7 @@ unit: class
         end
         when 5 then do; _kind[_n] = 'type'; _text[_n] = changestr('::',_text[_n],'..'); end
         when 6 then _kind[_n] = 'presence'
-        otherwise _kind[_n] = 'op'
+        otherwise do; _kind[_n] = 'op'; _text[_n] = changestr('c2ac'x,_text[_n],'\'); end
       end
       if id = 8 | id = 10 then do
         depth = depth+1
@@ -496,6 +498,20 @@ unit: class
   imported: method = .int
     arg p = .int
     return _external[p]
+  autoload: method = .string
+    arg p = .int
+    if p < 1 | p > _autoload[0] then return ''
+    return _autoload[p]
+  ambiguous_type: method = .int
+    arg name = .string
+    at = .int
+    if left(name,10) == 'reference ' then name = strip(substr(name,11))
+    at = pos('[',name)
+    if at > 0 & right(name,1) == ']' then name = strip(left(name,at-1))
+    return _index.get('type:' || strip(lower(name))) < 0
+  ambiguous_global: method = .int
+    arg name = .string
+    return _index.get('g:' || strip(lower(name))) < 0
   abstract: method = .int
     arg p = .int
     return _abstract[p]
@@ -555,6 +571,7 @@ unit: class
     arg name = .string, type = '', external = '', declared = ''
     key = 'g:' || name
     id = _index.get(key)
+    if id < 0 then return
     if id = 0 then do
       id = _gname[0]+1; _gname[id] = _module || '.' || name; _gtype[id] = ''
       _globalwire[id] = declared
@@ -835,8 +852,9 @@ unit: class
    * The second pass can therefore use classes declared later in the file. */
   inventory: method = .void
     arg roots = .string
-    imports = .llbsymbols..imports(_bytes,lllimits..remaining(_cap,_work))
+    imports = .llsymbols..imports(_bytes,lllimits..remaining(_cap,_work))
     needs = .int[]; matches = .int[]; implicit = 0; owner = ''; previous = 0; own = 0
+    need_rxfnsb = 0; tk = .int
     n = _node[0]; c = .int; i = .int; first = .int; role = .string
     if _node[1] \== 'options' | text(2) \== 'levelb' then do
       call fail(1,'PROFILE: expected OPTIONS LEVELB')
@@ -913,6 +931,9 @@ unit: class
               call fail(first,'PROFILE: ' || head || ' is outside Level B')
               return
             end
+            do tk = first to last-1
+              if _kind[tk] == 'id' & _text[tk] == 'signal' then need_rxfnsb = 1
+            end
           end
           if implicit = 0 then do
             st = first
@@ -987,7 +1008,11 @@ unit: class
       call _index.put('import:' || _ns,own)
       call imports.want(_ns,0)
     end
-    if \_headeronly & (needs[0] > 0 | extraneeds[0] > 0 | implicit > 0 | own > 0) then do
+    if \_headeronly & need_rxfnsb & _ns \== 'rxfnsb' & (roots \== '' | _sourceroots \== '') & _index.get('import:rxfnsb') = 0 then do
+      call _index.put('import:rxfnsb',1)
+      call imports.want('rxfnsb',0,1)
+    end
+    if \_headeronly & (needs[0] > 0 | extraneeds[0] > 0 | implicit > 0 | own > 0 | (need_rxfnsb & _ns \== 'rxfnsb' & (roots \== '' | _sourceroots \== ''))) then do
       at = implicit
       if at = 0 then at = own
       if at = 0 then at = 1
@@ -1094,6 +1119,7 @@ unit: class
 
   infer: method = .string
     arg first = .int, last = .int, p = 0
+    declared = .string; fk = .int
     if first >= last then return '.string'
     if first+1 < last & text(last-2) == 'as' then do
       castt = readtype(last-1,last)
@@ -1166,7 +1192,11 @@ unit: class
     call line('.meta ' || lhs || '="b" ".unknown" .' || _node[c])
     do i = first+4 to last-1
       contract = actualtype(_text[i])
-      if \_headeronly & \isinterface(contract) then do; call fail(i,'TYPE: expected an interface ' || contract); return; end
+      if \_headeronly & \isinterface(contract) then do
+        if ambiguous_type(contract) then call fail(i,'BIND: ambiguous type ' || contract)
+        else call fail(i,'TYPE: expected an interface ' || contract)
+        return
+      end
       call registerimpl(owner,contract,i)
       call line('.meta ' || lhs || '=' || quoted(classid(contract)) || ' .implements')
     end
@@ -1182,7 +1212,8 @@ unit: class
       end
       type = readtype(first+2,j)
       if type == '' | type == '.void' | \known(type) then do
-        call fail(first,'TYPE: stored Level B attribute requires an explicit type for ' || name)
+        if type \== '' & ambiguous_type(type) then call fail(first,'BIND: ambiguous type ' || type)
+        else call fail(first,'TYPE: stored Level B attribute requires an explicit type for ' || name)
         return
       end
       slot = attrs(owner)+1; view = 0; vtrans = ''; mask = 0; writable = 1
@@ -1278,9 +1309,9 @@ unit: class
   /** Select one visible callable. A foreign exposure is emitted once on
    * first use, so unrelated declarations never acquire link dependencies. */
   resolve: method = .int
-    arg name = .string, owner = ''
+    arg name = .string, owner = '', at = 0
     p = _index.get('p:' || actualtype(owner) || ':' || name)
-    if p < 0 then do; call fail(0,'BIND: ambiguous callable ' || name); return 0; end
+    if p < 0 then do; call fail(at,'BIND: ambiguous callable ' || name); return 0; end
     if p = 0 then return 0
     if _abstract[p] & _role[p] == 'factory' then do
       key = 'used:' || p
@@ -1393,7 +1424,9 @@ unit: class
       if split > at+3 then do
         type = readtype(at+4,split)
         if \known(type) | role == 'factory' | role == 'match' then do
-          call fail(at+4,'TYPE: invalid result declaration for ' || name); return
+          if type \== '' & ambiguous_type(type) then call fail(at+4,'BIND: ambiguous type ' || type)
+          else call fail(at+4,'TYPE: invalid result declaration for ' || name)
+          return
         end
       end
     end
@@ -1466,7 +1499,11 @@ unit: class
         if type == '' then do
           first = i; last = j; optional = 1; type = infer(i,j)
         end
-        if \known(type) | type == '.void' then do; call fail(i,'TYPE: invalid formal type ' || type); return; end
+        if \known(type) | type == '.void' then do
+          if type \== '' & ambiguous_type(type) then call fail(i,'BIND: ambiguous type ' || type)
+          else call fail(i,'TYPE: invalid formal type ' || type)
+          return
+        end
         i = j
       end
       if name == '...' & (i < endat | optional) then do
@@ -1508,9 +1545,9 @@ unit: class
    * stored fields, implementations and real exported entries before
    * adding any bodyless interface signatures. */
   import_rows: method = .void
-    arg expose table = .llbsymbols..imports
+    arg expose table = .llsymbols..imports
     name = .string; wire = .string; owner = .string; role = .string; p = .int; ns = .string
-    i = .int; t = .string; declared = .string; globalkeys = 0
+    i = .int; t = .string; declared = .string; from_source = .int; dot = .int; globalkeys = 0; prior_g = .int
     do i = 1 to table.count()
       tag = table.kind(i)
       wire = table.name(i); name = lower(wire); sep = pos('.',name)
@@ -1580,9 +1617,15 @@ unit: class
           call registerglobal(ns || '..' || name,gt,wire,gdecl)
           j = _index.get('g:' || ns || '..' || name)
           call _index.put('public:' || ns || '..' || name,1)
-          if _index.get('g:' || name) = 0 then do
+          prior_g = _index.get('g:' || name)
+          if prior_g = 0 then do
             call _index.put('g:' || name,j)
             call _index.put('public:' || name,1)
+          end
+          else if prior_g > 0 then do
+            if _globalwire[prior_g] \== '' & _gname[prior_g] \== wire then do
+              call _index.put('g:' || name,-1)
+            end
           end
         end
         when 12 then do
@@ -1766,7 +1809,7 @@ unit: class
   /* Namespace exports not bound to a routine or class are globals. A
    * routine-level EXPOSE alone never publishes a private global. */
   global_bindings: method = .void
-    i = .int; name = .string
+    i = .int; slot = .int; name = .string
     do i = 1 to _public[0]
       name = _public[i]
       if _index.get('p::' || name) > 0 | _index.get('type:.' || name) > 0 | sharedconstant(name) > 0 then iterate
@@ -1917,8 +1960,9 @@ unit: class
     return ''
 
   exportrows: method = .void
-    arg table = reference .llbsymbols..imports
+    arg table = reference .llsymbols..imports
     imp = dereference table
+    i = .int; owner = .string; cid = .string; ocid = .string; short = .string
     if _ns == '' then return
     first = imp.count()+1
     do i = 1 to _classes[0]
@@ -1991,8 +2035,9 @@ unit: class
     return
 
   scan_sources: method = .void
-    arg roots = .string, primaryfile = .string, table = reference .llbsymbols..imports
+    arg roots = .string, primaryfile = .string, table = reference .llsymbols..imports
     imp = dereference table
+    k = .int; filens = .string; ent = .string; full = .string; dot = .int
     if _index.get('mentions_ready') = 0 then do
       call _index.put('mentions_ready',1)
       do mt = 1 to _n

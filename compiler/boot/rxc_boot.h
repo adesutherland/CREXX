@@ -122,6 +122,7 @@ int rxc_valid_wire_name(const char *name);
 const OpInfo *rxc_find_opcode(const char *mnemonic, const OperandType *ops, size_t nops);
 int rxc_signal_code(const char *upper_name);
 const char *rxc_signal_name(int code);
+const char *rxc_signal_off_op(const char *upper_name);
 
 /* --- Lexical & Clause Structures (1-based indexing matching llbfront) --- */
 typedef enum RxcTokKind {
@@ -357,6 +358,8 @@ typedef struct RxcUnit {
     RxcBuf meta_buf;
     RxcBuf reg_meta_buf;
     RxcBuf out_buf;
+    RxcBuf warn_buf;
+    size_t nwarnings;
 
     /* First located error */
     char *error;
@@ -369,6 +372,7 @@ void rxc_unit_init(RxcUnit *u, const unsigned char *source, size_t length,
 void rxc_unit_free(RxcUnit *u);
 void rxc_unit_fail(RxcUnit *u, size_t tok_idx, const char *detail);
 void rxc_unit_fail_offset(RxcUnit *u, size_t byte_offset, const char *code_and_msg);
+void rxc_unit_warn_disjoint(RxcUnit *u, size_t use_tok, size_t prior_tok);
 char *rxc_unit_format_diagnostic(RxcUnit *u);
 
 /* Phases */

@@ -608,7 +608,7 @@ add_test(NAME levell_product_inventory COMMAND ${CMAKE_COMMAND}
 set_tests_properties(levell_product_inventory PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS" TIMEOUT 0 LABELS "level-l;essential")
 crexx_register_test_prep_targets(TESTS levell_product_inventory
   TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
-    rxlang rxlanglib rxlink rxas rxdas crexx-contract llrxastext llfileoutput llbinmeta)
+    rxlang rxlanglib rxlink rxas rxdas crexx-contract llrxastext llfileoutput llbinmeta llcoredecl)
 
 # Inspect the products configured for this build, including their exact private imports.
 add_test(NAME levell_package_closures COMMAND ${CMAKE_COMMAND}
@@ -629,7 +629,7 @@ crexx_register_test_prep_targets(TESTS levell_package_closures
     rxfnsl_rxas_members rxfnsl_rxas_imports
     rxfnsl_assemble_members rxfnsl_assemble_imports
     rxfnsl_execute_members rxfnsl_execute_imports
-    levell_base_imports llrxastext_imports llfileoutput_imports llbinmeta_imports
+    levell_base_imports llrxastext_imports llfileoutput_imports llbinmeta_imports llcoredecl_imports
     llrxlink_imports crexx-import-image)
 
 if(TARGET rxbvm)

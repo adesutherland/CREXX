@@ -4,6 +4,7 @@
 options levelb
 namespace llggraph expose unit signal_code signal_name
 import rxfnsb
+import llcoredecl
 import llgfront
 import lllimits
 import llir
@@ -14,78 +15,12 @@ import llscalar
 /** Map RXVM signal ID 1..31 to its canonical signal name. */
 signal_name: procedure = .string
   arg code = .int
-  select code
-    when 1 then return 'KILL'
-    when 2 then return 'FAILURE'
-    when 3 then return 'ERROR'
-    when 4 then return 'OVERFLOW_UNDERFLOW'
-    when 5 then return 'DIVISION_BY_ZERO'
-    when 6 then return 'CONVERSION_ERROR'
-    when 7 then return 'INVALID_ARGUMENTS'
-    when 8 then return 'OUT_OF_RANGE'
-    when 9 then return 'UNICODE_ERROR'
-    when 10 then return 'UNKNOWN_INSTRUCTION'
-    when 11 then return 'FUNCTION_NOT_FOUND'
-    when 12 then return 'NOT_IMPLEMENTED'
-    when 13 then return 'INVALID_SIGNAL_CODE'
-    when 14 then return 'REFERENCE_INVALID'
-    when 15 then return 'NOTREADY'
-    when 16 then return 'OBJECT_NOT_INITIALIZED'
-    when 17 then return 'RXBIN_CORRUPTION'
-    when 18 then return 'CANCEL'
-    when 19 then return 'QUIT'
-    when 20 then return 'TERM'
-    when 21 then return 'POSIX_INT'
-    when 22 then return 'POSIX_HUP'
-    when 23 then return 'POSIX_USR1'
-    when 24 then return 'POSIX_USR2'
-    when 25 then return 'POSIX_CHLD'
-    when 26 then return 'CHANNEL_ERROR'
-    when 27 then return 'TASK_FAILURE'
-    when 28 then return 'CLASSIC_SYNTAX'
-    when 29 then return 'CLASSIC_CONDITION'
-    when 30 then return 'OTHER'
-    when 31 then return 'BREAKPOINT'
-    otherwise return ''
-  end
+  return llcoredecl..signal_name(code)
 
 /** Map an uppercase RXVM signal name to its numeric code (0 if unknown). */
 signal_code: procedure = .int
   arg name = .string
-  select upper(name)
-    when 'KILL' then return 1
-    when 'FAILURE' then return 2
-    when 'ERROR' then return 3
-    when 'OVERFLOW_UNDERFLOW' then return 4
-    when 'DIVISION_BY_ZERO' then return 5
-    when 'CONVERSION_ERROR' then return 6
-    when 'INVALID_ARGUMENTS' then return 7
-    when 'OUT_OF_RANGE' then return 8
-    when 'UNICODE_ERROR' then return 9
-    when 'UNKNOWN_INSTRUCTION' then return 10
-    when 'FUNCTION_NOT_FOUND' then return 11
-    when 'NOT_IMPLEMENTED' then return 12
-    when 'INVALID_SIGNAL_CODE' then return 13
-    when 'REFERENCE_INVALID' then return 14
-    when 'NOTREADY' then return 15
-    when 'OBJECT_NOT_INITIALIZED' then return 16
-    when 'RXBIN_CORRUPTION' then return 17
-    when 'CANCEL' then return 18
-    when 'QUIT' then return 19
-    when 'TERM' then return 20
-    when 'POSIX_INT' then return 21
-    when 'POSIX_HUP' then return 22
-    when 'POSIX_USR1' then return 23
-    when 'POSIX_USR2' then return 24
-    when 'POSIX_CHLD' then return 25
-    when 'CHANNEL_ERROR' then return 26
-    when 'TASK_FAILURE' then return 27
-    when 'CLASSIC_SYNTAX' then return 28
-    when 'CLASSIC_CONDITION' then return 29
-    when 'OTHER' then return 30
-    when 'BREAKPOINT' then return 31
-    otherwise return 0
-  end
+  return llcoredecl..signal_code(name)
 
 /** Validated Level G LLIR v2 translation unit with immutable extension site
  * metadata for downstream AOT selection (llgemit) or IR execution (llgdynamic). */
@@ -108,6 +43,8 @@ unit: class
   _defaultstandard = .int
   _usestrace = .int
   _traceglobals = .int[]
+  _sigtrap_syms = .string[]
+  _sigtrap_thunks = .string[]
   _meta = .string
   _schema = .llir..schema
   _family = .llir..family
@@ -384,6 +321,8 @@ unit: class
     if s < 1 | s > _pinned[0] then return 0
     return _pinned[s]
 
+  sites: method = .int
+    return _sform[0]
   siteform: method = .string
     arg site = .int
     if site < 1 | site > _sform[0] then return ''
@@ -521,6 +460,35 @@ unit: class
     arg text = .string
     _meta = text
     return
+  register_sigtrap: method = .string
+    arg procsym = .string
+    i = .int; raw = procsym as .binary; n = <blen>(raw); c = .int; clean = ''
+    thunk = .string; hit = _targets.get(procsym); f = .int
+    if hit \== '' then do
+      f = hit as .int
+      _retain[f] = 1
+    end
+    do i = 0 to n-1
+      c = <at..u8>(i) raw
+      if (c >= 65 & c <= 90) | (c >= 97 & c <= 122) | (c >= 48 & c <= 57) | c = 95 then clean = clean || (d2c(c))
+      else clean = clean || '_'
+    end
+    thunk = '__rxsignal_' || clean
+    do i = 1 to _sigtrap_syms[0]
+      if _sigtrap_syms[i] == procsym then return _sigtrap_thunks[i]
+    end
+    i = _sigtrap_syms[0] + 1
+    _sigtrap_syms[i] = procsym
+    _sigtrap_thunks[i] = thunk
+    return thunk
+  sigtrapcount: method = .int
+    return _sigtrap_syms[0]
+  sigtrapsym: method = .string
+    arg idx = .int
+    return _sigtrap_syms[idx]
+  sigtrapthunk: method = .string
+    arg idx = .int
+    return _sigtrap_thunks[idx]
   at: method = .void
     arg first = .int, last = .int
     _start = first; _end = last
@@ -1104,8 +1072,9 @@ unit: class
 
     f = .int; i = .int; j = .int; s = .int; r = .int; b = .int; m = .int
     nspills = 0; spill_slot = .int[]; orig_slots = _slot[0]
-    fn_arm_cnt = .int[]; fn_arm_base = .int[]; arm_lbls = .int[]
+    fn_arm_cnt = .int[]; fn_arm_base = .int[]; arm_lbls = .int[]; fn_arm_slot = .int[]
     row_arm_id = .int[]; is_handler_lbl = .int[]; hlbl = .int; found_arm = .int
+    store_site = .int; store_op = .int; store_vals = .object[]; ignored = .llir..valuehandle
     first_lbl_of_fn = .int[]
     in_cats = .int[]; in_vals = .object[]; op_idx = .int; site = .int; opid = 0
     empty_cats = .int[]; empty_vals = .object[]
@@ -1198,6 +1167,15 @@ unit: class
           row_arm_id[r] = found_arm
         end
       end
+      if fn_arm_cnt[f] >= 3 then do
+        nspills = nspills + 1
+        s = orig_slots + nspills
+        _slot[s] = '.int'
+        _owner[s] = f
+        _borrow[s] = 0; _roshare[s] = 0; _pinned[s] = 0
+        fn_arm_slot[f] = s
+      end
+      else fn_arm_slot[f] = 0
     end
 
     /* Pre-register extension/call operations for every IR row 1.._rows. */
@@ -1351,7 +1329,21 @@ unit: class
         call rblk.jump(guard_blocks[hlbl] as .llir..block,entry_origin)
       end
       else do
+        if fn_arm_slot[f] > 0 then do
+          store_site = dyn_new_site('dyn_store',1,fn_arm_slot[f],'store')
+          assembler setattrs in_cats,0
+          in_cats[1] = 3
+          store_op = dyn_register_op('dstore',1,in_cats,0,0)
+          store_vals[1] = arm_v as .object
+          ignored = dyn_emit_ext(draft,rblk,store_op,store_site,store_vals,entry_origin,opid)
+        end
         do j = 1 to fn_arm_cnt[f] - 1
+          if j >= 2 & fn_arm_slot[f] > 0 then do
+            load_site = dyn_new_site('dyn_load',3,fn_arm_slot[f],'load')
+            assembler setattrs empty_cats,0
+            load_op = dyn_register_op('dload',3,empty_cats,0,0)
+            arm_v = dyn_emit_ext(draft,rblk,load_op,load_site,empty_vals,entry_origin,opid)
+          end
           hlbl = arm_lbls[fn_arm_base[f] + j]
           c_val = rblk.constant(dyn_typeid(3),j as .string,entry_origin)
           ieq_site = dyn_new_site('op',2,0,'ieq')

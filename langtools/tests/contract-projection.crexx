@@ -1,8 +1,26 @@
-/* Independent public contract projection checks using pure-Rexx lltypedimports; metadata is never executed. */
+/* Independent public contract projection checks using pure-Rexx lltypedimports,
+ * llbinmeta..archive, and build-dir generated llcoredecl; metadata is never executed. */
 options levelb
 namespace contractprojection expose main
+import rxfnsb
+import llbinmeta
+import llcoredecl
 import lltypedimports
 import llrxascatalog
+
+resolve_contract_file: procedure = .string
+  arg plugin_path = .string
+  slash = max(lastpos('/',plugin_path),lastpos('\',plugin_path))
+  dir = '.'
+  fname = plugin_path
+  if slash > 0 then do
+    dir = left(plugin_path,slash - 1)
+    fname = substr(plugin_path,slash + 1)
+  end
+  dot = lastpos('.',fname)
+  stem = fname
+  if dot > 1 then stem = left(fname,dot - 1)
+  return dir || '/contracts/' || stem || '.rxbin'
 
 main: procedure = .int expose checks failures
   arg argv = .string[]
@@ -31,7 +49,7 @@ main: procedure = .int expose checks failures
   call check(limited[0] = 13 & limited[2] == 'limit','work limit is atomic')
   fields = lltypedimports..project('again','.int','','b',0,0,65536,65536)
   call check(fields[2] == 'ok' & fields[13] == '0','failure does not poison later request')
-  if argv[0] <> 2 then return 2
+  if argv[0] < 2 then return 2
 
   native = lltypedimports..acquire(argv[1],'rxfs.isfile',65536,262144)
   call check(native[0] = 13 & native[1] == 'rxnative1' & native[2] == 'ok','declaration-only RXBIN acquisition')
@@ -42,7 +60,9 @@ main: procedure = .int expose checks failures
   missing = lltypedimports..acquire(argv[1],'rxfs.missing',65536,262144)
   call check(missing[2] == 'invalid' & missing[6] == '','missing native export has no partial declaration')
   limited = lltypedimports..acquire(argv[1],'rxfs.isfile',1,262144)
-  call check(limited[2] == 'limit' & limited[6] == '','native query limit is atomic')
+  call check(limited[2] == 'limit' & limited[6] == '','native query byte limit is atomic')
+  limited_work = lltypedimports..acquire(argv[1],'rxfs.isfile',65536,500)
+  call check(limited_work[2] == 'limit' & limited_work[6] == '','native query metadata work limit is atomic')
 
   named_factory = lltypedimports..acquire(argv[2],'rxpa_objects.box.§factory.from',65536,262144)
   call check(named_factory[2] == 'ok' & named_factory[8] == '2' & named_factory[9] == 'rxpa_objects.box','named native factory keeps kind and owner')
@@ -51,29 +71,79 @@ main: procedure = .int expose checks failures
   method_declaration = lltypedimports..acquire(argv[2],'rxpa_objects.box.read',65536,262144)
   call check(method_declaration[2] == 'ok' & method_declaration[8] == '1' & method_declaration[9] == named_factory[9],'native method remains distinct from factory')
 
-  /* Mandatory VM-core declarations come from build-time llrxascatalog.core_declaration. */
+  /* Mandatory VM-core declarations: verify generated llcoredecl and llrxascatalog agree identically. */
   cat = .llrxascatalog..catalog()
   declaration = lltypedimports..acquirecore(cat.core_declaration('rxinvoke','rxinvoke.prepare'),'provider:rxinvoke','rxinvoke.prepare',65536,1000000)
   call check(declaration[0] = 13 & declaration[1] == 'rxnative1' & declaration[2] == 'ok','complete built-in declaration acquisition')
   call check(declaration[6] == 'rxinvoke' & declaration[7] == 'rxinvoke.prepare' & declaration[8] == '0' & declaration[9] == '','built-in ordinary callable identity and owner')
   call check(declaration[10] == '.rxinvoke..invocation' & declaration[11] == 'binding=.rxinvoke..binding,cells=.rxinvoke..scalar[],presence=.int[],extent=.int,bytebudget=.int','complete built-in result and arguments')
   call check(declaration[12] == 'b' & declaration[13] == '0','built-in declaration flags and task')
-  declaration = lltypedimports..acquirecore(cat.core_declaration('rxinvoke','rxinvoke.catalogue.§factory'),'provider:rxinvoke','rxinvoke.catalogue.§factory',65536,1000000)
-  call check(declaration[2] == 'ok' & declaration[8] == '2' & declaration[9] == 'rxinvoke.catalogue','built-in factory retains kind and owner')
-  declaration = lltypedimports..acquirecore(cat.core_declaration('rxinvoke','rxinvoke.invocation.result'),'provider:rxinvoke','rxinvoke.invocation.result',65536,1000000)
-  call check(declaration[2] == 'ok' & declaration[8] == '1' & declaration[9] == 'rxinvoke.invocation','built-in method retains kind and owner')
-  declaration = lltypedimports..acquirecore(cat.core_declaration('rxparse','rxparse.cursor.§factory'),'provider:rxparse','rxparse.cursor.§factory',65536,1000000)
-  call check(declaration[2] == 'ok' & declaration[8] == '2' & declaration[9] == 'rxparse.cursor','built-in rxparse factory declaration')
-  declaration = lltypedimports..acquirecore(cat.core_declaration('rxinvoke.missing','rxinvoke.prepare'),'provider:rxinvoke.missing','rxinvoke.prepare',65536,1000000)
+
+  decl_core = lltypedimports..acquirecore(llcoredecl..core_declaration('rxinvoke','rxinvoke.prepare'),'provider:rxinvoke','rxinvoke.prepare',65536,1000000)
+  call check(decl_core[2] == 'ok' & decl_core[6] == declaration[6] & decl_core[10] == declaration[10] & decl_core[11] == declaration[11],'llcoredecl matches llrxascatalog for rxinvoke.prepare')
+  call check(llcoredecl..core_binding('rxinvoke','rxinvoke.prepare','b',declaration[10],declaration[11]) = 1 & cat.core_binding('rxinvoke','rxinvoke.prepare','b',declaration[10],declaration[11]) = 1,'llcoredecl.core_binding matches llrxascatalog')
+  call check(llcoredecl..core_binding('wrong','rxinvoke.prepare','b',declaration[10],declaration[11]) = -1,'llcoredecl.core_binding detects conflicting provider claim')
+
+  declaration = lltypedimports..acquirecore(llcoredecl..core_declaration('rxinvoke','rxinvoke.catalogue.§factory'),'provider:rxinvoke','rxinvoke.catalogue.§factory',65536,1000000)
+  call check(declaration[2] == 'ok' & declaration[8] == '2' & declaration[9] == 'rxinvoke.catalogue','built-in factory retains kind and owner via llcoredecl')
+  declaration = lltypedimports..acquirecore(llcoredecl..core_declaration('rxinvoke','rxinvoke.invocation.result'),'provider:rxinvoke','rxinvoke.invocation.result',65536,1000000)
+  call check(declaration[2] == 'ok' & declaration[8] == '1' & declaration[9] == 'rxinvoke.invocation','built-in method retains kind and owner via llcoredecl')
+  declaration = lltypedimports..acquirecore(llcoredecl..core_declaration('rxparse','rxparse.cursor.§factory'),'provider:rxparse','rxparse.cursor.§factory',65536,1000000)
+  call check(declaration[2] == 'ok' & declaration[8] == '2' & declaration[9] == 'rxparse.cursor','built-in rxparse factory declaration via llcoredecl')
+  declaration = lltypedimports..acquirecore(llcoredecl..core_declaration('rxroots','_rxroots.collect_handles'),'provider:rxroots','_rxroots.collect_handles',65536,1000000)
+  call check(declaration[2] == 'ok' & declaration[6] == 'rxroots' & declaration[10] == '.int','built-in rxroots declaration via llcoredecl')
+  declaration = lltypedimports..acquirecore(llcoredecl..core_declaration('rxcheckpoint','_rxcheckpoint.arm'),'provider:rxcheckpoint','_rxcheckpoint.arm',65536,1000000)
+  call check(declaration[2] == 'ok' & declaration[6] == 'rxcheckpoint' & declaration[10] == '.int','built-in rxcheckpoint declaration via llcoredecl')
+  declaration = lltypedimports..acquirecore(llcoredecl..core_declaration('rxinvoke.missing','rxinvoke.prepare'),'provider:rxinvoke.missing','rxinvoke.prepare',65536,1000000)
   call check(declaration[2] == 'invalid' & declaration[6] == '','missing built-in provider has no partial declaration')
-  declaration = lltypedimports..acquirecore(cat.core_declaration('rxinvoke','rxinvoke.missing'),'provider:rxinvoke','rxinvoke.missing',65536,1000000)
+  declaration = lltypedimports..acquirecore(llcoredecl..core_declaration('rxinvoke','rxinvoke.missing'),'provider:rxinvoke','rxinvoke.missing',65536,1000000)
   call check(declaration[2] == 'invalid' & declaration[6] == '','missing built-in callable has no partial declaration')
-  declaration = lltypedimports..acquirecore(cat.core_declaration('rxinvoke','rxinvoke.prepare'),'provider:rxinvoke','rxinvoke.prepare',65536,64)
+  declaration = lltypedimports..acquirecore(llcoredecl..core_declaration('rxinvoke','rxinvoke.prepare'),'provider:rxinvoke','rxinvoke.prepare',65536,64)
   call check(declaration[2] == 'limit' & declaration[6] == '','built-in work limit is atomic')
-  declaration = lltypedimports..acquirecore(cat.core_declaration('rxinvoke','rxinvoke.prepare'),'provider:rxinvoke','rxinvoke.prepare',1,1000000)
+  declaration = lltypedimports..acquirecore(llcoredecl..core_declaration('rxinvoke','rxinvoke.prepare'),'provider:rxinvoke','rxinvoke.prepare',1,1000000)
   call check(declaration[2] == 'limit' & declaration[6] == '','built-in input limit is atomic')
-  declaration = lltypedimports..acquirecore(cat.core_declaration('rxinvoke','rxinvoke.prepare'),'provider:rxinvoke','rxinvoke.prepare',65536,1000000)
+  declaration = lltypedimports..acquirecore(llcoredecl..core_declaration('rxinvoke','rxinvoke.prepare'),'provider:rxinvoke','rxinvoke.prepare',65536,1000000)
   call check(declaration[2] == 'ok','built-in failure does not poison later acquisition')
+
+  /* Multi-container archive and malformed/truncated/over-budget RXBIN008 tests (CC-BG-AC03). */
+  c1_path = resolve_contract_file(argv[1])
+  c2_path = resolve_contract_file(argv[2])
+  img1 = readbinary(c1_path)
+  img2 = readbinary(c2_path)
+  concat_img = img1 || img2
+  arch_ok = .llbinmeta..archive(reference concat_img,1048576,4194304)
+  call check(arch_ok.error() == '' & arch_ok.containers() = 2 & arch_ok.container(1).modulecount() >= 1 & arch_ok.container(2).modulecount() >= 1,'multi-container archive decodes both RXM8 envelopes')
+
+  trunc_second = img1 || (<at..binary>(0,120) img2)
+  arch_trunc = .llbinmeta..archive(reference trunc_second,1048576,4194304)
+  call check(arch_trunc.error() \== '' & \arch_trunc.limiterror(),'truncated trailing container fails closed')
+
+  arch_bcap = .llbinmeta..archive(reference concat_img,64,4194304)
+  call check(arch_bcap.error() \== '' & arch_bcap.limiterror(),'archive metadata byte limit fails closed')
+
+  arch_wcap = .llbinmeta..archive(reference concat_img,1048576,100)
+  call check(arch_wcap.error() \== '' & arch_wcap.limiterror(),'archive metadata work limit fails closed')
+
+  if argv[0] >= 3 then do
+    scratch = argv[3]
+    trunc_file = scratch || '/truncated_contract.rxbin'
+    corrupt_file = scratch || '/corrupt_reserved.rxbin'
+    concat_file = scratch || '/concat_contracts.rxbin'
+    ignored = writebinary(trunc_file,<at..binary>(0,100) img1)
+    bad_hdr = img1
+    <at..u8>(44) bad_hdr = 255
+    ignored = writebinary(corrupt_file,bad_hdr)
+    ignored = writebinary(concat_file,concat_img)
+
+    bad1 = lltypedimports..acquire(trunc_file,'rxfs.isfile',65536,262144)
+    call check(bad1[2] == 'invalid' & bad1[6] == '','truncated .rxbin contract rejected cleanly')
+    bad2 = lltypedimports..acquire(corrupt_file,'rxfs.isfile',65536,262144)
+    call check(bad2[2] == 'invalid' & bad2[6] == '','nonzero reserved header .rxbin contract rejected cleanly')
+    from_concat1 = lltypedimports..acquire(concat_file,'rxfs.isfile',131072,524288)
+    from_concat2 = lltypedimports..acquire(concat_file,'rxpa_objects.box.read',131072,524288)
+    call check(from_concat1[2] == 'ok' & from_concat2[2] == 'ok' & from_concat2[8] == '1','multi-container native contract archive resolves declarations from both containers')
+  end
+
   say 'CONTRACT_PROJECT|checks=' || checks || '|failures=' || failures
   return failures
 

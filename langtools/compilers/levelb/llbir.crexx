@@ -189,6 +189,14 @@ unit: class
     arg text = .string
     _meta = text
     return
+  register_sigtrap: method = .string
+    arg procsym = .string, modname = .string
+    hit = _targets.get(procsym); f = .int
+    if hit \== '' then do
+      f = hit as .int
+      _retain[f] = 1
+    end
+    return _emit.add_sigtrap(procsym,modname)
   at: method = .void
     arg first = .int, last = .int
     _start = first; _end = last

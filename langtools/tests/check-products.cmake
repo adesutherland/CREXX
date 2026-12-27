@@ -13,6 +13,13 @@ foreach(helper llrxastext llfileoutput llbinmeta)
     message(FATAL_ERROR "Missing Level L helper: ${helper}")
   endif()
 endforeach()
+if(NOT DEFINED LANGUAGES OR "${LANGUAGES}" STREQUAL "" OR
+   "B" IN_LIST LANGUAGES OR "b" IN_LIST LANGUAGES OR
+   "G" IN_LIST LANGUAGES OR "g" IN_LIST LANGUAGES)
+  if(NOT EXISTS "${BUILD}/langtools/common/llcoredecl.rxbin")
+    message(FATAL_ERROR "Missing Level L helper: llcoredecl")
+  endif()
+endif()
 if("B" IN_LIST LANGUAGES OR "b" IN_LIST LANGUAGES)
   foreach(product rxc-b${SUFFIX} rxc${SUFFIX} llbcompiler.rxbin)
     if(NOT EXISTS "${BUILD}/bin/${product}")

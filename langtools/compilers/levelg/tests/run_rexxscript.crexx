@@ -1,0 +1,9 @@
+/* Exercise the native launcher and its statically linked stream provider. */
+options levelg
+import rexxscript
+
+main: procedure = .int
+  result = rexxscript_evaluate("answer = 19 + 23", 0)
+  if result[1] \== "OK" then return 1
+  if rexxscript_value("answer") \== "42" then return 2
+  return 0
