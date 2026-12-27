@@ -4308,9 +4308,11 @@ newMacros:  procedure=.string expose handler_lines handler_line_store handler_or
    handler_token=word(subparm,3)
    if pos('__RXPP_HANDLER_',handler_token)=1 then do
       handler_block_id=substr(handler_token,16,length(handler_token)-17)
-      handler_lines=.string[]
-      handler_origin_file=.string[]
-      handler_origin_line=.int[]
+      /* Reuse the exposed arrays read by RexxScript and the diagnostic
+       * mapper below. Declarations inside this block would shadow them. */
+      assembler SETATTRS handler_lines,0
+      assembler SETATTRS handler_origin_file,0
+      assembler SETATTRS handler_origin_line,0
       handler_line_start=handler_block_start[handler_block_id]
       handler_line_count=handler_block_count[handler_block_id]
       do handler_line_index=1 to handler_line_count
