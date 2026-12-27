@@ -56,6 +56,12 @@ The `crexx` wrapper detects `.rxpp` input and invokes `rxpp` before compiling.
 `rxc` does not run RXPP internally and ordinary `.crexx`, `.crx`, and `.rexx`
 inputs do not pass through RXPP.
 
+For temporary RXEXPAND comparison runs, the build also provides the separate
+Level-B module `rxppe.rxbin`. It owns the staged `rxexpand.rxbin` call followed
+by `rxc`, `rxas` and `rxvme`; it does not invoke `crexx.exe`. The ordinary
+`crexx.exe` continues to use RXPP. `rxppe` accepts `.rxpp` and `.rxppe` input,
+so both front ends can be run against the same source.
+
 Source-tree builds should pass `-m ${CMAKE_SOURCE_DIR}/preprocessor/maclib.rexx`
 when calling `rxpp` directly. Installed/wrapper paths use `bin/maclib.rexx`
 beside the installed `rxpp` executable.

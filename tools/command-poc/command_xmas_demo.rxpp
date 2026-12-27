@@ -1,0 +1,84 @@
+/* cREXX License (MIT). A command interface declared in RXPP. */
+options levelg
+import rxfnsb
+import command_parser
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] = 1 then return command_dispatch(argv[1])
+  if argv[0] > 1 then return 3
+  rc= xmas('"Family cREXX" GIFTS(10) BOXCAPACITY(4) LABELS')
+  xmas '"Family classic-Rexx" GIFTS(3) BOXCAPACITY(2) LABELS'
+  return command_dispatch('HELP XMAS')
+
+greet: procedure = .int
+  arg pdl = .string[]
+  name = command_parser..value(pdl,'NAME')
+  sender = command_parser..value(pdl,'FROM')
+  greeting = 'Merry Christmas, ' || name || '! — ' || sender
+  if command_parser..source(pdl,'LOUD') = 'supplied' then greeting = upper(greeting)
+  say greeting
+  return 0
+
+pack_gifts: procedure = .int
+  arg pdl = .string[]
+
+  family = command_parser..value(pdl,'FAMILY')
+  gift_text = command_parser..value(pdl,'GIFTS')
+  capacity_text = command_parser..value(pdl,'BOXCAPACITY')
+
+  gifts = positive_count(gift_text)
+  if gifts = 0 then do
+    say 'XMAS: GIFTS must be an integer from 1 to 999999'
+    return 4
+  end
+
+  capacity = positive_count(capacity_text)
+  if capacity = 0 then do
+    say 'XMAS: BOXCAPACITY must be an integer from 1 to 999999'
+    return 4
+  end
+
+  boxes = ((gifts - 1) / capacity) + 1
+  say 'Packing plan for ' || family
+  say gifts || ' gifts, up to ' || capacity || ' per box: ' || boxes || ' box(es)'
+
+  if command_parser..source(pdl,'LABELS') = 'supplied' then do
+    do box = 1 to boxes
+      first_gift = (box - 1) * capacity + 1
+      last_gift = min(box * capacity,gifts)
+      label = family || ' — Box ' || box || ' of ' || boxes
+      if first_gift = last_gift then
+        say label || ' — Gift ' || first_gift
+      else
+        say label || ' — Gifts ' || first_gift || '–' || last_gift
+    end
+  end
+
+  return 0
+
+positive_count: procedure = .int
+  arg value = .string
+
+  if value = '' | verify(value,'0123456789') <> 0 then return 0
+  value = strip(value,'L','0')
+  if value = '' | length(value) > 6 then return 0
+  return value as .int
+
+seven: procedure = .int
+  arg pdl = .string[]
+  return 7
+
+##DALIAS COMMAND
+
+COMMAND XMAS
+    POSITION FAMILY REQUIRED
+    KEYWORD GIFTS DEFAULT "1"
+    KEYWORD BOXCAPACITY DEFAULT "4"
+    FLAG LABELS
+    HANDLER pack_gifts
+END COMMAND
+
+COMMAND SEVEN
+    HANDLER seven
+END COMMAND

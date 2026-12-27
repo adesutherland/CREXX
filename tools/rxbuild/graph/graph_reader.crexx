@@ -2896,15 +2896,18 @@ project_path: procedure = .string
 steps_graph_format: procedure = .string
   arg source = .binary
   text = source as .string
-  if pos('#!rxbuild',text) = 2 then text = substr(text,2)
-  else if left(text,1) = 'efbbbf'x then text = substr(text,2)
+  text = lower(text)
+  /* The decoded UTF-8 BOM is one character. */
+  if left(text,1) == 'efbbbf'x then text = substr(text,2)
+
   newline = pos('0a'x,text)
-  if newline = 0 then first = text
-  else first = left(text,newline - 1)
-  if right(first,1) = '0d'x then first = left(first,length(first)-1)
-  if strip(first) = '#!rxbuild steps' then return 'steps'
-  if left(lower(strip(first)),9) = '#!rxbuild' then return 'unknown'
-  return 'legacy'
+  first = text
+  if newline > 0 then first = left(text,newline - 1)
+  if right(first,1) == '0d'x then first = left(first,length(first) - 1)
+
+  if word(first,1) \== '#!rxbuild' then return 'legacy'
+  if word(first,2) == 'steps' & words(first) = 2 then return 'steps'
+  return 'unknown'
 
 steps_graph_translate: procedure = .string
   arg source = .binary, origin = .string

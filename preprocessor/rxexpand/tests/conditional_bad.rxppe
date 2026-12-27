@@ -1,0 +1,6 @@
+options levelb
+
+main: procedure = .int
+  ##IF TRUE
+    say 'unterminated'
+  return 0

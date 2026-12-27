@@ -38,7 +38,7 @@ import precomp
 import rxfnsb
 import system
 import fortran_embedded
-namespace rxpp expose globaldef rxmodule source stype source_origin_file source_origin_line source_origin_text source_mcall_depth callargs callargs_source_col callargs_source_len macros_mname macros_margs macros_mbody macros_mspace macros_varname macros_varvalue cflags printgen_flags outbuf lino curlino rexxlines included_files syspath macpath syslib inpath outpath alphaN mExpanded expandLevel aifblock elapsedTime verbose imported_funcs external_modules link_target no_run select_count beginblock beginName scriptMacro scriptMacros scriptMacroPath scriptMacroCounter srcmap_source_file srcmap_line_offset dalias dalias_handler handler_lines handler_line_store handler_origin_file handler_origin_line handler_origin_file_store handler_origin_line_store handler_error handler_error_line handler_block_start handler_block_count handler_block_counter rxpp_build_mode fortran_bind_count fortran_bind_target fortran_bind_host fortran_bindings_declared fortran_export_count fortran_export_target fortran_export_host fortran_exports_declared fortran_call_insert_at erexx_matrix_name erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_scope erexx_matrix_count erexx_active_scope erexx_const_name erexx_const_value erexx_const_count rxpp_stats_directives rxpp_stats_includes rxpp_stats_include_duplicates rxpp_stats_suppressed rxpp_stats_pass1_lines rxpp_stats_pass2_links
+namespace rxpp expose globaldef rxmodule source stype source_origin_file source_origin_line source_origin_text source_mcall_depth callargs callargs_source_col callargs_source_len macros_mname macros_margs macros_mbody macros_mspace macros_varname macros_varvalue cflags printgen_flags outbuf lino curlino rexxlines included_files syspath macpath syslib inpath outpath alphaN mExpanded expandLevel aifblock elapsedTime verbose imported_funcs external_modules link_target no_run select_count beginblock beginName scriptMacro scriptMacros scriptMacroPath scriptMacroCounter srcmap_source_file srcmap_line_offset dalias dalias_handler handler_lines handler_line_store handler_origin_file handler_origin_line handler_origin_file_store handler_origin_line_store handler_error handler_error_line handler_block_start handler_block_count handler_block_counter command_count command_names command_handlers rxpp_build_mode fortran_bind_count fortran_bind_target fortran_bind_host fortran_bindings_declared fortran_export_count fortran_export_target fortran_export_host fortran_exports_declared fortran_call_insert_at erexx_matrix_name erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_scope erexx_matrix_count erexx_active_scope erexx_const_name erexx_const_value erexx_const_count rxpp_stats_directives rxpp_stats_includes rxpp_stats_include_duplicates rxpp_stats_suppressed rxpp_stats_pass1_lines rxpp_stats_pass2_links
 
 /* ------------------------------------------------------------------
  * CREXX Pre Compiler
@@ -73,6 +73,9 @@ arg command=.string[]
   handler_block_start = .int[]
   handler_block_count = .int[]
   handler_block_counter = 0
+  command_count = 0
+  command_names = .string[]
+  command_handlers = .string[]
   rexx_version = .string
   rxpp_build_timestamp = 'RXPP_BUILD_TIMESTAMP'
   rxpp_timing_mark = .int
@@ -375,7 +378,9 @@ RXPPPassOne: procedure = .int expose fortran_bind_count fortran_bind_target fort
   fortran_export_host=.string[]
   fortran_exports_declared=0
   fortran_call_insert_at=source.0+1
+  call cmd_register_command_macros
   call GetPreComp rexxlines,infile       ## analyse source, source lines needed keep them
+  call cmd_emit_command_dispatch
   fortran_block_seen=0
   do scan_line=1 to source.0
      if source.scan_line='fortran_source = .string[]' then fortran_block_seen=1
@@ -710,6 +715,13 @@ GetPrecomp: procedure expose rxpp_build_mode
       end
       if ucmd = 'PARSE' then stype.LineNo='PARSE'                      ## short cut although it is a precompiler instruction
        else if ucmd = 'IMPORT' then stype.LineNo='IMPORT'               ## keep track of all imported functions plugins
+      else if ucmd = 'COMMAND' & stype[lineNo] <> 'cmt' & pos('<COMMAND>',dalias) > 0 then do
+         if rxpp_pcl_name(word(line,2)) then do
+            if words(line) <> 2 then call rxpp_pcl_error lineNo,'expected COMMAND name'
+            lineNo = cmd_command_pcl(lineNo,word(line,2))
+            iterate
+         end
+      end
       else if ucmd = 'REXXSCRIPT' then do
          if words(line) >= 2 & upper(word(line,2)) = 'RUN' then call cmd_rexxscript_run lineNo,line
       end
@@ -760,6 +772,198 @@ GetPrecomp: procedure expose rxpp_build_mode
 ##       end
    end
 return
+
+/*
+ * Lower a top-level COMMAND declaration to an ordinary <name>_pcl()
+ * procedure. The command processor owns the PCL contract at runtime.
+ */
+cmd_command_pcl: procedure = .int expose source stype command_count command_names command_handlers
+  arg opening = .int, name = .string
+  records = .string[]
+  records[1] = 'command|' || upper(name)
+  record = .string
+  handler = ''
+  i = .int
+  last = 0
+
+  do i = opening + 1 to source[0]
+     line = strip(source[i])
+     if line = '' then iterate
+     if upper(space(line)) = 'END COMMAND' then do
+        last = i
+        leave
+     end
+
+     operand = upper(word(line,2))
+     clause = upper(word(line,3))
+     if rxpp_pcl_name(operand) = 0 then
+        call rxpp_pcl_error i,'expected an operand name'
+
+     select
+        when upper(word(line,1)) = 'HANDLER' & words(line) = 2 then do
+           if handler <> '' then call rxpp_pcl_error i,'duplicate HANDLER declaration'
+           handler = word(line,2)
+           if rxpp_pcl_name(handler) = 0 then call rxpp_pcl_error i,'HANDLER requires a procedure name'
+           record = ''
+        end
+        when upper(word(line,1)) = 'HANDLER' then
+           call rxpp_pcl_error i,'expected HANDLER procedure'
+        when upper(word(line,1)) = 'POSITION' & clause = 'REQUIRED' & words(line) = 3 then
+           record = 'position|' || operand || '|1|'
+        when upper(word(line,1)) = 'FLAG' & words(line) = 2 then
+           record = 'flag|' || operand
+        when upper(word(line,1)) = 'KEYWORD' & clause = 'DEFAULT' then do
+           quoted = strip(subword(line,4))
+           if length(quoted) < 2 | left(quoted,1) <> '"' | right(quoted,1) <> '"' then
+              call rxpp_pcl_error i,'DEFAULT requires a double-quoted value'
+           value = substr(quoted,2,length(quoted)-2)
+           if pos('"',changestr('""',value,'')) > 0 then
+              call rxpp_pcl_error i,'double an embedded quote in DEFAULT'
+           if pos('|',value) > 0 then
+              call rxpp_pcl_error i,'DEFAULT cannot contain the PCL field separator |'
+           record = 'keyword|' || operand || '|0|' || changestr('""',value,'"')
+        end
+        otherwise call rxpp_pcl_error i,'expected POSITION name REQUIRED, KEYWORD name DEFAULT "value", or FLAG name'
+     end
+     if record <> '' then records[records[0]+1] = record
+  end
+  if last = 0 then call rxpp_pcl_error opening,'missing END COMMAND'
+
+  do i = opening to last
+     source[i] = ''
+     stype[i] = 'X'
+  end
+  count = records[0]
+  call insert_source opening,count + 3,'noexp'
+  do i = opening to opening + count + 2
+     call rxpp_copy_source_origin i,opening + count + 3
+  end
+  source[opening] = lower(name) || '_pcl: procedure = .string[]'
+  source[opening+1] = '  result = .string[]'
+  do i = 1 to count
+     source[opening+1+i] = '  result[' || i || '] = ' || safe_quote(records[i])
+  end
+  source[opening+count+2] = '  return result'
+  command_count = command_count + 1
+  command_names[command_count] = upper(name)
+  command_handlers[command_count] = handler
+  return last + count + 3
+
+/* Register handler call macros before normal source expansion.  A main
+ * procedure may call a command before its COMMAND block appears. */
+cmd_register_command_macros: procedure expose source source_origin_file source_origin_line macros_mname macros_margs macros_mbody macros_mspace
+  alias_enabled = 0
+  do i = 1 to source[0]
+     text = strip(source[i])
+     upper_text = upper(space(text))
+     if left(upper_text,8) = '##DALIAS' then do
+        if upper(word(text,2)) = 'COMMAND' then alias_enabled = 1
+        iterate
+     end
+     if alias_enabled = 0 | word(upper_text,1) <> 'COMMAND' | words(text) <> 2 then iterate
+     name = word(text,2)
+     handler = ''
+     do j = i + 1 to source[0]
+        inner = strip(source[j])
+        if upper(space(inner)) = 'END COMMAND' then leave
+        if upper(word(inner,1)) = 'HANDLER' & words(inner) >= 2 then handler = word(inner,2)
+     end
+     if handler = '' then iterate
+     macro_name = upper(name) || '('
+     collision = cmd_source_macro_collision(name)
+     do k = 1 to macros_mname.0
+        if upper(macros_mname[k]) = macro_name | upper(macros_mname[k]) = upper(name) || ' ' then collision = 1
+     end
+     if collision then do
+        say 'RXPP error: ' || source_origin_file[i] || ':' || source_origin_line[i] || ': COMMAND: macro name collides with existing macro ' || upper(name)
+        exit 8
+     end
+     macro_body = "command_dispatch('" || upper(name) || "' || ' ' || operands)"
+     macros_mname[macros_mname.0 + 1] = macro_name
+     macros_margs[macros_mname.0] = 'operands'
+     macros_mbody[macros_mname.0] = macro_body
+     macros_mspace[macros_mname.0] = 0
+     macros_mname[macros_mname.0 + 1] = upper(name) || ' '
+     macros_margs[macros_mname.0] = 'operands'
+     macros_mbody[macros_mname.0] = 'call command_dispatch ' || "'" || upper(name) || "' || ' ' || operands"
+     macros_mspace[macros_mname.0] = 1
+  end
+return
+
+cmd_source_macro_collision: procedure = .int expose source
+  arg wanted = .string
+  wanted = upper(wanted)
+  do i = 1 to source[0]
+     text = strip(source[i])
+     first = upper(word(text,1))
+     if first <> '##DEFINE' & first <> '##MACRO' then iterate
+     rest = strip(substr(text,length(word(text,1)) + 1))
+     if upper(word(rest,1)) = 'CMD' | upper(word(rest,1)) = 'COMMAND' then
+        rest = strip(substr(rest,length(word(rest,1)) + 1))
+     open = pos('(',rest)
+     if open > 1 then candidate = strip(left(rest,open - 1))
+     else candidate = word(rest,1)
+     if upper(candidate) = wanted then return 1
+  end
+return 0
+
+rxpp_pcl_name: procedure = .int
+  arg name = .string
+  letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ_'
+  if name = '' then return 0
+  return verify(left(upper(name),1),letters) = 0 &,
+         verify(upper(name),letters || '0123456789') = 0
+
+rxpp_pcl_error: procedure expose source_origin_file source_origin_line
+  arg line = .int, message = .string
+  say 'RXPP error: ' || source_origin_file[line] || ':' || source_origin_line[line] || ': COMMAND: ' || message
+  exit 8
+
+cmd_emit_command_dispatch: procedure expose source stype command_count command_names command_handlers
+  if command_count = 0 then return
+  at = source[0] + 1
+  line = .int
+  line = 14 + command_count * 12
+  call insert_source at,line,'noexp'
+  cursor = at
+  source[cursor] = 'command_dispatch: procedure = .int'; cursor = cursor + 1
+  source[cursor] = '  arg command_line = .string'; cursor = cursor + 1
+  source[cursor] = "  if upper(word(command_line,1)) = 'HELP' then do"; cursor = cursor + 1
+  source[cursor] = '     help_name = upper(subword(command_line,2))'; cursor = cursor + 1
+  source[cursor] = '     select'; cursor = cursor + 1
+  do i = 1 to command_count
+     source[cursor] = "        when help_name = '" || command_names[i] || "' then do"; cursor = cursor + 1
+     source[cursor] = '           call command_parser..show_help ''' || command_names[i] || ''',' || lower(command_names[i]) || '_pcl()'; cursor = cursor + 1
+     source[cursor] = '           return 0'; cursor = cursor + 1
+     source[cursor] = '        end'; cursor = cursor + 1
+  end
+  source[cursor] = "        otherwise say 'unknown command ' || help_name"; cursor = cursor + 1
+  source[cursor] = '     end'; cursor = cursor + 1
+  source[cursor] = '     return 4'; cursor = cursor + 1
+  source[cursor] = '  end'; cursor = cursor + 1
+  source[cursor] = '  command_name = upper(word(command_line,1))'; cursor = cursor + 1
+  source[cursor] = '  select'; cursor = cursor + 1
+  do i = 1 to command_count
+     source[cursor] = "     when command_name = '" || command_names[i] || "' then do"; cursor = cursor + 1
+     source[cursor] = '        pdl = command_parser..parse(command_line,' || lower(command_names[i]) || '_pcl())'; cursor = cursor + 1
+     source[cursor] = "        if pdl[1] <> 'status=ok' then do"; cursor = cursor + 1
+     source[cursor] = '           do j = 1 to pdl[0]; say pdl[j]; end'; cursor = cursor + 1
+     source[cursor] = '           return 4'; cursor = cursor + 1
+     source[cursor] = '        end'; cursor = cursor + 1
+     if command_handlers[i] = '' then
+        source[cursor] = '        return 0'
+     else
+        source[cursor] = '        return ' || command_handlers[i] || '(pdl)'
+     cursor = cursor + 1
+     source[cursor] = '     end'; cursor = cursor + 1
+  end
+  source[cursor] = "     otherwise say 'unknown command ' || command_name"; cursor = cursor + 1
+  source[cursor] = '  end'; cursor = cursor + 1
+  source[cursor] = '  return 4'; cursor = cursor + 1
+  do i = at to cursor - 1
+     stype[i] = 'noexp'
+  end
+  return
 
 /* Insert one generated RexxScript source line at a precise position. */
 RXPP_rexxscript_emit: procedure = .int expose source stype
@@ -4457,7 +4661,17 @@ resolveMacro: procedure=.string
           forwardText=forwardArgumentTail(forwardStart,callargcount,mspace)
           bodyExp=replaceForwardArg(bodyExp,forwardName,forwardText)
        end
-       else bodyExp=replaceFixArg(bodyExp,name,args,callargcount,callpos+length(name)-1,1)
+       else do
+          check_arity = 1
+          if callargcount = 0 & words(args) = 1 then check_arity = 0
+          bodyExp=replaceFixArg(bodyExp,name,args,callargcount,callpos+length(name)-1,check_arity)
+          if callargcount = 0 & pos("command_dispatch('",bodyExp) > 0 then do
+             empty_tail = " || ' ' || ''"
+             empty_at = pos(empty_tail,bodyExp)
+             if empty_at > 0 then
+                bodyExp = left(bodyExp,empty_at - 1) || substr(bodyExp,empty_at + length(empty_tail))
+          end
+       end
     /* Here is the non variadic processing */
        if substr(bodyexp,1,3)='+++' then return bodyexp  ## +++ error occurred in call
        callLen = length(name) + 1 + length(argtext)  /* inkl. len(name()+1 for ) */
@@ -4551,12 +4765,14 @@ replaceFixArg: Procedure=.string
         return '+++ 'rxpp_diag_text('RXPP_POSITIONAL_AFTER_KEYWORD','macro',macname,'arguments',iargs)
      end
      aval=callargs.k
+     if callargcount = 0 & wrds = 1 & pos('=',aname) = 0 then aval="''"
      /*
       * Peter note: wrap each positional argument value before substitution.
       * If the expanded body later fails in rxc, the inner span points at the
       * original argument expression rather than only the full macro call.
       */
-     aval=rxpp_srcmap_argument_value(aval,callargs_source_col.k,source_base)
+     if callargcount <> 0 then
+        aval=rxpp_srcmap_argument_value(aval,callargs_source_col.k,source_base)
      bodyExp = replaceArg(bodyExp, aname, aval)   ## replace macro variable by value in callargs.k
    end
   if keypositional=0 then return bodyExp

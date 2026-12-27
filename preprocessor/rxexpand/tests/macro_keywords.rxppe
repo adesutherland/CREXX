@@ -1,0 +1,28 @@
+options levelb
+
+##MACRO SERVICE id=1860, name, host=MVS, port=3270, retries
+  .gen say "generated service" &id &name &host &port &retries
+  .section validation say "validated" &name "on" &host
+  .section report say "registered" &name "on" &host
+  .section audit say "audit record" &id &port
+  .tail say "Registry complete"
+##MEND
+
+##MACRO SCRIPT_CALC value
+  local_value = upper(value)
+  .gen say "script local" &local_value
+##MEND
+
+main: procedure = .int
+  ##SCRIPT_CALC payroll
+  ##SERVICE PAYROLL, 3
+  ##SERVICE name=PAYROLL, 3
+  ##SERVICE retries=3, PAYROLL
+  ##SERVICE retries=3, name=PAYROLL
+  SERVICE name=PAYROLL, retries=3
+  ##SERVICE host=VM, PAYROLL, port=4000, 3
+  ##SERVICE name="PAY=ROLL", retries=3
+  ##emit validation
+  ##emit report
+  ##emit audit
+return 0

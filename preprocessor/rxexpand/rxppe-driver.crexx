@@ -1,0 +1,153 @@
+/* Temporary standalone RXEXPAND driver.  It deliberately does not call
+ * crexx.exe: it owns only the RXEXPAND, rxc, rxas and rxvme stages. */
+options levelb
+import rxfnsb
+import rxfs
+
+append_arg: procedure = .void
+  arg expose values = .string[], value = .string
+  values[values[0] + 1] = value
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 1 then do
+    say 'usage: rxppe input.rxpp|input.rxppe [output.crexx] [-b bin-dir] [-e rxexpand.rxbin] [-g grammar.rxbin] [-verbose] [-noexec]'
+    return 2
+  end
+
+  input = argv[1]
+  output = ''
+  verbose = 0
+  execute = 1
+  preprocess_only = 0
+  runtime_bin = ''
+  expand_image = ''
+  grammar_image = ''
+  i = .int
+  do i = 2 to argv[0]
+    if lower(argv[i]) = '-noexec' then execute = 0
+    else if lower(argv[i]) = '-preprocess-only' then preprocess_only = 1
+    else if lower(argv[i]) = '-keep' | lower(argv[i]) = '-nokeep' then nop
+    else if left(lower(argv[i]),8) = '-verbose' then verbose = 1
+    else if lower(argv[i]) = '-b' & i < argv[0] then do
+      i = i + 1
+      runtime_bin = argv[i]
+    end
+    else if lower(argv[i]) = '-e' & i < argv[0] then do
+      i = i + 1
+      expand_image = argv[i]
+    end
+    else if lower(argv[i]) = '-g' & i < argv[0] then do
+      i = i + 1
+      grammar_image = argv[i]
+    end
+    else if output = '' then output = argv[i]
+  end
+  if output = '' then do
+    dot = lastpos('.', input)
+    if dot > 0 then output = left(input,dot-1) || '.crexx'
+    else output = input || '.crexx'
+  end
+  /* RXBUILD may pass a Windows path with doubled separators. RXEXPAND's
+   * file API expects one native separator, so normalize before deriving the
+   * output stem or launching the resolver. */
+  input = changestr('\\',input,'/')
+  output = changestr('\\',output,'/')
+  runtime_bin = changestr('\\',runtime_bin,'/')
+  expand_image = changestr('\\',expand_image,'/')
+  grammar_image = changestr('\\',grammar_image,'/')
+  stem = output
+  if lower(right(stem,6)) = '.crexx' then stem = left(stem,length(stem)-6)
+
+  sep = '/'
+  version = ''
+  assembler rxvers version
+  if translate(word(version,1)) = 'WINDOWS' then sep = '\'
+  module_path = loadpath()
+  slash = max(lastpos('/',module_path),lastpos('\\',module_path))
+  if runtime_bin <> '' then bin = runtime_bin
+  else if slash > 0 then do
+    root = left(module_path,slash-1)
+    bin = root || sep || 'bin'
+  end
+  else bin = '.'
+  if expand_image = '' then expand_image = bin || sep || 'rxexpand.rxbin'
+  if grammar_image = '' then grammar_image = bin || sep || 'rxexpandgrammar.rxbin'
+  runner = bin || sep || 'rxvme'
+  if sep = '\' then runner = runner || '.exe'
+
+  expand_args = .string[]
+  call append_arg expand_args, runner
+  call append_arg expand_args, '-l'
+  library_root = bin
+  if grammar_image <> '' then do
+    grammar_slash = max(lastpos('/',grammar_image),lastpos('\\',grammar_image))
+    if grammar_slash > 0 then library_root = left(grammar_image,grammar_slash-1)
+  end
+  call append_arg expand_args, library_root
+  call append_arg expand_args, expand_image
+  if grammar_image <> '' then do
+    call append_arg expand_args, grammar_image
+  end
+  call append_arg expand_args, bin || sep || 'library.rxbin'
+  call append_arg expand_args, bin || sep || 'rxfnsl.rxbin'
+  call append_arg expand_args, '-a'
+  call append_arg expand_args, input
+  call append_arg expand_args, output
+  call append_arg expand_args, bin || sep || 'maclib.rexx'
+  call append_arg expand_args, bin || sep || 'macsys.rexx'
+
+  if verbose then say 'RXPPE-DRIVER: rxppe' input '->' output
+  address crexx "run :expand_args[]"
+  rc = rc
+  if rc <> 0 then say 'RXPPE-DRIVER: rxppe failed rc=' || rc
+  if rc <> 0 then return rc
+  if preprocess_only then return 0
+
+  compile_args = .string[]
+  compiler = bin || sep || 'rxc'
+  if sep = '\' then compiler = compiler || '.exe'
+  call append_arg compile_args, compiler
+  call append_arg compile_args, '-x'
+  call append_arg compile_args, '-i'
+  call append_arg compile_args, bin
+  call append_arg compile_args, '-o'
+  call append_arg compile_args, stem
+  call append_arg compile_args, output
+  say 'CRX0400I [' || time('l') || '] Compile started rxc'
+  if verbose then say 'RXPPE: rxc' output
+  address crexx "run :compile_args[]"
+  rc = rc
+  if rc <> 0 then say 'RXPPE: rxc failed rc=' || rc
+  if rc <> 0 then return rc
+
+  assembler_path = bin || sep || 'rxas'
+  if sep = '\' then assembler_path = assembler_path || '.exe'
+  assemble_args = .string[]
+  call append_arg assemble_args, assembler_path
+  call append_arg assemble_args, '-o'
+  call append_arg assemble_args, stem
+  call append_arg assemble_args, stem
+  say 'CRX0410I [' || time('l') || '] Assemble started rxas'
+  if verbose then say 'RXPPE: rxas' stem
+  address crexx "run :assemble_args[]"
+  rc = rc
+  if rc <> 0 then say 'RXPPE: rxas failed rc=' || rc
+  if rc <> 0 then return rc
+
+  if execute then do
+    run_args = .string[]
+    call append_arg run_args, runner
+    call append_arg run_args, '-l'
+    call append_arg run_args, bin
+    call append_arg run_args, stem || '.rxbin'
+    call append_arg run_args, '-a'
+    say 'CRX0490I [' || time('l') || '] RUN started'
+    if verbose then say 'RXPPE: run' stem || '.rxbin'
+    address crexx "run :run_args[]"
+    rc = rc
+    if rc <> 0 then say 'RXPPE: run failed rc=' || rc
+    else say 'CRX0500I [' || time('l') || '] RUN completed'
+  end
+  return rc

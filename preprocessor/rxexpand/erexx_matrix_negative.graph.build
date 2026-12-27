@@ -1,0 +1,39 @@
+#!rxbuild steps
+BUILD_DIR = ".crexx-build/rxexpand-matrix-negative"
+BIN = ".\\cmake-build-release\\bin"
+FORCE = true
+
+grammar: STEP
+    COMPILE GRAMMAR "preprocessor/rxexpand/rxexpand.rxl"
+    OUTPUT "rxexpandgrammar.rxbin"
+
+driver: STEP
+    COMPILE PROGRAM "preprocessor/rxexpand/rxppe.crexx"
+    OUTPUT "rxexpand.rxbin"
+    AFTER grammar
+
+bad_rank: STEP
+    INPUT "preprocessor/rxexpand/tests/erexx_matrix_bad_rank.rxppe"
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BUILD_DIR}" "${BUILD_DIR}\\rxexpand.rxbin" "${BUILD_DIR}\\rxexpandgrammar.rxbin" "${BIN}\\library.rxbin" "${BIN}\\rxfnsl.rxbin" -a "preprocessor/rxexpand/tests/erexx_matrix_bad_rank.rxppe" "${BUILD_DIR}\\bad_rank.crexx"
+    EXPECT_RC 8
+    AFTER driver
+    STAMP
+
+unresolved: STEP
+    INPUT "preprocessor/rxexpand/tests/erexx_matrix_unresolved.rxppe"
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BUILD_DIR}" "${BUILD_DIR}\\rxexpand.rxbin" "${BUILD_DIR}\\rxexpandgrammar.rxbin" "${BIN}\\library.rxbin" "${BIN}\\rxfnsl.rxbin" -a "preprocessor/rxexpand/tests/erexx_matrix_unresolved.rxppe" "${BUILD_DIR}\\unresolved.crexx"
+    EXPECT_RC 8
+    AFTER bad_rank
+    STAMP
+
+conflict: STEP
+    INPUT "preprocessor/rxexpand/tests/erexx_matrix_conflict.rxppe"
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BUILD_DIR}" "${BUILD_DIR}\\rxexpand.rxbin" "${BUILD_DIR}\\rxexpandgrammar.rxbin" "${BIN}\\library.rxbin" "${BIN}\\rxfnsl.rxbin" -a "preprocessor/rxexpand/tests/erexx_matrix_conflict.rxppe" "${BUILD_DIR}\\conflict.crexx"
+    EXPECT_RC 8
+    AFTER unresolved
+    STAMP
+
+DEFAULT conflict

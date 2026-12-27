@@ -1,0 +1,6 @@
+& .\cmake-build-release\bin\crexx.exe `
+  -native -keep -noexec -verbose3 `
+  .\preprocessor\rxexpand\rxppe-driver.crexx
+
+# The source file remains an internal implementation name. The generated
+# public launcher is rxppe.exe; the resolver image is rxexpand.rxbin.

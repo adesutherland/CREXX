@@ -1,0 +1,34 @@
+#!rxbuild steps
+BUILD_DIR = ".crexx-build/rxexpand-matrix-assert"
+BIN = ".\\cmake-build-release\\bin"
+FORCE = true
+
+grammar: STEP
+    COMPILE GRAMMAR "preprocessor/rxexpand/rxexpand.rxl"
+    OUTPUT "rxexpandgrammar.rxbin"
+
+driver: STEP
+    COMPILE PROGRAM "preprocessor/rxexpand/rxppe.crexx"
+    OUTPUT "rxexpand.rxbin"
+    AFTER grammar
+
+expand: STEP
+    INPUT "preprocessor/rxexpand/erexx_matrix_assert.rxppe"
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BUILD_DIR}" "${BUILD_DIR}\\rxexpand.rxbin" "${BUILD_DIR}\\rxexpandgrammar.rxbin" "${BIN}\\library.rxbin" "${BIN}\\rxfnsl.rxbin" -a "preprocessor/rxexpand/erexx_matrix_assert.rxppe" "${BUILD_DIR}\\erexx_matrix_assert.crexx"
+    OUTPUT "erexx_matrix_assert.crexx"
+    AFTER driver
+
+compile: STEP
+    COMPILE PROGRAM "expand.OUTPUT"
+    OUTPUT "erexx_matrix_assert.rxbin"
+    AFTER expand
+
+run: STEP
+    INPUT compile.OUTPUT
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BUILD_DIR}" "${BUILD_DIR}\\erexx_matrix_assert.rxbin" -a
+    EXPECT_RC 0
+    STAMP
+
+DEFAULT run

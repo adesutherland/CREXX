@@ -1,0 +1,13 @@
+options levelb
+matrix int A[2,3]
+matrix int B[4,2]
+
+main: procedure = .int
+  return worker(A)
+
+other: procedure = .int
+  return worker(B)
+
+worker: procedure = .int
+  arg M = .matrix
+  return 0

@@ -3,7 +3,7 @@ options levelg
 import rxfnsb
 import command_parser
 
-namespace command_alloc expose pcl bad_pcl bad_abbrev_pcl bad_alias_pcl execute
+namespace command_alloc expose pcl bad_pcl bad_abbrev_pcl bad_alias_pcl excludes_default_pcl bad_excludes_pcl execute
 
 pcl: procedure = .string[]
   result = .string[]
@@ -48,6 +48,16 @@ bad_abbrev_pcl: procedure = .string[]
 bad_alias_pcl: procedure = .string[]
   result = pcl()
   call arrayappend result,'alias|FORMAT|FILE'
+  return result
+
+excludes_default_pcl: procedure = .string[]
+  result = pcl()
+  call arrayappend result,'excludes|FORMAT|FILE'
+  return result
+
+bad_excludes_pcl: procedure = .string[]
+  result = pcl()
+  call arrayappend result,'excludes|FORMAT|UNKNOWN'
   return result
 
 execute: procedure = .void

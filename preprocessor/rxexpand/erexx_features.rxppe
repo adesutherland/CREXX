@@ -1,0 +1,227 @@
+options levelb srcmap
+import rxfnsb
+
+/* ---------------------------------------------------------------------------------
+ * Enum members start at 1 by default. An explicit value sets the number
+ * for that member. The next implicit member continues from there.
+ *
+ * Show how explicit values affect the numbering of subsequent enum members.
+ * ---------------------------------------------------------------------------------
+ */
+const BONUS = 5
+
+enum Color RED, GREEN, BLUE
+enum ServiceStatus READY = 100, RUNNING, DONE
+enum ServiceMode FIRST = 3, SECOND = 9, THIRD
+enum SignedStatus BELOW = -1, ZERO, ABOVE
+enum RestartStatus HIGH = 100, LOW = 10, NEXT
+enum CompactStatus START=7, FOLLOWING
+
+say '  Enum numbering'
+say '    Default start:    RED=' || RED || ', GREEN=' || GREEN || ', BLUE=' || BLUE
+say '    Explicit start:   READY=' || READY || ', RUNNING=' || RUNNING || ', DONE=' || DONE
+say '    Jump to 9:        FIRST=' || FIRST || ', SECOND=' || SECOND || ', THIRD=' || THIRD
+say '    Negative start:   BELOW=' || BELOW || ', ZERO=' || ZERO || ', ABOVE=' || ABOVE
+say '    Reset from 100:   HIGH=' || HIGH || ', LOW=' || LOW || ', NEXT=' || NEXT
+say '    Compact START=7:  START=' || START || ', FOLLOWING=' || FOLLOWING
+
+if check_int('RED', RED, 1) <> 0 then return 1
+if check_int('GREEN', GREEN, 2) <> 0 then return 1
+if check_int('BLUE', BLUE, 3) <> 0 then return 1
+
+if check_int('READY', READY, 100) <> 0 then return 14
+if check_int('RUNNING', RUNNING, 101) <> 0 then return 14
+if check_int('DONE', DONE, 102) <> 0 then return 14
+
+if check_int('FIRST', FIRST, 3) <> 0 then return 14
+if check_int('SECOND', SECOND, 9) <> 0 then return 14
+if check_int('THIRD', THIRD, 10) <> 0 then return 14
+
+if check_int('BELOW', BELOW, -1) <> 0 then return 14
+if check_int('ZERO', ZERO, 0) <> 0 then return 14
+if check_int('ABOVE', ABOVE, 1) <> 0 then return 14
+
+if check_int('HIGH', HIGH, 100) <> 0 then return 14
+if check_int('LOW', LOW, 10) <> 0 then return 14
+if check_int('NEXT', NEXT, 11) <> 0 then return 14
+
+if check_int('START', START, 7) <> 0 then return 14
+if check_int('FOLLOWING', FOLLOWING, 8) <> 0 then return 14
+say ''
+
+/* Matrix coordinates are lowered to offsets in a flat typed array.
+ * Compound assignments use the current value of the selected cell.
+ */
+matrix int A[2,3]
+A[1,2] = 10
+A[2,3] = 20
+A[1,2] += 5
+A[2,3] *= 2
+
+say '  A[1,2] after += 5: ' || A[1,2]
+say '  A[2,3] after *= 2: ' || A[2,3]
+if check_int('A[1,2]', A[1,2], 15) <> 0 then return 2
+if check_int('A[2,3]', A[2,3], 40) <> 0 then return 2
+
+/* Standalone postfix statements work inside a native Rexx DO loop. */
+ix = 0
+jx = 10
+do i = 1 to 10
+   ix++
+   jx--
+end
+
+say '  After ten updates: ix=' || ix || ', jx=' || jx
+if check_int('ix after ten increments', ix, 10) <> 0 then return 10
+if check_int('jx after ten decrements', jx, 0) <> 0 then return 10
+
+postfix = 1
+postfix++
+postfix--
+if check_int('increment followed by decrement', postfix, 1) <> 0 then return 10
+
+/* An f-string can combine a variable, a matrix expression with a
+ * constant, and an element from an ordinary array.
+ */
+name = 'Harry'
+score = 87
+values = .int[]
+values[2] = 7
+message = f"{name}: {score + A[1,2] + BONUS} / {values[2]}"
+say '  ' || message
+if check_text('interpolated message', message, 'Harry: 107 / 7') <> 0 then return 3
+
+/* The bars make the padding from >20 visible in the output.
+ * The second f-string formats a price to two decimal places.
+ */
+fmt_name = 'Ada'
+fmt_price = 12.345
+fmt_name_text = f"Name: {fmt_name:>20}"
+fmt_price_text = f"Preis: {fmt_price:.2f}"
+say '  |' || fmt_name_text || '|'
+say '  ' || fmt_price_text
+if check_text('right-aligned name', fmt_name_text, 'Name: ' || right(fmt_name,20)) <> 0 then return 11
+if check_text('price to two decimal places', fmt_price_text, 'Preis: 12.35') <> 0 then return 12
+
+/* Part 2 — FOR clauses and loop control. */
+
+say ''
+say 'Part 2: FOR clauses and loop control'
+
+/* ITERATE skips the body at i=2 and still runs all three updates.
+ * The visible body passes are i=1, j=10, k=0 and i=3, j=8, k=2.
+ */
+sum = 0
+lastj = 0
+lastk = 0
+for (i = 1, j = 10, k = 0; i <= 3; i++, j--, k++)
+   if i = 2 then iterate
+   say '  FOR body: i=' || i || ', j=' || j || ', k=' || k
+   lastj = j
+   lastk = k
+   sum += i
+end
+if check_int('FOR sum after ITERATE', sum, 4) <> 0 then return 4
+if check_int('last j visited', lastj, 8) <> 0 then return 4
+if check_int('last k visited', lastk, 2) <> 0 then return 4
+
+/* Initialisers run from left to right. The initial value of i
+ * makes j start at 11, and the two iterations contribute 11 and 12.
+ */
+dependent_sum = 0
+for (i = 1, j = i + 10; i <= 2; i++, j++)
+   dependent_sum += j
+end
+say '  Dependent initialiser: j totals ' || dependent_sum
+if check_int('dependent FOR initialiser', dependent_sum, 23) <> 0 then return 13
+
+/* ITERATE outer resumes the labelled FOR from inside the inner DO.
+ * The variable named outer retains its original value.
+ */
+labeled_count = 0
+outer = 42
+outer: for (i = 1; i <= 3; i++)
+   do j = 1 to 2
+      if i = 2 then iterate outer
+      labeled_count += 1
+   end
+end
+say '  ITERATE outer: ' || labeled_count || ' inner visits, outer=' || outer
+if check_int('inner visits after ITERATE outer', labeled_count, 4) <> 0 then return 5
+if check_int('variable outer', outer, 42) <> 0 then return 5
+
+/* LEAVE stopper exits the labelled FOR on the second inner pass. */
+stopped = 0
+stopper = 17
+stopper: for (i = 1; i <= 3; i++)
+   do j = 1 to 3
+      stopped += 1
+      if j = 2 then leave stopper
+   end
+end
+say '  LEAVE stopper: ' || stopped || ' inner visits, stopper=' || stopper
+if check_int('inner visits before LEAVE stopper', stopped, 2) <> 0 then return 6
+if check_int('variable stopper', stopper, 17) <> 0 then return 6
+
+/* A labelled DO WHILE can also be the target of LEAVE.
+ * The label and the variable named guard are independent.
+ */
+do_stop = 0
+guard = 23
+guard: do while do_stop < 4
+   do_stop += 1
+   if do_stop = 2 then leave guard
+end
+say '  LEAVE guard: stopped at ' || do_stop || ', guard=' || guard
+if check_int('DO WHILE visits before LEAVE guard', do_stop, 2) <> 0 then return 7
+if check_int('variable guard', guard, 23) <> 0 then return 7
+
+/* Check native Rexx loop-variable targets alongside eREXX labels.
+ * LEAVE i exits the counted outer DO from inside the inner DO.
+ */
+native_leave = 0
+do i = 1 to 3
+   do j = 1 to 3
+      native_leave += 1
+      if j = 2 then leave i
+   end
+end
+if check_int('native LEAVE i', native_leave, 2) <> 0 then return 8
+
+/* ITERATE i skips the rest of the outer iteration when i is 2. */
+native_iterate = 0
+do i = 1 to 3
+   do j = 1 to 2
+      if i = 2 then iterate i
+      native_iterate += 1
+   end
+end
+if check_int('native ITERATE i', native_iterate, 4) <> 0 then return 9
+
+say ''
+say 'PASS: RXEXPAND eREXX features'
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Report an integer mismatch with the name of the check.
+ * ---------------------------------------------------------------------------------
+ */
+check_int: procedure = .int
+  arg description = .string, actual = .int, expected = .int
+  if actual <> expected then do
+     say 'FAIL: ' || description || ' expected ' || expected || ', got ' || actual
+     return 1
+  end
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Report a text mismatch. Quotes make differences in padding visible.
+ * ---------------------------------------------------------------------------------
+ */
+check_text: procedure = .int
+  arg description = .string, actual = .string, expected = .string
+  if actual \== expected then do
+     say 'FAIL: ' || description || ' expected "' || expected || '", got "' || actual || '"'
+     return 1
+  end
+return 0
