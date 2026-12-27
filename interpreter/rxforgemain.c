@@ -648,6 +648,18 @@ static const char *find_json_top_array(const char *json, const char *field_name)
     return NULL;
 }
 
+static void append_framework_flag(str_list *args, const char *prefix, const char *name) {
+    size_t n = strlen(prefix) + strlen(name) + 1u;
+    char *flag = (char *)malloc(n);
+    if (!flag) {
+        RX_PANIC_OOM("rxforge framework flag", n, name);
+        return;
+    }
+    snprintf(flag, n, "%s%s", prefix, name);
+    str_list_push_unique(args, flag);
+    free(flag);
+}
+
 static void append_native_provider_manifest_deps(const char *archive_path,
                                                  const char *provider_id,
                                                  int is_msvc,
@@ -740,19 +752,9 @@ static void append_native_provider_manifest_deps(const char *archive_path,
             p = parse_json_string_alloc(p, &entry);
             if (entry && *entry) {
                 if (!is_msvc && strncmp(entry, "-framework ", 11u) == 0 && entry[11] != '\0') {
-                    size_t n = strlen("-Wl,-framework,") + strlen(entry + 11u) + 1u;
-                    char *flag = (char *)malloc(n);
-                    if (!flag) RX_PANIC_OOM("rxforge framework flag", n, entry);
-                    snprintf(flag, n, "-Wl,-framework,%s", entry + 11u);
-                    str_list_push_unique(out_force_args, flag);
-                    free(flag);
+                    append_framework_flag(out_force_args, "-Wl,-framework,", entry + 11u);
                 } else if (!is_msvc && strncmp(entry, "-weak_framework ", 16u) == 0 && entry[16] != '\0') {
-                    size_t n = strlen("-Wl,-weak_framework,") + strlen(entry + 16u) + 1u;
-                    char *flag = (char *)malloc(n);
-                    if (!flag) RX_PANIC_OOM("rxforge weak_framework flag", n, entry);
-                    snprintf(flag, n, "-Wl,-weak_framework,%s", entry + 16u);
-                    str_list_push_unique(out_force_args, flag);
-                    free(flag);
+                    append_framework_flag(out_force_args, "-Wl,-weak_framework,", entry + 16u);
                 } else {
                     str_list_push_unique(out_force_args, entry);
                 }

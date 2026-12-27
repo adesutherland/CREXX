@@ -21,6 +21,7 @@ needs_rxfs: procedure = .int
   if rxfs..isfile(req_file) <> 1 then return 0
   raw = readbinary(req_file) as .string
   text = changestr('0d0a'x, raw, '0a'x)
+  line = .string
   do while text \== ''
     nl = pos('0a'x, text)
     if nl > 0 then do
