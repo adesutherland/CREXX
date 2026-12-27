@@ -882,11 +882,13 @@ cmd_register_command_macros: procedure expose source source_origin_file source_o
      macros_mname[macros_mname.0 + 1] = macro_name
      macros_margs[macros_mname.0] = 'operands'
      macros_mbody[macros_mname.0] = macro_body
-     macros_mspace[macros_mname.0] = 0
+     /* Keep the handler origin with the macro during sort_bylen. Kinds
+      * 2 and 3 are the COMMAND forms of ordinary call and space syntax. */
+     macros_mspace[macros_mname.0] = 2
      macros_mname[macros_mname.0 + 1] = upper(name) || ' '
      macros_margs[macros_mname.0] = 'operands'
      macros_mbody[macros_mname.0] = 'call command_dispatch ' || "'" || upper(name) || "' || ' ' || operands"
-     macros_mspace[macros_mname.0] = 1
+     macros_mspace[macros_mname.0] = 3
   end
 return
 
@@ -921,6 +923,7 @@ rxpp_pcl_error: procedure expose source_origin_file source_origin_line
 
 cmd_emit_command_dispatch: procedure expose source stype command_count command_names command_handlers
   if command_count = 0 then return
+  i = .int
   at = source[0] + 1
   line = .int
   line = 14 + command_count * 12
@@ -2771,17 +2774,18 @@ LoadExternalScriptMacro: procedure=.int
      *
      *     ##MACRO name parms...
      */
+    formal_names = .string
     sep = pos(';',stream)
     if sep > 0 then do
         header = strip(substr(stream,1,sep-1))
         body   = substr(stream,sep+1)
-        scriptMacro.macname.parms = subword(header,3)
-        scriptMacro.macname.parms = translate(scriptMacro.macname.parms,,',')
+        formal_names = translate(subword(header,3),,',')
     end
     else do
         body = stream
-        scriptMacro.macname.parms = ''
+        formal_names = ''
     end
+    scriptMacro.macname.parms = formal_names
     /*
      * External files contain the terminating ##MEND; internal macros
      * do not store it.
@@ -3243,6 +3247,7 @@ rxpp_diag_env_lookup: procedure=.string
   if template\='' then return template
 
   rest=pathlist
+  part=.string
   do while rest\=''
      semi=pos(';',rest)
      if semi=0 then do
@@ -4598,7 +4603,9 @@ resolveMacro: procedure=.string
    name    = macros_mname.i    ## macro name
    args    = macros_margs.i    ## macro arguments
    body    = macros_mbody.i    ## macros body {...}
-   mspace  = macros_mspace.i   ## macro type, 1 is a sapce type, 0, normal, parms are separated by ","
+   mspace = macros_mspace.i
+   is_handler = mspace >= 2
+   if is_handler then mspace = mspace - 2
 
    body=injectVariable(body)    ## inject pre-compiler variables, if there are any
    mexpanded=mexpanded+1
@@ -4661,17 +4668,13 @@ resolveMacro: procedure=.string
           forwardText=forwardArgumentTail(forwardStart,callargcount,mspace)
           bodyExp=replaceForwardArg(bodyExp,forwardName,forwardText)
        end
-       else do
-          check_arity = 1
-          if callargcount = 0 & words(args) = 1 then check_arity = 0
-          bodyExp=replaceFixArg(bodyExp,name,args,callargcount,callpos+length(name)-1,check_arity)
-          if callargcount = 0 & pos("command_dispatch('",bodyExp) > 0 then do
-             empty_tail = " || ' ' || ''"
-             empty_at = pos(empty_tail,bodyExp)
-             if empty_at > 0 then
-                bodyExp = left(bodyExp,empty_at - 1) || substr(bodyExp,empty_at + length(empty_tail))
-          end
+       else if is_handler & callargcount = 0 then do
+          /* Only a registered COMMAND has an optional operand tail. */
+          command_name = left(name,length(name)-1)
+          if mspace = 1 then bodyExp = "call command_dispatch '" || command_name || "'"
+          else bodyExp = "command_dispatch('" || command_name || "')"
        end
+       else bodyExp=replaceFixArg(bodyExp,name,args,callargcount,callpos+length(name)-1,1)
     /* Here is the non variadic processing */
        if substr(bodyexp,1,3)='+++' then return bodyexp  ## +++ error occurred in call
        callLen = length(name) + 1 + length(argtext)  /* inkl. len(name()+1 for ) */
@@ -4765,14 +4768,12 @@ replaceFixArg: Procedure=.string
         return '+++ 'rxpp_diag_text('RXPP_POSITIONAL_AFTER_KEYWORD','macro',macname,'arguments',iargs)
      end
      aval=callargs.k
-     if callargcount = 0 & wrds = 1 & pos('=',aname) = 0 then aval="''"
      /*
       * Peter note: wrap each positional argument value before substitution.
       * If the expanded body later fails in rxc, the inner span points at the
       * original argument expression rather than only the full macro call.
       */
-     if callargcount <> 0 then
-        aval=rxpp_srcmap_argument_value(aval,callargs_source_col.k,source_base)
+     aval=rxpp_srcmap_argument_value(aval,callargs_source_col.k,source_base)
      bodyExp = replaceArg(bodyExp, aname, aval)   ## replace macro variable by value in callargs.k
    end
   if keypositional=0 then return bodyExp

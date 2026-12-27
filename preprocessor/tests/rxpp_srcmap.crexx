@@ -1,0 +1,124 @@
+/* Check RXPP's source spans and the observable result after compilation.
+ * The compiler can fold the expression or print through a register. */
+options levelb
+import rxfnsb
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then do
+    say detail
+    exit 1
+  end
+  return
+
+run: procedure = .string expose work
+  arg tool = .string, args = .string[], failure = ''
+  out = .string
+  err = .string
+  code = qa_common..run_tool_capture(tool,args,out,err,work)
+  text = changestr('0d0a'x,out || err,'0a'x)
+  if failure == '' then call require code = 0, tool || ' failed ' || text
+  else call require code <> 0 & pos(failure,text) > 0, tool || ' expected ' || failure || ' got ' || text
+  return text
+
+preprocess: procedure = .string expose pp work maclib
+  arg input = .string, stem = .string, source = '', failure = ''
+  if source <> '' then call require qa_common..write_text_file(input,source) = 0, input
+  args = .string[]
+  args[1] = 'rxprecomp'
+  args[2] = '-I'
+  args[3] = input
+  args[4] = '-o'
+  args[5] = stem || '.crexx'
+  args[6] = '-m'
+  args[7] = maclib
+  call run pp,args,failure
+  if failure <> '' then return ''
+  return qa_common..read_text_file(stem || '.crexx')
+
+compile: procedure = .string expose compiler
+  arg stem = .string, failure = ''
+  args = .string[]
+  args[1] = '--diagnostics'
+  args[2] = 'raw'
+  args[3] = '-o'
+  args[4] = stem
+  args[5] = stem || '.crexx'
+  return run(compiler,args,failure)
+
+execute_image: procedure = .string expose assembler vm
+  arg stem = .string, failure = ''
+  args = .string[]
+  args[1] = '-o'
+  args[2] = stem
+  args[3] = stem || '.rxas'
+  call run assembler,args
+  image = .string[]
+  image[1] = stem || '.rxbin'
+  return run(vm,image,failure)
+
+main: procedure = .int expose work pp maclib compiler assembler vm
+  arg argv = .string[]
+  work = argv[3]
+  maclib = argv[4]
+  pp = argv[5]
+  compiler = argv[6]
+  assembler = argv[7]
+  vm = argv[8]
+  nl = '0a'x as .string
+  call require qa_common..mkdir_p(work) = 0, work
+  input = qa_common..join_path(argv[2],argv[1] || '.rxpp')
+  stem = qa_common..join_path(work,'mapped')
+  generated = preprocess(input,stem)
+  call require pos('options levelb srcmap',generated) > 0, generated
+  call require pos('say "Hello@@example.com"',generated) > 0, generated
+  call require pos('say @5+9{@12+1{3@}*@12+1{3@}@}',generated) > 0, generated
+  call require pos('@1+23{say @12+7{"value"@} @21+2{16@}@}',generated) > 0, generated
+  call compile stem
+  output = execute_image(stem)
+  common = 'Hello@example.com' || nl || '9' || nl || 'value 16' || nl
+  if argv[1] == 'rxpp_smoke' then do
+    call require pos('say "Hello"',generated) > 0, generated
+    call require output == 'Hello' || nl || common, output
+    plain = qa_common..join_path(work,'plain')
+    generated = preprocess(plain || '.rxpp',plain,'##CFLAG nosrcmap' || nl || 'say "Hello@example.com"' || nl || 'say SQUARE(3)' || nl)
+    call require pos('options levelb srcmap',generated) = 0 & pos('@5+9{',generated) = 0, generated
+    call require pos('say "Hello@example.com"',generated) > 0, generated
+    call compile plain
+    return 0
+  end
+  call require output == common || 'scripted' || nl, output
+  expected = qa_common..read_text_file(qa_common..join_path(argv[2],'rxpp_srcmap.expected'))
+  expected = changestr('__INPUT_FILE__',expected,input)
+  start = pos('PRE Compiled on ',generated)
+  call require start > 0, generated
+  stamp = substr(generated,start,pos(nl,generated,start)-start)
+  call require pos(' at ',stamp) > 0, stamp
+  normalized = changestr(stamp,generated,'PRE Compiled on <date> at <time>')
+  call require normalized == expected, 'Expected ' || expected || ' got ' || normalized
+  rxas = qa_common..read_text_file(stem || '.rxas')
+  call require pos('.srcstep ',rxas) > 0 & pos(input,rxas) > 0, rxas
+
+  /* SQUARE duplicates its argument. Report the failed call once, at the
+   * original argument in the included file, even after expansion. */
+  included = qa_common..join_path(work,'included.rxpp')
+  outer = qa_common..join_path(work,'outer')
+  source = 'answer = SQUARE(missing_fn(2))'
+  call require qa_common..write_text_file(included,source || nl) = 0, included
+  generated = preprocess(outer || '.rxpp',outer,'##include ' || included || nl)
+  call require pos(included,generated) > 0, generated
+  diagnostic = compile(outer,'unknown routine missing_fn')
+  call require pos(included || ': CALL: unknown routine missing_fn at line 1, column 17 ',diagnostic) > 0, diagnostic
+  call require pos(source,diagnostic) > 0 & countstr('unknown routine',diagnostic) = 1, diagnostic
+  /* The Rexx compiler defers the conversion of a bare symbol to execution. */
+  source = 'answer = SQUARE(totl + 1)'
+  call require qa_common..write_text_file(included,source || nl) = 0, included
+  call preprocess outer || '.rxpp',outer
+  call compile outer
+  diagnostic = execute_image(outer,'CONVERSION_ERROR')
+  call require pos(included || ':1:',diagnostic) > 0 & pos(source,diagnostic) > 0, diagnostic
+  double = qa_common..join_path(work,'double')
+  call preprocess double || '.rxpp',double,'/* RXPP */' || nl || 'options levelb srcmap' || nl || ,
+    'say "already generated"' || nl,'already contains options srcmap'
+  return 0

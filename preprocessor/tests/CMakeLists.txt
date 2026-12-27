@@ -2,21 +2,13 @@ cmake_minimum_required(VERSION 3.24)
 project(preprocessor_tests C)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 
-# Register rxpp smoke tests here.
-# This test runs the native rxpp precompiler on a tiny .rxpp input and validates
-# the generated Rexx snippet contains expected lines.
-
 enable_testing()
 
-add_test(NAME rxpp_smoke
-         COMMAND ${CMAKE_COMMAND}
-             -DRXPP_BIN=$<TARGET_FILE:rxpp>
-             -DRXC_BIN=$<TARGET_FILE:rxc>
-             -DINPUT_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rxpp_smoke.rxpp
-             -DOUTPUT_FILE=${CMAKE_CURRENT_BINARY_DIR}/rxpp_smoke.out.crexx
-             -DMACLIB_FILE=${CMAKE_SOURCE_DIR}/preprocessor/maclib.rexx
-             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_rxpp_smoke.cmake
-         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+foreach(case IN ITEMS rxpp_smoke rxpp_srcmap)
+    crexx_add_driver_test(${case} rxpp_srcmap ${case} "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_BINARY_DIR}/${case}" "${CMAKE_SOURCE_DIR}/preprocessor/maclib.rexx"
+        $<TARGET_FILE:rxpp> $<TARGET_FILE:rxc> $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>)
+endforeach()
 
 add_test(NAME rxpp_fortran_block
          COMMAND ${CMAKE_COMMAND}
@@ -39,24 +31,11 @@ add_test(NAME rxpp_rexxscript_block
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(rxpp_rexxscript_block PROPERTIES LABELS "preprocessor;rexxscript;regression")
 
-add_test(NAME rxpp_command_pcl
-         COMMAND ${CMAKE_COMMAND}
-             -DRXPP_BIN=$<TARGET_FILE:rxpp>
-             -DINPUT_FILE=${CMAKE_SOURCE_DIR}/tools/command-poc/command_xmas_demo.rxpp
-             -DMACLIB_FILE=${CMAKE_SOURCE_DIR}/preprocessor/maclib.rexx
-             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/command-pcl
-             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_rxpp_command_pcl.cmake)
-set_tests_properties(rxpp_command_pcl PROPERTIES LABELS "preprocessor;regression")
-
-add_test(NAME rxpp_srcmap
-         COMMAND ${CMAKE_COMMAND}
-             -DRXPP_BIN=$<TARGET_FILE:rxpp>
-             -DRXC_BIN=$<TARGET_FILE:rxc>
-             -DINPUT_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rxpp_srcmap.rxpp
-             -DOUTPUT_FILE=${CMAKE_CURRENT_BINARY_DIR}/rxpp_srcmap.out.crexx
-             -DMACLIB_FILE=${CMAKE_SOURCE_DIR}/preprocessor/maclib.rexx
-             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_rxpp_srcmap.cmake
-         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+crexx_add_driver_test(rxpp_command_pcl rxpp_command_pcl
+    $<TARGET_FILE:rxpp> "${CMAKE_SOURCE_DIR}/tools/command-poc/command_xmas_demo.rxpp"
+    "${CMAKE_SOURCE_DIR}/preprocessor/maclib.rexx" "${CMAKE_CURRENT_BINARY_DIR}/command-pcl")
+set_tests_properties(rxpp_command_pcl PROPERTIES LABELS "preprocessor;regression"
+    CREXX_PREP_TARGETS "rxpp;qa-driver-rxpp_command_pcl")
 
 # Measured separately in Debug and macOS ASan before registration. Each mode
 # runs RXPP, the compiler, assembler and VM, so isolate the nested work.
@@ -290,7 +269,9 @@ crexx_label_smoke_tests(
         PREP_TARGETS rxpp
 )
 crexx_register_test_prep_targets(
-        TESTS rxpp_smoke rxpp_srcmap rxpp_relative_include
+        TESTS rxpp_smoke rxpp_srcmap TARGETS rxc rxas rxbvm qa-driver-rxpp_srcmap)
+crexx_register_test_prep_targets(
+        TESTS rxpp_relative_include
               rxpp_script_macro_exact_match rxpp_variadic_forwarding rxpp_loadmacro
               rxpp_mcall_depth
         TARGETS rxc)

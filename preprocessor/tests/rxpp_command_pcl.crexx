@@ -1,0 +1,97 @@
+/* A generated COMMAND has optional operands. A one-argument DEFINE still
+ * requires its argument, even in a file that registers a command. */
+options levelb
+import rxfnsb
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then do
+    say detail
+    exit 1
+  end
+  return
+
+preprocess: procedure = .string expose tool maclib work diagnostics
+  arg file = .string, source = '', expected = ''
+  if source <> '' then do
+    file = qa_common..join_path(work,file)
+    call require qa_common..write_text_file(file,source) = 0, file
+  end
+  output = qa_common..join_path(work,qa_common..stem_name(file) || '.crexx')
+  args = .string[]
+  args[1] = 'rxprecomp'
+  args[2] = '-I'
+  args[3] = file
+  args[4] = '-o'
+  args[5] = output
+  args[6] = '-m'
+  args[7] = maclib
+  out = .string
+  err = .string
+  code = qa_common..run_tool_capture(tool,args,out,err,work)
+  diagnostics = out || err
+  if expected <> '' then do
+    call require code <> 0 & pos(expected,diagnostics) > 0, file || ' expected ' || expected || ' got ' || diagnostics
+    return ''
+  end
+  call require code = 0, file || ' failed ' || diagnostics
+  return qa_common..read_text_file(output)
+
+contains: procedure
+  arg source = .string, expected = .string
+  call require pos(expected,source) > 0, 'Missing ' || expected || ' in ' || source
+  return
+
+main: procedure = .int expose tool maclib work diagnostics
+  arg argv = .string[]
+  tool = argv[1]
+  maclib = argv[3]
+  work = argv[4]
+  nl = '0a'x as .string
+  call require qa_common..mkdir_p(work) = 0, work
+  generated = preprocess(argv[2])
+  call contains generated,'xmas_pcl: procedure = .string[]'
+  call contains generated,'command|XMAS'
+  call contains generated,'position|FAMILY|1|'
+  call contains generated,'keyword|GIFTS|0|1'
+  call contains generated,'keyword|BOXCAPACITY|0|4'
+  call contains generated,'flag|LABELS'
+  call contains generated,'command_dispatch: procedure = .int'
+  call contains generated,"command_dispatch('XMAS' || ' ' ||"
+  call contains generated,"call command_dispatch 'XMAS' || ' ' ||"
+  call contains generated,'return pack_gifts(pdl)'
+  call contains generated,'return seven(pdl)'
+
+  header = 'options levelg' || nl || '##DALIAS COMMAND' || nl
+  generated = preprocess('quoted.rxpp',header || 'command = "unchanged"' || nl || 'command greeting' || nl || ,
+    '    keyword from default "The ""cREXX"" team"' || nl || 'end command' || nl)
+  call contains generated,'command = "unchanged"'
+  call contains generated,'greeting_pcl: procedure'
+  call contains generated,'keyword|FROM|0|The "cREXX" team'
+  generated = preprocess('unregistered.rxpp','options levelg' || nl || 'COMMAND GHOST' || nl || 'FLAG LOUD' || nl || 'END COMMAND' || nl)
+  call contains generated,'COMMAND GHOST'
+  call require pos('ghost_pcl: procedure',generated) = 0, generated
+
+  ordinary = '##DEFINE SAMPLE(x) { say x }' || nl || 'SAMPLE()' || nl || 'SAMPLE(42)' || nl
+  generated = preprocess('ordinary.rxpp',ordinary)
+  call contains diagnostics,'macro SAMPLE( call parameters do not match with template'
+  call contains generated,'42'
+  call require pos("say ''",generated) = 0, generated
+  generated = preprocess('command.rxpp',header || 'rc = SEVEN()' || nl || 'COMMAND SEVEN' || nl || ,
+    'HANDLER greet' || nl || 'END COMMAND' || nl)
+  call contains generated,"command_dispatch('SEVEN')"
+  call require pos('do not match with template',diagnostics) = 0, diagnostics
+  generated = preprocess('mixed.rxpp',header || ordinary || 'COMMAND SEVEN' || nl || 'HANDLER greet' || nl || 'END COMMAND' || nl)
+  call contains diagnostics,'macro SAMPLE( call parameters do not match with template'
+
+  command = header || 'COMMAND XMAS' || nl
+  call preprocess 'invalid.rxpp',command || 'KEYWORD FROM DEFAULT Santa' || nl || 'END COMMAND' || nl, ,
+    'invalid.rxpp:4: COMMAND: DEFAULT requires a double-quoted value'
+  call preprocess 'unterminated.rxpp',command || 'FLAG LOUD' || nl,'unterminated.rxpp:3: COMMAND: missing END COMMAND'
+  call preprocess 'duplicate-handler.rxpp',command || 'HANDLER first' || nl || 'HANDLER second' || nl || 'END COMMAND' || nl, ,
+    'duplicate-handler.rxpp:5: COMMAND: duplicate HANDLER declaration'
+  call preprocess 'macro-collision.rxpp','options levelg' || nl || '##DEFINE XMAS(value) {say value}' || nl || ,
+    '##DALIAS COMMAND' || nl || 'COMMAND XMAS' || nl || 'HANDLER greet' || nl || 'END COMMAND' || nl, ,
+    'macro-collision.rxpp:4: COMMAND: macro name collides with existing macro XMAS'
+  return 0

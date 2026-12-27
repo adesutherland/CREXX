@@ -55,6 +55,8 @@ function(crexx_add_driver_test name driver)
 endfunction()
 
 crexx_qa_driver(scripts/lib/qa_common.crexx)
+crexx_qa_driver(preprocessor/tests/rxpp_command_pcl.crexx)
+crexx_qa_driver(preprocessor/tests/rxpp_srcmap.crexx)
 crexx_qa_driver(scripts/lib/qa_plan.crexx)
 crexx_qa_driver(tools/qa_workspace.crexx USES qa_plan)
 crexx_qa_driver(compiler/tests/classic_clock_contract.crexx USES contract_fixture)
