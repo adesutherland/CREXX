@@ -679,10 +679,11 @@ and `rxpp_version`; project-specific switches should be created with `##SET`.
 
 ### `REXXSCRIPT RUN` and `END REXXSCRIPT`
 
-RXPP also accepts a multiline RexxScript body without requiring every line to
-be manually quoted and concatenated:
+Select Level G in the host program so the compiler can expand the
+`REXXSCRIPT` exit. RXPP accepts the script body as separate lines.
 
 ```rexx
+options levelg
 REXXSCRIPT RUN
   say 'hello'
   total = 1 + 2

@@ -5,7 +5,7 @@
  * array boundary from that declaration; the script sees measurements.0,
  * measurements.1, ... and can return changed or newly-created elements.
  */
-options levelb
+options levelg
 import rexxscript
 
 main: procedure

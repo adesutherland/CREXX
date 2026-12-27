@@ -310,6 +310,8 @@ Detected in `GetPreComp()` and dispatched via `CMD_*` handlers:
 or with an optional callback keyword, for example `##DATA name CALL callback`. 
 After the complete data array has been generated, RXPP invokes the callback once as `call callback`.
 
+Use `options levelg` in an RXPP source that invokes the `REXXSCRIPT`
+compiler exit. The exit implementation itself is built with Level B.
 `REXXSCRIPT RUN` and `END REXXSCRIPT` collect a multiline RexxScript body,
 package it as one generated script string, and emit the existing ordinary
 `REXXSCRIPT` statement. Optional `EXPOSE`, `OUTPUT`, `VALUES`, `RESULT`, and
