@@ -46,19 +46,21 @@ crexx_add_tool_command(
     "${CMAKE_CURRENT_SOURCE_DIR}/rxppe.crexx"
   VERBATIM)
 
+# Script macros call RexxScript, which uses the Classic runtime and codecs.
+set(RXPPE_LIBRARIES
+  "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/rexxscript.rxbin")
 crexx_add_tool_command(
   OUTPUT "${RXPPE_LINKED}"
   COMMAND $<TARGET_FILE:rxlink> -s -o "${RXPPE_BUILD_ROOT}/rxexpand-linked"
-    "${RXPPE_RXBIN}"
-    "${RXPPE_GRAMMAR_RXBIN}"
-    "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-  DEPENDS rxlink "${RXPPE_RXBIN}" "${RXPPE_GRAMMAR_RXBIN}"
-    "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+    "${RXPPE_RXBIN}" "${RXPPE_GRAMMAR_RXBIN}" ${RXPPE_LIBRARIES}
+  DEPENDS rxlink rxfnsl library classlib rxfnsc rxunicode_core rexxscript
+    "${RXPPE_RXBIN}" "${RXPPE_GRAMMAR_RXBIN}" ${RXPPE_LIBRARIES}
   VERBATIM)
-
-add_custom_target(rxppe ALL DEPENDS "${RXPPE_LINKED}")
 
 set(RXPPE_RUNTIME "${CMAKE_BINARY_DIR}/bin/rxexpand.rxbin")
 set(RXPPE_GRAMMAR_RUNTIME "${CMAKE_BINARY_DIR}/bin/rxexpandgrammar.rxbin")
@@ -100,21 +102,32 @@ crexx_add_tool_command(
   DEPENDS rxc-b rxas rxppe_driver_imports ${RXPPE_DRIVER_IMPORT_FILES}
     "${CMAKE_CURRENT_SOURCE_DIR}/rxppe-driver.crexx"
   VERBATIM)
-add_custom_target(rxppe_driver ALL DEPENDS "${RXPPE_DRIVER_RXBIN}")
-add_dependencies(rxppe_driver rxexpand_runtime)
-
-# Optional native launcher for side-by-side comparison with the native RXPP.
-# Keep this out of ALL: the RXBIN is the normal RXEXPAND build product, while
-# native packaging is an explicit, slower comparison/build step.
-set(RXPPE_DRIVER_NATIVE "${CMAKE_BINARY_DIR}/bin/rxppe${CMAKE_EXECUTABLE_SUFFIX}")
-add_custom_command(
-  OUTPUT "${RXPPE_DRIVER_NATIVE}"
-  COMMAND $<TARGET_FILE:crexx>
-    -native
-    -program "${CMAKE_BINARY_DIR}/bin/rxppe"
-    -keep
-    "${CMAKE_CURRENT_SOURCE_DIR}/rxppe-driver.crexx"
-  DEPENDS rxppe_driver
-    "${CMAKE_CURRENT_SOURCE_DIR}/rxppe-driver.crexx"
+set(RXPPE_DRIVER_LINKED "${RXPPE_DRIVER_BUILD_ROOT}/rxppe-linked.rxbin")
+crexx_add_tool_command(
+  OUTPUT "${RXPPE_DRIVER_LINKED}"
+  COMMAND $<TARGET_FILE:rxlink> -s -o "${RXPPE_DRIVER_BUILD_ROOT}/rxppe-linked"
+    "${RXPPE_DRIVER_RXBIN}" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+  DEPENDS rxlink library "${RXPPE_DRIVER_RXBIN}" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
   VERBATIM)
-add_custom_target(rxppe_native DEPENDS "${RXPPE_DRIVER_NATIVE}")
+add_custom_target(rxppe_driver DEPENDS "${RXPPE_DRIVER_LINKED}")
+
+# The crexx driver needs this launcher at run time. Package its image directly
+# so a clean build never has to invoke crexx to produce its own prerequisite.
+crexx_add_tool_command(
+  OUTPUT "${RXPPE_DRIVER_BUILD_ROOT}/rxppe.c"
+  COMMAND $<TARGET_FILE:rxcpack> -o "${RXPPE_DRIVER_BUILD_ROOT}/rxppe"
+    "${RXPPE_DRIVER_BUILD_ROOT}/rxppe-linked"
+  DEPENDS rxcpack "${RXPPE_DRIVER_LINKED}"
+  VERBATIM)
+add_executable(rxppe "${RXPPE_DRIVER_BUILD_ROOT}/rxppe.c")
+configure_linker_for_static_lib(rxppe fs)
+target_link_libraries(rxppe rxvml rxpashim)
+# The embedded RexxScript runtime uses the filesystem and Classic stream
+# providers even when the first input has no script macros.
+add_dependencies(rxppe rxexpand_runtime rxpp_support_files rxvme rxc rxas
+  fs_provider_package cstream_provider_package id_provider_package
+  _platform_provider_package _keyaccess_provider_package)
+add_custom_target(rxppe_native DEPENDS rxppe)
+crexx_install_targets(rxppe)
+crexx_install_bytecode(rxexpand_runtime "${RXPPE_RUNTIME}")
+crexx_install_bytecode(rxexpand_runtime "${RXPPE_GRAMMAR_RUNTIME}")

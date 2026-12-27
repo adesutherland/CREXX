@@ -476,7 +476,7 @@ if(NOT CREXX_DISTRIBUTION_ROOT OR CREXX_BUILD_EXAMPLES)
 endif()
 add_subdirectory(tests)
 add_subdirectory(driver crexx_driver)
-add_dependencies(rxppe_native crexx)
+add_dependencies(crexx rxppe)
 add_subdirectory(tools/rxbuild)
 crexx_install_bootstrap()
 

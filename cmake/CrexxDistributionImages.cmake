@@ -31,7 +31,10 @@ set(CREXX_DISTRIBUTION_IMAGES
     crexx_driver/crexx_linked.rxbin
     tools/rxbuild/rxbuild/rxbuild-linked.rxbin
     tools/rxbuild/rxgraphbuild/graph_reader-linked.rxbin
-    preprocessor/linked/rxpp/rxpp_linked.rxbin)
+    preprocessor/linked/rxpp/rxpp_linked.rxbin
+    preprocessor/rxexpand/rxppe/rxexpand-linked.rxbin
+    preprocessor/rxexpand/rxppe/rxexpandgrammar.rxbin
+    preprocessor/rxexpand/rxppe-driver/rxppe-linked.rxbin)
 
 option(CREXX_USE_PORTABLE_TOOLS "Load the Mac ARM tool images instead of compiling them" OFF)
 option(CREXX_BUILD_EXAMPLES "Include examples in this package build" OFF)

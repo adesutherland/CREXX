@@ -11,6 +11,21 @@ Level-L AST and copies ordinary Rexx source unchanged. Include ordering,
 macro registration, rescanning and generated-code emission remain outside the
 component until a reviewed RXPP service boundary exists.
 
+**RXEXPAND-01 — Rexx compiler compatibility and delivery.** Keep the pilot
+opt-in by file suffix or standalone command. Use the same Level B scope
+and import rules as other tools. The existing RXPP command must still build
+independently. Keep required-argument diagnostics for ordinary macros and
+allow an empty operand list only on registered COMMAND handlers.
+
+1. Compile the engine and driver without the legacy C compiler. Check that
+   bundled and user macros share one initialized registry, substitution and
+   matrix examples work, and malformed input fails before output is written.
+2. Build portable images once, consume them in each platform SDK and install
+   the launcher and runtime together. Test both entry points from a relocated
+   install, including a path containing spaces and an unrelated RXPP manifest.
+3. Check ordinary and COMMAND calls against independent expectations. Keep
+   hosted platform qualification open until the versioned packages run.
+
 **Decision and authority sources:**
 1. Adrian's **10 December 2026 Release 1 Self-Hosted Pure-Rexx & Simplified C
    Bootstrap Architecture** (`AGENTS.md` §Project context & §Level L compiler

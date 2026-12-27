@@ -19,7 +19,7 @@ elseif(WIN32)
     add_test(NAME default-vm COMMAND "${CMAKE_COMMAND}" -E compare_files
         "${bin}/rxvm.exe" "${bin}/${default_vm}.exe")
 endif()
-foreach(tool IN ITEMS crexx llrexx crexx-contract rxpp rxdb rxdas rxlang rxbuild
+foreach(tool IN ITEMS crexx llrexx crexx-contract rxpp rxppe rxdb rxdas rxlang rxbuild
         rxc rxc-b rxc-c rxc-g rxas rxlink rxvm rxbvm rxvme rxbvme rexxscript rexxscript1)
     if(NOT EXISTS "${bin}/${tool}${exe}")
         message(FATAL_ERROR "Missing installed command: ${tool}")
@@ -34,6 +34,7 @@ if(NOT CORE_ONLY)
     set(headers include/rxvml.h include/rxpa/crexxpa.h)
 endif()
 foreach(file IN ITEMS ${headers} bin/library.rxbin
+        bin/rxexpand.rxbin bin/rxexpandgrammar.rxbin bin/maclib.rexx bin/macsys.rexx
         bin/classlib.rxbin bin/classlib_native.rxbin bin/rxfnsl.rxbin
         bin/rxfnsc.rxbin bin/rxfnsg.rxbin bin/ui.rxbin bin/rexxscript.rxbin
         bin/llgcompiler.rxbin bin/llgdynamic.rxbin
@@ -43,6 +44,17 @@ foreach(file IN ITEMS ${headers} bin/library.rxbin
         message(FATAL_ERROR "Missing installed file: ${file}")
     endif()
 endforeach()
+
+# An unrelated RXPP link recipe beside the input must not suppress .rxppe execution.
+set(expand_work "${CMAKE_CURRENT_BINARY_DIR}/RXEXPAND example")
+configure_file("${sources}/preprocessor/rxexpand/tests/installed.rxppe" "${expand_work}/installed.rxppe" COPYONLY)
+configure_file("${sources}/preprocessor/rxexpand/tests/installed.inc" "${expand_work}/installed.inc" COPYONLY)
+add_test(NAME rxexpand-installed COMMAND "${bin}/crexx${exe}" "${expand_work}/installed.rxppe")
+set_tests_properties(rxexpand-installed PROPERTIES WORKING_DIRECTORY "${expand_work}"
+    PASS_REGULAR_EXPRESSION "RXEXPAND 42[\r\n]+SCRIPT 17[\r\n]+JOIN a b")
+add_test(NAME rxexpand-matrix COMMAND "${bin}/rxppe${exe}"
+    "${sources}/preprocessor/rxexpand/erexx_matrix_assert.rxppe" "${expand_work}/matrix.crexx")
+set_tests_properties(rxexpand-matrix PROPERTIES WORKING_DIRECTORY "${expand_work}")
 
 # Exercise the public command with just the installed siblings. Keep
 # source roots private so dependency checks have one known source each.
