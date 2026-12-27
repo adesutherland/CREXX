@@ -3,6 +3,7 @@ options levelb
 import rxfnsb
 import rexxscript
 import llrecover
+import lllanguage
 import llast
 import rxexpandgrammar
 
@@ -11,7 +12,20 @@ import rxexpandgrammar
  * after structural validation and eREXX lowering have succeeded.
  * ---------------------------------------------------------------------------------
  */
-main: procedure = .int expose status erexx_matrix_name erexx_matrix_scope erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count erexx_const_name erexx_const_value erexx_const_count erexx_internal_name erexx_internal_count erexx_error erexx_printgen validation_error conditional_depth conditional_parent_active conditional_active conditional_seen_else precomp_var_names precomp_var_values precomp_var_count block_lines block_count block_cursor block_line block_end data_alias_handler_names source_map_requested source_map_start_line cflags macro_calls include_count timing_start
+main: procedure = .int expose status erexx_matrix_name erexx_matrix_scope erexx_matrix_type ,
+  erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count ,
+  erexx_const_name erexx_const_value erexx_const_count erexx_internal_name erexx_internal_count ,
+  erexx_error erexx_printgen validation_error conditional_depth conditional_parent_active ,
+  conditional_active conditional_seen_else precomp_var_names precomp_var_values precomp_var_count ,
+  block_lines block_count block_cursor block_line block_end data_alias_handler_names ,
+  source_map_requested source_map_start_line cflags macro_calls include_count timing_start ,
+  macro_name macro_body macro_form macro_params macro_param_count macro_p1 macro_p2 macro_p3 macro_p4 macro_p5 ,
+  validation_lines validation_count report_lines report_count tail_lines tail_count ,
+  section_names section_payloads section_count macro_registry_names macro_registry_bodies ,
+  macro_registry_params macro_registry_forms macro_registry_count lazy_count data_alias_names ,
+  data_alias_count data_cursor data_line include_paths macro_next_position macro_cursor macro_line ,
+  erexx_for_cursor erexx_for_line erexx_for_init erexx_for_condition erexx_for_update erexx_for_label ,
+  erexx_source_text erexx_active_procedure
   arg argv = .string[]
   if argv[0] < 2 | argv[0] > 5 then do
      say 'usage: rxexpand input.rxppe output.crexx [maclib.rexx] [macsys.rexx] [macro-dir]'
@@ -50,7 +64,8 @@ main: procedure = .int expose status erexx_matrix_name erexx_matrix_scope erexx_
   macro_registry_bodies = .string[]
   macro_registry_params = .string[]
   macro_registry_forms = .string[]
-  macro_registry_count = .int
+  /* The library loader appends before validate_source starts. */
+  macro_registry_count = 0
   lazy_count = .int
   data_alias_names = .string[]
   data_alias_count = .int
@@ -191,6 +206,14 @@ validate_source: procedure = .string expose status validation_error macro_name m
   macro_body = ''
   macro_form = ''
   generated_label_do = .string
+  generated_for = .string
+  requested = .string
+  generated_block = .string
+  alias_candidate = .string
+  alias_match = .int
+  alias_handler = .string
+  alias_index = .int
+  expanded = .string
   source_map_requested = rxexpand_source_map_requested(source)
   source_map_start_line = rxexpand_source_map_start(source)
   conditional_depth = 0
@@ -309,7 +332,7 @@ validate_source: procedure = .string expose status validation_error macro_name m
      if left(visible,2) <> '##' then do
         if right(word(visible,1),1) = ':' & lower(word(visible,2)) = 'do' then do
            erexx_printgen = rxexpand_printgen_enabled(cflags)
-           generated_label_do = rxexpand_erexx_labeled_do_block(source,input,line_no,cursor,total)
+           generated_label_do = rxexpand_erexx_labeled_do_block(source,filename,line_no,cursor,total)
            if status <> 0 then return ''
            filtered = filtered || rxexpand_render_output(generated_label_do,line,filename,line_no,source_map_requested,source_map_start_line,cflags,'erexx')
            cursor = erexx_for_cursor
@@ -318,7 +341,7 @@ validate_source: procedure = .string expose status validation_error macro_name m
         end
         if (lower(word(visible,1)) = 'for' & pos(' in ',lower(' ' || visible || ' ')) > 0) then do
            erexx_printgen = rxexpand_printgen_enabled(cflags)
-           generated_for = rxexpand_erexx_for_in_block(source,input,line_no,cursor,total,erexx_active_procedure)
+           generated_for = rxexpand_erexx_for_in_block(source,filename,line_no,cursor,total,erexx_active_procedure)
            if status <> 0 then return ''
            filtered = filtered || rxexpand_render_output(generated_for,line,filename,line_no,source_map_requested,source_map_start_line,cflags,'erexx')
            cursor = erexx_for_cursor
@@ -327,7 +350,7 @@ validate_source: procedure = .string expose status validation_error macro_name m
         end
         if (lower(word(visible,1)) = 'for' | (right(word(visible,1),1) = ':' & lower(word(visible,2)) = 'for')) & pos('(',visible) > 0 then do
            erexx_printgen = rxexpand_printgen_enabled(cflags)
-           generated_for = rxexpand_erexx_for_block(source,input,line_no,cursor,total)
+           generated_for = rxexpand_erexx_for_block(source,filename,line_no,cursor,total)
            if status <> 0 then return ''
            filtered = filtered || rxexpand_render_output(generated_for,line,filename,line_no,source_map_requested,source_map_start_line,cflags,'erexx')
            cursor = erexx_for_cursor
@@ -454,7 +477,7 @@ validate_source: procedure = .string expose status validation_error macro_name m
         if expanded <> line then do
            if status <> 0 then return ''
            expanded = rxexpand_substitute_variables(expanded,precomp_var_names,precomp_var_values,precomp_var_count)
-           expanded = rxexpand_transform_erexx_line(expanded,input,line_no,erexx_active_procedure)
+           expanded = rxexpand_transform_erexx_line(expanded,filename,line_no,erexx_active_procedure)
            if status <> 0 then return ''
            filtered = filtered || rxexpand_render_output(expanded,line,filename,line_no,source_map_requested,source_map_start_line,cflags,'macro')
            cursor = finish
@@ -513,7 +536,7 @@ validate_source: procedure = .string expose status validation_error macro_name m
      expanded = rxexpand_substitute_variables(expanded,precomp_var_names,precomp_var_values,precomp_var_count)
      if right(word(visible,1),1) = ':' & lower(word(visible,2)) = 'procedure' then erexx_active_procedure = translate(left(word(visible,1),length(word(visible,1))-1))
      else if lower(word(visible,1)) = 'procedure' & word(visible,2) <> '' then erexx_active_procedure = translate(word(visible,2))
-     expanded = rxexpand_transform_erexx_line(expanded,input,line_no,erexx_active_procedure)
+     expanded = rxexpand_transform_erexx_line(expanded,filename,line_no,erexx_active_procedure)
      if status <> 0 then return ''
      generation_kind = ''
      if expanded <> line then do
@@ -852,6 +875,8 @@ rxexpand_condition_defined: procedure = .int
   arg condition = .string, macro_names = .string[], macro_forms = .string[], macro_count = .int, aliases = .string[], alias_count = .int, var_names = .string[], var_values = .string[], var_count = .int, flags = .string
   operator = ''
   operator_at = pos('!=',condition)
+  name = .string
+  i = .int
   if operator_at > 0 then operator = '!='
   else do
      operator_at = pos('==',condition)
@@ -1041,6 +1066,8 @@ return result
  */
 load_define_library: procedure expose macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms macro_registry_count
   arg filename = .string
+  macro_name = .string
+  parameter_text = .string
   library = .string
   do
      library = readbinary(filename) as .string
@@ -1144,6 +1171,7 @@ return
 register_block_macro: procedure = .int expose macro_name macro_body macro_form macro_cursor macro_line macro_params macro_param_count macro_p1 macro_p2 macro_p3 macro_p4 macro_p5 macro_registry_count macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms
   arg visible = .string, source = .string, filename = .string, line_no = .int, cursor = .int, total = .int
   macro_name = word(visible,2)
+  candidate = .string
   macro_params = .string[]
   macro_param_count = 0
   parameter_text = strip(substr(visible,length(word(visible,1))+length(macro_name)+2))
@@ -1245,6 +1273,7 @@ read_script_macro: procedure = .int expose macro_name macro_body macro_form macr
   macro_p4 = ''
   macro_p5 = ''
   parameter_text = strip(substr(opener,length(word(opener,1))+length(macro_name)+2))
+  candidate = .string
   if validate_block_parameter_spec(parameter_text,filename,start_line) <> 0 then return 8
   parameter_words = translate(parameter_text,' ',',')
   macro_param_count = words(parameter_words)
@@ -1333,6 +1362,10 @@ return left(filename,slash)
 scan_macro_directory: procedure = .int expose macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms macro_registry_count lazy_count
   arg directory = .string
   if directory = '' then return 0
+  path = .string
+  leaf = .string
+  dot = .int
+  name = .string
   directory = translate(directory,'/','\')
   if lower(right(directory,5)) = '.rxpm' then do
      path = directory
@@ -1477,6 +1510,9 @@ return found
  */
 expand_registered_macro: procedure = .string expose status cflags script_macro_bindings macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms macro_registry_count validation_lines validation_count report_lines report_count tail_lines tail_count section_names section_payloads section_count macro_calls macro_next_position
   arg line_in = .string, filename = .string, source_line = .int, depth = .int
+  i = .int
+  result = .string
+  expanded_body = .string
   if depth > 16 then do
      say filename || ':' || source_line || ': RXEXPAND: nested macro depth exceeds 16'
      status = 8
@@ -1569,13 +1605,7 @@ expand_registered_macro: procedure = .string expose status cflags script_macro_b
      return ''
   end
   result = macro_registry_bodies[selected]
-  if macro_registry_forms[selected] <> 'DEFINE' then do
-     result = expand_block_arguments(result,parameter_text,arg_text,filename,source_line,1)
-     if status <> 0 then return ''
-     result = run_script_macro(result,script_macro_bindings,filename,source_line)
-     if status <> 0 then return ''
-  end
-  else if variadic = 1 then do
+  if variadic = 1 then do
      parameter_cursor = 1
      argument_cursor = 1
      do parameter_index = 1 to fixed_count
@@ -1591,13 +1621,34 @@ expand_registered_macro: procedure = .string expose status cflags script_macro_b
      if variadic_name <> '' then result = substitute_macro_parameter(result,variadic_name,remainder)
   end
   else do
-      result = expand_block_arguments(result,parameter_text,arg_text,filename,source_line,0)
+     execute_script = macro_uses_script(result)
+     result = expand_block_arguments(result,parameter_text,arg_text,filename,source_line,execute_script)
      if status <> 0 then return ''
+     if execute_script then do
+        result = run_script_macro(result,script_macro_bindings,filename,source_line)
+        if status <> 0 then return ''
+     end
   end
   /* Process the expansion recursively, then splice it back into the original line. */
   expanded_body = process_macro_output(result,depth + 1,filename,source_line)
   if define_at > 0 then return left(line_in,define_at-1) || expanded_body || substr(line_in,define_close+1)
 return expanded_body
+
+/* A source template can call another macro directly. Preserve the source
+ * spelling of its actuals (including quotes) until the nested call binds
+ * them. An executable statement such as an assignment needs RexxScript. */
+macro_uses_script: procedure = .int
+  arg body = .string
+  lf = '0A'x as .string
+  cursor = 1
+  do while cursor <= length(body)
+     finish = pos(lf,body,cursor)
+     if finish = 0 then finish = length(body) + 1
+     first = lower(word(substr(body,cursor,finish-cursor),1))
+     if first <> '' & first <> '.gen' & first <> '.section' & first <> '.tail' & left(first,2) <> '##' then return 1
+     cursor = finish + 1
+  end
+  return 0
 
 /* Execute a RexxScript-backed macro stream. The binder has already validated
  * and ordered the formal values; those values become local RexxScript names.
@@ -1658,8 +1709,9 @@ return single || changestr(single,value,single || single) || single
  * either formal kind. Defaults are applied after all supplied arguments.
  * ---------------------------------------------------------------------------------
  */
-expand_block_arguments: procedure = .string expose status script_macro_bindings
+expand_block_arguments: procedure = .string expose status script_macro_bindings macro_next_position
   arg body = .string, parameter_text = .string, argument_text = .string, filename = .string, source_line = .int, execute_script = .int
+  i = .int
   parameter_names = .string[]
   parameter_defaults = .string[]
   parameter_values = .string[]
@@ -1803,7 +1855,7 @@ return 0
 
 /* Variadic block macros retain their old path; combining ... with defaults is
  * deliberately rejected so the two binding models cannot be ambiguous. */
-validate_block_parameter_spec: procedure = .int
+validate_block_parameter_spec: procedure = .int expose macro_next_position
   arg parameter_text = .string, filename = .string, source_line = .int
   if pos('...',parameter_text) = 0 then return 0
   parameter_cursor = 1
@@ -1825,6 +1877,7 @@ return 0
  */
 expand_define_arguments: procedure = .string expose status macro_next_position
   arg body = .string, parameter_text = .string, argument_text = .string, filename = .string, source_line = .int
+  i = .int
   parameter_names = .string[]
   parameter_defaults = .string[]
   parameter_values = .string[]
@@ -1955,6 +2008,7 @@ return left(line_in,at-1) || defined_body || substr(line_in,at+length(needle))
  */
 process_macro_output: procedure = .string expose validation_lines validation_count report_lines report_count tail_lines tail_count section_names section_payloads section_count status macro_registry_names macro_registry_bodies macro_registry_params macro_registry_count macro_calls
   arg body = .string, depth = .int, filename = .string, source_line = .int
+  payload = .string
   lf = '0A'x as .string
   result = ''
   cursor = 1
@@ -2009,6 +2063,7 @@ return result
  */
 split_macro_arguments: procedure = .int
   arg text = .string, values = .string[]
+  value = .string
   if strip(text) = '' then return 0
   rest = strip(text)
   count = 0
@@ -2294,6 +2349,7 @@ return rxexpand_erexx_line(line,filename,source_line,active_procedure)
 rxexpand_erexx_line: procedure = .string expose status erexx_matrix_name erexx_matrix_scope erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count erexx_source_text erexx_const_name erexx_const_value erexx_const_count erexx_error
   arg line = .string, filename = .string, source_line = .int, active_procedure = .string
   trimmed = strip(line)
+  result = .string
   first = lower(word(trimmed,1))
   if first = 'enum' then return rxexpand_erexx_enum(line,filename,source_line)
   if first = 'const' then return ''
@@ -2548,7 +2604,8 @@ return
  * Return zero if no form is found and minus one if the observed forms disagree.
  * ---------------------------------------------------------------------------------
  */
-rxexpand_erexx_call_shape: procedure = .int expose erexx_source_text erexx_matrix_name erexx_matrix_scope erexx_matrix_count
+rxexpand_erexx_call_shape: procedure = .int expose erexx_source_text erexx_matrix_name erexx_matrix_scope erexx_matrix_count ,
+  erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4
   arg procedure_name = .string, position = .int
   lf = .string
   cursor = .int
@@ -2922,6 +2979,20 @@ rxexpand_erexx_for_in_block: procedure = .string expose status erexx_for_cursor 
   arg source = .string, filename = .string, start_line = .int, start_cursor = .int, total = .int, active_procedure = .string
   dimensions = .int
   expected_variables = .int
+  selector_value = .string
+  dimension_value = .string
+  index_name = .string
+  prefix = .string
+  result = .string
+  slice_count_name = .string
+  slice_flat_name = .string
+  variable_name = .string
+  quotient_name = .string
+  flat_expr = .string
+  stride_expr = .string
+  coordinate_expr = .string
+  next = .int
+  body_line = .string
   wildcard_count = .int
   selector_no = .int
   matrix_scan = .int
@@ -4325,6 +4396,8 @@ parse_for_in_header: procedure = .int expose erexx_for_in_count erexx_for_in_var
   end
   variables = header.child('variables')
   erexx_for_in_count = variables.count('items')
+  variable_no = .int
+  variable_name = .string
   erexx_for_in_var1 = ''
   erexx_for_in_var2 = ''
   erexx_for_in_var3 = ''

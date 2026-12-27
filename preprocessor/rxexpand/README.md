@@ -4,9 +4,14 @@ For installation, invocation and the standalone `rxppe` pipeline, see the
 [RXEXPAND User Guide](rxexpand-Users-Guide.md). This README records the
 implementation boundary and maintained pilot coverage.
 
-`rxexpand` is an experimental Level-L structural front end for RXPP.  It is
-deliberately separate from `rxpp`: the existing RXPP source and executable are
-not modified or required as build inputs for the front end.
+`rxexpand` is an experimental Level-L structural front end. The `rxppe`
+launcher and `rxpp` share macro libraries and build independently.
+
+The macro registry is private to the engine. `main` and the procedures
+that load, register or expand macros use procedure-level `expose` to share
+the same arrays and counter. Initialize the counter before loading the
+libraries so the first source definition follows their entries. The grammar
+uses `.lllanguage..definition` through an explicit `import lllanguage`.
 
 The first slice parses RXPP directive lines, simple `##define` and
 `##MACRO`/`##MEND` macro definitions, and an optional structural validator for

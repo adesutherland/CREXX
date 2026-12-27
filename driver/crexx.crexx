@@ -720,7 +720,7 @@ do i=.int(1) to filenames[0]
          call appendArrayValue rxppArgs, '-b'
          call appendArrayValue rxppArgs, rxpath||'bin'
          call appendArrayValue rxppArgs, '-preprocess-only'
-         call appendArrayValue rxppArgs, '-verbose'
+         if verbose then call appendArrayValue rxppArgs, '-verbose'
        end
        else do
          call appendArrayValue rxppArgs, rxpath||'bin'||dirsep||'rxpp'
@@ -734,7 +734,8 @@ do i=.int(1) to filenames[0]
          call appendArrayValue rxppArgs, verbose
        end
        address crexx "run :rxppArgs[]"
-    rxppManifest = filename'.inc'
+    /* Only RXPP writes a link recipe. An unrelated same-stem .inc may exist. */
+    if isRxpp then rxppManifest = filename'.inc'
     if verbose then do
       if RC = 0 then res=esc||ANSI_GREEN||'OK'esc||ANSI_RESET
       else res = esc||ANSI_RED||RC||esc||ANSI_RESET

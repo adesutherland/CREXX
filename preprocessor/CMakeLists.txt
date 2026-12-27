@@ -130,7 +130,6 @@ crexx_add_tool_command(
                 ${RXPP_IMPORT_PRECOMP}
                 ${RXPP_IMPORT_FORTRAN_GRAMMAR}
                 ${RXPP_IMPORT_FORTRAN_SERVICE}
-                ${RXPP_IMPORT_EREXX_GRAMMAR}
                 rxc rxas
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compile and assemble rxpp in its private member directory ..."

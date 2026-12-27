@@ -1,5 +1,11 @@
 # RXEXPAND test boundaries
 
+The [installed SDK checks](../../../cmake/tests/platform-tools/CMakeLists.txt)
+run `installed.rxppe` through `crexx` from a path containing spaces. The
+adjacent `installed.inc` deliberately contains an unrelated RXPP `norun`
+recipe. Check the nested template, script arithmetic and variadic output
+and run the matrix assertions separately through the installed `rxppe`.
+
 The RXEXPAND checks are deliberately split by ownership. A test belongs in
 the smallest graph that exercises its contract; the generic graph must not
 silently become an eREXX or COMMAND regression suite.

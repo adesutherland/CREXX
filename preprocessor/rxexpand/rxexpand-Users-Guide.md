@@ -6,20 +6,18 @@ diagnostics. It is not an alternate mode of the RXPP executable.
 
 ## Quick start
 
-Build the standalone module:
+The installed SDK includes the experimental processor. Select it with
+the `.rxppe` extension or run `rxppe` directly. For a source build, build
+the driver and its runtime:
 
 ```powershell
-cmake --build .\cmake-build-release --target rxppe_native --parallel 1
+cmake --build .\cmake-build-release --target crexx
 ```
 
-For a native launcher comparable to `rxpp`, build the optional target:
-
-```powershell
-cmake --build .\cmake-build-release --target rxppe_native --parallel 1
-```
-
-It produces `cmake-build-release/bin/rxppe.exe`. The internal RXEXPAND
-engine is `rxexpand.rxbin`; `rxppe.exe` is the compile/run pipeline driver.
+The `rxppe` target builds the standalone launcher. The earlier
+`rxppe_native` target also selects it. The launcher runs `rxexpand.rxbin`
+and uses the adjacent grammar and macro libraries. On Unix the executable
+is named `rxppe`.
 
 The joint RXBUILD graph also builds the standalone native launcher and runs
 the eREXX smoke sample:
@@ -67,16 +65,11 @@ For `.rxppe`, `crexx` asks `rxppe` for preprocessing only, then performs the
 ordinary `rxc`, `rxas` and VM stages itself. This keeps both preprocessors
 available in the same checkout and avoids running the generated program twice.
 
-Run it through RXVM:
+To preprocess without compiling or running the generated program:
 
 ```powershell
-& .\cmake-build-release\bin\rxvme.exe `
-  -l .\cmake-build-release\bin `
-  .\cmake-build-release\preprocessor\rxexpand\rxppe\rxexpand.rxbin `
-  -a .\preprocessor\rxexpand\sample.rxppe `
-  .\.crexx-build\rxexpand\sample.crexx `
-  -b .\cmake-build-release\bin `
-  -verbose
+& .\cmake-build-release\bin\rxppe.exe `
+  .\preprocessor\rxexpand\sample.rxppe .\sample.crexx -preprocess-only
 ```
 
 The standalone module performs these stages itself:
@@ -140,6 +133,12 @@ The current pilot supports:
 `##DEFINE` does not accept variadic parameter declarations. Use a block
 `##MACRO` when a definition needs `...` or nested macro processing.
 
+For a fixed-arity block containing only `.gen`, `.section`, `.tail` or
+`##` directives, RXEXPAND substitutes the arguments directly. Quotes on an
+argument survive a nested call. Adding executable statements such as
+`result = value + 1` runs the block through RexxScript. Both forms are
+shown in [the installed example](tests/installed.rxppe).
+
 `COMMAND ... END COMMAND` is only structurally recognized in the current
 pilot. Command processor runtime semantics and handler dispatch are not part
 of RXEXPAND's generic contract.
@@ -147,7 +146,7 @@ of RXEXPAND's generic contract.
 The XMAS example with generated PCL, handler binding and command-call macros
 belongs to the RXPP command pilot. RXEXPAND may validate the block shape, but
 it does not generate that PCL or dispatch the handler. See the command pilot's
-own [README](../command-poc/README.md) when comparing those behaviours.
+own [README](../../tools/command-poc/README.md) when comparing those behaviours.
 
 ## Diagnostics and source preservation
 
