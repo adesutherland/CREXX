@@ -52,9 +52,17 @@ configure_file("${sources}/preprocessor/rxexpand/tests/installed.inc" "${expand_
 add_test(NAME rxexpand-installed COMMAND "${bin}/crexx${exe}" "${expand_work}/installed.rxppe")
 set_tests_properties(rxexpand-installed PROPERTIES WORKING_DIRECTORY "${expand_work}"
     PASS_REGULAR_EXPRESSION "RXEXPAND 42[\r\n]+SCRIPT 17[\r\n]+JOIN a b")
+# Exercise Windows source lines even when the runner checks out files with LF.
+configure_file("${sources}/preprocessor/rxexpand/erexx_matrix_assert.rxppe"
+    "${expand_work}/matrix.rxppe" @ONLY NEWLINE_STYLE CRLF)
 add_test(NAME rxexpand-matrix COMMAND "${bin}/rxppe${exe}"
-    "${sources}/preprocessor/rxexpand/erexx_matrix_assert.rxppe" "${expand_work}/matrix.crexx")
-set_tests_properties(rxexpand-matrix PROPERTIES WORKING_DIRECTORY "${expand_work}")
+    "${expand_work}/matrix.rxppe" "${expand_work}/matrix.crexx")
+configure_file("${sources}/preprocessor/rxexpand/erexx_features.rxppe"
+    "${expand_work}/features.rxppe" @ONLY NEWLINE_STYLE CRLF)
+add_test(NAME rxexpand-features COMMAND "${bin}/rxppe${exe}"
+    "${expand_work}/features.rxppe" "${expand_work}/features.crexx")
+set_tests_properties(rxexpand-matrix rxexpand-features PROPERTIES WORKING_DIRECTORY "${expand_work}")
+set_tests_properties(rxexpand-features PROPERTIES PASS_REGULAR_EXPRESSION "PASS: RXEXPAND eREXX features")
 
 # Exercise the public command with just the installed siblings. Keep
 # source roots private so dependency checks have one known source each.
