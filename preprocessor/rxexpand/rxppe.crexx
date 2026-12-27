@@ -35,7 +35,7 @@ main: procedure = .int expose status erexx_matrix_name erexx_matrix_scope erexx_
   output = argv[2]
   source = .string
   do
-     source = readbinary(input) as .string
+     source = source_lines(readbinary(input) as .string)
   on signal
      say 'RXEXPAND_IO: cannot read ' || input
      return 2
@@ -394,7 +394,7 @@ validate_source: procedure = .string expose status validation_error macro_name m
            end
            included_source = .string
            do
-              included_source = readbinary(include_path) as .string
+              included_source = source_lines(readbinary(include_path) as .string)
            on signal
               say filename || ':' || line_no || ': RXEXPAND: cannot include ' || include_path
               status = 8
@@ -1070,7 +1070,7 @@ load_define_library: procedure expose macro_registry_names macro_registry_bodies
   parameter_text = .string
   library = .string
   do
-     library = readbinary(filename) as .string
+     library = source_lines(readbinary(filename) as .string)
   on signal
      say 'RXEXPAND: macro library not found: ' || filename
      return
@@ -1443,7 +1443,7 @@ load_external_macro_file: procedure = .int expose macro_registry_names macro_reg
   arg filename = .string
   library = .string
   do
-     library = readbinary(filename) as .string
+     library = source_lines(readbinary(filename) as .string)
   on signal
      say 'RXEXPAND: macro file not found: ' || filename
      return 0
@@ -2331,6 +2331,17 @@ count_source_records: procedure = .int
   end
 return count
 
+/* The scanners split on LF. A CR from a CRLF pair must never become part
+ * of a quoted source-map line or DATA value. Preserve standalone CR bytes. */
+source_lines: procedure = .string
+  arg source = .string
+  return changestr('0D0A'x as .string,source,'0A'x as .string)
+
+/* Counting trailing spaces as indentation copies characters from the keyword. */
+erexx_indent: procedure = .string
+  arg line = .string
+  return left(line,length(line)-length(strip(line,'L')))
+
 /* ---------------------------------------------------------------------------------
  * eREXX is a separate RXEXPAND transformation stage. Macro expansion and
  * block collection finish before this adapter is called.
@@ -2401,7 +2412,7 @@ rxexpand_erexx_postfix_statement: procedure = .string
   if right(trimmed,2) = '++' then target = strip(left(trimmed,length(trimmed)-2))
   else if right(trimmed,2) = '--' then target = strip(left(trimmed,length(trimmed)-2))
   if target = '' | rxexpand_erexx_name(target) = 0 then return line
-  prefix = left(code,length(code)-length(strip(code)))
+  prefix = erexx_indent(code)
   if right(trimmed,2) = '++' then return prefix || target || ' = ' || target || ' + 1' || suffix
 return prefix || target || ' = ' || target || ' - 1' || suffix
 
@@ -2422,7 +2433,7 @@ rxexpand_erexx_enum: procedure = .string expose status
   members = strip(substr(rest,length(enum_name)+1))
   members = changestr('=',members,' = ')
   members = translate(members,' ',',')
-  prefix = left(line,length(line)-length(strip(line)))
+  prefix = erexx_indent(line)
   generated = ''
   cursor = 1
   previous = ''
@@ -2561,7 +2572,7 @@ rxexpand_erexx_matrix_declaration: procedure = .string expose status erexx_matri
      erexx_matrix_dim3[erexx_matrix_count] = word(dims,3)
      erexx_matrix_dim4[erexx_matrix_count] = word(dims,4)
   end
-  prefix = left(line,length(line)-length(strip(line)))
+  prefix = erexx_indent(line)
 return prefix || name || ' = .' || kind || '[]'
 
 /* ---------------------------------------------------------------------------------
@@ -2906,7 +2917,7 @@ rxexpand_erexx_labeled_do_block: procedure = .string expose status erexx_for_cur
   header_end = pos(lf,source,start_cursor)
   if header_end = 0 then header_end = total + 1
   raw_header = strip(substr(source,start_cursor,header_end-start_cursor),'T',cr)
-  prefix = left(raw_header,length(raw_header)-length(strip(raw_header)))
+  prefix = erexx_indent(raw_header)
   visible = strip(raw_header)
   label_token = word(visible,1)
   label = left(label_token,length(label_token)-1)
@@ -3208,7 +3219,7 @@ rxexpand_erexx_for_in_block: procedure = .string expose status erexx_for_cursor 
   count_name = rxexpand_erexx_internal_control(source)
   iterator_name = ''
   if is_stem = 1 & tail_name <> '' then iterator_name = rxexpand_erexx_internal_control(source)
-  prefix = left(raw_header,length(raw_header)-length(strip(raw_header)))
+  prefix = erexx_indent(raw_header)
   result = ''
   if erexx_printgen = 1 then result = result || '/* rxexpand erexx: ' || strip(raw_header) || ' */' || lf
   if matrix_no > 0 & erexx_for_in_selector_count > 0 then do
@@ -3399,7 +3410,7 @@ rxexpand_erexx_for_block: procedure = .string expose status erexx_for_cursor ere
   if header_end = 0 then header_end = total + 1
   raw_header = strip(substr(source,start_cursor,header_end-start_cursor),'T',cr)
   header = raw_header
-  indent = left(raw_header,length(raw_header)-length(strip(raw_header)))
+  indent = erexx_indent(raw_header)
   header_visible = strip(raw_header)
   first_word = word(header_visible,1)
   label = ''
@@ -3553,7 +3564,7 @@ rxexpand_erexx_for_block: procedure = .string expose status erexx_for_cursor ere
      status = 8
      return ''
   end
-  prefix = left(header,length(header)-length(strip(header)))
+  prefix = erexx_indent(header)
   if operator = '<' then upper_limit = '(' || limit || ') - 1'
   else upper_limit = limit
   result = ''
@@ -3776,7 +3787,7 @@ rxexpand_erexx_assert: procedure = .string expose status
         return ''
      end
   end
-  prefix = left(line,length(line)-length(strip(line)))
+  prefix = erexx_indent(line)
 return prefix || 'if \ (' || condition || ') then do; say ' || "'FAIL: '" || ' || ' || message || '; return 1; end'
 
 /* ---------------------------------------------------------------------------------

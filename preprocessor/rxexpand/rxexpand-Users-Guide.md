@@ -151,8 +151,9 @@ own [README](../../tools/command-poc/README.md) when comparing those behaviours.
 ## Diagnostics and source preservation
 
 Malformed directives, unterminated blocks, duplicate declarations and invalid
-matrix or loop forms report the input file and source line. Ordinary Rexx
-source is retained as authored except for the documented transformations.
+matrix or loop forms report the input file and source line. RXEXPAND treats
+CRLF and LF as one line ending and emits LF. It preserves the contents of
+ordinary Rexx lines except for the documented transformations.
 `PRINTGEN` records the original eREXX or macro line as a generated comment.
 Source maps retain the originating file and line when requested.
 

@@ -3,8 +3,10 @@
 The [installed SDK checks](../../../cmake/tests/platform-tools/CMakeLists.txt)
 run `installed.rxppe` through `crexx` from a path containing spaces. The
 adjacent `installed.inc` deliberately contains an unrelated RXPP `norun`
-recipe. Check the nested template, script arithmetic and variadic output
-and run the matrix assertions separately through the installed `rxppe`.
+recipe. Check the nested template, script arithmetic and variadic output.
+Run the matrix assertions and eREXX features through the installed `rxppe`
+with CRLF input on every host. This checks that line endings neither alter
+generated guards nor break quoted source maps.
 
 The RXEXPAND checks are deliberately split by ownership. A test belongs in
 the smallest graph that exercises its contract; the generic graph must not
