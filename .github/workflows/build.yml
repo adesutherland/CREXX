@@ -5,6 +5,8 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/build.yml
+      - .github/workflows/bootstrap.yml
+      - .github/versions/bootstrap.env
       - .github/versions/distribution.env
       - .github/versions/core-vm.env
       - .github/versions/rxbin.env

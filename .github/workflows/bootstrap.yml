@@ -1,11 +1,6 @@
 name: Bootstrap (Mac ARM)
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - .github/versions/bootstrap.env
-      - .github/workflows/bootstrap.yml
   workflow_dispatch:
   workflow_call:
 
