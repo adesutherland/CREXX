@@ -52,15 +52,30 @@ report: STEP
     OUTPUT "command_report.rxbin"
     AFTER trap_show
 
+find: STEP
+    COMPILE PROGRAM "tools/command-poc/command_find.crexx"
+    OUTPUT "command_find.rxbin"
+    AFTER find_io
+
+stats: STEP
+    COMPILE PROGRAM "tools/command-poc/command_stats.crexx"
+    OUTPUT "command_stats.rxbin"
+    AFTER find
+
+find_io: STEP
+    COMPILE PROGRAM "tools/command-poc/command_find_io.crexx"
+    OUTPUT "command_find_io.rxbin"
+    AFTER report
+
 demo: STEP
     COMPILE PROGRAM "tools/command-poc/command_demo.crexx"
     OUTPUT "command_demo.rxbin"
-    AFTER report
+    AFTER stats
 
 run: STEP
     INPUT demo.OUTPUT
     COMMAND "${BIN}\\rxvme.exe"
-    ARGS -l .crexx-build/command-poc *.INPUT -a
+    ARGS -l .crexx-build/command-poc *.INPUT "${BIN}\\library.rxbin" "${BIN}\\rxfnsl.rxbin" -a
     EXPECT_RC 0
     STAMP
 

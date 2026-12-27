@@ -29,12 +29,18 @@ ALLOC: DSN(optional), FILE(default=DEFAULT), COUNT(integer),
        ID(digits, minlen=8), TYPE(list), PAGES(range), SHR(flag),
        SPACE(subfield), requires DSN -> FILE
 BIND: SOURCE(required, alias=SRC), TARGET(optional), requires SOURCE -> TARGET
+FIND: PATTERN(required), SOURCE(required), CASE, LINES(range),
+      CONTEXT(BEFORE/AFTER), COUNTONLY, LIMIT(integer),
+      excludes COUNTONLY -> CONTEXT
+STATS: SOURCE(required)
 ```
 
 The implementation is split into `command_scan.crexx`, `command_copy.crexx`,
 `command_archive.crexx`, `command_alloc.crexx`, `command_bind.crexx`,
-`command_trap_add.crexx` and `command_trap_show.crexx`. Each exposes `pcl()`
-and `execute(pdl)`. The dispatcher has one routing entry for each module.
+`command_trap_add.crexx`, `command_trap_show.crexx` and `command_find.crexx`.
+`command_find_io.crexx` owns the Level-B text-file read used by FIND and STATS. Each
+command exposes `pcl()` and `execute(pdl)`. The dispatcher has one routing
+entry for each module.
 
 The three PCL encodings are distinct:
 
@@ -130,6 +136,24 @@ error.
 `requires|SOURCE|TARGET` rule. Both use the same validator; no command-specific
 validation branch exists in the shared parser.
 
+The shared validator also supports mutual exclusion:
+
+```text
+excludes|COUNTONLY|CONTEXT
+```
+
+Both names must exist in the PCL and must differ. After aliases and
+abbreviations have been resolved, the rule rejects the combination only when
+both canonical PDL entries have status `supplied`; a defaulted entry does not
+cause a conflict. The HELP renderer adds the corresponding `Cannot be used
+with ...` note to both operands. `FIND COUNTONLY` uses the normal match
+selection, including `CASE`, `LINES` and `LIMIT`, but prints only `matches=n`.
+
+`STATS` uses the same reader and reports `lines`, `blank_lines` and
+`longest_line`. A final line without a newline is counted; an empty file
+reports zero for all three values. The command action is separate from the
+reader so a later pipe adapter can feed the same statistics calculation.
+
 The same PCL format supports reusable value rules:
 
 ```text
@@ -216,6 +240,27 @@ PCL, and calls the corresponding Level-G routine only when the PDL is valid.
 Thus `TRAP ADD` and `TRAP SHOW` reach different routines, while the incomplete
 `COPY source` stops with `missing required operand target for COPY` before any
 action routine is called. Unknown commands are rejected in the same way.
+
+## Command completion
+
+The demo also exposes `complete(line)`. It returns records in the form
+`suggestion|replace|insert|description`; the caller decides whether and how to
+apply the replacement. The command prefix uses the shared registration, while
+keyword and nested-field suggestions are derived directly from the selected
+PCL. A quoted or otherwise open value produces no suggestions.
+
+```rexx
+suggestions = complete('FIND "connection refused" server.log CO')
+/* suggestion|CO|CONTEXT(|... */
+
+suggestions = complete('FIND "connection refused" server.log CONTEXT(BEFORE(2),')
+/* suggestion||AFTER(|... */
+```
+
+The demo covers command prefixes, `TRAP` subcommands, aliases, nested
+`CONTEXT`/`FILTER` fields, required positional operands and open quoted
+values. Adding a keyword to a command PCL automatically makes it available to
+both HELP and completion.
 
 The demo's command table consists of three parts for each command: its PCL,
 its execution routine, and one routing entry in `execute`. Adding a command
@@ -310,3 +355,34 @@ required positional source, FORMAT alias/abbreviation, list and range
 operands, a nested FILTER subfield, REPORTID validation and the shared
 `REQUIRES` validator.  Run the Steps graph to see successful and rejected
 REPORT commands.
+
+## RXPP XMAS pilot
+
+The [XMAS demo](command_xmas_demo.rxpp) declares its command interface in a
+`COMMAND` block and implements the greeting in Level G. From the repository
+root, with the current RXPP and toolchain built:
+
+```powershell
+$bin = ".\cmake-build-release\bin"
+$demo = "tools/command-poc"
+$out = ".crexx-build/xmas"
+New-Item -ItemType Directory -Force $out | Out-Null
+& "$bin/rxpp.exe" rxprecomp -I "$demo/command_xmas_demo.rxpp" -o "$out/xmas.crexx" -m "$bin/maclib.rexx"
+& "$bin/crexx.exe" --program "$out/xmas" "$out/xmas.crexx" "$demo/command_parser.crexx" "$demo/command.levell"
+& "$bin/rxvme.exe" "$out/xmas.rxbin" -a
+```
+
+The default run prints two greetings and the generated `HELP XMAS` output.
+Pass a single command line after `-a` to try another invocation.
+
+The standalone build graph is
+[`command-xmas.graph.build`](command-xmas.graph.build); it compiles the
+command grammar, parser and RXPP demo, then runs the generated entry point.
+
+The `HANDLER` clause binds a command to a Level-G procedure. RXPP emits one
+`command_dispatch(command_line)` entry for all command blocks in the source;
+it selects the PCL, delegates parsing and help to `command_parser`, and returns
+the handler's integer result. A handler receives `pdl` and can use
+`command_parser..value(pdl, 'FROM')` and `command_parser..source(pdl, 'FROM')`
+without unpacking the `get()` records. The demo's `SEVEN` command deliberately
+returns `7`, proving that the generated entry preserves handler results.

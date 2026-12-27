@@ -1,0 +1,71 @@
+/* ordinary Rexx text stays untouched */
+##cflags noscrmap printgen macrotrace iftrace includetrace timing stats flow
+options levelb srcmap
+##INCLUDE tests/include_macros.rxppe
+##LOADMACRO preprocessor/rxexpand/tests/LAZY.rxpm
+##LOADMACRO preprocessor/rxexpand/tests/BUNDLE.rxpm
+##MACRO FORMAT name
+  .gen say "formatted" &name
+##MEND
+
+##MACRO JOIN first, ...rest
+  .gen say "joined" &first &rest
+##MEND
+
+##MACRO SERVICE id, name, host, port, retries
+  ##FORMAT &name
+  .gen say "generated service" &id &name &host &port &retries
+  .section validation say "validated" &name "on" &host
+  .section report say "registered" &name "on" &host
+  .section audit say "audit record" &id &port
+  .tail say "Registry complete"
+##MEND
+
+##MACRO GUI_HANDLER phase, array, name
+  .gen say "handler" &phase &name
+##MEND
+
+##DEFINE cmd BUTTON(label, color='blue', border=1) { .gen say "button" &label &color &border }
+
+##DALIAS GUI HANDLER GUI_HANDLER
+
+main: procedure = .int
+Test='new'
+  say "Source {sourcefile}"
+  say "Macro path {macpath}"
+  say "Square" SQUARE(4)
+  BUTTON("Save")
+  BUTTON("OK", border=4711, color="green")
+  ##LAZY "loaded-on-demand"
+  ##BUNDLE "nested-on-demand"
+  GUI Inspector
+    LABEL path
+  END GUI
+  ##DATA colors
+  red
+  blue
+  ##END
+  ##DALIAS RECORDS
+  RECORDS service_records record_hook
+  orders
+  billing
+  END RECORDS
+  say "Data" colors.1 colors.2 service_records.1 service_records.2
+  say "Generating service registry"
+  ##INCLUDED "from-include"
+  ##JOIN "alpha", "beta", "gamma"
+  ##SERVICE 1, "orders", "orders.internal", 8080, 3
+  ##SERVICE 2, "billing", "billing.internal", 8443, 5
+  ##SERVICE 3, "audit", "audit.internal", 0, 2
+  say "Validation results"
+  ##emit validation
+  say "Generated registry report"
+  ##emit report
+  say "Audit records"
+  ##emit audit
+  return 0
+
+record_hook: procedure = .int
+  arg values = .string[]
+  say "Callback" values.1 values.2
+  return 0

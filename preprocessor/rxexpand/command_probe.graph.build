@@ -1,0 +1,22 @@
+#!rxbuild steps
+BUILD_DIR = ".crexx-build/rxexpand-command"
+BIN = ".\\cmake-build-release\\bin"
+FORCE = true
+
+grammar: STEP
+    COMPILE GRAMMAR "preprocessor/rxexpand/rxexpand.rxl"
+    OUTPUT "rxexpandgrammar.rxbin"
+
+driver: STEP
+    COMPILE PROGRAM "preprocessor/rxexpand/rxppe.crexx"
+    OUTPUT "rxexpand.rxbin"
+    AFTER grammar
+
+probe: STEP
+    INPUT "preprocessor/rxexpand/tests/command_probe.rxppe"
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BUILD_DIR}" "${BUILD_DIR}\\rxexpand.rxbin" "${BUILD_DIR}\\rxexpandgrammar.rxbin" "${BIN}\\library.rxbin" "${BIN}\\rxfnsl.rxbin" -a "preprocessor/rxexpand/tests/command_probe.rxppe" "${BUILD_DIR}\\command_probe.crexx"
+    OUTPUT "command_probe.crexx"
+    AFTER driver
+
+DEFAULT probe

@@ -130,6 +130,7 @@ crexx_add_tool_command(
                 ${RXPP_IMPORT_PRECOMP}
                 ${RXPP_IMPORT_FORTRAN_GRAMMAR}
                 ${RXPP_IMPORT_FORTRAN_SERVICE}
+                ${RXPP_IMPORT_EREXX_GRAMMAR}
                 rxc rxas
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compile and assemble rxpp in its private member directory ..."
@@ -252,6 +253,10 @@ endif()
 
 # Tests for the rxpp preprocessor tool
 add_subdirectory(tests)
+
+# RXEXPAND is a separate preprocessor implementation with its own grammar,
+# driver, tests and build products.  It must not alter RXPP's implementation.
+add_subdirectory(rxexpand)
 
 # Published products owned by this component.
 crexx_install_targets(rxpp precomp precomp_static)

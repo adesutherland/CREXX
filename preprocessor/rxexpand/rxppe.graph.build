@@ -1,0 +1,46 @@
+#!rxbuild steps
+BUILD_DIR = ".crexx-build/rxexpand-rxppe"
+BIN = ".\\cmake-build-release\\bin"
+FORCE = true
+
+grammar: STEP
+    COMPILE GRAMMAR "preprocessor/rxexpand/rxexpand.rxl"
+    OUTPUT "rxexpandgrammar.rxbin"
+
+expand: STEP
+    COMPILE PROGRAM "preprocessor/rxexpand/rxppe.crexx"
+    OUTPUT "rxexpand.rxbin"
+    AFTER grammar
+
+rxppe_driver: STEP
+    COMPILE PROGRAM "preprocessor/rxexpand/rxppe-driver.crexx"
+    OUTPUT "rxppe.rxbin"
+    AFTER expand
+
+driver_native: STEP
+    INPUT "preprocessor/rxexpand/rxppe-driver.crexx"
+    COMMAND "${BIN}\\crexx.exe"
+    ARGS -native -program "${BUILD_DIR}\\rxppe" -keep "preprocessor/rxexpand/rxppe-driver.crexx"
+    OUTPUT "rxppe.exe"
+    AFTER rxppe_driver
+
+source: STEP
+    INPUT "preprocessor/rxexpand/erexx_features.rxppe"
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BIN}" "${BUILD_DIR}\\rxppe.rxbin" "${BUILD_DIR}\\rxexpand.rxbin" "${BUILD_DIR}\\rxexpandgrammar.rxbin" "${BIN}\\library.rxbin" "${BIN}\\rxfnsl.rxbin" -a "preprocessor/rxexpand/erexx_features.rxppe" "${BUILD_DIR}\\erexx_features.crexx" -b "${BIN}" -e "${BUILD_DIR}\\rxexpand.rxbin" -g "${BUILD_DIR}\\rxexpandgrammar.rxbin" -noexec -verbose3
+    OUTPUT "erexx_features.crexx"
+    AFTER driver_native
+
+program: STEP
+    COMPILE PROGRAM "source.OUTPUT"
+    OUTPUT "erexx_features.rxbin"
+    AFTER source
+
+run: STEP
+    INPUT program.OUTPUT
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BIN}" "${BUILD_DIR}\\erexx_features.rxbin" -a
+    EXPECT_RC 0
+    STAMP
+
+DEFAULT run

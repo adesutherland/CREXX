@@ -1,0 +1,3 @@
+options levelb
+
+enum BadValue BROKEN = 1.5, NEXT

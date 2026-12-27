@@ -1,0 +1,54 @@
+options levelb
+##CFLAGS macrotrace iftrace timing stats flow 4buf nosrcmap
+
+main: procedure = .int
+##IF TRUE
+  say 'if-true'
+  ##IFN FALSE
+    say 'nested-ifn'
+  ##ELSE
+    say 'bad-nested-else'
+  ##ENDIF
+##ELSE
+  say 'bad-if-else'
+##ENDIF
+
+##IF FALSE
+##MACRO HIDDEN name
+  .gen say "must not expand" &name
+##MEND
+  say 'bad-false-branch'
+##ELSE
+  say 'else-branch'
+##ENDIF
+
+##SET FEATURE
+##IF FEATURE
+  say 'set-branch'
+##ENDIF
+##UNSET FEATURE
+##IFN FEATURE
+  say 'unset-branch'
+##ENDIF
+##SET VALUE 42
+say 'value {VALUE}'
+##SET MODE debug
+##IF MODE = debug
+  say 'equals-debug'
+##ENDIF
+##IFN MODE = release
+  say 'not-release'
+##ENDIF
+##IF MODE == debug
+  say 'double-equals-debug'
+##ENDIF
+##IF MODE != release
+  say 'not-release-bang'
+##ENDIF
+##IF MODE = "release"
+  say 'bad-value'
+##ELSE
+  say 'quoted-compare'
+##ENDIF
+
+  return 0

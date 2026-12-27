@@ -1,0 +1,11 @@
+options levelb
+
+COMMAND XMAS
+  POSITION NAME REQUIRED
+  KEYWORD FROM DEFAULT "Santa"
+  FLAG LOUD
+  HANDLER greet
+END COMMAND
+
+main: procedure = .int
+  return 0

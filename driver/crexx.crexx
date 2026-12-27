@@ -35,8 +35,9 @@
  * of the option string. This determines if the strings fed to
  * it are options or filenames. The --args option needs to be last.
  *
- * If a filename has a suffix of .rxpp, the crexx precompiler
- * is invoked to perform its magic - it produces a .crexx
+ * If a filename has a suffix of .rxpp, the RXPP precompiler is
+ * invoked. A .rxppe suffix selects the parallel RXEXPAND driver;
+ * both produce a .crexx
  * which then is compiled and executed, or compiled to an
  * object file which is linked to the interpreter to
  * form a native executable.
@@ -689,9 +690,10 @@ do i=.int(1) to filenames[0]
   externalModules = .string
   if i=filenames[0] then lastfile=1
     dotpos = lastpos('.',filename)
-  if dotpos > 0 then do
-    if right(filename,4) = 'rxpp'
-    then do /* run the preprocessor */
+   if dotpos > 0 then do
+     isRxppe = lower(right(filename,6)) = '.rxppe'
+     isRxpp = lower(right(filename,5)) = '.rxpp'
+     if isRxpp | isRxppe then do /* run the selected preprocessor */
       rxppInput = filename
       buildDir = readRxppBuildDir(rxppInput, rxfs..cwd(), dirsep)
       sourceStem = left(filename,dotpos-1)
@@ -710,22 +712,36 @@ do i=.int(1) to filenames[0]
     if verbose>3 then do
       call printFileToSTDout rxppInput, nocolor
     end
-    rxppArgs = .string[]
-    call appendArrayValue rxppArgs, rxpath||'bin'||dirsep||'rxpp'
-    call appendArrayValue rxppArgs, '-i'
-      call appendArrayValue rxppArgs, rxppInput
-    call appendArrayValue rxppArgs, '-o'
-    call appendArrayValue rxppArgs, filename'.crexx'
-    call appendArrayValue rxppArgs, '-m'
-    call appendArrayValue rxppArgs, rxpath||'bin'||dirsep||'maclib.rexx'
-    call appendArrayValue rxppArgs, '-verbose'
-    call appendArrayValue rxppArgs, verbose
-    address crexx "run :rxppArgs[]"
+       rxppArgs = .string[]
+       if isRxppe then do
+         call appendArrayValue rxppArgs, rxpath||'bin'||dirsep||'rxppe'
+         call appendArrayValue rxppArgs, rxppInput
+         call appendArrayValue rxppArgs, filename'.crexx'
+         call appendArrayValue rxppArgs, '-b'
+         call appendArrayValue rxppArgs, rxpath||'bin'
+         call appendArrayValue rxppArgs, '-preprocess-only'
+         call appendArrayValue rxppArgs, '-verbose'
+       end
+       else do
+         call appendArrayValue rxppArgs, rxpath||'bin'||dirsep||'rxpp'
+         call appendArrayValue rxppArgs, '-i'
+         call appendArrayValue rxppArgs, rxppInput
+         call appendArrayValue rxppArgs, '-o'
+         call appendArrayValue rxppArgs, filename'.crexx'
+         call appendArrayValue rxppArgs, '-m'
+         call appendArrayValue rxppArgs, rxpath||'bin'||dirsep||'maclib.rexx'
+         call appendArrayValue rxppArgs, '-verbose'
+         call appendArrayValue rxppArgs, verbose
+       end
+       address crexx "run :rxppArgs[]"
     rxppManifest = filename'.inc'
     if verbose then do
       if RC = 0 then res=esc||ANSI_GREEN||'OK'esc||ANSI_RESET
       else res = esc||ANSI_RED||RC||esc||ANSI_RESET
-	if compile then say '[ 'res' ] rxpp     - Preprocessed   ' esc||ANSI_BLUE||rxppInput||esc||ANSI_RESET
+         if compile then do
+           if isRxppe then say '[ 'res' ] rxppe    - Preprocessed   ' esc||ANSI_BLUE||rxppInput||esc||ANSI_RESET
+           else say '[ 'res' ] rxpp     - Preprocessed   ' esc||ANSI_BLUE||rxppInput||esc||ANSI_RESET
+         end
       end
       if RC\=0 then return RC
     end
@@ -1190,7 +1206,7 @@ return 0
 driverOutputStem: procedure = .string
 arg source = .string, cwd = .string, dirsep = .string
 filename = source
-if lower(right(filename,5)) = '.rxpp' then do
+ if lower(right(filename,5)) = '.rxpp' | lower(right(filename,6)) = '.rxppe' then do
   dotpos = lastpos('.',filename)
   sourceStem = left(filename,dotpos-1)
   buildDir = readRxppBuildDir(filename,cwd,dirsep,0)

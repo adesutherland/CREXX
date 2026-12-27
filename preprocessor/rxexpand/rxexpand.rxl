@@ -1,0 +1,106 @@
+/*
+ * RXEXPAND structural front end.
+ *
+ * The grammar deliberately parses source lines and quoted atoms, rather than
+ * Rexx itself.  The surrounding RXPP-compatible driver owns ordering,
+ * includes and semantics; this Level-L module owns lossless structural
+ * recognition and AST construction.
+ */
+options levell
+namespace rxexpandgrammar
+
+word: token then tree Word(spelling = text)
+quoted: token then tree Quoted(spelling = text)
+number: token then tree Number(spelling = text)
+matrixword: token
+forword: token
+inword: token
+newline: token
+lparen: token
+rparen: token
+lbrace: token
+rbrace: token
+comma: token
+amp: token
+lsquare: token
+rsquare: token
+less: token
+greater: token
+equal: token
+bar: token
+colon: token
+semicolon: token
+plus: token
+minus: token
+wildcard: token then tree Wildcard(spelling = text)
+
+scan: lexer input utf8
+  digit: charset = '0' to '9'
+  letter: charset = 'A' to 'Z' | 'a' to 'z' | '_' | '#'
+  continuation: charset = letter | '0' to '9' | '-' | '.'
+  body: charset = scalar except ('"' | U+000A | U+000D)
+  for.lex: rule = 'for' | 'FOR' | 'For' then emit forword
+  in.lex: rule = 'in' | 'IN' | 'In' then emit inword
+  matrix.lex: rule = 'matrix' | 'MATRIX' | 'Matrix' then emit matrixword
+  number.lex: rule = digit+ then emit number
+  name.word: rule = letter continuation* then emit word
+  dotted.word: rule = '.' letter continuation* then emit word
+  quoted.value: rule = '"' (body | '""')* '"' then emit quoted
+  lparen.lex: rule = '(' then emit lparen
+  rparen.lex: rule = ')' then emit rparen
+  lbrace.lex: rule = '{' then emit lbrace
+  rbrace.lex: rule = '}' then emit rbrace
+  comma.lex: rule = ',' then emit comma
+  amp.lex: rule = '&' then emit amp
+  lsquare.lex: rule = '[' then emit lsquare
+  rsquare.lex: rule = ']' then emit rsquare
+  less.lex: rule = '<' then emit less
+  greater.lex: rule = '>' then emit greater
+  equal.lex: rule = '=' then emit equal
+  bar.lex: rule = '|' then emit bar
+  colon.lex: rule = ':' then emit colon
+  semicolon.lex: rule = ';' then emit semicolon
+  plus.lex: rule = '+' then emit plus
+  minus.lex: rule = '-' then emit minus
+  star.lex: rule = '*' then emit wildcard
+  line.end: rule = U+000D U+000A | U+000D | U+000A then emit newline
+  whitespace: rule = (' ' | U+0009)+ then skip
+
+parse: parser start fragment backend lr1
+  fragment: rule = (line as item)*
+    then tree Fragment(items = item*)
+  line: rule = (for.header.labeled.nodo as item | for.header.labeled.do as item | for.header.in as item | for.header.nodo as item | for.header.do as item | matrix.declaration as item | ((atom as item) | punct)*) newline
+    then tree Line(items = item*)
+  atom: rule = word | number | quoted
+  matrix.declaration: rule = matrixword word as type word as name lsquare dimensions as dimensions rsquare
+    then tree MatrixDeclaration(type = text(type), name = text(name), dimensions = dimensions)
+  for.header.nodo: rule = forword lparen for.clause as init semicolon for.clause as condition semicolon for.clause as update rparen
+    then tree ForHeader(init = init, condition = condition, update = update)
+  for.header.do: rule = forword lparen for.clause as init semicolon for.clause as condition semicolon for.clause as update rparen word
+    then tree ForHeader(init = init, condition = condition, update = update)
+  for.header.labeled.nodo: rule = word as label colon forword lparen for.clause as init semicolon for.clause as condition semicolon for.clause as update rparen
+    then tree ForHeaderLabeled(label = text(label), init = init, condition = condition, update = update)
+  for.header.labeled.do: rule = word as label colon forword lparen for.clause as init semicolon for.clause as condition semicolon for.clause as update rparen word
+    then tree ForHeaderLabeled(label = text(label), init = init, condition = condition, update = update)
+  for.header.in: rule = forword for.in.variables as variables inword for.in.source as source
+    then tree ForInHeader(variables = variables, source = source)
+  for.in.variables: rule = word as item (comma word as item)*
+    then tree ForInVariables(items = item*)
+  for.in.source: rule = word as name (lsquare matrix.selectors as selectors rsquare)?
+    then tree ForInSource(name = text(name), selectors = selectors?)
+  matrix.selectors: rule = matrix.selector as item (comma matrix.selector as item)*
+    then tree MatrixSelectors(items = item*)
+  matrix.selector: rule = number | wildcard
+  for.clause: rule = (for.atom)* then tree ForClause()
+  for.atom: rule = atom | for.punct
+  matrix.reference: rule = word as name lsquare (index as item) (comma index as item)* rsquare
+    then tree MatrixReference(name = text(name), indices = item*)
+  dimensions: rule = dimension as item (comma dimension as item)*
+    then tree MatrixDimensions(items = item*)
+  dimension: rule = number
+  index: rule = (((word | number | quoted) | punct) as item)+
+    then tree MatrixIndex(items = item*)
+  punct: rule = lparen | rparen | lbrace | rbrace | comma | amp | lsquare | rsquare | less | greater | equal | bar
+  for.punct: rule = lparen | lbrace | rbrace | comma | amp | lsquare | rsquare | less | greater | equal | bar | plus | minus
+
+rxexpand.errors: recovery rule fragment sync newline

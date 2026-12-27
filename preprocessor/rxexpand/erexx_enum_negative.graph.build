@@ -1,0 +1,23 @@
+#!rxbuild steps
+BUILD_DIR = ".crexx-build/rxexpand-erexx-enum-negative"
+BIN = ".\\cmake-build-release\\bin"
+FORCE = true
+
+grammar: STEP
+    COMPILE GRAMMAR "preprocessor/rxexpand/rxexpand.rxl"
+    OUTPUT "rxexpandgrammar.rxbin"
+
+driver: STEP
+    COMPILE PROGRAM "preprocessor/rxexpand/rxppe.crexx"
+    OUTPUT "rxexpand.rxbin"
+    AFTER grammar
+
+bad: STEP
+    INPUT "preprocessor/rxexpand/tests/erexx_enum_bad.rxppe"
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BUILD_DIR}" "${BUILD_DIR}\\rxexpand.rxbin" "${BUILD_DIR}\\rxexpandgrammar.rxbin" "${BIN}\\library.rxbin" "${BIN}\\rxfnsl.rxbin" -a "preprocessor/rxexpand/tests/erexx_enum_bad.rxppe" "${BUILD_DIR}\\erexx_enum_bad.crexx"
+    EXPECT_RC 8
+    AFTER driver
+    STAMP
+
+DEFAULT bad

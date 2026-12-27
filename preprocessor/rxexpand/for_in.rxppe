@@ -1,0 +1,197 @@
+options levelb
+import rxfnsb
+
+/* ---------------------------------------------------------------------------------
+ * Demonstrate FOR IN over arrays, numbered stems, compound stem tails,
+ * matrices and a matrix slice.
+ * ---------------------------------------------------------------------------------
+ */
+main: procedure = .int
+  /* The array form visits the values in index order. */
+  prices = .int[]
+  prices[1] = 10
+  prices[2] = 20
+  prices[3] = 30
+
+  say 'Array values'
+  array_total = 0
+  for price in prices
+     say '  ' || price
+     array_total += price
+  end
+  say 'Array total: ' || array_total
+
+  /* ITERATE skips 20, so only 10 and 30 contribute to the total. */
+  control_total = 0
+  for price in prices
+     if price = 20 then iterate
+     control_total += price
+  end
+  say 'Array total after skipping 20: ' || control_total
+
+  /* LEAVE exits the outer loop after its second pass. The inner loop
+   * runs three times per pass, giving six inner visits in total.
+   */
+  outer_visits = 0
+  inner_visits = 0
+  for price in prices
+     outer_visits += 1
+     for inner in prices
+        inner_visits += 1
+     end
+     if price = 20 then leave
+  end
+  say 'Nested loop: ' || outer_visits || ' outer visits, ' || inner_visits || ' inner visits'
+
+  /* The single-variable stem form takes its count from .0
+   * and reads the numbered entries from .1 through that count.
+   */
+  numbered = .stem()
+  numbered.0 = 3
+  numbered.1 = 10
+  numbered.2 = 20
+  numbered.3 = 30
+
+  stem_total = 0
+  for price in numbered.
+     stem_total += price
+  end
+  say 'Numbered stem total: ' || stem_total
+
+  /* The two-variable stem form supplies the full tail and its value.
+   * The checks below are independent of the order of the entries.
+   */
+  tails = .stem()
+  tails.LONDON.BOOK = 23
+  tails.MUNICH.BOOK = 21
+  tails.AMSTERDAM.BOOK = 17
+
+  say ''
+  say 'Stem tails and values'
+  pair_count = 0
+  pair_total = 0
+  for tail, price in tails.
+     say '  ' || tail || ' = ' || price
+     pair_count += 1
+     pair_total += price
+  end
+  say 'Stem entries: ' || pair_count || ', total: ' || pair_total
+
+  /* The value-only matrix form visits all six cells. */
+  matrix int A[2,3]
+  A[1,1] = 11
+  A[2,1] = 21
+  A[1,2] = 12
+  A[2,2] = 22
+  A[1,3] = 13
+  A[2,3] = 23
+
+  matrix_total = 0
+  for reading in A
+     matrix_total += reading
+  end
+
+  /* The coordinate form supplies the row, column and value.
+   * The first index varies fastest. Encode the coordinate pairs
+   * so the test can check the order as well as print it.
+   */
+  say ''
+  say 'Matrix A in storage order'
+  matrix_order = 0
+  for row, col, reading in A
+     say f"  A[{row},{col}] = {reading}"
+     matrix_order = matrix_order * 10 + row
+     matrix_order = matrix_order * 10 + col
+  end
+  say 'Matrix total: ' || matrix_total
+
+  /* Use the declared dimensions as bounds for ordinary Rexx DO loops.
+   * This traversal should produce the same total as the value-only loop.
+   */
+  shape_total = 0
+  do row = 1 to rows(A)
+     do col = 1 to cols(A)
+        shape_total += A[row,col]
+     end
+  end
+
+  /* Keep examples of matrix syntax in quoted text to check that
+   * RXEXPAND preserves them verbatim.
+   */
+  shape_text = 'rows(A) cols(A)'
+  literal_check = 'SLICE Testing A[*,3]'
+
+  /* The asterisk varies the row index while column 3 stays fixed. */
+  say ''
+  say 'Column 3 of A'
+  slice_total = 0
+  slice_order = 0
+  for row, reading in A[*,3]
+     say f"  A[{row},3] = {reading}"
+     slice_total += reading
+     slice_order = slice_order * 10 + row
+  end
+  say 'Column 3 total: ' || slice_total
+
+  /* The 3D form supplies three indices and the cell value.
+   * Check the aggregate of the encoded coordinates without printing it.
+   */
+  matrix int B[2,2,2]
+  B[1,1,1] = 111
+  B[2,1,1] = 211
+  B[1,2,1] = 121
+  B[2,2,1] = 221
+  B[1,1,2] = 112
+  B[2,1,2] = 212
+  B[1,2,2] = 122
+  B[2,2,2] = 222
+
+  coordinate_total = 0
+  for x, y, z, reading in B
+     coordinate_total += x * 100 + y * 10 + z
+  end
+
+  /* Name the failing check and stop at the first discrepancy. */
+  if check_int('array total', array_total, 60) <> 0 then return 1
+  if check_int('array total after ITERATE', control_total, 40) <> 0 then return 1
+  if check_int('outer visits before LEAVE', outer_visits, 2) <> 0 then return 1
+  if check_int('inner visits before LEAVE', inner_visits, 6) <> 0 then return 1
+  if check_int('numbered stem total', stem_total, 60) <> 0 then return 1
+  if check_int('compound stem entry count', pair_count, 3) <> 0 then return 1
+  if check_int('compound stem total', pair_total, 61) <> 0 then return 1
+  if check_int('matrix total', matrix_total, 102) <> 0 then return 1
+  if check_int('matrix coordinate order', matrix_order, 112112221323) <> 0 then return 1
+  if check_int('matrix total using rows and cols', shape_total, 102) <> 0 then return 1
+  if check_int('column 3 total', slice_total, 36) <> 0 then return 1
+  if check_int('column 3 row order', slice_order, 12) <> 0 then return 1
+  if check_int('3D coordinate total', coordinate_total, 1332) <> 0 then return 1
+  if check_text('quoted dimension queries', shape_text, 'rows(A) cols(A)') <> 0 then return 1
+  if check_text('quoted slice syntax', literal_check, 'SLICE Testing A[*,3]') <> 0 then return 1
+
+  say ''
+  say 'PASS: RXEXPAND FOR IN'
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Report an integer mismatch with the name of the check.
+ * ---------------------------------------------------------------------------------
+ */
+check_int: procedure = .int
+  arg description = .string, actual = .int, expected = .int
+  if actual <> expected then do
+     say 'FAIL: ' || description || ' expected ' || expected || ', got ' || actual
+     return 1
+  end
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Report a text mismatch and show the exact values in quotes.
+ * ---------------------------------------------------------------------------------
+ */
+check_text: procedure = .int
+  arg description = .string, actual = .string, expected = .string
+  if actual \== expected then do
+     say 'FAIL: ' || description || ' expected "' || expected || '", got "' || actual || '"'
+     return 1
+  end
+return 0

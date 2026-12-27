@@ -990,3 +990,41 @@ Practical debugging tip: if something goes wrong in the full pipeline, run the s
 - Output is valid CREXX levelb Rexx
 - No RXPP directives remain at runtime (except optional comment traces)
 - All transformations are explicit and readable in the generated file
+
+## Command interface declarations
+
+A top-level `COMMAND name` block generates a `name_pcl()` procedure
+that returns the command processor's Parameter Control List. Place the
+block where a procedure declaration is valid.
+
+```text
+##DALIAS COMMAND
+
+COMMAND XMAS
+    POSITION NAME REQUIRED
+    KEYWORD FROM DEFAULT "Santa"
+    FLAG LOUD
+END COMMAND
+```
+
+Declaration keywords are case-insensitive. Defaults use double quotes,
+with a doubled double quote for a literal double quote. The PCL record
+format reserves the pipe character, so a default containing it is an
+RXPP error. The calling program gives the resulting PCL to the command
+processor and may bind a Level-G handler in the same block:
+
+```text
+    HANDLER greet
+```
+
+The handler must be a Level-G procedure with signature
+`procedure = .int` and `arg pdl = .string[]`. RXPP emits a static call after
+successful parsing; the handler's integer result is returned by the generated
+`command_dispatch(command_line)` entry. `HELP name` uses the same PCL without
+calling the handler. Handlers can use `command_parser..value(pdl,name)` for a
+resolved value and `command_parser..source(pdl,name)` for `supplied`,
+`defaulted`, or `absent`; the existing `get()` accessor remains available.
+
+`HANDLER` is optional. A block without it still emits only its PCL provider.
+Duplicate clauses are RXPP errors with the source file and line. See
+[`command_xmas_demo.rxpp`](../tools/command-poc/command_xmas_demo.rxpp).

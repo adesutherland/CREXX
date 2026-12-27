@@ -39,6 +39,15 @@ add_test(NAME rxpp_rexxscript_block
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(rxpp_rexxscript_block PROPERTIES LABELS "preprocessor;rexxscript;regression")
 
+add_test(NAME rxpp_command_pcl
+         COMMAND ${CMAKE_COMMAND}
+             -DRXPP_BIN=$<TARGET_FILE:rxpp>
+             -DINPUT_FILE=${CMAKE_SOURCE_DIR}/tools/command-poc/command_xmas_demo.rxpp
+             -DMACLIB_FILE=${CMAKE_SOURCE_DIR}/preprocessor/maclib.rexx
+             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/command-pcl
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_rxpp_command_pcl.cmake)
+set_tests_properties(rxpp_command_pcl PROPERTIES LABELS "preprocessor;regression")
+
 add_test(NAME rxpp_srcmap
          COMMAND ${CMAKE_COMMAND}
              -DRXPP_BIN=$<TARGET_FILE:rxpp>
@@ -266,6 +275,7 @@ crexx_label_smoke_tests(
         rxpp_smoke
         rxpp_fortran_block
         rxpp_rexxscript_block
+        rxpp_command_pcl
         rxpp_srcmap
         rxpp_relative_include
         rxpp_script_macro_exact_match

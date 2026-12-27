@@ -2,6 +2,15 @@
 
 ## LLCOMP-R1 — Release 1 core compilers, `rxc-boot`, Level G interpreter and C `rxc` retirement
 
+### RXEXPAND — separate Level-L RXPP structural pilot
+
+RXEXPAND is an experimental, separate structural front end under
+`preprocessor/rxexpand`. It must not modify or become a prerequisite of RXPP. Its
+first slice validates RXPP directive and block regions through a lossless
+Level-L AST and copies ordinary Rexx source unchanged. Include ordering,
+macro registration, rescanning and generated-code emission remain outside the
+component until a reviewed RXPP service boundary exists.
+
 **Decision and authority sources:**
 1. Adrian's **10 December 2026 Release 1 Self-Hosted Pure-Rexx & Simplified C
    Bootstrap Architecture** (`AGENTS.md` §Project context & §Level L compiler
@@ -774,3 +783,18 @@ exact language/runtime contracts live in the three owning C documents.
 <a id="group3-static-language-plan"></a><a id="group2-calls-host-plan"></a><a id="group4-infrastructure-plan"></a><a id="shared-delivery-stages"></a>
 <a id="l-construct-01"></a><a id="active-first-implementation-increment"></a><a id="shared-b-unicode-interface-and-c-adapter-migration"></a><a id="active-c-contract-baseline-increment"></a>
 <a id="active-borrowed-classic-context-increment"></a><a id="step07a-validation"></a>
+
+## RXEXPAND macro pilot
+
+The separate `preprocessor/rxexpand` pilot keeps RXPP unchanged while moving selected
+macro structure through a Level-L recogniser. The current acceptance slice is
+the existing RXPP-style `SERVICE id, name, host, port, retries` block: it must
+register five parameters, expand multiple invocations, substitute arguments
+inside a multi-line body, preserve ordinary Rexx, and report an argument-count
+error at the invocation location. The first section gate also covers `.gen`,
+`.tail`, named `.section` records and `##emit`; section names are arbitrary and
+are not limited to validation/report. Nested macro rescanning is bounded at 16
+levels. The slice also recognizes direct `##DATA` blocks and free-form
+`##DALIAS` data tags with matching `##END` markers. Includes remain outside
+this slice; they are the next semantic gate, not silently approximated by the
+structural front end.
