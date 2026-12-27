@@ -342,6 +342,113 @@ extends_checks: procedure = .int
   mask_o2 = svc.assemble(mask_src as .binary, 'mask.rxas', 'ts:mask', , , , 2)
   failures = failures + check(mask_o2.status() == 'ok' & has_opcode(cat, mask_o2.output().chunk(1), cat.find('call', 'RP')), 'O2 retains CALL boundary for SIGPUSHM/SIGPOPM bitmask callee even with colliding pool string ID', checks)
 
+  /* Callee-captured reference & backing-owner protection vs tag-20 .provider native compaction control (RXI1-AC02/03, R1OPT-AC03). */
+  cap_src = ,
+    '.globals=0' || nl || ,
+    'cap_ext() .expose=ext.cap' || nl || ,
+    '  .meta "ext.cap"="b" ".int" cap_ext() "x=.int"' || nl || ,
+    'nat_ext() .expose=ext.nat' || nl || ,
+    '  .meta "ext.nat"="b" ".int" nat_ext() "x=.int"' || nl || ,
+    '  .meta "ext.nat"=".provider" "natplug"' || nl || ,
+    'main() .locals=12' || nl || ,
+    '  null r0' || nl || ,
+    '  setattrs r0,1' || nl || ,
+    '  attrlink r1,r0,1' || nl || ,
+    '  load r1,10' || nl || ,
+    '  call1 r2,cap_ext(),r1' || nl || ,
+    '  unlink r1' || nl || ,
+    '  load r3,100' || nl || ,
+    '  call1 r4,cap_ext(),r3' || nl || ,
+    '  iadd r2,r2,r4' || nl || ,
+    '  load r3,2026' || nl || ,
+    '  null r5' || nl || ,
+    '  load r5,3030' || nl || ,
+    '  call1 r4,nat_ext(),r5' || nl || ,
+    '  iadd r2,r2,r4' || nl || ,
+    '  load r5,4040' || nl || ,
+    '  null r7' || nl || ,
+    '  load r7,5050' || nl || ,
+    '  call1 r4,nat_ext(),r7' || nl || ,
+    '  iadd r2,r2,r4' || nl || ,
+    '  null r9' || nl || ,
+    '  load r9,6060' || nl || ,
+    '  call1 r4,nat_ext(),r9' || nl || ,
+    '  iadd r2,r2,r4' || nl || ,
+    '  ret r2' || nl
+  cap_o1 = svc.assemble(cap_src as .binary, 'cap-o1.rxas', 'ts:cap1', , , , 1)
+  cap_o2 = svc.assemble(cap_src as .binary, 'cap-o2.rxas', 'ts:cap2', , , , 2)
+  failures = failures + check(cap_o1.status() == 'ok' & cap_o1.output().chunks() >= 1 & cap_o2.status() == 'ok' & cap_o2.output().chunks() >= 1, 'callee-capture and tag-20 provider fixture assembles at O1 and O2', checks)
+  if cap_o1.status() == 'ok' & cap_o1.output().chunks() >= 1 & cap_o2.status() == 'ok' & cap_o2.output().chunks() >= 1 then do
+    cap_img1 = cap_o1.output().chunk(1)
+    cap_img2 = cap_o2.output().chunk(1)
+    failures = failures + check(has_immediate(cat, cap_img1, 2026) & has_immediate(cat, cap_img2, 2026), 'O1 and O2 preserve post-call write 2026 to unresolved non-tag-20 call actual against DCE', checks)
+    failures = failures + check(\has_immediate(cat, cap_img1, 4040) & \has_immediate(cat, cap_img2, 4040), 'O1 and O2 eliminate dead post-call write 4040 to tag-20 .provider native actual', checks)
+    cap_dec = .llrxbin..image()
+    main_loc = -1
+    if cap_dec.decode(cap_img2) then do
+      cap_pool = cap_dec.pooldata()
+      do cap_rec = 0 to cap_pool.records(0) - 1
+        if cap_pool.kind(0, cap_rec) = 4 then do
+          if (<at..i32>(4) (cap_pool.payload(0, cap_rec))) >= 0 then main_loc = <at..i32>(4) (cap_pool.payload(0, cap_rec))
+        end
+      end
+    end
+    failures = failures + check(main_loc > 0 & main_loc <= 8, 'O2 compacts sequential tag-20 .provider actuals while protecting captured actual and backing owner (locals=' || main_loc || ')', checks)
+  end
+
+  /* N=74 mixed refmake + link chain + capturing call1 queue-bound regression at O1 and O2. */
+  q74_reg = .int
+  q74_src = '.globals=0' || nl || 'main() .locals=76' || nl || '  load r0,42' || nl || '  refmake r74,r0' || nl
+  do q74_reg = 1 to 73
+    q74_src = q74_src || '  link r' || q74_reg || ',r' || (q74_reg - 1) || nl || '  refmake r74,r' || q74_reg || nl
+  end
+  q74_src = q74_src || '  call1 r75,capture(),r73' || nl
+  do q74_reg = 73 to 1 by -1
+    q74_src = q74_src || '  unlink r' || q74_reg || nl
+  end
+  q74_src = q74_src || '  refcopy r74,r75' || nl || '  itos r74' || nl || '  say r74' || nl || '  ret 0' || nl || ,
+    'capture() .locals=1' || nl || '  refmake r0,a1' || nl || '  ret r0' || nl
+  q74_o1 = svc.assemble(q74_src as .binary, 'q74-o1.rxas', 'ts:q741', , , , 1)
+  q74_o2 = svc.assemble(q74_src as .binary, 'q74-o2.rxas', 'ts:q742', , , , 2)
+  failures = failures + check(q74_o1.status() == 'ok' & q74_o1.output().chunks() >= 1 & q74_o2.status() == 'ok' & q74_o2.output().chunks() >= 1, 'N=74 mixed refmake + link + call_arg_esc chain assembles cleanly at O1 and O2 without queue overflow', checks)
+  if q74_o1.status() == 'ok' & q74_o1.output().chunks() >= 1 & q74_o2.status() == 'ok' & q74_o2.output().chunks() >= 1 then do
+    failures = failures + check(has_immediate(cat, q74_o1.output().chunk(1), 42) & has_immediate(cat, q74_o2.output().chunk(1), 42), 'N=74 mixed propagation preserves backing-owner initialization 42 at O1 and O2', checks)
+  end
+
+  /* Same-PC procedure alias capture fail-closed regression (both names/orders, wrappers, normal capture & non-capture controls). */
+  alias_src = ,
+    '.globals=0' || nl || ,
+    'main() .locals=5' || nl || ,
+    '  load r0,7' || nl || '  call1 r1,capone(),r0' || nl || '  load r0,4201' || nl || '  refcopy r2,r1' || nl || ,
+    '  load r0,7' || nl || '  call1 r1,captwo(),r0' || nl || '  load r0,4202' || nl || '  refcopy r3,r1' || nl || '  iadd r2,r2,r3' || nl || ,
+    '  load r0,7' || nl || '  call1 r1,wrapone(),r0' || nl || '  load r0,4203' || nl || '  refcopy r3,r1' || nl || '  iadd r2,r2,r3' || nl || ,
+    '  load r0,7' || nl || '  call1 r1,wraptwo(),r0' || nl || '  load r0,4204' || nl || '  refcopy r3,r1' || nl || '  iadd r2,r2,r3' || nl || ,
+    '  load r0,7' || nl || '  call1 r1,revtwo(),r0' || nl || '  load r0,4205' || nl || '  refcopy r3,r1' || nl || '  iadd r2,r2,r3' || nl || ,
+    '  load r0,7' || nl || '  call1 r1,revone(),r0' || nl || '  load r0,4206' || nl || '  refcopy r3,r1' || nl || '  iadd r2,r2,r3' || nl || ,
+    '  load r0,7' || nl || '  call1 r1,capnorm(),r0' || nl || '  load r0,4207' || nl || '  refcopy r3,r1' || nl || '  iadd r2,r2,r3' || nl || ,
+    '  null r4' || nl || '  load r4,7' || nl || '  call1 r3,noncap(),r4' || nl || '  load r4,9191' || nl || '  iadd r2,r2,r3' || nl || ,
+    '  ret r2' || nl || ,
+    'capone() .locals=1' || nl || ,
+    'captwo() .locals=1' || nl || ,
+    '  refmake r0,a1' || nl || '  ret r0' || nl || ,
+    'revtwo() .locals=1' || nl || ,
+    'revone() .locals=1' || nl || ,
+    '  refmake r0,a1' || nl || '  ret r0' || nl || ,
+    'wrapone() .locals=1' || nl || '  call1 r0,capone(),a1' || nl || '  ret r0' || nl || ,
+    'wraptwo() .locals=1' || nl || '  call1 r0,captwo(),a1' || nl || '  ret r0' || nl || ,
+    'capnorm() .locals=1' || nl || '  refmake r0,a1' || nl || '  ret r0' || nl || ,
+    'noncap() .locals=1' || nl || '  icopy r0,a1' || nl || '  iadd r0,r0,35' || nl || '  ret r0' || nl
+  alias_o1 = svc.assemble(alias_src as .binary, 'alias-o1.rxas', 'ts:al1', , , , 1)
+  alias_o2 = svc.assemble(alias_src as .binary, 'alias-o2.rxas', 'ts:al2', , , , 2)
+  failures = failures + check(alias_o1.status() == 'ok' & alias_o1.output().chunks() >= 1 & alias_o2.status() == 'ok' & alias_o2.output().chunks() >= 1, 'same-PC procedure alias fixture assembles cleanly at O1 and O2', checks)
+  if alias_o1.status() == 'ok' & alias_o1.output().chunks() >= 1 & alias_o2.status() == 'ok' & alias_o2.output().chunks() >= 1 then do
+    al_img1 = alias_o1.output().chunk(1)
+    al_img2 = alias_o2.output().chunk(1)
+    failures = failures + check(has_immediate(cat, al_img1, 4201) & has_immediate(cat, al_img1, 4202) & has_immediate(cat, al_img1, 4203) & has_immediate(cat, al_img1, 4204) & has_immediate(cat, al_img1, 4205) & has_immediate(cat, al_img1, 4206) & has_immediate(cat, al_img1, 4207), 'O1 preserves post-call writes for both same-PC alias names/orders, wrappers, and normal capture control', checks)
+    failures = failures + check(has_immediate(cat, al_img2, 4201) & has_immediate(cat, al_img2, 4202) & has_immediate(cat, al_img2, 4203) & has_immediate(cat, al_img2, 4204) & has_immediate(cat, al_img2, 4205) & has_immediate(cat, al_img2, 4206) & has_immediate(cat, al_img2, 4207), 'O2 preserves post-call writes for both same-PC alias names/orders, wrappers, and normal capture control', checks)
+    failures = failures + check(\has_immediate(cat, al_img1, 9191) & \has_immediate(cat, al_img2, 9191), 'O1 and O2 still eliminate dead post-call write 9191 on proven non-capturing unaliased procedure', checks)
+  end
+
   /* Negative .extends cases: undeclared parent, kind mismatch, multi-base class, and cycle. */
   bad_undecl = '.meta "n.c"="b" ".unknown" .class' || nl || '.meta "n.c"="n.missing" .extends' || nl || 'main() .locals=1' || nl || '  ret 0' || nl
   failures = failures + check(svc.assemble(bad_undecl as .binary, 'u.rxas', 'ts:u').status() == 'invalid', 'reject .extends to undeclared base type', checks)

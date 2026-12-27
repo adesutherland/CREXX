@@ -583,10 +583,8 @@ service: class
   _oc_full_opt = .int
   _oc_pin_all_locals = .int
   _oc_mod_has_lp = .int
-  _oc_mod_has_arg_rm = .int
   _oc_have_pools = .int
   _oc_has_local_handler = .int
-  _oc_has_esc_args = .int
   _oc_window_base = .int
   _oc_win_pin_hi = .int
   _oc_words_per_blk = .int
@@ -616,12 +614,15 @@ service: class
   _drop_meta = .int[]
   _proc_decl_sig = .int[]
   _mod_meta_dirty = .int[]
+  _imp_module = .int[]
+  _has_proc_may_cap = .int
+  _proc_may_cap_len = .int
+  _proc_may_cap = .binary
   /* Each public operation clones its worker. These indexes and completed vertex maps
    * live through packing; scan temporaries remain local to their owning phase. */
   _dag_mod_v_start = .int[]
   _dag_mod_v_count = .int[]
   _dag_mod_lp = .int[]
-  _dag_mod_arg_rm = .int[]
   _dag_mod_has_init = .int[]
   _dag_mod_cells = .binary[]
   _dag_mod_source = .binary[]
@@ -1176,6 +1177,11 @@ service: class
         call buf_ensure_cap imp_list, (imp_count + 4) * 8
         <packed..int>(imp_count) imp_list = i
         imp_count = imp_count + 1
+        if _has_proc_may_cap <> 0 then do
+          call buf_ensure_cap _proc_may_cap, i + 8
+          <at..u8>(i) _proc_may_cap = 1
+          if i + 1 > _proc_may_cap_len then _proc_may_cap_len = i + 1
+        end
         <packed..int>(slot) ph_slots = i + 1
         ph_used = ph_used + 1
         return i
@@ -1371,16 +1377,16 @@ service: class
 
   /** Run the shared 3-pass O(|F'|) post-inline cleanup and register compaction on a modified caller. */
   cleanup_and_compact: method = .int
-    arg expose s_cells = .binary, s_insns = .int, s_iwords_ref = reference .binary, orig_locals = .int, cur_locals = .int, globals = .int, expose out_cells = .binary, expose out_iwords = .binary, expose out_insns = .int, expose cl_ticks = .int, expose st_demoted = .int, expose st_folded = .int, expose st_forwarded = .int, expose st_dead = .int, expose st_borrow = .int, caller_pin = 0, mod_lp = 0, mod_arg_rm = 0, have_pools = 0, expose ?pools = .llrxbin..pools
+    arg expose s_cells = .binary, s_insns = .int, s_iwords_ref = reference .binary, orig_locals = .int, cur_locals = .int, globals = .int, expose out_cells = .binary, expose out_iwords = .binary, expose out_insns = .int, expose cl_ticks = .int, expose st_demoted = .int, expose st_folded = .int, expose st_forwarded = .int, expose st_dead = .int, expose st_borrow = .int, caller_pin = 0, mod_lp = 0, have_pools = 0, expose ?pools = .llrxbin..pools
     s_iwords = .binary; empty_pools = .llrxbin..pools; chg_acc = .int; final_l = .int; do_full = .int
     s_iwords = dereference s_iwords_ref
     chg_acc = 0
     if have_pools <> 0 & ?pools then do
       do_full = (caller_pin = 0)
-      final_l = optimize_proc_cells(s_cells, s_insns, s_iwords, orig_locals, cur_locals, globals, 2, do_full, caller_pin, mod_lp, mod_arg_rm, 1, pools, out_cells, out_iwords, out_insns, cl_ticks, st_demoted, st_folded, st_forwarded, st_dead, st_borrow, chg_acc)
+      final_l = optimize_proc_cells(s_cells, s_insns, s_iwords, orig_locals, cur_locals, globals, 2, do_full, caller_pin, mod_lp, 1, pools, out_cells, out_iwords, out_insns, cl_ticks, st_demoted, st_folded, st_forwarded, st_dead, st_borrow, chg_acc)
       return final_l
     end
-    final_l = optimize_proc_cells(s_cells, s_insns, s_iwords, orig_locals, cur_locals, globals, 2, 0, 0, 0, 0, 0, empty_pools, out_cells, out_iwords, out_insns, cl_ticks, st_demoted, st_folded, st_forwarded, st_dead, st_borrow, chg_acc)
+    final_l = optimize_proc_cells(s_cells, s_insns, s_iwords, orig_locals, cur_locals, globals, 2, 0, 0, 0, 0, empty_pools, out_cells, out_iwords, out_insns, cl_ticks, st_demoted, st_folded, st_forwarded, st_dead, st_borrow, chg_acc)
     return final_l
 
   /** Shared 3-Pass O(I) Physical RXAS Procedure Cell Optimiser:
@@ -1400,7 +1406,7 @@ service: class
    *     compactor (P_REF_ELIDE, P_LINK[0..8], P_INT, P_FLT, P_BOXED) + inc0..dec2 peephole.
    */
   optimize_proc_cells: method = .int
-    arg expose s_cells = .binary, s_insns = .int, expose s_iwords = .binary, orig_locals = .int, cur_locals = .int, globals = .int, level = .int, full_opt = .int, pin_all_locals = .int, mod_has_linkparent = .int, mod_has_arg_refmake = .int, have_pools = .int, expose pools = .llrxbin..pools, expose out_cells = .binary, expose out_iwords = .binary, expose out_insns = .int, expose cl_ticks = .int, expose st_demoted = .int, expose st_folded = .int, expose st_forwarded = .int, expose st_dead = .int, expose st_borrow = .int, expose total_changes = .int
+    arg expose s_cells = .binary, s_insns = .int, expose s_iwords = .binary, orig_locals = .int, cur_locals = .int, globals = .int, level = .int, full_opt = .int, pin_all_locals = .int, mod_has_linkparent = .int, have_pools = .int, expose pools = .llrxbin..pools, expose out_cells = .binary, expose out_iwords = .binary, expose out_insns = .int, expose cl_ticks = .int, expose st_demoted = .int, expose st_folded = .int, expose st_forwarded = .int, expose st_dead = .int, expose st_borrow = .int, expose total_changes = .int
     tombstone = .binary; is_leader = .binary; next_live = .binary
     insn_to_blk = .binary; blk_start = .binary; blk_end = .binary; b_vis = .binary; b_q = .binary
     b_unique_pred = .binary; is_handler_blk = .binary; blk_may_sig = .binary
@@ -1411,7 +1417,7 @@ service: class
     hoist_exit_i = .binary; hoist_reg = .binary; hoist_latch_end_i = .binary
     observed_size = .int; empty_size = .int; sz_tmp = .int; state_cap = .int; s_wpos = .int
     num_blocks = .int; n_rounds = .int; opt_round = .int; first_fold_dst = .int
-    has_local_handler = .int; has_refmake = .int; has_esc_args = .int
+    has_local_handler = .int; has_refmake = .int
     window_base = .int; win_pin_hi = .int; words_per_blk = .int
     handler_ctx_u = .int; any_hu = .int; seam_fired = .int; hoist_cnt = .int; i = .int; b = .int
 
@@ -1482,17 +1488,15 @@ service: class
     _oc_level = level
     _oc_full_opt = full_opt
     _oc_mod_has_lp = mod_has_linkparent
-    _oc_mod_has_arg_rm = mod_has_arg_refmake
     _oc_have_pools = have_pools
 
     opt_round = 1
     do while opt_round <= n_rounds
       _oc_opt_round = opt_round
       _oc_num_blocks = num_blocks
-      call opt_inventory s_cells, s_iwords, tombstone, next_live, insn_to_blk, blk_start, blk_end, b_vis, pin_all_locals, b_unique_pred, is_handler_blk, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, is_pinned_val, is_pinned_slot, reg_comp_mask, pure_comp_mask, has_exp_flag, mention_cnt, has_local_handler, has_refmake, has_esc_args, window_base, win_pin_hi, st_forwarded, total_changes
+      call opt_inventory s_cells, s_iwords, tombstone, next_live, insn_to_blk, blk_start, blk_end, b_vis, pin_all_locals, b_unique_pred, is_handler_blk, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, is_pinned_val, is_pinned_slot, reg_comp_mask, pure_comp_mask, has_exp_flag, mention_cnt, has_local_handler, has_refmake, window_base, win_pin_hi, st_forwarded, total_changes
       _oc_pin_all_locals = pin_all_locals
       _oc_has_local_handler = has_local_handler
-      _oc_has_esc_args = has_esc_args
       _oc_window_base = window_base
       _oc_win_pin_hi = win_pin_hi
       call opt_ebb_walk s_cells, s_iwords, s_wpos, tombstone, is_leader, next_live, insn_to_blk, blk_start, blk_end, b_vis, b_q, num_blocks, pools, b_unique_pred, is_handler_blk, is_link_target, is_ref_taken, is_pinned_val, reg_comp_mask, pure_comp_mask, has_exp_flag, cl_ticks, st_demoted, st_folded, st_forwarded, total_changes
@@ -1501,7 +1505,7 @@ service: class
         call opt_coalesce_block_attrlinks s_cells, s_insns, s_iwords, tombstone, blk_start, blk_end, b_vis, num_blocks, cur_locals, observed_size, window_base, win_pin_hi, is_link_target, cl_ticks, st_demoted, total_changes
       end
       call opt_borrow_elide s_cells, s_insns, s_iwords, tombstone, insn_to_blk, blk_start, blk_end, b_vis, num_blocks, cur_locals, state_cap, observed_size, window_base, win_pin_hi, pin_all_locals, is_link_target, cl_ticks, st_borrow, total_changes
-      call opt_liveness_solve s_cells, s_insns, s_iwords, tombstone, next_live, insn_to_blk, blk_start, blk_end, b_vis, b_q, num_blocks, cur_locals, win_pin_hi, has_esc_args, is_handler_blk, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, blk_in, blk_out, handler_in_u, ctx_out, words_per_blk, handler_ctx_u, any_hu
+      call opt_liveness_solve s_cells, s_insns, s_iwords, tombstone, next_live, insn_to_blk, blk_start, blk_end, b_vis, b_q, num_blocks, cur_locals, win_pin_hi, is_handler_blk, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, blk_in, blk_out, handler_in_u, ctx_out, words_per_blk, handler_ctx_u, any_hu
       _oc_num_blocks = num_blocks
       _oc_words_per_blk = words_per_blk
       _oc_handler_ctx_u = handler_ctx_u
@@ -1516,7 +1520,7 @@ service: class
       hoist_cnt = opt_hoist_loop_attrlinks(s_cells, s_insns, s_iwords, tombstone, is_leader, next_live, insn_to_blk, blk_start, blk_end, b_vis, num_blocks, cur_locals, observed_size, window_base, win_pin_hi, is_link_target, hoist_exit_i, hoist_reg, hoist_latch_end_i, cl_ticks, st_demoted, total_changes)
       if hoist_cnt > 0 then do
         num_blocks = build_cfg_and_reach(reference s_cells, s_insns, reference s_iwords, reference tombstone, is_leader, next_live, insn_to_blk, blk_start, blk_end, b_vis, b_q, cl_ticks)
-        call opt_liveness_solve s_cells, s_insns, s_iwords, tombstone, next_live, insn_to_blk, blk_start, blk_end, b_vis, b_q, num_blocks, cur_locals, win_pin_hi, has_esc_args, is_handler_blk, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, blk_in, blk_out, handler_in_u, ctx_out, words_per_blk, handler_ctx_u, any_hu
+        call opt_liveness_solve s_cells, s_insns, s_iwords, tombstone, next_live, insn_to_blk, blk_start, blk_end, b_vis, b_q, num_blocks, cur_locals, win_pin_hi, is_handler_blk, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, blk_in, blk_out, handler_in_u, ctx_out, words_per_blk, handler_ctx_u, any_hu
         do i = 0 to hoist_cnt - 1
           <packed..int>(<packed..int>(i) hoist_reg) is_link_target = 1
           <packed..int>(<packed..int>(i) hoist_reg) is_pinned_val = 1
@@ -1527,24 +1531,27 @@ service: class
     _oc_num_blocks = num_blocks
     _oc_words_per_blk = words_per_blk
     _oc_hoist_cnt = hoist_cnt
-    return opt_compact_emit(s_cells, s_iwords, s_wpos, tombstone, is_leader, blk_start, blk_end, b_vis, blk_may_sig, is_pinned_slot, blk_in, blk_out, handler_in_u, hoist_exit_i, hoist_reg, hoist_latch_end_i, out_cells, out_iwords, out_insns, cl_ticks, total_changes)
+    return opt_compact_emit(s_cells, s_iwords, s_wpos, tombstone, is_leader, blk_start, blk_end, b_vis, blk_may_sig, is_pinned_slot, is_ref_taken, blk_in, blk_out, handler_in_u, hoist_exit_i, hoist_reg, hoist_latch_end_i, out_cells, out_iwords, out_insns, cl_ticks, total_changes)
 
   opt_inventory: method = .void
-    arg expose s_cells = .binary, expose s_iwords = .binary, expose tombstone = .binary, expose next_live = .binary, expose insn_to_blk = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose pin_all_locals = .int, expose b_unique_pred = .binary, expose is_handler_blk = .binary, expose blk_may_sig = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose call_arg_esc = .binary, expose is_pinned_val = .binary, expose is_pinned_slot = .binary, expose reg_comp_mask = .binary, expose pure_comp_mask = .binary, expose has_exp_flag = .binary, expose mention_cnt = .binary, expose has_local_handler = .int, expose has_refmake = .int, expose has_esc_args = .int, expose window_base = .int, expose win_pin_hi = .int, expose st_forwarded = .int, expose total_changes = .int
+    arg expose s_cells = .binary, expose s_iwords = .binary, expose tombstone = .binary, expose next_live = .binary, expose insn_to_blk = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose pin_all_locals = .int, expose b_unique_pred = .binary, expose is_handler_blk = .binary, expose blk_may_sig = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose call_arg_esc = .binary, expose is_pinned_val = .binary, expose is_pinned_slot = .binary, expose reg_comp_mask = .binary, expose pure_comp_mask = .binary, expose has_exp_flag = .binary, expose mention_cnt = .binary, expose has_local_handler = .int, expose has_refmake = .int, expose window_base = .int, expose win_pin_hi = .int, expose st_forwarded = .int, expose total_changes = .int
     k_attrs = .binary; edges = .binary
+    inv_link_edges = .binary; lk_head = .binary; lk_to = .binary; lk_next = .binary; lk_q = .binary; in_lk_q = .binary
     s_insns = .int; num_blocks = .int; orig_locals = .int; cur_locals = .int
-    state_cap = .int; observed_size = .int; full_opt = .int; mod_has_arg_refmake = .int
+    state_cap = .int; observed_size = .int; full_opt = .int
     sz_tmp = .int; b = .int; entry_i = .int; entry_b = .int; sx = .int; t = .int
     max_live_local = .int; last_i = .int; i = .int; w = .int; op = .int; fbase = .int
     ar = .int; imp = .int; sem = .int; obs = .int; peff = .int; rmask = .int; wmask = .int
     maysig = .int; spack = .int; j = .int; t_val = .int; succ_b = .int; tok = .int
     ordinal = .int; rcnt_v = .int; otype = .int; cur_p = .int; rm_m = .int; eff_m = .int
     edge = .int; target = .int; flw = .int
+    cap_win_base = .int; inv_link_cnt = .int; any_ref_taken = .int; may_cap = .int; callee_pid = .int
+    c_sx = .int; p_sx = .int; q_head = .int; q_tail = .int; need_push = .int
     i0 = .int; i1 = .int; i2 = .int; i3 = .int; i4 = .int
     w0 = .int; w1 = .int; w2 = .int; w3 = .int; w4 = .int
     rtmp = .int; rowner = .int; rview = .int; imm_k = .int; op2_i2 = .int; wb_bad = .int
     s_insns = _oc_s_insns; num_blocks = _oc_num_blocks; orig_locals = _oc_orig_locals; cur_locals = _oc_cur_locals
-    state_cap = _oc_state_cap; observed_size = _oc_observed_size; full_opt = _oc_full_opt; mod_has_arg_refmake = _oc_mod_has_arg_rm
+    state_cap = _oc_state_cap; observed_size = _oc_observed_size; full_opt = _oc_full_opt
     sz_tmp = state_cap * 8; assembler bresize k_attrs,sz_tmp
     if 1 then do
       /* Recompute block predecessor uniqueness, handler leaders & procedure register inventory in O(I). */
@@ -1593,9 +1600,11 @@ service: class
         end
       end
 
-      has_local_handler = 0; has_refmake = 0; has_esc_args = 0
+      has_local_handler = 0; has_refmake = 0
       window_base = cur_locals
       if full_opt = 0 then window_base = orig_locals
+      cap_win_base = cur_locals
+      inv_link_cnt = 0; any_ref_taken = 0
       max_live_local = -1
 
       do b = 0 to num_blocks - 1
@@ -1647,6 +1656,16 @@ service: class
               tok = <at..i64>((w + 2) * 8) s_cells
               if tok >= 0 & tok < cur_locals & full_opt = 0 then <packed..int>(tok) is_pinned_val = 1
             end
+            if ((sem <and> 16) <> 0 | op = 4) & op <> 296 & op <> 297 & op <> _op_linkparent & ar >= 2 & (spack <and> 15) = 2 & ((spack <shr> 4) <and> 15) = 2 then do
+              c_sx = borrow_slot(<at..i64>((w + 1) * 8) s_cells, cur_locals)
+              p_sx = borrow_slot(<at..i64>((w + 2) * 8) s_cells, cur_locals)
+              if c_sx >= 0 & p_sx >= 0 & c_sx <> p_sx then do
+                call buf_ensure_cap inv_link_edges, (inv_link_cnt * 2 + 4) * 8
+                <packed..int>(inv_link_cnt * 2) inv_link_edges = c_sx
+                <packed..int>(inv_link_cnt * 2 + 1) inv_link_edges = p_sx
+                inv_link_cnt = inv_link_cnt + 1
+              end
+            end
           end
           if (sem <and> 64) <> 0 then do
             has_refmake = 1
@@ -1655,11 +1674,13 @@ service: class
               <packed..int>(tok) is_ref_taken = 1
               <packed..int>(tok) is_pinned_val = 1
               <packed..int>(tok) is_pinned_slot = 1
+              any_ref_taken = 1
             end
             else if (tok <shr> 28) = 1 & (tok <and> 268435455) < 64 then do
               sx = cur_locals + (tok <and> 268435455)
               <packed..int>(sx) is_ref_taken = 1
               <packed..int>(sx) is_pinned_val = 1
+              any_ref_taken = 1
             end
           end
           if op = _op_parseplan then do
@@ -1683,17 +1704,32 @@ service: class
             rcnt_v = <at..i64>((w + ordinal) * 8) s_cells
             if rcnt_v >= 0 & rcnt_v < window_base then window_base = rcnt_v
             else if (rcnt_v <shr> 28) <> 0 then window_base = 0
+            may_cap = 1
+            if op = 41 & _has_proc_may_cap <> 0 then do
+              callee_pid = <at..i64>((w + 2) * 8) s_cells
+              if callee_pid >= 0 & callee_pid < _proc_may_cap_len then may_cap = <at..u8>(callee_pid) _proc_may_cap
+            end
+            if may_cap <> 0 then do
+              if rcnt_v >= 0 & rcnt_v + 1 < cap_win_base then cap_win_base = rcnt_v + 1
+              else if (rcnt_v <shr> 28) <> 0 | rcnt_v < 0 then cap_win_base = 0
+            end
           end
 
-          if mod_has_arg_refmake <> 0 & (op >= 256 & op <= 259) then do
-            do j = 2 to ar - 1
-              tok = <at..i64>((w + j + 1) * 8) s_cells
-              if tok >= 0 & tok < cur_locals then do
-                <packed..int>(tok) is_ref_taken = 1
-                <packed..int>(tok) call_arg_esc = 1
-                <packed..int>(tok) is_pinned_val = 1
-                <packed..int>(tok) is_pinned_slot = 1
-                has_esc_args = 1
+          if op >= 256 & op <= 259 then do
+            may_cap = 1
+            if _has_proc_may_cap <> 0 then do
+              callee_pid = <at..i64>((w + 2) * 8) s_cells
+              if callee_pid >= 0 & callee_pid < _proc_may_cap_len then may_cap = <at..u8>(callee_pid) _proc_may_cap
+            end
+            if may_cap <> 0 then do
+              do j = 2 to ar - 1
+                sx = borrow_slot(<at..i64>((w + j + 1) * 8) s_cells, cur_locals)
+                if sx >= 0 then do
+                  <packed..int>(sx) call_arg_esc = 1
+                  <packed..int>(sx) is_ref_taken = 1
+                  <packed..int>(sx) is_pinned_val = 1
+                  any_ref_taken = 1
+                end
               end
             end
           end
@@ -1780,11 +1816,79 @@ service: class
           if t >= 0 & t < cur_locals then do
             <packed..int>(t) is_pinned_val = 1
             <packed..int>(t) is_pinned_slot = 1
-            if mod_has_arg_refmake <> 0 then do
-              <packed..int>(t) is_ref_taken = 1
-              <packed..int>(t) call_arg_esc = 1
-              has_esc_args = 1
+          end
+        end
+      end
+      if cap_win_base < window_base then cap_win_base = window_base
+      if cap_win_base <= win_pin_hi then do
+        do t = cap_win_base to win_pin_hi
+          if t >= 0 & t < cur_locals then do
+            <packed..int>(t) call_arg_esc = 1
+            <packed..int>(t) is_ref_taken = 1
+            <packed..int>(t) is_pinned_val = 1
+            any_ref_taken = 1
+          end
+        end
+      end
+      if any_ref_taken <> 0 & inv_link_cnt > 0 then do
+        /* Backward link/copy closure in O(R + L) <= O(I + R) (distinct from the pre-existing
+         * counted-window liveness loops in opt_liveness_solve and opt_backward_dce).
+         * Queue bound: each slot sx in 0 .. state_cap - 1 has at most two monotone 0 -> 1
+         * transitions (is_ref_taken and call_arg_esc; is_pinned_val accompanies is_ref_taken),
+         * and 1-byte in_lk_q suppresses duplicate concurrent queue presence, so q_tail never
+         * exceeds 2 * state_cap (< 2 * state_cap + 8). */
+        sz_tmp = (state_cap + 2) * 8
+        assembler bresize lk_head,sz_tmp
+        sz_tmp = (2 * state_cap + 8) * 8
+        assembler bresize lk_q,sz_tmp
+        sz_tmp = state_cap + 2
+        assembler bresize in_lk_q,sz_tmp
+        sz_tmp = (inv_link_cnt + 2) * 8
+        assembler bresize lk_to,sz_tmp
+        assembler bresize lk_next,sz_tmp
+        do sx = 0 to state_cap - 1
+          <packed..int>(sx) lk_head = -1
+        end
+        do j = 0 to inv_link_cnt - 1
+          c_sx = <packed..int>(j * 2) inv_link_edges
+          p_sx = <packed..int>(j * 2 + 1) inv_link_edges
+          <packed..int>(j) lk_to = p_sx
+          <packed..int>(j) lk_next = <packed..int>(c_sx) lk_head
+          <packed..int>(c_sx) lk_head = j
+        end
+        q_head = 0; q_tail = 0
+        do sx = 0 to state_cap - 1
+          if (<packed..int>(sx) is_ref_taken) <> 0 then do
+            <at..u8>(sx) in_lk_q = 1
+            <packed..int>(q_tail) lk_q = sx
+            q_tail = q_tail + 1
+          end
+        end
+        do while q_head < q_tail
+          c_sx = <packed..int>(q_head) lk_q
+          q_head = q_head + 1
+          <at..u8>(c_sx) in_lk_q = 0
+          edge = <packed..int>(c_sx) lk_head
+          do while edge >= 0
+            p_sx = <packed..int>(edge) lk_to
+            need_push = 0
+            if (<packed..int>(p_sx) is_ref_taken) = 0 then do
+              <packed..int>(p_sx) is_ref_taken = 1
+              <packed..int>(p_sx) is_pinned_val = 1
+              need_push = 1
             end
+            if (<packed..int>(c_sx) call_arg_esc) <> 0 & (<packed..int>(p_sx) call_arg_esc) = 0 then do
+              <packed..int>(p_sx) call_arg_esc = 1
+              need_push = 1
+            end
+            if need_push <> 0 then do
+              if (<at..u8>(p_sx) in_lk_q) = 0 then do
+                <at..u8>(p_sx) in_lk_q = 1
+                <packed..int>(q_tail) lk_q = p_sx
+                q_tail = q_tail + 1
+              end
+            end
+            edge = <packed..int>(edge) lk_next
           end
         end
       end
@@ -3060,7 +3164,7 @@ service: class
               <packed..int>(sx) k_fzero = <packed..int>(sy) k_fzero
               <packed..int>(sx) k_fone = <packed..int>(sy) k_fone
               <packed..int>(sx) k_init = <packed..int>(sy) k_init
-              if sx < cur_locals & full_opt & pin_all_locals = 0 then do
+              if sx < cur_locals & (<packed..int>(sx) is_pinned_val) = 0 & (<packed..int>(sx) is_ref_taken) = 0 & full_opt & pin_all_locals = 0 then do
                 if sy < cur_locals | ((r_src <shr> 28) = 1 & (r_src <and> 268435455) >= 1) then do
                   <packed..int>(sx) copy_src = r_src
                   <packed..int>(sx) copy_comp = 2047
@@ -3152,7 +3256,7 @@ service: class
             <packed..int>(sx) k_fzero = 0; <packed..int>(sx) k_fone = 0
             <packed..int>(sx) k_has_int = 0; <packed..int>(sx) k_has_flt = 0; <packed..int>(sx) k_has_str = 0
             <packed..int>(sx) k_pure_comp = 0; <packed..int>(sx) k_init = 0
-            if op = 5 & full_opt & pin_all_locals = 0 & sx < cur_locals & (r_src <shr> 28) = 1 & (r_src <and> 268435455) >= 1 & (r_src <and> 268435455) < 64 then do
+            if op = 5 & full_opt & pin_all_locals = 0 & sx < cur_locals & (<packed..int>(sx) is_pinned_val) = 0 & (<packed..int>(sx) is_ref_taken) = 0 & (r_src <shr> 28) = 1 & (r_src <and> 268435455) >= 1 & (r_src <and> 268435455) < 64 then do
               sy = cur_locals + (r_src <and> 268435455)
               if (<packed..int>(sy) is_ref_taken) = 0 then do
                 <packed..int>(sx) copy_src = r_src
@@ -4476,40 +4580,34 @@ service: class
     return
 
   opt_liveness_solve: method = .void
-    arg expose s_cells = .binary, s_insns = .int, expose s_iwords = .binary, expose tombstone = .binary, expose next_live = .binary, expose insn_to_blk = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose b_q = .binary, num_blocks = .int, cur_locals = .int, win_pin_hi = .int, has_esc_args = .int, expose is_handler_blk = .binary, expose blk_may_sig = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose call_arg_esc = .binary, expose blk_in = .binary, expose blk_out = .binary, expose handler_in_u = .binary, expose ctx_out = .binary, expose words_per_blk = .int, expose handler_ctx_u = .int, expose any_hu = .int
+    arg expose s_cells = .binary, s_insns = .int, expose s_iwords = .binary, expose tombstone = .binary, expose next_live = .binary, expose insn_to_blk = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose b_q = .binary, num_blocks = .int, cur_locals = .int, win_pin_hi = .int, expose is_handler_blk = .binary, expose blk_may_sig = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose call_arg_esc = .binary, expose blk_in = .binary, expose blk_out = .binary, expose handler_in_u = .binary, expose ctx_out = .binary, expose words_per_blk = .int, expose handler_ctx_u = .int, expose any_hu = .int
     sig_blks = .binary; pred_off = .binary; pred_cnt = .binary; pred_list = .binary; in_q = .binary
     succ_off = .binary; succ_cnt = .binary; succ_list = .binary
     u_stamp = .binary; b_dirty_u = .binary; word_has_gen = .binary; act_u = .binary
     blk_has_in = .binary; blk_in_sup = .binary; handler_sup = .binary
     blk_gen = .binary; blk_kill = .binary; ctx_gen = .binary; ctx_kill = .binary; ctx_in = .binary; edges = .binary
-    esc_regs = .binary
+    lv_links = .binary; lv_head = .binary; lv_to = .binary; lv_next = .binary; lv_q = .binary
     sz_tmp = .int; t = .int; b = .int; i = .int; j = .int; u = .int; w = .int; op = .int; fbase = .int
     ar = .int; flw = .int; imp = .int; sem = .int; ctx_r = .int; ctx_w = .int; peff = .int
     rmask = .int; spack = .int; kmask = .int; tok = .int; t_val = .int; succ_b = .int; last_i = .int
     sig_blk_cnt = .int; total_edges = .int; edge = .int; target = .int; cgen_b = .int; ckill_b = .int
     kill_m = .int; drv_m = .int; r_v = .int; w_idx = .int; sh = .int; ordinal = .int; rcnt_v = .int; rm_m = .int
     p_pos = .int; p_idx = .int; s_pos = .int; s_idx = .int; in_w = .int; super_per_blk = .int
-    u_w = .int; b_du_cnt = .int; act_w_cnt = .int; esc_cnt = .int
+    u_w = .int; b_du_cnt = .int; act_w_cnt = .int
     imm_num_safe = .int; d1 = .int; d2 = .int; d3 = .int
+    lv_cap = .int; lv_lcnt = .int; any_lv_ref = .int; c_sx = .int; p_sx = .int; lq_h = .int; lq_t = .int
 
       /* =======================================================================
        * PASS 2 (O(I)): Arbitrary-R 4-regs-per-word (12-bit/reg) 11-bit
        *                Component+Flag Backward Liveness DCE, Dead numsci Strip,
        *                Dead Derivation Strip, comparebranch Fusion & Coalescing
        * ======================================================================= */
-      esc_cnt = 0
-      if has_esc_args <> 0 then do
-        sz_tmp = (cur_locals + 4) * 8
-        assembler bresize esc_regs,sz_tmp
-      end
-      do t = 0 to cur_locals - 1
-        <packed..int>(t) is_link_target = 0
+      lv_cap = cur_locals + 68; lv_lcnt = 0; any_lv_ref = 0
+      do t = 0 to lv_cap - 1
         r_v = <packed..int>(t) call_arg_esc
         <packed..int>(t) is_ref_taken = r_v
-        if r_v <> 0 & has_esc_args <> 0 then do
-          <packed..int>(esc_cnt) esc_regs = t
-          esc_cnt = esc_cnt + 1
-        end
+        if r_v <> 0 then any_lv_ref = 1
+        if t < cur_locals then <packed..int>(t) is_link_target = 0
       end
       is_handler_blk = '' as .binary; blk_may_sig = '' as .binary; ctx_out = '' as .binary
       sz_tmp = (num_blocks + 4) * 8
@@ -4538,10 +4636,23 @@ service: class
           if (sem <and> 16) <> 0 | op = 4 then do
             tok = <at..i64>((w + 1) * 8) s_cells
             if tok >= 0 & tok < cur_locals then <packed..int>(tok) is_link_target = 1
+            if op <> 296 & op <> 297 & op <> _op_linkparent & ar >= 2 & (spack <and> 15) = 2 & ((spack <shr> 4) <and> 15) = 2 then do
+              c_sx = borrow_slot(tok, cur_locals)
+              p_sx = borrow_slot(<at..i64>((w + 2) * 8) s_cells, cur_locals)
+              if c_sx >= 0 & p_sx >= 0 & c_sx <> p_sx then do
+                call buf_ensure_cap lv_links, (lv_lcnt * 2 + 4) * 8
+                <packed..int>(lv_lcnt * 2) lv_links = c_sx
+                <packed..int>(lv_lcnt * 2 + 1) lv_links = p_sx
+                lv_lcnt = lv_lcnt + 1
+              end
+            end
           end
           if (sem <and> 64) <> 0 then do
-            tok = <at..i64>((w + 2) * 8) s_cells
-            if tok >= 0 & tok < cur_locals then <packed..int>(tok) is_ref_taken = 1
+            c_sx = borrow_slot(<at..i64>((w + 2) * 8) s_cells, cur_locals)
+            if c_sx >= 0 then do
+              <packed..int>(c_sx) is_ref_taken = 1
+              any_lv_ref = 1
+            end
           end
           if peff = 7 | peff = 9 | peff = 14 then do
             do j = 0 to ar - 1
@@ -4550,6 +4661,42 @@ service: class
                 if t_val >= 0 & t_val < s_insns then <packed..int>((<packed..int>(t_val) insn_to_blk)) is_handler_blk = 1
               end
             end
+          end
+        end
+      end
+      if any_lv_ref <> 0 & lv_lcnt > 0 then do
+        sz_tmp = (lv_cap + 2) * 8
+        assembler bresize lv_head,sz_tmp
+        assembler bresize lv_q,sz_tmp
+        sz_tmp = (lv_lcnt + 2) * 8
+        assembler bresize lv_to,sz_tmp
+        assembler bresize lv_next,sz_tmp
+        do t = 0 to lv_cap - 1
+          <packed..int>(t) lv_head = -1
+        end
+        do j = 0 to lv_lcnt - 1
+          c_sx = <packed..int>(j * 2) lv_links
+          p_sx = <packed..int>(j * 2 + 1) lv_links
+          <packed..int>(j) lv_to = p_sx
+          <packed..int>(j) lv_next = <packed..int>(c_sx) lv_head
+          <packed..int>(c_sx) lv_head = j
+        end
+        lq_h = 0; lq_t = 0
+        do t = 0 to lv_cap - 1
+          if (<packed..int>(t) is_ref_taken) <> 0 then do
+            <packed..int>(lq_t) lv_q = t; lq_t = lq_t + 1
+          end
+        end
+        do while lq_h < lq_t
+          c_sx = <packed..int>(lq_h) lv_q; lq_h = lq_h + 1
+          edge = <packed..int>(c_sx) lv_head
+          do while edge >= 0
+            p_sx = <packed..int>(edge) lv_to
+            if (<packed..int>(p_sx) is_ref_taken) = 0 then do
+              <packed..int>(p_sx) is_ref_taken = 1
+              <packed..int>(lq_t) lv_q = p_sx; lq_t = lq_t + 1
+            end
+            edge = <packed..int>(edge) lv_next
           end
         end
       end
@@ -4704,17 +4851,6 @@ service: class
                 if (<packed..int>(u_w) u_stamp) <> b + 1 then do
                   <packed..int>(u_w) u_stamp = b + 1; <packed..int>(b_du_cnt) b_dirty_u = u_w; b_du_cnt = b_du_cnt + 1
                 end
-              end
-            end
-          end
-          if esc_cnt > 0 & (op = 149 | op = 150 | (sem <and> 6) <> 0) then do
-            do t = 0 to esc_cnt - 1
-              r_v = <packed..int>(t) esc_regs
-              u_w = r_v <shr> 2
-              w_idx = b * words_per_blk + u_w; sh = (r_v <and> 3) * 12
-              <packed..int>(w_idx) blk_gen = (<packed..int>(w_idx) blk_gen) <or> (2047 <shl> sh)
-              if (<packed..int>(u_w) u_stamp) <> b + 1 then do
-                <packed..int>(u_w) u_stamp = b + 1; <packed..int>(b_du_cnt) b_dirty_u = u_w; b_du_cnt = b_du_cnt + 1
               end
             end
           end
@@ -5020,11 +5156,11 @@ service: class
 
   opt_backward_dce: method = .int
     arg expose s_cells = .binary, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose next_live = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose blk_may_sig = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose call_arg_esc = .binary, expose is_pinned_val = .binary, expose pure_comp_mask = .binary, expose has_exp_flag = .binary, expose blk_out = .binary, expose handler_in_u = .binary, expose ctx_out = .binary, expose cl_ticks = .int, expose st_folded = .int, expose st_forwarded = .int, expose st_dead = .int, expose total_changes = .int
-    live_reg = .binary; blk_end_live = .binary; esc_regs = .binary; hu_regs = .binary; hu_masks = .binary
+    live_reg = .binary; blk_end_live = .binary; hu_regs = .binary; hu_masks = .binary
     num_blocks = .int; cur_locals = .int; first_fold_dst = .int; full_opt = .int; pin_all_locals = .int
-    win_pin_hi = .int; has_local_handler = .int; has_esc_args = .int; words_per_blk = .int; handler_ctx_u = .int
+    win_pin_hi = .int; has_local_handler = .int; words_per_blk = .int; handler_ctx_u = .int
     any_hu = .int; sz_tmp = .int; b = .int; i = .int; j = .int; t = .int; u = .int; sub = .int; nib = .int
-    esc_cnt = .int; hu_cnt = .int; ctx_live = .int; out_w = .int; in_w = .int; r_v = .int; nxt_i = .int
+    hu_cnt = .int; ctx_live = .int; out_w = .int; in_w = .int; r_v = .int; nxt_i = .int
     copy_dst_after = .int; copy_tmp_dead = .int; w = .int; op = .int; fbase = .int; ar = .int; flw = .int
     imp = .int; sem = .int; ctx_r = .int; ctx_w = .int; peff = .int; bmask = .int; rmask = .int; wmask = .int
     maysig = .int; spack = .int; kmask = .int; r_dst = .int; nw = .int; nop_v = .int; cbase = .int
@@ -5040,7 +5176,6 @@ service: class
     pin_all_locals = _oc_pin_all_locals
     win_pin_hi = _oc_win_pin_hi
     has_local_handler = _oc_has_local_handler
-    has_esc_args = _oc_has_esc_args
     words_per_blk = _oc_words_per_blk
     handler_ctx_u = _oc_handler_ctx_u
     any_hu = _oc_any_hu
@@ -5049,16 +5184,6 @@ service: class
       sz_tmp = (cur_locals + 4) * 8
       assembler bresize live_reg,sz_tmp
       assembler bresize blk_end_live,sz_tmp
-      esc_cnt = 0
-      if has_esc_args <> 0 then do
-        assembler bresize esc_regs,sz_tmp
-        do t = 0 to cur_locals - 1
-          if (<packed..int>(t) call_arg_esc) <> 0 then do
-            <packed..int>(esc_cnt) esc_regs = t
-            esc_cnt = esc_cnt + 1
-          end
-        end
-      end
       hu_cnt = 0
       if any_hu <> 0 then do
         assembler bresize hu_regs,sz_tmp
@@ -5369,12 +5494,6 @@ service: class
               if r_v >= 0 & r_v < cur_locals then <packed..int>(r_v) live_reg = 2047
             end
           end
-          if esc_cnt > 0 & (op = 149 | op = 150 | (sem <and> 6) <> 0) then do
-            do t = 0 to esc_cnt - 1
-              r_v = <packed..int>(t) esc_regs
-              <packed..int>(r_v) live_reg = 2047
-            end
-          end
 
           do j = 0 to ar - 1
             if ((rmask <and> (1 <shl> j)) <> 0 | (j = 0 & (sem <and> 2048) <> 0)) & ((spack <shr> (j * 4)) <and> 15) = 2 then do
@@ -5669,7 +5788,7 @@ service: class
     return seam_fired
 
   opt_compact_emit: method = .int
-    arg expose s_cells = .binary, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose is_leader = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose blk_may_sig = .binary, expose is_pinned_slot = .binary, expose blk_in = .binary, expose blk_out = .binary, expose handler_in_u = .binary, expose hoist_exit_i = .binary, expose hoist_reg = .binary, expose hoist_latch_end_i = .binary, expose out_cells = .binary, expose out_iwords = .binary, expose out_insns = .int, expose cl_ticks = .int, expose total_changes = .int
+    arg expose s_cells = .binary, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose is_leader = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose blk_may_sig = .binary, expose is_pinned_slot = .binary, expose is_ref_taken = .binary, expose blk_in = .binary, expose blk_out = .binary, expose handler_in_u = .binary, expose hoist_exit_i = .binary, expose hoist_reg = .binary, expose hoist_latch_end_i = .binary, expose out_cells = .binary, expose out_iwords = .binary, expose out_insns = .int, expose cl_ticks = .int, expose total_changes = .int
     spliced_to_final = .binary; insn_emit_pos = .binary; hoist_unlink_pos = .binary
     phys_reg = .binary; b_first_pos = .binary; b_last_pos = .binary
     has_back = .binary; reach_right = .binary; loop_id_at = .binary; loop_l = .binary; loop_r = .binary
@@ -5813,7 +5932,7 @@ service: class
         <packed..int>(t) reg_class = 14
         <packed..int>(t) start_next = -1; <packed..int>(t) end_next = -1
         <packed..int>(t) phys_taken = 0
-        <packed..int>(t) is_link_target = 0; <packed..int>(t) is_ref_holder = 0
+        <packed..int>(t) is_link_target = 0; <packed..int>(t) is_ref_holder = <packed..int>(t) is_ref_taken
         <packed..int>(t) link_bkt = -1; <packed..int>(t) pure_comp_mask = 0
         <packed..int>(t) has_exp_flag = 0; <packed..int>(t) has_forge_box = 0
         <packed..int>(t) written_by_call = 0; <packed..int>(t) used_in_ret = 0
@@ -5880,7 +5999,7 @@ service: class
               <packed..int>(tok) is_link_target = 1; <packed..int>(tok) link_bkt = 8
             end
           end
-          if (sem <and> 16) <> 0 & ar >= 2 & (spack <and> 15) = 2 & ((spack <shr> 4) <and> 15) = 2 then do
+          if ((sem <and> 16) <> 0 | op = 4) & op <> 296 & op <> 297 & op <> _op_linkparent & ar >= 2 & (spack <and> 15) = 2 & ((spack <shr> 4) <and> 15) = 2 then do
             c_r = <at..i64>((w + 1) * 8) s_cells
             p_r = <at..i64>((w + 2) * 8) s_cells
             if c_r >= 0 & c_r < cur_locals & p_r >= 0 & p_r < cur_locals & c_r <> p_r then do
@@ -6132,7 +6251,7 @@ service: class
           if r_dst >= 0 & r_dst < cur_locals & r_src >= 0 & r_src < cur_locals & r_dst <> r_src then do
             if (<packed..int>(r_dst) is_pinned_slot) = 0 & (<packed..int>(r_src) is_pinned_slot) = 0 then do
               c_cls = <packed..int>(r_dst) reg_class
-              if c_cls >= 10 & c_cls = (<packed..int>(r_src) reg_class) then do
+              if (c_cls >= 10 & c_cls = (<packed..int>(r_src) reg_class)) | (op = 5 & c_cls = 0 & (<packed..int>(r_dst) is_link_target) = 0 & (<packed..int>(r_src) reg_class) = 14 & (<packed..int>(pos) loop_id_at) < 0) then do
                 copy_ok = 0
                 if op = 5 then copy_ok = 1
                 else if op = 6 & (c_cls = 10 | c_cls = 12) then copy_ok = 1
@@ -6167,7 +6286,11 @@ service: class
           end
           else do
             ft = <packed..int>(cls) free_top
-            if cls > 0 & ft > 0 then do
+            c1 = (cls > 0)
+            if (<packed..int>(t) hint_claimed_by) >= 0 then do
+              if (<packed..int>((<packed..int>(t) hint_claimed_by)) reg_class) = 0 then c1 = 0
+            end
+            if c1 <> 0 & ft > 0 then do
               ft = ft - 1
               <packed..int>(cls) free_top = ft
               p_slot = <packed..int>(cls * cur_locals + ft) free_stacks
@@ -6447,6 +6570,7 @@ service: class
     if err \== '' then return .splice_result(err)
     if mode_opt_all = 0 & _cell_entries = 0 then return total
     call dag_build_topo(mode_opt_all, count, v_cnt, pid_to_v, topo_order)
+    call dag_compute_arg_capture(modules, pools, mode_opt_all, count, v_cnt, pid_to_v)
     total_gate_ticks = 0
     do t_ord = 0 to v_cnt - 1
       v = <packed..int>(t_ord) topo_order
@@ -6479,10 +6603,11 @@ service: class
     aliases = .binary; pins = .binary; local_order = .binary; local_count = .int; sw = .int; ew = .int
     p_locals = .int; p_idx = .int; p_name = .string; w = .int; op = .int; ar = .int; tok = .int
     size = count + 4
-    _seal_for[size] = 0; _def_module[size] = 0; _symbol[size] = ''; _export[size] = ''
+    _seal_for[size] = 0; _def_module[size] = 0; _imp_module[size] = 0; _symbol[size] = ''; _export[size] = ''
     _record_kind[size] = 0; _have_table[size] = 0; _observed_head[size] = 0
     _inline_meta_id[size] = 0; _drop_meta[size] = 0; _proc_decl_sig[size] = 0
     _meta_tail[n_mods + 2] = NONE; _mod_meta_dirty[n_mods + 2] = 0
+    _has_proc_may_cap = 0; _proc_may_cap_len = 0
     assembler bresize ownership, count
     /* Validate and index all definitions before resolving cross-module providers. */
     do m = 0 to n_mods - 1
@@ -6509,17 +6634,23 @@ service: class
           <at..u8>(id) ownership = 1
         end
         row = pools.payload(0, id); n = <at..u32>(20) row
+        exp = <at..u32>(16) row; defined = ((<at..i32>(4) row) >= 0)
+        if defined then _def_module[id + 1] = m + 1
+        else _imp_module[id + 1] = m + 1
         if n > 0 then do
           p_name = (<at..binary>(24, n) row) as .string
           _symbol[id + 1] = p_name
-          if (<at..i32>(4) row) >= 0 & mod_name \== '' then do
+          if defined & mod_name \== '' then do
             e = registry_key('p' || m || ':' || mod_name || '#' || p_name); _cell_index[e] = id + 1
           end
           e = registry_key('p' || m || ':' || p_name)
           if _cell_index[e] = 0 then _cell_index[e] = id + 1
+          if defined then do
+            e = registry_key('defm' || m || ':' || p_name)
+            if _cell_index[e] = 0 then _cell_index[e] = id + 1
+            else if _cell_index[e] <> id + 1 then _cell_index[e] = -1
+          end
         end
-        exp = <at..u32>(16) row; defined = ((<at..i32>(4) row) >= 0)
-        if defined then _def_module[id + 1] = m + 1
         if exp <> NONE then do
           if pools.kind(0, exp) <> 6 then do
             if mode_opt_all = 0 then return 'Invalid procedure exposure'
@@ -6529,6 +6660,16 @@ service: class
             if n > 0 then do
               key = (<at..binary>(16, n) ref) as .string; _export[id + 1] = key
               e = registry_key('p' || m || ':' || key); _cell_index[e] = id + 1
+              if defined then do
+                e = registry_key('def:' || key)
+                if _cell_index[e] = 0 then _cell_index[e] = id + 1
+                e = registry_key('defm' || m || ':' || key)
+                if _cell_index[e] = 0 then _cell_index[e] = id + 1
+                else if _cell_index[e] <> id + 1 then _cell_index[e] = -1
+                e = registry_key('defu:' || key)
+                if _cell_index[e] = 0 then _cell_index[e] = id + 1
+                else if _cell_index[e] <> id + 1 then _cell_index[e] = -1
+              end
             end
           end
         end
@@ -6546,6 +6687,16 @@ service: class
           if length > 0 & pid >= 0 & pid < count then do
             key = (<at..binary>(16, length) row) as .string; _export[pid + 1] = key
             e = registry_key('p' || m || ':' || key); _cell_index[e] = pid + 1
+            if _def_module[pid + 1] = m + 1 then do
+              e = registry_key('def:' || key)
+              if _cell_index[e] = 0 then _cell_index[e] = pid + 1
+              e = registry_key('defm' || m || ':' || key)
+              if _cell_index[e] = 0 then _cell_index[e] = pid + 1
+              else if _cell_index[e] <> pid + 1 then _cell_index[e] = -1
+              e = registry_key('defu:' || key)
+              if _cell_index[e] = 0 then _cell_index[e] = pid + 1
+              else if _cell_index[e] <> pid + 1 then _cell_index[e] = -1
+            end
           end
         end
         id = <at..u32>(0) row
@@ -6690,7 +6841,7 @@ service: class
       _dag_mod_aliases[m + 1] = aliases; _dag_mod_pins[m + 1] = pins
       _dag_mod_cells[m + 1] = cells; _dag_mod_order[m + 1] = local_order
       _dag_mod_v_start[m + 1] = v_cnt; _dag_mod_v_count[m + 1] = local_count
-      _dag_mod_lp[m + 1] = 0; _dag_mod_arg_rm[m + 1] = 0
+      _dag_mod_lp[m + 1] = 0
 
       call buf_ensure_cap _dag_v_mod, (v_cnt + local_count + 4) * 8
       call buf_ensure_cap _dag_v_pid, (v_cnt + local_count + 4) * 8
@@ -6712,10 +6863,6 @@ service: class
           if op = _op_linkparent then do
             _dag_mod_lp[m + 1] = 1
             if p_idx >= 0 & p_idx < count then <at..u8>(p_idx) proc_has_lp = 1
-          end
-          else if op = 148 then do
-            tok = <at..i64>((w + 2) * 8) cells
-            if tok >= p_locals + globals then _dag_mod_arg_rm[m + 1] = 1
           end
           w = w + ar + 1
         end
@@ -6841,6 +6988,338 @@ service: class
                 end
               end
             end
+          end
+        end
+      end
+    end
+    return
+
+  /** Return 1 iff 0-based vertex v has a unique, unaliased procedure start PC in its module. */
+  is_unaliased_vertex: method = .int
+    arg v = .int
+    vm = .int; vsw = .int; al_ref = reference .binary; al_buf = .binary
+    if v < 0 then return 0
+    vm = <packed..int>(v) _dag_v_mod
+    vsw = <packed..int>(v) _dag_v_sw
+    al_ref = reference _dag_mod_aliases[vm + 1]
+    al_buf = dereference al_ref
+    if vsw < 0 | vsw >= <blen>(al_buf) then return 0
+    if (<at..u8>(vsw) al_buf) <> 0 then return 0
+    return 1
+
+  /** Resolve a procedure constant ID to its unique unaliased 0-based vertex in modules,
+   * or -1 (fail-closed) if external, missing a vertex, same-PC aliased, or symbol-ambiguous. */
+  resolve_defined_vertex: method = .int
+    arg mode_opt_all = .int, m = .int, count = .int, callee_pid = .int, expose pid_to_v = .binary
+    prov = .int; v1 = .int; e = .int; pid1 = .int; sym = .string
+    if callee_pid < 0 | callee_pid >= _next_record then return -1
+    if callee_pid < count then do
+      if mode_opt_all = 0 then do
+        prov = <packed..int>(callee_pid) _definitions
+        if prov > 0 & prov <= count then do
+          v1 = <packed..int>(prov - 1) pid_to_v
+          if v1 > 0 then do
+            if is_unaliased_vertex(v1 - 1) then return v1 - 1
+          end
+          return -1
+        end
+      end
+      if callee_pid + 1 <= _def_module[0] then do
+        if _def_module[callee_pid + 1] > 0 then do
+          v1 = <packed..int>(callee_pid) pid_to_v
+          if v1 > 0 then do
+            if is_unaliased_vertex(v1 - 1) then return v1 - 1
+          end
+          return -1
+        end
+      end
+    end
+    sym = ''
+    if callee_pid + 1 <= _export[0] then sym = _export[callee_pid + 1]
+    if sym == '' & callee_pid + 1 <= _symbol[0] then sym = _symbol[callee_pid + 1]
+    if sym \== '' then do
+      if m >= 0 then do
+        e = lookup_capsule_entry('defm' || m || ':' || sym)
+        if e > 0 & e <= _cell_index[0] then do
+          pid1 = _cell_index[e]
+          if pid1 < 0 then return -1
+          if pid1 > 0 & pid1 <= count then do
+            v1 = <packed..int>(pid1 - 1) pid_to_v
+            if v1 > 0 then do
+              if is_unaliased_vertex(v1 - 1) then return v1 - 1
+            end
+            return -1
+          end
+        end
+      end
+      e = lookup_capsule_entry('defu:' || sym)
+      if e > 0 & e <= _cell_index[0] then do
+        pid1 = _cell_index[e]
+        if pid1 < 0 then return -1
+        if pid1 > 0 & pid1 <= count then do
+          v1 = <packed..int>(pid1 - 1) pid_to_v
+          if v1 > 0 then do
+            if is_unaliased_vertex(v1 - 1) then return v1 - 1
+          end
+          return -1
+        end
+      end
+    end
+    return -1
+
+  /** Return 1 iff an unresolved procedure constant has no bytecode definition in modules and a verified tag-20 C RXPA META_PROVIDER claim. */
+  is_native_provider_pid: method = .int
+    arg callee_pid = .int
+    sym = .string; me = .int; de = .int
+    if callee_pid < 0 then return 0
+    if callee_pid + 1 <= _def_module[0] then do
+      if _def_module[callee_pid + 1] > 0 then return 0
+    end
+    sym = ''
+    if callee_pid + 1 <= _export[0] then sym = _export[callee_pid + 1]
+    if sym == '' & callee_pid + 1 <= _symbol[0] then sym = _symbol[callee_pid + 1]
+    if sym \== '' then do
+      de = lookup_capsule_entry('defu:' || sym)
+      if de > 0 & de <= _cell_index[0] then do
+        if _cell_index[de] <> 0 then return 0
+      end
+      me = lookup_capsule_entry('m:' || sym)
+      if me > 0 & me <= _provider_by_sym[0] then do
+        if _provider_by_sym[me] > 0 then return 1
+      end
+    end
+    return 0
+
+  /** Compute per-procedure argument may-capture facts in O(I + V + E) over the complete call graph,
+   * independent of dag_build_topo's splicing filter. All summaries initialize fail-closed to 1;
+   * unresolved non-tag-20 targets, indirect calls, same-PC aliased entries, and ambiguous definitions
+   * retain may-capture = 1 across both direct and transitive wrapper paths, while proven non-capturing
+   * unique definitions (including closed recursive SCCs) clear to 0.
+   */
+  dag_compute_arg_capture: method = .void
+    arg expose modules = .llrxbin..modules, expose pools = .llrxbin..pools, mode_opt_all = .int, ,
+        count = .int, v_cnt = .int, expose pid_to_v = .binary
+    v_may_cap = .binary; rev_head = .binary; rev_to = .binary; rev_next = .binary; cap_q = .binary
+    alias_stamp = .binary; alias_q = .binary; u_links = .binary
+    al_head = .binary; al_to = .binary; al_next = .binary
+    cells_ref = reference .binary; edge_cells = .binary
+    n = .int; u = .int; m = .int; p_locals = .int; globals = .int; arg_base = .int; sw = .int; ew = .int
+    w = .int; op = .int; ar = .int; fbase = .int; sem = .int; spack = .int; ordinal = .int; rcnt_v = .int
+    c_r = .int; p_r = .int; tok = .int; j = .int; k_e = .int; stamp_v = .int; aq_head = .int; aq_tail = .int
+    ul_cnt = .int; max_alias_reg = .int; passes_arg = .int; callee_pid = .int; w_v = .int
+    rev_cnt = .int; q_head = .int; q_tail = .int; v = .int; ei = .int; caller_u = .int
+    pid = .int; cap_b = .int; cap_e = .int
+
+    n = count + 8; _proc_may_cap = '' as .binary; assembler bresize _proc_may_cap, n
+    do pid = 0 to n - 1
+      <at..u8>(pid) _proc_may_cap = 1
+    end
+    _proc_may_cap_len = count; _has_proc_may_cap = 1
+    if v_cnt > 0 then do
+      n = v_cnt + 4; assembler bresize v_may_cap, n
+      n = (v_cnt + 4) * 8
+      assembler bresize rev_head, n; assembler bresize cap_q, n
+      do u = 0 to v_cnt - 1
+        <packed..int>(u) rev_head = -1
+      end
+      rev_cnt = 0; q_head = 0; q_tail = 0
+
+      do u = 0 to v_cnt - 1
+        if \is_unaliased_vertex(u) then do
+          <at..u8>(u) v_may_cap = 1
+          <packed..int>(q_tail) cap_q = u; q_tail = q_tail + 1
+          iterate
+        end
+        m = <packed..int>(u) _dag_v_mod
+        p_locals = <packed..int>(u) _dag_v_locals
+        globals = modules.headerfield(m, 1)
+        arg_base = p_locals + globals
+        sw = <packed..int>(u) _dag_v_sw; ew = <packed..int>(u) _dag_v_ew
+        cells_ref = reference _dag_mod_cells[m + 1]
+        edge_cells = dereference cells_ref
+        stamp_v = u + 1; aq_head = 0; aq_tail = 0; ul_cnt = 0; max_alias_reg = -1
+
+        if p_locals > 0 then do
+          call buf_ensure_cap alias_stamp, (p_locals + 4) * 8
+          w = sw
+          do while w < ew
+            op = <at..u32>(w * 8) edge_cells; ar = <at..u32>(w * 8 + 4) edge_cells
+            if w + ar >= ew then leave
+            fbase = op * 20
+            sem = <packed..int>(fbase + 4) _opfacts
+            spack = <packed..int>(fbase + 15) _opfacts
+            if op = 296 | op = 297 | op = _op_linkparent then do
+              c_r = <at..i64>((w + 1) * 8) edge_cells
+              if c_r >= 0 & c_r < p_locals then do
+                if (<packed..int>(c_r) alias_stamp) <> stamp_v then do
+                  <packed..int>(c_r) alias_stamp = stamp_v
+                  if c_r > max_alias_reg then max_alias_reg = c_r
+                  call buf_ensure_cap alias_q, (aq_tail + 4) * 8
+                  <packed..int>(aq_tail) alias_q = c_r; aq_tail = aq_tail + 1
+                end
+              end
+            end
+            else if ((sem <and> 16) <> 0 | op = 4) & ar >= 2 & (spack <and> 15) = 2 & ((spack <shr> 4) <and> 15) = 2 then do
+              c_r = <at..i64>((w + 1) * 8) edge_cells
+              p_r = <at..i64>((w + 2) * 8) edge_cells
+              if c_r >= 0 & c_r < p_locals then do
+                if p_r >= arg_base then do
+                  if (<packed..int>(c_r) alias_stamp) <> stamp_v then do
+                    <packed..int>(c_r) alias_stamp = stamp_v
+                    if c_r > max_alias_reg then max_alias_reg = c_r
+                    call buf_ensure_cap alias_q, (aq_tail + 4) * 8
+                    <packed..int>(aq_tail) alias_q = c_r; aq_tail = aq_tail + 1
+                  end
+                end
+                else if p_r >= 0 & p_r < p_locals & p_r <> c_r then do
+                  call buf_ensure_cap u_links, (ul_cnt * 2 + 4) * 8
+                  <packed..int>(ul_cnt * 2) u_links = p_r
+                  <packed..int>(ul_cnt * 2 + 1) u_links = c_r
+                  ul_cnt = ul_cnt + 1
+                end
+              end
+            end
+            w = w + ar + 1
+          end
+
+          if aq_tail > 0 & ul_cnt > 0 then do
+            call buf_ensure_cap al_head, (p_locals + 4) * 8
+            call buf_ensure_cap al_to, (ul_cnt + 4) * 8
+            call buf_ensure_cap al_next, (ul_cnt + 4) * 8
+            do k_e = 0 to aq_tail - 1
+              <packed..int>(<packed..int>(k_e) alias_q) al_head = -1
+            end
+            do k_e = 0 to ul_cnt - 1
+              <packed..int>(<packed..int>(k_e * 2) u_links) al_head = -1
+              <packed..int>(<packed..int>(k_e * 2 + 1) u_links) al_head = -1
+            end
+            do k_e = 0 to ul_cnt - 1
+              p_r = <packed..int>(k_e * 2) u_links
+              c_r = <packed..int>(k_e * 2 + 1) u_links
+              <packed..int>(k_e) al_to = c_r
+              <packed..int>(k_e) al_next = <packed..int>(p_r) al_head
+              <packed..int>(p_r) al_head = k_e
+            end
+            do while aq_head < aq_tail
+              p_r = <packed..int>(aq_head) alias_q; aq_head = aq_head + 1
+              ei = <packed..int>(p_r) al_head
+              do while ei >= 0
+                c_r = <packed..int>(ei) al_to
+                if (<packed..int>(c_r) alias_stamp) <> stamp_v then do
+                  <packed..int>(c_r) alias_stamp = stamp_v
+                  if c_r > max_alias_reg then max_alias_reg = c_r
+                  call buf_ensure_cap alias_q, (aq_tail + 4) * 8
+                  <packed..int>(aq_tail) alias_q = c_r; aq_tail = aq_tail + 1
+                end
+                ei = <packed..int>(ei) al_next
+              end
+            end
+          end
+        end
+
+        w = sw
+        do while w < ew
+          op = <at..u32>(w * 8) edge_cells; ar = <at..u32>(w * 8 + 4) edge_cells
+          if w + ar >= ew then leave
+          fbase = op * 20
+          sem = <packed..int>(fbase + 4) _opfacts
+          ordinal = <at..u8>(op) _window_operand
+          if (sem <and> 64) <> 0 then do
+            tok = <at..i64>((w + 2) * 8) edge_cells
+            if tok >= arg_base then passes_arg = 1
+            else if tok >= 0 & tok < p_locals then passes_arg = ((<packed..int>(tok) alias_stamp) = stamp_v)
+            else passes_arg = 0
+            if passes_arg <> 0 & (<at..u8>(u) v_may_cap) = 0 then do
+              <at..u8>(u) v_may_cap = 1
+              <packed..int>(q_tail) cap_q = u; q_tail = q_tail + 1
+            end
+          end
+          else if (sem <and> 6) <> 0 | ordinal > 0 then do
+            passes_arg = 0
+            if ordinal > 0 then do
+              rcnt_v = <at..i64>((w + ordinal) * 8) edge_cells
+              if rcnt_v < 0 | rcnt_v >= p_locals | max_alias_reg > rcnt_v then passes_arg = 1
+            end
+            else if op >= 256 & op <= 259 then do
+              do j = 2 to ar - 1
+                tok = <at..i64>((w + j + 1) * 8) edge_cells
+                if tok >= arg_base then passes_arg = 1
+                else if tok >= 0 & tok < p_locals then do
+                  if (<packed..int>(tok) alias_stamp) = stamp_v then passes_arg = 1
+                end
+              end
+            end
+            else if op <> 39 & op <> 40 then passes_arg = 1
+
+            if passes_arg <> 0 then do
+              if op = 41 | (op >= 256 & op <= 259) then do
+                callee_pid = <at..i64>((w + 2) * 8) edge_cells
+                w_v = resolve_defined_vertex(mode_opt_all, m, count, callee_pid, pid_to_v)
+                if w_v >= 0 then do
+                  if w_v <> u then do
+                    call buf_ensure_cap rev_to, (rev_cnt + 8) * 8
+                    call buf_ensure_cap rev_next, (rev_cnt + 8) * 8
+                    <packed..int>(rev_cnt) rev_to = u
+                    <packed..int>(rev_cnt) rev_next = <packed..int>(w_v) rev_head
+                    <packed..int>(w_v) rev_head = rev_cnt
+                    rev_cnt = rev_cnt + 1
+                  end
+                end
+                else if \is_native_provider_pid(callee_pid) then do
+                  if (<at..u8>(u) v_may_cap) = 0 then do
+                    <at..u8>(u) v_may_cap = 1
+                    <packed..int>(q_tail) cap_q = u; q_tail = q_tail + 1
+                  end
+                end
+              end
+              else if (<at..u8>(u) v_may_cap) = 0 then do
+                <at..u8>(u) v_may_cap = 1
+                <packed..int>(q_tail) cap_q = u; q_tail = q_tail + 1
+              end
+            end
+          end
+          w = w + ar + 1
+        end
+      end
+
+      do while q_head < q_tail
+        v = <packed..int>(q_head) cap_q; q_head = q_head + 1
+        ei = <packed..int>(v) rev_head
+        do while ei >= 0
+          caller_u = <packed..int>(ei) rev_to
+          if (<at..u8>(caller_u) v_may_cap) = 0 then do
+            <at..u8>(caller_u) v_may_cap = 1
+            <packed..int>(q_tail) cap_q = caller_u; q_tail = q_tail + 1
+          end
+          ei = <packed..int>(ei) rev_next
+        end
+      end
+    end
+
+    do pid = 0 to count - 1
+      if pools.kind(0, pid) = 4 then do
+        if _def_module[pid + 1] > 0 then do
+          w_v = resolve_defined_vertex(mode_opt_all, _def_module[pid + 1] - 1, count, pid, pid_to_v)
+          if w_v >= 0 & v_cnt > 0 then do
+            if (<at..u8>(w_v) v_may_cap) = 0 then <at..u8>(pid) _proc_may_cap = 0
+          end
+        end
+        else do
+          m = _imp_module[pid + 1] - 1
+          w_v = resolve_defined_vertex(mode_opt_all, m, count, pid, pid_to_v)
+          if w_v >= 0 & v_cnt > 0 then do
+            if (<at..u8>(w_v) v_may_cap) = 0 then <at..u8>(pid) _proc_may_cap = 0
+          end
+          else if is_native_provider_pid(pid) then <at..u8>(pid) _proc_may_cap = 0
+        end
+        if _def_module[pid + 1] > 0 & pid + 1 <= _export[0] then do
+          if _export[pid + 1] \== '' then do
+            cap_b = <at..u8>(pid) _proc_may_cap
+            cap_e = registry_key('cap:' || _export[pid + 1])
+            if cap_e <= _cell_index[0] then do
+              if _cell_index[cap_e] = 2 then cap_b = 1
+            end
+            _cell_index[cap_e] = 1 + cap_b
           end
         end
       end
@@ -7498,7 +7977,7 @@ service: class
     end
 
     out_cells = '' as .binary; out_iwords = '' as .binary; out_insns = 0; proc_chg = acc_sites
-    final_locals = optimize_proc_cells(s_cells, s_insns, s_iwords, p_locals, cur_locals, globals, level, (caller_pin_p = 0), caller_pin_p, _dag_mod_lp[m + 1], _dag_mod_arg_rm[m + 1], 1, pools, out_cells, out_iwords, out_insns, cl_ticks, st_demoted, st_folded, st_forwarded, st_dead, st_borrow, proc_chg)
+    final_locals = optimize_proc_cells(s_cells, s_insns, s_iwords, p_locals, cur_locals, globals, level, (caller_pin_p = 0), caller_pin_p, _dag_mod_lp[m + 1], 1, pools, out_cells, out_iwords, out_insns, cl_ticks, st_demoted, st_folded, st_forwarded, st_dead, st_borrow, proc_chg)
     out_work = out_work + sp_ticks + cl_ticks + 1
     out_changes = out_changes + proc_chg
 
@@ -7889,6 +8368,7 @@ service: class
     arg expose pools = .llrxbin..pools, m = .int, symbol = .string
     key = .string; entry = .int; name = .binary; n = .int; size = .int; off = .int
     proc = .binary; exp = .binary; id = .int; me = .int; mp = .int; prov_row = .binary; func_row = .binary
+    cap_e = .int; cap_bit = .int
     key = 'p' || m || ':' || symbol; entry = registry_key(key)
     if _cell_index[entry] > 0 then return _cell_index[entry]-1
     name = symbol as .binary; n = <blen>(name); size = 24+n
@@ -7908,6 +8388,21 @@ service: class
     _def_module[id + 1] = 0
     _mod_meta_dirty[m + 1] = 1
     me = lookup_capsule_entry('m:' || symbol)
+    cap_bit = 1
+    cap_e = lookup_capsule_entry('cap:' || symbol)
+    if cap_e > 0 & cap_e <= _cell_index[0] then do
+      if _cell_index[cap_e] > 0 then cap_bit = _cell_index[cap_e] - 1
+    end
+    else if is_native_provider_pid(id) then cap_bit = 0
+    cap_e = lookup_capsule_entry('defu:' || symbol)
+    if cap_e > 0 & cap_e <= _cell_index[0] then do
+      if _cell_index[cap_e] < 0 then cap_bit = 1
+    end
+    if _has_proc_may_cap <> 0 then do
+      call buf_ensure_cap _proc_may_cap, id + 8
+      <at..u8>(id) _proc_may_cap = cap_bit
+      if id + 1 > _proc_may_cap_len then _proc_may_cap_len = id + 1
+    end
     if me > 0 & me <= _provider_by_sym[0] then do
       if _provider_by_sym[me] > 0 then do
         mp = registry_key('mp' || m || ':' || symbol)
@@ -8352,7 +8847,7 @@ service: class
     arg image = .binary, max_growth = 160
     decoded_image = .llrxbin..image(); module_table = .llrxbin..modules
     pools = .llrxbin..pools; graph = .llrxbin..graph
-    _cell_mode = 0
+    _cell_mode = 0; _has_proc_may_cap = 0; _proc_may_cap_len = 0
     if \decoded_image.decode(image) then do
       /* Preserve the public distinction between short files, bad magic and
        * unsupported layouts when the codec rejects the outer header. */
