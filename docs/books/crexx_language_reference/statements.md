@@ -752,11 +752,18 @@ partial: optimized-away or folded values may have no trace event, and some
 compound-variable details such as final resolved-name reporting remain a
 compiler/ runtime coverage task.
 
-TRACE reports the executable program after optimisation. Folding, fusion,
-inlining, elimination and code motion or loop hoisting can therefore change,
-remove or relocate trace events. This does not affect ordinary program
-semantics, and retained events must still read the correct available value, but
-optimised trace output is not required to match the unoptimised event stream.
+`TRACE` reports the program after optimisation. Adding a `TRACE` instruction
+must not change how the compiler or assembler optimises ordinary program code.
+Neither stage may keep a value alive or add a copy solely to display it.
+The program still evaluates `TRACE VALUE` expressions, applies trace settings
+and writes trace output as requested.
+
+Folding, fusion, inlining, elimination and code motion such as loop hoisting
+can change, remove or relocate trace events. For example, if the compiler
+folds `2 + 3` to `5`, the trace may show the result without showing the
+addition. Each retained event must report the correct value, and events at
+the same point keep their order.
+
 For the closest correspondence to authored execution, use
 `crexx --nooptimise`, or disable both stages explicitly with `rxc -n` and
 `rxas -n`. The beta coverage limits above still apply.
