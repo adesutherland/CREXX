@@ -1,0 +1,67 @@
+name: Verify compiler exits on Windows
+
+on:
+  push:
+    branches: [develop]
+    paths: [.github/workflows/recheck-windows.yml]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  verify:
+    name: ${{ matrix.platform }}
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-msvc
+            cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+          - platform: windows-mingw
+            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 2a7f5673e158626baf93c579bf097261aad76ac7
+          persist-credentials: false
+      - uses: ./.github/actions/packages
+      - uses: ./.github/actions/load-sdk
+        with:
+          platform: ${{ matrix.platform }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.platform == 'windows-msvc'
+        with:
+          arch: x64
+          toolset: '14.44'
+      - name: Configure Debug and show the four generated compile commands
+        run: |
+          git rev-parse HEAD
+          git ls-files --eol compiler/exits/sort/test_sort.crexx compiler/exits/sortx/test_sortx.crexx
+          cmake -S . -B qa -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ matrix.cmake }}
+          ninja -C qa -t commands -s compiler/exits/sort/test_sort_noopt.rxbin compiler/exits/sort/test_sort_opt.rxbin compiler/exits/sortx/test_sortx_noopt.rxbin compiler/exits/sortx/test_sortx_opt.rxbin
+          cmake -E copy_directory sdk/bin qa/bin
+      - name: Compile and assemble SORT with the packaged dispatcher and exit bundle
+        working-directory: qa/compiler/exits/sort
+        env:
+          RXCP_EXIT_MODULE: rxcexits
+        run: |
+          ../../../bin/rxc.exe -i ../../../bin -n -o test_sort_noopt ../../../../compiler/exits/sort/test_sort.crexx
+          ../../../bin/rxas.exe -n -o test_sort_noopt test_sort_noopt
+          ../../../bin/rxc.exe -i ../../../bin -o test_sort_opt ../../../../compiler/exits/sort/test_sort.crexx
+          ../../../bin/rxas.exe -o test_sort_opt test_sort_opt
+      - name: Compile and assemble SORTX with the packaged dispatcher and exit bundle
+        working-directory: qa/compiler/exits/sortx
+        env:
+          RXCP_EXIT_MODULE: rxcexits
+        run: |
+          ../../../bin/rxc.exe -i ../../../bin -n -o test_sortx_noopt ../../../../compiler/exits/sortx/test_sortx.crexx
+          ../../../bin/rxas.exe -n -o test_sortx_noopt test_sortx_noopt
+          ../../../bin/rxc.exe -i ../../../bin -o test_sortx_opt ../../../../compiler/exits/sortx/test_sortx.crexx
+          ../../../bin/rxas.exe -o test_sortx_opt test_sortx_opt
+      - name: Run the registered tests and show all sorted rows
+        run: ctest --test-dir qa/compiler/exits -V --no-tests=error -R '^test_sortx?_(noopt|opt)$'
