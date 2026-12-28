@@ -333,13 +333,39 @@ main: procedure = .int
   ai = 1
   do while ai <= argv[0]
     a = argv[ai]
-    if a == '--endian=be' then be = 1
+    if a == '-h' | a == '--help' then do
+      say 'cREXX rxnano-pack: RXBIN 008 (.rxbin) -> XIP .rxnbin (RXNL/RXNB) pre-packer'
+      say 'Usage: rxnano-pack [options] <in.rxbin> [-o <out.rxnbin> | <out.rxnbin>]'
+      say '  -h, --help             Print this help message'
+      say '  -o <file>              Output .rxnbin (or C header with --c-array) path'
+      say '  --endian=le|be         Target byte order: le (RXNL, default) or be (RXNB)'
+      say '  --keep-lines           Retain compact (uint16_t pc, uint16_t line) table'
+      say '  --c-array <symbol>     Emit an 8-byte-aligned C const unsigned char[] header'
+      return 0
+    end
+    else if a == '--endian=be' then be = 1
     else if a == '--endian=le' then be = 0
+    else if a == '--endian' then do
+      ai = ai + 1
+      if ai > argv[0] then do; say 'rxnano-pack: missing le|be after --endian'; return 2; end
+      if argv[ai] == 'be' then be = 1
+      else if argv[ai] == 'le' then be = 0
+      else do; say 'rxnano-pack: --endian must be le or be'; return 2; end
+    end
     else if a == '--keep-lines' then keep_lines = 1
+    else if a == '-o' then do
+      ai = ai + 1
+      if ai > argv[0] then do; say 'rxnano-pack: missing output path after -o'; return 2; end
+      out_path = argv[ai]
+    end
     else if a == '--c-array' then do
       ai = ai + 1
       if ai > argv[0] then do; say 'rxnano-pack: missing symbol after --c-array'; return 2; end
       c_sym = argv[ai]
+    end
+    else if substr(a, 1, 1) == '-' then do
+      say 'rxnano-pack: unknown option:' a '(try rxnano-pack --help)'
+      return 2
     end
     else if in_path == '' then in_path = a
     else if out_path == '' then out_path = a
@@ -351,7 +377,7 @@ main: procedure = .int
   end
 
   if in_path == '' | out_path == '' then do
-    say 'usage: rxnano-pack [--endian=le|be] [--keep-lines] [--c-array <sym>] <in.rxbin> <out.rxnbin>'
+    say 'usage: rxnano-pack [--endian=le|be] [--keep-lines] [--c-array <sym>] [-o <out>] <in.rxbin> [<out.rxnbin>]'
     return 2
   end
 

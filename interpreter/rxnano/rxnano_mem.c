@@ -375,10 +375,10 @@ nano_frame *nano_frame_push(rxnano_vm *vm, rxnano_module *mod, uint32_t proc_idx
         f->num_ctx = f->parent->num_ctx;
         f->is_interrupt = f->parent->is_interrupt;
     } else {
-        f->num_ctx.digits = 9;
+        f->num_ctx.digits = 18;
         f->num_ctx.fuzz = 0;
         f->num_ctx.form = NANO_NUM_FORM_SCI;
-        f->num_ctx.casetype = NANO_NUM_CASE_UPPER;
+        f->num_ctx.casetype = NANO_NUM_CASE_LOWER;
         f->num_ctx.standard = NANO_NUM_STD_COMMON;
     }
 

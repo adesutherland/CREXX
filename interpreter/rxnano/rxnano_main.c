@@ -3,7 +3,8 @@
  *
  * Hosted CLI front-end for rxnano.
  * Wires POSIX/C stdio VFS, wall/monotonic clock, getenv, and optional Layer-2
- * dlopen .rxplugin discovery onto the freestanding rxnano_lib core.
+ * dlopen .rxplugin discovery onto the freestanding rxnano_lib core, with CLI
+ * options coherent with rxvm / rxlean plus friendly embedded-arena controls.
  */
 
 #include <stdio.h>
@@ -17,8 +18,21 @@
 #include <fcntl.h>
 #include <unistd.h>
 #endif
+#if defined(__has_include)
+#if __has_include("crexx_version.h")
+#include "crexx_version.h"
+#endif
+#endif
 #include "rxnano.h"
 #include "rxnano_internal.h"
+
+#ifndef CREXX_VERSION
+#define CREXX_VERSION "1.0.0"
+#endif
+
+#define RXNANO_CLI_MAX_DIRS    32u
+#define RXNANO_CLI_MAX_MODULES 64u
+#define RXNANO_CLI_MAX_PLUGINS 32u
 
 typedef struct rxnano_cli_ctx {
     int                  fixed_arena;
@@ -220,24 +234,30 @@ static void close_file_ro(mapped_file *mf) {
 }
 
 static int try_open_module(const char *arg, const char *exe_dir,
-                           const char *const *lib_dirs, size_t num_lib_dirs,
+                           char *const *lib_dirs, size_t num_lib_dirs,
                            mapped_file *out) {
+#ifdef RXNANO_XIP_ONLY
+    static const char * const EXTS[] = { "", ".rxnbin" };
+    const size_t num_exts = 2u;
+#else
     static const char * const EXTS[] = { "", ".rxnbin", ".rxbin" };
+    const size_t num_exts = 3u;
+#endif
     char cand[1024];
     size_t e, d;
 
-    for (e = 0u; e < 3u; e++) {
+    for (e = 0u; e < num_exts; e++) {
         snprintf(cand, sizeof(cand), "%s%s", arg, EXTS[e]);
         if (open_file_ro(cand, out)) return 1;
     }
     for (d = 0u; d < num_lib_dirs; d++) {
-        for (e = 0u; e < 3u; e++) {
+        for (e = 0u; e < num_exts; e++) {
             snprintf(cand, sizeof(cand), "%s/%s%s", lib_dirs[d], arg, EXTS[e]);
             if (open_file_ro(cand, out)) return 1;
         }
     }
     if (exe_dir && exe_dir[0]) {
-        for (e = 0u; e < 3u; e++) {
+        for (e = 0u; e < num_exts; e++) {
             snprintf(cand, sizeof(cand), "%s/%s%s", exe_dir, arg, EXTS[e]);
             if (open_file_ro(cand, out)) return 1;
         }
@@ -245,48 +265,178 @@ static int try_open_module(const char *arg, const char *exe_dir,
     return 0;
 }
 
-static void extract_dirname(const char *argv0, char *out, size_t cap) {
-    const char *slash1 = strrchr(argv0, '/');
-    const char *slash2 = strrchr(argv0, '\\');
+static void extract_dirname(const char *path, char *out, size_t cap) {
+    const char *slash1 = path ? strrchr(path, '/') : NULL;
+    const char *slash2 = path ? strrchr(path, '\\') : NULL;
     const char *slash = (!slash1) ? slash2 : ((!slash2 || slash1 > slash2) ? slash1 : slash2);
     size_t len;
     if (!slash) { out[0] = '\0'; return; }
-    len = (size_t)(slash - argv0);
+    len = (size_t)(slash - path);
     if (len >= cap) len = cap - 1u;
-    memcpy(out, argv0, len);
+    memcpy(out, path, len);
     out[len] = '\0';
 }
 
-static void print_usage(void) {
-    printf("cREXX rxnano Ultra-Compact Freestanding/XIP Interpreter\n"
-           "Usage: rxnano [options] <module>... [-a <args>...]\n"
-           "  -v, --version            Print profile and capability bands\n"
-           "  -h, --help               Print this help\n"
-           "  -n, --no-autoload        Do not autoload standard library.rxnbin/rxbin\n"
-           "  -l <dir>                 Add module/plugin search directory\n"
-           "  --provider-path <dir>    Add dynamic .rxplugin search directory\n"
-           "  --keep-lines             Retain compact source line table from RXD8\n"
-           "  --arena-kb <KB>          Initial fixed arena size in KiB (default 256)\n"
-           "  --fixed-arena            Strict zero-malloc arena (no overflow slabs)\n"
-           "  --mem-stats              Report arena stack peak & live heap on stderr\n"
-           "  -a                       Pass remaining arguments to Rexx main()\n");
+static char *dup_cstr_range(const char *s, size_t len) {
+    char *p = (char *)malloc(len + 1u);
+    if (!p) return NULL;
+    if (len) memcpy(p, s, len);
+    p[len] = '\0';
+    return p;
 }
+
+/* Split ';'-separated directory lists (matching rxvm --provider-path / -l) */
+static int add_dir_list(rxnano_cli_ctx *cli, char **dirs, size_t *io_num,
+                        const char *list_str, int add_to_lib_dirs) {
+    const char *p = list_str;
+    if (!p || !*p) return 0;
+    while (*p) {
+        const char *semi = strchr(p, ';');
+        size_t len = semi ? (size_t)(semi - p) : strlen(p);
+        if (len > 0u) {
+            char *dcopy = dup_cstr_range(p, len);
+            if (!dcopy) return -1;
+#ifdef RXNANO_ENABLE_DLOPEN
+            rxnano_dlopen_add_dir(&cli->dl_state, dcopy);
+#else
+            (void)cli;
+#endif
+            if (add_to_lib_dirs) {
+                if (*io_num >= RXNANO_CLI_MAX_DIRS) { free(dcopy); return -1; }
+                dirs[(*io_num)++] = dcopy;
+            } else {
+                if (*io_num >= RXNANO_CLI_MAX_DIRS) { free(dcopy); return 0; }
+                dirs[(*io_num)++] = dcopy;
+            }
+        }
+        if (!semi) break;
+        p = semi + 1;
+    }
+    return 0;
+}
+
+/* Parse human-friendly byte size ("32K", "32KB", "1M", "1MB", "24576B", or default_unit_mul) */
+static int parse_arena_bytes(const char *s, size_t default_mul, size_t *out_bytes) {
+    char *endp = NULL;
+    unsigned long val;
+    size_t mul = default_mul;
+    if (!s || !*s || s[0] == '-') return 0;
+    val = strtoul(s, &endp, 10);
+    if (endp == s || val == 0ul) return 0;
+    if (*endp) {
+        if (*endp == 'k' || *endp == 'K') {
+            mul = 1024u;
+            endp++;
+            if (*endp == 'b' || *endp == 'B' || *endp == 'i') {
+                endp++;
+                if (*endp == 'b' || *endp == 'B') endp++;
+            }
+        } else if (*endp == 'm' || *endp == 'M') {
+            mul = 1024u * 1024u;
+            endp++;
+            if (*endp == 'b' || *endp == 'B' || *endp == 'i') {
+                endp++;
+                if (*endp == 'b' || *endp == 'B') endp++;
+            }
+        } else if (*endp == 'b' || *endp == 'B') {
+            mul = 1u;
+            endp++;
+        }
+        if (*endp != '\0') return 0;
+    }
+    if ((size_t)val > ((size_t)-1) / mul) return 0;
+    *out_bytes = (size_t)val * mul;
+    if (*out_bytes < 2048u) return 0;
+    return 1;
+}
+
+static void print_license(void) {
+    printf("cREXX License (MIT)\n"
+           "Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, Rene Jansen\n"
+           "Permission is hereby granted, free of charge, to any person obtaining a copy\n"
+           "of this software and associated documentation files (the \"Software\"), to deal\n"
+           "in the Software without restriction, including without limitation the rights\n"
+           "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n"
+           "copies of the Software, subject to the MIT license conditions.\n");
+}
+
+static void print_usage(void) {
+    printf("cREXX rxnano Ultra-Compact Freestanding/XIP Interpreter (%s)\n"
+           "Usage   : rxnano [options] <module>... [-a <args>...]\n"
+           "\n"
+           "Standard VM Options (compatible with rxvm / rxlean):\n"
+           "  -h, --help                Print this help message\n"
+           "  -v, --version             Print version, profile, and capability summary\n"
+           "  -c, --license             Print Copyright & MIT License details\n"
+           "  --autoload                Autoload standard library.rxnbin/.rxbin (default)\n"
+           "  -n, --no-autoload         Do not autoload standard library\n"
+           "  -l <dirs>                 Add ';'-separated module/plugin search directories\n"
+           "  --provider-path <dirs>    Add ';'-separated RXPA .rxplugin search directories\n"
+           "  -p, --plugin <plugin>     Explicitly load an RXPA .rxplugin library\n"
+           "  -a, --                    Pass all remaining arguments to Rexx main()\n"
+           "\n"
+           "rxnano Memory & Diagnostics Options:\n"
+           "  -A, --arena <size>        Initial arena size, e.g. 32K, 512K, 2M (default 256K)\n"
+           "  --arena-kb <KB>           Initial arena size in KiB (alias for --arena <KB>K)\n"
+           "  --fixed-arena             Strict zero-malloc ceiling (disable overflow slabs)\n"
+           "  --keep-lines              Retain compact source line table when loading .rxbin\n"
+           "  -m, --mem-stats           Print peak stack, heap, and combined SRAM on stderr\n"
+           "\n"
+           "Examples:\n"
+           "  rxnano app.rxbin -a arg1 arg2\n"
+           "  rxnano --fixed-arena --arena 32K --mem-stats -n app_linked.rxnbin\n",
+           CREXX_VERSION);
+}
+
+#ifdef RXNANO_ENABLE_DLOPEN
+static int load_explicit_plugin(rxnano_cli_ctx *cli, rxnano_vm *vm,
+                                char *const *lib_dirs, size_t num_lib_dirs,
+                                const char *exe_dir, const char *spec) {
+    char cand[1024];
+    int has_ext = 0;
+    size_t slen = strlen(spec), d;
+    if (slen > 9u && strcmp(spec + slen - 9u, ".rxplugin") == 0) has_ext = 1;
+
+    snprintf(cand, sizeof(cand), "%s%s", spec, has_ext ? "" : ".rxplugin");
+    if (rxnano_dlopen_load_file(&cli->dl_state, vm, cand) == RXNANO_OK) return 1;
+
+    if (!strchr(spec, '/') && !strchr(spec, '\\')) {
+        for (d = 0u; d < num_lib_dirs; d++) {
+            snprintf(cand, sizeof(cand), "%s/%s%s", lib_dirs[d], spec, has_ext ? "" : ".rxplugin");
+            if (rxnano_dlopen_load_file(&cli->dl_state, vm, cand) == RXNANO_OK) return 1;
+            snprintf(cand, sizeof(cand), "%s/rx%s%s", lib_dirs[d], spec, has_ext ? "" : ".rxplugin");
+            if (rxnano_dlopen_load_file(&cli->dl_state, vm, cand) == RXNANO_OK) return 1;
+        }
+        if (exe_dir && exe_dir[0]) {
+            snprintf(cand, sizeof(cand), "%s/%s%s", exe_dir, spec, has_ext ? "" : ".rxplugin");
+            if (rxnano_dlopen_load_file(&cli->dl_state, vm, cand) == RXNANO_OK) return 1;
+            snprintf(cand, sizeof(cand), "%s/rx%s%s", exe_dir, spec, has_ext ? "" : ".rxplugin");
+            if (rxnano_dlopen_load_file(&cli->dl_state, vm, cand) == RXNANO_OK) return 1;
+        }
+    }
+    return 0;
+}
+#endif
 
 int main(int argc, char **argv) {
     rxnano_cli_ctx cli;
     rxnano_host_ops ops;
     char exe_dir[512];
-    const char *lib_dirs[8];
+    char *owned_dirs[RXNANO_CLI_MAX_DIRS];
+    size_t num_owned_dirs = 0u;
+    char *lib_dirs[RXNANO_CLI_MAX_DIRS];
     size_t num_lib_dirs = 0u;
-    const char *mod_args[32];
+    const char *mod_args[RXNANO_CLI_MAX_MODULES];
     size_t num_mod_args = 0u;
+    const char *plugin_args[RXNANO_CLI_MAX_PLUGINS];
+    size_t num_plugin_args = 0u;
     int rexx_argc = 0;
     const char *const *rexx_argv = NULL;
     int autoload = 1, keep_lines = 0, mem_stats = 0;
-    size_t arena_kb = 256u;
+    size_t arena_bytes = 256u * 1024u;
     unsigned char *arena_buf = NULL;
     rxnano_vm *vm = NULL;
-    mapped_file mapped[34];
+    mapped_file mapped[RXNANO_CLI_MAX_MODULES + 2u];
     size_t num_mapped = 0u, m;
     int i, rc, exit_rc = 0;
 
@@ -295,10 +445,6 @@ int main(int argc, char **argv) {
     rxnano_dlopen_init(&cli.dl_state);
 #endif
     extract_dirname(argc > 0 ? argv[0] : "", exe_dir, sizeof(exe_dir));
-#ifdef RXNANO_ENABLE_DLOPEN
-    if (exe_dir[0]) rxnano_dlopen_add_dir(&cli.dl_state, exe_dir);
-    rxnano_dlopen_add_dir(&cli.dl_state, ".");
-#endif
 
     memset(&ops, 0, sizeof(ops));
     ops.user_data  = &cli;
@@ -319,66 +465,196 @@ int main(int argc, char **argv) {
 
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
-        if (strcmp(a, "-a") == 0) {
+        if (strcmp(a, "-a") == 0 || strcmp(a, "--") == 0) {
             rexx_argc = argc - (i + 1);
             rexx_argv = (const char *const *)(argv + i + 1);
             break;
         }
         if (strcmp(a, "-v") == 0 || strcmp(a, "--version") == 0) {
-            printf("cREXX VM Profile : %s (sizeof(nano_value)=%lu B)\n"
+            printf("cREXX Version    : %s\n"
+                   "VM Profile       : %s (sizeof(nano_value)=%lu B)\n"
+                   "Loader Modes     : %s\n"
+                   "Dynamic Plugins  : %s\n"
                    "Capabilities     : CORE DECIMAL FS_IO CLOCK\n"
                    "Absent           : NET_TLS CONCURRENCY REFLECTION\n"
                    "Decimal Backend  : nano_dec (inline u64 + base-10^4)\n",
-                   RXNANO_PROFILE_NAME, (unsigned long)sizeof(nano_value));
-            return 0;
+                   CREXX_VERSION,
+                   RXNANO_PROFILE_NAME, (unsigned long)sizeof(nano_value),
+#ifdef RXNANO_XIP_ONLY
+                   "XIP .rxnbin only (RXNANO_XIP_ONLY)",
+#else
+                   "XIP .rxnbin + streaming RXBIN 008 (.rxbin)",
+#endif
+#ifdef RXNANO_ENABLE_DLOPEN
+                   "dlopen (.rxplugin) + static RXPA"
+#elif defined(RXNANO_NO_LEGACY_RXPA)
+                   "direct rxnano_native_fn only (zero-global mode)"
+#else
+                   "static RXPA only"
+#endif
+            );
+            exit_rc = 0;
+            goto cleanup_args;
         }
         if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
             print_usage();
-            return 0;
+            exit_rc = 0;
+            goto cleanup_args;
         }
-        if (strcmp(a, "-n") == 0 || strcmp(a, "--no-autoload") == 0) {
+        if (strcmp(a, "-c") == 0 || strcmp(a, "--license") == 0 || strcmp(a, "--copyright") == 0) {
+            print_license();
+            exit_rc = 0;
+            goto cleanup_args;
+        }
+        if (strcmp(a, "--autoload") == 0) {
+            autoload = 1;
+        } else if (strcmp(a, "-n") == 0 || strcmp(a, "--no-autoload") == 0) {
             autoload = 0;
+        } else if (strcmp(a, "--no-jit") == 0) {
+            /* Compatibility no-op matching rxvm --no-jit */
+        } else if (strcmp(a, "--jit") == 0) {
+            fprintf(stderr, "ERROR: rxnano does not include a JIT compiler - try \"rxnano -h\"\n");
+            exit_rc = 2;
+            goto cleanup_args;
         } else if (strcmp(a, "--keep-lines") == 0) {
             keep_lines = 1;
         } else if (strcmp(a, "--fixed-arena") == 0) {
             cli.fixed_arena = 1;
-        } else if (strcmp(a, "--mem-stats") == 0) {
+        } else if (strcmp(a, "-m") == 0 || strcmp(a, "--mem-stats") == 0) {
             mem_stats = 1;
-        } else if (strcmp(a, "--arena-kb") == 0 && i + 1 < argc) {
-            long kb = atol(argv[++i]);
-            if (kb >= 1) arena_kb = (size_t)kb;
-        } else if ((strcmp(a, "-l") == 0 || strcmp(a, "--provider-path") == 0) && i + 1 < argc) {
-            const char *dir = argv[++i];
-            if (num_lib_dirs < 8u) lib_dirs[num_lib_dirs++] = dir;
+        } else if (strcmp(a, "-A") == 0 || strcmp(a, "--arena") == 0) {
+            if (i + 1 >= argc || !parse_arena_bytes(argv[++i], 1u, &arena_bytes)) {
+                fprintf(stderr, "ERROR: --arena requires a valid size >= 2K (e.g. 32K, 1M) - try \"rxnano -h\"\n");
+                exit_rc = 2;
+                goto cleanup_args;
+            }
+        } else if (strncmp(a, "--arena=", 8u) == 0) {
+            if (!parse_arena_bytes(a + 8u, 1u, &arena_bytes)) {
+                fprintf(stderr, "ERROR: --arena requires a valid size >= 2K (e.g. 32K, 1M) - try \"rxnano -h\"\n");
+                exit_rc = 2;
+                goto cleanup_args;
+            }
+        } else if (strcmp(a, "--arena-kb") == 0) {
+            if (i + 1 >= argc || !parse_arena_bytes(argv[++i], 1024u, &arena_bytes)) {
+                fprintf(stderr, "ERROR: --arena-kb requires an integer >= 2 - try \"rxnano -h\"\n");
+                exit_rc = 2;
+                goto cleanup_args;
+            }
+        } else if (strncmp(a, "--arena-kb=", 11u) == 0) {
+            if (!parse_arena_bytes(a + 11u, 1024u, &arena_bytes)) {
+                fprintf(stderr, "ERROR: --arena-kb requires an integer >= 2 - try \"rxnano -h\"\n");
+                exit_rc = 2;
+                goto cleanup_args;
+            }
+        } else if (strcmp(a, "-l") == 0) {
+            if (i + 1 >= argc || add_dir_list(&cli, lib_dirs, &num_lib_dirs, argv[++i], 1) != 0) {
+                fprintf(stderr, "ERROR: invalid or missing -l directory list - try \"rxnano -h\"\n");
+                exit_rc = 2;
+                goto cleanup_args;
+            }
+        } else if (strcmp(a, "--provider-path") == 0) {
+            if (i + 1 >= argc || add_dir_list(&cli, lib_dirs, &num_lib_dirs, argv[++i], 1) != 0) {
+                fprintf(stderr, "ERROR: invalid or missing --provider-path directory list - try \"rxnano -h\"\n");
+                exit_rc = 2;
+                goto cleanup_args;
+            }
+        } else if (strncmp(a, "--provider-path=", 16u) == 0) {
+            if (add_dir_list(&cli, lib_dirs, &num_lib_dirs, a + 16u, 1) != 0) {
+                fprintf(stderr, "ERROR: invalid --provider-path directory list - try \"rxnano -h\"\n");
+                exit_rc = 2;
+                goto cleanup_args;
+            }
+        } else if (strcmp(a, "-p") == 0 || strcmp(a, "--plugin") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "ERROR: -p/--plugin requires a plugin name or path - try \"rxnano -h\"\n");
+                exit_rc = 2;
+                goto cleanup_args;
+            }
 #ifdef RXNANO_ENABLE_DLOPEN
-            rxnano_dlopen_add_dir(&cli.dl_state, dir);
+            if (num_plugin_args >= RXNANO_CLI_MAX_PLUGINS) {
+                fprintf(stderr, "ERROR: too many -p/--plugin arguments\n");
+                exit_rc = 2;
+                goto cleanup_args;
+            }
+            plugin_args[num_plugin_args++] = argv[++i];
+#else
+            fprintf(stderr, "ERROR: dynamic plugins (-p) are not enabled in this rxnano build\n");
+            exit_rc = 2;
+            goto cleanup_args;
 #endif
         } else if (a[0] == '-') {
-            fprintf(stderr, "rxnano: unknown option '%s'\n", a);
-            return 2;
+            fprintf(stderr, "ERROR: unknown option \"%s\" - try \"rxnano -h\"\n", a);
+            exit_rc = 2;
+            goto cleanup_args;
         } else {
-            if (num_mod_args < 32u) mod_args[num_mod_args++] = a;
+            if (num_mod_args >= RXNANO_CLI_MAX_MODULES) {
+                fprintf(stderr, "ERROR: too many input modules (max %u)\n", (unsigned)RXNANO_CLI_MAX_MODULES);
+                exit_rc = 2;
+                goto cleanup_args;
+            }
+            mod_args[num_mod_args++] = a;
         }
     }
 
     if (num_mod_args == 0u) {
-        print_usage();
-        return 2;
+        fprintf(stderr, "ERROR: no input module specified - try \"rxnano -h\"\n");
+        exit_rc = 2;
+        goto cleanup_args;
     }
 
-    vm = (rxnano_vm *)malloc(rxnano_vm_struct_size());
-    arena_buf = (unsigned char *)malloc(arena_kb * 1024u);
-    if (!vm || !arena_buf) {
-        fprintf(stderr, "rxnano: unable to allocate %lu KiB arena\n", (unsigned long)arena_kb);
-        free(vm); free(arena_buf);
-        return 2;
+#ifdef RXNANO_ENABLE_DLOPEN
+    /* Standard provider search order matching rxvm:
+     *   1. Explicit -l / --provider-path directories (already registered above)
+     *   2. <first_module_dir>/providers
+     *   3. CREXX_PROVIDER_PATH environment variable
+     *   4. <exe_dir>/providers and <exe_dir>
+     *   5. "." */
+    {
+        char app_dir[512], prov_sub[540];
+        const char *env_pp = getenv("CREXX_PROVIDER_PATH");
+        extract_dirname(mod_args[0], app_dir, sizeof(app_dir));
+        if (app_dir[0]) {
+            snprintf(prov_sub, sizeof(prov_sub), "%s/providers", app_dir);
+            (void)add_dir_list(&cli, owned_dirs, &num_owned_dirs, prov_sub, 0);
+        }
+        if (env_pp && *env_pp) {
+            (void)add_dir_list(&cli, owned_dirs, &num_owned_dirs, env_pp, 0);
+        }
+        if (exe_dir[0]) {
+            snprintf(prov_sub, sizeof(prov_sub), "%s/providers", exe_dir);
+            (void)add_dir_list(&cli, owned_dirs, &num_owned_dirs, prov_sub, 0);
+            rxnano_dlopen_add_dir(&cli.dl_state, exe_dir);
+        }
+        rxnano_dlopen_add_dir(&cli.dl_state, ".");
     }
-    if (rxnano_init(vm, arena_buf, arena_kb * 1024u, &ops) != RXNANO_OK) {
-        fprintf(stderr, "rxnano: initialization failed\n");
-        free(vm); free(arena_buf);
-        return 2;
+#endif
+
+    vm = (rxnano_vm *)malloc(rxnano_vm_struct_size());
+    arena_buf = (unsigned char *)malloc(arena_bytes);
+    if (!vm || !arena_buf) {
+        fprintf(stderr, "ERROR: unable to allocate %lu byte arena\n", (unsigned long)arena_bytes);
+        exit_rc = 2;
+        goto done;
+    }
+    if (rxnano_init(vm, arena_buf, arena_bytes, &ops) != RXNANO_OK) {
+        fprintf(stderr, "ERROR: rxnano initialization failed\n");
+        exit_rc = 2;
+        goto done;
     }
     rxnano_set_keep_lines(vm, keep_lines);
+
+#ifdef RXNANO_ENABLE_DLOPEN
+    for (m = 0u; m < num_plugin_args; m++) {
+        if (!load_explicit_plugin(&cli, vm, lib_dirs, num_lib_dirs, exe_dir, plugin_args[m])) {
+            fprintf(stderr, "ERROR: failed loading plugin \"%s\"\n", plugin_args[m]);
+            exit_rc = 2;
+            goto done;
+        }
+    }
+#else
+    (void)plugin_args;
+    (void)num_plugin_args;
+#endif
 
     /* Autoload standard library (preferring zero-copy XIP library.rxnbin if present) */
     if (autoload) {
@@ -390,26 +666,30 @@ int main(int argc, char **argv) {
     }
 
     for (m = 0u; m < num_mod_args; m++) {
-#ifdef RXNANO_ENABLE_DLOPEN
         size_t alen = strlen(mod_args[m]);
         if (alen > 9u && strcmp(mod_args[m] + alen - 9u, ".rxplugin") == 0) {
-            if (rxnano_dlopen_load_file(&cli.dl_state, vm, mod_args[m]) != RXNANO_OK) {
-                fprintf(stderr, "rxnano: failed loading plugin '%s'\n", mod_args[m]);
+#ifdef RXNANO_ENABLE_DLOPEN
+            if (!load_explicit_plugin(&cli, vm, lib_dirs, num_lib_dirs, exe_dir, mod_args[m])) {
+                fprintf(stderr, "ERROR: failed loading plugin \"%s\"\n", mod_args[m]);
                 exit_rc = 2;
                 goto done;
             }
             continue;
-        }
+#else
+            fprintf(stderr, "ERROR: dynamic plugins (.rxplugin) are not enabled in this rxnano build\n");
+            exit_rc = 2;
+            goto done;
 #endif
+        }
         if (!try_open_module(mod_args[m], exe_dir, lib_dirs, num_lib_dirs, &mapped[num_mapped])) {
-            fprintf(stderr, "rxnano: cannot open module '%s'\n", mod_args[m]);
+            fprintf(stderr, "ERROR: cannot open module \"%s\"\n", mod_args[m]);
             exit_rc = 2;
             goto done;
         }
         rc = rxnano_load_rxbin(vm, mapped[num_mapped].data, mapped[num_mapped].size);
         num_mapped++;
         if (rc != RXNANO_OK) {
-            fprintf(stderr, "rxnano: failed loading '%s': %s\n",
+            fprintf(stderr, "ERROR: failed loading \"%s\": %s\n",
                     mod_args[m], rxnano_last_error(vm));
             exit_rc = 2;
             goto done;
@@ -418,7 +698,7 @@ int main(int argc, char **argv) {
 
     rc = rxnano_link(vm);
     if (rc != RXNANO_OK) {
-        fprintf(stderr, "rxnano: link error: %s\n", rxnano_last_error(vm));
+        fprintf(stderr, "ERROR: link failed: %s\n", rxnano_last_error(vm));
         exit_rc = 2;
         goto done;
     }
@@ -438,12 +718,16 @@ int main(int argc, char **argv) {
     }
 
 done:
-    rxnano_destroy(vm);
+    if (vm) rxnano_destroy(vm);
 #ifdef RXNANO_ENABLE_DLOPEN
     rxnano_dlopen_close_all(&cli.dl_state);
 #endif
     for (m = 0u; m < num_mapped; m++) close_file_ro(&mapped[m]);
     free(arena_buf);
     free(vm);
+
+cleanup_args:
+    for (m = 0u; m < num_lib_dirs; m++) free(lib_dirs[m]);
+    for (m = 0u; m < num_owned_dirs; m++) free(owned_dirs[m]);
     return exit_rc;
 }

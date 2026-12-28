@@ -13,8 +13,32 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "../../platform/rxinteger.h"
+
+#ifndef RXNANO_NO_LEGACY_RXPA
+#if defined(__has_include)
+#if __has_include("rxpa/crexxpa.h")
+#include "rxpa/crexxpa.h"
+#elif __has_include("crexxpa.h")
+#include "crexxpa.h"
+#else
 #include "../../rxpa/crexxpa.h"
+#endif
+#else
+#include "../../rxpa/crexxpa.h"
+#endif
+#else /* RXNANO_NO_LEGACY_RXPA */
+#ifndef RXVM_NATIVE_PAYLOAD_OPS_DEFINED
+#define RXVM_NATIVE_PAYLOAD_OPS_DEFINED
+#define RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE 0x00000001u
+typedef struct rxvm_native_payload_ops {
+    const char *type_name;
+    void (*copy)(void *dest_value, void *source_value);
+    void (*finalize)(void *value);
+} rxvm_native_payload_ops;
+#endif
+typedef rxvm_native_payload_ops rxpa_native_payload_ops;
+typedef void (*say_exit_bytes_func)(const char *bytes, size_t length);
+#endif /* !RXNANO_NO_LEGACY_RXPA */
 
 #ifdef __cplusplus
 extern "C" {
@@ -153,7 +177,13 @@ int rxnano_load_rxbin(rxnano_vm *vm, const unsigned char *data, size_t size);
 /* Option 2B: Mount a pre-packed .rxnbin image in-place from XIP Flash / ROM / DCSS. */
 int rxnano_mount_xip(rxnano_vm *vm, const unsigned char *xip_image, size_t size);
 
-/* Layer 1 RXPA static registration (single function or full _initfuncs table). */
+/* Context-explicit, zero-global native procedure callback & registration. */
+typedef void (*rxnano_native_fn)(rxnano_vm *vm, int argc, nano_value **argv,
+                                 nano_value *ret, nano_value *sig);
+int rxnano_register_function(rxnano_vm *vm, const char *name, rxnano_native_fn fn);
+
+#ifndef RXNANO_NO_LEGACY_RXPA
+/* Layer 1 crexxpa.h static registration (single function or full _initfuncs table). */
 int rxnano_register_native(rxnano_vm *vm, const char *name, rxpa_libfunc fn);
 int rxnano_register_native_caps(rxnano_vm *vm, const char *plugin_id,
                                 const char *name, rxpa_libfunc fn,
@@ -161,6 +191,7 @@ int rxnano_register_native_caps(rxnano_vm *vm, const char *plugin_id,
 int rxnano_register_rxpa_plugin(rxnano_vm *vm,
                                 void (*init_fn)(rxpa_initctxptr),
                                 const rxpa_plugin_manifest_v2 *manifest_v2);
+#endif
 
 /* Resolve cross-module procedure/global imports and provider dependencies. */
 int rxnano_link(rxnano_vm *vm);

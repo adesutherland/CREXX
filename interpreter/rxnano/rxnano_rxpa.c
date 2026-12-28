@@ -10,38 +10,7 @@
 #include <stdio.h>
 #include "rxnano_internal.h"
 
-/* Scoped active-VM pointer strictly for active synchronous RXPA C callbacks */
-#if defined(_MSC_VER) && !defined(CREXX_VM_SINGLE_THREADED)
-#define NANO_TLS __declspec(thread)
-#elif (defined(__GNUC__) || defined(__clang__)) && !defined(CREXX_VM_SINGLE_THREADED) && !defined(__arm__)
-#define NANO_TLS __thread
-#else
-#define NANO_TLS
-#endif
-
-static NANO_TLS rxnano_vm *g_nano_active_vm = NULL;
-static NANO_TLS int16_t    g_nano_reg_session_idx = -1;
-static NANO_TLS const rxpa_plugin_manifest_v2 *g_nano_reg_manifest = NULL;
-
-/* --- rxpa_host_services_v1 callbacks --- */
-static int nano_host_string_view(rxpa_attribute_value av, const char **data, size_t *byte_len) {
-    const nano_value *v = (const nano_value *)av;
-    if (!v || !data || !byte_len) return -1;
-    nano_get_str_view(v, data, byte_len, NULL);
-    return 0;
-}
-
-static int nano_host_string_set(rxpa_attribute_value av, const char *data, size_t byte_len) {
-    rxnano_vm *vm = g_nano_active_vm;
-    nano_value *v = (nano_value *)av;
-    if (!vm || !v || (!data && byte_len > 0u)) return -1;
-    if (!nano_utf8_validate(data ? data : "", byte_len, NULL)) return -1;
-    return nano_set_str_comp(vm, v, data ? data : "", byte_len) == RXNANO_OK ? 0 : -1;
-}
-
-static int nano_host_object_set_type(rxpa_attribute_value av, const char *class_name) {
-    rxnano_vm *vm = g_nano_active_vm;
-    nano_value *v = (nano_value *)av;
+int nano_set_object_type(rxnano_vm *vm, nano_value *v, const char *class_name) {
     nano_obj *o;
     uint16_t m;
     char norm[128];
@@ -83,35 +52,86 @@ static int nano_host_object_set_type(rxpa_attribute_value av, const char *class_
     return -1;
 }
 
-rxnano_vm *nano_rxpa_active_vm(void) {
-    return g_nano_active_vm;
+#ifndef RXNANO_NO_LEGACY_RXPA
+
+/* Scoped active-VM pointer strictly for active synchronous crexxpa.h C callbacks
+ * whose ABI (addfunc, resetsayexit, setstring) passes no VM context pointer.
+ * Kept in thread-local storage on all hosted compilers (including single-threaded
+ * VM builds) and saved/restored on the C stack across nested RXPA callouts.
+ * Compiled out completely when RXNANO_NO_LEGACY_RXPA is defined. */
+#if defined(RXNANO_NO_TLS) || (defined(__arm__) && !defined(__linux__) && !defined(_WIN32) && !defined(__APPLE__))
+#define NANO_TLS
+#elif defined(_MSC_VER)
+#define NANO_TLS __declspec(thread)
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_THREADS__)
+#define NANO_TLS _Thread_local
+#elif defined(__GNUC__) || defined(__clang__)
+#define NANO_TLS __thread
+#else
+#define NANO_TLS
+#endif
+
+static NANO_TLS rxnano_vm *g_nano_active_vm = NULL;
+
+/* --- rxpa_host_services_v1 callbacks --- */
+static int nano_host_string_view(rxpa_attribute_value av, const char **data, size_t *byte_len) {
+    const nano_value *v = (const nano_value *)av;
+    if (!v || !data || !byte_len) return -1;
+    nano_get_str_view(v, data, byte_len, NULL);
+    return 0;
 }
 
-int nano_rxpa_set_object_type_cur(nano_value *v, const char *class_name) {
-    return nano_host_object_set_type((rxpa_attribute_value)v, class_name);
+static int nano_host_string_set(rxpa_attribute_value av, const char *data, size_t byte_len) {
+    rxnano_vm *vm = g_nano_active_vm;
+    nano_value *v = (nano_value *)av;
+    if (!vm || !v || (!data && byte_len > 0u)) return -1;
+    if (!nano_utf8_validate(data ? data : "", byte_len, NULL)) return -1;
+    return nano_set_str_comp(vm, v, data ? data : "", byte_len) == RXNANO_OK ? 0 : -1;
 }
+
+static int nano_host_object_set_type(rxpa_attribute_value av, const char *class_name) {
+    return nano_set_object_type(g_nano_active_vm, (nano_value *)av, class_name);
+}
+
+#endif /* !RXNANO_NO_LEGACY_RXPA */
 
 void nano_rxpa_payload_copy(rxnano_vm *vm, const rxpa_native_payload_ops *ops,
                             nano_value *dst, const nano_value *src) {
-    rxnano_vm *prev = g_nano_active_vm;
     if (!ops || !ops->copy) return;
-    g_nano_active_vm = vm;
+#ifndef RXNANO_NO_LEGACY_RXPA
+    {
+        rxnano_vm *prev = g_nano_active_vm;
+        g_nano_active_vm = vm;
+        ops->copy((void *)dst, (void *)(uintptr_t)src);
+        g_nano_active_vm = prev;
+    }
+#else
+    (void)vm;
     ops->copy((void *)dst, (void *)(uintptr_t)src);
-    g_nano_active_vm = prev;
+#endif
 }
 
 void nano_rxpa_payload_finalize(rxnano_vm *vm, const rxpa_native_payload_ops *ops,
                                 nano_bin *b) {
-    rxnano_vm *prev = g_nano_active_vm;
     nano_value tmp;
     if (!ops || !ops->finalize || !b) return;
     nano_val_init(&tmp);
     tmp.kind = NANO_KIND_BIN;
     tmp.u.bin = b;
-    g_nano_active_vm = vm;
+#ifndef RXNANO_NO_LEGACY_RXPA
+    {
+        rxnano_vm *prev = g_nano_active_vm;
+        g_nano_active_vm = vm;
+        ops->finalize((void *)&tmp);
+        g_nano_active_vm = prev;
+    }
+#else
+    (void)vm;
     ops->finalize((void *)&tmp);
-    g_nano_active_vm = prev;
+#endif
 }
+
+#ifndef RXNANO_NO_LEGACY_RXPA
 
 static int nano_host_resource_view(rxpa_attribute_value working_dir) {
     (void)working_dir;
@@ -134,15 +154,15 @@ static void nano_cb_addfunc(rxpa_libfunc func, char *name, char *option, char *t
     uint32_t caps = 0u;
     (void)option; (void)type; (void)args;
     if (!vm || !func || !name) return;
-    if (g_nano_reg_manifest && g_nano_reg_manifest->procedure_capabilities) {
-        caps = g_nano_reg_manifest->procedure_capabilities(name);
+    if (vm->reg_manifest && vm->reg_manifest->procedure_capabilities) {
+        caps = vm->reg_manifest->procedure_capabilities(name);
     }
     (void)rxnano_register_native_caps(
         vm,
-        g_nano_reg_manifest ? g_nano_reg_manifest->plugin_id : NULL,
+        vm->reg_manifest ? vm->reg_manifest->plugin_id : NULL,
         name, func, caps);
-    if (vm->num_natives > 0u && g_nano_reg_session_idx >= 0) {
-        vm->natives[vm->num_natives - 1u].session_idx = g_nano_reg_session_idx;
+    if (vm->num_natives > 0u && vm->reg_session_idx >= 0) {
+        vm->natives[vm->num_natives - 1u].session_idx = vm->reg_session_idx;
     }
 }
 
@@ -372,22 +392,18 @@ static const rxpa_initctx g_nano_rxpa_ctx = {
     nano_cb_isinitialized,
     nano_cb_callmethod
 };
+#endif /* !RXNANO_NO_LEGACY_RXPA */
 
 /* --- Registration & Invocation --- */
-int rxnano_register_native_caps(rxnano_vm *vm, const char *plugin_id,
-                                const char *name, rxpa_libfunc fn,
-                                uint32_t proc_caps) {
+static rxnano_native_entry *nano_upsert_native_slot(rxnano_vm *vm, const char *name) {
     uint32_t i;
     size_t nlen;
     char *ncopy;
-    (void)plugin_id;
-    if (!vm || !name || !fn) return RXNANO_ERR_ARGS;
+    if (!vm || !name) return NULL;
     nlen = strlen(name);
     for (i = 0u; i < vm->num_natives; i++) {
         if (strcmp(vm->natives[i].name, name) == 0) {
-            vm->natives[i].fn = fn;
-            vm->natives[i].proc_caps = proc_caps;
-            return RXNANO_OK;
+            return &vm->natives[i];
         }
     }
     if (vm->num_natives == vm->cap_natives) {
@@ -396,18 +412,44 @@ int rxnano_register_native_caps(rxnano_vm *vm, const char *plugin_id,
             vm, vm->natives,
             (size_t)vm->cap_natives * sizeof(rxnano_native_entry),
             (size_t)ncap * sizeof(rxnano_native_entry));
-        if (!ne) return RXNANO_ERR_NOMEM;
+        if (!ne) return NULL;
         vm->natives = ne;
         vm->cap_natives = ncap;
     }
     ncopy = nano_strdup_len(vm, name, nlen);
-    if (!ncopy) return RXNANO_ERR_NOMEM;
+    if (!ncopy) return NULL;
+    memset(&vm->natives[vm->num_natives], 0, sizeof(rxnano_native_entry));
     vm->natives[vm->num_natives].name = ncopy;
-    vm->natives[vm->num_natives].fn = fn;
     vm->natives[vm->num_natives].session_idx = -1;
-    vm->natives[vm->num_natives].pad = 0u;
-    vm->natives[vm->num_natives].proc_caps = proc_caps;
-    vm->num_natives++;
+    return &vm->natives[vm->num_natives++];
+}
+
+int rxnano_register_function(rxnano_vm *vm, const char *name, rxnano_native_fn fn) {
+    rxnano_native_entry *slot;
+    if (!vm || !name || !fn) return RXNANO_ERR_ARGS;
+    slot = nano_upsert_native_slot(vm, name);
+    if (!slot) return RXNANO_ERR_NOMEM;
+    slot->direct_fn = fn;
+#ifndef RXNANO_NO_LEGACY_RXPA
+    slot->legacy_fn = NULL;
+#endif
+    slot->session_idx = -1;
+    slot->proc_caps = 0u;
+    return RXNANO_OK;
+}
+
+#ifndef RXNANO_NO_LEGACY_RXPA
+int rxnano_register_native_caps(rxnano_vm *vm, const char *plugin_id,
+                                const char *name, rxpa_libfunc fn,
+                                uint32_t proc_caps) {
+    rxnano_native_entry *slot;
+    (void)plugin_id;
+    if (!vm || !name || !fn) return RXNANO_ERR_ARGS;
+    slot = nano_upsert_native_slot(vm, name);
+    if (!slot) return RXNANO_ERR_NOMEM;
+    slot->direct_fn = NULL;
+    slot->legacy_fn = fn;
+    slot->proc_caps = proc_caps;
     return RXNANO_OK;
 }
 
@@ -419,12 +461,14 @@ int rxnano_register_rxpa_plugin(rxnano_vm *vm,
                                 void (*init_fn)(rxpa_initctxptr),
                                 const rxpa_plugin_manifest_v2 *manifest_v2) {
     rxnano_vm *prev_vm = g_nano_active_vm;
-    int16_t prev_sidx = g_nano_reg_session_idx;
-    const rxpa_plugin_manifest_v2 *prev_man = g_nano_reg_manifest;
+    int16_t prev_sidx;
+    const rxpa_plugin_manifest_v2 *prev_man;
     int16_t sidx = -1;
     rxpa_initctx local_ctx = g_nano_rxpa_ctx;
 
     if (!vm || !init_fn) return RXNANO_ERR_ARGS;
+    prev_sidx = vm->reg_session_idx;
+    prev_man = vm->reg_manifest;
 
     if (manifest_v2 && (manifest_v2->session_create || manifest_v2->session_create_with_host)) {
         void *sess = NULL;
@@ -462,62 +506,72 @@ int rxnano_register_rxpa_plugin(rxnano_vm *vm,
     }
 
     g_nano_active_vm = vm;
-    g_nano_reg_session_idx = sidx;
-    g_nano_reg_manifest = manifest_v2;
+    vm->reg_session_idx = sidx;
+    vm->reg_manifest = manifest_v2;
     init_fn(&local_ctx);
     g_nano_active_vm = prev_vm;
-    g_nano_reg_session_idx = prev_sidx;
-    g_nano_reg_manifest = prev_man;
+    vm->reg_session_idx = prev_sidx;
+    vm->reg_manifest = prev_man;
     return RXNANO_OK;
 }
+#endif /* !RXNANO_NO_LEGACY_RXPA */
 
 int nano_rxpa_invoke(rxnano_vm *vm, uint32_t native_idx, int argc,
                      nano_value **argv, nano_value *ret, nano_value *sig) {
-    rxnano_vm *prev_vm = g_nano_active_vm;
-    rxnano_copyout_node *saved_copyout;
     const rxnano_native_entry *ent;
-    void *prev_cookie = NULL;
-    int entered_session = 0;
-
     if (!vm || native_idx >= vm->num_natives) return RXNANO_ERR_LINK;
     ent = &vm->natives[native_idx];
-    saved_copyout = vm->copyout_head;
-    vm->copyout_head = NULL;
-    g_nano_active_vm = vm;
+    if (ent->direct_fn) {
+        ent->direct_fn(vm, argc, argv, ret, sig);
+        return RXNANO_OK;
+    }
+#ifndef RXNANO_NO_LEGACY_RXPA
+    if (ent->legacy_fn) {
+        rxnano_vm *prev_vm = g_nano_active_vm;
+        rxnano_copyout_node *saved_copyout = vm->copyout_head;
+        void *prev_cookie = NULL;
+        int entered_session = 0;
 
-    if (ent->session_idx >= 0 && (uint16_t)ent->session_idx < vm->num_sessions) {
-        rxnano_plugin_session *ps = &vm->sessions[ent->session_idx];
-        if (ps->has_v2 && ps->manifest.session_enter) {
-            if (ps->manifest.session_enter(ps->session_ptr, ent->proc_caps, &prev_cookie) != 0) {
-                nano_set_int(vm, sig, RXSIGNAL_FAILURE);
-                nano_set_str(vm, sig, "RXPA plugin session_enter failed", 32u);
-                g_nano_active_vm = prev_vm;
-                vm->copyout_head = saved_copyout;
-                return RXNANO_OK;
+        vm->copyout_head = NULL;
+        g_nano_active_vm = vm;
+
+        if (ent->session_idx >= 0 && (uint16_t)ent->session_idx < vm->num_sessions) {
+            rxnano_plugin_session *ps = &vm->sessions[ent->session_idx];
+            if (ps->has_v2 && ps->manifest.session_enter) {
+                if (ps->manifest.session_enter(ps->session_ptr, ent->proc_caps, &prev_cookie) != 0) {
+                    nano_set_int(vm, sig, RXSIGNAL_FAILURE);
+                    nano_set_str(vm, sig, "RXPA plugin session_enter failed", 32u);
+                    g_nano_active_vm = prev_vm;
+                    vm->copyout_head = saved_copyout;
+                    return RXNANO_OK;
+                }
+                entered_session = 1;
             }
-            entered_session = 1;
         }
-    }
 
-    ent->fn((rxinteger)argc, (rxpa_attribute_value *)argv,
-            (rxpa_attribute_value)ret, (rxpa_attribute_value)sig);
+        ent->legacy_fn((rxinteger)argc, (rxpa_attribute_value *)argv,
+                       (rxpa_attribute_value)ret, (rxpa_attribute_value)sig);
 
-    if (entered_session) {
-        rxnano_plugin_session *ps = &vm->sessions[ent->session_idx];
-        if (ps->manifest.session_leave) ps->manifest.session_leave(prev_cookie);
-    }
+        if (entered_session) {
+            rxnano_plugin_session *ps = &vm->sessions[ent->session_idx];
+            if (ps->manifest.session_leave) ps->manifest.session_leave(prev_cookie);
+        }
 
-    while (vm->copyout_head) {
-        rxnano_copyout_node *nxt = vm->copyout_head->next;
-        nano_free(vm, vm->copyout_head);
-        vm->copyout_head = nxt;
+        while (vm->copyout_head) {
+            rxnano_copyout_node *nxt = vm->copyout_head->next;
+            nano_free(vm, vm->copyout_head);
+            vm->copyout_head = nxt;
+        }
+        vm->copyout_head = saved_copyout;
+        g_nano_active_vm = prev_vm;
+        return RXNANO_OK;
     }
-    vm->copyout_head = saved_copyout;
-    g_nano_active_vm = prev_vm;
-    return RXNANO_OK;
+#endif
+    return RXNANO_ERR_LINK;
 }
 
 void nano_rxpa_destroy_sessions(rxnano_vm *vm) {
+#ifndef RXNANO_NO_LEGACY_RXPA
     uint16_t i;
     if (!vm || !vm->sessions) return;
     for (i = 0u; i < vm->num_sessions; i++) {
@@ -527,6 +581,9 @@ void nano_rxpa_destroy_sessions(rxnano_vm *vm) {
             vm->sessions[i].session_ptr = NULL;
         }
     }
+#else
+    (void)vm;
+#endif
 }
 
 /* =========================================================================
@@ -579,16 +636,14 @@ static void nano_scan_frame_roots(nano_frame *top, int64_t *handles,
     }
 }
 
-static void nano_core_collect_handles(rxinteger argc, rxpa_attribute_value *argv,
-                                      rxpa_attribute_value ret, rxpa_attribute_value sig) {
-    rxnano_vm *vm = g_nano_active_vm;
-    nano_value *out_v = (argc >= 1 && argv) ? (nano_value *)argv[0] : NULL;
+static void nano_core_collect_handles(rxnano_vm *vm, int argc, nano_value **argv,
+                                      nano_value *ret, nano_value *sig) {
+    nano_value *out_v = (argc >= 1 && argv) ? argv[0] : NULL;
     int64_t stk_ids[128];
     const nano_value *stk_seen[256];
     size_t cnt = 0u, seen_cnt = 0u;
     nano_bin *nb;
     size_t i;
-    (void)sig;
 
     if (!vm || !out_v) return;
     if (vm->heap_handles_used) {
@@ -602,19 +657,18 @@ static void nano_core_collect_handles(rxinteger argc, rxpa_attribute_value *argv
     }
     nb = nano_ensure_writable_bin(vm, out_v, cnt * 8u);
     if (!nb) {
-        nano_set_int(vm, (nano_value *)sig, RXSIGNAL_FAILURE);
+        nano_set_int(vm, sig, RXSIGNAL_FAILURE);
         return;
     }
     nb->byte_len = (uint32_t)(cnt * 8u);
     for (i = 0u; i < cnt; i++) {
         nano_write_le64(nb->data + i * 8u, (uint64_t)stk_ids[i]);
     }
-    nano_set_int(vm, (nano_value *)ret, (int64_t)cnt);
+    nano_set_int(vm, ret, (int64_t)cnt);
 }
 
-static void nano_core_checkpoint_arm(rxinteger argc, rxpa_attribute_value *argv,
-                                     rxpa_attribute_value ret, rxpa_attribute_value sig) {
-    rxnano_vm *vm = g_nano_active_vm;
+static void nano_core_checkpoint_arm(rxnano_vm *vm, int argc, nano_value **argv,
+                                     nano_value *ret, nano_value *sig) {
     const char *sym = "";
     size_t slen = 0u;
     uint32_t h = 0u;
@@ -623,12 +677,12 @@ static void nano_core_checkpoint_arm(rxinteger argc, rxpa_attribute_value *argv,
 
     if (!vm) return;
     if (argc >= 1 && argv && argv[0]) {
-        nano_get_str_view((const nano_value *)argv[0], &sym, &slen, NULL);
+        nano_get_str_view(argv[0], &sym, &slen, NULL);
     }
     if (slen == 0u) {
         vm->checkpoint_armed = 0u;
         vm->checkpoint_proc_handle = 0u;
-        nano_set_int(vm, (nano_value *)ret, 0);
+        nano_set_int(vm, ret, 0);
         return;
     }
 
@@ -656,28 +710,29 @@ static void nano_core_checkpoint_arm(rxinteger argc, rxpa_attribute_value *argv,
         }
     }
     if (h == 0u) {
-        nano_set_int(vm, (nano_value *)ret, -1);
+        nano_set_int(vm, ret, -1);
         return;
     }
     vm->checkpoint_proc_handle = h;
     vm->checkpoint_armed = 1u;
-    nano_set_int(vm, (nano_value *)ret, 1);
+    nano_set_int(vm, ret, 1);
 }
 
-static void nano_core_checkpoint_pending(rxinteger argc, rxpa_attribute_value *argv,
-                                         rxpa_attribute_value ret, rxpa_attribute_value sig) {
-    rxnano_vm *vm = g_nano_active_vm;
+static void nano_core_checkpoint_pending(rxnano_vm *vm, int argc, nano_value **argv,
+                                         nano_value *ret, nano_value *sig) {
     (void)argc; (void)argv; (void)sig;
     if (!vm) return;
-    nano_set_int(vm, (nano_value *)ret, vm->checkpoint_armed ? 1 : 0);
+    nano_set_int(vm, ret, vm->checkpoint_armed ? 1 : 0);
 }
 
 int nano_rxpa_register_core_bindings(rxnano_vm *vm) {
-    if (rxnano_register_native(vm, "_rxroots.collect_handles", nano_core_collect_handles) != RXNANO_OK ||
-        rxnano_register_native(vm, "_rxcheckpoint.arm", nano_core_checkpoint_arm) != RXNANO_OK ||
-        rxnano_register_native(vm, "_rxcheckpoint.pending", nano_core_checkpoint_pending) != RXNANO_OK ||
-        nano_rxpa_register_parse_cursor(vm) != RXNANO_OK) {
+    if (rxnano_register_function(vm, "_rxroots.collect_handles", nano_core_collect_handles) != RXNANO_OK ||
+        rxnano_register_function(vm, "_rxcheckpoint.arm", nano_core_checkpoint_arm) != RXNANO_OK ||
+        rxnano_register_function(vm, "_rxcheckpoint.pending", nano_core_checkpoint_pending) != RXNANO_OK) {
         return RXNANO_ERR_NOMEM;
     }
+#ifndef RXNANO_NO_LEGACY_RXPA
+    if (nano_rxpa_register_parse_cursor(vm) != RXNANO_OK) return RXNANO_ERR_NOMEM;
+#endif
     return RXNANO_OK;
 }

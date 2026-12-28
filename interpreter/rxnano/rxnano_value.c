@@ -6,8 +6,6 @@
  * Two-Tier Aliasing reference lifetimes, stateless UTF-8, and native stems.
  */
 
-#include <stdio.h>
-#include <stdlib.h>
 #include "rxnano_internal.h"
 
 void nano_val_init(nano_value *v) {

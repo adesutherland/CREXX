@@ -14,8 +14,6 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <ctype.h>
-#include <errno.h>
 #include <math.h>
 #include "rxnano_internal.h"
 #include "rxnano_ops_private.h"
@@ -1476,16 +1474,24 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                     case CV_STOF: {
                         const char *sp; size_t sl;
                         char lbuf[96], *buf, *endp;
+                        const char *trim_p;
                         double fv;
+                        int want_inf = 0;
                         nano_get_str_view(v, &sp, &sl, NULL);
                         if (sl == 0u) NANO_SIGNAL(RXSIGNAL_CONVERSION_ERROR, "Invalid float string");
                         buf = (sl + 1u <= sizeof(lbuf)) ? lbuf : (char *)nano_alloc(vm, sl + 1u);
                         if (!buf) NANO_OOM();
                         memcpy(buf, sp, sl); buf[sl] = '\0';
-                        errno = 0; endp = buf;
+                        trim_p = buf;
+                        while (*trim_p && nano_is_space((unsigned char)*trim_p)) trim_p++;
+                        if (*trim_p == '+' || *trim_p == '-') trim_p++;
+                        if ((trim_p[0] == 'i' || trim_p[0] == 'I') &&
+                            (trim_p[1] == 'n' || trim_p[1] == 'N') &&
+                            (trim_p[2] == 'f' || trim_p[2] == 'F')) want_inf = 1;
+                        endp = buf;
                         fv = strtod(buf, &endp);
-                        while (*endp && isspace((unsigned char)*endp)) endp++;
-                        if (endp == buf || *endp != '\0' || errno == ERANGE) {
+                        while (*endp && nano_is_space((unsigned char)*endp)) endp++;
+                        if (endp == buf || *endp != '\0' || (!want_inf && isinf(fv))) {
                             if (buf != lbuf) nano_free(vm, buf);
                             NANO_SIGNAL(RXSIGNAL_CONVERSION_ERROR, "Invalid float string");
                         }
@@ -1596,9 +1602,14 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
 
             case SEM_NUMCTX_SET: {
                 if (d->subop == 5u || d->subop == 6u) {
-                    /* NUMSCI / NUMENG digits, fuzz, case_and_std? Check exact 3 operands:
-                     * In RXAS 1.0: NUMSCI digits, fuzz, casetype_or_std? Let's handle:
-                     * op1 = digits, op2 = case (1=lower, 2=upper), op3 = standard (1=common, 2=classic) */
+                    /* NUMSCI / NUMENG digits=op1, case=op2, std=op3:
+                     * Validate all three operands before mutating context. */
+                    if (raw_i[0] < 5)
+                        NANO_SIGNAL(RXSIGNAL_INVALID_ARGUMENTS, "Numeric Digits must be greater than 4");
+                    if (raw_i[1] < 1 || raw_i[1] > 2)
+                        NANO_SIGNAL(RXSIGNAL_INVALID_ARGUMENTS, "Numeric Case must be 1 (lower) or 2 (upper)");
+                    if (raw_i[2] < 1 || raw_i[2] > 2)
+                        NANO_SIGNAL(RXSIGNAL_INVALID_ARGUMENTS, "Numeric Standard must be 1 (common) or 2 (classic)");
                     frame->num_ctx.form = (d->subop == 5u) ? NANO_NUM_FORM_SCI : NANO_NUM_FORM_ENG;
                     frame->num_ctx.digits = (int32_t)raw_i[0];
                     frame->num_ctx.fuzz = 0;
@@ -1608,13 +1619,13 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                     int64_t v = nano_get_int(rv[0]);
                     switch (d->subop) {
                         case 0u:
-                            if (v <= frame->num_ctx.fuzz || v < 1)
-                                NANO_SIGNAL(RXSIGNAL_INVALID_ARGUMENTS, "Invalid NUMERIC DIGITS");
+                            if (v < 1)
+                                NANO_SIGNAL(RXSIGNAL_INVALID_ARGUMENTS, "Numeric Digits must be greater than 0");
                             frame->num_ctx.digits = (int32_t)v;
                             break;
                         case 1u:
-                            if (v < 0 || v >= frame->num_ctx.digits)
-                                NANO_SIGNAL(RXSIGNAL_INVALID_ARGUMENTS, "Invalid NUMERIC FUZZ");
+                            if (v < 0)
+                                NANO_SIGNAL(RXSIGNAL_INVALID_ARGUMENTS, "Numeric Fuzz must be zero or greater");
                             frame->num_ctx.fuzz = (int16_t)v;
                             break;
                         case 2u:
@@ -2469,16 +2480,24 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                     /* JUMPN: 8-byte IEEE-754 double key matching rxnumparse.h */
                     const char *sp; size_t sl;
                     char lbuf[96], *buf, *endp;
+                    const char *trim_p;
                     double dv;
+                    int want_inf = 0;
                     nano_get_str_view(rv[0], &sp, &sl, NULL);
                     if (sl > 0u) {
                         buf = (sl + 1u <= sizeof(lbuf)) ? lbuf : (char *)nano_alloc(vm, sl + 1u);
                         if (!buf) NANO_OOM();
                         memcpy(buf, sp, sl); buf[sl] = '\0';
-                        errno = 0; endp = buf;
+                        trim_p = buf;
+                        while (*trim_p && nano_is_space((unsigned char)*trim_p)) trim_p++;
+                        if (*trim_p == '+' || *trim_p == '-') trim_p++;
+                        if ((trim_p[0] == 'i' || trim_p[0] == 'I') &&
+                            (trim_p[1] == 'n' || trim_p[1] == 'N') &&
+                            (trim_p[2] == 'f' || trim_p[2] == 'F')) want_inf = 1;
+                        endp = buf;
                         dv = strtod(buf, &endp);
-                        while (*endp && isspace((unsigned char)*endp)) endp++;
-                        if (errno != ERANGE && endp != buf && *endp == '\0') {
+                        while (*endp && nano_is_space((unsigned char)*endp)) endp++;
+                        if (endp != buf && *endp == '\0' && (want_inf || !isinf(dv))) {
                             uint64_t bits;
                             if (isnan(dv)) bits = UINT64_C(0x7ff8000000000000);
                             else { if (dv == 0.0) dv = 0.0; memcpy(&bits, &dv, 8u); }

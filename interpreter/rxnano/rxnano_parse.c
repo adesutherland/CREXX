@@ -6,7 +6,6 @@
  * spill cleanly to nano_alloc() only for wide plans or long Unicode strings.
  */
 
-#include <ctype.h>
 #include "rxnano_internal.h"
 
 #define NP_OK       0
@@ -157,7 +156,7 @@ static int np_parse_pos(const char *txt, size_t len, uint64_t *out_mv) {
     uint64_t acc = 0u;
     int digits = 0;
     if (memchr(txt, 0, len)) return NP_CONV;
-    while (i < len && isspace((unsigned char)txt[i])) i++;
+    while (i < len && nano_is_space((unsigned char)txt[i])) i++;
     if (i < len && txt[i] == '+') i++;
     while (i < len && txt[i] >= '0' && txt[i] <= '9') {
         uint64_t d = (uint64_t)(txt[i] - '0');
@@ -166,7 +165,7 @@ static int np_parse_pos(const char *txt, size_t len, uint64_t *out_mv) {
         digits = 1;
         i++;
     }
-    while (i < len && isspace((unsigned char)txt[i])) i++;
+    while (i < len && nano_is_space((unsigned char)txt[i])) i++;
     if (!digits || i != len) return NP_CONV;
     *out_mv = acc;
     return NP_OK;
@@ -665,6 +664,7 @@ fail:
     }
 }
 
+#ifndef RXNANO_NO_LEGACY_RXPA
 /* =========================================================================
  * Mandatory Core Native Object Provider: rxparse.cursor (Arena-Backed)
  * ========================================================================= */
@@ -737,37 +737,35 @@ static void npc_set_signal(rxnano_vm *vm, nano_value *sig, int code, int classic
     int sc;
     const char *msg;
     switch (code) {
-        case NP_UNICODE: sc = RXSIGNAL_UNICODE_ERROR; msg = "Invalid Unicode text in compiled PARSE"; break;
-        case NP_RANGE:   sc = RXSIGNAL_OUT_OF_RANGE;  msg = "Compiled PARSE storage extent is not representable"; break;
-        case NP_NOMEM:   sc = RXSIGNAL_FAILURE;       msg = "Cannot allocate compiled PARSE state"; break;
+        case NP_UNICODE: sc = RXSIGNAL_UNICODE_ERROR; msg = NANO_DIAG_STR("Invalid Unicode text in compiled PARSE"); break;
+        case NP_RANGE:   sc = RXSIGNAL_OUT_OF_RANGE;  msg = NANO_DIAG_STR("Compiled PARSE storage extent is not representable"); break;
+        case NP_NOMEM:   sc = RXSIGNAL_FAILURE;       msg = NANO_DIAG_STR("Cannot allocate compiled PARSE state"); break;
         case NP_CONV:
             sc  = classic_num ? RXSIGNAL_CLASSIC_SYNTAX : RXSIGNAL_CONVERSION_ERROR;
             msg = classic_num
-                ? "RXC-LC-26.4: Positional parameter of parsing template must be a whole number"
-                : "Dynamic PARSE position is not a nonnegative native integer";
+                ? NANO_DIAG_STR("RXC-LC-26.4: Positional parameter of parsing template must be a whole number")
+                : NANO_DIAG_STR("Dynamic PARSE position is not a nonnegative native integer");
             break;
         default:
-            sc = RXSIGNAL_INVALID_ARGUMENTS; msg = "Invalid compact compiled PARSE descriptor"; break;
+            sc = RXSIGNAL_INVALID_ARGUMENTS; msg = NANO_DIAG_STR("Invalid compact compiled PARSE descriptor"); break;
     }
     nano_set_int(vm, sig, sc);
     (void)nano_set_str_comp(vm, sig, msg, strlen(msg));
 }
 
-static void npc_factory(rxinteger argc, rxpa_attribute_value *argv,
-                        rxpa_attribute_value ret, rxpa_attribute_value sig) {
-    rxnano_vm *vm = nano_rxpa_active_vm();
+static void npc_factory(rxnano_vm *vm, int argc, nano_value **argv,
+                        nano_value *rv, nano_value *sv) {
     const char *sp; size_t sl; int s_asc;
     const unsigned char *pp; size_t pl;
     nano_parse_cursor *c;
-    nano_value *rv = (nano_value *)ret, *sv = (nano_value *)sig;
     int rc;
 
     if (!vm || argc != 2 || !argv || !argv[0] || !argv[1]) {
         if (vm && sv) npc_set_signal(vm, sv, NP_INVALID, 0);
         return;
     }
-    nano_get_str_view((const nano_value *)argv[0], &sp, &sl, &s_asc);
-    nano_get_bin_view((const nano_value *)argv[1], &pp, &pl);
+    nano_get_str_view(argv[0], &sp, &sl, &s_asc);
+    nano_get_bin_view(argv[1], &pp, &pl);
 
     c = (nano_parse_cursor *)nano_zalloc(vm, sizeof(*c));
     if (!c) { npc_set_signal(vm, sv, NP_NOMEM, 0); return; }
@@ -823,7 +821,7 @@ static void npc_factory(rxinteger argc, rxpa_attribute_value *argv,
         return;
     }
     rv->u.bin->ops = &g_npc_ops;
-    if (nano_rxpa_set_object_type_cur(rv, "rxparse.cursor") != 0) {
+    if (nano_set_object_type(vm, rv, "rxparse.cursor") != 0) {
         nano_val_clear(vm, rv);
         npc_set_signal(vm, sv, NP_NOMEM, 0);
         return;
@@ -831,17 +829,16 @@ static void npc_factory(rxinteger argc, rxpa_attribute_value *argv,
     nano_set_int(vm, sv, RXSIGNAL_NONE);
 }
 
-static void npc_next(rxinteger argc, rxpa_attribute_value *argv,
-                     rxpa_attribute_value ret, rxpa_attribute_value sig) {
-    rxnano_vm *vm = nano_rxpa_active_vm();
-    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap((const nano_value *)argv[0]) : NULL;
+static void npc_next(rxnano_vm *vm, int argc, nano_value **argv,
+                     nano_value *ret, nano_value *sig) {
+    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap(argv[0]) : NULL;
     int rc;
-    if (!vm || !c || c->vm != vm) { if (vm && sig) npc_set_signal(vm, (nano_value *)sig, NP_INVALID, 0); return; }
-    if (argc != 1) { c->phase = NPC_FAILED; npc_set_signal(vm, (nano_value *)sig, NP_INVALID, c->st.classic_num); return; }
-    if (c->phase == NPC_DONE) { nano_set_int(vm, (nano_value *)ret, 0); nano_set_int(vm, (nano_value *)sig, RXSIGNAL_NONE); return; }
+    if (!vm || !c || c->vm != vm) { if (vm && sig) npc_set_signal(vm, sig, NP_INVALID, 0); return; }
+    if (argc != 1) { c->phase = NPC_FAILED; npc_set_signal(vm, sig, NP_INVALID, c->st.classic_num); return; }
+    if (c->phase == NPC_DONE) { nano_set_int(vm, ret, 0); nano_set_int(vm, sig, RXSIGNAL_NONE); return; }
     if (c->phase != NPC_READY && c->phase != NPC_FIELD) {
         c->phase = NPC_FAILED;
-        npc_set_signal(vm, (nano_value *)sig, NP_INVALID, c->st.classic_num);
+        npc_set_signal(vm, sig, NP_INVALID, c->st.classic_num);
         return;
     }
     c->phase = NPC_READY;
@@ -849,110 +846,106 @@ static void npc_next(rxinteger argc, rxpa_attribute_value *argv,
     rc = np_step(&c->st);
     if (rc < 0) {
         c->phase = NPC_FAILED;
-        npc_set_signal(vm, (nano_value *)sig, rc, c->st.classic_num);
+        npc_set_signal(vm, sig, rc, c->st.classic_num);
         return;
     }
     c->phase = (rc == NP_FIELD) ? NPC_FIELD : ((rc == NP_INPUT) ? NPC_INPUT : NPC_DONE);
     if (rc == NP_OK) c->st.ev_item = c->st.ev_slot = 0u;
-    nano_set_int(vm, (nano_value *)ret, rc);
-    nano_set_int(vm, (nano_value *)sig, RXSIGNAL_NONE);
+    nano_set_int(vm, ret, rc);
+    nano_set_int(vm, sig, RXSIGNAL_NONE);
 }
 
-static void npc_item(rxinteger argc, rxpa_attribute_value *argv,
-                     rxpa_attribute_value ret, rxpa_attribute_value sig) {
-    rxnano_vm *vm = nano_rxpa_active_vm();
-    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap((const nano_value *)argv[0]) : NULL;
+static void npc_item(rxnano_vm *vm, int argc, nano_value **argv,
+                     nano_value *ret, nano_value *sig) {
+    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap(argv[0]) : NULL;
     if (!vm || !c || c->vm != vm || argc != 1) {
         if (c) c->phase = NPC_FAILED;
-        if (vm && sig) npc_set_signal(vm, (nano_value *)sig, NP_INVALID, c ? c->st.classic_num : 0);
+        if (vm && sig) npc_set_signal(vm, sig, NP_INVALID, c ? c->st.classic_num : 0);
         return;
     }
-    nano_set_int(vm, (nano_value *)ret,
+    nano_set_int(vm, ret,
                  (c->phase == NPC_FIELD || c->phase == NPC_INPUT || c->phase == NPC_FAILED)
                  ? (int64_t)c->st.ev_item : 0);
-    nano_set_int(vm, (nano_value *)sig, RXSIGNAL_NONE);
+    nano_set_int(vm, sig, RXSIGNAL_NONE);
 }
 
-static void npc_slot(rxinteger argc, rxpa_attribute_value *argv,
-                     rxpa_attribute_value ret, rxpa_attribute_value sig) {
-    rxnano_vm *vm = nano_rxpa_active_vm();
-    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap((const nano_value *)argv[0]) : NULL;
+static void npc_slot(rxnano_vm *vm, int argc, nano_value **argv,
+                     nano_value *ret, nano_value *sig) {
+    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap(argv[0]) : NULL;
     if (!vm || !c || c->vm != vm || argc != 1) {
         if (c) c->phase = NPC_FAILED;
-        if (vm && sig) npc_set_signal(vm, (nano_value *)sig, NP_INVALID, c ? c->st.classic_num : 0);
+        if (vm && sig) npc_set_signal(vm, sig, NP_INVALID, c ? c->st.classic_num : 0);
         return;
     }
-    nano_set_int(vm, (nano_value *)ret,
+    nano_set_int(vm, ret,
                  (c->phase == NPC_FIELD || c->phase == NPC_INPUT || c->phase == NPC_FAILED)
                  ? (int64_t)c->st.ev_slot : 0);
-    nano_set_int(vm, (nano_value *)sig, RXSIGNAL_NONE);
+    nano_set_int(vm, sig, RXSIGNAL_NONE);
 }
 
-static void npc_text(rxinteger argc, rxpa_attribute_value *argv,
-                     rxpa_attribute_value ret, rxpa_attribute_value sig) {
-    rxnano_vm *vm = nano_rxpa_active_vm();
-    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap((const nano_value *)argv[0]) : NULL;
+static void npc_text(rxnano_vm *vm, int argc, nano_value **argv,
+                     nano_value *ret, nano_value *sig) {
+    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap(argv[0]) : NULL;
     if (!vm || !c || c->vm != vm || argc != 1 || c->phase != NPC_FIELD) {
         if (c) c->phase = NPC_FAILED;
-        if (vm && sig) npc_set_signal(vm, (nano_value *)sig, NP_INVALID, c ? c->st.classic_num : 0);
+        if (vm && sig) npc_set_signal(vm, sig, NP_INVALID, c ? c->st.classic_num : 0);
         return;
     }
-    if (nano_set_str(vm, (nano_value *)ret, c->st.src + c->st.field.start, c->st.field.bytes) != RXNANO_OK) {
+    if (nano_set_str(vm, ret, c->st.src + c->st.field.start, c->st.field.bytes) != RXNANO_OK) {
         c->phase = NPC_FAILED;
-        npc_set_signal(vm, (nano_value *)sig, NP_NOMEM, c->st.classic_num);
+        npc_set_signal(vm, sig, NP_NOMEM, c->st.classic_num);
         return;
     }
-    nano_set_int(vm, (nano_value *)sig, RXSIGNAL_NONE);
+    nano_set_int(vm, sig, RXSIGNAL_NONE);
 }
 
-static void npc_supply(rxinteger argc, rxpa_attribute_value *argv,
-                       rxpa_attribute_value ret, rxpa_attribute_value sig) {
-    rxnano_vm *vm = nano_rxpa_active_vm();
-    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap((const nano_value *)argv[0]) : NULL;
+static void npc_supply(rxnano_vm *vm, int argc, nano_value **argv,
+                       nano_value *ret, nano_value *sig) {
+    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap(argv[0]) : NULL;
     const char *tp; size_t tl;
     int rc;
     (void)ret;
     if (!vm || !c || c->vm != vm || argc != 2 || !argv[1] || c->phase != NPC_INPUT) {
         if (c) c->phase = NPC_FAILED;
-        if (vm && sig) npc_set_signal(vm, (nano_value *)sig, NP_INVALID, c ? c->st.classic_num : 0);
+        if (vm && sig) npc_set_signal(vm, sig, NP_INVALID, c ? c->st.classic_num : 0);
         return;
     }
-    nano_get_str_view((const nano_value *)argv[1], &tp, &tl, NULL);
+    nano_get_str_view(argv[1], &tp, &tl, NULL);
     rc = np_supply(&c->st, tp, tl);
     if (rc != NP_OK) {
         c->phase = NPC_FAILED;
-        npc_set_signal(vm, (nano_value *)sig, rc, c->st.classic_num);
+        npc_set_signal(vm, sig, rc, c->st.classic_num);
         return;
     }
     c->phase = NPC_READY;
-    nano_set_int(vm, (nano_value *)sig, RXSIGNAL_NONE);
+    nano_set_int(vm, sig, RXSIGNAL_NONE);
 }
 
-static void npc_close(rxinteger argc, rxpa_attribute_value *argv,
-                      rxpa_attribute_value ret, rxpa_attribute_value sig) {
-    rxnano_vm *vm = nano_rxpa_active_vm();
-    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap((const nano_value *)argv[0]) : NULL;
+static void npc_close(rxnano_vm *vm, int argc, nano_value **argv,
+                      nano_value *ret, nano_value *sig) {
+    nano_parse_cursor *c = (argc >= 1 && argv) ? npc_unwrap(argv[0]) : NULL;
     (void)ret;
     if (!vm || !c || c->vm != vm || argc != 1) {
         if (c) c->phase = NPC_FAILED;
-        if (vm && sig) npc_set_signal(vm, (nano_value *)sig, NP_INVALID, c ? c->st.classic_num : 0);
+        if (vm && sig) npc_set_signal(vm, sig, NP_INVALID, c ? c->st.classic_num : 0);
         return;
     }
     npc_close_buffers(c);
     c->phase = NPC_CLOSED;
     c->st.ev_item = c->st.ev_slot = 0u;
-    nano_set_int(vm, (nano_value *)sig, RXSIGNAL_NONE);
+    nano_set_int(vm, sig, RXSIGNAL_NONE);
 }
 
 int nano_rxpa_register_parse_cursor(rxnano_vm *vm) {
-    if (rxnano_register_native(vm, "rxparse.cursor.\xc2\xa7" "factory", npc_factory) != RXNANO_OK ||
-        rxnano_register_native(vm, "rxparse.cursor.next",   npc_next)   != RXNANO_OK ||
-        rxnano_register_native(vm, "rxparse.cursor.item",   npc_item)   != RXNANO_OK ||
-        rxnano_register_native(vm, "rxparse.cursor.slot",   npc_slot)   != RXNANO_OK ||
-        rxnano_register_native(vm, "rxparse.cursor.text",   npc_text)   != RXNANO_OK ||
-        rxnano_register_native(vm, "rxparse.cursor.supply", npc_supply) != RXNANO_OK ||
-        rxnano_register_native(vm, "rxparse.cursor.close",  npc_close)  != RXNANO_OK) {
+    if (rxnano_register_function(vm, "rxparse.cursor.\xc2\xa7" "factory", npc_factory) != RXNANO_OK ||
+        rxnano_register_function(vm, "rxparse.cursor.next",   npc_next)   != RXNANO_OK ||
+        rxnano_register_function(vm, "rxparse.cursor.item",   npc_item)   != RXNANO_OK ||
+        rxnano_register_function(vm, "rxparse.cursor.slot",   npc_slot)   != RXNANO_OK ||
+        rxnano_register_function(vm, "rxparse.cursor.text",   npc_text)   != RXNANO_OK ||
+        rxnano_register_function(vm, "rxparse.cursor.supply", npc_supply) != RXNANO_OK ||
+        rxnano_register_function(vm, "rxparse.cursor.close",  npc_close)  != RXNANO_OK) {
         return RXNANO_ERR_NOMEM;
     }
     return RXNANO_OK;
 }
+#endif /* !RXNANO_NO_LEGACY_RXPA */

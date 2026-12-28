@@ -280,9 +280,12 @@ int rxnano_mount_xip(rxnano_vm *vm, const unsigned char *xip_image, size_t size)
 #ifdef RXNANO_XIP_ONLY
 
 int rxnano_load_rxbin(rxnano_vm *vm, const unsigned char *data, size_t size) {
-    (void)data;
-    (void)size;
-    nano_set_error(vm, "RXBIN 008 loader disabled in RXNANO_XIP_ONLY build; mount .rxnbin");
+    if (vm && data && size >= 32u &&
+        (memcmp(data, RXNANO_RXNBIN_MAGIC_LE, 4u) == 0 ||
+         memcmp(data, RXNANO_RXNBIN_MAGIC_BE, 4u) == 0)) {
+        return rxnano_mount_xip(vm, data, size);
+    }
+    nano_set_error(vm, NANO_DIAG_STR("RXBIN 008 loader disabled in RXNANO_XIP_ONLY build; mount .rxnbin"));
     return RXNANO_ERR_FORMAT;
 }
 
@@ -615,7 +618,7 @@ int rxnano_load_rxbin(rxnano_vm *vm, const unsigned char *data, size_t size) {
     uint32_t i;
     int rc = RXNANO_ERR_FORMAT;
 
-    if (!vm || !data || size < 64u) {
+    if (!vm || !data || size < 32u) {
         nano_set_error(vm, "truncated RXBIN 008 image");
         return RXNANO_ERR_FORMAT;
     }
@@ -623,6 +626,10 @@ int rxnano_load_rxbin(rxnano_vm *vm, const unsigned char *data, size_t size) {
     if (memcmp(data, RXNANO_RXNBIN_MAGIC_LE, 4u) == 0 ||
         memcmp(data, RXNANO_RXNBIN_MAGIC_BE, 4u) == 0) {
         return rxnano_mount_xip(vm, data, size);
+    }
+    if (size < 64u) {
+        nano_set_error(vm, "truncated RXBIN 008 image");
+        return RXNANO_ERR_FORMAT;
     }
     if (memcmp(data, RXBIN008_MAGIC, 8u) != 0 ||
         nano_read_le32(data + 8u) != 64u ||

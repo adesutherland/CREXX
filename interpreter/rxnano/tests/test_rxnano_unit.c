@@ -359,7 +359,7 @@ static void test_prot_read_xip_and_rxpa_and_oom(void) {
     memset(&cap, 0, sizeof(cap));
     CHECK(rxnano_init(&vm, sram_arena, sizeof(sram_arena), &ops) == RXNANO_OK, "init cross-endian VM");
     CHECK(rxnano_register_rxpa_plugin(&vm, _initfuncs, NULL) == RXNANO_OK, "register RXPA cross-endian");
-    CHECK(rxnano_mount_xip(&vm, be_img, img_len) == RXNANO_OK, "mount cross-endian .rxnbin");
+    CHECK(rxnano_load_rxbin(&vm, be_img, img_len) == RXNANO_OK, "rxnano_load_rxbin transparently mounts .rxnbin");
     CHECK(rxnano_run(&vm, 0, NULL, &exit_rc) == RXNANO_OK && exit_rc == 0, "run cross-endian .rxnbin");
     CHECK(strcmp(cap.buf, "1000\nRXPA=42\n15\n") == 0, "cross-endian .rxnbin output matches");
     rxnano_destroy(&vm);

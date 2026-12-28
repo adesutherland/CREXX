@@ -58,6 +58,16 @@
 #define NANO_INLINE static
 #endif
 
+#ifdef RXNANO_XIP_ONLY
+#define NANO_DIAG_STR(s) ""
+#else
+#define NANO_DIAG_STR(s) (s)
+#endif
+
+NANO_INLINE int nano_is_space(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+}
+
 /* Unaligned-safe byte-wise little-endian readers/writers */
 NANO_INLINE uint16_t nano_read_le16(const unsigned char *p) {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8u));
@@ -459,19 +469,24 @@ typedef struct nano_fiber {
 } nano_fiber;
 
 /* Registered RXPA native plugin session & procedure bindings */
+#ifndef RXNANO_NO_LEGACY_RXPA
 typedef struct rxnano_plugin_session {
     char                        plugin_id[48];
     rxpa_plugin_manifest_v2     manifest;
     void                       *session_ptr;
     uint8_t                     has_v2;
 } rxnano_plugin_session;
+#endif
 
 typedef struct rxnano_native_entry {
-    char       *name;
-    rxpa_libfunc fn;
-    int16_t     session_idx; /* -1 if stateless */
-    uint16_t    pad;
-    uint32_t    proc_caps;
+    char            *name;
+    rxnano_native_fn direct_fn;
+#ifndef RXNANO_NO_LEGACY_RXPA
+    rxpa_libfunc     legacy_fn;
+#endif
+    int16_t          session_idx; /* -1 if stateless */
+    uint16_t         pad;
+    uint32_t         proc_caps;
 } rxnano_native_entry;
 
 /* Transient GETSTRING copy-out node freed at native call exit */
@@ -523,9 +538,13 @@ struct rxnano_vm {
     rxnano_native_entry  *natives;
     uint32_t              num_natives;
     uint32_t              cap_natives;
+#ifndef RXNANO_NO_LEGACY_RXPA
     rxnano_plugin_session *sessions;
     uint16_t              num_sessions;
     uint16_t              cap_sessions;
+    int16_t               reg_session_idx;
+    const rxpa_plugin_manifest_v2 *reg_manifest;
+#endif
     say_exit_bytes_func   say_exit;
     rxnano_copyout_node  *copyout_head;
 
@@ -685,8 +704,7 @@ int nano_parseplan_exec(rxnano_vm *vm, nano_value *res_vec, const nano_value *sr
 int nano_rxpa_register_parse_cursor(rxnano_vm *vm);
 
 /* --- rxnano_rxpa.c --- */
-rxnano_vm *nano_rxpa_active_vm(void);
-int  nano_rxpa_set_object_type_cur(nano_value *v, const char *class_name);
+int  nano_set_object_type(rxnano_vm *vm, nano_value *v, const char *class_name);
 void nano_rxpa_payload_copy(rxnano_vm *vm, const rxpa_native_payload_ops *ops,
                             nano_value *dst, const nano_value *src);
 void nano_rxpa_payload_finalize(rxnano_vm *vm, const rxpa_native_payload_ops *ops,

@@ -300,6 +300,37 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir ro
   dec_bin = compile_levelb('rxnano_dec_suite', dec_src)
   call assert_4way_parity 'portable_decimal_suite', dec_bin, 1
 
+  /* 3b. Maintained 71-check RXAS Decimal Fixture (interpreter/tests/tests_decimal.rxas):
+   *     Requires independent 0-error exit code (RC 0) and exact stdout parity across
+   *     direct .rxbin, LE .rxnbin (--fixed-arena --arena-kb 32), and BE .rxnbin (--fixed-arena --arena-kb 32). */
+  maint_dec_stem = root || '/maint_tests_decimal'
+  as_dec = .string[]
+  as_dec[1] = '-o'; as_dec[2] = maint_dec_stem; as_dec[3] = repo || '/interpreter/tests/tests_decimal.rxas'
+  call vm_command rxas, as_dec, root, 0
+  maint_dec_bin = maint_dec_stem || '.rxbin'
+  maint_dec_le  = maint_dec_stem || '_le.rxnbin'
+  maint_dec_be  = maint_dec_stem || '_be.rxnbin'
+  call pack_rxnbin maint_dec_bin, maint_dec_le, '--endian=le'
+  call pack_rxnbin maint_dec_bin, maint_dec_be, '--endian=be'
+
+  b_md = .string[]; b_md[1] = '--no-autoload'; b_md[2] = maint_dec_bin
+  ref_md_out = trim_out(vm_command(rxbvm, b_md, root, 0))
+  call require pos('Error Count: 0', ref_md_out) > 0, 'rxbvm tests_decimal.rxas unexpected output: ' || ref_md_out
+
+  n_md1 = .string[]; n_md1[1] = '-n'; n_md1[2] = maint_dec_bin
+  out_md1 = trim_out(vm_command(rxnano, n_md1, root, 0))
+  call require out_md1 == ref_md_out, 'tests_decimal.rxas (2A .rxbin) mismatch: ' || out_md1
+
+  n_md2 = .string[]
+  n_md2[1] = '-n'; n_md2[2] = '--fixed-arena'; n_md2[3] = '--arena-kb'; n_md2[4] = '32'; n_md2[5] = maint_dec_le
+  out_md2 = trim_out(vm_command(rxnano, n_md2, root, 0))
+  call require out_md2 == ref_md_out, 'tests_decimal.rxas (2B LE .rxnbin 32KB) mismatch: ' || out_md2
+
+  n_md3 = .string[]
+  n_md3[1] = '-n'; n_md3[2] = '--fixed-arena'; n_md3[3] = '--arena-kb'; n_md3[4] = '32'; n_md3[5] = maint_dec_be
+  out_md3 = trim_out(vm_command(rxnano, n_md3, root, 0))
+  call require out_md3 == ref_md_out, 'tests_decimal.rxas (2B BE .rxnbin 32KB) mismatch: ' || out_md3
+
   /* 4. Layer-2 Dynamic .rxplugin (dlopen of unmodified rxfs.rxplugin) + VFS File I/O */
   tmp_txt = root || '/vfs_roundtrip.txt'
   io_src = ,
@@ -327,8 +358,9 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir ro
   call qa_common..unlink_any tmp_txt
 
   n_io = .string[]
-  n_io[1] = '--no-autoload'; n_io[2] = '--provider-path'; n_io[3] = bin_dir
-  n_io[4] = lib_le_rxnbin; n_io[5] = io_bin; n_io[6] = '-a'; n_io[7] = tmp_txt
+  n_io[1] = '--no-autoload'; n_io[2] = '--no-jit'; n_io[3] = '--arena'; n_io[4] = '128K'
+  n_io[5] = '--provider-path'; n_io[6] = bin_dir; n_io[7] = '-p'; n_io[8] = 'rxfs'
+  n_io[9] = lib_le_rxnbin; n_io[10] = io_bin; n_io[11] = '-a'; n_io[12] = tmp_txt
   nano_io_out = trim_out(vm_command(rxnano, n_io, root, 0))
   call require nano_io_out == ref_io_out, 'dlopen rxfs.rxplugin + VFS mismatch: ' || nano_io_out || ' vs ' || ref_io_out
 
