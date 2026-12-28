@@ -931,12 +931,14 @@ foundations and build **Nano-Forge (`rxforge --runtime=rxnano`)** across **three
 code-generation backends (`C90`, `LLVM`, and Direct-to-VM/370-CMS-`MODULE` with
 real S/370 register allocation)** leading into a live **VM/370 CMS Demonstrator**:
 
-- **Standard zero-register-cost UTF-8 cursor caching in `rxnano`:** Keep
-  `sizeof(nano_value)` unchanged (`16 B` ILP32 / `24 B` LP64) and pure-ASCII
-  strings at `0 B` cursor overhead (`NANO_PRIV_ASCII`); store an 8-byte
-  `(char_pos, byte_pos)` rune cursor on non-ASCII heap `nano_str` allocations
-  plus a 4-slot (`64 B`) MRU cursor ring on `rxnano_vm` for zero-copy XIP
-  `NANO_KIND_CSTR` UTF-8 literals.
+- **UTF-8 cursor caching in `rxnano` (sizes accepted by Adrian, 2026-12-28).**
+  Keep `sizeof(nano_value)` unchanged (`16 B` ILP32 / `24 B` LP64) and add
+  no cursor storage to ASCII strings. Non-ASCII heap strings carry a
+  four-byte-aligned `12 B` tail for the character count, character position
+  and byte position. Caching the count avoids recounting characters during
+  indexing. Read-only XIP literals use four VM-owned slots. Each slot also
+  holds the address and byte length to identify the slice. Together the slots
+  occupy `96 B` on Mac ARM64.
 - **Selectable `rxnano` decimal backends (`-DRXNANO_DECIMAL_BACKEND=nano|full|bcd370`):**
   Retain `0`-heap Tier-1 `NANO_KIND_DEC_INLINE` (`1..18` digits) across all
   backends; select between **`nano`** (default `< 5 KB` base-$10^4$ Tier-2),
@@ -976,7 +978,7 @@ real S/370 register allocation)** leading into a live **VM/370 CMS Demonstrator*
 
 | Criterion | Observable Pass Condition & Maintained Check |
 | :--- | :--- |
-| **`NFG-AC-01`** (*Zero-Register-Cost Standard UTF-8 Cursor Cache in `rxnano`*) | `sizeof(nano_value)` remains `16 B` (ILP32) / `<= 24 B` (LP64) and ASCII `nano_str` size is unchanged; sequential forward/backward/random UTF-8 character indexing (`SUBSTR`, `STRCHAR`, `POS`, `LENGTH`) over both multi-byte heap `nano_str` and `PROT_READ` XIP `NANO_KIND_CSTR` literals produces bit-for-bit identical results to `rxbvm` in linear `O(N)` total time for an `N`-character sequential scan. Verified in `rxnano_unit` + `rxnano_parity` under Release, Debug, and ASan+UBSan. |
+| **`NFG-AC-01`** (*Zero-Register-Cost Standard UTF-8 Cursor Cache in `rxnano`*) | `sizeof(nano_value)` remains `16 B` (ILP32) / `<= 24 B` (LP64) and ASCII `nano_str` size is unchanged. Check the `12 B` non-ASCII cursor and four XIP slots (`96 B` on Mac ARM64). Forward, backward and random UTF-8 indexing (`SUBSTR`, `STRCHAR`, `POS`, `LENGTH`) over multi-byte heap strings and `PROT_READ` XIP literals matches `rxbvm` bit for bit. A sequential scan of N characters takes `O(N)` total time. Check with `rxnano_unit` and `rxnano_parity` under Release, Debug and ASan+UBSan. |
 | **`NFG-AC-02`** (*Selectable `rxnano` Decimal Backends: `nano`, `full`, `bcd370`*) | `-DRXNANO_DECIMAL_BACKEND=nano\|full\|bcd370` builds cleanly warning-free, reports `__CREXX_VM_DECIMAL` (`nano_dec`, `nano_decnumber`, `nano_bcd370`), keeps arena-bounded allocation (`--fixed-arena` OOM containment), and passes all 71 checks of `interpreter/tests/tests_decimal.rxas` plus `DIGITS 9, 18, 31, 34, 50` parity checks across all three backends (`rxnano_decimal_backends` CTests + ASan+UBSan). |
 | **`NFG-AC-03`** (*Nano-Forge Zero-`.bss` Runtime & `C90` Backend*) | `rxforge --runtime=rxnano --target=c90` emits strict ISO C90 (`-std=c90 -pedantic` clean, `0 B` mutable globals in generated AOT module) and links standalone executables against `librxnano` (pruning unreachable stdlib procedures via `rxlink --gc-procs` and dead-stripping `nano_exec_loop` on deopt-free `-s` units while preserving `.rxnbin` XIP deopt fallback where needed). Passes `rxnano_forge_parity` across integer, decimal, string/UTF-8, `.extends` OOP, `.jtable`, `rxfiber`, and native RXPA fixtures + ASan. |
 | **`NFG-AC-04`** (*Nano-Forge `LLVM` Backend over `16 B`/`24 B` `nano_value`*) | `rxforge --runtime=rxnano` (native `.o`/executable and `--target=wasm32` when LLVM wasm32 is enabled) lowers `rxvm_auto_proc_desc[]` directly via `rxvm_jit_orc` using `nano_value` (`16 B`/`24 B`) and `nano_obj` layouts, matching `rxbvm` and `C90` Nano-Forge output bit-for-bit across `rxnano_forge_parity` with stripped single-module native executable footprint `<= 250 KiB` on disk and `<= 2.5 MiB` peak RSS (vs. Frontier `rxforge`'s `2.19 MB` disk / `7.31 MB` RSS floor). |

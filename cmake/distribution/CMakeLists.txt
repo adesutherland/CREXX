@@ -11,4 +11,7 @@ install(FILES "${ROOT}/BUILDINFO" "${ROOT}/VERSION" "${source}/LICENSE"
     DESTINATION CREXX)
 if(WITH_SDK)
     install(DIRECTORY "${ROOT}/include" "${ROOT}/lib" DESTINATION CREXX USE_SOURCE_PERMISSIONS)
+else()
+    # Nano-Forge compiles generated C90 against this header in the user's Core install.
+    install(FILES "${ROOT}/include/rxnano_forge_rt.h" DESTINATION CREXX/include)
 endif()

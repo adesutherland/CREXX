@@ -126,6 +126,12 @@ Use `--endian=be` for big-endian targets. An `RXNANO_XIP_ONLY` build needs
 a native-endian packed image. For a separately loaded standard library,
 pack it as `library.rxnbin` too and use `--autoload -l <directory>`.
 
+For [Nano-Forge](../../INSTALL-RUN.md#nano-forge-on-develop), both Core and
+the SDK ship `include/rxnano_forge_rt.h` alongside the `bin/` tree. Generated
+C90 includes that header and links against the matching RXNano archive.
+The C90 and CMS370 emitters work without LLVM. Native LLVM emission requires
+the JIT backend, and WebAssembly object emission also requires its wasm32 target.
+
 ## Built-in VM services
 
 For foundational capabilities on which the toolchain depends, prefer a built-in

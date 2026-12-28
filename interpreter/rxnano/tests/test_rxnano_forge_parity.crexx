@@ -122,7 +122,7 @@ assert_forge_parity: procedure expose rxbvm rxnano rxforge has_llvm bin_dir prov
   end
   return
 
-exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc_dir bin_dir prov_dir has_llvm exe_suf root
+exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc_dir bin_dir prov_dir has_llvm has_wasm32 exe_suf root
   nl = '0a'x
   rfam_dir = repo || '/interpreter/tests/rxas'
 
@@ -170,7 +170,7 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc
   call vm_command rxforge, fc_args, root, 0
   call require rxfs..isfile(c_out) = 1, 'C90 source emission failed'
 
-  if host_cc \== '' & pos('cl', lower(host_cc)) = 0 then do
+  if host_cc \== '' then do
     cc_args = .string[]
     cc_args[1] = '-std=c90'; cc_args[2] = '-pedantic'
     cc_args[3] = '-Wall'; cc_args[4] = '-Wextra'; cc_args[5] = '-Werror'
@@ -299,7 +299,7 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc
   end
 
   /* 8. LLVM --target=wasm32 object emission over 16 B ILP32 nano_value layout */
-  if has_llvm = 1 then do
+  if has_wasm32 = 1 then do
     wasm_o = root || '/nfg_lang_wasm.o'
     fw_args = .string[]
     fw_args[1] = '--runtime=rxnano'; fw_args[2] = '--target=wasm32'; fw_args[3] = '-s'
@@ -310,7 +310,7 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc
   end
   return
 
-main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc_dir bin_dir prov_dir has_llvm exe_suf root
+main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc_dir bin_dir prov_dir has_llvm has_wasm32 exe_suf root
   arg argv = .string[]
   repo = getenv('CREXX_REPO_ROOT')
   n = argv[0]
@@ -321,7 +321,7 @@ main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc 
     end
   end
   if n < 9 | repo == '' then do
-    say 'Usage: test_rxnano_forge_parity <rxc> <rxas> <rxlink> <rxbvm> <rxnano> <rxforge> <bin_dir> <inc_dir> <has_llvm> [cc]'
+    say 'Usage: test_rxnano_forge_parity <rxc> <rxas> <rxlink> <rxbvm> <rxnano> <rxforge> <bin_dir> <inc_dir> <has_llvm> [cc [has_wasm32]]'
     return 2
   end
   repo     = qa_common..physical_dir_path(repo)
@@ -337,6 +337,8 @@ main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc 
   if argv[9] == '1' then has_llvm = 1
   host_cc  = ''
   if n >= 10 then host_cc = argv[10]
+  has_wasm32 = has_llvm
+  if n >= 11 then has_wasm32 = argv[11]
   prov_dir = bin_dir || '/providers'
   exe_suf  = ''
   if pos('.exe', lower(rxforge)) > 0 then exe_suf = '.exe'

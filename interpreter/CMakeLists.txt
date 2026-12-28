@@ -3979,10 +3979,19 @@ if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_R
 
     if(TARGET rxforge)
         set(_rxnano_forge_has_llvm 0)
+        set(_rxnano_forge_has_wasm32 0)
         set(_rxnano_forge_llvm_targets)
         if(TARGET rxvm_jit_orc)
             set(_rxnano_forge_has_llvm 1)
             set(_rxnano_forge_llvm_targets rxvm_jit_orc)
+            if(CREXX_LLVM_HAS_WASM32)
+                set(_rxnano_forge_has_wasm32 1)
+            endif()
+        endif()
+        # The separate strict C90 check uses GCC-style flags, also supported by Clang.
+        set(_rxnano_c90_cc "${CMAKE_C_COMPILER}")
+        if(MSVC OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
+            set(_rxnano_c90_cc "")
         endif()
         set(_rxnano_forge_stem "${CREXX_QA_DRIVERS}/test_rxnano_forge_parity")
         crexx_add_tool_command(
@@ -4022,7 +4031,8 @@ if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_R
                         "${CMAKE_BINARY_DIR}/bin"
                         "${CMAKE_BINARY_DIR}/include"
                         "${_rxnano_forge_has_llvm}"
-                        "${CMAKE_C_COMPILER}")
+                        "${_rxnano_c90_cc}"
+                        "${_rxnano_forge_has_wasm32}")
         set_property(TEST rxnano_forge_parity
                 PROPERTY CREXX_QA_DRIVER "qa-driver-test_rxnano_forge_parity")
         set_tests_properties(rxnano_forge_parity PROPERTIES
@@ -4033,12 +4043,12 @@ if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_R
                 TARGETS rxc rxas rxlink rxbvm rxnano rxnano_lib rxforge
                         ${_rxnano_forge_llvm_targets}
                         library rxfnsl rxfnsl_rxas compiler_exit_bin
-                        fs fs_static _hash _platform)
+                        fs fs_static cstream _hash _platform)
         crexx_label_smoke_tests(rxnano_forge_parity
                 PREP_TARGETS rxc rxas rxlink rxbvm rxnano rxnano_lib rxforge
                         ${_rxnano_forge_llvm_targets}
                         library rxfnsl rxfnsl_rxas compiler_exit_bin
-                        fs fs_static _hash _platform)
+                        fs fs_static cstream _hash _platform)
 
         add_executable(test_rxnano_forge_cms370 EXCLUDE_FROM_ALL
                 rxnano/tests/test_rxnano_forge_cms370.c)

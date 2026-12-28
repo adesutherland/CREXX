@@ -32,11 +32,11 @@ foreach(retired IN ITEMS rxc-legacy rxc-c-legacy lemon re2c)
 endforeach()
 if(NOT CORE_ONLY)
     set(headers include/rxvml.h include/rxpa/crexxpa.h include/rxnano.h)
-    if(NOT EXISTS "${bin}/librxnano.a" AND NOT EXISTS "${bin}/rxnano.lib")
-        message(FATAL_ERROR "Missing RXNano static library in ${bin}")
-    endif()
 endif()
-foreach(file IN ITEMS ${headers} bin/library.rxbin bin/rxnano-pack.rxbin
+if(NOT EXISTS "${bin}/librxnano.a" AND NOT EXISTS "${bin}/rxnano.lib")
+    message(FATAL_ERROR "Missing RXNano static library in ${bin}")
+endif()
+foreach(file IN ITEMS ${headers} include/rxnano_forge_rt.h bin/library.rxbin bin/rxnano-pack.rxbin
         bin/rxexpand.rxbin bin/rxexpandgrammar.rxbin bin/maclib.rexx bin/macsys.rexx
         bin/classlib.rxbin bin/classlib_native.rxbin bin/rxfnsl.rxbin
         bin/rxfnsc.rxbin bin/rxfnsg.rxbin bin/ui.rxbin bin/rexxscript.rxbin
@@ -111,6 +111,21 @@ add_test(NAME pack-rxnano COMMAND "${bin}/rxbvm${exe}" --no-autoload
 set_tests_properties(pack-rxnano PROPERTIES DEPENDS link-b)
 add_test(NAME reverse-rxnano COMMAND "${bin}/rxnano${exe}" --no-autoload check-linked.rxnbin)
 set_tests_properties(reverse-rxnano PROPERTIES DEPENDS pack-rxnano PASS_REGULAR_EXPRESSION "PASS: reverse")
+# A source checkout or another SDK must not supply a missing runtime header.
+# Installer inspection can run without a host compiler, particularly on Windows.
+file(STRINGS "${bin}/crexx_native_compiler" nano_cc_name LIMIT_COUNT 1)
+find_program(nano_cc NAMES "${nano_cc_name}" NO_CACHE)
+set(nano_output check-nano.c)
+if(nano_cc)
+    set(nano_output "check-nano${exe}")
+    add_test(NAME reverse-nano-c90 COMMAND "${CMAKE_CURRENT_BINARY_DIR}/${nano_output}")
+    set_tests_properties(reverse-nano-c90 PROPERTIES DEPENDS forge-nano-c90
+        PASS_REGULAR_EXPRESSION "PASS: reverse")
+endif()
+add_test(NAME forge-nano-c90 COMMAND "${CMAKE_COMMAND}" -E env
+    --unset=CREXX_HOME --unset=CREXX_REPO_ROOT --unset=CREXX_FORGE_CC
+    "${bin}/rxforge${exe}" --runtime=rxnano --target=c90 -s --no-stdlib -o "${nano_output}" check-linked.rxbin)
+set_tests_properties(forge-nano-c90 PROPERTIES DEPENDS link-b)
 foreach(vm IN ITEMS rxvm rxbvm rxtvm)
     if(EXISTS "${bin}/${vm}${exe}")
         add_test(NAME reverse-${vm} COMMAND "${bin}/${vm}${exe}" --no-autoload check-linked.rxbin)

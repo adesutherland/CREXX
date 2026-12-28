@@ -256,6 +256,11 @@ static void test_hybrid_utf8_cursor_cache(void) {
     size_t chars = 0u, i;
 
     CHECK(rxnano_init(&vm, arena, sizeof(arena), NULL) == RXNANO_OK, "utf8 arena init");
+    CHECK(sizeof(nano_utf8_cursor) == 12u, "non-ASCII cursor includes a cached character count");
+    CHECK(sizeof(vm.utf8_mru) / sizeof(vm.utf8_mru[0]) == 4u, "four XIP cursor slots");
+    if (sizeof(void *) == 8u) {
+        CHECK(sizeof(vm.utf8_mru) == 96u, "64-bit XIP cursor slots occupy 96 bytes per VM");
+    }
     nano_val_init(&asc_v);
     nano_val_init(&heap_u);
     nano_val_init(&copy_u);
