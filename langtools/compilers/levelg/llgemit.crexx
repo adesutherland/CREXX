@@ -63,6 +63,11 @@ selector: class
   _scratch = .int
   _resolver = .int
   _next = .int
+  _finallocals = .int
+  _irglobals = .int
+  _trec = .int
+  _trec_isnull = .int[]
+  _trec_anchor = .int[]
 
   *: factory
     _catalog = .llrxascatalog..catalog()
@@ -153,7 +158,9 @@ selector: class
     _graph = ir.module(); code = dereference _graph
     _arena = code.storage(); store = dereference _arena
     contract = dereference store.contract(); schema = dereference contract.data()
-    _maxwork = maxwork; _maxbytes = ir.maxbytes(); _reglimit = ir.reglimit(); _optimise = ir.optimising()
+    _maxwork = maxwork; _maxbytes = ir.maxbytes(); _reglimit = ir.reglimit()
+    _optimise = ir.optimising()
+    _irglobals = ir.globals()
     _source = ir.source(); _file = llrxastext..quote(ir.filename() as .binary)
     _positions = .llsource..index(_source,_maxwork,_maxbytes,_maxwork)
     if _positions.error() \== '' then do; call fail(_positions.error()); return rejected(); end
@@ -221,7 +228,7 @@ selector: class
     gin = 'g' || ir.traceglobal(1)
     gfirst = 'g' || ir.traceglobal(2)
     glast = 'g' || ir.traceglobal(3)
-    if \charge(512) then return
+    if \charge(1024) then return
 
     call _out.line('__rxtrace_reset_display_state() .locals=2')
     call _out.line('   .meta "' || mod || '.__rxtrace_reset_display_state"="b" ".void" __rxtrace_reset_display_state() ""')
@@ -230,17 +237,19 @@ selector: class
     call _out.line('   scopy ' || glast || ',r0')
     call _out.line('   ret')
 
-    call _out.line('__rxtrace_handler() .locals=16')
+    call _out.line('__rxtrace_handler() .locals=24')
     call _out.line('   .meta "' || mod || '.__rxtrace_handler"="b" ".int" __rxtrace_handler() "expose __rxtrace_raw=.rxfnsb..trace_interrupt_raw"')
     call _out.line('   numsci 18,1,' || ir.defaultstandard())
     call _out.line('   brt lbl_tr_bail,' || gin)
     call _out.line('   load ' || gin || ',1')
     call _out.line('   call r1,§rxfnsb._trace_current_mode()')
-    call _out.line('   load r2,"OFF"')
-    call _out.line('   seq r3,r1,r2')
+    call _out.line('   load r6,"OFF"')
+    call _out.line('   seq r3,r1,r6')
     call _out.line('   brt lbl_tr_done,r3')
     call _out.line('   call1 r2,§rxfnsb.trace_interrupt_raw.module(),a1')
-    call _out.line('   call1 r3,§rxfnsb._trace_should_trace_module(),r2')
+    call _out.line('   icopy r23,r2')
+    call _out.line('   setflags r23,768')
+    call _out.line('   call1 r3,§rxfnsb._trace_should_trace_module(),r23')
     call _out.line('   ieq r3,r3,0')
     call _out.line('   brt lbl_tr_done,r3')
     call _out.line('   call1 r4,§rxfnsb._trace_context_from_raw(),a1')
@@ -248,59 +257,186 @@ selector: class
     call _out.line('   ieq r3,r3,0')
     call _out.line('   brt lbl_tr_done,r3')
     call _out.line('   call r1,§rxfnsb._trace_current_mode()')
-    call _out.line('   call1 r3,§rxfnsb._trace_needs_breakpoints(),r1')
+    call _out.line('   scopy r6,r1')
+    call _out.line('   setflags r6,768')
+    call _out.line('   call1 r3,§rxfnsb._trace_needs_breakpoints(),r6')
     call _out.line('   ieq r3,r3,0')
     call _out.line('   brt lbl_tr_done,r3')
     call _out.line('   call r5,§rxfnsb._trace_current_format()')
+    call _out.line('   load r10,0')
+    call _out.line('   load r9,""')
+    call _out.line('   load r11,""')
     call _out.line('   load r6,"ASM"')
     call _out.line('   seq r3,r1,r6')
     call _out.line('   brf lbl_tr_src,r3')
     call _out.line('   call1 r7,§rxfnsb.tracecontext.asm_line(),r4')
     call _out.line('   load r6,""')
     call _out.line('   seq r3,r7,r6')
-    call _out.line('   brt lbl_tr_done,r3')
+    call _out.line('   brt lbl_tr_values,r3')
     call _out.line('   call1 r8,§rxfnsb.tracecontext.address(),r4')
-    call _out.line('   itos r8')
-    call _out.line('   itos r2')
+    call _out.line('   icopy r20,r8')
+    call _out.line('   itos r20')
+    call _out.line('   scopy r13,r20')
+    call _out.line('   icopy r20,r2')
+    call _out.line('   itos r20')
+    call _out.line('   scopy r14,r20')
     call _out.line('   load r9,"ASM|"')
-    call _out.line('   concat r9,r9,r2')
-    call _out.line('   load r10,"|"')
-    call _out.line('   concat r9,r9,r10')
-    call _out.line('   concat r9,r9,r8')
-    call _out.line('   concat r9,r9,r10')
+    call _out.line('   concat r9,r9,r14')
+    call _out.line('   load r6,"|"')
+    call _out.line('   concat r9,r9,r6')
+    call _out.line('   concat r9,r9,r13')
+    call _out.line('   concat r9,r9,r6')
     call _out.line('   concat r9,r9,r7')
     call _out.line('   scopy r11,r7')
-    call _out.line('   br lbl_tr_fmt')
+    call _out.line('   load r10,1')
+    call _out.line('   br lbl_tr_values')
     call _out.line('lbl_tr_src:')
     call _out.line('   call1 r3,§rxfnsb.tracecontext.has_source(),r4')
     call _out.line('   ieq r3,r3,0')
-    call _out.line('   brt lbl_tr_done,r3')
+    call _out.line('   brt lbl_tr_values,r3')
     call _out.line('   call1 r7,§rxfnsb.tracecontext.source(),r4')
     call _out.line('   call1 r8,§rxfnsb.tracecontext.line(),r4')
     call _out.line('   call1 r12,§rxfnsb.tracecontext.column(),r4')
-    call _out.line('   icopy r13,r8')
-    call _out.line('   itos r13')
-    call _out.line('   itos r12')
-    call _out.line('   icopy r14,r2')
-    call _out.line('   itos r14')
+    call _out.line('   icopy r20,r8')
+    call _out.line('   itos r20')
+    call _out.line('   scopy r13,r20')
+    call _out.line('   icopy r20,r12')
+    call _out.line('   itos r20')
+    call _out.line('   scopy r15,r20')
+    call _out.line('   icopy r20,r2')
+    call _out.line('   itos r20')
+    call _out.line('   scopy r14,r20')
     call _out.line('   load r9,"SRC|"')
     call _out.line('   concat r9,r9,r14')
-    call _out.line('   load r10,"|"')
-    call _out.line('   concat r9,r9,r10')
+    call _out.line('   load r6,"|"')
+    call _out.line('   concat r9,r9,r6')
     call _out.line('   concat r9,r9,r13')
-    call _out.line('   concat r9,r9,r10')
-    call _out.line('   concat r9,r9,r12')
-    call _out.line('   concat r9,r9,r10')
+    call _out.line('   concat r9,r9,r6')
+    call _out.line('   concat r9,r9,r15')
+    call _out.line('   concat r9,r9,r6')
     call _out.line('   concat r9,r9,r7')
-    call _out.line('   load r14,6')
+    call _out.line('   igt r3,r8,99999')
+    call _out.line('   brf lbl_tr_pfx_norm,r3')
+    call _out.line('   load r23,5')
+    call _out.line('   load r15,"0"')
+    call _out.line('   setflags r13,256')
+    call _out.line('   setflags r23,768')
+    call _out.line('   setflags r15,768')
+    call _out.line('   call3 r14,§rxfnsb.right(),r13,r23,r15')
+    call _out.line('   load r6,"?"')
+    call _out.line('   concat r14,r6,r14')
+    call _out.line('   br lbl_tr_pfx_done')
+    call _out.line('lbl_tr_pfx_norm:')
+    call _out.line('   load r23,6')
     call _out.line('   load r15," "')
-    call _out.line('   call3 r14,§rxfnsb.right(),r13,r14,r15')
+    call _out.line('   setflags r13,256')
+    call _out.line('   setflags r23,768')
+    call _out.line('   setflags r15,768')
+    call _out.line('   call3 r14,§rxfnsb.right(),r13,r23,r15')
+    call _out.line('lbl_tr_pfx_done:')
     call _out.line('   load r15," *-* "')
     call _out.line('   concat r14,r14,r15')
-    call _out.line('   call1 r15,§rxfnsb._trace_escape_text(),r7')
+    call _out.line('   scopy r6,r7')
+    call _out.line('   setflags r6,768')
+    call _out.line('   call1 r15,§rxfnsb._trace_escape_text(),r6')
     call _out.line('   concat r11,r14,r15')
-    call _out.line('lbl_tr_fmt:')
-    call _out.line('   call1 r3,§rxfnsb._trace_should_emit_key(),r9')
+    call _out.line('   load r10,1')
+    call _out.line('lbl_tr_values:')
+    call _out.line('   load r6,"LLM"')
+    call _out.line('   seq r3,r5,r6')
+    call _out.line('   brt lbl_tr_after_values,r3')
+    call _out.line('   load r6,"R"')
+    call _out.line('   seq r3,r1,r6')
+    call _out.line('   brt lbl_tr_do_values,r3')
+    call _out.line('   load r6,"I"')
+    call _out.line('   seq r3,r1,r6')
+    call _out.line('   brf lbl_tr_after_values,r3')
+    call _out.line('lbl_tr_do_values:')
+    call _out.line('   icopy r23,r2')
+    call _out.line('   call1 r8,§rxfnsb.tracecontext.address(),r4')
+    call _out.line('   setflags r23,768')
+    call _out.line('   setflags r8,768')
+    call _out.line('   call2 r0,§rxfnsb._trace_capture_result_target(),r23,r8')
+    call _out.line('lbl_tr_vloop:')
+    call _out.line('   call r3,§rxfnsb._trace_pending_result()')
+    call _out.line('   ieq r3,r3,0')
+    call _out.line('   brt lbl_tr_after_values,r3')
+    call _out.line('   load r17,""')
+    call _out.line('   load r18,""')
+    call _out.line('   icopy r23,r2')
+    call _out.line('   setflags r23,768')
+    call _out.line('   setflags r17,256')
+    call _out.line('   setflags r18,256')
+    call _out.line('   call3 r16,§rxfnsb._trace_pending_parent_register(),r23,r17,r18')
+    call _out.line('   ieq r3,r16,-2')
+    call _out.line('   brf lbl_tr_vchkreg,r3')
+    call _out.line('   scopy r22,r18')
+    call _out.line('   setflags r22,768')
+    call _out.line('   call1 r0,§rxfnsb._trace_supply_parent_value(),r22')
+    call _out.line('   br lbl_tr_vemit')
+    call _out.line('lbl_tr_vchkreg:')
+    call _out.line('   ilt r3,r16,0')
+    call _out.line('   brt lbl_tr_vemit,r3')
+    call _out.line('   load r6,".int"')
+    call _out.line('   seq r3,r17,r6')
+    call _out.line('   brf lbl_tr_vchkflt,r3')
+    call _out.line('   linkparent r19,r16')
+    call _out.line('   icopy r20,r19')
+    call _out.line('   unlink r19')
+    call _out.line('   itos r20')
+    call _out.line('   scopy r22,r20')
+    call _out.line('   setflags r22,768')
+    call _out.line('   call1 r0,§rxfnsb._trace_supply_parent_value(),r22')
+    call _out.line('   br lbl_tr_vemit')
+    call _out.line('lbl_tr_vchkflt:')
+    call _out.line('   load r6,".float"')
+    call _out.line('   seq r3,r17,r6')
+    call _out.line('   brf lbl_tr_vstr,r3')
+    call _out.line('   linkparent r19,r16')
+    call _out.line('   fcopy r21,r19')
+    call _out.line('   unlink r19')
+    call _out.line('   ftos r21')
+    call _out.line('   scopy r22,r21')
+    call _out.line('   setflags r22,768')
+    call _out.line('   call1 r0,§rxfnsb._trace_supply_parent_value(),r22')
+    call _out.line('   br lbl_tr_vemit')
+    call _out.line('lbl_tr_vstr:')
+    call _out.line('   linkparent r19,r16')
+    call _out.line('   scopy r22,r19')
+    call _out.line('   unlink r19')
+    call _out.line('   setflags r22,768')
+    call _out.line('   call1 r0,§rxfnsb._trace_supply_parent_value(),r22')
+    call _out.line('lbl_tr_vemit:')
+    call _out.line('   icopy r23,r2')
+    call _out.line('   call r12,§rxfnsb._trace_pending_module()')
+    call _out.line('   ieq r3,r23,r12')
+    call _out.line('   brf lbl_tr_vnext,r3')
+    call _out.line('   call r3,§rxfnsb._trace_pending_has_const()')
+    call _out.line('   ieq r3,r3,0')
+    call _out.line('   brt lbl_tr_vsup,r3')
+    call _out.line('   call r22,§rxfnsb._trace_pending_const()')
+    call _out.line('   br lbl_tr_vwrite')
+    call _out.line('lbl_tr_vsup:')
+    call _out.line('   call r3,§rxfnsb._trace_supplied_result()')
+    call _out.line('   ieq r3,r3,0')
+    call _out.line('   brt lbl_tr_vnext,r3')
+    call _out.line('   call r22,§rxfnsb._trace_supplied_value()')
+    call _out.line('lbl_tr_vwrite:')
+    call _out.line('   call r14,§rxfnsb._trace_pending_prefix()')
+    call _out.line('   setflags r14,768')
+    call _out.line('   setflags r22,768')
+    call _out.line('   call2 r0,§rxfnsb._trace_write_value(),r14,r22')
+    call _out.line('lbl_tr_vnext:')
+    call _out.line('   icopy r23,r2')
+    call _out.line('   setflags r23,768')
+    call _out.line('   call1 r3,§rxfnsb._trace_next_pending_result(),r23')
+    call _out.line('   br lbl_tr_vloop')
+    call _out.line('lbl_tr_after_values:')
+    call _out.line('   ieq r3,r10,0')
+    call _out.line('   brt lbl_tr_done,r3')
+    call _out.line('   scopy r6,r9')
+    call _out.line('   setflags r6,768')
+    call _out.line('   call1 r3,§rxfnsb._trace_should_emit_key(),r6')
     call _out.line('   ieq r3,r3,0')
     call _out.line('   brt lbl_tr_done,r3')
     call _out.line('   load r6,"LLM"')
@@ -318,16 +454,22 @@ selector: class
     call _out.line('lbl_tr_chkfile:')
     call _out.line('   seq r3,r14,' || glast)
     call _out.line('   brt lbl_tr_write,r3')
-    call _out.line('   call1 r15,§rxfnsb._trace_escape_text(),r14')
+    call _out.line('   scopy r6,r14')
+    call _out.line('   setflags r6,768')
+    call _out.line('   call1 r15,§rxfnsb._trace_escape_text(),r6')
     call _out.line('   load r6,"       >  >   "')
     call _out.line('   concat r6,r6,r15')
-    call _out.line('   call1 r3,§rxfnsb._trace_write_line(),r6')
+    call _out.line('   setflags r6,768')
+    call _out.line('   call1 r0,§rxfnsb._trace_write_line(),r6')
     call _out.line('   scopy ' || glast || ',r14')
     call _out.line('   br lbl_tr_write')
     call _out.line('lbl_tr_llm:')
     call _out.line('   call1 r14,§rxfnsb.tracecontext.source_file(),r4')
+    call _out.line('   setflags r14,768')
     call _out.line('   call1 r14,§rxfnsb._trace_escape_text(),r14')
-    call _out.line('   call1 r15,§rxfnsb._trace_escape_text(),r1')
+    call _out.line('   scopy r6,r1')
+    call _out.line('   setflags r6,768')
+    call _out.line('   call1 r15,§rxfnsb._trace_escape_text(),r6')
     call _out.line('   load r11,"{\"event\":\"trace\",\"format\":\"llm\",\"mode\":\""')
     call _out.line('   concat r11,r11,r15')
     call _out.line('   load r6,"\",\"file\":\""')
@@ -336,12 +478,15 @@ selector: class
     call _out.line('   load r6,"\",\"source\":\""')
     call _out.line('   concat r11,r11,r6')
     call _out.line('   call1 r15,§rxfnsb.tracecontext.source(),r4')
+    call _out.line('   setflags r15,768')
     call _out.line('   call1 r15,§rxfnsb._trace_escape_text(),r15')
     call _out.line('   concat r11,r11,r15')
     call _out.line('   load r6,"\"}"')
     call _out.line('   concat r11,r11,r6')
     call _out.line('lbl_tr_write:')
-    call _out.line('   call1 r3,§rxfnsb._trace_write_line(),r11')
+    call _out.line('   scopy r6,r11')
+    call _out.line('   setflags r6,768')
+    call _out.line('   call1 r0,§rxfnsb._trace_write_line(),r6')
     call _out.line('lbl_tr_done:')
     call _out.line('   load ' || gin || ',0')
     call _out.line('lbl_tr_bail:')
@@ -503,6 +648,9 @@ selector: class
     if \charge(1+length(mnemonic)+length(operands)) then return
     call _target.record(mnemonic,operands,_origin)
     if _target.error() \== '' then call fail(_target.error())
+    _trec = _trec + 1
+    _trec_isnull[_trec] = (mnemonic == 'null')
+    _trec_anchor[_trec] = _anchor
     return
 
   prologue: method = .void
@@ -820,7 +968,14 @@ selector: class
     i = .int; j = .int; k = .int; id = .int; count = .int; slot = .int; v = .int; b = .int
     ord = .int; wop = .int; rop = .int; hasread = .int; sw = .int; c = .int; form = .string
     tkind = .string; registermeta = ir.registermeta()
-    _protection = 0; _currentfn = fn
+    rline = .string; hasfntrace = 0; t = .int; tbefore = .int; ti = .int
+    blk_head_trec = .int[]; op_after_trec = .int[]; op_def_trec = .int[]
+    trec_to_res = .int[]; res_anchor = .int[]; extra_after = .string[]; trline = .string
+    _protection = 0; _currentfn = fn; _trec = 0
+    assembler setattrs _trec_isnull,0; assembler setattrs _trec_anchor,0
+    if ir.usestrace() then do t = 1 to ir.tracecount()
+      if ir.tracefn(t) = fn & ir.traceblock(t) > 0 then do; hasfntrace = 1; leave; end
+    end
     if _optimise then do
       do i = 1 to _index.functionoperations(fn)
         id = _index.functionoperation(fn,i)
@@ -903,6 +1058,7 @@ selector: class
     _callbase = next
     if largest >= 0 then next = next+largest+1
     if next = 0 then next = 1
+    _finallocals = next
     _target = .llrxas..program(next,_reglimit,_maxwork-_work)
     if largest >= 0 then call _target.window(_callbase,largest+1)
     if _optimise then do i = 1 to candidates[0]
@@ -936,6 +1092,7 @@ selector: class
         if \charge(16) then return
         call _target.jumptable('lljt_' || sw,'auto')
         if _target.error() \== '' then do; call fail(_target.error()); return; end
+        _trec = _trec + 1; _trec_isnull[_trec] = 0; _trec_anchor[_trec] = _anchor
       end
     end
     do i = 1 to _index.functionblocks(fn)
@@ -954,13 +1111,20 @@ selector: class
         if _switches.kind(sw) == 'int' then call _target.jumpintcase('lljc_' || sw || '_' || c,'lljt_' || sw,_switches.casekey(sw,c))
         else call _target.jumpstrcase('lljc_' || sw || '_' || c,'lljt_' || sw,_switches.casekey(sw,c))
         if _target.error() \== '' then do; call fail(_target.error()); return; end
+        _trec = _trec + 1; _trec_isnull[_trec] = 0; _trec_anchor[_trec] = _anchor
       end
       call record('lbl' || b || ':')
+      if hasfntrace then blk_head_trec[b] = _trec
       id = arena.get(2,b,2)
       do while id > 0 & _error == ''
+        tbefore = _trec
         if \_skip[id] then do
           op = graph.operation(id)
           call selectone(op)
+        end
+        if hasfntrace then do
+          op_after_trec[id] = _trec
+          if \_skip[id] & _trec > tbefore then op_def_trec[id] = _trec
         end
         id = arena.get(3,id,3)
       end
@@ -968,8 +1132,33 @@ selector: class
     if _error \== '' then return
     result = _target.finish(_optimise)
     if \result.valid() then do; call fail(result.error()); return; end
+    if hasfntrace then do
+      k = 1
+      do ti = 1 to _trec
+        do while k <= result.records() & \_trec_isnull[ti] & left(result.text(k),5) == 'null '
+          res_anchor[k] = _trec_anchor[ti]
+          k = k + 1
+        end
+        trec_to_res[ti] = k
+        if k <= result.records() then do
+          res_anchor[k] = _trec_anchor[ti]
+          k = k + 1
+        end
+      end
+      do t = 1 to ir.tracecount()
+        if ir.tracefn(t) <> fn | ir.traceblock(t) <= 0 then iterate
+        trline = resolve_passive_trace(t,headerlines,reference result,reference blk_head_trec,reference op_after_trec,reference op_def_trec,reference trec_to_res,reference res_anchor,k)
+        if trline \== '' & k >= 1 & k <= result.records() then do
+          if k <= extra_after[0] & extra_after[k] \== '' then extra_after[k] = extra_after[k] || '0a'x || trline
+          else extra_after[k] = trline
+        end
+      end
+    end
     do i = 1 to result.records()
       call _out.line(result.text(i),result.origin(i))
+      if hasfntrace & i <= extra_after[0] then do
+        if extra_after[i] \== '' then call _out.line(extra_after[i],result.origin(i))
+      end
       if fn = 1 & i = headerlines & registermeta \== '' then call _out.line(registermeta)
     end
     if _out.error() \== '' then call fail(_out.error())
@@ -1140,6 +1329,138 @@ selector: class
     end
     if no <> _next then call record('br','lbl' || no)
     return
+
+  trace_value_code: method = .string
+    arg t = .string
+    if t == '.boolean' then return 'B'
+    if t == '.int' then return 'I'
+    if t == '.float' then return 'F'
+    if t == '.decimal' then return 'D'
+    if t == '.string' then return 'S'
+    if t == '.binary' then return 'X'
+    return 'O'
+
+  reg_overwritten: method = .int
+    arg res_ref = reference .llrxas..allocation, k_def = .int, k_pos = .int, regname = .string
+    res = dereference res_ref
+    m = .int; rline = .string; sp = .int; mnem = .string; ops = .string
+    c1 = .int; c2 = .int; op1 = .string; op2 = .string; padded = .string
+    if k_def <= 0 | k_pos < k_def then return 1
+    do m = k_def + 1 to k_pos
+      rline = strip(res.text(m))
+      if rline == '' | left(rline,1) == '.' then iterate
+      if right(rline,1) == ':' | pos(': .jcase ',rline) > 0 then return 1
+      sp = pos(' ',rline)
+      if sp = 0 then do; mnem = lower(rline); ops = ''; end
+      else do; mnem = lower(left(rline,sp-1)); ops = strip(substr(rline,sp+1)); end
+      if left(mnem,2) == 'br' | left(mnem,4) == 'jump' | mnem == 'ret' | mnem == 'exit' then return 1
+      if ops == '' then iterate
+      c1 = pos(',',ops)
+      if c1 = 0 then do; op1 = strip(ops); op2 = ''; end
+      else do
+        op1 = strip(left(ops,c1-1))
+        c2 = pos(',',ops,c1+1)
+        if c2 = 0 then op2 = strip(substr(ops,c1+1))
+        else op2 = strip(substr(ops,c1+1,c2-c1-1))
+      end
+      if mnem == 'call' | left(mnem,4) == 'call' | mnem == 'dcall' then do
+        padded = ',' || space(ops,0) || ','
+        if pos(',' || regname || ',',padded) > 0 then return 1
+        iterate
+      end
+      if mnem == 'sigcatch' then do
+        if op2 == regname then return 1
+        iterate
+      end
+      if mnem == 'setflags' & (op2 == '256' | op2 == '768') then iterate
+      if op1 == regname then return 1
+    end
+    return 0
+
+  resolve_passive_trace: method = .string
+    arg t = .int, headerlines = .int, res_ref = reference .llrxas..allocation, bh_ref = reference .int[], oa_ref = reference .int[], od_ref = reference .int[], map_ref = reference .int[], anc_ref = reference .int[], expose out_k = .int
+    ir = dereference _ir; res = dereference res_ref
+    bh = dereference bh_ref; oa = dereference oa_ref; od = dereference od_ref
+    tmap = dereference map_ref; anc = dereference anc_ref
+    after_op = ir.traceafterop(t); bid = ir.traceblock(t)
+    ti_pos = 0; k_pos = 0; k_def = 0; vid = 0; s = 0; defop = 0; def_ti = 0
+    regstr = ''; prefix = ''; rest = ''; virt = 0; phys = 0; bank = ''; refnum = -1
+    anc_id = 0; kind = ir.tracekind(t); mask = ir.tracemask(t)
+    sym = ir.tracesym(t); vtype = trace_value_code(ir.tracetype(t))
+    out_k = 0
+    if after_op > 0 & after_op <= oa[0] then ti_pos = oa[after_op]
+    else if after_op = 0 & bid <= bh[0] then ti_pos = bh[bid]
+    if ti_pos <= 0 | ti_pos > tmap[0] then return ''
+    k_pos = tmap[ti_pos]
+    if k_pos <= 0 | k_pos > res.records() then return ''
+
+    if \_optimise then do
+      s = ir.traceslot(t)
+      if s > 0 then do
+        regstr = _storage[s]; k_def = headerlines
+      end
+      else if ir.tracegbase(t) \== '' then do
+        regstr = ir.tracegbase(t); k_def = headerlines
+      end
+      else do
+        vid = ir.traceval(t)
+        if vid <= 0 then return ''
+        regstr = _loc[vid]; defop = _index.definition(vid)
+        if defop > 0 & defop <= od[0] then def_ti = od[defop]
+        if def_ti > 0 & def_ti <= tmap[0] then k_def = tmap[def_ti]
+      end
+    end
+    else do
+      vid = ir.traceval(t)
+      if vid <= 0 then return ''
+      regstr = _loc[vid]
+      if regstr == '' then return ''
+      defop = _index.definition(vid)
+      if defop <= 0 then return ''
+      if _index.opcode(defop) = 2 then k_def = headerlines
+      else if \_skip[defop] then do
+        if defop <= od[0] then def_ti = od[defop]
+        if def_ti > 0 & def_ti <= tmap[0] then k_def = tmap[def_ti]
+      end
+      else if _index.opcode(defop) = 3 then do
+        if left(regstr,1) == 'a' then k_def = headerlines
+        else do
+          if defop <= oa[0] then def_ti = oa[defop]
+          if def_ti > 0 & def_ti <= tmap[0] then k_def = tmap[def_ti]
+        end
+      end
+      else return ''
+    end
+
+    if regstr == '' | length(regstr) < 2 then return ''
+    prefix = left(regstr,1); rest = substr(regstr,2)
+    if \datatype(rest,'W') then return ''
+    if (rest as .int) < 0 then return ''
+
+    if prefix == 'r' then do
+      virt = rest as .int
+      phys = res.assigned(virt)
+      if phys < 0 | phys >= res.locals() then return ''
+      if _optimise then do
+        if reg_overwritten(res_ref,k_def,k_pos,'r' || phys) then return ''
+      end
+      bank = '"r"'; refnum = phys
+    end
+    else if prefix == 'g' then do
+      bank = '""'; refnum = res.locals() + (rest as .int)
+    end
+    else if prefix == 'a' then do
+      if _optimise then do
+        if reg_overwritten(res_ref,k_def,k_pos,'a' || (rest as .int)) then return ''
+      end
+      bank = '""'; refnum = res.locals() + _irglobals + (rest as .int)
+    end
+    else return ''
+
+    if refnum < 0 then return ''
+    if k_pos <= anc[0] then anc_id = anc[k_pos]
+    out_k = k_pos
+    return '.traceevent ' || llrxastext..quote(kind as .binary) || ' ' || mask || ' "R" "' || vtype || '" ' || bank || ' ' || refnum || ' ' || anc_id || ' 0 0 ' || llrxastext..quote(sym as .binary) || ' ""'
 
   selectone: method = .void
     arg op = .llir..opview

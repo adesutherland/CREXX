@@ -928,7 +928,236 @@ main: procedure = .int expose checks failures
   call record_check((rc_snp = 0 & rc_snc = 0 & out == ('15|42' || nl)),'non_task_method_ignores_homonymous_task_method',out || diag)
 
   call verify_numeric_string_promotion rxcg, rxas, rxlink, vm, bindir, workdir
+  call verify_trace_passive_optimisation rxcg, rxas, rxlink, vm, bindir, workdir
   call verify_work_scaling
 
   say 'LEVELG_PROMOTED|checks=' || checks || '|failures=' || failures
   return failures > 0
+
+extract_rxas_proc_code: procedure = .string
+  arg rxas_txt = .string, proc_head = .string
+  nl = '0a'x
+  txt = changestr('0d0a'x,rxas_txt,nl)
+  ppos = 1; plen = length(txt); in_proc = 0; acc = ''
+  nline = .string; rawline = .string; sline = .string; np = .int
+  lmap = .string[]; lcnt = 0; norm = .string; i = .int; n = .int; ch = .string; d = .string; j = .int; isnum = .int; tok = .string; idx = .int; k = .int
+  do while ppos <= plen
+    np = pos(nl,txt,ppos)
+    if np = 0 then np = plen + 1
+    rawline = substr(txt,ppos,np - ppos)
+    ppos = np + 1
+    sline = strip(rawline)
+    if sline == '' then iterate
+    if \in_proc then do
+      if pos(proc_head,sline) = 1 then do
+        in_proc = 1
+        acc = sline
+      end
+      iterate
+    end
+    if left(rawline,1) \== ' ' & left(rawline,1) \== '09'x & right(sline,1) \== ':' & (pos('() .locals=',sline) > 0 | pos('() .expose=',sline) > 0) then leave
+    if left(sline,9) == '.srcstep ' | left(sline,12) == '.traceevent ' then iterate
+    /* Canonicalize module-numbered lbl<digits> per procedure while keeping .locals=, .meta, and r/a/g registers exact. */
+    norm = ''; i = 1; n = length(sline)
+    do while i <= n
+      ch = substr(sline,i,1)
+      if substr(sline,i,3) == 'lbl' then do
+        d = ''
+        if i > 1 then d = substr(sline,i - 1,1)
+        if d == '' | \datatype(d,'A') then do
+          j = i + 3; isnum = 0
+          do while j <= n & datatype(substr(sline,j,1),'W')
+            isnum = 1; j = j + 1
+          end
+          if isnum & (j > n | \datatype(substr(sline,j,1),'A')) then do
+            tok = substr(sline,i,j - i); idx = 0
+            do k = 1 to lcnt; if lmap[k] == tok then do; idx = k; leave; end; end
+            if idx = 0 then do; lcnt = lcnt + 1; lmap[lcnt] = tok; idx = lcnt; end
+            norm = norm || 'L#' || idx; i = j; iterate
+          end
+        end
+      end
+      norm = norm || ch
+      i = i + 1
+    end
+    acc = acc || nl || norm
+  end
+  return acc
+
+canonicalize_rxas_after_marker: procedure = .string
+  arg rxas_txt = .string, start_marker = .string
+  nl = '0a'x
+  txt = changestr('0d0a'x,rxas_txt,nl)
+  ppos = 1; plen = length(txt); started = 0; acc = ''
+  rawline = .string; sline = .string; np = .int
+  rmap = .string[]; rcnt = 0; lmap = .string[]; lcnt = 0
+  norm = .string; i = .int; n = .int; ch = .string; tok = .string; j = .int; idx = .int; k = .int; d = .string; isnum = .int
+  do while ppos <= plen
+    np = pos(nl,txt,ppos)
+    if np = 0 then np = plen + 1
+    rawline = substr(txt,ppos,np - ppos)
+    ppos = np + 1
+    sline = strip(rawline)
+    if sline == '' then iterate
+    if \started then do
+      if pos(start_marker,sline) > 0 then started = 1
+      iterate
+    end
+    if left(rawline,1) \== ' ' & left(rawline,1) \== '09'x & right(sline,1) \== ':' & (pos('() .locals=',sline) > 0 | pos('() .expose=',sline) > 0) then leave
+    if left(sline,9) == '.srcstep ' | left(sline,12) == '.traceevent ' | left(sline,6) == '.meta ' then iterate
+    /* Canonicalize r<digits> and lbl<digits> by order of first appearance. */
+    norm = ''; i = 1; n = length(sline)
+    do while i <= n
+      ch = substr(sline,i,1)
+      if (ch == 'r' | substr(sline,i,3) == 'lbl') then do
+        if i > 1 then do
+          d = substr(sline,i - 1,1)
+          if datatype(d,'A') then do; norm = norm || ch; i = i + 1; iterate; end
+        end
+        if substr(sline,i,3) == 'lbl' then do
+          j = i + 3; isnum = 0
+          do while j <= n & datatype(substr(sline,j,1),'W')
+            isnum = 1; j = j + 1
+          end
+          if isnum & (j > n | \datatype(substr(sline,j,1),'A')) then do
+            tok = substr(sline,i,j - i); idx = 0
+            do k = 1 to lcnt; if lmap[k] == tok then do; idx = k; leave; end; end
+            if idx = 0 then do; lcnt = lcnt + 1; lmap[lcnt] = tok; idx = lcnt; end
+            norm = norm || 'L#' || idx; i = j; iterate
+          end
+        end
+        else if ch == 'r' then do
+          j = i + 1; isnum = 0
+          do while j <= n & datatype(substr(sline,j,1),'W')
+            isnum = 1; j = j + 1
+          end
+          if isnum & (j > n | \datatype(substr(sline,j,1),'A')) then do
+            tok = substr(sline,i,j - i); idx = 0
+            do k = 1 to rcnt; if rmap[k] == tok then do; idx = k; leave; end; end
+            if idx = 0 then do; rcnt = rcnt + 1; rmap[rcnt] = tok; idx = rcnt; end
+            norm = norm || 'R#' || idx; i = j; iterate
+          end
+        end
+      end
+      norm = norm || ch
+      i = i + 1
+    end
+    if right(norm,1) == ':' & norm == 'L#1:' & acc == '' then iterate
+    acc = acc || nl || norm
+  end
+  return strip(acc)
+
+/* Paired Level G TRACE passive-observation proof (statements.md, rxas-design.md):
+ *   1. Identical compute_step() RXAS instructions & .locals= with and without TRACE;
+ *   2. Matches independent handwritten optimised target (bump() inlined, dead=2+3
+ *      folded & eliminated with zero .traceevent, 10+30 folded to immediate 40,
+ *      and label formal-borrowed as a1 with zero scopy);
+ *   3. End-to-end opt & -n execution verifies ordered >=> "41" then >V> "41"
+ *      batching, omitted dead "5" in opt vs retained >=> "5" in -n, and stderr sink. */
+verify_trace_passive_optimisation: procedure = .void expose checks failures
+  arg rxcg = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, workdir = .string
+  nl = '0a'x
+  empty = .string[]; noopt = .string[]; noopt[1] = '-n'
+  shared_procs = ,
+    'bump: procedure = .int' || nl || ,
+    '  arg v = .int' || nl || ,
+    '  return v + 1' || nl || ,
+    'compute_step: procedure = .int' || nl || ,
+    '  arg label = .string, n = .int' || nl || ,
+    '  dead = 2 + 3' || nl || ,
+    '  folded = 10 + 30' || nl || ,
+    '  y = bump(n) + folded' || nl || ,
+    '  if pos("ok", label) > 0 then return y' || nl || ,
+    '  return 0' || nl
+  src_notrace = 'options levelg' || nl || 'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  i = random(41, 41)' || nl || ,
+    '  res = compute_step("ok", i)' || nl || ,
+    '  say "PAIR_DONE " || res' || nl || ,
+    '  return 0' || nl || shared_procs
+  src_trace = 'options levelg' || nl || 'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  trace results' || nl || ,
+    '  i = random(41, 41)' || nl || ,
+    '  res = compute_step("ok", i)' || nl || ,
+    '  say "PAIR_DONE " || res' || nl || ,
+    '  trace off' || nl || ,
+    '  return 0' || nl || shared_procs
+  src_stderr = 'options levelg' || nl || 'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  trace results to stderr' || nl || ,
+    '  x = random(42, 42)' || nl || ,
+    '  say "STDERR_OK " || x' || nl || ,
+    '  return 0' || nl
+
+  req_a = .llgcompiler..request(src_notrace as .binary,bindir,'pair_trace_check.crexx')
+  req_b = .llgcompiler..request(src_trace as .binary,bindir,'pair_trace_check.crexx')
+  rxas_a = req_a.output().text()
+  rxas_b = req_b.output().text()
+  body_a = extract_rxas_proc_code(rxas_a,'compute_step()')
+  body_b = extract_rxas_proc_code(rxas_b,'compute_step()')
+  call record_check((req_a.status() = 0 & req_b.status() = 0 & body_a \== '' & body_a == body_b),'trace_paired_identical_ordinary_rxas',body_a || nl || '---VS---' || nl || body_b)
+
+  /* Independent handwritten optimised target obligations for compute_step():
+   *   - prologue numsci 18,1,1
+   *   - zero call to bump() (inlined to iadd ...,1)
+   *   - dead = 2 + 3 completely eliminated (no ,2 / ,3 / ,5 and no "dead" .traceevent)
+   *   - folded = 10 + 30 folded to immediate ,40 (no ,10 / ,30)
+   *   - label formal-borrowed directly as a1 (no scopy) */
+  low_b = lower(body_b)
+  target_ok = (pos('numsci 18,1,1',low_b) > 0 & ,
+    pos('bump()',low_b) = 0 & ,
+    pos(',1',low_b) > 0 & ,
+    pos(',40',low_b) > 0 & ,
+    pos(',2' || nl,low_b || nl) = 0 & ,
+    pos(',3' || nl,low_b || nl) = 0 & ,
+    pos(',5' || nl,low_b || nl) = 0 & ,
+    pos(',10' || nl,low_b || nl) = 0 & ,
+    pos(',30' || nl,low_b || nl) = 0 & ,
+    pos(',a1',low_b) > 0 & ,
+    pos('scopy ',low_b) = 0 & ,
+    pos('"dead"',lower(rxas_b)) = 0)
+  call record_check(target_ok,'trace_paired_handwritten_target_witness',body_b)
+
+  out_opt = ''; diag_opt = ''; out_noopt = ''; diag_noopt = ''; out_err = ''; diag_err = ''
+  rc_opt = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_trace_pair_opt','.crexx',src_trace,reference empty,reference empty,reference empty,out_opt,diag_opt,1,0)
+  norm_opt = changestr('0d0a'x,out_opt,nl)
+  p_a41_opt = pos('>=>   "41"',norm_opt); p_v41_opt = pos('>V>   "41"',norm_opt); p_a82_opt = pos('>=>   "82"',norm_opt)
+  order_opt = (p_a41_opt > 0 & p_v41_opt > p_a41_opt & p_a82_opt > p_v41_opt)
+  call record_check((rc_opt = 0 & pos('PAIR_DONE 82',norm_opt) > 0 & order_opt & pos('>=>   "5"',norm_opt) = 0),'trace_paired_opt_exec_and_batch',norm_opt || diag_opt)
+
+  rc_noopt = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_trace_pair_noopt','.crexx',src_trace,reference noopt,reference empty,reference empty,out_noopt,diag_noopt,1,1)
+  norm_noopt = changestr('0d0a'x,out_noopt,nl)
+  p_a41_no = pos('>=>   "41"',norm_noopt); p_v41_no = pos('>V>   "41"',norm_noopt); p_a5_no = pos('>=>   "5"',norm_noopt); p_a82_no = pos('>=>   "82"',norm_noopt)
+  order_noopt = (p_a41_no > 0 & p_v41_no > p_a41_no & p_a5_no > p_v41_no & p_a82_no > p_a5_no)
+  call record_check((rc_noopt = 0 & pos('PAIR_DONE 82',norm_noopt) > 0 & order_noopt),'trace_paired_noopt_control_exec_and_batch',norm_noopt || diag_noopt)
+
+  rc_err = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_trace_stderr_val','.crexx',src_stderr,reference empty,reference empty,reference empty,out_err,diag_err,1,0)
+  call record_check((rc_err = 0 & out_err == ('STDERR_OK 42' || nl) & pos('>=>   "42"',diag_err) > 0),'trace_results_stderr_stream_routing',out_err || '|ERR=' || diag_err)
+
+  /* Also verify ordinary compiler-RXAS equivalence inside the procedure containing TRACE itself. */
+  contain_notrace = 'options levelg' || nl || 'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  n = random(7, 7)' || nl || ,
+    '  say step(n)' || nl || ,
+    '  return 0' || nl || ,
+    'step: procedure = .int' || nl || ,
+    '  arg v = .int' || nl || ,
+    '  if v == 7 then return v + 1' || nl || ,
+    '  return v - 1' || nl
+  contain_trace = 'options levelg' || nl || 'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  trace results' || nl || ,
+    '  n = random(7, 7)' || nl || ,
+    '  say step(n)' || nl || ,
+    '  return 0' || nl || ,
+    'step: procedure = .int' || nl || ,
+    '  arg v = .int' || nl || ,
+    '  if v == 7 then return v + 1' || nl || ,
+    '  return v - 1' || nl
+  creq_a = .llgcompiler..request(contain_notrace as .binary,bindir,'contain_trace_check.crexx')
+  creq_b = .llgcompiler..request(contain_trace as .binary,bindir,'contain_trace_check.crexx')
+  cspan_a = canonicalize_rxas_after_marker(creq_a.output().text(),'"  n = random(7, 7)"')
+  cspan_b = canonicalize_rxas_after_marker(creq_b.output().text(),'"  n = random(7, 7)"')
+  call record_check((creq_a.status() = 0 & creq_b.status() = 0 & cspan_a \== '' & cspan_a == cspan_b & pos('step()',cspan_b) = 0),'trace_containing_proc_identical_compiler_rxas',cspan_a || nl || '---VS---' || nl || cspan_b)
+  return

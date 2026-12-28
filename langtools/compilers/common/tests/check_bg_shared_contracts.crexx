@@ -995,6 +995,37 @@ main: procedure = .int expose checks failures
   call expect_compile_reject 'b_append', rxcb, bindir, run_root, with_options('levelb', '', 'a = .int[]; append a with 1' || nl), 'level b', ''
 
   /* -------------------------------------------------------------------------
+   * 6B. Shared ADDRESS environment selection vs command dispatch across
+   *     rxc-boot, rxc-b (opt & -n), rxc-g (opt & -n), and rxc-g --run.
+   * ------------------------------------------------------------------------- */
+  addr_env_body = ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  out1 = .string[]; out2 = .string[]; err = .string[]' || nl || ,
+    '  address command' || nl || ,
+    '  rc_set1 = rc' || nl || ,
+    '  "echo COMMAND_OK"' || nl || ,
+    '  rc_cmd1 = rc' || nl || ,
+    '  target_env = "crexx"' || nl || ,
+    '  address value target_env' || nl || ,
+    '  rc_set2 = rc' || nl || ,
+    '  address crexx "echo #77" output out1 error err' || nl || ,
+    '  rc = 91' || nl || ,
+    '  address value addressenv().environment_name()' || nl || ,
+    '  rc_keep = rc' || nl || ,
+    '  address crexx "" output out2 error err' || nl || ,
+    '  say rc_set1 || ":" || rc_cmd1 || "|" || rc_set2 || ":" || out1[1] || "|" || rc_keep || "|" || addressenv().environment_name()' || nl || ,
+    '  return 0' || nl
+  addr_env_exp = ,
+    'COMMAND_OK' || nl || ,
+    '0:0|0:#77|91|CREXX' || nl
+  call verify_four_way_positive 'address_env_selection_and_value', 1, '', addr_env_body, addr_env_exp, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  call expect_four_way_reject 'address_bare', 1, 'main: procedure = .int' || nl || '  address' || nl || '  return 0' || nl, 'address', 'requires an environment or command', rxcboot, rxcb, rxcg, bindir, run_root
+  call expect_four_way_reject 'address_value_missing', 1, 'main: procedure = .int' || nl || '  address value' || nl || '  return 0' || nl, 'address', 'requires an expression', rxcboot, rxcb, rxcg, bindir, run_root
+  call expect_four_way_reject 'address_env_redir_no_cmd', 1, 'main: procedure = .int' || nl || '  out = .string[]' || nl || '  address cmd output out' || nl || '  return 0' || nl, 'address', 'requires a command expression', rxcboot, rxcb, rxcg, bindir, run_root
+
+  /* -------------------------------------------------------------------------
    * 7. Shared Import Precedence, Multi-Container Archives, Malformed RXBIN /
    *    Provider Conflicts & Shared CLI Manifests (CC-BG-AC03, CC-BG-AC04)
    * ------------------------------------------------------------------------- */

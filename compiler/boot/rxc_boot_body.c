@@ -3567,7 +3567,7 @@ static RxcVal emit_fixed_runtime_call(RxcBody *b, size_t pid,
     return val_rvalue(b->u->procs[pid].result, ret_reg);
 }
 
-static void emit_address_stmt(RxcBody *b) {
+static void emit_address_stmt(RxcBody *b, int implicit) {
     typedef struct AddrAnchor {
         const char *name;
         RxcVal place;
@@ -3589,20 +3589,97 @@ static void emit_address_stmt(RxcBody *b) {
     memset(arg_expose, 0, sizeof(arg_expose));
     memset((void *)arg_types, 0, sizeof(arg_types));
 
-    if (cur_kind(b, 0) == RXC_TK_ID) {
-        RxcVal env = eval_string_lit(b, rxc_arena_printf(&b->u->arena, "'%s'", cur_tok(b, 0)), ".string", 0);
-        arg_regs[1] = env.reg;
+    if (at_boundary(b)) {
+        body_fail(b, "ADDRESS: requires an environment or command", 0);
+        return;
+    }
+
+    if (!implicit && strcmp(cur_tok(b, 0), "value") == 0) {
+        size_t p_set;
+        RxcVal env_val, rc_v;
+        const char *sr[1], *st[1] = { ".string" };
+        int se[1] = { 0 };
         b->pos++;
+        if (at_boundary(b)) {
+            body_fail(b, "ADDRESS: ADDRESS VALUE requires an expression", 0);
+            return;
+        }
+        if ((strcmp(cur_tok(b, 0), "addressenv") == 0 || strcmp(cur_tok(b, 0), "rxfnsb..addressenv") == 0) &&
+            strcmp(cur_tok(b, 1), "(") == 0 && strcmp(cur_tok(b, 2), ")") == 0 &&
+            strcmp(cur_tok(b, 3), ".environment_name") == 0 &&
+            strcmp(cur_tok(b, 4), "(") == 0 && strcmp(cur_tok(b, 5), ")") == 0) {
+            const char *t6 = cur_tok(b, 6);
+            if (t6[0] == '\0' || strcmp(t6, ";") == 0 || strcmp(t6, "else") == 0) {
+                b->pos += 6u;
+                return;
+            }
+        }
+        env_val = convert_val(b, eval_expr(b, 1, ".string"), ".string", 0);
+        if (b->u->error) return;
+        if (!at_boundary(b)) {
+            body_fail(b, "ADDRESS: unexpected token after ADDRESS VALUE expression", 0);
+            return;
+        }
+        p_set = rxc_unit_resolve(b->u, "_rxsysb.._set_address_environment", "");
+        if (p_set == 0u) {
+            body_fail(b, "ADDRESS: missing _set_address_environment runtime procedure", 0);
+            return;
+        }
+        sr[0] = env_val.reg;
+        rc_v = emit_fixed_runtime_call(b, p_set, sr, st, se, 1u);
+        rc_var = lookup_var(b, "rc");
+        if (!rc_var.valid) rc_var = add_local_var(b, "rc", ".int", NULL);
+        assign_place(b, rc_var, rc_v);
+        return;
+    }
+
+    if (!implicit && cur_kind(b, 0) == RXC_TK_ID) {
+        const char *t0 = cur_tok(b, 0);
+        if (strcmp(t0, "input") == 0 || strcmp(t0, "output") == 0 || strcmp(t0, "error") == 0) {
+            const char *t1 = cur_tok(b, 1);
+            if (t1[0] != '\0' && strcmp(t1, ";") != 0 && strcmp(t1, "else") != 0) {
+                body_fail(b, "ADDRESS: requires a command expression", 0);
+                return;
+            }
+        }
+        {
+            const char *raw_env = b->u->tokens[b->pos].raw ? b->u->tokens[b->pos].raw : t0;
+            RxcVal env = eval_string_lit(b, rxc_arena_printf(&b->u->arena, "'%s'", raw_env), ".string", 0);
+            arg_regs[1] = env.reg;
+            arg_types[1] = ".string";
+            b->pos++;
+            if (at_boundary(b)) {
+                size_t p_set = rxc_unit_resolve(b->u, "_rxsysb.._set_address_environment", "");
+                const char *sr[1], *st[1] = { ".string" };
+                int se[1] = { 0 };
+                RxcVal rc_v;
+                if (p_set == 0u) {
+                    body_fail(b, "ADDRESS: missing _set_address_environment runtime procedure", 0);
+                    return;
+                }
+                sr[0] = env.reg;
+                rc_v = emit_fixed_runtime_call(b, p_set, sr, st, se, 1u);
+                rc_var = lookup_var(b, "rc");
+                if (!rc_var.valid) rc_var = add_local_var(b, "rc", ".int", NULL);
+                assign_place(b, rc_var, rc_v);
+                return;
+            }
+            if ((strcmp(cur_tok(b, 0), "input") == 0 || strcmp(cur_tok(b, 0), "output") == 0 ||
+                 strcmp(cur_tok(b, 0), "error") == 0)) {
+                const char *t2 = cur_tok(b, 2);
+                if (t2[0] == '\0' || strcmp(t2, ";") == 0 || strcmp(t2, "else") == 0) {
+                    body_fail(b, "ADDRESS: requires a command expression", 0);
+                    return;
+                }
+            }
+        }
     } else {
         RxcVal env = eval_string_lit(b, "''", ".string", 0);
         arg_regs[1] = env.reg;
+        arg_types[1] = ".string";
     }
-    arg_types[1] = ".string";
 
-    if (at_boundary(b)) {
-        RxcVal cmd = eval_string_lit(b, "''", ".string", 0);
-        arg_regs[2] = cmd.reg;
-    } else {
+    {
         RxcVal cmd;
         if (cur_kind(b, 0) == RXC_TK_STRING) cmd_literal = b->u->tokens[b->pos].raw;
         cmd = convert_val(b, eval_expr(b, 1, ".string"), ".string", 0);
@@ -4138,7 +4215,7 @@ static void emit_statement(RxcBody *b) {
     } else if (strcmp(op, "signal") == 0) {
         emit_signal_stmt(b);
     } else if (strcmp(op, "address") == 0) {
-        emit_address_stmt(b);
+        emit_address_stmt(b, 0);
     } else if (strcmp(op, "if") == 0) {
         emit_if(b);
     } else if (strcmp(op, "select") == 0) {
@@ -4188,6 +4265,20 @@ static void emit_statement(RxcBody *b) {
         }
     } else if (b->u->tokens[at].kind == RXC_TK_ID && strcmp(cur_tok(b, 0), "(") == 0) {
         emit_command_call(b, op);
+    } else if (strcmp(op, "parse") == 0 || strcmp(op, "append") == 0 || strcmp(op, "insert") == 0 ||
+               strcmp(op, "remove") == 0 || strcmp(op, "clear") == 0 || strcmp(op, "task") == 0 ||
+               strcmp(op, "interpret") == 0 || strcmp(op, "pull") == 0 || strcmp(op, "push") == 0 ||
+               strcmp(op, "queue") == 0 || strcmp(op, "drop") == 0 || strcmp(op, "trace") == 0 ||
+               strcmp(op, "procedure") == 0 || strcmp(op, "exitcompiler") == 0) {
+        body_fail(b, rxc_arena_printf(&b->u->arena, "PROFILE: %s is outside Level B", op), at);
+    } else if (strcmp(op, "when") == 0 || strcmp(op, "otherwise") == 0 || strcmp(op, "else") == 0 ||
+               strcmp(op, "then") == 0 || strcmp(op, "end") == 0 || strcmp(op, "on") == 0) {
+        body_fail(b, rxc_arena_printf(&b->u->arena, "SYNTAX: unsupported Level B statement %s", op), at);
+    } else if (b->u->tokens[at].kind == RXC_TK_STRING || b->u->tokens[at].kind == RXC_TK_NUMBER ||
+               strcmp(op, "(") == 0 ||
+               (b->u->tokens[at].kind == RXC_TK_ID && lookup_var(b, op).valid)) {
+        b->pos = at;
+        emit_address_stmt(b, 1);
     } else {
         body_fail(b, rxc_arena_printf(&b->u->arena, "SYNTAX: unsupported Level B statement %s", op), at);
     }

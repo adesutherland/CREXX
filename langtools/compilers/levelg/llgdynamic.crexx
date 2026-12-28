@@ -1558,6 +1558,7 @@ runtime_state: class
     out_s = ''; out_a = .string[]; err_s = ''; err_a = .string[]
     aplan = .addr_plan; plan_id = 0; stem_ifaces = ._rxsysb..addressstem[]
     env_s = ''; cmd_s = ''; req_obj = ._rxsysb..addressrequest; resp_obj = ._rxsysb..addressresponse
+    env_iface = ._rxsysb..addressenvironment
     stem_obj = ._rxsysb..standardaddressstem; stem_iface = ._rxsysb..addressstem; bind_obj = ._rxsysb..addressbinding
     vnames = .string[]; vcids = .int[]; vc = .int; tmp_s = .string; rc_v = 0
     term = .string; pair_idx = 0; args_c = .int[]
@@ -1618,6 +1619,34 @@ runtime_state: class
         else rbox = .redir_box('out_arr','',sa,c1)
         call set_cell_host(outc,rbox as .object,'_rxsysb.addressredirect')
         call ans.add(cell_to_value(outc,8))
+        return ans
+      end
+      when '_rxsysb._set_address_environment' then do
+        c1 = deref_cid(args_c[1])
+        rc_v = _rxsysb.._set_address_environment(_c_sval[c1])
+        call ans.add(encode_int(rc_v))
+        return ans
+      end
+      when '_rxsysb._current_address_environment' then do
+        call ans.add(encode_text(_rxsysb.._current_address_environment()))
+        return ans
+      end
+      when '_rxsysb.addressenv' then do
+        env_iface = _rxsysb..addressenv()
+        call set_cell_host(outc,env_iface as .object,'_rxsysb.addressenvironment')
+        call ans.add(cell_to_value(outc,8))
+        return ans
+      end
+      when '_rxsysb.addressenvironment.environment_name' then do
+        c1 = deref_cid(args_c[1])
+        env_iface = _c_host[c1] as ._rxsysb..addressenvironment
+        call ans.add(encode_text(env_iface.environment_name()))
+        return ans
+      end
+      when '_rxsysb.addressenvironment.environment_id' then do
+        c1 = deref_cid(args_c[1])
+        env_iface = _c_host[c1] as ._rxsysb..addressenvironment
+        call ans.add(encode_text(env_iface.environment_id()))
         return ans
       end
       when '_rxsysb._address' then do
@@ -2263,6 +2292,12 @@ runtime_state: class
         if desc == 'rxsig1|payload|.object|' & (_c_type[c1] == 'runtime_signal' | norm_class_type(_c_type[c1]) == '.rxfnsb..standard_signal') then do
           call ans.add(encode_int(-900010)); return ans
         end
+        if desc == 'rxsig1|environment_name|.string|' & _c_type[c1] == '_rxsysb.addressenvironment' then do
+          call ans.add(encode_int(-900011)); return ans
+        end
+        if desc == 'rxsig1|environment_id|.string|' & _c_type[c1] == '_rxsysb.addressenvironment' then do
+          call ans.add(encode_int(-900012)); return ans
+        end
         pipe1 = pos('|',desc)
         pipe2 = pos('|',desc,pipe1 + 1)
         mname = substr(desc,pipe1 + 1,pipe2 - pipe1 - 1)
@@ -2765,6 +2800,7 @@ runtime_state: class
     first = iru.sitefirst(site) + 1; cnt = iru.sitecount(site) - 1
     c = .int; in_idx = 1; k = .int; term = .string; tmpc = .int
     inv = .rxinvoke..invocation; cells = .rxinvoke..scalar[]; pres = .int[]
+    env_iface = ._rxsysb..addressenvironment
     if tgt_id = -900001 then do
       c = deref_cid(resolve_term_cid(iru.part(first)))
       call ans.add(encode_text(_c_sval[attr_cid(c,1)]))
@@ -2821,6 +2857,18 @@ runtime_state: class
       tmpc = alloc_cell(_frame_serial[_depth])
       call set_cell_objuninit(tmpc,'object')
       call ans.add(encode_obj_cid(tmpc))
+      return ans
+    end
+    if tgt_id = -900011 then do
+      c = deref_cid(resolve_term_cid(iru.part(first)))
+      env_iface = _c_host[c] as ._rxsysb..addressenvironment
+      call ans.add(encode_text(env_iface.environment_name()))
+      return ans
+    end
+    if tgt_id = -900012 then do
+      c = deref_cid(resolve_term_cid(iru.part(first)))
+      env_iface = _c_host[c] as ._rxsysb..addressenvironment
+      call ans.add(encode_text(env_iface.environment_id()))
       return ans
     end
     if tgt_id >= 0 then return raise_fail('FUNCTION_NOT_FOUND','Unbound virtual method target ' || tgt_id,request.origin())

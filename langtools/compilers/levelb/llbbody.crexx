@@ -2853,28 +2853,72 @@ builder: class
     end
     return
 
+  boundary_at: method = .int
+    arg idx = .int
+    u = dereference _unit
+    if idx >= _stop then return 1
+    t = u.text(idx)
+    return t == ';' | t == '' | t == 'else'
+
   environment: method = .void
     arg implicit = 0
     ir = dereference _draft; u = dereference _unit
-    values = .int[]; slots = .int[]
+    values = .int[]; slots = .int[]; setvals = .int[]; setslots = .int[]
     anames = .string[]; aplaces = .int[]; astems = .int[]; hasstem = 0
     i = .int; x = .int; klit = .int; nlit = .int; arrslot = .int; ignored = .int
+    pset = .int; envv = .int; rcval = .int; headkind = .string; t1k = ''
+    if _pos < _stop then t1k = u.kind(_pos)
+    headkind = llscalar..classify_address_head(implicit,t1k,token(),boundary(),token(1),boundary_at(_pos+1),boundary_at(_pos+2))
+    select headkind
+      when 'err_empty' then do; call fail('ADDRESS: requires an environment or command'); return; end
+      when 'err_value_missing' then do; call fail('ADDRESS: ADDRESS VALUE requires an expression'); return; end
+      when 'err_cmd_missing' then do; call fail('ADDRESS: requires a command expression'); return; end
+      when 'set_value' then do
+        _pos = _pos+1
+        if llscalar..is_current_address_identity(token(),token(1),token(2),token(3),token(4),token(5),boundary_at(_pos+6)) then do
+          _pos = _pos+6
+          return
+        end
+        envv = convert(expression(),'.string')
+        if _error \== '' then return
+        if \boundary() then do; call fail('ADDRESS: unexpected token after ADDRESS VALUE expression'); return; end
+        pset = u.resolve('_rxsysb.._set_address_environment')
+        if pset = 0 then do; call fail('ADDRESS: missing _set_address_environment runtime procedure'); return; end
+        setvals[1] = envv; setslots[1] = 0
+        rcval = runtimecall(pset,setvals,setslots)
+        x = lookup('rc')
+        if x = 0 then x = localcell('rc','.int')
+        call assign(x,rcval)
+        return
+      end
+      when 'set_env' then do
+        envv = ir.literal('.string',u.raw(_pos))
+        _pos = _pos+1
+        pset = u.resolve('_rxsysb.._set_address_environment')
+        if pset = 0 then do; call fail('ADDRESS: missing _set_address_environment runtime procedure'); return; end
+        setvals[1] = envv; setslots[1] = 0
+        rcval = runtimecall(pset,setvals,setslots)
+        x = lookup('rc')
+        if x = 0 then x = localcell('rc','.int')
+        call assign(x,rcval)
+        return
+      end
+      otherwise nop
+    end
     do i = 1 to 5
       values[i] = 0; slots[i] = 0
     end
-    if \implicit & u.kind(_pos) == 'id' then do
-      values[1] = ir.literal('.string',token())
+    if headkind == 'command_env' then do
+      values[1] = ir.literal('.string',u.raw(_pos))
       _pos = _pos+1
     end
     else values[1] = ir.literal('.string','')
     literal = ''
-    if boundary() then values[2] = ir.literal('.string','')
-    else do
-      if u.kind(_pos) == 'string' then literal = u.raw(_pos)
-      prevaddr = _inaddress; _inaddress = 1
-      values[2] = convert(expression(),'.string')
-      _inaddress = prevaddr
-    end
+    if boundary() then do; call fail('ADDRESS: requires a command expression'); return; end
+    if u.kind(_pos) == 'string' then literal = u.raw(_pos)
+    prevaddr = _inaddress; _inaddress = 1
+    values[2] = convert(expression(),'.string')
+    _inaddress = prevaddr
     do while \boundary() & _error == ''
       select
         when take('input') then i = 3

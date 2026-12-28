@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Shared scalar codecs and checked declaration helpers. */
 options levelb
-namespace llscalar expose intadd inttext textcodec floatcodec decimalcodec scalarfold declare is_arith_op promote_binary_arith promote_unary_arith select_arith_code loop_arith_type
+namespace llscalar expose intadd inttext textcodec floatcodec decimalcodec scalarfold declare is_arith_op promote_binary_arith promote_unary_arith select_arith_code loop_arith_type classify_address_head is_current_address_identity
 import rxfnsb
 import llir
 
@@ -254,3 +254,45 @@ loop_arith_type: procedure = .string
     return '.float'
   end
   return '.int'
+
+/** Classify an explicit or implicit ADDRESS clause header across Level B and Level G.
+ * Preserves the semantic distinction between environment selection (`ADDRESS env`
+ * with omitted command or `ADDRESS VALUE expr`) and command dispatch (`ADDRESS env cmd`,
+ * `ADDRESS "cmd"`, or implicit `cmd`, including an explicit `""` command literal).
+ * @param implicit 1 for an implicit command clause, 0 for an explicit ADDRESS clause
+ * @param tok1_kind token kind immediately after ADDRESS (or at clause start when implicit)
+ * @param tok1_text lowercased token text at tok1
+ * @param tok1_at_end 1 when tok1 is already at a clause boundary
+ * @param tok2_text lowercased token text after tok1
+ * @param tok2_at_end 1 when tok2 is at a clause boundary
+ * @param tok3_at_end 1 when the token after tok2 is at a clause boundary
+ * @return classification tag: command_implicit, err_empty, err_value_missing,
+ *         set_value, set_env, err_cmd_missing, command_env, or command_current
+ */
+classify_address_head: procedure = .string
+  arg implicit = .int, tok1_kind = .string, tok1_text = .string, tok1_at_end = .int, tok2_text = .string, tok2_at_end = .int, tok3_at_end = 0
+  if implicit <> 0 then return 'command_implicit'
+  if tok1_at_end <> 0 then return 'err_empty'
+  if tok1_text == 'value' then do
+    if tok2_at_end <> 0 then return 'err_value_missing'
+    return 'set_value'
+  end
+  if tok1_kind == 'id' then do
+    if tok2_at_end <> 0 then return 'set_env'
+    if (tok2_text == 'input' | tok2_text == 'output' | tok2_text == 'error') & tok3_at_end = 0 then return 'err_cmd_missing'
+    return 'command_env'
+  end
+  if (tok1_text == 'input' | tok1_text == 'output' | tok1_text == 'error') & tok2_at_end = 0 then return 'err_cmd_missing'
+  return 'command_current'
+
+/** Recognize the exact `ADDRESS VALUE addressenv().environment_name()` current-environment
+ * identity query so compilers can elide it without disturbing `rc`.
+ */
+is_current_address_identity: procedure = .int
+  arg t0 = .string, t1 = .string, t2 = .string, t3 = .string, t4 = .string, t5 = .string, t6_at_end = .int
+  if t6_at_end = 0 then return 0
+  if t0 \== 'addressenv' then return 0
+  if t1 \== '(' | t2 \== ')' then return 0
+  if t3 \== '.environment_name' then return 0
+  if t4 \== '(' | t5 \== ')' then return 0
+  return 1

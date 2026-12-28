@@ -35,6 +35,7 @@ builder: class
   _classic = .int
   _decimals = .int
   _floatsbin = .int
+  _usestrace = .int
   _inaddress = .int
   _assignlhs = .string
   _assignlhstok = .int
@@ -50,6 +51,7 @@ builder: class
   _type = .string[]
   _base = .string[]
   _key = .string[]
+  _placesym = .string[]
   _attrid = .int[]
   _propowner = .string[]
   _propslot = .int[]
@@ -210,6 +212,19 @@ builder: class
     text = token()
     return text == ';' | text == '' | text == 'else'
 
+  boundary_at: method = .int
+    arg idx = .int
+    if idx >= _stop | idx < 1 then return 1
+    u = dereference _unit
+    t = u.text(idx)
+    return t == ';' | t == '' | t == 'else'
+
+  istracesym: method = .int
+    arg sname = .string
+    if sname == '' then return 0
+    if left(sname,1) == '$' | left(sname,2) == '__' then return 0
+    return 1
+
   temp: method = .int
     arg t = .string
     ir = dereference _draft
@@ -221,6 +236,7 @@ builder: class
     _places = _places+1
     _cell[_places] = slot; _type[_places] = t
     _base[_places] = base; _key[_places] = key
+    _placesym[_places] = ''
     _attrid[_places] = 0
     _propowner[_places] = ''; _propslot[_places] = 0; _propkey[_places] = 0
     _rootplace[_places] = 0; _reftaken[_places] = 0
@@ -230,6 +246,7 @@ builder: class
     arg name = .string, t = .string, formal = 0, defaultval = 0, decltok = 0, isshadow = 0, sharearg = 0
     ir = dereference _draft
     x = place(t,ir.slot(name,t,formal,defaultval,sharearg))
+    _placesym[-x] = name
     _varscope[-x] = _active
     _rootplace[-x] = -x
     prevb = _locals.get(name)
@@ -317,6 +334,7 @@ builder: class
 
   lookup: method = .int
     arg name = .string
+    p = .int
     u = dereference _unit
     found = _locals.get(name)
     if found \== '' then return found as .int
@@ -329,12 +347,17 @@ builder: class
         if field > 0 then fkey = field as .string
         p = place(u.attrtypebyid(aid),0,'%s' || _cell[-_receiver],fkey)
         _attrid[-p] = aid
+        _placesym[-p] = name
         _rootplace[-p] = _rootplace[-_receiver]
         return p
       end
     end
     global = u.globalid(_proc,name)
-    if global >= 0 then return place(u.globaltype(_proc,name),0,'g' || global)
+    if global >= 0 then do
+      p = place(u.globaltype(_proc,name),0,'g' || global)
+      _placesym[-p] = name
+      return p
+    end
     if u.ambiguous_global(name) then return fail('LL_COMPILER_BIND: ambiguous global ' || name,_pos-1)
     return 0
 
@@ -395,11 +418,11 @@ builder: class
 
   readvalue: method = .int
     arg x = .int
-    tgt = .string; before = .int; v = .int; pk = .int; desc = .string; s = .int
+    tgt = .string; before = .int; v = .int; pk = .int; desc = .string; s = .int; psym = .string
     vals = .int[]; slots = .int[]; opts = .int[]
     if x >= 0 | _error \== '' then return x
     ir = dereference _draft; u = dereference _unit
-    id = -x; t = _type[id]
+    id = -x; t = _type[id]; psym = _placesym[id]
     if _propowner[id] \== '' then do
       owner = _propowner[id]
       if _propkey[id] < 0 then return fail('TYPE: default property assignment cannot be read')
@@ -416,10 +439,12 @@ builder: class
       if u.abstract(pget) then do
         desc = 'rxsig1|get|' || u.wireresult(pget) || '|' || u.arguments(pget)
         v = ir.emit('resolvemethod','.int','%out,%s' || slots[1] || ',"' || desc || '"')
-        return ir.indirect(v,u.result(pget),vals,slots,opts)
+        v = ir.indirect(v,u.result(pget),vals,slots,opts)
       end
-      if u.vararg(pget) then return ir.variadic(u.symbol(pget),u.result(pget),vals,slots,opts)
-      return ir.invoke(u.symbol(pget),u.result(pget),vals,slots,opts)
+      else if u.vararg(pget) then v = ir.variadic(u.symbol(pget),u.result(pget),vals,slots,opts)
+      else v = ir.invoke(u.symbol(pget),u.result(pget),vals,slots,opts)
+      if _usestrace & v > 0 & istracesym(psym) then call ir.tracepoint('V',6,u.result(pget),v,psym)
+      return v
     end
     if _attrid[id] > 0 then do
       vw = u.attrviewbyid(_attrid[id])
@@ -430,26 +455,51 @@ builder: class
         if vw = 1 then v = ir.emit(u.attrtransbyid(_attrid[id]),t,'%out,' || tgt)
         else v = ir.emit('getflags','.int','%out,' || tgt || ',' || u.attrmaskbyid(_attrid[id]))
         if _key[id] \== '' then call retire(before)
+        if _usestrace & v > 0 & istracesym(psym) then call ir.tracepoint('V',6,t,v,psym)
         return v
       end
     end
-    if _cell[id] > 0 then return ir.read(_cell[id])
+    if _cell[id] > 0 then do
+      if _usestrace & istracesym(psym) then do
+        if \ir.optimising() then do
+          call ir.tracepoint('V',6,t,0,psym,_cell[id])
+          return ir.read(_cell[id])
+        end
+        v = ir.read(_cell[id])
+        if v > 0 then call ir.tracepoint('V',6,t,v,psym)
+        return v
+      end
+      return ir.read(_cell[id])
+    end
     suffix = component(t)
-    if _key[id] == '' then return ir.emit(transport(t),t,'%out,' || _base[id])
-    if suffix \== '' then return ir.emit('attrget' || suffix,t,'%out,' || _key[id] || ',' || _base[id])
+    if _key[id] == '' then do
+      if _usestrace & \ir.optimising() & istracesym(psym) & left(_base[id],1) == 'g' then do
+        call ir.tracepoint('V',6,t,0,psym,0,_base[id])
+        return ir.emit(transport(t),t,'%out,' || _base[id])
+      end
+      v = ir.emit(transport(t),t,'%out,' || _base[id])
+      if _usestrace & v > 0 & istracesym(psym) then call ir.tracepoint('V',6,t,v,psym)
+      return v
+    end
+    if suffix \== '' then do
+      v = ir.emit('attrget' || suffix,t,'%out,' || _key[id] || ',' || _base[id])
+      if _usestrace & v > 0 & istracesym(psym) then call ir.tracepoint('V',6,t,v,psym)
+      return v
+    end
     before = _borrowed; s = addressslot(x)
     v = ir.emit(transport(t),t,'%out,%s' || s)
     call retire(before)
+    if _usestrace & v > 0 & istracesym(psym) then call ir.tracepoint('V',6,t,v,psym)
     return v
 
   assign: method = .void
-    arg dest = .int, source = .int
-    v = .int; tgt = .string; before = .int; ignored = .int; pk = .int; desc = .string
+    arg dest = .int, source = .int, traceassign = 1
+    v = .int; tgt = .string; before = .int; ignored = .int; pk = .int; desc = .string; psym = .string
     vals = .int[]; slots = .int[]; opts = .int[]
     if _error \== '' then return
     ir = dereference _draft; u = dereference _unit
     if dest >= 0 then do; call fail('TYPE: expected assignable storage'); return; end
-    id = -dest; t = _type[id]
+    id = -dest; t = _type[id]; psym = _placesym[id]
     if _propowner[id] \== '' then do
       owner = _propowner[id]
       pset = u.resolve('set',owner)
@@ -473,11 +523,12 @@ builder: class
       end
       if u.abstract(pset) then do
         desc = 'rxsig1|set|' || u.wireresult(pset) || '|' || u.arguments(pset)
-        v = ir.emit('resolvemethod','.int','%out,%s' || slots[1] || ',"' || desc || '"')
-        ignored = ir.indirect(v,u.result(pset),vals,slots,opts)
+        ignored = ir.emit('resolvemethod','.int','%out,%s' || slots[1] || ',"' || desc || '"')
+        ignored = ir.indirect(ignored,u.result(pset),vals,slots,opts)
       end
       else if u.vararg(pset) then ignored = ir.variadic(u.symbol(pset),u.result(pset),vals,slots,opts)
       else ignored = ir.invoke(u.symbol(pset),u.result(pset),vals,slots,opts)
+      if _usestrace & traceassign & istracesym(psym) then call ir.tracepoint('A',6,u.ptype(pset,2),v,psym)
       return
     end
     if _attrid[id] > 0 then do
@@ -494,19 +545,33 @@ builder: class
         if vw = 1 then call ir.raw(u.attrtransbyid(_attrid[id]),tgt || ',%v' || v)
         else call ir.raw('setflags',tgt || ',%v' || v || ',' || u.attrmaskbyid(_attrid[id]))
         if _key[id] \== '' then call retire(before)
+        if _usestrace & traceassign & istracesym(psym) then call ir.tracepoint('A',6,t,v,psym)
         return
       end
     end
     v = convert(source,t)
     if _error \== '' then return
-    if _cell[id] > 0 then call ir.store(_cell[id],v)
+    if _cell[id] > 0 then do
+      call ir.store(_cell[id],v)
+      if _usestrace & traceassign & istracesym(psym) then do
+        if \ir.optimising() then call ir.tracepoint('A',6,t,0,psym,_cell[id])
+        else call ir.tracepoint('A',6,t,v,psym)
+      end
+    end
     else do
       suffix = component(t)
-      if _key[id] \== '' & suffix \== '' then call ir.raw('attrset' || suffix,_base[id] || ',' || _key[id] || ',%v' || v)
+      if _key[id] \== '' & suffix \== '' then do
+        call ir.raw('attrset' || suffix,_base[id] || ',' || _key[id] || ',%v' || v)
+        if _usestrace & traceassign & istracesym(psym) then call ir.tracepoint('A',6,t,v,psym)
+      end
       else do
         before = _borrowed
         call ir.raw(transport(t),operand(dest) || ',%v' || v)
         call retire(before)
+        if _usestrace & traceassign & istracesym(psym) then do
+          if \ir.optimising() & _key[id] == '' & left(_base[id],1) == 'g' then call ir.tracepoint('A',6,t,0,psym,0,_base[id])
+          else call ir.tracepoint('A',6,t,v,psym)
+        end
       end
     end
     return
@@ -1722,6 +1787,7 @@ builder: class
     if _error \== '' then return 0
     p = place(valtype)
     _propowner[-p] = t; _propslot[-p] = rslot; _propkey[-p] = keyval
+    if receiver < 0 then _placesym[-p] = _placesym[-receiver]
     return p
 
   dottedprop: method = .int
@@ -1818,7 +1884,10 @@ builder: class
     end
     else call ir.raw('minattrs',owner || ',%v' || ix)
     p = place(rest,0,owner,'%v' || ix)
-    if base < 0 then _rootplace[-p] = _rootplace[-base]
+    if base < 0 then do
+      _rootplace[-p] = _rootplace[-base]
+      _placesym[-p] = _placesym[-base]
+    end
     return p
 
   postfix: method = .int
@@ -2382,7 +2451,7 @@ builder: class
       t = u.actualtype(token())
       if dest = 0 then do
         dest = localcell(name,t,0,0,at,isshadow)
-        call assign(dest,initial(t))
+        call assign(dest,initial(t),0)
       end
       else if dtype(dest) == '' then do
         call u.registerglobal(name,t)
@@ -2398,6 +2467,7 @@ builder: class
         if _error \== '' then return
         call assign(dest,v)
       end
+      else call assign(dest,initial(t))
       return
     end
     prevlhs = _assignlhs; prevlhstok = _assignlhstok
@@ -2416,7 +2486,7 @@ builder: class
       _type[-dest] = dtype(v)
     end
     if issimplelhs then call _consumed_scopes.set(name,'')
-    call assign(dest,v)
+    call assign(dest,v,(\isexplicit))
     return
 
   /* Validate unsubscripted 1-based dynamic 1-D non-attribute array target for
@@ -4422,7 +4492,7 @@ builder: class
         yes = ir.label(); no = ir.label()
         call ir.branch(pres,yes,no)
         call ir.mark(no)
-        call assign(x,initial(t))
+        call assign(x,initial(t),0)
         call ir.raw('setflags','%s' || _cell[-x] || ',512')
         call ir.jump(yes); call ir.mark(yes)
       end
@@ -4431,7 +4501,7 @@ builder: class
         yes = ir.label(); no = ir.label()
         call ir.branch(ir.present(i+shift),yes,no)
         call ir.mark(no)
-        call assign(x,expression(1,t))
+        call assign(x,expression(1,t),0)
         if _error \== '' then return
         if _pos <> u.defaultend(_proc,i) then do; call fail('ARG: invalid default'); return; end
         call ir.jump(yes); call ir.mark(yes)
@@ -4444,7 +4514,7 @@ builder: class
         bname = u.exitbindingname(i); btype = u.exitbindingtype(i)
         if btype \== '.unknown' & lookup(bname) = 0 then do
           x = localcell(bname,btype,0,0,0,0)
-          call assign(x,initial(btype))
+          call assign(x,initial(btype),0)
           if _error \== '' then return
         end
       end
@@ -4469,6 +4539,7 @@ builder: class
     ir = dereference _draft; u = dereference _unit
     _classic = u.numericclassic()
     _decimals = (u.floatmode() = 1); _floatsbin = (u.floatmode() = 2)
+    _usestrace = ir.usestrace()
     _hastasks = u.hastasks()
     do p = 1 to u.procedures() while _error == ''
       _proc = p
@@ -4571,11 +4642,12 @@ builder: class
   environment: method = .void
     arg implicit = 0
     ir = dereference _draft; u = dereference _unit
-    values = .int[]; slots = .int[]
+    values = .int[]; slots = .int[]; setvals = .int[]; setslots = .int[]
     anames = .string[]; aplaces = .int[]; astems = .int[]; hasstem = 0
     i = .int; j = .int; x = .int; klit = .int; nlit = .int; ignored = .int; arrslot = .int
     prevaddr = .int; name = .string; dt = .string; kind = .string; ref = .int
-    unq = .string; qch = .string; rcval = .int; p = .int
+    unq = .string; qch = .string; rcval = .int; p = .int; pset = .int; envv = .int
+    headkind = .string; t1k = ''
     pnewreq = .int; pstemnew = .int; pstemset = .int; pbindnew = .int; psetsref = .int
     paddplan = .int; pdispatch = .int; papplyvar = .int; papplystem = .int; pgetsval = .int; pgetrc = .int
     reqv = .int; reqslot = .int; emptys = .int; zeros = .int; bindslot = .int; curval = .int
@@ -4586,22 +4658,58 @@ builder: class
     bv = .int[]; bs = .int[]; ev = .int[]; es = .int[]; sv = .int[]; ss = .int[]; sv2 = .int[]; ss2 = .int[]
     rv = .int[]; rs = .int[]; pv = .int[]; ps = .int[]; dv = .int[]; ds = .int[]; vv = .int[]; vs = .int[]
     av = .int[]; as = .int[]; gv = .int[]; gs = .int[]; gv2 = .int[]; gs2 = .int[]; rcv = .int[]; rcs = .int[]
+    if _pos < _stop then t1k = u.kind(_pos)
+    headkind = llscalar..classify_address_head(implicit,t1k,token(),boundary(),token(1),boundary_at(_pos+1),boundary_at(_pos+2))
+    select headkind
+      when 'err_empty' then do; call fail('ADDRESS: requires an environment or command'); return; end
+      when 'err_value_missing' then do; call fail('ADDRESS: ADDRESS VALUE requires an expression'); return; end
+      when 'err_cmd_missing' then do; call fail('ADDRESS: requires a command expression'); return; end
+      when 'set_value' then do
+        _pos = _pos+1
+        if llscalar..is_current_address_identity(token(),token(1),token(2),token(3),token(4),token(5),boundary_at(_pos+6)) then do
+          _pos = _pos+6
+          return
+        end
+        envv = convert(expression(),'.string')
+        if _error \== '' then return
+        if \boundary() then do; call fail('ADDRESS: unexpected token after ADDRESS VALUE expression'); return; end
+        pset = u.resolve('_rxsysb.._set_address_environment')
+        if pset = 0 then do; call fail('ADDRESS: missing _set_address_environment runtime procedure'); return; end
+        setvals[1] = envv; setslots[1] = 0
+        rcval = runtimecall(pset,setvals,setslots)
+        x = lookup('rc')
+        if x = 0 then x = localcell('rc','.int')
+        call assign(x,rcval,0)
+        return
+      end
+      when 'set_env' then do
+        envv = ir.literal('.string',u.raw(_pos))
+        _pos = _pos+1
+        pset = u.resolve('_rxsysb.._set_address_environment')
+        if pset = 0 then do; call fail('ADDRESS: missing _set_address_environment runtime procedure'); return; end
+        setvals[1] = envv; setslots[1] = 0
+        rcval = runtimecall(pset,setvals,setslots)
+        x = lookup('rc')
+        if x = 0 then x = localcell('rc','.int')
+        call assign(x,rcval,0)
+        return
+      end
+      otherwise nop
+    end
     do i = 1 to 5
       values[i] = 0; slots[i] = 0
     end
-    if \implicit & u.kind(_pos) == 'id' then do
-      values[1] = ir.literal('.string',token())
+    if headkind == 'command_env' then do
+      values[1] = ir.literal('.string',u.raw(_pos))
       _pos = _pos+1
     end
     else values[1] = ir.literal('.string','')
     literal = ''
-    if boundary() then values[2] = ir.literal('.string','')
-    else do
-      if u.kind(_pos) == 'string' then literal = u.raw(_pos)
-      prevaddr = _inaddress; _inaddress = 1
-      values[2] = convert(expression(),'.string')
-      _inaddress = prevaddr
-    end
+    if boundary() then do; call fail('ADDRESS: requires a command expression'); return; end
+    if u.kind(_pos) == 'string' then literal = u.raw(_pos)
+    prevaddr = _inaddress; _inaddress = 1
+    values[2] = convert(expression(),'.string')
+    _inaddress = prevaddr
     do while \boundary() & _error == ''
       select
         when take('input') then i = 3
@@ -4760,5 +4868,5 @@ builder: class
     end
     x = lookup('rc')
     if x = 0 then x = localcell('rc','.int')
-    call assign(x,rcval)
+    call assign(x,rcval,0)
     return

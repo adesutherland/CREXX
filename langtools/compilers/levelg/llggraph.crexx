@@ -97,6 +97,19 @@ unit: class
   _sfirst = .int[]
   _scount = .int[]
   _spart = .string[]
+  _lastblkrow = .int[]
+  _rowopid = .int[]
+  _rowvalid = .int[]
+  _trfn = .int[]
+  _trblk = .int[]
+  _trafter = .int[]
+  _trval = .int[]
+  _trslot = .int[]
+  _trgbase = .string[]
+  _trkind = .string[]
+  _trmask = .int[]
+  _trsym = .string[]
+  _trtype = .string[]
   _localcall = .int[]
   _cloned = .int[]
   _in = .int[]
@@ -353,6 +366,38 @@ unit: class
   blockforlabel: method = .int
     arg lbl = .int
     return _blockid[lbl]
+  tracecount: method = .int
+    return _trkind[0]
+  tracefn: method = .int
+    arg t = .int
+    return _trfn[t]
+  traceblock: method = .int
+    arg t = .int
+    return _trblk[t]
+  traceafterop: method = .int
+    arg t = .int
+    return _trafter[t]
+  traceval: method = .int
+    arg t = .int
+    return _trval[t]
+  traceslot: method = .int
+    arg t = .int
+    return _trslot[t]
+  tracegbase: method = .string
+    arg t = .int
+    return _trgbase[t]
+  tracekind: method = .string
+    arg t = .int
+    return _trkind[t]
+  tracemask: method = .int
+    arg t = .int
+    return _trmask[t]
+  tracesym: method = .string
+    arg t = .int
+    return _trsym[t]
+  tracetype: method = .string
+    arg t = .int
+    return _trtype[t]
 
   opid: method = .int
     arg which = .string
@@ -521,6 +566,7 @@ unit: class
     _rows = _rows+1; r = _rows; _form[r] = form; _type[r] = t; _verb[r] = verb
     _where[r] = _block; _first[r] = _start; _last[r] = _end
     _in[r] = _arg[0]; _inputs[r] = 0; _cost[_fn] = _cost[_fn]+1
+    _lastblkrow[_block] = r
     return r
   usevalue: method = .void
     arg r = .int, v = .int
@@ -666,6 +712,16 @@ unit: class
   raw: method = .void
     arg mnemonic = .string, operands = ''
     call emit(mnemonic,'.void',operands)
+    return
+  tracepoint: method = .void
+    arg kind = .string, mask = .int, vtype = .string, v = 0, sym = '', s = 0, gbase = ''
+    t = .int
+    if \_usestrace | _error \== '' | \_live then return
+    if \charge(1,64) then return
+    t = _trkind[0]+1
+    _trfn[t] = _fn; _trblk[t] = _block; _trafter[t] = _lastblkrow[_block]
+    _trval[t] = v; _trslot[t] = s; _trgbase[t] = gbase
+    _trkind[t] = kind; _trmask[t] = mask; _trsym[t] = sym; _trtype[t] = vtype
     return
   emit: method = .int
     arg mnemonic = .string, t = .string, operands = ''
@@ -855,7 +911,7 @@ unit: class
     if draft.error() \== '' then do; call fail(draft.error()); return; end
     value = .llir..valuehandle; args = .object[]; ext = .llir..opdraft; built = .llir..opview
     bits = .binary; call binresize bits,8
-    previous = -1; endpos = -1
+    previous = -1; endpos = -1; nextopid = 0; t = .int
     do r = 1 to _rows
       _start = _first[r]; b = _where[r]; block = blocks[b] as .llir..block
       if previous <> _start | endpos <> _last[r] then do
@@ -864,9 +920,14 @@ unit: class
       do j = 1 to _inputs[r]
         i = _arg[_in[r]+j]
         if _where[i] = b then args[j] = saved[i]
-        else args[j] = block.load(slots[_spill[i]] as .llir..slot,origin) as .object
+        else do
+          args[j] = block.load(slots[_spill[i]] as .llir..slot,origin) as .object
+          nextopid = nextopid + 1
+        end
       end
       s = _index[r]
+      nextopid = nextopid + 1
+      _rowopid[r] = nextopid
       select _form[r]
         when 'argument' then do
           if _inputs[r] = 0 then value = block.readarg(s,origin)
@@ -898,11 +959,20 @@ unit: class
       if draft.error() \== '' then do; call fail(draft.error()); return; end
       if _type[r] \== '.void' then do
         saved[r] = value as .object
-        if _spill[r] then call block.store(slots[_spill[r]] as .llir..slot,value,origin)
+        _rowvalid[r] = value.id()
+        if _spill[r] then do
+          call block.store(slots[_spill[r]] as .llir..slot,value,origin)
+          nextopid = nextopid + 1
+        end
       end
     end
     _module = draft.finish()
     if _module.error() \== '' then do; call fail(_module.error()); return; end
+    do t = 1 to _trkind[0]
+      if _trblk[t] > 0 then _trblk[t] = _blockid[_trblk[t]]
+      if _trafter[t] > 0 then _trafter[t] = _rowopid[_trafter[t]]
+      if _trval[t] > 0 then _trval[t] = _rowvalid[_trval[t]]
+    end
     do i = 1 to _module.operations()
       opv = _module.operation(i)
       if opv.name() == 'core.protect' then _dyn_prot[_dyn_prot[0] + 1] = i
@@ -959,10 +1029,34 @@ unit: class
       if reason == '' then do; selected = selected+1; sites[id] = r; end
       else if left(reason,20) \== 'LL_IR_INLINE_UNKNOWN' then do; call fail(reason); return; end
     end
-    regions = .object[]
+    regions = .object[]; prearena = .llir..arena; prevop = .int[]
+    b = .int; cur = .int; prev = .int; t = .int
     if selected > 0 then do
       expansion = edit.change()
       if expansion.status() == 'invalid' | expansion.status() == 'limit' then do; call fail(expansion.message()); return; end
+      if _trkind[0] > 0 then do
+        prearena = dereference _module.storage()
+        do b = 1 to prearena.count(2)
+          prev = 0; cur = prearena.get(2,b,2)
+          do while cur > 0
+            prevop[cur] = prev; prev = cur; cur = prearena.get(3,cur,3)
+          end
+        end
+        do t = 1 to _trkind[0]
+          if _trblk[t] > 0 then _trblk[t] = expansion.block(_trblk[t])
+          cur = _trafter[t]
+          do while cur > 0
+            if expansion.operation(cur) > 0 then leave
+            cur = prevop[cur]
+          end
+          if cur > 0 then _trafter[t] = expansion.operation(cur)
+          else _trafter[t] = 0
+          if _trval[t] > 0 then _trval[t] = expansion.value(_trval[t])
+        end
+        do i = 1 to _order[0]
+          lbl = _order[i]; _blockid[lbl] = expansion.block(_blockid[lbl])
+        end
+      end
       do i = 1 to edit.regions()
         regions[i] = edit.region(i) as .object
       end
@@ -975,6 +1069,26 @@ unit: class
     change = llirservices..optimise(reference _module,remaining,remaining,_maxbytes)
     if change.status() == 'invalid' | change.status() == 'limit' then do; call fail(change.message()); return; end
     if \charge(visits) then return
+    if _trkind[0] > 0 then do
+      assembler setattrs prevop,0
+      do b = 1 to arena.count(2)
+        prev = 0; cur = arena.get(2,b,2)
+        do while cur > 0
+          prevop[cur] = prev; prev = cur; cur = arena.get(3,cur,3)
+        end
+      end
+      do t = 1 to _trkind[0]
+        if _trblk[t] > 0 then _trblk[t] = change.block(_trblk[t])
+        cur = _trafter[t]
+        do while cur > 0
+          if change.operation(cur) > 0 then leave
+          cur = prevop[cur]
+        end
+        if cur > 0 then _trafter[t] = change.operation(cur)
+        else _trafter[t] = 0
+        if _trval[t] > 0 then _trval[t] = change.value(_trval[t])
+      end
+    end
     do i = 1 to regions[0]
       region = regions[i] as .llirinline..region; row = sites[region.site()]
       do j = region.first() to region.last()
@@ -1191,7 +1305,7 @@ unit: class
         _dyn_form[r] = 'dyn_store'
         iterate
       end
-      if _form[r] == 'argument' | _form[r] == 'present' | _form[r] == 'literal' | _form[r] == 'jump' | _form[r] == 'branch' | _form[r] == 'protect' | _form[r] == 'return' then iterate
+      if _form[r] == 'argument' | _form[r] == 'present' | _form[r] == 'literal' | _form[r] == 'jump' | _form[r] == 'branch' | _form[r] == 'protect' | _form[r] == 'return' | _form[r] == 'trace' then iterate
 
       assembler setattrs in_cats,0
       do j = 1 to _inputs[r]
@@ -1399,6 +1513,7 @@ unit: class
         when _form[r] == 'jump' then call block.jump(blocks[_yes[r]] as .llir..block,origin)
         when _form[r] == 'branch' then call block.branch(args[1] as .llir..valuehandle,blocks[_yes[r]] as .llir..block,blocks[_no[r]] as .llir..block,origin)
         when _form[r] == 'protect' then call block.jump(blocks[_yes[r]] as .llir..block,origin)
+        when _form[r] == 'trace' then nop
         when _form[r] == 'return' then do
           if _inputs[r] > 0 then call block.returnvalue(args[1] as .llir..valuehandle,origin)
           else call block.returnvoid(origin)
