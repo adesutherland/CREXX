@@ -27,6 +27,18 @@
 #endif
 #endif
 
+/* Selectable decimal backend identifier (__CREXX_VM_DECIMAL) */
+#if defined(RXNANO_DEC_BACKEND_FULL)
+#define RXNANO_DECIMAL_NAME "nano_decnumber"
+#elif defined(RXNANO_DEC_BACKEND_BCD370)
+#define RXNANO_DECIMAL_NAME "nano_bcd370"
+#else
+#ifndef RXNANO_DEC_BACKEND_NANO
+#define RXNANO_DEC_BACKEND_NANO 1
+#endif
+#define RXNANO_DECIMAL_NAME "nano_dec"
+#endif
+
 /* VM-private flag bits inside RXFLAG_VM_PRIVATE_MASK (0x000000FF) */
 #define NANO_PRIV_ASCII   UINT32_C(0x00000004)
 #define NANO_PRIV_HAS_REF UINT32_C(0x00000008)
@@ -147,11 +159,34 @@ NANO_INLINE double nano_fetch_f64(const uint16_t **pc_ref) {
     return d;
 }
 
-/* Heap value payload structures (always 8-byte aligned on nano_heap) */
+/* Heap value payload structures (always 8-byte aligned on nano_heap).
+ * Pure-ASCII nano_str allocations keep an exact 8-byte header (0 B cursor cost).
+ * Non-ASCII nano_str allocations set NANO_STR_HAS_UTF8_TAIL in cap and place a
+ * 4-byte-aligned 12-byte nano_utf8_cursor after data[cap_bytes + 1], keeping
+ * byte_len (+0) and data (+8) offsets invariant across ASCII and UTF-8. */
+#define NANO_STR_HAS_UTF8_TAIL UINT32_C(0x80000000)
+#define NANO_STR_CAP_MASK      UINT32_C(0x7FFFFFFF)
+#define NANO_UTF8_UNCACHED     UINT32_C(0xFFFFFFFF)
+
+typedef struct nano_utf8_cursor {
+    uint32_t char_len; /* NANO_UTF8_UNCACHED until validated */
+    uint32_t cur_char; /* Cached 0-based rune index */
+    uint32_t cur_byte; /* Cached 0-based byte offset */
+} nano_utf8_cursor;
+
+#define NANO_UTF8_MRU_SLOTS 4u
+typedef struct nano_utf8_mru_slot {
+    const char *ptr;
+    uint32_t    byte_len;
+    uint32_t    char_len;
+    uint32_t    cur_char;
+    uint32_t    cur_byte;
+} nano_utf8_mru_slot;
+
 typedef struct nano_str {
     uint32_t byte_len;
-    uint32_t cap;
-    char     data[1]; /* flexible: cap + 1 bytes allocated */
+    uint32_t cap;     /* bit 31 = NANO_STR_HAS_UTF8_TAIL, bits 0..30 = capacity */
+    char     data[1]; /* flexible: cap_bytes + 1 bytes (+ aligned nano_utf8_cursor if non-ASCII) */
 } nano_str;
 
 typedef struct nano_bin {
@@ -585,6 +620,18 @@ struct rxnano_vm {
     /* Open VFS file handle table (1-based integer file descriptors for FOPEN..FCLOSE) */
     void                **open_files;
     uint16_t              cap_files;
+    uint8_t               utf8_mru_hand;
+    uint8_t               pad_mru;
+
+    /* 4-slot MRU rune cursor cache for zero-copy PROT_READ / XIP NANO_KIND_CSTR literals */
+    nano_utf8_mru_slot    utf8_mru[NANO_UTF8_MRU_SLOTS];
+
+    /* Optional Nano-Forge AOT active-frame root & checkpoint hooks (0 B interpreter coupling) */
+    void (*forge_scan_roots)(struct rxnano_vm *vm,
+                             void (*visit)(const nano_value *v, void *ud),
+                             void *ud);
+    void (*forge_on_checkpoint)(void *forge_rt, int armed);
+    void *forge_rt_ptr;
 
     /* Active execution & pending signal state */
     nano_frame           *current_frame;
@@ -650,10 +697,13 @@ void nano_ref_expire_storage(rxnano_vm *vm, nano_value *storage);
 void nano_ref_expire_owner(rxnano_vm *vm, void *owner, uint8_t owner_kind);
 nano_ref_cell *nano_get_ref(const nano_value *v);
 
-/* UTF-8 helpers */
+/* UTF-8 helpers (stateless + VM/header hybrid cursor-cached) */
 int    nano_utf8_validate(const char *s, size_t byte_len, size_t *out_chars);
 size_t nano_utf8_char_count(const nano_value *v);
 size_t nano_utf8_char_to_byte(const char *s, size_t byte_len, int is_ascii, size_t char_idx);
+int    nano_utf8_val_chars(rxnano_vm *vm, const nano_value *v, size_t *out_chars);
+size_t nano_utf8_val_char_to_byte(rxnano_vm *vm, const nano_value *v, size_t char_idx);
+size_t nano_utf8_val_byte_to_char(rxnano_vm *vm, const nano_value *v, size_t byte_off);
 uint32_t nano_utf8_decode_at(const char *s, size_t byte_len, size_t *io_byte_pos);
 size_t nano_utf8_encode_cp(uint32_t cp, char out[4]);
 
@@ -703,7 +753,19 @@ int nano_parseplan_exec(rxnano_vm *vm, nano_value *res_vec, const nano_value *sr
                         int *out_sig, const char **out_msg);
 int nano_rxpa_register_parse_cursor(rxnano_vm *vm);
 
+/* --- rxnano_load.c --- */
+typedef void (*rxnano_pc_map_cb)(void *ud, uint16_t mod_idx,
+                                 const uint32_t *word_to_hw, size_t inst_words);
+int rxnano_load_rxbin_ex(rxnano_vm *vm, const unsigned char *data, size_t size,
+                         rxnano_pc_map_cb pc_cb, void *pc_ud);
+int rxnano_serialize_xip(rxnano_vm *vm, int big_endian,
+                         unsigned char **out_buf, size_t *out_len);
+
 /* --- rxnano_rxpa.c --- */
+#ifndef RXNANO_NO_LEGACY_RXPA
+const rxpa_initctx *nano_rxpa_get_initctx(void);
+rxnano_vm *nano_rxpa_swap_active_vm(rxnano_vm *vm);
+#endif
 int  nano_set_object_type(rxnano_vm *vm, nano_value *v, const char *class_name);
 void nano_rxpa_payload_copy(rxnano_vm *vm, const rxpa_native_payload_ops *ops,
                             nano_value *dst, const nano_value *src);
@@ -730,6 +792,8 @@ int  nano_rxg8_factory_get_provider(const unsigned char *rxg8, uint32_t rxg8_len
 
 /* --- rxnano_exec.c --- */
 void nano_set_error(rxnano_vm *vm, const char *msg);
+int  nano_ensure_module_initialized(rxnano_vm *vm, rxnano_module *mod);
+int  nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_exit_rc);
 int  nano_exec_call_sync(rxnano_vm *vm, uint32_t proc_handle, int argc,
                          nano_value **argv, nano_value *ret_val, int pin_c_boundary);
 

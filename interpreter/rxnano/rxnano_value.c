@@ -281,33 +281,79 @@ void nano_set_cstr(rxnano_vm *vm, nano_value *v, const char *ptr, uint32_t len, 
                 (is_ascii ? (NANO_PRIV_ASCII | RXFLAG_VM_UTF8_COUNT_VALID | RXFLAG_LANG_NORMAL_FORM_MASK) : 0u);
 }
 
-static nano_str *nano_alloc_str(rxnano_vm *vm, const char *ptr, size_t len) {
+static nano_utf8_cursor *nano_str_utf8_tail(nano_str *s) {
+    size_t cap_bytes, off;
+    if (!s || !(s->cap & NANO_STR_HAS_UTF8_TAIL)) return NULL;
+    cap_bytes = (size_t)(s->cap & NANO_STR_CAP_MASK);
+    off = (offsetof(nano_str, data) + cap_bytes + 4u) & ~(size_t)3u;
+    return (nano_utf8_cursor *)((unsigned char *)s + off);
+}
+
+static const nano_utf8_cursor *nano_str_utf8_tail_const(const nano_str *s) {
+    size_t cap_bytes, off;
+    if (!s || !(s->cap & NANO_STR_HAS_UTF8_TAIL)) return NULL;
+    cap_bytes = (size_t)(s->cap & NANO_STR_CAP_MASK);
+    off = (offsetof(nano_str, data) + cap_bytes + 4u) & ~(size_t)3u;
+    return (const nano_utf8_cursor *)((const unsigned char *)s + off);
+}
+
+static nano_str *nano_alloc_str_ex(rxnano_vm *vm, const char *ptr, size_t len, int is_ascii) {
     nano_str *s;
+    size_t alloc_bytes;
     if (len > UINT32_C(0x7FFFFFF0)) return NULL;
-    s = (nano_str *)nano_alloc(vm, offsetof(nano_str, data) + len + 1u);
+    if (is_ascii) {
+        alloc_bytes = offsetof(nano_str, data) + len + 1u;
+    } else {
+        size_t tail_off = (offsetof(nano_str, data) + len + 4u) & ~(size_t)3u;
+        alloc_bytes = tail_off + sizeof(nano_utf8_cursor);
+    }
+    s = (nano_str *)nano_alloc(vm, alloc_bytes);
     if (!s) return NULL;
     s->byte_len = (uint32_t)len;
-    s->cap = (uint32_t)len;
+    s->cap = (uint32_t)len | (is_ascii ? 0u : NANO_STR_HAS_UTF8_TAIL);
     if (len && ptr) memcpy(s->data, ptr, len);
     s->data[len] = '\0';
+    if (!is_ascii) {
+        nano_utf8_cursor *cur = nano_str_utf8_tail(s);
+        cur->char_len = NANO_UTF8_UNCACHED;
+        cur->cur_char = 0u;
+        cur->cur_byte = 0u;
+    }
     return s;
+}
+
+static nano_str *nano_alloc_str(rxnano_vm *vm, const char *ptr, size_t len) {
+    int is_ascii = nano_bytes_are_ascii(ptr ? ptr : "", len);
+    return nano_alloc_str_ex(vm, ptr, len, is_ascii);
 }
 
 int nano_set_str(rxnano_vm *vm, nano_value *v, const char *ptr, size_t len) {
     int is_ascii = nano_bytes_are_ascii(ptr ? ptr : "", len);
     uint32_t keep_ref;
-    /* In-place reuse when v already owns a uniquely-sized nano_str and ptr does not alias it */
-    if (v->kind == NANO_KIND_STR && v->u.str && len <= v->u.str->cap &&
-        (!ptr || ptr < v->u.str->data || ptr >= v->u.str->data + v->u.str->cap + 1u)) {
-        if (len && ptr) memcpy(v->u.str->data, ptr, len);
-        v->u.str->data[len] = '\0';
-        v->u.str->byte_len = (uint32_t)len;
-        v->status = (v->status & NANO_PRIV_HAS_REF) | RXFLAG_VM_UTF8_VALID |
-                    (is_ascii ? (NANO_PRIV_ASCII | RXFLAG_VM_UTF8_COUNT_VALID) : 0u);
-        return RXNANO_OK;
+    /* In-place reuse when v already owns a uniquely-sized nano_str (with UTF-8 tail if !is_ascii)
+     * and ptr does not alias it. */
+    if (v->kind == NANO_KIND_STR && v->u.str) {
+        nano_str *cur_s = v->u.str;
+        uint32_t cap_bytes = cur_s->cap & NANO_STR_CAP_MASK;
+        int has_tail = (cur_s->cap & NANO_STR_HAS_UTF8_TAIL) != 0u;
+        if (len <= (size_t)cap_bytes && (is_ascii || has_tail) &&
+            (!ptr || ptr < cur_s->data || ptr >= cur_s->data + cap_bytes + 1u)) {
+            if (len && ptr) memcpy(cur_s->data, ptr, len);
+            cur_s->data[len] = '\0';
+            cur_s->byte_len = (uint32_t)len;
+            if (has_tail) {
+                nano_utf8_cursor *tc = nano_str_utf8_tail(cur_s);
+                tc->char_len = NANO_UTF8_UNCACHED;
+                tc->cur_char = 0u;
+                tc->cur_byte = 0u;
+            }
+            v->status = (v->status & NANO_PRIV_HAS_REF) | RXFLAG_VM_UTF8_VALID |
+                        (is_ascii ? (NANO_PRIV_ASCII | RXFLAG_VM_UTF8_COUNT_VALID) : 0u);
+            return RXNANO_OK;
+        }
     }
     {
-        nano_str *ns = nano_alloc_str(vm, ptr, len);
+        nano_str *ns = nano_alloc_str_ex(vm, ptr, len, is_ascii);
         if (!ns) return RXNANO_ERR_NOMEM;
         keep_ref = v->status & NANO_PRIV_HAS_REF;
         nano_val_reset_whole(vm, v);
@@ -325,7 +371,7 @@ int nano_set_str_comp(rxnano_vm *vm, nano_value *v, const char *ptr, size_t len)
     if (v->kind == NANO_KIND_NONE || v->kind == NANO_KIND_STR || v->kind == NANO_KIND_CSTR) {
         return nano_set_str(vm, v, ptr, len);
     }
-    ns = nano_alloc_str(vm, ptr, len);
+    ns = nano_alloc_str_ex(vm, ptr, len, is_ascii);
     if (!ns) return RXNANO_ERR_NOMEM;
     {
         nano_composite *c = nano_promote_composite(vm, v);
@@ -656,6 +702,11 @@ int nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
         case NANO_KIND_STR:
             if (nano_set_str(vm, dst, src->u.str->data, src->u.str->byte_len) != RXNANO_OK)
                 return RXNANO_ERR_NOMEM;
+            {
+                const nano_utf8_cursor *scur = nano_str_utf8_tail_const(src->u.str);
+                nano_utf8_cursor *dcur = nano_str_utf8_tail(dst->u.str);
+                if (scur && dcur) *dcur = *scur;
+            }
             dst->status = (src->status & ~NANO_PRIV_HAS_REF) | dst_ref_flag;
             return RXNANO_OK;
 
@@ -763,6 +814,11 @@ int nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
                 } else if (sc->str) {
                     nc->str = nano_alloc_str(vm, sc->str->data, sc->str->byte_len);
                     if (!nc->str) { nano_free_composite(vm, nc); return RXNANO_ERR_NOMEM; }
+                    {
+                        const nano_utf8_cursor *scur = nano_str_utf8_tail_const(sc->str);
+                        nano_utf8_cursor *dcur = nano_str_utf8_tail(nc->str);
+                        if (scur && dcur) *dcur = *scur;
+                    }
                 }
             }
             if ((sc->facets & NANO_FACET_BIN) && sc->bin) {
@@ -971,6 +1027,10 @@ size_t nano_utf8_char_count(const nano_value *v) {
     size_t chars = 0u;
     nano_get_str_view(v, &p, &len, &is_ascii);
     if (is_ascii) return len;
+    if (v && v->kind == NANO_KIND_STR && v->u.str) {
+        const nano_utf8_cursor *tc = nano_str_utf8_tail_const(v->u.str);
+        if (tc && tc->char_len != NANO_UTF8_UNCACHED) return (size_t)tc->char_len;
+    }
     if (nano_utf8_validate(p, len, &chars)) return chars;
     return len;
 }
@@ -990,6 +1050,241 @@ size_t nano_utf8_char_to_byte(const char *s, size_t byte_len, int is_ascii, size
         c++;
     }
     return b;
+}
+
+/* Locate or populate a cursor slot for non-ASCII v:
+ *   - Heap NANO_KIND_STR (or NANO_KIND_COMPOSITE heap str): uses its own aligned tail cursor.
+ *   - Read-only XIP / PROT_READ NANO_KIND_CSTR: uses vm->utf8_mru[4] ring. */
+static nano_utf8_cursor *nano_utf8_get_cursor(rxnano_vm *vm, const nano_value *v,
+                                              const char *s, size_t byte_len,
+                                              nano_utf8_cursor *mru_proxy,
+                                              nano_utf8_mru_slot **out_mru_slot) {
+    uint32_t i;
+    *out_mru_slot = NULL;
+    if (!v) return NULL;
+    if (v->kind == NANO_KIND_STR && v->u.str) {
+        return nano_str_utf8_tail(v->u.str);
+    }
+    if (v->kind == NANO_KIND_COMPOSITE && v->u.comp &&
+        (v->u.comp->facets & NANO_FACET_STR) && !v->u.comp->str_is_cstr && v->u.comp->str) {
+        return nano_str_utf8_tail(v->u.comp->str);
+    }
+    if (!vm || byte_len > UINT32_C(0x7FFFFFF0)) return NULL;
+    for (i = 0u; i < NANO_UTF8_MRU_SLOTS; i++) {
+        nano_utf8_mru_slot *ms = &vm->utf8_mru[i];
+        if (ms->ptr == s && ms->byte_len == (uint32_t)byte_len) {
+            mru_proxy->char_len = ms->char_len;
+            mru_proxy->cur_char = ms->cur_char;
+            mru_proxy->cur_byte = ms->cur_byte;
+            *out_mru_slot = ms;
+            return mru_proxy;
+        }
+    }
+    {
+        uint8_t slot = (uint8_t)(vm->utf8_mru_hand & (NANO_UTF8_MRU_SLOTS - 1u));
+        nano_utf8_mru_slot *ms = &vm->utf8_mru[slot];
+        vm->utf8_mru_hand = (uint8_t)((slot + 1u) & (NANO_UTF8_MRU_SLOTS - 1u));
+        ms->ptr = s;
+        ms->byte_len = (uint32_t)byte_len;
+        ms->char_len = NANO_UTF8_UNCACHED;
+        ms->cur_char = 0u;
+        ms->cur_byte = 0u;
+        mru_proxy->char_len = NANO_UTF8_UNCACHED;
+        mru_proxy->cur_char = 0u;
+        mru_proxy->cur_byte = 0u;
+        *out_mru_slot = ms;
+        return mru_proxy;
+    }
+}
+
+static void nano_utf8_commit_mru(const nano_utf8_cursor *proxy, nano_utf8_mru_slot *ms) {
+    if (ms && proxy) {
+        ms->char_len = proxy->char_len;
+        ms->cur_char = proxy->cur_char;
+        ms->cur_byte = proxy->cur_byte;
+    }
+}
+
+int nano_utf8_val_chars(rxnano_vm *vm, const nano_value *v, size_t *out_chars) {
+    const char *s;
+    size_t byte_len;
+    int is_ascii;
+    nano_utf8_cursor proxy;
+    nano_utf8_mru_slot *ms = NULL;
+    nano_utf8_cursor *cur;
+    size_t chars = 0u;
+
+    nano_get_str_view(v, &s, &byte_len, &is_ascii);
+    if (is_ascii) {
+        if (out_chars) *out_chars = byte_len;
+        return 1;
+    }
+    cur = nano_utf8_get_cursor(vm, v, s, byte_len, &proxy, &ms);
+    if (cur && cur->char_len != NANO_UTF8_UNCACHED) {
+        if (out_chars) *out_chars = (size_t)cur->char_len;
+        return 1;
+    }
+    if (!nano_utf8_validate(s, byte_len, &chars)) {
+        if (ms) { ms->ptr = NULL; ms->byte_len = 0u; }
+        return 0;
+    }
+    if (cur) {
+        cur->char_len = (uint32_t)chars;
+        cur->cur_char = 0u;
+        cur->cur_byte = 0u;
+        nano_utf8_commit_mru(cur, ms);
+    }
+    if (out_chars) *out_chars = chars;
+    return 1;
+}
+
+size_t nano_utf8_val_char_to_byte(rxnano_vm *vm, const nano_value *v, size_t char_idx) {
+    const char *s;
+    size_t byte_len, char_len, c, b, dist_start, dist_cur, dist_end;
+    int is_ascii;
+    nano_utf8_cursor proxy;
+    nano_utf8_mru_slot *ms = NULL;
+    nano_utf8_cursor *cur;
+    const unsigned char *u;
+
+    nano_get_str_view(v, &s, &byte_len, &is_ascii);
+    if (is_ascii) return char_idx < byte_len ? char_idx : byte_len;
+    if (char_idx == 0u || byte_len == 0u) return 0u;
+
+    cur = nano_utf8_get_cursor(vm, v, s, byte_len, &proxy, &ms);
+    if (!cur) return nano_utf8_char_to_byte(s, byte_len, 0, char_idx);
+
+    if (cur->char_len == NANO_UTF8_UNCACHED) {
+        size_t cnt = 0u;
+        if (!nano_utf8_validate(s, byte_len, &cnt)) {
+            if (ms) { ms->ptr = NULL; ms->byte_len = 0u; }
+            return nano_utf8_char_to_byte(s, byte_len, 0, char_idx);
+        }
+        cur->char_len = (uint32_t)cnt;
+        cur->cur_char = 0u;
+        cur->cur_byte = 0u;
+    }
+    char_len = (size_t)cur->char_len;
+    if (char_idx >= char_len) return byte_len;
+    if (char_idx == (size_t)cur->cur_char) return (size_t)cur->cur_byte;
+
+    /* Pick nearest of 3 known anchors: (0, 0), (cur_char, cur_byte), (char_len, byte_len) */
+    dist_start = char_idx;
+    dist_end   = char_len - char_idx;
+    dist_cur   = (char_idx > (size_t)cur->cur_char)
+                 ? (char_idx - (size_t)cur->cur_char)
+                 : ((size_t)cur->cur_char - char_idx);
+
+    u = (const unsigned char *)s;
+    if (dist_cur <= dist_start && dist_cur <= dist_end) {
+        c = (size_t)cur->cur_char;
+        b = (size_t)cur->cur_byte;
+    } else if (dist_start <= dist_end) {
+        c = 0u;
+        b = 0u;
+    } else {
+        c = char_len;
+        b = byte_len;
+    }
+
+    if (c < char_idx) {
+        while (c < char_idx && b < byte_len) {
+            unsigned char ch = u[b];
+            if (ch < 0x80u) b += 1u;
+            else if ((ch & 0xE0u) == 0xC0u) b += 2u;
+            else if ((ch & 0xF0u) == 0xE0u) b += 3u;
+            else b += 4u;
+            if (b > byte_len) b = byte_len;
+            c++;
+        }
+    } else {
+        while (c > char_idx && b > 0u) {
+            do { b--; } while (b > 0u && (u[b] & 0xC0u) == 0x80u);
+            c--;
+        }
+    }
+
+    cur->cur_char = (uint32_t)c;
+    cur->cur_byte = (uint32_t)b;
+    nano_utf8_commit_mru(cur, ms);
+    return b;
+}
+
+size_t nano_utf8_val_byte_to_char(rxnano_vm *vm, const nano_value *v, size_t byte_off) {
+    const char *s;
+    size_t byte_len, char_len, c, b, dist_start, dist_cur, dist_end;
+    int is_ascii;
+    nano_utf8_cursor proxy;
+    nano_utf8_mru_slot *ms = NULL;
+    nano_utf8_cursor *cur;
+    const unsigned char *u;
+
+    nano_get_str_view(v, &s, &byte_len, &is_ascii);
+    if (is_ascii) return byte_off < byte_len ? byte_off : byte_len;
+    if (byte_off == 0u || byte_len == 0u) return 0u;
+    if (byte_off >= byte_len) {
+        size_t cnt = 0u;
+        (void)nano_utf8_val_chars(vm, v, &cnt);
+        return cnt;
+    }
+
+    cur = nano_utf8_get_cursor(vm, v, s, byte_len, &proxy, &ms);
+    if (!cur) {
+        size_t cnt = 0u;
+        (void)nano_utf8_validate(s, byte_off, &cnt);
+        return cnt;
+    }
+    if (cur->char_len == NANO_UTF8_UNCACHED) {
+        size_t cnt = 0u;
+        if (!nano_utf8_validate(s, byte_len, &cnt)) {
+            if (ms) { ms->ptr = NULL; ms->byte_len = 0u; }
+            return byte_off;
+        }
+        cur->char_len = (uint32_t)cnt;
+        cur->cur_char = 0u;
+        cur->cur_byte = 0u;
+    }
+    if (byte_off == (size_t)cur->cur_byte) return (size_t)cur->cur_char;
+
+    char_len   = (size_t)cur->char_len;
+    dist_start = byte_off;
+    dist_end   = byte_len - byte_off;
+    dist_cur   = (byte_off > (size_t)cur->cur_byte)
+                 ? (byte_off - (size_t)cur->cur_byte)
+                 : ((size_t)cur->cur_byte - byte_off);
+
+    u = (const unsigned char *)s;
+    if (dist_cur <= dist_start && dist_cur <= dist_end) {
+        c = (size_t)cur->cur_char;
+        b = (size_t)cur->cur_byte;
+    } else if (dist_start <= dist_end) {
+        c = 0u;
+        b = 0u;
+    } else {
+        c = char_len;
+        b = byte_len;
+    }
+
+    if (b < byte_off) {
+        while (b < byte_off && b < byte_len) {
+            unsigned char ch = u[b];
+            if (ch < 0x80u) b += 1u;
+            else if ((ch & 0xE0u) == 0xC0u) b += 2u;
+            else if ((ch & 0xF0u) == 0xE0u) b += 3u;
+            else b += 4u;
+            c++;
+        }
+    } else {
+        while (b > byte_off && b > 0u) {
+            do { b--; } while (b > 0u && (u[b] & 0xC0u) == 0x80u);
+            c--;
+        }
+    }
+
+    cur->cur_char = (uint32_t)c;
+    cur->cur_byte = (uint32_t)b;
+    nano_utf8_commit_mru(cur, ms);
+    return c;
 }
 
 uint32_t nano_utf8_decode_at(const char *s, size_t byte_len, size_t *io_byte_pos) {

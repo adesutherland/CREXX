@@ -1,5 +1,6 @@
 /* Production LLVM ORC JIT and rxforge native/wasm32 AOT backend plugin for RXVM. */
 #include "rxvm_jit_auto.h"
+#include "rxvm_forge_nano_c90.h"
 #include "../../binutils/include/rxflags.h"
 
 #include "llvm/ADT/SmallPtrSet.h"
@@ -109,10 +110,21 @@ void dump_object(llvm::StringRef path, llvm::StringRef bytes) {
 }
 
 #include "rxvm_jit_auto_orc.inc"
+#include "rxvm_jit_nano_orc.inc"
 
 } // namespace
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
+extern "C"
+#ifdef _WIN32
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+int rxvm_jit_emit_nano_forge_object_v1(const rxnano_forge_unit *unit) {
+    return emit_nano_forge_object_impl(unit);
+}
+
 extern "C" const rxvm_auto_backend_v5 *rxvm_jit_get_auto_backend_v5(void) {
     static const rxvm_auto_backend_v5 auto_api = {
         sizeof(rxvm_auto_layout),
@@ -167,6 +179,10 @@ extern "C" int rxvm_jit_auto_compile_batch(void *session, const rxvm_auto_batch 
 extern "C" int rxvm_jit_auto_emit_forge_object(void *session,
                                                const rxvm_forge_object_request *request) {
     return emit_forge_object_impl(session, request);
+}
+
+extern "C" int rxvm_jit_auto_emit_nano_forge_object(const rxnano_forge_unit *unit) {
+    return emit_nano_forge_object_impl(unit);
 }
 
 extern "C" int rxvm_jit_auto_write_static_archive(const char *archive_path,

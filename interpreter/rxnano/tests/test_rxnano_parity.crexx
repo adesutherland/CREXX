@@ -174,6 +174,12 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir ro
     '  say "tot=" || tot' || nl || ,
     '  u = "Café naïve Ω"' || nl || ,
     '  say "ulen=" || length(u) || "|sub=" || substr(u, 6, 5) || "|pos=" || pos("Ω", u)' || nl || ,
+    '  /* Sequential forward & reverse UTF-8 cursor scan across XIP literal + heap string */' || nl || ,
+    '  uh = u || " 語🚀"' || nl || ,
+    '  fwd = ""; rev = ""; k = .int' || nl || ,
+    '  do k = 1 to length(uh); fwd = fwd || substr(uh, k, 1); end' || nl || ,
+    '  do k = length(u) to 1 by -1; rev = rev || substr(u, k, 1); end' || nl || ,
+    '  say "ufwd_eq=" || (fwd == uh) || "|urev=" || rev || "|pos2=" || pos("🚀", uh, 10)' || nl || ,
     '  say classify("alpha") || classify("gamma") || classify("eps") || classify("none")' || nl || ,
     '  arr = .int[]' || nl || ,
     '  i = .int; s = 0' || nl || ,
@@ -389,7 +395,7 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir ro
   call require pos('rxnano', cap_out) > 0, 'expected __CREXX_VM_PROFILE=rxnano: ' || cap_out
   call require pos('CORE DECIMAL FS_IO CLOCK', cap_out) > 0, 'expected active caps: ' || cap_out
   call require pos('NET_TLS CONCURRENCY REFLECTION', cap_out) > 0, 'expected excluded caps: ' || cap_out
-  call require pos('nano_dec', cap_out) > 0, 'expected __CREXX_VM_DECIMAL=nano_dec: ' || cap_out
+  call require pos('nano_dec', cap_out) > 0 | pos('nano_bcd370', cap_out) > 0, 'expected __CREXX_VM_DECIMAL=nano_*: ' || cap_out
   call require pos('CAUGHT_NOT_IMPLEMENTED', cap_out) > 0, 'expected catchable NOT_IMPLEMENTED: ' || cap_out
 
   /* 6. Terminal Untrappable Safety Panic Verification (cannot be masked by SIGCATCH!) */

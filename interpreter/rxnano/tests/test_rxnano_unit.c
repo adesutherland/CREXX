@@ -176,7 +176,7 @@ static void test_value_facets_and_stable_attrs(void) {
 
 static void test_decimal_specials_to_double(void) {
     static const char *const inputs[] = { "NaN", "Infinity", "-Inf" };
-    static unsigned char arena[32768];
+    static unsigned char arena[65536];
     rxnano_vm vm;
     nano_num_ctx ctx = { 18, 0, NANO_NUM_FORM_SCI, NANO_NUM_CASE_LOWER, NANO_NUM_STD_COMMON, {0,0,0} };
     size_t i;
@@ -195,6 +195,178 @@ static void test_decimal_specials_to_double(void) {
         else CHECK(isinf(result) && result < 0, "DTOF negative infinity");
         nano_val_clear(&vm, &value);
     }
+
+    /* Verify Tier-1 (0-heap), Tier-2 (25-digit / 31-digit BCD370 or decNumber), and 50-digit precision
+     * strictly inside fixed arena without system malloc! */
+    {
+        nano_value a, b, sum, quot, pw;
+        nano_num_ctx ctx31 = { 31, 0, NANO_NUM_FORM_SCI, NANO_NUM_CASE_LOWER, NANO_NUM_STD_COMMON, {0,0,0} };
+        nano_num_ctx ctx50 = { 50, 0, NANO_NUM_FORM_SCI, NANO_NUM_CASE_LOWER, NANO_NUM_STD_COMMON, {0,0,0} };
+        char sbuf[128], *hbuf = NULL;
+        size_t slen = 0u;
+        int sig = 0;
+        const char *s31a = "1234567890123456789012345678901";
+        const char *s31b = "8765432109876543210987654321098";
+
+        nano_val_init(&a); nano_val_init(&b); nano_val_init(&sum);
+        nano_val_init(&quot); nano_val_init(&pw);
+        CHECK(nano_dec_from_cstr(&vm, &a, "12345.67", 8u, &ctx, 1, &sig) == RXNANO_OK, "tier1 parse");
+        CHECK(a.kind == NANO_KIND_DEC_INLINE, "<=18 digits stays 0-heap NANO_KIND_DEC_INLINE");
+
+        CHECK(nano_dec_from_cstr(&vm, &a, s31a, strlen(s31a), &ctx31, 1, &sig) == RXNANO_OK, "31d a");
+        CHECK(nano_dec_from_cstr(&vm, &b, s31b, strlen(s31b), &ctx31, 1, &sig) == RXNANO_OK, "31d b");
+        CHECK(nano_dec_add_sub(&vm, &sum, &a, &b, 0, &ctx31, &sig) == RXNANO_OK && sig == 0, "31d add");
+#if defined(RXNANO_DEC_BACKEND_BCD370)
+        CHECK(sum.kind == NANO_KIND_DEC_HEAP && sum.u.dec->special == 3u,
+              "bcd370 backend stores 19..31-digit result in 16-byte S/370 Packed BCD");
+#endif
+        CHECK(nano_dec_to_str(&vm, &sum, &ctx31, sbuf, sizeof(sbuf), &hbuf, &slen) == RXNANO_OK, "31d str");
+        CHECK(strcmp(hbuf ? hbuf : sbuf, "9999999999999999999999999999999") == 0, "31d sum exact");
+        if (hbuf) { nano_free(&vm, hbuf); hbuf = NULL; }
+
+        /* 50-digit division + fractional power inside fixed arena */
+        CHECK(nano_dec_from_int64(&vm, &a, 2, &ctx50) == RXNANO_OK, "50d 2");
+        CHECK(nano_dec_from_cstr(&vm, &b, "0.5", 3u, &ctx50, 1, &sig) == RXNANO_OK, "50d 0.5");
+        CHECK(nano_dec_pow(&vm, &pw, &a, &b, &ctx50, &sig) == RXNANO_OK && sig == 0, "50d sqrt(2)");
+        CHECK(nano_dec_to_str(&vm, &pw, &ctx50, sbuf, sizeof(sbuf), &hbuf, &slen) == RXNANO_OK, "50d sqrt(2) str");
+        CHECK(strncmp(hbuf ? hbuf : sbuf, "1.4142135623730950488016887242096980785696718753769", 51u) == 0,
+              "50-digit sqrt(2) exact across active decimal backend");
+        if (hbuf) { nano_free(&vm, hbuf); hbuf = NULL; }
+
+        nano_val_clear(&vm, &a); nano_val_clear(&vm, &b); nano_val_clear(&vm, &sum);
+        nano_val_clear(&vm, &quot); nano_val_clear(&vm, &pw);
+    }
+    rxnano_destroy(&vm);
+}
+
+/* NFG-AC-01: Zero-register-cost, zero-ASCII-bloat hybrid UTF-8 cursor cache
+ * (heap nano_str tail cursor + 4-slot rxnano_vm MRU ring on PROT_READ XIP literals). */
+static void test_hybrid_utf8_cursor_cache(void) {
+    /* 5-rune pattern of 1B ('A'), 2B ('é'), 3B ('Ω'? 2B C3/CE -> '語' is 3B E8 AA 9E), 4B ('🚀' F0 9F 9A 80), 2B ('Ω' CE A9)
+     * Byte lengths: 'A'(1) + 'é'(2) + '語'(3) + '🚀'(4) + 'Ω'(2) = 12 bytes per 5 runes! */
+    static const char PAT5[] = "A\xC3\xA9\xE8\xAA\x9E\xF0\x9F\x9A\x80\xCE\xA9";
+    static const size_t PAT5_OFFS[5] = { 0u, 1u, 3u, 6u, 10u };
+    static unsigned char arena[131072];
+    rxnano_vm vm;
+    nano_value asc_v, heap_u, copy_u, xip_u[6];
+    char *big_buf;
+    size_t n_blocks = 800u; /* 800 * 5 = 4,000 runes = 9,600 bytes */
+    size_t total_runes = n_blocks * 5u;
+    size_t total_bytes = n_blocks * 12u;
+    size_t chars = 0u, i;
+
+    CHECK(rxnano_init(&vm, arena, sizeof(arena), NULL) == RXNANO_OK, "utf8 arena init");
+    nano_val_init(&asc_v);
+    nano_val_init(&heap_u);
+    nano_val_init(&copy_u);
+
+    /* 1. Pure-ASCII heap nano_str must carry 0 B cursor tail (no NANO_STR_HAS_UTF8_TAIL) */
+    CHECK(nano_set_str(&vm, &asc_v, "hello_ascii_world", 17u) == RXNANO_OK, "set ascii str");
+    CHECK((asc_v.u.str->cap & NANO_STR_HAS_UTF8_TAIL) == 0u, "ASCII nano_str has 0 B cursor overhead");
+    CHECK(nano_utf8_val_chars(&vm, &asc_v, &chars) == 1 && chars == 17u, "ASCII char count");
+    CHECK(nano_utf8_val_char_to_byte(&vm, &asc_v, 11u) == 11u, "ASCII char_to_byte O(1)");
+
+    /* 2. Build 4,000-rune mixed 1/2/3/4-byte UTF-8 heap string */
+    big_buf = (char *)malloc(total_bytes + 1u);
+    CHECK(big_buf != NULL, "malloc test pattern");
+    for (i = 0u; i < n_blocks; i++) {
+        memcpy(big_buf + i * 12u, PAT5, 12u);
+    }
+    big_buf[total_bytes] = '\0';
+
+    CHECK(nano_set_str(&vm, &heap_u, big_buf, total_bytes) == RXNANO_OK, "set 4000-rune UTF-8 str");
+    CHECK((heap_u.u.str->cap & NANO_STR_HAS_UTF8_TAIL) != 0u, "non-ASCII nano_str carries UTF-8 tail cursor");
+    CHECK(nano_utf8_val_chars(&vm, &heap_u, &chars) == 1 && chars == total_runes, "4000-rune char_len cached");
+
+    /* Sequential forward scan 0..3999 + end 4000 */
+    for (i = 0u; i < total_runes; i++) {
+        size_t expected_b = (i / 5u) * 12u + PAT5_OFFS[i % 5u];
+        size_t got_b = nano_utf8_val_char_to_byte(&vm, &heap_u, i);
+        if (got_b != expected_b) {
+            CHECK(0, "forward UTF-8 cursor mismatch on heap nano_str");
+            break;
+        }
+    }
+    CHECK(nano_utf8_val_char_to_byte(&vm, &heap_u, total_runes) == total_bytes, "end rune maps to byte_len");
+
+    /* Sequential backward scan 3999..0 */
+    for (i = total_runes; i > 0u; i--) {
+        size_t ridx = i - 1u;
+        size_t expected_b = (ridx / 5u) * 12u + PAT5_OFFS[ridx % 5u];
+        size_t got_b = nano_utf8_val_char_to_byte(&vm, &heap_u, ridx);
+        if (got_b != expected_b) {
+            CHECK(0, "backward UTF-8 cursor mismatch on heap nano_str");
+            break;
+        }
+    }
+
+    /* Random / strided jumps + byte_to_char reverse mapping + copy preservation */
+    for (i = 0u; i < 200u; i++) {
+        size_t ridx = (i * 173u + 29u) % total_runes;
+        size_t expected_b = (ridx / 5u) * 12u + PAT5_OFFS[ridx % 5u];
+        size_t got_b = nano_utf8_val_char_to_byte(&vm, &heap_u, ridx);
+        size_t got_c = nano_utf8_val_byte_to_char(&vm, &heap_u, expected_b);
+        if (got_b != expected_b || got_c != ridx) {
+            CHECK(0, "random/byte_to_char UTF-8 cursor mismatch");
+            break;
+        }
+    }
+    CHECK(nano_val_copy(&vm, &copy_u, &heap_u) == RXNANO_OK, "copy non-ASCII nano_str");
+    CHECK(nano_utf8_val_char_to_byte(&vm, &copy_u, 3997u) == (3997u / 5u) * 12u + PAT5_OFFS[3997u % 5u],
+          "copied non-ASCII nano_str cursor accurate");
+
+#if !defined(_WIN32)
+    /* 3. Hardware-enforced PROT_READ XIP NANO_KIND_CSTR literals across >4 MRU ring slots */
+    {
+        long pg = sysconf(_SC_PAGESIZE);
+        size_t map_sz = (pg > 16384) ? (size_t)pg : 16384u;
+        char *rom_utf8 = (char *)mmap(NULL, map_sz, PROT_READ | PROT_WRITE,
+                                      MAP_PRIVATE | MAP_ANON, -1, 0);
+        CHECK(rom_utf8 != MAP_FAILED, "mmap PROT_READ UTF-8 XIP page");
+        if (rom_utf8 != MAP_FAILED) {
+            memcpy(rom_utf8, big_buf, total_bytes + 1u);
+            CHECK(mprotect(rom_utf8, map_sz, PROT_READ) == 0, "mprotect PROT_READ UTF-8 XIP");
+
+            for (i = 0u; i < 6u; i++) {
+                nano_val_init(&xip_u[i]);
+                /* 6 distinct XIP slices of 500 runes (1200 bytes) each to stress 4-slot MRU rotation */
+                nano_set_cstr(&vm, &xip_u[i], rom_utf8 + i * 120u, 1200u, 0);
+            }
+            for (i = 0u; i < 500u; i++) {
+                size_t s_idx = i % 6u;
+                size_t expected_b = (i / 5u) * 12u + PAT5_OFFS[i % 5u];
+                size_t got_b = nano_utf8_val_char_to_byte(&vm, &xip_u[s_idx], i);
+                if (got_b != expected_b) {
+                    CHECK(0, "PROT_READ XIP NANO_KIND_CSTR MRU cursor mismatch");
+                    break;
+                }
+            }
+            /* Sequential forward & backward scan on a 4,000-rune PROT_READ NANO_KIND_CSTR */
+            nano_set_cstr(&vm, &xip_u[0], rom_utf8, (uint32_t)total_bytes, 0);
+            for (i = 0u; i < total_runes; i++) {
+                size_t expected_b = (i / 5u) * 12u + PAT5_OFFS[i % 5u];
+                if (nano_utf8_val_char_to_byte(&vm, &xip_u[0], i) != expected_b) {
+                    CHECK(0, "PROT_READ 4000-rune forward XIP cursor mismatch");
+                    break;
+                }
+            }
+            for (i = total_runes; i > 0u; i--) {
+                size_t ridx = i - 1u;
+                size_t expected_b = (ridx / 5u) * 12u + PAT5_OFFS[ridx % 5u];
+                if (nano_utf8_val_char_to_byte(&vm, &xip_u[0], ridx) != expected_b) {
+                    CHECK(0, "PROT_READ 4000-rune backward XIP cursor mismatch");
+                    break;
+                }
+            }
+            munmap(rom_utf8, map_sz);
+        }
+    }
+#endif
+
+    free(big_buf);
+    nano_val_clear(&vm, &copy_u);
+    nano_val_clear(&vm, &heap_u);
+    nano_val_clear(&vm, &asc_v);
     rxnano_destroy(&vm);
 }
 
@@ -403,12 +575,13 @@ int main(void) {
     test_opcode_table_and_value_size();
     test_value_facets_and_stable_attrs();
     test_decimal_specials_to_double();
+    test_hybrid_utf8_cursor_cache();
     test_prot_read_xip_and_rxpa_and_oom();
     if (g_failures != 0) {
         fprintf(stderr, "RXNANO_UNIT_FAILED (%d failures)\n", g_failures);
         return 1;
     }
-    printf("RXNANO_UNIT_PASS (sizeof(nano_value)=%lu B, opcodes=%u)\n",
-           (unsigned long)sizeof(nano_value), (unsigned)RXNANO_MAX_OPCODES);
+    printf("RXNANO_UNIT_PASS (sizeof(nano_value)=%lu B, opcodes=%u, decimal=%s)\n",
+           (unsigned long)sizeof(nano_value), (unsigned)RXNANO_MAX_OPCODES, RXNANO_DECIMAL_NAME);
     return 0;
 }

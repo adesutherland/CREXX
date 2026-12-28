@@ -3,7 +3,11 @@
  * interpretation and statically linked rxforge executables continue unchanged.
  */
 #include "rxvm_jit_auto.h"
+#include "rxvm_forge_nano_c90.h"
 #include "platform.h"
+
+#define RXVM_JIT_NANO_FORGE_SYMBOL "rxvm_jit_emit_nano_forge_object_v1"
+typedef int (*rxvm_jit_emit_nano_forge_fn)(const rxnano_forge_unit *unit);
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,6 +50,7 @@ static INIT_ONCE g_auto_backend_once = INIT_ONCE_STATIC_INIT;
 static struct {
     HMODULE handle;
     const rxvm_auto_backend_v5 *api;
+    rxvm_jit_emit_nano_forge_fn nano_emit;
     char load_error[512];
 } g_auto_backend;
 
@@ -98,8 +103,10 @@ static BOOL CALLBACK load_auto_backend_win32(PINIT_ONCE once, PVOID param, PVOID
         rxvm_jit_get_auto_backend_fn get_auto = (rxvm_jit_get_auto_backend_fn)(void *)sym;
         const rxvm_auto_backend_v5 *api = get_auto();
         if (backend_compatible(api)) {
+            FARPROC nsym = GetProcAddress(handle, RXVM_JIT_NANO_FORGE_SYMBOL);
             g_auto_backend.handle = handle;
             g_auto_backend.api = api;
+            if (nsym) g_auto_backend.nano_emit = (rxvm_jit_emit_nano_forge_fn)(void *)nsym;
             return TRUE;
         }
         snprintf(g_auto_backend.load_error, sizeof(g_auto_backend.load_error),
@@ -130,6 +137,7 @@ static pthread_once_t g_auto_backend_once = PTHREAD_ONCE_INIT;
 static struct {
     void *handle;
     const rxvm_auto_backend_v5 *api;
+    rxvm_jit_emit_nano_forge_fn nano_emit;
     char load_error[512];
 } g_auto_backend;
 
@@ -191,8 +199,10 @@ static void load_auto_backend_once(void) {
         memcpy(&get_auto, &sym, sizeof(get_auto));
         const rxvm_auto_backend_v5 *api = get_auto();
         if (backend_compatible(api)) {
+            void *nsym = dlsym(handle, RXVM_JIT_NANO_FORGE_SYMBOL);
             g_auto_backend.handle = handle;
             g_auto_backend.api = api;
+            if (nsym) memcpy(&g_auto_backend.nano_emit, &nsym, sizeof(g_auto_backend.nano_emit));
             free(path);
             return;
         }
@@ -263,6 +273,15 @@ int rxvm_jit_auto_emit_forge_object(void *session, const rxvm_forge_object_reque
     const rxvm_auto_backend_v5 *api = ensure_auto_backend();
     if (!api || !request) return 0;
     return api->emit_forge_object(session, request);
+}
+
+int rxvm_jit_auto_emit_nano_forge_object(const rxnano_forge_unit *unit) {
+    (void)ensure_auto_backend();
+    if (!unit) return 0;
+#if defined(CREXX_RXVM_JIT_POSIX_DL) || (defined(_WIN32) && !defined(CREXX_VM_SINGLE_THREADED))
+    if (g_auto_backend.nano_emit) return g_auto_backend.nano_emit(unit);
+#endif
+    return 0;
 }
 
 int rxvm_jit_auto_write_static_archive(const char *archive_path,

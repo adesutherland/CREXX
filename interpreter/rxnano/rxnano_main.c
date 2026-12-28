@@ -34,8 +34,24 @@
 #define RXNANO_CLI_MAX_MODULES 64u
 #define RXNANO_CLI_MAX_PLUGINS 32u
 
+typedef struct mapped_file {
+    const unsigned char *data;
+    size_t               size;
+    int                  is_mmap;
+    unsigned char       *heap_buf;
+} mapped_file;
+
 typedef struct rxnano_cli_ctx {
     int                  fixed_arena;
+    int                  autoload;
+    const char          *exe_dir;
+    char *const         *lib_dirs;
+    size_t               num_lib_dirs;
+    mapped_file         *mapped;
+    size_t              *num_mapped;
+    size_t               max_mapped;
+    char                 autoloaded_arts[RXNANO_CLI_MAX_MODULES][64];
+    size_t               num_autoloaded_arts;
 #ifdef RXNANO_ENABLE_DLOPEN
     rxnano_dlopen_state  dl_state;
 #endif
@@ -167,20 +183,6 @@ static const char *cli_getenv(void *ud, const char *name) {
     return getenv(name);
 }
 
-#ifdef RXNANO_ENABLE_DLOPEN
-static int cli_resolve_provider(void *ud, rxnano_vm *vm, const char *provider_id) {
-    rxnano_cli_ctx *c = (rxnano_cli_ctx *)ud;
-    return rxnano_dlopen_resolve_provider(&c->dl_state, vm, provider_id);
-}
-#endif
-
-typedef struct mapped_file {
-    const unsigned char *data;
-    size_t               size;
-    int                  is_mmap;
-    unsigned char       *heap_buf;
-} mapped_file;
-
 static int open_file_ro(const char *path, mapped_file *out) {
     memset(out, 0, sizeof(*out));
 #if !defined(_WIN32)
@@ -263,6 +265,47 @@ static int try_open_module(const char *arg, const char *exe_dir,
         }
     }
     return 0;
+}
+
+static int cli_resolve_provider(void *ud, rxnano_vm *vm, const char *provider_id) {
+    rxnano_cli_ctx *c = (rxnano_cli_ctx *)ud;
+    if (!c || !vm || !provider_id || !provider_id[0]) return RXNANO_ERR_ARGS;
+    if (strchr(provider_id, '/') || strchr(provider_id, '\\')) return RXNANO_ERR_ARGS;
+#ifdef RXNANO_ENABLE_DLOPEN
+    if (rxnano_dlopen_resolve_provider(&c->dl_state, vm, provider_id) == RXNANO_OK) {
+        return RXNANO_OK;
+    }
+#endif
+    if (c->autoload && c->mapped && c->num_mapped && *c->num_mapped < c->max_mapped) {
+        size_t i;
+        if (strcmp(provider_id, "library") == 0 || strcmp(provider_id, "rxfnsb") == 0) {
+            for (i = 0u; i < vm->num_modules; i++) {
+                if (vm->modules[i]->name &&
+                    (strcmp(vm->modules[i]->name, "rxfnsb") == 0 ||
+                     strcmp(vm->modules[i]->name, "_address") == 0)) {
+                    return RXNANO_OK;
+                }
+            }
+        }
+        for (i = 0u; i < c->num_autoloaded_arts; i++) {
+            if (strcmp(c->autoloaded_arts[i], provider_id) == 0) return RXNANO_OK;
+        }
+        if (c->num_autoloaded_arts < RXNANO_CLI_MAX_MODULES &&
+            try_open_module(provider_id, c->exe_dir, c->lib_dirs, c->num_lib_dirs,
+                            &c->mapped[*c->num_mapped])) {
+            size_t slot = *c->num_mapped;
+            size_t nl = strlen(provider_id);
+            if (nl >= sizeof(c->autoloaded_arts[0])) nl = sizeof(c->autoloaded_arts[0]) - 1u;
+            memcpy(c->autoloaded_arts[c->num_autoloaded_arts], provider_id, nl);
+            c->autoloaded_arts[c->num_autoloaded_arts][nl] = '\0';
+            c->num_autoloaded_arts++;
+            (*c->num_mapped)++;
+            if (rxnano_load_rxbin(vm, c->mapped[slot].data, c->mapped[slot].size) == RXNANO_OK) {
+                return RXNANO_OK;
+            }
+        }
+    }
+    return RXNANO_ERR_LINK;
 }
 
 static void extract_dirname(const char *path, char *out, size_t cap) {
@@ -459,9 +502,7 @@ int main(int argc, char **argv) {
     ops.vfs_write  = cli_vfs_write;
     ops.vfs_ctl    = cli_vfs_ctl;
     ops.getenv_str = cli_getenv;
-#ifdef RXNANO_ENABLE_DLOPEN
     ops.resolve_provider = cli_resolve_provider;
-#endif
 
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -477,7 +518,7 @@ int main(int argc, char **argv) {
                    "Dynamic Plugins  : %s\n"
                    "Capabilities     : CORE DECIMAL FS_IO CLOCK\n"
                    "Absent           : NET_TLS CONCURRENCY REFLECTION\n"
-                   "Decimal Backend  : nano_dec (inline u64 + base-10^4)\n",
+                   "Decimal Backend  : %s\n",
                    CREXX_VERSION,
                    RXNANO_PROFILE_NAME, (unsigned long)sizeof(nano_value),
 #ifdef RXNANO_XIP_ONLY
@@ -486,12 +527,13 @@ int main(int argc, char **argv) {
                    "XIP .rxnbin + streaming RXBIN 008 (.rxbin)",
 #endif
 #ifdef RXNANO_ENABLE_DLOPEN
-                   "dlopen (.rxplugin) + static RXPA"
+                   "dlopen (.rxplugin) + static RXPA",
 #elif defined(RXNANO_NO_LEGACY_RXPA)
-                   "direct rxnano_native_fn only (zero-global mode)"
+                   "direct rxnano_native_fn only (zero-global mode)",
 #else
-                   "static RXPA only"
+                   "static RXPA only",
 #endif
+                   RXNANO_DECIMAL_NAME
             );
             exit_rc = 0;
             goto cleanup_args;
@@ -641,6 +683,13 @@ int main(int argc, char **argv) {
         exit_rc = 2;
         goto done;
     }
+    cli.autoload     = autoload;
+    cli.exe_dir      = exe_dir;
+    cli.lib_dirs     = lib_dirs;
+    cli.num_lib_dirs = num_lib_dirs;
+    cli.mapped       = mapped;
+    cli.num_mapped   = &num_mapped;
+    cli.max_mapped   = sizeof(mapped) / sizeof(mapped[0]);
     rxnano_set_keep_lines(vm, keep_lines);
 
 #ifdef RXNANO_ENABLE_DLOPEN

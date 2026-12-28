@@ -63,23 +63,7 @@ static const char * const NANO_SIG_NAMES[RXSIGNAL_MAX] = {
     "BREAKPOINT"
 };
 
-const char *rxnano_active_caps(const rxnano_vm *vm) {
-    int has_fs = (vm && vm->host.vfs_open != NULL);
-    int has_clk = (vm && vm->host.clock_us != NULL);
-    if (has_fs && has_clk) return "CORE DECIMAL FS_IO CLOCK";
-    if (has_fs)            return "CORE DECIMAL FS_IO";
-    if (has_clk)           return "CORE DECIMAL CLOCK";
-    return "CORE DECIMAL";
-}
-
-const char *rxnano_excluded_caps(const rxnano_vm *vm) {
-    int has_fs = (vm && vm->host.vfs_open != NULL);
-    int has_clk = (vm && vm->host.clock_us != NULL);
-    if (has_fs && has_clk) return "NET_TLS CONCURRENCY REFLECTION";
-    if (has_fs)            return "NET_TLS CONCURRENCY REFLECTION CLOCK";
-    if (has_clk)           return "FS_IO NET_TLS CONCURRENCY REFLECTION";
-    return "FS_IO NET_TLS CONCURRENCY REFLECTION CLOCK";
-}
+/* rxnano_active_caps / rxnano_excluded_caps live in rxnano_mem.c */
 
 static const char *nano_sig_to_str(int sig) {
     if (sig <= 0 || sig >= RXSIGNAL_MAX) return "UNKNOWN";
@@ -697,7 +681,7 @@ static uint32_t nano_find_callable_handle(const rxnano_vm *vm, const char *sym) 
 }
 
 /* Lazy module initializer execution */
-static int nano_ensure_module_initialized(rxnano_vm *vm, rxnano_module *mod) {
+int nano_ensure_module_initialized(rxnano_vm *vm, rxnano_module *mod) {
     if (!mod || mod->initialized || mod->initializing) return RXNANO_OK;
     if (mod->init_proc_idx == UINT16_MAX) {
         mod->initialized = 1u;
@@ -873,7 +857,7 @@ static RXNANO_NOINLINE void nano_oom_here(rxnano_vm *vm) {
 #define NANO_OOM() do { nano_oom_here(vm); goto check_signals; } while (0)
 #endif
 
-static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_exit_rc) {
+int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_exit_rc) {
     nano_frame *frame = vm->current_frame;
     rxnano_module *mod = frame->mod;
     const uint16_t *code = mod->code;
@@ -1728,16 +1712,16 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                 } else {
                     /* CONCCHAR r1, r2, r3 (ISA-1.0-STEP07 terminal panic on out-of-range!) */
                     const char *s2, *sa;
-                    size_t l2, la, bpos, clen;
-                    int asc2;
+                    size_t l2, la, bpos, clen, nchars = 0u;
                     int64_t idx = nano_get_int(rv[2]);
-                    size_t nchars = nano_utf8_char_count(rv[1]);
                     uint32_t cp;
                     char cp_buf[4], *buf;
+                    if (!nano_utf8_val_chars(vm, rv[1], &nchars))
+                        NANO_SIGNAL(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 string");
                     if (idx < 0 || (uint64_t)idx >= (uint64_t)nchars)
                         NANO_PANIC(RXSIGNAL_OUT_OF_RANGE, "CONCCHAR character index out of range");
-                    nano_get_str_view(rv[1], &s2, &l2, &asc2);
-                    bpos = nano_utf8_char_to_byte(s2, l2, asc2, (size_t)idx);
+                    nano_get_str_view(rv[1], &s2, &l2, NULL);
+                    bpos = nano_utf8_val_char_to_byte(vm, rv[1], (size_t)idx);
                     cp = nano_utf8_decode_at(s2, l2, &bpos);
                     clen = nano_utf8_encode_cp(cp, cp_buf);
                     nano_get_str_view(rv[0], &sa, &la, NULL);
@@ -1762,7 +1746,7 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                     size_t bcut;
                     char *tmp;
                     nano_get_str_view(rv[0], &s, &l, &asc);
-                    bcut = (keep <= 0) ? 0u : nano_utf8_char_to_byte(s, l, asc, (size_t)keep);
+                    bcut = (keep <= 0) ? 0u : nano_utf8_val_char_to_byte(vm, rv[0], (size_t)keep);
                     tmp = nano_strdup_len(vm, s, bcut);
                     if (!tmp) NANO_OOM();
                     if (nano_set_str_comp(vm, rv[0], tmp, bcut) != RXNANO_OK) {
@@ -1775,7 +1759,7 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                     size_t bcut;
                     char *tmp;
                     nano_get_str_view(rv[1], &s, &l, &asc);
-                    bcut = (keep <= 0) ? 0u : nano_utf8_char_to_byte(s, l, asc, (size_t)keep);
+                    bcut = (keep <= 0) ? 0u : nano_utf8_val_char_to_byte(vm, rv[1], (size_t)keep);
                     tmp = nano_strdup_len(vm, s, bcut);
                     if (!tmp) NANO_OOM();
                     if (nano_set_str(vm, rv[0], tmp, bcut) != RXNANO_OK) {
@@ -1818,34 +1802,33 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
             case SEM_SINFO: {
                 if (d->subop == 0u) {
                     /* STRLEN */
-                    const char *s; size_t l, chars = 0u;
-                    nano_get_str_view(rv[1], &s, &l, NULL);
-                    if (!nano_utf8_validate(s, l, &chars))
+                    size_t chars = 0u;
+                    if (!nano_utf8_val_chars(vm, rv[1], &chars))
                         NANO_SIGNAL(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 string");
                     nano_set_int(vm, rv[0], (int64_t)chars);
                 } else if (d->subop == 1u) {
                     /* STRCHAR (0-based char index -> catchable OUT_OF_RANGE) */
-                    const char *s; size_t l, chars = 0u, bpos; int asc;
+                    const char *s; size_t l, chars = 0u, bpos;
                     int64_t idx = nano_get_int(rv[2]);
-                    nano_get_str_view(rv[1], &s, &l, &asc);
-                    if (!nano_utf8_validate(s, l, &chars))
+                    if (!nano_utf8_val_chars(vm, rv[1], &chars))
                         NANO_SIGNAL(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 string");
                     if (idx < 0 || (uint64_t)idx >= (uint64_t)chars)
                         NANO_SIGNAL(RXSIGNAL_OUT_OF_RANGE, NULL);
-                    bpos = nano_utf8_char_to_byte(s, l, asc, (size_t)idx);
+                    nano_get_str_view(rv[1], &s, &l, NULL);
+                    bpos = nano_utf8_val_char_to_byte(vm, rv[1], (size_t)idx);
                     nano_set_int(vm, rv[0], (int64_t)nano_utf8_decode_at(s, l, &bpos));
                 } else if (d->subop == 2u) {
                     /* HEXCHAR (ISA-1.0-STEP07 terminal panic on out-of-range) */
                     static const char HEX[] = "0123456789ABCDEF";
-                    const char *s; size_t l, chars = 0u, b0, b1, blen, j; int asc;
+                    const char *s; size_t l, chars = 0u, b0, b1, blen, j;
                     int64_t idx = nano_get_int(rv[2]);
                     char hbuf[16];
-                    nano_get_str_view(rv[1], &s, &l, &asc);
-                    if (!nano_utf8_validate(s, l, &chars))
+                    if (!nano_utf8_val_chars(vm, rv[1], &chars))
                         NANO_SIGNAL(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 string");
                     if (idx < 0 || (uint64_t)idx >= (uint64_t)chars)
                         NANO_PANIC(RXSIGNAL_OUT_OF_RANGE, "HEXCHAR character index out of range");
-                    b0 = nano_utf8_char_to_byte(s, l, asc, (size_t)idx);
+                    nano_get_str_view(rv[1], &s, &l, NULL);
+                    b0 = nano_utf8_val_char_to_byte(vm, rv[1], (size_t)idx);
                     b1 = b0;
                     (void)nano_utf8_decode_at(s, l, &b1);
                     blen = b1 - b0;
@@ -1856,9 +1839,7 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                     }
                     if (nano_set_str(vm, rv[0], hbuf, blen * 2u) != RXNANO_OK) NANO_OOM();
                 } else if (d->subop == 3u) {
-                    /* POSCHAR r1, r2(haystack), r3(codepoint) -> 0-based or -1? Let's check:
-                     * POSCHAR returns 0-based character offset or -1 if not found (or 1-based?
-                     * Wait: STRPOS is 1-based; POSCHAR r1, haystack, char_int: let's check!) */
+                    /* POSCHAR r1, r2(haystack), r3(codepoint) -> 0-based or -1 */
                     const char *s; size_t l, bpos = 0u, cidx = 0u;
                     int64_t target_cp = nano_get_int(rv[2]);
                     int64_t found = -1;
@@ -1871,16 +1852,17 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                     nano_set_int(vm, rv[0], found);
                 } else if (d->subop == 4u) {
                     /* STRPOS r1(in: 1-based start, out: 1-based pos or 0), r2(needle), r3(haystack) */
-                    const char *sn, *sh; size_t ln, lh, nchars = 0u, hchars = 0u; int asch;
+                    const char *sn, *sh; size_t ln, lh, nchars = 0u, hchars = 0u;
                     int64_t start1 = nano_get_int(rv[0]);
-                    nano_get_str_view(rv[1], &sn, &ln, NULL);
-                    nano_get_str_view(rv[2], &sh, &lh, &asch);
-                    if (!nano_utf8_validate(sn, ln, &nchars) || !nano_utf8_validate(sh, lh, &hchars))
+                    if (!nano_utf8_val_chars(vm, rv[1], &nchars) ||
+                        !nano_utf8_val_chars(vm, rv[2], &hchars))
                         NANO_SIGNAL(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 string");
+                    nano_get_str_view(rv[1], &sn, &ln, NULL);
+                    nano_get_str_view(rv[2], &sh, &lh, NULL);
                     if (start1 <= 0 || (uint64_t)(start1 - 1) >= (uint64_t)hchars) {
                         nano_set_int(vm, rv[0], 0);
                     } else {
-                        size_t sb = nano_utf8_char_to_byte(sh, lh, asch, (size_t)(start1 - 1));
+                        size_t sb = nano_utf8_val_char_to_byte(vm, rv[2], (size_t)(start1 - 1));
                         const char *hit = NULL;
                         if (ln == 0u) hit = sh + sb;
                         else if (ln <= lh - sb) {
@@ -1894,24 +1876,23 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                         }
                         if (!hit) nano_set_int(vm, rv[0], 0);
                         else {
-                            size_t coff = 0u;
-                            (void)nano_utf8_validate(sh, (size_t)(hit - sh), &coff);
+                            size_t coff = nano_utf8_val_byte_to_char(vm, rv[2], (size_t)(hit - sh));
                             nano_set_int(vm, rv[0], (int64_t)(coff + 1u));
                         }
                     }
                 } else if (d->subop == 5u || d->subop == 6u) {
                     /* FNDBLNK (5) / FNDNBLNK (6): >=0 forward from op3, <0 backward from min(-op3, chars-1) */
-                    const char *s; size_t l, chars = 0u, bpos, cidx; int asc;
+                    const char *s; size_t l, chars = 0u, bpos, cidx;
                     int want_blank = (d->subop == 5u);
                     int64_t start0 = nano_get_int(rv[2]), found;
-                    nano_get_str_view(rv[1], &s, &l, &asc);
-                    if (!nano_utf8_validate(s, l, &chars))
+                    if (!nano_utf8_val_chars(vm, rv[1], &chars))
                         NANO_SIGNAL(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 string");
+                    nano_get_str_view(rv[1], &s, &l, NULL);
                     found = (chars == 0u) ? -1 : -(int64_t)chars;
                     if (start0 >= 0) {
                         if ((uint64_t)start0 < (uint64_t)chars) {
                             cidx = (size_t)start0;
-                            bpos = nano_utf8_char_to_byte(s, l, asc, cidx);
+                            bpos = nano_utf8_val_char_to_byte(vm, rv[1], cidx);
                             while (bpos < l) {
                                 uint32_t cp = nano_utf8_decode_at(s, l, &bpos);
                                 if (nano_is_unicode_blank(cp) == want_blank) { found = (int64_t)cidx; break; }
@@ -1924,7 +1905,7 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                         if (cur >= (int64_t)chars) cur = (int64_t)chars - 1;
                         found = -1;
                         for (; cur >= 0; cur--) {
-                            size_t bp = nano_utf8_char_to_byte(s, l, asc, (size_t)cur);
+                            size_t bp = nano_utf8_val_char_to_byte(vm, rv[1], (size_t)cur);
                             uint32_t cp = nano_utf8_decode_at(s, l, &bp);
                             if (nano_is_unicode_blank(cp) == want_blank) { found = cur; break; }
                         }
@@ -1967,19 +1948,19 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                     nano_free(vm, out_buf);
                 } else if (d->subop == 2u) {
                     /* TRANSCHAR r1(io int cp), r2(out table), r3(in table) */
-                    const char *s2, *s3; size_t l2, l3, c2 = 0u, c3 = 0u, bp3 = 0u, idx = 0u; int asc2;
+                    const char *s2, *s3; size_t l2, l3, c2 = 0u, c3 = 0u, bp3 = 0u, idx = 0u;
                     int64_t val = nano_get_int(rv[0]);
-                    nano_get_str_view(rv[1], &s2, &l2, &asc2);
-                    nano_get_str_view(rv[2], &s3, &l3, NULL);
-                    if (!nano_utf8_validate(s2, l2, &c2) || !nano_utf8_validate(s3, l3, &c3))
+                    if (!nano_utf8_val_chars(vm, rv[1], &c2) || !nano_utf8_val_chars(vm, rv[2], &c3))
                         NANO_SIGNAL(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 string");
+                    nano_get_str_view(rv[1], &s2, &l2, NULL);
+                    nano_get_str_view(rv[2], &s3, &l3, NULL);
                     while (bp3 < l3) {
                         uint32_t cp = nano_utf8_decode_at(s3, l3, &bp3);
                         if ((int64_t)cp == val) {
                             size_t bp2;
                             if (idx >= c2)
                                 NANO_PANIC(RXSIGNAL_OUT_OF_RANGE, "TRANSCHAR replacement table shorter than match table");
-                            bp2 = nano_utf8_char_to_byte(s2, l2, asc2, idx);
+                            bp2 = nano_utf8_val_char_to_byte(vm, rv[1], idx);
                             val = (int64_t)nano_utf8_decode_at(s2, l2, &bp2);
                             break;
                         }
@@ -2038,20 +2019,20 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
             }
 
             case SEM_SUBSTRING: {
-                const char *s; size_t l, chars = 0u, b0, b1; int asc;
+                const char *s; size_t l, chars = 0u, b0, b1;
                 int64_t st = nano_get_int(rv[2]), ln = nano_get_int(rv[3]);
                 char *tmp;
-                nano_get_str_view(rv[1], &s, &l, &asc);
-                if (!nano_utf8_validate(s, l, &chars))
+                if (!nano_utf8_val_chars(vm, rv[1], &chars))
                     NANO_SIGNAL(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 string");
+                nano_get_str_view(rv[1], &s, &l, NULL);
                 if (ln <= 0 || st >= (int64_t)chars) {
                     if (nano_set_str(vm, rv[0], "", 0u) != RXNANO_OK) NANO_OOM();
                 } else {
                     size_t c0 = (st < 0) ? 0u : (size_t)st;
                     size_t c1 = c0 + (size_t)ln;
                     if (c1 > chars) c1 = chars;
-                    b0 = nano_utf8_char_to_byte(s, l, asc, c0);
-                    b1 = nano_utf8_char_to_byte(s, l, asc, c1);
+                    b0 = nano_utf8_val_char_to_byte(vm, rv[1], c0);
+                    b1 = nano_utf8_val_char_to_byte(vm, rv[1], c1);
                     tmp = nano_strdup_len(vm, s + b0, b1 - b0);
                     if (!tmp) NANO_OOM();
                     if (nano_set_str(vm, rv[0], tmp, b1 - b0) != RXNANO_OK) {
@@ -3201,7 +3182,7 @@ static int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_
                         if (kl == 18u && memcmp(ks, "__CREXX_VM_PROFILE", 18u) == 0) val = RXNANO_PROFILE_NAME;
                         else if (kl == 15u && memcmp(ks, "__CREXX_VM_CAPS", 15u) == 0) val = rxnano_active_caps(vm);
                         else if (kl == 24u && memcmp(ks, "__CREXX_VM_EXCLUDED_CAPS", 24u) == 0) val = rxnano_excluded_caps(vm);
-                        else if (kl == 18u && memcmp(ks, "__CREXX_VM_DECIMAL", 18u) == 0) val = "nano_dec";
+                        else if (kl == 18u && memcmp(ks, "__CREXX_VM_DECIMAL", 18u) == 0) val = RXNANO_DECIMAL_NAME;
                         else if (vm->host.getenv_str) {
                             char kbuf[128], *kp;
                             kp = (kl + 1u <= sizeof(kbuf)) ? kbuf : nano_strdup_len(vm, ks, kl);

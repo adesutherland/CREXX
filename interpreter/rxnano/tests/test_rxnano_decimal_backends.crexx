@@ -1,0 +1,187 @@
+/*
+ * cREXX License (MIT)
+ *
+ * Pure-Rexx qualification harness for NFG-AC-02:
+ * Verifies all three selectable rxnano decimal backends
+ *   1. nano   (__CREXX_VM_DECIMAL = "nano_dec")
+ *   2. full   (__CREXX_VM_DECIMAL = "nano_decnumber")
+ *   3. bcd370 (__CREXX_VM_DECIMAL = "nano_bcd370")
+ * bit-for-bit against rxbvm across:
+ *   - Runtime __CREXX_VM_DECIMAL inquiry
+ *   - All 71 checks of interpreter/tests/tests_decimal.rxas (.rxbin + 32 KiB fixed-arena LE/BE .rxnbin)
+ *   - Strategic DIGITS 9, 15, 18, 25, 31 (S/370 max packed BCD boundary), 34, and 50
+ *     arithmetic, COMMON (half-even) vs CLASSIC (half-up) rounding, FUZZ comparisons,
+ *     DIDIV (%), DMOD (//), and whole + fractional DPOW.
+ */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import jit_aot_fixtures
+
+trim_out: procedure = .string
+  arg text = .string
+  return strip(changestr('0d0a'x, text, '0a'x), 'B', '0a'x)
+
+pack_rxnbin: procedure expose rxbvm pack_bin bin_dir root
+  arg in_rxbin = .string, out_rxnbin = .string, endian_flag = .string
+  pargs = .string[]
+  pargs[1] = '--no-autoload'
+  pargs[2] = pack_bin
+  pargs[3] = bin_dir || '/rxfnsl-rxas.rxbin'
+  pargs[4] = bin_dir || '/rxfnsl.rxbin'
+  pargs[5] = bin_dir || '/library.rxbin'
+  pargs[6] = bin_dir || '/rxfs.rxplugin'
+  pargs[7] = '-a'
+  pargs[8] = endian_flag
+  pargs[9] = in_rxbin
+  pargs[10] = out_rxnbin
+  out = vm_command(rxbvm, pargs, root, 0)
+  call require rxfs..isfile(out_rxnbin) = 1, 'rxnano-pack failed: ' || out || vm_stderr()
+  return
+
+verify_backend: procedure expose rxbvm root bin_dir lib_le maint_bin maint_le maint_be strat_bin strat_le ref_maint ref_strat inq_bin
+  arg label = .string, exe_path = .string, expected_dec_name = .string
+
+  /* 1. Verify __CREXX_VM_DECIMAL runtime inquiry */
+  iargs = .string[]; iargs[1] = '-n'; iargs[2] = inq_bin
+  iout = trim_out(vm_command(exe_path, iargs, root, 0))
+  call require iout == expected_dec_name, label || ' __CREXX_VM_DECIMAL mismatch: got [' || iout || '] expected [' || expected_dec_name || ']'
+
+  /* 2. Verify all 71 checks of interpreter/tests/tests_decimal.rxas (.rxbin + 32KB fixed-arena LE/BE .rxnbin) */
+  m1 = .string[]; m1[1] = '-n'; m1[2] = maint_bin
+  o1 = trim_out(vm_command(exe_path, m1, root, 0))
+  call require o1 == ref_maint, label || ' tests_decimal.rxas (.rxbin) mismatch: ' || o1
+
+  m2 = .string[]; m2[1] = '-n'; m2[2] = '--fixed-arena'; m2[3] = '--arena'; m2[4] = '32K'; m2[5] = maint_le
+  o2 = trim_out(vm_command(exe_path, m2, root, 0))
+  call require o2 == ref_maint, label || ' tests_decimal.rxas (32K LE .rxnbin) mismatch: ' || o2
+
+  m3 = .string[]; m3[1] = '-n'; m3[2] = '--fixed-arena'; m3[3] = '--arena'; m3[4] = '32K'; m3[5] = maint_be
+  o3 = trim_out(vm_command(exe_path, m3, root, 0))
+  call require o3 == ref_maint, label || ' tests_decimal.rxas (32K BE .rxnbin) mismatch: ' || o3
+
+  /* 3. Verify strategic DIGITS 9/15/18/25/31/34/50 suite (.rxbin + 128KB fixed-arena XIP .rxnbin) */
+  s1 = .string[]; s1[1] = '-n'; s1[2] = bin_dir || '/library.rxbin'; s1[3] = strat_bin
+  so1 = trim_out(vm_command(exe_path, s1, root, 0))
+  call require so1 == ref_strat, label || ' strategic decimal (.rxbin) mismatch: got [' || so1 || '] expected [' || ref_strat || ']'
+
+  s2 = .string[]; s2[1] = '-n'; s2[2] = '--fixed-arena'; s2[3] = '--arena'; s2[4] = '128K'; s2[5] = lib_le; s2[6] = strat_le
+  so2 = trim_out(vm_command(exe_path, s2, root, 0))
+  call require so2 == ref_strat, label || ' strategic decimal (128K fixed-arena XIP) mismatch: got [' || so2 || '] expected [' || ref_strat || ']'
+  return
+
+exercise: procedure expose repo rxc rxas rxbvm rxnano_def rxnano_full rxnano_bcd pack_bin bin_dir root lib_le maint_bin maint_le maint_be strat_bin strat_le ref_maint ref_strat inq_bin
+  nl = '0a'x
+
+  lib_le = root || '/library.le.rxnbin'
+  call pack_rxnbin bin_dir || '/library.rxbin', lib_le, '--endian=le'
+
+  /* Assemble __CREXX_VM_DECIMAL inquiry probe */
+  inq_src = root || '/dec_inq.rxas'
+  inq_stem = root || '/dec_inq'
+  call require qa_common..write_text_file(inq_src, '.globals=0' || nl || 'main() .locals=2' || nl || '  getenv r0,"__CREXX_VM_DECIMAL"' || nl || '  say r0' || nl || '  ret 0' || nl) = 0, 'write inq_src'
+  aargs = .string[]; aargs[1] = '-o'; aargs[2] = inq_stem; aargs[3] = inq_src
+  call vm_command rxas, aargs, root, 0
+  inq_bin = inq_stem || '.rxbin'
+
+  /* Assemble maintained 71-check tests_decimal.rxas */
+  maint_stem = root || '/tests_decimal'
+  aargs[2] = maint_stem; aargs[3] = repo || '/interpreter/tests/tests_decimal.rxas'
+  call vm_command rxas, aargs, root, 0
+  maint_bin = maint_stem || '.rxbin'
+  maint_le  = maint_stem || '.le.rxnbin'
+  maint_be  = maint_stem || '.be.rxnbin'
+  call pack_rxnbin maint_bin, maint_le, '--endian=le'
+  call pack_rxnbin maint_bin, maint_be, '--endian=be'
+
+  b1 = .string[]; b1[1] = '--no-autoload'; b1[2] = maint_bin
+  ref_maint = trim_out(vm_command(rxbvm, b1, root, 0))
+  call require pos('Error Count: 0', ref_maint) > 0, 'rxbvm tests_decimal failed'
+
+  /* Compile strategic multi-tier decimal regression covering BCD370 seams (15, 18, 25, 31, 32, 34, 50 digits) */
+  strat_file = root || '/strat_dec.crexx'
+  strat_stem = root || '/strat_dec'
+  strat_code = ,
+    'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'probe: procedure' || nl || ,
+    '  numeric digits 9' || nl || ,
+    '  say "p9=" || ((1.0d / 3.0d) as .string) || "|" || ((123456788.0d + 0.5d) as .string) || "|" || ((123456789.0d + 0.5d) as .string)' || nl || ,
+    '  numeric digits 15' || nl || ,
+    '  a15 = 999999999999999d; b15 = 7d' || nl || ,
+    '  say "p15=" || ((a15 / b15) as .string) || "|" || ((a15 - 123456789012345d) as .string)' || nl || ,
+    '  numeric digits 18' || nl || ,
+    '  a18 = 987654321098765432d; b18 = 123456789012345678d' || nl || ,
+    '  say "p18=" || ((a18 + b18) as .string) || "|" || ((a18 / b18) as .string)' || nl || ,
+    '  numeric digits 25' || nl || ,
+    '  a25 = 1234567890123456789012345d; b25 = 9876543210987654321098765d' || nl || ,
+    '  say "p25=" || ((a25 + b25) as .string) || "|" || ((b25 - a25) as .string) || "|" || ((b25 / a25) as .string)' || nl || ,
+    '  numeric digits 31' || nl || ,
+    '  a31 = 1234567890123456789012345678901d' || nl || ,
+    '  b31 = 8765432109876543210987654321098d' || nl || ,
+    '  c31 = 9999999999999999999999999999999d' || nl || ,
+    '  say "p31_add=" || ((a31 + b31) as .string) || "|" || ((c31 + 1d) as .string)' || nl || ,
+    '  say "p31_mul=" || ((a31 * 7d) as .string) || "|" || ((b31 / 13d) as .string)' || nl || ,
+    '  say "p31_idiv=" || ((b31 % a31) as .string) || "|" || ((b31 // a31) as .string)' || nl || ,
+    '  numeric digits 34' || nl || ,
+    '  a34 = 1234567890123456789012345678901234d; b34 = 9876543210987654321098765432109876d' || nl || ,
+    '  say "p34=" || ((a34 + b34) as .string) || "|" || ((b34 / a34) as .string)' || nl || ,
+    '  numeric digits 50' || nl || ,
+    '  say "p50_div=" || ((1.0d / 97.0d) as .string)' || nl || ,
+    '  say "p50_pow=" || ((3.0d ** 41.0d) as .string) || "|" || ((2.0d ** 0.5d) as .string)' || nl || ,
+    '  return' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  call probe' || nl || ,
+    '  return 0' || nl
+  call require qa_common..write_text_file(strat_file, strat_code) = 0, 'write strat_file'
+  cargs = .string[]; cargs[1] = '-i'; cargs[2] = bin_dir; cargs[3] = '-o'; cargs[4] = strat_stem; cargs[5] = strat_file
+  call vm_command rxc, cargs, root, 0
+  aargs[2] = strat_stem; aargs[3] = strat_stem
+  call vm_command rxas, aargs, root, 0
+  strat_bin = strat_stem || '.rxbin'
+  strat_le  = strat_stem || '.le.rxnbin'
+  call pack_rxnbin strat_bin, strat_le, '--endian=le'
+
+  b2 = .string[]; b2[1] = '--no-autoload'; b2[2] = bin_dir || '/library.rxbin'; b2[3] = strat_bin
+  ref_strat = trim_out(vm_command(rxbvm, b2, root, 0))
+
+  call verify_backend 'rxnano(nano_dec)',      rxnano_def,  'nano_dec'
+  call verify_backend 'rxnano(nano_decnumber)',rxnano_full, 'nano_decnumber'
+  call verify_backend 'rxnano(nano_bcd370)',   rxnano_bcd,  'nano_bcd370'
+  return
+
+main: procedure = .int expose repo rxc rxas rxbvm rxnano_def rxnano_full rxnano_bcd pack_bin bin_dir root lib_le maint_bin maint_le maint_be strat_bin strat_le ref_maint ref_strat inq_bin
+  arg argv = .string[]
+  repo = getenv('CREXX_REPO_ROOT')
+  n = argv[0]
+  if n >= 2 then do
+    if argv[n - 1] == '--source' then do
+      repo = argv[n]
+      n = n - 2
+    end
+  end
+  if n < 8 | repo == '' then return 2
+  repo        = qa_common..physical_dir_path(repo)
+  rxc         = rxfs..abspath(argv[1])
+  rxas        = rxfs..abspath(argv[2])
+  rxbvm       = rxfs..abspath(argv[3])
+  rxnano_def  = rxfs..abspath(argv[4])
+  rxnano_full = rxfs..abspath(argv[5])
+  rxnano_bcd  = rxfs..abspath(argv[6])
+  pack_bin    = rxfs..abspath(argv[7])
+  bin_dir     = rxfs..abspath(argv[8])
+
+  parent = qa_common..physical_dir_path('.')
+  root = parent || '/rxnano-dec-backends-' || random(10000, 99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,failure,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, root) <> 0 then return 1
+  if result = 0 then say 'RXNANO_DECIMAL_BACKENDS_PASS'
+  return result

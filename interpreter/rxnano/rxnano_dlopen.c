@@ -54,11 +54,30 @@ void rxnano_dlopen_close_all(rxnano_dlopen_state *st) {
     st->num_handles = 0u;
 }
 
+static void rxnano_normalize_plugin_tag(const char *raw, char *out, size_t cap) {
+    const char *s1, *s2, *base;
+    size_t len;
+    if (!out || cap == 0u) return;
+    if (!raw) { out[0] = '\0'; return; }
+    s1 = strrchr(raw, '/');
+    s2 = strrchr(raw, '\\');
+    base = (!s1) ? (s2 ? s2 + 1 : raw) : ((!s2 || s1 > s2) ? s1 + 1 : s2 + 1);
+    len = strlen(base);
+    if (len > 9u && strcmp(base + len - 9u, ".rxplugin") == 0) len -= 9u;
+    if (len > 2u && base[0] == 'r' && base[1] == 'x') { base += 2; len -= 2u; }
+    else if (len > 3u && base[0] == 'l' && base[1] == 'i' && base[2] == 'b') { base += 3; len -= 3u; }
+    if (len >= cap) len = cap - 1u;
+    if (len) memcpy(out, base, len);
+    out[len] = '\0';
+}
+
 static int rxnano_dlopen_bind_handle(rxnano_dlopen_state *st, rxnano_vm *vm,
                                      void *handle, const char *id_tag) {
     void (*init_fn)(rxpa_initctxptr) = (void (*)(rxpa_initctxptr))nano_os_dlsym(handle, "_initfuncs");
     rxpa_plugin_query_v2 qv2 = NULL;
     const rxpa_plugin_manifest_v2 *man_v2 = NULL;
+    char norm_id[64];
+    size_t i;
     if (!init_fn) {
         nano_os_dlclose(handle);
         return RXNANO_ERR_FORMAT;
@@ -71,15 +90,27 @@ static int rxnano_dlopen_bind_handle(rxnano_dlopen_state *st, rxnano_vm *vm,
             return RXNANO_ERR_FORMAT;
         }
     }
+    if (man_v2 && man_v2->plugin_id && man_v2->plugin_id[0]) {
+        rxnano_normalize_plugin_tag(man_v2->plugin_id, norm_id, sizeof(norm_id));
+    } else {
+        rxnano_normalize_plugin_tag(id_tag, norm_id, sizeof(norm_id));
+    }
+    for (i = 0u; i < st->num_handles; i++) {
+        if (st->handles[i] == handle ||
+            (norm_id[0] && strcmp(st->loaded_ids[i], norm_id) == 0)) {
+            if (st->handles[i] != handle) nano_os_dlclose(handle);
+            return RXNANO_OK;
+        }
+    }
     if (rxnano_register_rxpa_plugin(vm, init_fn, man_v2) != RXNANO_OK) {
         nano_os_dlclose(handle);
         return RXNANO_ERR_NOMEM;
     }
     st->handles[st->num_handles] = handle;
     {
-        size_t il = strlen(id_tag);
+        size_t il = strlen(norm_id);
         if (il >= sizeof(st->loaded_ids[0])) il = sizeof(st->loaded_ids[0]) - 1u;
-        memcpy(st->loaded_ids[st->num_handles], id_tag, il);
+        memcpy(st->loaded_ids[st->num_handles], norm_id, il);
         st->loaded_ids[st->num_handles][il] = '\0';
     }
     st->num_handles++;
@@ -98,14 +129,19 @@ int rxnano_dlopen_load_file(rxnano_dlopen_state *st, rxnano_vm *vm, const char *
 int rxnano_dlopen_resolve_provider(void *ud, rxnano_vm *vm, const char *provider_id) {
     rxnano_dlopen_state *st = (rxnano_dlopen_state *)ud;
     static const char *const prefixes[4] = { "", "rx", "_", "lib" };
+    char norm_req[64];
     size_t i, d, p;
     void *handle = NULL;
 
     if (!st || !vm || !provider_id || !provider_id[0]) return RXNANO_ERR_ARGS;
     if (strchr(provider_id, '/') || strchr(provider_id, '\\')) return RXNANO_ERR_ARGS;
+    rxnano_normalize_plugin_tag(provider_id, norm_req, sizeof(norm_req));
 
     for (i = 0u; i < st->num_handles; i++) {
-        if (strcmp(st->loaded_ids[i], provider_id) == 0) return RXNANO_OK;
+        if (strcmp(st->loaded_ids[i], provider_id) == 0 ||
+            (norm_req[0] && strcmp(st->loaded_ids[i], norm_req) == 0)) {
+            return RXNANO_OK;
+        }
     }
     if (st->num_handles >= RXNANO_MAX_DLOPEN_HANDLES) return RXNANO_ERR_NOMEM;
 

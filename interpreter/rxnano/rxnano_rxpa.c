@@ -161,9 +161,6 @@ static void nano_cb_addfunc(rxpa_libfunc func, char *name, char *option, char *t
         vm,
         vm->reg_manifest ? vm->reg_manifest->plugin_id : NULL,
         name, func, caps);
-    if (vm->num_natives > 0u && vm->reg_session_idx >= 0) {
-        vm->natives[vm->num_natives - 1u].session_idx = vm->reg_session_idx;
-    }
 }
 
 static void nano_cb_addclass(char *n, char *o, char *t) { (void)n; (void)o; (void)t; }
@@ -392,6 +389,16 @@ static const rxpa_initctx g_nano_rxpa_ctx = {
     nano_cb_isinitialized,
     nano_cb_callmethod
 };
+
+const rxpa_initctx *nano_rxpa_get_initctx(void) {
+    return &g_nano_rxpa_ctx;
+}
+
+rxnano_vm *nano_rxpa_swap_active_vm(rxnano_vm *vm) {
+    rxnano_vm *prev = g_nano_active_vm;
+    g_nano_active_vm = vm;
+    return prev;
+}
 #endif /* !RXNANO_NO_LEGACY_RXPA */
 
 /* --- Registration & Invocation --- */
@@ -449,6 +456,7 @@ int rxnano_register_native_caps(rxnano_vm *vm, const char *plugin_id,
     if (!slot) return RXNANO_ERR_NOMEM;
     slot->direct_fn = NULL;
     slot->legacy_fn = fn;
+    slot->session_idx = vm->reg_session_idx;
     slot->proc_caps = proc_caps;
     return RXNANO_OK;
 }
@@ -467,6 +475,14 @@ int rxnano_register_rxpa_plugin(rxnano_vm *vm,
     rxpa_initctx local_ctx = g_nano_rxpa_ctx;
 
     if (!vm || !init_fn) return RXNANO_ERR_ARGS;
+    if (manifest_v2 && manifest_v2->plugin_id && manifest_v2->plugin_id[0]) {
+        uint16_t k;
+        for (k = 0u; k < vm->num_sessions; k++) {
+            if (strcmp(vm->sessions[k].plugin_id, manifest_v2->plugin_id) == 0) {
+                return RXNANO_OK;
+            }
+        }
+    }
     prev_sidx = vm->reg_session_idx;
     prev_man = vm->reg_manifest;
 
@@ -636,6 +652,21 @@ static void nano_scan_frame_roots(nano_frame *top, int64_t *handles,
     }
 }
 
+typedef struct nano_forge_root_scan_ctx {
+    int64_t          *handles;
+    size_t           *io_cnt;
+    size_t            max_cap;
+    const nano_value **seen;
+    size_t           *io_seen;
+    size_t            seen_cap;
+} nano_forge_root_scan_ctx;
+
+static void nano_visit_forge_root_cb(const nano_value *v, void *ud) {
+    nano_forge_root_scan_ctx *sc = (nano_forge_root_scan_ctx *)ud;
+    nano_scan_val_roots(v, sc->handles, sc->io_cnt, sc->max_cap,
+                        sc->seen, sc->io_seen, sc->seen_cap, 0);
+}
+
 static void nano_core_collect_handles(rxnano_vm *vm, int argc, nano_value **argv,
                                       nano_value *ret, nano_value *sig) {
     nano_value *out_v = (argc >= 1 && argv) ? argv[0] : NULL;
@@ -653,6 +684,16 @@ static void nano_core_collect_handles(rxnano_vm *vm, int argc, nano_value **argv
             if (fib != vm->active_fiber && fib->state != NANO_FIBER_DONE) {
                 nano_scan_frame_roots(fib->top_frame, stk_ids, &cnt, 128u, stk_seen, &seen_cnt, 256u);
             }
+        }
+        if (vm->forge_scan_roots) {
+            nano_forge_root_scan_ctx sc;
+            sc.handles = stk_ids;
+            sc.io_cnt = &cnt;
+            sc.max_cap = 128u;
+            sc.seen = stk_seen;
+            sc.io_seen = &seen_cnt;
+            sc.seen_cap = 256u;
+            vm->forge_scan_roots(vm, nano_visit_forge_root_cb, &sc);
         }
     }
     nb = nano_ensure_writable_bin(vm, out_v, cnt * 8u);
@@ -682,6 +723,7 @@ static void nano_core_checkpoint_arm(rxnano_vm *vm, int argc, nano_value **argv,
     if (slen == 0u) {
         vm->checkpoint_armed = 0u;
         vm->checkpoint_proc_handle = 0u;
+        if (vm->forge_on_checkpoint) vm->forge_on_checkpoint(vm->forge_rt_ptr, 0);
         nano_set_int(vm, ret, 0);
         return;
     }
@@ -715,6 +757,7 @@ static void nano_core_checkpoint_arm(rxnano_vm *vm, int argc, nano_value **argv,
     }
     vm->checkpoint_proc_handle = h;
     vm->checkpoint_armed = 1u;
+    if (vm->forge_on_checkpoint) vm->forge_on_checkpoint(vm->forge_rt_ptr, 1);
     nano_set_int(vm, ret, 1);
 }
 

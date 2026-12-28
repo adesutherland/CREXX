@@ -30,9 +30,10 @@
 #define NANO_DMETA_DIGMASK 0x3Fu
 
 /* Special codes stored in dec_u64 (inline) or nano_dec.special (heap) */
-#define NANO_DSPEC_NONE 0u
-#define NANO_DSPEC_NAN  1u
-#define NANO_DSPEC_INF  2u
+#define NANO_DSPEC_NONE  0u
+#define NANO_DSPEC_NAN   1u
+#define NANO_DSPEC_INF   2u
+#define NANO_DSPEC_BCD16 3u /* S/370 16-byte Packed BCD in nano_dec.limbs[0..7] */
 
 static const uint64_t NANO_POW10_U64[19] = {
     UINT64_C(1),
@@ -442,6 +443,29 @@ static int bd_unpack(rxnano_vm *vm, const nano_value *v, const nano_num_ctx *ctx
     }
     if (v->kind == NANO_KIND_DEC_HEAP && v->u.dec) {
         const nano_dec *d = v->u.dec;
+        if (d->special == NANO_DSPEC_BCD16 && d->num_limbs == 8u) {
+            const uint8_t *bcd = (const uint8_t *)d->limbs;
+            int max_d = 31, k;
+            uint32_t nl = 8u;
+            if (!bd_reserve(vm, out, nl)) return 0;
+            memset(out->limbs, 0, nl * sizeof(uint16_t));
+            for (k = 0; k < max_d; k++) {
+                int nib = 30 - k;
+                uint8_t byte = bcd[nib >> 1];
+                uint8_t dig = (nib & 1) ? (uint8_t)(byte & 0x0Fu) : (uint8_t)(byte >> 4u);
+                if (dig != 0u) {
+                    out->limbs[k >> 2] = (uint16_t)(out->limbs[k >> 2] +
+                                                    (uint16_t)dig * NANO_POW10_U16[k & 3]);
+                }
+            }
+            out->exp = d->exp;
+            out->nlimbs = nl;
+            out->neg = (uint8_t)(((bcd[15] & 0x0Fu) == 0x0Du || (bcd[15] & 0x0Fu) == 0x0Bu) ? 1u : 0u);
+            out->special = NANO_DSPEC_NONE;
+            bd_recalc_digits(out);
+            if (bd_is_zero(out)) out->neg = 0u;
+            return 1;
+        }
         if (!bd_reserve(vm, out, d->num_limbs)) return 0;
         out->exp = d->exp;
         out->digits = d->digits;
@@ -463,16 +487,11 @@ static int bd_unpack(rxnano_vm *vm, const nano_value *v, const nano_num_ctx *ctx
             bd_set_u64(out, c->dec_u64, (int32_t)c->dec_exp_i16, out->neg);
             return 1;
         } else if (c->dec_heap) {
-            const nano_dec *d = c->dec_heap;
-            if (!bd_reserve(vm, out, d->num_limbs)) return 0;
-            out->exp = d->exp;
-            out->digits = d->digits;
-            out->nlimbs = d->num_limbs;
-            out->neg = d->neg;
-            out->special = d->special;
-            memcpy(out->limbs, d->limbs, (size_t)d->num_limbs * sizeof(uint16_t));
-            if (out->special == NANO_DSPEC_NONE) bd_recalc_digits(out);
-            return 1;
+            nano_value tv;
+            memset(&tv, 0, sizeof(tv));
+            tv.kind = NANO_KIND_DEC_HEAP;
+            tv.u.dec = c->dec_heap;
+            return bd_unpack(vm, &tv, ctx, out, out_sig);
         }
     }
     if (v->kind == NANO_KIND_INT64) {
@@ -1160,6 +1179,7 @@ static int bd_add_sub_core(rxnano_vm *vm, nano_bigdec *res,
     return bd_round(vm, res, prec, half_even, check_exp, out_sig);
 }
 
+#if !defined(RXNANO_DEC_BACKEND_FULL)
 static int bd_mul_core(rxnano_vm *vm, nano_bigdec *res,
                        nano_bigdec *a, nano_bigdec *b,
                        int32_t prec, int half_even, int check_exp, int *out_sig) {
@@ -1377,7 +1397,7 @@ static int bd_div_core(rxnano_vm *vm, nano_bigdec *res,
         bd_init(res);
         if (bd_is_zero(a)) {
             res->special = NANO_DSPEC_NAN;
-            if (out_sig) *out_sig = RXSIGNAL_CONVERSION_ERROR;
+            if (out_sig) *out_sig = RXSIGNAL_ERROR;
         } else {
             res->special = NANO_DSPEC_INF;
             res->neg = (uint8_t)(a->neg ^ b->neg);
@@ -1449,7 +1469,7 @@ static int bd_div_core(rxnano_vm *vm, nano_bigdec *res,
         if (sa - sb > (int64_t)prec) {
             /* Quotient certainly exceeds NUMERIC DIGITS -> Division impossible */
             bd_init(res); res->special = NANO_DSPEC_NAN;
-            if (out_sig) *out_sig = RXSIGNAL_CONVERSION_ERROR;
+            if (out_sig) *out_sig = RXSIGNAL_ERROR;
             ok = 1; goto done;
         }
         if (sa < sb - 1) {
@@ -1479,7 +1499,7 @@ static int bd_div_core(rxnano_vm *vm, nano_bigdec *res,
             bd_free(vm, &vb);
             if (!bd_is_zero(&q) && q.digits > (uint32_t)prec) {
                 bd_init(res); res->special = NANO_DSPEC_NAN;
-                if (out_sig) *out_sig = RXSIGNAL_CONVERSION_ERROR;
+                if (out_sig) *out_sig = RXSIGNAL_ERROR;
                 ok = 1; goto done;
             }
             if (div_mode == 1) {
@@ -1501,10 +1521,18 @@ done:
     bd_free(vm, &r);
     return ok;
 }
+#endif /* !RXNANO_DEC_BACKEND_FULL */
 
 /* =========================================================================
- * Public Arithmetic Entry Points (with Tier-1 DIGITS 1..9 Fast Paths)
+ * Selectable Backend Tier-2 Implementations (full decNumber / bcd370)
  * ========================================================================= */
+#if defined(RXNANO_DEC_BACKEND_FULL)
+#include "rxnano_decimal_full.inc"
+#elif defined(RXNANO_DEC_BACKEND_BCD370)
+#include "rxnano_decimal_bcd370.inc"
+#endif
+
+#if !defined(RXNANO_DEC_BACKEND_FULL)
 static void bd_init_n(nano_bigdec *v, int n) {
     int i;
     for (i = 0; i < n; i++) bd_init(&v[i]);
@@ -1514,6 +1542,7 @@ static void bd_free_n(rxnano_vm *vm, nano_bigdec *v, int n) {
     int i;
     for (i = 0; i < n; i++) bd_free(vm, &v[i]);
 }
+#endif
 
 static void nano_round_u64_fast(uint64_t *rc, int32_t *rexp, int *rdig,
                                 int32_t prec, int half_even) {
@@ -1586,6 +1615,16 @@ int nano_dec_add_sub(rxnano_vm *vm, nano_value *dst, const nano_value *a,
         }
     }
 
+#if defined(RXNANO_DEC_BACKEND_FULL)
+    return nfull_add_sub(vm, dst, a, b, subtract, ctx, out_sig);
+#else
+#if defined(RXNANO_DEC_BACKEND_BCD370)
+    {
+        int bcd_rc = RXNANO_OK;
+        if (nbcd_try_add_sub(vm, dst, a, b, subtract, prec, half_even, &bcd_rc))
+            return bcd_rc;
+    }
+#endif
     {
         nano_bigdec w[3];
         int rc = RXNANO_ERR_NOMEM;
@@ -1599,6 +1638,7 @@ int nano_dec_add_sub(rxnano_vm *vm, nano_value *dst, const nano_value *a,
         bd_free_n(vm, w, 3);
         return rc;
     }
+#endif
 }
 
 int nano_dec_mul(rxnano_vm *vm, nano_value *dst, const nano_value *a,
@@ -1632,6 +1672,16 @@ int nano_dec_mul(rxnano_vm *vm, nano_value *dst, const nano_value *a,
         }
     }
 
+#if defined(RXNANO_DEC_BACKEND_FULL)
+    return nfull_mul(vm, dst, a, b, ctx, out_sig);
+#else
+#if defined(RXNANO_DEC_BACKEND_BCD370)
+    {
+        int bcd_rc = RXNANO_OK;
+        if (nbcd_try_mul(vm, dst, a, b, prec, half_even, &bcd_rc))
+            return bcd_rc;
+    }
+#endif
     {
         nano_bigdec w[3];
         int rc = RXNANO_ERR_NOMEM;
@@ -1643,26 +1693,42 @@ int nano_dec_mul(rxnano_vm *vm, nano_value *dst, const nano_value *a,
         bd_free_n(vm, w, 3);
         return rc;
     }
+#endif
 }
 
 int nano_dec_div(rxnano_vm *vm, nano_value *dst, const nano_value *a,
                  const nano_value *b, int div_mode, const nano_num_ctx *ctx, int *out_sig) {
-    nano_bigdec w[3];
-    int rc = RXNANO_ERR_NOMEM;
     if (out_sig) *out_sig = RXSIGNAL_NONE;
-    bd_init_n(w, 3);
-    if (bd_unpack(vm, a, ctx, &w[0], out_sig) &&
-        bd_unpack(vm, b, ctx, &w[1], out_sig) &&
-        bd_div_core(vm, &w[2], &w[0], &w[1], div_mode, nano_ctx_digits(ctx),
-                    nano_is_half_even(ctx), 1, out_sig))
-        rc = bd_store(vm, dst, &w[2], 0);
-    bd_free_n(vm, w, 3);
-    return rc;
+#if defined(RXNANO_DEC_BACKEND_FULL)
+    return nfull_div(vm, dst, a, b, div_mode, ctx, out_sig);
+#else
+#if defined(RXNANO_DEC_BACKEND_BCD370)
+    {
+        int bcd_rc = RXNANO_OK;
+        if (nbcd_try_div(vm, dst, a, b, div_mode, nano_ctx_digits(ctx),
+                         nano_is_half_even(ctx), &bcd_rc))
+            return bcd_rc;
+    }
+#endif
+    {
+        nano_bigdec w[3];
+        int rc = RXNANO_ERR_NOMEM;
+        bd_init_n(w, 3);
+        if (bd_unpack(vm, a, ctx, &w[0], out_sig) &&
+            bd_unpack(vm, b, ctx, &w[1], out_sig) &&
+            bd_div_core(vm, &w[2], &w[0], &w[1], div_mode, nano_ctx_digits(ctx),
+                        nano_is_half_even(ctx), 1, out_sig))
+            rc = bd_store(vm, dst, &w[2], 0);
+        bd_free_n(vm, w, 3);
+        return rc;
+    }
+#endif
 }
 
 /* =========================================================================
  * Arbitrary-Precision Whole & Fractional DPOW (Zero decNumber / Zero libm cap)
  * ========================================================================= */
+#if !defined(RXNANO_DEC_BACKEND_FULL)
 static int bd_add_ip(rxnano_vm *vm, nano_bigdec *acc, nano_bigdec *rhs, int32_t wp) {
     nano_bigdec t;
     int ok;
@@ -1861,9 +1927,14 @@ done:
     bd_free_n(vm, w, 3);
     return ok;
 }
+#endif /* !RXNANO_DEC_BACKEND_FULL */
 
 int nano_dec_pow(rxnano_vm *vm, nano_value *dst, const nano_value *a,
                  const nano_value *b, const nano_num_ctx *ctx, int *out_sig) {
+#if defined(RXNANO_DEC_BACKEND_FULL)
+    if (out_sig) *out_sig = RXSIGNAL_NONE;
+    return nfull_pow(vm, dst, a, b, ctx, out_sig);
+#else
     nano_bigdec w[5]; /* 0=ba, 1=bb, 2=br, 3=acc/lnx, 4=cur/prod */
     int32_t prec = nano_ctx_digits(ctx);
     int half_even = nano_is_half_even(ctx);
@@ -2017,6 +2088,7 @@ int nano_dec_pow(rxnano_vm *vm, nano_value *dst, const nano_value *a,
 cleanup:
     bd_free_n(vm, w, 5);
     return rc;
+#endif
 }
 
 int nano_dec_compare(rxnano_vm *vm, const nano_value *a, const nano_value *b,
@@ -2061,6 +2133,14 @@ int nano_dec_compare(rxnano_vm *vm, const nano_value *a, const nano_value *b,
         }
     }
 
+#if defined(RXNANO_DEC_BACKEND_FULL)
+    (void)eff_prec; (void)half_even; (void)ba; (void)bb; (void)diff;
+    return nfull_compare(vm, a, b, ctx, out_cmp, out_sig);
+#else
+#if defined(RXNANO_DEC_BACKEND_BCD370)
+    if (nbcd_try_compare(a, b, eff_prec, half_even, out_cmp))
+        return RXNANO_OK;
+#endif
     bd_init(&diff);
     if (!bd_unpack(vm, a, ctx, &ba, out_sig) ||
         !bd_unpack(vm, b, ctx, &bb, out_sig)) {
@@ -2082,6 +2162,7 @@ int nano_dec_compare(rxnano_vm *vm, const nano_value *a, const nano_value *b,
     else *out_cmp = diff.neg ? -1 : 1;
     bd_free(vm, &ba); bd_free(vm, &bb); bd_free(vm, &diff);
     return RXNANO_OK;
+#endif
 }
 
 /* Rexx non-strict comparison (REQ..RLTE): numeric if both parse as numbers,

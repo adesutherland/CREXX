@@ -893,4 +893,100 @@ and contemporary 24-bit VM/370 CMS (`512 KB – 1 MB` virtual machines).
 2. **`RXNANO-01.2` (`RXNANO-AC-02`; depends on `01.1` — *Completed locally on `develop`*):** Implemented `rxnano_load.c` (streaming `RXBIN 008` reader, 2-pass `uint16_t` transcoder + `LINEAR`/`OPENHASH`/`ACPH` `.jtable` backpatcher, direct `RXG8` reader, zero-copy `PROT_READ` / Flash XIP `.rxnbin` mounter, and `RXNANO_XIP_ONLY` `.rxnbin` routing) and pure-Rexx `tools/rxnano-pack.crexx` (`--endian=le|be`, `--keep-lines`).
 3. **`RXNANO-01.3` (`RXNANO-AC-03`; depends on `01.1..01.2` — *Completed locally on `develop`*):** Implemented `rxnano_ops_table.c` (`546 × 6 B` const pre-decoder), `rxnano_parse.c` (`PARSEPLAN` + `rxparse.cursor` core native object provider), `rxnano_rxpa.c` (`rxnano_register_function`, `_Thread_local` `crexxpa.h` bridge, `-DRXNANO_NO_LEGACY_RXPA=1` zero-global mode, and optional `rxnano_dlopen.c`), and `rxnano_exec.c` (`CAP_CORE` `0..446`).
 4. **`RXNANO-01.4` (`RXNANO-AC-04`; depends on `01.1..01.3` — *Completed locally on `develop`*):** Implemented `rxnano_decimal.c` (`CAP_DECIMAL` `447..495`: zero-`decNumber`, zero-`__uint128_t` Tier-1 `uint64_t` + Tier-2 base-$10^4$ `uint16_t`-limb engine), VFS `FS_IO` (`496..506`), and `rxvm`-coherent CLI driver `rxnano_main.c` (`--autoload`/`-n`, `-l`, `--provider-path`, `-p`/`--plugin`, `-c`/`--license`, `--arena`/`--arena-kb`, `--fixed-arena`, `--mem-stats`).
-5. **`RXNANO-01.5` (`RXNANO-AC-05`; depends on `01.1..01.4` — *Completed locally on `develop`; Cortex-M0+ soft-float & Hercules CMS runtime checks open for target platform QA*):** Wired CMake targets (`rxnano_lib`, `rxnano`, `rxnano_pack_bin`) and `cmake --install` artifacts (`bin/rxnano`, `librxnano.a`, `include/rxnano.h`, `bin/rxnano-pack.rxbin`), CTests (`rxnano_unit`, 4-way `rxnano_parity` including `interpreter/tests/tests_decimal.rxas`), `tools/sanitizer-memory-tests.json`, and committed freestanding cross-target headers & QEMU `<= 32 KiB` SRAM harnesses under `interpreter/rxnano/freestanding/`.
+5. **`RXNANO-01.5` (`RXNANO-AC-05`; depends on `01.1..01.4` — *Published on `develop` at `28c9a2b8a`; Cortex-M0+ soft-float & Hercules CMS runtime checks open for target platform QA*):** Wired CMake targets (`rxnano_lib`, `rxnano`, `rxnano_pack_bin`) and `cmake --install` artifacts (`bin/rxnano`, `librxnano.a`, `include/rxnano.h`, `bin/rxnano-pack.rxbin`), CTests (`rxnano_unit`, 4-way `rxnano_parity` including `interpreter/tests/tests_decimal.rxas`), `tools/sanitizer-memory-tests.json`, and committed freestanding cross-target headers & QEMU `<= 32 KiB` SRAM harnesses under `interpreter/rxnano/freestanding/`.
+
+---
+
+## 9. Pre-Release-1 VM Cross-Fertilization, Nano Foundations, Nano-Forge & VM/370 Demonstrator (`NFG-01`, Approved `2026-12-28`)
+
+### 9.1 Pre-Release-1 VM Cross-Fertilization Strategy
+
+During the pre-Release-1 performance engineering period, empirical findings from
+each VM tier (`rxvm` Frontier, `rxlean`, `rxnano`, and `rxforge`) cross-fertilize
+across the runtime family before locking Release 1 ABIs:
+
+1. **`.rxnbin` as a Candidate Universal Executable Container:** `rxnano`'s
+   endian-tagged (`RXNL`/`RXNB`), 8-byte-aligned `.rxnbin` representation
+   (10-bit opcode + three 2-bit operand-width flags `(w3,w2,w1)` in `uint16_t`
+   headers, pre-backpatched `L`/`proc.start`/`.jtable` halfword offsets, and
+   `const` literal slices) eliminates startup LZSS/varint expansion and cuts
+   in-memory bytecode by `~4x` (`0 B` private RAM under `mmap`/XIP/CMS `DCSS`),
+   making it a candidate standard container across all Release 1 VMs.
+2. **Heap-Sidecar Register Compaction (`168 B` → `16 B`/`24 B`) & Single-Array
+   Call Frames:** Replacing wide multi-facet inline registers and duplicate
+   `baselocals[]`+`locals[]` arrays with a single-facet tagged value plus lazy
+   heap sidecars (`nano_obj`, `nano_composite`, zero-copy `NANO_KIND_CSTR`, and
+   heap-header/VM-ring UTF-8 rune cursors) shrinks call frames and object arrays
+   by `~6x–7x` for L1D cache locality in Frontier `rxvm` and `rxforge` as well.
+3. **Zero-`.bss` Dynamic/Const AOT Metadata & Pre-Forge Procedure GC:**
+   Replacing `rxvm_jit_auto.c`'s `5.15 MiB` fixed `g_main_auto_state` `.bss`
+   and monolithic `library.o` function tables with exact-sized `.rodata`
+   procedure descriptors and `rxlink -s --no-inline --gc-procs` pre-shaking
+   applies back to Frontier `rxforge` as well as Nano-Forge.
+
+### 9.2 Scope, Capabilities, Platforms, Delivery & Approved Exclusions (`NFG-01`)
+
+Approved by Adrian on `2026-12-28` to complete `rxnano` string/decimal
+foundations and build **Nano-Forge (`rxforge --runtime=rxnano`)** across **three
+code-generation backends (`C90`, `LLVM`, and Direct-to-VM/370-CMS-`MODULE` with
+real S/370 register allocation)** leading into a live **VM/370 CMS Demonstrator**:
+
+- **Standard zero-register-cost UTF-8 cursor caching in `rxnano`:** Keep
+  `sizeof(nano_value)` unchanged (`16 B` ILP32 / `24 B` LP64) and pure-ASCII
+  strings at `0 B` cursor overhead (`NANO_PRIV_ASCII`); store an 8-byte
+  `(char_pos, byte_pos)` rune cursor on non-ASCII heap `nano_str` allocations
+  plus a 4-slot (`64 B`) MRU cursor ring on `rxnano_vm` for zero-copy XIP
+  `NANO_KIND_CSTR` UTF-8 literals.
+- **Selectable `rxnano` decimal backends (`-DRXNANO_DECIMAL_BACKEND=nano|full|bcd370`):**
+  Retain `0`-heap Tier-1 `NANO_KIND_DEC_INLINE` (`1..18` digits) across all
+  backends; select between **`nano`** (default `< 5 KB` base-$10^4$ Tier-2),
+  **`full`** (`decNumber`-backed arbitrary precision allocated via `rxnano`'s
+  arena for high-throughput `DIGITS > 18`), and **`bcd370`** (System/370 16-byte
+  Packed Decimal `AP`/`SP`/`MP`/`DP`/`SRP` up to 31 digits with portable C BCD
+  execution on non-S/370 hosts and hardware S/370 BCD instructions on S/370 &
+  z/Arch, promoting `> 31` digits to Tier-2).
+- **Nano-Forge (`rxforge --runtime=rxnano`) over shared `rxvm_jit_auto.c` IR:**
+  Reuses `rxvm_jit_auto.c`'s CFG, SSA scalar unboxing (`RXVM_AUTO_REG_UNBOXED`,
+  `UNBOXED_F64`), `needs_warm_frame == 0` proofs, and `must_retain_full` deopt
+  closure over a zero-`.bss` `rxnano_forge_rt` runtime bridge (with `.rxnbin`
+  XIP fallback for cold/deopt procedures, interpreter dead-stripping when
+  deopt-free under `-s`, and automatic `rxlink --gc-procs` stdlib pruning):
+  1. **`C90` Backend (`--runtime=rxnano --target=c90`):** Emits portable ISO C90
+     / freestanding C source (and compiles to native executable when `-o` is not
+     `.c`), targeting desktop `cc`, `arm-none-eabi`, `riscv32`, `wasm32`, and
+     mainframe C toolchains with zero LLVM dependency.
+  2. **`LLVM` Backend (`--runtime=rxnano`, `--target=native|wasm32`):** Lowers
+     `rxvm_auto_proc_desc[]` directly through `rxvm_jit_orc` over `16 B`/`24 B`
+     `nano_value` layout to native `.o` / executable or `.wasm`.
+  3. **Direct-to-VM/370-CMS-`MODULE` Backend (`--runtime=rxnano --target=cms370`):**
+     Performs linear-scan S/370 register allocation across `R2..R10` (single
+     32-bit GPRs + native `BCT` for 32-bit-proved scalars/pointers, up to 4
+     even-odd pairs `(R2,R3)..(R8,R9)` for 64-bit `rxinteger`, rolling `R12`
+     4 KB chunk base register, `R11` VM/frame context, `R13` save/spill frame,
+     and S/370 Packed Decimal / runtime vector calls) and emits authentic S/370
+     big-endian machine code (`RR`/`RX`/`RS`/`SI`/`SS`) directly into a CMS
+     `MODULE` image without invoking an external assembler or C compiler at
+     forge time.
+- **Approved exclusions:** Frontier `rxvm`/`rxlean` value layout remains
+  unchanged during `NFG-01` (cross-fertilization into Frontier `rxvm` is a
+  subsequent milestone); excluded `rxnano` capability bands (`NET_TLS`, OS-thread
+  `CONCURRENCY`, `REFLECTION`) keep raising catchable `NOT_IMPLEMENTED` (`12`).
+
+### 9.3 Acceptance Criteria (`NFG-AC-01` – `NFG-AC-06`)
+
+| Criterion | Observable Pass Condition & Maintained Check |
+| :--- | :--- |
+| **`NFG-AC-01`** (*Zero-Register-Cost Standard UTF-8 Cursor Cache in `rxnano`*) | `sizeof(nano_value)` remains `16 B` (ILP32) / `<= 24 B` (LP64) and ASCII `nano_str` size is unchanged; sequential forward/backward/random UTF-8 character indexing (`SUBSTR`, `STRCHAR`, `POS`, `LENGTH`) over both multi-byte heap `nano_str` and `PROT_READ` XIP `NANO_KIND_CSTR` literals produces bit-for-bit identical results to `rxbvm` in linear `O(N)` total time for an `N`-character sequential scan. Verified in `rxnano_unit` + `rxnano_parity` under Release, Debug, and ASan+UBSan. |
+| **`NFG-AC-02`** (*Selectable `rxnano` Decimal Backends: `nano`, `full`, `bcd370`*) | `-DRXNANO_DECIMAL_BACKEND=nano\|full\|bcd370` builds cleanly warning-free, reports `__CREXX_VM_DECIMAL` (`nano_dec`, `nano_decnumber`, `nano_bcd370`), keeps arena-bounded allocation (`--fixed-arena` OOM containment), and passes all 71 checks of `interpreter/tests/tests_decimal.rxas` plus `DIGITS 9, 18, 31, 34, 50` parity checks across all three backends (`rxnano_decimal_backends` CTests + ASan+UBSan). |
+| **`NFG-AC-03`** (*Nano-Forge Zero-`.bss` Runtime & `C90` Backend*) | `rxforge --runtime=rxnano --target=c90` emits strict ISO C90 (`-std=c90 -pedantic` clean, `0 B` mutable globals in generated AOT module) and links standalone executables against `librxnano` (pruning unreachable stdlib procedures via `rxlink --gc-procs` and dead-stripping `nano_exec_loop` on deopt-free `-s` units while preserving `.rxnbin` XIP deopt fallback where needed). Passes `rxnano_forge_parity` across integer, decimal, string/UTF-8, `.extends` OOP, `.jtable`, `rxfiber`, and native RXPA fixtures + ASan. |
+| **`NFG-AC-04`** (*Nano-Forge `LLVM` Backend over `16 B`/`24 B` `nano_value`*) | `rxforge --runtime=rxnano` (native `.o`/executable and `--target=wasm32` when LLVM wasm32 is enabled) lowers `rxvm_auto_proc_desc[]` directly via `rxvm_jit_orc` using `nano_value` (`16 B`/`24 B`) and `nano_obj` layouts, matching `rxbvm` and `C90` Nano-Forge output bit-for-bit across `rxnano_forge_parity` with stripped single-module native executable footprint `<= 250 KiB` on disk and `<= 2.5 MiB` peak RSS (vs. Frontier `rxforge`'s `2.19 MB` disk / `7.31 MB` RSS floor). |
+| **`NFG-AC-05`** (*Direct-to-VM/370-CMS-`MODULE` S/370 Register-Allocating Backend*) | `rxforge --runtime=rxnano --target=cms370` performs real S/370 GPR allocation (`R2..R10` single GPRs / even-odd 64-bit pairs, rolling `R12` 4 KB chunk base, `R13` spill frame) and emits valid big-endian S/370 instructions (`RR`/`RX`/`RS`/`SI`/`SS`, zero ESA/zArch-only opcodes when targeting pure S/370) packaged into a valid CMS `MODULE` header + image. Verified by maintained structural S/370 machine-code/register-allocation witness & disassembler validator CTest (`rxnano_forge_cms370`). |
+| **`NFG-AC-06`** (*Live Hercules VM/370 CMS Demonstrator*) | Stage and execute both `rxnano` (`bcd370` + CMS host ops) and a directly forged `rxforge --runtime=rxnano --target=cms370` `MODULE` on a live Hercules CMS guest via Mainframe Operator, verifying expected stdout, return code `0`, and memory headroom inside the CMS virtual machine. |
+
+### 9.4 Sequenced Implementation Steps
+
+1. **`NFG-STEP-01` (`NFG-AC-01`, `NFG-AC-02` — *Completed locally on `develop`*):** Recorded `NFG-01` plan & cross-fertilization notes; implemented standard hybrid UTF-8 cursor caching (`nano_str` non-ASCII 12-byte cursor tail + `rxnano_vm` 4-slot MRU XIP cursor ring) and `-DRXNANO_DECIMAL_BACKEND=nano|full|bcd370` in `interpreter/rxnano/` with unit, parity, decimal-backend, and ASan+UBSan checks.
+2. **`NFG-STEP-02` (`NFG-AC-03`; depends on `STEP-01` — *Completed locally on `develop`*):** Implemented zero-`.bss` `interpreter/rxnano/rxnano_forge_rt.{h,c}`, strict `-std=c90 -pedantic` ISO `C90` emitter (`--runtime=rxnano --target=c90`), `.rxnbin` XIP deopt fallback (`rxnano_forge_interp.c`), deopt-free interpreter dead-stripping (`121 KiB` stripped binary, `1.44 MiB` peak RSS), static RXPA archive bridge (`rxnano_rxpa_static.c`), and `rxlink --gc-procs` pre-pass in `rxforge`.
+3. **`NFG-STEP-03` (`NFG-AC-04`; depends on `STEP-02` — *Completed locally on `develop`*):** Implemented direct `LLVM` Nano layout lowering in `rxvm_jit_orc` (`interpreter/jit/rxvm_jit_nano_orc.inc`, `--runtime=rxnano` native & `wasm32`) and qualified `rxnano_forge_parity` across C90 and LLVM backends (`121 KiB` stripped native binary, `1.44 MiB` peak RSS) + ASan+UBSan.
+4. **`NFG-STEP-04` (`NFG-AC-05`; depends on `STEP-02` — *Completed locally on `develop`*):** Implemented the Poletto-Sarkar linear-scan S/370 `R2..R10` GPR/even-odd-pair allocator (`NARROW_I32` single GPRs + native `BCT` + `WIDE_I64` pairs), rolling 4 KB `R12` chunk emitter, authentic GA22-7000 base-S/370 `RR`/`RX`/`RS`/`SI`/`SS` encoder + hardware Packed Decimal & `SVC 202` `TYPLIN` micro-runtime, and CMS24 `NOMAP` `MODULE` writer (`--runtime=rxnano --target=cms370 [--cms-vrec]`) verified by `rxnano_forge_cms370` (structural GA22-7000 disassembler + user-mode Base-S/370 CPU & `SVC 202` functional execution).
+5. **`NFG-STEP-05` (`NFG-AC-06`; depends on `STEP-01..04`; coordinated with `mainframe-operator` & `crexx-build-steward` — *Completed locally on `develop`*):** Runtime-qualified both cross-compiled `RXNANO MODULE` (`vm370-4381-v1` + `bcd370` + big-endian `RXNB` XIP inside a zero-`malloc` `32 KiB` fixed arena: `1,800 B` combined frame+heap peak, `RC=0`) and directly forged `NFGDEMO MODULE` (`rxforge --runtime=rxnano --target=cms370 --cms-vrec`, `58 KiB`, `ORIGIN 020000`: `RC=0` at both default `16 MiB` and fresh `1 MiB` CMS IPL) on live Hercules VM/370 CE 1.1.2 (`S/370 4381`) via `mainframe-operator`, committed owned paths locally on `develop`, and handed off to `crexx-build-steward` for qualification and publication.
