@@ -78,37 +78,37 @@ endfunction()
 crexx_add_signal_compile_fail_test(
         test_signal_bad_arg_diagnostic
         test_signal_bad_arg.crexx
-        "Error in test_signal_bad_arg\\.crexx @ [0-9]+:[0-9]+ - #SIGNAL_HANDLER_BAD_SIGNATURE message=\"handle_other\", \"handle_other\""
+        "test_signal_bad_arg[.]crexx: SIGNAL at line 4, column 24 .*#SIGNAL_HANDLER_BAD_SIGNATURE: bad signal handler signature handle_other"
 )
 
 crexx_add_signal_compile_fail_test(
         test_signal_bad_return_diagnostic
         test_signal_bad_return.crexx
-        "Error in test_signal_bad_return\\.crexx @ [0-9]+:[0-9]+ - #SIGNAL_HANDLER_BAD_SIGNATURE message=\"handle_other\", \"handle_other\""
+        "test_signal_bad_return[.]crexx: SIGNAL at line 4, column 24 .*#SIGNAL_HANDLER_BAD_SIGNATURE: bad signal handler signature handle_other"
 )
 
 crexx_add_signal_compile_fail_test(
         test_signal_no_arg_diagnostic
         test_signal_no_arg.crexx
-        "Error in test_signal_no_arg\\.crexx @ [0-9]+:[0-9]+ - #SIGNAL_HANDLER_BAD_SIGNATURE message=\"handle_other\", \"handle_other\""
+        "test_signal_no_arg[.]crexx: SIGNAL at line 4, column 24 .*#SIGNAL_HANDLER_BAD_SIGNATURE: bad signal handler signature handle_other"
 )
 
 crexx_add_signal_compile_fail_test(
         test_signal_missing_handler_diagnostic
         test_signal_missing_handler.crexx
-        "Error in test_signal_missing_handler\\.crexx @ [0-9]+:[0-9]+ - #SIGNAL_HANDLER_NOT_FOUND message=\"missing_handler\", \"missing_handler\""
+        "test_signal_missing_handler[.]crexx: SIGNAL at line 4, column 24 .*#SIGNAL_HANDLER_NOT_FOUND: unknown signal handler missing_handler"
 )
 
 crexx_add_signal_compile_fail_test(
         test_signal_block_counted_bad_diagnostic
         test_signal_block_counted_bad.crexx
-        "#SYNTAX_ERROR, \"on\""
+        "test_signal_block_counted_bad[.]crexx: SYNTAX at line 4, column 1 .*expected end +on signal other"
 )
 
 crexx_add_signal_compile_fail_test(
         test_signal_retry_removed_diagnostic
         test_signal_retry_removed.crexx
-        "Error in test_signal_retry_removed\\.crexx @ 3:10 - #CLASS_NOT_FOUND, \"\\.signalaction\\.retry\""
+        "test_signal_retry_removed[.]crexx: CALL at line 3, column 29 .*unknown routine .*signalaction[.]?retry.*[.]signalaction[.]retry[(][)]"
 )
 
 crexx_finalize_directory_qa_tiers()
