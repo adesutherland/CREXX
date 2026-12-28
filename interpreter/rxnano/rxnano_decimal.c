@@ -969,9 +969,9 @@ int nano_dec_to_double(rxnano_vm *vm, const nano_value *src, double *out_f64, in
         return RXNANO_ERR_NOMEM;
     {
         const char *p = hbuf ? hbuf : sbuf;
-        if (strcmp(p, "nan") == 0) *out_f64 = 0.0 / 0.0;
-        else if (strcmp(p, "inf") == 0) *out_f64 = 1.0 / 0.0;
-        else if (strcmp(p, "-inf") == 0) *out_f64 = -1.0 / 0.0;
+        if (strcmp(p, "nan") == 0) *out_f64 = NAN;
+        else if (strcmp(p, "inf") == 0) *out_f64 = INFINITY;
+        else if (strcmp(p, "-inf") == 0) *out_f64 = -INFINITY;
         else {
             double v = 0.0;
             if (sscanf(p, "%lf", &v) != 1 && out_sig) *out_sig = RXSIGNAL_CONVERSION_ERROR;

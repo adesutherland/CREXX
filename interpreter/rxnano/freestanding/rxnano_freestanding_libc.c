@@ -241,12 +241,12 @@ double strtod(const char *s, char **endptr) {
     if ((p[0] == 'i' || p[0] == 'I') && (p[1] == 'n' || p[1] == 'N') && (p[2] == 'f' || p[2] == 'F')) {
         p += 3;
         if (endptr) *endptr = (char *)p;
-        return neg ? (-1.0 / 0.0) : (1.0 / 0.0);
+        return neg ? -INFINITY : INFINITY;
     }
     if ((p[0] == 'n' || p[0] == 'N') && (p[1] == 'a' || p[1] == 'A') && (p[2] == 'n' || p[2] == 'N')) {
         p += 3;
         if (endptr) *endptr = (char *)p;
-        return 0.0 / 0.0;
+        return NAN;
     }
     while (*p >= '0' && *p <= '9') { seen = 1; val = val * 10.0 + (*p - '0'); p++; }
     if (*p == '.') {
@@ -293,7 +293,7 @@ double floor(double x) {
 }
 
 double fmod(double x, double y) {
-    if (y == 0.0) return 0.0 / 0.0;
+    if (y == 0.0) return NAN;
     return x - trunc(x / y) * y;
 }
 

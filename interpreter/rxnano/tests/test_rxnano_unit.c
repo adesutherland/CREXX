@@ -10,6 +10,7 @@
  *   5. Layer-1 static crexxpa.h PROCEDURE() binding over opaque nano_value * handles.
  */
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -170,6 +171,30 @@ static void test_value_facets_and_stable_attrs(void) {
     nano_val_clear(&vm, &ref_v);
     nano_val_clear(&vm, &obj_v);
     nano_val_clear(&vm, &v);
+    rxnano_destroy(&vm);
+}
+
+static void test_decimal_specials_to_double(void) {
+    static const char *const inputs[] = { "NaN", "Infinity", "-Inf" };
+    static unsigned char arena[32768];
+    rxnano_vm vm;
+    nano_num_ctx ctx = { 18, 0, NANO_NUM_FORM_SCI, NANO_NUM_CASE_LOWER, NANO_NUM_STD_COMMON, {0,0,0} };
+    size_t i;
+    CHECK(rxnano_init(&vm, arena, sizeof(arena), NULL) == RXNANO_OK, "decimal arena");
+    for (i = 0; i < sizeof(inputs) / sizeof(inputs[0]); ++i) {
+        nano_value value;
+        double result = 0.0;
+        int sig = RXSIGNAL_NONE;
+        nano_val_init(&value);
+        CHECK(nano_dec_from_cstr(&vm, &value, inputs[i], strlen(inputs[i]), &ctx, 1, &sig)
+              == RXNANO_OK && sig == RXSIGNAL_NONE, "parse decimal special");
+        CHECK(nano_dec_to_double(&vm, &value, &result, &sig) == RXNANO_OK &&
+              sig == RXSIGNAL_NONE, "convert decimal special");
+        if (i == 0) CHECK(isnan(result), "DTOF NaN");
+        else if (i == 1) CHECK(isinf(result) && result > 0, "DTOF positive infinity");
+        else CHECK(isinf(result) && result < 0, "DTOF negative infinity");
+        nano_val_clear(&vm, &value);
+    }
     rxnano_destroy(&vm);
 }
 
@@ -377,6 +402,7 @@ static void test_prot_read_xip_and_rxpa_and_oom(void) {
 int main(void) {
     test_opcode_table_and_value_size();
     test_value_facets_and_stable_attrs();
+    test_decimal_specials_to_double();
     test_prot_read_xip_and_rxpa_and_oom();
     if (g_failures != 0) {
         fprintf(stderr, "RXNANO_UNIT_FAILED (%d failures)\n", g_failures);
