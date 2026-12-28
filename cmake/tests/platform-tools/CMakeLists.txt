@@ -20,7 +20,7 @@ elseif(WIN32)
         "${bin}/rxvm.exe" "${bin}/${default_vm}.exe")
 endif()
 foreach(tool IN ITEMS crexx llrexx crexx-contract rxpp rxppe rxdb rxdas rxlang rxbuild
-        rxc rxc-b rxc-c rxc-g rxas rxlink rxvm rxbvm rxvme rxbvme rexxscript rexxscript1)
+        rxc rxc-b rxc-c rxc-g rxas rxlink rxvm rxbvm rxnano rxvme rxbvme rexxscript rexxscript1)
     if(NOT EXISTS "${bin}/${tool}${exe}")
         message(FATAL_ERROR "Missing installed command: ${tool}")
     endif()
@@ -31,9 +31,12 @@ foreach(retired IN ITEMS rxc-legacy rxc-c-legacy lemon re2c)
     endif()
 endforeach()
 if(NOT CORE_ONLY)
-    set(headers include/rxvml.h include/rxpa/crexxpa.h)
+    set(headers include/rxvml.h include/rxpa/crexxpa.h include/rxnano.h)
+    if(NOT EXISTS "${bin}/librxnano.a" AND NOT EXISTS "${bin}/rxnano.lib")
+        message(FATAL_ERROR "Missing RXNano static library in ${bin}")
+    endif()
 endif()
-foreach(file IN ITEMS ${headers} bin/library.rxbin
+foreach(file IN ITEMS ${headers} bin/library.rxbin bin/rxnano-pack.rxbin
         bin/rxexpand.rxbin bin/rxexpandgrammar.rxbin bin/maclib.rexx bin/macsys.rexx
         bin/classlib.rxbin bin/classlib_native.rxbin bin/rxfnsl.rxbin
         bin/rxfnsc.rxbin bin/rxfnsg.rxbin bin/ui.rxbin bin/rexxscript.rxbin
@@ -102,6 +105,12 @@ add_test(NAME assemble-b COMMAND "${bin}/rxas${exe}" check)
 set_tests_properties(assemble-b PROPERTIES DEPENDS compile-b)
 add_test(NAME link-b COMMAND "${bin}/rxlink${exe}" -s -o check-linked check.rxbin "${bin}/library.rxbin")
 set_tests_properties(link-b PROPERTIES DEPENDS assemble-b)
+add_test(NAME pack-rxnano COMMAND "${bin}/rxbvm${exe}" --no-autoload
+    "${bin}/rxnano-pack.rxbin" "${bin}/rxfnsl-rxas.rxbin" "${bin}/rxfnsl.rxbin"
+    "${bin}/library.rxbin" "${bin}/rxfs.rxplugin" -a check-linked.rxbin check-linked.rxnbin)
+set_tests_properties(pack-rxnano PROPERTIES DEPENDS link-b)
+add_test(NAME reverse-rxnano COMMAND "${bin}/rxnano${exe}" --no-autoload check-linked.rxnbin)
+set_tests_properties(reverse-rxnano PROPERTIES DEPENDS pack-rxnano PASS_REGULAR_EXPRESSION "PASS: reverse")
 foreach(vm IN ITEMS rxvm rxbvm rxtvm)
     if(EXISTS "${bin}/${vm}${exe}")
         add_test(NAME reverse-${vm} COMMAND "${bin}/${vm}${exe}" --no-autoload check-linked.rxbin)

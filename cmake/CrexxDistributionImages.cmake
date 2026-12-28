@@ -15,6 +15,7 @@ crexx_distribution_host(crexx-import-image bin)
 # The Mac ARM job publishes the final linked images. Consumers still use
 # the owning targets for C array generation, native linking and installation.
 set(CREXX_DISTRIBUTION_IMAGES
+    bin/rxnano-pack.rxbin
     bin/ui.rxbin bin/ui_tui.rxbin bin/ui_catalog.rxbin bin/ui_contract.rxbin
     bin/ui_scene.rxbin bin/ui_web.rxbin bin/ui_dialogs.rxbin
     bin/ui_terminal_view.rxbin bin/ui_local_resources.rxbin bin/ui_ansi.rxbin

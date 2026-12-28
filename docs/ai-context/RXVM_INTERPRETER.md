@@ -104,6 +104,28 @@ code in the existing `sig_atomic_t` mask without reclassifying Level B errors.
 The Level C condition dispatcher and producers remain under the whole-SIGNAL
 instruction review.
 
+## Packing a program for RXNano
+
+The [RXNano engine](../../interpreter/ROADMAP.md#8-rxnano-ultra-compact-freestanding--xip-engine-rxnano-01-approved-2026-12-27)
+can execute RXBIN 008 directly or run a packed image in place. The ordinary
+`stage-product` install provides `bin/rxnano`, its static library,
+`include/rxnano.h` and `bin/rxnano-pack.rxbin`. Mac ARM builds the portable
+packer once for all SDKs. The minimal `core-vm` bootstrap stays unchanged.
+
+For a linked, self-contained program, set `bin` to the installation's
+`bin` directory and select the target byte order.
+
+```sh
+"$bin/rxbvm" --no-autoload "$bin/rxnano-pack.rxbin" "$bin/rxfnsl-rxas.rxbin" \
+    "$bin/rxfnsl.rxbin" "$bin/library.rxbin" "$bin/rxfs.rxplugin" \
+    -a --endian=le program.rxbin program.rxnbin
+"$bin/rxnano" --no-autoload program.rxnbin
+```
+
+Use `--endian=be` for big-endian targets. An `RXNANO_XIP_ONLY` build needs
+a native-endian packed image. For a separately loaded standard library,
+pack it as `library.rxnbin` too and use `--autoload -l <directory>`.
+
 ## Built-in VM services
 
 For foundational capabilities on which the toolchain depends, prefer a built-in

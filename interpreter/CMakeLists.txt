@@ -842,16 +842,16 @@ endif()
 
 if(NOT CREXX_QA_RXVM_ONLY AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     set(_rxnano_pack_stem "${CMAKE_BINARY_DIR}/bin/rxnano-pack")
-    add_custom_command(OUTPUT "${_rxnano_pack_stem}.rxbin"
+    crexx_add_tool_command(OUTPUT "${_rxnano_pack_stem}.rxbin"
             BYPRODUCTS "${_rxnano_pack_stem}.rxas"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/bin"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${CMAKE_BINARY_DIR}/bin"
                     -o "${_rxnano_pack_stem}" "${CMAKE_SOURCE_DIR}/tools/rxnano-pack.crexx"
-            COMMAND $<TARGET_FILE:rxas-boot> -o "${_rxnano_pack_stem}" "${_rxnano_pack_stem}"
-            DEPENDS rxc rxas-boot library rxfnsl rxfnsl_rxas fs "${CMAKE_SOURCE_DIR}/tools/rxnano-pack.crexx"
+            COMMAND $<TARGET_FILE:rxas> -o "${_rxnano_pack_stem}" "${_rxnano_pack_stem}"
+            DEPENDS rxc rxas library rxfnsl rxfnsl_rxas fs "${CMAKE_SOURCE_DIR}/tools/rxnano-pack.crexx"
             VERBATIM)
     add_custom_target(rxnano_pack_bin ALL DEPENDS "${_rxnano_pack_stem}.rxbin")
-    install(FILES "${_rxnano_pack_stem}.rxbin" DESTINATION bin)
+    crexx_install_bytecode(rxnano_pack_bin "${_rxnano_pack_stem}.rxbin")
 endif()
 
 if(_crexx_build_jit_orc)
