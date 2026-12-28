@@ -1,0 +1,415 @@
+/*
+ * cREXX License (MIT)
+ *
+ * End-to-end pure-Rexx parity, XIP (.rxnbin LE & BE), dynamic .rxplugin (dlopen),
+ * portable decimal, and capability-degradation test suite for rxnano vs rxbvm.
+ */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import jit_aot_fixtures
+
+trim_out: procedure = .string
+  arg text = .string
+  return strip(changestr('0d0a'x, text, '0a'x), 'B', '0a'x)
+
+pack_rxnbin: procedure expose rxbvm pack_bin bin_dir root
+  arg in_rxbin = .string, out_rxnbin = .string, endian_flag = .string
+  pargs = .string[]
+  pargs[1] = '--no-autoload'
+  pargs[2] = pack_bin
+  pargs[3] = bin_dir || '/rxfnsl-rxas.rxbin'
+  pargs[4] = bin_dir || '/rxfnsl.rxbin'
+  pargs[5] = bin_dir || '/library.rxbin'
+  pargs[6] = bin_dir || '/rxfs.rxplugin'
+  pargs[7] = '-a'
+  pargs[8] = endian_flag
+  pargs[9] = in_rxbin
+  pargs[10] = out_rxnbin
+  out = vm_command(rxbvm, pargs, root, 0)
+  call require rxfs..isfile(out_rxnbin) = 1, 'rxnano-pack failed producing ' || out_rxnbin || ': ' || out || vm_stderr()
+  return
+
+compile_levelb: procedure = .string expose rxc rxas bin_dir root
+  arg stem_name = .string, src_text = .string
+  src_file = root || '/' || stem_name || '.crexx'
+  out_stem = root || '/' || stem_name
+  call require qa_common..write_text_file(src_file, src_text) = 0, 'write_text_file failed: ' || src_file
+  cargs = .string[]
+  cargs[1] = '-i'; cargs[2] = bin_dir
+  cargs[3] = '-o'; cargs[4] = out_stem
+  cargs[5] = src_file
+  call vm_command rxc, cargs, root, 0
+  aargs = .string[]
+  aargs[1] = '-o'; aargs[2] = out_stem; aargs[3] = out_stem
+  call vm_command rxas, aargs, root, 0
+  return out_stem || '.rxbin'
+
+assemble_rxas_file: procedure = .string expose rxas root
+  arg stem_name = .string, src_text = .string
+  src_file = root || '/' || stem_name || '.rxas'
+  out_stem = root || '/' || stem_name
+  call require qa_common..write_text_file(src_file, src_text) = 0, 'write_text_file failed: ' || src_file
+  aargs = .string[]
+  aargs[1] = '-o'; aargs[2] = out_stem; aargs[3] = src_file
+  call vm_command rxas, aargs, root, 0
+  return out_stem || '.rxbin'
+
+assert_4way_parity: procedure expose rxbvm rxnano bin_dir lib_le_rxnbin lib_be_rxnbin root
+  arg label = .string, app_rxbin = .string, use_stdlib = .int
+  app_le = app_rxbin || '.le.rxnbin'
+  app_be = app_rxbin || '.be.rxnbin'
+  call pack_rxnbin app_rxbin, app_le, '--endian=le'
+  call pack_rxnbin app_rxbin, app_be, '--endian=be'
+
+  bargs = .string[]
+  if use_stdlib = 1 then do
+    bargs[1] = '--no-autoload'; bargs[2] = bin_dir || '/library.rxbin'; bargs[3] = app_rxbin
+  end
+  else do
+    bargs[1] = '--no-autoload'; bargs[2] = app_rxbin
+  end
+  ref_out = trim_out(vm_command(rxbvm, bargs, root, 0))
+
+  /* 1. rxnano Option 2A: direct RXBIN 008 */
+  n2a_out = trim_out(vm_command(rxnano, bargs, root, 0))
+  call require n2a_out == ref_out, label || ' Option-2A .rxbin mismatch: got [' || n2a_out || '] expected [' || ref_out || ']'
+
+  /* 2. rxnano Option 2B: zero-copy LE XIP .rxnbin */
+  largs = .string[]
+  if use_stdlib = 1 then do
+    largs[1] = '--no-autoload'; largs[2] = lib_le_rxnbin; largs[3] = app_le
+  end
+  else do
+    largs[1] = '--no-autoload'; largs[2] = app_le
+  end
+  nle_out = trim_out(vm_command(rxnano, largs, root, 0))
+  call require nle_out == ref_out, label || ' Option-2B LE .rxnbin mismatch: got [' || nle_out || '] expected [' || ref_out || ']'
+
+  /* 3. rxnano Option 2B: cross-endian BE .rxnbin */
+  beargs = .string[]
+  if use_stdlib = 1 then do
+    beargs[1] = '--no-autoload'; beargs[2] = lib_be_rxnbin; beargs[3] = app_be
+  end
+  else do
+    beargs[1] = '--no-autoload'; beargs[2] = app_be
+  end
+  nbe_out = trim_out(vm_command(rxnano, beargs, root, 0))
+  call require nbe_out == ref_out, label || ' Option-2B BE .rxnbin mismatch: got [' || nbe_out || '] expected [' || ref_out || ']'
+  return
+
+exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir root lib_le_rxnbin lib_be_rxnbin
+  nl = '0a'x
+
+  /* Pre-pack standard library.rxbin into both LE and BE .rxnbin XIP containers! */
+  lib_le_rxnbin = root || '/library.le.rxnbin'
+  lib_be_rxnbin = root || '/library.be.rxnbin'
+  call pack_rxnbin bin_dir || '/library.rxbin', lib_le_rxnbin, '--endian=le'
+  call pack_rxnbin bin_dir || '/library.rxbin', lib_be_rxnbin, '--endian=be'
+
+  /* 1. RFAM-R1 P0 Core Ops, .extends RXG8 Inheritance, & Cooperative rxfiber */
+  rfam_dir = repo || '/interpreter/tests/rxas'
+  core_bin = root || '/rfam_core'
+  aargs = .string[]; aargs[1] = '-o'; aargs[2] = core_bin; aargs[3] = rfam_dir || '/rfam_core_ops.rxas'
+  call vm_command rxas, aargs, root, 0
+  call assert_4way_parity 'rfam_core_ops', core_bin || '.rxbin', 0
+
+  ext_bin = root || '/rfam_ext'
+  aargs[2] = ext_bin; aargs[3] = rfam_dir || '/rfam_extends_graph.rxas'
+  call vm_command rxas, aargs, root, 0
+  call assert_4way_parity 'rfam_extends_graph', ext_bin || '.rxbin', 0
+
+  fib_obj = root || '/rfam_fib_obj'
+  fib_lnk = root || '/rfam_fib_lnk'
+  aargs[2] = fib_obj; aargs[3] = rfam_dir || '/rfam_fiber_concurrency.rxas'
+  call vm_command rxas, aargs, root, 0
+  largs = .string[]; largs[1] = '-o'; largs[2] = fib_lnk
+  largs[3] = fib_obj || '.rxbin'; largs[4] = bin_dir || '/rxcexits.rxbin'; largs[5] = bin_dir || '/library.rxbin'
+  call vm_command rxlink, largs, root, 0
+  call assert_4way_parity 'rfam_fiber_concurrency', fib_lnk || '.rxbin', 0
+
+  /* _rxroots.collect_handles + _rxcheckpoint.arm/pending (including parked fiber roots!) */
+  helper_stem = root || '/rfam_fiber_helper'
+  aargs[2] = helper_stem; aargs[3] = rfam_dir || '/rfam_roots_fiber_helper.rxas'
+  call vm_command rxas, aargs, root, 0
+  roots_src = root || '/rfam_roots_app'
+  roots_lnk = root || '/rfam_roots_lnk'
+  cargs = .string[]; cargs[1] = '-i'; cargs[2] = root || ';' || bin_dir; cargs[3] = '-o'; cargs[4] = roots_src
+  cargs[5] = repo || '/interpreter/tests/rexx/rfam_roots_checkpoint_app.crexx'
+  call vm_command rxc, cargs, root, 0
+  aargs[2] = roots_src; aargs[3] = roots_src
+  call vm_command rxas, aargs, root, 0
+  rlargs = .string[]; rlargs[1] = '--gc-procs'; rlargs[2] = '-o'; rlargs[3] = roots_lnk
+  rlargs[4] = roots_src || '.rxbin'; rlargs[5] = helper_stem || '.rxbin'
+  call vm_command rxlink, rlargs, root, 0
+  call assert_4way_parity 'rfam_roots_checkpoint', roots_lnk || '.rxbin', 1
+
+  /* 2. Full Level B/G Language: PARSE (PARSEPLAN), Arrays, Closures, UTF-8, SELECT .jtable */
+  lang_src = ,
+    'options levelg' || nl || ,
+    'import rxfnsb' || nl || ,
+    'bump: procedure = .int' || nl || ,
+    '  arg expose acc = .int, delta = .int' || nl || ,
+    '  acc = acc + delta' || nl || ,
+    '  return acc' || nl || ,
+    'classify: procedure = .string' || nl || ,
+    '  arg tok = .string' || nl || ,
+    '  select tok' || nl || ,
+    '    when "alpha" then return "A"' || nl || ,
+    '    when "beta"  then return "B"' || nl || ,
+    '    when "gamma" then return "G"' || nl || ,
+    '    when "delta" then return "D"' || nl || ,
+    '    when "eps"   then return "E"' || nl || ,
+    '    otherwise return "?"' || nl || ,
+    '  end' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  line = "  Ada   Lovelace : 1815-12-10 "' || nl || ,
+    '  trimmed = strip(line)' || nl || ,
+    '  fn = ""; ln = ""; yr = ""; mo = ""; dy = ""' || nl || ,
+    '  parse var trimmed fn ln ":" yr "-" mo "-" dy' || nl || ,
+    '  say strip(fn) || "|" || strip(ln) || "|" || strip(yr) || "|" || strip(mo) || "|" || strip(dy)' || nl || ,
+    '  tot = 10' || nl || ,
+    '  call bump tot, 25' || nl || ,
+    '  say "tot=" || tot' || nl || ,
+    '  u = "Café naïve Ω"' || nl || ,
+    '  say "ulen=" || length(u) || "|sub=" || substr(u, 6, 5) || "|pos=" || pos("Ω", u)' || nl || ,
+    '  say classify("alpha") || classify("gamma") || classify("eps") || classify("none")' || nl || ,
+    '  arr = .int[]' || nl || ,
+    '  i = .int; s = 0' || nl || ,
+    '  do i = 1 to 10; arr[i] = i * i; s = s + arr[i]; end' || nl || ,
+    '  say "sqsum=" || s' || nl || ,
+    '  return 0' || nl
+  lang_bin = compile_levelb('rxnano_lang_suite', lang_src)
+  call assert_4way_parity 'levelb_language_suite', lang_bin, 1
+
+  /* 2b. Explicit ACPH .jtable regression (JUMPI + JUMPS including short-key END_SYMBOL miss) */
+  acph_rxas = ,
+    '.globals=0' || nl || ,
+    'hit_i() .locals=2' || nl || ,
+    '  .jtable jt_i acph' || nl || ,
+    '  jumpi a1,jt_i' || nl || ,
+    '  load r0,99' || nl || ,
+    '  ret r0' || nl || ,
+    'ci1: .jcase jt_i 1' || nl || ,
+    '  load r0,10' || nl || ,
+    '  ret r0' || nl || ,
+    'ci2: .jcase jt_i 2' || nl || ,
+    '  load r0,20' || nl || ,
+    '  ret r0' || nl || ,
+    'ci3: .jcase jt_i 3' || nl || ,
+    'ci4: .jcase jt_i 4' || nl || ,
+    'ci5: .jcase jt_i 5' || nl || ,
+    '  load r0,345' || nl || ,
+    '  ret r0' || nl || ,
+    'hit_s() .locals=2' || nl || ,
+    '  .jtable jt_s acph' || nl || ,
+    '  jumps a1,jt_s' || nl || ,
+    '  load r0,"MISS"' || nl || ,
+    '  ret r0' || nl || ,
+    'cs1: .jcase jt_s "alpha"' || nl || ,
+    '  load r0,"A"' || nl || ,
+    '  ret r0' || nl || ,
+    'cs2: .jcase jt_s "al"' || nl || ,
+    '  load r0,"SHORT"' || nl || ,
+    '  ret r0' || nl || ,
+    'cs3: .jcase jt_s "alphabet"' || nl || ,
+    '  load r0,"LONG"' || nl || ,
+    '  ret r0' || nl || ,
+    'cs4: .jcase jt_s "beta"' || nl || ,
+    '  load r0,"B"' || nl || ,
+    '  ret r0' || nl || ,
+    'main() .locals=6' || nl || ,
+    '  load r1,1' || nl || ,
+    '  call1 r2,hit_i(),r1' || nl || ,
+    '  say r2' || nl || ,
+    '  load r1,4' || nl || ,
+    '  call1 r2,hit_i(),r1' || nl || ,
+    '  say r2' || nl || ,
+    '  load r1,7' || nl || ,
+    '  call1 r2,hit_i(),r1' || nl || ,
+    '  say r2' || nl || ,
+    '  load r3,"alpha"' || nl || ,
+    '  call1 r4,hit_s(),r3' || nl || ,
+    '  say r4' || nl || ,
+    '  load r3,"al"' || nl || ,
+    '  call1 r4,hit_s(),r3' || nl || ,
+    '  say r4' || nl || ,
+    '  load r3,"a"' || nl || ,
+    '  call1 r4,hit_s(),r3' || nl || ,
+    '  say r4' || nl || ,
+    '  load r0,0' || nl || ,
+    '  ret r0' || nl
+  acph_bin = assemble_rxas_file('rxnano_acph_jtable', acph_rxas)
+  call assert_4way_parity 'acph_jtable_regression', acph_bin, 0
+
+  /* 2c. rxparse.cursor core native object provider + shared native payload copy regression */
+  pc_src = ,
+    'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import rxparse' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  /* Plan: v2, 3 items (store#1, dynamic literal#0, store#2) */' || nl || ,
+    '  plan = "50020c0003000200010000000101070000000101"x' || nl || ,
+    '  c = .rxparse..cursor("left::right", plan)' || nl || ,
+    '  c2 = c' || nl || ,
+    '  e1 = c.next()' || nl || ,
+    '  say "e1=" || e1 || "|" || c.item() || "|" || c.slot()' || nl || ,
+    '  call c2.supply("::")' || nl || ,
+    '  e2 = c.next()' || nl || ,
+    '  say "e2=" || e2 || "|" || c2.item() || "|" || c2.slot() || "|" || c2.text()' || nl || ,
+    '  e3 = c2.next()' || nl || ,
+    '  say "e3=" || e3 || "|" || c.item() || "|" || c.slot() || "|" || c.text()' || nl || ,
+    '  e4 = c.next()' || nl || ,
+    '  say "e4=" || e4' || nl || ,
+    '  call c.close()' || nl || ,
+    '  return 0' || nl
+  pc_bin = compile_levelb('rxnano_parse_cursor', pc_src)
+  call assert_4way_parity 'rxparse_cursor_regression', pc_bin, 1
+
+  /* 3. Strategic Decimal Suite (DIGITS 9, 18, 34, 50, half-even/up, DIDIV/DMOD, DPOW whole & fractional) */
+  dec_src = ,
+    'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'dec_probe: procedure' || nl || ,
+    '  /* Tier-1 DIGITS 9 + half-even tie rounding */' || nl || ,
+    '  numeric digits 9' || nl || ,
+    '  say "d9_div=" || ((1.0d / 3.0d) as .string)' || nl || ,
+    '  say "d9_tie_even=" || ((123456788.0d + 0.5d) as .string) || "|" || ((123456789.0d + 0.5d) as .string)' || nl || ,
+    '  say "d9_idiv_mod=" || ((17.0d % 5.0d) as .string) || "|" || ((17.0d // 5.0d) as .string) || "|" || ((-17.0d // 5.0d) as .string)' || nl || ,
+    '  say "d9_pow_int=" || ((3.0d ** 15.0d) as .string) || "|" || ((2.0d ** -3.0d) as .string)' || nl || ,
+    '  say "d9_pow_frac=" || ((9.0d ** 0.5d) as .string) || "|" || ((2.0d ** 0.5d) as .string)' || nl || ,
+    '  /* Tier-2 DIGITS 18, 34 (Decimal128), and 50 (Knuth D + fractional DPOW) */' || nl || ,
+    '  numeric digits 18' || nl || ,
+    '  say "d18=" || ((1.0d / 7.0d) as .string)' || nl || ,
+    '  numeric digits 34' || nl || ,
+    '  a34 = 1234567890123456789012345678901234d' || nl || ,
+    '  b34 = 9876543210987654321098765432109876d' || nl || ,
+    '  say "d34_add=" || ((a34 + b34) as .string)' || nl || ,
+    '  say "d34_div=" || ((b34 / a34) as .string)' || nl || ,
+    '  numeric digits 50' || nl || ,
+    '  say "d50_div=" || ((1.0d / 97.0d) as .string)' || nl || ,
+    '  say "d50_sqrt2=" || ((2.0d ** 0.5d) as .string)' || nl || ,
+    '  numeric form engineering' || nl || ,
+    '  numeric digits 9' || nl || ,
+    '  say "d9_eng=" || ((1234567890d * 1000d) as .string)' || nl || ,
+    '  return' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  call dec_probe' || nl || ,
+    '  return 0' || nl
+  dec_bin = compile_levelb('rxnano_dec_suite', dec_src)
+  call assert_4way_parity 'portable_decimal_suite', dec_bin, 1
+
+  /* 4. Layer-2 Dynamic .rxplugin (dlopen of unmodified rxfs.rxplugin) + VFS File I/O */
+  tmp_txt = root || '/vfs_roundtrip.txt'
+  io_src = ,
+    'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import rxfs' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  arg argv = .string[]' || nl || ,
+    '  p = argv[1]' || nl || ,
+    '  call lineout p, "hello from rxnano VFS"' || nl || ,
+    '  call lineout p, "second line 42"' || nl || ,
+    '  call lineout p' || nl || ,
+    '  ex = rxfs..isfile(p)' || nl || ,
+    '  l1 = linein(p)' || nl || ,
+    '  l2 = linein(p)' || nl || ,
+    '  call lineout p' || nl || ,
+    '  say "exists=" || ex || "|" || l1 || "|" || l2' || nl || ,
+    '  return 0' || nl
+  io_bin = compile_levelb('rxnano_io_dlopen', io_src)
+
+  b_io = .string[]
+  b_io[1] = '--no-autoload'; b_io[2] = bin_dir || '/library.rxbin'
+  b_io[3] = bin_dir || '/rxfs.rxplugin'; b_io[4] = io_bin; b_io[5] = '-a'; b_io[6] = tmp_txt
+  ref_io_out = trim_out(vm_command(rxbvm, b_io, root, 0))
+  call qa_common..unlink_any tmp_txt
+
+  n_io = .string[]
+  n_io[1] = '--no-autoload'; n_io[2] = '--provider-path'; n_io[3] = bin_dir
+  n_io[4] = lib_le_rxnbin; n_io[5] = io_bin; n_io[6] = '-a'; n_io[7] = tmp_txt
+  nano_io_out = trim_out(vm_command(rxnano, n_io, root, 0))
+  call require nano_io_out == ref_io_out, 'dlopen rxfs.rxplugin + VFS mismatch: ' || nano_io_out || ' vs ' || ref_io_out
+
+  /* 5. Capability Inquiry (__CREXX_VM_*) & Catchable NOT_IMPLEMENTED (12) Degradation */
+  cap_rxas = ,
+    '.globals=0' || nl || ,
+    'main() .locals=6' || nl || ,
+    '  getenv r0, "__CREXX_VM_PROFILE"' || nl || ,
+    '  getenv r1, "__CREXX_VM_CAPS"' || nl || ,
+    '  getenv r2, "__CREXX_VM_EXCLUDED_CAPS"' || nl || ,
+    '  getenv r3, "__CREXX_VM_DECIMAL"' || nl || ,
+    '  say r0' || nl || ,
+    '  say r1' || nl || ,
+    '  say r2' || nl || ,
+    '  say r3' || nl || ,
+    '  sigcatch caught_sock, r4, "NOT_IMPLEMENTED"' || nl || ,
+    '  socknew r5' || nl || ,
+    '  say "FAIL_UNCAUGHT"' || nl || ,
+    '  ret 1' || nl || ,
+    'caught_sock:' || nl || ,
+    '  say "CAUGHT_NOT_IMPLEMENTED"' || nl || ,
+    '  ret 0' || nl
+  cap_bin = assemble_rxas_file('rxnano_caps_degrade', cap_rxas)
+  c_args = .string[]; c_args[1] = '--no-autoload'; c_args[2] = cap_bin
+  cap_out = trim_out(vm_command(rxnano, c_args, root, 0))
+  call require pos('rxnano', cap_out) > 0, 'expected __CREXX_VM_PROFILE=rxnano: ' || cap_out
+  call require pos('CORE DECIMAL FS_IO CLOCK', cap_out) > 0, 'expected active caps: ' || cap_out
+  call require pos('NET_TLS CONCURRENCY REFLECTION', cap_out) > 0, 'expected excluded caps: ' || cap_out
+  call require pos('nano_dec', cap_out) > 0, 'expected __CREXX_VM_DECIMAL=nano_dec: ' || cap_out
+  call require pos('CAUGHT_NOT_IMPLEMENTED', cap_out) > 0, 'expected catchable NOT_IMPLEMENTED: ' || cap_out
+
+  /* 6. Terminal Untrappable Safety Panic Verification (cannot be masked by SIGCATCH!) */
+  pan_rxas = ,
+    '.globals=0' || nl || ,
+    'main() .locals=4' || nl || ,
+    '  sigcatch bad_catch, r2, "OUT_OF_RANGE"' || nl || ,
+    '  load r0, 1' || nl || ,
+    '  ishl r1, r0, 64' || nl || ,
+    '  say "FAIL_FELL_THROUGH"' || nl || ,
+    '  ret 0' || nl || ,
+    'bad_catch:' || nl || ,
+    '  say "FAIL_CAUGHT_TERMINAL_PANIC"' || nl || ,
+    '  ret 0' || nl
+  pan_bin = assemble_rxas_file('rxnano_safety_panic', pan_rxas)
+  p_args = .string[]; p_args[1] = '--no-autoload'; p_args[2] = pan_bin
+  pan_out = vm_command(rxnano, p_args, root, -1)
+  pan_comb = pan_out || vm_stderr()
+  call require pos('FAIL_CAUGHT_TERMINAL_PANIC', pan_comb) = 0, 'terminal panic must not be caught: ' || pan_comb
+  call require pos('PANIC:', pan_comb) > 0 & pos('OUT_OF_RANGE', pan_comb) > 0, 'expected PANIC OUT_OF_RANGE: ' || pan_comb
+  return
+
+main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir root lib_le_rxnbin lib_be_rxnbin
+  arg argv = .string[]
+  repo = getenv('CREXX_REPO_ROOT')
+  n = argv[0]
+  if n >= 2 then do
+    if argv[n - 1] == '--source' then do
+      repo = argv[n]
+      n = n - 2
+    end
+  end
+  if n < 7 | repo == '' then return 2
+  repo = qa_common..physical_dir_path(repo)
+  rxc      = rxfs..abspath(argv[1])
+  rxas     = rxfs..abspath(argv[2])
+  rxlink   = rxfs..abspath(argv[3])
+  rxbvm    = rxfs..abspath(argv[4])
+  rxnano   = rxfs..abspath(argv[5])
+  pack_bin = rxfs..abspath(argv[6])
+  bin_dir  = rxfs..abspath(argv[7])
+
+  parent = qa_common..physical_dir_path('.')
+  root = parent || '/rxnano-parity-' || random(10000, 99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,failure,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, root) <> 0 then return 1
+  if result = 0 then say 'RXNANO_PARITY_PASS'
+  return result

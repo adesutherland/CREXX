@@ -13,8 +13,8 @@ Authority split:
   documents the currently implemented VM runtime contracts;
 - this file owns the pre-Release-1 **`RXAS 1.0` / `RXBIN 1.0` Instruction Set
   Architecture cleanup**, the **multi-engine runtime lineup** (**RXVM Frontier**,
-  **`rxforge`**, **`rxlean`**, and **WebAssembly**), and the **Release 1.0 VM
-  performance & decimal hardware roadmap**.
+  **`rxforge`**, **`rxlean`**, **`rxwasm`**, and ultra-compact freestanding
+  **`rxnano`**), and the **Release 1.0 VM performance & decimal hardware roadmap**.
 
 ## RXFORGE tightening — Stage 1
 
@@ -832,3 +832,58 @@ across `research/oorexx/` (Level O), `research/netrexx/` (Level N), Levels B/G/C
    - Land `rxpa/crexxpa.h` `MAIN_THREAD`/`ASYNC_WAITABLE` (+ `rxvml_set_context_main_thread_executor`), `<provider>.native.json` `system_libs` in `rxpa/RXPluginFunction.cmake` + `rxforgemain.c`, and `lib/plugins/appleevents/` hardening + pure-Rexx test migration + `crexx --forge` check.
 5. **`RFAM-STEP-05` (`P1` / `P2` Gate, covers `RFAM-AC-07`, `RFAM-AC-08`; depends on `RFAM-STEP-01..04`):**
    - Qualify Level N and Level O consumers across all engines (`P1`), then run profiling-off Release benchmarks (`ORX-STEP-06`) and stop for Adrian's verdict before any `P2` `ICACHE` or async wake-tag host work.
+
+---
+
+## 8. `rxnano` Ultra-Compact Freestanding & XIP Engine (`RXNANO-01`, Approved `2026-12-27`)
+
+Approved by Adrian on `2026-12-27` to complement `rxvm` (Frontier), `rxforge`,
+and `rxlean` with an ultra-compact, freestanding, XIP-capable **`RXAS 1.0` /
+`RXBIN 008` compliant** virtual machine (`interpreter/rxnano/`) prioritizing
+minimum code size and minimum runtime RAM over dispatch speed across
+smartwatches and microcontrollers (split XIP Flash + `16–64 KB` SRAM on ARM
+Cortex-M0+/M4/M33 and RISC-V), freestanding `wasm32`, retro 16/32-bit systems,
+and contemporary 24-bit VM/370 CMS (`512 KB – 1 MB` virtual machines).
+
+### Architectural Scope, Capabilities & Approved Exclusions
+
+- **Standalone engine (`interpreter/rxnano/`):** Leaves `rxvm`, `rxlean`, and
+  `rxforge` (`rxvmintp.c`, `rxvalue.h`) untouched while directly including
+  [`../binutils/include/rxops.h`](../binutils/include/rxops.h),
+  [`../binutils/include/rxflags.h`](../binutils/include/rxflags.h),
+  [`../binutils/include/rxjtable.h`](../binutils/include/rxjtable.h), and
+  [`../rxpa/crexxpa.h`](../rxpa/crexxpa.h) in the portable C89/C99 common
+  subset (strict-alignment & endian-neutral).
+- **Capability profile (`__CREXX_VM_PROFILE="rxnano"`):** Implements **100% of
+  `RXOP_CAP_CORE` (`0..446`, including `_rxparse` `PARSEPLAN`, `.extends`
+  `RXG8` single class inheritance & interface DAGs, `_rxroots`,
+  `_rxcheckpoint`, and cooperative `rxfiber`)** + **100% of `RXOP_CAP_DECIMAL`
+  (`447..495`)** + **optional VFS-backed `RXOP_CAP_FS_IO` (`496..506`) and
+  `CLOCK` (`269..271`)**. `NET_TLS`, OS-thread `CONCURRENCY`, and `REFLECTION`
+  (`507..545`, plus `FS_IO` when `host_ops.vfs_open == NULL`) gracefully raise
+  catchable `RXSIGNAL_NOT_IMPLEMENTED` (`12`).
+- **Two-layer RXPA native bindings:** Layer 1 (`~1.8 KB` freestanding) provides
+  the opaque-handle `rxpa_initctx` / `rxpa_host_services_v1` callbacks directly
+  over `nano_value *` (`frame->locals` is already `nano_value **`, zero
+  marshaling) so static RXPA libraries link unmodified; Layer 2 (`~1.5–2.0 KB`
+  optional `-DRXNANO_ENABLE_DLOPEN=ON` on POSIX/Windows, `0 B` on
+  watches/MCUs/CMS) layers `dlopen`/`LoadLibrary` (`_initfuncs` +
+  `_rxpa_query_v2`) onto Layer 1 via `rxnano_host_ops.resolve_provider`.
+
+### Acceptance Criteria (`RXNANO-AC-01` – `RXNANO-AC-05`)
+
+| Criterion | Observable Pass Condition & Maintained Check |
+| :--- | :--- |
+| **`RXNANO-AC-01`** (*Freestanding `16 B`/`24 B` `nano_value` & Dual-Ended Fixed-Buffer Arena*) | `sizeof(nano_value) <= 16` on ILP32 and `<= 24` on LP64; zero mandatory `malloc` or mutable globals (`rxnano_init(vm, buf, bytes, &host_ops)` grows LIFO call frames upward without `baselocals[]` and a zero-alignment-waste segregated/coalescing heap downward); preserves 64-bit `rxinteger`, zero-copy `NANO_CSTR`, lazy `nano_composite` multi-facet writes (`ITOS_REG` + `int`), pointer-stable `ATTRLINK`/`REFMAKE`, and `RXFLAG_HEAP_HANDLE`. Verified by `rxnano_unit` under ASan + UBSan (`alignment`). |
+| **`RXNANO-AC-02`** (*16-Bit Width-Flagged Bytecode, `.jtable` Backpatching, & Zero-Copy XIP `.rxnbin`*) | Encode 546 opcodes in 10 bits + three 2-bit operand-width flags `(w3,w2,w1)` in `uint16_t` headers with alignment-safe `2×uint16_t` (`i32`) / `4×uint16_t` (`i64`/`f64`) immediates. Support both **(2A)** 2-pass streaming `RXBIN 008` varint → `uint16_t` transcoding + `L` / `proc.start` / `.jtable` (`LINEAR`, `OPENHASH`, `ACPH`) target backpatching (extracting only `META_INITIALIZER`, `META_PROVIDER`, and optional `--keep-lines` `(hw_pc, line)` pairs from `RXD8`) and **(2B)** endian-tagged (`"RXNL"`/`"RXNB"`) pre-packed `.rxnbin` (`tools/rxnano-pack.crexx`) executing directly from `PROT_READ` / XIP Flash memory with zero writes and zero SRAM code/literal copies (`-DRXNANO_XIP_ONLY=1` strips LZSS/.rxbin reader). |
+| **`RXNANO-AC-03`** (*Table Pre-Decoder, `~195`-Case `CAP_CORE` Switch, & Two-Layer RXPA*) | `const rxnano_op_desc[546]` (`3,276 B`) pre-decodes variable-width operands and materializes immediate/pool values into stack temps, routing all 546 opcodes through ~195 `subop`-parameterized switch cases. Verify bit-for-bit stdout/RC parity against `rxbvm` across `CAP_CORE` (`0..446`, `RFAM-R1` `P0` ops, `.extends` direct `RXG8` dispatch, `_rxparse`, `_rxroots`, `_rxcheckpoint`, `rxfiber`), static RXPA bindings, and optional `rxnano_dlopen` loading of unmodified `.rxplugin` DSOs. |
+| **`RXNANO-AC-04`** (*Portable Zero-`decNumber`, Zero-`__uint128_t` Decimal & VFS `FS_IO`*) | Inline `uint64_t` `DIGITS 1..9` fast path (`1..18` digits stored in `0` heap bytes) + compact base-$10^4$ (`uint16_t` limb, 32-bit `uint32_t` ALU) arbitrary-precision & `DPOW` engine (optional `RXNANO_DECIMAL_BCD370` on S/370) + `rxnano_host_ops` VFS `FOPEN..FERROR`. Verify exact parity on maintained decimal (`DIGITS 1..9`, `18`, `31`, `50+`, classic/ANSI rounding, whole/fractional `DPOW`, `DEXTR`), string/UTF-8, and file I/O fixtures with zero `decNumber` linked. |
+| **`RXNANO-AC-05`** (*Binary Footprint & Freestanding Cross-Target Verification*) | Verify stripped `-Oz` `rxnano` core footprint (`< 65 KB` on 32-bit Thumb-2 / `wasm32`, `< 95 KB` on 64-bit host) and qualify freestanding cross-compilation (`thumbv6m-none-eabi` Cortex-M0+, `riscv32`, `wasm32 -nostdlib`, and fixed `32 KB` SRAM arena execution). |
+
+### Sequenced Implementation Steps (*Completed locally on `develop`*)
+
+1. **`RXNANO-01.1` (`RXNANO-AC-01` — *Completed locally on `develop`*):** Implemented `rxnano.h`, `rxnano_internal.h`, `rxnano_value.c`, and `rxnano_mem.c` (freestanding dual-ended arena, `16 B` ILP32 / `24 B` LP64 `nano_value`, `NANO_CSTR`, `nano_obj`, `nano_composite`, `nano_ref_cell`; verified by `rxnano_unit` across Release, Debug, and ASan+UBSan `alignment`).
+2. **`RXNANO-01.2` (`RXNANO-AC-02`; depends on `01.1` — *Completed locally on `develop`*):** Implemented `rxnano_load.c` (streaming `RXBIN 008` reader, 2-pass `uint16_t` transcoder + `LINEAR`/`OPENHASH`/`ACPH` `.jtable` backpatcher, direct `RXG8` reader, zero-copy `PROT_READ` / Flash XIP `.rxnbin` mounter) and pure-Rexx `tools/rxnano-pack.crexx` (`--endian=le|be`, `--keep-lines`).
+3. **`RXNANO-01.3` (`RXNANO-AC-03`; depends on `01.1..01.2` — *Completed locally on `develop`*):** Implemented `rxnano_ops_table.c` (`546 × 6 B` const pre-decoder), `rxnano_parse.c` (`PARSEPLAN` + mandatory `rxparse.cursor` core native object provider for `rxc-c` Classic Rexx), `rxnano_rxpa.c` (+ optional `rxnano_dlopen.c`), and `rxnano_exec.c` (`CAP_CORE` `0..446`).
+4. **`RXNANO-01.4` (`RXNANO-AC-04`; depends on `01.1..01.3` — *Completed locally on `develop`*):** Implemented `rxnano_decimal.c` (`CAP_DECIMAL` `447..495`: zero-`decNumber`, zero-`__uint128_t` Tier-1 `uint64_t` + Tier-2 base-$10^4$ `uint16_t`-limb engine), VFS `FS_IO` (`496..506`), and CLI driver `rxnano_main.c` (`--mem-stats`, `--fixed-arena`, `--arena-kb`, `.rxplugin` loading).
+5. **`RXNANO-01.5` (`RXNANO-AC-05`; depends on `01.1..01.4` — *Completed locally on `develop`*):** Wired CMake targets (`rxnano_lib`, `rxnano`, `rxnano_pack_bin`), CTests (`rxnano_unit`, 4-way `rxnano_parity`), and `tools/sanitizer-memory-tests.json`; passed Release, Debug, and ASan+UBSan (`alignment`) with 0 leaks; verified `< 65 KB` ARM Thumb-2 XIP (`63.6–64.6 KiB` `.text+.rodata`, live bare-metal QEMU Cortex-M7 execution in `912 B` SRAM), `101 KiB` freestanding `wasm32`, `112 KiB` `__TEXT` macOS `arm64` CLI, and 13-engine Multi-VM + Classic C (`rxc-c`, `llrexx`, `regina`) speed & memory benchmarks (`2–8 KiB` zero-`malloc` `--fixed-arena` SRAM on Level B workloads; `3.3x` faster than Regina on integer and 9/34-digit decimal loops).

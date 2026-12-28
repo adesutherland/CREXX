@@ -177,6 +177,7 @@
         "rxvmstem_allocator_family",
         "rxvmstem_storage",
         "rxvmworker_lifecycle",
+        "rxnano_unit",
         "signal_diagnostic_faults",
         "signal_diagnostic_import_rxbvm",
         "signal_diagnostic_import_rxtvm",

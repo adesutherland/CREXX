@@ -1,0 +1,388 @@
+/*
+ * cREXX License (MIT)
+ *
+ * White-box unit & XIP hardware-protection test suite for rxnano (RXNANO-AC-01..04):
+ *   1. sizeof(nano_value) & 546-entry rxnano_op_table exact agreement with rxbin/rxgraph.
+ *   2. Strict zero-malloc fixed-buffer arena execution & deterministic OOM containment.
+ *   3. Multi-facet nano_composite + pointer-stable ATTRLINK & REFMAKE across SETATTRS growth.
+ *   4. Hardware-enforced PROT_READ (mprotect) zero-write .rxnbin XIP execution +
+ *      cross-endian RXNB/RXNL byte-swapping mounter.
+ *   5. Layer-1 static crexxpa.h PROCEDURE() binding over opaque nano_value * handles.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if !defined(_WIN32)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+/* Build test RXPA procedure as a static plugin using unmodified rxpa/crexxpa.h */
+#define BUILD_DLL
+#define STATIC
+#include "../../../rxpa/crexxpa.h"
+
+#include "../rxnano_internal.h"
+#include "../rxnano_ops_private.h"
+#include "../../../binutils/include/rxbin.h"
+#include "../../../binutils/include/rxgraph.h"
+
+static int g_failures = 0;
+
+#define CHECK(cond, msg) \
+    do { \
+        if (!(cond)) { \
+            fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg)); \
+            g_failures++; \
+        } \
+    } while (0)
+
+typedef struct cap_out_buf {
+    char   buf[2048];
+    size_t len;
+} cap_out_buf;
+
+static int cap_write_out(void *ud, const char *utf8, size_t len, int is_err) {
+    cap_out_buf *c = (cap_out_buf *)ud;
+    (void)is_err;
+    if (c && len > 0u && c->len + len < sizeof(c->buf)) {
+        memcpy(c->buf + c->len, utf8, len);
+        c->len += len;
+        c->buf[c->len] = '\0';
+    }
+    return 0;
+}
+
+/* Layer-1 static RXPA test procedure using standard crexxpa.h macros */
+PROCEDURE(unit_rxpa_sum_tag) {
+    rxinteger a = (NUM_ARGS >= 1) ? GETINT(ARG(0)) : 0;
+    rxinteger b = (NUM_ARGS >= 2) ? GETINT(ARG(1)) : 0;
+    const char *tag = (NUM_ARGS >= 3) ? GETSTRING(ARG(2)) : "";
+    char msg[64];
+    snprintf(msg, sizeof(msg), "%s=%lld", tag, (long long)(a + b));
+    SETSTRING(RETURN, msg);
+    SETINT(RETURN, a + b);
+    RESETSIGNAL;
+}
+
+LOADFUNCS
+    ADDPROC(unit_rxpa_sum_tag, "unitrxpa.sum_tag", "b", ".int", "a=.int,b=.int,tag=.string");
+ENDLOADFUNCS
+
+/* 1. Verify sizeof(nano_value) & exact 546-opcode table agreement with binutils */
+static void test_opcode_table_and_value_size(void) {
+    int op;
+    if (sizeof(void *) == 4u) {
+        CHECK(sizeof(nano_value) == 16u, "32-bit nano_value must be exactly 16 bytes");
+    } else {
+        CHECK(sizeof(nano_value) <= 24u, "64-bit nano_value must be <= 24 bytes");
+    }
+
+    for (op = 0; op < (int)RXNANO_MAX_OPCODES; op++) {
+        OpFormat fmt = rxbin_opcode_format(op);
+        const rxnano_op_desc *d = &rxnano_op_table[op];
+        unsigned int expected_arity = (unsigned int)strlen(fmt), k;
+
+        if (d->arity != expected_arity) {
+            fprintf(stderr, "Opcode %d arity mismatch: rxnano=%u vs rxbin=%u (%s)\n",
+                    op, (unsigned)d->arity, expected_arity, fmt);
+            g_failures++;
+            continue;
+        }
+        for (k = 0u; k < expected_arity; k++) {
+            uint8_t nk = rxnano_desc_op_kind(d, k);
+            RxGraphOperandKind gk = rx_graph_operand_kind(op, k);
+            if (gk == RX_GRAPH_OPERAND_TYPE) {
+                CHECK(nk == OPK_GTYPE, "RX_GRAPH_OPERAND_TYPE must map to OPK_GTYPE");
+            } else if (gk == RX_GRAPH_OPERAND_MEMBER) {
+                CHECK(nk == OPK_GMEMBER, "RX_GRAPH_OPERAND_MEMBER must map to OPK_GMEMBER");
+            } else if (gk == RX_GRAPH_OPERAND_FACTORY) {
+                CHECK(nk == OPK_GFACTORY, "RX_GRAPH_OPERAND_FACTORY must map to OPK_GFACTORY");
+            } else {
+                switch (fmt[k]) {
+                    case 'R': CHECK(nk == OPK_R, "R -> OPK_R"); break;
+                    case 'I': CHECK(nk == OPK_I, "I -> OPK_I"); break;
+                    case 'C': CHECK(nk == OPK_C, "C -> OPK_C"); break;
+                    case 'S': CHECK(nk == OPK_S, "S -> OPK_S"); break;
+                    case 'D': CHECK(nk == OPK_D, "D -> OPK_D"); break;
+                    case 'F': CHECK(nk == OPK_F, "F -> OPK_F"); break;
+                    case 'B': CHECK(nk == OPK_B, "B -> OPK_B"); break;
+                    case 'P': CHECK(nk == OPK_P, "P -> OPK_P"); break;
+                    case 'L': CHECK(nk == OPK_L, "L -> OPK_L"); break;
+                    default:  CHECK(0, "unexpected format char"); break;
+                }
+            }
+        }
+    }
+}
+
+/* 2. Verify multi-facet nano_composite & pointer-stable ATTRLINK/REFMAKE across growth */
+static void test_value_facets_and_stable_attrs(void) {
+    static unsigned char arena[32768];
+    rxnano_vm vm;
+    nano_value v, obj_v, ref_v;
+    nano_obj *o;
+    nano_value *linked_attr2;
+    nano_ref_cell *rcell;
+    const char *sp;
+    size_t sl;
+    nano_num_ctx nctx = { 9, 0, NANO_NUM_FORM_SCI, NANO_NUM_CASE_LOWER, NANO_NUM_STD_COMMON, {0,0,0} };
+
+    CHECK(rxnano_init(&vm, arena, sizeof(arena), NULL) == RXNANO_OK, "rxnano_init fixed arena");
+
+    nano_val_init(&v);
+    nano_set_int(&vm, &v, 4242);
+    CHECK(v.kind == NANO_KIND_INT64 && nano_get_int(&v) == 4242, "initial int64");
+
+    /* Add string facet without clobbering int64 */
+    CHECK(nano_set_str_comp(&vm, &v, "4242", 4u) == RXNANO_OK, "nano_set_str_comp");
+    CHECK(v.kind == NANO_KIND_COMPOSITE, "promoted to NANO_KIND_COMPOSITE");
+    CHECK(nano_get_int(&v) == 4242, "int64 facet preserved alongside string");
+
+    /* Add decimal facet without clobbering int64 or string */
+    CHECK(nano_dec_from_int64(&vm, &v, 4242, &nctx) == RXNANO_OK, "nano_dec_from_int64 comp");
+    nano_get_str_view(&v, &sp, &sl, NULL);
+    CHECK(sl == 4u && memcmp(sp, "4242", 4u) == 0, "string facet preserved alongside decimal");
+    CHECK(nano_get_int(&v) == 4242, "int64 facet preserved alongside decimal + string");
+
+    /* Pointer-stable chunked object growth: inline 3 -> 64 attributes */
+    nano_val_init(&obj_v);
+    nano_val_init(&ref_v);
+    CHECK(nano_obj_set_num_attrs(&vm, &obj_v, 3u) == RXNANO_OK, "set_num_attrs 3");
+    o = nano_get_obj(&obj_v);
+    CHECK(o != NULL && o->num_attrs == 3u, "nano_obj 3 attrs");
+    linked_attr2 = o->attrs[1];
+    nano_set_int(&vm, linked_attr2, 777);
+    CHECK(nano_ref_make(&vm, NULL, &ref_v, linked_attr2, 0u) == RXNANO_OK, "ref_make on attr 2");
+
+    /* Grow object across multiple chunks up to 64 attributes */
+    CHECK(nano_obj_set_num_attrs(&vm, &obj_v, 64u) == RXNANO_OK, "set_num_attrs 64");
+    CHECK(o->attrs[1] == linked_attr2, "ATTRLINK slot pointer remained 100% stable across growth");
+    rcell = nano_get_ref(&ref_v);
+    CHECK(rcell != NULL && rcell->valid && rcell->target == linked_attr2, "REFMAKE target remained valid");
+    CHECK(nano_get_int(rcell->target) == 777, "stable attribute value intact");
+
+    /* Shrink object below attr 2 -> expires reference */
+    CHECK(nano_obj_set_num_attrs(&vm, &obj_v, 1u) == RXNANO_OK, "shrink attrs to 1");
+    CHECK(rcell->valid == 0u, "shrinking object expired reference to deleted attribute");
+
+    nano_val_clear(&vm, &ref_v);
+    nano_val_clear(&vm, &obj_v);
+    nano_val_clear(&vm, &v);
+    rxnano_destroy(&vm);
+}
+
+/* Helper to build a minimal self-contained .rxnbin image in either LE ("RXNL") or BE ("RXNB") */
+static void put_u16_end(unsigned char *p, uint16_t v, int be) {
+    if (be) { p[0] = (unsigned char)(v >> 8u); p[1] = (unsigned char)(v & 0xFFu); }
+    else    { p[0] = (unsigned char)(v & 0xFFu); p[1] = (unsigned char)(v >> 8u); }
+}
+
+static void put_u32_end(unsigned char *p, uint32_t v, int be) {
+    if (be) {
+        p[0] = (unsigned char)(v >> 24u); p[1] = (unsigned char)((v >> 16u) & 0xFFu);
+        p[2] = (unsigned char)((v >> 8u) & 0xFFu); p[3] = (unsigned char)(v & 0xFFu);
+    } else {
+        nano_write_le32(p, v);
+    }
+}
+
+/* Build a compact .rxnbin image that:
+ *   1. Sets NUMERIC DIGITS 9, adds two decimals ("123.45" + "876.55" = "1000"), SAYs result
+ *   2. Calls native Layer-1 RXPA procedure unitrxpa.sum_tag(19, 23, "RXPA") -> SAYs "RXPA=42"
+ *   3. Loops 5 times accumulating 1..5 = 15, SAYs 15, and RETs 0! */
+static size_t build_test_rxnbin(unsigned char *out, int be) {
+    /* Layout (all 8-byte aligned):
+     *   0..31:    rxnano_rxnbin_hdr (32 B)
+     *   32..111:  rxnano_rxnbin_mod_dir[0] (80 B)
+     *   112..135: strs[3] (24 B)
+     *   136..175: procs[2] (40 B: proc 0 = imported unitrxpa.sum_tag, proc 1 = main)
+     *   176..271: code[] (uint16_t stream)
+     *   272..351: ro_blob */
+    unsigned char ro[96];
+    uint32_t off_mname, off_d1, off_d2, off_tag, off_p0_name, off_p0_exp, off_p1_name, ro_len = 0u;
+    uint16_t code_words[64];
+    uint32_t cw = 0u, k;
+
+    memset(out, 0, 512u);
+    memset(ro, 0, sizeof(ro));
+
+#define ADD_RO(str_) (ro_len); do { size_t l_ = strlen(str_) + 1u; memcpy(ro + ro_len, (str_), l_); ro_len += (uint32_t)l_; } while (0)
+    off_mname   = ADD_RO("xip_mod");
+    off_d1      = ADD_RO("123.45");
+    off_d2      = ADD_RO("876.55");
+    off_tag     = ADD_RO("RXPA");
+    off_p0_name = ADD_RO("sum_tag");
+    off_p0_exp  = ADD_RO("unitrxpa.sum_tag");
+    off_p1_name = ADD_RO("main");
+#undef ADD_RO
+
+    code_words[cw++] = (uint16_t)OP_NUMSCI_INT_INT_INT; code_words[cw++] = 9u; code_words[cw++] = 1u; code_words[cw++] = 1u;
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_DECIMAL;   code_words[cw++] = 0u; code_words[cw++] = 0u;
+    code_words[cw++] = (uint16_t)OP_DADD_REG_REG_DECIMAL; code_words[cw++] = 1u; code_words[cw++] = 0u; code_words[cw++] = 1u;
+    code_words[cw++] = (uint16_t)OP_DTOS_REG;           code_words[cw++] = 1u;
+    code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 1u;
+
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_INT;       code_words[cw++] = 2u; code_words[cw++] = 19u;
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_INT;       code_words[cw++] = 3u; code_words[cw++] = 23u;
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_STRING;    code_words[cw++] = 4u; code_words[cw++] = 2u;
+    code_words[cw++] = (uint16_t)OP_CALL3_REG_FUNC_REG_REG_REG; code_words[cw++] = 5u; code_words[cw++] = 0u;
+    code_words[cw++] = 2u; code_words[cw++] = 3u; code_words[cw++] = 4u;
+    code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 5u;
+
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_INT;       code_words[cw++] = 0u; code_words[cw++] = 5u;
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_INT;       code_words[cw++] = 1u; code_words[cw++] = 0u;
+    {
+        uint16_t loop_hw = (uint16_t)cw;
+        code_words[cw++] = (uint16_t)OP_IADD_REG_REG_REG; code_words[cw++] = 1u; code_words[cw++] = 1u; code_words[cw++] = 0u;
+        code_words[cw++] = (uint16_t)OP_BCT_ID_REG;       code_words[cw++] = loop_hw; code_words[cw++] = 0u;
+    }
+    code_words[cw++] = (uint16_t)OP_ITOS_REG;           code_words[cw++] = 1u;
+    code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 1u;
+    code_words[cw++] = (uint16_t)OP_RET_INT;            code_words[cw++] = 0u;
+
+    /* Populate strs[3] at offset 112 */
+    put_u32_end(out + 112u, off_d1, be);  put_u32_end(out + 116u, 6u | NANO_STR_ASCII_FLAG, be);
+    put_u32_end(out + 120u, off_d2, be);  put_u32_end(out + 124u, 6u | NANO_STR_ASCII_FLAG, be);
+    put_u32_end(out + 128u, off_tag, be); put_u32_end(out + 132u, 4u | NANO_STR_ASCII_FLAG, be);
+
+    /* Populate procs[2] at offset 136 (20 B each) */
+    put_u32_end(out + 136u, UINT32_MAX, be);
+    put_u32_end(out + 140u, off_p0_name, be);
+    put_u32_end(out + 144u, off_p0_exp, be);
+    put_u32_end(out + 148u, (uint32_t)-1, be);
+    put_u16_end(out + 152u, NANO_PROC_FLG_IMPORTED, be);
+    put_u16_end(out + 154u, 0u, be);
+
+    put_u32_end(out + 156u, 0u, be);
+    put_u32_end(out + 160u, off_p1_name, be);
+    put_u32_end(out + 164u, UINT32_MAX, be);
+    put_u32_end(out + 168u, 6u, be);
+    put_u16_end(out + 172u, 0u, be);
+    put_u16_end(out + 174u, 0u, be);
+
+    /* Populate code[] at offset 176 */
+    for (k = 0u; k < cw; k++) put_u16_end(out + 176u + k * 2u, code_words[k], be);
+
+    /* Populate ro_blob at offset 280 */
+    memcpy(out + 280u, ro, ro_len);
+
+    /* Header at 0..31 & mod_dir at 32..111 */
+    memcpy(out, be ? RXNANO_RXNBIN_MAGIC_BE : RXNANO_RXNBIN_MAGIC_LE, 4u);
+    put_u32_end(out + 4u,  RXNANO_RXNBIN_VERSION, be);
+    put_u32_end(out + 8u,  384u, be);
+    put_u32_end(out + 12u, 1u, be);
+    put_u32_end(out + 16u, 0u, be);
+    put_u32_end(out + 20u, 0u, be);
+    put_u32_end(out + 24u, 32u, be);
+    put_u32_end(out + 28u, 0u, be);
+
+    put_u32_end(out + 32u + 0u,  off_mname, be);
+    put_u32_end(out + 32u + 4u,  280u, be);
+    put_u32_end(out + 32u + 8u,  ro_len, be);
+    put_u32_end(out + 32u + 12u, 176u, be);
+    put_u32_end(out + 32u + 16u, cw, be);
+    put_u32_end(out + 32u + 20u, 112u, be);
+    put_u32_end(out + 32u + 24u, 3u, be);
+    put_u32_end(out + 32u + 28u, 112u, be);
+    put_u32_end(out + 32u + 32u, 0u, be);
+    put_u32_end(out + 32u + 36u, 112u, be);
+    put_u32_end(out + 32u + 40u, 0u, be);
+    put_u32_end(out + 32u + 44u, 136u, be);
+    put_u32_end(out + 32u + 48u, 2u, be);
+    put_u32_end(out + 32u + 52u, 112u, be);
+    put_u32_end(out + 32u + 56u, 0u, be);
+    put_u32_end(out + 32u + 60u, 0u, be);
+    put_u32_end(out + 32u + 64u, 0u, be);
+    put_u32_end(out + 32u + 68u, 0u, be);
+    put_u32_end(out + 32u + 72u, 0u, be);
+    put_u32_end(out + 32u + 76u, UINT32_C(0xFFFF0000), be);
+    return 384u;
+}
+
+/* 3. Verify PROT_READ zero-write XIP execution, cross-endian mount, Layer-1 RXPA, and strict OOM */
+static void test_prot_read_xip_and_rxpa_and_oom(void) {
+    static unsigned char sram_arena[16384];
+    static unsigned char tiny_arena[4200];
+    unsigned char be_img[512];
+    size_t img_len;
+    rxnano_vm vm;
+    rxnano_host_ops ops;
+    cap_out_buf cap;
+    int exit_rc = -1;
+    size_t sp_peak = 0u, hp_live = 0u, ar_cap = 0u;
+
+    memset(&ops, 0, sizeof(ops));
+    ops.user_data = &cap;
+    ops.write_out = cap_write_out;
+
+#if !defined(_WIN32)
+    /* Hardware-enforced PROT_READ Flash/ROM simulation via mmap + mprotect */
+    {
+        long pg = sysconf(_SC_PAGESIZE);
+        size_t map_sz = (pg > 4096) ? (size_t)pg : 4096u;
+        unsigned char *rom = (unsigned char *)mmap(
+            NULL, map_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        CHECK(rom != MAP_FAILED, "mmap XIP test page");
+        if (rom != MAP_FAILED) {
+            img_len = build_test_rxnbin(rom, RXNANO_BIG_ENDIAN ? 1 : 0);
+            CHECK(mprotect(rom, map_sz, PROT_READ) == 0, "mprotect(PROT_READ) XIP Flash simulation");
+
+            memset(&cap, 0, sizeof(cap));
+            CHECK(rxnano_init(&vm, sram_arena, sizeof(sram_arena), &ops) == RXNANO_OK, "init XIP VM");
+            CHECK(rxnano_register_rxpa_plugin(&vm, _initfuncs, NULL) == RXNANO_OK, "Layer-1 static RXPA register");
+            CHECK(rxnano_mount_xip(&vm, rom, img_len) == RXNANO_OK, "rxnano_mount_xip from PROT_READ memory");
+            CHECK(vm.modules[0]->is_xip == 1u, "native-endian aligned .rxnbin mounted zero-copy (is_xip == 1)");
+            CHECK(rxnano_link(&vm) == RXNANO_OK, "rxnano_link XIP");
+            {
+                int rrc = rxnano_run(&vm, 0, NULL, &exit_rc);
+                if (rrc != RXNANO_OK || exit_rc != 0) {
+                    fprintf(stderr, "XIP run failed: rrc=%d exit_rc=%d err=%s out=[%s]\n",
+                            rrc, exit_rc, rxnano_last_error(&vm), cap.buf);
+                }
+                CHECK(rrc == RXNANO_OK && exit_rc == 0, "rxnano_run XIP RC=0");
+            }
+            CHECK(strcmp(cap.buf, "1000\nRXPA=42\n15\n") == 0, "XIP output matches '1000\\nRXPA=42\\n15\\n'");
+
+            rxnano_memory_stats(&vm, &sp_peak, &hp_live, &ar_cap);
+            CHECK(sp_peak > 0u && sp_peak < 2048u, "LIFO frame stack peak < 2 KiB");
+            CHECK(hp_live < 4096u, "SRAM heap usage < 4 KiB during XIP execution");
+            rxnano_destroy(&vm);
+            munmap(rom, map_sz);
+        }
+    }
+#endif
+
+    /* Cross-endian .rxnbin mounting ("RXNB" big-endian on LE host, or vice versa) */
+    img_len = build_test_rxnbin(be_img, RXNANO_BIG_ENDIAN ? 0 : 1);
+    memset(&cap, 0, sizeof(cap));
+    CHECK(rxnano_init(&vm, sram_arena, sizeof(sram_arena), &ops) == RXNANO_OK, "init cross-endian VM");
+    CHECK(rxnano_register_rxpa_plugin(&vm, _initfuncs, NULL) == RXNANO_OK, "register RXPA cross-endian");
+    CHECK(rxnano_mount_xip(&vm, be_img, img_len) == RXNANO_OK, "mount cross-endian .rxnbin");
+    CHECK(rxnano_run(&vm, 0, NULL, &exit_rc) == RXNANO_OK && exit_rc == 0, "run cross-endian .rxnbin");
+    CHECK(strcmp(cap.buf, "1000\nRXPA=42\n15\n") == 0, "cross-endian .rxnbin output matches");
+    rxnano_destroy(&vm);
+
+    /* Strict fixed-arena zero-malloc OOM containment */
+    CHECK(rxnano_init(&vm, tiny_arena, 1024u, NULL) == RXNANO_ERR_ARGS, "reject < 2 KiB arena");
+    CHECK(rxnano_init(&vm, tiny_arena, sizeof(tiny_arena), NULL) == RXNANO_OK, "init 4.2 KiB fixed arena");
+    {
+        void *big = nano_alloc(&vm, 8192u);
+        CHECK(big == NULL, "fixed arena without ext_alloc returns NULL cleanly on OOM");
+    }
+    rxnano_destroy(&vm);
+}
+
+int main(void) {
+    test_opcode_table_and_value_size();
+    test_value_facets_and_stable_attrs();
+    test_prot_read_xip_and_rxpa_and_oom();
+    if (g_failures != 0) {
+        fprintf(stderr, "RXNANO_UNIT_FAILED (%d failures)\n", g_failures);
+        return 1;
+    }
+    printf("RXNANO_UNIT_PASS (sizeof(nano_value)=%lu B, opcodes=%u)\n",
+           (unsigned long)sizeof(nano_value), (unsigned)RXNANO_MAX_OPCODES);
+    return 0;
+}
