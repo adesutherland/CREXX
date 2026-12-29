@@ -1,0 +1,30 @@
+/* cREXX License (MIT). PCL and Level-G action for STATS. */
+options levelg
+import rxfnsb
+import command_parser
+import command_find_io
+namespace command_stats expose pcl execute
+
+pcl: procedure = .string[]
+  result = .string[]
+  call arrayappend result,'command|STATS'
+  call arrayappend result,'help|command|STATS|Summarize a text file'
+  call arrayappend result,'position|SOURCE|1|'
+  call arrayappend result,'help|position|SOURCE|Text file to summarize'
+  return result
+
+execute: procedure = .void
+  arg pdl = .string[]
+  records = .string[]
+  if command_find_io..read_file(command_parser..value(pdl,'SOURCE'), records) = 0 then return
+  blanks = 0
+  longest = 0
+  do i = 1 to records[0]
+    size = length(records[i])
+    if size = 0 then blanks = blanks + 1
+    longest = max(longest,size)
+  end
+  say 'lines=' || records[0]
+  say 'blank_lines=' || blanks
+  say 'longest_line=' || longest
+  return

@@ -92,24 +92,24 @@ main: procedure = .int
   call show_parse 'ALLOC with colliding alias PCL', command_alloc..bad_alias_pcl(), 'ALLOC FILE=abc'
   call show_parse 'ALLOC excludes with defaulted operand', command_alloc..excludes_default_pcl(), 'ALLOC FILE=abc'
   call show_parse 'ALLOC excludes with unknown operand', command_alloc..bad_excludes_pcl(), 'ALLOC FILE=abc'
-  call execute 'FIND "connection refused" "tools/command-poc/server.log"'
-  call execute 'FIND "connection refused" "tools/command-poc/server.log" CONTEXT(BEFORE(2),AFTER(1))'
-  call execute 'FIND "connection refused" "tools/command-poc/server.log" CASE LINES(2:5) LIMIT(1)'
-  call execute 'FIND "connection refused" "tools/command-poc/server.log" LIMIT(0)'
-  call execute 'FIND "connection refused" "tools/command-poc/server.log" COUNTONLY'
-  call execute 'FIND "connection refused" "tools/command-poc/server.log" COUNTONLY LIMIT(1)'
-  call execute 'FIND "connection refused" "tools/command-poc/server.log" COUNTONLY CONTEXT(BEFORE(2))'
-  call execute 'FIND "connection refused" "tools/command-poc/server.log" CONTEXT(BEFORE(2)) COUNTONLY'
+  call execute 'FIND "connection refused" "tools/command-poc/server.txt"'
+  call execute 'FIND "connection refused" "tools/command-poc/server.txt" CONTEXT(BEFORE(2),AFTER(1))'
+  call execute 'FIND "connection refused" "tools/command-poc/server.txt" CASE LINES(2:5) LIMIT(1)'
+  call execute 'FIND "connection refused" "tools/command-poc/server.txt" LIMIT(0)'
+  call execute 'FIND "connection refused" "tools/command-poc/server.txt" COUNTONLY'
+  call execute 'FIND "connection refused" "tools/command-poc/server.txt" COUNTONLY LIMIT(1)'
+  call execute 'FIND "connection refused" "tools/command-poc/server.txt" COUNTONLY CONTEXT(BEFORE(2))'
+  call execute 'FIND "connection refused" "tools/command-poc/server.txt" CONTEXT(BEFORE(2)) COUNTONLY'
   call execute 'FIND "connection refused" "tools/command-poc/missing.log"'
-  call execute 'FIND "connection refused" "tools/command-poc/server.log" LINES(5:2)'
-  call execute 'STATS "tools/command-poc/server.log"'
+  call execute 'FIND "connection refused" "tools/command-poc/server.txt" LINES(5:2)'
+  call execute 'STATS "tools/command-poc/server.txt"'
   call execute 'STATS "tools/command-poc/missing.log"'
 
   call show_complete 'FI'
   call show_complete 'TRAP '
-  call show_complete 'FIND "connection refused" server.log CO'
-  call show_complete 'FIND "connection refused" server.log CONTEXT(BE'
-  call show_complete 'FIND "connection refused" server.log CONTEXT(BEFORE(2),'
+  call show_complete 'FIND "connection refused" server.txt CO'
+  call show_complete 'FIND "connection refused" server.txt CONTEXT(BE'
+  call show_complete 'FIND "connection refused" server.txt CONTEXT(BEFORE(2),'
   call show_complete 'FIND "connection refused" '
   call show_complete 'REPORT sales.csv FMT(PDF) '
   call show_complete 'REPORT sales.csv FILTER(REGION,VALUE("Munich,'
@@ -184,6 +184,7 @@ show_help_operand: procedure = .void
  */
 execute: procedure = .void
   arg command_line = .string
+  i = .int
   say '=== EXECUTE ==='
   say command_line
 

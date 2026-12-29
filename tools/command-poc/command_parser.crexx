@@ -8,8 +8,8 @@ options levelg
 import rxfnsb
 import lllanguage
 import llsource
+import llast
 import command_syntax
-
 namespace command_parser expose parse describe show_help render_help render_commands complete_commands complete get value source list range subfields
 
 /* Public help presentation shared by all command frontends.  The parser owns
@@ -33,6 +33,8 @@ render_help: procedure = .string[]
   wanted = upper(strip(wanted))
   description = ''
   syntax = title
+  i = .int; line = ''; description_kind = ''; description_name = ''
+  name = ''; kind = ''; required = ''; default = ''
   operands = .string[]
   rules = .string[]
   described = describe(pcl)
@@ -144,6 +146,8 @@ help_operand_lines: procedure = .string[]
   else title = help_subsyntax(name,pcl)
   call arrayappend result,'  ' || title
   detail = ''
+  i = .int; canonical = ''; minimum = ''
+  parent = ''; child = ''; child_required = ''
   do i = 1 to pcl[0]
     if left(pcl[i],20) = 'help|command|' then iterate
     if left(pcl[i],5) = 'help|' then do
@@ -205,6 +209,7 @@ help_operand_lines: procedure = .string[]
 
 help_operand: procedure = .string
   arg name = .string, kind = .string, required = .string, default = .string, pcl = .string[]
+  canonical = ''; minimum = ''
   result = name
   if required = '1' then result = result || ' Required.'
   if required <> '1' & default = '__EMPTY_DEFAULT__' then result = result || ' Default: empty string.'
@@ -244,6 +249,7 @@ help_operand: procedure = .string
 help_subsyntax: procedure = .string
   arg name = .string, pcl = .string[]
   result = name || '('
+  parent = ''; child = ''; required = ''
   first = 1
   do i = 1 to pcl[0]
     if left(pcl[i],12) = 'subposition|' then do
@@ -294,6 +300,8 @@ render_commands: procedure = .string[]
 
 parse: procedure = .string[]
   arg operand_text = .string, pcl = .string[]
+  i = .int; j = .int; key_index = .int
+  key = ''; resolution = ''; state = ''
   result = .string[]
   command_name = ''
   position_count = 0
@@ -644,6 +652,7 @@ parse: procedure = .string[]
 
 describe: procedure = .string[]
   arg pcl = .string[]
+  default_text = ''; requirement = ''
   result = .string[]
   do i = 1 to pcl[0]
     record = pcl[i]
@@ -803,6 +812,7 @@ find_word: procedure = .int
 
 resolve_keyword: procedure = .string
   arg supplied = .string, names = .string[], abbrev_min = .int[], count = .int, aliases = .string[], alias_targets = .string[], alias_count = .int
+  i = .int
   supplied = upper(strip(supplied))
   do i = 1 to count
     if names[i] = supplied then return i
@@ -836,6 +846,7 @@ find_kind: procedure = .int
 
 bind_subfield: procedure = .string[]
   arg group = .llast..node, outer = .string, pcl = .string[]
+  i = .int; state = ''
   result = .string[]
   position_count = 0
   position_names = .string[]
@@ -920,6 +931,7 @@ bind_subfield: procedure = .string[]
 
 find_operand: procedure = .int
   arg wanted = .string, positions = .string[], position_count = .int, keywords = .string[], keyword_count = .int
+  i = .int
   wanted = upper(strip(wanted))
   do i = 1 to position_count
     if upper(strip(positions[i])) = wanted then return 1
@@ -968,6 +980,7 @@ command_value: procedure = .string
  * boundaries while allowing the final token to remain incomplete. */
 complete: procedure = .string[]
   arg line = .string, pcl = .string[]
+  i = .int; insert = ''; description = ''
   result = .string[]
   command_name = ''
   position_count = 0
@@ -1137,6 +1150,7 @@ complete: procedure = .string[]
 /* Complete the registered command path before a PCL has been selected. */
 complete_commands: procedure = .string[]
   arg line = .string, registry = .string[]
+  i = .int; path = ''; description = ''; candidate = ''
   result = .string[]
   first = word(line,1)
   if first = '' then first = line
@@ -1176,6 +1190,7 @@ completion_matches: procedure = .int
 
 completion_keyword_index: procedure = .int
   arg value = .string, names = .string[], count = .int, aliases = .string[], targets = .string[], alias_count = .int
+  i = .int
   do i = 1 to count
     if names[i] = value then return i
   end
@@ -1186,6 +1201,7 @@ completion_keyword_index: procedure = .int
 
 completion_used_top: procedure = .int
   arg wanted = .string, group_names = .string[], group_parents = .string[], group_count = .int, bare_names = .string[], bare_depths = .int[], bare_count = .int, aliases = .string[], targets = .string[], alias_count = .int
+  i = .int
   do i = 1 to group_count
     if group_parents[i] = '' & (group_names[i] = wanted | completion_alias_target(group_names[i],aliases,targets,alias_count) = wanted) then return 1
   end
@@ -1197,6 +1213,7 @@ completion_used_top: procedure = .int
 
 completion_used_nested: procedure = .int
   arg wanted = .string, parent = .string, group_names = .string[], group_parents = .string[], group_count = .int, bare_names = .string[], bare_depths = .int[], bare_parents = .string[], bare_count = .int
+  i = .int
   do i = 1 to group_count
     if group_parents[i] = parent & group_names[i] = wanted then return 1
   end
@@ -1214,6 +1231,7 @@ completion_alias_target: procedure = .string
 
 completion_help: procedure = .string
   arg pcl = .string[], kind = .string, name = .string, child = .string
+  record_kind = ''; field1 = ''; field2 = ''; text = ''
   do i = 1 to pcl[0]
     if kind = 'keyword' then do
       parse var pcl[i] record_kind '|' field1 '|' field2 '|' text

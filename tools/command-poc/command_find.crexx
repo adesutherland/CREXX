@@ -1,0 +1,96 @@
+/* cREXX License (MIT). PCL and Level-G action for FIND. */
+options levelg
+import rxfnsb
+import command_parser
+import command_find_io
+namespace command_find expose pcl execute
+
+pcl: procedure = .string[]
+  result = .string[]
+  call arrayappend result,'command|FIND'
+  call arrayappend result,'help|command|FIND|Find text in a file'
+  call arrayappend result,'position|PATTERN|1|'
+  call arrayappend result,'position|SOURCE|1|'
+  call arrayappend result,'flag|CASE'
+  call arrayappend result,'help|keyword|CASE|Match case exactly'
+  call arrayappend result,'range|LINES'
+  call arrayappend result,'help|keyword|LINES|Search the specified line range'
+  call arrayappend result,'subfield|CONTEXT'
+  call arrayappend result,'subkeyword|CONTEXT|BEFORE|0'
+  call arrayappend result,'subkeyword|CONTEXT|AFTER|0'
+  call arrayappend result,'help|keyword|CONTEXT|Include lines before or after a match'
+  call arrayappend result,'flag|COUNTONLY'
+  call arrayappend result,'help|keyword|COUNTONLY|Print only the match count'
+  call arrayappend result,'excludes|COUNTONLY|CONTEXT'
+  call arrayappend result,'keyword|LIMIT|0'
+  call arrayappend result,'integer|LIMIT'
+  call arrayappend result,'help|keyword|LIMIT|Stop after this many matches'
+  return result
+
+execute: procedure = .void
+  arg pdl = .string[]
+  limit = 0
+  if command_parser..source(pdl,'LIMIT') = 'supplied' then do
+    limit = command_parser..value(pdl,'LIMIT') as .int
+    if limit < 1 then do
+      say 'status=error'
+      say 'error=FIND: LIMIT must be positive'
+      return
+    end
+  end
+  records = .string[]
+  if command_find_io..read_file(command_parser..value(pdl,'SOURCE'), records) = 0 then return
+  first = 1
+  last = records[0] as .int
+  if command_parser..source(pdl,'LINES') = 'supplied' then do
+    bounds = command_parser..range(pdl,'LINES')
+    low = substr(bounds[1],7)
+    high = substr(bounds[3],7)
+    if datatype(low,'W') = 0 | datatype(high,'W') = 0 then do
+      say 'status=error'
+      say 'error=FIND: LINES requires integer bounds'
+      return
+    end
+    first = low as .int
+    upper_bound = high as .int
+    if first < 1 | upper_bound < first then do
+      say 'status=error'
+      say 'error=FIND: expected LINES(first:last) with 1 <= first <= last'
+      return
+    end
+    last = min(last,upper_bound)
+  end
+  before = 0
+  after = 0
+  fields = command_parser..subfields(pdl,'CONTEXT')
+  do f = 1 to fields[0]
+    parse var fields[f] kind '|' field '|' amount '|' state
+    if kind <> 'field' | state <> 'supplied' then iterate
+    if datatype(amount,'W') = 0 | amount < 0 then do
+      say 'status=error'
+      say 'error=FIND: CONTEXT requires nonnegative line counts'
+      return
+    end
+    if field = 'BEFORE' then before = amount as .int
+    if field = 'AFTER' then after = amount as .int
+  end
+  exact = command_parser..source(pdl,'CASE') = 'supplied'
+  count_only = command_parser..source(pdl,'COUNTONLY') = 'supplied'
+  pattern = command_parser..value(pdl,'PATTERN')
+  if exact = 0 then pattern = upper(pattern)
+  matches = 0
+  shown = 0
+  do i = first to last
+    line = records[i]
+    if exact = 0 then line = upper(line)
+    if pos(pattern,line) = 0 then iterate
+    matches = matches + 1
+    /* Overlapping context windows should print each line only once. */
+    if count_only = 0 then do j = max(shown+1,i-before) to min(records[0],i+after)
+      say j || ': ' || records[j]
+      shown = j
+    end
+    if matches = limit then leave
+  end
+  say 'matches=' || matches
+  return
