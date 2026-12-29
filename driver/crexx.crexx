@@ -1391,7 +1391,7 @@ if normalizedCandidate = normalizedOutput || '_linked.rxproviders' then return 1
 return 0
 
 projectKeyRoots: procedure = .binary
-arg state = .binary, roots = .string, outputBase = .string, binaryOnly = .int
+arg state = .binary, roots = .string, outputBase = .string, suffixes = .string
 rest = .string
 root = .string
 sep = .int
@@ -1418,10 +1418,11 @@ do while rest <> ''
   end
   ignored = arraysort(entries)
   do i = 1 to entries[0]
-    if binaryOnly then do
-      extension = lower(right(entries[i], 6))
-      if extension <> '.rxbin' & right(extension,5) <> '.rxas' & lower(right(entries[i],9)) <> '.rxplugin' then iterate
-    end
+    /* A progress log can grow during the build. Only import candidates
+       belong in the directory scan. Match whole suffixes, ignoring case. */
+    dot = lastpos('.', entries[i])
+    if dot = 0 then iterate
+    if pos(';' || lower(substr(entries[i],dot)) || ';', suffixes) = 0 then iterate
     candidate = root || '/' || entries[i]
     if projectOwnsCandidate(candidate, outputBase) then iterate
     hash = projectFileHash(candidate)
@@ -1451,15 +1452,22 @@ state = projectKeyText(state, output)
 state = projectKeyText(state, optimize)
 state = projectKeyText(state, sourceRoots)
 state = projectKeyText(state, binaryRoots)
-state = projectKeyRoots(state, sourceRoots, output, 0)
-state = projectKeyRoots(state, binaryRoots, output, 1)
 state = projectKeyText(state, projectFileHash(rxc))
 state = projectKeyText(state, projectFileHash(rxas))
 state = projectKeyText(state, projectFileHash(rxlink))
+/* Each primary source can also supply its own import extension. */
+sourceSuffixes = ';.crexx;.crx;.rexx;'
 do i = 1 to sources[0]
   state = projectKeyText(state, sources[i])
   state = projectKeyText(state, projectFileHash(sources[i]))
+  dot = lastpos('.', sources[i])
+  if dot > max(lastpos('/', sources[i]), lastpos('\', sources[i])) then do
+    suffix = lower(substr(sources[i],dot))
+    if pos(';' || suffix || ';', sourceSuffixes) = 0 then sourceSuffixes = sourceSuffixes || suffix || ';'
+  end
 end
+state = projectKeyRoots(state, sourceRoots, output, sourceSuffixes)
+state = projectKeyRoots(state, binaryRoots, output, ';.rxbin;.rxas;.rxplugin;')
 rest = libraryInputs
 do while rest <> ''
   sep = pos(';', rest)

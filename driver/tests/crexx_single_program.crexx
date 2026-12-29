@@ -13,9 +13,9 @@ require: procedure
   return
 
 build: procedure expose driver work
-  arg expected = .string, option = '', success = 1
+  arg expected = .string, option = '', success = 1, source_name = 'sample.crexx'
   args = .string[]
-  args[1] = '--program'; args[2] = 'sample'; args[3] = 'sample.crexx'
+  args[1] = '--program'; args[2] = 'sample'; args[3] = source_name
   args[4] = '-i'; args[5] = work
   if option \== '' then args[6] = option
   out = ''; err = ''
@@ -38,7 +38,13 @@ exercise: procedure expose work vm
   call require rxfs..isfile(dependency_file) = 0 & rxfs..isfile(stamp) = 0, 'Redundant member cache'
   original = rxhash..sha256filehex(image)
   call build 'SKIP: project current'
+  /* #760: ignore unrelated files by input type, not just a .log suffix. */
+  call require qa_common..write_text_file(work || '/progress.txt', 'done') = 0, 'Progress file'
+  call build 'SKIP: project current'
   /* Discovery changes must invalidate the product even if its source is unchanged. */
+  call require qa_common..write_text_file(work || '/extra.CrX', 'options levelb' || '0a'x) = 0, 'New source'
+  call build 'START: project member sample'
+  call require rxhash..sha256filehex(image) == original, 'Unused source changed the program'
   call require qa_common..copy_file_excl(member || 'sample.rxbin', work || '/candidate.rxbin') = 0, 'New candidate'
   call build 'START: project member sample'
   call require rxhash..sha256filehex(image) == original, 'Unused candidate changed the program'
@@ -61,6 +67,13 @@ exercise: procedure expose work vm
   call require rxfs..isfile(dependency_file) & rxfs..isfile(stamp), 'Missing RXAS member cache'
   call build 'PUBLISHED: program'
   call require rxfs..isfile(dependency_file) = 0 & rxfs..isfile(stamp) = 0, 'Stale RXAS member cache'
+
+  /* A custom primary suffix also identifies potential source imports. */
+  call require qa_common..write_text_file(work || '/custom.the', code) = 0, 'Custom source'
+  call build 'START: project member custom', '', 1, 'custom.the'
+  call build 'SKIP: project current', '', 1, 'custom.the'
+  call require qa_common..write_text_file(work || '/extra.THE', 'options levelb' || '0a'x) = 0, 'Custom candidate'
+  call build 'START: project member custom', '', 1, 'custom.the'
   return
 
 main: procedure = .int expose driver vm work
