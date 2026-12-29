@@ -37,7 +37,6 @@ main: procedure = .int expose php_lines php_indent
   end
   call emit_line 'options levelb'
   call emit_line 'import rxfnsb'
-  call emit_line 'import php_array'
   call emit_line 'import php_runtime'
   call emit_line ''
   call emit_program tree,tree.root()

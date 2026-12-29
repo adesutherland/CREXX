@@ -20,26 +20,24 @@ function compatibility slice.
 
 ## Build and run
 
-From the repository root, prepare the driver and build-plan runner in the same
-configured toolchain, then run the maintained plan:
+With the cREXX SDK's `bin` directory on `PATH`, run the graph from the repository
+root. The default runs the functions and string samples.
 
 ```sh
-cmake --build cmake-build-debug --target crexx rxbuild --parallel 4
-cmake-build-debug/bin/crexx examples/php/setup.build
+crexx examples/php/setup.graph.build
 ```
 
-Use the configured build directory and executable suffix appropriate to your
-platform. The equivalent direct invocation is
-`cmake-build-debug/bin/rxbuild examples/php/setup.build`. The `crexx` convenience
-form accepts the single `.build` filename without additional driver options.
-Plan-relative paths resolve from the repository root.
+To run all four samples, including numeric and migration, select the last
+target in the chain.
 
-The plan builds the grammar, array runtime and reader, translates the four
-scalar/function/string/numeric samples, then runs those four applications.
-Products stay under `.crexx-build/php`; translated cREXX sources stay under
-`.crexx-build/.rxbuild-generated`. The reader replaces its output on each
-conversion. Generated sources and binaries are build artifacts, not source
-assets. The array migration sample is separate from these four plan inputs.
+```sh
+rxbuild examples/php/setup.graph.build run-php-migration
+```
+
+The graph builds the grammar, array runtime and reader before translating
+the selected samples. Products go under `.crexx-build/php-graph/`.
+The reader replaces its generated sources on each conversion. The array
+migration sample is separate from the four graph inputs.
 
 The sample lines show `expected=... result=...` for inspection. Those labels
 are not runtime assertions: successful execution alone does not check the
@@ -79,7 +77,7 @@ crexx.exe examples/php/php_embedded.rxpp
 ```
 
 To convert that exported source, use it as a `COMPILE APPLICATION` input with
-the grammar/reader phases shown in `setup.build`. No `php_convert` executable
+the grammar/reader phases shown in `setup.graph.build`. No `php_convert` executable
 is supplied by this example.
 
 ## Current limits
