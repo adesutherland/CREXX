@@ -556,10 +556,18 @@ image with `rxvm.exe`. A successful run creates
 The graph language does not support generic command templates, dynamic
 dependencies, or arbitrary compiler dependency selection. Multiple outputs,
 source-discovered build groups, and bounded parallel execution of independent
-dependency waves are supported. The PHP graph sample builds and runs its four
-application RXBINs when the default target is selected. Individual
-`run-php-functions`, `run-php-string`, `run-php-numeric`, and
-`run-php-migration` targets can also be selected.
+dependency waves are supported.
+
+## PHP example
+
+The default target runs the functions and string samples. Select
+`run-php-numeric` to include the numeric sample or `run-php-migration` to
+build and run all four, in dependency order.
+
+```text
+rxbuild examples/php/setup.graph.build
+rxbuild examples/php/setup.graph.build run-php-migration
+```
 
 ## Build and test
 

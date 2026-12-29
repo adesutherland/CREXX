@@ -1,6 +1,5 @@
 /* Focused Phase 2 runtime smoke test. */
 options levelb
-import php_array
 import php_runtime
 
 items = .php_runtime..php_array()

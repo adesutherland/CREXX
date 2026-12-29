@@ -42,6 +42,17 @@ plan: procedure = .int expose crexx source
     say out || err
     return 1
   end
+  /* One observation per application distinguishes the two graph selections. */
+  if file == 'setup.graph.build' then do
+    all_four = target == 'run-php-migration'
+    if pos('addTax(100, 19) expected=119 result=119', out) = 0 | ,
+       pos('strlen(text) expected=15 result=15', out) = 0 | ,
+       (pos('round(3.6) expected=4 result=4', out) > 0) <> all_four | ,
+       (pos('order count expected=Orders: 3 result=Orders: 3', out) > 0) <> all_four then do
+      say 'PHP_PLAN_PARITY|FAIL|unexpected applications for graph target "' || target || '"'
+      return 1
+    end
+  end
   return 0
 
 main: procedure = .int expose crexx source
@@ -56,9 +67,10 @@ main: procedure = .int expose crexx source
     end
   end
   if crexx == '' | source == '' then return 2
-  ordinary = .string[]; graph = .string[]
+  ordinary = .string[]; graph = .string[]; defaults = .string[]
+  if plan('setup.graph.build', defaults) <> 0 then return 1
   if plan('setup.build', ordinary) <> 0 then return 1
-  if plan('setup.graph.build', graph, 'run_php_migration') <> 0 then return 1
+  if plan('setup.graph.build', graph, 'run-php-migration') <> 0 then return 1
   same = ordinary[0] = graph[0]
   do i = 1 to min(ordinary[0], graph[0])
     if ordinary[i] \== graph[i] then same = 0
