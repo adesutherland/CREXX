@@ -267,6 +267,11 @@ Contract changes invalidate those consumers too. Discovery and namespace-header
 changes are conservative: adding/removing a candidate, changing a previously
 excluded source's namespace, or changing root precedence can invalidate more
 members. Binary candidates are fingerprinted even if not ultimately loaded.
+In source directories the driver checks `.crexx`, `.crx`, `.rexx` and any
+other suffix used by an explicit project source, ignoring case. It also
+checks every explicitly named input directly.
+You can redirect progress to a file such as `build.log` beside the source
+without invalidating the build.
 This is safe reuse based on compiler inputs, not a promise of the smallest
 possible semantic dependency graph.
 

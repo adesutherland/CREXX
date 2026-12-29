@@ -168,6 +168,20 @@ hidden:
     return()
 endif()
 
+# #760 requires a real stdout file descriptor during compilation. Exercise
+# the same clean build with progress beside the source and in its parent.
+file(COPY "${SOURCE_ROOT}/explicit_header.crexx" DESTINATION "${WORK_ROOT}/logs")
+execute_process(COMMAND "${CREXX}" --program inside explicit_header.crexx
+        WORKING_DIRECTORY "${WORK_ROOT}/logs" OUTPUT_FILE "${WORK_ROOT}/logs/build.log"
+        COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CREXX}" --program outside explicit_header.crexx
+        WORKING_DIRECTORY "${WORK_ROOT}/logs" OUTPUT_FILE "${WORK_ROOT}/build.log"
+        COMMAND_ERROR_IS_FATAL ANY)
+run_checked("local log program" "${RXVME}" "${WORK_ROOT}/logs/inside.rxbin")
+require_text("local log program" "${last_output}" "EXPLICIT")
+run_checked("parent log program" "${RXVME}" "${WORK_ROOT}/logs/outside.rxbin")
+require_text("parent log program" "${last_output}" "EXPLICIT")
+
 set(alpha "${WORK_ROOT}/source/projectalpha.crexx")
 set(beta "${WORK_ROOT}/source/projectbeta.crexx")
 set(provider "${WORK_ROOT}/source/autoloaddep.crexx")
