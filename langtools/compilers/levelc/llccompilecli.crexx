@@ -2,6 +2,7 @@
 options levelb
 namespace llccompilecli expose run
 import rxfnsb
+import rxfs
 import llccompiler
 import llcbindings
 import llcdiagnostics
@@ -9,14 +10,15 @@ import lltypedimports
 import llfileoutput
 run: procedure = .int
   arg argv = .string[]
-  artifacts = ''; output = ''; sourcefile = ''; i = 1; optimise = 1
+  artifacts = ''; output = ''; sourcefile = ''; exedir = ''
+  i = 1; optimise = 1; noexe = 0
   providers = .llcbindings..binding[]; routine_export = ''; host_export = ''
   do while i <= argv[0]
     option = argv[i]
     if option == '-i' | option == '-o' then do
       if hasoperand(reference argv,i + 1) = 0 then do; call usage('missing value for ' || option); return 2; end
       i = i + 1
-      if option == '-i' then artifacts = argv[i]
+      if option == '-i' then artifacts = llcbindings..append_roots(artifacts,argv[i])
       else output = argv[i]
     end
     else if option == '--provider' | option == '--native' | option == '--executable' then do
@@ -34,11 +36,20 @@ run: procedure = .int
       else routine_export = argv[i]
     end
     else if option == '-n' then optimise = 0
-    else if option == '-x' | option == '--no-exe-import' then nop
+    else if option == '--no-exe-import' then noexe = 1
+    else if option == '-x' then nop
     else if left(option,1) = '-' then do; call usage('unknown option ' || option); return 2; end
     else if sourcefile <> '' then do; call usage('unexpected extra source ' || option); return 2; end
     else sourcefile = option
     i = i + 1
+  end
+  if \noexe then do
+    do
+      exedir = rxfs..loadpath()
+    on signal
+      exedir = ''
+    end
+    if exedir \== '' then artifacts = llcbindings..append_roots(artifacts,exedir)
   end
   if sourcefile = '' | output = '' | artifacts = '' then do
     call usage(); return 2
@@ -73,5 +84,5 @@ hasoperand: procedure = .int
 usage: procedure = .void
   arg reason = ''
   if reason <> '' then say 'LL_COMPILER_OPTIONS: ' || reason
-  say 'Usage: llrxc-c [-n] -i runtime-images -o output.rxas [--provider artifact callable] [--native artifact callable] [--executable alias path] [--routine export | --host export] source.crexx'
+  say 'Usage: llrxc-c [-n] [--no-exe-import] [-i dir1[;dir2...]] -o output.rxas [--provider artifact callable] [--native artifact callable] [--executable alias path] [--routine export | --host export] source.crexx'
   return
