@@ -166,10 +166,10 @@
         result = alternative(); ok = expect(')')
       end
       when '!' then do
-        child = term(); result = addnode(8,child,0,'negative lookahead',_line[at])
+        negative_child = term(); result = addnode(8,negative_child,0,'negative lookahead',_line[at])
       end
       when '&' then do
-        child = term(); result = addnode(9,child,0,'positive lookahead',_line[at])
+        positive_child = term(); result = addnode(9,positive_child,0,'positive lookahead',_line[at])
       end
       when 'string' then result = literal(_text[at] as .binary,_line[at])
       when 'codepoint' then do
