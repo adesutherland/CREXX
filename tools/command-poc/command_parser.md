@@ -248,13 +248,15 @@ statistics routine.
 
 ## Build and run
 
-From the repository root, run the Steps graph:
+From the repository root, put the SDK's `bin` directory on `PATH` and run the Steps graph.
 
 ```powershell
-& .\cmake-build-release\bin\rxbuild.exe tools\command-poc\command-poc.graph.build --verbose
+rxbuild tools/command-poc/command-poc.graph.build
 ```
 
-The default target builds the grammar, parser, command modules and demo, then runs the examples. The demo reports syntax, operand and validation errors without prompting for corrections.
+The default target links the grammar, parser, command modules and demo into
+one program and runs the fixed examples. See the [direct build and expected
+results](README.md#build-and-run) for the module list and validation cases.
 
 ## Shared PDL access
 

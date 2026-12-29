@@ -37,7 +37,8 @@ STATS: SOURCE(required)
 
 The implementation is split into `command_scan.crexx`, `command_copy.crexx`,
 `command_archive.crexx`, `command_alloc.crexx`, `command_bind.crexx`,
-`command_trap_add.crexx`, `command_trap_show.crexx` and `command_find.crexx`.
+`command_trap_add.crexx`, `command_trap_show.crexx`, `command_report.crexx`,
+`command_find.crexx` and `command_stats.crexx`.
 `command_find_io.crexx` owns the Level-B text-file read used by FIND and STATS. Each
 command exposes `pcl()` and `execute(pdl)`. The dispatcher has one routing
 entry for each module.
@@ -226,8 +227,7 @@ keyword or malformed parentheses is rejected before the action routine.
 
 ## Common execution entry point
 
-The demo exposes `execute(commandLine)`. The caller supplies only the complete
-command line:
+The demo calls its internal `execute(commandLine)` routine for each example.
 
 ```rexx
 call execute 'TRAP ADD failure MODE=SIGNAL'
@@ -250,10 +250,10 @@ keyword and nested-field suggestions are derived directly from the selected
 PCL. A quoted or otherwise open value produces no suggestions.
 
 ```rexx
-suggestions = complete('FIND "connection refused" server.log CO')
+suggestions = complete('FIND "connection refused" server.txt CO')
 /* suggestion|CO|CONTEXT(|... */
 
-suggestions = complete('FIND "connection refused" server.log CONTEXT(BEFORE(2),')
+suggestions = complete('FIND "connection refused" server.txt CONTEXT(BEFORE(2),')
 /* suggestion||AFTER(|... */
 ```
 
@@ -262,95 +262,92 @@ The demo covers command prefixes, `TRAP` subcommands, aliases, nested
 values. Adding a keyword to a command PCL automatically makes it available to
 both HELP and completion.
 
-The demo's command table consists of three parts for each command: its PCL,
-its execution routine, and one routing entry in `execute`. Adding a command
-does not change the common parse-and-dispatch sequence. The routines only print
-their action in this POC; checks such as input-file existence belong there in a
-real application.
+## Build and run
 
-## Build
-
-From the repository root:
-
-```powershell
-& .\cmake-build-release\bin\crexx.exe --program .crexx-build\command-poc `
-  tools\command-poc\command_demo.crexx `
-  tools\command-poc\command.levell
-```
-
-The same build is available through the preferred Steps graph format:
-
-```powershell
-& .\cmake-build-release\bin\rxbuild.exe `
-  tools\command-poc\command-poc.graph.build --verbose
-```
-
-The default target builds the grammar, shared parser module, all command
-modules and the demo program, then exercises the common `execute` entry point
-for `SCAN`, `COPY`, `ARCHIVE`, `ALLOC`, `BIND`, both `TRAP` subcommands, an
-incomplete `COPY`, and an unknown command.
-
-## Examples
-
-`SCAN` has one required positional operand and one optional positional operand.
-`COPY` has two required positional operands. `ARCHIVE` is the key acceptance
-test: it works solely because the demo supplies a new PCL; the shared parser
-is unchanged.
-
-```powershell
-& .\cmake-build-release\bin\rxvme.exe .crexx-build\command-poc.rxbin -a `
-  'SCAN "input.txt" FORMAT=TEXT START=10'
-```
-
-Expected PDL:
+From the repository root with the SDK's `bin` directory on `PATH`, run the
+Steps graph. It builds one program and runs a **fixed demonstration**.
+The demo reads `tools/command-poc/server.txt` relative to the repository root.
+It does not take a command line to select a single example.
 
 ```text
-status=ok
+rxbuild tools/command-poc/command-poc.graph.build
+```
+
+For a direct build, link the grammar, parser and every command module
+together. The following commands use a POSIX shell.
+
+```sh
+mkdir -p .crexx-build
+crexx --program .crexx-build/command-poc.rxbin \
+  tools/command-poc/command_demo.crexx tools/command-poc/command.levell \
+  tools/command-poc/command_parser.crexx tools/command-poc/command_scan.crexx \
+  tools/command-poc/command_copy.crexx tools/command-poc/command_archive.crexx \
+  tools/command-poc/command_alloc.crexx tools/command-poc/command_bind.crexx \
+  tools/command-poc/command_trap_add.crexx tools/command-poc/command_trap_show.crexx \
+  tools/command-poc/command_report.crexx tools/command-poc/command_find_io.crexx \
+  tools/command-poc/command_find.crexx tools/command-poc/command_stats.crexx --jobs 4
+rxvme .crexx-build/command-poc.rxbin
+```
+
+When editing `command_parser.crexx`, keep the namespace immediately after
+the imports. The current Level G source scanner checks only the first eight
+lines after removing block comments. An extra blank line here can make
+consumers report `missing namespace command_parser`.
+
+## Expected results
+
+The first SCAN defaults both FORMAT and START.
+
+```text
+SCAN input
+parse_status=ok
 command=SCAN
-operand|source|input.txt|supplied
+operand|source|input|supplied
 operand|pattern|*|defaulted
 keyword|FORMAT|TEXT|defaulted
 keyword|START|0|defaulted
 keyword|LENGTH||absent
+ACTION: SCAN
 ```
 
-`COPY` has two required positional operands and different keywords:
-
-```powershell
-& .\cmake-build-release\bin\rxvme.exe .crexx-build\command-poc.rxbin -a `
-  'COPY "source.txt" "target.txt" REPLACE=YES'
-```
-
-Expected PDL:
+The next example, `SCAN input FORMAT=TEXT`, prints
+`keyword|FORMAT|TEXT|supplied`. START still defaults to 0. The complete
+COPY dispatches its action.
 
 ```text
-status=ok
+COPY source target REPLACE=YES
+parse_status=ok
 command=COPY
-operand|source|source.txt|supplied
-operand|target|target.txt|supplied
+operand|source|source|supplied
+operand|target|target|supplied
 keyword|REPLACE|YES|supplied
 keyword|MODE||absent
+ACTION: COPY
 ```
 
-Missing required operands are rejected by Level G:
+Later the demo deliberately omits the target. There should be no COPY
+action for this case.
 
-```powershell
-& .\cmake-build-release\bin\rxvme.exe .crexx-build\command-poc.rxbin -a `
-  'COPY "source.txt"'
+```text
+COPY source
+status=error
+error=missing required operand target for COPY
 ```
 
-This reports `PCL_ERROR: missing required operand target for COPY`. Unknown or
-duplicate keywords and excess positional operands are also rejected.
+FIND should match lines 2 and 5, or just line 5 with CASE and LINES(2:5).
+COUNTONLY prints `matches=2` and LIMIT(1) reduces that to `matches=1`.
+STATS should report `lines=6`, `blank_lines=1` and `longest_line=18`.
+Both file commands also exercise a missing file. The demo continues after
+these deliberate errors and ends with the completion examples.
 
 ## Shared PDL access
 
-Command modules access the PDL through `command_parser..get()`,
-`command_parser..list()`, `command_parser..range()` and
-`command_parser..subfields()`. They do not parse the internal `|`-delimited
-records themselves. `command_alloc` uses `get()` for its DSN/FILE semantic
-check; the other accessors expose list items, range endpoints and nested
-subfield values to future command logic.
-The command show-and-tell includes `REPORT`, a compound example using a
+Command modules use `command_parser..value()` and `command_parser..source()`
+for individual values and their origins. ALLOC uses `get()` for its DSN/FILE
+check. FIND reads line bounds with `range()` and context counts with
+`subfields()`. REPORT also uses `list()` to read column names.
+
+The demo includes `REPORT`, a compound example using a
 required positional source, FORMAT alias/abbreviation, list and range
 operands, a nested FILTER subfield, REPORTID validation and the shared
 `REQUIRES` validator.  Run the Steps graph to see successful and rejected

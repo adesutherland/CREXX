@@ -1,0 +1,16 @@
+/* cREXX License (MIT). Shared text input for the FIND and STATS examples. */
+options levelb
+import rxfnsb
+namespace command_find_io expose read_file
+
+/* A failed read must not look like a successful read of an empty file. */
+read_file: procedure = .int
+  arg path = .string, expose records = .string[]
+  do
+    records = readlines(path)
+  on signal error
+    say 'status=error'
+    say 'error=cannot read ' || path
+    return 0
+  end
+  return 1
