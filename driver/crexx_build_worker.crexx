@@ -106,7 +106,8 @@ write_stamp: procedure = .int
   end
   return 0
 
-/** The check and compile must receive the same resolver and compiler options. */
+/** The check and compile must receive the same resolver and compiler options.
+ * An empty member key requests a compile with only whole-product reuse. */
 compile_argv: procedure = .string[]
   arg request = .channelvalue, check = .int
   source = request.field("source").as_string()
@@ -138,9 +139,11 @@ compile_argv: procedure = .string[]
     call arrayappend compile, "--diagnostic-locale"
     call arrayappend compile, diagnostic_locale
   end
-  if check then call arrayappend compile, "--check-project-dependencies"
-  else call arrayappend compile, "--project-dependencies"
-  call arrayappend compile, request.field("workDir").as_string() || "/dependencies.snapshot"
+  if check | request.field("key").as_string() <> "" then do
+    if check then call arrayappend compile, "--check-project-dependencies"
+    else call arrayappend compile, "--project-dependencies"
+    call arrayappend compile, request.field("workDir").as_string() || "/dependencies.snapshot"
+  end
   call arrayappend compile, "-o"
   call arrayappend compile, output_base
   call arrayappend compile, source
@@ -199,7 +202,9 @@ compilework: class implements .taskwork
       say "FAILED: missing assembled project output" output
       return .channelvalue.integer_value(1)
     end
-    if write_stamp(work_dir || "/action.sha256", key) <> 0 then return .channelvalue.integer_value(1)
+    if key <> "" then do
+      if write_stamp(work_dir || "/action.sha256", key) <> 0 then return .channelvalue.integer_value(1)
+    end
     say "BUILT: project member" stem
     return .channelvalue.integer_value(0)
 

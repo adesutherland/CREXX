@@ -70,6 +70,7 @@ crexx_qa_driver(compiler/tests/levelc_bif_reference_audit.crexx USES contract_fi
 crexx_qa_driver(compiler/tests/levelc_calls.crexx USES contract_fixture)
 crexx_qa_driver(compiler/tests/source_data_contract.crexx USES contract_fixture)
 crexx_qa_driver(driver/tests/crexx_driver_output_lock.crexx LEVEL_G)
+crexx_qa_driver(driver/tests/crexx_single_program.crexx USES qa_workspace qa_plan)
 crexx_qa_driver(interpreter/tests/jit_aot_fixtures.crexx)
 crexx_qa_driver(interpreter/tests/test_rxlean_graceful_caps.crexx USES jit_aot_fixtures)
 crexx_qa_driver(interpreter/tests/test_rxvm_copy_cow_and_bytecopy.crexx USES jit_aot_fixtures)

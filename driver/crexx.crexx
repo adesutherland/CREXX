@@ -1978,16 +1978,21 @@ if \forceRebuild & \importRxas & projectActionCurrent(finalOutput, finalStamp, p
   return 0
 end
 
+/* A one-source program has no other members to reuse. On a product miss
+ * compile it afresh. RXAS selection also depends on timestamps, so it
+ * still needs the compiler's check even when the content key matches. */
+reuseMembers = mode \== 'program' | sources[0] <> 1 | importRxas
 requests = .channelvalue[]
 do i = 1 to resolvedSources[0]
   if grammars[i] then iterate
   memberDir = memberRoot || '/' || stems[i]
   memberOutput = memberDir || '/' || stems[i] || '.rxbin'
   memberStamp = memberDir || '/action.sha256'
-  memberKey = projectMemberKey(compileKey, resolvedSources[i])
+  memberKey = ''
+  if reuseMembers then memberKey = projectMemberKey(compileKey, resolvedSources[i])
   request = projectCompileRequest(resolvedSources[i], stems[i], memberDir, sourceRoots, binaryRoots, rxc, rxas, memberKey, optimize, importRxas, diagnostics, diagnosticLocale)
   memberCurrent = 0
-  if \forceRebuild & projectActionCurrent(memberOutput, memberStamp, memberKey) then
+  if reuseMembers & \forceRebuild & projectActionCurrent(memberOutput, memberStamp, memberKey) then
     memberCurrent = crexx_build_worker..dependencies_current(request)
   if memberCurrent then
     say 'SKIP: project member current' stems[i]

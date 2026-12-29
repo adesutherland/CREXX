@@ -302,6 +302,12 @@ set_tests_properties(crexx_driver_compile_progress PROPERTIES
         LABELS "driver;regression;diagnostics;cri-18"
         RESOURCE_LOCK ${CREXX_BIN_TEST_RESOURCE_LOCK}
         TIMEOUT 0)
+crexx_add_driver_test(crexx_single_program crexx_single_program
+        "$<TARGET_FILE:crexx>" "$<TARGET_FILE:rxvme>")
+set_tests_properties(crexx_single_program PROPERTIES
+        LABELS "driver;build;incremental;regression"
+        CREXX_PREP_TARGETS "crexx;rxc;rxas;rxlink;rxvme;rxfnsl"
+        RESOURCE_LOCK ${CREXX_BIN_TEST_RESOURCE_LOCK})
 add_test(NAME crexx_project_build_contract
          COMMAND ${CMAKE_COMMAND}
                  -DCREXX=$<TARGET_FILE:crexx>
