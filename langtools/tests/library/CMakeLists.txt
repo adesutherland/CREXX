@@ -126,9 +126,8 @@ endif()
 # Read the already-built SDK RXAS; diagnostic noopt SDK builds intentionally
 # disable the inline resize shape checked here.
 if(NOT CREXX_LEVEL_L_NOOPT)
-  crexx_developer_test_runtime()
-  add_test(NAME levell_ir_flow_rxas COMMAND "${CREXX_NODE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../check-ir-flow-rxas.cjs"
+
+  crexx_add_driver_test(levell_ir_flow_rxas check_ir_flow_rxas
     "${CMAKE_BINARY_DIR}/lib/rxfnsl/rexx/llirservices.rxas")
   set_tests_properties(levell_ir_flow_rxas PROPERTIES
     PASS_REGULAR_EXPRESSION "IR_FLOW_RXAS[|]PASS" TIMEOUT 0
@@ -137,9 +136,8 @@ if(NOT CREXX_LEVEL_L_NOOPT)
 endif()
 
 # Inspect the built readers through their nested metadata/expected-token path.
-crexx_developer_test_runtime()
-add_test(NAME levell_borrowed_rxas COMMAND "${CREXX_NODE}"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../check-borrowed-rxas.cjs"
+
+crexx_add_driver_test(levell_borrowed_rxas check_borrowed_rxas
   "${CMAKE_BINARY_DIR}/lib/rxfnsl/rexx")
 set_tests_properties(levell_borrowed_rxas PROPERTIES
   PASS_REGULAR_EXPRESSION "BORROWED_RXAS[|]PASS" TIMEOUT 0
@@ -203,8 +201,7 @@ foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llrx
   add_dependencies(testrxfnsl ${_name})
   if(TARGET rxbvm)
     if(_test STREQUAL "llrxgraph")
-      add_test(NAME ${_name}_rxbvm COMMAND "${CREXX_NODE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/check-llrxgraph.cjs"
+      crexx_add_driver_test(${_name}_rxbvm check_llrxgraph
         $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
         "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin"
         "${CMAKE_CURRENT_SOURCE_DIR}/semantic_graph.rxas"

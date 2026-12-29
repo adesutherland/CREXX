@@ -588,9 +588,8 @@ foreach(_mode opt noopt)
 endforeach()
 crexx_schedule_directory_qa_tier_finalization()
 
-crexx_developer_test_runtime()
-add_test(NAME rxlang_tinyexpr_binary_surface_smoke
-  COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/check-tinyexpr.cjs"
+
+crexx_add_driver_test(rxlang_tinyexpr_binary_surface_smoke check_tinyexpr
     $<TARGET_FILE:rxdas> "${CMAKE_BINARY_DIR}/langtools/examples/tinyexpr.rxbin")
 set_tests_properties(rxlang_tinyexpr_binary_surface_smoke PROPERTIES
   PASS_REGULAR_EXPRESSION "TINYEXPR_BINARY_SURFACE[|]PASS" TIMEOUT 0 LABELS "level-l;smoke")
@@ -600,8 +599,7 @@ set(_layout_arguments)
 if(CREXX_BUILD_RESEARCH_COMPILERS)
   list(APPEND _layout_arguments --research-compilers)
 endif()
-add_test(NAME levell_repository_layout COMMAND "${CREXX_NODE}"
-  "${CMAKE_CURRENT_SOURCE_DIR}/check-layout.cjs" ${_layout_arguments})
+crexx_add_driver_test(levell_repository_layout check_layout ${_layout_arguments})
 set_tests_properties(levell_repository_layout PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_LAYOUT[|]PASS" TIMEOUT 0 LABELS "level-l;essential")
 
 add_test(NAME levell_product_inventory COMMAND ${CMAKE_COMMAND}
@@ -610,7 +608,7 @@ add_test(NAME levell_product_inventory COMMAND ${CMAKE_COMMAND}
 set_tests_properties(levell_product_inventory PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS" TIMEOUT 0 LABELS "level-l;essential")
 crexx_register_test_prep_targets(TESTS levell_product_inventory
   TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
-    rxlang rxlanglib rxlink rxas rxdas crexx-contract llrxastext llfileoutput llbinmeta)
+    rxlang rxlanglib rxlink rxas rxdas crexx-contract llrxastext llfileoutput llbinmeta llcoredecl)
 
 # Inspect the products configured for this build, including their exact private imports.
 add_test(NAME levell_package_closures COMMAND ${CMAKE_COMMAND}
@@ -631,7 +629,7 @@ crexx_register_test_prep_targets(TESTS levell_package_closures
     rxfnsl_rxas_members rxfnsl_rxas_imports
     rxfnsl_assemble_members rxfnsl_assemble_imports
     rxfnsl_execute_members rxfnsl_execute_imports
-    levell_base_imports llrxastext_imports llfileoutput_imports llbinmeta_imports
+    levell_base_imports llrxastext_imports llfileoutput_imports llbinmeta_imports llcoredecl_imports
     llrxlink_imports crexx-import-image)
 
 if(TARGET rxbvm)
@@ -743,8 +741,7 @@ set(_lexical_cli_build_args --generator "${CMAKE_GENERATOR}")
 if(NOT "${CMAKE_MAKE_PROGRAM}" STREQUAL "")
   list(APPEND _lexical_cli_build_args --make-program "${CMAKE_MAKE_PROGRAM}")
 endif()
-add_test(NAME rxlang_lexical_reuse_cli COMMAND "${CREXX_NODE}"
-  "${CMAKE_CURRENT_SOURCE_DIR}/check-lexical-reuse.cjs" --bin "${CMAKE_BINARY_DIR}/bin"
+crexx_add_driver_test(rxlang_lexical_reuse_cli check_lexical_reuse --bin "${CMAKE_BINARY_DIR}/bin"
   --cmake "${CMAKE_COMMAND}" --service-rxas "${_reuse}/llgenerate.rxas" ${_lexical_cli_build_args})
 set_tests_properties(rxlang_lexical_reuse_cli PROPERTIES
   PASS_REGULAR_EXPRESSION "LEXICAL_REUSE_CLI[|]commands=.*[|]failures=0" RUN_SERIAL TRUE TIMEOUT 0 LABELS "level-l;essential")

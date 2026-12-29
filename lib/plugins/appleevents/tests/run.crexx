@@ -1,0 +1,182 @@
+/* Pure-Rexx Apple Events test runner (replaces run.sh per Repository Scripting Rule).
+ * Supports AE_NATIVE=0 (rxvm), AE_NATIVE=1 (rxcpack), and AE_NATIVE=2 (rxforge). */
+options levelb
+import rxfnsb
+import _rxsysb
+import rxfs
+
+ensure_dir: procedure = .int
+  arg path = .string
+  if path == '' then return 1
+  if rxfs..isdir(path) = 1 then return 0
+  slash = lastpos('/', path)
+  if slash > 1 then do
+    if ensure_dir(left(path, slash - 1)) <> 0 then return 1
+  end
+  if rxfs..isdir(path) = 1 then return 0
+  return rxfs..mkdir(path)
+
+needs_rxfs: procedure = .int
+  arg req_file = .string
+  if rxfs..isfile(req_file) <> 1 then return 0
+  raw = readbinary(req_file) as .string
+  text = changestr('0d0a'x, raw, '0a'x)
+  line = .string
+  do while text \== ''
+    nl = pos('0a'x, text)
+    if nl > 0 then do
+      line = left(text, nl - 1)
+      text = substr(text, nl + 1)
+    end
+    else do
+      line = text
+      text = ''
+    end
+    if word(line, 1) == 'required' & word(line, 2) == 'rxfs' then return 1
+  end
+  return 0
+
+run_checked: procedure = .int
+  arg exe = .string, argv = .string[], cwd = .string
+  rc = processrun(exe, argv, .addressredirect.none(), .addressredirect.none(), .addressredirect.none(), cwd)
+  return rc
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 1 then do
+    say 'usage: run.crexx <source.crexx> [program-args...]'
+    return 2
+  end
+
+  src = rxfs..abspath(argv[1])
+  tools = getenv('AE_TOOLS')
+  lib = getenv('AE_LIB')
+  work = getenv('AE_WORK')
+  providers = getenv('AE_PROVIDERS')
+  native_mode = getenv('AE_NATIVE')
+  cc = getenv('AE_CC')
+
+  if tools == '' then do
+    say 'AE_TOOLS must name the cREXX bin directory'
+    return 2
+  end
+  tools = rxfs..abspath(tools)
+  if lib == '' then lib = tools
+  else lib = rxfs..abspath(lib)
+  if work == '' then work = rxfs..abspath('./ae-work')
+  else work = rxfs..abspath(work)
+  if providers == '' then providers = lib || '/providers;' || tools || '/providers'
+  if native_mode == '' then native_mode = '0'
+  if cc == '' then cc = 'clang'
+
+  if ensure_dir(work) <> 0 then do
+    say 'cannot create work directory: ' || work
+    return 1
+  end
+
+  extra = .string[]
+  i = .int
+  do i = 2 to argv[0]
+    call arrayappend extra, argv[i]
+  end
+
+  /* 1. Compile source.crexx -> main.rxas */
+  c_args = .string[]
+  call arrayappend c_args, '-i'
+  call arrayappend c_args, lib || ';' || tools
+  call arrayappend c_args, '-o'
+  call arrayappend c_args, 'main'
+  call arrayappend c_args, src
+  rc = run_checked(tools || '/rxc', c_args, work)
+  if rc <> 0 then return rc
+
+  /* 2. Assemble main.rxas -> main.rxbin */
+  a_args = .string[]
+  call arrayappend a_args, '-o'
+  call arrayappend a_args, 'main'
+  call arrayappend a_args, 'main'
+  rc = run_checked(tools || '/rxas', a_args, work)
+  if rc <> 0 then return rc
+
+  /* 3. Link main + rxappleevents_address + library + classlib -> linked.rxbin */
+  l_args = .string[]
+  call arrayappend l_args, '-p'
+  call arrayappend l_args, 'requirements'
+  call arrayappend l_args, '-o'
+  call arrayappend l_args, 'linked'
+  call arrayappend l_args, 'main'
+  call arrayappend l_args, lib || '/rxappleevents_address'
+  call arrayappend l_args, tools || '/library'
+  call arrayappend l_args, tools || '/classlib'
+  rc = run_checked(tools || '/rxlink', l_args, work)
+  if rc <> 0 then return rc
+
+  if native_mode == '1' then do
+    p_args = .string[]; p_args[1] = 'linked'
+    rc = run_checked(tools || '/rxcpack', p_args, work)
+    if rc <> 0 then return rc
+
+    cc_args = .string[]
+    call arrayappend cc_args, 'linked.c'
+    call arrayappend cc_args, '-o'
+    call arrayappend cc_args, 'program'
+    call arrayappend cc_args, '-L' || tools
+    call arrayappend cc_args, '-lrxvml'
+    call arrayappend cc_args, '-lrxpashim'
+    call arrayappend cc_args, '-lrxvmplugin'
+    call arrayappend cc_args, '-lrxvmref'
+    call arrayappend cc_args, '-lrxvmmemory'
+    call arrayappend cc_args, '-lrxbin'
+    call arrayappend cc_args, '-lplatform'
+    call arrayappend cc_args, tools || '/rxvm_mc_decimal_manual.a'
+    call arrayappend cc_args, '-ldecnumber'
+    call arrayappend cc_args, '-lavl_tree'
+    call arrayappend cc_args, '-lrxpa'
+    call arrayappend cc_args, '-framework'
+    call arrayappend cc_args, 'Network'
+    call arrayappend cc_args, '-framework'
+    call arrayappend cc_args, 'Security'
+    call arrayappend cc_args, '-framework'
+    call arrayappend cc_args, 'CoreFoundation'
+    call arrayappend cc_args, '-framework'
+    call arrayappend cc_args, 'Foundation'
+    call arrayappend cc_args, '-framework'
+    call arrayappend cc_args, 'AppKit'
+    call arrayappend cc_args, '-Wl,-force_load,' || lib || '/providers/rxappleevents.a'
+    if needs_rxfs(work || '/requirements') = 1 then do
+      call arrayappend cc_args, '-Wl,-force_load,' || tools || '/providers/rxfs.a'
+    end
+    rc = run_checked(cc, cc_args, work)
+    if rc <> 0 then return rc
+    return run_checked(work || '/program', extra, work)
+  end
+
+  if native_mode == '2' then do
+    /* rxforge must discover -framework Foundation -framework AppKit automatically
+     * from providers/rxappleevents.native.json without manual framework flags. */
+    f_args = .string[]
+    call arrayappend f_args, '-O2'
+    call arrayappend f_args, '--no-stdlib'
+    call arrayappend f_args, '-l'
+    call arrayappend f_args, lib || ';' || tools
+    call arrayappend f_args, '--provider-path'
+    call arrayappend f_args, providers
+    call arrayappend f_args, '-o'
+    call arrayappend f_args, 'program_forged'
+    call arrayappend f_args, 'linked.rxbin'
+    rc = run_checked(tools || '/rxforge', f_args, work)
+    if rc <> 0 then return rc
+    return run_checked(work || '/program_forged', extra, work)
+  end
+
+  v_args = .string[]
+  call arrayappend v_args, '--provider-path'
+  call arrayappend v_args, providers
+  call arrayappend v_args, 'linked'
+  if extra[0] > 0 then do
+    call arrayappend v_args, '-a'
+    do i = 1 to extra[0]
+      call arrayappend v_args, extra[i]
+    end
+  end
+  return run_checked(tools || '/rxvm', v_args, work)

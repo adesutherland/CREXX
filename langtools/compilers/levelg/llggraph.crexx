@@ -1,0 +1,1655 @@
+/* cREXX License (MIT). Decoupled Level G LLIR v2 builder and semantic passes.
+ * Holds zero RXAS selector or assembler dependency so both llgemit (AOT RXAS)
+ * and llgdynamic (rxc-g --run over llirexecute) share one validated IR unit. */
+options levelb
+namespace llggraph expose unit signal_code signal_name
+import rxfnsb
+import llcoredecl
+import llgfront
+import lllimits
+import llir
+import llirservices
+import llirinline
+import llscalar
+
+/** Map RXVM signal ID 1..31 to its canonical signal name. */
+signal_name: procedure = .string
+  arg code = .int
+  return llcoredecl..signal_name(code)
+
+/** Map an uppercase RXVM signal name to its numeric code (0 if unknown). */
+signal_code: procedure = .int
+  arg name = .string
+  return llcoredecl..signal_code(name)
+
+/** Validated Level G LLIR v2 translation unit with immutable extension site
+ * metadata for downstream AOT selection (llgemit) or IR execution (llgdynamic). */
+unit: class
+  _source = .binary
+  _filename = .string
+  _modname = .string
+  _optimise = .int
+  _maxwork = .int
+  _maxbytes = .int
+  _registers = .int
+  _work = .int
+  _bytes = .int
+  _error = .string
+  _offset = .int
+  _start = .int
+  _end = .int
+  _globals = .int
+  _registermeta = .string
+  _defaultstandard = .int
+  _usestrace = .int
+  _traceglobals = .int[]
+  _sigtrap_syms = .string[]
+  _sigtrap_thunks = .string[]
+  _meta = .string
+  _schema = .llir..schema
+  _family = .llir..family
+  _types = .object[]
+  _signatures = .stem
+  _ops = .object[]
+  _targets = .stem
+  _result = .string[]
+  _expose = .string[]
+  _fname = .string[]
+  _fidentity = .string[]
+  _fwireresult = .string[]
+  _fsignature = .string[]
+  _fkind = .string[]
+  _fistask = .int[]
+  _digits = .int[]
+  _fuzz = .int[]
+  _notation = .int[]
+  _casing = .int[]
+  _standard = .int[]
+  _base = .int[]
+  _arity = .int[]
+  _formtype = .string[]
+  _alias = .int[]
+  _optional = .int[]
+  _presence = .int[]
+  _binding = .int[]
+  _retain = .int[]
+  _numeric = .int[]
+  _cost = .int[]
+  _fn = .int
+  _owner = .int[]
+  _slot = .string[]
+  _borrow = .int[]
+  _roshare = .int[]
+  _pinned = .int[]
+  _linked = .int[]
+  _block = .int
+  _labels = .int
+  _order = .int[]
+  _parent = .int[]
+  _live = .int
+  _blockid = .int[]
+  _rows = .int
+  _form = .string[]
+  _type = .string[]
+  _verb = .string[]
+  _sform = .string[]
+  _smnemonic = .string[]
+  _sfirst = .int[]
+  _scount = .int[]
+  _spart = .string[]
+  _localcall = .int[]
+  _cloned = .int[]
+  _in = .int[]
+  _inputs = .int[]
+  _arg = .int[]
+  _index = .int[]
+  _yes = .int[]
+  _no = .int[]
+  _where = .int[]
+  _first = .int[]
+  _last = .int[]
+  _spill = .int[]
+  _spec = .int[]
+  _actual = .int[]
+  _count = .int[]
+  _actualslot = .int[]
+  _call = .int[]
+  _callid = .int[]
+  _incoming = .int[]
+  _prior = .int[]
+  _outgoing = .int[]
+  _module = .llir..module
+  _ready = .int
+  _dyn_ready = .int
+  _dyn_schema = .llir..schema
+  _dyn_family = .llir..family
+  _dyn_types = .object[]
+  _dyn_sigs = .stem
+  _dyn_ops = .object[]
+  _dyn_opname = .string[]
+  _dyn_opcall = .int[]
+  _dyn_opexit = .int[]
+  _dyn_opin = .int[]
+  _dyn_opout = .int[]
+  _dyn_form = .string[]
+  _dyn_cat = .int[]
+  _dyn_index = .int[]
+  _dyn_prot = .int[]
+  _dyn_port = .int[]
+  _dyn_cmop = .int[]
+  _dyn_cmformal = .int[]
+  _dyn_cmin = .int[]
+  _dyn_cmpres = .int[]
+
+  *: factory
+    arg filename = .string, source = .binary, optimise = .int, maxwork = .int, maxbytes = .int, registers = 65536
+    _filename = filename; _source = source; _optimise = optimise
+    _maxwork = maxwork; _maxbytes = maxbytes; _registers = registers
+    _defaultstandard = 1
+    return
+
+  error: method = .string
+    return _error
+  offset: method = .int
+    return _offset
+  work: method = .int
+    return _work
+  optimising: method = .int
+    return _optimise
+  filename: method = .string
+    return _filename
+  modname: method = .string
+    return _modname
+  source: method = .binary
+    return _source
+  globals: method = .int
+    return _globals
+  registermeta: method = .string
+    return _registermeta
+  defaultstandard: method = .int
+    return _defaultstandard
+  usestrace: method = .int
+    return _usestrace
+  traceglobal: method = .int
+    arg idx = .int
+    return _traceglobals[idx]
+  metadata: method = .string
+    return _meta
+  reglimit: method = .int
+    return _registers
+  maxbytes: method = .int
+    return _maxbytes
+
+  fnname: method = .string
+    arg fn = .int
+    return _fname[fn]
+  fncount: method = .int
+    return _result[0]
+  fnresult: method = .string
+    arg fn = .int
+    return _result[fn]
+  fnarity: method = .int
+    arg fn = .int
+    return _arity[fn]
+  fnformaltype: method = .string
+    arg fn = .int, j = .int
+    return _formtype[_base[fn] + j]
+  fnformaloptional: method = .int
+    arg fn = .int, j = .int
+    return _optional[_base[fn] + j]
+  fnformalalias: method = .int
+    arg fn = .int, j = .int
+    return _alias[_base[fn] + j]
+  slotowner: method = .int
+    arg s = .int
+    return _owner[s]
+  category_of_val: method = .int
+    arg tname = .string
+    select tname
+      when 'core.boolean' then return 2
+      when 'g.integer' then return 3
+      when 'g.text' then return 4
+      when 'g.float' then return 5
+      when 'g.decimal' then return 6
+      when 'g.binary' then return 7
+      otherwise return 8
+    end
+  dynopcount: method = .int
+    return _dyn_opname[0]
+  dynopname: method = .string
+    arg k = .int
+    return _dyn_opname[k]
+  dynopcall: method = .int
+    arg k = .int
+    return _dyn_opcall[k]
+  dynopexit: method = .int
+    arg k = .int
+    return _dyn_opexit[k]
+  dynopin: method = .int
+    arg k = .int
+    return _dyn_opin[k]
+  dynopout: method = .int
+    arg k = .int
+    return _dyn_opout[k]
+  dynform: method = .string
+    arg site = .int
+    if site < 1 | site > _dyn_form[0] then return ''
+    return _dyn_form[site]
+  dyncat: method = .int
+    arg site = .int
+    if site < 1 | site > _dyn_cat[0] then return 1
+    return _dyn_cat[site]
+  dynindex: method = .int
+    arg site = .int
+    if site < 1 | site > _dyn_index[0] then return 0
+    return _dyn_index[site]
+  dynprotcount: method = .int
+    return _dyn_prot[0]
+  dynprotop: method = .int
+    arg i = .int
+    return _dyn_prot[i]
+  dynportcount: method = .int
+    return _dyn_port[0]
+  dynportop: method = .int
+    arg i = .int
+    return _dyn_port[i]
+  dyncallmapcount: method = .int
+    return _dyn_cmop[0]
+  dyncallmapop: method = .int
+    arg i = .int
+    return _dyn_cmop[i]
+  dyncallmapformal: method = .int
+    arg i = .int
+    return _dyn_cmformal[i]
+  dyncallmapin: method = .int
+    arg i = .int
+    return _dyn_cmin[i]
+  dyncallmappres: method = .int
+    arg i = .int
+    return _dyn_cmpres[i]
+  fnidentity: method = .string
+    arg fn = .int
+    return _fidentity[fn]
+  fnwireresult: method = .string
+    arg fn = .int
+    return _fwireresult[fn]
+  fnexposure: method = .string
+    arg fn = .int
+    return _expose[fn]
+  fnsignature: method = .string
+    arg fn = .int
+    return _fsignature[fn]
+  fnkind: method = .string
+    arg fn = .int
+    return _fkind[fn]
+  fnistask: method = .int
+    arg fn = .int
+    return _fistask[fn]
+  fndigits: method = .int
+    arg fn = .int
+    if fn > _digits[0] then return 0
+    return _digits[fn]
+  fnfuzz: method = .int
+    arg fn = .int
+    if fn > _fuzz[0] then return 0
+    return _fuzz[fn]
+  fnnotation: method = .int
+    arg fn = .int
+    if fn > _notation[0] then return 0
+    return _notation[fn]
+  fncasing: method = .int
+    arg fn = .int
+    if fn > _casing[0] then return 0
+    return _casing[fn]
+  fnstandard: method = .int
+    arg fn = .int
+    if fn > _standard[0] then return 0
+    return _standard[fn]
+
+  slotcount: method = .int
+    return _slot[0]
+  slotborrow: method = .int
+    arg s = .int
+    if s < 1 | s > _borrow[0] then return 0
+    return _borrow[s]
+  slotroshare: method = .int
+    arg s = .int
+    if s < 1 | s > _roshare[0] then return 0
+    return _roshare[s]
+  slotpinned: method = .int
+    arg s = .int
+    if s < 1 | s > _pinned[0] then return 0
+    return _pinned[s]
+
+  sites: method = .int
+    return _sform[0]
+  siteform: method = .string
+    arg site = .int
+    if site < 1 | site > _sform[0] then return ''
+    return _sform[site]
+  sitemnemonic: method = .string
+    arg site = .int
+    if site < 1 | site > _smnemonic[0] then return ''
+    return _smnemonic[site]
+  sitefirst: method = .int
+    arg site = .int
+    if site < 1 | site > _sfirst[0] then return 0
+    return _sfirst[site]
+  sitecount: method = .int
+    arg site = .int
+    if site < 1 | site > _scount[0] then return 0
+    return _scount[site]
+  part: method = .string
+    arg idx = .int
+    return _spart[idx]
+  sitelocalcall: method = .int
+    arg site = .int
+    if site < 1 | site > _localcall[0] then return 0
+    return _localcall[site]
+  clonedsite: method = .int
+    arg opid = .int
+    if opid < 1 | opid > _cloned[0] then return 0
+    return _cloned[opid]
+  blockforlabel: method = .int
+    arg lbl = .int
+    return _blockid[lbl]
+
+  opid: method = .int
+    arg which = .string
+    found = ''
+    select which
+      when 'ieq' then found = _signatures.get('op.eq.333')
+      when 'seq' then found = _signatures.get('op.seq.344')
+      when 'truth' then found = _signatures.get('truth.gtruth.23')
+      otherwise nop
+    end
+    if found == '' then return 0
+    return found as .int
+
+  setbudget: method = .void
+    arg n = .int
+    _maxwork = min(n,_maxwork)
+    if _maxwork <= _work then call fail('LL_RESOURCE_LIMIT: Level G lowering work')
+    return
+  fail: method = .void
+    arg message = .string
+    if _error == '' then do; _error = message; _offset = _start; end
+    return
+  charge: method = .int
+    arg n = .int, bytes = 0
+    if _error \== '' then return 0
+    if \lllimits..admit('g.lowering.work',_maxwork,_work,n) | \lllimits..admit('g.lowering.bytes',_maxbytes,_bytes,bytes) then do
+      call fail('LL_RESOURCE_LIMIT: Level G lowering work or bytes'); return 0
+    end
+    _work = _work+n; _bytes = _bytes+bytes
+    return 1
+  category: method = .int
+    arg t = .string
+    if t == '.void' then return 1
+    if t == 'truth' then return 2
+    if t == '.int' | t == '.boolean' then return 3
+    if t == '.string' then return 4
+    if t == '.float' then return 5
+    if t == '.decimal' then return 6
+    if t == '.binary' then return 7
+    return 8
+  typeid: method = .llir..typeid
+    arg t = .string
+    return _types[category(t)] as .llir..typeid
+
+  recordsite: method = .void
+    arg row = .int, form = .string, mnemonic = .string
+    _sform[row] = form; _smnemonic[row] = mnemonic
+    _sfirst[row] = _spart[0]+1; _scount[row] = 0
+    return
+  recordoperand: method = .void
+    arg row = .int, text = .string
+    _scount[row] = _scount[row]+1; _spart[_spart[0]+1] = text
+    return
+
+  declare: method = .void
+    arg expose u = .llgfront..unit
+    f = .int; j = .int; role = .string
+    _schema = .llir..schema()
+    _family = _schema.family('g',1); _signatures = .stem(); _targets = .stem()
+    _types[1] = _schema.voidtype() as .object
+    _types[2] = _schema.boolean() as .object
+    _types[3] = _family.type('integer',.llir..intcodec() as .object) as .object
+    _types[4] = _family.type('text',.llscalar..textcodec() as .object) as .object
+    _types[5] = _family.type('float',.llscalar..decimalcodec() as .object) as .object
+    _types[6] = _family.type('decimal',.llscalar..decimalcodec() as .object) as .object
+    _types[7] = _family.type('binary',.llir..bytescodec() as .object) as .object
+    _types[8] = _family.type('object',.llir..bytescodec() as .object) as .object
+    _error = _schema.error()
+    _modname = u.module()
+    _globals = u.globals()
+    _registermeta = u.registermeta()
+    _defaultstandard = 1 + u.numericclassic()
+    _usestrace = u.usestrace()
+    if _usestrace then do
+      _traceglobals[1] = u.globalbyname('__rxtrace_in_handler')
+      _traceglobals[2] = u.globalbyname('__rxtrace_first_source_file')
+      _traceglobals[3] = u.globalbyname('__rxtrace_last_source_file')
+    end
+    do f = 1 to u.procedures()
+      if \charge(1+u.argc(f),64+32*u.argc(f)) then return
+      role = u.role(f)
+      _result[f] = u.result(f); _expose[f] = u.exported(f); _base[f] = _formtype[0]
+      _fname[f] = u.symbol(f); _fidentity[f] = u.identity(f)
+      _fwireresult[f] = u.wireresult(f); _fsignature[f] = u.arguments(f)
+      _fkind[f] = 'b'
+      if role == 'initialiser' then _fkind[f] = '.initializer'
+      else if role == 'method' then _fkind[f] = 'method'
+      else if role == 'factory' then _fkind[f] = 'factory'
+      _fistask[f] = u.istask(f)
+      call _targets.set(u.symbol(f),f as .string)
+      if role == 'method' then call formal('.object',1,0)
+      do j = 1 to u.argc(f)
+        call formal(u.ptype(f,j),u.exposed(f,j),u.optional(f,j))
+      end
+      _arity[f] = _formtype[0]-_base[f]
+      _retain[f] = u.vararg(f) | u.istask(f) | (role == 'factory' & u.name(f) == 'from_channel') | (role == 'method' & u.name(f) == 'run' & u.implements(u.owner(f),'.concurrency..taskwork'))
+    end
+    return
+
+  formal: method = .void
+    arg t = .string, exposed = .int, optional = .int
+    i = _formtype[0]+1; _formtype[i] = t; _alias[i] = exposed; _optional[i] = optional
+    return
+  meta: method = .void
+    arg text = .string
+    _meta = text
+    return
+  register_sigtrap: method = .string
+    arg procsym = .string
+    i = .int; raw = procsym as .binary; n = <blen>(raw); c = .int; clean = ''
+    thunk = .string; hit = _targets.get(procsym); f = .int
+    if hit \== '' then do
+      f = hit as .int
+      _retain[f] = 1
+    end
+    do i = 0 to n-1
+      c = <at..u8>(i) raw
+      if (c >= 65 & c <= 90) | (c >= 97 & c <= 122) | (c >= 48 & c <= 57) | c = 95 then clean = clean || (d2c(c))
+      else clean = clean || '_'
+    end
+    thunk = '__rxsignal_' || clean
+    do i = 1 to _sigtrap_syms[0]
+      if _sigtrap_syms[i] == procsym then return _sigtrap_thunks[i]
+    end
+    i = _sigtrap_syms[0] + 1
+    _sigtrap_syms[i] = procsym
+    _sigtrap_thunks[i] = thunk
+    return thunk
+  sigtrapcount: method = .int
+    return _sigtrap_syms[0]
+  sigtrapsym: method = .string
+    arg idx = .int
+    return _sigtrap_syms[idx]
+  sigtrapthunk: method = .string
+    arg idx = .int
+    return _sigtrap_thunks[idx]
+  at: method = .void
+    arg first = .int, last = .int
+    _start = first; _end = last
+    return
+  begin: method = .void
+    arg fn = .int
+    _fn = fn; _live = 0
+    call mark(label())
+    return
+  context: method = .void
+    arg digits = .int, fuzz = .int, form = .int, casing = .int, standard = .int
+    _numeric[_fn] = 1; _retain[_fn] = 1
+    _digits[_fn] = digits; _fuzz[_fn] = fuzz; _notation[_fn] = form
+    _casing[_fn] = casing; _standard[_fn] = standard
+    return
+  alive: method = .int
+    return _live
+  label: method = .int
+    _labels = _labels+1
+    return _labels
+  mark: method = .void
+    arg number = .int
+    if _live then call jump(number)
+    _block = number; _live = 1; _order[_order[0]+1] = number; _parent[number] = _fn
+    return
+  append: method = .int
+    arg form = .string, t = '.void', verb = ''
+    if \charge(1,128+length(verb)) then return 0
+    if \_live then call mark(label())
+    _rows = _rows+1; r = _rows; _form[r] = form; _type[r] = t; _verb[r] = verb
+    _where[r] = _block; _first[r] = _start; _last[r] = _end
+    _in[r] = _arg[0]; _inputs[r] = 0; _cost[_fn] = _cost[_fn]+1
+    return r
+  usevalue: method = .void
+    arg r = .int, v = .int
+    if r = 0 | \charge(1,8) then return
+    if v < 1 | v >= r then do; call fail('LL_G_IR: missing expression input'); return; end
+    if _where[v] <> _where[r] then _spill[v] = 1
+    _arg[_arg[0]+1] = v; _inputs[r] = _inputs[r]+1
+    return
+  valuetype: method = .string
+    arg v = .int
+    if v < 1 then return '.void'
+    return _type[v]
+  objectview: method = .int
+    arg v = .int, t = .string
+    if category(_type[v]) <> 8 | category(t) <> 8 then do
+      call fail('LL_G_TYPE: incompatible object view'); return 0
+    end
+    _type[v] = t
+    return v
+  slottype: method = .string
+    arg s = .int
+    if s < 1 then return '.void'
+    return _slot[s]
+  slot: method = .int
+    arg name = .string, t = .string, formal = 0, defaultval = 0, sharearg = 0
+    if \charge(1,32) then return 0
+    s = _slot[0]+1; _slot[s] = t; _owner[s] = _fn
+    _borrow[s] = 0; _roshare[s] = 0; _pinned[s] = 0
+    if formal = 0 then return s
+    i = _base[_fn]+formal
+    if _alias[i] then do
+      _borrow[s] = formal; _binding[i] = s; _pinned[s] = 1
+      if _optional[i] then do
+        _presence[i] = append('present','truth')
+        if _presence[i] > 0 then _index[_presence[i]] = formal
+      end
+      return s
+    end
+    if sharearg then do
+      /* Non-rebound non-expose object formal shares incoming a<formal> cell
+       * so mutating method calls observe the caller's live object instance. */
+      _roshare[s] = formal; _binding[i] = s; _pinned[s] = 1
+      if _optional[i] then do
+        _presence[i] = append('present','truth')
+        if _presence[i] > 0 then _index[_presence[i]] = formal
+      end
+      return s
+    end
+    fallback = defaultval
+    if _optional[i] & fallback = 0 then fallback = initial(t)
+    r = append('argument',t)
+    if r = 0 then return 0
+    _index[r] = formal
+    if fallback > 0 then call usevalue(r,fallback)
+    call store(s,r)
+    return s
+  initial: method = .int
+    arg t = .string
+    if t == '.string' | t == '.binary' then return literal(t,'')
+    if category(t) = 8 then return emit('null',t,'%out')
+    return literal(t,'0')
+  present: method = .int
+    arg ordinal = .int
+    i = _base[_fn]+ordinal
+    if \_optional[i] then return literal('.boolean','1')
+    v = _presence[i]
+    if v = 0 then do
+      v = append('present','truth')
+      if v = 0 then return 0
+      _index[v] = ordinal
+    end
+    r = append('fromtruth','.boolean')
+    call usevalue(r,v); call signature(r)
+    return r
+  read: method = .int
+    arg s = .int
+    r = append('load',slottype(s))
+    if r > 0 then _index[r] = s
+    return r
+  store: method = .void
+    arg s = .int, v = .int
+    r = append('store')
+    if r = 0 then return
+    _index[r] = s; call usevalue(r,v)
+    if _borrow[s] > 0 then call signature(append('barrier'))
+    return
+  literal: method = .int
+    arg t = .string, text = .string
+    return append('literal',t,text)
+  op: method = .int
+    arg mnemonic = .string, t = .string, a = 0, b = 0, c = 0
+    r = append('op',t,mnemonic)
+    if a > 0 then call usevalue(r,a)
+    if b > 0 then call usevalue(r,b)
+    if c > 0 then call usevalue(r,c)
+    call signature(r)
+    return r
+
+  signature: method = .void
+    arg r = .int
+    i = .int
+    if r = 0 | _error \== '' then return
+    form = _form[r]; mode = ''; state = 'call'; failure = 'condition'
+    if form == 'truth' then do; mode = 'gtruth'; state = 'none'; failure = 'none'; end
+    if form == 'fromtruth' then do; state = 'none'; failure = 'none'; end
+    if form == 'op' then do
+      state = 'none'; failure = 'arithmetic'
+      select _verb[r]
+        when 'iadd' then mode = 'add'
+        when 'isub' then mode = 'sub'
+        when 'imult' then mode = 'mul'
+        when 'ieq' then mode = 'eq'
+        when 'ine' then mode = 'ne'
+        when 'ilt' then mode = 'lt'
+        when 'ilte' then mode = 'le'
+        when 'igt' then mode = 'gt'
+        when 'igte' then mode = 'ge'
+        otherwise nop
+      end
+    end
+    if form == 'raw' | form == 'barrier' then state = 'storage'
+    tag = mode
+    if tag == '' & form == 'op' & _verb[r] == 'seq' then tag = 'seq'
+    key = form || '.' || tag || '.' || category(_type[r])
+    do i = 1 to _inputs[r]
+      key = key || category(_type[_arg[_in[r]+i]])
+    end
+    if form == 'op' | form == 'truth' | form == 'fromtruth' | form == 'barrier' then call recordsite(r,form,_verb[r])
+    found = _signatures.get(key)
+    if found \== '' then do; _spec[r] = found as .int; return; end
+    k = _ops[0]+1; descriptor = _family.operation('op' || k)
+    do i = 1 to _inputs[r]
+      call descriptor.input('p' || i,typeid(_type[_arg[_in[r]+i]]))
+    end
+    if _type[r] \== '.void' then call descriptor.output('value',typeid(_type[r]))
+    call descriptor.attribute('site',typeid('.int'))
+    call descriptor.state(state); call descriptor.failure(failure); call descriptor.termination('returns')
+    if mode \== '' then call descriptor.evaluator(.llscalar..scalarfold(mode) as .object)
+    _ops[k] = descriptor as .object; _spec[r] = k; call _signatures.set(key,k as .string)
+    if _schema.error() \== '' then call fail(_schema.error())
+    return
+
+  raw: method = .void
+    arg mnemonic = .string, operands = ''
+    call emit(mnemonic,'.void',operands)
+    return
+  emit: method = .int
+    arg mnemonic = .string, t = .string, operands = ''
+    ord = .int; start = .int; quote = .string; escape = .int; i = .int
+    ch = .string; term = .string; s = .int; normal = .int; protect = .int
+    r = append('raw',t,mnemonic)
+    if r = 0 then return 0
+    if mnemonic == '' | verify(mnemonic,'abcdefghijklmnopqrstuvwxyz0123456789_') <> 0 then do
+      call fail('LL_G_IR: invalid instruction name'); return 0
+    end
+    if left(mnemonic,3) == 'num' | left(mnemonic,6) == 'setnum' then do
+      _numeric[_fn] = 1; _retain[_fn] = 1
+    end
+    if left(mnemonic,3) == 'sig' | mnemonic == 'linkarg' | mnemonic == 'exit' | mnemonic == 'bpon' | mnemonic == 'bpoff' then _retain[_fn] = 1
+    call recordsite(r,'raw',mnemonic)
+    handler = 0; ord = 0
+    if operands \== '' then do
+      start = 1; quote = ''; escape = 0
+      text = operands || ','
+      do i = 1 to length(text)
+        ch = substr(text,i,1)
+        if quote \== '' then do
+          if escape then escape = 0
+          else if ch == '\' then escape = 1
+          else if ch == quote then quote = ''
+          iterate
+        end
+        if ch == '"' | ch == "'" then do; quote = ch; iterate; end
+        if ch \== ',' then iterate
+        term = strip(substr(text,start,i-start)); start = i+1; ord = ord+1
+        select
+          when left(term,2) == '%v' then do; call usevalue(r,substr(term,3) as .int); term = '%v'; end
+          when left(term,2) == '%s' | left(term,2) == '%r' then do
+            s = substr(term,3) as .int
+            if s < 1 | s > _slot[0] then do; call fail('LL_G_IR: missing storage operand'); return 0; end
+            term = '%s' || s
+            _pinned[s] = 1
+            if ord = 1 & (mnemonic == 'reflink' | mnemonic == 'link' | mnemonic == 'attrlink' | mnemonic == 'linkarg' | mnemonic == 'linkparent') then _linked[s] = 1
+            if _borrow[s] = 0 then _retain[_fn] = 1
+          end
+          when left(term,2) == '%b' then do; handler = substr(term,3) as .int; _retain[_fn] = 1; end
+          when term == '' then do; call fail('LL_G_IR: empty operand'); return 0; end
+          otherwise nop
+        end
+        call recordoperand(r,term)
+      end
+      if quote \== '' then do; call fail('LL_G_IR: incomplete literal'); return 0; end
+      if \charge(length(text),length(text)) then return 0
+    end
+    call signature(r)
+    if handler > 0 then do
+      normal = label(); protect = append('protect')
+      if protect = 0 then return 0
+      _yes[protect] = normal; _no[protect] = handler; _live = 0
+      call mark(normal)
+    end
+    if t == '.void' then return 0
+    return r
+
+  invoke: method = .int
+    arg target = .string, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('direct',target,t,values,slots,0,opts)
+    return invocation('direct',target,t,values,slots)
+  variadic: method = .int
+    arg target = .string, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('counted',target,t,values,slots,0,opts)
+    return invocation('counted',target,t,values,slots)
+  factory: method = .int
+    arg descriptor = .string, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('factory',descriptor,t,values,slots,0,opts)
+    return invocation('factory',descriptor,t,values,slots)
+  indirect: method = .int
+    arg target = .int, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('indirect','',t,values,slots,target,opts)
+    return invocation('indirect','',t,values,slots,target)
+  invocation: method = .int
+    arg form = .string, target = .string, t = .string, expose values = .int[], expose slots = .int[], resolver = 0, ?opts = .int[]
+    i = .int; s = .int; v = .int; f = .int; isopt = .int; found = .string
+    r = append(form,t,target)
+    if r = 0 then return 0
+    if form \== 'direct' then _retain[_fn] = 1
+    call recordsite(r,form,target)
+    if resolver > 0 then do; call usevalue(r,resolver); call recordoperand(r,'%v'); end
+    _actual[r] = _actualslot[0]; _count[r] = max(values[0],slots[0])
+    if form == 'direct' then do
+      found = _targets.get(target)
+      if found \== '' then do
+        f = found as .int
+        if \_fistask[f] then do
+          _call[r] = f
+          _localcall[r] = f
+          _count[r] = max(_count[r],_arity[f])
+          _prior[r] = _incoming[f]; _incoming[f] = r
+          _outgoing[_fn] = _outgoing[_fn]+1
+        end
+      end
+    end
+    do i = 1 to _count[r]
+      s = slots[i]; v = values[i]; _actualslot[_actual[r]+i] = s
+      isopt = 0
+      if ?opts then do
+        if i <= opts[0] then isopt = opts[i]
+      end
+      else if _call[r] > 0 & i <= _arity[_call[r]] then isopt = _optional[_base[_call[r]]+i]
+      select
+        when s > 0 then do
+          if _borrow[s] = 0 then _retain[_fn] = 1
+          if isopt then call recordoperand(r,'%e' || s)
+          else call recordoperand(r,'%s' || s)
+        end
+        when v > 0 then do
+          call usevalue(r,v)
+          if isopt then call recordoperand(r,'%o')
+          else call recordoperand(r,'%v')
+        end
+        otherwise do; _actualslot[_actual[r]+i] = -1; call recordoperand(r,'-'); end
+      end
+    end
+    call signature(r)
+    if t == '.void' then return 0
+    return r
+
+  jump: method = .void
+    arg b = .int
+    r = append('jump')
+    if r > 0 then _yes[r] = b
+    _live = 0
+    return
+  branch: method = .void
+    arg v = .int, yes = .int, no = .int
+    test = .int
+    if v > 0 & _form[v] == 'fromtruth' then test = _arg[_in[v]+1]
+    else do
+      test = append('truth','truth')
+      call usevalue(test,v); call signature(test)
+    end
+    r = append('branch')
+    if r = 0 then return
+    call usevalue(r,test); _yes[r] = yes; _no[r] = no
+    _live = 0
+    return
+  ret: method = .void
+    arg v = 0
+    if v = 0 & _result[_fn] \== '.void' then v = initial(_result[_fn])
+    r = append('return')
+    if v > 0 then call usevalue(r,v)
+    _live = 0
+    return
+  finishfn: method = .void
+    arg v = 0
+    if _live then call ret(v)
+    return
+
+  build: method = .void
+    contract = _schema.finish()
+    if contract.error() \== '' then do; call fail(contract.error()); return; end
+    remaining = _maxwork-_work
+    draft = .llir..builder.deferrednames(contract,remaining,_maxbytes)
+    file = draft.source(_filename,_source)
+    fns = .object[]; slots = .object[]; blocks = .object[]; saved = .object[]
+    f = .int; i = .int; j = .int; s = .int; r = .int; b = .int
+    fn = .llir..function; block = .llir..block; origin = .llir..origin
+    if \charge(_order[0]+_slot[0]+_rows+_arg[0]) then return
+    do f = 1 to _result[0]
+      fn = draft.function('fn' || f,typeid(_result[f]))
+      do j = 1 to _arity[f]
+        i = _base[f]+j; call fn.argument(typeid(_formtype[i]),_optional[i])
+      end
+      if _expose[f] \== '' then call fn.exportas(_expose[f])
+      fns[f] = fn as .object
+    end
+    do s = 1 to _slot[0]
+      fn = fns[_owner[s]] as .llir..function
+      slots[s] = fn.slot('s' || s,typeid(_slot[s])) as .object
+    end
+    do r = 1 to _rows
+      if \_spill[r] then iterate
+      fn = fns[_parent[_where[r]]] as .llir..function
+      _spill[r] = slots[0]+1
+      slots[_spill[r]] = fn.slot('v' || r,typeid(_type[r])) as .object
+    end
+    do i = 1 to _order[0]
+      b = _order[i]; fn = fns[_parent[b]] as .llir..function
+      block = fn.block('b' || b); blocks[b] = block as .object
+      _blockid[b] = block.id()
+    end
+    if draft.error() \== '' then do; call fail(draft.error()); return; end
+    value = .llir..valuehandle; args = .object[]; ext = .llir..opdraft; built = .llir..opview
+    bits = .binary; call binresize bits,8
+    previous = -1; endpos = -1
+    do r = 1 to _rows
+      _start = _first[r]; b = _where[r]; block = blocks[b] as .llir..block
+      if previous <> _start | endpos <> _last[r] then do
+        previous = _start; endpos = _last[r]; origin = file.origin(previous,endpos)
+      end
+      do j = 1 to _inputs[r]
+        i = _arg[_in[r]+j]
+        if _where[i] = b then args[j] = saved[i]
+        else args[j] = block.load(slots[_spill[i]] as .llir..slot,origin) as .object
+      end
+      s = _index[r]
+      select _form[r]
+        when 'argument' then do
+          if _inputs[r] = 0 then value = block.readarg(s,origin)
+          else value = block.readarg(s,origin,args[1] as .llir..valuehandle)
+        end
+        when 'present' then value = block.hasarg(s,origin)
+        when 'literal' then value = block.constant(typeid(_type[r]),_verb[r],origin)
+        when 'load' then value = block.load(slots[s] as .llir..slot,origin)
+        when 'store' then call block.store(slots[s] as .llir..slot,args[1] as .llir..valuehandle,origin)
+        when 'jump' then call block.jump(blocks[_yes[r]] as .llir..block,origin)
+        when 'branch' then call block.branch(args[1] as .llir..valuehandle,blocks[_yes[r]] as .llir..block,blocks[_no[r]] as .llir..block,origin)
+        when 'protect' then call block.protect(blocks[_yes[r]] as .llir..block,blocks[_no[r]] as .llir..block,origin)
+        when 'return' then do
+          if _inputs[r] then call block.returnvalue(args[1] as .llir..valuehandle,origin)
+          else call block.returnvoid(origin)
+        end
+        otherwise do
+          ext = block.operation(_ops[_spec[r]] as .llir..operation,origin)
+          do j = 1 to _inputs[r]
+            call ext.input('p' || j,args[j] as .llir..valuehandle)
+          end
+          <at..i64>(0) bits = r
+          call ext.attribute('site',bits); built = ext.finish()
+          if draft.error() \== '' then do; call fail(draft.error()); return; end
+          if _call[r] > 0 then _callid[r] = built.id()
+          if _type[r] \== '.void' then value = built.result()
+        end
+      end
+      if draft.error() \== '' then do; call fail(draft.error()); return; end
+      if _type[r] \== '.void' then do
+        saved[r] = value as .object
+        if _spill[r] then call block.store(slots[_spill[r]] as .llir..slot,value,origin)
+      end
+    end
+    _module = draft.finish()
+    if _module.error() \== '' then do; call fail(_module.error()); return; end
+    do i = 1 to _module.operations()
+      opv = _module.operation(i)
+      if opv.name() == 'core.protect' then _dyn_prot[_dyn_prot[0] + 1] = i
+    end
+    return
+
+  acyclic: method = .void
+    pending = .int[]; n = 0; i = .int; row = .int; caller = .int
+    do i = 1 to _result[0]
+      if _outgoing[i] = 0 then do; n = n+1; pending[n] = i; end
+    end
+    i = 1
+    do while i <= n
+      if \charge(1) then return
+      row = _incoming[pending[i]]; i = i+1
+      do while row > 0
+        if \charge(1) then return
+        caller = _parent[_where[row]]
+        _outgoing[caller] = _outgoing[caller]-1
+        if _outgoing[caller] = 0 then do; n = n+1; pending[n] = caller; end
+        row = _prior[row]
+      end
+    end
+    return
+
+  transform: method = .void
+    r = .int; f = .int; s = .int; ordinal = .int; ok = .int; id = .int
+    reason = .string; expansion = .llirservices..change; region = .llirinline..region
+    newid = .int; lbl = .int
+    call acyclic()
+    if \charge(_rows) then return
+    remaining = _maxwork-_work
+    edit = .llirinline..request(reference _module,remaining,remaining,_maxbytes)
+    empty = .int[]; inputs = .int[]; caller = .int[]; callee = .int[]
+    selected = 0; sites = .int[]; i = .int; j = .int; row = .int
+    do r = 1 to _rows
+      f = _call[r]
+      if f = 0 then iterate
+      if _retain[f] | _outgoing[f] > 0 | _numeric[_parent[_where[r]]] | _cost[f] > 64 | _count[r] <> _arity[f] then iterate
+      inputs = empty; caller = empty; callee = empty; ordinal = 0; ok = 1
+      do i = 1 to _arity[f]
+        j = _base[f]+i; s = _actualslot[_actual[r]+i]
+        inputs[i] = 0; caller[i] = 0; callee[i] = 0
+        if _alias[j] | (_binding[j] > 0 & _roshare[_binding[j]] > 0) then do
+          if s <= 0 then do; ok = 0; leave; end
+          caller[i] = s; callee[i] = _binding[j]
+        end
+        else if s = 0 then do; ordinal = ordinal+1; inputs[i] = ordinal; end
+        else do; ok = 0; leave; end
+      end
+      if \ok then iterate
+      id = _callid[r]
+      reason = edit.select(id,f,inputs,caller,callee)
+      if reason == '' then do; selected = selected+1; sites[id] = r; end
+      else if left(reason,20) \== 'LL_IR_INLINE_UNKNOWN' then do; call fail(reason); return; end
+    end
+    regions = .object[]
+    if selected > 0 then do
+      expansion = edit.change()
+      if expansion.status() == 'invalid' | expansion.status() == 'limit' then do; call fail(expansion.message()); return; end
+      do i = 1 to edit.regions()
+        regions[i] = edit.region(i) as .object
+      end
+      _module = expansion.result()
+    end
+    if \charge(edit.work()) then return
+    arena = dereference _module.storage()
+    visits = arena.count(2)+arena.count(3)+arena.count(4)+arena.count(5)
+    remaining = _maxwork-_work
+    change = llirservices..optimise(reference _module,remaining,remaining,_maxbytes)
+    if change.status() == 'invalid' | change.status() == 'limit' then do; call fail(change.message()); return; end
+    if \charge(visits) then return
+    do i = 1 to regions[0]
+      region = regions[i] as .llirinline..region; row = sites[region.site()]
+      do j = region.first() to region.last()
+        if j = 0 then iterate
+        newid = change.operation(j)
+        if newid > 0 then _cloned[newid] = row
+      end
+    end
+    do i = 1 to _order[0]
+      lbl = _order[i]; _blockid[lbl] = change.block(_blockid[lbl])
+    end
+    _module = change.result()
+    return
+
+  prepare: method = .void
+    if _ready then return
+    _ready = 1
+    if _error \== '' then return
+    call build()
+    if _error == '' & _optimise then call transform()
+    return
+
+  dyn_typeid: method = .llir..typeid
+    arg cat = .int
+    return _dyn_types[cat] as .llir..typeid
+
+  dyn_register_op: method = .int
+    arg tag = .string, out_cat = .int, expose in_cats = .int[], call_fn = .int, is_exit = .int
+    i = .int; key = .string; found = .string; k = .int; descriptor = .llir..operation
+    key = tag || '.' || call_fn || '.' || is_exit || '.' || out_cat || ':'
+    do i = 1 to in_cats[0]
+      key = key || in_cats[i]
+    end
+    found = _dyn_sigs.get(key)
+    if found \== '' then return found as .int
+    k = _dyn_ops[0] + 1
+    descriptor = _dyn_family.operation('dop' || k)
+    do i = 1 to in_cats[0]
+      call descriptor.input('p' || i,dyn_typeid(in_cats[i]))
+    end
+    if out_cat > 1 then call descriptor.output('value',dyn_typeid(out_cat))
+    call descriptor.attribute('site',dyn_typeid(3))
+    call descriptor.state('call')
+    call descriptor.failure('condition')
+    call descriptor.termination('returns')
+    _dyn_ops[k] = descriptor as .object
+    _dyn_opname[k] = 'g.dop' || k
+    _dyn_opcall[k] = call_fn
+    _dyn_opexit[k] = is_exit
+    _dyn_opin[k] = in_cats[0]
+    if out_cat > 1 then _dyn_opout[k] = 1
+    else _dyn_opout[k] = 0
+    call _dyn_sigs.set(key,k as .string)
+    if _dyn_schema.error() \== '' then call fail(_dyn_schema.error())
+    return k
+
+  dyn_new_site: method = .int
+    arg dform = .string, out_cat = .int, idx = .int, mnem = ''
+    site = _dyn_form[0] + 1
+    _dyn_form[site] = dform
+    _dyn_cat[site] = out_cat
+    _dyn_index[site] = idx
+    if site > _sform[0] then do
+      _sform[site] = dform
+      _smnemonic[site] = mnem
+      _sfirst[site] = _spart[0] + 1
+      _scount[site] = 0
+    end
+    return site
+
+  dyn_emit_ext: method = .llir..valuehandle
+    arg expose draft = .llir..builder, expose block = .llir..block, op_idx = .int, site = .int, expose in_vals = .object[], origin = .llir..origin, expose out_opid = .int
+    ext = .llir..opdraft; built = .llir..opview; bits = .binary; j = .int; value = .llir..valuehandle
+    call binresize bits,8
+    ext = block.operation(_dyn_ops[op_idx] as .llir..operation,origin)
+    do j = 1 to in_vals[0]
+      call ext.input('p' || j,in_vals[j] as .llir..valuehandle)
+    end
+    <at..i64>(0) bits = site
+    call ext.attribute('site',bits)
+    built = ext.finish()
+    out_opid = built.id()
+    if draft.error() \== '' then call fail(draft.error())
+    else if _dyn_opout[op_idx] > 0 then value = built.result()
+    return value
+
+  /** Build an executable LLIR v2 module for llgdynamic (llirexecute) with:
+   *  - all frame/spill slots lowered through runtime_service dyn_load/dyn_store
+   *  - structured DO ... ON SIGNAL lowered to per-function core.protect + sigdispatch
+   *  - EXIT lowered to an admitted transfer port
+   *  - local direct, variadic, and virtual interface calls lowered to precall + registry.call. */
+  prepare_dynamic: method = .void
+    if _dyn_ready | _error \== '' then return
+    _dyn_ready = 1; _ready = 1
+
+    f = .int; i = .int; j = .int; s = .int; r = .int; b = .int; m = .int
+    nspills = 0; spill_slot = .int[]; orig_slots = _slot[0]
+    fn_arm_cnt = .int[]; fn_arm_base = .int[]; arm_lbls = .int[]; fn_arm_slot = .int[]
+    row_arm_id = .int[]; is_handler_lbl = .int[]; hlbl = .int; found_arm = .int
+    store_site = .int; store_op = .int; store_vals = .object[]; ignored = .llir..valuehandle
+    first_lbl_of_fn = .int[]
+    in_cats = .int[]; in_vals = .object[]; op_idx = .int; site = .int; opid = 0
+    empty_cats = .int[]; empty_vals = .object[]
+    contract = .llir..contract; draft = .llir..builder; opv = .llir..opview
+    fns = .object[]; blocks = .object[]; has_block = .int[]; guard_blocks = .object[]; router_blocks = .object[]
+    saved = .object[]; fn = .llir..function; block = .llir..block; eblk = .llir..block
+    rblk = .llir..block; gblk = .llir..block; next_rblk = .llir..block
+    origin = .llir..origin; entry_origin = .llir..origin
+    value = .llir..valuehandle; arm_v = .llir..valuehandle; c_val = .llir..valuehandle; cmp_v = .llir..valuehandle
+    args = .object[]; previous = -1; endpos = -1
+    local_f = .int; found_t = .string; is_exit = .int; out_cat = .int
+    call_cats = .int[]; call_vals = .object[]; map_formal = .int[]; map_in = .int[]; map_pres = .int[]; need_map = .int
+    part_j = .string; first_p = .int; cnt_p = .int; in_ord = .int; fcat = .int
+    load_site = .int; load_op = .int; lval = .llir..valuehandle
+    flag_site = .int; flag_op = .int; fval = .llir..valuehandle
+    pre_site = .int; pre_cats = .int[]; pre_vals = .object[]; pre_op = .int
+    cands = .int[]; ind_res_slot = .int; join_blk = .llir..block; hit_blk = .llir..block; miss_blk = .llir..block
+    ieq_cats = .int[]; ieq_op = .int; ieq_site = .int; ieq_vals = .object[]
+    sigdisp_op = .int; sigdisp_site = .int
+    block_has_ind = .int[]; row_llblk = .int[]; src_row = .int; blk_args = .object[]
+
+    /* 1. Initialize dynamic LLIR schema and pre-register all extension operations
+     *    before freezing contract so draft = .llir..builder(contract) sees every op. */
+    _dyn_schema = .llir..schema()
+    _dyn_family = _dyn_schema.family('g',1)
+    _dyn_sigs = .stem()
+    _dyn_types[1] = _dyn_schema.voidtype() as .object
+    _dyn_types[2] = _dyn_schema.boolean() as .object
+    _dyn_types[3] = _dyn_family.type('integer',.llir..intcodec() as .object) as .object
+    _dyn_types[4] = _dyn_family.type('text',.llscalar..textcodec() as .object) as .object
+    _dyn_types[5] = _dyn_family.type('float',.llscalar..floatcodec() as .object) as .object
+    _dyn_types[6] = _dyn_family.type('decimal',.llscalar..textcodec() as .object) as .object
+    _dyn_types[7] = _dyn_family.type('binary',.llir..bytescodec() as .object) as .object
+    _dyn_types[8] = _dyn_family.type('object',.llir..bytescodec() as .object) as .object
+    if _dyn_schema.error() \== '' then do; call fail(_dyn_schema.error()); return; end
+
+    /* Allocate virtual runtime_service slots for cross-block SSA expression spills
+     * (including basic blocks split mid-block by virtual indirect-call dispatch)
+     * so zero llir..slots cross core.protect exceptional edges or LLIR blocks. */
+    do r = 1 to _rows
+      if _form[r] == 'indirect' then block_has_ind[_where[r]] = 1
+    end
+    do r = 1 to _rows
+      if _spill[r] | (category(_type[r]) > 1 & _where[r] <= block_has_ind[0] & block_has_ind[_where[r]]) then do
+        nspills = nspills + 1
+        s = orig_slots + nspills
+        _slot[s] = _type[r]
+        _owner[s] = _parent[_where[r]]
+        _borrow[s] = 0; _roshare[s] = 0; _pinned[s] = 0
+        spill_slot[r] = s
+      end
+      else spill_slot[r] = 0
+    end
+
+    /* Pre-register dyn_load, dyn_store, and dyn_hasflag for all categories 2..8. */
+    do fcat = 2 to 8
+      assembler setattrs in_cats,0
+      op_idx = dyn_register_op('dload',fcat,in_cats,0,0)
+      in_cats[1] = fcat
+      op_idx = dyn_register_op('dstore',1,in_cats,0,0)
+    end
+    assembler setattrs in_cats,0
+    op_idx = dyn_register_op('dhasflag',2,in_cats,0,0)
+    sigdisp_op = dyn_register_op('sigdisp',3,in_cats,0,0)
+    ieq_cats[1] = 3; ieq_cats[2] = 3
+    ieq_op = dyn_register_op('ieq_b',2,ieq_cats,0,0)
+
+    /* Scan functions for entry labels and structured ON SIGNAL handler arms. */
+    do i = 1 to _order[0]
+      b = _order[i]; f = _parent[b]
+      if f > 0 & (f > first_lbl_of_fn[0] | first_lbl_of_fn[f] = 0) then first_lbl_of_fn[f] = b
+    end
+    do f = 1 to _result[0]
+      fn_arm_base[f] = arm_lbls[0]
+      fn_arm_cnt[f] = 0
+      do r = 1 to _rows
+        if _parent[_where[r]] <> f then iterate
+        if _form[r] == 'raw' & (_verb[r] == 'sigcatch' | _verb[r] == 'sigbr') & r < _rows & _form[r+1] == 'protect' then do
+          hlbl = _no[r+1]
+          is_handler_lbl[hlbl] = 1
+          found_arm = 0
+          do j = 1 to fn_arm_cnt[f]
+            if arm_lbls[fn_arm_base[f] + j] = hlbl then do; found_arm = j; leave; end
+          end
+          if found_arm = 0 then do
+            fn_arm_cnt[f] = fn_arm_cnt[f] + 1
+            arm_lbls[fn_arm_base[f] + fn_arm_cnt[f]] = hlbl
+            found_arm = fn_arm_cnt[f]
+          end
+          row_arm_id[r] = found_arm
+        end
+      end
+      if fn_arm_cnt[f] >= 3 then do
+        nspills = nspills + 1
+        s = orig_slots + nspills
+        _slot[s] = '.int'
+        _owner[s] = f
+        _borrow[s] = 0; _roshare[s] = 0; _pinned[s] = 0
+        fn_arm_slot[f] = s
+      end
+      else fn_arm_slot[f] = 0
+    end
+
+    /* Pre-register extension/call operations for every IR row 1.._rows. */
+    do r = 1 to _rows
+      _dyn_form[r] = _form[r]
+      _dyn_cat[r] = category(_type[r])
+      _dyn_index[r] = _index[r]
+      if _form[r] == 'load' then do
+        _dyn_form[r] = 'dyn_load'
+        iterate
+      end
+      if _form[r] == 'store' then do
+        _dyn_form[r] = 'dyn_store'
+        iterate
+      end
+      if _form[r] == 'argument' | _form[r] == 'present' | _form[r] == 'literal' | _form[r] == 'jump' | _form[r] == 'branch' | _form[r] == 'protect' | _form[r] == 'return' then iterate
+
+      assembler setattrs in_cats,0
+      do j = 1 to _inputs[r]
+        in_cats[j] = category(_type[_arg[_in[r] + j]])
+      end
+      out_cat = category(_type[r])
+
+      /* Check for local direct / variadic calls. */
+      local_f = _call[r]
+      if local_f = 0 & (_form[r] == 'direct' | _form[r] == 'counted') then do
+        found_t = _targets.get(_verb[r])
+        if found_t \== '' then do
+          f = found_t as .int
+          if \_fistask[f] then local_f = f
+        end
+      end
+      if local_f > 0 then do
+        _call[r] = local_f
+        op_idx = dyn_register_op('precall',1,in_cats,0,0)
+        assembler setattrs call_cats,0
+        first_p = _sfirst[r]; cnt_p = _scount[r]; in_ord = 0
+        do j = 1 to _arity[local_f]
+          fcat = category(_formtype[_base[local_f] + j])
+          part_j = '-'
+          if j <= cnt_p then part_j = _spart[first_p + j - 1]
+          if part_j == '%v' | part_j == '%o' then do
+            in_ord = in_ord + 1
+            call_cats[call_cats[0] + 1] = fcat
+          end
+          else if left(part_j,2) == '%s' then do
+            call_cats[call_cats[0] + 1] = fcat
+          end
+          else if left(part_j,2) == '%e' then do
+            call_cats[call_cats[0] + 1] = fcat
+            call_cats[call_cats[0] + 1] = 2
+          end
+        end
+        op_idx = dyn_register_op('lcall',category(_result[local_f]),call_cats,local_f,0)
+        iterate
+      end
+
+      /* Check for virtual / interface method calls that may target local methods. */
+      if _form[r] == 'indirect' then do
+        assembler setattrs pre_cats,0
+        do j = 2 to in_cats[0]
+          pre_cats[j - 1] = in_cats[j]
+        end
+        op_idx = dyn_register_op('precall',1,pre_cats,0,0)
+        do f = 1 to _result[0]
+          if _fkind[f] == 'method' & _arity[f] = _count[r] & category(_result[f]) = out_cat then do
+            assembler setattrs call_cats,0
+            do j = 1 to _arity[f]
+              call_cats[j] = category(_formtype[_base[f] + j])
+            end
+            op_idx = dyn_register_op('lcall',out_cat,call_cats,f,0)
+          end
+        end
+        op_idx = dyn_register_op('ext',out_cat,in_cats,0,0)
+        iterate
+      end
+
+      if _form[r] == 'raw' & (_verb[r] == 'sigcatch' | _verb[r] == 'sigbr') then do
+        _dyn_form[r] = 'sigpusharm'
+        _dyn_index[r] = row_arm_id[r]
+        op_idx = dyn_register_op('sigarm',1,empty_cats,0,0)
+        iterate
+      end
+
+      is_exit = (_form[r] == 'raw' & _verb[r] == 'exit')
+      op_idx = dyn_register_op('ext',out_cat,in_cats,0,is_exit)
+    end
+    if _error \== '' then return
+
+    /* 2. Freeze schema contract and emit the executable LLIR v2 module. */
+    contract = _dyn_schema.finish()
+    if contract.error() \== '' then do; call fail(contract.error()); return; end
+    draft = .llir..builder.deferrednames(contract,lllimits..remaining(_maxwork,_work),_maxbytes)
+    file = draft.source(_filename,_source)
+    entry_origin = file.origin(0,0)
+
+    do f = 1 to _result[0]
+      fn = draft.function('fn' || f,dyn_typeid(category(_result[f])))
+      do j = 1 to _arity[f]
+        i = _base[f] + j
+        call fn.argument(dyn_typeid(category(_formtype[i])),_optional[i])
+      end
+      if _expose[f] \== '' then call fn.exportas(_expose[f])
+      fns[f] = fn as .object
+    end
+
+    /* Create blocks (inserting entry/handler core.protect wrappers & sigdispatch routers where needed). */
+    do f = 1 to _result[0]
+      if fn_arm_cnt[f] > 0 then do
+        fn = fns[f] as .llir..function
+        eblk = fn.block('entry_guard_' || f)
+        rblk = fn.block('sig_router_' || f)
+        router_blocks[f] = rblk as .object
+        b = first_lbl_of_fn[f]
+        block = fn.block('b' || b)
+        blocks[b] = block as .object
+        has_block[b] = 1
+        _blockid[b] = eblk.id()
+        call eblk.protect(block,rblk,entry_origin)
+      end
+    end
+    do i = 1 to _order[0]
+      b = _order[i]; f = _parent[b]; fn = fns[f] as .llir..function
+      if b <= has_block[0] then if has_block[b] then iterate
+      if b <= is_handler_lbl[0] then if is_handler_lbl[b] then do
+        gblk = fn.block('hb_guard_' || b)
+        block = fn.block('b' || b)
+        guard_blocks[b] = gblk as .object
+        blocks[b] = block as .object
+        has_block[b] = 1
+        _blockid[b] = gblk.id()
+        rblk = router_blocks[f] as .llir..block
+        call gblk.protect(block,rblk,entry_origin)
+        iterate
+      end
+      block = fn.block('b' || b)
+      blocks[b] = block as .object
+      has_block[b] = 1
+      _blockid[b] = block.id()
+    end
+
+    /* Populate per-function sig_router blocks. */
+    do f = 1 to _result[0]
+      if fn_arm_cnt[f] = 0 then iterate
+      fn = fns[f] as .llir..function
+      rblk = router_blocks[f] as .llir..block
+      sigdisp_site = dyn_new_site('sigdispatch',3,f,'sigdispatch')
+      arm_v = dyn_emit_ext(draft,rblk,sigdisp_op,sigdisp_site,empty_vals,entry_origin,opid)
+      if fn_arm_cnt[f] = 1 then do
+        hlbl = arm_lbls[fn_arm_base[f] + 1]
+        call rblk.jump(guard_blocks[hlbl] as .llir..block,entry_origin)
+      end
+      else do
+        if fn_arm_slot[f] > 0 then do
+          store_site = dyn_new_site('dyn_store',1,fn_arm_slot[f],'store')
+          assembler setattrs in_cats,0
+          in_cats[1] = 3
+          store_op = dyn_register_op('dstore',1,in_cats,0,0)
+          store_vals[1] = arm_v as .object
+          ignored = dyn_emit_ext(draft,rblk,store_op,store_site,store_vals,entry_origin,opid)
+        end
+        do j = 1 to fn_arm_cnt[f] - 1
+          if j >= 2 & fn_arm_slot[f] > 0 then do
+            load_site = dyn_new_site('dyn_load',3,fn_arm_slot[f],'load')
+            assembler setattrs empty_cats,0
+            load_op = dyn_register_op('dload',3,empty_cats,0,0)
+            arm_v = dyn_emit_ext(draft,rblk,load_op,load_site,empty_vals,entry_origin,opid)
+          end
+          hlbl = arm_lbls[fn_arm_base[f] + j]
+          c_val = rblk.constant(dyn_typeid(3),j as .string,entry_origin)
+          ieq_site = dyn_new_site('op',2,0,'ieq')
+          ieq_vals[1] = arm_v as .object; ieq_vals[2] = c_val as .object
+          cmp_v = dyn_emit_ext(draft,rblk,ieq_op,ieq_site,ieq_vals,entry_origin,opid)
+          if j = fn_arm_cnt[f] - 1 then next_rblk = guard_blocks[arm_lbls[fn_arm_base[f] + fn_arm_cnt[f]]] as .llir..block
+          else next_rblk = fn.block('sig_router_' || f || '_' || j)
+          call rblk.branch(cmp_v,guard_blocks[hlbl] as .llir..block,next_rblk,entry_origin)
+          rblk = next_rblk
+        end
+      end
+    end
+    if draft.error() \== '' then do; call fail(draft.error()); return; end
+
+    /* 3. Emit rows 1.._rows into their owning basic blocks. */
+    do r = 1 to _rows
+      _start = _first[r]; b = _where[r]; block = blocks[b] as .llir..block
+      if previous <> _start | endpos <> _last[r] then do
+        previous = _start; endpos = _last[r]; origin = file.origin(previous,endpos)
+      end
+      assembler setattrs args,0
+      do j = 1 to _inputs[r]
+        i = _arg[_in[r] + j]
+        if _where[i] = b & i <= row_llblk[0] & row_llblk[i] = block.id() then args[j] = saved[i]
+        else do
+          load_site = dyn_new_site('dyn_load',category(_type[i]),spill_slot[i],'load')
+          assembler setattrs empty_cats,0
+          load_op = dyn_register_op('dload',category(_type[i]),empty_cats,0,0)
+          args[j] = dyn_emit_ext(draft,block,load_op,load_site,empty_vals,origin,opid) as .object
+        end
+      end
+      s = _index[r]
+      out_cat = category(_type[r])
+
+      select
+        when _form[r] == 'argument' then do
+          if _inputs[r] = 0 then value = block.readarg(s,origin)
+          else value = block.readarg(s,origin,args[1] as .llir..valuehandle)
+        end
+        when _form[r] == 'present' then value = block.hasarg(s,origin)
+        when _form[r] == 'literal' then value = block.constant(dyn_typeid(out_cat),_verb[r],origin)
+        when _form[r] == 'load' then do
+          assembler setattrs empty_cats,0
+          load_op = dyn_register_op('dload',out_cat,empty_cats,0,0)
+          value = dyn_emit_ext(draft,block,load_op,r,empty_vals,origin,opid)
+        end
+        when _form[r] == 'store' then do
+          assembler setattrs in_cats,0; in_cats[1] = category(_type[_arg[_in[r] + 1]])
+          assembler setattrs in_vals,0; in_vals[1] = args[1]
+          op_idx = dyn_register_op('dstore',1,in_cats,0,0)
+          lval = dyn_emit_ext(draft,block,op_idx,r,in_vals,origin,opid)
+        end
+        when _form[r] == 'jump' then call block.jump(blocks[_yes[r]] as .llir..block,origin)
+        when _form[r] == 'branch' then call block.branch(args[1] as .llir..valuehandle,blocks[_yes[r]] as .llir..block,blocks[_no[r]] as .llir..block,origin)
+        when _form[r] == 'protect' then call block.jump(blocks[_yes[r]] as .llir..block,origin)
+        when _form[r] == 'return' then do
+          if _inputs[r] > 0 then call block.returnvalue(args[1] as .llir..valuehandle,origin)
+          else call block.returnvoid(origin)
+        end
+        when _call[r] > 0 then do
+          /* Local direct or variadic call: emit precall (populating _pending) + IR call. */
+          local_f = _call[r]
+          assembler setattrs in_cats,0; assembler setattrs in_vals,0
+          do j = 1 to _inputs[r]
+            in_cats[j] = category(_type[_arg[_in[r] + j]])
+            in_vals[j] = args[j]
+          end
+          pre_site = dyn_new_site('precall',1,0,_verb[r])
+          _sfirst[pre_site] = _sfirst[r]; _scount[pre_site] = _scount[r]
+          pre_op = dyn_register_op('precall',1,in_cats,0,0)
+          lval = dyn_emit_ext(draft,block,pre_op,pre_site,in_vals,origin,opid)
+
+          assembler setattrs call_cats,0; assembler setattrs call_vals,0
+          assembler setattrs map_formal,0; assembler setattrs map_in,0; assembler setattrs map_pres,0
+          need_map = 0; first_p = _sfirst[r]; cnt_p = _scount[r]; in_ord = 0
+          do j = 1 to _arity[local_f]
+            fcat = category(_formtype[_base[local_f] + j])
+            part_j = '-'
+            if j <= cnt_p then part_j = _spart[first_p + j - 1]
+            if part_j == '%v' | part_j == '%o' then do
+              in_ord = in_ord + 1
+              call_cats[call_cats[0] + 1] = fcat
+              call_vals[call_vals[0] + 1] = args[in_ord]
+              map_formal[j] = j; map_in[j] = call_vals[0]; map_pres[j] = 0
+            end
+            else if left(part_j,2) == '%s' then do
+              s = substr(part_j,3) as .int
+              load_site = dyn_new_site('dyn_load',fcat,s,'load')
+              assembler setattrs empty_cats,0
+              load_op = dyn_register_op('dload',fcat,empty_cats,0,0)
+              lval = dyn_emit_ext(draft,block,load_op,load_site,empty_vals,origin,opid)
+              call_cats[call_cats[0] + 1] = fcat
+              call_vals[call_vals[0] + 1] = lval as .object
+              map_formal[j] = j; map_in[j] = call_vals[0]; map_pres[j] = 0
+            end
+            else if left(part_j,2) == '%e' then do
+              need_map = 1
+              s = substr(part_j,3) as .int
+              load_site = dyn_new_site('dyn_load',fcat,s,'load')
+              assembler setattrs empty_cats,0
+              load_op = dyn_register_op('dload',fcat,empty_cats,0,0)
+              lval = dyn_emit_ext(draft,block,load_op,load_site,empty_vals,origin,opid)
+              flag_site = dyn_new_site('dyn_hasflag',2,s,'hasflag')
+              flag_op = dyn_register_op('dhasflag',2,empty_cats,0,0)
+              fval = dyn_emit_ext(draft,block,flag_op,flag_site,empty_vals,origin,opid)
+              call_cats[call_cats[0] + 1] = fcat
+              call_vals[call_vals[0] + 1] = lval as .object
+              call_cats[call_cats[0] + 1] = 2
+              call_vals[call_vals[0] + 1] = fval as .object
+              map_formal[j] = j; map_in[j] = call_vals[0] - 1; map_pres[j] = call_vals[0]
+            end
+            else do
+              need_map = 1
+              map_formal[j] = j; map_in[j] = 0; map_pres[j] = 0
+            end
+          end
+          if call_vals[0] <> _arity[local_f] then need_map = 1
+          op_idx = dyn_register_op('lcall',category(_result[local_f]),call_cats,local_f,0)
+          value = dyn_emit_ext(draft,block,op_idx,r,call_vals,origin,opid)
+          if need_map then do
+            do j = 1 to _arity[local_f]
+              m = _dyn_cmop[0] + 1
+              _dyn_cmop[m] = opid; _dyn_cmformal[m] = map_formal[j]
+              _dyn_cmin[m] = map_in[j]; _dyn_cmpres[m] = map_pres[j]
+            end
+          end
+        end
+        when _form[r] == 'indirect' then do
+          /* Dispatch local interpreted methods via IR call branch chain; fall back to external rxinvoke. */
+          assembler setattrs cands,0
+          do f = 1 to _result[0]
+            if _fkind[f] == 'method' & _arity[f] = _count[r] & category(_result[f]) = out_cat then do
+              /* Verify formal categories match actual categories. */
+              first_p = _sfirst[r] + 1; in_ord = 1; m = 1
+              do j = 1 to _arity[f]
+                fcat = category(_formtype[_base[f] + j])
+                part_j = _spart[first_p + j - 1]
+                if part_j == '%v' | part_j == '%o' then do
+                  in_ord = in_ord + 1
+                  if category(_type[_arg[_in[r] + in_ord]]) <> fcat then do; m = 0; leave; end
+                end
+                else if left(part_j,2) == '%s' | left(part_j,2) == '%e' then do
+                  s = substr(part_j,3) as .int
+                  if category(_slot[s]) <> fcat then do; m = 0; leave; end
+                end
+              end
+              if m then cands[cands[0] + 1] = f
+            end
+          end
+          if cands[0] = 0 then do
+            assembler setattrs in_cats,0; assembler setattrs in_vals,0
+            do j = 1 to _inputs[r]
+              in_cats[j] = category(_type[_arg[_in[r] + j]])
+              in_vals[j] = args[j]
+            end
+            op_idx = dyn_register_op('ext',out_cat,in_cats,0,0)
+            value = dyn_emit_ext(draft,block,op_idx,r,in_vals,origin,opid)
+          end
+          else do
+            fn = fns[_parent[b]] as .llir..function
+            ind_res_slot = 0
+            if out_cat > 1 then do
+              nspills = nspills + 1
+              ind_res_slot = orig_slots + nspills
+              _slot[ind_res_slot] = _type[r]
+              _owner[ind_res_slot] = _parent[b]
+              _borrow[ind_res_slot] = 0; _roshare[ind_res_slot] = 0; _pinned[ind_res_slot] = 0
+            end
+            join_blk = fn.block('ind_join_' || r)
+            do m = 1 to cands[0]
+              f = cands[m]
+              hit_blk = fn.block('ind_hit_' || r || '_' || f)
+              miss_blk = fn.block('ind_miss_' || r || '_' || m)
+              if m = 1 then ieq_vals[1] = args[1]
+              else do
+                src_row = _arg[_in[r] + 1]
+                load_site = dyn_new_site('dyn_load',category(_type[src_row]),spill_slot[src_row],'load')
+                assembler setattrs empty_cats,0
+                load_op = dyn_register_op('dload',category(_type[src_row]),empty_cats,0,0)
+                ieq_vals[1] = dyn_emit_ext(draft,block,load_op,load_site,empty_vals,origin,opid) as .object
+              end
+              c_val = block.constant(dyn_typeid(3),f as .string,origin)
+              ieq_site = dyn_new_site('op',2,0,'ieq')
+              ieq_vals[2] = c_val as .object
+              cmp_v = dyn_emit_ext(draft,block,ieq_op,ieq_site,ieq_vals,origin,opid)
+              call block.branch(cmp_v,hit_blk,miss_blk,origin)
+
+              /* Inside hit_blk: reload SSA inputs locally, then precall + IR call to local method f. */
+              assembler setattrs blk_args,0
+              assembler setattrs pre_cats,0; assembler setattrs pre_vals,0
+              do j = 2 to _inputs[r]
+                src_row = _arg[_in[r] + j]
+                fcat = category(_type[src_row])
+                load_site = dyn_new_site('dyn_load',fcat,spill_slot[src_row],'load')
+                assembler setattrs empty_cats,0
+                load_op = dyn_register_op('dload',fcat,empty_cats,0,0)
+                blk_args[j] = dyn_emit_ext(draft,hit_blk,load_op,load_site,empty_vals,origin,opid) as .object
+                pre_cats[j - 1] = fcat
+                pre_vals[j - 1] = blk_args[j]
+              end
+              pre_site = dyn_new_site('precall',1,0,'__indirect__')
+              _sfirst[pre_site] = _sfirst[r]; _scount[pre_site] = _scount[r]
+              pre_op = dyn_register_op('precall',1,pre_cats,0,0)
+              lval = dyn_emit_ext(draft,hit_blk,pre_op,pre_site,pre_vals,origin,opid)
+
+              assembler setattrs call_cats,0; assembler setattrs call_vals,0
+              first_p = _sfirst[r] + 1; in_ord = 1
+              do j = 1 to _arity[f]
+                fcat = category(_formtype[_base[f] + j])
+                part_j = _spart[first_p + j - 1]
+                if part_j == '%v' | part_j == '%o' then do
+                  in_ord = in_ord + 1
+                  call_cats[j] = fcat; call_vals[j] = blk_args[in_ord]
+                end
+                else do
+                  s = substr(part_j,3) as .int
+                  load_site = dyn_new_site('dyn_load',fcat,s,'load')
+                  assembler setattrs empty_cats,0
+                  load_op = dyn_register_op('dload',fcat,empty_cats,0,0)
+                  lval = dyn_emit_ext(draft,hit_blk,load_op,load_site,empty_vals,origin,opid)
+                  call_cats[j] = fcat; call_vals[j] = lval as .object
+                end
+              end
+              op_idx = dyn_register_op('lcall',out_cat,call_cats,f,0)
+              lval = dyn_emit_ext(draft,hit_blk,op_idx,r,call_vals,origin,opid)
+              if out_cat > 1 then do
+                assembler setattrs in_cats,0; in_cats[1] = out_cat
+                assembler setattrs in_vals,0; in_vals[1] = lval as .object
+                load_site = dyn_new_site('dyn_store',1,ind_res_slot,'store')
+                op_idx = dyn_register_op('dstore',1,in_cats,0,0)
+                lval = dyn_emit_ext(draft,hit_blk,op_idx,load_site,in_vals,origin,opid)
+              end
+              call hit_blk.jump(join_blk,origin)
+              block = miss_blk
+            end
+
+            /* Final miss_blk: reload SSA inputs locally for external rxinvoke / runtime_signal indirect call. */
+            assembler setattrs in_cats,0; assembler setattrs in_vals,0
+            do j = 1 to _inputs[r]
+              src_row = _arg[_in[r] + j]
+              fcat = category(_type[src_row])
+              load_site = dyn_new_site('dyn_load',fcat,spill_slot[src_row],'load')
+              assembler setattrs empty_cats,0
+              load_op = dyn_register_op('dload',fcat,empty_cats,0,0)
+              in_cats[j] = fcat
+              in_vals[j] = dyn_emit_ext(draft,block,load_op,load_site,empty_vals,origin,opid) as .object
+            end
+            op_idx = dyn_register_op('ext',out_cat,in_cats,0,0)
+            lval = dyn_emit_ext(draft,block,op_idx,r,in_vals,origin,opid)
+            if out_cat > 1 then do
+              assembler setattrs in_cats,0; in_cats[1] = out_cat
+              assembler setattrs in_vals,0; in_vals[1] = lval as .object
+              load_site = dyn_new_site('dyn_store',1,ind_res_slot,'store')
+              op_idx = dyn_register_op('dstore',1,in_cats,0,0)
+              lval = dyn_emit_ext(draft,block,op_idx,load_site,in_vals,origin,opid)
+            end
+            call block.jump(join_blk,origin)
+            block = join_blk
+            blocks[b] = join_blk as .object
+            if out_cat > 1 then do
+              load_site = dyn_new_site('dyn_load',out_cat,ind_res_slot,'load')
+              assembler setattrs empty_cats,0
+              load_op = dyn_register_op('dload',out_cat,empty_cats,0,0)
+              value = dyn_emit_ext(draft,block,load_op,load_site,empty_vals,origin,opid)
+            end
+          end
+        end
+        when _dyn_form[r] == 'sigpusharm' then do
+          assembler setattrs empty_cats,0
+          op_idx = dyn_register_op('sigarm',1,empty_cats,0,0)
+          lval = dyn_emit_ext(draft,block,op_idx,r,empty_vals,origin,opid)
+        end
+        otherwise do
+          assembler setattrs in_cats,0; assembler setattrs in_vals,0
+          do j = 1 to _inputs[r]
+            in_cats[j] = category(_type[_arg[_in[r] + j]])
+            in_vals[j] = args[j]
+          end
+          is_exit = (_form[r] == 'raw' & _verb[r] == 'exit')
+          op_idx = dyn_register_op('ext',out_cat,in_cats,0,is_exit)
+          value = dyn_emit_ext(draft,block,op_idx,r,in_vals,origin,opid)
+          if is_exit then _dyn_port[_dyn_port[0] + 1] = opid
+        end
+      end
+      if draft.error() \== '' then do; call fail(draft.error()); return; end
+      if out_cat > 1 then do
+        saved[r] = value as .object
+        row_llblk[r] = block.id()
+        if spill_slot[r] > 0 then do
+          assembler setattrs in_cats,0; in_cats[1] = out_cat
+          assembler setattrs in_vals,0; in_vals[1] = value as .object
+          load_site = dyn_new_site('dyn_store',1,spill_slot[r],'store')
+          op_idx = dyn_register_op('dstore',1,in_cats,0,0)
+          lval = dyn_emit_ext(draft,block,op_idx,load_site,in_vals,origin,opid)
+        end
+      end
+    end
+    _module = draft.finish()
+    if _module.error() \== '' then do; call fail(_module.error()); return; end
+    do i = 1 to _module.operations()
+      opv = _module.operation(i)
+      if opv.name() == 'core.protect' then _dyn_prot[_dyn_prot[0] + 1] = i
+    end
+    return
+
+  module: method = reference .llir..module
+    if _dyn_ready then return reference _module
+    call prepare()
+    return reference _module

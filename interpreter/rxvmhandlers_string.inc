@@ -2752,6 +2752,14 @@ RXVM_HANDLER(SETFLAGS_REG_REG_INT, VM_ADVANCE(3);
                 RXFLAGS_PUBLIC_MASKED_REPLACE(op1R->status.all_type_flags,
                                               (uint32_t)op2R->int_value,
                                               (uint32_t)op3I);
+            if (__builtin_expect((op1R->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+                stack_frame *hf__ = current_frame;
+                context->heap_handles_ever_used = 1u;
+                while (hf__) {
+                    hf__->reference_lifetime_flags |= RXVM_FRAME_HEAP_HANDLE_DIRTY;
+                    hf__ = hf__->parent;
+                }
+            }
             DISPATCH;
 
 /*
@@ -2763,6 +2771,14 @@ RXVM_HANDLER(SETFLAGS_REG_REG_INT, VM_ADVANCE(3);
 RXVM_HANDLER(SETFLAGS_REG_INT, VM_ADVANCE(2);
             DEBUG("TRACE - SETTP R%d %d\n", (int)REG_IDX(1), (int)op2I);
             op1R->status.all_type_flags = RXFLAGS_PUBLIC_WRITE(op1R->status.all_type_flags, (uint32_t)op2I);
+            if (__builtin_expect((op1R->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+                stack_frame *hf__ = current_frame;
+                context->heap_handles_ever_used = 1u;
+                while (hf__) {
+                    hf__->reference_lifetime_flags |= RXVM_FRAME_HEAP_HANDLE_DIRTY;
+                    hf__ = hf__->parent;
+                }
+            }
             DISPATCH;
 
 /*

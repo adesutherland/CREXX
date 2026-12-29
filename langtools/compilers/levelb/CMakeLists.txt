@@ -2,8 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
 
 if(CREXX_BOOTSTRAP_PRODUCERS)
-  # Stage 0 seeds the promoted compiler. The public rxc stays with the C
-  # compiler until Level G and the compatibility surface are qualified.
+  # Seed the language compiler and the small public command independently.
   set(_llb_seed_spec "${CMAKE_CURRENT_SOURCE_DIR}/levelb.rxl")
   set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
     "${CMAKE_CURRENT_BINARY_DIR}/llbgrammar.rxas.lexer"
@@ -64,6 +63,10 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
       OUTPUT_VARIABLE _imports
       FILES ${_files}
       DEPENDS ${_files} ${_producers})
+    set(_source_deps "${SOURCE}")
+    if(SOURCE STREQUAL "${CMAKE_BINARY_DIR}/langtools/common/llcoredecl.crexx")
+      list(PREPEND _source_deps llcoredecl_source)
+    endif()
     crexx_add_fixture_command(
       OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.rxbin"
       BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.rxas"
@@ -72,7 +75,7 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
         -o "${CMAKE_CURRENT_BINARY_DIR}/${NAME}"
         "${SOURCE}"
       COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${CMAKE_CURRENT_BINARY_DIR}/${NAME}"
-      DEPENDS rxc-b rxas ${_key}_imports ${_imports} "${SOURCE}"
+      DEPENDS rxc-b rxas ${_key}_imports ${_imports} ${_source_deps}
       VERBATIM)
     add_custom_target(llb_seed_${NAME}_module
       DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.rxbin")
@@ -83,6 +86,8 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
   set(_s0_analysis "${_stage_bin}/rxfnsl-analysis.rxbin")
   set(_s0_io "${CMAKE_BINARY_DIR}/langtools/common/llfileoutput.rxbin")
 
+  _llb_seed_compile(llcoredecl "${CMAKE_BINARY_DIR}/langtools/common/llcoredecl.crexx"
+    "${_stage_bin}/library.rxbin")
   _llb_seed_compile(llrxastext "${CMAKE_SOURCE_DIR}/langtools/common/llrxastext.crexx"
     ${_s0_base})
   _llb_seed_compile(llbinmeta "${CMAKE_SOURCE_DIR}/langtools/common/llbinmeta.crexx"
@@ -92,12 +97,14 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
   _llb_seed_compile(llsrcmap "${CMAKE_SOURCE_DIR}/langtools/compilers/common/llsrcmap.crexx"
     ${_s0_base})
 
-  _llb_seed_compile(llbsymbols "${CMAKE_CURRENT_SOURCE_DIR}/llbsymbols.crexx"
-    ${_s0_base} "${_s0_rxas}" "${_seed_fs_import}")
+  _llb_seed_compile(llsymbols "${CMAKE_SOURCE_DIR}/langtools/compilers/common/llsymbols.crexx"
+    ${_s0_base} "${_seed_fs_import}"
+    "${CMAKE_CURRENT_BINARY_DIR}/llbinmeta.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llcoredecl.rxbin")
   _llb_seed_compile(llbfront "${CMAKE_CURRENT_SOURCE_DIR}/llbfront.crexx"
     ${_s0_base} "${_s0_rxas}" "${_seed_fs_import}"
     "${CMAKE_CURRENT_BINARY_DIR}/llbgrammar.rxbin"
-    "${CMAKE_CURRENT_BINARY_DIR}/llbsymbols.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llsymbols.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbinmeta.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llrxastext.rxbin")
   _llb_seed_compile(llbemit "${CMAKE_CURRENT_SOURCE_DIR}/llbemit.crexx"
@@ -112,31 +119,49 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
     "${CMAKE_CURRENT_BINARY_DIR}/llsrcmap.rxbin")
   _llb_seed_compile(llbbody "${CMAKE_CURRENT_SOURCE_DIR}/llbbody.crexx"
     ${_s0_base} "${_s0_rxas}"
+    "${CMAKE_CURRENT_BINARY_DIR}/llcoredecl.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llscalar.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbfront.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbir.rxbin")
+  _llb_seed_compile(llcompile "${CMAKE_SOURCE_DIR}/langtools/compilers/common/llcompile.crexx"
+    ${_s0_base}
+    "${CMAKE_CURRENT_BINARY_DIR}/llsrcmap.rxbin")
   _llb_seed_compile(llbcompiler "${CMAKE_CURRENT_SOURCE_DIR}/llbcompiler.crexx"
     ${_s0_base}
     "${CMAKE_CURRENT_BINARY_DIR}/llsrcmap.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llcompile.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbfront.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbir.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbbody.rxbin")
-  _llb_seed_compile(llbcompilecli "${CMAKE_CURRENT_SOURCE_DIR}/llbcompilecli.crexx"
+  _llb_seed_compile(llprojdeps "${CMAKE_SOURCE_DIR}/langtools/compilers/common/llprojdeps.crexx"
+    ${_s0_base})
+  _llb_seed_compile(llprojectcli "${CMAKE_SOURCE_DIR}/langtools/compilers/common/llprojectcli.crexx"
     ${_s0_base} "${_s0_io}" "${_seed_fs_import}"
-    "${CMAKE_CURRENT_BINARY_DIR}/llbcompiler.rxbin")
+    "${CMAKE_CURRENT_BINARY_DIR}/llprojdeps.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llcompile.rxbin")
+  _llb_seed_compile(llbcompilecli "${CMAKE_CURRENT_SOURCE_DIR}/llbcompilecli.crexx"
+    ${_s0_base}
+    "${CMAKE_CURRENT_BINARY_DIR}/llcompile.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llbcompiler.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llprojectcli.rxbin")
   _llb_seed_compile(rxc-b "${CMAKE_CURRENT_SOURCE_DIR}/rxc-b.crexx"
     "${_stage_bin}/library.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbcompilecli.rxbin")
   set(_llb_seed_closure
+    "${CMAKE_CURRENT_BINARY_DIR}/llprojdeps.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llprojectcli.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbcompilecli.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbcompiler.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llcompile.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbbody.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbir.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbemit.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbfront.rxbin"
-    "${CMAKE_CURRENT_BINARY_DIR}/llbsymbols.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llsymbols.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbgrammar.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llsrcmap.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llscalar.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llcoredecl.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbinmeta.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llrxastext.rxbin"
     "${_s0_io}"
@@ -145,11 +170,12 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
     "${_stage_bin}/rxfnsl.rxbin"
     "${_stage_bin}/library.rxbin")
   set(_llb_seed_targets
-    llb_seed_llbcompilecli_module llb_seed_llbcompiler_module
+    llb_seed_llprojectcli_module llb_seed_llprojdeps_module
+    llb_seed_llbcompilecli_module llb_seed_llbcompiler_module llb_seed_llcompile_module
     llb_seed_llbbody_module llb_seed_llbir_module llb_seed_llbemit_module
-    llb_seed_llbfront_module llb_seed_llbsymbols_module llb_seed_llbgrammar_module
+    llb_seed_llbfront_module llb_seed_llsymbols_module llb_seed_llbgrammar_module
     llb_seed_llsrcmap_module llb_seed_llscalar_module
-    llb_seed_llbinmeta_module llb_seed_llrxastext_module
+    llb_seed_llcoredecl_module llb_seed_llbinmeta_module llb_seed_llrxastext_module
     llfileoutput ${_stage_prefix}rxfnsl_analysis ${_stage_prefix}rxfnsl_rxas
     ${_stage_prefix}rxfnsl ${_stage_prefix}library)
 
@@ -176,6 +202,34 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
   crexx_install_targets(rxc-b)
   add_executable(llrxc-b ALIAS rxc-b)
 
+  set(_rxc_seed_closure
+    "${CMAKE_CURRENT_BINARY_DIR}/llprojectcli.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llprojdeps.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llcompile.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/llsrcmap.rxbin"
+    "${_s0_io}"
+    "${_stage_bin}/rxfnsl.rxbin"
+    "${_stage_bin}/library.rxbin")
+  _llb_seed_compile(rxc "${CMAKE_CURRENT_SOURCE_DIR}/rxc.crexx"
+    ${_s0_base} "${_seed_fs_import}" "${CMAKE_CURRENT_BINARY_DIR}/llprojectcli.rxbin")
+  crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked.rxbin"
+    COMMAND $<TARGET_FILE:rxlink> -s --no-inline --gc-procs
+      -o "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked"
+      "${CMAKE_CURRENT_BINARY_DIR}/rxc.rxbin" ${_rxc_seed_closure}
+    DEPENDS rxlink llb_seed_rxc_module llb_seed_llprojectcli_module llb_seed_llprojdeps_module
+      llb_seed_llcompile_module llb_seed_llsrcmap_module llfileoutput
+      ${_stage_prefix}rxfnsl ${_stage_prefix}library
+      "${CMAKE_CURRENT_BINARY_DIR}/rxc.rxbin" ${_rxc_seed_closure}
+    VERBATIM)
+  add_custom_target(rxc_bytecode DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked.rxbin")
+  crexx_add_packed_executable(rxc NO_GC_PROCS
+    IMAGE_STEM "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked"
+    STEM "${CMAKE_CURRENT_BINARY_DIR}/rxc-launcher")
+  add_dependencies(rxc rxc_bytecode rxc-b rxc-g rxc-c)
+  configure_linker_for_static_lib(rxc fs)
+  target_link_libraries(rxc rxvml rxpashim)
+  crexx_install_targets(rxc)
+
   return()
 endif()
 
@@ -191,7 +245,8 @@ set(_llb_base "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/r
 set(_llb_infrastructure "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin"
   "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
 set(_llb_text "${CMAKE_BINARY_DIR}/langtools/common/llrxastext.rxbin"
-  "${CMAKE_BINARY_DIR}/langtools/common/llbinmeta.rxbin")
+  "${CMAKE_BINARY_DIR}/langtools/common/llbinmeta.rxbin"
+  "${CMAKE_BINARY_DIR}/langtools/common/llcoredecl.rxbin")
 set(_llb_front "${CMAKE_CURRENT_BINARY_DIR}/frontends")
 file(MAKE_DIRECTORY "${_llb_front}")
 
@@ -244,8 +299,12 @@ function(_llb_compile NAME SOURCE DIRECTORY)
       list(APPEND _producers llrxastext)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/langtools/common/llbinmeta.rxbin")
       list(APPEND _producers llbinmeta)
+    elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/langtools/common/llcoredecl.rxbin")
+      list(APPEND _producers llcoredecl)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/langtools/common/llfileoutput.rxbin")
       list(APPEND _producers llfileoutput)
+    elseif(CREXX_RXBIN_HOST AND _file STREQUAL "${_seed_fs_import}")
+      list(APPEND _producers ${_seed_fs})
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
       list(APPEND _producers fs)
     elseif(_file STREQUAL "${_llb_front}/llbgrammar.rxbin")
@@ -276,16 +335,21 @@ file(MAKE_DIRECTORY "${_langdir}")
 set(_host
   "${_common}/llscalar.rxbin"
   "${_common}/llsrcmap.rxbin"
+  "${_common}/llsymbols.rxbin"
+  "${_common}/llcompile.rxbin"
   ${_llb_text}
   ${_llb_infrastructure}
   "${_llb_front}/llbgrammar.rxbin")
 
-set(_llb_service_prep llcompiler_b_grammar
-  llcomp_common_llscalar_opt llcomp_common_llsrcmap_opt)
-foreach(_part symbols front emit ir body)
+set(_llb_service_prep llcompiler_b_grammar llcoredecl
+  llcomp_common_llscalar_opt llcomp_common_llsrcmap_opt
+  llcomp_common_llsymbols_opt llcomp_common_llcompile_opt)
+foreach(_part front emit ir body)
   set(_module "llb${_part}")
   set(_native_imports)
-  if(_part MATCHES "^(symbols|front)$")
+  if(CREXX_RXBIN_HOST AND _part STREQUAL "front")
+    set(_native_imports "${_seed_fs_import}")
+  elseif(_part STREQUAL "front")
     set(_native_imports "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
   endif()
   _llb_compile(${_module} "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx" "${_langdir}"
@@ -329,6 +393,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
   file(MAKE_DIRECTORY "${_llb_test_dir}")
   set(_llb_test_inputs
     ${_llb_base}
+    "${CMAKE_BINARY_DIR}/langtools/compilers/common/tests/bg_test_harness.rxbin"
     "${CMAKE_BINARY_DIR}/bin/llbcompiler.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
   _llb_compile(check_levelb_promoted
@@ -337,7 +402,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
   set(_llb_test_link_inputs ${_llb_test_inputs})
   list(FILTER _llb_test_link_inputs INCLUDE REGEX "\\.rxbin$")
   add_custom_target(levelb_promoted_test_image
-    DEPENDS ${_llb_compiled_target} llbcompiler library rxfnsl)
+    DEPENDS ${_llb_compiled_target} llcomp_common_bg_test_harness_opt llbcompiler library rxfnsl)
 
   foreach(_vm rxbvm rxtvm)
     if(TARGET ${_vm})
@@ -374,7 +439,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
   crexx_label_smoke_tests(levelb_product_inventory
     PREP_TARGETS rxc-b rxc llbcompiler
       rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
-      rxlang rxlanglib rxlink rxas rxdas crexx-contract llrxastext llfileoutput llbinmeta)
+      rxlang rxlanglib rxlink rxas rxdas crexx-contract llrxastext llfileoutput llbinmeta llcoredecl)
 
   add_test(NAME levelb_package_closures
     COMMAND ${CMAKE_COMMAND}
@@ -396,6 +461,6 @@ if(BUILD_TESTING AND TARGET rxbvm)
       rxfnsl_rxas rxfnsl_rxas_members rxfnsl_rxas_imports
       rxfnsl_rxas_assemble rxfnsl_assemble_members rxfnsl_assemble_imports
       rxfnsl_execute rxfnsl_execute_members rxfnsl_execute_imports
-      levell_base_imports llrxastext_imports llfileoutput_imports llbinmeta_imports
+      levell_base_imports llrxastext_imports llfileoutput_imports llbinmeta_imports llcoredecl_imports
       llrxlink_imports crexx-import-image)
 endif()

@@ -1,0 +1,3 @@
+##MACRO LAZY name
+  .gen say "lazy" &name
+##MEND

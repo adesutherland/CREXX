@@ -269,7 +269,8 @@ uint32_t rxpa_loaded_plugin_procedure_capabilities(
     if (!plugin->has_manifest_v2) return plugin->capabilities;
     capabilities = plugin->manifest_v2.procedure_capabilities(procedure_name);
     if ((capabilities & ~RXPA_PROCEDURE_CAP_KNOWN_V2) != 0u ||
-        capabilities == RXPA_PROCEDURE_CAP_KNOWN_V2) {
+        (capabilities & RXPA_PROCEDURE_CAP_MUTUAL_EXCLUSION_MASK) ==
+                RXPA_PROCEDURE_CAP_MUTUAL_EXCLUSION_MASK) {
         return 0u;
     }
     if ((capabilities & RXPA_PROCEDURE_CAP_SESSION_AFFINE) != 0u &&

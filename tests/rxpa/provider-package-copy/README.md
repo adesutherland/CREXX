@@ -16,26 +16,21 @@ import libraries have no owning TARGET_LINKER_FILE, such as PkgConfig::GTK3.
 `provider_package_partial` reproduces a partial flat GTK-style closure: the
 copied module/declared DLL and a transitive SDK DLL encounter identical library
 bytes at different paths. Identical copies must pass and be staged once;
-different bytes and a missing transitive DLL must fail. Before registration,
-these three controls measured 0.178 s in Debug and 0.207 s with maintained Apple
-ASan flags. Final combined CTest runs pass 3/3 in 0.27 s and 0.26 s respectively.
-The new collector control is serial with the same 300-second hang backstop.
+different bytes and a missing transitive DLL must fail.
 
-This standalone fixture builds no cREXX tools, llama.cpp engine or models. The
-plugin CI job runs it before spending time on an engine build. Its files are
-QA data and never enter release archives.
+Build the Rexx driver in an ordinary Debug tree first. The standalone project
+uses that VM and driver to check its own native packages. It needs no inference
+engine or model and installs nothing.
 
 ```sh
-cmake -S tests/rxpa/provider-package-copy -B /tmp/package-copy -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build cmake-build-debug --target qa-driver-check
+cmake -S tests/rxpa/provider-package-copy -B /tmp/package-copy -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug -DCREXX_QA_BUILD="$PWD/cmake-build-debug"
 cmake --build /tmp/package-copy
 ctest --test-dir /tmp/package-copy --output-on-failure
 ```
 
-Use the selected MSVC compiler on Windows. The 13 October Debug controls passed
-2/2 in 0.14 s; the same controls with the maintained Apple ASan flags passed
-2/2 in 0.20 s. The dependency-scan test remains serial with a 300-second hang
-backstop; the generated-file/hash test starts no nested builds or tools and has
-the same generous limit. Sanitizer runs use `tools/asan-run.sh`;
+Use the selected MSVC compiler on Windows. Sanitizer runs use `tools/asan-run.sh`;
 the fixture libraries are scanned, not executed as a model/runtime test.
 
 The manifest must list each published runtime dependency once. A declared file

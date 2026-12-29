@@ -48,7 +48,7 @@ formatprojection: procedure = .void
   /* Deliberately opaque payload, not a claim of executable-image validity. */
   broken = image; <at..u32>(opaque + 8) broken = 17
   call ordinary(reference broken,'known execution record envelope stays opaque')
-  broken = image; <at..u32>(opaque + 8) broken = 23
+  broken = image; <at..u32>(opaque + 8) broken = 24
   reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
   call check(pos('invalid or unordered record',reader.error()) > 0,'unknown metadata record kind refuses')
   broken = image; <at..u32>(opaque + 8) broken = 17
@@ -305,7 +305,7 @@ rowbudgets: procedure = .void
   reader = .llbinmeta..catalog.bounded(image_ref,16777216,exactwork - 1)
   item = reader.lookup('classify.deep.run')
   call check(pos('LL_RESOURCE_LIMIT: metadata.work',item.error()) = 1 & reader.work() <= exactwork - 1,'one-short legacy work allowance refuses')
-  reader = .llbinmeta..catalog.bounded(image_ref,preparedbytes + 368,1000000)
+  reader = .llbinmeta..catalog.bounded(image_ref,preparedbytes + 384,1000000)
   item = reader.lookup('classify.deep.run')
   call check(pos('LL_RESOURCE_LIMIT: metadata.bytes',item.error()) = 1 & item.name() == '','partial directory publishes no callable')
   savedbytes = reader.consumed(); savedwork = reader.work()

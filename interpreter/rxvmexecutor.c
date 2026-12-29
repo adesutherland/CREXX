@@ -386,6 +386,8 @@ struct rxvm_executor {
     char *provider_location;
     rxvm_executor_output_writer output_writer;
     void *output_userdata;
+    rxvm_executor_main_thread_fn main_thread_executor;
+    void *main_thread_userdata;
     rxvm_executor_worker *workers;
     size_t worker_count;
     size_t queue_capacity;
@@ -1777,6 +1779,11 @@ static void executor_worker_run(rxvm_executor_worker *worker) {
         if (!worker->context->provider_location) {
             worker->startup_result = RXVM_EXECUTOR_OUT_OF_MEMORY;
         }
+        worker->context->is_worker_context = 1u;
+        worker->context->main_thread_executor =
+                worker->executor->main_thread_executor;
+        worker->context->main_thread_userdata =
+                worker->executor->main_thread_userdata;
         worker->context->active.output_writer =
                 worker->executor->output_writer;
         worker->context->active.output_userdata =
@@ -2169,6 +2176,23 @@ rxvm_executor *rxvm_executor_create_attached_with_output(
         size_t worker_count,
         size_t queue_capacity,
         rxvm_executor_result *result_out) {
+    return rxvm_executor_create_attached_with_callbacks(
+            runtime, generation, provider_location,
+            output_writer, output_userdata, 0, 0,
+            worker_count, queue_capacity, result_out);
+}
+
+rxvm_executor *rxvm_executor_create_attached_with_callbacks(
+        rxvm_runtime *runtime,
+        const rxvm_program_generation *generation,
+        const char *provider_location,
+        rxvm_executor_output_writer output_writer,
+        void *output_userdata,
+        rxvm_executor_main_thread_fn main_thread_executor,
+        void *main_thread_userdata,
+        size_t worker_count,
+        size_t queue_capacity,
+        rxvm_executor_result *result_out) {
     rxvm_executor *executor = 0;
     rxvm_executor_result result = RXVM_EXECUTOR_INVALID;
     size_t i;
@@ -2249,6 +2273,8 @@ rxvm_executor *rxvm_executor_create_attached_with_output(
     executor->generation = generation;
     executor->output_writer = output_writer;
     executor->output_userdata = output_userdata;
+    executor->main_thread_executor = main_thread_executor;
+    executor->main_thread_userdata = main_thread_userdata;
     executor->worker_count = worker_count;
     executor->queue_capacity = queue_capacity;
     executor->statistics.worker_count = worker_count;

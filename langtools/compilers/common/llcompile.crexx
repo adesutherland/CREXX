@@ -1,0 +1,324 @@
+/* cREXX License (MIT). Shared Level B / Level G compilation request, diagnostic,
+ * warning, RXPP source-map, and resource-policy lifecycle.
+ * Imports zero levelb, levelg, rxfnsl-rxas, or rxfnsl-execute modules so SDK
+ * facades (llbcompiler.rxbin, llgcompiler.rxbin) and CLI runners (llprojectcli)
+ * share one bounded request owner without cross-linking dialect extensions. */
+options levelb
+namespace llcompile expose state pipeline session service
+import rxfnsb
+import lllimits
+import llsource
+import llsrcmap
+import llir
+
+/** Mutable compilation state shared between session and its dialect pipeline. */
+state: class
+  _tag = .string
+  _domain = .string
+  _limit = .int
+  _work = .int
+  _error = .string
+  _offset = .int
+  _cleansource = .binary
+  _warnat = .int[]
+  _warnprior = .int[]
+  _warnsym = .string[]
+
+  *: factory
+    arg tag = .string, domain = .string, limit = .int, cleansource = .binary
+    _tag = tag; _domain = domain; _limit = limit; _cleansource = cleansource
+    _work = 0; _error = ''; _offset = 0
+    return
+
+  tag: method = .string
+    return _tag
+  domain: method = .string
+    return _domain
+  limit: method = .int
+    return _limit
+  work: method = .int
+    return _work
+  remaining: method = .int
+    return lllimits..remaining(_limit,_work)
+  error: method = .string
+    return _error
+  offset: method = .int
+    return _offset
+  cleansource: method = .binary
+    return _cleansource
+
+  setcleansource: method = .void
+    arg clean = .binary
+    _cleansource = clean
+    return
+
+  debit: method = .int
+    arg visits = .int
+    if \lllimits..admit(_domain || '.work',_limit,_work,visits) then do
+      if _error == '' then _error = 'LL_' || _tag || '_LIMIT: exhausted compiler work'
+      return 0
+    end
+    _work = _work + visits
+    return 1
+
+  fail: method = .void
+    arg err = .string, off = 0
+    if _error == '' then do
+      _error = err; _offset = off
+    end
+    return
+
+  addwarning: method = .void
+    arg at_off = .int, prior_off = .int, sym = .string
+    idx = _warnat[0] + 1
+    _warnat[idx] = at_off; _warnprior[idx] = prior_off; _warnsym[idx] = sym
+    return
+
+  warningcount: method = .int
+    return _warnat[0]
+  warnoffset: method = .int
+    arg i = .int
+    return _warnat[i]
+  warnprior: method = .int
+    arg i = .int
+    return _warnprior[i]
+  warnsymbol: method = .string
+    arg i = .int
+    return _warnsym[i]
+
+  emitheaderonly: method = .llir..output
+    arg globals_count = .int, meta_text = .string, extra_work = .int, bytes = .int
+    chunks = .binary[]; origins = .int[]
+    if \debit(extra_work + length(meta_text) + 16) then return .llir..output(chunks,origins,0,_error)
+    out = .llir..writer(bytes)
+    call out.line('.globals=' || globals_count)
+    if meta_text \== '' then call out.line(meta_text)
+    image = out.finish()
+    if image.error() \== '' then do
+      call fail(image.error(),0)
+      return .llir..output(chunks,origins,0,_error)
+    end
+    if image.bytes() = 0 then do
+      call fail('LL_' || _tag || '_OUTPUT: empty module',0)
+      return .llir..output(chunks,origins,0,_error)
+    end
+    return image
+
+/** Dialect-neutral AOT compilation pipeline plugged into a shared session. */
+pipeline: interface
+  execute: method = .llir..output
+    arg expose st = .state, hasmap = .int, map_ref = reference .llsrcmap..prepared, ,
+        filename = .string, artifacts = .string, sourceroots = .string, primaryfile = .string, ,
+        importrxas = .int, extraimports = .string, emitautoload = .int, noexits = .int, ,
+        nesting = .int, bytes = .int, registers = .int, optimise = .int
+
+/** One independent, bounded in-memory compilation request and result.
+ * Holds no file destination; publishes one complete RXAS 1.0 image or a
+ * zero-chunk failed output with located diagnostics and non-fatal warnings. */
+session: class
+  _pipe = .pipeline
+  _state = .state
+  _source = .binary
+  _map = .llsrcmap..prepared
+  _hasmap = .int
+  _filename = .string
+  _output = .llir..output
+  _artifacts = .string
+  _sourceroots = .string
+  _primaryfile = .string
+  _importrxas = .int
+  _extraimports = .string
+  _emitautoload = .int
+  _noexits = .int
+  _nesting = .int
+  _bytes = .int
+  _registers = .int
+  _optimise = .int
+  _ready = .int
+
+  *: factory
+    arg pipe = .pipeline, tag = .string, domain = .string, source = .binary, artifacts = '', filename = '<source>', ,
+        budget = 536870912, nesting = 512, bytes = 268435456, registers = 65536, optimise = 1, ,
+        sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1, noexits = 0
+    _pipe = pipe; _state = .state(tag,domain,budget,source)
+    _source = source; _filename = filename
+    _artifacts = artifacts; _nesting = nesting; _bytes = bytes
+    _registers = registers; _optimise = optimise
+    _sourceroots = sourceroots; _primaryfile = primaryfile
+    _importrxas = importrxas; _extraimports = extraimports
+    _emitautoload = emitautoload; _noexits = noexits
+    if budget < 1 | nesting < 1 | bytes < 1 | registers < 1 then do
+      call _state.fail('LL_' || tag || '_LIMIT: limits must be positive',0); return
+    end
+    if optimise <> 0 & optimise <> 1 then do
+      call _state.fail('LL_' || tag || '_OPTIONS: optimise must be zero or one',0); return
+    end
+    return
+
+  /* Pre-check the leading OPTIONS clause for srcmap before full lexing so
+   * RXPP @ source-map markers are stripped into clean source bytes. */
+  wantsrcmap: method = .int
+    i = .int; w = .string; cend = .int
+    n = <blen>(_source)
+    if n < 14 then return 0
+    cap = n
+    if cap > 4096 then cap = 4096
+    head = (<at..binary>(0,cap) _source) as .string
+    do forever
+      head = strip(head,'L')
+      if left(head,2) == '/*' then do
+        cend = pos('*/',head,3)
+        if cend = 0 then return 0
+        head = substr(head,cend+2)
+        iterate
+      end
+      leave
+    end
+    nl = pos('0a'x,head); cr = pos('0d'x,head); semi = pos(';',head)
+    cut = length(head)+1
+    if nl > 0 & nl < cut then cut = nl
+    if cr > 0 & cr < cut then cut = cr
+    if semi > 0 & semi < cut then cut = semi
+    clause = lower(left(head,cut-1))
+    if word(clause,1) \== 'options' then return 0
+    do i = 2 to words(clause)
+      w = word(clause,i)
+      if left(w,1) == '#' | left(w,2) == '--' | left(w,2) == '//' then leave
+      if w == 'srcmap' then return 1
+    end
+    return 0
+
+  run: method = .void
+    if _ready | _state.error() \== '' then return
+    _ready = 1
+    /* Restore caller resource policy even if an imported library signals. */
+    policy = lllimits..beginpolicy(0)
+    do
+      call compile()
+    on signal as problem
+      call _state.fail('LL_' || _state.tag() || '_FAILURE: ' || problem.name() || ' ' || problem.message(),0)
+    end
+    call lllimits..endpolicy policy
+    return
+
+  compile: method = .void
+    image = .llir..output
+    if \lllimits..admit('source.bytes',_bytes,0,<blen>(_source)) then do
+      call _state.fail('LL_' || _state.tag() || '_LIMIT: source byte limit exceeded',0); return
+    end
+    call _state.setcleansource(_source)
+    if wantsrcmap() then do
+      _map = .llsrcmap..prepared(_source,1,_filename,_bytes)
+      if _map.status() <> 0 then do
+        call _state.fail(_map.error(),_map.offset()); return
+      end
+      call _state.setcleansource(_map.bytes())
+      _hasmap = _map.active()
+    end
+    image = _pipe.execute(_state,_hasmap,reference _map,_filename,_artifacts,_sourceroots,_primaryfile,_importrxas,_extraimports,_emitautoload,_noexits,_nesting,_bytes,_registers,_optimise)
+    if _state.error() \== '' then return
+    if image.error() \== '' then do; call _state.fail(image.error(),0); return; end
+    total = image.bytes()
+    if total = 0 then do; call _state.fail('LL_' || _state.tag() || '_OUTPUT: empty module',0); return; end
+    if \lllimits..admit(_state.domain() || '.output',_bytes,0,total) then do
+      call _state.fail('LL_' || _state.tag() || '_LIMIT: output byte limit exceeded',0); return
+    end
+    _output = image
+    return
+
+  status: method = .int
+    call run()
+    return _state.error() \== ''
+  error: method = .string
+    call run()
+    return _state.error()
+  offset: method = .int
+    call run()
+    if _hasmap then return _map.rawoffset(_state.offset())
+    return _state.offset()
+  work: method = .int
+    call run()
+    return _state.work()
+  warningcount: method = .int
+    call run()
+    if _state.error() \== '' then return 0
+    return _state.warningcount()
+  warnings: method = .string
+    arg raw = 0
+    out = ''; positions = .llsource..index; haspos = 0
+    wi = .int; woff = .int; poff = .int; wfile = .string
+    wline = .int; wcol = .int; pline = .int; pcol = .int
+    mapped = .int; pmapped = .int
+    loc = .llsrcmap..location; ploc = .llsrcmap..location
+    at = .llsource..position; pat = .llsource..position
+    entry = .string; wcnt = .int
+    call run()
+    wcnt = _state.warningcount()
+    if _state.error() \== '' | wcnt = 0 then return ''
+    do wi = 1 to wcnt
+      woff = _state.warnoffset(wi); poff = _state.warnprior(wi); wfile = _filename
+      wline = 1; wcol = 1; pline = 1; pcol = 1; mapped = 0; pmapped = 0
+      if _hasmap then do
+        loc = _map.location(woff,woff)
+        if loc.valid() then do
+          wfile = loc.filename(); wline = loc.line(); wcol = loc.column(); mapped = 1
+        end
+        ploc = _map.location(poff,poff)
+        if ploc.valid() then do
+          pline = ploc.line(); pcol = ploc.column(); pmapped = 1
+        end
+      end
+      if \mapped | \pmapped then do
+        if \haspos then do; positions = .llsource..index(_state.cleansource()); haspos = 1; end
+        if \mapped then do
+          at = positions.position(woff)
+          if at.error() == '' then do; wline = at.line(); wcol = at.column(); end
+        end
+        if \pmapped then do
+          pat = positions.position(poff)
+          if pat.error() == '' then do; pline = pat.line(); pcol = pat.column(); end
+        end
+      end
+      if raw then do
+        entry = 'Warning in ' || wfile || ' @ ' || wline || ':' || wcol || ' - #NOT_IN_SAME_SCOPE line="' || pline || '" column="' || pcol || '", "' || _state.warnsymbol(wi) || '"'
+      end
+      else do
+        entry = 'Warning in ' || wfile || ' @ ' || wline || ':' || wcol || ' - #NOT_IN_SAME_SCOPE: Implicit use creates a separate binding; the earlier same-named binding is at line ' || pline || ', column ' || pcol || '. Declare this binding explicitly if intentional., "' || _state.warnsymbol(wi) || '"'
+      end
+      if out == '' then out = entry
+      else out = out || '0a'x || entry
+    end
+    return out
+  diagnostic: method = .string
+    loc = .llsrcmap..location; out = .string
+    call run()
+    err = _state.error()
+    if err == '' then return ''
+    off = _state.offset()
+    split = pos(':',err)
+    code = 'LL_' || _state.tag(); message = err
+    if split > 1 then do
+      code = left(err,split-1); message = strip(substr(err,split+1))
+    end
+    if _hasmap then do
+      loc = _map.location(off,off)
+      if loc.valid() then do
+        out = loc.filename() || ': ' || code || ': ' || message || ' at line ' || loc.line() || ', column ' || loc.column() || ' (byte ' || _map.rawoffset(off) || ')'
+        if loc.hastext() then out = out || '0a'x || '  ' || loc.text()
+        return out
+      end
+      return _filename || ': ' || llsource..diagnostic(_source,_map.rawoffset(off),code,message)
+    end
+    return _filename || ': ' || llsource..diagnostic(_source,off,code,message)
+  output: method = .llir..output
+    call run()
+    if _state.error() == '' then return _output
+    chunks = .binary[]; origins = .int[]
+    return .llir..output(chunks,origins,0,_state.error())
+
+/** CLI-facing compilation service adapter implemented by B and G drivers. */
+service: interface
+  compile: method = .session
+    arg source = .binary, artifacts = .string, filename = .string, optimise = .int, ,
+        sourceroots = .string, primaryfile = .string, importrxas = .int, extraimports = .string, ,
+        emitautoload = .int, noexits = .int

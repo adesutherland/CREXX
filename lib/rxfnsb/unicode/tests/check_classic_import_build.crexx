@@ -1,0 +1,148 @@
+/* Drive the real rxfnsc staging rule in an isolated project with fixed inputs. */
+options levelb
+import rxfnsb
+import rxfs
+import rxplatform
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR", detail
+  return
+
+write_file: procedure
+  arg file = .string, text = .string
+  call require qa_common..write_text_file(file,text) = 0, file
+  return
+
+run: procedure = .string expose cmake work
+  arg args = .string[]
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(cmake,args,out,err,work)
+  call require status = 0, out || err
+  return out || err
+
+prepare: procedure expose source build inputs imports stale files repo generator
+  owner = qa_common..read_text_file(repo || '/lib/rxfnsc/CMakeLists.txt')
+  start = pos('set(RXFNSC_IMPORT_ROOT ',owner)
+  stop = pos('set(RXFNSC_SELECTORS ',owner,start)
+  call require start > 0 & stop > start, 'Classic import staging declarations changed'
+  nl = '0a'x
+  i = .int; file = ''
+  do i = 1 to words(files)
+    file = word(files,i)
+    call write_file inputs || '/' || file, 'stand-in input: ' || file || nl
+  end
+  call write_file stale, 'obsolete G metadata' || nl
+  project = 'cmake_minimum_required(VERSION 3.24)' || nl || ,
+    'project(ClassicImportStaging NONE)' || nl || ,
+    'include("${CREXX_SOURCE}/cmake/CrexxImportRoots.cmake")' || nl || ,
+    'foreach(provider IN ITEMS cstream fs)' || nl || ,
+    '  add_library(${provider} UNKNOWN IMPORTED GLOBAL)' || nl || ,
+    '  set_target_properties(${provider} PROPERTIES IMPORTED_LOCATION "${CMAKE_BINARY_DIR}/bin/rx${provider}.rxplugin")' || nl || ,
+    'endforeach()' || nl || ,
+    'add_custom_target(library DEPENDS "${CMAKE_BINARY_DIR}/bin/library.rxbin")' || nl || ,
+    'add_custom_target(classlib DEPENDS "${CMAKE_BINARY_DIR}/bin/classlib.rxbin")' || nl || ,
+    'add_custom_target(compiler_exit_bin DEPENDS "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")' || nl || ,
+    'add_custom_target(rxunicode_core DEPENDS "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin")' || nl || ,
+    substr(owner,start,stop-start)
+  call write_file source || '/CMakeLists.txt', project
+  args = .string[]; args[1] = '-S'; args[2] = source; args[3] = '-B'; args[4] = build
+  args[5] = '-G'; args[6] = generator; args[7] = '-DCREXX_SOURCE=' || repo
+  call run args
+  return
+
+stamp: procedure = .int
+  arg path = .string
+  records = .string[]; errors = .string[]
+  address crexx 'stat :path' output records error errors
+  call require rc = 0 & records[0] > 0, path
+  mark = pos(' mtime=',records[1])
+  call require mark > 0, records[1]
+  return substr(records[1],mark+7) as .int
+
+stage: procedure expose build inputs imports files stamps
+  arg label = .string, refresh = .int, changed = ''
+  args = .string[]; args[1] = '--build'; args[2] = build; args[3] = '--target'
+  args[4] = 'rxfnsc_imports'; args[5] = '--parallel'; args[6] = '1'
+  text = run(args)
+  refreshed = pos('Staging deterministic compiler imports for rxfnsc_imports',text) > 0
+  call require refreshed = refresh, label || ' ' || text
+  entries = .string[]
+  call require rxfs..listdir(imports, entries) = words(files), label || ' unexpected imports'
+  i = .int; file = ''; path = ''; after = 0; updated = 0
+  do i = 1 to words(files)
+    file = word(files,i); path = imports || '/' || file
+    call require bincompare(readbinary(path),readbinary(inputs || '/' || file)) = 0, label || ' ' || file
+    after = stamp(path)
+    if changed \== '*' then do
+      updated = after <> stamps[i]
+      call require updated = (file == changed), label || ' unexpected timestamp for ' || file
+    end
+    stamps[i] = after
+  end
+  return
+
+noop: procedure
+  arg label = .string
+  /* ADDRESS stat has whole-second granularity. A rewrite must be observable. */
+  millis = substr(time('L'),10,3) as .int
+  ignored = rxplatform..sleep(1020 - millis)
+  call stage label || ' no-op', 0
+  return
+
+exercise: procedure expose files imports inputs stale stamps
+  call prepare
+  stamps = .int[]
+  call stage 'cold staging', 1, '*'
+  call require rxfs..pathkind(stale) = 0, stale
+  call noop 'cold'
+  i = .int; file = ''
+  do i = 1 to words(files)
+    file = word(files,i)
+    call require qa_common..unlink_any(imports || '/' || file) = 0, file
+    call stage 'missing ' || file, 1, file
+    call noop 'recovered ' || file
+  end
+  file = 'rxunicode-core.rxbin'
+  core = inputs || '/' || file
+  original = qa_common..read_text_file(core)
+  call write_file core, original
+  call write_file stale, 'obsolete G metadata' || '0a'x
+  call stage 'same-byte refresh', 1
+  call noop 'same-byte refresh'
+  call write_file core, 'changed core input' || '0a'x
+  call stage 'changed-byte refresh', 1, file
+  call noop 'changed-byte refresh'
+  return
+
+main: procedure = .int expose source build inputs imports stale files cmake generator work repo
+  arg args = .string[]
+  cmake = 'cmake'; generator = 'Unix Makefiles'; repo = rxfs..abspath('.')
+  i = .int
+  do i = 1 to args[0] by 2
+    if i = args[0] then return 2
+    select
+      when args[i] == '--cmake' then cmake = args[i+1]
+      when args[i] == '--generator' then generator = args[i+1]
+      when args[i] == '--source' then repo = qa_common..to_slash(rxfs..abspath(args[i+1]))
+      otherwise return 2
+    end
+  end
+  if generator \== 'Unix Makefiles' & generator \== 'Ninja' then return 2
+  parent = rxfs..abspath('.')
+  work = parent || '/classic-import-' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  source = work || '/source with spaces'; build = work || '/build with spaces'
+  inputs = build || '/bin'; imports = build || '/compiler-imports'; stale = imports || '/rxfnsg.rxbin'
+  files = 'library.rxbin classlib.rxbin rxcexits.rxbin rxunicode-core.rxbin rxcstream.rxplugin rxfs.rxplugin'
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, work) <> 0 then return 1
+  if result = 0 then say 'PASS: Classic import staging (' || generator || '; cold, six missing outputs, same-byte and changed-byte refreshes, no-ops)'
+  return result

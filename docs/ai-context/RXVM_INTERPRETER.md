@@ -104,6 +104,34 @@ code in the existing `sig_atomic_t` mask without reclassifying Level B errors.
 The Level C condition dispatcher and producers remain under the whole-SIGNAL
 instruction review.
 
+## Packing a program for RXNano
+
+The [RXNano engine](../../interpreter/ROADMAP.md#8-rxnano-ultra-compact-freestanding--xip-engine-rxnano-01-approved-2026-12-27)
+can execute RXBIN 008 directly or run a packed image in place. The ordinary
+`stage-product` install provides `bin/rxnano`, its static library,
+`include/rxnano.h` and `bin/rxnano-pack.rxbin`. Mac ARM builds the portable
+packer once for all SDKs. The minimal `core-vm` bootstrap stays unchanged.
+
+For a linked, self-contained program, set `bin` to the installation's
+`bin` directory and select the target byte order.
+
+```sh
+"$bin/rxbvm" --no-autoload "$bin/rxnano-pack.rxbin" "$bin/rxfnsl-rxas.rxbin" \
+    "$bin/rxfnsl.rxbin" "$bin/library.rxbin" "$bin/rxfs.rxplugin" \
+    -a --endian=le program.rxbin program.rxnbin
+"$bin/rxnano" --no-autoload program.rxnbin
+```
+
+Use `--endian=be` for big-endian targets. An `RXNANO_XIP_ONLY` build needs
+a native-endian packed image. For a separately loaded standard library,
+pack it as `library.rxnbin` too and use `--autoload -l <directory>`.
+
+For [Nano-Forge](../../INSTALL-RUN.md#nano-forge-on-develop), both Core and
+the SDK ship `include/rxnano_forge_rt.h` alongside the `bin/` tree. Generated
+C90 includes that header and links against the matching RXNano archive.
+The C90 and CMS370 emitters work without LLVM. Native LLVM emission requires
+the JIT backend, and WebAssembly object emission also requires its wasm32 target.
+
 ## Built-in VM services
 
 For foundational capabilities on which the toolchain depends, prefer a built-in
@@ -1048,6 +1076,13 @@ context's own pending word; they do not create a second queue or make every
 worker poll process-global state. Other contexts retain only their local word.
 Propagation to multiple workers uses explicit channel communication outside
 the raw OS callback.
+
+For a Windows console close, the callback signals TERM and waits for the
+main process to exit. Returning immediately lets Windows terminate the
+process before the program can return its status. The Windows console
+shutdown deadline still applies. Ctrl+C and Ctrl+Break return immediately
+after signaling. If Windows refuses to launch a child, the process provider
+reports the original `CreateProcessW` error number to the caller.
 
 Every concurrently executing worker has its own stack/register set, frame
 recycler, module globals, native/plugin instances, reference/socket registries

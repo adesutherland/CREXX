@@ -1,0 +1,209 @@
+.globals=0
+
+main() .locals=10
+    numsci 18, 1, 1
+    call r1, test_hot_binary_cow_jit()
+    say r1
+    call r2, test_hot_string_attr_stem_cow()
+    say r2
+    ret 0
+
+/* Hot JIT/AOT kernel: no helper ops inside hot_bin_mutator so rxvm_jit_orc
+ * compiles AUTO_OP_BSET (u8/i32/i64), AUTO_OP_PSETI, AUTO_OP_PSETF, and
+ * AUTO_OP_BSETF directly to inline native machine code with COW detach diamonds! */
+hot_bin_mutator() .locals=10
+    load r1, 1
+hbm_loop:
+    bgt hbm_done, r1, 8
+    /* Mutate a1..a4 in place via inline JIT/AOT binary writers while a1..a4
+     * initially share backing with caller's r2 original via COW! */
+    load r2, 0
+    load r3, 255
+    bsetu8 a1, r2, r3
+    load r2, 8
+    load r3, -123456789
+    bseti32 a1, r2, r3
+    load r2, 16
+    load r3, 1234567890123456
+    bseti64 a1, r2, r3
+
+    load r2, 1
+    load r3, -987654321098765
+    pseti a2, r2, r3
+
+    load r2, 2
+    load r4, 6.25
+    psetf a3, r2, r4
+
+    load r2, 24
+    load r4, -13.5
+    bsetf64 a4, r2, r4
+
+    inc r1
+    br hbm_loop
+hbm_done:
+    bgetu8 r5, a1, r2
+    load r2, 0
+    bgetu8 r6, a1, r2
+    ret r6
+
+test_hot_binary_cow_jit() .locals=16
+    load r2, 0x@SOURCE_BYTES@
+    load r1, 1
+thb_outer:
+    bgt thb_after_hot, r1, 6
+    /* Create 4 COW-shared copies of r2 (64 bytes > 32B COW cutoff) */
+    copy r3, r2
+    bcopy r4, r2
+    copy r5, r2
+    bcopy r6, r2
+    call4 r7, hot_bin_mutator(), r3, r4, r5, r6
+
+    /* Verify r2 is 100% uncorrupted bit-for-bit! */
+    bineq r0, r2, 0x@SOURCE_BYTES@
+    brf thb_fail_orig, r0
+
+    /* Verify mutated copies detached and hold their distinct written values */
+    ieq r0, r7, 255
+    brf thb_fail_mut, r0
+    load r8, 16
+    bgeti64 r9, r3, r8
+    ieq r0, r9, 1234567890123456
+    brf thb_fail_mut, r0
+    load r8, 1
+    pgeti r9, r4, r8
+    ieq r0, r9, -987654321098765
+    brf thb_fail_mut, r0
+    load r8, 2
+    pgetf r10, r5, r8
+    feq r0, r10, 6.25
+    brf thb_fail_mut, r0
+    load r8, 24
+    bgetf64 r10, r6, r8
+    feq r0, r10, -13.5
+    brf thb_fail_mut, r0
+
+    inc r1
+    br thb_outer
+
+thb_after_hot:
+    /* Also test helper-backed binary mutators: bupdate, bmove, bmemmove, setbyte, bslice */
+    load r11, 0xdeadbeefcafebabe
+    copy r3, r2
+    load r8, 4
+    bupdate r3, r8, r11
+    bineq r0, r2, 0x@SOURCE_BYTES@
+    brf thb_fail_orig, r0
+
+    bcopy r4, r2
+    load r8, 8
+    icopy r4, r8
+    load r8, 0
+    icopy r11, r8
+    load r9, 8
+    bmove r4, r11, r9
+    bineq r0, r2, 0x@SOURCE_BYTES@
+    brf thb_fail_orig, r0
+
+    copy r5, r2
+    load r8, 0
+    icopy r5, r8
+    load r8, 16
+    load r9, 12
+    bmemmove r5, r8, r9
+    bineq r0, r2, 0x@SOURCE_BYTES@
+    brf thb_fail_orig, r0
+
+    bcopy r6, r2
+    load r8, 3
+    load r9, 254
+    setbyte r6, r8, r9
+    bineq r0, r2, 0x@SOURCE_BYTES@
+    brf thb_fail_orig, r0
+
+    /* In-place bslice on a COW-shared copy */
+    copy r6, r2
+    load r8, 4
+    load r9, 16
+    bslice r6, r6, r8, r9
+    blen r12, r6
+    ieq r0, r12, 16
+    brf thb_fail_mut, r0
+    bineq r0, r2, 0x@SOURCE_BYTES@
+    brf thb_fail_orig, r0
+
+    ret "COW_BINARY_OK"
+thb_fail_orig:
+    ret "COW_BINARY_FAIL_ORIG_CORRUPTED"
+thb_fail_mut:
+    ret "COW_BINARY_FAIL_MUTATION"
+
+test_hot_string_attr_stem_cow() .locals=16
+    load r2, "AlphaBetaGammaDelta_0123456789_COW_Shared_String_Payload_XYZ_CacheLine+"
+    load r1, 1
+ths_loop:
+    bgt ths_stem, r1, 6
+    /* Copy via copy, scopy, attrsets/attrgets */
+    copy r3, r2
+    scopy r4, r2
+    setattrs r5, 2
+    attrsets r5, 1, r2
+    attrgets r6, 1, r5
+
+    /* Mutate r3 via append, r4 via strupper, r6 via strlower, r7 via in-place substring */
+    load r8, "_TAIL"
+    append r3, r8
+    strupper r4, r4
+    strlower r6, r6
+    copy r7, r2
+    load r9, 5
+    load r10, 12
+    substring r7, r7, r9, r10
+
+    /* Original r2 and attribute 1 of r5 must remain completely unchanged! */
+    seq r0, r2, "AlphaBetaGammaDelta_0123456789_COW_Shared_String_Payload_XYZ_CacheLine+"
+    brf ths_fail_str, r0
+    attrgets r11, 1, r5
+    seq r0, r11, "AlphaBetaGammaDelta_0123456789_COW_Shared_String_Payload_XYZ_CacheLine+"
+    brf ths_fail_str, r0
+    seq r0, r7, "BetaGammaDel"
+    brf ths_fail_str, r0
+
+    /* stoi null-termination on COW string must not corrupt original */
+    load r12, "000000000000000000000000000000000000000000000000000000000000000000012345"
+    copy r13, r12
+    stoi r13
+    ieq r0, r13, 12345
+    brf ths_fail_str, r0
+    seq r0, r12, "000000000000000000000000000000000000000000000000000000000000000000012345"
+    brf ths_fail_str, r0
+
+    inc r1
+    br ths_loop
+
+ths_stem:
+    /* Native stem COW copy + independent mutation & reset */
+    steminit r3
+    load r4, "long_cow_stem_key_0123456789_abcdefghijklmnopqrstuvwxyz_cacheline_64+"
+    load r5, "long_cow_stem_val_0123456789_abcdefghijklmnopqrstuvwxyz_cacheline_64+"
+    stemset r3, r4, r5
+    copy r6, r3
+    load r7, "mutated_cow_stem_val_9876543210_zyxwvutsrqponmlkjihgfedcba_cache_64+"
+    stemset r6, r4, r7
+    stemget r8, r3, r4
+    seq r0, r8, "long_cow_stem_val_0123456789_abcdefghijklmnopqrstuvwxyz_cacheline_64+"
+    brf ths_fail_stem, r0
+    stemget r9, r6, r4
+    seq r0, r9, "mutated_cow_stem_val_9876543210_zyxwvutsrqponmlkjihgfedcba_cache_64+"
+    brf ths_fail_stem, r0
+    load r10, "reset_default_0123456789_abcdefghijklmnopqrstuvwxyz_cacheline_64_plus"
+    stemreset r6, r10
+    stemget r8, r3, r4
+    seq r0, r8, "long_cow_stem_val_0123456789_abcdefghijklmnopqrstuvwxyz_cacheline_64+"
+    brf ths_fail_stem, r0
+
+    ret "COW_STRING_ATTR_STEM_OK"
+ths_fail_str:
+    ret "COW_STRING_FAIL"
+ths_fail_stem:
+    ret "COW_STEM_FAIL"

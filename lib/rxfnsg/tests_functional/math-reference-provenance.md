@@ -30,10 +30,12 @@ are independently rounded for every caller context by Python 3.14.6's decimal
 module using `ROUND_HALF_UP`; none of the selected constant boundaries is a
 tie.
 
-Run the rounding step with:
+The Level B replacement uses the same retained decimal strings and rounds
+their digits directly, including any carry and trailing zeroes. Run it from
+the repository root with the QA launcher.
 
 ```sh
-python3 lib/rxfnsg/tests_functional/math_decimal_rounding.py
+bash scripts/crexx-qa.sh lib/rxfnsg/tests_functional/math_decimal_rounding.crexx
 ```
 
 The public suite covers caller digits 9, 10, 18, 19, 32, 33, 64, 65, 96, 97,
@@ -47,10 +49,14 @@ assurance; it is not a runtime maximum.
 
 Python 3.14.6 supplied the arbitrary-precision integer boundary values through
 `math.gcd`, `math.lcm`, `math.isqrt`, `math.factorial`, and the built-in
-three-argument modular `pow`. Run the retained generator with:
+three-argument modular `pow`. The Level B replacement uses subtraction for
+the Fibonacci pair, direct products for consecutive integers and factorials,
+integer Newton steps for roots, and 48-digit decimal arithmetic for modular
+products. It does not import the Level G mathematics library. Run it from the
+repository root with the QA launcher.
 
 ```sh
-python3 lib/rxfnsg/tests_functional/math_integer_reference.py
+bash scripts/crexx-qa.sh lib/rxfnsg/tests_functional/math_integer_reference.crexx
 ```
 
 The suite's bounded exhaustive grids do not call those Python routines at test
@@ -74,6 +80,7 @@ f4cc7c1c3146f04c544f9c15e7ad67821a458da2321081c573dea3f677434fdd  math_integer_r
 ffdb923106b0837ff4970aa55b1335f962b453078c5a6608940fc80f8c86e7f6  numeric_test_support.crexx
 ```
 
-Recalculate these identities with `shasum -a 256` whenever a generator,
-checked-in vector, scenario, tolerance, or comparator changes, and update this
-record in the same commit.
+Keep the historical identities above with the original oracle provenance.
+Compare the Level B generators' output with the checked-in literals in
+`ts_math_decimal_contract.crexx` and `ts_math_integer_contract.crexx` when
+changing a generator, vector, scenario, tolerance or comparator.

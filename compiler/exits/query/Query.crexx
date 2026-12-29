@@ -38,6 +38,7 @@ queryexit: class
     describe: method = .exitdescriptor
         desc = .exitdescriptor
         desc = .exitdescriptor("query")
+        call desc.add_import("rxfnsb", "descriptor", "")
         call desc.add_additional_keyword("crexx")
         call desc.add_additional_keyword("os")
         return desc
@@ -60,13 +61,13 @@ queryexit: class
 
         if arg1 = "crexx" then do
             call result.set_status("REPLACE")
-            call result.add_replacement_line("do; _q_info=.string; _q_info = ''; assembler rxvers _q_info; say 'cREXX Version ' || word(_q_info, 3); end;")
+            call result.add_replacement_line("do; _q_info=.string; _q_info = version(); say 'cREXX Version ' || word(_q_info, 3); end;")
             return result
         end
 
         if arg1 = "os" then do
             call result.set_status("REPLACE")
-            call result.add_replacement_line("do; _q_info=.string; _q_info = ''; assembler rxvers _q_info; say 'OS: ' || word(_q_info, 1); end;")
+            call result.add_replacement_line("do; _q_info=.string; _q_info = version(); say 'OS: ' || word(_q_info, 1); end;")
             return result
         end
 

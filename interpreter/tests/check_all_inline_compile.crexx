@@ -1,0 +1,147 @@
+/* Syntax-check the compiler-selected RXVM core with the all-inline panel.
+ * BUILD must contain a single-config GNU-style CMake compilation database. */
+options levelb
+import rxfnsb
+import rxfs
+import rxjson
+import qa_common
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+/* CMake can supply either a ready argument vector or a POSIX quoted
+ * command. Preserve quoted empty arguments. No shell runs this text. */
+split_command: procedure
+  arg text = .string, expose args = .string[]
+  i = 0; started = 0; quote = ''; token = ''; ch = ''; escaped = ''
+  do while i < length(text)
+    i = i + 1
+    ch = substr(text, i, 1)
+    if ch == '\' & quote \== "'" then do
+      i = i + 1
+      call require i <= length(text), 'Incomplete compiler argument'
+      escaped = substr(text, i, 1)
+      if quote == '"' & escaped \== '\' & escaped \== '"' then token = token || '\'
+      token = token || escaped
+      started = 1
+      iterate
+    end
+    if quote \== '' then do
+      if ch == quote then quote = ''
+      else token = token || ch
+      iterate
+    end
+    if pos(ch, '20090d0a'x) > 0 then do
+      if started then call arrayappend args, token
+      token = ''; started = 0
+      iterate
+    end
+    started = 1
+    if ch == '"' | ch == "'" then quote = ch
+    else token = token || ch
+  end
+  call require quote == '', 'Unterminated quote in compile command'
+  if started then call arrayappend args, token
+  return
+
+arguments: procedure
+  arg doc = .rxjson..jsondocument, row = .int, expose args = .string[]
+  call arraydrop args
+  node = doc.member(row, 'arguments')
+  values = .int[]; count = 0; value = ''; i = .int
+  if node > 0 then do
+    call require doc.node_type(node) == 'array', 'Invalid compiler argument vector'
+    count = doc.children(node, values)
+  end
+  if count > 0 then do
+    do i = 1 to count
+      call require doc.node_string(values[i], value) = 0, 'Invalid compiler argument'
+      call arrayappend args, value
+    end
+    return
+  end
+  call require doc.node_string(doc.member(row, 'command'), value) = 0, 'Missing compile command'
+  call split_command value, args
+  return
+
+selected_target: procedure = .string
+  arg build = .string
+  lines = .string[]
+  call require qa_common..read_lines_file(build || '/CMakeCache.txt', lines) = 0, 'Cannot read CMakeCache.txt'
+  key = 'CREXX_DEFAULT_VM_CORE_OBJECT_TARGET:INTERNAL='
+  i = .int; target = ''
+  do i = 1 to lines[0]
+    if pos(key, lines[i]) <> 1 then iterate
+    target = strip(substr(lines[i], length(key)+1))
+    leave
+  end
+  call require target == 'rxbvm_core_objects' | target == 'rxtvm_core_objects', 'CMake did not record a compiler-selected VM core'
+  return target
+
+/* Remove the object and dependency outputs together with their values.
+ * Require the panel definition before running the compiler. */
+syntax_check: procedure = .int
+  arg command = .string[], directory = .string
+  panel = '-DCREXX_VM_HANDLER_PANEL='
+  panels = 0; compiling = 0; args = .string[]
+  i = 2; token = ''
+  do while i <= command[0]
+    token = command[i]
+    select
+      when token == '-o' | token == '-MF' | token == '-MT' | token == '-MQ' then do
+        i = i + 1
+        call require i <= command[0], 'Missing operand after ' || token
+      end
+      when pos(panel, token) = 1 then do
+        panels = panels + 1
+        call arrayappend args, panel || '0'
+      end
+      when token == '-c' then compiling = 1
+      when token == '-MD' | token == '-MMD' | token == '-MP' then nop
+      otherwise call arrayappend args, token
+    end
+    i = i + 1
+  end
+  call require panels = 1 & compiling = 1, 'Compile command has no unambiguous cREXX handler panel'
+  call arrayappend args, '-fsyntax-only'
+  result = qa_common..run_tool_inherit(command[1], args, directory)
+  call require result <> 127, 'Cannot run ' || command[1]
+  if result = 0 then say 'PASS: compiler-selected RXVM core syntax with all handlers inline'
+  return result
+
+check_database: procedure = .int
+  arg build = .string
+  target = selected_target(build)
+  doc = .rxjson..jsondocument(qa_common..read_text_file(build || '/compile_commands.json'))
+  call require doc.valid() = 1, 'Cannot read compile_commands.json'
+  entries = .int[]; command = .string[]; selected = .string[]
+  count = doc.children(doc.root(), entries)
+  i = .int; j = .int; file = ''; output = ''; directory = ''; matches = 0
+  do i = 1 to count
+    call require doc.node_string(doc.member(entries[i], 'file'), file) = 0, 'Missing source path'
+    if qa_common..base_name(file) \== 'rxvmintp.c' then iterate
+    call arguments doc, entries[i], command
+    do j = 2 to command[0] - 1
+      if command[j] \== '-o' then iterate
+      output = '/' || qa_common..to_slash(command[j+1]) || '/'
+      if pos('/' || target || '.dir/', output) = 0 then leave
+      matches = matches + 1
+      selected = command
+      call require doc.node_string(doc.member(entries[i], 'directory'), directory) = 0, 'Missing compiler working directory'
+      leave
+    end
+  end
+  call require matches = 1, 'Expected one VM core compile command from a single-config GNU-style build'
+  return syntax_check(selected, directory)
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 1 then return 2
+  do
+    return check_database(rxfs..abspath(argv[1]))
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message()
+  end
+  return 2

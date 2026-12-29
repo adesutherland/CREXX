@@ -1,0 +1,223 @@
+/* Run Classic consumers in exact, separate tool, import and runtime roots. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR", detail
+  return
+
+stage_file: procedure
+  arg source = .string, dest = .string
+  call require qa_common..copy_file_excl(source,dest) = 0, source || ' -> ' || dest
+  return
+
+exact: procedure
+  arg dir = .string, expected = .string[]
+  entries = .string[]
+  call require rxfs..listdir(dir,entries) = expected[0], 'unexpected inventory in ' || dir
+  i = .int
+  do i = 1 to entries[0]
+    call require qa_common..array_contains(expected,entries[i]), dir || '/' || entries[i]
+  end
+  return
+
+stage: procedure = .string expose bin work vm ext dlls
+  arg name = .string, tools = .string, libs = .string, runtime = 0
+  dir = work || '/' || name
+  call require rxfs..mkdir(dir) = 0, dir
+  files = .string[]; args = .string[]
+  i = .int; file = ''; source = ''
+  if tools \== '' then do
+    /* CMake preserves executable permissions when copying the tools. */
+    args[1] = '-E'; args[2] = 'copy'
+    do i = 1 to words(tools)
+      file = word(tools,i) || ext
+      call arrayappend files, file
+      call arrayappend args, bin || '/' || file
+    end
+    call arrayappend args, dir
+    call require qa_common..run_tool_inherit('cmake',args) = 0, dir
+    do i = 1 to dlls[0]
+      call stage_file bin || '/' || dlls[i], dir || '/' || dlls[i]
+      call arrayappend files, dlls[i]
+    end
+  end
+  do i = 1 to words(libs)
+    file = word(libs,i) || '.rxbin'
+    call stage_file bin || '/' || file, dir || '/' || file
+    call arrayappend files, file
+  end
+  call exact dir, files
+  if runtime = 1 then do
+    providers = dir || '/providers'
+    call require rxfs..mkdir(providers) = 0, providers
+    plugins = .string[]; plugins[1] = 'rxfs.rxplugin'; plugins[2] = 'rxcstream.rxplugin'
+    do i = 1 to 2
+      file = plugins[i]
+      source = bin || '/providers/' || file
+      if rxfs..isfile(source) = 0 then source = bin || '/' || file
+      call stage_file source, providers || '/' || file
+    end
+    call arrayappend files, 'providers'
+    call exact dir, files
+    call exact providers, plugins
+  end
+  return dir
+
+invoke: procedure = .string expose commands ext err
+  arg tool = .string, args = .string[], cwd = .string, failure = 0
+  commands = commands + 1
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(tool || ext,args,out,err,cwd)
+  if failure = 0 then call require status = 0, tool || ' rc=' || status || ' ' || out || err
+  else call require status > 0, tool || ' should fail'
+  return changestr('0d0a'x,out,'0a'x)
+
+hints: procedure expose imports tools work
+  listing = work || '/classic.rxas'
+  args = .string[]; args[1] = '-o'; args[2] = listing; args[3] = imports || '/rxfnsc.rxbin'
+  call invoke tools || '/rxdas', args, tools
+  lines = .string[]
+  call require qa_common..read_lines_file(listing,lines) = 0, listing
+  symbols = ''; i = .int; line = ''; symbol = ''; marker = ''; provider = ''
+  do i = 1 to lines[0]
+    if pos('.autoload',lines[i]) = 0 then iterate
+    line = strip(lines[i])
+    if lower(word(line,1)) \== '.meta' then iterate
+    marker = space(changestr('=',line,' '),1)
+    symbol = lower(strip(word(marker,2),'B','"'))
+    if pos('rxunicode.',symbol) <> 1 & pos('_rxunicode.',symbol) <> 1 then iterate
+    if lower(word(marker,3)) \== '".autoload"' then iterate
+    provider = word(marker,4)
+    call require provider == '"rxunicode-core"', line
+    symbols = symbols || ' ' || symbol
+  end
+  required = 'tonfd tonfc tonfkd tonfkc isnfd isnfc isnfkd isnfkc'
+  do i = 1 to words(required)
+    symbol = 'rxunicode.' || word(required,i)
+    call require wordpos(symbol,symbols) > 0, 'missing autoload hint for ' || symbol
+  end
+  return
+
+consumer: procedure expose tools imports mode libs targets vm work err
+  arg source = .string, expected = .string, stream = .int
+  label = qa_common..stem_name(source)
+  dir = tools || '/' || label
+  call require rxfs..mkdir(dir) = 0, dir
+  staged = dir || '/' || label || '.rexx'
+  call stage_file source, staged
+  output = dir || '/program'
+  compile = .string[]; assemble = .string[]
+  if mode == 'noopt' then do
+    compile[1] = '-n'; assemble[1] = '-n'
+  end
+  call arrayappend compile, '--no-exe-import'
+  call arrayappend compile, '-i'
+  call arrayappend compile, imports
+  call arrayappend compile, '-o'
+  call arrayappend compile, output
+  call arrayappend compile, staged
+  call invoke tools || '/rxc-c', compile, dir
+  call arrayappend assemble, output
+  call invoke tools || '/rxas', assemble, dir
+  linked = targets[3] || '/' || label
+  link = .string[]; link[1] = '-o'; link[2] = linked; link[3] = output || '.rxbin'
+  i = .int; j = .int; all = libs || ' rxunicode-core'
+  do i = 1 to words(all)
+    call arrayappend link, imports || '/' || word(all,i) || '.rxbin'
+  end
+  call invoke tools || '/rxlink', link, dir
+  args = .string[]; root = ''; actual = ''
+  do i = 1 to targets[0]
+    root = targets[i]
+    call arraydrop args
+    if i = 3 then do
+      args[1] = '--no-autoload'; args[2] = linked || '.rxbin'
+    end
+    else do
+      args[1] = root || '/' || label || '.rxbin'
+      call stage_file output || '.rxbin', args[1]
+      do j = 1 to words(libs)
+        call arrayappend args, root || '/' || word(libs,j) || '.rxbin'
+      end
+      /* Only G is preloaded. The metadata must discover B by itself. */
+      if i = 2 then call arrayappend args, root || '/rxfnsg.rxbin'
+    end
+    actual = invoke(root || '/' || vm,args,root)
+    call require actual == expected & err == '', label || ' ' || root || ' ' || actual || err
+    if stream = 1 then call require bin2x(readbinary(root || '/classic-stream.bin')) == '80E9', root || ' encoded stream'
+  end
+  if stream = 0 then do
+    link[2] = work || '/duplicate'
+    call arrayappend link, targets[2] || '/rxfnsg.rxbin'
+    actual = invoke(tools || '/rxlink',link,dir,1) || err
+    call require pos('Duplicate providers',actual) > 0 | pos('Duplicate exported symbol',actual) > 0, actual
+    call require rxfs..pathkind(link[2] || '.rxbin') = 0, 'duplicate link emitted a binary'
+  end
+  return
+
+exercise: procedure expose bin vm work repo tools imports targets libs dlls ext
+  libs = 'library classlib rxfnsc llctarget'
+  dlls = .string[]; ext = ''
+  if rxfs..windows() = 1 then do
+    ext = '.exe'
+    entries = .string[]
+    count = rxfs..listdir(bin,entries)
+    call require count > 0, bin
+    i = .int
+    do i = 1 to count
+      if lower(right(entries[i],4)) == '.dll' then call arrayappend dlls, entries[i]
+    end
+  end
+  tools = stage('tools','rxc-c rxas rxlink rxdas','')
+  call require rxfs..pathkind(tools || '/rxc' || ext) = 0, 'unexpected rxc'
+  imports = stage('imports','',libs || ' rxunicode-core')
+  targets = .string[]
+  targets[1] = stage('core autoload',vm,libs || ' rxunicode-core',1)
+  targets[2] = stage('G preloaded',vm,libs || ' rxfnsg',1)
+  targets[3] = stage('static target',vm,'',1)
+  empty = work || '/no-tools'
+  call require rxfs..mkdir(empty) = 0, empty
+  key = 'CREXX_PROVIDER_PATH'
+  address crexx 'unsetenv :key'
+  call require rc = 0, key
+  key = 'PATH'
+  address crexx 'setenv :key :empty'
+  call require rc = 0, key
+  call hints
+  fixture = repo || '/compiler/tests/rexx_src/levelc_unicode_services'
+  call consumer fixture || '.rexx', qa_common..read_text_file(fixture || '.expected'), 0
+  call consumer repo || '/tests/rxpa/classic_stream_package.rexx', 'PASS: packaged Classic encoded stream' || '0a'x, 1
+  return
+
+main: procedure = .int expose bin vm mode repo work commands
+  arg args = .string[]
+  bin = ''; vm = 'rxbvm'; mode = 'opt'; repo = rxfs..abspath('.'); commands = 0
+  i = .int
+  do i = 1 to args[0] by 2
+    if i = args[0] then return 2
+    select
+      when args[i] == '--bin-root' then bin = rxfs..abspath(args[i+1])
+      when args[i] == '--source' then repo = rxfs..abspath(args[i+1])
+      when args[i] == '--vm' then vm = args[i+1]
+      when args[i] == '--mode' then mode = args[i+1]
+      otherwise return 2
+    end
+  end
+  if bin == '' | (vm \== 'rxbvm' & vm \== 'rxtvm') | (mode \== 'opt' & mode \== 'noopt') then return 2
+  parent = rxfs..abspath('.')
+  work = parent || '/classic-provider-' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent,work) <> 0 then return 1
+  if result = 0 then say 'PASS: Classic Unicode providers (' || commands || ' commands; ' || vm || ' ' || mode || ')'
+  return result

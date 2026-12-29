@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Neutral analyses/transforms are separate: grammar bootstrap selects only core.
-set(_modules llirgraph llireffects llirinline)
-set_property(GLOBAL PROPERTY RXFNSL_ANALYSIS_SELECTORS "${_modules}")
+include("${CMAKE_CURRENT_LIST_DIR}/../Selectors.cmake")
+get_property(_modules GLOBAL PROPERTY RXFNSL_ANALYSIS_SELECTORS)
 set(_imports "${CMAKE_CURRENT_BINARY_DIR}/imports")
 crexx_add_import_root(${_stage_prefix}rxfnsl_analysis_imports DIRECTORY "${_imports}"
   OUTPUT_VARIABLE _import_files

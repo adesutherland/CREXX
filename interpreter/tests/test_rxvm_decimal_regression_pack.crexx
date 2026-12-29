@@ -1,0 +1,114 @@
+/* Compare automatic JIT, Forge and external decimal providers with the
+ * independently derived five-section oracle and the plain interpreter. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import jit_aot_fixtures
+
+plugin_args: procedure = .string[] expose plugins names
+  arg name = .string
+  i = .int
+  do i = 1 to names[0]
+    if pos(name, names[i]) > 0 then leave
+  end
+  call require i <= names[0], 'missing decimal plugin ' || name
+  args = .string[]; args[1] = '--l'; args[2] = plugins; args[3] = '--p'; args[4] = name
+  return args
+
+forge_image: procedure = .string expose root forge ext
+  arg name = .string, image = .string
+  args = .string[]; args[1] = '-o'; args[2] = root || '/' || name || '_forged' || ext; args[3] = image
+  call vm_command forge, args, root
+  call require rxfs..isfile(args[2]) = 1, args[2]
+  return args[2]
+
+check_forge: procedure expose executable baseline
+  arg args = .string[], cwd = .string
+  out = vm_command(executable, args, cwd)
+  call require out == baseline, out
+  err = vm_stderr()
+  call require jit_stat(err, 'aot_procs') >= 11 & jit_stat(err, 'deopts') = 3 & jit_stat(err, 'batches') = 0, err
+  return
+
+exercise: procedure expose root rxas vm fixtures plugins executable baseline names
+  call reset_jit
+  call set_variable 'CREXX_DECIMAL_PLUGIN'
+  cache = root || '/jit-cache'
+  call require rxfs..mkdir(cache) = 0, cache
+  stem = root || '/dec_pack'
+  image = assemble_rxas(rxas, stem, fixtures || '/decimal_regression_pack.rxas')
+  args = .string[]; args[1] = '--no-jit'; args[2] = '--no-autoload'; args[3] = stem
+  baseline = vm_command(vm, args, root)
+  call decimal_oracle baseline
+  call set_variable 'CREXX_RXVM_JIT_AUTO_STATS', '1'
+  call set_variable 'CREXX_RXVM_JIT_HOT_THRESHOLD', '1'
+  call set_variable 'CREXX_RXVM_JIT_CACHE', cache
+  args[1] = '--jit'
+  compiled = vm_command(vm, args, root)
+  call require compiled == baseline, compiled
+  stats = vm_stderr()
+  call require jit_stat(stats, 'procs') >= 7 & jit_stat(stats, 'root_calls') > 0, stats
+  call reset_jit
+  call set_variable 'CREXX_RXVM_JIT_AUTO_STATS', '1'
+  executable = forge_image('dec_pack', image)
+  empty = .string[]
+  call check_forge empty, root
+
+  names = .string[]
+  call require rxfs..listdir(plugins, names) >= 0, plugins
+  call reset_jit
+  db = assemble_rxas(rxas, root || '/db_fallback', fixtures || '/decimal_db_fallback.rxas')
+  forged = forge_image('db_fallback', db)
+  call set_variable 'CREXX_RXVM_JIT_AUTO_STATS', '1'
+  fallback = vm_command(forged, plugin_args('rxvm_db_decimal'), plugins)
+  /* 100.25 + 20 * (1.5 - 0.25) = 125.25. */
+  call require strip(fallback, 'B', '0a'x) == 'DB_OK|125.25', fallback
+  call require jit_stat(vm_stderr(), 'aot_procs') >= 1, vm_stderr()
+
+  args[1] = '--no-jit'; args[3] = '-p'; args[5] = stem
+  i = .int
+  do i = 1 to 2
+    args[4] = word('rxvm_bcd370_decimal rxvm_dfp128_decimal', i)
+    call reset_jit
+    call decimal_oracle vm_command(vm, args, plugins)
+    call set_variable 'CREXX_RXVM_JIT_AUTO_STATS', '1'
+    call check_forge plugin_args(args[4]), plugins
+  end
+  return
+
+main: procedure = .int expose rxas vm forge plugins ext fixtures root
+  arg argv = .string[]
+  repo = getenv('CREXX_REPO_ROOT')
+  n = argv[0]
+  if n >= 2 then do
+    if argv[n-1] == '--source' then do
+      repo = argv[n]
+      n = n - 2
+    end
+  end
+  if n < 3 | n > 5 | repo == '' then return 2
+  fixtures = qa_common..physical_dir_path(repo) || '/interpreter/tests/rxas'
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  rxas = rxfs..abspath(argv[1]); vm = rxfs..abspath(argv[2])
+  plugins = qa_common..dir_name(vm)
+  forge = plugins || '/rxforge' || ext
+  if n >= 4 then do
+    if rxfs..isdir(argv[4]) = 1 then plugins = qa_common..physical_dir_path(argv[4])
+  end
+  if n = 5 then forge = rxfs..abspath(argv[5])
+  if rxfs..isfile(rxas) = 0 | rxfs..isfile(vm) = 0 | rxfs..isfile(argv[3]) = 0 | rxfs..isfile(forge) = 0 then return 2
+  parent = qa_common..physical_dir_path('.')
+  root = parent || '/decimal-pack-' || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, root) <> 0 then return 1
+  if result = 0 then say 'RXVM_DECIMAL_REGRESSION_PACK_PASS|vm=' || qa_common..base_name(vm)
+  return result

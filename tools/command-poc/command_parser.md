@@ -158,9 +158,18 @@ subkeyword|SPACE|SECONDARY|0
 | Rule | How to read it |
 | --- | --- |
 | `requires\|DSN\|FILE` | If the caller supplies `DSN`, the caller must also supply `FILE`. The default for `FILE` does not satisfy this rule. `FILE` can be supplied on its own. |
+| `excludes\|A\|B` | Both canonical operands must exist and differ. After binding, the shared validator rejects the pair only when both PDL entries are explicitly `supplied`; defaults do not cause a conflict. HELP adds the exclusion note to both operands. |
 | `integer\|COUNT` | The resolved value of `COUNT` must be a whole integer. |
 | `digits\|ID` | The resolved value of `ID` must be a non-empty string of decimal digits. Leading zeroes are preserved. |
 | `minlen\|ID\|8` | The resolved value of `ID` must have at least eight characters. Together with `digits`, this means at least eight digits. |
+
+`FIND` demonstrates mutual exclusion with this additional PCL record:
+
+```text
+flag|COUNTONLY
+subfield|CONTEXT
+excludes|COUNTONLY|CONTEXT
+```
 
 Value rules apply to supplied and defaulted values and skip optional operands that are absent.
 
@@ -185,7 +194,57 @@ command result.
 
 A command module exposes pcl() and execute(pdl). A routing entry associates the command path with that module. Adding ARCHIVE required a module and a routing entry. The shared parser and validator stayed the same.
 
+Handlers can use `command_parser..value(pdl, name)` for the resolved value,
+including defaults, and `command_parser..source(pdl, name)` for
+`supplied`, `defaulted` or `absent`. The existing `get()` accessor remains
+available when callers need the named/value/status records together.
+
 Subcommands use complete paths such as TRAP ADD and TRAP SHOW, each with its own PCL. The demo also exercises COPY with a missing required positional operand and BIND with a second instance of the requires rule.
+
+## Command completion
+
+The Level-G dispatcher exposes `complete(line)` for an incomplete command
+line. It returns suggestion records in the form
+`suggestion|replace|insert|description`. The caller decides which suggestion
+to apply and replaces only the recorded text range. An empty `replace` field
+means that the insertion is appended at the current line end.
+
+Command-name suggestions come from the dispatcher registry. Once a command
+path is selected, keyword and nested-field suggestions come directly from the
+same PCL used by `parse()` and `show_help()`. Canonical names are returned;
+aliases and abbreviations are accepted as matching prefixes, but do not appear
+in the insertion text. Value-bearing entries receive a trailing `(`, while
+flags receive only their canonical name.
+
+The scanner follows the Level-L command boundaries for quotes, parentheses and
+commas. An open quoted value, such as
+`REPORT sales.csv FILTER(REGION,VALUE("Munich,`, produces no suggestions.
+Required positional operands suppress keyword suggestions until they are
+complete. Nested fields are scoped to their containing subfield, so
+`CONTEXT(BEFORE(2),` offers `AFTER(` and does not offer `BEFORE(` again.
+
+The demo calls the entry point for command prefixes, `TRAP` subcommands, FIND
+context fields, REPORT aliases, required positions and open strings. Adding a
+keyword or subfield to a PCL therefore updates HELP and completion together;
+the completion implementation does not contain a separate keyword list.
+
+## Example command: STATS
+
+`STATS` has one required positional operand and reuses the line reader owned by
+the FIND example:
+
+```text
+command|STATS
+help|command|STATS|Summarize a text file
+position|SOURCE|1|
+help|position|SOURCE|Text file to summarize
+```
+
+Its action reports `lines`, `blank_lines` and `longest_line` in one pass over
+the returned lines. A nonempty final line is counted even without a trailing
+newline, and an empty file produces zero for all three values. File access is
+kept in the shared reader so a later pipe source can feed a separate
+statistics routine.
 
 ## Build and run
 

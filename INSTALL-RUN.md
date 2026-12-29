@@ -174,6 +174,20 @@ Additional `--forge` options on `develop`:
 
 Test native executables and any native RXPA plugins on a clean target machine before redistributing them so platform-specific shared-library dependencies are confirmed.
 
+### Nano-Forge on `develop`
+
+For a self-contained linked program, the C90 backend works without LLVM.
+Use the C toolchain for your download on the build machine. On Windows use
+the matching developer command prompt and give the executable an `.exe` suffix.
+
+```sh
+rxforge --runtime=rxnano --target=c90 -s --no-stdlib -o hello hello.rxbin
+```
+
+An output name ending in `.c` requests C source only. Keep
+`include/rxnano_forge_rt.h` and the RXNano static library in `bin/` with
+the installation. Both Core and the SDK provide these build inputs.
+
 ## Optional llama.rexx plugin
 
 The optional `llama.rexx` add-on provides local embeddings and LLM generation without requiring a local C/C++ compiler, `llama.cpp` build, or SDK.

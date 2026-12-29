@@ -1,0 +1,19 @@
+.globals=1
+g0 .expose=init.state
+init_loop_sum() .expose=init.loop_sum
+    .meta "init.loop_sum"="b" ".int" init_loop_sum() "n=.int"
+
+mod_init() .locals=4 .expose=init.mod_init
+    .meta "init.mod_init"="b" ".void" mod_init() ""
+    .meta "init.mod_init"=".initializer" ".void" mod_init() ""
+    load r1, 10
+    call1 g0, init_loop_sum(), r1
+    ret
+
+main() .locals=5
+    load r1, 20
+    call1 r2, init_loop_sum(), r1
+    iadd r3, g0, r2
+    itos r3
+    say r3
+    ret 0

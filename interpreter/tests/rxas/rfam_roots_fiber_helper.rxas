@@ -1,0 +1,30 @@
+/* RFAM-AC-03 helper: spawns and parks a cooperative rxfiber holding a
+ * RXFLAG_HEAP_HANDLE (0x00800000 = 8388608) register so _rxroots.collect_handles
+ * proves exact parked-fiber root enumeration and clean post-exit release. */
+
+.globals=1
+
+parked_holder() .locals=5
+   icopy r1,a1
+   setflags r1,8388608
+   icopy r2,g0
+   load r3,0
+   fiberpark r4,r2,r3
+   ret 0
+
+spawn_parked_handle() .locals=5 .expose=rfam_fiber_helper.spawn_parked_handle
+   .meta "rfam_fiber_helper.spawn_parked_handle"="b" ".int" spawn_parked_handle() "handle_id=.int, wake_tag=.int"
+   icopy g0,a2
+   icopy r3,a1
+   fiberfork r1,r2,parked_holder(),r3
+   load r4,0
+   fiberyield r1,r4
+   ret r2
+
+wake_parked_handle() .locals=4 .expose=rfam_fiber_helper.wake_parked_handle
+   .meta "rfam_fiber_helper.wake_parked_handle"="b" ".int" wake_parked_handle() "wake_tag=.int"
+   icopy r2,a1
+   fiberyield r1,r2
+   load r3,0
+   fiberyield r1,r3
+   ret r1

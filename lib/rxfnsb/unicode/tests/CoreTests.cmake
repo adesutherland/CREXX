@@ -58,10 +58,8 @@ endforeach()
 
 # A separate compatibility control reads compiled metadata; public B runtime
 # fixtures above still prepare/link only the minimal library and B core.
-find_program(CREXX_NODE NAMES node nodejs)
-add_test(NAME unicode_public_metadata_contract
-  COMMAND "${CREXX_NODE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-public-metadata.cjs"
+
+crexx_add_driver_test(unicode_public_metadata_contract check_public_metadata
     "$<TARGET_FILE:rxdas>" "${RXUNICODE_CORE_RXBIN}"
     "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin")
 set_tests_properties(unicode_public_metadata_contract PROPERTIES
@@ -72,10 +70,9 @@ crexx_register_test_prep_targets(TESTS unicode_public_metadata_contract
 
 # Retained isolated timing entrypoint; it is not part of ALL.
 add_custom_target(unicode_classic_provider_measure
-  COMMAND ${CMAKE_COMMAND} -E time ${CREXX_NODE}
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-provider.cjs"
+  COMMAND ${CMAKE_COMMAND} -E time ${qa_check_classic_provider} --source "${CMAKE_SOURCE_DIR}"
     --bin-root "${CMAKE_BINARY_DIR}/bin" --vm rxbvm --mode opt
-  DEPENDS rxc-c rxas rxlink rxdas library classlib rxfnsc llctarget rxunicode_core
+  DEPENDS qa-driver-check_classic_provider rxc-c rxas rxlink rxdas library classlib rxfnsc llctarget rxunicode_core
     rxfnsg fs cstream rxbvm
   VERBATIM USES_TERMINAL)
 
@@ -85,9 +82,7 @@ foreach(_unicode_provider_mode IN ITEMS opt noopt)
   foreach(_unicode_provider_vm IN LISTS _unicode_core_test_runners)
     set(_unicode_provider_test
       "unicode_classic_provider_${_unicode_provider_vm}_${_unicode_provider_mode}")
-    add_test(NAME ${_unicode_provider_test}
-      COMMAND ${CREXX_NODE}
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-provider.cjs"
+    crexx_add_driver_test(${_unicode_provider_test} check_classic_provider --source "${CMAKE_SOURCE_DIR}"
         --bin-root "${CMAKE_BINARY_DIR}/bin"
         --vm ${_unicode_provider_vm} --mode ${_unicode_provider_mode})
     set_tests_properties(${_unicode_provider_test} PROPERTIES
@@ -119,7 +114,7 @@ find_program(_unicode_import_ninja NAMES ninja ninja-build)
 if(_unicode_import_ninja)
   list(APPEND _unicode_import_generators Ninja)
 endif()
-add_custom_target(unicode_classic_import_build_measure)
+add_custom_target(unicode_classic_import_build_measure DEPENDS qa-driver-check_classic_import_build)
 foreach(_unicode_import_generator IN LISTS _unicode_import_generators)
   if(_unicode_import_generator STREQUAL "Unix Makefiles")
     set(_unicode_import_suffix make)
@@ -127,14 +122,11 @@ foreach(_unicode_import_generator IN LISTS _unicode_import_generators)
     set(_unicode_import_suffix ninja)
   endif()
   add_custom_command(TARGET unicode_classic_import_build_measure POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E time ${CREXX_NODE}
-      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-import-build.cjs"
+    COMMAND ${CMAKE_COMMAND} -E time ${qa_check_classic_import_build} --source "${CMAKE_SOURCE_DIR}"
       --cmake "${CMAKE_COMMAND}" --generator "${_unicode_import_generator}"
     VERBATIM USES_TERMINAL)
   set(_unicode_import_test "unicode_classic_import_build_${_unicode_import_suffix}")
-  add_test(NAME ${_unicode_import_test}
-    COMMAND ${CREXX_NODE}
-      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-import-build.cjs"
+  crexx_add_driver_test(${_unicode_import_test} check_classic_import_build --source "${CMAKE_SOURCE_DIR}"
       --cmake "${CMAKE_COMMAND}" --generator "${_unicode_import_generator}")
   set_tests_properties(${_unicode_import_test} PROPERTIES
     LABELS "library;unicode;levelc;build-graph"

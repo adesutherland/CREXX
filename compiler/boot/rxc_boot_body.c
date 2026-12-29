@@ -28,10 +28,18 @@ typedef struct RxcLocalVar {
     long long upper;
     int scope_id;
     int prev_in_scope;
+    int prev_local_id;
+    int prev_taken_tok;
+    size_t decl_tok;
+    int ref_taken;
+    int is_taken_entry;
 } RxcLocalVar;
 
 typedef struct RxcLoopFrame {
     const char *control_name;
+    const char *control_reg;
+    const char *control_base;
+    int loop_scope;
     int repeat_lbl;
     int after_lbl;
     size_t deref_depth;
@@ -41,6 +49,7 @@ typedef struct RxcLoopFrame {
 typedef struct RxcYieldFrame {
     const char *slot_reg;
     const char *slot_type;
+    int parent_scope;
     int merge_lbl;
     size_t deref_depth;
     size_t sig_depth;
@@ -70,10 +79,15 @@ typedef struct RxcBody {
 
     /* Scoped local symbol table */
     RxcMap local_map;       /* name -> 1-based RxcLocalVar index (0 = not in scope) */
+    RxcMap taken_map;       /* name -> 1-based taken token index (0 = not taken in scope) */
+    RxcMap closed_map;      /* name -> 1-based decl_tok of expired local/taken binding */
     RxcMap formal_ord;      /* name -> 1-based ABI a<ord> */
     RxcMap formal_pres;     /* "ord" -> pre-captured boolean "rN" for optional expose */
     RxcMap named_const;     /* name -> number literal text or "#" */
     RxcMap *bin_const_names;/* shared across unit: "tok_idx" -> "llbbin<tok>" */
+    RxcMap *sigtrap_procs;  /* shared across unit: proc symbol -> 1-based proc id */
+    const char *assign_lhs;
+    size_t assign_lhs_tok;
 
     RxcLocalVar *locals;
     size_t nlocals, cap_locals;
@@ -303,18 +317,86 @@ static void enter_scope(RxcBody *b) {
     b->active_scope = s;
 }
 
+static void expire_scope(RxcBody *b, int scope_id) {
+    int n;
+    if (scope_id <= 1 || !b->live) return;
+    n = b->scope_head[scope_id];
+    while (n > 0) {
+        if (!b->locals[n].is_taken_entry && b->locals[n].ref_taken && b->locals[n].reg[0] != '\0') {
+            emit_inst(b, "refexpire", b->locals[n].reg);
+        }
+        n = b->locals[n].prev_in_scope;
+    }
+}
+
+static void expire_scopes_until(RxcBody *b, int stop_scope) {
+    int s = b->active_scope;
+    while (s > 1 && s != stop_scope) {
+        expire_scope(b, s);
+        s = b->scope_parent[s];
+    }
+}
+
 static void exit_scope(RxcBody *b) {
     int n = b->scope_head[b->active_scope];
     while (n > 0) {
-        rxc_map_put(&b->local_map, b->locals[n].name, 0);
+        const char *vname = b->locals[n].name;
+        if (b->locals[n].is_taken_entry) {
+            rxc_map_put(&b->taken_map, vname, b->locals[n].prev_taken_tok >= 0 ? b->locals[n].prev_taken_tok : 0);
+        } else {
+            rxc_map_put(&b->local_map, vname, b->locals[n].prev_local_id);
+            if (b->locals[n].prev_taken_tok >= 0) {
+                rxc_map_put(&b->taken_map, vname, b->locals[n].prev_taken_tok);
+            }
+        }
+        if (b->locals[n].decl_tok > 0 &&
+            rxc_map_get(&b->local_map, vname) == 0 &&
+            rxc_map_get(&b->taken_map, vname) == 0 &&
+            rxc_map_get(&b->closed_map, vname) == 0) {
+            rxc_map_put(&b->closed_map, vname, (int)b->locals[n].decl_tok);
+        }
         n = b->locals[n].prev_in_scope;
     }
     b->active_scope = b->scope_parent[b->active_scope];
 }
 
-static RxcVal add_local_var(RxcBody *b, const char *name, const char *type, const char *fixed_reg) {
+static void maybe_warn_disjoint_boot(RxcBody *b, const char *name, size_t use_tok) {
+    int prior = rxc_map_get(&b->closed_map, name);
+    if (prior > 0 && use_tok > 0) {
+        rxc_unit_warn_disjoint(b->u, use_tok, (size_t)prior);
+    }
+}
+
+static void mark_taken_var(RxcBody *b, const char *name, size_t tok) {
+    if (rxc_map_get(&b->taken_map, name) == 0) {
+        size_t idx;
+        if (b->nlocals + 2u > b->cap_locals) {
+            size_t ncap = b->cap_locals ? b->cap_locals * 2u : 32u;
+            RxcLocalVar *nl = (RxcLocalVar *)realloc(b->locals, ncap * sizeof(RxcLocalVar));
+            if (!nl) RX_PANIC_OOM("mark_taken_var", ncap, "locals");
+            b->locals = nl;
+            b->cap_locals = ncap;
+        }
+        idx = ++b->nlocals;
+        memset(&b->locals[idx], 0, sizeof(b->locals[idx]));
+        b->locals[idx].name = rxc_arena_strdup(&b->u->arena, name);
+        b->locals[idx].type = ".string";
+        b->locals[idx].reg = "";
+        b->locals[idx].scope_id = b->active_scope;
+        b->locals[idx].prev_in_scope = b->scope_head[b->active_scope];
+        b->locals[idx].prev_taken_tok = 0;
+        b->locals[idx].decl_tok = tok;
+        b->locals[idx].is_taken_entry = 1;
+        b->scope_head[b->active_scope] = (int)idx;
+        rxc_map_put(&b->taken_map, name, tok > 0 ? (int)tok : 1);
+    }
+}
+
+static RxcVal add_local_var_ex(RxcBody *b, const char *name, const char *type,
+                               const char *fixed_reg, size_t decl_tok, int is_shadow) {
     size_t idx;
     const char *reg = fixed_reg ? fixed_reg : alloc_reg(b);
+    int prev_lid = rxc_map_get(&b->local_map, name);
     if (b->nlocals + 2u > b->cap_locals) {
         size_t ncap = b->cap_locals ? b->cap_locals * 2u : 32u;
         RxcLocalVar *nl = (RxcLocalVar *)realloc(b->locals, ncap * sizeof(RxcLocalVar));
@@ -323,6 +405,7 @@ static RxcVal add_local_var(RxcBody *b, const char *name, const char *type, cons
         b->cap_locals = ncap;
     }
     idx = ++b->nlocals;
+    memset(&b->locals[idx], 0, sizeof(b->locals[idx]));
     b->locals[idx].name = rxc_arena_strdup(&b->u->arena, name);
     b->locals[idx].type = rxc_arena_strdup(&b->u->arena, type);
     b->locals[idx].reg = reg;
@@ -330,9 +413,21 @@ static RxcVal add_local_var(RxcBody *b, const char *name, const char *type, cons
     b->locals[idx].upper = 0;
     b->locals[idx].scope_id = b->active_scope;
     b->locals[idx].prev_in_scope = b->scope_head[b->active_scope];
+    b->locals[idx].prev_local_id = prev_lid;
+    if (is_shadow) {
+        b->locals[idx].prev_taken_tok = rxc_map_get(&b->taken_map, name);
+        rxc_map_put(&b->taken_map, name, 0);
+    } else {
+        b->locals[idx].prev_taken_tok = -1;
+    }
+    b->locals[idx].decl_tok = decl_tok;
     b->scope_head[b->active_scope] = (int)idx;
     rxc_map_put(&b->local_map, name, (int)idx);
     return val_reg_place(b->locals[idx].type, reg, (int)idx);
+}
+
+static RxcVal add_local_var(RxcBody *b, const char *name, const char *type, const char *fixed_reg) {
+    return add_local_var_ex(b, name, type, fixed_reg, 0, 0);
 }
 
 static RxcVal lookup_var(RxcBody *b, const char *name) {
@@ -348,8 +443,10 @@ static RxcVal lookup_var(RxcBody *b, const char *name) {
             const char *kstr = (attr->slot > 0)
                 ? rxc_arena_printf(&b->u->arena, "%d", attr->slot)
                 : "";
-            return val_indirect_place(attr->type, b->receiver.reg, kstr,
-                                      attr->view_kind != RXC_VIEW_NONE ? attr : NULL);
+            RxcVal pv = val_indirect_place(attr->type, b->receiver.reg, kstr,
+                                           attr->view_kind != RXC_VIEW_NONE ? attr : NULL);
+            pv.place_id = b->receiver.place_id;
+            return pv;
         }
     }
     {
@@ -414,6 +511,9 @@ static const char *address_slot(RxcBody *b, RxcVal x) {
     if (x.attr && x.attr->view_kind == RXC_VIEW_FLAGS) {
         body_fail(b, "TYPE: register flag view cannot be passed by reference", 0);
         return "r0";
+    }
+    if (x.place_id > 0 && b->locals[x.place_id].scope_id > 1) {
+        b->locals[x.place_id].ref_taken = 1;
     }
     if (x.attr && x.attr->slot == 0) {
         return x.base;
@@ -982,8 +1082,12 @@ static RxcVal eval_indexed(RxcBody *b, RxcVal base, RxcVal index, int literal_ze
     } else {
         emit_inst(b, "minattrs", rxc_arena_printf(&b->u->arena, "%s,%s", owner_reg, ix.reg));
     }
-    return val_indirect_place(rxc_arena_strndup(&b->u->arena, base.type, tlen - 2u),
-                              owner_reg, ix.reg, NULL);
+    {
+        RxcVal pv = val_indirect_place(rxc_arena_strndup(&b->u->arena, base.type, tlen - 2u),
+                                       owner_reg, ix.reg, NULL);
+        if (base.is_place && base.place_id > 0) pv.place_id = base.place_id;
+        return pv;
+    }
 }
 
 static int peek_call_arity(const RxcBody *b, int parens) {
@@ -1560,6 +1664,7 @@ static RxcVal eval_block_expr(RxcBody *b, const char *wanted) {
         return val_invalid();
     }
     y = ++b->nyields;
+    b->yields[y].parent_scope = b->active_scope;
     b->yields[y].merge_lbl = alloc_lbl(b);
     b->yields[y].deref_depth = b->nderefs;
     b->yields[y].sig_depth = b->nsignals;
@@ -1589,7 +1694,8 @@ static int op_priority(const char *op) {
         strcmp(op, "==") == 0 || strcmp(op, "\\==") == 0 || strcmp(op, "<refsame>") == 0 ||
         strcmp(op, "is") == 0 || strcmp(op, "<") == 0 || strcmp(op, ">") == 0 ||
         strcmp(op, "<=") == 0 || strcmp(op, ">=") == 0 || strcmp(op, "\\<") == 0 ||
-        strcmp(op, "\\>") == 0 || strcmp(op, "><") == 0 || strcmp(op, "<<") == 0 ||
+        strcmp(op, "\\>") == 0 || strcmp(op, "\\<<") == 0 || strcmp(op, "\\>>") == 0 ||
+        strcmp(op, "><") == 0 || strcmp(op, "<<") == 0 ||
         strcmp(op, ">>") == 0 || strcmp(op, "<<=") == 0 || strcmp(op, ">>=") == 0) return 3;
     if (strcmp(op, "||") == 0) return 4;
     if (strcmp(op, "<or>") == 0 || strcmp(op, "<set>") == 0) return 5;
@@ -1631,11 +1737,13 @@ static RxcVal emit_comparison(RxcBody *b, const char *op, RxcVal a, RxcVal rhs) 
              strcmp(op, "\\==") == 0 || strcmp(op, "><") == 0) rel = "ne";
     else if (strcmp(op, ">") == 0 || strcmp(op, ">>") == 0) rel = "gt";
     else if (strcmp(op, "<") == 0 || strcmp(op, "<<") == 0) rel = "lt";
-    else if (strcmp(op, ">=") == 0 || strcmp(op, ">>=") == 0 || strcmp(op, "\\<") == 0) rel = "gte";
+    else if (strcmp(op, ">=") == 0 || strcmp(op, ">>=") == 0 ||
+             strcmp(op, "\\<") == 0 || strcmp(op, "\\<<") == 0) rel = "gte";
     else rel = "lte";
 
     strict = (strcmp(op, "==") == 0 || strcmp(op, "\\==") == 0 ||
-              strncmp(op, "<<", 2u) == 0 || strncmp(op, ">>", 2u) == 0);
+              strncmp(op, "<<", 2u) == 0 || strncmp(op, ">>", 2u) == 0 ||
+              strcmp(op, "\\<<") == 0 || strcmp(op, "\\>>") == 0);
 
     if (strcmp(l, ".binary") == 0 || strcmp(r, ".binary") == 0) {
         if (strcmp(rel, "eq") != 0 && strcmp(rel, "ne") != 0) {
@@ -1706,6 +1814,7 @@ static RxcVal emit_combine(RxcBody *b, const char *op, RxcVal a, RxcVal rhs) {
         strcmp(op, "<mod>") == 0 || strcmp(op, "<rem>") == 0) {
         if (strcmp(l, ".decimal") == 0 || strcmp(r, ".decimal") == 0) t = ".decimal";
         else if (strcmp(l, ".float") == 0 || strcmp(r, ".float") == 0 ||
+                 strcmp(l, ".string") == 0 || strcmp(r, ".string") == 0 ||
                  (strcmp(op, "/") == 0 && b->u->numeric_classic)) t = ".float";
     }
 
@@ -1778,7 +1887,11 @@ static RxcVal eval_primary(RxcBody *b, const char *wanted) {
     } else if (strcmp(op, "+") == 0 || strcmp(op, "-") == 0 ||
                strcmp(op, "\\") == 0 || strcmp(op, "<not>") == 0) {
         RxcVal v;
-        if (strcmp(op, "-") == 0 && strcmp(cur_tok(b, 0), "9223372036854775808") == 0) {
+        if (strcmp(op, "-") == 0 && strcmp(cur_tok(b, 0), "9223372036854775808") == 0 &&
+            op_priority(cur_tok(b, 1)) < 11 + b->u->numeric_classic &&
+            strcmp(cur_tok(b, 1), "[") != 0 &&
+            !(cur_tok(b, 1)[0] == '.' && b->pos + 1u < b->stop &&
+              b->u->tokens[b->pos + 1u].first == b->u->tokens[b->pos].last)) {
             b->pos++;
             return eval_number_lit(b, "-9223372036854775808", wanted);
         }
@@ -1796,11 +1909,25 @@ static RxcVal eval_primary(RxcBody *b, const char *wanted) {
             emit_inst(b, "inot", rxc_arena_printf(&b->u->arena, "%s,%s", dst, cv.reg));
             return val_rvalue(".int", dst);
         }
-        if (strcmp(op, "+") == 0) return read_value(b, v);
         {
-            RxcVal rv = read_value(b, v);
-            RxcVal zero = emit_initial_value(b, rv.type);
-            return emit_combine(b, "-", zero, rv);
+            const char *ut = ".int";
+            RxcVal cv;
+            if (strcmp(v.type, ".decimal") == 0) ut = ".decimal";
+            else if (strcmp(v.type, ".float") == 0 || strcmp(v.type, ".string") == 0) ut = ".float";
+            cv = convert_val(b, v, ut, 0);
+            if (b->u->error || !cv.valid) return val_invalid();
+            if (strcmp(op, "+") == 0) return cv;
+            if (strcmp(ut, ".float") == 0) {
+                const char *neg1 = alloc_reg(b);
+                const char *dst = alloc_reg(b);
+                emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,-1.0", neg1));
+                emit_inst(b, "fmult", rxc_arena_printf(&b->u->arena, "%s,%s,%s", dst, cv.reg, neg1));
+                return val_rvalue(".float", dst);
+            }
+            {
+                RxcVal zero = emit_initial_value(b, ut);
+                return emit_combine(b, "-", zero, cv);
+            }
         }
     } else if (strcmp(op, "reference") == 0) {
         if (cur_tok(b, 0)[0] == '.') {
@@ -1826,6 +1953,7 @@ static RxcVal eval_primary(RxcBody *b, const char *wanted) {
                 body_fail(b, "TYPE: nested references are invalid", at);
                 return val_invalid();
             }
+            if (v.place_id > 0) b->locals[v.place_id].ref_taken = 1;
             dst = alloc_reg(b);
             emit_inst(b, "refmake", rxc_arena_printf(&b->u->arena, "%s,%s", dst, place_or_val_operand(b, v)));
             x = val_rvalue(rxc_arena_printf(&b->u->arena, "reference %s", v.type), dst);
@@ -1943,8 +2071,27 @@ static RxcVal eval_primary(RxcBody *b, const char *wanted) {
             if (!x.valid) {
                 int lit = rxc_unit_shared_constant(b->u, op);
                 if (lit > 0) return eval_shared_const(b, (size_t)lit, 0);
-                body_fail(b, rxc_arena_printf(&b->u->arena, "NAME: unknown variable %s", op), at);
-                return val_invalid();
+                if (b->assign_lhs && strcmp(op, b->assign_lhs) == 0) {
+                    size_t lhstok = b->assign_lhs_tok ? b->assign_lhs_tok : at;
+                    maybe_warn_disjoint_boot(b, op, lhstok);
+                    x = add_local_var_ex(b, op, ".string", NULL, lhstok, 0);
+                    emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,\"\"", x.reg));
+                } else if (strcmp(cur_tok(b, 0), "[") == 0 ||
+                           (cur_tok(b, 0)[0] == '.' && b->pos < b->stop &&
+                            b->u->tokens[b->pos].first == b->u->tokens[at].last)) {
+                    body_fail(b, rxc_arena_printf(&b->u->arena, "NAME: unknown variable %s", op), at);
+                    return val_invalid();
+                } else {
+                    const char *dst = alloc_reg(b);
+                    if (rxc_map_get(&b->taken_map, op) == 0) {
+                        maybe_warn_disjoint_boot(b, op, at);
+                    }
+                    mark_taken_var(b, op, at);
+                    emit_inst(b, "load",
+                              rxc_arena_printf(&b->u->arena, "%s,%s",
+                                               dst, rxc_quote_arena(&b->u->arena, b->u->tokens[at].raw)));
+                    return val_rvalue(".string", dst);
+                }
             }
         }
     } else {
@@ -2253,11 +2400,43 @@ static int parse_array_bound(RxcBody *b, long long *out_val) {
     return 1;
 }
 
+static int explicit_type_rhs_boot(const RxcBody *b) {
+    if (b->pos >= b->stop) return 0;
+    if (cur_kind(b, 0) == RXC_TK_TYPE) {
+        const char *t1 = cur_tok(b, 1);
+        if (strcmp(t1, "[") == 0 || strcmp(t1, ";") == 0 || t1[0] == '\0' || strcmp(t1, "else") == 0) {
+            return 1;
+        }
+        if (strcmp(t1, "(") == 0) {
+            const char *lt = rxc_unit_actualtype(b->u, cur_tok(b, 0), "");
+            if (is_simple_type(lt) || strcmp(lt, ".object") == 0) {
+                size_t closep = b->u->tokens[b->pos + 1u].paired;
+                if (closep > b->pos + 1u && closep < b->stop) {
+                    const char *tafter = (closep + 1u < b->stop) ? b->u->tokens[closep + 1u].text : "";
+                    if (strcmp(tafter, ";") == 0 || tafter[0] == '\0' || strcmp(tafter, "else") == 0) {
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+    if (strcmp(cur_tok(b, 0), "reference") == 0 && cur_tok(b, 1)[0] == '.') {
+        const char *t2 = cur_tok(b, 2);
+        if (strcmp(t2, "[") == 0 || strcmp(t2, ";") == 0 || t2[0] == '\0' || strcmp(t2, "else") == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void emit_assignment(RxcBody *b, const char *name, int is_const_def) {
     RxcUnit *u = b->u;
     size_t at = b->pos;
     RxcVal dest;
     int shared_lit;
+    int is_simple_lhs;
+    int is_explicit = 0;
+    int is_shadow = 0;
     const char *want = "";
 
     b->pos++;
@@ -2276,8 +2455,63 @@ static void emit_assignment(RxcBody *b, const char *name, int is_const_def) {
         body_fail(b, rxc_arena_printf(&u->arena, "TYPE: cannot assign to constant %s", name), at);
         return;
     }
+    is_simple_lhs = (strcmp(cur_tok(b, 0), "=") == 0 && !is_const_def);
 
     if (strcmp(cur_tok(b, 0), "=") != 0) {
+        if (!dest.valid && rxc_map_get(&b->taken_map, name) != 0) {
+            body_fail(b, rxc_arena_printf(&u->arena, "TYPE: cannot assign to taken constant %s", name), at);
+            return;
+        }
+        if (!dest.valid && !is_const_def) {
+            size_t sub_pos = b->pos;
+            size_t eq_pos = 0;
+            if (strcmp(cur_tok(b, 0), "[") == 0) {
+                size_t close_pos = u->tokens[b->pos].paired;
+                if (close_pos > b->pos && close_pos + 1u < b->stop &&
+                    strcmp(u->tokens[close_pos + 1u].text, "=") == 0) {
+                    eq_pos = close_pos + 1u;
+                }
+            } else if (cur_tok(b, 0)[0] == '.' &&
+                       u->tokens[b->pos].first == u->tokens[at].last &&
+                       strcmp(cur_tok(b, 1), "=") == 0 &&
+                       strcmp(cur_tok(b, 0) + 1u, "0") != 0) {
+                eq_pos = b->pos + 1u;
+            }
+            if (eq_pos > 0) {
+                b->pos = eq_pos + 1u;
+                if (strcmp(cur_tok(b, 0), "dereference") != 0 &&
+                    !(cur_kind(b, 0) == RXC_TK_TYPE && strcmp(cur_tok(b, 1), "[") == 0)) {
+                    RxcVal v = eval_expr(b, 1, "");
+                    size_t end_pos, vtlen;
+                    if (u->error || !v.valid) return;
+                    if (strcmp(v.type, ".void") == 0) {
+                        body_fail(b, "TYPE: void value in assignment", at);
+                        return;
+                    }
+                    vtlen = strlen(v.type);
+                    if ((vtlen >= 2u && strcmp(v.type + vtlen - 2u, "[]") == 0) ||
+                        strncmp(v.type, "reference ", 10u) == 0) {
+                        body_fail(b, rxc_arena_printf(&u->arena, "TYPE: invalid implicit array element type %s", v.type), at);
+                        return;
+                    }
+                    end_pos = b->pos;
+                    maybe_warn_disjoint_boot(b, name, at);
+                    dest = add_local_var_ex(b, name, rxc_arena_printf(&u->arena, "%s[]", v.type), NULL, at, 0);
+                    emit_inst(b, "null", dest.reg);
+                    b->pos = sub_pos;
+                    dest = eval_postfix(b, dest);
+                    if (u->error) return;
+                    if (!dest.is_place) {
+                        body_fail(b, "OUT_OF_RANGE: array cardinality is read-only", at);
+                        return;
+                    }
+                    b->pos = end_pos;
+                    assign_place(b, dest, v);
+                    return;
+                }
+                b->pos = sub_pos;
+            }
+        }
         if (!dest.valid) {
             body_fail(b, rxc_arena_printf(&u->arena, "NAME: unknown variable %s", name), at);
             return;
@@ -2291,6 +2525,21 @@ static void emit_assignment(RxcBody *b, const char *name, int is_const_def) {
     }
 
     if (!expect_tok(b, "=")) return;
+    if (is_simple_lhs && explicit_type_rhs_boot(b)) {
+        is_explicit = 1;
+        if (b->active_scope > 1) {
+            if (!dest.valid) {
+                is_shadow = 1;
+            } else if (dest.place_id <= 0 || b->locals[dest.place_id].scope_id != b->active_scope) {
+                dest = val_invalid();
+                is_shadow = 1;
+            }
+        }
+    }
+    if (!is_explicit && !dest.valid && rxc_map_get(&b->taken_map, name) != 0) {
+        body_fail(b, rxc_arena_printf(&u->arena, "TYPE: cannot assign to taken constant %s", name), at);
+        return;
+    }
     if (dest.valid && dest.is_place) want = dest.type;
 
     if (take_tok(b, "dereference")) {
@@ -2310,7 +2559,10 @@ static void emit_assignment(RxcBody *b, const char *name, int is_const_def) {
             body_fail(b, "TYPE: dereference requires a reference", at);
             return;
         }
-        if (!dest.valid) dest = add_local_var(b, name, ref.type + 10u, NULL);
+        if (!dest.valid) {
+            maybe_warn_disjoint_boot(b, name, at);
+            dest = add_local_var_ex(b, name, ref.type + 10u, NULL, at, 0);
+        }
         if (strcmp(dest.type, ref.type + 10u) != 0) {
             body_fail(b, "TYPE: invalid dereference type", at);
             return;
@@ -2350,9 +2602,13 @@ static void emit_assignment(RxcBody *b, const char *name, int is_const_def) {
                 high = n;
             }
         }
+        if (take_tok(b, ",")) {
+            body_fail(b, "PROFILE: multi-dimensional arrays are outside Level B", at);
+            return;
+        }
         if (!expect_tok(b, "]")) return;
         if (!dest.valid) {
-            dest = add_local_var(b, name, arr_t, NULL);
+            dest = add_local_var_ex(b, name, arr_t, NULL, at, is_shadow);
             emit_inst(b, "null", dest.reg);
         }
         if (strcmp(arr_t, dest.type) != 0) {
@@ -2381,15 +2637,51 @@ static void emit_assignment(RxcBody *b, const char *name, int is_const_def) {
         }
     }
 
+    if (is_explicit && b->pos < b->stop && cur_kind(b, 0) == RXC_TK_TYPE && strcmp(cur_tok(b, 1), "(") == 0) {
+        const char *t = rxc_unit_actualtype(u, cur_tok(b, 0), "");
+        if (!dest.valid) {
+            dest = add_local_var_ex(b, name, t, NULL, at, is_shadow);
+            assign_place(b, dest, emit_initial_value(b, t));
+        } else if (dest.type[0] == '\0') {
+            rxc_unit_register_global(u, name, t, "", "");
+            dest.type = t;
+        }
+        b->pos += 2u;
+        if (!take_tok(b, ")")) {
+            RxcVal v = eval_expr(b, 1, t);
+            if (u->error || !v.valid) return;
+            if (take_tok(b, ",")) {
+                body_fail(b, "SYNTAX: unexpected argument in typed initializer", b->pos - 1u);
+                return;
+            }
+            if (!expect_tok(b, ")")) return;
+            v = convert_val(b, v, t, 1);
+            if (u->error || !v.valid) return;
+            assign_place(b, dest, v);
+        }
+        return;
+    }
+
     {
-        RxcVal v = eval_expr(b, 1, want);
+        const char *prev_lhs = b->assign_lhs;
+        size_t prev_lhs_tok = b->assign_lhs_tok;
+        RxcVal v;
+        if (is_simple_lhs && !dest.valid && !is_explicit) {
+            b->assign_lhs = name;
+            b->assign_lhs_tok = at;
+        }
+        v = eval_expr(b, 1, want);
+        b->assign_lhs = prev_lhs;
+        b->assign_lhs_tok = prev_lhs_tok;
         if (u->error || !v.valid) return;
         if (strcmp(v.type, ".void") == 0) {
             body_fail(b, "TYPE: void value in assignment", at);
             return;
         }
+        if (!dest.valid && !is_explicit) dest = lookup_var(b, name);
         if (!dest.valid) {
-            dest = add_local_var(b, name, v.type, NULL);
+            if (!is_explicit && !is_const_def) maybe_warn_disjoint_boot(b, name, at);
+            dest = add_local_var_ex(b, name, v.type, NULL, at, is_shadow);
         } else if (dest.type[0] == '\0') {
             rxc_unit_register_global(u, name, v.type, "", "");
             dest.type = v.type;
@@ -2496,25 +2788,40 @@ static void emit_transfer(RxcBody *b, const char *cmd) {
         emit_inst(b, transport_op(yf->slot_type),
                   rxc_arena_printf(&b->u->arena, "%s,%s", yf->slot_reg, val.reg));
         emit_cleanup(b, yf->deref_depth, yf->sig_depth);
+        expire_scopes_until(b, yf->parent_scope);
         emit_jump(b, yf->merge_lbl);
         return;
     }
 
     {
         const char *lname = "";
+        size_t name_tok = b->pos;
         size_t n = b->nloops;
         if (!at_boundary(b)) {
             lname = cur_tok(b, 0);
             b->pos++;
         }
         if (lname[0] != '\0') {
+            RxcVal curp;
             while (n > 0 && strcmp(b->loops[n].control_name, lname) != 0) n--;
+            if (n < 1u) {
+                body_fail(b, rxc_arena_printf(&b->u->arena, "LOOP: #INVALID_CONTROL_VARIABLE: no matching loop for %s %s", cmd, lname), name_tok);
+                return;
+            }
+            curp = lookup_var(b, lname);
+            if (!curp.valid || !curp.is_place ||
+                strcmp(curp.reg, b->loops[n].control_reg) != 0 ||
+                strcmp(curp.base, b->loops[n].control_base) != 0) {
+                body_fail(b, rxc_arena_printf(&b->u->arena, "LOOP: #INVALID_CONTROL_VARIABLE: invalid control variable %s", lname), name_tok);
+                return;
+            }
         }
         if (n < 1u) {
-            body_fail(b, rxc_arena_printf(&b->u->arena, "LOOP: no matching loop for %s %s", cmd, lname), 0);
+            body_fail(b, rxc_arena_printf(&b->u->arena, "LOOP: no matching loop for %s %s", cmd, lname), name_tok);
             return;
         }
         emit_cleanup(b, b->loops[n].deref_depth, b->loops[n].sig_depth);
+        expire_scopes_until(b, b->loops[n].loop_scope);
         emit_jump(b, strcmp(cmd, "leave") == 0 ? b->loops[n].after_lbl : b->loops[n].repeat_lbl);
     }
 }
@@ -2555,13 +2862,18 @@ static const char *norm_signal_name(RxcArena *a, const char *s) {
     char *up = (char *)rxc_arena_alloc(a, n + 1u);
     for (i = 0; i < n; i++) up[i] = (char)rxc_ascii_upper((unsigned char)s[i]);
     up[n] = '\0';
-    if (strcmp(up, "SYNTAX") == 0) return "CLASSIC_SYNTAX";
+    if (strcmp(up, "SYNTAX") == 0) return "ERROR";
     return up;
 }
 
 static void save_handler(RxcBody *b, size_t arm_tok, const char *sig_name) {
-    if (rxc_signal_code(sig_name) < 2) {
-        body_fail(b, rxc_arena_printf(&b->u->arena, "SIGNAL: invalid handler %s", sig_name), arm_tok);
+    int code = rxc_signal_code(sig_name);
+    if (code == 0) {
+        body_fail(b, rxc_arena_printf(&b->u->arena, "SIGNAL: #UNKNOWN_SIGNAL_NAME: unknown signal %s", sig_name), arm_tok);
+        return;
+    }
+    if (code == 1 || code == 31) {
+        body_fail(b, rxc_arena_printf(&b->u->arena, "SIGNAL: #SIGNAL_CANNOT_BE_MASKED: signal %s cannot be masked", sig_name), arm_tok);
         return;
     }
     if (b->nsignals >= 2046u) {
@@ -2600,7 +2912,7 @@ static void emit_do_group(RxcBody *b, size_t start_tok) {
         b->h_var_reg[arm] = vreg;
         if (first == stop_arm) {
             int code;
-            for (code = 2; code <= 31; code++) {
+            for (code = 2; code <= 30; code++) {
                 save_handler(b, arm, rxc_signal_name(code));
             }
         } else {
@@ -2628,51 +2940,90 @@ static void emit_do_group(RxcBody *b, size_t start_tok) {
     }
 
     enter_scope(b);
-    emit_statements(b);
-    if (b->u->error) return;
-    if (b->live) {
-        emit_cleanup(b, base_derefs, saved_sigs);
-        if (done_lbl > 0) emit_jump(b, done_lbl);
-    }
-    b->nderefs = base_derefs;
-    exit_scope(b);
-
-    active_sigs = b->nsignals;
-    b->nsignals = saved_sigs;
-    arm = b->h_head[start_tok];
-    while (arm > 0 && !b->u->error) {
-        size_t end_arm = b->u->tokens[arm].end_clause;
-        if (b->pos != arm) {
-            body_fail(b, "SIGNAL: malformed handler", 0);
-            return;
-        }
-        emit_mark(b, b->h_lbl[arm]);
-        b->nsignals = active_sigs;
-        emit_cleanup(b, base_derefs, saved_sigs);
-        b->nsignals = saved_sigs;
-        enter_scope(b);
-        if (b->h_var_reg[arm][0] != '\0') {
-            const char *vname = b->u->tokens[end_arm - 1u].text;
-            RxcVal lv = add_local_var(b, vname, ".signal", NULL);
-            emit_inst(b, "copy", rxc_arena_printf(&b->u->arena, "%s,%s", lv.reg, b->h_var_reg[arm]));
-        }
-        b->pos = end_arm;
+    {
+        int body_scope = b->active_scope;
+        size_t body_derefs;
         emit_statements(b);
+        if (b->u->error) return;
+        body_derefs = b->nderefs;
         if (b->live) {
             emit_cleanup(b, base_derefs, saved_sigs);
-            emit_jump(b, done_lbl);
+            expire_scope(b, body_scope);
+            if (done_lbl > 0) emit_jump(b, done_lbl);
+        }
+
+        active_sigs = b->nsignals;
+        b->nsignals = saved_sigs;
+        arm = b->h_head[start_tok];
+        while (arm > 0 && !b->u->error) {
+            size_t end_arm = b->u->tokens[arm].end_clause;
+            if (b->pos != arm) {
+                body_fail(b, "SIGNAL: malformed handler", 0);
+                return;
+            }
+            emit_mark(b, b->h_lbl[arm]);
+            b->nderefs = body_derefs;
+            b->nsignals = active_sigs;
+            emit_cleanup(b, body_derefs, saved_sigs);
+            b->nsignals = saved_sigs;
+            enter_scope(b);
+            if (b->h_var_reg[arm][0] != '\0') {
+                const char *vname = b->u->tokens[end_arm - 1u].text;
+                RxcVal lv = add_local_var(b, vname, ".signal", NULL);
+                emit_inst(b, "copy", rxc_arena_printf(&b->u->arena, "%s,%s", lv.reg, b->h_var_reg[arm]));
+            }
+            b->pos = end_arm;
+            emit_statements(b);
+            if (b->live) {
+                emit_cleanup(b, base_derefs, saved_sigs);
+                expire_scope(b, b->active_scope);
+                expire_scope(b, body_scope);
+                emit_jump(b, done_lbl);
+            }
+            exit_scope(b);
+            arm = b->h_next[arm];
         }
         b->nderefs = base_derefs;
         exit_scope(b);
-        arm = b->h_next[arm];
     }
 
     expect_tok(b, "end");
     if (done_lbl > 0) emit_mark(b, done_lbl);
 }
 
+static int is_do_header_delim_boot(const char *tk) {
+    return tk[0] == '\0' || strcmp(tk, ";") == 0 || strcmp(tk, "else") == 0 ||
+           strcmp(tk, "to") == 0 || strcmp(tk, "by") == 0 || strcmp(tk, "for") == 0 ||
+           strcmp(tk, "while") == 0 || strcmp(tk, "until") == 0;
+}
+
+static int do_explicit_type_init_boot(const RxcBody *b) {
+    size_t closep;
+    const char *tafter;
+    if (b->pos >= b->stop) return 0;
+    if (cur_kind(b, 0) != RXC_TK_TYPE || strcmp(cur_tok(b, 1), "(") != 0) return 0;
+    closep = b->u->tokens[b->pos + 1u].paired;
+    if (closep <= b->pos + 1u || closep >= b->stop) return 0;
+    tafter = (closep + 1u < b->stop) ? b->u->tokens[closep + 1u].text : "";
+    return is_do_header_delim_boot(tafter);
+}
+
+static int is_fund_loop_type_boot(const char *t) {
+    return strcmp(t, ".int") == 0 || strcmp(t, ".string") == 0 ||
+           strcmp(t, ".float") == 0 || strcmp(t, ".boolean") == 0 ||
+           strcmp(t, ".decimal") == 0;
+}
+
+static const char *loop_arith_type_boot(const RxcBody *b, const char *t) {
+    if (strcmp(t, ".decimal") == 0) return ".decimal";
+    if (strcmp(t, ".float") == 0) return ".float";
+    if (strcmp(t, ".string") == 0) return b->u->floats_decimal ? ".decimal" : ".float";
+    return ".int";
+}
+
 static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
     const char *ctrl_name = "";
+    const char *arith_t = ".int";
     RxcVal control = val_invalid();
     RxcVal bound = val_invalid();
     RxcVal step = val_invalid();
@@ -2682,24 +3033,74 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
     size_t until_pos = 0;
     size_t lp;
 
+    if (take_tok(b, "parallel")) {
+        body_fail(b, "PROFILE: DO PARALLEL is outside Level B", start_tok);
+        return;
+    }
     if (at_boundary(b) && strcmp(cmd, "do") == 0) {
         emit_do_group(b, start_tok);
         return;
     }
 
+    enter_scope(b);
+
     if (strcmp(cur_tok(b, 1), "=") == 0) {
+        size_t ctrl_tok = b->pos;
         ctrl_name = cur_tok(b, 0);
         b->pos += 2u;
-        control = lookup_var(b, ctrl_name);
-        if (!control.valid) control = add_local_var(b, ctrl_name, ".int", NULL);
         has_control = 1;
-        assign_place(b, control, eval_expr(b, 1, ".int"));
+        if (do_explicit_type_init_boot(b)) {
+            size_t type_tok = b->pos;
+            const char *ltype = rxc_unit_actualtype(b->u, cur_tok(b, 0), "");
+            if (!is_fund_loop_type_boot(ltype)) {
+                body_fail(b, "TYPE: #LOOP_CLASSES_NOT_SUPPORTED: Loop classes are not supported here", type_tok);
+                return;
+            }
+            control = add_local_var_ex(b, ctrl_name, ltype, NULL, ctrl_tok, 1);
+            arith_t = loop_arith_type_boot(b, ltype);
+            assign_place(b, control, emit_initial_value(b, ltype));
+            b->pos += 2u;
+            if (!take_tok(b, ")")) {
+                RxcVal initv = eval_expr(b, 1, ltype);
+                if (b->u->error || !initv.valid) return;
+                if (take_tok(b, ",")) {
+                    body_fail(b, "SYNTAX: unexpected argument in loop initializer", b->pos - 1u);
+                    return;
+                }
+                if (!expect_tok(b, ")")) return;
+                initv = convert_val(b, initv, ltype, 1);
+                if (b->u->error || !initv.valid) return;
+                assign_place(b, control, initv);
+            }
+        } else {
+            const char *want_ctrl = "";
+            RxcVal initv;
+            control = lookup_var(b, ctrl_name);
+            if (!control.valid && rxc_map_get(&b->taken_map, ctrl_name) != 0) {
+                body_fail(b, rxc_arena_printf(&b->u->arena, "TYPE: cannot assign to taken constant %s", ctrl_name), ctrl_tok);
+                return;
+            }
+            if (control.valid && control.is_place) want_ctrl = control.type;
+            initv = eval_expr(b, 1, want_ctrl);
+            if (b->u->error || !initv.valid) return;
+            if (!control.valid) {
+                const char *lvt = loop_arith_type_boot(b, initv.type);
+                maybe_warn_disjoint_boot(b, ctrl_name, ctrl_tok);
+                control = add_local_var_ex(b, ctrl_name, lvt, NULL, ctrl_tok, 0);
+            } else if (control.type[0] == '\0') {
+                const char *lvt = loop_arith_type_boot(b, initv.type);
+                rxc_unit_register_global(b->u, ctrl_name, lvt, "", "");
+                control.type = lvt;
+            }
+            arith_t = loop_arith_type_boot(b, control.type);
+            assign_place(b, control, initv);
+        }
         for (;;) {
             if (!has_bound && take_tok(b, "to")) {
-                bound = convert_val(b, eval_expr(b, 1, ".int"), ".int", 0);
+                bound = convert_val(b, eval_expr(b, 1, arith_t), arith_t, 0);
                 has_bound = 1;
             } else if (!has_step && take_tok(b, "by")) {
-                step = convert_val(b, eval_expr(b, 1, ".int"), ".int", 0);
+                step = convert_val(b, eval_expr(b, 1, arith_t), arith_t, 0);
                 has_step = 1;
             } else if (!has_for && take_tok(b, "for")) {
                 RxcVal fc = convert_val(b, eval_expr(b, 1, ".int"), ".int", 0);
@@ -2749,22 +3150,34 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
     }
 
     if (has_bound) {
-        RxcVal cur = read_value(b, control);
+        char ap = arith_t[1];
+        RxcVal cur = (strcmp(control.type, ".boolean") == 0)
+            ? read_value(b, control)
+            : convert_val(b, read_value(b, control), arith_t, 0);
         const char *treg = alloc_reg(b);
         if (has_step) {
-            /* Dynamic step sign: step < 0 ? cur >= bound : cur <= bound */
             int neg_lbl = alloc_lbl(b);
             int chk_done = alloc_lbl(b);
             const char *sneg = alloc_reg(b);
-            emit_inst(b, "ilt", rxc_arena_printf(&b->u->arena, "%s,%s,0", sneg, step.reg));
+            if (ap == 'i') {
+                emit_inst(b, "ilt", rxc_arena_printf(&b->u->arena, "%s,%s,0", sneg, step.reg));
+            } else {
+                const char *zreg = alloc_reg(b);
+                emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%s", zreg, ap == 'd' ? "0.0d" : "0.0"));
+                emit_inst(b, rxc_arena_printf(&b->u->arena, "%clt", ap),
+                          rxc_arena_printf(&b->u->arena, "%s,%s,%s", sneg, step.reg, zreg));
+            }
             emit_inst(b, "brt", rxc_arena_printf(&b->u->arena, "lbl%d,%s", neg_lbl, sneg));
-            emit_inst(b, "ilte", rxc_arena_printf(&b->u->arena, "%s,%s,%s", treg, cur.reg, bound.reg));
+            emit_inst(b, rxc_arena_printf(&b->u->arena, "%clte", ap),
+                      rxc_arena_printf(&b->u->arena, "%s,%s,%s", treg, cur.reg, bound.reg));
             emit_jump(b, chk_done);
             emit_mark(b, neg_lbl);
-            emit_inst(b, "igte", rxc_arena_printf(&b->u->arena, "%s,%s,%s", treg, cur.reg, bound.reg));
+            emit_inst(b, rxc_arena_printf(&b->u->arena, "%cgte", ap),
+                      rxc_arena_printf(&b->u->arena, "%s,%s,%s", treg, cur.reg, bound.reg));
             emit_mark(b, chk_done);
         } else {
-            emit_inst(b, "ilte", rxc_arena_printf(&b->u->arena, "%s,%s,%s", treg, cur.reg, bound.reg));
+            emit_inst(b, rxc_arena_printf(&b->u->arena, "%clte", ap),
+                      rxc_arena_printf(&b->u->arena, "%s,%s,%s", treg, cur.reg, bound.reg));
         }
         emit_inst(b, "brf", rxc_arena_printf(&b->u->arena, "lbl%d,%s", done_lbl, treg));
     }
@@ -2791,13 +3204,15 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
     }
     lp = ++b->nloops;
     b->loops[lp].control_name = ctrl_name;
+    b->loops[lp].control_reg = (has_control && control.is_place) ? control.reg : "";
+    b->loops[lp].control_base = (has_control && control.is_place) ? control.base : "";
+    b->loops[lp].loop_scope = b->active_scope;
     b->loops[lp].repeat_lbl = adv_lbl;
     b->loops[lp].after_lbl = done_lbl;
     b->loops[lp].deref_depth = b->nderefs;
     b->loops[lp].sig_depth = b->nsignals;
 
     emit_mark(b, body_lbl);
-    enter_scope(b);
     emit_statements(b);
     if (!expect_tok(b, "end")) return;
     if (ctrl_name[0] != '\0') take_tok(b, ctrl_name);
@@ -2822,61 +3237,203 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
         emit_inst(b, "isub", rxc_arena_printf(&b->u->arena, "%s,%s,1", for_rem_reg, for_rem_reg));
     }
     if (has_control) {
-        RxcVal cur = read_value(b, control);
-        const char *nxt = alloc_reg(b);
-        if (has_step) {
-            emit_inst(b, "iadd", rxc_arena_printf(&b->u->arena, "%s,%s,%s", nxt, cur.reg, step.reg));
+        char ap = arith_t[1];
+        if (ap == 'i') {
+            RxcVal cur = read_value(b, control);
+            const char *nxt = alloc_reg(b);
+            const char *stept = (strcmp(control.type, ".boolean") == 0) ? ".boolean" : ".int";
+            if (has_step) {
+                emit_inst(b, "iadd", rxc_arena_printf(&b->u->arena, "%s,%s,%s", nxt, cur.reg, step.reg));
+            } else {
+                emit_inst(b, "iadd", rxc_arena_printf(&b->u->arena, "%s,%s,1", nxt, cur.reg));
+            }
+            assign_place(b, control, val_rvalue(stept, nxt));
         } else {
-            emit_inst(b, "iadd", rxc_arena_printf(&b->u->arena, "%s,%s,1", nxt, cur.reg));
+            RxcVal cur = convert_val(b, read_value(b, control), arith_t, 0);
+            const char *nxt = alloc_reg(b);
+            const char *step_reg = step.reg;
+            if (!has_step) {
+                step_reg = alloc_reg(b);
+                emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%s", step_reg, ap == 'd' ? "1.0d" : "1.0"));
+            }
+            emit_inst(b, rxc_arena_printf(&b->u->arena, "%cadd", ap),
+                      rxc_arena_printf(&b->u->arena, "%s,%s,%s", nxt, cur.reg, step_reg));
+            assign_place(b, control, val_rvalue(arith_t, nxt));
         }
-        assign_place(b, control, val_rvalue(".int", nxt));
     }
     emit_jump(b, first_lbl);
     emit_mark(b, done_lbl);
+    expire_scope(b, b->active_scope);
     exit_scope(b);
+}
+
+static const char *sigtrap_thunk_name(RxcArena *a, const char *sym) {
+    size_t len = strlen(sym), i;
+    char *out = (char *)rxc_arena_alloc(a, len + 12u);
+    memcpy(out, "__rxsignal_", 11u);
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)sym[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+            out[11u + i] = (char)c;
+        } else {
+            out[11u + i] = '_';
+        }
+    }
+    out[11u + len] = '\0';
+    return out;
 }
 
 static void emit_signal_stmt(RxcBody *b) {
     if (take_tok(b, "on")) {
         size_t first = b->pos;
-        size_t last, pid, j;
+        size_t last, htok, pid, j;
+        const RxcProc *hpr;
+        const char *arg_t, *res_t, *thunk;
+        int emitted = 0;
         while (!at_boundary(b) && strcmp(cur_tok(b, 0), "call") != 0) b->pos++;
         last = b->pos;
         if (!expect_tok(b, "call")) return;
+        htok = b->pos;
         pid = rxc_unit_resolve(b->u, cur_tok(b, 0), "");
         b->pos++;
         if (pid == 0) {
-            body_fail(b, "SIGNAL: missing handler procedure", 0);
+            body_fail(b, rxc_arena_printf(&b->u->arena,
+                          "SIGNAL: #SIGNAL_HANDLER_NOT_FOUND: unknown signal handler %s",
+                          b->u->tokens[htok].raw), htok);
             return;
+        }
+        hpr = &b->u->procs[pid];
+        arg_t = (hpr->argc == 1u)
+            ? rxc_unit_actualtype(b->u, b->u->params[hpr->param_base + 1u].type, "")
+            : "";
+        res_t = rxc_unit_actualtype(b->u, hpr->result, "");
+        if (hpr->role != RXC_ROLE_PROC || hpr->is_vararg || hpr->argc != 1u ||
+            b->u->params[hpr->param_base + 1u].is_exposed ||
+            (strcmp(arg_t, ".rxfnsb..signal") != 0 && strcmp(arg_t, ".signal") != 0) ||
+            (strcmp(res_t, ".rxfnsb..signalaction") != 0 && strcmp(res_t, ".signalaction") != 0)) {
+            body_fail(b, rxc_arena_printf(&b->u->arena,
+                          "SIGNAL: #SIGNAL_HANDLER_BAD_SIGNATURE: bad signal handler signature %s",
+                          b->u->tokens[htok].raw), htok);
+            return;
+        }
+        thunk = sigtrap_thunk_name(&b->u->arena, hpr->symbol);
+        if (b->sigtrap_procs && rxc_map_get(b->sigtrap_procs, hpr->symbol) == 0) {
+            rxc_map_put(b->sigtrap_procs, hpr->symbol, (int)pid);
         }
         for (j = first; j < last; j++) {
             if (strcmp(b->u->tokens[j].text, ",") != 0) {
                 const char *sn = norm_signal_name(&b->u->arena, b->u->tokens[j].text);
+                int sc = rxc_signal_code(sn);
+                if (sc == 0) {
+                    body_fail(b, rxc_arena_printf(&b->u->arena, "SIGNAL: #UNKNOWN_SIGNAL_NAME: unknown signal %s", sn), j);
+                    return;
+                }
+                if (sc == 1 || sc == 31) {
+                    body_fail(b, rxc_arena_printf(&b->u->arena, "SIGNAL: #SIGNAL_CANNOT_BE_MASKED: signal %s cannot be masked", sn), j);
+                    return;
+                }
                 emit_inst(b, "sigtrap",
                           rxc_arena_printf(&b->u->arena, "%s(),%s",
-                                           b->u->procs[pid].symbol,
+                                           thunk,
                                            rxc_quote_arena(&b->u->arena, sn)));
+                emitted++;
             }
         }
+        if (emitted == 0) body_fail(b, "SIGNAL: expected signal name", first);
         return;
     }
 
     if (take_tok(b, "off")) {
         do {
+            size_t stok = b->pos;
             const char *sn = norm_signal_name(&b->u->arena, cur_tok(b, 0));
+            int sc = rxc_signal_code(sn);
+            if (sc == 0) {
+                body_fail(b, rxc_arena_printf(&b->u->arena, "SIGNAL: #UNKNOWN_SIGNAL_NAME: unknown signal %s", sn), stok);
+                return;
+            }
+            if (sc == 1 || sc == 31) {
+                body_fail(b, rxc_arena_printf(&b->u->arena, "SIGNAL: #SIGNAL_CANNOT_BE_MASKED: signal %s cannot be masked", sn), stok);
+                return;
+            }
             b->pos++;
-            emit_inst(b, "sigignore", rxc_quote_arena(&b->u->arena, sn));
+            emit_inst(b, rxc_signal_off_op(sn), rxc_quote_arena(&b->u->arena, sn));
         } while (take_tok(b, ","));
         return;
     }
 
+    if ((strcmp(cur_tok(b, 0), ".signal") == 0 || strcmp(cur_tok(b, 0), ".rxfnsb..signal") == 0) &&
+        strcmp(cur_tok(b, 1), "(") == 0 && cur_kind(b, 2) == RXC_TK_STRING &&
+        (strcmp(cur_tok(b, 3), ")") == 0 || strcmp(cur_tok(b, 3), ",") == 0)) {
+        const char *raw_lit = b->u->tokens[b->pos + 2u].raw;
+        size_t slen = strlen(raw_lit);
+        char quote = raw_lit[0];
+        char sfx = (char)rxc_ascii_lower((unsigned char)raw_lit[slen - 1u]);
+        if (sfx == quote && slen >= 2u) {
+            RxcBuf unesc;
+            size_t i;
+            const char *trimmed, *sn;
+            int sc;
+            rxc_buf_init(&unesc);
+            for (i = 1u; i + 1u < slen; i++) {
+                if (raw_lit[i] == quote && i + 2u < slen && raw_lit[i + 1u] == quote) {
+                    rxc_buf_append_ch(&unesc, quote);
+                    i++;
+                } else {
+                    rxc_buf_append_ch(&unesc, raw_lit[i]);
+                }
+            }
+            trimmed = unesc.data ? unesc.data : "";
+            while (*trimmed == ' ' || *trimmed == '\t') trimmed++;
+            {
+                size_t tlen = strlen(trimmed);
+                char *clean;
+                while (tlen > 0 && (trimmed[tlen - 1u] == ' ' || trimmed[tlen - 1u] == '\t')) tlen--;
+                clean = rxc_arena_strndup(&b->u->arena, trimmed, tlen);
+                sn = norm_signal_name(&b->u->arena, clean);
+            }
+            rxc_buf_free(&unesc);
+            sc = rxc_signal_code(sn);
+            if (sc == 0) {
+                body_fail(b, rxc_arena_printf(&b->u->arena, "SIGNAL: #UNKNOWN_SIGNAL_NAME: unknown signal %s", sn), b->pos + 2u);
+                return;
+            }
+            if (sc == 31) {
+                body_fail(b, rxc_arena_printf(&b->u->arena, "SIGNAL: #SIGNAL_CANNOT_BE_RAISED: signal %s cannot be raised", sn), b->pos + 2u);
+                return;
+            }
+            b->pos += 3u;
+            if (take_tok(b, ",")) {
+                RxcVal msg = convert_val(b, eval_expr(b, 1, ".string"), ".string", 0);
+                if (b->u->error || !msg.valid) return;
+                if (!expect_tok(b, ")")) return;
+                emit_inst(b, "signal",
+                          rxc_arena_printf(&b->u->arena, "%s,%s",
+                                           rxc_quote_arena(&b->u->arena, sn), msg.reg));
+            } else {
+                if (!expect_tok(b, ")")) return;
+                emit_inst(b, "signal", rxc_quote_arena(&b->u->arena, sn));
+            }
+            return;
+        }
+    }
+
     {
         const char *sn = norm_signal_name(&b->u->arena, cur_tok(b, 0));
-        if (rxc_signal_code(sn) == 0) {
-            /* Object signal dispatch: call obj.name() via resolvemethod + dcall */
+        int sc = 0;
+        if (cur_kind(b, 0) == RXC_TK_ID &&
+            !(strcmp(cur_tok(b, 1), "(") == 0 && b->pos + 1u < b->stop &&
+              b->u->tokens[b->pos + 1u].first == b->u->tokens[b->pos].last) &&
+            strcmp(cur_tok(b, 1), "[") != 0 &&
+            !(cur_tok(b, 1)[0] == '.' && b->pos + 1u < b->stop &&
+              b->u->tokens[b->pos + 1u].first == b->u->tokens[b->pos].last)) {
+            sc = rxc_signal_code(sn);
+        }
+        if (sc == 0) {
+            /* Object signal dispatch: call obj.name(), remap SYNTAX -> ERROR, preserve payload() + message() */
             RxcVal obj = read_value(b, eval_expr(b, 1, ""));
-            const char *obj_slot, *mreg, *code_reg;
-            int wbase;
+            const char *obj_slot, *mreg, *code_reg, *cmp_reg, *pl_mreg, *pl_reg, *msg_mreg, *msg_reg;
+            int wbase, not_syn_lbl;
             if (b->u->error || !obj.valid) return;
             obj_slot = alloc_reg(b);
             emit_inst(b, transport_op(obj.type), rxc_arena_printf(&b->u->arena, "%s,%s", obj_slot, obj.reg));
@@ -2891,7 +3448,39 @@ static void emit_signal_stmt(RxcBody *b) {
             emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,256", wbase + 1));
             emit_inst(b, "dcall", rxc_arena_printf(&b->u->arena, "%s,%s,r%d", code_reg, mreg, wbase));
             emit_inst(b, "unlink", rxc_arena_printf(&b->u->arena, "r%d", wbase + 1));
-            emit_inst(b, "signal", rxc_arena_printf(&b->u->arena, "%s,%s", code_reg, obj_slot));
+
+            cmp_reg = alloc_reg(b);
+            not_syn_lbl = alloc_lbl(b);
+            emit_inst(b, "seq", rxc_arena_printf(&b->u->arena, "%s,%s,\"SYNTAX\"", cmp_reg, code_reg));
+            emit_inst(b, "brf", rxc_arena_printf(&b->u->arena, "lbl%d,%s", not_syn_lbl, cmp_reg));
+            emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,\"ERROR\"", code_reg));
+            emit_mark(b, not_syn_lbl);
+
+            pl_mreg = alloc_reg(b);
+            emit_inst(b, "resolvemethod",
+                      rxc_arena_printf(&b->u->arena, "%s,%s,\"rxsig1|payload|.object|\"", pl_mreg, obj_slot));
+            pl_reg = alloc_reg(b);
+            emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "r%d,1", wbase));
+            emit_inst(b, "link", rxc_arena_printf(&b->u->arena, "r%d,%s", wbase + 1, obj_slot));
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,256", wbase + 1));
+            emit_inst(b, "dcall", rxc_arena_printf(&b->u->arena, "%s,%s,r%d", pl_reg, pl_mreg, wbase));
+            emit_inst(b, "unlink", rxc_arena_printf(&b->u->arena, "r%d", wbase + 1));
+
+            msg_mreg = alloc_reg(b);
+            emit_inst(b, "resolvemethod",
+                      rxc_arena_printf(&b->u->arena, "%s,%s,\"rxsig1|message|.string|\"", msg_mreg, obj_slot));
+            msg_reg = alloc_reg(b);
+            emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "r%d,1", wbase));
+            emit_inst(b, "link", rxc_arena_printf(&b->u->arena, "r%d,%s", wbase + 1, obj_slot));
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,256", wbase + 1));
+            emit_inst(b, "dcall", rxc_arena_printf(&b->u->arena, "%s,%s,r%d", msg_reg, msg_mreg, wbase));
+            emit_inst(b, "unlink", rxc_arena_printf(&b->u->arena, "r%d", wbase + 1));
+            emit_inst(b, "scopy", rxc_arena_printf(&b->u->arena, "%s,%s", pl_reg, msg_reg));
+            emit_inst(b, "signal", rxc_arena_printf(&b->u->arena, "%s,%s", code_reg, pl_reg));
+            return;
+        }
+        if (sc == 31) {
+            body_fail(b, rxc_arena_printf(&b->u->arena, "SIGNAL: #SIGNAL_CANNOT_BE_RAISED: signal %s cannot be raised", sn), b->pos);
             return;
         }
         b->pos++;
@@ -3461,6 +4050,7 @@ static void emit_return_stmt(RxcBody *b) {
     if (b->u->error) return;
     retire_borrows(b, 0);
     emit_cleanup(b, 0, 0);
+    expire_scopes_until(b, 1);
     if (strcmp(b->result_type, ".void") == 0 && b->role != RXC_ROLE_FACTORY) {
         emit_inst(b, "ret", "");
     } else {
@@ -3651,7 +4241,7 @@ static void emit_numeric_prologue(RxcBody *b, RxcBuf *out) {
     if (b->num_setting[5] > 0) rxc_buf_printf(out, "   setnumstd %lld\n", b->num_setting[5]);
 }
 
-static void emit_one_procedure(RxcUnit *u, size_t fn, int *next_lbl_ptr, RxcMap *bin_const_names, RxcBuf *all_procs) {
+static void emit_one_procedure(RxcUnit *u, size_t fn, int *next_lbl_ptr, RxcMap *bin_const_names, RxcMap *sigtrap_procs, RxcBuf *all_procs) {
     RxcBody b;
     const RxcProc *pr = &u->procs[fn];
     size_t shift = 0, i;
@@ -3668,7 +4258,10 @@ static void emit_one_procedure(RxcUnit *u, size_t fn, int *next_lbl_ptr, RxcMap 
     b.next_lbl_ptr = next_lbl_ptr;
     b.live = 1;
     b.bin_const_names = bin_const_names;
+    b.sigtrap_procs = sigtrap_procs;
     rxc_map_init(&b.local_map, &u->arena);
+    rxc_map_init(&b.taken_map, &u->arena);
+    rxc_map_init(&b.closed_map, &u->arena);
     rxc_map_init(&b.formal_ord, &u->arena);
     rxc_map_init(&b.formal_pres, &u->arena);
     rxc_map_init(&b.named_const, &u->arena);
@@ -3823,6 +4416,8 @@ done:
     free((void *)b.h_var_reg);
     rxc_buf_free(&b.code);
     rxc_map_free(&b.local_map);
+    rxc_map_free(&b.taken_map);
+    rxc_map_free(&b.closed_map);
     rxc_map_free(&b.formal_ord);
     rxc_map_free(&b.formal_pres);
     rxc_map_free(&b.named_const);
@@ -3830,15 +4425,61 @@ done:
 
 int rxc_boot_emit_bodies(RxcUnit *u) {
     RxcMap bin_const_names;
+    RxcMap sigtrap_procs;
     RxcBuf all_procs;
     int next_lbl = 0;
-    size_t fn;
+    size_t fn, i;
 
     rxc_map_init(&bin_const_names, &u->arena);
+    rxc_map_init(&sigtrap_procs, &u->arena);
     rxc_buf_init(&all_procs);
 
     for (fn = 1u; fn <= u->nbodies && !u->error; fn++) {
-        emit_one_procedure(u, fn, &next_lbl, &bin_const_names, &all_procs);
+        emit_one_procedure(u, fn, &next_lbl, &bin_const_names, &sigtrap_procs, &all_procs);
+    }
+
+    if (!u->error && sigtrap_procs.count > 0) {
+        const char *mod = (u->module && u->module[0]) ? u->module : "program";
+        for (i = 1u; i <= sigtrap_procs.count; i++) {
+            const char *sym = sigtrap_procs.keys[i];
+            const char *thunk = sigtrap_thunk_name(&u->arena, sym);
+            const char *id = rxc_arena_printf(&u->arena, "%s.%s", mod, thunk);
+            int flbl = ++next_lbl;
+            rxc_buf_printf(&all_procs,
+                "%s() .locals=8\n"
+                "   .meta %s=\"b\" \".string\" %s() \"raw=.object\"\n"
+                "   null r0\n"
+                "   setattrs r0,5\n"
+                "   objtype r0,\"rxfnsb.runtime_signal\"\n"
+                "   load r2,1\n"
+                "   attrseti r0,1,r2\n"
+                "   attrlink r1,r0,5\n"
+                "   copy r1,a1\n"
+                "   unlink r1\n"
+                "   copy r3,r0\n"
+                "   setflags r3,256\n"
+                "   call1 r4,%s(),r3\n"
+                "   isinit r7,r4\n"
+                "   brf lbl%d,r7\n"
+                "   resolvemethod r5,r4,\"rxsig1|kind|.string|\"\n"
+                "   load r2,1\n"
+                "   link r3,r4\n"
+                "   setflags r3,256\n"
+                "   dcall r6,r5,r2\n"
+                "   unlink r3\n"
+                "   load r7,\"skip\"\n"
+                "   seq r7,r6,r7\n"
+                "   brf lbl%d,r7\n"
+                "   load r7,\"__rxsignal_skip\"\n"
+                "   ret r7\n"
+                "lbl%d:\n"
+                "   load r7,\"__rxsignal_fail\"\n"
+                "   ret r7\n",
+                thunk,
+                rxc_quote_arena(&u->arena, id), thunk,
+                sym,
+                flbl, flbl, flbl);
+        }
     }
 
     if (!u->error) {
@@ -3852,6 +4493,7 @@ int rxc_boot_emit_bodies(RxcUnit *u) {
     }
 
     rxc_buf_free(&all_procs);
+    rxc_map_free(&sigtrap_procs);
     rxc_map_free(&bin_const_names);
     return u->error == NULL;
 }

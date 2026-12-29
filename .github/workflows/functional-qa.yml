@@ -1,0 +1,43 @@
+name: Functional QA
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: Installed packages or an explicit source QA target
+        type: choice
+        default: packages
+        options: [packages, essential, smoke, nightly, comprehensive, qualification, stress, measurement, optimizer-parity]
+  workflow_call:
+    inputs:
+      tier:
+        type: string
+        default: packages
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-arm64, os: macos-15 }
+          - { platform: linux-x64, os: ubuntu-24.04 }
+          - { platform: macos-x86_64, os: macos-15-intel }
+          - platform: windows-mingw
+            os: windows-2025
+            # Embedded test hosts share the thread runtime with loadable providers.
+            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+          - platform: windows-msvc
+            os: windows-2025
+            cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+    name: ${{ matrix.platform }}
+    uses: ./.github/workflows/functional-qa-platform.yml
+    with:
+      platform: ${{ matrix.platform }}
+      os: ${{ matrix.os }}
+      cmake: ${{ matrix.cmake || '' }}
+      tier: ${{ inputs.tier }}

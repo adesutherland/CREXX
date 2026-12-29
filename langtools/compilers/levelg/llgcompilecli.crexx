@@ -1,0 +1,26 @@
+/* cREXX License (MIT). Level G CLI adapter over shared llprojectcli. */
+options levelb
+namespace llgcompilecli expose run resolve_input default_output peek_level
+import rxfnsb
+import llgcompiler
+import llprojectcli
+
+/** Locate an input source path across exact spelling, .crexx/.crx/.rexx and -l location. */
+resolve_input: procedure = .string
+  arg spec = .string, location = ''
+  return llprojectcli..resolve_source_input(spec,location,'.crexx;.crx;.rexx')
+
+/** Compute destination .rxas path from explicit -o or source path and -l location. */
+default_output: procedure = .string
+  arg sourcefile = .string, outspec = '', location = ''
+  return llprojectcli..default_output_spec(sourcefile,outspec,location)
+
+/** Inspect leading OPTIONS clause or file extension fallback (.rexx -> 'c', else -> 'g'). */
+peek_level: procedure = .string
+  arg expose raw = .binary, filename = ''
+  return llprojectcli..scan_leading_options(raw,filename,'g','g')
+
+/** Execute one Level G CLI compilation request. Returns 0 on success, 1 on compile/IO/check error, 2 on usage error. */
+run: procedure = .int
+  arg argv = .string[], cmdname = 'rxc-g'
+  return llprojectcli..run_compile_cli(argv,cmdname,'g','Level G',7,'.crexx;.crx;.rexx','LL_G_INPUT','Disable compiler exits',.llgcompiler..service())

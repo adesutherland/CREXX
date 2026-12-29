@@ -1,0 +1,19 @@
+options levelb
+##MACRO INNER label, value
+  .gen say &label &value
+##MEND
+##MACRO OUTER label, number
+  ##INNER &label, &number
+##MEND
+##MACRO CALC value
+  result = value + 1
+  .gen say "SCRIPT" &result
+##MEND
+##MACRO JOIN first, ...rest
+  .gen say &first &rest
+##MEND
+main: procedure = .int
+  ##OUTER "RXEXPAND", 42
+  ##CALC 16
+  ##JOIN "JOIN", "a", "b"
+  return 0

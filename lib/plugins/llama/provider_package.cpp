@@ -42,12 +42,28 @@ int main(int argc, char **argv) {
         const auto provider = manifest.at("provider").get<std::string>();
         if (provider.empty() || provider.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos || source.filename() != provider + ".native.json")
             throw std::runtime_error("invalid provider identity");
-        const std::set<std::string> keys = {"version","provider","platform","arch","engine","link_libraries","runtime_files"};
+        const std::set<std::string> keys = {"version","provider","platform","arch","engine","link_libraries","runtime_files","system_libs"};
         for (auto it = manifest.begin(); it != manifest.end(); ++it) if (!keys.count(it.key())) throw std::runtime_error("unknown package field");
         // Revalidate actual bytes before a project-cache hit, without copying.
         for (const auto &entry : manifest.at("runtime_files")) (void)verified(root, entry);
         std::vector<std::string> links;
         for (const auto &entry : manifest.at("link_libraries")) links.push_back(utf8_path(verified(root, entry)));
+        std::vector<std::string> system_libs;
+        if (manifest.contains("system_libs")) {
+            if (!manifest.at("system_libs").is_array()) throw std::runtime_error("invalid system_libs field");
+            for (const auto &item : manifest.at("system_libs")) {
+                if (!item.is_string() || item.get<std::string>().empty())
+                    throw std::runtime_error("invalid system_libs entry");
+                const auto raw = item.get<std::string>();
+                if (raw.rfind("-framework ", 0) == 0 && raw.size() > 11) {
+                    system_libs.push_back("-Wl,-framework," + raw.substr(11));
+                } else if (raw.rfind("-weak_framework ", 0) == 0 && raw.size() > 16) {
+                    system_libs.push_back("-Wl,-weak_framework," + raw.substr(16));
+                } else {
+                    system_libs.push_back(raw);
+                }
+            }
+        }
         if (fingerprint) { std::cout << hash(source) << '\n'; return 0; }
         if (std::string(argv[3]) != "GNU" && std::string(argv[3]) != "MSVC") throw std::runtime_error("unsupported compiler style");
         auto destination = fs::absolute(from_utf8(argv[2])).parent_path();
@@ -77,6 +93,7 @@ int main(int argc, char **argv) {
         for (const auto &copy : copies) fs::copy_file(copy.first, copy.second, fs::copy_options::overwrite_existing);
         if (source != installed_manifest) fs::copy_file(source, installed_manifest, fs::copy_options::overwrite_existing);
         for (auto &path : links) std::cout << path << '\n';
+        for (auto &lib : system_libs) std::cout << lib << '\n';
 #ifndef _WIN32
 # ifdef __APPLE__
         std::cout << "-Wl,-rpath,@loader_path\n";

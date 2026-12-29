@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
+set(CREXX_DISTRIBUTION_B "${CREXX_DISTRIBUTION_ROOT}")
 project(preprocessor C)
 
 set(CMAKE_C_STANDARD 99)
@@ -251,6 +252,10 @@ endif()
 
 # Tests for the rxpp preprocessor tool
 add_subdirectory(tests)
+
+# RXEXPAND is a separate preprocessor implementation with its own grammar,
+# driver, tests and build products.  It must not alter RXPP's implementation.
+add_subdirectory(rxexpand)
 
 # Published products owned by this component.
 crexx_install_targets(rxpp precomp precomp_static)

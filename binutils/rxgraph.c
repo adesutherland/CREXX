@@ -938,8 +938,10 @@ int rx_graph_builder_add_dispatch(RxGraphBuilder *builder,
     record->owner = owner;
     record->member = member;
     record->callable = callable;
-    graph->callables[callable].owner_type = owner;
-    graph->callables[callable].member = member;
+    if (graph->callables[callable].owner_type == RX_GRAPH_NONE) {
+        graph->callables[callable].owner_type = owner;
+        graph->callables[callable].member = member;
+    }
     return 1;
 }
 
@@ -3370,6 +3372,15 @@ int rx_graph_validate(const RxGraph *graph, char **error_message) {
             return 0;
         }
     }
+    for (i = 0u; i < graph->type_count; i++) {
+        uint32_t first;
+        uint32_t count;
+        rx_graph_edge_range(graph, i, RX_GRAPH_REL_INHERITS_CLASS, 0, &first, &count);
+        if (count > 1u) {
+            rx_graph_set_error(error_message, "semantic graph class cannot inherit from multiple base classes");
+            return 0;
+        }
+    }
     if (!rx_graph_relation_acyclic(graph, RX_GRAPH_REL_INHERITS_CLASS) ||
         !rx_graph_relation_acyclic(graph, RX_GRAPH_REL_EXTENDS_INTERFACE)) {
         rx_graph_set_error(error_message, "semantic graph inheritance contains a cycle");
@@ -3483,6 +3494,7 @@ static size_t rx_graph_crexx_meta_size(enum const_pool_type type) {
         case META_PROVIDER: return sizeof(meta_provider_constant);
         case META_INITIALIZER: return sizeof(meta_initializer_constant);
         case META_AUTOLOAD: return sizeof(meta_autoload_constant);
+        case META_EXTENDS: return sizeof(meta_extends_constant);
         default: return 0u;
     }
 }
@@ -3754,37 +3766,106 @@ static int rx_graph_crexx_add_types_and_edges(RxGraphBuilder *builder,
     }
     for (i = 0u; i < list->count; i++) {
         const RxGraphCrexxMetaRef *reference = &list->items[i];
-        const meta_implements_constant *implementation;
-        const char *values[2];
-        size_t offsets[2];
-        RxGraphId class_type;
-        RxGraphId interface_type;
+        if (reference->entry->base.type == META_IMPLEMENTS) {
+            const meta_implements_constant *implementation;
+            const char *values[2];
+            size_t offsets[2];
+            RxGraphId class_type;
+            RxGraphId interface_type;
 
-        if (reference->entry->base.type != META_IMPLEMENTS) continue;
-        implementation = (const meta_implements_constant *)reference->entry;
-        offsets[0] = implementation->symbol;
-        offsets[1] = implementation->interface_symbol;
-        if (!rx_graph_crexx_strings5(reference, offsets, 2u, values, error_message)) return 0;
-        class_type = rx_graph_builder_add_type(builder,
-                                               values[0],
-                                               RX_GRAPH_TYPE_CLASS,
-                                               0u);
-        interface_type = rx_graph_builder_add_type(builder,
-                                                   values[1],
-                                                   RX_GRAPH_TYPE_INTERFACE,
+            implementation = (const meta_implements_constant *)reference->entry;
+            offsets[0] = implementation->symbol;
+            offsets[1] = implementation->interface_symbol;
+            if (!rx_graph_crexx_strings5(reference, offsets, 2u, values, error_message)) return 0;
+            class_type = rx_graph_builder_add_type(builder,
+                                                   values[0],
+                                                   RX_GRAPH_TYPE_CLASS,
                                                    0u);
-        if (class_type == RX_GRAPH_NONE || interface_type == RX_GRAPH_NONE ||
-            !rx_graph_builder_add_edge(builder,
-                                       class_type,
-                                       interface_type,
-                                       RX_GRAPH_REL_IMPLEMENTS,
-                                       reference->module_index,
-                                       reference->ordinal)) {
-            rx_graph_crexx_error(error_message,
-                                 reference->module,
-                                 reference->offset,
-                                 "cannot add implements relationship");
-            return 0;
+            interface_type = rx_graph_builder_add_type(builder,
+                                                       values[1],
+                                                       RX_GRAPH_TYPE_INTERFACE,
+                                                       0u);
+            if (class_type == RX_GRAPH_NONE || interface_type == RX_GRAPH_NONE ||
+                !rx_graph_builder_add_edge(builder,
+                                           class_type,
+                                           interface_type,
+                                           RX_GRAPH_REL_IMPLEMENTS,
+                                           reference->module_index,
+                                           reference->ordinal)) {
+                rx_graph_crexx_error(error_message,
+                                     reference->module,
+                                     reference->offset,
+                                     "cannot add implements relationship");
+                return 0;
+            }
+        } else if (reference->entry->base.type == META_EXTENDS) {
+            const meta_extends_constant *extension;
+            const char *values[2];
+            size_t offsets[2];
+            RxGraphId child_type;
+            RxGraphId parent_type;
+            RxGraphTypeKind child_kind;
+            RxGraphTypeKind parent_kind;
+            RxGraphRelation relation;
+            uint32_t e_idx;
+
+            extension = (const meta_extends_constant *)reference->entry;
+            offsets[0] = extension->symbol;
+            offsets[1] = extension->parent_symbol;
+            if (!rx_graph_crexx_strings5(reference, offsets, 2u, values, error_message)) return 0;
+            child_type = rx_graph_builder_find_type(builder, values[0]);
+            parent_type = rx_graph_builder_find_type(builder, values[1]);
+            if (child_type == RX_GRAPH_NONE || parent_type == RX_GRAPH_NONE) {
+                rx_graph_crexx_error(error_message,
+                                     reference->module,
+                                     reference->offset,
+                                     "extends relationship references an undeclared type");
+                return 0;
+            }
+            if (child_type == parent_type) {
+                rx_graph_crexx_error(error_message,
+                                     reference->module,
+                                     reference->offset,
+                                     "type cannot extend itself");
+                return 0;
+            }
+            child_kind = (RxGraphTypeKind)builder->graph->types[child_type].kind;
+            parent_kind = (RxGraphTypeKind)builder->graph->types[parent_type].kind;
+            if (child_kind == RX_GRAPH_TYPE_CLASS && parent_kind == RX_GRAPH_TYPE_CLASS) {
+                for (e_idx = 0u; e_idx < builder->graph->edge_count; e_idx++) {
+                    const RxGraphEdgeRecord *existing = &builder->graph->edges[e_idx];
+                    if (existing->relation == RX_GRAPH_REL_INHERITS_CLASS &&
+                        existing->from == child_type &&
+                        existing->to != parent_type) {
+                        rx_graph_crexx_error(error_message,
+                                             reference->module,
+                                             reference->offset,
+                                             "class cannot extend more than one base class");
+                        return 0;
+                    }
+                }
+                relation = RX_GRAPH_REL_INHERITS_CLASS;
+            } else if (child_kind == RX_GRAPH_TYPE_INTERFACE && parent_kind == RX_GRAPH_TYPE_INTERFACE) {
+                relation = RX_GRAPH_REL_EXTENDS_INTERFACE;
+            } else {
+                rx_graph_crexx_error(error_message,
+                                     reference->module,
+                                     reference->offset,
+                                     "extends relationship requires matching class or interface kinds");
+                return 0;
+            }
+            if (!rx_graph_builder_add_edge(builder,
+                                           child_type,
+                                           parent_type,
+                                           relation,
+                                           reference->module_index,
+                                           reference->ordinal)) {
+                rx_graph_crexx_error(error_message,
+                                     reference->module,
+                                     reference->offset,
+                                     "cannot add extends relationship");
+                return 0;
+            }
         }
     }
     return 1;
@@ -4269,111 +4350,268 @@ static int rx_graph_crexx_match_signature_matches(const RxGraph *graph,
     return matches;
 }
 
+static int rx_graph_crexx_has_dispatch(const RxGraph *graph,
+                                       RxGraphId owner,
+                                       RxMemberId member,
+                                       RxCallableId *callable_out) {
+    uint32_t i;
+    for (i = 0u; i < graph->dispatch_count; i++) {
+        if (graph->dispatches[i].owner == owner &&
+            graph->dispatches[i].member == member) {
+            if (callable_out) *callable_out = graph->dispatches[i].callable;
+            return 1;
+        }
+    }
+    if (callable_out) *callable_out = RX_GRAPH_NONE;
+    return 0;
+}
+
+static int rx_graph_crexx_kahn_topo(const RxGraph *graph,
+                                    RxGraphTypeKind kind,
+                                    RxGraphRelation relation,
+                                    RxGraphId *order_out,
+                                    uint32_t *count_out,
+                                    char **error_message) {
+    uint32_t *rem;
+    uint32_t expected = 0u, head = 0u, tail = 0u, i, e;
+
+    *count_out = 0u;
+    if (!graph->type_count) return 1;
+    rem = (uint32_t *)calloc(graph->type_count, sizeof(*rem));
+    if (!rem) {
+        rx_graph_set_error(error_message, "out of memory sorting inheritance graph");
+        return 0;
+    }
+    for (e = 0u; e < graph->edge_count; e++) {
+        if (graph->edges[e].relation == (uint32_t)relation) {
+            rem[graph->edges[e].from]++;
+        }
+    }
+    for (i = 0u; i < graph->type_count; i++) {
+        if ((RxGraphTypeKind)graph->types[i].kind == kind) {
+            expected++;
+            if (rem[i] == 0u) order_out[tail++] = i;
+        }
+    }
+    while (head < tail) {
+        RxGraphId p = order_out[head++];
+        for (e = 0u; e < graph->edge_count; e++) {
+            if (graph->edges[e].relation == (uint32_t)relation &&
+                graph->edges[e].to == p) {
+                RxGraphId child = graph->edges[e].from;
+                if (--rem[child] == 0u) order_out[tail++] = child;
+            }
+        }
+    }
+    free(rem);
+    if (tail != expected) {
+        rx_graph_set_error(error_message, "semantic graph inheritance contains a cycle");
+        return 0;
+    }
+    *count_out = tail;
+    return 1;
+}
+
 static int rx_graph_crexx_complete_views(RxGraphBuilder *builder,
                                          char **error_message) {
     RxGraph *graph;
-    uint32_t edge_index;
+    RxGraphId *topo = 0;
+    RxGraphId *iface_q = 0;
+    unsigned char *seen = 0;
+    uint32_t edge_index, topo_count = 0u, ti;
+    int has_ext_iface = 0, has_inh_class = 0, ok = 0;
 
     graph = builder->graph;
+    if (!graph->type_count) return 1;
     for (edge_index = 0u; edge_index < graph->edge_count; edge_index++) {
-        const RxGraphEdgeRecord *edge;
-        uint32_t declaration_index;
+        if (graph->edges[edge_index].relation == RX_GRAPH_REL_EXTENDS_INTERFACE)
+            has_ext_iface = 1;
+        else if (graph->edges[edge_index].relation == RX_GRAPH_REL_INHERITS_CLASS)
+            has_inh_class = 1;
+    }
+    topo = (RxGraphId *)malloc((size_t)graph->type_count * sizeof(*topo));
+    iface_q = (RxGraphId *)malloc((size_t)graph->type_count * sizeof(*iface_q));
+    seen = (unsigned char *)malloc((size_t)graph->type_count);
+    if (!topo || !iface_q || !seen) {
+        rx_graph_set_error(error_message, "out of memory completing semantic views");
+        goto done;
+    }
 
-        edge = &graph->edges[edge_index];
-        if (edge->relation != RX_GRAPH_REL_IMPLEMENTS) continue;
-        for (declaration_index = 0u;
-             declaration_index < graph->declaration_count;
-             declaration_index++) {
-            const RxGraphDeclarationRecord *declaration;
-            RxCallableId interface_callable;
-
-            declaration = &graph->declarations[declaration_index];
-            if (declaration->owner != edge->to) continue;
-            if (declaration->flags & RX_GRAPH_MEMBER_METHOD) {
-                uint32_t dispatch_index;
-                int class_has_dispatch;
-
-                interface_callable = RX_GRAPH_NONE;
-                class_has_dispatch = 0;
-                for (dispatch_index = 0u;
-                     dispatch_index < graph->dispatch_count;
-                     dispatch_index++) {
-                    const RxGraphDispatchRecord *dispatch;
-                    dispatch = &graph->dispatches[dispatch_index];
-                    if (dispatch->owner == edge->from &&
-                        dispatch->member == declaration->member) {
-                        class_has_dispatch = 1;
+    /* Stage A: propagate interface default-method dispatches root-to-leaf along EXTENDS_INTERFACE. */
+    if (has_ext_iface) {
+        if (!rx_graph_crexx_kahn_topo(graph, RX_GRAPH_TYPE_INTERFACE,
+                                      RX_GRAPH_REL_EXTENDS_INTERFACE,
+                                      topo, &topo_count, error_message)) goto done;
+        for (ti = 0u; ti < topo_count; ti++) {
+            RxGraphId sub = topo[ti];
+            for (edge_index = 0u; edge_index < graph->edge_count; edge_index++) {
+                RxGraphId sup;
+                uint32_t d, n_disp;
+                if (graph->edges[edge_index].relation != RX_GRAPH_REL_EXTENDS_INTERFACE ||
+                    graph->edges[edge_index].from != sub) continue;
+                sup = graph->edges[edge_index].to;
+                n_disp = graph->dispatch_count;
+                for (d = 0u; d < n_disp; d++) {
+                    RxMemberId member;
+                    RxCallableId callable;
+                    if (graph->dispatches[d].owner != sup) continue;
+                    member = graph->dispatches[d].member;
+                    callable = graph->dispatches[d].callable;
+                    if (!rx_graph_crexx_has_dispatch(graph, sub, member, 0) &&
+                        !rx_graph_builder_add_dispatch(builder, sub, member, callable)) {
+                        rx_graph_set_error(error_message,
+                                           "cannot materialize extended interface default dispatch");
+                        goto done;
                     }
-                    if (dispatch->owner == edge->to &&
-                        dispatch->member == declaration->member) {
-                        interface_callable = dispatch->callable;
-                    }
-                }
-                if (!class_has_dispatch &&
-                    interface_callable != RX_GRAPH_NONE &&
-                    (declaration->flags & RX_GRAPH_MEMBER_FINAL) &&
-                    !rx_graph_builder_add_dispatch(builder,
-                                                   edge->from,
-                                                   declaration->member,
-                                                   interface_callable)) {
-                    rx_graph_set_error(error_message,
-                                       "cannot materialize interface default dispatch");
-                    return 0;
-                }
-            } else if (declaration->flags & RX_GRAPH_MEMBER_FACTORY) {
-                const char *class_name;
-                const char *member_name;
-                char *factory_symbol;
-                char *match_symbol;
-                RxCallableId factory_callable;
-                RxCallableId match_callable;
-
-                class_name = rx_graph_string(graph, graph->types[edge->from].name_offset);
-                member_name = rx_graph_string(graph,
-                                              graph->members[declaration->member].name_offset);
-                factory_symbol = rx_graph_crexx_provider_symbol(class_name,
-                                                                "\xC2\xA7" "factory",
-                                                                member_name);
-                match_symbol = rx_graph_crexx_provider_symbol(class_name,
-                                                              "\xC2\xA7" "match",
-                                                              member_name);
-                if (!factory_symbol || !match_symbol) {
-                    free(factory_symbol);
-                    free(match_symbol);
-                    rx_graph_set_error(error_message,
-                                       "out of memory materializing factory provider");
-                    return 0;
-                }
-                factory_callable = rx_graph_builder_find_callable(builder, factory_symbol);
-                match_callable = rx_graph_builder_find_callable(builder, match_symbol);
-                free(factory_symbol);
-                free(match_symbol);
-                if (factory_callable != RX_GRAPH_NONE &&
-                    rx_graph_crexx_factory_signature_matches(graph,
-                                                             edge->to,
-                                                             edge->from,
-                                                             declaration->member,
-                                                             factory_callable) &&
-                    (match_callable == RX_GRAPH_NONE ||
-                     rx_graph_crexx_match_signature_matches(graph,
-                                                            declaration->member,
-                                                            match_callable)) &&
-                    rx_graph_builder_add_provider(builder,
-                                                  edge->to,
-                                                  declaration->member,
-                                                  edge->from,
-                                                  factory_callable,
-                                                  match_callable,
-                                                  edge->origin_module,
-                                                  edge->ordinal) == RX_GRAPH_NONE) {
-                    rx_graph_set_error(error_message,
-                                       "cannot materialize factory provider index");
-                    return 0;
                 }
             }
         }
     }
-    return 1;
+
+    /* Stage B: materialize IMPLEMENTS default-method dispatches and factory providers
+     * across direct and transitive EXTENDS_INTERFACE contracts. */
+    for (edge_index = 0u; edge_index < graph->edge_count; edge_index++) {
+        RxGraphId owner, direct;
+        uint32_t origin_module, ordinal, q_head = 0u, q_tail = 0u, qi;
+
+        if (graph->edges[edge_index].relation != RX_GRAPH_REL_IMPLEMENTS) continue;
+        owner = graph->edges[edge_index].from;
+        direct = graph->edges[edge_index].to;
+        origin_module = graph->edges[edge_index].origin_module;
+        ordinal = graph->edges[edge_index].ordinal;
+
+        memset(seen, 0, (size_t)graph->type_count);
+        iface_q[q_tail++] = direct;
+        seen[direct] = 1u;
+        if (has_ext_iface) {
+            while (q_head < q_tail) {
+                RxGraphId cur = iface_q[q_head++];
+                uint32_t e2;
+                for (e2 = 0u; e2 < graph->edge_count; e2++) {
+                    if (graph->edges[e2].relation == RX_GRAPH_REL_EXTENDS_INTERFACE &&
+                        graph->edges[e2].from == cur &&
+                        !seen[graph->edges[e2].to]) {
+                        seen[graph->edges[e2].to] = 1u;
+                        iface_q[q_tail++] = graph->edges[e2].to;
+                    }
+                }
+            }
+        }
+
+        for (qi = 0u; qi < q_tail; qi++) {
+            RxGraphId contract = iface_q[qi];
+            uint32_t declaration_index;
+            for (declaration_index = 0u;
+                 declaration_index < graph->declaration_count;
+                 declaration_index++) {
+                const RxGraphDeclarationRecord *declaration =
+                    &graph->declarations[declaration_index];
+                if (declaration->owner != contract) continue;
+                if (declaration->flags & RX_GRAPH_MEMBER_METHOD) {
+                    RxCallableId interface_callable = RX_GRAPH_NONE;
+                    if ((declaration->flags & RX_GRAPH_MEMBER_FINAL) &&
+                        !rx_graph_crexx_has_dispatch(graph, owner, declaration->member, 0) &&
+                        rx_graph_crexx_has_dispatch(graph, contract, declaration->member, &interface_callable) &&
+                        interface_callable != RX_GRAPH_NONE &&
+                        !rx_graph_builder_add_dispatch(builder,
+                                                       owner,
+                                                       declaration->member,
+                                                       interface_callable)) {
+                        rx_graph_set_error(error_message,
+                                           "cannot materialize interface default dispatch");
+                        goto done;
+                    }
+                } else if (declaration->flags & RX_GRAPH_MEMBER_FACTORY) {
+                    const char *class_name;
+                    const char *member_name;
+                    char *factory_symbol;
+                    char *match_symbol;
+                    RxCallableId factory_callable;
+                    RxCallableId match_callable;
+
+                    class_name = rx_graph_string(graph, graph->types[owner].name_offset);
+                    member_name = rx_graph_string(graph,
+                                                  graph->members[declaration->member].name_offset);
+                    factory_symbol = rx_graph_crexx_provider_symbol(class_name,
+                                                                    "\xC2\xA7" "factory",
+                                                                    member_name);
+                    match_symbol = rx_graph_crexx_provider_symbol(class_name,
+                                                                  "\xC2\xA7" "match",
+                                                                  member_name);
+                    if (!factory_symbol || !match_symbol) {
+                        free(factory_symbol);
+                        free(match_symbol);
+                        rx_graph_set_error(error_message,
+                                           "out of memory materializing factory provider");
+                        goto done;
+                    }
+                    factory_callable = rx_graph_builder_find_callable(builder, factory_symbol);
+                    match_callable = rx_graph_builder_find_callable(builder, match_symbol);
+                    free(factory_symbol);
+                    free(match_symbol);
+                    if (factory_callable != RX_GRAPH_NONE &&
+                        rx_graph_crexx_factory_signature_matches(graph,
+                                                                 contract,
+                                                                 owner,
+                                                                 declaration->member,
+                                                                 factory_callable) &&
+                        (match_callable == RX_GRAPH_NONE ||
+                         rx_graph_crexx_match_signature_matches(graph,
+                                                                declaration->member,
+                                                                match_callable)) &&
+                        rx_graph_builder_add_provider(builder,
+                                                      contract,
+                                                      declaration->member,
+                                                      owner,
+                                                      factory_callable,
+                                                      match_callable,
+                                                      origin_module,
+                                                      ordinal) == RX_GRAPH_NONE) {
+                        rx_graph_set_error(error_message,
+                                           "cannot materialize factory provider index");
+                        goto done;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Stage C: inherit non-overridden class method dispatches root-to-leaf along INHERITS_CLASS. */
+    if (has_inh_class) {
+        if (!rx_graph_crexx_kahn_topo(graph, RX_GRAPH_TYPE_CLASS,
+                                      RX_GRAPH_REL_INHERITS_CLASS,
+                                      topo, &topo_count, error_message)) goto done;
+        for (ti = 0u; ti < topo_count; ti++) {
+            RxGraphId child = topo[ti];
+            for (edge_index = 0u; edge_index < graph->edge_count; edge_index++) {
+                RxGraphId parent;
+                uint32_t d, n_disp;
+                if (graph->edges[edge_index].relation != RX_GRAPH_REL_INHERITS_CLASS ||
+                    graph->edges[edge_index].from != child) continue;
+                parent = graph->edges[edge_index].to;
+                n_disp = graph->dispatch_count;
+                for (d = 0u; d < n_disp; d++) {
+                    RxMemberId member;
+                    RxCallableId callable;
+                    if (graph->dispatches[d].owner != parent) continue;
+                    member = graph->dispatches[d].member;
+                    callable = graph->dispatches[d].callable;
+                    if (!rx_graph_crexx_has_dispatch(graph, child, member, 0) &&
+                        !rx_graph_builder_add_dispatch(builder, child, member, callable)) {
+                        rx_graph_set_error(error_message,
+                                           "cannot materialize inherited class method dispatch");
+                        goto done;
+                    }
+                }
+            }
+        }
+    }
+    ok = 1;
+done:
+    free(topo);
+    free(iface_q);
+    free(seen);
+    return ok;
 }
 
 RxGraph *rx_graph_build_crexx(struct module_file *const *modules,

@@ -1,10 +1,8 @@
 options levelb
 import rxcptest
 import rxcpexits
-import rxcexits
 import rxcp
 import rxfnsb
-import exittestsupport
 
 main: procedure
   failures = .int

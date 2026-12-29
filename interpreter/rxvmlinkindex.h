@@ -43,6 +43,18 @@ int rxvm_link_index_class_implements(rxvm_context *context,
                                      size_t class_name_length,
                                      const char *interface_name,
                                      size_t interface_name_length);
+int rxvm_link_index_parent_type(rxvm_context *context,
+                                const rxvm_link_index *index,
+                                const char *type_name,
+                                size_t type_name_length,
+                                const char **out_parent,
+                                size_t *out_parent_length);
+int rxvm_link_index_type_is_subtype(rxvm_context *context,
+                                    const rxvm_link_index *index,
+                                    const char *actual_name,
+                                    size_t actual_length,
+                                    const char *target_name,
+                                    size_t target_length);
 
 void rxvm_link_member_cursor_init(rxvm_link_member_cursor *cursor,
                                   rxvm_context *context,

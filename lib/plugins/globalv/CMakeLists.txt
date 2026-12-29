@@ -79,7 +79,7 @@ add_custom_target(rxglobalv_address ALL
         DEPENDS "${_globalv_address_base}.rxbin")
 
 if(BUILD_TESTING)
-    find_program(CREXX_NODE NAMES node nodejs)
+
     add_custom_target(globalv_test_artifacts ALL)
     crexx_add_rexx_opt_matrix(
             NAME globalv_address
@@ -116,9 +116,7 @@ if(BUILD_TESTING)
             ENVIRONMENT
                     "GLOBALV_HOME=${CMAKE_CURRENT_BINARY_DIR}/direct-test-home;GLOBALV_SESSION=${CMAKE_CURRENT_BINARY_DIR}/direct-test-session"
             RESOURCE_LOCK globalv_storage)
-    add_test(NAME globalv_lock
-            COMMAND ${CREXX_NODE}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/globalv_lock_test.cjs
+    crexx_add_driver_test(globalv_lock globalv_lock_test
                     $<TARGET_FILE:globalv>)
     set_tests_properties(globalv_lock PROPERTIES
             ENVIRONMENT

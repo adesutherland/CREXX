@@ -3,7 +3,8 @@ options levelb
 namespace llbbody expose builder
 import rxfnsb
 import lllimits
-import llrxi1capsule
+import llcoredecl
+import llscalar
 import llbfront
 import llbir
 
@@ -36,9 +37,11 @@ builder: class
   _floatsbin = .int
   _inaddress = .int
   _assignlhs = .string
+  _assignlhstok = .int
   _receiver = .int
   _locals = .stem
   _taken = .stem
+  _closed = .stem
   _formal = .stem
   _named = .stem
   _binarynames = .stem
@@ -53,6 +56,8 @@ builder: class
   _propkey = .int[]
   _origin = .int[]
   _upper = .int[]
+  _rootplace = .int[]
+  _reftaken = .int[]
   _temporary = .int
   _borrowed = .int
   _borrow = .int[]
@@ -62,12 +67,16 @@ builder: class
   _alllink = .int[]
   _loop = .int
   _control = .string[]
+  _controlcell = .int[]
+  _controlbase = .string[]
+  _loopscope = .int[]
   _repeat = .int[]
   _after = .int[]
   _scope = .int[]
   _protect = .int[]
   _yield = .int
   _yields = .int[]
+  _yieldparent = .int[]
   _merge = .int[]
   _cross = .int[]
   _protectyield = .int[]
@@ -84,8 +93,16 @@ builder: class
   _parents = .int[]
   _introduced = .int[]
   _localname = .string[]
+  _prevbinding = .string[]
+  _prevtaken = .string[]
+  _decltok = .int[]
+  _varplace = .int[]
+  _varscope = .int[]
   _prev = .int[]
   _numvars = .int
+  _warnat = .int[]
+  _warnprior = .int[]
+  _warnsym = .string[]
 
   *: factory
     arg expose front = .llbfront..unit, expose ir = .llbir..unit, maxwork = 1000000, nesting = 512
@@ -102,6 +119,31 @@ builder: class
     return _offset
   work: method = .int
     return _work
+  warnings: method = .int
+    return _warnat[0]
+  warnoffset: method = .int
+    arg i = .int
+    return _warnat[i]
+  warnprioroffset: method = .int
+    arg i = .int
+    return _warnprior[i]
+  warnsymbol: method = .string
+    arg i = .int
+    return _warnsym[i]
+
+  maybe_warn_disjoint: method = .void
+    arg name = .string, usetok = .int
+    u = dereference _unit
+    if usetok < 1 | usetok > u.count() then return
+    prior = _closed.get(name)
+    if prior == '' then return
+    ptok = prior as .int
+    if ptok < 1 | ptok > u.count() then return
+    w = _warnat[0]+1
+    _warnat[w] = u.start(usetok)
+    _warnprior[w] = u.start(ptok)
+    _warnsym[w] = u.raw(usetok)
+    return
 
   fail: method = .int
     arg message = .string, where = 0
@@ -162,16 +204,28 @@ builder: class
     _attrid[_places] = 0
     _propowner[_places] = ''; _propslot[_places] = 0; _propkey[_places] = 0
     _origin[_places] = 1; _upper[_places] = 0
+    _rootplace[_places] = 0; _reftaken[_places] = 0
     return -_places
 
   localcell: method = .int
-    arg name = .string, t = .string, formal = 0, defaultval = 0
+    arg name = .string, t = .string, formal = 0, defaultval = 0, decltok = 0, isshadow = 0
     ir = dereference _draft
     x = place(t,ir.slot(name,t,formal,defaultval))
+    _varscope[-x] = _active
+    _rootplace[-x] = -x
+    prevb = _locals.get(name)
     call _locals.set(name,x as .string)
     if formal <> 0 then call _formal.set(name,formal as .string)
     _numvars = _numvars+1
     _localname[_numvars] = name
+    _prevbinding[_numvars] = prevb
+    if isshadow then do
+      _prevtaken[_numvars] = _taken.get(name)
+      call _taken.set(name,'')
+    end
+    else _prevtaken[_numvars] = '#'
+    _decltok[_numvars] = decltok
+    _varplace[_numvars] = -x
     _prev[_numvars] = _introduced[_active]; _introduced[_active] = _numvars
     return x
 
@@ -181,22 +235,63 @@ builder: class
     _active = _nextscope
     return
 
+  expirescope: method = .void
+    arg scopeid = .int
+    vp = .int
+    if scopeid <= 1 then return
+    ir = dereference _draft
+    if \ir.alive() then return
+    n = _introduced[scopeid]
+    do while n > 0
+      vp = _varplace[n]
+      if vp > 0 then if _cell[vp] > 0 & _reftaken[vp] > 0 then do
+        call ir.raw('refexpire','%s' || _cell[vp])
+      end
+      n = _prev[n]
+    end
+    return
+
+  expirescopes_until: method = .void
+    arg stopscope = .int
+    s = _active
+    do while s > 1 & s <> stopscope
+      call expirescope(s)
+      s = _parents[s]
+    end
+    return
+
   exitscope: method = .void
+    vname = .string; entry = .string
     n = _introduced[_active]
     do while n > 0
-      if left(_localname[n],7) == '$taken:' then call _taken.set(substr(_localname[n],8),'')
-      else call _locals.set(_localname[n],'')
+      entry = _localname[n]
+      if left(entry,7) == '$taken:' then do
+        vname = substr(entry,8)
+        call _taken.set(vname,_prevbinding[n])
+      end
+      else do
+        vname = entry
+        call _locals.set(vname,_prevbinding[n])
+        if _prevtaken[n] \== '#' then call _taken.set(vname,_prevtaken[n])
+      end
+      if _decltok[n] > 0 & _locals.get(vname) == '' & _taken.get(vname) == '' & _closed.get(vname) == '' then do
+        call _closed.set(vname,_decltok[n] as .string)
+      end
       n = _prev[n]
     end
     _active = _parents[_active]
     return
 
   marktaken: method = .void
-    arg name = .string
+    arg name = .string, tok = 0
     if _taken.get(name) == '' then do
       call _taken.set(name,'1')
       _numvars = _numvars+1
       _localname[_numvars] = '$taken:' || name
+      _prevbinding[_numvars] = ''
+      _prevtaken[_numvars] = '#'
+      _decltok[_numvars] = tok
+      _varplace[_numvars] = 0
       _prev[_numvars] = _introduced[_active]; _introduced[_active] = _numvars
     end
     return
@@ -215,11 +310,13 @@ builder: class
         if field > 0 then fkey = field as .string
         p = place(u.attrtypebyid(aid),0,'%s' || _cell[-_receiver],fkey)
         _attrid[-p] = aid
+        _rootplace[-p] = _rootplace[-_receiver]
         return p
       end
     end
     global = u.globalid(_proc,name)
     if global >= 0 then return place(u.globaltype(_proc,name),0,'g' || global)
+    if u.ambiguous_global(name) then return fail('LL_COMPILER_BIND: ambiguous global ' || name,_pos-1)
     return 0
 
   dtype: method = .string
@@ -264,6 +361,7 @@ builder: class
     if _attrid[id] > 0 & u.attrviewbyid(_attrid[id]) = 2 then do
       return fail('TYPE: register flag view cannot be aliased')
     end
+    if _rootplace[id] > 0 then if _varscope[_rootplace[id]] > 1 then _reftaken[_rootplace[id]] = 1
     if _cell[id] > 0 then return _cell[id]
     if _key[id] == '' & left(_base[id],2) == '%s' then return substr(_base[id],3) as .int
     s = temp(_type[id])
@@ -280,6 +378,7 @@ builder: class
 
   readvalue: method = .int
     arg x = .int
+    tgt = .string; before = .int; v = .int
     if x >= 0 | _error \== '' then return x
     ir = dereference _draft; u = dereference _unit
     id = -x; t = _type[id]
@@ -287,6 +386,7 @@ builder: class
       owner = _propowner[id]
       if _propkey[id] < 0 then return fail('TYPE: default property assignment cannot be read')
       pget = u.resolve('get',owner)
+      if pget = 0 & u.error() \== '' then return fail(u.error(),_pos-1)
       if pget = 0 | u.argc(pget) < 1 then return fail('CALL: unknown routine ' || owner || '.get')
       vals = .int[]; slots = .int[]; opts = .int[]
       slots[1] = _propslot[id]; vals[1] = 0; opts[1] = 0
@@ -327,6 +427,7 @@ builder: class
 
   assign: method = .void
     arg dest = .int, source = .int
+    tgt = .string; before = .int; v = .int; ignored = .int
     if _error \== '' then return
     ir = dereference _draft; u = dereference _unit
     if dest >= 0 then do; call fail('TYPE: expected assignable storage'); return; end
@@ -334,6 +435,7 @@ builder: class
     if _propowner[id] \== '' then do
       owner = _propowner[id]
       pset = u.resolve('set',owner)
+      if pset = 0 & u.error() \== '' then do; call fail(u.error(),_pos-1); return; end
       if pset = 0 | u.argc(pset) < 2 then do; call fail('CALL: unknown routine ' || owner || '.set'); return; end
       v = convert(source,u.ptype(pset,2))
       if _error \== '' then return
@@ -430,6 +532,7 @@ builder: class
     if t == '.string' | t == '.binary' then return ir.literal(t,'')
     if t == '.float' | t == '.decimal' then return ir.literal(t,'0.0')
     if t == '.int' | t == '.boolean' then return ir.literal(t,'0')
+    if u.ambiguous_type(t) then return fail('LL_COMPILER_BIND: ambiguous type ' || t,_pos-1)
     if t == '.void' | \u.known(t) then return fail('TYPE: unknown value type' t,_pos-1)
     if right(t,2) == '[]' | left(t,10) == 'reference ' then return ir.emit('null',t,'%out')
     if t == '.object' then return ir.emit('objuninit',t,'%out,"object"')
@@ -446,9 +549,13 @@ builder: class
     if owner == '' & _owner \== '' then do
       id = u.resolve(name,_owner)
       if id > 0 then do; owner = _owner; receiver = _receiver; end
+      else if u.error() \== '' then return fail(u.error(),_pos-1)
     end
     if id = 0 then id = u.resolve(name,owner)
-    if id = 0 then return fail('CALL: unknown routine' owner || name)
+    if id = 0 then do
+      if u.error() \== '' then return fail(u.error(),_pos-1)
+      return fail('CALL: unknown routine' owner || name)
+    end
     if u.role(id) == 'initialiser' then return fail('CALL: initialiser cannot be called')
     if parens then if \expect('(') then return 0
     values = .int[]; slots = .int[]; opts = .int[]; shift = 0
@@ -505,7 +612,7 @@ builder: class
     if parens then if \expect(')') then return 0
     if _error \== '' then return 0
     /* All four dispatch forms return through this enclosing binding. */
-    v = .int; t = u.result(id)
+    v = .int; t = u.result(id); descriptor = .string
     select
       when u.abstract(id) & receiver <> 0 then do
         descriptor = 'rxsig1|' || name || '|' || u.wireresult(id) || '|' || u.arguments(id)
@@ -530,7 +637,7 @@ builder: class
       when op == '|' | op == '&&' then return 1
       when op == '&' then return 2
       when op == '=' | op == '<>' | op == '\=' | op == '==' | op == '\==' | op == '<refsame>' | op == '<eq>' | op == 'is' then return 3
-      when op == '<' | op == '>' | op == '<=' | op == '>=' | op == '\<' | op == '\>' | op == '><' | op == '<<' | op == '>>' | op == '<<=' | op == '>>=' then return 3
+      when op == '<' | op == '>' | op == '<=' | op == '>=' | op == '\<' | op == '\>' | op == '\<<' | op == '\>>' | op == '><' | op == '<<' | op == '>>' | op == '<<=' | op == '>>=' then return 3
       when op == '||' then return 4
       when op == '<or>' | op == '<set>' then return 5
       when op == '<xor>' then return 6
@@ -560,10 +667,10 @@ builder: class
       when op == '<>' | op == '\=' | op == '\==' | op == '><' then rel = 'ne'
       when op == '>' | op == '>>' then rel = 'gt'
       when op == '<' | op == '<<' then rel = 'lt'
-      when op == '>=' | op == '>>=' | op == '\<' then rel = 'gte'
+      when op == '>=' | op == '>>=' | op == '\<' | op == '\<<' then rel = 'gte'
       otherwise rel = 'lte'
     end
-    strict = op == '==' | op == '\==' | left(op,2) == '<<' | left(op,2) == '>>'
+    strict = op == '==' | op == '\==' | left(op,2) == '<<' | left(op,2) == '>>' | op == '\<<' | op == '\>>'
     select
       when l == '.binary' | r == '.binary' then do
         if rel \== 'eq' & rel \== 'ne' then return fail('TYPE: binary comparison must test equality')
@@ -601,23 +708,11 @@ builder: class
     end
     if op == '&&' then return ir.op('ixor','.boolean',convert(a,'.boolean'),convert(b,'.boolean'))
     t = '.int'
-    if op == '+' | op == '-' | op == '*' | op == '/' | op == '%' | op == '//' | op == '**' | op == '<idiv>' | op == '<mod>' | op == '<rem>' then do
-      if l == '.decimal' | r == '.decimal' then t = '.decimal'
-      else if l == '.float' | r == '.float' | (op == '/' & _classic) then t = '.float'
-    end
+    if llscalar..is_arith_op(op) then t = llscalar..promote_binary_arith(op,l,r,_classic)
     a = convert(a,t); b = convert(b,t)
     if _error \== '' then return 0
-    select
-      when op == '+' then code = 'add'
-      when op == '-' then code = 'sub'
-      when op == '*' then code = 'mult'
-      when op == '/' then code = 'div'
-      when op == '**' then code = 'pow'
-      when op == '<idiv>' | (op == '%' & _classic) then do
-        if t == '.int' then code = 'div'
-        else code = 'idiv'
-      end
-      when op == '%' | op == '//' | op == '<mod>' | op == '<rem>' then code = 'mod'
+    code = llscalar..select_arith_code(op,t,_classic)
+    if code == '' then select
       when op == '<set>' then code = 'or'
       when op == '<clear>' then do; code = 'and'; b = ir.op('inot','.int',b); end
       when op == '<has>' then do
@@ -680,7 +775,11 @@ builder: class
         if left(t,1) \== '.' then do; call fail('TYPE: expected dotted type'); leave; end
         _pos = _pos+1
         if take('[') then do; call take('*'); call expect(']'); t = t || '[]'; end
-        if t == '.void' | \u.known(t) then do; call fail('TYPE: invalid type' t,_pos-1); leave; end
+        if t == '.void' | \u.known(t) then do
+          if u.ambiguous_type(t) then call fail('LL_COMPILER_BIND: ambiguous type ' || t,_pos-1)
+          else call fail('TYPE: invalid type' t,_pos-1)
+          leave
+        end
         if left(dtype(a),10) == 'reference ' then do; call fail('TYPE: references cannot be cast or tested',_pos-1); leave; end
         if op == 'as' then a = convert(a,t,1)
         else a = ir.emit('istype','.boolean','%out,' || operand(a) || ',"' || u.classid(t) || '"')
@@ -824,7 +923,7 @@ builder: class
 
   evalint_atom: method = .int
     arg expose cur = .int, last = .int, expose ok = .int, depth = .int
-    u = dereference _unit
+    u = dereference _unit; v = .int
     if cur >= last then do; ok = 0; return 0; end
     tok = u.text(cur); k = u.kind(cur)
     if tok == '+' then do; cur = cur+1; return evalint_atom(cur,last,ok,depth); end
@@ -969,7 +1068,7 @@ builder: class
   propplace: method = .int
     arg receiver = .int, keyval = .int
     ir = dereference _draft; u = dereference _unit
-    t = dtype(receiver)
+    rslot = .int; t = dtype(receiver)
     pget = u.resolve('get',t); pset = u.resolve('set',t)
     valtype = '.string'
     if keyval >= 0 & pget > 0 then valtype = u.result(pget)
@@ -1013,7 +1112,8 @@ builder: class
           lit = u.sharedconstant(seglow)
           if lit > 0 then segval = convert(sharedvalue(lit),'.string')
           else do
-            call marktaken(seglow)
+            if _taken.get(seglow) == '' then call maybe_warn_disjoint(seglow,cur)
+            call marktaken(seglow,cur)
             segconst = 1; segstr = segraw
           end
         end
@@ -1063,7 +1163,9 @@ builder: class
     if lowerbound <> 1 then ix = ir.op('isub','.int',ix,ir.literal('.int',(lowerbound-1) as .string))
     if upperbound > 0 then call ir.raw('ichkrng','%v' || ix || ',1,' || upperbound)
     else call ir.raw('minattrs',owner || ',%v' || ix)
-    return place(left(t,length(t)-2),0,owner,'%v' || ix)
+    p = place(left(t,length(t)-2),0,owner,'%v' || ix)
+    if base < 0 then _rootplace[-p] = _rootplace[-base]
+    return p
 
   postfix: method = .int
     arg x = .int
@@ -1128,6 +1230,7 @@ builder: class
       if name == '*' & \u.known(t) & pos('..',substr(rawt,2)) > 0 then do
         if u.resolve(substr(rawt,2)) > 0 then return invoke(substr(rawt,2),'',0,1)
       end
+      if u.ambiguous_type(t) then return fail('LL_COMPILER_BIND: ambiguous type ' || t,_pos-1)
       return invoke(name,t,0,1)
     end
     return initial(t)
@@ -1180,7 +1283,7 @@ builder: class
     ir = dereference _draft; u = dereference _unit
     if _pos >= _stop then return fail('SYNTAX: expression expected')
     /* A nested DO arm must write the same result used after SELECT. */
-    t = .string; x = .int
+    t = .string; x = .int; v = .int
     at = _pos; op = token(); kind = u.kind(at); _pos = _pos+1
     select
       when op == '(' then do
@@ -1190,7 +1293,7 @@ builder: class
       when op == 'do' then x = blockexpression(wanted)
       when op == 'arg' & (token() == '(' | token() == '[') then x = variadicarg()
       when op == '+' | op == '-' | op == '\' | op == '<not>' then do
-        if op == '-' & token() == '9223372036854775808' then do
+        if op == '-' & token() == '9223372036854775808' & priority(token(1)) < 11+_classic & token(1) \== '[' & \(left(token(1),1) == '.' & u.start(_pos+1) = u.finish(_pos)) then do
           _pos = _pos+1
           return numbervalue('-9223372036854775808')
         end
@@ -1198,8 +1301,12 @@ builder: class
         if _error \== '' then return 0
         if op == '\' then return ir.op('not','.boolean',convert(v,'.boolean'))
         if op == '<not>' then return ir.op('inot','.int',convert(v,'.int'))
-        if op == '+' then return readvalue(v)
-        return combine('-',initial(dtype(v)),readvalue(v))
+        ut = llscalar..promote_unary_arith(dtype(v))
+        cv = convert(v,ut)
+        if _error \== '' then return 0
+        if op == '+' then return cv
+        if ut == '.float' then return ir.op('fmult','.float',cv,ir.literal('.float','-1.0'))
+        return combine('-',initial(ut),cv)
       end
       when op == 'reference' then do
         if left(token(),1) == '.' then do
@@ -1211,6 +1318,7 @@ builder: class
         if v >= 0 then return fail('TYPE: reference requires storage',at)
         if _propowner[-v] \== '' then return fail('TYPE: reference requires storage',at)
         if left(dtype(v),10) == 'reference ' then return fail('TYPE: nested references are invalid',at)
+        if _rootplace[-v] > 0 then _reftaken[_rootplace[-v]] = 1
         x = ir.emit('refmake','reference ' || dtype(v),'%out,' || operand(v))
       end
       when op == 'snapshot' then do
@@ -1279,14 +1387,18 @@ builder: class
             if literal > 0 then return sharedvalue(literal)
           end
           if x = 0 & _assignlhs \== '' & op == _assignlhs then do
-            x = localcell(op,'.string')
+            lhstok = at
+            if _assignlhstok > 0 then lhstok = _assignlhstok
+            call maybe_warn_disjoint(op,lhstok)
+            x = localcell(op,'.string',0,0,lhstok,0)
             call ir.store(_cell[-x],ir.literal('.string',''))
           end
           if x = 0 then do
             if token() == '[' | (left(token(),1) == '.' & u.start(_pos) = u.finish(at)) then do
               return fail('NAME: unknown variable' op,at)
             end
-            call marktaken(op)
+            if _taken.get(op) == '' then call maybe_warn_disjoint(op,at)
+            call marktaken(op,at)
             return ir.literal('.string',u.raw(at))
           end
         end
@@ -1423,7 +1535,11 @@ builder: class
           _pos = _pos+1
           if token() == '(' & token(1) == ')' then do
             procid = u.resolve(op)
-            if procid = 0 then do; call fail('ASSEMBLER: unknown procedure' op,_pos-1); return; end
+            if procid = 0 then do
+              if u.error() \== '' then call fail(u.error(),_pos-1)
+              else call fail('ASSEMBLER: unknown procedure' op,_pos-1)
+              return
+            end
             _pos = _pos+2
             part = u.symbol(procid) || '()'
           end
@@ -1468,10 +1584,35 @@ builder: class
     _pos = _pos+1
     return sign * (digits as .int)
 
+  explicit_type_rhs: method = .int
+    u = dereference _unit
+    t1 = .string; lt = .string; closep = .int; tafter = .string; t2 = .string
+    if _pos >= _stop then return 0
+    if u.kind(_pos) == 'type' then do
+      t1 = token(1)
+      if t1 == '[' | t1 == ';' | t1 == '' | t1 == 'else' then return 1
+      if t1 == '(' then do
+        lt = u.actualtype(token())
+        if simple(lt) | lt == '.object' then do
+          closep = u.match(_pos+1)
+          if closep > _pos+1 & closep < _stop then do
+            tafter = ''
+            if closep+1 < _stop then tafter = u.text(closep+1)
+            if tafter == ';' | tafter == '' | tafter == 'else' then return 1
+          end
+        end
+      end
+    end
+    if token() == 'reference' & left(token(1),1) == '.' then do
+      t2 = token(2)
+      if t2 == '[' | t2 == ';' | t2 == '' | t2 == 'else' then return 1
+    end
+    return 0
+
   assignment: method = .void
     arg name = .string, constantdef = 0
     ir = dereference _draft; u = dereference _unit
-    t = .string
+    t = .string; v = .int; isexplicit = 0; isshadow = 0
     at = _pos; _pos = _pos+1
     dest = lookup(name)
     literal = u.sharedconstant(name)
@@ -1482,9 +1623,9 @@ builder: class
       return
     end
     if _named.get(name) \== '' then do; call fail('TYPE: cannot assign to constant' name,at); return; end
-    if dest = 0 & _taken.get(name) \== '' then do; call fail('TYPE: cannot assign to taken constant' name,at); return; end
     issimplelhs = (token() == '=' & \constantdef)
     if token() \== '=' then do
+      if dest = 0 & _taken.get(name) \== '' then do; call fail('TYPE: cannot assign to taken constant' name,at); return; end
       if dest = 0 & \constantdef then do
         subpos = _pos; eqpos = 0
         if token() == '[' then do
@@ -1505,7 +1646,8 @@ builder: class
               call fail('TYPE: invalid implicit array element type ' || vt,at); return
             end
             endpos = _pos
-            dest = localcell(name,vt || '[]')
+            call maybe_warn_disjoint(name,at)
+            dest = localcell(name,vt || '[]',0,0,at,0)
             call ir.raw('null',operand(dest))
             _pos = subpos
             dest = postfix(dest)
@@ -1523,6 +1665,18 @@ builder: class
       if dest >= 0 then do; call fail('OUT_OF_RANGE: array cardinality is read-only',at); return; end
     end
     if \expect('=') then return
+    if issimplelhs & explicit_type_rhs() then do
+      isexplicit = 1
+      if _active > 1 then do
+        if dest = 0 then isshadow = 1
+        else if _cell[-dest] = 0 | _varscope[-dest] <> _active then do
+          dest = 0; isshadow = 1
+        end
+      end
+    end
+    if \isexplicit & dest = 0 & _taken.get(name) \== '' then do
+      call fail('TYPE: cannot assign to taken constant' name,at); return
+    end
     want = ''
     if dest < 0 then want = dtype(dest)
     if take('dereference') then do
@@ -1530,7 +1684,10 @@ builder: class
       if dest < 0 then if _cell[-dest] = 0 then do; call fail('TYPE: invalid dereference destination',at); return; end
       ref = expression(); t = dtype(ref)
       if left(t,10) \== 'reference ' then do; call fail('TYPE: dereference requires a reference',at); return; end
-      if dest = 0 then dest = localcell(name,substr(t,11))
+      if dest = 0 then do
+        call maybe_warn_disjoint(name,at)
+        dest = localcell(name,substr(t,11),0,0,at,0)
+      end
       if dtype(dest) \== substr(t,11) then do; call fail('TYPE: invalid dereference type',at); return; end
       s = _cell[-dest]
       call ir.raw('reflink','%s' || s || ',' || operand(ref))
@@ -1540,7 +1697,11 @@ builder: class
     end
     if _pos < _stop then if u.kind(_pos) == 'type' & token(1) == '[' then do
       t = u.actualtype(token()) || '[]'; _pos = _pos+2
-      if \u.known(t) then do; call fail('TYPE: unknown array type' t,at); return; end
+      if \u.known(t) then do
+        if u.ambiguous_type(t) then call fail('LL_COMPILER_BIND: ambiguous type ' || t,at)
+        else call fail('TYPE: unknown array type' t,at)
+        return
+      end
       low = 1; high = 0
       if token() \== ']' & \take('*') then do
         n = bound()
@@ -1561,7 +1722,7 @@ builder: class
       if take(',') then do; call fail('PROFILE: multi-dimensional arrays are outside Level B',at); return; end
       if \expect(']') then return
       if dest = 0 then do
-        dest = localcell(name,t)
+        dest = localcell(name,t,0,0,at,isshadow)
         /* A fresh array has no elements, including on a second activation.
          * Never reset an exposed array or an existing caller binding. */
         call ir.raw('null',operand(dest))
@@ -1580,14 +1741,39 @@ builder: class
         else call _named.set(name,'#')
       end
     end
-    prevlhs = _assignlhs
-    if issimplelhs & dest = 0 then _assignlhs = name
+    if isexplicit & _pos < _stop then if u.kind(_pos) == 'type' & token(1) == '(' then do
+      t = u.actualtype(token())
+      if dest = 0 then do
+        dest = localcell(name,t,0,0,at,isshadow)
+        call assign(dest,initial(t))
+      end
+      else if dtype(dest) == '' then do
+        call u.registerglobal(name,t)
+        _type[-dest] = t
+      end
+      _pos = _pos+2
+      if \take(')') then do
+        v = expression(1,t)
+        if _error \== '' then return
+        if take(',') then do; call fail('SYNTAX: unexpected argument in typed initializer',_pos-1); return; end
+        if \expect(')') then return
+        v = convert(v,t,1)
+        if _error \== '' then return
+        call assign(dest,v)
+      end
+      return
+    end
+    prevlhs = _assignlhs; prevlhstok = _assignlhstok
+    if issimplelhs & dest = 0 & \isexplicit then do; _assignlhs = name; _assignlhstok = at; end
     v = expression(1,want)
-    _assignlhs = prevlhs
+    _assignlhs = prevlhs; _assignlhstok = prevlhstok
     if _error \== '' then return
     if v = 0 then do; call fail('TYPE: void value in assignment',at); return; end
-    if dest = 0 then dest = lookup(name)
-    if dest = 0 then dest = localcell(name,dtype(v))
+    if dest = 0 & \isexplicit then dest = lookup(name)
+    if dest = 0 then do
+      if \isexplicit & \constantdef then call maybe_warn_disjoint(name,at)
+      dest = localcell(name,dtype(v),0,0,at,isshadow)
+    end
     else if dtype(dest) == '' then do
       call u.registerglobal(name,dtype(v))
       _type[-dest] = dtype(v)
@@ -1690,6 +1876,7 @@ builder: class
   transfer: method = .void
     arg command = .string
     ir = dereference _draft
+    curp = .int
     if command == 'leave' & token() == 'with' then do
       _pos = _pos+1
       if _yield = 0 then do; call fail('LEAVE WITH outside a DO expression'); return; end
@@ -1699,18 +1886,34 @@ builder: class
       s = _yields[_yield]
       call ir.store(s,convert(value,ir.slottype(s)))
       call cleanup(_cross[_yield],_protectyield[_yield])
+      call expirescopes_until(_yieldparent[_yield])
       call ir.jump(_merge[_yield])
       return
     end
-    name = ''
+    name = ''; nametok = _pos
     if \boundary() then do; name = token(); _pos = _pos+1; end
     n = _loop
-    if name \== '' then do while n > 0
-      if _control[n] == name then leave
-      n = n-1
+    if name \== '' then do
+      do while n > 0
+        if _control[n] == name then leave
+        n = n-1
+      end
+      if n >= 1 then do
+        curp = lookup(name)
+        if curp >= 0 then do
+          call fail('LOOP: #INVALID_CONTROL_VARIABLE: invalid control variable ' || name,nametok); return
+        end
+        if _cell[-curp] <> _controlcell[n] | _base[-curp] \== _controlbase[n] then do
+          call fail('LOOP: #INVALID_CONTROL_VARIABLE: invalid control variable ' || name,nametok); return
+        end
+      end
+      else do
+        call fail('LOOP: #INVALID_CONTROL_VARIABLE: no matching loop for' command name,nametok); return
+      end
     end
-    if n < 1 then do; call fail('LOOP: no matching loop for' command name); return; end
+    if n < 1 then do; call fail('LOOP: no matching loop for' command name,nametok); return; end
     call cleanup(_scope[n],_protect[n])
+    call expirescopes_until(_loopscope[n])
     if command == 'leave' then call ir.jump(_after[n])
     else call ir.jump(_repeat[n])
     return
@@ -1719,6 +1922,7 @@ builder: class
     arg wanted = .string
     ir = dereference _draft
     _yield = _yield+1
+    _yieldparent[_yield] = _active
     _merge[_yield] = ir.label()
     _cross[_yield] = _links; _protectyield[_yield] = _signals
     _yields[_yield] = 0
@@ -1765,28 +1969,85 @@ builder: class
     _pos = tok+1
     return 1
 
+  do_header_delim: method = .int
+    arg tk = .string
+    return tk == ';' | tk == '' | tk == 'else' | tk == 'to' | tk == 'by' | tk == 'for' | tk == 'while' | tk == 'until'
+
+  do_explicit_type_init: method = .int
+    u = dereference _unit
+    if _pos >= _stop then return 0
+    if u.kind(_pos) \== 'type' | token(1) \== '(' then return 0
+    closep = u.match(_pos+1)
+    if closep <= _pos+1 | closep >= _stop then return 0
+    tafter = ''
+    if closep+1 < _stop then tafter = u.text(closep+1)
+    return do_header_delim(tafter)
+
+  fundlooptype: method = .int
+    arg t = .string
+    return t == '.int' | t == '.string' | t == '.float' | t == '.boolean' | t == '.decimal'
+
   /* Count and step are evaluated once at entry. ITERATE reaches the
    * increment or UNTIL test, while LEAVE bypasses both. */
   repetition: method = .void
     arg start = .int, command = .string
-    ir = dereference _draft
+    ir = dereference _draft; u = dereference _unit
     if take('parallel') then do; call fail('PROFILE: DO PARALLEL is outside Level B',start); return; end
     if boundary() & command == 'do' then do; call group(start); return; end
-    name = ''; control = 0; bound = 0; step = 0; forrem = 0; varying = 0; down = 0; steptext = '1'; test = .int
+    call enterscope()
+    name = ''; aritht = '.int'; control = 0; bound = 0; step = 0; forrem = 0; varying = 0; down = 0; steptext = '1'; test = .int
+    initv = .int; lvt = .string; forval = .int; ap = .string
+    ctrltok = .int; typetok = .int; ltype = .string; wantctrl = .string
+    zerolit = .string; current = .int; stept = .string
     if token(1) == '=' then do
-      name = token(); _pos = _pos+2
-      if lookup(name) = 0 & _taken.get(name) \== '' then do; call fail('TYPE: cannot assign to taken constant' name,start); return; end
-      control = lookup(name)
-      if control = 0 then control = localcell(name,'.int')
-      call assign(control,expression())
+      ctrltok = _pos; name = token(); _pos = _pos+2
+      if do_explicit_type_init() then do
+        typetok = _pos; ltype = u.actualtype(token())
+        if \fundlooptype(ltype) then do
+          call fail('TYPE: #LOOP_CLASSES_NOT_SUPPORTED: Loop classes are not supported here',typetok); return
+        end
+        control = localcell(name,ltype,0,0,ctrltok,1)
+        aritht = llscalar..loop_arith_type(ltype,_decimals)
+        call assign(control,initial(ltype))
+        _pos = _pos+2
+        if \take(')') then do
+          initv = expression(1,ltype)
+          if _error \== '' then return
+          if take(',') then do; call fail('SYNTAX: unexpected argument in loop initializer',_pos-1); return; end
+          if \expect(')') then return
+          initv = convert(initv,ltype,1)
+          if _error \== '' then return
+          call assign(control,initv)
+        end
+      end
+      else do
+        control = lookup(name)
+        if control = 0 & _taken.get(name) \== '' then do; call fail('TYPE: cannot assign to taken constant' name,ctrltok); return; end
+        wantctrl = ''
+        if control < 0 then wantctrl = dtype(control)
+        initv = expression(1,wantctrl)
+        if _error \== '' then return
+        if control = 0 then do
+          lvt = llscalar..loop_arith_type(dtype(initv),_decimals)
+          call maybe_warn_disjoint(name,ctrltok)
+          control = localcell(name,lvt,0,0,ctrltok,0)
+        end
+        else if dtype(control) == '' then do
+          lvt = llscalar..loop_arith_type(dtype(initv),_decimals)
+          call u.registerglobal(name,lvt)
+          _type[-control] = lvt
+        end
+        aritht = llscalar..loop_arith_type(dtype(control),_decimals)
+        call assign(control,initv)
+      end
       seento = 0; seenby = 0; seenfor = 0
       do while _error == ''
-        if \seento & take('to') then do; seento = 1; bound = convert(expression(),'.int'); end
+        if \seento & take('to') then do; seento = 1; bound = convert(expression(1,aritht),aritht); end
         else if \seenby & take('by') then do
           seenby = 1
-          if constintstep(steptext) then down = (left(steptext,1) == '-')
+          if aritht == '.int' & constintstep(steptext) then down = (left(steptext,1) == '-')
           else if _error == '' then do
-            step = convert(expression(),'.int')
+            step = convert(expression(1,aritht),aritht)
             varying = 1
           end
         end
@@ -1823,15 +2084,18 @@ builder: class
       else call ir.branch(fortest,body,done)
     end
     if bound > 0 then do
-      current = readvalue(control)
+      ap = substr(aritht,2,1)
+      zerolit = '0'; if ap \== 'i' then zerolit = '0.0'
+      if dtype(control) == '.boolean' then current = readvalue(control)
+      else current = convert(readvalue(control),aritht)
       if varying then do
-        sign = ir.op('ilt','.boolean',step,ir.literal('.int','0'))
-        ascending = ir.op('ilte','.boolean',current,bound)
-        descending = ir.op('igte','.boolean',current,bound)
+        sign = ir.op(ap || 'lt','.boolean',step,ir.literal(aritht,zerolit))
+        ascending = ir.op(ap || 'lte','.boolean',current,bound)
+        descending = ir.op(ap || 'gte','.boolean',current,bound)
         test = ir.op('or','.boolean',ir.op('and','.boolean',sign,descending),ir.op('and','.boolean',ir.op('not','.boolean',sign),ascending))
       end
-      else if down then test = ir.op('igte','.boolean',current,bound)
-      else test = ir.op('ilte','.boolean',current,bound)
+      else if down then test = ir.op(ap || 'gte','.boolean',current,bound)
+      else test = ir.op(ap || 'lte','.boolean',current,bound)
       if token() == 'while' then do
         more = ir.label(); call ir.branch(test,more,done); call ir.mark(more)
       end
@@ -1846,14 +2110,22 @@ builder: class
     untilat = 0
     if take('until') then do
       untilat = _pos
-      u = dereference _unit
       _pos = u.endclause(_pos)
     end
     if \boundary() then do; call fail('DO: unexpected loop option' token()); return; end
     _loop = _loop+1; _control[_loop] = name
+    _loopscope[_loop] = _active
+    if control < 0 then do
+      _controlcell[_loop] = _cell[-control]
+      _controlbase[_loop] = _base[-control]
+    end
+    else do
+      _controlcell[_loop] = 0
+      _controlbase[_loop] = ''
+    end
     _repeat[_loop] = advance; _after[_loop] = done
     _scope[_loop] = _links; _protect[_loop] = _signals
-    call ir.mark(body); call enterscope()
+    call ir.mark(body)
     call statements()
     if \expect('end') then return
     if name \== '' then call take(name)
@@ -1868,10 +2140,20 @@ builder: class
     end
     if forrem <> 0 then call assign(forrem,ir.op('isub','.int',readvalue(forrem),ir.literal('.int','1')))
     if control <> 0 then do
-      if step = 0 then step = ir.literal('.int',steptext)
-      call assign(control,ir.op('iadd','.int',readvalue(control),step))
+      ap = substr(aritht,2,1)
+      if aritht == '.int' then do
+        if step = 0 then step = ir.literal('.int',steptext)
+        stept = '.int'
+        if dtype(control) == '.boolean' then stept = '.boolean'
+        call assign(control,ir.op('iadd',stept,readvalue(control),step))
+      end
+      else do
+        if step = 0 then step = ir.literal(aritht,'1.0')
+        call assign(control,ir.op(ap || 'add',aritht,convert(readvalue(control),aritht),step))
+      end
     end
     call ir.jump(first); call ir.mark(done)
+    call expirescope(_active)
     call exitscope()
     return
 
@@ -1906,13 +2188,15 @@ builder: class
   signalidentity: method = .string
     arg name = .string
     name = upper(name)
-    if name == 'SYNTAX' then return 'CLASSIC_SYNTAX'
+    if name == 'SYNTAX' then return 'ERROR'
     return name
 
   savehandler: method = .void
     arg arm = .int, signalname = .string
     ir = dereference _draft
-    if llrxi1capsule..signal_code(signalname) < 2 then do; call fail('SIGNAL: invalid handler' signalname,arm); return; end
+    code = llcoredecl..signal_code(signalname)
+    if code = 0 then do; call fail('SIGNAL: #UNKNOWN_SIGNAL_NAME: unknown signal ' || signalname,arm); return; end
+    if code = 1 | code = 31 then do; call fail('SIGNAL: #SIGNAL_CANNOT_BE_MASKED: signal ' || signalname || ' cannot be masked',arm); return; end
     _signals = _signals+1; _mask[_signals] = signalname; _arm[_signals] = arm
     call ir.raw('sigpush','"' || signalname || '"')
     return
@@ -1930,8 +2214,8 @@ builder: class
         slot = temp('.signal'); stop = stop-2
       end
       _signalvar[arm] = slot
-      if first = stop then do k = 2 to 31
-        call savehandler(arm,llrxi1capsule..signal_name(k))
+      if first = stop then do k = 2 to 30
+        call savehandler(arm,llcoredecl..signal_name(k))
       end
       else do k = first to stop-1
         if u.text(k) \== ',' then call savehandler(arm,signalidentity(u.text(k)))
@@ -1949,11 +2233,13 @@ builder: class
       else call ir.raw('sigbr',head || tag)
     end
     call enterscope()
+    bodyscope = _active
     call statements()
     if _error \== '' then return
     body_links = _links; all_end = _alllinks
     if ir.alive() then do
       call cleanup(base,saved)
+      call expirescope(bodyscope)
       if done > 0 then call ir.jump(done)
     end
     active = _signals; _signals = saved
@@ -1979,7 +2265,12 @@ builder: class
       end
       _pos = u.endclause(arm)
       call statements()
-      if ir.alive() then do; call cleanup(base,saved); call ir.jump(done); end
+      if ir.alive() then do
+        call cleanup(base,saved)
+        call expirescope(_active)
+        call expirescope(bodyscope)
+        call ir.jump(done)
+      end
       call exitscope()
       arm = _nextarm[arm]
     end
@@ -1991,37 +2282,108 @@ builder: class
 
   raisesignal: method = .void
     ir = dereference _draft; u = dereference _unit
+    litbody = .string; radix = .int; sname = .string; sc = .int; emitted = .int
+    htok = .int; argt = .string; rest = .string; thunksym = .string
+    codeslot = .int; issyn = .int; synlbl = .int; joinlbl = .int
+    plfn = .int; plv = .int; carry = .int; msgfn = .int; msgv = .int
     if take('on') then do
       first = _pos
       do while \boundary() & token() \== 'call'; _pos = _pos+1; end
       last = _pos-1
       if \expect('call') then return
+      htok = _pos
       proc = u.resolve(token()); _pos = _pos+1
-      if proc = 0 then do; call fail('SIGNAL: missing handler procedure'); return; end
-      do j = first to last
-        if u.text(j) \== ',' then call ir.raw('sigtrap',u.symbol(proc) || '(),"' || signalidentity(u.text(j)) || '"')
+      if proc = 0 then do
+        if u.error() \== '' then call fail(u.error(),htok)
+        else call fail('SIGNAL: #SIGNAL_HANDLER_NOT_FOUND: unknown signal handler ' || u.raw(htok),htok)
+        return
       end
+      argt = ''
+      if u.argc(proc) = 1 then argt = u.actualtype(u.ptype(proc,1))
+      rest = u.actualtype(u.result(proc))
+      if u.role(proc) \== 'procedure' | u.vararg(proc) | u.argc(proc) <> 1 | u.exposed(proc,1) | (argt \== '.rxfnsb..signal' & argt \== '.signal') | (rest \== '.rxfnsb..signalaction' & rest \== '.signalaction') then do
+        call fail('SIGNAL: #SIGNAL_HANDLER_BAD_SIGNATURE: bad signal handler signature ' || u.raw(htok),htok); return
+      end
+      thunksym = ir.register_sigtrap(u.symbol(proc),u.module())
+      emitted = 0
+      do j = first to last
+        if u.text(j) \== ',' then do
+          sname = signalidentity(u.text(j)); sc = llcoredecl..signal_code(sname)
+          if sc = 0 then do; call fail('SIGNAL: #UNKNOWN_SIGNAL_NAME: unknown signal ' || sname,j); return; end
+          if sc = 1 | sc = 31 then do; call fail('SIGNAL: #SIGNAL_CANNOT_BE_MASKED: signal ' || sname || ' cannot be masked',j); return; end
+          call ir.raw('sigtrap',thunksym || '(),"' || sname || '"')
+          emitted = emitted + 1
+        end
+      end
+      if emitted = 0 then call fail('SIGNAL: expected signal name',first)
       return
     end
     if take('off') then do
       do until \take(',')
-        call ir.raw('sigignore','"' || signalidentity(token()) || '"'); _pos = _pos+1
+        sname = signalidentity(token()); sc = llcoredecl..signal_code(sname)
+        if sc = 0 then do; call fail('SIGNAL: #UNKNOWN_SIGNAL_NAME: unknown signal ' || sname,_pos); return; end
+        if sc = 1 | sc = 31 then do; call fail('SIGNAL: #SIGNAL_CANNOT_BE_MASKED: signal ' || sname || ' cannot be masked',_pos); return; end
+        call ir.raw(llcoredecl..signal_off_mnemonic(sname),'"' || sname || '"'); _pos = _pos+1
       end
       return
     end
-    name = signalidentity(token())
-    if llrxi1capsule..signal_code(name) = 0 then do
+    operands = .string; v = .int
+    if (token() == '.signal' | token() == '.rxfnsb..signal') & token(1) == '(' & u.kind(_pos+2) == 'string' & (u.text(_pos+3) == ')' | u.text(_pos+3) == ',') then do
+      radix = literalparts(u.raw(_pos+2),litbody)
+      if _error \== '' then return
+      if radix then do
+        do
+          litbody = x2bin(litbody) as .string
+        on signal unicode_error
+          call fail('TYPE: invalid UTF-8 text literal',_pos+2); return
+        end
+      end
+      sname = signalidentity(strip(litbody)); sc = llcoredecl..signal_code(sname)
+      if sc = 0 then do; call fail('SIGNAL: #UNKNOWN_SIGNAL_NAME: unknown signal ' || sname,_pos+2); return; end
+      if sc = 31 then do; call fail('SIGNAL: #SIGNAL_CANNOT_BE_RAISED: signal ' || sname || ' cannot be raised',_pos+2); return; end
+      _pos = _pos+3
+      operands = '"' || sname || '"'
+      if take(',') then do
+        v = convert(expression(),'.string')
+        if _error \== '' then return
+        operands = operands || ',%v' || v
+      end
+      if \expect(')') then return
+      if _error == '' then call ir.raw('signal',operands)
+      return
+    end
+    sname = signalidentity(token()); sc = 0
+    if u.kind(_pos) == 'id' & \(token(1) == '(' & u.start(_pos+1) = u.finish(_pos)) & token(1) \== '[' & \(left(token(1),1) == '.' & u.start(_pos+1) = u.finish(_pos)) then do
+      sc = llcoredecl..signal_code(sname)
+    end
+    if sc = 0 then do
       obj = expression()
       if _error \== '' then return
       s = temp(dtype(obj)); call ir.store(s,readvalue(obj))
       msg = ir.emit('resolvemethod','.int','%out,%s' || s || ',"rxsig1|name|.string|"')
       vals = .int[]; slots = .int[]; vals[1] = 0; slots[1] = s
       code = ir.indirect(msg,'.string',vals,slots)
-      call ir.raw('signal','%v' || code || ',%s' || s)
+      codeslot = temp('.string'); call ir.store(codeslot,code)
+      issyn = ir.op('seq','.boolean',code,ir.literal('.string','SYNTAX'))
+      synlbl = ir.label(); joinlbl = ir.label()
+      call ir.branch(issyn,synlbl,joinlbl)
+      call ir.mark(synlbl)
+      call ir.store(codeslot,ir.literal('.string','ERROR'))
+      call ir.jump(joinlbl)
+      call ir.mark(joinlbl)
+      code = ir.read(codeslot)
+      plfn = ir.emit('resolvemethod','.int','%out,%s' || s || ',"rxsig1|payload|.object|"')
+      plv = ir.indirect(plfn,'.object',vals,slots)
+      carry = temp('.object'); call ir.store(carry,plv)
+      msgfn = ir.emit('resolvemethod','.int','%out,%s' || s || ',"rxsig1|message|.string|"')
+      msgv = ir.indirect(msgfn,'.string',vals,slots)
+      call ir.raw('scopy','%s' || carry || ',%v' || msgv)
+      call ir.raw('signal','%v' || code || ',%s' || carry)
       return
     end
+    if sc = 31 then do; call fail('SIGNAL: #SIGNAL_CANNOT_BE_RAISED: signal ' || sname || ' cannot be raised',_pos); return; end
     _pos = _pos+1
-    operands = '"' || name || '"'
+    operands = '"' || sname || '"'
     if \boundary() then do
       v = readvalue(expression())
       operands = operands || ',%v' || v
@@ -2081,7 +2443,7 @@ builder: class
 
   midnumeric: method = .void
     arg at = .int
-    ir = dereference _draft
+    ir = dereference _draft; val = .int
     if boundary() then do; call fail('NUMERIC: missing setting',at); return; end
     do while \boundary() & _error == ''
       if \account() then return
@@ -2154,6 +2516,7 @@ builder: class
     if _error \== '' then return
     call retire(0)
     call cleanup(0,0)
+    call expirescopes_until(1)
     call ir.ret(v)
     return
 
@@ -2322,12 +2685,12 @@ builder: class
   routine: method = .void
     u = dereference _unit; ir = dereference _draft
     last = .int; defval = .int
-    _locals = .stem(); _taken = .stem(); _formal = .stem(); _named = .stem()
-    _assignlhs = ''
+    _locals = .stem(); _taken = .stem(); _closed = .stem(); _formal = .stem(); _named = .stem()
+    _assignlhs = ''; _assignlhstok = 0; _numvars = 0
     _receiver = 0; _role = u.role(_proc); _owner = u.owner(_proc)
     _result = u.result(_proc); _pos = u.body(_proc); _stop = u.stop(_proc)
     _links = 0; _alllinks = 0; _loop = 0; _signals = 0; _yield = 0; _borrowed = 0
-    _active = 0; _temporary = 0
+    _active = 0; _nextscope = 0; _temporary = 0
     call enterscope()
     call handlers()
     if _error \== '' then return
@@ -2495,7 +2858,7 @@ builder: class
     ir = dereference _draft; u = dereference _unit
     values = .int[]; slots = .int[]
     anames = .string[]; aplaces = .int[]; astems = .int[]; hasstem = 0
-    i = .int; x = .int
+    i = .int; x = .int; klit = .int; nlit = .int; arrslot = .int; ignored = .int
     do i = 1 to 5
       values[i] = 0; slots[i] = 0
     end

@@ -10,6 +10,7 @@ appleeventsenvironment: class implements .addressenvironment .addressinstance .a
   _bundle = .string
   _result = .string
   _error = .string
+  _condition = .string
   _status = .int
   _pending = .int
   _invalid = .int
@@ -35,6 +36,7 @@ appleeventsenvironment: class implements .addressenvironment .addressinstance .a
     _bundle = ""
     _error = ""
     _result = ""
+    _condition = ""
     return
 
   bind_environment: method = .void
@@ -53,6 +55,7 @@ appleeventsenvironment: class implements .addressenvironment .addressinstance .a
     arg request = .addressfunctionrequest
     name = _address_normalize_environment_name(request.get_function_name())
     if name == "STATUS" | name == "ERRORNUMBER" then return .addressfunctionresponse(0, "" || _status)
+    if name == "CONDITION" then return .addressfunctionresponse(0, _condition)
     if name == "ERROR" then return .addressfunctionresponse(0, _error)
     if name == "RESULT" then return .addressfunctionresponse(0, _result)
     if name == "BUNDLEID" then return .addressfunctionresponse(0, _bundle)
@@ -69,6 +72,7 @@ appleeventsenvironment: class implements .addressenvironment .addressinstance .a
     _status = 0
     _error = ""
     _result = ""
+    _condition = ""
     if _invalid == 1 & control \== "CANCEL" then return _fail(request, "Invalid batch requires CANCEL")
     if control == "" then return _fail(request, "Empty command")
     operation = "RUN"
@@ -127,26 +131,58 @@ appleeventsenvironment: class implements .addressenvironment .addressinstance .a
     _status = aecommand(_name, operation, source, bindings, _bundle, _result, _error)
     if _status <> 0 then do
       if operation == "QUEUE" then _invalid = 1
-      return _failure(request)
+      return _respond_status(request)
     end
     if operation == "QUEUE" then _lines = _lines + 1
     if length(_result) > 0 then do
       output = request.get_stdout_endpoint()
       if output.native_emit(_result) == 1 then call request.set_stdout_endpoint(output)
-      else say _result
+      else call _say_multiline(_result)
     end
     return .addressresponse(0)
+
+  _say_multiline: method = .void
+    arg text = .string
+    rem = changestr("0d0a"x, text, "0a"x)
+    rem = changestr("0d"x, rem, "0a"x)
+    if right(rem, 1) == "0a"x then rem = left(rem, length(rem) - 1)
+    do forever
+      nl = pos("0a"x, rem)
+      if nl == 0 then do
+        say rem
+        leave
+      end
+      say left(rem, nl - 1)
+      rem = substr(rem, nl + 1)
+    end
+    return
+
+  _condition_for_status: method = .string
+    arg code = .int
+    -- Environment, batch sequence, placeholder/encoding, thread-affinity,
+    -- target resolution, TCC permission, timeout, and dead-process errors
+    -- prevent command delivery/completion ("FAILURE"); script compile,
+    -- application execution, user cancel, and unsupported reply descriptors
+    -- report command-level "ERROR".
+    if code == -30001 | code == -30002 | code == -30005 | code == -30006 then return "FAILURE"
+    if code == -1743 | code == -1712 | code == -600 | code == -609 then return "FAILURE"
+    return "ERROR"
 
   _fail: method = .addressresponse
     arg request = .addressrequest, message = .string
     _status = -30001
     _error = message
-    return _failure(request)
+    return _respond_status(request)
 
-  _failure: method = .addressresponse
+  _respond_status: method = .addressresponse
     arg request = .addressrequest
-    response = .addressresponse(_status, "FAILURE")
-    call response.add_diagnostic(_error)
-    errors = request.get_stderr_endpoint()
-    if errors.native_emit(_error || "0a"x) == 1 then call request.set_stderr_endpoint(errors)
+    _condition = _condition_for_status(_status)
+    response = .addressresponse(_status, _condition)
+    if length(_error) > 0 then do
+      call response.add_diagnostic(_error)
+      err_out = changestr("0d0a"x, _error, "0a"x)
+      if right(err_out, 1) \== "0a"x then err_out = err_out || "0a"x
+      errors = request.get_stderr_endpoint()
+      if errors.native_emit(err_out) == 1 then call request.set_stderr_endpoint(errors)
+    end
     return response

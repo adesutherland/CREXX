@@ -40,10 +40,11 @@ if score >= 10 then say 'approve'
 
 ## CREXX Command Integration
 
-CREXX programs use the `REXXSCRIPT` command:
+The `REXXSCRIPT` statement uses a compiler exit. Select Level G in the host
+program. Level B programs can use the [direct runtime API](#direct-runtime-api).
 
 ```rexx
-options levelb
+options levelg
 import rexxscript
 
 score = "7"

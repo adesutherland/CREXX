@@ -949,6 +949,7 @@ main: procedure = .int
   failures = failures + phase4_4c_checks(cat)
   failures = failures + cyclic_worklist_checks(cat)
   failures = failures + call_expose_copy_checks(cat)
+  failures = failures + callee_capture_lifetime_checks(cat)
 
   say 'failures=' || failures
   return failures
@@ -2481,4 +2482,407 @@ call_expose_copy_checks: procedure = .int
   failures = failures + check(res_w15 = 24, 'W15 drv_w15 executes accurately (24, got ' || res_w15 || ')')
   res_w15 = exec_loaded_proc0(m_w15, 'drv_w15b')
   failures = failures + check(res_w15 = 10, 'W15 drv_w15b commutative bineq executes accurately (10, got ' || res_w15 || ')')
+  return failures
+
+/** Regression W16 (RXI1-AC02/03, R1OPT-AC03): Callee-captured references, post-call write DCE retention,
+ * transitive LINK/ATTRLINK & window-UNLINK backing-owner protection into class 0 (P_REF_ELIDE),
+ * cross-module splice_cells propagation, and non-capturing compaction controls.
+ */
+callee_capture_lifetime_checks: procedure = .int
+  arg cat = .llrxascatalog..catalog
+  failures = .int; nl = .string; sp = .llrxi1splice..service; svc = .llrxi1capsule..service
+  op_null = .int; op_loadi = .int; op_icopy = .int; op_iadd_rrr = .int; op_iadd_rri = .int
+  op_setattrs = .int; op_attrlink = .int; op_attrseti = .int; op_link = .int; op_unlink = .int
+  op_refmake = .int; op_reflink = .int; op_refcopy = .int; op_call_rpr = .int; op_call1 = .int; op_retr = .int
+  b_cal = .rxbin_mod; b_w16a = .rxbin_mod; b_w16b = .rxbin_mod; b_leaf = .rxbin_mod; b_w16c = .rxbin_mod
+  b_w16d = .rxbin_mod; b_w16e = .rxbin_mod
+  opt_w16a = .llrxi1splice..opt_result; opt_w16b = .llrxi1splice..opt_result; opt_w16c = .llrxi1splice..opt_result
+  opt_w16c_l1 = .llrxi1splice..opt_result
+  opt_w16d_l1 = .llrxi1splice..opt_result; opt_w16d_l2 = .llrxi1splice..opt_result
+  opt_w16e_l1 = .llrxi1splice..opt_result; opt_w16e_l2 = .llrxi1splice..opt_result
+  raw_w16d = .binary; raw_w16e = .binary
+  txt_w16a = .string; txt_w16b = .string; s_cal = .binary; s_leaf = .binary
+  mods_m = .llrxbin..modules; pools_m = .llrxbin..pools; graph_m = .llrxbin..graph; sel_m = .binary
+  img_m = .llrxbin..image; sres_m = .llrxi1splice..splice_result; linked_m = .binary
+  p_cap_dir = .int; p_cap_box = .int; p_wrap = .int; p_rref = .int; p_idbox = .int; p_pure = .int; pid = .int
+  p_cap74 = .int; p_capone = .int; p_captwo = .int; p_revtwo = .int; p_revone = .int
+  p_wrapone = .int; p_wraptwo = .int; p_capnorm = .int; p_noncap = .int
+  imp_cdir = .int; imp_wrap = .int; imp_rref = .int; imp_idb = .int; imp_leaf = .int; k = .int
+  tmp_dir = .string; last_ch = .string; pid_out = .string; w16_dir = .string
+  p_cal = .string; p_f16a = .string; p_f16b = .string; p_f16m = .string
+  p_f16d1 = .string; p_f16d2 = .string; p_f16e1 = .string; p_f16e2 = .string
+  wb_ok = .int; cl_ok = .int; m_cal = .int; m_16a = .int; m_16b = .int; m_16m = .int
+  m_16d1 = .int; m_16d2 = .int; m_16e1 = .int; m_16e2 = .int
+  res_16a = .int; res_16b = .int; res_16m = .int; res_16d1 = .int; res_16d2 = .int
+  res_e1 = .int; res_e2 = .int; res_e3 = .int; res_e4 = .int; res_e5 = .int; res_e6 = .int; res_e7 = .int; res_e8 = .int
+
+  failures = 0
+  nl = d2c(10)
+  sp = .llrxi1splice..service()
+  svc = sp.capsule_service()
+
+  op_null = cat.find('null', 'R')
+  op_loadi = cat.find('load', 'RI')
+  op_icopy = cat.find('icopy', 'RR')
+  op_iadd_rrr = cat.find('iadd', 'RRR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_setattrs = cat.find('setattrs', 'RI')
+  op_attrlink = cat.find('attrlink', 'RRI')
+  op_attrseti = cat.find('attrseti', 'RIR')
+  op_link = cat.find('link', 'RR')
+  op_unlink = cat.find('unlink', 'R')
+  op_refmake = cat.find('refmake', 'RR')
+  op_reflink = cat.find('reflink', 'RR')
+  op_refcopy = cat.find('refcopy', 'RR')
+  op_call_rpr = cat.find('call', 'RPR')
+  op_call1 = cat.find('call1', 'RPR')
+  op_retr = cat.find('ret', 'R')
+
+  /* Callee module optw16cal:
+   *   - demo.cap_direct(a1): refmake r0, a1; ret r0
+   *   - demo.cap_box(a1): attrlink r0, a1, 1; refmake r1, r0; unlink r0; ret r1 (indirect arg-alias capture)
+   *   - demo.wrap_cap(a1): call1 r0, demo.cap_box(), a1; ret r0 (reverse-call-graph propagation)
+   *   - demo.read_ref(a1): reflink r0, a1; icopy r1, r0; unlink r0; ret r1
+   *   - demo.id_box(a1): setattrs r0, 1; ret r0
+   */
+  b_cal = .rxbin_mod('optw16cal')
+  p_cap_dir = b_cal.add_local_proc('cap_direct', 'demo.cap_direct', 1)
+  call b_cal.emit2(op_refmake, 0, 2)
+  call b_cal.emit1(op_retr, 0)
+
+  p_cap_box = b_cal.add_local_proc('cap_box', 'demo.cap_box', 2)
+  call b_cal.emit3(op_attrlink, 0, 3, zigzag(1))
+  call b_cal.emit2(op_refmake, 1, 0)
+  call b_cal.emit1(op_unlink, 0)
+  call b_cal.emit1(op_retr, 1)
+
+  p_wrap = b_cal.add_local_proc('wrap_cap', 'demo.wrap_cap', 1)
+  call b_cal.emit3(op_call1, 0, p_cap_box, 2)
+  call b_cal.emit1(op_retr, 0)
+
+  p_rref = b_cal.add_local_proc('read_ref', 'demo.read_ref', 2)
+  call b_cal.emit2(op_reflink, 0, 3)
+  call b_cal.emit2(op_icopy, 1, 0)
+  call b_cal.emit1(op_unlink, 0)
+  call b_cal.emit1(op_retr, 1)
+
+  p_idbox = b_cal.add_local_proc('id_box', 'demo.id_box', 1)
+  call b_cal.emit2(op_setattrs, 0, zigzag(1))
+  call b_cal.emit1(op_retr, 0)
+
+  /* W16a: Direct & multi-hop callee capture + post-call write surviving DCE + slot non-reuse
+   * (tested BOTH via standalone optimize_rxbin with unresolved callees AND via cross-module splice_cells!). */
+  b_w16a = .rxbin_mod('optw16a')
+  imp_cdir = b_w16a.add_import_proc('demo.cap_direct', 'demo.cap_direct')
+  imp_wrap = b_w16a.add_import_proc('demo.wrap_cap', 'demo.wrap_cap')
+  imp_rref = b_w16a.add_import_proc('demo.read_ref', 'demo.read_ref')
+  imp_idb = b_w16a.add_import_proc('demo.id_box', 'demo.id_box')
+  imp_leaf = b_w16a.add_import_proc('demo.w16_leaf', 'demo.w16_leaf')
+  pid = b_w16a.add_local_proc('drv_w16a', '', 11)
+  /* 1) Multi-hop wrapper capture of composite owner r0: r0.attr1 = 12, r2 = wrap_cap(r0) */
+  call b_w16a.emit1(op_null, 0)
+  call b_w16a.emit2(op_setattrs, 0, zigzag(1))
+  call b_w16a.emit3(op_attrlink, 1, 0, zigzag(1))
+  call b_w16a.emit2(op_loadi, 1, zigzag(12))
+  call b_w16a.emit1(op_unlink, 1)
+  call b_w16a.emit3(op_call1, 2, imp_wrap, 0)
+  /* 2) Direct capture of r3: r3 = 5, r4 = cap_direct(r3), then boxed pressure + post-call write r3 = 30 */
+  call b_w16a.emit2(op_loadi, 3, zigzag(5))
+  call b_w16a.emit3(op_call1, 4, imp_cdir, 3)
+  call b_w16a.emit1(op_null, 5)
+  call b_w16a.emit2(op_setattrs, 5, zigzag(1))
+  call b_w16a.emit3(op_call1, 6, imp_idb, 5)
+  call b_w16a.emit2(op_loadi, 3, zigzag(30))
+  call b_w16a.emit2(op_loadi, 7, zigzag(999))
+  call b_w16a.emit3(op_call1, 8, imp_leaf, 7)
+  /* 3) Read both captured references: read_ref(r2) (=12) + read_ref(r4) (=30) = 42 (plus leaf bonus 0) */
+  call b_w16a.emit3(op_call1, 9, imp_rref, 2)
+  call b_w16a.emit3(op_call1, 10, imp_rref, 4)
+  call b_w16a.emit3(op_iadd_rrr, 9, 9, 10)
+  call b_w16a.emit3(op_iadd_rrr, 9, 9, 8)
+  call b_w16a.emit1(op_retr, 9)
+
+  opt_w16a = sp.optimize_rxbin(b_w16a.finish(), 2, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w16a.error() == '', 'W16a level-2 optimize_rxbin succeeds cleanly')
+  txt_w16a = render_plain_rxas(opt_w16a.rxbin())
+  failures = failures + check(count_sub(',30', txt_w16a) = 1, 'W16a post-call write load rX,30 to captured actual survives DCE')
+
+  /* W16b: Backing-owner protection through (1) ATTRLINK alias passed to capturing call then UNLINKed,
+   * and (2) counted CALL window LINK + CALL + UNLINK, followed by boxed slot pressure and post-call mutation. */
+  b_w16b = .rxbin_mod('optw16b')
+  imp_cdir = b_w16b.add_import_proc('demo.cap_direct', 'demo.cap_direct')
+  imp_wrap = b_w16b.add_import_proc('demo.wrap_cap', 'demo.wrap_cap')
+  imp_rref = b_w16b.add_import_proc('demo.read_ref', 'demo.read_ref')
+  imp_idb = b_w16b.add_import_proc('demo.id_box', 'demo.id_box')
+  pid = b_w16b.add_local_proc('drv_w16b', '', 13)
+  /* Part 1: r0 owns attr1; r1 = attrlink(r0, 1); r2 = cap_direct(r1); unlink r1; pressure; attrseti r0, 1, 20 */
+  call b_w16b.emit1(op_null, 0)
+  call b_w16b.emit2(op_setattrs, 0, zigzag(1))
+  call b_w16b.emit3(op_attrlink, 1, 0, zigzag(1))
+  call b_w16b.emit2(op_loadi, 1, zigzag(11))
+  call b_w16b.emit3(op_call1, 2, imp_cdir, 1)
+  call b_w16b.emit1(op_unlink, 1)
+  call b_w16b.emit1(op_null, 3)
+  call b_w16b.emit2(op_setattrs, 3, zigzag(1))
+  call b_w16b.emit3(op_call1, 4, imp_idb, 3)
+  call b_w16b.emit2(op_loadi, 5, zigzag(20))
+  call b_w16b.emit3(op_attrseti, 0, zigzag(1), 5)
+  /* Part 2: r6 owns attr1=22; counted CALL window r11=1, link r12, r6; call r7, wrap_cap, r11; unlink r12; pressure */
+  call b_w16b.emit1(op_null, 6)
+  call b_w16b.emit2(op_setattrs, 6, zigzag(1))
+  call b_w16b.emit3(op_attrlink, 1, 6, zigzag(1))
+  call b_w16b.emit2(op_loadi, 1, zigzag(22))
+  call b_w16b.emit1(op_unlink, 1)
+  call b_w16b.emit2(op_loadi, 11, zigzag(1))
+  call b_w16b.emit2(op_link, 12, 6)
+  call b_w16b.emit3(op_call_rpr, 7, imp_wrap, 11)
+  call b_w16b.emit1(op_unlink, 12)
+  call b_w16b.emit1(op_null, 8)
+  call b_w16b.emit2(op_setattrs, 8, zigzag(1))
+  call b_w16b.emit3(op_call1, 9, imp_idb, 8)
+  call b_w16b.emit3(op_call1, 10, imp_rref, 2)
+  call b_w16b.emit3(op_call1, 4, imp_rref, 7)
+  call b_w16b.emit3(op_iadd_rrr, 10, 10, 4)
+  call b_w16b.emit1(op_retr, 10)
+
+  opt_w16b = sp.optimize_rxbin(b_w16b.finish(), 2, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w16b.error() == '', 'W16b level-2 optimize_rxbin succeeds cleanly')
+  txt_w16b = render_plain_rxas(opt_w16b.rxbin())
+  failures = failures + check(count_sub('attrseti ', txt_w16b) = 1, 'W16b post-unlink attrseti on backing owner survives DCE')
+
+  /* Cross-module unoptimized (`rxas -n`) + `splice_cells` (`rxlink -s`) path on W16a:
+   * Seal a small non-capturing leaf `demo.w16_leaf(x) -> x - 999` (= 0) so `splice_cells` splices
+   * `drv_w16a` and runs full 3-pass post-splice cleanup while `demo.wrap_cap` & `demo.cap_direct`
+   * are resolved cross-module in `mods_m`! */
+  b_leaf = .rxbin_mod('optw16leaf')
+  call b_leaf.add_local_proc('w16_leaf', 'demo.w16_leaf', 1)
+  call b_leaf.emit3(op_iadd_rri, 0, 2, zigzag(-999))
+  call b_leaf.emit1(op_retr, 0)
+  s_cal = svc.seal_rxbin(b_cal.finish(), 0)
+  s_leaf = svc.seal_rxbin(b_leaf.finish(), 0)
+  if \merge_three_modules(cat, b_w16a.finish(), s_cal, s_leaf, mods_m, pools_m, graph_m, sel_m) then do
+    return failures + check(0, 'W16a merge_three_modules cross-module fixture')
+  end
+  sres_m = sp.splice_cells(mods_m, pools_m, sel_m, graph_m, 160, 0, 40)
+  failures = failures + check(sres_m.error() == '' & sres_m.total_accepted_sites() >= 1, 'W16a cross-module splice_cells splices leaf and cleans caller cleanly')
+  img_m = .llrxbin..image()
+  linked_m = img_m.compose(mods_m, pools_m, graph_m, 0)
+  failures = failures + check(<blen>(linked_m) > 0, 'W16a cross-module spliced RXBIN008 composes cleanly')
+
+  /* W16c: Non-capturing control — 16 sequential calls to a defined non-capturing procedure in the same module
+   * using 32 distinct SSA boxed actual + attrlink view locals (`40` module locals total) must compact to `<= 7`! */
+  b_w16c = .rxbin_mod('optw16nc')
+  p_pure = b_w16c.add_local_proc('pure_box', '', 2)
+  call b_w16c.emit2(op_setattrs, 0, zigzag(1))
+  call b_w16c.emit3(op_attrlink, 1, 3, zigzag(1))
+  call b_w16c.emit2(op_icopy, 0, 1)
+  call b_w16c.emit1(op_unlink, 1)
+  call b_w16c.emit1(op_retr, 0)
+
+  pid = b_w16c.add_local_proc('drv_w16c', '', 38)
+  call b_w16c.emit2(op_loadi, 0, zigzag(0))
+  do k = 2 to 17
+    call b_w16c.emit1(op_null, k)
+    call b_w16c.emit2(op_setattrs, k, zigzag(1))
+    call b_w16c.emit3(op_attrlink, k + 18, k, zigzag(1))
+    call b_w16c.emit2(op_loadi, k + 18, zigzag(k))
+    call b_w16c.emit1(op_unlink, k + 18)
+    call b_w16c.emit3(op_call1, 18, p_pure, k)
+    call b_w16c.emit3(op_iadd_rrr, 0, 0, 18)
+  end
+  call b_w16c.emit1(op_retr, 0)
+
+  opt_w16c_l1 = sp.optimize_rxbin(b_w16c.finish(), 1, 1, 1000000, 1000000, 0)
+  opt_w16c = sp.optimize_rxbin(b_w16c.finish(), 2, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w16c_l1.error() == '' & opt_w16c_l1.final_locals() <= 7 & opt_w16c.error() == '' & opt_w16c.final_locals() <= 7, 'W16c non-capturing defined callee compacts 40 module locals to <= 7 at O1 and O2 (got ' || opt_w16c_l1.final_locals() || '/' || opt_w16c.final_locals() || ')')
+
+  /* W16d: N=74 mixed refmake + link chain + call1 capture() queue-bound regression at O1 and O2. */
+  b_w16d = .rxbin_mod('optw16d')
+  p_cap74 = b_w16d.add_local_proc('capture74', '', 1)
+  call b_w16d.emit2(op_refmake, 0, 2)
+  call b_w16d.emit1(op_retr, 0)
+  pid = b_w16d.add_local_proc('drv_w16d', '', 76)
+  call b_w16d.emit2(op_loadi, 0, zigzag(42))
+  call b_w16d.emit2(op_refmake, 74, 0)
+  do k = 1 to 73
+    call b_w16d.emit2(op_link, k, k - 1)
+    call b_w16d.emit2(op_refmake, 74, k)
+  end
+  call b_w16d.emit3(op_call1, 75, p_cap74, 73)
+  do k = 73 to 1 by -1
+    call b_w16d.emit1(op_unlink, k)
+  end
+  call b_w16d.emit2(op_refcopy, 74, 75)
+  call b_w16d.emit1(op_retr, 74)
+  raw_w16d = b_w16d.finish()
+  opt_w16d_l1 = sp.optimize_rxbin(raw_w16d, 1, 1, 1000000, 1000000, 0)
+  opt_w16d_l2 = sp.optimize_rxbin(raw_w16d, 2, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w16d_l1.error() == '' & opt_w16d_l2.error() == '', 'W16d N=74 mixed refmake + link + call_arg_esc chain optimizes cleanly at O1 and O2')
+
+  /* W16e: Same-PC procedure alias fail-closed capture (both names, swapped declaration order, transitive wrappers,
+   * normal unaliased capture control, and proven unaliased non-capturing control) at O1 and O2. */
+  b_w16e = .rxbin_mod('optw16e')
+  /* Same-PC pair 1: capone then captwo at identical start word */
+  p_capone = b_w16e.add_local_proc('capone', '', 1)
+  p_captwo = b_w16e.add_local_proc('captwo', '', 1)
+  call b_w16e.emit2(op_refmake, 0, 2)
+  call b_w16e.emit1(op_retr, 0)
+  /* Same-PC pair 2 (swapped order): revtwo then revone at identical start word */
+  p_revtwo = b_w16e.add_local_proc('revtwo', '', 1)
+  p_revone = b_w16e.add_local_proc('revone', '', 1)
+  call b_w16e.emit2(op_refmake, 0, 2)
+  call b_w16e.emit1(op_retr, 0)
+  /* Transitive wrappers calling both same-PC entry names */
+  p_wrapone = b_w16e.add_local_proc('wrapone', '', 1)
+  call b_w16e.emit3(op_call1, 0, p_capone, 2)
+  call b_w16e.emit1(op_retr, 0)
+  p_wraptwo = b_w16e.add_local_proc('wraptwo', '', 1)
+  call b_w16e.emit3(op_call1, 0, p_captwo, 2)
+  call b_w16e.emit1(op_retr, 0)
+  /* Normal unaliased capture control & proven non-capturing control */
+  p_capnorm = b_w16e.add_local_proc('capnorm', '', 1)
+  call b_w16e.emit2(op_refmake, 0, 2)
+  call b_w16e.emit1(op_retr, 0)
+  p_noncap = b_w16e.add_local_proc('noncap', '', 1)
+  call b_w16e.emit2(op_icopy, 0, 2)
+  call b_w16e.emit3(op_iadd_rri, 0, 0, zigzag(35))
+  call b_w16e.emit1(op_retr, 0)
+
+  /* 7 capturing drivers (all expected = 42, vs 7 if post-call load r0,42 were wrongly DCE'd) + 1 noncap driver (= 42) */
+  pid = b_w16e.add_local_proc('drv_capone', '', 3)
+  call b_w16e.emit2(op_loadi, 0, zigzag(7))
+  call b_w16e.emit3(op_call1, 1, p_capone, 0)
+  call b_w16e.emit2(op_loadi, 0, zigzag(42))
+  call b_w16e.emit2(op_refcopy, 2, 1)
+  call b_w16e.emit1(op_retr, 2)
+
+  pid = b_w16e.add_local_proc('drv_captwo', '', 3)
+  call b_w16e.emit2(op_loadi, 0, zigzag(7))
+  call b_w16e.emit3(op_call1, 1, p_captwo, 0)
+  call b_w16e.emit2(op_loadi, 0, zigzag(42))
+  call b_w16e.emit2(op_refcopy, 2, 1)
+  call b_w16e.emit1(op_retr, 2)
+
+  pid = b_w16e.add_local_proc('drv_revtwo', '', 3)
+  call b_w16e.emit2(op_loadi, 0, zigzag(7))
+  call b_w16e.emit3(op_call1, 1, p_revtwo, 0)
+  call b_w16e.emit2(op_loadi, 0, zigzag(42))
+  call b_w16e.emit2(op_refcopy, 2, 1)
+  call b_w16e.emit1(op_retr, 2)
+
+  pid = b_w16e.add_local_proc('drv_revone', '', 3)
+  call b_w16e.emit2(op_loadi, 0, zigzag(7))
+  call b_w16e.emit3(op_call1, 1, p_revone, 0)
+  call b_w16e.emit2(op_loadi, 0, zigzag(42))
+  call b_w16e.emit2(op_refcopy, 2, 1)
+  call b_w16e.emit1(op_retr, 2)
+
+  pid = b_w16e.add_local_proc('drv_wrapone', '', 3)
+  call b_w16e.emit2(op_loadi, 0, zigzag(7))
+  call b_w16e.emit3(op_call1, 1, p_wrapone, 0)
+  call b_w16e.emit2(op_loadi, 0, zigzag(42))
+  call b_w16e.emit2(op_refcopy, 2, 1)
+  call b_w16e.emit1(op_retr, 2)
+
+  pid = b_w16e.add_local_proc('drv_wraptwo', '', 3)
+  call b_w16e.emit2(op_loadi, 0, zigzag(7))
+  call b_w16e.emit3(op_call1, 1, p_wraptwo, 0)
+  call b_w16e.emit2(op_loadi, 0, zigzag(42))
+  call b_w16e.emit2(op_refcopy, 2, 1)
+  call b_w16e.emit1(op_retr, 2)
+
+  pid = b_w16e.add_local_proc('drv_capnorm', '', 3)
+  call b_w16e.emit2(op_loadi, 0, zigzag(7))
+  call b_w16e.emit3(op_call1, 1, p_capnorm, 0)
+  call b_w16e.emit2(op_loadi, 0, zigzag(42))
+  call b_w16e.emit2(op_refcopy, 2, 1)
+  call b_w16e.emit1(op_retr, 2)
+
+  pid = b_w16e.add_local_proc('drv_noncap', '', 3)
+  call b_w16e.emit1(op_null, 0)
+  call b_w16e.emit2(op_loadi, 0, zigzag(7))
+  call b_w16e.emit3(op_call1, 1, p_noncap, 0)
+  call b_w16e.emit2(op_loadi, 0, zigzag(9191))
+  call b_w16e.emit1(op_retr, 1)
+
+  raw_w16e = b_w16e.finish()
+  opt_w16e_l1 = sp.optimize_rxbin(raw_w16e, 1, 1, 1000000, 1000000, 0)
+  opt_w16e_l2 = sp.optimize_rxbin(raw_w16e, 2, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w16e_l1.error() == '' & opt_w16e_l2.error() == '', 'W16e same-PC procedure alias module optimizes cleanly at O1 and O2')
+  failures = failures + check(count_sub('9191', render_plain_rxas(opt_w16e_l1.rxbin())) = 0 & count_sub('9191', render_plain_rxas(opt_w16e_l2.rxbin())) = 0, 'W16e eliminates dead post-call write 9191 on proven non-capturing procedure at O1 and O2')
+
+  /* Execute W16a..e in live VM using an isolated per-process scratch directory and exact-file cleanup! */
+  tmp_dir = getenv('TMPDIR')
+  if tmp_dir == '' then tmp_dir = getenv('TEMP')
+  if tmp_dir == '' then tmp_dir = getenv('TMP')
+  if tmp_dir \== '' then do
+    last_ch = right(tmp_dir, 1)
+    if last_ch \== '/' & last_ch \== '\' then tmp_dir = tmp_dir || '/'
+  end
+  pid_out = ''
+  address crexx 'pid' output pid_out
+  pid_out = strip(changestr(d2c(13), changestr(d2c(10), pid_out, ''), ''))
+  if pid_out == '' then pid_out = '0'
+  w16_dir = tmp_dir || 'crexx_ts_llrxi1_w16_' || pid_out || '_' || random(10000, 99999)
+  address crexx 'mkdir :w16_dir'
+  failures = failures + check(rc = 0, 'W16 create isolated per-process scratch directory')
+
+  p_cal = w16_dir || '/w16cal.rxbin'
+  p_f16a = w16_dir || '/w16a.rxbin'
+  p_f16b = w16_dir || '/w16b.rxbin'
+  p_f16m = w16_dir || '/w16m.rxbin'
+  p_f16d1 = w16_dir || '/w16d1.rxbin'
+  p_f16d2 = w16_dir || '/w16d2.rxbin'
+  p_f16e1 = w16_dir || '/w16e1.rxbin'
+  p_f16e2 = w16_dir || '/w16e2.rxbin'
+  wb_ok = (writebinary(p_cal, b_cal.finish()) > 0 & writebinary(p_f16a, opt_w16a.rxbin()) > 0 & ,
+           writebinary(p_f16b, opt_w16b.rxbin()) > 0 & writebinary(p_f16m, linked_m) > 0 & ,
+           writebinary(p_f16d1, opt_w16d_l1.rxbin()) > 0 & writebinary(p_f16d2, opt_w16d_l2.rxbin()) > 0 & ,
+           writebinary(p_f16e1, opt_w16e_l1.rxbin()) > 0 & writebinary(p_f16e2, opt_w16e_l2.rxbin()) > 0)
+  failures = failures + check(wb_ok, 'W16 write temporary optimized RXBIN008 modules into isolated scratch directory')
+  m_cal = loadmodule(p_cal)
+  m_16a = loadmodule(p_f16a)
+  m_16b = loadmodule(p_f16b)
+  m_16m = loadmodule(p_f16m)
+  m_16d1 = loadmodule(p_f16d1)
+  m_16d2 = loadmodule(p_f16d2)
+  m_16e1 = loadmodule(p_f16e1)
+  m_16e2 = loadmodule(p_f16e2)
+  failures = failures + check(m_cal > 0 & m_16a > 0 & m_16b > 0 & m_16m > 2 & m_16d1 > 0 & m_16d2 > 0 & m_16e1 > 0 & m_16e2 > 0, 'W16 loadmodule links W16a..e (O1 and O2) into live VM')
+
+  /* Clean up exact task-created files and empty scratch directory immediately after loadmodule. */
+  cl_ok = 1
+  address crexx 'del :p_cal'; if rc <> 0 then cl_ok = 0
+  address crexx 'del :p_f16a'; if rc <> 0 then cl_ok = 0
+  address crexx 'del :p_f16b'; if rc <> 0 then cl_ok = 0
+  address crexx 'del :p_f16m'; if rc <> 0 then cl_ok = 0
+  address crexx 'del :p_f16d1'; if rc <> 0 then cl_ok = 0
+  address crexx 'del :p_f16d2'; if rc <> 0 then cl_ok = 0
+  address crexx 'del :p_f16e1'; if rc <> 0 then cl_ok = 0
+  address crexx 'del :p_f16e2'; if rc <> 0 then cl_ok = 0
+  address crexx 'rmdir :w16_dir'; if rc <> 0 then cl_ok = 0
+  failures = failures + check(cl_ok, 'W16 remove exact temporary RXBIN008 files and isolated scratch directory')
+
+  res_16a = exec_loaded_proc0(m_16a, 'drv_w16a')
+  res_16b = exec_loaded_proc0(m_16b, 'drv_w16b')
+  res_16m = exec_loaded_proc0(m_16m - 2, 'drv_w16a')
+  failures = failures + check(res_16a = 42, 'W16a standalone O2 caller preserves captured slots and post-call write (42, got ' || res_16a || ')')
+  failures = failures + check(res_16b = 42, 'W16b backing owner survives ATTRLINK+UNLINK and counted-window LINK+UNLINK (42, got ' || res_16b || ')')
+  failures = failures + check(res_16m = 42, 'W16a cross-module splice_cells preserves captured slots and post-call write (42, got ' || res_16m || ')')
+
+  res_16d1 = exec_loaded_proc0(m_16d1, 'drv_w16d')
+  res_16d2 = exec_loaded_proc0(m_16d2, 'drv_w16d')
+  failures = failures + check(res_16d1 = 42 & res_16d2 = 42, 'W16d N=74 mixed propagation executes 42 at O1 and O2 (got ' || res_16d1 || '/' || res_16d2 || ')')
+
+  res_e1 = exec_loaded_proc0(m_16e1, 'drv_capone'); res_e2 = exec_loaded_proc0(m_16e1, 'drv_captwo')
+  res_e3 = exec_loaded_proc0(m_16e1, 'drv_revtwo'); res_e4 = exec_loaded_proc0(m_16e1, 'drv_revone')
+  res_e5 = exec_loaded_proc0(m_16e1, 'drv_wrapone'); res_e6 = exec_loaded_proc0(m_16e1, 'drv_wraptwo')
+  res_e7 = exec_loaded_proc0(m_16e1, 'drv_capnorm'); res_e8 = exec_loaded_proc0(m_16e1, 'drv_noncap')
+  failures = failures + check(res_e1 = 42 & res_e2 = 42 & res_e3 = 42 & res_e4 = 42 & res_e5 = 42 & res_e6 = 42 & res_e7 = 42 & res_e8 = 42, 'W16e O1 same-PC aliases (both names/orders), wrappers, normal capture, and non-capture execute 42')
+
+  res_e1 = exec_loaded_proc0(m_16e2, 'drv_capone'); res_e2 = exec_loaded_proc0(m_16e2, 'drv_captwo')
+  res_e3 = exec_loaded_proc0(m_16e2, 'drv_revtwo'); res_e4 = exec_loaded_proc0(m_16e2, 'drv_revone')
+  res_e5 = exec_loaded_proc0(m_16e2, 'drv_wrapone'); res_e6 = exec_loaded_proc0(m_16e2, 'drv_wraptwo')
+  res_e7 = exec_loaded_proc0(m_16e2, 'drv_capnorm'); res_e8 = exec_loaded_proc0(m_16e2, 'drv_noncap')
+  failures = failures + check(res_e1 = 42 & res_e2 = 42 & res_e3 = 42 & res_e4 = 42 & res_e5 = 42 & res_e6 = 42 & res_e7 = 42 & res_e8 = 42, 'W16e O2 same-PC aliases (both names/orders), wrappers, normal capture, and non-capture execute 42')
   return failures

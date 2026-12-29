@@ -13,7 +13,8 @@ extern "C" {
 #ifndef CREXX_RXVM_JIT_CALL_FORM_DEFINED
 #define CREXX_RXVM_JIT_CALL_FORM_DEFINED 1
 enum {
-    RXVM_JIT_REFERENCE_DIRTY = 1u
+    RXVM_JIT_REFERENCE_DIRTY = 1u,
+    RXVM_JIT_HEAP_HANDLE_DIRTY = 4u
 };
 typedef enum rxvm_jit_general_call_form {
     RXVM_JIT_FIXED_CALL = 0,
@@ -202,6 +203,11 @@ typedef enum rxvm_auto_alu {
     AUTO_ALU_XOR,
     AUTO_ALU_SHL,
     AUTO_ALU_SHR,
+    AUTO_ALU_USHR,
+    AUTO_ALU_SEXT,
+    AUTO_ALU_ADDW,
+    AUTO_ALU_SUBW,
+    AUTO_ALU_MULW,
     AUTO_ALU_LAND,
     AUTO_ALU_LOR
 } rxvm_auto_alu;
@@ -780,6 +786,9 @@ rxvm_jit_auto_state *rxvm_jit_auto_create_ex(struct rxvm_context *ctx,
                                              int aot_only);
 void rxvm_jit_auto_set_host_env(rxvm_jit_auto_state *st, void *host_env,
                                 volatile sig_atomic_t *pending);
+void rxvm_jit_auto_scan_active_frames(void *raw_st,
+                                      void (*visit_frame)(struct stack_frame *frame, void *userdata),
+                                      void *userdata);
 void rxvm_jit_auto_set_aot_only(rxvm_jit_auto_state *st, int aot_only);
 void rxvm_jit_auto_get_bind_stats(const rxvm_jit_auto_state *st,
                                   uint64_t *out_aot_procs,

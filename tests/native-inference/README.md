@@ -42,7 +42,7 @@ a time. Concurrent owners inside a test remain required correctness coverage.
 The accepted Release timing workloads and measured thresholds are unchanged;
 their unused hang guards also widen, without replaying the accepted panels.
 
-`qualification_run.py` creates a fresh retained directory under the build's
+`qualification_run.crexx` creates a fresh directory under the build's
 `lib/plugins/llama/tests/qualification/`, records exact commands and inherits
 the runner's sanitizer options. Package targets prepare installation prerequisites
 and install into their scratch directory. The original tests retain assertions,
@@ -66,11 +66,13 @@ with private ordered outputs, retained-memory and co-resident model checks.
 `--memory-direct`/`--memory-provider` modes and `generation_memory.crexx` compare
 one/four-context process peaks without loading duplicate reference weights.
 
-Use `generation_toolchain.py BUILD SOURCE MODELS FRESH_OUTPUT cpu,required-gpu`
-for the minimum 16 opt/noopt/both-VM executions. `--closeout` instead runs 24
+For direct checks, run `bash scripts/crexx-qa.sh tests/native-inference/qualification_run.crexx`
+from the repository root with the arguments below. Use
+`--consumer generation BUILD SOURCE MODELS FRESH_OUTPUT cpu,required-gpu`
+for the minimum 16 opt/noopt/both-VM executions. `generation-closeout` runs 24
 executions of the expanded low-level acceptance and installed-source persistent/
 shared-generation examples. Use
-`generation_package_consumer.py PREFIX SOURCE MODELS FRESH_OUTPUT cpu,required-gpu`
+`--consumer package-generation PREFIX SOURCE MODELS FRESH_OUTPUT cpu,required-gpu`
 for installed dynamic and relocated native delivery. The examples take hardware
 mode, local GGUF path and SHA256; they construct all owners in their own worker.
 Build the explicit optional provider targets before the scratch install.
@@ -85,9 +87,10 @@ implied. See [STEP-05](../../docs/planning/native-inference-step-05.md) and its
 `typed_configuration.crexx` and `typed_embeddings.crexx` exercise the public C
 typed interface. Runnable persistent and shared-worker consumers live in
 `lib/plugins/llama/examples` and are installed with the provider. Use
-`typed_toolchain.py BUILD SOURCE MODELS FRESH_OUTPUT cpu,required-gpu` for the
+`--consumer typed BUILD SOURCE MODELS FRESH_OUTPUT cpu,required-gpu` with the
+same qualification driver for the
 explicit normal four-tool/optimization/VM matrix. Use
-`typed_package_consumer.py PREFIX SOURCE MODELS FRESH_OUTPUT cpu,required-gpu`
+`--consumer package-typed PREFIX SOURCE MODELS FRESH_OUTPUT cpu,required-gpu`
 for both installed optimization modes and relocated native consumers. Select
 hardware modes actually available on the host. Build the explicit optional
 `llama_provider_runtime_package` and `crexx-provider-package` targets before

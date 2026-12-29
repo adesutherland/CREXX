@@ -1,3 +1,4 @@
+options levelg
 ##CFLAG nosrcmap
 
 /* A small end-to-end RexxScript block example. */

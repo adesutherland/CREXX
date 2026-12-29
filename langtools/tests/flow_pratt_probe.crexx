@@ -1,0 +1,27 @@
+options levelb
+import levell_calculator
+import lllanguage
+import llast
+import llflow
+language = levell_calculator..language()
+request = .lllanguage..request(language,'1 + 2 * -3' as .binary)
+if request.parse() <> 0 then exit 1
+tree = request.ast()
+graph = levell_calculator..execution(reference tree)
+result = graph.definiteassignment('host')
+if result.error() <> '' then exit 2
+if result.count() <> 0 then exit 3
+if result.before(tree.root()).assigned('host') <> 1 then exit 4
+spellings = ''; point = graph.start()
+do while point > 0
+  node = graph.node(point)
+  if node.kind() = 'Number' then spellings = spellings || node.text('spelling')
+  edge = graph.firstedge(point)
+  if edge = 0 then leave
+  point = graph.destination(edge)
+end
+if spellings <> '123' then exit 5
+draft = .levell_calculator..review(reference tree)
+call draft.setmessage(tree.root(),'checked')
+review = draft.finish()
+say tree.root().kind() review.at(tree.root()).getmessage()

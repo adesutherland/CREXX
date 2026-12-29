@@ -32,7 +32,7 @@
  *
  * @docType runtime-module
  */
-options levelg
+options levelb
 
 namespace rxfnsg expose packedfloat packedint
 import rxfnsb
@@ -96,6 +96,11 @@ packedfloat: class
    */
   get: method = .float
     arg index = .int
+    max_index = 0
+    assembler blen max_index,_data
+    assembler ishr max_index,max_index,3
+    assembler dec max_index
+    assembler ichkrng index,0,max_index
     return <packed..float>(index) _data
 
   /**
@@ -107,6 +112,11 @@ packedfloat: class
    */
   set: method = .void
     arg index = .int, value = .float
+    max_index = 0
+    assembler blen max_index,_data
+    assembler ishr max_index,max_index,3
+    assembler dec max_index
+    assembler ichkrng index,0,max_index
     <packed..float>(index) _data = value
     return
 
@@ -194,6 +204,11 @@ packedint: class
    */
   get: method = .int
     arg index = .int
+    max_index = 0
+    assembler blen max_index,_data
+    assembler ishr max_index,max_index,3
+    assembler dec max_index
+    assembler ichkrng index,0,max_index
     return <packed..int>(index) _data
 
   /**
@@ -205,6 +220,11 @@ packedint: class
    */
   set: method = .void
     arg index = .int, value = .int
+    max_index = 0
+    assembler blen max_index,_data
+    assembler ishr max_index,max_index,3
+    assembler dec max_index
+    assembler ichkrng index,0,max_index
     <packed..int>(index) _data = value
     return
 

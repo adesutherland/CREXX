@@ -1,0 +1,216 @@
+/* Compare the two standalone Classic frontends, including typed providers. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+write_file: procedure
+  arg path = .string, text = .string
+  call require qa_common..write_text_file(path, text) = 0, path
+  return
+
+directory: procedure = .string expose root
+  arg name = .string
+  path = root || '/' || name
+  call require qa_common..mkdir_p(path) = 0, path
+  return path
+
+tool: procedure = .string expose bin ext
+  arg name = .string
+  path = bin || '/' || name
+  if name == 'rxc' | name == 'rxc-c' then do
+    if rxfs..isfile(path || '-legacy' || ext) = 1 then return path || '-legacy' || ext
+  end
+  return path || ext
+
+run: procedure = .string expose commands
+  arg dir = .string, name = .string, args = .string[], expected = 0
+  commands = commands + 1
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(tool(name), args, out, err, dir)
+  detail = name || ' rc=' || status || ' in ' || dir || '0a'x || out || err
+  call require status = expected, detail
+  if expected <> 0 then return out || err
+  call require err == '', detail
+  return changestr('0d0a'x, out, '0a'x)
+
+compile: procedure = .string[] expose fixtures
+  arg path = .string, name = .string, flags = .string[]
+  dirs = .string[]; drivers = 'rxc rxc-c'; i = .int; args = .string[]
+  do i = 1 to 2
+    dirs[i] = directory(path || '/' || word(drivers,i))
+    args = flags
+    call arrayappend args, '-o'
+    call arrayappend args, dirs[i] || '/program'
+    call arrayappend args, fixtures || '/' || name || '.rexx'
+    call run dirs[i], word(drivers,i), args
+  end
+  /* Share the remaining commands only when both assembly files are identical. */
+  left_image = readbinary(dirs[1] || '/program.rxas') as .string
+  right_image = readbinary(dirs[2] || '/program.rxas') as .string
+  call require left_image \== '' & right_image \== '', 'missing assembly ' || name
+  if left_image == right_image then do
+    same = .string[]; same[1] = dirs[1]
+    return same
+  end
+  return dirs
+
+execute: procedure = .string expose bin
+  arg dir = .string, mode = .string, provider = '', helper = ''
+  args = .string[]
+  if mode == 'noopt' then args[1] = '-n'
+  call arrayappend args, dir || '/program.rxas'
+  call run dir, 'rxas', args
+  link = .string[]; link[1] = '-o'; link[2] = dir || '/linked.rxbin'; link[3] = dir || '/program.rxbin'
+  if provider \== '' then call arrayappend link, provider || '/alias.rxbin'
+  if helper \== '' then call arrayappend link, helper
+  call arrayappend link, bin || '/library.rxbin'
+  call arrayappend link, bin || '/classlib.rxbin'
+  call arrayappend link, bin || '/rxfnsc.rxbin'
+  call run dir, 'rxlink', link
+  vm = .string[]; vm[1] = link[2]
+  return run(dir, 'rxvm', vm)
+
+provider: procedure expose bin
+  arg dir = .string, text = .string
+  call write_file dir || '/alias.crexx', text
+  args = .string[]; args[1] = '-i'; args[2] = bin; args[3] = '-o'; args[4] = dir || '/alias'; args[5] = dir || '/alias.crexx'
+  call run dir, 'rxc', args
+  assemble = .string[]; assemble[1] = dir || '/alias.rxas'
+  call run dir, 'rxas', assemble
+  return
+
+compare_lanes: procedure expose bin providers g_providers threaded
+  arg name = .string, mode = .string, expected = ''
+  flags = .string[]
+  if mode == 'noopt' then flags[1] = '-n'
+  call arrayappend flags, '-i'
+  call arrayappend flags, bin
+  dir = ''
+  if name == 'typed' | name == 'typed_g' then do
+    dir = providers
+    if name == 'typed_g' then dir = g_providers
+    call arrayappend flags, '--import'
+    call arrayappend flags, 'levelc_call_alias'
+    call arrayappend flags, '-s'
+    call arrayappend flags, dir
+  end
+  lanes = compile(mode || '/' || name, name, flags)
+  outputs = .string[]; vm = .string[]; i = .int; other = ''
+  do i = 1 to lanes[0]
+    outputs[i] = execute(lanes[i], mode, dir)
+    if threaded = 1 & i = lanes[0] then do
+      vm[1] = lanes[i] || '/linked.rxbin'
+      other = run(lanes[i], 'rxtvm', vm)
+      call require other == outputs[i], name || ' VM mismatch ' || other
+    end
+    if expected \== '' then call require outputs[i] == expected, name || ' unexpected output ' || outputs[i]
+    call require outputs[i] == outputs[1], name || ' frontend mismatch ' || outputs[i]
+  end
+  return
+
+policy: procedure expose bin nl
+  arg alias = .string
+  dir = directory('RXAS providers É')
+  helper = dir || '/extrahelper.rxas'
+  text = '.globals=0' || nl || 'helper() .locals=0 .expose=extrahelper.helper' || nl || ,
+    ' .meta "extrahelper.helper"="b" ".string" helper() ""' || nl || ' ret "RXAS-PROVIDER"' || nl
+  call write_file helper, text
+  text = changestr('import rexxvalue', alias, 'import rexxvalue' || nl || 'import extrahelper')
+  call write_file dir || '/alias.crexx', changestr("'ALIAS-RESULT'", text, 'helper()')
+  flags = .string[]; flags[1] = '--no-exe-import'; flags[2] = '--import-rxas'; flags[3] = '-x'
+  flags[4] = '-i'; flags[5] = bin; flags[6] = '-i'; flags[7] = dir; flags[8] = '-s'; flags[9] = dir
+  args = flags
+  args[10] = '-o'; args[11] = dir || '/alias'; args[12] = dir || '/alias.crexx'
+  call run dir, 'rxc', args
+  flags[10] = '--import'; flags[11] = 'levelc_call_alias'
+  lanes = compile('rxas-policy', 'typed_g', flags)
+  assemble = .string[]; assemble[1] = helper
+  call run dir, 'rxas', assemble
+  assemble[1] = dir || '/alias.rxas'
+  call run dir, 'rxas', assemble
+  i = .int; output = ''
+  do i = 1 to lanes[0]
+    output = execute(lanes[i], 'opt', dir, dir || '/extrahelper.rxbin')
+    call require output == 'RXAS-PROVIDER' || nl, output
+  end
+  return
+
+exercise: procedure expose bin fixtures providers g_providers src threaded nl
+  nl = '0a'x
+  threaded = rxfs..isfile(tool('rxtvm'))
+  if qa_common..base_name(qa_common..read_symlink(tool('rxvm'))) == qa_common..base_name(tool('rxtvm')) then threaded = 0
+  fixtures = directory('sources É')
+  providers = directory('providers É')
+  g_providers = directory('G providers É')
+  alias = qa_common..read_text_file(src || '/levelc_call_alias_provider.crexx')
+  g_alias = changestr('options levelb', alias, 'options levelg')
+  call provider providers, alias
+  call provider g_providers, g_alias
+  text = 'options levelc' || nl || 'x=1' || nl || "s.='base'" || nl || "s.x='v'" || nl || "say c2x('a" || '00'x || "b') || ':' || s.x" || nl
+  call write_file fixtures || '/exact.rexx', text
+  text = 'options levelc' || nl || 'call typedentry' || nl || 'say result' || nl
+  call write_file fixtures || '/typed.rexx', text
+  call write_file fixtures || '/typed_g.rexx', text
+  i = .int; name = ''; mode = ''
+  do i = 1 to 2
+    name = '/' || word('levelc_procedure_unicode.rexx levelc_expression_precedence.rexx',i)
+    call require qa_common..copy_file_excl(src || name, fixtures || name) = 0, name
+  end
+  do i = 1 to 2
+    mode = word('opt noopt',i)
+    call compare_lanes 'exact', mode, '610062:v' || nl
+    call compare_lanes 'typed', mode, 'ALIAS-RESULT' || nl
+    call compare_lanes 'typed_g', mode, 'ALIAS-RESULT' || nl
+    call compare_lanes 'levelc_procedure_unicode', mode, 'unicode=after' || nl
+    call compare_lanes 'levelc_expression_precedence', mode
+  end
+  call policy g_alias
+  bad = fixtures || '/bad.rexx'
+  args = .string[]; args[1] = '--diagnostics'; args[2] = 'raw'; args[3] = '-i'; args[4] = bin; args[5] = bad
+  scripts = .string[]; scripts[1] = 'if 1 then'; scripts[2] = "interpret 'say 1'"
+  first = ''; second = ''
+  do i = 1 to 2
+    call write_file bad, 'options levelc' || nl || scripts[i] || nl
+    first = run(directory('rxc'), 'rxc', args, 2)
+    second = run(directory('rxc-c'), 'rxc-c', args, 2)
+    call require first == second, 'diagnostics differ ' || first || second
+  end
+  return
+
+main: procedure = .int expose bin ext root src commands
+  arg argv = .string[]
+  bin = ''; src = ''; work = ''
+  i = .int; path = ''
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    path = qa_common..norm_path(rxfs..abspath(argv[i+1]))
+    select
+      when argv[i] == '--bindir' then bin = path
+      when argv[i] == '--source' then src = path || '/compiler/tests/rexx_src'
+      when argv[i] == '--work' then work = path
+      otherwise return 2
+    end
+  end
+  if bin == '' | src == '' | work == '' then return 2
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  if qa_common..mkdir_p(work) <> 0 then return 1
+  root = work || '/parity-' || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  commands = 0
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(work, root) <> 0 then return 1
+  if result = 0 then say 'Classic standalone parity passes,' commands 'tool commands'
+  return result

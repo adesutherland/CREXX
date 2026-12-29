@@ -401,7 +401,7 @@ relocation: class
     head = 4294967295; previous = 4294967295
     do while id <> 4294967295
       _work = _work+1; tag = p.kind(_pool,id); body = p.payload(_pool,id)
-      if tag < 7 | tag > 22 then do; _error = 'Invalid metadata chain'; return head; end
+      if tag < 7 | tag > 23 then do; _error = 'Invalid metadata chain'; return head; end
       if <at..u32>(0) body <> previous then do; _error = 'Invalid previous metadata link'; return head; end
       previous = id; nextid = <at..u32>(4) body
       keep = 1
@@ -737,6 +737,7 @@ selection: class
     select kind
       when -1 then phase=1  /* ordinary procedure import */
       when 14 then phase=2  /* implemented interface's defining module */
+      when 23 then phase=2  /* extended class/interface's defining module */
       when -4 then phase=3  /* factory's interface and its implementors */
       when 13 then phase=4  /* defined interface's implementors */
       when -3 then phase=5  /* dynamic method's potential providers */
@@ -848,7 +849,7 @@ selection: class
           end
         end
         else do
-          if kind<7 | kind>22 then return fail('invalid metadata in module' _name[m])
+          if kind<7 | kind>23 then return fail('invalid metadata in module' _name[m])
           if (<at..u32>(0) data)<>previous then return fail('invalid metadata previous link in module' _name[m])
           call read_meta(m,kind,pools,pool,data)
           previous=id
@@ -875,7 +876,7 @@ selection: class
   read_meta: method = .void
     arg m=.int, kind=.int, expose pools=.llrxbin..pools, pool=.int, data=.binary
     row=.int; symbol=.string
-    if kind<>7 & kind<>13 & kind<>14 & kind<>15 & kind<>20 & kind<>21 then return
+    if kind<>7 & kind<>11 & kind<>13 & kind<>14 & kind<>15 & kind<>20 & kind<>21 & kind<>23 then return
     symbol=llrxgraph..semantic_string(pools,pool,<at..u32>(16) data)
     row=fact(kind,m,symbol)
     select kind
@@ -887,10 +888,16 @@ selection: class
         call remember('L' || m || ':' || select_symbol(symbol),row)
         call method_provider(m,symbol)
       end
+      when 11 then call group('D' || symbol,m)
       when 13 then do
         call group('D' || symbol,m); call group('C' || symbol,m)
       end
       when 14 then do
+        _detail[row]=llrxgraph..semantic_string(pools,pool,<at..u32>(20) data)
+        call group('I' || _detail[row],m)
+        call group('C' || _detail[row],m)
+      end
+      when 23 then do
         _detail[row]=llrxgraph..semantic_string(pools,pool,<at..u32>(20) data)
         call group('I' || _detail[row],m)
         call group('C' || _detail[row],m)
@@ -1098,8 +1105,16 @@ selection: class
             if old>0 then return fail('Duplicate exported symbol' symbol 'in' _name[_owner[old]] 'and' _name[m])
           end
           when 7 then call remember('F' || select_symbol(symbol),row)
-          when 14 then call remember('A' || length(symbol) || ':' || symbol || _detail[row],1)
+          when 14 then do
+            call remember('A' || length(symbol) || ':' || symbol || _detail[row],1)
+            call group('H:' || symbol,row)
+          end
           when 15 then call group('B' || symbol,row)
+          when 23 then do
+            call remember('A' || length(symbol) || ':' || symbol || _detail[row],1)
+            call group('H:' || symbol,row)
+            call group('Z:' || symbol,row)
+          end
           otherwise nop
         end
       end
@@ -1139,7 +1154,47 @@ selection: class
     if left(ar,1)\=='.' | left(br,1)\=='.' then return 0
     ar=changestr('..',substr(ar,2),'.'); br=changestr('..',substr(br,2),'.')
     if ar==br then return 1
-    return property('A' || length(br) || ':' || br || ar)>0
+    if property('A' || length(br) || ':' || br || ar)>0 then return 1
+    return is_subtype(br,ar)
+
+  is_subtype: method = .int
+    arg sub_name=.string, sup_name=.string
+    q=.string[]; qh=.int; qt=.int; cur=.string; id=.int; node=.int; row=.int; nxt=.string
+    qh=1; qt=1; q[1]=sub_name
+    do while qh<=qt & qt<=_rows+1
+      cur=q[qh]; qh=qh+1
+      id=_index.locate('H:' || cur,0); node=_index.first(id)
+      do while node>0
+        _visits=_visits+1; row=_index.item(node); node=_index.following(node)
+        nxt=_detail[row]
+        if nxt==sup_name then return 1
+        if remember('U:' || length(sub_name) || ':' || sub_name || nxt,1)=0 then do
+          qt=qt+1; q[qt]=nxt
+        end
+      end
+    end
+    return 0
+
+  find_inherited_method: method = .int
+    arg owner=.string, member=.string
+    q=.string[]; qh=.int; qt=.int; cur=.string; func=.int; id=.int; node=.int; row=.int; nxt=.string
+    func=property('F' || select_symbol(owner || '.' || member))
+    if func>0 then return func
+    qh=1; qt=1; q[1]=owner
+    do while qh<=qt & qt<=_rows+1
+      cur=q[qh]; qh=qh+1
+      id=_index.locate('Z:' || cur,0); node=_index.first(id)
+      do while node>0
+        _visits=_visits+1; row=_index.item(node); node=_index.following(node)
+        nxt=_detail[row]
+        func=property('F' || select_symbol(nxt || '.' || member))
+        if func>0 then return func
+        if qt<=_rows then do
+          qt=qt+1; q[qt]=nxt
+        end
+      end
+    end
+    return 0
 
   implements_contract: method = .int
     arg owner=.string, iface=.string
@@ -1151,8 +1206,8 @@ selection: class
       _visits=_visits+1; row=_index.item(node); node=_index.following(node)
       member=_member[row]; kind=_detail[row]
       if left(kind,6)=='method' then do
-        func=property('F' || select_symbol(owner || '.' || member))
-        if func=0 & pos('final',kind)>0 then func=property('F' || select_symbol(iface || '.' || member))
+        func=find_inherited_method(owner,member)
+        if func=0 & pos('final',kind)>0 then func=find_inherited_method(iface,member)
         if \matches(func,_result[row],_args[row]) then return fail('class' owner 'does not satisfy interface member' iface || '.' || member 'signature')
       end
       else if kind=='factory' then do
@@ -1166,6 +1221,11 @@ selection: class
         end
         if \ok then return fail('class' owner 'does not satisfy interface factory' iface || '.' || member 'signature')
       end
+    end
+    id=_index.locate('Z:' || iface,0); node=_index.first(id)
+    do while node>0
+      _visits=_visits+1; row=_index.item(node); node=_index.following(node)
+      if \implements_contract(owner,_detail[row]) then return 0
     end
     return 1
 

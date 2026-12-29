@@ -1086,7 +1086,19 @@ static int path_exists(const char *path, rx_stat_t *st) {
     rx_stat_t local_st;
 
     if (!st) st = &local_st;
-    return path && RX_STAT(path, st) == 0;
+    if (!path || RX_STAT(path, st) != 0) return 0;
+#ifdef _WIN32
+    /* Windows normalizes a final "/." before stat. ADDRESS uses that
+     * traversal to distinguish a child directory from a regular file. */
+    if (!is_directory_stat(st)) {
+        size_t n = strlen(path);
+        if (n >= 2 && path[n-1] == '.' && (path[n-2] == '/' || path[n-2] == '\\')) {
+            errno = ENOTDIR;
+            return 0;
+        }
+    }
+#endif
+    return 1;
 }
 
 static int is_directory_stat(const rx_stat_t *st) {

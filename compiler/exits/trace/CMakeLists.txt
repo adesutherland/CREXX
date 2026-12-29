@@ -126,10 +126,17 @@ function(crexx_add_trace_capture_test TARGET_NAME SOURCE_FILE)
 
         set(_extra_rxbins)
         set(_extra_outputs)
+        # Keep the two helper images out of one another's import path.
+        set(_extra_imports)
+        if(TRACE_CAPTURE_EXTRA_SOURCE_FILES)
+            set(_extra_dir "${CMAKE_CURRENT_BINARY_DIR}/${_base}_imports")
+            file(MAKE_DIRECTORY "${_extra_dir}")
+            set(_extra_imports -i "${_extra_dir}")
+        endif()
         foreach(_extra_source IN LISTS TRACE_CAPTURE_EXTRA_SOURCE_FILES)
             get_filename_component(_extra_name ${_extra_source} NAME_WE)
-            set(_extra_base ${TARGET_NAME}_${_extra_name}_${_mode})
-            set(_extra_output ${CMAKE_CURRENT_BINARY_DIR}/${_extra_base}.rxbin)
+            set(_extra_base "${_extra_dir}/${_extra_name}")
+            set(_extra_output "${_extra_base}.rxbin")
             crexx_add_tool_command(
                     OUTPUT ${_extra_output}
                     COMMAND ${CMAKE_COMMAND} -E env RXCP_DISABLE_EXIT=1 $<TARGET_FILE:rxc> -x -i ${CMAKE_BINARY_DIR}/bin ${_rxc_flags} -o ${_extra_base} ${CMAKE_CURRENT_SOURCE_DIR}/${_extra_source}
@@ -146,7 +153,7 @@ function(crexx_add_trace_capture_test TARGET_NAME SOURCE_FILE)
         set(_output ${CMAKE_CURRENT_BINARY_DIR}/${_base}.rxbin)
         crexx_add_tool_command(
                 OUTPUT ${_output}
-                COMMAND ${CMAKE_COMMAND} -E env RXCP_EXIT_MODULE=rxcexits $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin ${_rxc_flags} -o ${_base} ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}
+                COMMAND ${CMAKE_COMMAND} -E env RXCP_EXIT_MODULE=rxcexits $<TARGET_FILE:rxc> ${_extra_imports} -i ${CMAKE_BINARY_DIR}/bin ${_rxc_flags} -o ${_base} ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}
                 COMMAND $<TARGET_FILE:rxas> ${_rxas_flags} -o ${_base} ${_base}
                 DEPENDS rxc rxas ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin ${TRACE_RUNTIME_DEPENDS} ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE} ${TRACE_CAPTURE_EXTRA_DEPENDS} ${_extra_outputs}
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -320,13 +327,13 @@ endfunction()
 crexx_add_trace_compile_fail_test(
         test_trace_unknown_option_diagnostic
         test_trace_unknown_option.crexx
-        "TRACE option is not known\\., \"potato\""
+        "TRACE at line 4, column 9 .*#TRACE_UNKNOWN_OPTION: unknown TRACE option potato"
 )
 
 crexx_add_trace_compile_fail_test(
         test_trace_bad_abbreviation_diagnostic
         test_trace_bad_abbreviation.crexx
-        "TRACE option is not known\\., \"ras\""
+        "TRACE at line 4, column 9 .*#TRACE_UNKNOWN_OPTION: unknown TRACE option ras"
 )
 
 crexx_finalize_directory_qa_tiers()

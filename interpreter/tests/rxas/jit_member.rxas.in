@@ -1,0 +1,14 @@
+.globals=0
+sp_fn{idx}() .locals=6 .expose=sp.fn{idx}
+    load r1, 0
+    load r2, 1
+L{idx}:
+    bgt D{idx}, r2, 4
+    load r4, "shared_const_payload_{idx}"
+    strlen r3, r4
+    iadd r1, r1, r3
+    iadd r1, r1, a1
+    inc r2
+    br L{idx}
+D{idx}:
+    ret r1

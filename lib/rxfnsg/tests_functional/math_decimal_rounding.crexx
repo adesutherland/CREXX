@@ -1,0 +1,31 @@
+/* Offline RCC-5C oracle. Keep the bc-generated decimal digits as text to
+ * avoid using the decimal library under test for rounding or formatting. */
+options levelb
+import rxfnsb
+
+round_constant: procedure = .string
+  arg source = .string, precision = .int
+  /* Both constants have a single nonzero digit before the decimal point.
+   * Round half up, carrying through any run of nines at the cut. */
+  end_digit = precision + 1
+  text = left(source, end_digit)
+  if substr(source, end_digit + 1, 1) as .int < 5 then return text
+  i = .int; digit = ''
+  do i = end_digit to 1 by -1
+    digit = substr(text, i, 1)
+    if digit == '.' then iterate
+    if digit \== '9' then return overlay((digit as .int + 1) as .string, text, i)
+    text = overlay('0', text, i)
+  end
+  return '1' || text
+
+main: procedure = .int
+  pi = '3.1415926535897932384626433832795028841971693993751058209749445923078164062862089986280348253421170679821480865132823066470938446095505822317253594081284811174502841027019385211055596446229489549303819644288109756659334460'
+  euler = '2.7182818284590452353602874713526624977572470936999595749669676277240766303535475945713821785251664274274663919320030599218174135966290435729003342952605956307381323286279434907632338298807531952510190115738341879307021540'
+  contexts = '9 10 18 19 32 33 64 65 96 97 128'
+  i = .int; precision = .int
+  do i = 1 to words(contexts)
+    precision = word(contexts, i) as .int
+    say 'digits=' || precision 'pi=' || round_constant(pi, precision) 'euler=' || round_constant(euler, precision)
+  end
+  return 0

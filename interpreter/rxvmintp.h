@@ -750,6 +750,24 @@ typedef struct rxvm_context {
     size_t forge_package_mod_begin[16]; /* direct loaded module range [begin, end), or 0/0 when external */
     size_t forge_package_mod_end[16];
     proc_runtime *snapshot_main_proc; /* direct main() pointer when loaded from closed-world snapshot */
+    /* Cold RFAM-R1 fiber, heap-root & checkpoint state at tail preserves hot offsets. */
+    struct rxvm_fiber_table *fibers;
+    stack_frame *c_entry_root_frame;
+    proc_runtime *checkpoint_proc;
+    char *checkpoint_symbol;
+    uint64_t checkpoint_generation;
+    void *active_jit_state;
+    void (*active_jit_scan_frames)(void *jit_state,
+                                   void (*visit_frame)(stack_frame *frame, void *userdata),
+                                   void *userdata);
+    uint32_t auto_subcall_depth;
+    unsigned char checkpoint_armed;
+    unsigned char checkpoint_active;
+    unsigned char heap_handles_ever_used;
+    int (*main_thread_executor)(void (*work)(void *), void *work_userdata,
+                                void *userdata);
+    void *main_thread_userdata;
+    unsigned char is_worker_context;
 #ifdef CREXX_VM_PROFILING
     /* Keep optional build-local fields last so existing field offsets stay stable. */
     char profile_mode;
@@ -898,9 +916,15 @@ size_t rxvm_signal_diagnostic_test_live_owners(void);
 /* Function to call a native RXPA (CREXX Plugin Architecture) function */
 void rxvm_callfunc_direct(void* function, int args, value** argv,
                           value* ret, value* signal);
+void rxvm_callfunc_direct_main_thread(void* function, int args, value** argv,
+                                      value* ret, value* signal);
 void rxvm_callfunc_legacy_direct(void* function, int args, value** argv,
                                  value* ret, value* signal);
+void rxvm_callfunc_legacy_direct_main_thread(void* function, int args, value** argv,
+                                             value* ret, value* signal);
 void rxvm_callfunc(void* function, int args, value** argv, value* ret, value* signal);
+void rxvm_callfunc_main_thread(void* function, int args, value** argv,
+                               value* ret, value* signal);
 void rxvm_callfunc_session(void* binding, int args, value** argv,
                            value* ret, value* signal);
 void rxvm_callfunc_capabilities(void* function, uint32_t capabilities,

@@ -1,4 +1,4 @@
-# Share the scanner's exact Unicode letter categories with Classic runtime
+# Pin Classic's existing letter categories independently of scanner generation for
 # validation. Case policy belongs to Level C and its B-implemented Classic
 # runtime; it does not change ordinary Level B/G or explicit Unicode casing.
 # Generated sources remain in the build tree; no Python dependency.
@@ -17,7 +17,7 @@ function(crexx_classic_u32_hex value output)
 endfunction()
 
 function(crexx_classic_unicode_source output)
-    set(input "${CMAKE_SOURCE_DIR}/third_party/re2c/include/unicode_categories.re")
+    set(input "${CMAKE_SOURCE_DIR}/lib/rxfnsc/classic-letter-categories.txt")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input}")
     file(STRINGS "${input}" categories)
     set(header "")

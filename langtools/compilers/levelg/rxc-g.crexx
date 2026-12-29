@@ -1,0 +1,18 @@
+/* cREXX License (MIT). Production Pure-Rexx Level G Compiler & Run CLI (rxc-g). */
+options levelb
+import rxfnsb
+import llgcompilecli
+import llgruncli
+
+main: procedure = .int
+  arg argv = .string[]
+  run_arguments = .string[]; run_index = .int
+  if argv[0] > 0 then do
+    if argv[1] == '--run' then do
+      do run_index = 2 to argv[0]
+        run_arguments[run_arguments[0] + 1] = argv[run_index]
+      end
+      return llgruncli..run(run_arguments,'rxc-g')
+    end
+  end
+  return llgcompilecli..run(argv,'rxc-g')

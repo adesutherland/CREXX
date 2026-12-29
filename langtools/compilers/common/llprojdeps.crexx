@@ -1,0 +1,448 @@
+/* cREXX License (MIT). Pure-Rexx driver dependency manifest and import report codecs.
+ * Shared across promoted compilers (100% options levelb, zero native plugins). */
+options levelb
+namespace llprojdeps expose sha256 sha256hex manifest report peek_source_namespace
+import rxfnsb
+import llir
+
+/** Compute the 32-byte FIPS 180-4 SHA-256 digest of an arbitrary binary payload. */
+sha256: procedure = .binary
+  arg bytes = .binary
+  constant mask32 = 4294967295
+  k = .binary; w = .binary; state = .binary; digest = .binary
+  a = .int; b = .int; c = .int; d = .int; e = .int; f = .int; g = .int; h = .int
+  block = .int; round = .int; j = .int; at = .int; value = .int; byte = .int
+  n = .int; padded = .int; x = .int; y = .int; s0 = .int; s1 = .int
+  choose = .int; majority = .int; t1 = .int; t2 = .int
+  k = '982f8a42 91443771 cffbc0b5 a5dbb5e9 5bc25639 f111f159 a4823f92 d55e1cab 98aa07d8 015b8312 be853124 c37d0c55 745dbe72 feb1de80 a706dc9b 74f19bc1 c1699be4 8647beef c69dc10f cca10c24 6f2ce92d aa84744a dca9b05c da88f976 52513e98 6dc631a8 c82703b0 c77f59bf f30be0c6 4791a7d5 5163ca06 67292914 850ab727 38211b2e fc6d2c4d 130d3853 54730a65 bb0a6a76 2ec9c281 852c7292 a1e8bfa2 4b661aa8 708b4bc2 a3516cc7 19e892d1 240699d6 85350ef4 70a06a10 16c1a419 086c371e 4c774827 b5bcb034 b30c1c39 4aaad84e 4fca9c5b f36f2e68 ee828f74 6f63a578 1478c884 0802c78c faffbe90 eb6c50a4 f7a3f9be f27871c6'x as .binary
+  state = '67e6096a 85ae67bb 72f36e3c 3af54fa5 7f520e51 8c68059b abd9831f 19cde05b'x as .binary
+  at = 256; assembler bresize w,at
+  n = <blen>(bytes); padded = (n + 72) <and> -64
+  do block = 0 to padded - 1 by 64
+    do round = 0 to 60 by 4
+      value = 0
+      do j = 0 to 3
+        at = block + round + j
+        select
+          when at < n then byte = <at..u8>(at) bytes
+          when at = n then byte = 128
+          when at >= padded - 8 then byte = ((n * 8) <shr> ((padded - 1 - at)*8)) <and> 255
+          otherwise byte = 0
+        end
+        value = (value <shl> 8) <or> byte
+      end
+      <at..u32>(round) w = value
+    end
+    do round = 64 to 252 by 4
+      x = <at..u32>(round - 60) w; y = <at..u32>(round - 8) w
+      s0 = ((x <shr> 7) <or> (x <shl> 25)) <xor> ((x <shr> 18) <or> (x <shl> 14)) <xor> (x <shr> 3)
+      s1 = ((y <shr> 17) <or> (y <shl> 15)) <xor> ((y <shr> 19) <or> (y <shl> 13)) <xor> (y <shr> 10)
+      <at..u32>(round) w = (<at..u32>(round - 64) w + (s0 <and> mask32) + <at..u32>(round - 28) w + (s1 <and> mask32)) <and> mask32
+    end
+    a = <at..u32>(0) state; b = <at..u32>(4) state; c = <at..u32>(8) state; d = <at..u32>(12) state
+    e = <at..u32>(16) state; f = <at..u32>(20) state; g = <at..u32>(24) state; h = <at..u32>(28) state
+    do round = 0 to 252 by 4
+      s1 = ((e <shr> 6) <or> (e <shl> 26)) <xor> ((e <shr> 11) <or> (e <shl> 21)) <xor> ((e <shr> 25) <or> (e <shl> 7))
+      choose = g <xor> (e <and> (f <xor> g))
+      t1 = (h + (s1 <and> mask32) + choose + <at..u32>(round) k + <at..u32>(round) w) <and> mask32
+      s0 = ((a <shr> 2) <or> (a <shl> 30)) <xor> ((a <shr> 13) <or> (a <shl> 19)) <xor> ((a <shr> 22) <or> (a <shl> 10))
+      majority = (a <and> b) <or> (c <and> (a <or> b))
+      t2 = ((s0 <and> mask32) + majority) <and> mask32
+      h = g; g = f; f = e; e = (d + t1) <and> mask32
+      d = c; c = b; b = a; a = (t1 + t2) <and> mask32
+    end
+    <at..u32>(0) state = (a + <at..u32>(0) state) <and> mask32
+    <at..u32>(4) state = (b + <at..u32>(4) state) <and> mask32
+    <at..u32>(8) state = (c + <at..u32>(8) state) <and> mask32
+    <at..u32>(12) state = (d + <at..u32>(12) state) <and> mask32
+    <at..u32>(16) state = (e + <at..u32>(16) state) <and> mask32
+    <at..u32>(20) state = (f + <at..u32>(20) state) <and> mask32
+    <at..u32>(24) state = (g + <at..u32>(24) state) <and> mask32
+    <at..u32>(28) state = (h + <at..u32>(28) state) <and> mask32
+  end
+  at = 32; assembler bresize digest,at
+  do j = 0 to 31
+    <at..u8>(j) digest = <at..u8>(j <xor> 3) state
+  end
+  return digest
+
+/** Return lowercase 64-character hexadecimal SHA-256 digest of bytes. */
+sha256hex: procedure = .string
+  arg bytes = .binary
+  return lower(bin2x(sha256(bytes)))
+
+/** Fast leading namespace extraction for dependency-manifest 'H' candidates. */
+peek_source_namespace: procedure = .string
+  arg expose raw = .binary
+  n = <blen>(raw)
+  if n < 10 then return ''
+  cap = n
+  if cap > 8192 then cap = 8192
+  text = ''
+  do
+    text = (<at..binary>(0,cap) raw) as .string
+  on signal unicode_error
+    return ''
+  end
+  do forever
+    cstart = pos('/*',text)
+    if cstart = 0 then leave
+    cend = pos('*/',text,cstart+2)
+    if cend = 0 then do; text = left(text,cstart-1); leave; end
+    text = left(text,cstart-1) || ' ' || substr(text,cend+2)
+  end
+  posline = 1; tlen = length(text); clauses = 0; nl = .int; line = .string
+  semi = .int; cl = .string; low = .string; w1 = .string
+  do while posline <= tlen & clauses < 8
+    nl = pos('0a'x,text,posline)
+    if nl = 0 then nl = tlen+1
+    line = substr(text,posline,nl-posline)
+    posline = nl+1
+    if right(line,1) == '0d'x then line = left(line,length(line)-1)
+    line = strip(translate(line,' ','09'x))
+    if line == '' | left(line,1) == '#' | left(line,2) == '--' | left(line,2) == '//' then iterate
+    do while line \== ''
+      semi = pos(';',line)
+      if semi > 0 then do; cl = strip(left(line,semi-1)); line = strip(substr(line,semi+1)); end
+      else do; cl = line; line = ''; end
+      if cl == '' then iterate
+      clauses = clauses+1
+      low = lower(cl); w1 = word(low,1)
+      if w1 == 'options' | w1 == 'import' then iterate
+      if w1 == 'namespace' then return word(low,2)
+      return ''
+    end
+  end
+  return ''
+
+/** Builder and verifier for crexx.project-dependencies/v1 binary manifests. */
+manifest: class
+  _buf = .binary
+  _used = .int
+  _modes = .binary
+  _mcount = .int
+  _expected = .binary
+  _checking = .int
+  _invalid = .int
+
+  *: factory
+    _used = 0; _mcount = 0; _checking = 0; _invalid = 0
+    return
+
+  from_existing: factory
+    arg raw = .binary, expected_candidates = .int
+    _used = 0; _mcount = 0; _checking = 1; _invalid = 0
+    magic = ('crexx.project-dependencies/v1' || '0a'x) as .binary
+    mlen = <blen>(magic)
+    if expected_candidates < 0 | <blen>(raw) <> mlen + 32 + expected_candidates then do
+      _invalid = 1; return
+    end
+    head = <at..binary>(0,mlen) raw
+    if head <> magic then do; _invalid = 1; return; end
+    _expected = <at..binary>(mlen,32) raw
+    if expected_candidates > 0 then _modes = <at..binary>(mlen+32,expected_candidates) raw
+    _mcount = expected_candidates
+    return
+
+  invalid: method = .int
+    return _invalid
+
+  recorded_mode: method = .string
+    arg idx = .int
+    if _invalid | idx < 1 | idx > _mcount then return ''
+    b = <at..u8>(idx-1) _modes
+    if b = 70 then return 'F'
+    if b = 72 then return 'H'
+    return ''
+
+  append_bytes: method = .void
+    arg chunk = .binary
+    clen = <blen>(chunk)
+    if clen = 0 then return
+    need = _used + clen
+    cap = <blen>(_buf)
+    if need > cap then do
+      if cap < 256 then cap = 256
+      do while cap < need
+        cap = cap * 2
+      end
+      assembler bresize _buf,cap
+    end
+    assembler bupdate _buf,_used,chunk
+    _used = need
+    return
+
+  hash_text: method = .void
+    arg text = .string
+    nul = '00'x as .binary
+    if text \== '' then call append_bytes(text as .binary)
+    call append_bytes(nul)
+    return
+
+  hash_roots: method = .void
+    arg list = .string
+    first = 1; last = .int; item = .string
+    do while first <= length(list)
+      last = pos(';',list,first)
+      if last = 0 then last = length(list)+1
+      item = substr(list,first,last-first)
+      first = last+1
+      if item \== '' then call hash_text(item)
+    end
+    call hash_text('')
+    return
+
+  begin: method = .void
+    arg optimise = .int, importrxas = .int, noexits = .int, levelcode = .int, autoload = .int, srcext = .string, location = .string, filename = .string, primarybytes = .binary, sourceroots = .string, importroots = .string, extraimports = .string
+    envs = .string[]
+    envs[1] = 'RXCP_DISABLE_EXIT'; envs[2] = 'RXCP_EXIT_MODULE'
+    envs[3] = 'CREXX_DIAGNOSTICS'; envs[4] = 'CREXX_DIAGNOSTIC_LOCALE'
+    envs[5] = 'CREXX_MESSAGE_PATH'; envs[6] = 'LC_ALL'
+    envs[7] = 'LC_MESSAGES'; envs[8] = 'LANG'
+    i = .int; val = .string; magic = .string; opts = .string
+    first = .int; last = .int; item = .string
+    do i = 1 to 8
+      val = getenv(envs[i])
+      call hash_text(envs[i])
+      if val \== '' then call hash_text('present')
+      else call hash_text('absent')
+      call hash_text(val)
+    end
+    magic = 'crexx.project-dependencies/v1' || '0a'x
+    call hash_text(magic)
+    opts = optimise || '/' || importrxas || '/' || noexits || '/' || levelcode || '/' || autoload
+    call hash_text(opts)
+    call hash_text(srcext)
+    call hash_text(location)
+    call hash_text(filename)
+    call append_bytes(sha256(primarybytes))
+    call hash_roots(sourceroots)
+    call hash_roots(importroots)
+    first = 1
+    do while first <= length(extraimports)
+      last = pos(';',extraimports,first)
+      if last = 0 then last = length(extraimports)+1
+      item = substr(extraimports,first,last-first)
+      first = last+1
+      if item \== '' then call hash_text(item)
+    end
+    call hash_text('')
+    return
+
+  add_candidate: method = .void
+    arg location = .string, name = .string, kind = .string, mode = .string, expose filebytes = .binary
+    mbyte = .binary
+    if _invalid then return
+    if mode \== 'F' & mode \== 'H' then do; _invalid = 1; return; end
+    if mode == 'H' & kind \== 'source' then do; _invalid = 1; return; end
+    if \_checking then do
+      _mcount = _mcount + 1
+      if <blen>(_modes) < _mcount then do
+        cap = <blen>(_modes) * 2
+        if cap < 64 then cap = 64
+        assembler bresize _modes,cap
+      end
+      if mode == 'F' then <at..u8>(_mcount-1) _modes = 70
+      else <at..u8>(_mcount-1) _modes = 72
+    end
+    call hash_text(location)
+    call hash_text(name)
+    mbyte = mode as .binary
+    call append_bytes(mbyte)
+    if mode == 'H' then call hash_text(peek_source_namespace(filebytes))
+    else call append_bytes(sha256(filebytes))
+    return
+
+  matches: method = .int
+    if _invalid | \_checking then return 0
+    payload = .binary
+    if _used > 0 then payload = <at..binary>(0,_used) _buf
+    return sha256(payload) = _expected
+
+  serialize: method = .llir..output
+    if _invalid then do
+      chunks = .binary[]; origins = .int[]
+      return .llir..output(chunks,origins,0,'LL_G_DEPS: invalid dependency manifest')
+    end
+    magic = ('crexx.project-dependencies/v1' || '0a'x) as .binary
+    payload = .binary
+    if _used > 0 then payload = <at..binary>(0,_used) _buf
+    digest = sha256(payload)
+    mlen = <blen>(magic)
+    total = mlen + 32 + _mcount
+    out = .binary; off0 = 0; off2 = mlen + 32
+    assembler bresize out,total
+    assembler bupdate out,off0,magic
+    assembler bupdate out,mlen,digest
+    if _mcount > 0 then do
+      modeslice = <at..binary>(0,_mcount) _modes
+      assembler bupdate out,off2,modeslice
+    end
+    chunks = .binary[]; origins = .int[]
+    chunks[1] = out; origins[1] = 0
+    return .llir..output(chunks,origins,total,'')
+
+/** JSON writer for crexx.import-resolution-report/v1 (--import-resolution-report). */
+report: class
+  _tool = .string
+  _version = .string
+  _primary = .string
+  _srcroots = .string[]
+  _binroots = .string[]
+  _importrxas = .int
+  _exedir = .string
+  _estage = .string[]
+  _emod = .string[]
+  _epath = .string[]
+  _ekind = .string[]
+  _erootk = .string[]
+  _erooti = .int[]
+  _esha = .string[]
+  _edstatus = .string[]
+  _edecision = .string[]
+  _ereason = .string[]
+  _sstage = .string[]
+  _smod = .string[]
+  _spath = .string[]
+  _skind = .string[]
+  _srootk = .string[]
+  _srooti = .int[]
+  _ssha = .string[]
+  _sdstatus = .string[]
+
+  *: factory
+    arg toolname = 'rxc-g', toolversion = 'Release 1', primaryname = 'unknown', importrxas = 0, exe_included = 0
+    _tool = toolname; _version = toolversion
+    _primary = '@primary-source/0/' || primaryname
+    _importrxas = importrxas
+    if exe_included then _exedir = 'included'
+    else _exedir = 'excluded'
+    _srcroots[1] = '@primary-source/0'
+    return
+
+  add_source_root: method = .void
+    arg logical = .string
+    _srcroots[_srcroots[0]+1] = logical
+    return
+
+  add_binary_root: method = .void
+    arg logical = .string
+    _binroots[_binroots[0]+1] = logical
+    return
+
+  add_candidate: method = .void
+    arg stage = .string, modname = .string, lpath = .string, kind = .string, rootkind = .string, rootidx = .int, shahex = .string, dstatus = .string, selected = .int, reason = .string
+    e = _estage[0]+1
+    _estage[e] = stage; _emod[e] = modname; _epath[e] = lpath
+    _ekind[e] = kind; _erootk[e] = rootkind; _erooti[e] = rootidx
+    _esha[e] = shahex; _edstatus[e] = dstatus
+    if selected then _edecision[e] = 'selected'
+    else _edecision[e] = 'skipped'
+    _ereason[e] = reason
+    if selected then do
+      s = _sstage[0]+1
+      _sstage[s] = stage; _smod[s] = modname; _spath[s] = lpath
+      _skind[s] = kind; _srootk[s] = rootkind; _srooti[s] = rootidx
+      _ssha[s] = shahex; _sdstatus[s] = dstatus
+    end
+    return
+
+  jstr: method = .string
+    arg s = .string
+    out = '"'; i = .int; ch = .string; b = .int
+    bytes = s as .binary
+    do i = 0 to <blen>(bytes)-1
+      b = <at..u8>(i) bytes
+      select
+        when b = 34 then out = out || '\"'
+        when b = 92 then out = out || '\\'
+        when b = 8 then out = out || '\b'
+        when b = 12 then out = out || '\f'
+        when b = 10 then out = out || '\n'
+        when b = 13 then out = out || '\r'
+        when b = 9 then out = out || '\t'
+        when b < 32 then out = out || '\u00' || lower(d2x(b,2))
+        otherwise do
+          ch = (<at..binary>(i,1) bytes) as .string
+          out = out || ch
+        end
+      end
+    end
+    return out || '"'
+
+  jlist: method = .string
+    arg expose items = .string[]
+    out = '['; i = .int
+    do i = 1 to items[0]
+      if i > 1 then out = out || ', '
+      out = out || jstr(items[i])
+    end
+    return out || ']'
+
+  render: method = .llir..output
+    w = .llir..writer(67108864)
+    i = .int; comma = .string; shaval = .string; boolstr = .string
+    call w.line('{')
+    call w.line('  "schema_version": "crexx.import-resolution-report/v1",')
+    call w.line('  "status": "observed",')
+    call w.line('  "tool": {')
+    call w.line('    "name": ' || jstr(_tool) || ',')
+    call w.line('    "version": ' || jstr(_version))
+    call w.line('  },')
+    call w.line('  "primary_source": ' || jstr(_primary) || ',')
+    call w.line('  "options": {')
+    call w.line('    "source_roots": ' || jlist(_srcroots) || ',')
+    call w.line('    "binary_roots": ' || jlist(_binroots) || ',')
+    if _importrxas then boolstr = 'true'
+    else boolstr = 'false'
+    call w.line('    "auto_import_rxas": ' || boolstr || ',')
+    call w.line('    "executable_directory": ' || jstr(_exedir))
+    call w.line('  },')
+    call w.line('  "candidate_events": [')
+    do i = 1 to _estage[0]
+      comma = ''
+      if i < _estage[0] then comma = ','
+      if _esha[i] \== '' then shaval = jstr(_esha[i])
+      else shaval = 'null'
+      call w.line('    {')
+      call w.line('      "sequence": ' || (i-1) || ',')
+      call w.line('      "stage": ' || jstr(_estage[i]) || ',')
+      call w.line('      "module": ' || jstr(_emod[i]) || ',')
+      call w.line('      "candidate": {')
+      call w.line('        "path": ' || jstr(_epath[i]) || ',')
+      call w.line('        "kind": ' || jstr(_ekind[i]) || ',')
+      call w.line('        "root_kind": ' || jstr(_erootk[i]) || ',')
+      call w.line('        "root_index": ' || _erooti[i] || ',')
+      call w.line('        "sha256": ' || shaval || ',')
+      call w.line('        "digest_status": ' || jstr(_edstatus[i]) || ',')
+      call w.line('        "mtime_seconds": 0')
+      call w.line('      },')
+      call w.line('      "decision": ' || jstr(_edecision[i]) || ',')
+      call w.line('      "reason": ' || jstr(_ereason[i]))
+      call w.line('    }' || comma)
+    end
+    call w.line('  ],')
+    call w.line('  "selected_candidates": [')
+    do i = 1 to _sstage[0]
+      comma = ''
+      if i < _sstage[0] then comma = ','
+      if _ssha[i] \== '' then shaval = jstr(_ssha[i])
+      else shaval = 'null'
+      call w.line('    {')
+      call w.line('      "stage": ' || jstr(_sstage[i]) || ',')
+      call w.line('      "module": ' || jstr(_smod[i]) || ',')
+      call w.line('      "candidate": {')
+      call w.line('        "path": ' || jstr(_spath[i]) || ',')
+      call w.line('        "kind": ' || jstr(_skind[i]) || ',')
+      call w.line('        "root_kind": ' || jstr(_srootk[i]) || ',')
+      call w.line('        "root_index": ' || _srooti[i] || ',')
+      call w.line('        "sha256": ' || shaval || ',')
+      call w.line('        "digest_status": ' || jstr(_sdstatus[i]) || ',')
+      call w.line('        "mtime_seconds": 0')
+      call w.line('      }')
+      call w.line('    }' || comma)
+    end
+    call w.line('  ],')
+    call w.line('  "provider_bindings": []')
+    call w.line('}')
+    return w.finish()

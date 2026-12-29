@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 
+# Build the exit bundle explicitly with B so it can seed the other compilers.
+# Runtime tests use the rxc dispatcher and the language level in each source.
+
 # Keep the canonical exit bundle in /bin on the normal optimised path.
 # Opt/no-opt comparisons for exit consumers are emitted as suffixed test-only
 # artifacts in each exit subdirectory.
@@ -86,14 +89,22 @@ crexx_add_tool_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/token.crexx"
         "${_token_source}"
     COMMAND ${CMAKE_COMMAND} -E env RXCP_DISABLE_EXIT=1
-        $<TARGET_FILE:rxc> -x --no-exe-import -o token "${_token_source}"
+        $<TARGET_FILE:rxc-b> -x --no-exe-import -o token "${_token_source}"
     COMMAND $<TARGET_FILE:rxas> -o token token
-    DEPENDS rxc rxas ${CMAKE_CURRENT_SOURCE_DIR}/token.crexx
+    DEPENDS rxc-b rxas ${CMAKE_CURRENT_SOURCE_DIR}/token.crexx
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     COMMENT "Building token.rxbin"
     VERBATIM
 )
 add_custom_target(token_bin DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/token.rxbin)
+
+# The standalone pprint example still needs the individual token module.
+if(CREXX_DISTRIBUTION_ROOT)
+    configure_file("${CREXX_DISTRIBUTION_ROOT}/rxbin/lib/rxcexits.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin" COPYONLY)
+    add_custom_target(compiler_exit_bin DEPENDS "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")
+    return()
+endif()
 
 crexx_add_import_root(compiler_exit_imports
     DIRECTORY "${CREXX_EXIT_IMPORT_ROOT}"
@@ -121,7 +132,7 @@ function(crexx_add_compiler_exit_component TARGET_NAME MODULE_NAME)
             "${CMAKE_CURRENT_SOURCE_DIR}/${MODULE_NAME}.crexx"
             "${_source}"
         COMMAND ${CMAKE_COMMAND} -E env RXCP_DISABLE_EXIT=1
-            $<TARGET_FILE:rxc>
+            $<TARGET_FILE:rxc-b>
             -x
             --no-exe-import
             -i "${CREXX_EXIT_IMPORT_ROOT}"
@@ -129,7 +140,7 @@ function(crexx_add_compiler_exit_component TARGET_NAME MODULE_NAME)
             "${_source}"
         COMMAND $<TARGET_FILE:rxas> -o "${MODULE_NAME}" "${MODULE_NAME}"
         DEPENDS
-            rxc
+            rxc-b
             rxas
             compiler_exit_imports
             ${CREXX_EXIT_IMPORT_FILES}
@@ -155,7 +166,7 @@ crexx_add_tool_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/ExitTestSupport.crexx"
         "${_exit_test_support_source}"
     COMMAND ${CMAKE_COMMAND} -E env RXCP_DISABLE_EXIT=1
-        $<TARGET_FILE:rxc>
+        $<TARGET_FILE:rxc-b>
         -x
         --no-exe-import
         -i "${CREXX_EXIT_IMPORT_PATH}"
@@ -163,7 +174,7 @@ crexx_add_tool_command(
         "${_exit_test_support_source}"
     COMMAND $<TARGET_FILE:rxas> -o ${CMAKE_BINARY_DIR}/bin/exittestsupport exittestsupport
     DEPENDS
-        rxc
+        rxc-b
         rxas
         compiler_exit_imports
         ${CREXX_EXIT_IMPORT_FILES}

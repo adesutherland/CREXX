@@ -1,0 +1,521 @@
+/* cREXX License (MIT). Shared CLI source selection, option handling, and project
+ * manifest/report operations for rxc, rxc-b, and rxc-g. */
+options levelb
+namespace llprojectcli expose process append_list is_abs_path exe_import_dir resolve_source_input default_output_spec scan_leading_options run_compile_cli
+import rxfnsb
+import rxfs
+import llprojdeps
+import llfileoutput
+import llcompile
+
+/** Append a non-empty entry to a semicolon-delimited path or import list. */
+append_list: procedure = .string
+  arg current = .string, item = .string
+  if item == '' then return current
+  if current == '' then return item
+  return current || ';' || item
+
+/** Return 1 if path begins with an absolute POSIX or Windows root prefix. */
+is_abs_path: procedure = .int
+  arg path = .string
+  if left(path,1) == '/' | left(path,1) == '\' then return 1
+  if length(path) >= 2 & substr(path,2,1) == ':' then return 1
+  return 0
+
+/** Safely inspect the executing binary's directory for sibling tools/packages. */
+exe_import_dir: procedure = .string
+  exedir = ''
+  do
+    exedir = rxfs..loadpath()
+  on signal
+    exedir = ''
+  end
+  return exedir
+
+/** Locate an input source path across exact spelling, semicolon-separated exts,
+ * and an optional -l working location directory. */
+resolve_source_input: procedure = .string
+  arg spec = .string, location = '', exts = '.crexx;.crx;.rexx'
+  first = .int; last = .int; ext = .string; base = .string
+  if spec == '' then return ''
+  if rxfs..isfile(spec) then return spec
+  slash = max(lastpos('/',spec),lastpos('\',spec))
+  dot = lastpos('.',spec)
+  hasext = dot > slash + 1
+  if \hasext then do
+    first = 1
+    do while first <= length(exts)
+      last = pos(';',exts,first)
+      if last = 0 then last = length(exts)+1
+      ext = substr(exts,first,last-first); first = last+1
+      if ext \== '' & rxfs..isfile(spec || ext) then return spec || ext
+    end
+  end
+  if location \== '' & \is_abs_path(spec) then do
+    base = location || '/' || spec
+    if rxfs..isfile(base) then return base
+    if \hasext then do
+      first = 1
+      do while first <= length(exts)
+        last = pos(';',exts,first)
+        if last = 0 then last = length(exts)+1
+        ext = substr(exts,first,last-first); first = last+1
+        if ext \== '' & rxfs..isfile(base || ext) then return base || ext
+      end
+    end
+  end
+  return ''
+
+/** Compute destination .rxas path from explicit -o or source path and -l location. */
+default_output_spec: procedure = .string
+  arg sourcefile = .string, outspec = '', location = ''
+  dest = outspec
+  if dest == '' then do
+    slash = max(lastpos('/',sourcefile),lastpos('\',sourcefile))
+    dot = lastpos('.',sourcefile)
+    if dot > slash + 1 then dest = left(sourcefile,dot-1)
+    else dest = sourcefile
+    if location \== '' & slash = 0 then dest = location || '/' || dest
+  end
+  else if location \== '' & \is_abs_path(dest) & pos('/',dest) = 0 & pos('\',dest) = 0 then do
+    dest = location || '/' || dest
+  end
+  if lower(right(dest,5)) \== '.rxas' then dest = dest || '.rxas'
+  return dest
+
+/** Inspect leading OPTIONS clause (stripping RXPP @[...] framing and leading
+ * block/line comments) or file extension fallback for compiler routing. */
+scan_leading_options: procedure = .string
+  arg expose raw = .binary, filename = '', unknown_opt_level = 'b', non_rexx_level = 'g'
+  tlen = .int; idx = .int; ch = .string; closeb = .int
+  cstart = .int; cend = .int; posline = .int; nl = .int; line = .string
+  semi = .int; low = .string; w = .int; opt = .string
+  slash = .int; dot = .int; ext = .string
+  cap = .int; text = .string; clean = .string
+  n = <blen>(raw)
+  if n > 0 then do
+    cap = n
+    if cap > 8192 then cap = 8192
+    text = (<at..binary>(0,cap) raw) as .string
+    if pos('@',text) > 0 then do
+      clean = ''; idx = 1; tlen = length(text)
+      do while idx <= tlen
+        ch = substr(text,idx,1)
+        if ch == '@' then do
+          if idx < tlen & substr(text,idx+1,1) == '@' then do
+            clean = clean || '@'; idx = idx+2; iterate
+          end
+          if idx < tlen & substr(text,idx+1,1) == '[' then do
+            closeb = pos(']',text,idx+2)
+            if closeb > 0 then do; idx = closeb+1; iterate; end
+          end
+        end
+        clean = clean || ch
+        idx = idx+1
+      end
+      text = clean
+    end
+    do forever
+      cstart = pos('/*',text)
+      if cstart = 0 then leave
+      cend = pos('*/',text,cstart+2)
+      if cend = 0 then do; text = left(text,cstart-1); leave; end
+      text = left(text,cstart-1) || ' ' || substr(text,cend+2)
+    end
+    posline = 1; tlen = length(text)
+    do while posline <= tlen
+      nl = pos('0a'x,text,posline)
+      if nl = 0 then nl = tlen+1
+      line = substr(text,posline,nl-posline)
+      posline = nl+1
+      if right(line,1) == '0d'x then line = left(line,length(line)-1)
+      line = strip(translate(line,' ','09'x))
+      if line == '' | left(line,1) == '#' | left(line,2) == '--' | left(line,2) == '//' then iterate
+      semi = pos(';',line)
+      if semi > 0 then line = strip(left(line,semi-1))
+      low = lower(line)
+      if word(low,1) == 'options' then do
+        do w = 2 to words(low)
+          opt = word(low,w)
+          if left(opt,1) == '#' | left(opt,2) == '--' | left(opt,2) == '//' then leave
+          if opt == 'levelb' then return 'b'
+          if opt == 'levelg' then return 'g'
+          if opt == 'levelc' | opt == 'classic' then return 'c'
+          if left(opt,5) == 'level' then return unknown_opt_level
+        end
+      end
+      leave
+    end
+  end
+  if filename \== '' then do
+    if non_rexx_level == 'c' then return 'c'
+    slash = max(lastpos('/',filename),lastpos('\',filename))
+    dot = lastpos('.',filename)
+    if dot > slash + 1 then do
+      ext = lower(substr(filename,dot))
+      if ext == '.rexx' then return 'c'
+    end
+    return non_rexx_level
+  end
+  return ''
+
+cli_usage: procedure = .int
+  arg cmd = .string, dialect_char = .string, exit_note = .string, reason = ''
+  lvl_name = 'level' || dialect_char
+  if reason \== '' then say 'ERROR: ' || reason
+  say 'Usage: ' || cmd || ' [options] source_file'
+  say 'Options:'
+  say '  -h, --help                Help message'
+  say '  -c, --license             Copyright & license details'
+  say '  -v, --version             Version'
+  say '  -i dir1[;dir2...]         Import RXBIN/contract search directories (repeatable)'
+  say '  -s, --source dir1[;dir2]  Source import search directories (repeatable)'
+  say '  -o output_stem            Output stem or .rxas path'
+  say '  -l location               Working location directory'
+  say '  -n                        Disable semantic optimisation and inlining'
+  say '  -x                        ' || exit_note
+  say '  --import namespace        Inject imported namespace (repeatable)'
+  say '  --import-rxas             Allow .rxas declaration scanning in -i directories'
+  say '  --no-exe-import           Do not append executable directory to import roots'
+  say '  --level ' || left(lvl_name,18) || 'Language level (' || lvl_name || ')'
+  say '  -E UTF8                   Source text encoding (UTF8)'
+  say '  -dp                       Parse and validate without writing output'
+  say '  --project-dependencies <file>        Write project dependency manifest'
+  say '  --check-project-dependencies <file>  Verify project dependency manifest'
+  say '  --import-resolution-report <file>    Write import resolution JSON report'
+  return 2
+
+/** Shared Level B / Level G compilation CLI runner. Returns 0 on success,
+ * 1 on compile/IO/manifest-mismatch error, and 2 on usage error. */
+run_compile_cli: procedure = .int
+  arg argv = .string[], cmdname = .string, dialect_char = .string, dialect_label = .string, ,
+      default_level_code = .int, exts = .string, err_prefix = .string, exit_note = .string, ,
+      svc = .llcompile..service
+  sourcefile = ''; destination = ''; location = ''; diagmode = ''
+  artifacts = ''; sourceroots = ''; extraimports = ''; userimports = ''
+  projdeps = ''; checkdeps = ''; importreport = ''; exedir = ''
+  optimise = 1; noexe = 0; noexits = 0; importrxas = 0; parseonly = 0; autoload = 1
+  explicitlevel = ''; levelcode = 0; rawdiag = 0; ignored = 0
+  lvl = .string; enc = .string; rawsource = .binary; source = .binary
+  result = .llcompile..session; message = .string; project_status = .int
+  lvl_full = 'level' || dialect_char
+  i = 1
+  do while i <= argv[0]
+    option = argv[i]
+    select
+      when option == '--help' | option == '-h' | option == '-?' then do
+        ignored = cli_usage(cmdname,dialect_char,exit_note)
+        return 0
+      end
+      when option == '--version' | option == '-v' then do
+        say 'cREXX Pure-Rexx ' || dialect_label || ' Compiler (' || cmdname || ') Release 1'
+        return 0
+      end
+      when option == '--license' | option == '-c' then do
+        say 'cREXX License (MIT)'
+        say 'Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen'
+        say 'See https://github.com/adesutherland/CREXX for project details'
+        return 0
+      end
+      when option == '-n' then optimise = 0
+      when option == '-x' then noexits = 1
+      when option == '--autoload' then autoload = 1
+      when option == '--no-autoload' then autoload = 0
+      when option == '--no-localisation' | option == '--no-localization' then nop
+      when option == '--no-exe-import' then noexe = 1
+      when option == '--import-rxas' then importrxas = 1
+      when option == '-dp' then parseonly = 1
+      when left(option,2) == '-d' & option \== '--diagnostics' & option \== '--diagnostic-locale' then nop
+      when option == '-i' then do
+        i = i+1
+        if i > argv[0] then return cli_usage(cmdname,dialect_char,exit_note,'Missing directory list after -i')
+        artifacts = append_list(artifacts,argv[i])
+      end
+      when option == '-s' | option == '--source' then do
+        i = i+1
+        if i > argv[0] then return cli_usage(cmdname,dialect_char,exit_note,'Missing directory list after ' || option)
+        sourceroots = append_list(sourceroots,argv[i])
+      end
+      when option == '-o' then do
+        i = i+1
+        if i > argv[0] then return cli_usage(cmdname,dialect_char,exit_note,'Missing output path after -o')
+        if argv[i] == '' then return cli_usage(cmdname,dialect_char,exit_note,'Empty output path after -o')
+        if destination \== '' then return cli_usage(cmdname,dialect_char,exit_note,'Duplicate -o option')
+        destination = argv[i]
+      end
+      when option == '-l' then do
+        i = i+1
+        if i > argv[0] then return cli_usage(cmdname,dialect_char,exit_note,'Missing location after -l')
+        if argv[i] == '' then return cli_usage(cmdname,dialect_char,exit_note,'Empty location after -l')
+        location = argv[i]
+      end
+      when option == '--import' then do
+        i = i+1
+        if i > argv[0] then return cli_usage(cmdname,dialect_char,exit_note,'Missing namespace after --import')
+        if argv[i] == '' then return cli_usage(cmdname,dialect_char,exit_note,'Empty namespace after --import')
+        extraimports = append_list(extraimports,argv[i])
+        userimports = append_list(userimports,argv[i])
+      end
+      when option == '--level' then do
+        i = i+1
+        if i > argv[0] then return cli_usage(cmdname,dialect_char,exit_note,'Missing level after --level')
+        lvl = lower(argv[i])
+        if lvl \== dialect_char & lvl \== lvl_full then do
+          return cli_usage(cmdname,dialect_char,exit_note,cmdname || ' supports only ' || dialect_label || ' (got ' || argv[i] || ')')
+        end
+        explicitlevel = dialect_char; levelcode = default_level_code
+      end
+      when option == '--project-dependencies' then do
+        i = i+1
+        if i > argv[0] | argv[i] == '' then return cli_usage(cmdname,dialect_char,exit_note,'Missing path after --project-dependencies')
+        projdeps = argv[i]
+      end
+      when option == '--check-project-dependencies' then do
+        i = i+1
+        if i > argv[0] | argv[i] == '' then return cli_usage(cmdname,dialect_char,exit_note,'Missing path after --check-project-dependencies')
+        checkdeps = argv[i]
+      end
+      when option == '--import-resolution-report' then do
+        i = i+1
+        if i > argv[0] | argv[i] == '' then return cli_usage(cmdname,dialect_char,exit_note,'Missing path after --import-resolution-report')
+        importreport = argv[i]
+      end
+      when option == '-E' | option == '-e' then do
+        i = i+1
+        if i > argv[0] then return cli_usage(cmdname,dialect_char,exit_note,'Missing encoding after ' || option)
+        enc = lower(changestr('-',argv[i],''))
+        if enc \== 'utf8' & enc \== 'ascii' then return cli_usage(cmdname,dialect_char,exit_note,'Unsupported encoding ' || argv[i])
+      end
+      when option == '--diagnostics' | option == '--diagnostic-locale' then do
+        i = i+1
+        if i > argv[0] then return cli_usage(cmdname,dialect_char,exit_note,'Missing value after ' || option)
+        if option == '--diagnostics' then diagmode = lower(argv[i])
+      end
+      when left(option,1) == '-' then return cli_usage(cmdname,dialect_char,exit_note,'Invalid option ' || option)
+      when sourcefile \== '' then return cli_usage(cmdname,dialect_char,exit_note,'Unexpected extra source argument ' || option)
+      otherwise sourcefile = option
+    end
+    i = i+1
+  end
+
+  if projdeps \== '' & checkdeps \== '' then do
+    return cli_usage(cmdname,dialect_char,exit_note,'Cannot combine --project-dependencies and --check-project-dependencies')
+  end
+  if sourcefile == '' then return cli_usage(cmdname,dialect_char,exit_note,'Missing input source file')
+  if destination \== '' & sourcefile == destination then do
+    return cli_usage(cmdname,dialect_char,exit_note,'Output path matches source file')
+  end
+
+  if \noexits then extraimports = append_list(extraimports,'?rxfnsb')
+
+  if \noexe then do
+    exedir = exe_import_dir()
+    if exedir \== '' then artifacts = append_list(artifacts,exedir)
+  end
+
+  resolved = resolve_source_input(sourcefile,location,exts)
+  if resolved == '' then do
+    say err_prefix || ': ' || sourcefile || ': cannot open source file'
+    return 1
+  end
+
+  slash = max(lastpos('/',resolved),lastpos('\',resolved))
+  filename = substr(resolved,slash+1)
+
+  outpath = ''
+  if \parseonly then do
+    outpath = default_output_spec(resolved,destination,location)
+    if outpath == resolved then return cli_usage(cmdname,dialect_char,exit_note,'Resolved output path matches source file')
+  end
+
+  do
+    rawsource = readbinary(resolved)
+    if checkdeps \== '' then do
+      return process(cmdname,resolved,rawsource,sourceroots,artifacts,exedir,userimports,optimise,importrxas,noexits,levelcode,autoload,projdeps,checkdeps,importreport)
+    end
+    source = rawsource
+    if explicitlevel == dialect_char & scan_leading_options(source,'',dialect_char,dialect_char) == '' then do
+      source = (('options ' || lvl_full || ';') as .binary) || source
+    end
+    result = svc.compile(source,artifacts,filename,optimise,sourceroots,resolved,importrxas,extraimports,autoload,noexits)
+    if result.status() <> 0 then do; say result.diagnostic(); return 1; end
+    if \parseonly then do
+      message = llfileoutput..publish(result.output(),outpath)
+      if message \== '' then do; say message; return 1; end
+    end
+    if projdeps \== '' | importreport \== '' then do
+      project_status = process(cmdname,resolved,rawsource,sourceroots,artifacts,exedir,userimports,optimise,importrxas,noexits,levelcode,autoload,projdeps,checkdeps,importreport)
+      if project_status <> 0 then return project_status
+    end
+    if result.warningcount() > 0 then do
+      rawdiag = diagmode == 'raw'
+      if diagmode == '' & lower(getenv('CREXX_DIAGNOSTICS')) == 'raw' then rawdiag = 1
+      ignored = lineout('stderr',result.warnings(rawdiag) || '0a'x || result.warningcount() || ' warning(s) in source file')
+    end
+  on signal as problem
+    say err_prefix || ': ' || sourcefile || ': ' || problem.name() || ' ' || problem.message()
+    return 1
+  end
+  return 0
+
+/* Collect deterministic candidate list across primary dir, -s source roots, and -i binary roots. */
+collect_candidates: procedure = .void
+  arg primaryfile = .string, sourceroots = .string, binroots = .string, importrxas = .int, exedir = .string, expose clocs = .string[], expose cnames = .string[], expose ckinds = .string[], expose crootk = .string[], expose crooti = .int[], expose sroot_logical = .string[], expose broot_logical = .string[]
+  normprimary = changestr('\',primaryfile,'/')
+  if normprimary \== '' & rxfs..isfile(normprimary) then normprimary = changestr('\',rxfs..abspath(normprimary),'/')
+  pslash = max(lastpos('/',normprimary),lastpos('\',normprimary))
+  pdir = ''
+  if pslash > 0 then pdir = left(normprimary,pslash-1)
+  if pdir == '' & pslash > 0 then pdir = '/'
+  seen = .stem()
+  entries = .string[]; i = .int; ignored = .int; ent = .string; low = .string
+  full = .string; norm = .string; c = .int; first = .int; last = .int; dir = .string
+  ridx = .int; rkind = .string; lidx = .int; kind = .string
+  if pdir \== '' then do
+    assembler setattrs entries,0
+    if rxfs..listdir(pdir,entries) >= 0 then do
+      ignored = arraysort(entries)
+      do i = 1 to entries[0]
+        ent = entries[i]; low = lower(ent)
+        if right(low,6) \== '.crexx' & right(low,4) \== '.crx' & right(low,5) \== '.rexx' then iterate
+        full = pdir || '/' || ent
+        norm = full
+        if rxfs..isfile(full) then norm = changestr('\',rxfs..abspath(full),'/')
+        if norm == normprimary | seen.get(norm) \== '' then iterate
+        call seen.set(norm,'1')
+        c = clocs[0]+1; clocs[c] = pdir; cnames[c] = ent; ckinds[c] = 'source'
+        crootk[c] = 'primary-source'; crooti[c] = 0
+      end
+    end
+  end
+  first = 1; ridx = 0
+  do while first <= length(sourceroots)
+    last = pos(';',sourceroots,first)
+    if last = 0 then last = length(sourceroots)+1
+    dir = substr(sourceroots,first,last-first); first = last+1
+    if dir == '' then iterate
+    sroot_logical[sroot_logical[0]+1] = '@source/' || ridx
+    assembler setattrs entries,0
+    if rxfs..listdir(dir,entries) >= 0 then do
+      ignored = arraysort(entries)
+      do i = 1 to entries[0]
+        ent = entries[i]; low = lower(ent)
+        if right(low,6) \== '.crexx' & right(low,4) \== '.crx' & right(low,5) \== '.rexx' then iterate
+        full = changestr('\',dir,'/') || '/' || ent
+        norm = full
+        if rxfs..isfile(full) then norm = changestr('\',rxfs..abspath(full),'/')
+        if norm == normprimary | seen.get(norm) \== '' then iterate
+        call seen.set(norm,'1')
+        c = clocs[0]+1; clocs[c] = dir; cnames[c] = ent; ckinds[c] = 'source'
+        crootk[c] = 'source'; crooti[c] = ridx
+      end
+    end
+    ridx = ridx + 1
+  end
+  first = 1; ridx = 0
+  do while first <= length(binroots)
+    last = pos(';',binroots,first)
+    if last = 0 then last = length(binroots)+1
+    dir = substr(binroots,first,last-first); first = last+1
+    if dir == '' then iterate
+    rkind = 'binary'; lidx = ridx
+    if exedir \== '' & dir == exedir then do; rkind = 'executable'; lidx = 0; end
+    broot_logical[broot_logical[0]+1] = '@' || rkind || '/' || lidx
+    assembler setattrs entries,0
+    if rxfs..listdir(dir,entries) >= 0 then do
+      ignored = arraysort(entries)
+      do i = 1 to entries[0]
+        ent = entries[i]; low = lower(ent); kind = ''
+        if right(low,6) == '.rxbin' then kind = 'rxbin'
+        else if right(low,9) == '.rxplugin' then kind = 'rxplugin'
+        else if importrxas & right(low,5) == '.rxas' then kind = 'rxas'
+        if kind == '' then iterate
+        full = changestr('\',dir,'/') || '/' || ent
+        norm = full
+        if rxfs..isfile(full) then norm = changestr('\',rxfs..abspath(full),'/')
+        if seen.get(norm) \== '' then iterate
+        call seen.set(norm,'1')
+        c = clocs[0]+1; clocs[c] = dir; cnames[c] = ent; ckinds[c] = kind
+        crootk[c] = rkind; crooti[c] = lidx
+      end
+    end
+    ridx = ridx + 1
+  end
+  return
+
+/** Check an existing manifest before compilation or publish the selected
+ * files after a successful compile. Preserve the original source bytes
+ * even when the caller supplies an explicit language level. */
+process: procedure = .int
+  arg cmdname = .string, resolved = .string, rawsource = .binary, sourceroots = .string, artifacts = .string, exedir = .string, userimports = .string, optimise = .int, importrxas = .int, noexits = .int, levelcode = .int, autoload = .int, projdeps = .string, checkdeps = .string, importreport = .string
+  rawdep = .binary; cbytes = .binary
+  checker = .llprojdeps..manifest; ci = .int; cmode = .string; cpath = .string
+  dep = .llprojdeps..manifest; depmsg = .string
+  rep = .llprojdeps..report; ri = .int; csha = .string; cdot = .int
+  cmod = .string; cstage = .string; clogical = .string; repmsg = .string
+  clocs = .string[]; cnames = .string[]; ckinds = .string[]; crootk = .string[]; crooti = .int[]
+  sroot_log = .string[]; broot_log = .string[]
+  slash = max(lastpos('/',resolved),lastpos('\',resolved))
+  filename = substr(resolved,slash+1)
+  fileloc = ''
+  if slash > 0 then fileloc = left(resolved,slash-1)
+  dot = lastpos('.',filename)
+  srcext = ''
+  if dot > 1 then srcext = substr(filename,dot)
+
+  /* Fast dependency-manifest verification without running full compilation. */
+  if checkdeps \== '' then do
+    if \rxfs..isfile(checkdeps) then return 1
+    do
+      rawdep = readbinary(checkdeps)
+      call collect_candidates(resolved,sourceroots,artifacts,importrxas,exedir,clocs,cnames,ckinds,crootk,crooti,sroot_log,broot_log)
+      checker = .llprojdeps..manifest.from_existing(rawdep,clocs[0])
+      if checker.invalid() then return 1
+      call checker.begin(optimise,importrxas,noexits,levelcode,autoload,srcext,fileloc,filename,rawsource,sourceroots,artifacts,userimports)
+      do ci = 1 to clocs[0]
+        cmode = checker.recorded_mode(ci)
+        cpath = changestr('\',clocs[ci],'/') || '/' || cnames[ci]
+        if \rxfs..isfile(cpath) then return 1
+        cbytes = readbinary(cpath)
+        call checker.add_candidate(clocs[ci],cnames[ci],ckinds[ci],cmode,cbytes)
+        if checker.invalid() then return 1
+      end
+      if checker.matches() then return 0
+      return 1
+    on signal
+      return 1
+    end
+  end
+  call collect_candidates(resolved,sourceroots,artifacts,importrxas,exedir,clocs,cnames,ckinds,crootk,crooti,sroot_log,broot_log)
+  if projdeps \== '' then do
+    dep = .llprojdeps..manifest()
+    call dep.begin(optimise,importrxas,noexits,levelcode,autoload,srcext,fileloc,filename,rawsource,sourceroots,artifacts,userimports)
+    do ci = 1 to clocs[0]
+      cpath = changestr('\',clocs[ci],'/') || '/' || cnames[ci]
+      cbytes = readbinary(cpath)
+      call dep.add_candidate(clocs[ci],cnames[ci],ckinds[ci],'F',cbytes)
+    end
+    depmsg = llfileoutput..publish(dep.serialize(),projdeps)
+    if depmsg \== '' then do; say depmsg; return 1; end
+  end
+  if importreport \== '' then do
+    rep = .llprojdeps..report(cmdname,version(),filename,importrxas,exedir \== '')
+    do ri = 1 to sroot_log[0]; call rep.add_source_root(sroot_log[ri]); end
+    do ri = 1 to broot_log[0]; call rep.add_binary_root(broot_log[ri]); end
+    do ci = 1 to clocs[0]
+      cpath = changestr('\',clocs[ci],'/') || '/' || cnames[ci]
+      cbytes = readbinary(cpath)
+      csha = llprojdeps..sha256hex(cbytes)
+      cdot = lastpos('.',cnames[ci])
+      cmod = cnames[ci]
+      if cdot > 1 then cmod = left(cnames[ci],cdot-1)
+      cstage = 'binary'
+      if ckinds[ci] == 'rxplugin' then cstage = 'native'
+      else if ckinds[ci] == 'source' then cstage = 'source'
+      clogical = '@' || crootk[ci] || '/' || crooti[ci] || '/' || cnames[ci]
+      call rep.add_candidate(cstage,cmod,clogical,ckinds[ci],crootk[ci],crooti[ci],csha,'available',1,'candidate')
+    end
+    repmsg = llfileoutput..publish(rep.render(),importreport)
+    if repmsg \== '' then do; say repmsg; return 1; end
+  end
+  return 0

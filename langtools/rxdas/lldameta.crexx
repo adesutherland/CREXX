@@ -114,7 +114,7 @@ metadata: class
       node=_first[pc+1]
       do while node>0
         tag=_pool.kind(_record[node])
-        early=tag>=10 & tag<=15
+        early=(tag>=10 & tag<=15) | tag=23
         if entry=0 | phase<>early then call out.line('                '||render(_record[node],locals,0))
         node=_next[node]
       end
@@ -186,6 +186,10 @@ metadata: class
       when 14 then do
         if dump then return 'META-IMPLEMENTS'||addr||sym||' '||second
         return prefix||second||' .implements'
+      end
+      when 23 then do
+        if dump then return 'META-EXTENDS'||addr||sym||' '||second
+        return prefix||second||' .extends'
       end
       when 16 then do
         if dump then return 'META-INLINE'||addr||sym||' '||second

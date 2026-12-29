@@ -43,6 +43,8 @@
 #include "rxvmlinkindex.h"
 #include "rxvmmetaindex.h"
 #include "rxvmchannel.h"
+#include "rxvmroots.h"
+#include "rxvmfiber.h"
 #include "jit/rxvm_jit_auto.h"
 #include "rxastree.h"
 #include "rxvmvars.h"
@@ -398,6 +400,7 @@ static int rxinimod_common(rxvm_context *context,
     if (!context || !runtime) return 0;
     rxvm_parse_cursor_init();
     rxvm_invoke_init();
+    rxvm_roots_init();
 #if (defined(CREXX_VM_CLASSIC_PROVIDERS) || defined(CREXX_VM_CLASSIC_FULL_PROVIDERS)) && defined(CREXX_VM_STATIC_ONLY)
     { extern void crexx_cstream_init(void); crexx_cstream_init(); }
 #endif
@@ -481,6 +484,8 @@ static int rxinimod_common(rxvm_context *context,
     context->active.say_exit_bytes = 0;
     context->active.output_writer = 0;
     context->active.output_userdata = 0;
+    context->main_thread_executor = 0;
+    context->main_thread_userdata = 0;
     context->active.pending_interrupts = 0;
     context->active.compatibility_interrupts = 0;
     context->active.external_mailbox_owner = 0;
@@ -505,6 +510,20 @@ static int rxinimod_common(rxvm_context *context,
     memset(context->forge_package_mod_begin, 0, sizeof(context->forge_package_mod_begin));
     memset(context->forge_package_mod_end, 0, sizeof(context->forge_package_mod_end));
     context->snapshot_main_proc = 0;
+    context->fibers = 0;
+    context->c_entry_root_frame = 0;
+    context->checkpoint_proc = 0;
+    context->checkpoint_symbol = 0;
+    context->checkpoint_generation = 0u;
+    context->active_jit_state = 0;
+    context->active_jit_scan_frames = 0;
+    context->auto_subcall_depth = 0u;
+    context->checkpoint_armed = 0u;
+    context->checkpoint_active = 0u;
+    context->heap_handles_ever_used = 0u;
+    context->main_thread_executor = 0;
+    context->main_thread_userdata = 0;
+    context->is_worker_context = 0u;
 
     /* Support 128 modules initially - this grows automatically */
     context->module_buffer_size = 128;
@@ -565,6 +584,9 @@ void rxfremod(rxvm_context *context) {
         abort();
     }
 
+    rxvm_fiber_cleanup_execution(context);
+    rxvm_roots_free_context(context);
+
 #ifndef CREXX_VM_SINGLE_THREADED
     rxvm_channel_context_destroy(context);
 #endif
@@ -584,6 +606,8 @@ void rxfremod(rxvm_context *context) {
     context->active.say_exit_bytes = 0;
     context->active.output_writer = 0;
     context->active.output_userdata = 0;
+    context->main_thread_executor = 0;
+    context->main_thread_userdata = 0;
 
     /* Free Symbol Search Trees */
     DEBUG("Free Symbol Search Trees\n");
@@ -810,7 +834,7 @@ static void add_module_runtime_procedure_offset(module *mod, proc_runtime_lookup
         if (!new_lookup) {
             RX_PANIC_OOM("realloc rxvm procedure runtime lookup",
                          sizeof(proc_runtime_lookup_entry) * new_capacity,
-                         mod->name);
+                         mod->native ? NULL : mod->name);
         }
         *lookup = new_lookup;
         *capacity = new_capacity;
@@ -893,7 +917,7 @@ static void build_module_runtime_procedures(module *mod) {
         if (!mod->procedures) {
             RX_PANIC_OOM("calloc rxvm procedure runtime table",
                          mod->procedure_count * sizeof(proc_runtime),
-                         mod->name);
+                         mod->native ? NULL : mod->name);
         }
     }
 
@@ -952,7 +976,7 @@ static void build_module_dynamic_site_caches(module *mod) {
     if (cache_count > UINT32_MAX ||
         mod->segment.inst_size > SIZE_MAX / sizeof(*mod->dynamic_site_cache_slots) ||
         cache_count > SIZE_MAX / sizeof(*mod->dynamic_site_caches)) {
-        RX_PANIC_OOM("size rxvm dynamic-site caches", (size_t)-1, mod->name);
+        RX_PANIC_OOM("size rxvm dynamic-site caches", (size_t)-1, mod->native ? NULL : mod->name);
     }
     mod->dynamic_site_cache_slots = (uint32_t *)rxvm_memory_alloc_bytes(
         mod->memory_worker,
@@ -964,7 +988,7 @@ static void build_module_dynamic_site_caches(module *mod) {
         RX_PANIC_OOM("allocate rxvm dynamic-site caches",
                      mod->segment.inst_size * sizeof(*mod->dynamic_site_cache_slots) +
                          cache_count * sizeof(*mod->dynamic_site_caches),
-                     mod->name);
+                     mod->native ? NULL : mod->name);
     }
     memset(mod->dynamic_site_cache_slots,
            0xff,
@@ -1159,6 +1183,7 @@ size_t rxvm_materialize_module_overlay(
         module_file *file_module_section) {
     size_t n = context->num_modules;
     void *new_buffer;
+    const char *detail = file_module_section->native ? NULL : file_module_section->name;
 
     DEBUG("Loading Module %s\n", file_module_section->name);
 
@@ -1171,8 +1196,7 @@ size_t rxvm_materialize_module_overlay(
                 sizeof(module*) * context->module_buffer_size);
         if (!new_buffer) {
             RX_PANIC_OOM("realloc rxvm module table",
-                         sizeof(module*) * context->module_buffer_size,
-                         file_module_section->name);
+                         sizeof(module*) * context->module_buffer_size, detail);
         }
         context->modules = new_buffer;
     }
@@ -1180,7 +1204,7 @@ size_t rxvm_materialize_module_overlay(
             context->worker.memory_worker,
                                                   sizeof(module));
     if (!context->modules[n]) {
-        RX_PANIC_OOM("malloc rxvm module", sizeof(module), file_module_section->name);
+        RX_PANIC_OOM("malloc rxvm module", sizeof(module), detail);
     }
     context->modules[n]->memory_worker = context->worker.memory_worker;
     context->modules[n]->segment.globals = file_module_section->header.globals;
@@ -1201,7 +1225,7 @@ size_t rxvm_materialize_module_overlay(
     if (!context->modules[n]->globals && context->modules[n]->segment.globals) {
         RX_PANIC_OOM("calloc rxvm module globals",
                      (size_t)context->modules[n]->segment.globals * sizeof(value*),
-                     file_module_section->name);
+                     detail);
     }
     context->modules[n]->globals_dont_free = rxvm_memory_calloc_bytes(
             context->worker.memory_worker,
@@ -1210,7 +1234,7 @@ size_t rxvm_materialize_module_overlay(
     if (!context->modules[n]->globals_dont_free && context->modules[n]->segment.globals) {
         RX_PANIC_OOM("calloc rxvm module globals ownership map",
                      (size_t)context->modules[n]->segment.globals * sizeof(char),
-                     file_module_section->name);
+                     detail);
     }
     context->modules[n]->unresolved_symbols = 0;
     context->modules[n]->duplicated_symbols = 0;
@@ -1290,7 +1314,7 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
                 context->worker.memory_worker,
                                                  location);
         if (!loc_copy) RX_PANIC_OOM("copy rxvm module location",
-                                    strlen(location) + 1u, location);
+                                    strlen(location) + 1u, NULL);
         char *token = strtok(loc_copy, ";");
         while (token) {
             if (context->debug_mode >= 2) fprintf(stderr, "DEBUG_EXIT: Checking for module %s in location %s\n", file_name, token);
@@ -1371,7 +1395,7 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
             char *loc_copy = rxvm_load_memory_strdup(
                     context->worker.memory_worker, location);
             if (!loc_copy) RX_PANIC_OOM("copy rxvm plugin location",
-                                        strlen(location) + 1u, location);
+                                        strlen(location) + 1u, NULL);
             char *token = strtok(loc_copy, ";");
             while (token) {
                 if (context->debug_mode >= 2) fprintf(stderr, "DEBUG_EXIT: Checking for plugin %s in location %s\n", file_name, token);
@@ -1439,7 +1463,7 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
             char *full_file_name = rxvm_load_memory_alloc(
                     context->worker.memory_worker, full_file_name_size);
             if (!full_file_name) RX_PANIC_OOM("build rxpa plugin filename",
-                                               full_file_name_size, file_name);
+                                               full_file_name_size, NULL);
             if (has_ext) strcpy(full_file_name, file_name);
             else snprintf(full_file_name, full_file_name_size, "%s.rxplugin", file_name);
 
@@ -1451,6 +1475,8 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
             current_rxpa_context->plugin_being_loaded->header.name_size = strlen(full_file_name) + 1;
             current_rxpa_context->plugin_being_loaded->name = malloc(
                     current_rxpa_context->plugin_being_loaded->header.name_size);
+            /* Native module names carry resolved paths. Unlike bytecode
+             * module names, they must stay out of allocation diagnostics. */
             strcpy(current_rxpa_context->plugin_being_loaded->name, full_file_name);
             current_rxpa_context->plugin_being_loaded->fromfile = 0;
             current_rxpa_context->plugin_being_loaded->native = 1;
@@ -1509,7 +1535,7 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
                                     sizeof(*reference));
                     if (!reference) RX_PANIC_OOM(
                             "allocate rxpa library reference",
-                            sizeof(*reference), file_name);
+                            sizeof(*reference), expected_provider_id);
                     reference->plugin = loaded_plugin;
                     reference->next = context->rxpa_libraries;
                     context->rxpa_libraries = reference;
@@ -1703,6 +1729,147 @@ int rxvm_invoke_provider_matches(module *mod, const char *name, const char *prov
     required=provider_module_function(mod,name);
     return required && provider_callable_loaded(context,provider,name,mod,
                                                 required,selected)==1;
+}
+int rxvm_invoke_owner_kind(rxvm_context *context, const char *owner) {
+    size_t m;
+    int found = 0;
+    if (!context || !owner || !*owner) return 0;
+    for (m = 0; m < context->num_modules; ++m) {
+        const module *mod = context->modules[m];
+        int offset;
+        size_t visited = 0;
+        if (!mod) continue;
+        offset = mod->meta_head;
+        while (offset != -1 && visited++ <= mod->segment.const_size / 8u + 1u) {
+            const meta_entry *entry;
+            if (offset < 0 || (size_t)offset > mod->segment.const_size ||
+                mod->segment.const_size - (size_t)offset < sizeof(*entry)) return 0;
+            entry = (const meta_entry *)(mod->segment.const_pool + (size_t)offset);
+            if (entry->base.type == META_CLASS &&
+                entry->base.size_in_pool >= sizeof(meta_class_constant)) {
+                const char *sym = provider_module_string(
+                        mod, ((const meta_class_constant *)entry)->symbol);
+                if (sym && !strcmp(sym, owner)) {
+                    if (found == 2) return 0;
+                    found = 1;
+                }
+            } else if (entry->base.type == META_INTERFACE &&
+                       entry->base.size_in_pool >= sizeof(meta_interface_constant)) {
+                const char *sym = provider_module_string(
+                        mod, ((const meta_interface_constant *)entry)->symbol);
+                if (sym && !strcmp(sym, owner)) {
+                    if (found == 1) return 0;
+                    found = 2;
+                }
+            }
+            offset = entry->next;
+        }
+        if (offset != -1) return 0;
+    }
+    return found;
+}
+int rxvm_invoke_find_interface_method(rxvm_context *context,
+                                      const char *owner,
+                                      const char *member_name,
+                                      const char **type_out,
+                                      const char **args_out) {
+    size_t m;
+    int found = 0;
+    if (!context || !owner || !*owner || !member_name || !*member_name ||
+        !type_out || !args_out) return 0;
+    *type_out = NULL;
+    *args_out = NULL;
+    for (m = 0; m < context->num_modules; ++m) {
+        const module *mod = context->modules[m];
+        int offset;
+        size_t visited = 0;
+        if (!mod) continue;
+        offset = mod->meta_head;
+        while (offset != -1 && visited++ <= mod->segment.const_size / 8u + 1u) {
+            const meta_entry *entry;
+            if (offset < 0 || (size_t)offset > mod->segment.const_size ||
+                mod->segment.const_size - (size_t)offset < sizeof(*entry)) return 0;
+            entry = (const meta_entry *)(mod->segment.const_pool + (size_t)offset);
+            if (entry->base.type == META_MEMBER &&
+                entry->base.size_in_pool >= sizeof(meta_member_constant)) {
+                const meta_member_constant *mem = (const meta_member_constant *)entry;
+                const char *m_owner = provider_module_string(mod, mem->owner);
+                const char *m_kind = provider_module_string(mod, mem->kind);
+                const char *m_part = provider_module_string(mod, mem->member);
+                const char *m_type = provider_module_string(mod, mem->type);
+                const char *m_args = provider_module_string(mod, mem->args);
+                if (m_owner && m_kind && m_part && m_type && m_args &&
+                    !strcmp(m_owner, owner) && !strcmp(m_part, member_name) &&
+                    (!strcmp(m_kind, "method") || !strcmp(m_kind, "method final"))) {
+                    if (found && (!provider_signature_text_equal(*type_out, m_type) ||
+                                  !provider_signature_text_equal(*args_out, m_args))) {
+                        return 0;
+                    }
+                    *type_out = m_type;
+                    *args_out = m_args;
+                    found = 1;
+                }
+            }
+            offset = entry->next;
+        }
+        if (offset != -1) return 0;
+    }
+    return found;
+}
+int rxvm_invoke_member_provider_matches(module *mod, const char *name,
+                                        int callable_kind, const char *owner,
+                                        const char *provider) {
+    rxvm_context *context = rxvm_active_context_current();
+    proc_runtime *selected;
+    const meta_func_constant *required;
+    const char *suffix;
+    static const char factory_prefix[] = "\xc2\xa7" "factory";
+    size_t owner_len, prefix_len = sizeof(factory_prefix) - 1u, visited = 0u;
+    int offset, has_member = 0, owner_kind;
+    if (callable_kind == 0)
+        return (!owner || !*owner) && rxvm_invoke_provider_matches(mod, name, provider);
+    if ((callable_kind != 1 && callable_kind != 2) || !context || !mod || !name ||
+        !owner || !*owner || !provider) return 0;
+    owner_len = strlen(owner);
+    if (strncmp(name, owner, owner_len) || name[owner_len] != '.') return 0;
+    suffix = name + owner_len + 1u;
+    if (callable_kind == 2) {
+        if (strncmp(suffix, factory_prefix, prefix_len) ||
+            (suffix[prefix_len] != 0 &&
+             (suffix[prefix_len] != '.' || !suffix[prefix_len + 1u] ||
+              strchr(suffix + prefix_len + 1u, '.')))) return 0;
+    } else {
+        if (!*suffix || strchr(suffix, '.') ||
+            !strncmp(suffix, factory_prefix, prefix_len)) return 0;
+    }
+    selected = rxvm_link_index_resolve_procedure(context, NULL, name, strlen(name));
+    if (!selected || (!!*provider != !selected->binarySpace)) return 0;
+    offset = mod->meta_head;
+    while (offset != -1 && visited++ <= mod->segment.const_size / 8u + 1u) {
+        const meta_entry *entry;
+        unsigned int mkind;
+        if (offset < 0 || (size_t)offset > mod->segment.const_size ||
+            mod->segment.const_size - (size_t)offset < sizeof(*entry)) return 0;
+        entry = (const meta_entry *)(mod->segment.const_pool + (size_t)offset);
+        if (entry->base.type == META_MEMBER &&
+            entry->base.size_in_pool >= sizeof(meta_member_constant)) {
+            mkind = provider_member_callable_kind(
+                    mod, (const meta_member_constant *)entry, name);
+            if (mkind) {
+                if (mkind != (unsigned int)callable_kind) return 0;
+                has_member = 1;
+            }
+        }
+        offset = entry->next;
+    }
+    if (offset != -1) return 0;
+    owner_kind = rxvm_invoke_owner_kind(context, owner);
+    if (!has_member && owner_kind != 1 && !(callable_kind == 1 && owner_kind == 2))
+        return 0;
+    if (!*provider) return 1;
+    required = provider_module_function(mod, name);
+    return required && provider_callable_loaded(context, provider, name, mod,
+                                                required, selected) == 1;
 }
 int rxvm_invoke_is_task(module *mod, const char *name) {
     int offset;
@@ -2111,24 +2278,24 @@ static void remember_autoload_artifact(rxvm_context *context,
         items = (char **)realloc(context->autoloaded_artifacts,
                                 capacity * sizeof(*items));
         if (!items) RX_PANIC_OOM("grow RXBIN autoload set",
-                                 capacity * sizeof(*items), artifact);
+                                 capacity * sizeof(*items), NULL);
         context->autoloaded_artifacts = items;
         begins = (size_t *)realloc(context->autoloaded_mod_begin,
                                    capacity * sizeof(*begins));
         if (!begins) RX_PANIC_OOM("grow RXBIN autoload begin set",
-                                  capacity * sizeof(*begins), artifact);
+                                  capacity * sizeof(*begins), NULL);
         context->autoloaded_mod_begin = begins;
         ends = (size_t *)realloc(context->autoloaded_mod_end,
                                  capacity * sizeof(*ends));
         if (!ends) RX_PANIC_OOM("grow RXBIN autoload end set",
-                                capacity * sizeof(*ends), artifact);
+                                capacity * sizeof(*ends), NULL);
         context->autoloaded_mod_end = ends;
         context->autoloaded_artifact_capacity = capacity;
     }
     copy_size = strlen(artifact) + 1u;
     copy = malloc(copy_size);
     if (!copy) RX_PANIC_OOM("copy RXBIN autoload stem",
-                            copy_size, artifact);
+                            copy_size, NULL);
     memcpy(copy, artifact, copy_size);
     context->autoloaded_mod_begin[context->autoloaded_artifact_count] = mod_begin;
     context->autoloaded_mod_end[context->autoloaded_artifact_count] = mod_end;
@@ -2393,7 +2560,7 @@ static size_t reserve_in_const_pool(rxpa_context *context, size_t size, enum con
         if (!context->plugin_being_loaded->constant) {
             RX_PANIC_OOM("malloc rxpa plugin constant pool",
                          context->const_buffer_size,
-                         context->plugin_being_loaded->name);
+                         NULL);
         }
         context->plugin_being_loaded->header.constant_size = 0;
     }
@@ -2405,7 +2572,7 @@ static size_t reserve_in_const_pool(rxpa_context *context, size_t size, enum con
         if (!new_buffer) {
             RX_PANIC_OOM("realloc rxpa plugin constant pool",
                          new_size,
-                         context->plugin_being_loaded->name);
+                         NULL);
         }
         context->plugin_being_loaded->constant = new_buffer;
         memset(rxpa_constant_pool_at(context, context->const_buffer_size),
@@ -2587,7 +2754,7 @@ static void append_rxpa_proc_policy(rxpa_context *context,
                 new_capacity * sizeof(*policies));
         if (!policies) RX_PANIC_OOM("grow rxpa procedure policy table",
                                     new_capacity * sizeof(*policies),
-                                    context->plugin_being_loaded->name);
+                                    NULL);
         context->proc_policies = policies;
         context->proc_policy_capacity = new_capacity;
     }
@@ -2649,7 +2816,10 @@ static void bind_rxpa_runtime_policy(rxvm_context *context,
                                      rxpa_session_instance *session_instance) {
     runtime->native_capabilities = capabilities;
     if ((capabilities & RXPA_PLUGIN_CAP_PROCESS_REENTRANT) != 0u) {
-        runtime->native_invoker = rxvm_callfunc_direct;
+        runtime->native_invoker =
+                (capabilities & RXPA_PROCEDURE_CAP_MAIN_THREAD) != 0u
+                        ? rxvm_callfunc_direct_main_thread
+                        : rxvm_callfunc_direct;
     } else if ((capabilities & RXPA_PROCEDURE_CAP_SESSION_AFFINE) != 0u &&
                session_instance) {
         rxpa_session_call_binding *binding;
@@ -2668,7 +2838,12 @@ static void bind_rxpa_runtime_policy(rxvm_context *context,
     } else if (!rxpa_compatibility_bind_legacy(
                        &context->rxpa_compatibility,
                        &runtime->native_invoker,
-                       rxvm_callfunc_legacy_direct, rxvm_callfunc)) {
+                       (capabilities & RXPA_PROCEDURE_CAP_MAIN_THREAD) != 0u
+                               ? rxvm_callfunc_legacy_direct_main_thread
+                               : rxvm_callfunc_legacy_direct,
+                       (capabilities & RXPA_PROCEDURE_CAP_MAIN_THREAD) != 0u
+                               ? rxvm_callfunc_main_thread
+                               : rxvm_callfunc)) {
         RX_PANIC_OOM("bind legacy rxpa procedure",
                      sizeof(runtime->native_invoker), runtime->name);
     }
@@ -2768,7 +2943,8 @@ static uint32_t sanitize_manifest_procedure_capabilities(
     }
     capabilities = manifest->procedure_capabilities(procedure_name);
     if ((capabilities & ~RXPA_PROCEDURE_CAP_KNOWN_V2) != 0u ||
-        capabilities == RXPA_PROCEDURE_CAP_KNOWN_V2) {
+        (capabilities & RXPA_PROCEDURE_CAP_MUTUAL_EXCLUSION_MASK) ==
+                RXPA_PROCEDURE_CAP_MUTUAL_EXCLUSION_MASK) {
         return 0u;
     }
     if ((capabilities & RXPA_PROCEDURE_CAP_SESSION_AFFINE) != 0u &&

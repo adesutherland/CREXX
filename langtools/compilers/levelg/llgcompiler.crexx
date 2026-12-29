@@ -1,0 +1,99 @@
+/* cREXX License (MIT). Reusable Level G compiler SDK facade (bin/llgcompiler.rxbin). */
+options levelb
+namespace llgcompiler expose request service
+import rxfnsb
+import llsrcmap
+import llir
+import llcompile
+import llgfront
+import llggraph
+import llgbody
+import llgemit
+
+g_pipeline: class implements .llcompile..pipeline
+  *: factory
+    return
+
+  execute: method = .llir..output
+    arg expose st = .llcompile..state, hasmap = .int, map_ref = reference .llsrcmap..prepared, ,
+        filename = .string, artifacts = .string, sourceroots = .string, primaryfile = .string, ,
+        importrxas = .int, extraimports = .string, emitautoload = .int, noexits = .int, ,
+        nesting = .int, bytes = .int, registers = .int, optimise = .int
+    chunks = .binary[]; origins = .int[]; empty = .llir..output(chunks,origins,0,'')
+    image = .llir..output; wcount = .int; wi = .int
+    front = .llgfront..unit(st.cleansource(),artifacts,filename,st.limit(),nesting,bytes,sourceroots,primaryfile,importrxas,extraimports,emitautoload,noexits)
+    if front.status() <> 0 then do
+      call st.fail(front.error(),front.offset()); return empty
+    end
+    call st.setcleansource(front.sourcebytes())
+    frontwork = front.work()
+    if \st.debit(frontwork) then return empty
+    if front.procedures() = 0 then do
+      meta = front.meta()
+      if front.error() \== '' then do; call st.fail(front.error(),front.offset()); return empty; end
+      return st.emitheaderonly(front.globals(),meta,front.work() - frontwork,bytes)
+    end
+    balance = st.remaining()
+    ir = .llggraph..unit(filename,st.cleansource(),optimise,balance,bytes,registers)
+    call ir.declare(front)
+    if ir.error() \== '' then do; call st.fail(ir.error(),ir.offset()); return empty; end
+    body = .llgbody..builder(front,ir,balance,nesting)
+    call body.run()
+    if ir.error() \== '' then do; call st.fail(ir.error(),ir.offset()); return empty; end
+    if body.error() \== '' then do; call st.fail(body.error(),body.offset()); return empty; end
+    if front.error() \== '' then do; call st.fail(front.error(),front.offset()); return empty; end
+    if \st.debit(body.work()) then return empty
+    call ir.meta(front.meta())
+    if front.error() \== '' then do; call st.fail(front.error(),front.offset()); return empty; end
+    if \st.debit(front.work() - frontwork) then return empty
+    call ir.setbudget(st.remaining())
+    call ir.prepare()
+    if ir.error() \== '' then do; call st.fail(ir.error(),ir.offset()); return empty; end
+    if \st.debit(ir.work()) then return empty
+    emitter = .llgemit..selector()
+    if hasmap then call emitter.setmap(map_ref)
+    image = emitter.render(reference ir,st.remaining())
+    if emitter.error() \== '' then do; call st.fail(emitter.error(),emitter.offset()); return empty; end
+    if \st.debit(emitter.work()) then return empty
+    wcount = body.warnings()
+    do wi = 1 to wcount
+      call st.addwarning(body.warnoffset(wi),body.warnprioroffset(wi),body.warnsymbol(wi))
+    end
+    return image
+
+/** One bounded, in-memory Level G compilation request over shared llcompile..session.
+ * Holds no file output state; publishes a complete RXAS 1.0 image or zero-chunk
+ * failure diagnostic. */
+request: class
+  _session = .llcompile..session
+  *: factory
+    arg source = .binary, artifacts = '', filename = '<source>', budget = 536870912, nesting = 512, bytes = 268435456, registers = 65536, optimise = 1, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1, noexits = 0
+    _session = .llcompile..session(.g_pipeline(),'G','levelg',source,artifacts,filename,budget,nesting,bytes,registers,optimise,sourceroots,primaryfile,importrxas,extraimports,emitautoload,noexits)
+    return
+  status: method = .int
+    return _session.status()
+  error: method = .string
+    return _session.error()
+  offset: method = .int
+    return _session.offset()
+  work: method = .int
+    return _session.work()
+  warningcount: method = .int
+    return _session.warningcount()
+  warnings: method = .string
+    arg raw = 0
+    return _session.warnings(raw)
+  diagnostic: method = .string
+    return _session.diagnostic()
+  output: method = .llir..output
+    return _session.output()
+
+/** CLI compilation service adapter for llprojectcli..run_compile_cli. */
+service: class implements .llcompile..service
+  *: factory
+    return
+  compile: method = .llcompile..session
+    arg source = .binary, artifacts = .string, filename = .string, optimise = .int, ,
+        sourceroots = .string, primaryfile = .string, importrxas = .int, extraimports = .string, ,
+        emitautoload = .int, noexits = .int
+    return .llcompile..session(.g_pipeline(),'G','levelg',source,artifacts,filename,536870912,512,268435456,65536,optimise,sourceroots,primaryfile,importrxas,extraimports,emitautoload,noexits)

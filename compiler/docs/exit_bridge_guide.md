@@ -236,6 +236,11 @@ This is the fastest way to verify protocol behavior.
 ### 9.2 Compiler Runtime Tests
 
 Compile and run real Rexx source through `rxc`, `rxas`, and `rxvm`.
+The build uses `rxc-b` for the exit bundle and test support. The `rxc`
+dispatcher reads each test's `options` declaration. Use `options levelg`
+for consumers of user exits such as SORT and SORTX. Direct protocol tests
+can use `options levelb` and import the namespaces `rxcpexits`, `rxcp`
+and `rxcptest` as needed.
 
 Use this layer for:
 

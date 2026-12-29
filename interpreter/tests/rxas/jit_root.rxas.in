@@ -1,0 +1,16 @@
+.globals=0
+{decls}
+
+main() .locals=7
+    load r1, 0
+    load r2, 1
+rloop:
+    bgt rdone, r2, 20
+{calls}
+    inc r2
+    br rloop
+rdone:
+    itos r1
+    concat r6, "SHARED_8MOD_OK=", r1
+    say r6
+    ret 0

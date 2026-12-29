@@ -52,6 +52,7 @@ qualification all run in pure Level B Rexx, bootstrapped on a clean machine
 solely via the single-file ISO C99 Stage-0 launcher (`scripts/crexx-qa.sh` /
 `tools/bootstrap/crexx_dev_boot.c`) with zero Python and zero `setup-node` /
 `setup-python` workflow dependencies. Browser/UI ES modules under `web/ui/`
-and `examples/ui/` remain client application assets, and remaining component
-CTest `.cjs` harnesses are tracked separately under the
-[migration plan](planning/overnight-qa-repair-2026-10-14.md#22-december-2026--rexx-build-automation).
+and `examples/ui/` remain client application assets. Component CTest
+drivers build in [Rexx](qa-bootstrap.md#developer-builds). The
+[migration plan](planning/overnight-qa-repair-2026-10-14.md#22-december-2026--rexx-build-automation)
+lists checks outside the registered suites.

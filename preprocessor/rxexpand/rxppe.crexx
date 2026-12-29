@@ -1,0 +1,4569 @@
+/* RXEXPAND is a separate Level-L structural front end for RXPP. */
+options levelb
+import rxfnsb
+import rexxscript
+import llrecover
+import lllanguage
+import llast
+import rxexpandgrammar
+
+/* ---------------------------------------------------------------------------------
+ * Load macro libraries and initialise expansion state. Write the output only
+ * after structural validation and eREXX lowering have succeeded.
+ * ---------------------------------------------------------------------------------
+ */
+main: procedure = .int expose status erexx_matrix_name erexx_matrix_scope erexx_matrix_type ,
+  erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count ,
+  erexx_const_name erexx_const_value erexx_const_count erexx_internal_name erexx_internal_count ,
+  erexx_error erexx_printgen validation_error conditional_depth conditional_parent_active ,
+  conditional_active conditional_seen_else precomp_var_names precomp_var_values precomp_var_count ,
+  block_lines block_count block_cursor block_line block_end data_alias_handler_names ,
+  source_map_requested source_map_start_line cflags macro_calls include_count timing_start ,
+  macro_name macro_body macro_form macro_params macro_param_count macro_p1 macro_p2 macro_p3 macro_p4 macro_p5 ,
+  validation_lines validation_count report_lines report_count tail_lines tail_count ,
+  section_names section_payloads section_count macro_registry_names macro_registry_bodies ,
+  macro_registry_params macro_registry_forms macro_registry_count lazy_count data_alias_names ,
+  data_alias_count data_cursor data_line include_paths macro_next_position macro_cursor macro_line ,
+  erexx_for_cursor erexx_for_line erexx_for_init erexx_for_condition erexx_for_update erexx_for_label ,
+  erexx_source_text erexx_active_procedure
+  arg argv = .string[]
+  if argv[0] < 2 | argv[0] > 5 then do
+     say 'usage: rxexpand input.rxppe output.crexx [maclib.rexx] [macsys.rexx] [macro-dir]'
+     return 2
+  end
+  input = argv[1]
+  output = argv[2]
+  source = .string
+  do
+     source = source_lines(readbinary(input) as .string)
+  on signal
+     say 'RXEXPAND_IO: cannot read ' || input
+     return 2
+  end
+  status = .int
+  macro_name = .string
+  macro_body = .string
+  macro_form = .string
+  macro_params = .string[]
+  macro_param_count = .int
+  macro_p1 = .string
+  macro_p2 = .string
+  macro_p3 = .string
+  macro_p4 = .string
+  macro_p5 = .string
+  validation_lines = .string[]
+  validation_count = .int
+  report_lines = .string[]
+  report_count = .int
+  tail_lines = .string[]
+  tail_count = .int
+  section_names = .string[]
+  section_payloads = .string[]
+  section_count = .int
+  macro_registry_names = .string[]
+  macro_registry_bodies = .string[]
+  macro_registry_params = .string[]
+  macro_registry_forms = .string[]
+  /* The library loader appends before validate_source starts. */
+  macro_registry_count = 0
+  lazy_count = .int
+  data_alias_names = .string[]
+  data_alias_count = .int
+  data_cursor = .int
+  data_line = .int
+  include_paths = .string[]
+  source_records = .int
+  output_records = .int
+  written = .int
+  macro_next_position = .int
+  macro_cursor = .int
+  macro_line = .int
+  erexx_for_cursor = .int
+  erexx_for_line = .int
+  erexx_for_init = .string
+  erexx_for_condition = .string
+  erexx_for_update = .string
+  erexx_for_label = .string
+  call init
+  erexx_source_text = source
+  erexx_active_procedure = '@MODULE'
+  /* Seed the registry from the bundled libraries before reading input directives. */
+  if argv[0] >= 3 then call load_define_library argv[3]
+  if argv[0] >= 4 then call load_define_library argv[4]
+  lazy_count = 0
+  timing_start = time('us')
+  call rxexpand_log 'CRX0010I','Pre-Compile started RXEXPAND',cflags,timing_start
+  say 'Input File:  ' || input
+  say 'Output File: ' || output
+  say 'Verbose:      3'
+  call rxexpand_log 'CRX0100I','Pre-Compile pass one',cflags,timing_start
+  source_records = count_source_records(source)
+  macro_calls = 0
+  include_count = 0
+  directory1 = ''
+  directory2 = ''
+  directory3 = ''
+  if argv[0] >= 4 then directory1 = macro_parent(argv[4])
+  if argv[0] >= 3 then directory2 = macro_parent(argv[3])
+  if argv[0] >= 5 then directory3 = argv[5]
+  call rxexpand_initialize_variables input,output,directory1,directory2,directory3
+  if rxexpand_flag_present(cflags,'flow') then say 'RXEXPAND-FLOW phase=pass1 action=start file=' || input
+  /* Produce the complete buffer before attempting to write the output file. */
+  filtered = validate_source(source,input,output,directory1,directory2,directory3)
+  if status <> 0 then return status
+  if validation_error <> 0 then return validation_error
+  if erexx_error <> 0 then return erexx_error
+  output_records = count_source_records(filtered)
+  if rxexpand_flag_present(cflags,'4buf') | rxexpand_flag_present(cflags,'outbuf') | rxexpand_flag_present(cflags,'finalbuf') then call rxexpand_dump_buffer filtered
+  if rxexpand_flag_present(cflags,'flow') then say 'RXEXPAND-FLOW phase=pass1 action=end output_records=' || output_records
+  call rxexpand_log 'CRX0140I','Rexx Source loaded: ' || source_records || ' records',cflags,timing_start
+  call rxexpand_log 'CRX0200I','Pre-Compile pass two',cflags,timing_start
+  call rxexpand_log 'CRX0300I','Pre-Compiled REXX generated',cflags,timing_start
+  written = writebinary(output,filtered as .binary)
+  if written < 0 then do
+     say 'RXEXPAND_IO: cannot write ' || output
+     return 2
+  end
+  call rxexpand_log 'CRX0310I','Pre-Compiled REXX saved',cflags,timing_start
+  call rxexpand_log 'CRX0500I','Pre-Compile completed, total source lines ' || output_records,cflags,timing_start
+  if rxexpand_flag_present(cflags,'stats') then say 'RXEXPAND-STATS source=' || source_records || ' output=' || output_records || ' macros=' || macro_calls || ' includes=' || include_count
+  if rxexpand_flag_present(cflags,'timing') then say 'RXEXPAND-TIMING elapsed_us=' || (time('us') - timing_start)
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Set the initial values of shared expansion state for a new run.
+ * ---------------------------------------------------------------------------------
+ */
+init: procedure expose cflags data_alias_handler_names include_count macro_calls timing_start block_lines erexx_matrix_name erexx_matrix_scope erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_const_name erexx_const_value erexx_internal_name conditional_parent_active conditional_active conditional_seen_else precomp_var_names precomp_var_values block_count block_cursor block_line block_end erexx_matrix_count erexx_const_count erexx_internal_count erexx_error erexx_printgen source_map_requested source_map_start_line validation_error conditional_depth precomp_var_count
+  cflags = .string
+  data_alias_handler_names = .string[]
+  include_count = .int
+  macro_calls = .int
+  include_count = .int
+  timing_start = .int
+  block_lines = .string[]
+  erexx_matrix_name = .string[]
+  erexx_matrix_scope = .string[]
+  erexx_matrix_type = .string[]
+  erexx_matrix_dim1 = .string[]
+  erexx_matrix_dim2 = .string[]
+  erexx_matrix_dim3 = .string[]
+  erexx_matrix_dim4 = .string[]
+  erexx_const_name = .string[]
+  erexx_const_value = .string[]
+  erexx_internal_name = .string[]
+  conditional_parent_active = .int[]
+  conditional_active = .int[]
+  conditional_seen_else = .int[]
+  precomp_var_names = .string[]
+  precomp_var_values = .string[]
+  block_count = 0
+  block_cursor = 0
+  block_line = 0
+  block_end = ''
+  erexx_matrix_count = 0
+  erexx_const_count = 0
+  erexx_internal_count = 0
+  erexx_error = 0
+  erexx_printgen = 0
+  source_map_requested = 0
+  source_map_start_line = 0
+  validation_error = 0
+  conditional_depth = 0
+  precomp_var_count = 0
+return
+
+/* ---------------------------------------------------------------------------------
+ * Drive the source scan and build the output buffer. Level L parses selected
+ * regions. This pass owns conditional state, include ordering, macro expansion
+ * and the lowering of ordinary source lines.
+ * ---------------------------------------------------------------------------------
+ */
+validate_source: procedure = .string expose status validation_error macro_name macro_body macro_form macro_cursor macro_line macro_params macro_param_count macro_p1 macro_p2 macro_p3 macro_p4 macro_p5 validation_lines validation_count report_lines report_count tail_lines tail_count section_names section_payloads section_count cflags macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms macro_registry_count lazy_count data_alias_names data_alias_handler_names data_alias_count data_cursor data_line include_paths include_count macro_calls erexx_matrix_name erexx_matrix_scope erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count erexx_source_text erexx_active_procedure erexx_const_name erexx_const_value erexx_const_count erexx_for_cursor erexx_for_line erexx_internal_name erexx_internal_count erexx_error erexx_printgen erexx_for_in_count erexx_for_in_var1 erexx_for_in_var2 erexx_for_in_var3 erexx_for_in_var4 erexx_for_in_var5 erexx_for_in_value erexx_for_in_tail erexx_for_in_source erexx_for_in_selector_count erexx_for_in_selector1 erexx_for_in_selector2 erexx_for_in_selector3 erexx_for_in_selector4 conditional_depth conditional_parent_active conditional_active conditional_seen_else precomp_var_names precomp_var_values precomp_var_count block_lines block_count block_cursor block_line block_end source_map_requested source_map_start_line timing_start
+  arg source = .string, filename = .string, output_path = .string, directory1 = .string, directory2 = .string, directory3 = .string
+  lf = '0A'x as .string
+  cr = '0D'x as .string
+  erexx_source_text = source
+  erexx_matrix_name = .string[]
+  erexx_matrix_scope = .string[]
+  erexx_matrix_type = .string[]
+  erexx_matrix_count = 0
+  erexx_const_name = .string[]
+  erexx_const_value = .string[]
+  erexx_const_count = 0
+  erexx_internal_name = .string[]
+  erexx_internal_count = 0
+  call rxexpand_erexx_collect_consts source,filename
+  cursor = 1
+  total = length(source)
+  line_no = 1
+  finish = .int
+  next_finish = .int
+  filtered = ''
+  status = 0
+  erexx_error = 0
+  macro_name = ''
+  macro_body = ''
+  macro_form = ''
+  generated_label_do = .string
+  generated_for = .string
+  requested = .string
+  generated_block = .string
+  alias_candidate = .string
+  alias_match = .int
+  alias_handler = .string
+  alias_index = .int
+  expanded = .string
+  source_map_requested = rxexpand_source_map_requested(source)
+  source_map_start_line = rxexpand_source_map_start(source)
+  conditional_depth = 0
+  conditional_parent_active = .int[]
+  conditional_active = .int[]
+  conditional_seen_else = .int[]
+  precomp_var_names = .string[]
+  precomp_var_values = .string[]
+  precomp_var_count = 0
+  call rxexpand_initialize_variables filename,output_path,directory1,directory2,directory3
+  /* Collect matrix forms before emitting lines that may refer to them. */
+  call rxexpand_erexx_collect_matrices source,filename
+  if status <> 0 then return ''
+  macro_param_count = 0
+  macro_params = .string[]
+  macro_p1 = ''
+  macro_p2 = ''
+  macro_p3 = ''
+  macro_p4 = ''
+  macro_p5 = ''
+  validation_lines = .string[]
+  validation_count = 0
+  report_lines = .string[]
+  report_count = 0
+  tail_lines = .string[]
+  tail_count = 0
+  section_names = .string[]
+  section_payloads = .string[]
+  section_count = 0
+  cflags = ''
+  data_alias_names = .string[]
+  data_alias_count = 0
+  data_alias_handler_names = .string[]
+  include_paths = .string[]
+  include_count = 0
+  lazy_count = 0
+  if directory1 <> '' then call scan_macro_directory directory1
+  if directory2 <> '' then call scan_macro_directory directory2
+  if directory3 <> '' then call scan_macro_directory directory3
+  /* lazy candidates are intentionally silent until selected */
+  do while cursor <= total
+     finish = pos(lf,source,cursor)
+     if finish = 0 then finish = total + 1
+     line = substr(source,cursor,finish-cursor)
+     visible = strip(line,'B')
+     visible = strip(visible,'T',cr)
+     first = upper(word(visible,1))
+     /* Process conditional delimiters even inside a disabled branch so nested
+      * blocks stay balanced. Skip other directives and source in inactive branches.
+      */
+     if first = '##IF' | first = '##IFN' | first = '##ELSE' | first = '##ENDIF' then do
+        status = process_conditional_directive(first,visible,filename,line_no)
+        if status <> 0 then do
+           validation_error = 8
+           return ''
+        end
+        cursor = finish
+        if cursor <= total then cursor = cursor + 1
+        line_no = line_no + 1
+        iterate
+     end
+     if conditional_depth > 0 & conditional_active[conditional_depth] = 0 then do
+        cursor = finish
+        if cursor <= total then cursor = cursor + 1
+        line_no = line_no + 1
+        iterate
+     end
+     /* Only the active conditional branch can change preprocessor variables or load macros. */
+     if first = '##SET' | first = '##UNSET' then do
+        if first = '##SET' then status = rxexpand_set_variable(visible,filename,line_no)
+        else status = rxexpand_unset_variable(visible,filename,line_no)
+        if status <> 0 then do
+           validation_error = 8
+           return ''
+        end
+        cursor = finish
+        if cursor <= total then cursor = cursor + 1
+        line_no = line_no + 1
+        iterate
+     end
+     if first = '##LOADMACRO' then do
+        requested = unquote_path(strip(substr(visible,length(first)+1)))
+        if requested = '' then do
+           say filename || ':' || line_no || ': RXEXPAND: ##LOADMACRO requires a path'
+           status = 8
+           validation_error = 8
+           return ''
+        end
+        load_path = requested
+        if lastpos('/',load_path) = 0 & lastpos('\\',load_path) = 0 & directory2 <> '' then do
+           load_path = directory2
+           if right(load_path,1) <> '/' & right(load_path,1) <> '\\' then load_path = load_path || '/'
+           load_path = load_path || requested
+        end
+        loaded = scan_macro_directory(load_path)
+        if loaded = 0 then do
+           say filename || ':' || line_no || ': RXEXPAND: ##LOADMACRO cannot load ' || requested
+           status = 8
+           validation_error = 8
+           return ''
+        end
+        cursor = finish
+        if cursor <= total then cursor = cursor + 1
+        line_no = line_no + 1
+        iterate
+     end
+     /* Check COMMAND as a complete region. Its collector supplies the next scan position. */
+     if first = 'COMMAND' then do
+        call validate_command_block source,filename,line_no,cursor,total,line
+        if status <> 0 then return ''
+        cursor = block_cursor
+        line_no = block_line
+        iterate
+     end
+     /* Handle constructs that consume several source lines before ordinary line expansion. */
+     if left(visible,2) <> '##' then do
+        if right(word(visible,1),1) = ':' & lower(word(visible,2)) = 'do' then do
+           erexx_printgen = rxexpand_printgen_enabled(cflags)
+           generated_label_do = rxexpand_erexx_labeled_do_block(source,filename,line_no,cursor,total)
+           if status <> 0 then return ''
+           filtered = filtered || rxexpand_render_output(generated_label_do,line,filename,line_no,source_map_requested,source_map_start_line,cflags,'erexx')
+           cursor = erexx_for_cursor
+           line_no = erexx_for_line
+           iterate
+        end
+        if (lower(word(visible,1)) = 'for' & pos(' in ',lower(' ' || visible || ' ')) > 0) then do
+           erexx_printgen = rxexpand_printgen_enabled(cflags)
+           generated_for = rxexpand_erexx_for_in_block(source,filename,line_no,cursor,total,erexx_active_procedure)
+           if status <> 0 then return ''
+           filtered = filtered || rxexpand_render_output(generated_for,line,filename,line_no,source_map_requested,source_map_start_line,cflags,'erexx')
+           cursor = erexx_for_cursor
+           line_no = erexx_for_line
+           iterate
+        end
+        if (lower(word(visible,1)) = 'for' | (right(word(visible,1),1) = ':' & lower(word(visible,2)) = 'for')) & pos('(',visible) > 0 then do
+           erexx_printgen = rxexpand_printgen_enabled(cflags)
+           generated_for = rxexpand_erexx_for_block(source,filename,line_no,cursor,total)
+           if status <> 0 then return ''
+           filtered = filtered || rxexpand_render_output(generated_for,line,filename,line_no,source_map_requested,source_map_start_line,cflags,'erexx')
+           cursor = erexx_for_cursor
+           line_no = erexx_for_line
+           iterate
+        end
+        alias_candidate = upper(word(visible,1))
+        alias_match = 0
+        alias_handler = ''
+        do alias_index = 1 to data_alias_count
+           if data_alias_names[alias_index] = alias_candidate then do
+              alias_match = 1
+              alias_handler = data_alias_handler_names[alias_index]
+           end
+        end
+        if alias_match = 1 then do
+           generated_block = read_data_block(source,filename,line_no,cursor,total,alias_candidate,alias_handler)
+           if status <> 0 then return ''
+           filtered = filtered || rxexpand_provenance(generated_block,line,filename,line_no,source_map_requested,source_map_start_line,cflags)
+           cursor = data_cursor
+           line_no = data_line
+           iterate
+        end
+     end
+     if left(visible,2) = '##' then do
+        if upper(word(visible,1)) = '##INCLUDE' | upper(word(visible,1)) = '##USE' then do
+           requested = strip(substr(visible,length(word(visible,1))+1))
+           requested = unquote_path(requested)
+           include_path = resolve_include_path(filename,requested)
+           duplicate = 0
+           do include_index = 1 to include_count
+              if lower(include_paths[include_index]) = lower(include_path) then duplicate = 1
+           end
+           if rxexpand_flag_present(cflags,'includetrace') then say 'RXEXPAND-INCLUDE file=' || filename || ' line=' || line_no || ' requested=' || requested || ' resolved=' || include_path || ' duplicate=' || duplicate
+           if rxexpand_flag_present(cflags,'flow') then say 'RXEXPAND-FLOW phase=pass1 action=include line=' || line_no || ' duplicate=' || duplicate
+           if duplicate = 1 then do
+              cursor = finish
+              if cursor <= total then cursor = cursor + 1
+              line_no = line_no + 1
+              iterate
+           end
+           included_source = .string
+           do
+              included_source = source_lines(readbinary(include_path) as .string)
+           on signal
+              say filename || ':' || line_no || ': RXEXPAND: cannot include ' || include_path
+              status = 8
+              return ''
+           end
+           include_count = include_count + 1
+           include_paths[include_count] = include_path
+           /* USE appends its source for later processing. INCLUDE splices it at the
+            * current cursor so the scan processes it immediately.
+            */
+           if upper(word(visible,1)) = '##USE' then do
+              source = source || '0A'x as .string || included_source
+              total = length(source)
+              cursor = finish
+              if cursor <= total then cursor = cursor + 1
+           end
+           else do
+              suffix_start = finish
+              if suffix_start <= total then suffix_start = suffix_start + 1
+              source = left(source,cursor-1) || included_source || substr(source,suffix_start)
+              total = length(source)
+           end
+           iterate
+        end
+        /* Register collector names and optional handlers for later block openers. */
+        if upper(word(visible,1)) = '##DALIAS' then do
+           status = register_data_aliases(visible,filename,line_no)
+           if status <> 0 then return ''
+           cursor = finish
+           if cursor <= total then cursor = cursor + 1
+           line_no = line_no + 1
+           iterate
+        end
+        /* Collect the payload and resume at the record after its closing marker. */
+        if upper(word(visible,1)) = '##DATA' then do
+           generated_block = read_data_block(source,filename,line_no,cursor,total,'DATA','')
+           if status <> 0 then return ''
+           filtered = filtered || rxexpand_provenance(generated_block,line,filename,line_no,source_map_requested,source_map_start_line,cflags)
+           cursor = data_cursor
+           line_no = data_line
+           iterate
+        end
+        alias_candidate = upper(substr(word(visible,1),3))
+        alias_match = 0
+        alias_handler = ''
+        if alias_candidate <> '' then do
+           do alias_index = 1 to data_alias_count
+              if data_alias_names[alias_index] = alias_candidate then do
+                 alias_match = 1
+                 alias_handler = data_alias_handler_names[alias_index]
+              end
+           end
+        end
+        if alias_match = 1 then do
+           generated_block = read_data_block(source,filename,line_no,cursor,total,alias_candidate,alias_handler)
+           if status <> 0 then return ''
+           filtered = filtered || rxexpand_provenance(generated_block,line,filename,line_no,source_map_requested,source_map_start_line,cflags)
+           cursor = data_cursor
+           line_no = data_line
+           iterate
+        end
+        /* Apply options that affect diagnostics and generated output from this point. */
+        if upper(word(visible,1)) = '##CFLAGS' | upper(word(visible,1)) = '##CFLAG' then do
+           cflags = strip(substr(visible,length(word(visible,1))+1))
+           if rxexpand_flag_present(cflags,'flow') then say 'RXEXPAND-FLOW phase=pass1 action=cflag line=' || line_no || ' flags=' || cflags
+           cursor = finish
+           if cursor <= total then cursor = cursor + 1
+           line_no = line_no + 1
+           iterate
+        end
+        if upper(word(visible,1)) = '##EMIT' then do
+           emitted = emit_section(word(visible,2))
+           filtered = filtered || emitted
+           cursor = finish
+           if cursor <= total then cursor = cursor + 1
+           line_no = line_no + 1
+           iterate
+        end
+        expanded = expand_registered_macro(line,filename,line_no,0)
+        if expanded <> line then do
+           if status <> 0 then return ''
+           expanded = rxexpand_substitute_variables(expanded,precomp_var_names,precomp_var_values,precomp_var_count)
+           expanded = rxexpand_transform_erexx_line(expanded,filename,line_no,erexx_active_procedure)
+           if status <> 0 then return ''
+           filtered = filtered || rxexpand_render_output(expanded,line,filename,line_no,source_map_requested,source_map_start_line,cflags,'macro')
+           cursor = finish
+           if cursor <= total then cursor = cursor + 1
+           line_no = line_no + 1
+           iterate
+        end
+        if upper(word(visible,1)) = '##MEND' then do
+           cursor = finish
+           if cursor <= total then cursor = cursor + 1
+           line_no = line_no + 1
+           iterate
+        end
+        /* Read the block definition and register its body for later calls. */
+        if upper(word(visible,1)) = '##MACRO' then do
+           status = register_block_macro(visible,source,filename,line_no,cursor,total)
+           if status <> 0 then return ''
+           cursor = macro_cursor
+           line_no = macro_line
+           iterate
+        end
+        /* Register the single-line definition through the separate DEFINE reader. */
+        if upper(word(visible,1)) = '##DEFINE' then do
+           if pos('...',visible) > 0 then do
+              say filename || ':' || line_no || ': RXEXPAND: ##DEFINE does not support variadic parameters; use ##MACRO'
+              status = 8
+              return ''
+           end
+           status = read_simple_macro(visible,filename,line_no)
+           if status <> 0 then do
+              status = 8
+              return ''
+           end
+           cursor = finish
+           if cursor <= total then cursor = cursor + 1
+           line_no = line_no + 1
+           iterate
+        end
+        status = parse_region(line || lf,filename,line_no)
+        if status <> 0 then do
+           status = 8
+           return ''
+        end
+        cursor = finish
+        if cursor <= total then cursor = cursor + 1
+        line_no = line_no + 1
+        iterate
+     end
+     /* Expand macros and preprocessor variables before lowering eREXX so generated
+      * constructs can be handled by the same line transformation.
+      */
+     expanded = expand_registered_macro(line,filename,line_no,0)
+     if status <> 0 then return ''
+     macro_expanded = 0
+     if expanded <> line then macro_expanded = 1
+     expanded = rxexpand_substitute_variables(expanded,precomp_var_names,precomp_var_values,precomp_var_count)
+     if right(word(visible,1),1) = ':' & lower(word(visible,2)) = 'procedure' then erexx_active_procedure = translate(left(word(visible,1),length(word(visible,1))-1))
+     else if lower(word(visible,1)) = 'procedure' & word(visible,2) <> '' then erexx_active_procedure = translate(word(visible,2))
+     expanded = rxexpand_transform_erexx_line(expanded,filename,line_no,erexx_active_procedure)
+     if status <> 0 then return ''
+     generation_kind = ''
+     if expanded <> line then do
+        generation_kind = 'erexx'
+        if macro_expanded = 1 then generation_kind = 'macro'
+     end
+     filtered = filtered || rxexpand_render_output(filter_source_line(expanded,cflags),line,filename,line_no,source_map_requested,source_map_start_line,cflags,generation_kind)
+     cursor = finish
+     if cursor <= total then cursor = cursor + 1
+     line_no = line_no + 1
+  end
+  /* Before flushing deferred tail output, check that every conditional was closed. */
+  if conditional_depth <> 0 then do
+     say filename || ':' || line_no || ': RXEXPAND: missing ##ENDIF'
+     status = 8
+     validation_error = 8
+     return ''
+  end
+  do i = 1 to tail_count
+     filtered = filtered || tail_lines[i] || lf
+  end
+  call rxexpand_log 'CRX0130I','Macros extracted: ' || macro_registry_count,cflags,timing_start
+  call rxexpand_log 'CRX0500I','Macro calls expanded: ' || macro_calls,cflags,timing_start
+return filtered
+
+/* ---------------------------------------------------------------------------------
+ * Remove matching outer quotes from a path operand.
+ * ---------------------------------------------------------------------------------
+ */
+unquote_path: procedure = .string
+  arg value = .string
+  value = strip(value)
+  if length(value) >= 2 then do
+     if (left(value,1) = '"' & right(value,1) = '"') | (left(value,1) = "'" & right(value,1) = "'") then
+        return substr(value,2,length(value)-2)
+  end
+return value
+
+/* ---------------------------------------------------------------------------------
+ * Resolve a relative include against the directory of its containing source.
+ * ---------------------------------------------------------------------------------
+ */
+resolve_include_path: procedure = .string
+  arg filename = .string, requested = .string
+  if requested = '' then return requested
+  if left(requested,1) = '\\' | left(requested,1) = '/' | pos(':',requested) = 2 then return requested
+  slash = max(lastpos('\\',filename),lastpos('/',filename))
+  if slash = 0 then return requested
+return left(filename,slash) || requested
+
+/* ---------------------------------------------------------------------------------
+ * Emit one array entry per payload line, then expand the handler or emit the
+ * callback.
+ * ---------------------------------------------------------------------------------
+ */
+read_data_block: procedure = .string expose status validation_error data_cursor data_line block_lines block_count block_cursor block_line block_end
+  arg source = .string, filename = .string, start_line = .int, start = .int, total = .int, alias = .string, handler = .string
+  lf = '0A'x as .string
+  cr = '0D'x as .string
+  opener_end = pos(lf,source,start)
+  if opener_end = 0 then opener_end = total + 1
+  opener = strip(substr(source,start,opener_end-start),'B')
+  opener = strip(opener,'T',cr)
+  array_name = word(opener,2)
+  if handler <> '' then array_name = lower(alias) || '_block'
+  if alias = 'DATA' & array_name = '' then do
+     say filename || ':' || start_line || ': RXEXPAND: ##DATA requires an array name'
+     status = 8
+     return ''
+  end
+  if array_name = '' then array_name = lower(alias)
+  callback = word(opener,3)
+  if is_valid_data_name(array_name) = 0 then do
+     say filename || ':' || start_line || ': RXEXPAND: invalid data array name ' || array_name
+     status = 8
+     return ''
+  end
+  if callback <> '' & is_valid_data_name(callback) = 0 then do
+     say filename || ':' || start_line || ': RXEXPAND: invalid data callback name ' || callback
+     status = 8
+     return ''
+  end
+  status = collect_free_form_block(source,filename,start_line,start,total,alias)
+  if status <> 0 then return ''
+  index = 0
+  result = ''
+  do i = 1 to block_count
+     index = index + 1
+     escaped = changestr('"',block_lines[i],'""')
+     result = result || array_name || '.' || index || '="' || escaped || '"' || lf
+  end
+  data_cursor = block_cursor
+  data_line = block_line
+  if handler <> '' then do
+     handler_call = '##' || handler || ' BLOCK,' || array_name
+     extra = word(opener,2)
+     if extra <> '' then handler_call = handler_call || ',' || extra
+     expanded_handler = expand_registered_macro(handler_call,filename,start_line,0)
+     if expanded_handler = handler_call then do
+        say filename || ':' || start_line || ': RXEXPAND: DALIAS handler macro not found ' || handler
+        status = 8
+        validation_error = 8
+        return ''
+     end
+     result = result || expanded_handler || lf
+  end
+  else if callback <> '' then result = result || 'call ' || callback || ' ' || array_name || lf
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Collect the free-form body shared by ##DATA and registered aliases.
+ * ---------------------------------------------------------------------------------
+ */
+collect_free_form_block: procedure = .int expose status validation_error block_lines block_count block_cursor block_line block_end
+  arg source = .string, filename = .string, start_line = .int, start = .int, total = .int, alias = .string
+  lf = '0A'x as .string
+  cr = '0D'x as .string
+  block_lines = .string[]
+  block_count = 0
+  block_cursor = start
+  block_line = start_line
+  block_end = ''
+  opener_end = pos(lf,source,start)
+  if opener_end = 0 then opener_end = total + 1
+  cursor = opener_end
+  if cursor <= total then cursor = cursor + 1
+  line_no = start_line + 1
+  do while cursor <= total
+     finish = pos(lf,source,cursor)
+     if finish = 0 then finish = total + 1
+     line = substr(source,cursor,finish-cursor)
+     visible = strip(line,'B')
+     visible = strip(visible,'T',cr)
+     marker = upper(word(visible,1))
+     if marker = '##END' | marker = 'END' then do
+        marker_alias = upper(word(visible,2))
+        if marker_alias = '' | marker_alias = upper(alias) | marker = '##END' then do
+           block_end = visible
+           cursor = finish
+           if cursor <= total then cursor = cursor + 1
+           line_no = line_no + 1
+           block_cursor = cursor
+           block_line = line_no
+           return 0
+        end
+        say filename || ':' || line_no || ': RXEXPAND: mismatched end marker for ' || alias
+        status = 8
+        validation_error = 8
+        return 8
+     end
+     block_count = block_count + 1
+     block_lines[block_count] = line
+     cursor = finish
+     if cursor <= total then cursor = cursor + 1
+     line_no = line_no + 1
+  end
+  say filename || ':' || start_line || ': RXEXPAND: missing ##END for ' || alias
+  status = 8
+  validation_error = 8
+return 8
+
+/* COMMAND is an optional structural validation probe. It uses the shared
+ * collector but emits no command runtime semantics. */
+/* ---------------------------------------------------------------------------------
+ * Check the structure of a collected COMMAND block with the Level L grammar.
+ * ---------------------------------------------------------------------------------
+ */
+validate_command_block: procedure expose status validation_error block_lines block_count block_cursor block_line block_end
+  arg source = .string, filename = .string, start_line = .int, start = .int, total = .int, opener = .string
+  lf = '0A'x as .string
+  block = opener || lf
+  status = collect_free_form_block(source,filename,start_line,start,total,'COMMAND')
+  if status <> 0 then return
+  do i = 1 to block_count
+     block = block || block_lines[i] || lf
+  end
+  block = block || block_end || lf
+  status = parse_region(block,filename,start_line)
+  if status <> 0 then do
+     status = 8
+     validation_error = 8
+  end
+return
+
+/* ---------------------------------------------------------------------------------
+ * Parse the optional handler before registering aliases in declaration order.
+ * ---------------------------------------------------------------------------------
+ */
+register_data_aliases: procedure = .int expose data_alias_names data_alias_handler_names data_alias_count
+  arg visible = .string, filename = .string, line_no = .int
+  aliases = translate(strip(substr(visible,length(word(visible,1))+1)),' ',',')
+  alias_handler = ''
+  alias_count_in_line = 0
+  alias_index = 1
+  do while alias_index <= words(aliases)
+     alias_token = upper(word(aliases,alias_index))
+     if alias_token = 'HANDLER' then do
+        if alias_index = words(aliases) then do
+           say filename || ':' || line_no || ': RXEXPAND: ##DALIAS HANDLER requires a macro name'
+           return 8
+        end
+        if alias_handler <> '' then do
+           say filename || ':' || line_no || ': RXEXPAND: duplicate ##DALIAS HANDLER declaration'
+           return 8
+        end
+        alias_handler = word(aliases,alias_index+1)
+        if is_valid_data_name(alias_handler) = 0 then do
+           say filename || ':' || line_no || ': RXEXPAND: invalid DALIAS handler name ' || alias_handler
+           return 8
+        end
+        alias_index = alias_index + 2
+        iterate
+     end
+     alias_count_in_line = alias_count_in_line + 1
+     alias_index = alias_index + 1
+  end
+  if alias_count_in_line = 0 then do
+     say filename || ':' || line_no || ': RXEXPAND: ##DALIAS requires an alias name'
+     return 8
+  end
+  if alias_handler <> '' & alias_count_in_line <> 1 then do
+     say filename || ':' || line_no || ': RXEXPAND: ##DALIAS HANDLER requires exactly one alias'
+     return 8
+  end
+  alias_index = 1
+  do while alias_index <= words(aliases)
+     alias_name = upper(word(aliases,alias_index))
+     if alias_name = 'HANDLER' then do
+        alias_index = alias_index + 2
+        iterate
+     end
+     if alias_name <> '' then do
+        if is_valid_data_name(alias_name) = 0 then do
+           say filename || ':' || line_no || ': RXEXPAND: invalid DALIAS name ' || alias_name
+           return 8
+        end
+        if is_reserved_data_name(alias_name) = 1 then do
+           say filename || ':' || line_no || ': RXEXPAND: reserved DALIAS name ' || alias_name
+           return 8
+        end
+        do duplicate_index = 1 to data_alias_count
+           if data_alias_names[duplicate_index] = alias_name then do
+              say filename || ':' || line_no || ': RXEXPAND: duplicate DALIAS name ' || alias_name
+              return 8
+           end
+        end
+        data_alias_count = data_alias_count + 1
+        data_alias_names[data_alias_count] = alias_name
+        data_alias_handler_names[data_alias_count] = alias_handler
+     end
+     alias_index = alias_index + 1
+  end
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Check the ASCII identifier rules for data aliases, array names and
+ * handlers.
+ * ---------------------------------------------------------------------------------
+ */
+is_valid_data_name: procedure = .int
+  arg name = .string
+  if name = '' then return 0
+  first = left(name,1)
+  if verify(first,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_','N') <> 0 then return 0
+  if verify(name,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789','N') <> 0 then return 0
+return 1
+
+/* ---------------------------------------------------------------------------------
+ * Check whether an alias would reuse a built-in collector or directive name.
+ * ---------------------------------------------------------------------------------
+ */
+is_reserved_data_name: procedure = .int
+  arg name = .string
+  reserved = ' DATA DALIAS END CFLAG CFLAGS MACRO MEND EMIT INCLUDE USE IF IFN ELSE ENDIF DEFINE COMMAND '
+  if pos(' ' || upper(name) || ' ',reserved) > 0 then return 1
+return 0
+
+/* Conditional directives use an existence-style contract. */
+/* ---------------------------------------------------------------------------------
+ * Keep nested branches balanced even when an enclosing branch is inactive.
+ * ---------------------------------------------------------------------------------
+ */
+process_conditional_directive: procedure = .int expose conditional_depth conditional_parent_active conditional_active conditional_seen_else macro_registry_names macro_registry_forms macro_registry_count data_alias_names data_alias_count precomp_var_names precomp_var_values precomp_var_count cflags
+  arg first = .string, visible = .string, filename = .string, line_no = .int
+  if first = '##IF' | first = '##IFN' then do
+     condition = strip(substr(visible,length(first)+1))
+     if condition = '' then do
+        say filename || ':' || line_no || ': RXEXPAND: ' || first || ' requires a condition name'
+        return 8
+     end
+     conditional_depth = conditional_depth + 1
+     conditional_parent_active[conditional_depth] = 1
+     if conditional_depth > 1 then conditional_parent_active[conditional_depth] = conditional_active[conditional_depth-1]
+     condition_value = rxexpand_condition_defined(condition,macro_registry_names,macro_registry_forms,macro_registry_count,data_alias_names,data_alias_count,precomp_var_names,precomp_var_values,precomp_var_count,cflags)
+     if first = '##IFN' then do
+        if condition_value = 1 then condition_value = 0
+        else condition_value = 1
+     end
+     conditional_active[conditional_depth] = 0
+     if conditional_parent_active[conditional_depth] = 1 & condition_value = 1 then conditional_active[conditional_depth] = 1
+     conditional_seen_else[conditional_depth] = 0
+     if rxexpand_flag_present(cflags,'iftrace') then say 'RXEXPAND-IF file=' || filename || ' line=' || line_no || ' condition=' || condition || ' active=' || conditional_active[conditional_depth]
+     if rxexpand_flag_present(cflags,'flow') then say 'RXEXPAND-FLOW phase=pass1 action=' || lower(first) || ' line=' || line_no || ' active=' || conditional_active[conditional_depth]
+     return 0
+  end
+  if first = '##ELSE' then do
+     if conditional_depth = 0 then do
+        say filename || ':' || line_no || ': RXEXPAND: ##ELSE without ##IF'
+        return 8
+     end
+     if conditional_seen_else[conditional_depth] = 1 then do
+        say filename || ':' || line_no || ': RXEXPAND: duplicate ##ELSE'
+        return 8
+     end
+     conditional_seen_else[conditional_depth] = 1
+     if conditional_parent_active[conditional_depth] = 1 & conditional_active[conditional_depth] = 0 then conditional_active[conditional_depth] = 1
+     else conditional_active[conditional_depth] = 0
+     if rxexpand_flag_present(cflags,'iftrace') then say 'RXEXPAND-IF file=' || filename || ' line=' || line_no || ' action=else active=' || conditional_active[conditional_depth]
+     return 0
+  end
+  if first = '##ENDIF' then do
+     if conditional_depth = 0 then do
+        say filename || ':' || line_no || ': RXEXPAND: ##ENDIF without ##IF'
+        return 8
+     end
+     conditional_depth = conditional_depth - 1
+     return 0
+  end
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Evaluate a conditional test against the current preprocessor state.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_condition_defined: procedure = .int
+  arg condition = .string, macro_names = .string[], macro_forms = .string[], macro_count = .int, aliases = .string[], alias_count = .int, var_names = .string[], var_values = .string[], var_count = .int, flags = .string
+  operator = ''
+  operator_at = pos('!=',condition)
+  name = .string
+  i = .int
+  if operator_at > 0 then operator = '!='
+  else do
+     operator_at = pos('==',condition)
+     if operator_at > 0 then operator = '=='
+     else do
+        operator_at = pos('=',condition)
+        if operator_at > 0 then operator = '='
+     end
+  end
+  if operator_at > 0 then do
+     name = upper(strip(left(condition,operator_at-1)))
+     expected = rxexpand_condition_value(strip(substr(condition,operator_at+length(operator))))
+     do i = 1 to var_count
+        if upper(var_names[i]) = name then do
+           actual = rxexpand_condition_value(var_values[i])
+           matches = actual = expected
+           if operator = '!=' then matches = 1 - matches
+           return matches
+        end
+     end
+     if operator = '!=' then return 1
+     return 0
+  end
+  name = upper(word(strip(condition),1))
+  if name = 'TRUE' then return 1
+  if name = 'FALSE' then return 0
+  do i = 1 to macro_count
+     if upper(macro_names[i]) = name & macro_forms[i] <> 'CANDIDATE' then return 1
+  end
+  do i = 1 to alias_count
+     if upper(aliases[i]) = name then return 1
+  end
+  do i = 1 to var_count
+     if upper(var_names[i]) = name then return 1
+  end
+  lowered = lower(' ' || flags || ' ')
+  if pos(' ' || lower(name) || ' ',lowered) > 0 then return 1
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Normalise the operand used in a preprocessor comparison.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_condition_value: procedure = .string
+  arg value = .string
+  value = strip(value)
+  if length(value) >= 2 then do
+     first = left(value,1)
+     last = right(value,1)
+     if (first = '"' & last = '"') | (first = "'" & last = "'") then value = substr(value,2,length(value)-2)
+  end
+return value
+
+/* ---------------------------------------------------------------------------------
+ * Seed the preprocessor variables from the current input, output and search
+ * paths.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_initialize_variables: procedure expose precomp_var_names precomp_var_values precomp_var_count
+  arg source_path = .string, output_path = .string, syslib = .string, syspath = .string, macro_path = .string
+  if macro_path = '' then macro_path = syslib
+  inpath = macro_parent(source_path)
+  buildpath = macro_parent(output_path)
+  rexx_version = ''
+  assembler rxvers rexx_version
+  call rxexpand_register_variable 'date',date()
+  call rxexpand_register_variable 'time',time()
+  call rxexpand_register_variable 'syslib',syslib
+  call rxexpand_register_variable 'syspath',syspath
+  call rxexpand_register_variable 'macpath',macro_path
+  call rxexpand_register_variable 'inpath',inpath
+  call rxexpand_register_variable 'buildpath',buildpath
+  call rxexpand_register_variable 'rxpp_rexx',source_path
+  call rxexpand_register_variable 'rxpp_date',date() || ' ' || time()
+  call rxexpand_register_variable 'sourcefile',source_path
+  call rxexpand_register_variable 'outputfile',output_path
+  call rxexpand_register_variable 'platform',word(rexx_version,1)
+  call rxexpand_register_variable 'rxpp_version',word(rexx_version,3) || ' ' || word(rexx_version,4)
+return
+
+/* ---------------------------------------------------------------------------------
+ * Insert a preprocessor variable or update its value when the name already
+ * exists.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_register_variable: procedure expose precomp_var_names precomp_var_values precomp_var_count
+  arg name = .string, value = .string
+  do i = 1 to precomp_var_count
+     if upper(precomp_var_names[i]) = upper(name) then do
+        precomp_var_values[i] = value
+        return
+     end
+  end
+  precomp_var_count = precomp_var_count + 1
+  precomp_var_names[precomp_var_count] = name
+  precomp_var_values[precomp_var_count] = value
+return
+
+/* ---------------------------------------------------------------------------------
+ * Parse a SET directive and store its value. Return 8 for a malformed
+ * directive.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_set_variable: procedure = .int expose precomp_var_names precomp_var_values precomp_var_count
+  arg line = .string, filename = .string, source_line = .int
+  name = word(line,2)
+  if is_valid_data_name(name) = 0 then do
+     say filename || ':' || source_line || ': RXEXPAND: ##SET requires a valid variable name'
+     return 8
+  end
+  value = strip(substr(line,length(word(line,1))+length(name)+2))
+  do i = 1 to precomp_var_count
+     if upper(precomp_var_names[i]) = upper(name) then do
+        precomp_var_values[i] = value
+        return 0
+     end
+  end
+  precomp_var_count = precomp_var_count + 1
+  precomp_var_names[precomp_var_count] = name
+  precomp_var_values[precomp_var_count] = value
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Validate the UNSET operand and remove its entry if present.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_unset_variable: procedure = .int expose precomp_var_names precomp_var_values precomp_var_count
+  arg line = .string, filename = .string, source_line = .int
+  name = word(line,2)
+  if is_valid_data_name(name) = 0 then do
+     say filename || ':' || source_line || ': RXEXPAND: ##UNSET requires a valid variable name'
+     return 8
+  end
+  do i = 1 to precomp_var_count
+     if upper(precomp_var_names[i]) = upper(name) then do
+        do j = i to precomp_var_count - 1
+           precomp_var_names[j] = precomp_var_names[j+1]
+           precomp_var_values[j] = precomp_var_values[j+1]
+        end
+        precomp_var_count = precomp_var_count - 1
+        return 0
+     end
+  end
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Replace known {name} placeholders and retain unknown placeholders as
+ * written.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_substitute_variables: procedure = .string
+  arg text = .string, names = .string[], values = .string[], count = .int
+  result = ''
+  cursor = 1
+  do while cursor <= length(text)
+     open = pos('{',text,cursor)
+     if open = 0 then do
+        result = result || substr(text,cursor)
+        leave
+     end
+     result = result || substr(text,cursor,open-cursor)
+     close = pos('}',text,open+1)
+     if close = 0 then do
+        result = result || substr(text,open)
+        leave
+     end
+     candidate = substr(text,open+1,close-open-1)
+     found = 0
+     do i = 1 to count
+        if upper(names[i]) = upper(candidate) then do
+           result = result || values[i]
+           found = 1
+           leave
+        end
+     end
+     if found = 0 then result = result || substr(text,open,close-open+1)
+     cursor = close + 1
+  end
+return result
+
+/* Macro definitions, registry and expansion */
+
+/* ---------------------------------------------------------------------------------
+ * Register library definitions before scanning the input so they are available
+ * from the first source line.
+ * ---------------------------------------------------------------------------------
+ */
+load_define_library: procedure expose macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms macro_registry_count
+  arg filename = .string
+  macro_name = .string
+  parameter_text = .string
+  library = .string
+  do
+     library = source_lines(readbinary(filename) as .string)
+  on signal
+     say 'RXEXPAND: macro library not found: ' || filename
+     return
+  end
+  lf = '0A'x as .string
+  cursor = 1
+  total = length(library)
+  line_no = 1
+  do while cursor <= total
+     finish = pos(lf,library,cursor)
+     if finish = 0 then finish = total + 1
+     line = strip(substr(library,cursor,finish-cursor),'B')
+     line = strip(line,'T','0D'x as .string)
+     if upper(word(line,1)) = '##MACRO' then do
+        macro_name = word(line,2)
+        parameter_text = strip(substr(line,length(word(line,1))+length(macro_name)+2))
+        macro_body = ''
+        body_cursor = finish
+        if body_cursor <= total then body_cursor = body_cursor + 1
+        body_line_no = line_no + 1
+        closed = 0
+        do while body_cursor <= total
+           body_finish = pos(lf,library,body_cursor)
+           if body_finish = 0 then body_finish = total + 1
+           body_line = substr(library,body_cursor,body_finish-body_cursor)
+           body_visible = strip(body_line,'B')
+           body_visible = strip(body_visible,'T','0D'x as .string)
+           if upper(word(body_visible,1)) = '##MEND' then do
+              closed = 1
+              finish = body_finish
+              leave
+           end
+           macro_body = macro_body || body_line || lf
+           body_cursor = body_finish
+           if body_cursor <= total then body_cursor = body_cursor + 1
+           body_line_no = body_line_no + 1
+        end
+        if closed = 1 then do
+           if length(macro_body) > 0 then macro_body = left(macro_body,length(macro_body)-1)
+           macro_registry_count = macro_registry_count + 1
+           macro_registry_names[macro_registry_count] = macro_name
+           macro_registry_bodies[macro_registry_count] = macro_body
+           macro_registry_params[macro_registry_count] = parameter_text
+           macro_registry_forms[macro_registry_count] = 'SCRIPT'
+        end
+        else say filename || ':' || line_no || ': RXEXPAND: missing ##MEND in macro library'
+     end
+     else if upper(word(line,1)) = '##DEFINE' then do
+        if pos('...',line) > 0 then do
+           say filename || ':' || line_no || ': RXEXPAND: skipped variadic ##DEFINE; use ##MACRO'
+        end
+        else do
+           definition = strip(substr(line,length(word(line,1))+1))
+           open = pos('{',definition)
+           close = lastpos('}',definition)
+           do while close <= open & right(definition,1) = '\' & finish <= total
+              definition = left(definition,length(definition)-1)
+              cursor = finish
+              if cursor <= total then cursor = cursor + 1
+              line_no = line_no + 1
+              finish = pos(lf,library,cursor)
+              if finish = 0 then finish = total + 1
+              continued = strip(substr(library,cursor,finish-cursor),'B')
+              continued = strip(continued,'T','0D'x as .string)
+              definition = definition || continued
+              open = pos('{',definition)
+              close = lastpos('}',definition)
+           end
+           if open > 1 & close > open then do
+              signature = strip(left(definition,open-1))
+              macro_name = word(signature,1)
+              parameter_text = ''
+              paren = pos('(',signature)
+              if paren > 0 then do
+                 macro_name = left(signature,paren-1)
+                 close_paren = lastpos(')',signature)
+                 if close_paren > paren then parameter_text = substr(signature,paren+1,close_paren-paren-1)
+              end
+              macro_registry_count = macro_registry_count + 1
+              macro_registry_names[macro_registry_count] = macro_name
+              macro_registry_bodies[macro_registry_count] = strip(substr(definition,open+1,close-open-1))
+              macro_registry_params[macro_registry_count] = parameter_text
+              macro_registry_forms[macro_registry_count] = 'DEFINE'
+           end
+           else say filename || ':' || line_no || ': RXEXPAND: unsupported ##DEFINE form in macro library'
+        end
+     end
+     cursor = finish
+     if cursor <= total then cursor = cursor + 1
+     line_no = line_no + 1
+  end
+return
+
+/* ---------------------------------------------------------------------------------
+ * Read and register a block macro. The reader supplies the next scan position.
+ * ---------------------------------------------------------------------------------
+ */
+register_block_macro: procedure = .int expose macro_name macro_body macro_form macro_cursor macro_line macro_params macro_param_count macro_p1 macro_p2 macro_p3 macro_p4 macro_p5 macro_registry_count macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms
+  arg visible = .string, source = .string, filename = .string, line_no = .int, cursor = .int, total = .int
+  macro_name = word(visible,2)
+  candidate = .string
+  macro_params = .string[]
+  macro_param_count = 0
+  parameter_text = strip(substr(visible,length(word(visible,1))+length(macro_name)+2))
+  if parameter_text <> '' then do
+     rest = parameter_text
+     do while rest <> ''
+        comma = qpos(',',rest)
+        if comma = 0 then do
+           candidate = strip(rest)
+           rest = ''
+        end
+        else do
+           candidate = strip(left(rest,comma-1))
+           rest = strip(substr(rest,comma+1))
+        end
+        if candidate = '' then do
+           say filename || ':' || line_no || ': RXEXPAND: empty ##MACRO parameter'
+           return 8
+        end
+        macro_param_count = macro_param_count + 1
+        macro_params[macro_param_count] = candidate
+        if macro_param_count = 1 then macro_p1 = candidate
+        if macro_param_count = 2 then macro_p2 = candidate
+        if macro_param_count = 3 then macro_p3 = candidate
+        if macro_param_count = 4 then macro_p4 = candidate
+        if macro_param_count = 5 then macro_p5 = candidate
+     end
+  end
+  if validate_block_parameter_spec(parameter_text,filename,line_no) <> 0 then return 8
+  read_status = read_script_macro(source,filename,line_no,cursor,total)
+  if read_status <> 0 then do
+     return 8
+  end
+  macro_registry_count = macro_registry_count + 1
+  macro_registry_names[macro_registry_count] = macro_name
+  macro_registry_bodies[macro_registry_count] = macro_body
+  macro_registry_params[macro_registry_count] = parameter_text
+  macro_registry_forms[macro_registry_count] = 'SCRIPT'
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Parse a single-line DEFINE and add the definition to the macro registry.
+ * ---------------------------------------------------------------------------------
+ */
+read_simple_macro: procedure = .int expose macro_name macro_body macro_form macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms macro_registry_count
+  arg line = .string, filename = .string, source_line = .int
+  definition = strip(substr(line,length(word(line,1))+1))
+  open = pos('{',definition)
+  close = lastpos('}',definition)
+  if open <= 1 | close <= open then do
+     say filename || ':' || source_line || ': RXEXPAND: malformed ##define'
+     return 8
+  end
+  signature = strip(left(definition,open-1))
+  if lower(word(signature,1)) = 'cmd' then signature = strip(substr(signature,length(word(signature,1))+1))
+  macro_name = word(signature,1)
+  parameter_text = ''
+  paren = pos('(',signature)
+  close_paren = lastpos(')',signature)
+  if paren > 1 then do
+     macro_name = strip(left(signature,paren-1))
+     if close_paren > paren then parameter_text = strip(substr(signature,paren+1,close_paren-paren-1))
+  end
+  macro_body = strip(substr(definition,open+1,close-open-1))
+  macro_form = 'DEFINE'
+  if macro_name = '' | macro_body = '' then do
+     say filename || ':' || source_line || ': RXEXPAND: ##define needs a name and body'
+     return 8
+  end
+  macro_registry_count = macro_registry_count + 1
+  macro_registry_names[macro_registry_count] = macro_name
+  macro_registry_bodies[macro_registry_count] = macro_body
+  macro_registry_params[macro_registry_count] = parameter_text
+  macro_registry_forms[macro_registry_count] = 'DEFINE'
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Read a block macro through MEND and set the cursor to resume after it.
+ * ---------------------------------------------------------------------------------
+ */
+read_script_macro: procedure = .int expose macro_name macro_body macro_form macro_cursor macro_line macro_params macro_param_count macro_p1 macro_p2 macro_p3 macro_p4 macro_p5
+  arg source = .string, filename = .string, start_line = .int, start = .int, total = .int
+  lf = '0A'x as .string
+  cr = '0D'x as .string
+  opener_end = pos(lf,source,start)
+  if opener_end = 0 then opener_end = total + 1
+  opener = substr(source,start,opener_end-start)
+  opener = strip(opener,'B',cr)
+  macro_name = word(opener,2)
+  if macro_name = '' then do
+     say filename || ':' || start_line || ': RXEXPAND: ##MACRO needs a name'
+     return 8
+  end
+  macro_params = .string[]
+  macro_param_count = 0
+  macro_p1 = ''
+  macro_p2 = ''
+  macro_p3 = ''
+  macro_p4 = ''
+  macro_p5 = ''
+  parameter_text = strip(substr(opener,length(word(opener,1))+length(macro_name)+2))
+  candidate = .string
+  if validate_block_parameter_spec(parameter_text,filename,start_line) <> 0 then return 8
+  parameter_words = translate(parameter_text,' ',',')
+  macro_param_count = words(parameter_words)
+  macro_p1 = word(parameter_words,1)
+  macro_p2 = word(parameter_words,2)
+  macro_p3 = word(parameter_words,3)
+  macro_p4 = word(parameter_words,4)
+  macro_p5 = word(parameter_words,5)
+  if parameter_text <> '' then do
+     rest = parameter_text
+     do while rest <> ''
+        comma = qpos(',',rest)
+        if comma = 0 then do
+           candidate = strip(rest)
+           rest = ''
+        end
+        else do
+           candidate = strip(left(rest,comma-1))
+           rest = strip(substr(rest,comma+1))
+        end
+        if candidate = '' then do
+           say filename || ':' || start_line || ': RXEXPAND: empty ##MACRO parameter'
+           return 8
+        end
+        macro_param_count = macro_param_count + 1
+        macro_params[macro_param_count] = candidate
+        if macro_param_count = 1 then macro_p1 = candidate
+        if macro_param_count = 2 then macro_p2 = candidate
+        if macro_param_count = 3 then macro_p3 = candidate
+        if macro_param_count = 4 then macro_p4 = candidate
+        if macro_param_count = 5 then macro_p5 = candidate
+     end
+  end
+  macro_param_count = words(parameter_words)
+  macro_body = ''
+  cursor = opener_end
+  if cursor <= total then cursor = cursor + 1
+  line_no = start_line + 1
+  closed = 0
+  do while cursor <= total
+     finish = pos(lf,source,cursor)
+     if finish = 0 then finish = total + 1
+     line = substr(source,cursor,finish-cursor)
+     visible = strip(line,'B',cr)
+     if upper(word(visible,1)) = '##MEND' then do
+        closed = 1
+        cursor = finish
+        if cursor <= total then cursor = cursor + 1
+        line_no = line_no + 1
+        leave
+     end
+     /* Script-macro lines belong to RexxScript. Do not parse them as
+      * ordinary RXEXPAND source before the script evaluator receives them. */
+     macro_body = macro_body || line || lf
+     cursor = finish
+     if cursor <= total then cursor = cursor + 1
+     line_no = line_no + 1
+  end
+  if closed = 0 then do
+     say filename || ':' || start_line || ': RXEXPAND: missing ##MEND'
+     return 8
+  end
+  if length(macro_body) > 0 then macro_body = left(macro_body,length(macro_body)-1)
+  macro_form = 'SCRIPT'
+  macro_cursor = cursor
+  macro_line = line_no
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Return the directory prefix including its trailing separator, or an empty
+ * string.
+ * ---------------------------------------------------------------------------------
+ */
+macro_parent: procedure = .string
+  arg filename = .string
+  slash = lastpos('\',filename)
+  other = lastpos('/',filename)
+  if other > slash then slash = other
+  if slash = 0 then return ''
+return left(filename,slash)
+
+/* ---------------------------------------------------------------------------------
+ * Register macro files as lazy candidates for later lookup.
+ * ---------------------------------------------------------------------------------
+ */
+scan_macro_directory: procedure = .int expose macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms macro_registry_count lazy_count
+  arg directory = .string
+  if directory = '' then return 0
+  path = .string
+  leaf = .string
+  dot = .int
+  name = .string
+  directory = translate(directory,'/','\')
+  if lower(right(directory,5)) = '.rxpm' then do
+     path = directory
+     leaf = substr(path,lastpos('/',path)+1)
+     dot = lastpos('.',leaf)
+     name = upper(left(leaf,dot-1))
+     macro_registry_count = macro_registry_count + 1
+     lazy_count = lazy_count + 1
+     macro_registry_names[macro_registry_count] = name
+     macro_registry_bodies[macro_registry_count] = ''
+     macro_registry_params[macro_registry_count] = path
+     macro_registry_forms[macro_registry_count] = 'CANDIDATE'
+     return 1
+  end
+  separator = right(directory,1)
+  if separator <> '\' & separator <> '/' then directory = directory || '/'
+  entries = .string[]
+  errors = .string[]
+  changed = 0
+  ## 'ls 'directory'*.rxpm output entries error errors
+  do i = 1 to entries.0
+     path = strip(entries[i])
+     if path = '' then iterate
+     path = translate(path,'/','\')
+     if lastpos('/',path) = 0 then path = directory || path
+     slash = lastpos('/',path)
+     other = lastpos('/',path)
+     if other > slash then slash = other
+     leaf = substr(path,slash+1)
+     dot = lastpos('.',leaf)
+     if dot <= 1 then iterate
+     name = upper(left(leaf,dot-1))
+     macro_registry_count = macro_registry_count + 1
+     lazy_count = lazy_count + 1
+     macro_registry_names[macro_registry_count] = name
+     macro_registry_bodies[macro_registry_count] = ''
+     macro_registry_params[macro_registry_count] = path
+     macro_registry_forms[macro_registry_count] = 'CANDIDATE'
+     changed = 1
+  end
+return changed
+
+/* ---------------------------------------------------------------------------------
+ * Replace a lazy candidate or add a definition without replacing an existing
+ * loaded one.
+ * ---------------------------------------------------------------------------------
+ */
+register_loaded_macro: procedure expose macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms macro_registry_count
+  arg filename = .string, macro_name = .string, parameter_text = .string, macro_body = .string
+  candidate = 0
+  do i = macro_registry_count to 1 by -1
+     if upper(macro_registry_names[i]) = upper(macro_name) then do
+        if macro_registry_forms[i] = 'CANDIDATE' & lower(macro_registry_params[i]) = lower(filename) then do
+           candidate = i
+           leave
+        end
+        if macro_registry_forms[i] <> 'CANDIDATE' then return
+     end
+  end
+  if candidate = 0 then do
+     macro_registry_count = macro_registry_count + 1
+     candidate = macro_registry_count
+  end
+  macro_registry_names[candidate] = macro_name
+  macro_registry_bodies[candidate] = macro_body
+  macro_registry_params[candidate] = parameter_text
+  macro_registry_forms[candidate] = 'SCRIPT'
+return
+
+/* ---------------------------------------------------------------------------------
+ * Read an external macro file and report whether it supplied a definition.
+ * ---------------------------------------------------------------------------------
+ */
+load_external_macro_file: procedure = .int expose macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms macro_registry_count
+  arg filename = .string
+  library = .string
+  do
+     library = source_lines(readbinary(filename) as .string)
+  on signal
+     say 'RXEXPAND: macro file not found: ' || filename
+     return 0
+  end
+  lf = '0A'x as .string
+  cursor = 1
+  total = length(library)
+  line_no = 1
+  finish = .int
+  body_finish = .int
+  body_cursor = .int
+  found = 0
+  do while cursor <= total
+     finish = pos(lf,library,cursor)
+     if finish = 0 then finish = total + 1
+     line = strip(substr(library,cursor,finish-cursor),'B')
+     line = strip(line,'T','0D'x as .string)
+     if upper(word(line,1)) = '##MACRO' then do
+        macro_name = word(line,2)
+        parameter_text = strip(substr(line,length(word(line,1))+length(macro_name)+2))
+        macro_body = ''
+        body_cursor = finish
+        if body_cursor <= total then body_cursor = body_cursor + 1
+        closed = 0
+        do while body_cursor <= total
+           body_finish = pos(lf,library,body_cursor)
+           if body_finish = 0 then body_finish = total + 1
+           body_line = substr(library,body_cursor,body_finish-body_cursor)
+           body_visible = strip(body_line,'B')
+           body_visible = strip(body_visible,'T','0D'x as .string)
+           if upper(word(body_visible,1)) = '##MEND' then do
+              closed = 1
+              leave
+           end
+           macro_body = macro_body || body_line || lf
+           body_cursor = body_finish
+           if body_cursor <= total then body_cursor = body_cursor + 1
+        end
+        if closed = 0 then do
+           say filename || ':' || line_no || ': RXEXPAND: missing ##MEND'
+           return 0
+        end
+        if length(macro_body) > 0 then macro_body = left(macro_body,length(macro_body)-1)
+        if validate_block_parameter_spec(parameter_text,filename,line_no) <> 0 then return 0
+        call register_loaded_macro filename,macro_name,parameter_text,macro_body
+        found = found + 1
+        cursor = body_finish
+        if cursor <= total then cursor = cursor + 1
+        line_no = line_no + 1
+        iterate
+     end
+     cursor = finish
+     if cursor <= total then cursor = cursor + 1
+     line_no = line_no + 1
+  end
+  if found = 0 then say filename || ':1: RXEXPAND: expected ##MACRO ... ##MEND'
+return found
+
+/* ---------------------------------------------------------------------------------
+ * Resolve a macro call against the registry, loading a file on demand when
+ * the selected entry is a lazy candidate. Inline calls preserve the source
+ * before and after the invocation.
+ * ---------------------------------------------------------------------------------
+ */
+expand_registered_macro: procedure = .string expose status cflags script_macro_bindings macro_registry_names macro_registry_bodies macro_registry_params macro_registry_forms macro_registry_count validation_lines validation_count report_lines report_count tail_lines tail_count section_names section_payloads section_count macro_calls macro_next_position
+  arg line_in = .string, filename = .string, source_line = .int, depth = .int
+  i = .int
+  result = .string
+  expanded_body = .string
+  if depth > 16 then do
+     say filename || ':' || source_line || ': RXEXPAND: nested macro depth exceeds 16'
+     status = 8
+     return ''
+  end
+  call_name = word(strip(line_in),1)
+  define_at = 0
+  define_close = 0
+  if left(call_name,2) = '##' then call_name = substr(call_name,3)
+  else do
+     do i = 1 to macro_registry_count
+        if macro_registry_forms[i] = 'DEFINE' then do
+           candidate = macro_registry_names[i] || '('
+           at = pos(upper(candidate),upper(line_in))
+           if at > 0 then do
+              call_name = macro_registry_names[i]
+              define_at = at
+              define_close = pos(')',line_in,at + length(candidate))
+              leave
+           end
+        end
+        else if macro_registry_forms[i] = 'SCRIPT' & upper(word(strip(line_in),1)) = upper(macro_registry_names[i]) then do
+           call_name = macro_registry_names[i]
+           define_at = -1
+           leave
+        end
+     end
+     if define_at = 0 then return line_in
+  end
+  /* Search newest entries first. Loading a candidate can add the actual definition. */
+  selected = 0
+  do i = macro_registry_count to 1 by -1
+     if upper(macro_registry_names[i]) = upper(call_name) then do
+        selected = i
+        leave
+     end
+  end
+  if selected > 0 & macro_registry_forms[selected] = 'CANDIDATE' then do
+     candidate_path = macro_registry_params[selected]
+     if candidate_path <> '' then call load_external_macro_file candidate_path
+     selected = 0
+     do i = macro_registry_count to 1 by -1
+        if macro_registry_forms[i] <> 'CANDIDATE' & upper(macro_registry_names[i]) = upper(call_name) then do
+           selected = i
+           leave
+        end
+     end
+  end
+  if selected = 0 then do
+     /* A single .rxpm may contain a bundle of names. If the requested
+      * nested name has no individual candidate, load candidate files once
+      * and repeat the lookup so bundled script macros remain lazy at startup. */
+     do i = macro_registry_count to 1 by -1
+        if macro_registry_forms[i] = 'CANDIDATE' then call load_external_macro_file macro_registry_params[i]
+     end
+     do i = macro_registry_count to 1 by -1
+        if macro_registry_forms[i] <> 'CANDIDATE' & upper(macro_registry_names[i]) = upper(call_name) then do
+           selected = i
+           leave
+        end
+     end
+  end
+  if selected = 0 then return line_in
+  macro_calls = macro_calls + 1
+  if rxexpand_flag_present(cflags,'macrotrace') then say 'RXEXPAND-MACRO name=' || call_name || ' file=' || filename || ' line=' || source_line
+  if rxexpand_flag_present(cflags,'flow') then say 'RXEXPAND-FLOW phase=pass1 action=macro line=' || source_line || ' name=' || call_name
+  /* Take operands either from an inline call span or from the rest of the directive. */
+  if define_at > 0 then arg_text = substr(line_in,define_at + length(call_name) + 1,define_close - (define_at + length(call_name) + 1))
+  else arg_text = strip(substr(strip(line_in),length(word(strip(line_in),1))+1))
+  parameter_text = macro_registry_params[selected]
+  if macro_registry_forms[selected] = 'DEFINE' then do
+     result = expand_define_arguments(macro_registry_bodies[selected],parameter_text,arg_text,filename,source_line)
+     if status <> 0 then return ''
+     expanded_body = process_macro_output(result,depth + 1,filename,source_line)
+     if define_at > 0 then return left(line_in,define_at-1) || expanded_body || substr(line_in,define_close+1)
+     return expanded_body
+  end
+  /* For block macros, bind the fixed parameters first and collect any variadic tail. */
+  parameter_count = count_macro_arguments(parameter_text)
+  argument_count = count_macro_arguments(arg_text)
+  variadic = 0
+  fixed_count = parameter_count
+  if pos('...',macro_registry_params[selected]) > 0 then do
+     variadic = 1
+     fixed_count = parameter_count - 1
+  end
+  if variadic = 1 & argument_count < fixed_count then do
+     say filename || ':' || source_line || ': RXEXPAND: ##' || call_name || ' expects ' || fixed_count || ' arguments'
+     status = 8
+     return ''
+  end
+  result = macro_registry_bodies[selected]
+  if variadic = 1 then do
+     parameter_cursor = 1
+     argument_cursor = 1
+     do parameter_index = 1 to fixed_count
+        parameter_value = next_macro_argument(parameter_text,parameter_cursor)
+        parameter_cursor = macro_next_position
+        argument_value = next_macro_argument(arg_text,argument_cursor)
+        argument_cursor = macro_next_position
+        result = substitute_macro_parameter(result,parameter_value,argument_value)
+     end
+     variadic_name = strip(substr(macro_registry_params[selected],lastpos('...',macro_registry_params[selected]) + 3))
+     variadic_name = word(variadic_name,1)
+     remainder = translate(strip(substr(arg_text,argument_cursor)),' ',',')
+     if variadic_name <> '' then result = substitute_macro_parameter(result,variadic_name,remainder)
+  end
+  else do
+     execute_script = macro_uses_script(result)
+     result = expand_block_arguments(result,parameter_text,arg_text,filename,source_line,execute_script)
+     if status <> 0 then return ''
+     if execute_script then do
+        result = run_script_macro(result,script_macro_bindings,filename,source_line)
+        if status <> 0 then return ''
+     end
+  end
+  /* Process the expansion recursively, then splice it back into the original line. */
+  expanded_body = process_macro_output(result,depth + 1,filename,source_line)
+  if define_at > 0 then return left(line_in,define_at-1) || expanded_body || substr(line_in,define_close+1)
+return expanded_body
+
+/* A source template can call another macro directly. Preserve the source
+ * spelling of its actuals (including quotes) until the nested call binds
+ * them. An executable statement such as an assignment needs RexxScript. */
+macro_uses_script: procedure = .int
+  arg body = .string
+  lf = '0A'x as .string
+  cursor = 1
+  do while cursor <= length(body)
+     finish = pos(lf,body,cursor)
+     if finish = 0 then finish = length(body) + 1
+     first = lower(word(substr(body,cursor,finish-cursor),1))
+     if first <> '' & first <> '.gen' & first <> '.section' & first <> '.tail' & left(first,2) <> '##' then return 1
+     cursor = finish + 1
+  end
+  return 0
+
+/* Execute a RexxScript-backed macro stream. The binder has already validated
+ * and ordered the formal values; those values become local RexxScript names.
+ * The generated records are fed back through the ordinary RXEXPAND output
+ * path so .gen/.section/.tail and nested macros retain one implementation. */
+run_script_macro: procedure = .string expose status
+  arg body = .string, bindings = .string, filename = .string, source_line = .int
+  names = .string[]
+  values = .string[]
+  names[1] = '_macro_file'
+  values[1] = filename
+  names[2] = '_macro_line'
+  values[2] = source_line
+  lf = '0A'x as .string
+  stream = changestr(lf,body,'; ')
+  stream = changestr('0D'x as .string,stream,'')
+  result = rexxscript..rexxscript_evaluate_exposed(bindings || stream,names,values,0)
+  output = rexxscript..rexxscript_output()
+  if result.0 = 0 | result[1] <> 'OK' then do
+     message = 'RexxScript macro execution failed'
+     if result.0 > 0 then message = result[1]
+     say filename || ':' || source_line || ': RXEXPAND: ' || message
+     status = 8
+     return ''
+  end
+  expanded = ''
+  do i = 1 to output.0
+     line = strip(output[i],'B')
+     main_marker = pos('@.main@',line)
+     if main_marker > 0 then line = substr(line,main_marker+7)
+     if left(line,7) = '@.main@' then line = substr(line,8)
+     else if left(line,10) = '@.section@' then do
+        section_text = substr(line,11)
+        section_at = pos('@',section_text)
+        if section_at > 0 then line = '.section ' || left(section_text,section_at-1) || ' ' || substr(section_text,section_at+1)
+     end
+     else if left(line,7) = '@.tail@' then line = '.tail ' || substr(line,8)
+     else if left(line,8) = '@.mcall@' then line = substr(line,9)
+     nested_at = pos('##',line)
+     if nested_at > 1 then line = substr(line,nested_at)
+     expanded = expanded || line || lf
+  end
+  if length(expanded) > 0 then expanded = left(expanded,length(expanded)-1)
+return expanded
+
+script_quote_value: procedure = .string
+  arg value = .string
+  value = strip(value)
+  if length(value) >= 2 then do
+     if (left(value,1) = '"' & right(value,1) = '"') | (left(value,1) = "'" & right(value,1) = "'") then value = substr(value,2,length(value)-2)
+  end
+  single = '27'x as .string
+return single || changestr(single,value,single || single) || single
+
+/* ---------------------------------------------------------------------------------
+ * Bind a fixed-arity block macro. Unlike DEFINE, an unlabelled argument may
+ * fill only a formal declared without '=', while a labelled argument may bind
+ * either formal kind. Defaults are applied after all supplied arguments.
+ * ---------------------------------------------------------------------------------
+ */
+expand_block_arguments: procedure = .string expose status script_macro_bindings macro_next_position
+  arg body = .string, parameter_text = .string, argument_text = .string, filename = .string, source_line = .int, execute_script = .int
+  i = .int
+  parameter_names = .string[]
+  parameter_defaults = .string[]
+  parameter_values = .string[]
+  parameter_set = .int[]
+  parameter_positional = .int[]
+  parameter_count = .int
+  argument_count = .int
+  parameter_cursor = .int
+  argument_cursor = .int
+  specification = .string
+  argument = .string
+  name = .string
+  value = .string
+  equal = .int
+  target = .int
+  positional = .int
+  parameter_count = count_macro_arguments(parameter_text)
+  argument_count = count_macro_arguments(argument_text)
+  parameter_cursor = 1
+  do i = 1 to parameter_count
+     specification = next_macro_argument(parameter_text,parameter_cursor)
+     parameter_cursor = macro_next_position
+       equal = macro_argument_equals(specification)
+     if equal > 0 then do
+        name = strip(left(specification,equal-1))
+        value = strip(substr(specification,equal+1))
+     end
+     else do
+        name = strip(specification)
+        value = ''
+     end
+     if name = '' then do
+        say filename || ':' || source_line || ': RXEXPAND: empty ##MACRO parameter'
+        status = 8
+        return ''
+     end
+     parameter_names[i] = name
+     parameter_defaults[i] = value
+     parameter_values[i] = value
+     parameter_set[i] = 0
+     if equal = 0 then parameter_positional[i] = 1
+     else parameter_positional[i] = 0
+  end
+  argument_cursor = 1
+  positional = 1
+  do i = 1 to argument_count
+     argument = next_macro_argument(argument_text,argument_cursor)
+     argument_cursor = macro_next_position
+       equal = macro_argument_equals(argument)
+     if equal > 0 then do
+        name = strip(left(argument,equal-1))
+        value = strip(substr(argument,equal+1))
+        target = 0
+        do j = 1 to parameter_count
+           if translate(parameter_names[j]) = translate(name) then target = j
+        end
+        if target = 0 then do
+           say filename || ':' || source_line || ': RXEXPAND: unknown ##MACRO keyword ' || name
+           status = 8
+           return ''
+        end
+     end
+     else do
+        do while positional <= parameter_count & (parameter_positional[positional] = 0 | parameter_set[positional] = 1)
+           positional = positional + 1
+        end
+        if positional > parameter_count then do
+           say filename || ':' || source_line || ': RXEXPAND: too many ##MACRO arguments'
+           status = 8
+           return ''
+        end
+        target = positional
+        value = argument
+        positional = positional + 1
+     end
+     if parameter_set[target] = 1 then do
+        say filename || ':' || source_line || ': RXEXPAND: duplicate ##MACRO keyword ' || parameter_names[target]
+        status = 8
+        return ''
+     end
+     parameter_values[target] = value
+     parameter_set[target] = 1
+  end
+  do i = 1 to parameter_count
+     if parameter_set[i] = 0 & parameter_defaults[i] = '' then do
+        say filename || ':' || source_line || ': RXEXPAND: missing ##MACRO argument ' || parameter_names[i]
+        status = 8
+        return ''
+     end
+  end
+  script_macro_bindings = ''
+  if execute_script = 1 then do
+     do i = 1 to parameter_count
+        if script_macro_bindings <> '' then script_macro_bindings = script_macro_bindings || ' '
+     script_macro_bindings = script_macro_bindings || parameter_names[i] || ' = ' || script_quote_value(parameter_values[i]) || ';'
+     end
+     return body
+  end
+  result = body
+  formal = .string
+  bound = .string
+  do i = 1 to parameter_count
+     formal = parameter_names[i]
+     bound = parameter_values[i]
+     result = substitute_macro_parameter(result,formal,bound)
+  end
+return result
+
+/* Find an assignment separator outside quotes and parentheses. */
+macro_argument_equals: procedure = .int
+  arg text = .string
+  i = .int
+  depth = .int
+  character = .string
+  double_quote = '22'x as .string
+  single_quote = '27'x as .string
+  quote = .string
+  depth = 0
+  quote = ''
+  do i = 1 to length(text)
+     character = substr(text,i,1)
+     if quote <> '' then do
+        if character = quote then quote = ''
+        iterate
+     end
+     if character = double_quote | character = single_quote then do
+        quote = character
+        iterate
+     end
+     if character = '(' then do
+        depth = depth + 1
+        iterate
+     end
+     if character = ')' then do
+        if depth > 0 then depth = depth - 1
+        iterate
+     end
+     if character = '=' & depth = 0 then return i
+  end
+return 0
+
+/* Variadic block macros retain their old path; combining ... with defaults is
+ * deliberately rejected so the two binding models cannot be ambiguous. */
+validate_block_parameter_spec: procedure = .int expose macro_next_position
+  arg parameter_text = .string, filename = .string, source_line = .int
+  if pos('...',parameter_text) = 0 then return 0
+  parameter_cursor = 1
+  parameter_count = count_macro_arguments(parameter_text)
+  do i = 1 to parameter_count
+     specification = next_macro_argument(parameter_text,parameter_cursor)
+     parameter_cursor = macro_next_position
+     if macro_argument_equals(specification) > 0 then do
+        say filename || ':' || source_line || ': RXEXPAND: ##MACRO defaults cannot be combined with variadic parameters'
+        return 8
+     end
+  end
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Bind DEFINE arguments against parameter names and defaults before
+ * substitution.
+ * ---------------------------------------------------------------------------------
+ */
+expand_define_arguments: procedure = .string expose status macro_next_position
+  arg body = .string, parameter_text = .string, argument_text = .string, filename = .string, source_line = .int
+  i = .int
+  parameter_names = .string[]
+  parameter_defaults = .string[]
+  parameter_values = .string[]
+  parameter_set = .int[]
+  parameter_count = .int
+  argument_count = .int
+  parameter_cursor = .int
+  argument_cursor = .int
+  specification = .string
+  argument = .string
+  name = .string
+  value = .string
+  equal = .int
+  target = .int
+  parameter_count = count_macro_arguments(parameter_text)
+  argument_count = count_macro_arguments(argument_text)
+  parameter_cursor = 1
+  do i = 1 to parameter_count
+     specification = next_macro_argument(parameter_text,parameter_cursor)
+     parameter_cursor = macro_next_position
+     equal = pos('=',specification)
+     if equal > 0 then do
+        name = strip(left(specification,equal-1))
+        value = strip(substr(specification,equal+1))
+     end
+     else do
+        name = strip(specification)
+        value = ''
+     end
+     if name = '' then do
+        say filename || ':' || source_line || ': RXEXPAND: empty ##DEFINE parameter'
+        status = 8
+        return ''
+     end
+     parameter_names[i] = name
+     parameter_defaults[i] = value
+     parameter_values[i] = value
+     parameter_set[i] = 0
+  end
+  argument_cursor = 1
+  positional = 1
+  do i = 1 to argument_count
+     argument = next_macro_argument(argument_text,argument_cursor)
+     argument_cursor = macro_next_position
+     equal = pos('=',argument)
+     if equal > 0 then do
+        name = strip(left(argument,equal-1))
+        value = strip(substr(argument,equal+1))
+        target = 0
+        do j = 1 to parameter_count
+           if translate(parameter_names[j]) = translate(name) then target = j
+        end
+        if target = 0 then do
+           say filename || ':' || source_line || ': RXEXPAND: unknown ##DEFINE keyword ' || name
+           status = 8
+           return ''
+        end
+     end
+     else do
+        do while positional <= parameter_count & parameter_set[positional] = 1
+           positional = positional + 1
+        end
+        if positional > parameter_count then do
+           say filename || ':' || source_line || ': RXEXPAND: too many ##DEFINE arguments'
+           status = 8
+           return ''
+        end
+        target = positional
+        value = argument
+        positional = positional + 1
+     end
+     if parameter_set[target] = 1 then do
+        say filename || ':' || source_line || ': RXEXPAND: duplicate ##DEFINE keyword ' || parameter_names[target]
+        status = 8
+        return ''
+     end
+     parameter_values[target] = value
+     parameter_set[target] = 1
+  end
+  do i = 1 to parameter_count
+     if parameter_set[i] = 0 & parameter_defaults[i] = '' then do
+        say filename || ':' || source_line || ': RXEXPAND: missing ##DEFINE argument ' || parameter_names[i]
+        status = 8
+        return ''
+     end
+  end
+  result = body
+  do i = 1 to parameter_count
+     result = substitute_define_parameter(result,parameter_names[i],parameter_values[i])
+  end
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Expand a call to the current macro definition using its stored formal
+ * parameters.
+ * ---------------------------------------------------------------------------------
+ */
+expand_macro: procedure = .string expose status validation_lines validation_count report_lines report_count tail_lines tail_count section_names section_payloads section_count
+  arg line_in = .string, filename = .string, source_line = .int, defined_name = .string, defined_body = .string, defined_form = .string, defined_count = .int, p1 = .string, p2 = .string, p3 = .string, p4 = .string, p5 = .string
+  if defined_name = '' then return line_in
+  if defined_form = 'SCRIPT' then do
+     if upper(word(strip(line_in),1)) <> ('##' || upper(defined_name)) then return line_in
+     arg_text = strip(substr(strip(line_in),length(word(strip(line_in),1))+1))
+     arg_words = translate(arg_text,' ',',')
+     arg_count = words(arg_words)
+     if arg_count <> defined_count then do
+        say filename || ':' || source_line || ': RXEXPAND: ##' || defined_name || ' expects ' || defined_count || ' arguments, got ' || arg_count
+        status = 8
+        return ''
+     end
+     result = defined_body
+     if defined_count >= 1 then result = substitute_macro_parameter(result,p1,word(arg_words,1))
+     if defined_count >= 2 then result = substitute_macro_parameter(result,p2,word(arg_words,2))
+     if defined_count >= 3 then result = substitute_macro_parameter(result,p3,word(arg_words,3))
+     if defined_count >= 4 then result = substitute_macro_parameter(result,p4,word(arg_words,4))
+     if defined_count >= 5 then result = substitute_macro_parameter(result,p5,word(arg_words,5))
+     return process_macro_output(result,0,filename,source_line)
+  end
+  needle = upper(defined_name || '()')
+  at = pos(needle,upper(line_in))
+  if at = 0 then return line_in
+return left(line_in,at-1) || defined_body || substr(line_in,at+length(needle))
+
+/* ---------------------------------------------------------------------------------
+ * Emit immediate text, collect sections and tail lines, and expand nested
+ * macro calls.
+ * ---------------------------------------------------------------------------------
+ */
+process_macro_output: procedure = .string expose validation_lines validation_count report_lines report_count tail_lines tail_count section_names section_payloads section_count status macro_registry_names macro_registry_bodies macro_registry_params macro_registry_count macro_calls
+  arg body = .string, depth = .int, filename = .string, source_line = .int
+  payload = .string
+  lf = '0A'x as .string
+  result = ''
+  cursor = 1
+  total = length(body)
+  do while cursor <= total
+     finish = pos(lf,body,cursor)
+     if finish = 0 then finish = total + 1
+     line = substr(body,cursor,finish-cursor)
+     visible = strip(line,'B')
+     first = lower(word(visible,1))
+     if first = '.gen' then do
+        payload = strip(substr(visible,length(word(visible,1))+1))
+        result = result || payload || lf
+     end
+     else if first = '.tail' then do
+        tail_count = tail_count + 1
+        tail_lines[tail_count] = strip(substr(visible,length(word(visible,1))+1))
+     end
+     else if first = '.section' then do
+        section_name = lower(word(visible,2))
+        payload = strip(substr(visible,length(word(visible,1))+length(word(visible,2))+2))
+        section_count = section_count + 1
+        section_names[section_count] = section_name
+        section_payloads[section_count] = payload
+     end
+     else if left(visible,2) = '##' then result = result || expand_registered_macro(line,filename,source_line,depth) || lf
+     else result = result || line || lf
+     cursor = finish
+     if cursor <= total then cursor = cursor + 1
+  end
+  if length(result) > 0 then result = left(result,length(result)-1)
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Join the accumulated payload lines for the requested section in
+ * registration order.
+ * ---------------------------------------------------------------------------------
+ */
+emit_section: procedure = .string expose section_names section_payloads section_count
+  arg section_name = .string
+  name = lower(strip(section_name))
+  result = ''
+  lf = '0A'x as .string
+  do i = 1 to section_count
+     if section_names[i] = name then result = result || section_payloads[i] || lf
+  end
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Split argument text at unquoted commas and return the number of fields.
+ * ---------------------------------------------------------------------------------
+ */
+split_macro_arguments: procedure = .int
+  arg text = .string, values = .string[]
+  value = .string
+  if strip(text) = '' then return 0
+  rest = strip(text)
+  count = 0
+  do while rest <> ''
+     comma = qpos(',',rest)
+     if comma = 0 then do
+        value = strip(rest)
+        rest = ''
+     end
+     else do
+        value = strip(left(rest,comma-1))
+        rest = strip(substr(rest,comma+1))
+     end
+     count = count + 1
+     values[count] = value
+  end
+return count
+
+/* ---------------------------------------------------------------------------------
+ * Reassemble a selected range of macro arguments as comma-separated text.
+ * ---------------------------------------------------------------------------------
+ */
+join_macro_arguments: procedure = .string
+  arg values = .string[], first = .int, last = .int
+  result = ''
+  do i = first to last
+     if result <> '' then result = result || ', '
+     result = result || values[i]
+  end
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Replace occurrences of an ampersand-prefixed block macro parameter.
+ * ---------------------------------------------------------------------------------
+ */
+substitute_macro_parameter: procedure = .string
+  arg body = .string, formal = .string, bound = .string
+  needle = .string
+  result = .string
+  cursor = .int
+  at = .int
+  needle = '&' || formal
+  result = ''
+  cursor = 1
+  do while cursor <= length(body)
+     at = pos(needle,body,cursor)
+     if at = 0 then do
+        result = result || substr(body,cursor)
+        leave
+     end
+     result = result || substr(body,cursor,at-cursor) || bound
+     cursor = at + length(needle)
+  end
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Substitute a DEFINE parameter in its prefixed and plain spellings.
+ * ---------------------------------------------------------------------------------
+ */
+substitute_define_parameter: procedure = .string
+  arg body = .string, parameter = .string, value = .string
+  result = changestr('&' || parameter,body,value)
+return changestr(parameter,result,value)
+
+/* ---------------------------------------------------------------------------------
+ * Count fields separated by unquoted commas.
+ * ---------------------------------------------------------------------------------
+ */
+count_macro_arguments: procedure = .int
+  arg text = .string
+  if strip(text) = '' then return 0
+  cursor = 1
+  count = 0
+  do while cursor <= length(text)
+     comma = qpos(',',text,cursor)
+     count = count + 1
+     if comma = 0 then leave
+     cursor = comma + 1
+  end
+return count
+
+/* ---------------------------------------------------------------------------------
+ * Return the next argument and expose the position from which to resume
+ * scanning.
+ * ---------------------------------------------------------------------------------
+ */
+next_macro_argument: procedure = .string expose macro_next_position
+  arg text = .string, start = .int
+  comma = qpos(',',text,start)
+  if comma = 0 then do
+     macro_next_position = length(text) + 1
+     return strip(substr(text,start))
+  end
+  macro_next_position = comma + 1
+return strip(substr(text,start,comma-start))
+
+/* Generated output, source maps and diagnostics */
+
+/* ---------------------------------------------------------------------------------
+ * Render a generated record with its optional PRINTGEN comment and source map.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_render_output: procedure = .string
+  arg generated = .string, original = .string, filename = .string, source_line = .int, requested = .int, start_line = .int, flags = .string, kind = .string
+  result = ''
+  if kind <> '' & rxexpand_printgen_enabled(flags) = 1 then
+     result = rxexpand_generation_comment(original,kind) || ('0A'x as .string)
+return result || rxexpand_provenance(generated,original,filename,source_line,requested,start_line,flags)
+
+/* ---------------------------------------------------------------------------------
+ * Remove the source-map option from an OPTIONS line when the flags disable
+ * it.
+ * ---------------------------------------------------------------------------------
+ */
+filter_source_line: procedure = .string
+  arg line = .string, flags = .string
+  lowered_flags = lower(' ' || flags || ' ')
+  if pos(' nosrcmap ',lowered_flags) = 0 & pos(' noscrmap ',lowered_flags) = 0 & pos(' no-srcmap ',lowered_flags) = 0 then return line
+  if lower(word(strip(line),1)) <> 'options' then return line
+  lowered_line = lower(line)
+  at = pos('srcmap',lowered_line)
+  if at = 0 then return line
+return left(line,at-1) || substr(line,at+6)
+
+/* ---------------------------------------------------------------------------------
+ * Print a progress message and, when timing is active, its elapsed time.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_log: procedure
+  arg code = .string, message = .string, flags = .string, started = .int
+  timestamp = time('l')
+  if rxexpand_flag_present(flags,'timing') then
+     timestamp = timestamp || ' +' || (time('us') - started) || ' us'
+  say code || ' [' || timestamp || '] ' || message
+return
+
+/* ---------------------------------------------------------------------------------
+ * Match a complete diagnostic flag without regard to case.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_flag_present: procedure = .int
+  arg flags = .string, requested = .string
+  lowered = lower(' ' || flags || ' ')
+return pos(' ' || lower(requested) || ' ',lowered) > 0
+
+/* ---------------------------------------------------------------------------------
+ * Print the generated buffer as source records for diagnostics.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_dump_buffer: procedure
+  arg text = .string
+  lf = '0A'x as .string
+  cursor = 1
+  total = length(text)
+  say 'RXEXPAND-OUTBUF BEGIN'
+  do while cursor <= total
+     finish = pos(lf,text,cursor)
+     if finish = 0 then finish = total + 1
+     say substr(text,cursor,finish-cursor)
+     cursor = finish
+     if cursor <= total then cursor = cursor + 1
+  end
+  say 'RXEXPAND-OUTBUF END'
+return
+
+/* ---------------------------------------------------------------------------------
+ * Detect whether the source requests source maps without an opt-out.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_source_map_requested: procedure = .int
+  arg source = .string
+  lowered = lower(source)
+  if pos('options',lowered) = 0 | pos('srcmap',lowered) = 0 then return 0
+  if pos('nosrcmap',lowered) > 0 | pos('noscrmap',lowered) > 0 | pos('no-srcmap',lowered) > 0 then return 0
+return 1
+
+/* ---------------------------------------------------------------------------------
+ * Find the first eligible source-map line after the initial OPTIONS and
+ * IMPORT lines.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_source_map_start: procedure = .int
+  arg source = .string
+  lf = '0A'x as .string
+  cursor = 1
+  line_no = 1
+  total = length(source)
+  options_seen = 0
+  do while cursor <= total
+     finish = pos(lf,source,cursor)
+     if finish = 0 then finish = total + 1
+     line = lower(strip(substr(source,cursor,finish-cursor),'B'))
+     if word(line,1) = 'options' & pos('srcmap',line) > 0 then options_seen = 1
+     else if options_seen = 1 & line <> '' & word(line,1) <> 'import' then return line_no
+     cursor = finish
+     if cursor <= total then cursor = cursor + 1
+     line_no = line_no + 1
+  end
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Attach source records to generated text when source maps are enabled. The
+ * source-map start line controls when those records begin.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_provenance: procedure = .string
+  arg generated = .string, original = .string, filename = .string, source_line = .int, requested = .int, start_line = .int, flags = .string
+  lf = '0A'x as .string
+  if requested = 0 | start_line = 0 | source_line < start_line then return generated || lf
+  lowered_flags = lower(' ' || flags || ' ')
+  if pos(' nosrcmap ',lowered_flags) > 0 | pos(' noscrmap ',lowered_flags) > 0 | pos(' no-srcmap ',lowered_flags) > 0 then return generated || lf
+  safe_file = changestr('"',filename,'""')
+  safe_original = changestr('"',original,'""')
+  result = ''
+  cursor = 1
+  total = length(generated)
+  do while cursor <= total
+     finish = pos(lf,generated,cursor)
+     if finish = 0 then finish = total + 1
+     generated_line = substr(generated,cursor,finish-cursor)
+     result = result || '@"' || safe_file || '"' || lf
+     result = result || '@' || source_line || 'l"' || safe_original || '"' || lf
+     result = result || generated_line || lf
+     cursor = finish
+     if cursor <= total then cursor = cursor + 1
+  end
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Keep authored eREXX and macro-call lines visible when requested.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_printgen_enabled: procedure = .int
+  arg flags = .string
+  lowered = lower(' ' || flags || ' ')
+  if pos(' printgen ',lowered) > 0 then return 1
+  if pos(' printgen=all ',lowered) > 0 then return 1
+  if pos(' printgen all ',lowered) > 0 then return 1
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Turn an original line into a PRINTGEN comment with safe delimiters.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_generation_comment: procedure = .string
+  arg line = .string, kind = .string
+  safe = changestr('*/',line,'* /')
+return '/* rxexpand ' || lower(kind) || ': ' || safe || ' */'
+
+/* ---------------------------------------------------------------------------------
+ * Count source lines for the expansion report.
+ * ---------------------------------------------------------------------------------
+ */
+count_source_records: procedure = .int
+  arg source = .string
+  if source = '' then return 0
+  lf = '0A'x as .string
+  count = 0
+  cursor = 1
+  do while cursor <= length(source)
+     count = count + 1
+     cursor = pos(lf,source,cursor)
+     if cursor = 0 then leave
+     cursor = cursor + 1
+  end
+return count
+
+/* The scanners split on LF. A CR from a CRLF pair must never become part
+ * of a quoted source-map line or DATA value. Preserve standalone CR bytes. */
+source_lines: procedure = .string
+  arg source = .string
+  return changestr('0D0A'x as .string,source,'0A'x as .string)
+
+/* Counting trailing spaces as indentation copies characters from the keyword. */
+erexx_indent: procedure = .string
+  arg line = .string
+  return left(line,length(line)-length(strip(line,'L')))
+
+/* ---------------------------------------------------------------------------------
+ * eREXX is a separate RXEXPAND transformation stage. Macro expansion and
+ * block collection finish before this adapter is called.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_transform_erexx_line: procedure = .string expose status erexx_matrix_name erexx_matrix_scope erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count erexx_source_text erexx_const_name erexx_const_value erexx_const_count erexx_error
+  arg line = .string, filename = .string, source_line = .int, active_procedure = .string
+return rxexpand_erexx_line(line,filename,source_line,active_procedure)
+
+/* ---------------------------------------------------------------------------------
+ * eREXX lowering owned by RXEXPAND.  This deliberately runs after macro
+ * expansion, so generated ordinary source receives the same treatment as
+ * source written by the author.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_line: procedure = .string expose status erexx_matrix_name erexx_matrix_scope erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count erexx_source_text erexx_const_name erexx_const_value erexx_const_count erexx_error
+  arg line = .string, filename = .string, source_line = .int, active_procedure = .string
+  trimmed = strip(line)
+  result = .string
+  first = lower(word(trimmed,1))
+  if first = 'enum' then return rxexpand_erexx_enum(line,filename,source_line)
+  if first = 'const' then return ''
+  if first = 'matrix' then return rxexpand_erexx_matrix_declaration(line,filename,source_line,active_procedure)
+  if first = 'assert' then do
+     result = rxexpand_erexx_matrix_shape(line,active_procedure,filename,source_line)
+     if status <> 0 then return ''
+     result = rxexpand_erexx_assert(result,filename,source_line)
+     if status <> 0 then return ''
+     result = rxexpand_erexx_matrix_access(result,active_procedure,filename,source_line)
+     if status <> 0 then return ''
+     return result
+  end
+  result = rxexpand_erexx_postfix_statement(line)
+  if result <> line then return result
+  if pos('.MATRIX',translate(line)) > 0 then return rxexpand_erexx_matrix_signature(line,filename,source_line,active_procedure)
+  result = rxexpand_erexx_matrix_shape(line,active_procedure,filename,source_line)
+  if status <> 0 then return ''
+  result = rxexpand_erexx_fstring(result)
+  result = rxexpand_erexx_const_replace(result)
+  result = rxexpand_erexx_compound(result)
+  result = rxexpand_erexx_matrix_access(result,active_procedure,filename,source_line)
+  if status <> 0 then return ''
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Lower a standalone scalar increment or decrement to an assignment.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_postfix_statement: procedure = .string
+  arg line = .string
+  code = .string
+  suffix = .string
+  comment = .int
+  trimmed = .string
+  target = .string
+  prefix = .string
+  comment = pos('/*',line)
+  if comment > 0 then do
+     code = left(line,comment-1)
+     suffix = substr(line,comment)
+  end
+  else do
+     code = line
+     suffix = ''
+  end
+  trimmed = strip(code)
+  target = ''
+  if right(trimmed,2) = '++' then target = strip(left(trimmed,length(trimmed)-2))
+  else if right(trimmed,2) = '--' then target = strip(left(trimmed,length(trimmed)-2))
+  if target = '' | rxexpand_erexx_name(target) = 0 then return line
+  prefix = erexx_indent(code)
+  if right(trimmed,2) = '++' then return prefix || target || ' = ' || target || ' + 1' || suffix
+return prefix || target || ' = ' || target || ' - 1' || suffix
+
+/* ---------------------------------------------------------------------------------
+ * Emit numbered assignments for a one-line enum declaration.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_enum: procedure = .string expose status
+  arg line = .string, filename = .string, source_line = .int
+  trimmed = strip(line)
+  rest = strip(substr(trimmed,length(word(trimmed,1))+1))
+  if words(rest) < 2 then do
+     say filename || ':' || source_line || ': RXEXPAND: enum requires a name and members'
+     status = 8
+     return ''
+  end
+  enum_name = word(rest,1)
+  members = strip(substr(rest,length(enum_name)+1))
+  members = changestr('=',members,' = ')
+  members = translate(members,' ',',')
+  prefix = erexx_indent(line)
+  generated = ''
+  cursor = 1
+  previous = ''
+  do while cursor <= words(members)
+     member = strip(word(members,cursor))
+     if rxexpand_erexx_name(member) = 0 then do
+        say filename || ':' || source_line || ': RXEXPAND: invalid enum member ' || member
+        status = 8
+        return ''
+     end
+     cursor = cursor + 1
+     explicit = 0
+     if cursor <= words(members) & word(members,cursor) = '=' then do
+        explicit = 1
+        cursor = cursor + 1
+        if cursor > words(members) then do
+           say filename || ':' || source_line || ': RXEXPAND: enum member ' || member || ' requires an integer value'
+           status = 8
+           return ''
+        end
+        value = word(members,cursor)
+        if rxexpand_erexx_enum_integer(value) = 0 then do
+           say filename || ':' || source_line || ': RXEXPAND: enum value for ' || member || ' must be a signed decimal integer'
+           status = 8
+           return ''
+        end
+        previous = value
+        cursor = cursor + 1
+     end
+     else do
+        if previous = '' then previous = '1'
+        else previous = previous + 1
+        if rxexpand_erexx_enum_integer(previous) = 0 then do
+           say filename || ':' || source_line || ': RXEXPAND: enum value for ' || member || ' is outside the Level-B integer range'
+           status = 8
+           return ''
+        end
+     end
+     if generated <> '' then generated = generated || ' ; '
+     generated = generated || member || ' = ' || previous
+  end
+return prefix || generated
+
+/* Validate a signed decimal value in the Level-B signed integer range. */
+rxexpand_erexx_enum_integer: procedure = .int
+  arg value = .string
+  sign = .string
+  digits = .string
+  limit = .string
+  digit = .int
+  bound = .int
+  i = .int
+  if value = '' then return 0
+  sign = ''
+  digits = value
+  if left(digits,1) = '+' | left(digits,1) = '-' then do
+     sign = left(digits,1)
+     digits = substr(digits,2)
+  end
+  if digits = '' then return 0
+  do i = 1 to length(digits)
+     if pos(substr(digits,i,1),'0123456789') = 0 then return 0
+  end
+  do while length(digits) > 1 & left(digits,1) = '0'
+     digits = substr(digits,2)
+  end
+  if length(digits) > 19 then return 0
+  if length(digits) < 19 then return 1
+  limit = '9223372036854775807'
+  if sign = '-' then limit = '9223372036854775808'
+  do i = 1 to 19
+     digit = pos(substr(digits,i,1),'0123456789')
+     bound = pos(substr(limit,i,1),'0123456789')
+     if digit < bound then return 1
+     if digit > bound then return 0
+  end
+return 1
+
+/* ---------------------------------------------------------------------------------
+ * Record the matrix type and dimensions and emit a flat typed array
+ * declaration.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_matrix_declaration: procedure = .string expose status erexx_matrix_name erexx_matrix_scope erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count
+  arg line = .string, filename = .string, source_line = .int, scope = .string
+  i = .int
+  kind = .string
+  name = .string
+  name_at = .int
+  open = .int
+  close = .int
+  dims = .string
+  count = .int
+  prefix = .string
+  position = .int
+  source_no = .int
+  trimmed = strip(line)
+  kind = lower(word(trimmed,2))
+  name = word(trimmed,3)
+  open = pos('[',trimmed)
+  close = lastpos(']',trimmed)
+  if open > 0 then do
+     name_at = pos(name,trimmed)
+     name = strip(substr(trimmed,name_at,open-name_at))
+  end
+  if (kind <> 'int' & kind <> 'float') | name = '' | open = 0 | close <= open then do
+     say filename || ':' || source_line || ': RXEXPAND: malformed matrix declaration'
+     status = 8
+     return ''
+  end
+  dims = translate(strip(substr(trimmed,open+1,close-open-1)),' ',',')
+  count = words(dims)
+  if count < 2 | count > 4 then do
+     say filename || ':' || source_line || ': RXEXPAND: matrix requires two to four dimensions'
+     status = 8
+     return ''
+  end
+  if scope = '' then scope = '@MODULE'
+  do position = 1 to erexx_matrix_count
+     if translate(erexx_matrix_name[position]) = translate(name) & translate(erexx_matrix_scope[position]) = translate(scope) then do
+        if translate(erexx_matrix_type[position]) <> translate(kind) then do
+           say filename || ':' || source_line || ': RXEXPAND: duplicate matrix with different type ' || name
+           status = 8
+           return ''
+        end
+        leave
+     end
+  end
+  if position > erexx_matrix_count then do
+     erexx_matrix_count = erexx_matrix_count + 1
+     erexx_matrix_name[erexx_matrix_count] = name
+     erexx_matrix_scope[erexx_matrix_count] = scope
+     erexx_matrix_type[erexx_matrix_count] = kind
+     erexx_matrix_dim1[erexx_matrix_count] = word(dims,1)
+     erexx_matrix_dim2[erexx_matrix_count] = word(dims,2)
+     erexx_matrix_dim3[erexx_matrix_count] = word(dims,3)
+     erexx_matrix_dim4[erexx_matrix_count] = word(dims,4)
+  end
+  prefix = erexx_indent(line)
+return prefix || name || ' = .' || kind || '[]'
+
+/* ---------------------------------------------------------------------------------
+ * Collect matrix forms before emitting code so a signature can use shape
+ * information from a call elsewhere in the input.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_collect_matrices: procedure expose status erexx_matrix_name erexx_matrix_scope erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count
+  arg source = .string, filename = .string
+  lf = .string
+  cursor = .int
+  finish = .int
+  line = .string
+  visible = .string
+  scope = .string
+  line_no = .int
+  lf = '0A'x as .string
+  cursor = 1
+  line_no = 1
+  scope = '@MODULE'
+  do while cursor <= length(source)
+     finish = pos(lf,source,cursor)
+     if finish = 0 then finish = length(source) + 1
+     line = substr(source,cursor,finish-cursor)
+     visible = strip(line,'B')
+     visible = strip(visible,'T','0D'x as .string)
+     if right(word(visible,1),1) = ':' & lower(word(visible,2)) = 'procedure' then scope = translate(left(word(visible,1),length(word(visible,1))-1))
+     else if lower(word(visible,1)) = 'procedure' & word(visible,2) <> '' then scope = translate(word(visible,2))
+     if lower(word(visible,1)) = 'matrix' then do
+        call rxexpand_erexx_matrix_declaration line,filename,line_no,scope
+        if status <> 0 then return
+     end
+     cursor = finish + 1
+     line_no = line_no + 1
+  end
+return
+
+/* ---------------------------------------------------------------------------------
+ * Find forms for a named matrix actual at the requested argument position.
+ * Return zero if no form is found and minus one if the observed forms disagree.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_call_shape: procedure = .int expose erexx_source_text erexx_matrix_name erexx_matrix_scope erexx_matrix_count ,
+  erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4
+  arg procedure_name = .string, position = .int
+  lf = .string
+  cursor = .int
+  finish = .int
+  line = .string
+  upper_line = .string
+  current_scope = .string
+  at = .int
+  open = .int
+  close = .int
+  args = .string
+  actual = .string
+  matrix_no = .int
+  selected = .int
+  if procedure_name = '' | erexx_source_text = '' then return 0
+  lf = '0A'x as .string
+  cursor = 1
+  current_scope = '@MODULE'
+  selected = 0
+  do while cursor <= length(erexx_source_text)
+     finish = pos(lf,erexx_source_text,cursor)
+     if finish = 0 then finish = length(erexx_source_text) + 1
+     line = strip(substr(erexx_source_text,cursor,finish-cursor))
+     upper_line = translate(line)
+     if right(word(line,1),1) = ':' & lower(word(line,2)) = 'procedure' then do
+        current_scope = translate(left(word(line,1),length(word(line,1))-1))
+        cursor = finish + 1
+        iterate
+     end
+     if lower(word(line,1)) = 'procedure' & word(line,2) <> '' then do
+        current_scope = translate(word(line,2))
+        cursor = finish + 1
+        iterate
+     end
+     at = pos(translate(procedure_name),upper_line)
+     if at > 0 then do
+        open = pos('(',line,at+length(procedure_name))
+        close = pos(')',line,open+1)
+        if open > 0 & close > open then do
+           args = changestr(',',strip(substr(line,open+1,close-open-1)),' ')
+           actual = word(args,position)
+           do matrix_no = erexx_matrix_count to 1 by -1
+              if translate(erexx_matrix_name[matrix_no]) = translate(actual) & (translate(erexx_matrix_scope[matrix_no]) = translate(current_scope) | translate(erexx_matrix_scope[matrix_no]) = '@MODULE') then do
+                 if selected = 0 then selected = matrix_no
+                 else if translate(erexx_matrix_type[selected]) <> translate(erexx_matrix_type[matrix_no]) | erexx_matrix_dim1[selected] <> erexx_matrix_dim1[matrix_no] | erexx_matrix_dim2[selected] <> erexx_matrix_dim2[matrix_no] | erexx_matrix_dim3[selected] <> erexx_matrix_dim3[matrix_no] | erexx_matrix_dim4[selected] <> erexx_matrix_dim4[matrix_no] then return -1
+              end
+           end
+        end
+     end
+     cursor = finish + 1
+  end
+return selected
+
+/* ---------------------------------------------------------------------------------
+ * Use call-site shape information to lower .matrix markers to typed arrays.
+ * Register formal matrix names so their indexed uses can be lowered in scope.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_matrix_signature: procedure = .string expose status erexx_matrix_name erexx_matrix_scope erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count erexx_source_text erexx_error
+  arg line = .string, filename = .string, source_line = .int, active_procedure = .string
+  marker = .int
+  type = .string
+  position = .int
+  source_no = .int
+  result = .string
+  last = .int
+  segment = .string
+  clean = .string
+  name = .string
+  marker = pos('.MATRIX',translate(line))
+  if marker = 0 then return line
+  /* Use the first matrix actual to establish the representation used in this signature. */
+  type = 'int'
+  position = 0
+  source_no = rxexpand_erexx_call_shape(active_procedure,1)
+  if source_no < 0 then do
+     say filename || ':' || source_line || ': RXEXPAND: conflicting matrix forms for ' || active_procedure
+     status = 8
+     erexx_error = 8
+     return ''
+  end
+  if source_no = 0 then do
+     say filename || ':' || source_line || ': RXEXPAND: cannot resolve .matrix form for ' || active_procedure
+     status = 8
+     erexx_error = 8
+     return ''
+  end
+  type = erexx_matrix_type[source_no]
+  result = ''
+  last = 1
+  do while marker > 0
+     segment = substr(line,last,marker-last)
+     /* For ARG lines, track the shape of each matrix formal for later index lowering. */
+     if lower(word(strip(line),1)) = 'arg' then do
+        clean = strip(segment)
+        if right(clean,1) = '=' then clean = strip(left(clean,length(clean)-1))
+        if right(clean,1) = ',' then clean = strip(left(clean,length(clean)-1))
+        if words(clean) > 0 then name = word(clean,words(clean))
+        else name = ''
+        if name = 'EXPOSE' then name = ''
+        position = position + 1
+        source_no = rxexpand_erexx_call_shape(active_procedure,position)
+        if source_no < 0 then do
+           say filename || ':' || source_line || ': RXEXPAND: conflicting matrix forms for ' || active_procedure
+           status = 8
+           erexx_error = 8
+           return ''
+        end
+        if source_no = 0 then do
+           say filename || ':' || source_line || ': RXEXPAND: cannot resolve .matrix form for ' || name
+           status = 8
+           erexx_error = 8
+           return ''
+        end
+        if name <> '' & rxexpand_erexx_name(name) = 1 then call rxexpand_erexx_matrix_alias name,source_no,active_procedure
+     end
+     result = result || segment || '.' || type || '[]'
+     last = marker + 7
+     marker = pos('.MATRIX',translate(line),last)
+  end
+  result = result || substr(line,last)
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Register a scoped alias for an existing matrix form if the alias is new.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_matrix_alias: procedure expose erexx_matrix_name erexx_matrix_scope erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count
+  arg name = .string, source_no = .int, scope = .string
+  if erexx_matrix_count = 0 | source_no = 0 then return
+  saved_type = erexx_matrix_type[source_no]
+  saved_dim1 = erexx_matrix_dim1[source_no]
+  saved_dim2 = erexx_matrix_dim2[source_no]
+  saved_dim3 = erexx_matrix_dim3[source_no]
+  saved_dim4 = erexx_matrix_dim4[source_no]
+  do i = 1 to erexx_matrix_count
+     if translate(erexx_matrix_name[i]) = translate(name) & translate(erexx_matrix_scope[i]) = translate(scope) then return
+  end
+  erexx_matrix_count = erexx_matrix_count + 1
+  erexx_matrix_name[erexx_matrix_count] = name
+  erexx_matrix_scope[erexx_matrix_count] = scope
+  erexx_matrix_type[erexx_matrix_count] = saved_type
+  erexx_matrix_dim1[erexx_matrix_count] = saved_dim1
+  erexx_matrix_dim2[erexx_matrix_count] = saved_dim2
+  erexx_matrix_dim3[erexx_matrix_count] = saved_dim3
+  erexx_matrix_dim4[erexx_matrix_count] = saved_dim4
+return
+
+/* ---------------------------------------------------------------------------------
+ * Collect literal constants before lowering and reject duplicate names.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_collect_consts: procedure expose status erexx_const_name erexx_const_value erexx_const_count
+  arg source = .string, filename = .string
+  lf = .string
+  cursor = .int
+  line_no = .int
+  finish = .int
+  line = .string
+  definition = .string
+  equal = .int
+  name = .string
+  value = .string
+  i = .int
+  lf = '0A'x as .string
+  cursor = 1
+  line_no = 1
+  do while cursor <= length(source)
+     finish = pos(lf,source,cursor)
+     if finish = 0 then finish = length(source) + 1
+     line = strip(substr(source,cursor,finish-cursor))
+     if lower(word(line,1)) = 'const' then do
+        definition = strip(substr(line,length(word(line,1))+1))
+        equal = pos('=',definition)
+        name = strip(left(definition,equal-1))
+        value = strip(substr(definition,equal+1))
+        if equal <= 1 | rxexpand_erexx_name(name) = 0 | value = '' then do
+           say filename || ':' || line_no || ': RXEXPAND: malformed const definition'
+           status = 8
+           return
+        end
+        if (left(value,1) <> "'" & left(value,1) <> '"' & datatype(value,'N') = 0) then do
+           say filename || ':' || line_no || ': RXEXPAND: const value must be a literal'
+           status = 8
+           return
+        end
+        do i = 1 to erexx_const_count
+           if translate(erexx_const_name[i]) = translate(name) then do
+              say filename || ':' || line_no || ': RXEXPAND: duplicate const ' || name
+              status = 8
+              return
+           end
+        end
+        erexx_const_count = erexx_const_count + 1
+        erexx_const_name[erexx_const_count] = name
+        erexx_const_value[erexx_const_count] = value
+     end
+     cursor = finish + 1
+     line_no = line_no + 1
+  end
+return
+
+/* ---------------------------------------------------------------------------------
+ * Allocate an internal loop control name separately from the authored label.
+ * The label may also be used as an ordinary Rexx variable.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_internal_control: procedure = .string expose erexx_internal_name erexx_internal_count
+  arg source = .string
+  candidate = .string
+  serial = .int
+  used = .int
+  i = .int
+  serial = erexx_internal_count + 1
+  do forever
+     candidate = '__rxexpand_loop_' || serial
+     used = pos(lower(candidate),lower(source)) > 0
+     do i = 1 to erexx_internal_count
+        if lower(erexx_internal_name[i]) = lower(candidate) then used = 1
+     end
+     if used = 0 then leave
+     serial = serial + 1
+  end
+  erexx_internal_count = erexx_internal_count + 1
+  erexx_internal_name[erexx_internal_count] = candidate
+return candidate
+
+/* ---------------------------------------------------------------------------------
+ * Rewrite references to a loop label to use its resolved control name.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_replace_loop_target: procedure = .string
+  arg line = .string, label = .string, target = .string
+  result = .string
+  lower_line = .string
+  keyword = .string
+  sought = .string
+  at = .int
+  finish = .int
+  before = .string
+  after = .string
+  result = line
+  lower_line = lower(result)
+  keywords = .string[]
+  keywords[1] = 'leave'
+  keywords[2] = 'iterate'
+  do i = 1 to 2
+     keyword = keywords[i]
+     sought = keyword || ' ' || lower(label)
+     at = pos(sought,lower_line)
+     do while at > 0
+        finish = at + length(sought)
+        if finish > length(result) | rxexpand_erexx_ident_char(substr(result,finish,1)) = 0 then do
+           before = left(result,at-1)
+           after = substr(result,finish)
+           result = before || keyword || ' ' || target || after
+           lower_line = lower(result)
+           at = pos(sought,lower_line,at+length(keyword)+length(target)+1)
+        end
+        else at = pos(sought,lower_line,finish)
+     end
+  end
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Give a labelled DO a named target so LEAVE can reach it from a nested loop.
+ * The one-shot wrapper used for a conditional DO cannot implement a restart.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_labeled_do_block: procedure = .string expose status erexx_for_cursor erexx_for_line erexx_internal_name erexx_internal_count erexx_printgen
+  arg source = .string, filename = .string, start_line = .int, start_cursor = .int, total = .int
+  lf = .string
+  cr = .string
+  header_end = .int
+  raw_header = .string
+  visible = .string
+  label_token = .string
+  label = .string
+  rest = .string
+  prefix = .string
+  body = .string
+  scan_cursor = .int
+  scan_line = .int
+  next = .int
+  body_line = .string
+  first = .string
+  depth = .int
+  end_cursor = .int
+  end_line = .int
+  direct = .int
+  loop_header = .string
+  control_name = .string
+  processed_body = .string
+  body_cursor = .int
+  body_next = .int
+  lf = '0A'x as .string
+  cr = '0D'x as .string
+  header_end = pos(lf,source,start_cursor)
+  if header_end = 0 then header_end = total + 1
+  raw_header = strip(substr(source,start_cursor,header_end-start_cursor),'T',cr)
+  prefix = erexx_indent(raw_header)
+  visible = strip(raw_header)
+  label_token = word(visible,1)
+  label = left(label_token,length(label_token)-1)
+  if rxexpand_erexx_name(label) = 0 then do
+     say filename || ':' || start_line || ': RXEXPAND: invalid loop label ' || label
+     status = 8
+     return ''
+  end
+  control_name = rxexpand_erexx_internal_control(source)
+  rest = strip(substr(visible,length(label_token)+1))
+  body = ''
+  scan_cursor = header_end + 1
+  if scan_cursor <= total then scan_cursor = scan_cursor + 1
+  scan_line = start_line + 1
+  depth = 0
+  end_cursor = 0
+  end_line = 0
+  do while scan_cursor <= total
+     next = pos(lf,source,scan_cursor)
+     if next = 0 then next = total + 1
+     body_line = substr(source,scan_cursor,next-scan_cursor)
+     first = lower(word(strip(body_line,'B'),1))
+     if first = 'end' then do
+        if depth = 0 then do
+           end_cursor = next
+           end_line = scan_line
+           leave
+        end
+        depth = depth - 1
+     end
+     else if first = 'do' | first = 'select' | (words(strip(body_line,'B')) > 0 & lower(word(strip(body_line,'B'),words(strip(body_line,'B'))) ) = 'do') then depth = depth + 1
+     body = body || body_line || lf
+     scan_cursor = next + 1
+     scan_line = scan_line + 1
+  end
+  if end_cursor = 0 then do
+     say filename || ':' || start_line || ': RXEXPAND: labeled DO requires END'
+     status = 8
+     return ''
+  end
+  if pos('iterate ' || lower(label),lower(body)) > 0 then do
+     say filename || ':' || start_line || ': RXEXPAND: ITERATE ' || label || ' is not supported for labeled DO'
+     status = 8
+     return ''
+  end
+  processed_body = ''
+  body_cursor = 1
+  do while body_cursor <= length(body)
+     body_next = pos(lf,body,body_cursor)
+     if body_next = 0 then body_next = length(body) + 1
+     processed_body = processed_body || rxexpand_erexx_compound(substr(body,body_cursor,body_next-body_cursor)) || lf
+     body_cursor = body_next + 1
+  end
+  body = rxexpand_erexx_replace_loop_target(processed_body,label,control_name)
+  result = prefix || 'do ' || control_name || ' = 1 to 1' || lf || prefix || '  ' || rest || lf
+  if erexx_printgen = 1 then result = result || '/* rxexpand erexx: end do header */' || lf
+  result = result || body || prefix || '  end' || lf || prefix || '  leave ' || control_name || lf || prefix || 'end' || lf
+  erexx_for_cursor = end_cursor + 1
+  erexx_for_line = end_line + 1
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Lower eREXX FOR ... IN forms.  Array sources use their [0] high-water mark;
+ * stem sources use the existing .stem iterator for the two-variable form.
+ * The trailing dot is syntax identifying a stem and is not part of its object
+ * name after lowering.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_for_in_block: procedure = .string expose status erexx_for_cursor erexx_for_line erexx_internal_name erexx_internal_count erexx_printgen erexx_for_in_count erexx_for_in_var1 erexx_for_in_var2 erexx_for_in_var3 erexx_for_in_var4 erexx_for_in_var5 erexx_for_in_value erexx_for_in_tail erexx_for_in_source erexx_for_in_selector_count erexx_for_in_selector1 erexx_for_in_selector2 erexx_for_in_selector3 erexx_for_in_selector4 erexx_matrix_name erexx_matrix_scope erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count
+  arg source = .string, filename = .string, start_line = .int, start_cursor = .int, total = .int, active_procedure = .string
+  dimensions = .int
+  expected_variables = .int
+  selector_value = .string
+  dimension_value = .string
+  index_name = .string
+  prefix = .string
+  result = .string
+  slice_count_name = .string
+  slice_flat_name = .string
+  variable_name = .string
+  quotient_name = .string
+  flat_expr = .string
+  stride_expr = .string
+  coordinate_expr = .string
+  next = .int
+  body_line = .string
+  wildcard_count = .int
+  selector_no = .int
+  matrix_scan = .int
+  wildcard_no = .int
+  lf = '0A'x as .string
+  cr = '0D'x as .string
+  header_end = pos(lf,source,start_cursor)
+  if header_end = 0 then header_end = total + 1
+  raw_header = strip(substr(source,start_cursor,header_end-start_cursor),'T',cr)
+  if parse_for_in_header(raw_header || lf,filename,start_line) <> 0 then do
+     status = 8
+     return ''
+  end
+  value_name = erexx_for_in_value
+  tail_name = erexx_for_in_tail
+  source_name = erexx_for_in_source
+  selector_open = pos('[',raw_header)
+  selector_close = lastpos(']',raw_header)
+  erexx_for_in_selector_count = 0
+  erexx_for_in_selector1 = ''
+  erexx_for_in_selector2 = ''
+  erexx_for_in_selector3 = ''
+  erexx_for_in_selector4 = ''
+  if selector_open > 0 & selector_close > selector_open then do
+     selector_text = strip(substr(raw_header,selector_open+1,selector_close-selector_open-1))
+     erexx_for_in_selector_count = 1
+     selector_comma = pos(',',selector_text)
+     if selector_comma > 0 then erexx_for_in_selector_count = 2
+     if erexx_for_in_selector_count = 1 then erexx_for_in_selector1 = selector_text
+     else do
+        erexx_for_in_selector1 = strip(left(selector_text,selector_comma-1))
+        selector_rest = strip(substr(selector_text,selector_comma+1))
+        selector_comma = pos(',',selector_rest)
+        if selector_comma = 0 then erexx_for_in_selector2 = selector_rest
+        else do
+           erexx_for_in_selector_count = 3
+           erexx_for_in_selector2 = strip(left(selector_rest,selector_comma-1))
+           selector_rest = strip(substr(selector_rest,selector_comma+1))
+           selector_comma = pos(',',selector_rest)
+           if selector_comma = 0 then erexx_for_in_selector3 = selector_rest
+           else do
+              erexx_for_in_selector_count = 4
+              erexx_for_in_selector3 = strip(left(selector_rest,selector_comma-1))
+              erexx_for_in_selector4 = strip(substr(selector_rest,selector_comma+1))
+           end
+        end
+     end
+  end
+  is_stem = right(source_name,1) = '.'
+  if is_stem then source_name = left(source_name,length(source_name)-1)
+  if source_name = '' then do
+     say filename || ':' || start_line || ': RXEXPAND: FOR IN requires an array or stem name'
+     status = 8
+     return ''
+  end
+  matrix_no = 0
+  if is_stem = 0 then do
+     do matrix_scan = erexx_matrix_count to 1 by -1
+        if translate(erexx_matrix_name[matrix_scan]) = translate(source_name) & (translate(erexx_matrix_scope[matrix_scan]) = translate(active_procedure) | translate(erexx_matrix_scope[matrix_scan]) = '@MODULE') then do
+           matrix_no = matrix_scan
+           leave
+        end
+     end
+  end
+  if matrix_no = 0 & is_stem = 0 & erexx_for_in_count <> 1 then do
+     say filename || ':' || start_line || ': RXEXPAND: FOR IN array form accepts one loop variable'
+     status = 8
+     return ''
+  end
+  if matrix_no = 0 & is_stem = 1 & erexx_for_in_count > 2 then do
+     say filename || ':' || start_line || ': RXEXPAND: stem form accepts one value variable or tail and value'
+     status = 8
+     return ''
+  end
+  if 0 then do
+     slice_count_name = rxexpand_erexx_internal_control(source)
+     slice_flat_name = rxexpand_erexx_internal_control(source)
+     result = result || prefix || slice_count_name || ' = 1'
+     do selector_no = 1 to dimensions
+        selector_value = erexx_for_in_selector1
+        dimension_value = erexx_matrix_dim1[matrix_no]
+        if selector_no = 2 then do; selector_value = erexx_for_in_selector2; dimension_value = erexx_matrix_dim2[matrix_no]; end
+        if selector_no = 3 then do; selector_value = erexx_for_in_selector3; dimension_value = erexx_matrix_dim3[matrix_no]; end
+        if selector_no = 4 then do; selector_value = erexx_for_in_selector4; dimension_value = erexx_matrix_dim4[matrix_no]; end
+        if selector_value = '*' then result = result || ' * ' || dimension_value
+     end
+     result = result || lf || prefix || 'do ' || index_name || ' = 1 to ' || slice_count_name || lf
+     result = result || prefix || '  ' || slice_flat_name || ' = ' || index_name || ' - 1' || lf
+     wildcard_no = 0
+     do selector_no = 1 to dimensions
+        selector_value = erexx_for_in_selector1
+        dimension_value = erexx_matrix_dim1[matrix_no]
+        if selector_no = 2 then do; selector_value = erexx_for_in_selector2; dimension_value = erexx_matrix_dim2[matrix_no]; end
+        if selector_no = 3 then do; selector_value = erexx_for_in_selector3; dimension_value = erexx_matrix_dim3[matrix_no]; end
+        if selector_no = 4 then do; selector_value = erexx_for_in_selector4; dimension_value = erexx_matrix_dim4[matrix_no]; end
+        if selector_value = '*' then do
+           wildcard_no = wildcard_no + 1
+           variable_name = erexx_for_in_var1
+           if wildcard_no = 2 then variable_name = erexx_for_in_var2
+           if wildcard_no = 3 then variable_name = erexx_for_in_var3
+           if wildcard_no = 4 then variable_name = erexx_for_in_var4
+           quotient_name = rxexpand_erexx_internal_control(source)
+           result = result || prefix || '  ' || quotient_name || ' = ' || slice_flat_name || ' / ' || dimension_value || lf
+           result = result || prefix || '  ' || variable_name || ' = 1 + ' || slice_flat_name || ' - ' || quotient_name || ' * ' || dimension_value || lf
+           slice_flat_name = quotient_name
+        end
+     end
+     flat_expr = '1'
+     stride_expr = '1'
+     wildcard_no = 0
+     do selector_no = 1 to dimensions
+        selector_value = erexx_for_in_selector1
+        dimension_value = erexx_matrix_dim1[matrix_no]
+        if selector_no = 2 then do; selector_value = erexx_for_in_selector2; dimension_value = erexx_matrix_dim2[matrix_no]; end
+        if selector_no = 3 then do; selector_value = erexx_for_in_selector3; dimension_value = erexx_matrix_dim3[matrix_no]; end
+        if selector_no = 4 then do; selector_value = erexx_for_in_selector4; dimension_value = erexx_matrix_dim4[matrix_no]; end
+        coordinate_expr = selector_value
+        if selector_value = '*' then do
+           wildcard_no = wildcard_no + 1
+           coordinate_expr = erexx_for_in_var1
+           if wildcard_no = 2 then coordinate_expr = erexx_for_in_var2
+           if wildcard_no = 3 then coordinate_expr = erexx_for_in_var3
+           if wildcard_no = 4 then coordinate_expr = erexx_for_in_var4
+        end
+        flat_expr = flat_expr || ' + ' || stride_expr || ' * (' || coordinate_expr || ' - 1)'
+        stride_expr = stride_expr || ' * ' || dimension_value
+     end
+     result = result || prefix || '  ' || value_name || ' = ' || source_name || '[' || flat_expr || ']' || lf
+  end
+  else if matrix_no > 0 then do
+     dimensions = 2
+     if erexx_matrix_dim3[matrix_no] <> '' then dimensions = 3
+     if erexx_matrix_dim4[matrix_no] <> '' then dimensions = 4
+  end
+  if matrix_no > 0 & erexx_for_in_selector_count > 0 then do
+     wildcard_count = 0
+     if erexx_for_in_selector_count <> dimensions then do
+        say filename || ':' || start_line || ': RXEXPAND: matrix slice for ' || source_name || ' requires ' || dimensions || ' selectors'
+        status = 8
+        return ''
+     end
+     do selector_no = 1 to dimensions
+        selector_value = erexx_for_in_selector1
+        if selector_no = 2 then selector_value = erexx_for_in_selector2
+        if selector_no = 3 then selector_value = erexx_for_in_selector3
+        if selector_no = 4 then selector_value = erexx_for_in_selector4
+        if selector_value = '*' then wildcard_count = wildcard_count + 1
+     end
+     expected_variables = wildcard_count + 1
+     if erexx_for_in_count <> 1 & erexx_for_in_count <> expected_variables then do
+        say filename || ':' || start_line || ': RXEXPAND: matrix ' || source_name || ' expects one value variable or ' || expected_variables || ' variables (coordinates plus value)'
+        status = 8
+        return ''
+     end
+  end
+  else if matrix_no > 0 then do
+     wildcard_count = 0
+     if erexx_for_in_selector_count > 0 then do
+        if erexx_for_in_selector_count <> dimensions then do
+           say filename || ':' || start_line || ': RXEXPAND: matrix slice for ' || source_name || ' requires ' || dimensions || ' selectors'
+           status = 8
+           return ''
+        end
+        do selector_no = 1 to dimensions
+           selector_value = erexx_for_in_selector1
+           if selector_no = 2 then selector_value = erexx_for_in_selector2
+           if selector_no = 3 then selector_value = erexx_for_in_selector3
+           if selector_no = 4 then selector_value = erexx_for_in_selector4
+           if selector_value = '*' then wildcard_count = wildcard_count + 1
+        end
+        expected_variables = wildcard_count + 1
+     end
+     else expected_variables = dimensions + 1
+     if erexx_for_in_count <> 1 & erexx_for_in_count <> expected_variables then do
+        say filename || ':' || start_line || ': RXEXPAND: matrix ' || source_name || ' expects one value variable or ' || expected_variables || ' variables (coordinates plus value)'
+        status = 8
+        return ''
+     end
+  end
+  body_cursor = header_end + 1
+  if body_cursor <= total then body_cursor = body_cursor + 1
+  scan_cursor = body_cursor
+  scan_line = start_line + 1
+  depth = 0
+  body = ''
+  end_cursor = 0
+  end_line = 0
+  do while scan_cursor <= total
+     next = pos(lf,source,scan_cursor)
+     if next = 0 then next = total + 1
+     body_line = substr(source,scan_cursor,next-scan_cursor)
+     visible = strip(strip(body_line,'B'),'T',cr)
+     first = lower(word(visible,1))
+     if first = 'end' then do
+        if depth = 0 then do
+           end_cursor = next
+           end_line = scan_line
+           leave
+        end
+        depth = depth - 1
+     end
+     else if first = 'do' | first = 'for' | first = 'select' | (words(visible) > 0 & lower(word(visible,words(visible))) = 'do') then depth = depth + 1
+     body = body || body_line || lf
+     scan_cursor = next + 1
+     scan_line = scan_line + 1
+  end
+  if end_cursor = 0 then do
+     say filename || ':' || start_line || ': RXEXPAND: FOR IN requires END'
+     status = 8
+     return ''
+  end
+  index_name = rxexpand_erexx_internal_control(source)
+  count_name = rxexpand_erexx_internal_control(source)
+  iterator_name = ''
+  if is_stem = 1 & tail_name <> '' then iterator_name = rxexpand_erexx_internal_control(source)
+  prefix = erexx_indent(raw_header)
+  result = ''
+  if erexx_printgen = 1 then result = result || '/* rxexpand erexx: ' || strip(raw_header) || ' */' || lf
+  if matrix_no > 0 & erexx_for_in_selector_count > 0 then do
+     slice_count_name = rxexpand_erexx_internal_control(source)
+     slice_flat_name = rxexpand_erexx_internal_control(source)
+     result = result || prefix || slice_count_name || ' = 1'
+     do selector_no = 1 to dimensions
+        selector_value = erexx_for_in_selector1
+        dimension_value = erexx_matrix_dim1[matrix_no]
+        if selector_no = 2 then do; selector_value = erexx_for_in_selector2; dimension_value = erexx_matrix_dim2[matrix_no]; end
+        if selector_no = 3 then do; selector_value = erexx_for_in_selector3; dimension_value = erexx_matrix_dim3[matrix_no]; end
+        if selector_no = 4 then do; selector_value = erexx_for_in_selector4; dimension_value = erexx_matrix_dim4[matrix_no]; end
+        if selector_value = '*' then result = result || ' * ' || dimension_value
+     end
+     result = result || lf || prefix || 'do ' || index_name || ' = 1 to ' || slice_count_name || lf
+     result = result || prefix || '  ' || slice_flat_name || ' = ' || index_name || ' - 1' || lf
+     wildcard_no = 0
+     do selector_no = 1 to dimensions
+        selector_value = erexx_for_in_selector1
+        dimension_value = erexx_matrix_dim1[matrix_no]
+        if selector_no = 2 then do; selector_value = erexx_for_in_selector2; dimension_value = erexx_matrix_dim2[matrix_no]; end
+        if selector_no = 3 then do; selector_value = erexx_for_in_selector3; dimension_value = erexx_matrix_dim3[matrix_no]; end
+        if selector_no = 4 then do; selector_value = erexx_for_in_selector4; dimension_value = erexx_matrix_dim4[matrix_no]; end
+        if selector_value = '*' then do
+           wildcard_no = wildcard_no + 1
+           variable_name = erexx_for_in_var1
+           if wildcard_no = 2 then variable_name = erexx_for_in_var2
+           if wildcard_no = 3 then variable_name = erexx_for_in_var3
+           if wildcard_no = 4 then variable_name = erexx_for_in_var4
+           quotient_name = rxexpand_erexx_internal_control(source)
+           result = result || prefix || '  ' || quotient_name || ' = ' || slice_flat_name || ' / ' || dimension_value || lf
+           result = result || prefix || '  ' || variable_name || ' = 1 + ' || slice_flat_name || ' - ' || quotient_name || ' * ' || dimension_value || lf
+           slice_flat_name = quotient_name
+        end
+     end
+     flat_expr = '1'
+     stride_expr = '1'
+     wildcard_no = 0
+     do selector_no = 1 to dimensions
+        selector_value = erexx_for_in_selector1
+        dimension_value = erexx_matrix_dim1[matrix_no]
+        if selector_no = 2 then do; selector_value = erexx_for_in_selector2; dimension_value = erexx_matrix_dim2[matrix_no]; end
+        if selector_no = 3 then do; selector_value = erexx_for_in_selector3; dimension_value = erexx_matrix_dim3[matrix_no]; end
+        if selector_no = 4 then do; selector_value = erexx_for_in_selector4; dimension_value = erexx_matrix_dim4[matrix_no]; end
+        coordinate_expr = selector_value
+        if selector_value = '*' then do
+           wildcard_no = wildcard_no + 1
+           coordinate_expr = erexx_for_in_var1
+           if wildcard_no = 2 then coordinate_expr = erexx_for_in_var2
+           if wildcard_no = 3 then coordinate_expr = erexx_for_in_var3
+           if wildcard_no = 4 then coordinate_expr = erexx_for_in_var4
+        end
+        flat_expr = flat_expr || ' + ' || stride_expr || ' * (' || coordinate_expr || ' - 1)'
+        stride_expr = stride_expr || ' * ' || dimension_value
+     end
+     result = result || prefix || '  ' || value_name || ' = ' || source_name || '[' || flat_expr || ']' || lf
+  end
+  else if matrix_no > 0 then do
+     result = result || prefix || count_name || ' = ' || erexx_matrix_dim1[matrix_no] || ' * ' || erexx_matrix_dim2[matrix_no]
+     if erexx_matrix_dim3[matrix_no] <> '' then result = result || ' * ' || erexx_matrix_dim3[matrix_no]
+     if erexx_matrix_dim4[matrix_no] <> '' then result = result || ' * ' || erexx_matrix_dim4[matrix_no]
+     result = result || lf
+     result = result || prefix || 'do ' || index_name || ' = 1 to ' || count_name || lf
+     result = result || prefix || '  ' || value_name || ' = ' || source_name || '[' || index_name || ']' || lf
+     if erexx_for_in_count > 1 then do
+        flat_name = rxexpand_erexx_internal_control(source)
+        quotient1_name = rxexpand_erexx_internal_control(source)
+        quotient2_name = rxexpand_erexx_internal_control(source)
+        quotient3_name = rxexpand_erexx_internal_control(source)
+        quotient4_name = rxexpand_erexx_internal_control(source)
+        result = result || prefix || '  ' || flat_name || ' = ' || index_name || ' - 1' || lf
+        result = result || prefix || '  ' || quotient1_name || ' = ' || flat_name || ' / ' || erexx_matrix_dim1[matrix_no] || lf
+        result = result || prefix || '  ' || erexx_for_in_var1 || ' = 1 + ' || flat_name || ' - ' || quotient1_name || ' * ' || erexx_matrix_dim1[matrix_no] || lf
+        result = result || prefix || '  ' || quotient2_name || ' = ' || quotient1_name || ' / ' || erexx_matrix_dim2[matrix_no] || lf
+        result = result || prefix || '  ' || erexx_for_in_var2 || ' = 1 + ' || quotient1_name || ' - ' || quotient2_name || ' * ' || erexx_matrix_dim2[matrix_no] || lf
+        if erexx_matrix_dim3[matrix_no] <> '' then do
+           result = result || prefix || '  ' || quotient3_name || ' = ' || quotient2_name || ' / ' || erexx_matrix_dim3[matrix_no] || lf
+           result = result || prefix || '  ' || erexx_for_in_var3 || ' = 1 + ' || quotient2_name || ' - ' || quotient3_name || ' * ' || erexx_matrix_dim3[matrix_no] || lf
+        end
+        if erexx_matrix_dim4[matrix_no] <> '' then do
+           result = result || prefix || '  ' || quotient4_name || ' = ' || quotient3_name || ' / ' || erexx_matrix_dim4[matrix_no] || lf
+           result = result || prefix || '  ' || erexx_for_in_var4 || ' = 1 + ' || quotient3_name || ' - ' || quotient4_name || ' * ' || erexx_matrix_dim4[matrix_no] || lf
+        end
+     end
+  end
+  else if is_stem = 1 & tail_name <> '' then do
+     result = result || prefix || iterator_name || ' = ' || source_name || '.iterator()' || lf
+     result = result || prefix || 'do while ' || iterator_name || '.hasNext()' || lf
+     result = result || prefix || '  ' || tail_name || ' = ' || iterator_name || '.next()' || lf
+     result = result || prefix || '  ' || value_name || ' = ' || iterator_name || '.value()' || lf
+  end
+  else do
+     result = result || prefix || count_name || ' = ' || source_name
+     if is_stem = 1 then result = result || '.0' || lf
+     else result = result || '[0]' || lf
+     result = result || prefix || 'if ' || count_name || ' < 0 then assembler signal "INVALID_ARGUMENTS", "FOR IN source has an invalid count"' || lf
+     if is_stem = 1 then result = result || prefix || 'if ' || source_name || '.size() <> ' || count_name || ' + 1 then assembler signal "INVALID_ARGUMENTS", "FOR IN numbered stem has a missing or extra entry"' || lf
+     result = result || prefix || 'do ' || index_name || ' = 1 to ' || count_name || lf
+     if is_stem = 1 then result = result || prefix || '  ' || value_name || ' = ' || source_name || '.' || index_name || lf
+     else result = result || prefix || '  ' || value_name || ' = ' || source_name || '[' || index_name || ']' || lf
+  end
+  body_cursor = 1
+  do while body_cursor <= length(body)
+     next = pos(lf,body,body_cursor)
+     if next = 0 then next = length(body) + 1
+     body_line = substr(body,body_cursor,next-body_cursor)
+     body_visible = strip(strip(body_line,'B'),'T',cr)
+     if lower(word(body_visible,1)) = 'for' & pos(' in ',lower(' ' || body_visible || ' ')) > 0 then do
+        nested_for = rxexpand_erexx_for_in_block(body,filename,start_line + line_offset(body,body_cursor),body_cursor,length(body),active_procedure)
+        if status <> 0 then return ''
+        result = result || nested_for
+        body_cursor = erexx_for_cursor
+        iterate
+     end
+     result = result || rxexpand_erexx_compound(body_line) || lf
+     body_cursor = next + 1
+  end
+  result = result || prefix || 'end' || lf
+  if erexx_printgen = 1 then result = result || '/* rxexpand erexx: end for in */' || lf
+  erexx_for_cursor = end_cursor + 1
+  erexx_for_line = end_line + 1
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Parse the FOR header, locate its matching END, and emit the loop. Return the
+ * next source position via the shared cursor so the caller skips the consumed body.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_for_block: procedure = .string expose status erexx_for_cursor erexx_for_line erexx_for_init erexx_for_condition erexx_for_update erexx_for_label erexx_internal_name erexx_internal_count erexx_printgen
+  arg source = .string, filename = .string, start_line = .int, start_cursor = .int, total = .int
+  lf = .string
+  cr = .string
+  header_end = .int
+  header = .string
+  open = .int
+  close = .int
+  inside = .string
+  first_semi = .int
+  second_semi = .int
+  init = .string
+  condition = .string
+  step = .string
+  raw_header = .string
+  header_visible = .string
+  first_word = .string
+  indent = .string
+  label = .string
+  control_name = .string
+  extra_init = .string
+  extra_steps = .string
+  comma = .int
+  step_comma = .int
+  update_lines = .string
+  inline_updates = .string
+  equal = .int
+  control = .string
+  initial = .string
+  operator = .string
+  op_at = .int
+  limit = .string
+  step_value = .string
+  step_equal = .int
+  plus_at = .int
+  minus_at = .int
+  sign = .string
+  at = .int
+  body_cursor = .int
+  scan_cursor = .int
+  scan_line = .int
+  depth = .int
+  body = .string
+  end_cursor = .int
+  end_line = .int
+  next = .int
+  body_line = .string
+  visible = .string
+  first = .string
+  prefix = .string
+  upper_limit = .string
+  result = .string
+  lowered_body = .string
+  has_iterate = .int
+  replacement_iterate = .string
+  target_line = .string
+  lf = '0A'x as .string
+  cr = '0D'x as .string
+  header_end = pos(lf,source,start_cursor)
+  if header_end = 0 then header_end = total + 1
+  raw_header = strip(substr(source,start_cursor,header_end-start_cursor),'T',cr)
+  header = raw_header
+  indent = erexx_indent(raw_header)
+  header_visible = strip(raw_header)
+  first_word = word(header_visible,1)
+  label = ''
+  if right(first_word,1) = ':' then do
+     label = left(first_word,length(first_word)-1)
+     if rxexpand_erexx_name(label) = 0 then do
+        say filename || ':' || start_line || ': RXEXPAND: invalid loop label ' || label
+        status = 8
+        return ''
+     end
+     header = indent || strip(substr(header_visible,length(first_word)+1))
+  end
+  open = pos('(',header)
+  close = pos(')',header,open+1)
+  if open = 0 | close = 0 | (lower(strip(substr(header,close+1))) <> '' & lower(strip(substr(header,close+1))) <> 'do') then do
+     say filename || ':' || start_line || ': RXEXPAND: malformed FOR header; expected for (init; condition; step)'
+     status = 8
+     return ''
+  end
+  /* Read the header through Level L before interpreting the supported control forms. */
+  if parse_for_header(raw_header || lf,filename,start_line) <> 0 then do
+     status = 8
+     return ''
+  end
+  erexx_for_label = label
+  control_name = ''
+  if label <> '' then control_name = rxexpand_erexx_internal_control(source)
+  init = erexx_for_init
+  condition = erexx_for_condition
+  step = erexx_for_update
+  inside = substr(header,open+1,close-open-1)
+  first_semi = pos(';',inside)
+  second_semi = pos(';',inside,first_semi+1)
+  if first_semi = 0 | second_semi = 0 then do
+     say filename || ':' || start_line || ': RXEXPAND: FOR header needs init; condition; step'
+     status = 8
+     return ''
+  end
+  /* The semicolon scan is retained only as a defensive check.  Level L has
+     already isolated the clauses and their sourcetext is the authoritative
+     spelling used by the lowering below. */
+  if init = '' | condition = '' | step = '' then do
+     say filename || ':' || start_line || ': RXEXPAND: FOR header contains an empty clause'
+     status = 8
+     return ''
+  end
+  comma = pos(',',init)
+  extra_init = ''
+  if comma > 0 then do
+     extra_init = strip(substr(init,comma+1))
+     init = strip(left(init,comma-1))
+  end
+  step_comma = pos(',',step)
+  extra_steps = ''
+  if step_comma > 0 then do
+     extra_steps = strip(substr(step,step_comma+1))
+     step = strip(left(step,step_comma-1))
+  end
+  extra_init = changestr(',',extra_init,'; ')
+  extra_steps = rxexpand_erexx_for_updates(extra_steps)
+  equal = pos('=',init)
+  if equal <= 1 then do
+     say filename || ':' || start_line || ': RXEXPAND: invalid FOR initializer'
+     status = 8
+     return ''
+  end
+  control = strip(left(init,equal-1))
+  initial = strip(substr(init,equal+1))
+  /* Check that the initializer, comparison and primary update use the same control variable. */
+  if rxexpand_erexx_name(control) = 0 | initial = '' then do
+     say filename || ':' || start_line || ': RXEXPAND: invalid FOR control variable'
+     status = 8
+     return ''
+  end
+  operator = ''
+  op_at = pos('<=',condition)
+  if op_at = 0 then do
+     op_at = pos('<',condition)
+     operator = '<'
+  end
+  else operator = '<='
+  if op_at <= 1 then do
+     say filename || ':' || start_line || ': RXEXPAND: FOR condition must compare the control variable'
+     status = 8
+     return ''
+  end
+  if strip(left(condition,op_at-1)) <> control then do
+     say filename || ':' || start_line || ': RXEXPAND: FOR condition must use the control variable'
+     status = 8
+     return ''
+  end
+  limit = strip(substr(condition,op_at+length(operator)))
+  if limit = '' then do
+     say filename || ':' || start_line || ': RXEXPAND: missing FOR limit'
+     status = 8
+     return ''
+  end
+  step_value = ''
+  if right(step,2) = '++' & strip(left(step,length(step)-2)) = control then step_value = '1'
+  else if right(step,2) = '--' & strip(left(step,length(step)-2)) = control then step_value = '-1'
+  else do
+     step_equal = pos('=',step)
+     plus_at = pos('+',step,step_equal+1)
+     minus_at = pos('-',step,step_equal+1)
+     if step_equal > 1 & strip(left(step,step_equal-1)) = control & (plus_at > step_equal | minus_at > step_equal) then do
+        sign = '+'
+        at = plus_at
+        if at = 0 then do
+           sign = '-'
+           at = minus_at
+        end
+        if strip(left(step,at-1)) = control then step_value = sign || strip(substr(step,at+1))
+     end
+  end
+  if step_value = '' then do
+     say filename || ':' || start_line || ': RXEXPAND: unsupported FOR step'
+     status = 8
+     return ''
+  end
+  body_cursor = header_end + 1
+  if body_cursor <= total then body_cursor = body_cursor + 1
+  scan_cursor = body_cursor
+  scan_line = start_line + 1
+  depth = 0
+  body = ''
+  end_cursor = 0
+  end_line = 0
+  /* Collect the body up to its matching END, keeping nested blocks in the body. */
+  do while scan_cursor <= total
+     next = pos(lf,source,scan_cursor)
+     if next = 0 then next = total + 1
+     body_line = substr(source,scan_cursor,next-scan_cursor)
+     visible = strip(body_line,'B')
+     visible = strip(visible,'T',cr)
+     first = lower(word(visible,1))
+     if first = 'end' then do
+        if depth = 0 then do
+           end_cursor = next
+           end_line = scan_line
+           leave
+        end
+        depth = depth - 1
+     end
+     else if first = 'do' | first = 'select' | (words(visible) > 0 & lower(word(visible,words(visible))) = 'do') then depth = depth + 1
+     body = body || body_line || lf
+     scan_cursor = next + 1
+     scan_line = scan_line + 1
+  end
+  if end_cursor = 0 then do
+     say filename || ':' || start_line || ': RXEXPAND: FOR requires END'
+     status = 8
+     return ''
+  end
+  prefix = erexx_indent(header)
+  if operator = '<' then upper_limit = '(' || limit || ') - 1'
+  else upper_limit = limit
+  result = ''
+  /* Use a counted DO for the simple path. The alternate path emits the condition
+   * and updates explicitly so a translated ITERATE can run the updates first.
+   */
+  has_iterate = pos('iterate',lower(body)) > 0
+  if has_iterate = 0 & label = '' then do
+     lowered_body = ''
+     body_cursor = 1
+     do while body_cursor <= length(body)
+        next = pos(lf,body,body_cursor)
+        if next = 0 then next = length(body) + 1
+        body_line = substr(body,body_cursor,next-body_cursor)
+        lowered_body = lowered_body || rxexpand_erexx_compound(body_line) || lf
+        body_cursor = next + 1
+     end
+     result = prefix
+     result = result || prefix || control || ' = ' || initial || lf
+     if extra_init <> '' then result = result || prefix || extra_init || lf
+     result = result || prefix || 'do ' || control || ' = ' || control || ' to ' || upper_limit || ' by ' || step_value || lf
+     if erexx_printgen = 1 then result = result || '/* rxexpand erexx: end for header */' || lf
+     result = result || lowered_body
+     if extra_steps <> '' then result = result || prefix || '  ' || extra_steps || lf
+     result = result || prefix || 'end' || lf
+  end
+  else do
+     result = prefix
+     result = result || prefix || control || ' = ' || initial || lf
+     if extra_init <> '' then result = result || prefix || extra_init || lf
+     /* Use the same ordered updates on the normal and ITERATE paths. */
+     update_lines = prefix || '  ' || rxexpand_erexx_for_update_code(control,step_value,extra_steps,lf || prefix || '  ') || lf
+     inline_updates = rxexpand_erexx_for_update_code(control,step_value,extra_steps,'; ')
+     if label <> '' then result = result || prefix || 'do ' || control_name || ' = 1 while 1' || lf
+     else result = result || prefix || 'do forever' || lf
+     if operator = '<' then do
+        if label <> '' then result = result || prefix || '  if \ (' || control || ' >= ' || limit || ') then leave ' || control_name || lf
+        else result = result || prefix || '  if \ (' || control || ' >= ' || limit || ') then leave' || lf
+     end
+     else do
+        if label <> '' then result = result || prefix || '  if ' || control || ' > ' || limit || ' then leave ' || control_name || lf
+        else result = result || prefix || '  if ' || control || ' > ' || limit || ' then leave' || lf
+     end
+     if erexx_printgen = 1 then result = result || '/* rxexpand erexx: end for header */' || lf
+     body_cursor = 1
+     do while body_cursor <= length(body)
+        next = pos(lf,body,body_cursor)
+        if next = 0 then next = length(body) + 1
+        body_line = substr(body,body_cursor,next-body_cursor)
+        visible = strip(body_line)
+        /* Emit the updates before an early ITERATE since the normal end-of-body path is skipped. */
+        if pos('iterate',lower(visible)) > 0 then do
+           if lower(visible) <> 'iterate' then do
+              replacement_iterate = 'do; ' || inline_updates
+              if label <> '' & pos('iterate ' || lower(label),lower(visible)) > 0 then do
+                 replacement_iterate = replacement_iterate || '; iterate ' || control_name || '; end'
+                 target_line = rxexpand_erexx_replace_loop_target(body_line,label,control_name)
+                 result = result || changestr('iterate ' || control_name,target_line,replacement_iterate) || lf
+              end
+              else do
+                 replacement_iterate = replacement_iterate || '; iterate; end'
+                 result = result || changestr('iterate',body_line,replacement_iterate) || lf
+              end
+              body_cursor = next + 1
+              iterate
+           end
+           result = result || update_lines
+           if label <> '' then result = result || prefix || '  iterate ' || control_name || lf
+           else result = result || prefix || '  iterate' || lf
+        end
+        else do
+           if label <> '' then body_line = rxexpand_erexx_replace_loop_target(body_line,label,control_name)
+           result = result || rxexpand_erexx_compound(body_line) || lf
+        end
+        body_cursor = next + 1
+     end
+     result = result || update_lines
+     result = result || prefix || 'end' || lf
+  end
+  /* Hand the outer scan the position after the complete FOR block. */
+  erexx_for_cursor = end_cursor + 1
+  erexx_for_line = end_line + 1
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Format the explicit primary update followed by any additional updates.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_for_update_code: procedure = .string
+  arg control = .string, step_value = .string, extra_steps = .string, separator = .string
+  updates = control || ' = ' || control || ' + ' || step_value
+  if extra_steps <> '' then updates = updates || separator || extra_steps
+return updates
+
+/* ---------------------------------------------------------------------------------
+ * Translate the comma-separated secondary FOR updates into statements.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_for_updates: procedure = .string
+  arg text = .string
+  result = .string
+  cursor = .int
+  comma = .int
+  item = .string
+  target = .string
+  if strip(text) = '' then return ''
+  result = ''
+  cursor = 1
+  do while cursor <= length(text)
+     comma = pos(',',text,cursor)
+     if comma = 0 then comma = length(text) + 1
+     item = strip(substr(text,cursor,comma-cursor))
+     if right(item,2) = '++' then do
+        target = strip(left(item,length(item)-2))
+        item = target || ' = ' || target || ' + 1'
+     end
+     else if right(item,2) = '--' then do
+        target = strip(left(item,length(item)-2))
+        item = target || ' = ' || target || ' - 1'
+     end
+     if result <> '' then result = result || '; '
+     result = result || item
+     cursor = comma + 1
+  end
+return result
+
+/* ---------------------------------------------------------------------------------
+ * Substitute constants in source while protecting quoted text and comments.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_const_replace: procedure = .string expose erexx_const_name erexx_const_value erexx_const_count
+  arg line = .string
+  comment = .int
+  code = .string
+  suffix = .string
+  result = .string
+  token = .string
+  quote = .string
+  i = .int
+  ch = .string
+  replacement = .string
+  j = .int
+  comment = pos('/*',line)
+  if comment > 0 then do
+     code = left(line,comment-1)
+     suffix = substr(line,comment)
+  end
+  else do
+     code = line
+     suffix = ''
+  end
+  result = ''
+  token = ''
+  quote = ''
+  i = 1
+  do while i <= length(code)
+     ch = substr(code,i,1)
+     if quote <> '' then do
+        result = result || ch
+        if ch = quote then quote = ''
+        i = i + 1
+        iterate
+     end
+     if ch = "'" | ch = '"' then do
+        quote = ch
+        result = result || ch
+        i = i + 1
+        iterate
+     end
+     if rxexpand_erexx_ident_char(ch) = 1 then do
+        token = ch
+        i = i + 1
+        do while i <= length(code) & rxexpand_erexx_ident_char(substr(code,i,1))
+           token = token || substr(code,i,1)
+           i = i + 1
+        end
+        replacement = token
+        do j = 1 to erexx_const_count
+           if translate(erexx_const_name[j]) = translate(token) then replacement = erexx_const_value[j]
+        end
+        result = result || replacement
+        iterate
+     end
+     result = result || ch
+     i = i + 1
+  end
+return result || suffix
+
+/* ---------------------------------------------------------------------------------
+ * Emit a guard that prints the assertion failure and returns 1 when false.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_assert: procedure = .string expose status
+  arg line = .string, filename = .string, source_line = .int
+  trimmed = .string
+  rest = .string
+  comma = .int
+  condition = .string
+  message = .string
+  prefix = .string
+  trimmed = strip(line)
+  rest = strip(substr(trimmed,length(word(trimmed,1))+1))
+  if rest = '' then do
+     say filename || ':' || source_line || ': RXEXPAND: assert requires a condition'
+     status = 8
+     return ''
+  end
+  comma = rxexpand_erexx_assert_comma(rest)
+  if comma = 0 then do
+     condition = rest
+     message = "'" || changestr("'",condition,"''") || "'"
+  end
+  else do
+     condition = strip(left(rest,comma-1))
+     message = strip(substr(rest,comma+1))
+     if left(message,1) = '[' & right(message,1) = ']' then message = strip(substr(message,2,length(message)-2))
+     if condition = '' | message = '' then do
+        say filename || ':' || source_line || ': RXEXPAND: assert requires a condition'
+        status = 8
+        return ''
+     end
+  end
+  prefix = erexx_indent(line)
+return prefix || 'if \ (' || condition || ') then do; say ' || "'FAIL: '" || ' || ' || message || '; return 1; end'
+
+/* ---------------------------------------------------------------------------------
+ * Locate the top-level comma that separates the test from its message.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_assert_comma: procedure = .int
+  arg text = .string
+  quote = .string
+  depth = .int
+  i = .int
+  ch = .string
+  quote = ''
+  depth = 0
+  do i = 1 to length(text)
+     ch = substr(text,i,1)
+     if quote <> '' then do
+        if ch = quote then quote = ''
+        iterate
+     end
+     if ch = "'" | ch = '"' then do
+        quote = ch
+        iterate
+     end
+     if ch = '[' | ch = '(' then depth = depth + 1
+     else if ch = ']' | ch = ')' then depth = depth - 1
+     else if ch = ',' & depth = 0 then return i
+  end
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Expand a supported compound assignment to an explicit read and write.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_compound: procedure = .string
+  arg line = .string
+  code = .string
+  suffix = .string
+  operator = .string
+  selected_operator = .string
+  comment = .int
+  selected = .int
+  i = .int
+  at = .int
+  lhs = .string
+  rhs = .string
+  prefix = .string
+  comment = pos('/*',line)
+  if comment > 0 then do
+     code = left(line,comment-1)
+     suffix = substr(line,comment)
+  end
+  else do
+     code = line
+     suffix = ''
+  end
+  selected = 0
+  selected_operator = ''
+  do i = 1 to 3
+     if i = 1 then operator = '+='
+     else if i = 2 then operator = '-='
+     else operator = '*='
+     at = pos(operator,code)
+     if at > 0 & (selected = 0 | at < selected) then do
+        selected = at
+        selected_operator = operator
+     end
+  end
+  if selected = 0 then return line
+  lhs = strip(left(code,selected-1))
+  rhs = strip(substr(code,selected+2))
+  if rhs = '' | rxexpand_erexx_target(lhs) = 0 then return line
+  prefix = left(code,selected-length(lhs)-2)
+return prefix || lhs || ' = ' || lhs || ' ' || left(selected_operator,1) || ' ' || rhs || suffix
+
+/* ---------------------------------------------------------------------------------
+ * Check whether an assignment target is a scalar name or indexed name.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_target: procedure = .int
+  arg target = .string
+  target = strip(target)
+  if rxexpand_erexx_name(target) = 1 then return 1
+  open = pos('[',target)
+  if open <= 1 | right(target,1) <> ']' then return 0
+return rxexpand_erexx_name(strip(left(target,open-1)))
+
+/* ---------------------------------------------------------------------------------
+ * Recognise the ASCII identifier syntax used by the eREXX transformations.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_name: procedure = .int
+  arg name = .string
+  if name = '' | pos(left(name,1),'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_') = 0 then return 0
+  do i = 2 to length(name)
+     if pos(substr(name,i,1),'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_') = 0 then return 0
+  end
+return 1
+
+/* eREXX f-string lowering */
+
+/* ---------------------------------------------------------------------------------
+ * Lower a recognised f-string to concatenation, retaining unhandled input as
+ * written.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_fstring: procedure = .string
+  arg line = .string
+  code = .string
+  suffix = .string
+  marker = .int
+  quote = .string
+  in_quote = .string
+  scan = .int
+  ch = .string
+  close = .int
+  expression = .string
+  text_start = .int
+  cursor = .int
+  found = .int
+  open = .int
+  literal = .string
+  brace_close = .int
+  placeholder = .string
+  formatted = .string
+  comment = pos('/*',line)
+  if comment > 0 then do
+     code = left(line,comment-1)
+     suffix = substr(line,comment)
+  end
+  else do
+     code = line
+     suffix = ''
+  end
+  marker = 0
+  quote = ''
+  in_quote = ''
+  do scan = 1 to length(code)
+     ch = substr(code,scan,1)
+     if in_quote <> '' then do
+        if ch = in_quote then in_quote = ''
+        iterate
+     end
+     if ch = "'" | ch = '"' then do
+        in_quote = ch
+        iterate
+     end
+     if translate(ch) = 'F' & (substr(code,scan+1,1) = "'" | substr(code,scan+1,1) = '"') then do
+        if scan = 1 | rxexpand_erexx_ident_char(substr(code,scan-1,1)) = 0 then do
+           marker = scan
+           leave
+        end
+     end
+  end
+  if marker = 0 then return line
+  quote = substr(code,marker+1,1)
+  close = pos(quote,code,marker+2)
+  if close = 0 then return line
+  expression = ''
+  text_start = marker+2
+  cursor = text_start
+  found = 0
+  do while cursor < close
+     open = pos('{',code,cursor)
+     do while open > 0 & open < close & substr(code,open+1,1) = '{'
+        open = pos('{',code,open+2)
+     end
+     if open = 0 | open >= close then leave
+     literal = changestr('{{',substr(code,text_start,open-text_start),'{')
+     literal = changestr('}}',literal,'}')
+     brace_close = pos('}',code,open+1)
+     if brace_close = 0 | brace_close > close then return line
+     placeholder = strip(substr(code,open+1,brace_close-open-1))
+     if placeholder = '' | pos('{',placeholder) > 0 | pos('}',placeholder) > 0 | pos(';',placeholder) > 0 then return line
+     formatted = rxexpand_erexx_fstring_placeholder(placeholder)
+     if formatted = '' then return line
+     if literal <> '' then do
+        if expression <> '' then expression = expression || ' || '
+        expression = expression || "'" || changestr("'",literal,"''") || "'"
+     end
+     if expression <> '' then expression = expression || ' || '
+     expression = expression || formatted
+     found = 1
+     text_start = brace_close+1
+     cursor = text_start
+  end
+  literal = changestr('{{',substr(code,text_start,close-text_start),'{')
+  literal = changestr('}}',literal,'}')
+  if literal <> '' then do
+     if expression <> '' then expression = expression || ' || '
+     expression = expression || "'" || changestr("'",literal,"''") || "'"
+  end
+  if found = 0 then return line
+return left(code,marker-1) || expression || substr(code,close+1) || suffix
+
+/* ---------------------------------------------------------------------------------
+ * Lower one interpolated expression and its optional width or precision.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_fstring_placeholder: procedure = .string
+  arg placeholder = .string
+  colon = .int
+  value = .string
+  spec = .string
+  align = .string
+  width = .string
+  decimals = .string
+  cursor = .int
+  ch = .string
+  remainder = .string
+  result = .string
+  value_expr = .string
+  colon = pos(':',placeholder)
+  if colon = 0 then return '(' || placeholder || ')'
+  value = strip(left(placeholder,colon-1))
+  spec = strip(substr(placeholder,colon+1))
+  if value = '' | spec = '' then return ''
+  align = '<'
+  ch = left(spec,1)
+  if ch = '<' | ch = '>' | ch = '^' then do
+     align = ch
+     spec = strip(substr(spec,2))
+  end
+  width = ''
+  decimals = ''
+  cursor = 1
+  do while cursor <= length(spec) & pos(substr(spec,cursor,1),'0123456789') > 0
+     width = width || substr(spec,cursor,1)
+     cursor = cursor + 1
+  end
+  if cursor <= length(spec) & substr(spec,cursor,1) = '.' then do
+     cursor = cursor + 1
+     do while cursor <= length(spec) & pos(substr(spec,cursor,1),'0123456789') > 0
+        decimals = decimals || substr(spec,cursor,1)
+        cursor = cursor + 1
+     end
+     if cursor <= length(spec) & lower(substr(spec,cursor,1)) = 'f' then cursor = cursor + 1
+     if decimals = '' then return ''
+  end
+  remainder = strip(substr(spec,cursor))
+  if remainder <> '' | (width = '' & decimals = '') then return ''
+  value_expr = '(' || value || ')'
+  if decimals <> '' then do
+     if width <> '' then result = 'format(' || value_expr || ',' || width || ',' || decimals || ')'
+     else result = 'format(' || value_expr || ',,' || decimals || ')'
+     if width <> '' & align = '<' then result = 'left(' || result || ',' || width || ')'
+     else if width <> '' & align = '^' then result = 'center(' || result || ',' || width || ')'
+     return result
+  end
+  if align = '>' then return 'right(' || value_expr || ',' || width || ')'
+  if align = '^' then return 'center(' || value_expr || ',' || width || ')'
+return 'left(' || value_expr || ',' || width || ')'
+
+/* ---------------------------------------------------------------------------------
+ * Recognise ASCII letters, digits and underscore within an identifier.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_ident_char: procedure = .int
+  arg character = .string
+return character <> '' & pos(character,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_') > 0
+
+/* Resolve the compile-time matrix shape helpers rows(A) and cols(A). */
+rxexpand_erexx_matrix_shape: procedure = .string expose status erexx_matrix_name erexx_matrix_scope erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_count erexx_error
+  arg line = .string, active_procedure = .string, filename = .string, source_line = .int
+  code = .string
+  suffix = .string
+  upper_code = .string
+  helper = .string
+  name = .string
+  replacement = .string
+  search = .int
+  at = .int
+  rows_at = .int
+  cols_at = .int
+  close = .int
+  comment = .int
+  matrix_no = .int
+  i = .int
+  comment = pos('/*',line)
+  if comment > 0 then do
+     code = left(line,comment-1)
+     suffix = substr(line,comment)
+  end
+  else do
+     code = line
+     suffix = ''
+  end
+  search = 1
+  do while search <= length(code)
+     upper_code = translate(code)
+     rows_at = pos('ROWS(',upper_code,search)
+     cols_at = pos('COLS(',upper_code,search)
+     at = 0
+     helper = ''
+     if rows_at > 0 & (cols_at = 0 | rows_at < cols_at) then do
+        at = rows_at
+        helper = 'rows'
+     end
+     else if cols_at > 0 then do
+        at = cols_at
+        helper = 'cols'
+     end
+     if at = 0 then leave
+     if rxexpand_erexx_in_quote(code,at) = 1 then do
+        search = at + length(helper) + 1
+        iterate
+     end
+     if at > 1 & rxexpand_erexx_ident_char(substr(code,at-1,1)) then do
+        search = at + length(helper) + 1
+        iterate
+     end
+     close = pos(')',code,at+length(helper)+1)
+     if close = 0 then leave
+     name = strip(substr(code,at+length(helper)+1,close-at-length(helper)-1))
+     if rxexpand_erexx_name(name) = 0 then do
+        say filename || ':' || source_line || ': RXEXPAND: ' || helper || '(...) requires a matrix name'
+        status = 8
+        erexx_error = 8
+        return ''
+     end
+     matrix_no = 0
+     do i = erexx_matrix_count to 1 by -1
+        if translate(erexx_matrix_name[i]) = translate(name) & (translate(erexx_matrix_scope[i]) = translate(active_procedure) | translate(erexx_matrix_scope[i]) = '@MODULE') then do
+           matrix_no = i
+           leave
+        end
+     end
+     if matrix_no = 0 then do
+        say filename || ':' || source_line || ': RXEXPAND: ' || helper || '(' || name || ') requires a known matrix'
+        status = 8
+        erexx_error = 8
+        return ''
+     end
+     if helper = 'rows' then replacement = erexx_matrix_dim1[matrix_no]
+     else replacement = erexx_matrix_dim2[matrix_no]
+     if replacement = '' then do
+        say filename || ':' || source_line || ': RXEXPAND: ' || helper || '(' || name || ') is not available for this matrix shape'
+        status = 8
+        erexx_error = 8
+        return ''
+     end
+     code = left(code,at-1) || replacement || substr(code,close+1)
+     search = at + length(replacement)
+  end
+return code || suffix
+
+/* ---------------------------------------------------------------------------------
+ * Translate matrix coordinates to a one-based flat index. The first
+ * dimension varies fastest.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_matrix_access: procedure = .string expose status erexx_matrix_name erexx_matrix_scope erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_count erexx_error
+  arg line = .string, active_procedure = .string, filename = .string, source_line = .int
+  code = .string
+  suffix = .string
+  comment = .int
+  matrix_no = .int
+  name = .string
+  upper_code = .string
+  search = .int
+  at = .int
+  after = .int
+  bracket = .int
+  close = .int
+  indexes = .string
+  comma = .int
+  first = .string
+  rest = .string
+  comma2 = .int
+  second = .string
+  comma3 = .int
+  third = .string
+  fourth = .string
+  replacement = .string
+  expected = .int
+  actual_count = .int
+  comment = pos('/*',line)
+  if comment > 0 then do
+     code = left(line,comment-1)
+     suffix = substr(line,comment)
+  end
+  else do
+     code = line
+     suffix = ''
+  end
+  do matrix_no = erexx_matrix_count to 1 by -1
+     name = erexx_matrix_name[matrix_no]
+     if translate(erexx_matrix_scope[matrix_no]) <> translate(active_procedure) & translate(erexx_matrix_scope[matrix_no]) <> '@MODULE' then iterate
+     upper_code = translate(code)
+     search = 1
+     do while search <= length(code)
+        at = pos(translate(name),upper_code,search)
+        if at = 0 then leave
+        after = at + length(name)
+        if (at > 1 & rxexpand_erexx_ident_char(substr(code,at-1,1))) | rxexpand_erexx_ident_char(substr(code,after,1)) then do
+           search = after
+           iterate
+        end
+        bracket = after
+        do while bracket <= length(code) & substr(code,bracket,1) = ' '
+           bracket = bracket + 1
+        end
+        if bracket > length(code) | substr(code,bracket,1) <> '[' then do
+           search = after
+           iterate
+        end
+        close = pos(']',code,bracket+1)
+        if close = 0 then leave
+         if rxexpand_erexx_in_quote(code,at) = 1 then do
+            search = after
+            iterate
+         end
+        indexes = strip(substr(code,bracket+1,close-bracket-1))
+        comma = pos(',',indexes)
+        actual_count = rxexpand_erexx_matrix_index_count(indexes)
+        expected = 2
+        if erexx_matrix_dim3[matrix_no] <> '' then expected = 3
+        if erexx_matrix_dim4[matrix_no] <> '' then expected = 4
+        if actual_count <> expected then do
+           say filename || ':' || source_line || ': RXEXPAND: matrix ' || name || ' expects ' || expected || ' indexes, got ' || actual_count
+           status = 8
+           erexx_error = 8
+           return ''
+        end
+        if comma = 0 then do
+           search = close+1
+           iterate
+        end
+        first = strip(left(indexes,comma-1))
+        rest = strip(substr(indexes,comma+1))
+        comma2 = pos(',',rest)
+        if comma2 = 0 then do
+           second = rest
+           replacement = '[' || '1 + (' || first || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || second || ' - 1)' || ']'
+        end
+        else do
+           second = strip(left(rest,comma2-1))
+           third = strip(substr(rest,comma2+1))
+           comma3 = pos(',',third)
+           if comma3 = 0 then replacement = '[' || '1 + (' || first || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || second || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || erexx_matrix_dim2[matrix_no] || ') * (' || third || ' - 1)' || ']'
+           else do
+              fourth = strip(substr(third,comma3+1))
+              third = strip(left(third,comma3-1))
+              replacement = '[' || '1 + (' || first || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || second || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || erexx_matrix_dim2[matrix_no] || ') * (' || third || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || erexx_matrix_dim2[matrix_no] || ') * (' || erexx_matrix_dim3[matrix_no] || ') * (' || fourth || ' - 1)' || ']'
+           end
+        end
+        code = left(code,at-1) || name || replacement || substr(code,close+1)
+        upper_code = translate(code)
+        search = at + length(name) + length(replacement)
+     end
+  end
+return code || suffix
+
+/* Return 1 when a source position is inside a single- or double-quoted
+ * literal. Doubled quote characters are literal quote characters in Rexx. */
+rxexpand_erexx_in_quote: procedure = .int
+  arg text = .string, position = .int
+  quote = .string
+  ch = .string
+  next = .string
+  i = .int
+  quote = ''
+  i = 1
+  do while i < position
+     ch = substr(text,i,1)
+     if quote <> '' then do
+        if ch = quote then do
+           next = substr(text,i+1,1)
+           if next = quote then i = i + 1
+           else quote = ''
+        end
+     end
+     else if ch = '"' | ch = "'" then quote = ch
+     i = i + 1
+  end
+  if quote = '' then return 0
+return 1
+
+/* ---------------------------------------------------------------------------------
+ * Count the coordinates in a matrix subscript.
+ * ---------------------------------------------------------------------------------
+ */
+rxexpand_erexx_matrix_index_count: procedure = .int
+  arg indexes = .string
+  quote = .string
+  depth = .int
+  count = .int
+  i = .int
+  ch = .string
+  quote = ''
+  depth = 0
+  count = 1
+  do i = 1 to length(indexes)
+     ch = substr(indexes,i,1)
+     if quote <> '' then do
+        if ch = quote then quote = ''
+        iterate
+     end
+     if ch = "'" | ch = '"' then do
+        quote = ch
+        iterate
+     end
+     if ch = '(' | ch = '[' then depth = depth + 1
+     else if ch = ')' | ch = ']' then depth = depth - 1
+     else if ch = ',' & depth = 0 then count = count + 1
+  end
+return count
+
+/* ---------------------------------------------------------------------------------
+ * Take the initializer, condition and update from the AST source spans so
+ * lowering can reuse the original expression text.
+ * ---------------------------------------------------------------------------------
+ */
+parse_for_header: procedure = .int expose erexx_for_init erexx_for_condition erexx_for_update
+  arg region = .string, filename = .string, source_line = .int
+  region_bytes = .binary
+  language = .lllanguage..definition
+  request = .llrecover..request
+  tree = .llast..tree
+  root = .llast..node
+  line = .llast..node
+  header = .llast..node
+  erexx_for_init = ''
+  erexx_for_condition = ''
+  erexx_for_update = ''
+  region_bytes = region as .binary
+  language = rxexpandgrammar..language()
+  request = .llrecover..request(language,region_bytes)
+  status = request.run()
+  if status <> 0 then do
+     say filename || ':' || source_line || ': RXEXPAND: ' || request.error()
+     return 8
+  end
+  tree = request.ast()
+  if tree.error() <> '' then do
+     say filename || ':' || source_line || ': RXEXPAND: ' || tree.error()
+     return 8
+  end
+  /* Unwrap the region and line nodes before reading the three header clauses. */
+  root = tree.root()
+  if root.count('items') < 1 then do
+     say filename || ':' || source_line || ': RXEXPAND: FOR header produced no AST line'
+     return 8
+  end
+  line = root.child('items',1)
+  if line.count('items') < 1 then do
+     say filename || ':' || source_line || ': RXEXPAND: FOR header produced no AST node'
+     return 8
+  end
+  header = line.child('items',1)
+  if header.kind() <> 'ForHeader' & header.kind() <> 'ForHeaderLabeled' then do
+     say filename || ':' || source_line || ': RXEXPAND: FOR header AST node missing'
+     return 8
+  end
+  erexx_for_init = strip(header.child('init').sourcetext())
+  erexx_for_condition = strip(header.child('condition').sourcetext())
+  erexx_for_update = strip(header.child('update').sourcetext())
+return 0
+
+/* Parse a FOR IN header through Level L and expose its three source spans. */
+parse_for_in_header: procedure = .int expose erexx_for_in_count erexx_for_in_var1 erexx_for_in_var2 erexx_for_in_var3 erexx_for_in_var4 erexx_for_in_var5 erexx_for_in_value erexx_for_in_tail erexx_for_in_source erexx_for_in_selector_count erexx_for_in_selector1 erexx_for_in_selector2 erexx_for_in_selector3 erexx_for_in_selector4
+  arg region = .string, filename = .string, source_line = .int
+  region_bytes = region as .binary
+  language = rxexpandgrammar..language()
+  request = .llrecover..request(language,region_bytes)
+  status = request.run()
+  if status <> 0 then do
+     say filename || ':' || source_line || ': RXEXPAND: ' || request.error()
+     return 8
+  end
+  tree = request.ast()
+  if tree.error() <> '' then do
+     say filename || ':' || source_line || ': RXEXPAND: ' || tree.error()
+     return 8
+  end
+  root = tree.root()
+  if root.count('items') < 1 then do
+     say filename || ':' || source_line || ': RXEXPAND: FOR IN header produced no AST line'
+     return 8
+  end
+  line = root.child('items',1)
+  if line.count('items') < 1 then do
+     say filename || ':' || source_line || ': RXEXPAND: FOR IN header produced no AST node'
+     return 8
+  end
+  header = line.child('items',1)
+  if header.kind() <> 'ForInHeader' then do
+     say filename || ':' || source_line || ': RXEXPAND: malformed FOR IN header; expected for value in source'
+     return 8
+  end
+  source_node = header.child('source')
+  header_text = strip(region,'B')
+  source_spelling = word(header_text,words(header_text))
+  source_open = pos('[',source_spelling)
+  source_close = lastpos(']',source_spelling)
+  erexx_for_in_source = strip(source_spelling)
+  if source_open > 0 & source_close > source_open then erexx_for_in_source = strip(left(source_spelling,source_open-1))
+  erexx_for_in_selector_count = 0
+  erexx_for_in_selector1 = ''
+  erexx_for_in_selector2 = ''
+  erexx_for_in_selector3 = ''
+  erexx_for_in_selector4 = ''
+  if source_open > 0 & source_close > source_open then do
+     selector_text = translate(strip(substr(source_spelling,source_open+1,source_close-source_open-1)),' ',',')
+     erexx_for_in_selector_count = words(selector_text)
+     do selector_no = 1 to erexx_for_in_selector_count
+        selector_value = strip(word(selector_text,selector_no))
+        if selector_value <> '*' & datatype(selector_value,'N') = 0 then do
+           say filename || ':' || source_line || ': RXEXPAND: matrix slice selectors must be integers or *'
+           return 8
+        end
+        if selector_no = 1 then erexx_for_in_selector1 = selector_value
+        if selector_no = 2 then erexx_for_in_selector2 = selector_value
+        if selector_no = 3 then erexx_for_in_selector3 = selector_value
+        if selector_no = 4 then erexx_for_in_selector4 = selector_value
+     end
+  end
+  variables = header.child('variables')
+  erexx_for_in_count = variables.count('items')
+  variable_no = .int
+  variable_name = .string
+  erexx_for_in_var1 = ''
+  erexx_for_in_var2 = ''
+  erexx_for_in_var3 = ''
+  erexx_for_in_var4 = ''
+  erexx_for_in_var5 = ''
+  do variable_no = 1 to erexx_for_in_count
+     variable_name = variables.child('items',variable_no).text('spelling')
+     if variable_no = 1 then erexx_for_in_var1 = variable_name
+     if variable_no = 2 then erexx_for_in_var2 = variable_name
+     if variable_no = 3 then erexx_for_in_var3 = variable_name
+     if variable_no = 4 then erexx_for_in_var4 = variable_name
+     if variable_no = 5 then erexx_for_in_var5 = variable_name
+  end
+  erexx_for_in_value = erexx_for_in_var1
+  erexx_for_in_tail = ''
+  if erexx_for_in_count = 2 then do
+     erexx_for_in_tail = erexx_for_in_var1
+     erexx_for_in_value = erexx_for_in_var2
+  end
+  else if erexx_for_in_count > 2 then do
+     erexx_for_in_value = erexx_for_in_var5
+     if erexx_for_in_count = 3 then erexx_for_in_value = erexx_for_in_var3
+     if erexx_for_in_count = 4 then erexx_for_in_value = erexx_for_in_var4
+  end
+  if rxexpand_erexx_name(erexx_for_in_var1) = 0 & erexx_for_in_count > 1 then do
+     say filename || ':' || source_line || ': RXEXPAND: FOR IN loop variables must be names'
+     return 8
+  end
+  do variable_no = 1 to erexx_for_in_count
+     variable_name = erexx_for_in_var1
+     if variable_no = 2 then variable_name = erexx_for_in_var2
+     if variable_no = 3 then variable_name = erexx_for_in_var3
+     if variable_no = 4 then variable_name = erexx_for_in_var4
+     if variable_no = 5 then variable_name = erexx_for_in_var5
+     if rxexpand_erexx_name(variable_name) = 0 then do
+        say filename || ':' || source_line || ': RXEXPAND: FOR IN loop variables must be names'
+        return 8
+     end
+  end
+  if rxexpand_erexx_name(left(erexx_for_in_source,length(erexx_for_in_source)-1)) = 0 & right(erexx_for_in_source,1) = '.' then do
+     say filename || ':' || source_line || ': RXEXPAND: invalid FOR IN stem name'
+     return 8
+  end
+  if rxexpand_erexx_name(erexx_for_in_source) = 0 & right(erexx_for_in_source,1) <> '.' then do
+     say filename || ':' || source_line || ': RXEXPAND: invalid FOR IN array name'
+     return 8
+  end
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Validate a selected source region and report failures at its source location.
+ * ---------------------------------------------------------------------------------
+ */
+parse_region: procedure = .int
+  arg region = .string, filename = .string, source_line = .int
+  region_bytes = .binary
+  region_bytes = region as .binary
+  language = rxexpandgrammar..language()
+  request = .llrecover..request(language,region_bytes)
+  status = request.run()
+  if status <> 0 then do
+     say filename || ':' || source_line || ': RXEXPAND: ' || request.error()
+     return 8
+  end
+  tree = request.ast()
+  if tree.error() <> '' then do
+     say filename || ':' || source_line || ': RXEXPAND: ' || tree.error()
+     return 8
+  end
+return validate_tree(tree,filename,source_line)
+
+/* ---------------------------------------------------------------------------------
+ * Count line breaks before an offset so diagnostics can use the enclosing
+ * source line.
+ * ---------------------------------------------------------------------------------
+ */
+line_offset: procedure = .int
+  arg source = .string, offset = .int
+  if offset <= 0 then return 0
+  lf = '0A'x as .string
+return length(translate(substr(source,1,offset),'',lf))
+
+/* ---------------------------------------------------------------------------------
+ * Route a parsed region to the matching structural validator.
+ * ---------------------------------------------------------------------------------
+ */
+validate_tree: procedure = .int
+  arg tree = .llast..tree, filename = .string, source_line = .int
+  root = tree.root()
+  lines = root.count('items')
+  if lines = 0 then return 0
+  first = root.child('items',1)
+  words = first.count('items')
+  if first.kind() = 'ForHeader' | first.kind() = 'ForHeaderLabeled' then return 0
+  if first.count('items') > 0 & (first.child('items',1).kind() = 'ForHeader' | first.child('items',1).kind() = 'ForHeaderLabeled') then return 0
+  if words = 0 then return 0
+  first_word = upper(first.child('items',1).text('spelling'))
+  if first_word = 'COMMAND' then return validate_command(root,filename,source_line)
+  if left(first_word,2) = '##' then return validate_directive(first,filename,source_line)
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Check the shape of the directive represented by the parsed line.
+ * ---------------------------------------------------------------------------------
+ */
+validate_directive: procedure = .int
+  arg line = .llast..node, filename = .string, source_line = .int
+  if line.count('items') < 2 then do
+     say filename || ':' || source_line || ': RXEXPAND: directive requires a name'
+     return 8
+  end
+return 0
+
+/* ---------------------------------------------------------------------------------
+ * Check COMMAND block structure and report errors at the original source
+ * location.
+ * ---------------------------------------------------------------------------------
+ */
+validate_command: procedure = .int
+  arg root = .llast..node, filename = .string, source_line = .int
+  lines = root.count('items')
+  header = root.child('items',1)
+  if header.count('items') <> 2 then do
+     say filename || ':' || source_line || ': RXEXPAND: COMMAND requires a name'
+     return 8
+  end
+  if lines < 2 then return 8
+  tail = root.child('items',lines)
+  if tail.count('items') <> 2 | upper(tail.child('items',1).text('spelling')) <> 'END' | upper(tail.child('items',2).text('spelling')) <> 'COMMAND' then do
+     say filename || ':' || source_line || ': RXEXPAND: malformed COMMAND terminator'
+     return 8
+  end
+  do i = 2 to lines - 1
+     clause = root.child('items',i)
+     count = clause.count('items')
+     if count < 2 then do
+        say filename || ':' || (source_line+i-1) || ': RXEXPAND: malformed COMMAND clause'
+        return 8
+     end
+     keyword = upper(clause.child('items',1).text('spelling'))
+     if keyword = 'POSITION' & count <> 3 then do
+        say filename || ':' || (source_line+i-1) || ': RXEXPAND: POSITION requires name and REQUIRED'
+        return 8
+     end
+     if keyword = 'KEYWORD' & (count <> 4 | upper(clause.child('items',3).text('spelling')) <> 'DEFAULT') then do
+        say filename || ':' || (source_line+i-1) || ': RXEXPAND: KEYWORD requires DEFAULT and a quoted value'
+        return 8
+     end
+     if keyword = 'FLAG' & count <> 2 then do
+        say filename || ':' || (source_line+i-1) || ': RXEXPAND: FLAG requires a name'
+        return 8
+     end
+     if keyword = 'HANDLER' & count <> 2 then do
+        say filename || ':' || (source_line+i-1) || ': RXEXPAND: HANDLER requires a procedure name'
+        return 8
+     end
+  end
+return 0

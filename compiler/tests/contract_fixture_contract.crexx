@@ -1,0 +1,111 @@
+/* Exercise publication and reuse through the same API as the Classic tests.
+ * A reader must refuse partial or stale output even in the unused compiler mode. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import contract_fixture
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+write_file: procedure
+  arg path = .string, bytes = .string
+  call require qa_common..write_text_file(path, bytes) = 0, path
+  return
+
+consume: procedure expose args root provider nl
+  arg mode = '', refused = ''
+  argv = args
+  if mode \== 'fresh' then do
+    call arrayappend argv, '--fixture-dir'
+    call arrayappend argv, root
+  end
+  if mode == 'prepare' then call arrayappend argv, '--prepare'
+  if mode == 'linked' | mode == 'fresh' then call arrayappend argv, '--linked'
+  failure = ''
+  do
+    call contract_fixture..start_fixture argv, 'contract_fixture_contract'
+    call contract_fixture..check_case 'string', 'options levelc' || nl || "say 'STRING'" || nl || 'exit' || nl, 'STRING' || nl
+    program = '/* header' || '00'x || 'comment */' || nl || 'options levelb' || nl || 'import fixture_provider' || nl || ,
+      'say get_text()' || nl || 'return 0' || nl
+    flags = '-x'; aux = provider
+    if mode == 'bad_flags' then flags = ''
+    if mode == 'bad_source' then aux = aux || nl
+    expected = 'i' || '00'x || 'm' || nl
+    if rxfs..windows() = 1 then expected = 'i' || '00'x || 'm' || '0d0a'x
+    call contract_fixture..check_case 'bytes', program, expected, 0, 'bytes.crexx', 'fixture_provider.crexx', aux, flags, 1
+    call contract_fixture..finish_fixture
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    failure = problem.message()
+    call contract_fixture..close_fixture
+  end
+  if refused == '' then call require failure == '', failure
+  else call require pos(refused, failure) > 0, 'expected ' || refused || ', saw ' || failure
+  return
+
+refuse: procedure expose root nl
+  arg name = .string, action = ''
+  file = root || '/' || name
+  bytes = readbinary(file)
+  call require binlength(bytes) > 0, file
+  select
+    when action == 'omit' then do
+      saved = bytes as .string
+      key = '"noopt/bytes/program.rxbin":'
+      start = pos(key, saved)
+      stop = pos(',', saved, start)
+      call require start > 0 & stop > start, 'missing inventory entry'
+      call write_file file, left(saved, start-1) || substr(saved, stop+1)
+    end
+    when action == 'alter' then call write_file file, (bytes as .string) || '/* changed provider */' || nl
+    otherwise call require rxfs..delete(file) = 0, file
+  end
+  call consume '', 'Missing/stale'
+  call require writebinary(file, bytes) = binlength(bytes), 'restore ' || file
+  return
+
+exercise: procedure expose root provider nl
+  nl = '0a'x
+  provider = 'options levelb' || nl || 'namespace fixture_provider expose get_text' || nl || '/* provider' || '00'x || ,
+    'comment */' || nl || 'get_text: procedure = .string' || nl || "return 'i" || '00'x || "m'" || nl
+  call consume 'prepare'
+  call consume
+  call consume 'linked'
+  call consume 'fresh'
+  call refuse 'prepared/noopt/bytes/program.rxbin'
+  call refuse 'prepared/manifest.json'
+  call refuse 'prepared/manifest.json', 'omit'
+  call refuse 'sources/bytes/fixture_provider.crexx', 'alter'
+  call consume 'bad_flags', 'source/mode mismatch'
+  call consume 'bad_source', 'source/mode mismatch'
+  call consume
+  obsolete = root || '/sources/bytes/obsolete_provider.crexx'
+  call write_file obsolete, provider
+  call consume '', 'Missing/stale'
+  call consume 'prepare'
+  call require rxfs..pathkind(obsolete) = 0, 'stale provider survived setup'
+  call consume
+  return
+
+main: procedure = .int expose args root
+  arg argv = .string[]
+  work = contract_fixture..option_value(argv, '--work')
+  if work == '' then return 2
+  if qa_common..mkdir_p(work) <> 0 then return 1
+  work = qa_common..physical_dir_path(work)
+  root = work || '/contract-fixture-' || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  args = argv
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(work, root) <> 0 then return 1
+  if result = 0 then say 'CONTRACT_FIXTURE|PASS'
+  return result

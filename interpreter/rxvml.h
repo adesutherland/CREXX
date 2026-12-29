@@ -353,6 +353,21 @@ int rxvml_set_context_output_writer(rxvml_context* ctx,
                                     rxvml_output_writer writer,
                                     void* userdata);
 
+/* Optional embedder main-thread dispatch trampoline for RXPA procedures
+ * advertising RXPA_PROCEDURE_CAP_MAIN_THREAD when invoked from a worker
+ * thread/context. The callback synchronously executes work(work_userdata) on
+ * the host main thread and returns 0 on completion, or nonzero to refuse
+ * dispatch (raising SIGNAL_FAILURE). Passing NULL restores the default
+ * fail-fast policy on off-main worker contexts. Local-thread channel workers
+ * started from this context inherit its main-thread executor and userdata. */
+typedef void (*rxvml_main_thread_work_fn)(void* work_userdata);
+typedef int (*rxvml_main_thread_executor)(rxvml_main_thread_work_fn work,
+                                          void* work_userdata,
+                                          void* userdata);
+int rxvml_set_context_main_thread_executor(rxvml_context* ctx,
+                                           rxvml_main_thread_executor executor,
+                                           void* userdata);
+
 /* Error reporting */
 int  rxvml_last_error(rxvml_context* ctx, const char** out_msg);
 

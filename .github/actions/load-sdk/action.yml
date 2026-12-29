@@ -1,0 +1,19 @@
+name: Load SDK and shared examples
+description: Extract the platform SDK and Mac ARM examples into one installation
+inputs:
+  platform:
+    description: Platform suffix in GitHub Packages
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Fetch the selected versions
+      shell: bash
+      env:
+        CREXX_PLATFORM: ${{ inputs.platform }}
+      run: |
+        oras pull "$REGISTRY/crexx-platform-tools-$CREXX_PLATFORM:$PLATFORM_TOOLS_VERSION"
+        cmake -E tar xzf platform-tools.tar.gz
+        oras pull "$REGISTRY/crexx-examples:$EXAMPLES_VERSION"
+        cmake -E tar xzf examples.tar.gz
+        cmake -E copy_directory samples/examples sdk/examples

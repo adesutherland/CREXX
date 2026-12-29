@@ -94,6 +94,8 @@ void rxasmeattr(Assembler_Context *context, Assembler_Token *symbol, Assembler_T
 void rxasmeintf(Assembler_Context *context, Assembler_Token *symbol, Assembler_Token *option, Assembler_Token *type);
 /* Implements Metadata */
 void rxasmeimpl(Assembler_Context *context, Assembler_Token *symbol, Assembler_Token *interface_symbol);
+/* Extends Metadata */
+void rxasmeextd(Assembler_Context *context, Assembler_Token *symbol, Assembler_Token *parent_symbol);
 /* Interface Member Metadata */
 void rxasmememb(Assembler_Context *context, Assembler_Token *owner, Assembler_Token *kind, Assembler_Token *member, Assembler_Token *type, Assembler_Token *args);
 /* Inline Metadata */

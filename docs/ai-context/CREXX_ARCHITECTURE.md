@@ -57,13 +57,10 @@ artifacts from `.rxbin` modules) and `cpacker/` (`rxcpack`, remaining native C
 for `crexx -native` executable packaging). TextTools belongs to
 `tools/texttools/`; user demos belong to categorized `examples/`, and pipe
 prototypes to `research/pipes/`. Root-level vendor sources live under
-`third_party/`; in the current transitional C baseline `third_party/lemon`,
-`third_party/re2c`, and `platform/encoding.re` still feed the legacy C scanners
-and parsers, and all three retire once `rxc-boot` and `rxas-boot` complete their
-hand-written lexer/parser simplification (decoupling
-`cmake/CrexxClassicUnicode.cmake` from
-`third_party/re2c/include/unicode_categories.re` in favor of vendored
-`UnicodeData.txt` / Rexx stages). The VM lifecycle header is
+`third_party/`. Only the optional C compiler uses `third_party/lemon`,
+`third_party/re2c` and `platform/encoding.re`. The production Classic
+runtime pins its existing letter repertoire in
+`lib/rxfnsc/classic-letter-categories.txt`. The VM lifecycle header is
 `interpreter/rxvml/rxvm.h`.
 
 Maintained CMS/TSO build recipes belong to `ports/single-threaded`; shared
@@ -96,22 +93,21 @@ update modes are rejected before opening. See [the mainframe text guide](../../p
 
 ## Language compiler components
 
-**Release 1 pure-Rexx target vs transitional C baseline:** under Adrian's
-2026-12-10 architecture, production compilation for **Level B**, **Level G**,
-and **Level C** (plus `crexx-contract`) transitions to separate **pure-Rexx**
-executables built on Level L (`langtools/` + `lib/rxfnsl/`) and promoted into
-production directories outside `research/`. At cutover, C `rxc-c` and C
-`crexx-contract` (`contract/`) retire, and C Level B `rxc` simplifies into
-bootstrap-only **`rxc-boot`** (hand-written C lexer/parser, zero `lemon`/`re2c`,
-minimal ASCII + permissive UTF-8 pass-through). The subsections below document
-the active C compiler baseline (`rxc`, `rxc-c`, `rxclib`) and the enduring
-`RXBIN 008` metadata contract preserved across the transition.
+The public `rxc` is a Level B dispatcher. It invokes the adjacent pure-Rexx
+`rxc-b`, `rxc-g` or `rxc-c` and returns its status. An explicit `--level`
+selects the language, followed by a leading OPTIONS clause, then the source
+extension. Headerless `.rexx` is Classic, other headerless sources are G.
+The driver uses the same selection for ordinary and project compilation.
+`crexx --run` runs G directly. The hand-written C `rxc-boot` and `rxas-boot`
+seed the toolchain. See [package build and QA](../qa-bootstrap.md).
 
-In the current C baseline, the C-first extraction provides `rxc-c`, which links `rxcc_lib` from
+### Optional C frontend and shared metadata
+
+With `CREXX_BUILD_LEGACY_RXC=ON`, the C build provides `rxc-c-legacy`, which links `rxcc_lib` from
 `rxc_backend_objects` and `rxc_classic_objects`. The backend's validation,
 optimizer, flow analysis, register allocation and emitter are compiled once
 per build configuration. The standalone closure excludes the B/G parser,
-task mapper and typed exit host. `rxc` and the existing `rxclib` compatibility
+task mapper and typed exit host. `rxc-legacy` and the existing `rxclib` compatibility
 API also link `rxc_typed_objects`; desktop editor services remain there until
 the pure-Rexx frontend/DSLSH cutover.
 
@@ -128,7 +124,7 @@ Both generated optional type fields and older authored
 RXAS literal defaults are retained. A C-only source import uses its owning
 typed compiler outside the C process to materialize RXAS contracts, with
 argument-vector execution and private temporary files. Install/stage the
-ordinary `rxc` alongside `rxc-c` for typed source imports and editor service.
+optional C frontend separately for legacy editor service.
 
 `compiler/rxcc.h` exposes an internal exact-length frontend request API.
 `rxcc_parse()` returns an owned parsed/mapped unit, status and diagnostics;
@@ -281,7 +277,7 @@ source compiler. Its planned replacement is a separate migration.
      rules (e.g., `compiler/rxcpbscn.re` and
      `platform/encoding.re`), converting raw source text into `Token` structs.
    - Under the 2026-12-10 Release 1 architecture, `third_party/re2c` and
-     `platform/encoding.re` are retired: `rxc-boot` and `rxas-boot` use small
+     `platform/encoding.re` are confined to the optional compiler. `rxc-boot` and `rxas-boot` use small
      hand-written C lexers with minimal ASCII + permissive UTF-8 high-byte
      pass-through, while production B/G/C compilers and RXAS tools lex in pure
      Rexx via `langtools/` (`rxlang`) and enforce strict Unicode classes through
@@ -615,10 +611,7 @@ The architecture direction is:
 - **Bootstrap vs production compiler Unicode enforcement (2026-12-10):**
   bootstrap C tools (**`rxc-boot`** and **`rxas-boot`**) carry **no full Unicode
   classification tables** — they use minimal ASCII lexical rules plus permissive
-  UTF-8 high-byte pass-through (retiring `platform/encoding.re` and decoupling
-  `cmake/CrexxClassicUnicode.cmake` from
-  `third_party/re2c/include/unicode_categories.re` in favor of vendored
-  `UnicodeData.txt` / Rexx build stages). Strict lexical/character-class Unicode
+  UTF-8 high-byte pass-through. Strict lexical/character-class Unicode
   validation and blocking are enforced only by the **production pure-Rexx
   compilers** via Rexx Unicode libraries, while `rxvm` continues to enforce
   UTF-8 codepoint validity on runtime `.string` boundaries below.
@@ -834,21 +827,25 @@ values, legacy caller declarations and incompatible or incomplete contracts.
 ### Project member invalidation and declaration lookup
 
 `driver/crexx.crexx` owns project/member action keys, worker selection and atomic
-link publication. `driver/crexx_build_worker.crexx` constructs the same compiler
-argv for compilation and dependency checking. A successful member compile uses
-`rxc --project-dependencies path`; `--check-project-dependencies path` checks
-that snapshot without compiling bodies or loading executable providers.
-`compiler/rxcp_project_dependencies.c` owns the private v1 snapshot. It reruns
-`rxfl_lst()` and calls `rxcp_importable_source_namespace()` so ordered-root,
-source-extension, header normalization, namespace exclusion and RXAS timestamp
-rules cannot drift from the actual resolver. Status 0 means current; any
-nonzero status must trigger compilation. The observe-only import report has
-unchanged semantics and is not an input to this reuse decision.
+link publication. For a single-source program without RXAS imports the product
+key is the sole reuse decision. An empty member key tells
+`driver/crexx_build_worker.crexx` to compile without a dependency snapshot
+and omit the member stamp. The worker still clears the private directory
+before compilation, including any previous snapshot and stamp. The controller
+still checks for moving inputs before linking and publishing the product.
 
-The snapshot contains a digest and one full-content/header mode byte per
-ordered selected candidate. Primary contents and resolver options are included;
-loaded source bodies and binary candidates contribute full hashes. Unloaded
-source candidates contribute the existing scanner's normalized namespace.
+Libraries, multi-source programs and RXAS imports use per-member reuse.
+The worker supplies the same resolver and compiler options to
+`rxc --project-dependencies path` and `rxc --check-project-dependencies path`.
+The latter checks an existing snapshot without compiling bodies. Any nonzero
+status requires recompilation. The import report is independent of reuse.
+
+The shared B/G compiler CLI in `langtools/compilers/common/llprojectcli.crexx`
+enumerates candidates and supplies full contents to `llprojdeps.crexx` for
+each one. The private v1 snapshot contains a digest and one full-content/header
+mode byte per ordered candidate. Primary contents and resolver options are
+included. The legacy C compiler can record header-only entries for unloaded
+source candidates using the scanner's normalized namespace.
 Candidate identity/order changes, source namespace changes and loaded input
 changes therefore invalidate it. Header-only entries never authorize reuse of
 a changed loaded body. Cross-file inline payloads make imported implementation

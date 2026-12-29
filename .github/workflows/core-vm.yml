@@ -1,0 +1,100 @@
+name: Core VMs (Mac ARM)
+
+# Set CORE_VM_VERSION manually to 0.YY.MM.DD.counter to rebuild all platforms.
+# Each tag holds core-vm.tar.gz with bin/ ready to extract. Reuse ignores source changes.
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      platform: {type: string, default: macos-arm64}
+      runner: {type: string, default: macos-15}
+      cmake: {type: string, default: ''}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  core-vm:
+    name: ${{ inputs.platform || 'macos-arm64' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    concurrency:
+      group: core-vm-${{ inputs.platform || 'macos-arm64' }}
+      queue: max
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE: ghcr.io/${{ github.repository_owner }}/crexx-core-vm-${{ inputs.platform || 'macos-arm64' }}
+      NATIVE: ghcr.io/${{ github.repository_owner }}/crexx-core-native-${{ inputs.platform || 'macos-arm64' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oras-project/setup-oras@v2
+      - name: Read the manual VM and native versions
+        run: cat .github/versions/core-vm.env .github/versions/core-native.env >> "$GITHUB_ENV"
+      - name: Sign in to GitHub Packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      # Only a missing version permits a build. Registry failures must stop the job.
+      - name: Look up the requested VM version
+        id: lookup
+        run: |
+          oras manifest fetch "$PACKAGE:$CORE_VM_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
+            grep -F ': not found' lookup.log
+      - name: Look up the requested native version
+        id: native
+        run: |
+          oras manifest fetch "$NATIVE:$CORE_NATIVE_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
+            grep -F ': not found' lookup.log
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: inputs.platform == 'windows-msvc' && (steps.lookup.outputs.found != 'true' || steps.native.outputs.found != 'true')
+        with:
+          arch: x64
+          toolset: '14.44'
+      - name: Configure the requested native targets
+        if: steps.lookup.outputs.found != 'true' || steps.native.outputs.found != 'true'
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ inputs.cmake }}
+      - name: Build the native VMs
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          cmake --build build --target core-vm
+          cmake --install build --component core-vm --prefix package
+      - name: Publish the platform package
+        if: steps.lookup.outputs.found != 'true'
+        working-directory: package
+        run: |
+          cmake -E tar czf core-vm.tar.gz bin
+          oras push "$PACKAGE:$CORE_VM_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" core-vm.tar.gz:application/gzip
+      - name: Build the core plugins and native tools
+        if: steps.native.outputs.found != 'true'
+        run: |
+          cmake --build build --target core-native
+          cmake --install build --component core-native --prefix native
+      - name: Publish the native package
+        if: steps.native.outputs.found != 'true'
+        working-directory: native
+        run: |
+          cmake -E tar czf core-native.tar.gz bin
+          oras push "$NATIVE:$CORE_NATIVE_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" core-native.tar.gz:application/gzip
+      - name: Load the packaged plugins and export their declarations
+        run: |
+          oras pull "$NATIVE:$CORE_NATIVE_VERSION"
+          cmake -E tar xzf core-native.tar.gz
+          ./bin/rxpa-contract --rxbin --provider rxfs ./bin/rxfs.rxplugin -o rxfs.rxbin
+          ./bin/rxpa-contract --rxbin --provider rx_hash ./bin/rx_hash.rxplugin -o rx_hash.rxbin
+          ./bin/rxpa-contract --rxbin --provider rxcstream ./bin/rxcstream.rxplugin -o rxcstream.rxbin
+
+      - name: Download and start the packaged VMs
+        run: |
+          oras pull "$PACKAGE:$CORE_VM_VERSION"
+          cmake -E tar xzf core-vm.tar.gz
+          ./bin/rxvm --version
+          ./bin/rxbvm --version
+          ./bin/rxlean --version
+      - name: Start the packaged threaded VM
+        if: inputs.platform != 'windows-msvc'
+        run: ./bin/rxtvm --version

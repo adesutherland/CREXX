@@ -10,7 +10,7 @@ import lllanguage
 import llsource
 import command_syntax
 
-namespace command_parser expose parse describe show_help render_help render_commands get list range subfields
+namespace command_parser expose parse describe show_help render_help render_commands complete_commands complete get value source list range subfields
 
 /* Public help presentation shared by all command frontends.  The parser owns
  * the PCL vocabulary, so callers do not need to duplicate its formatting. */
@@ -147,8 +147,11 @@ help_operand_lines: procedure = .string[]
   do i = 1 to pcl[0]
     if left(pcl[i],20) = 'help|command|' then iterate
     if left(pcl[i],5) = 'help|' then do
-      parse var pcl[i] 'help|' help_kind '|' help_name '|' text
-      if upper(help_name) = upper(name) then detail = detail || text || '. '
+      parse var pcl[i] 'help|' help_kind '|' help_name '|' help_child '|' text
+      if upper(help_kind) = 'SUBFIELD' then do
+        if upper(help_name) = upper(name) then detail = detail || help_child || ': ' || text || '. '
+      end
+      else if upper(help_name) = upper(name) then detail = detail || help_child || '. '
     end
     if left(pcl[i],6) = 'alias|' then do
       parse var pcl[i] 'alias|' canonical '|' alias_name
@@ -173,6 +176,11 @@ help_operand_lines: procedure = .string[]
     if left(pcl[i],9) = 'requires|' then do
       parse var pcl[i] 'requires|' required_when '|' required_name
       if upper(required_name) = upper(name) then detail = detail || 'Required when ' || required_when || ' is specified. '
+    end
+    if left(pcl[i],9) = 'excludes|' then do
+      parse var pcl[i] 'excludes|' excludes_left '|' excludes_right
+      if upper(excludes_left) = upper(name) then detail = detail || 'Cannot be used with ' || excludes_right || '. '
+      else if upper(excludes_right) = upper(name) then detail = detail || 'Cannot be used with ' || excludes_left || '. '
     end
   end
   if required = '1' then detail = detail || 'Required. '
@@ -303,6 +311,9 @@ parse: procedure = .string[]
   requires_count = 0
   requires_left = .string[]
   requires_right = .string[]
+  excludes_count = 0
+  excludes_left = .string[]
+  excludes_right = .string[]
   value_rule_count = 0
   value_rule_kind = .string[]
   value_rule_name = .string[]
@@ -398,6 +409,11 @@ parse: procedure = .string[]
         requires_left[requires_count] = strip(field1)
         requires_right[requires_count] = strip(field2)
       end
+      when kind = 'excludes' then do
+        excludes_count = excludes_count + 1
+        excludes_left[excludes_count] = upper(strip(field1))
+        excludes_right[excludes_count] = upper(strip(field2))
+      end
       when kind = 'integer' | kind = 'digits' then do
         value_rule_count = value_rule_count + 1
         value_rule_kind[value_rule_count] = kind
@@ -418,6 +434,11 @@ parse: procedure = .string[]
   do i = 1 to requires_count
     if find_operand(requires_left[i],position_names,position_count,keyword_names,keyword_count) = 0 then return error_pdl('PCL error for ' || command_name || ': unknown operand ' || requires_left[i] || ' in requires')
     if find_operand(requires_right[i],position_names,position_count,keyword_names,keyword_count) = 0 then return error_pdl('PCL error for ' || command_name || ': unknown operand ' || requires_right[i] || ' in requires')
+  end
+  do i = 1 to excludes_count
+    if excludes_left[i] = excludes_right[i] then return error_pdl('PCL error for ' || command_name || ': excludes operands must differ: ' || excludes_left[i])
+    if find_operand(excludes_left[i],position_names,position_count,keyword_names,keyword_count) = 0 then return error_pdl('PCL error for ' || command_name || ': unknown operand ' || excludes_left[i] || ' in excludes')
+    if find_operand(excludes_right[i],position_names,position_count,keyword_names,keyword_count) = 0 then return error_pdl('PCL error for ' || command_name || ': unknown operand ' || excludes_right[i] || ' in excludes')
   end
   do i = 1 to value_rule_count
     if find_operand(value_rule_name[i],position_names,position_count,keyword_names,keyword_count) = 0 then return error_pdl('PCL error for ' || command_name || ': unknown operand ' || value_rule_name[i] || ' in ' || value_rule_kind[i])
@@ -608,6 +629,9 @@ parse: procedure = .string[]
   do i = 1 to requires_count
     if pdl_supplied(result,requires_left[i]) <> 0 & pdl_supplied(result,requires_right[i]) = 0 then return error_pdl(command_name || ': ' || requires_left[i] || ' requires ' || requires_right[i])
   end
+  do i = 1 to excludes_count
+    if pdl_supplied(result,excludes_left[i]) <> 0 & pdl_supplied(result,excludes_right[i]) <> 0 then return error_pdl(command_name || ': ' || excludes_left[i] || ' and ' || excludes_right[i] || ' cannot be used together')
+  end
   do i = 1 to value_rule_count
     state = pdl_status(result,value_rule_name[i])
     if state = 'absent' then iterate
@@ -684,6 +708,24 @@ get: procedure = .string[]
   call arrayappend result,'value='
   call arrayappend result,'status=absent'
   return result
+
+/* Flat PDL accessors for handlers.  `get()` remains available for callers
+ * that need the named/value/status records together. */
+value: procedure = .string
+  arg pdl = .string[], wanted = .string
+  detail = get(pdl,wanted)
+  do i = 1 to detail[0]
+    if left(detail[i],6) = 'value=' then return substr(detail[i],7)
+  end
+  return ''
+
+source: procedure = .string
+  arg pdl = .string[], wanted = .string
+  detail = get(pdl,wanted)
+  do i = 1 to detail[0]
+    if left(detail[i],7) = 'status=' then return substr(detail[i],8)
+  end
+  return 'absent'
 
 /* Return list items as index/value/status records. */
 list: procedure = .string[]
@@ -919,3 +961,267 @@ command_value: procedure = .string
   value = strip(value)
   if length(value) >= 2 & left(value,1) = '"' & right(value,1) = '"' then return substr(value,2,length(value) - 2)
   return value
+
+/* Return completion records as suggestion|replace|insert|description.  The
+ * caller owns replacement policy; this routine only analyses the line end.
+ * The scanner deliberately follows command.levell's quote, group and comma
+ * boundaries while allowing the final token to remain incomplete. */
+complete: procedure = .string[]
+  arg line = .string, pcl = .string[]
+  result = .string[]
+  command_name = ''
+  position_count = 0
+  keyword_count = 0
+  keyword_names = .string[]
+  keyword_kinds = .string[]
+  position_names = .string[]
+  nested_count = 0
+  nested_parent = .string[]
+  nested_names = .string[]
+  nested_kinds = .string[]
+  aliases = .string[]
+  alias_targets = .string[]
+  alias_count = 0
+
+  do i = 1 to pcl[0]
+    parse var pcl[i] kind '|' field1 '|' field2 '|' field3
+    select
+      when kind = 'command' then command_name = upper(strip(field1))
+      when kind = 'position' then do
+        position_count = position_count + 1
+        position_names[position_count] = upper(strip(field1))
+      end
+      when kind = 'keyword' | kind = 'flag' | kind = 'list' | kind = 'range' | kind = 'subfield' then do
+        keyword_count = keyword_count + 1
+        keyword_names[keyword_count] = upper(strip(field1))
+        keyword_kinds[keyword_count] = kind
+      end
+      when kind = 'subposition' then do
+        nested_count = nested_count + 1
+        nested_parent[nested_count] = upper(strip(field1))
+        nested_names[nested_count] = upper(strip(field2))
+        nested_kinds[nested_count] = 'position'
+      end
+      when kind = 'subkeyword' then do
+        nested_count = nested_count + 1
+        nested_parent[nested_count] = upper(strip(field1))
+        nested_names[nested_count] = upper(strip(field2))
+        nested_kinds[nested_count] = 'keyword'
+      end
+      when kind = 'alias' then do
+        alias_count = alias_count + 1
+        alias_targets[alias_count] = upper(strip(field1))
+        aliases[alias_count] = upper(strip(field2))
+      end
+      otherwise nop
+    end
+  end
+
+  if command_name = '' then return result
+  depth = 0
+  quoted = 0
+  current = ''
+  current_start = 1
+  stack = .string[]
+  group_count = 0
+  group_names = .string[]
+  group_parents = .string[]
+  bare_count = 0
+  bare_names = .string[]
+  bare_depths = .int[]
+  bare_parents = .string[]
+  i = 1
+  do while i <= length(line)
+    ch = substr(line,i,1)
+    if quoted <> 0 then do
+      if ch = '"' then do
+        if i < length(line) & substr(line,i + 1,1) = '"' then i = i + 1
+        else quoted = 0
+      end
+    end
+    else if ch = '"' then do
+      quoted = 1
+      current = '__VALUE__'
+    end
+    else if ch = '(' then do
+      group_count = group_count + 1
+      group_names[group_count] = upper(strip(current))
+      if depth = 0 then group_parents[group_count] = ''
+      else group_parents[group_count] = stack[depth]
+      depth = depth + 1
+      stack[depth] = group_names[group_count]
+      current = ''
+      current_start = i + 1
+    end
+    else if ch = ')' then do
+      if current <> '' then do
+        bare_count = bare_count + 1
+        bare_names[bare_count] = upper(strip(current))
+        bare_depths[bare_count] = depth
+        if depth > 0 then bare_parents[bare_count] = stack[depth]
+        else bare_parents[bare_count] = ''
+      end
+      current = ''
+      if depth > 0 then depth = depth - 1
+      current_start = i + 1
+    end
+    else if ch = ',' | ch = ' ' | ch = '09'x then do
+      if current <> '' then do
+        bare_count = bare_count + 1
+        bare_names[bare_count] = upper(strip(current))
+        bare_depths[bare_count] = depth
+        if depth > 0 then bare_parents[bare_count] = stack[depth]
+        else bare_parents[bare_count] = ''
+      end
+      current = ''
+      current_start = i + 1
+    end
+    else current = current || ch
+    i = i + 1
+  end
+  if quoted <> 0 then return result
+
+  current_prefix = upper(strip(current))
+  current_parent = ''
+  if depth > 0 then current_parent = stack[depth]
+  if pos('=',current_prefix) > 0 then return result
+
+  if depth > 0 then do
+    parent_kind = completion_kind(current_parent,keyword_names,keyword_kinds,keyword_count)
+    if parent_kind <> 'subfield' then return result
+    nested_positions = 0
+    nested_position_used = 0
+    do i = 1 to nested_count
+      if nested_parent[i] <> current_parent then iterate
+      if nested_kinds[i] = 'position' then do
+        nested_positions = nested_positions + 1
+        if completion_used_nested(nested_names[i],current_parent,group_names,group_parents,group_count,bare_names,bare_depths,bare_parents,bare_count) <> 0 then nested_position_used = nested_position_used + 1
+      end
+    end
+    if nested_position_used < nested_positions & nested_positions > 0 then do
+      do i = 1 to nested_count
+        if nested_parent[i] = current_parent & nested_kinds[i] = 'position' then return result
+      end
+    end
+    do i = 1 to nested_count
+      if nested_parent[i] <> current_parent | nested_kinds[i] <> 'keyword' then iterate
+      if completion_used_nested(nested_names[i],current_parent,group_names,group_parents,group_count,bare_names,bare_depths,bare_parents,bare_count) <> 0 then iterate
+      if current_prefix <> '' & completion_matches(current_prefix,nested_names[i],'',aliases,alias_targets,alias_count) = 0 then iterate
+      insert = nested_names[i] || '('
+      description = completion_help(pcl,'subfield',current_parent,nested_names[i])
+      call arrayappend result,'suggestion|' || substr(line,current_start,length(line) - current_start + 1) || '|' || insert || '|' || description
+    end
+    return result
+  end
+
+  completed_positions = 0
+  do i = 1 to bare_count
+    if bare_depths[i] <> 0 then iterate
+    if bare_names[i] = word(command_name,1) then iterate
+    if words(command_name) > 1 & bare_names[i] = word(command_name,2) then iterate
+    if completion_keyword_index(bare_names[i],keyword_names,keyword_count,aliases,alias_targets,alias_count) <> 0 then iterate
+    completed_positions = completed_positions + 1
+  end
+  if completed_positions < position_count then return result
+
+  do i = 1 to keyword_count
+    if completion_used_top(keyword_names[i],group_names,group_parents,group_count,bare_names,bare_depths,bare_count,aliases,alias_targets,alias_count) <> 0 then iterate
+    if current_prefix <> '' & completion_matches(current_prefix,keyword_names[i],'',aliases,alias_targets,alias_count) = 0 then iterate
+    if keyword_kinds[i] = 'flag' then insert = keyword_names[i]
+    else insert = keyword_names[i] || '('
+    description = completion_help(pcl,'keyword',keyword_names[i],'')
+    call arrayappend result,'suggestion|' || substr(line,current_start,length(line) - current_start + 1) || '|' || insert || '|' || description
+  end
+  return result
+
+/* Complete the registered command path before a PCL has been selected. */
+complete_commands: procedure = .string[]
+  arg line = .string, registry = .string[]
+  result = .string[]
+  first = word(line,1)
+  if first = '' then first = line
+  if pos(' ',line) = 0 & pos('09'x,line) = 0 then do
+    do i = 1 to registry[0]
+      parse var registry[i] 'command|' path '|' description
+      candidate = word(path,1)
+      if upper(candidate) = upper(first) | left(upper(candidate),length(first)) = upper(first) then call arrayappend result,'suggestion|' || first || '|' || candidate || '|' || description
+    end
+    return result
+  end
+  root = upper(word(line,1))
+  prefix = word(line,2)
+  if words(line) > 2 then return result
+  do i = 1 to registry[0]
+    parse var registry[i] 'command|' path '|' description
+    if upper(word(path,1)) <> root | words(path) < 2 then iterate
+    candidate = word(path,2)
+    if prefix = '' | left(upper(candidate),length(prefix)) = upper(prefix) then call arrayappend result,'suggestion|' || prefix || '|' || candidate || '|' || description
+  end
+  return result
+
+completion_kind: procedure = .string
+  arg wanted = .string, names = .string[], kinds = .string[], count = .int
+  do i = 1 to count
+    if names[i] = wanted then return kinds[i]
+  end
+  return ''
+
+completion_matches: procedure = .int
+  arg prefix = .string, canonical = .string, unused = .string, aliases = .string[], targets = .string[], alias_count = .int
+  if left(canonical,length(prefix)) = prefix then return 1
+  do i = 1 to alias_count
+    if targets[i] = canonical & left(aliases[i],length(prefix)) = prefix then return 1
+  end
+  return 0
+
+completion_keyword_index: procedure = .int
+  arg value = .string, names = .string[], count = .int, aliases = .string[], targets = .string[], alias_count = .int
+  do i = 1 to count
+    if names[i] = value then return i
+  end
+  do i = 1 to alias_count
+    if aliases[i] = value then return completion_keyword_index(targets[i],names,count,aliases,targets,alias_count)
+  end
+  return 0
+
+completion_used_top: procedure = .int
+  arg wanted = .string, group_names = .string[], group_parents = .string[], group_count = .int, bare_names = .string[], bare_depths = .int[], bare_count = .int, aliases = .string[], targets = .string[], alias_count = .int
+  do i = 1 to group_count
+    if group_parents[i] = '' & (group_names[i] = wanted | completion_alias_target(group_names[i],aliases,targets,alias_count) = wanted) then return 1
+  end
+  do i = 1 to bare_count
+    if bare_depths[i] <> 0 then iterate
+    if bare_names[i] = wanted | completion_alias_target(bare_names[i],aliases,targets,alias_count) = wanted then return 1
+  end
+  return 0
+
+completion_used_nested: procedure = .int
+  arg wanted = .string, parent = .string, group_names = .string[], group_parents = .string[], group_count = .int, bare_names = .string[], bare_depths = .int[], bare_parents = .string[], bare_count = .int
+  do i = 1 to group_count
+    if group_parents[i] = parent & group_names[i] = wanted then return 1
+  end
+  do i = 1 to bare_count
+    if bare_parents[i] = parent & bare_names[i] = wanted then return 1
+  end
+  return 0
+
+completion_alias_target: procedure = .string
+  arg alias = .string, aliases = .string[], targets = .string[], count = .int
+  do i = 1 to count
+    if aliases[i] = alias then return targets[i]
+  end
+  return ''
+
+completion_help: procedure = .string
+  arg pcl = .string[], kind = .string, name = .string, child = .string
+  do i = 1 to pcl[0]
+    if kind = 'keyword' then do
+      parse var pcl[i] record_kind '|' field1 '|' field2 '|' text
+      if record_kind = 'help' & upper(field1) = 'KEYWORD' & upper(field2) = upper(name) then return text
+    end
+    if kind = 'subfield' then do
+      parse var pcl[i] record_kind '|' field1 '|' field2 '|' field3 '|' text
+      if record_kind = 'help' & upper(field1) = 'SUBFIELD' & upper(field2) = upper(name) & upper(field3) = upper(child) then return text
+    end
+  end
+  return ''

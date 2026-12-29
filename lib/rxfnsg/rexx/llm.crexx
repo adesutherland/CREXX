@@ -800,13 +800,13 @@ llmrequest: interface
 
 /** Owned output delta. A repeated read does not replay text or token counts. */
 llmchunk: class
-  /* Fixed interop layout shared with the optional RXPA driver. */
-  _text = .string with register.1.string
-  _tokens = .int with register.2.int
-  _finish = .string with register.3.string
-  _row = .int with register.4.int
-  _status = .int with register.5.int
-  _error = .string with register.6.string
+  /* Sequential slot layout (r1..r6) shared with the optional RXPA driver. */
+  _text = .string
+  _tokens = .int
+  _finish = .string
+  _row = .int
+  _status = .int
+  _error = .string
   *: factory
     arg text = .string, tokens = .int, finish = .string, row = .int, status = .int, error = .string
     _text = text

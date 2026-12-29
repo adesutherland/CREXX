@@ -1,0 +1,79 @@
+/* Compare the PHP setup plans. Each plan writes below SOURCE/.crexx-build. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+/* Parallel jobs prefix a line with [number]. Compare the application
+ * observations as a multiset so scheduling cannot hide a duplicate. */
+application_lines: procedure
+  arg text = .string, expose result = .string[]
+  rows = .string[]
+  call qa_common..split_lines text, rows
+  i = .int; row = ''; stop = 0
+  do i = 1 to rows[0]
+    row = strip(rows[i])
+    if left(row, 1) == '[' then do
+      stop = pos('] ', row)
+      if stop > 2 then do
+        if verify(substr(row, 2, stop-2), '0123456789') = 0 then row = substr(row, stop+2)
+      end
+    end
+    if pos('expected=', row) > 0 & pos('result=', row) > 0 then call arrayappend result, row
+  end
+  call qa_common..sort_strings result
+  return
+
+plan: procedure = .int expose crexx source
+  arg file = .string, expose lines = .string[], target = ''
+  args = .string[]
+  args[1] = 'examples/php/' || file
+  if target \== '' then args[2] = target
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(crexx, args, out, err, source)
+  if status <> 0 then do
+    say 'PHP_PLAN_PARITY|FAIL|' || file || ' rc=' || status
+    say out || err
+    return 1
+  end
+  call application_lines out || '0a'x || err, lines
+  if lines[0] = 0 then do
+    say 'PHP_PLAN_PARITY|FAIL|' || file || ' produced no application output'
+    say out || err
+    return 1
+  end
+  return 0
+
+main: procedure = .int expose crexx source
+  arg argv = .string[]
+  if argv[0] <> 4 then return 2
+  crexx = ''; source = ''; i = .int
+  do i = 1 to argv[0] by 2
+    select
+      when argv[i] == '--crexx' then crexx = rxfs..abspath(argv[i+1])
+      when argv[i] == '--source' then source = qa_common..physical_dir_path(argv[i+1])
+      otherwise return 2
+    end
+  end
+  if crexx == '' | source == '' then return 2
+  ordinary = .string[]; graph = .string[]
+  if plan('setup.build', ordinary) <> 0 then return 1
+  if plan('setup.graph.build', graph, 'run_php_migration') <> 0 then return 1
+  same = ordinary[0] = graph[0]
+  do i = 1 to min(ordinary[0], graph[0])
+    if ordinary[i] \== graph[i] then same = 0
+  end
+  if same = 0 then do
+    say 'PHP_PLAN_PARITY|FAIL|application output differs'
+    say '--- setup.build ---'
+    do i = 1 to ordinary[0]
+      say ordinary[i]
+    end
+    say '--- setup.graph.build ---'
+    do i = 1 to graph[0]
+      say graph[i]
+    end
+    return 1
+  end
+  say 'PHP_PLAN_PARITY|PASS|' || ordinary[0] || ' application output lines'
+  return 0

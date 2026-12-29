@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Extract the owning native metadata once at build time, never in a request.
-set_property(GLOBAL PROPERTY RXFNSL_RXAS_SELECTORS "llrxascatalog;llrxas;llrxbin;llrxgraph;llrxi1capsule;llrxi1splice;llrxlink")
+include("${CMAKE_CURRENT_LIST_DIR}/../Selectors.cmake")
 if(NOT CREXX_BOOTSTRAP_PRODUCERS)
   add_executable(llrxascataloggen EXCLUDE_FROM_ALL
     "${CMAKE_SOURCE_DIR}/tools/generate-rxas-catalog.c"

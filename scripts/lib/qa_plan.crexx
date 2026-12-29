@@ -2,7 +2,6 @@
 options levelb
 namespace qa_plan expose seed_compatibility json_quote_ecma
 import rxfnsb
-import rxjson
 import rxfs
 import rxhash
 import qa_common

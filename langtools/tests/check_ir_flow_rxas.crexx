@@ -1,0 +1,235 @@
+/* Inspect the existing llirservices.analyse RXAS. Identify the storage by
+ * its data flow first, then check typed local metadata if it is present. */
+options levelb
+import rxfnsb
+import qa_common
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+/* Follow a producer's immediate result copy and the short scalar snapshot
+ * window of the promoted compiler. Do not chase through arbitrary writes. */
+result_register: procedure = .string
+  arg expose ops = .string[], index = .int
+  reg = word(ops[index], 2)
+  if index < ops[0] then do
+    next = ops[index+1]
+    if word(next, 1) == 'icopy' & words(next) = 3 & word(next, 3) == reg then return word(next, 2)
+  end
+  return reg
+
+operand: procedure = .string
+  arg expose ops = .string[], index = .int, reg = .string
+  i = .int; op = ''
+  do i = index - 1 to 1 by -1
+    op = word(ops[i], 1)
+    if op == 'setflags' then iterate
+    if op \== 'icopy' & op \== 'load' then leave
+    if words(ops[i]) = 3 & word(ops[i], 2) == reg then reg = word(ops[i], 3)
+  end
+  return reg
+
+storage: procedure
+  arg expose ops = .string[], expose registers = .string[]
+  blocks = ''; slots = ''; cells = ''; checked = 0
+  i = .int; line = ''; op = ''; lhs = ''; rhs = ''; target = ''
+  do i = 1 to ops[0]
+    line = ops[i]; op = word(line, 1)
+    target = strip(word(line, 3), 'L', '§')
+    select
+      when op == 'call1' & words(line) = 4 & target == 'llir.module.blocks()' then blocks = result_register(ops, i)
+      when op == 'call2' & words(line) = 5 & target == 'llir.arena.count()' then do
+        if operand(ops, i, word(line, 5)) == '5' then slots = result_register(ops, i)
+      end
+      when op == 'idiv' & words(line) = 4 & slots \== '' then do
+        if operand(ops, i, word(line, 4)) == slots then checked = 1
+      end
+      when op == 'imult' & words(line) = 4 & slots \== '' & blocks \== '' then do
+        lhs = operand(ops, i, word(line, 3)); rhs = operand(ops, i, word(line, 4))
+        if (lhs == slots & rhs == blocks) | (lhs == blocks & rhs == slots) then do
+          call require checked, 'Missing division check before lattice-size multiplication'
+          cells = result_register(ops, i)
+          leave
+        end
+      end
+      otherwise nop
+    end
+  end
+  call require cells \== '', 'Cells must be formed from blocks * slots'
+  buffers = .string[]; dest = ''
+  do i = 1 to ops[0]
+    line = ops[i]; dest = word(line, 2)
+    if word(line, 1) == 'bresize' & words(line) = 3 & word(line, 3) == cells then do
+      if qa_common..array_contains(buffers, dest) = 0 then call arrayappend buffers, dest
+    end
+  end
+  call require buffers[0] = 2, 'Expected two cells-sized lattices'
+  registers[1] = blocks; registers[2] = slots; registers[3] = cells
+  do i = 1 to ops[0]
+    line = ops[i]
+    if word(line, 1) \== 'bcopy' | words(line) <> 4 then iterate
+    if qa_common..array_contains(buffers, word(line, 3)) = 0 then iterate
+    registers[4] = word(line, 3)
+    registers[5] = buffers[1]
+    if registers[4] == buffers[1] then registers[5] = buffers[2]
+    registers[6] = word(line, 2)
+    return
+  end
+  assembler signal "ERROR","Missing lattice row transfer"
+  return
+
+check_access: procedure
+  arg expose ops = .string[], expose reg = .string[]
+  i = .int; j = .int; line = ''; op = ''; dest = ''; src = ''; size = ''
+  reads = .int[]; writes = .int[]; resizes = .int[]; initial = .int[]
+  do j = 4 to 6
+    reads[j] = 0; writes[j] = 0; resizes[j] = 0; initial[j] = 1
+  end
+  rows = 0; dst_lattice = 0; src_lattice = 0; slot = 0
+  do i = 1 to ops[0]
+    line = ops[i]; op = word(line, 1); dest = word(line, 2); src = word(line, 3)
+    do j = 2 to words(line)
+      call require strip(word(line, j), 'L', '§') \== 'rxfnsb.bincopy()', 'BINCopy hides a whole-lattice source copy'
+    end
+    do j = 4 to 6
+      if op == 'bresize' & dest == reg[j] then do
+        initial[j] = 0
+        size = reg[3]
+        if j = 6 then size = reg[2]
+        call require words(line) = 3 & src == size, 'Unexpected buffer size in ' || line
+        resizes[j] = resizes[j] + 1
+      end
+      if op == 'bgetu8' & words(line) = 4 & src == reg[j] then reads[j] = 1
+      if op == 'bsetu8' & words(line) = 4 & dest == reg[j] then writes[j] = 1
+    end
+    dst_lattice = dest == reg[4] | dest == reg[5]
+    src_lattice = src == reg[4] | src == reg[5]
+    if dst_lattice = 0 & src_lattice = 0 then iterate
+    if (op == 'copy' | op == 'bcopy') & words(line) = 3 then do
+      /* Before the first resize a fresh empty literal cannot read an
+       * allocated lattice. Allow this initialization once per buffer. */
+      if op == 'bcopy' & dst_lattice = 1 & src_lattice = 0 & i > 1 then do
+        slot = 4
+        if dest == reg[5] then slot = 5
+        if initial[slot] = 1 & ops[i-1] == 'load ' || src || ' 0x' then do
+          initial[slot] = 0
+          iterate
+        end
+      end
+      assembler signal "ERROR","Whole-value copy involving a lattice"
+    end
+    if op == 'bcopy' & words(line) = 4 then do
+      call require dest == reg[6] & src == reg[4], 'Wrong lattice row transfer'
+      rows = rows + 1
+    end
+  end
+  call require resizes[4] = 1 & resizes[5] = 1 & resizes[6] > 0, 'Missing or repeated lattice resize'
+  call require reads[5] = 1 & reads[6] = 1, 'Missing direct byte read'
+  call require writes[4] = 1 & writes[5] = 1 & writes[6] = 1, 'Missing direct byte write'
+  call require rows >= 1 & rows <= 2, 'Expected one or two row-copy sites'
+  return
+
+check: procedure
+  arg text = .string
+  lines = .string[]; ops = .string[]; metadata = .string[]; registers = .string[]
+  call qa_common..split_lines text, lines
+  names = 'blocks slots cells before after temp'
+  prefix = '"llirservices.analyse.'; suffix = '"="b"'
+  i = .int; j = .int; line = ''; token = ''; name = ''; kind = ''; op = ''
+  found = 0; active = 0; typed = 0
+  do i = 1 to 6
+    metadata[i] = ''
+  end
+  do i = 1 to lines[0]
+    line = space(translate(lines[i], ' ', '09'x))
+    if line == '' then iterate
+    if word(line, words(line)) == '.expose=llirservices.analyse' then do
+      found = found + 1; active = 1
+      iterate
+    end
+    if active = 0 then iterate
+    op = word(line, 1)
+    if pos('(', op) > 0 & pos(' .expose=', line) > 0 then do
+      active = 0
+      iterate
+    end
+    if op == '.meta' & words(line) = 4 then do
+      token = word(line, 2)
+      if left(token, length(prefix)) \== prefix | right(token, length(suffix)) \== suffix then iterate
+      if left(word(line, 3), 2) \== '".' then iterate
+      typed = 1
+      name = substr(token, length(prefix)+1, length(token)-length(prefix)-length(suffix))
+      do j = 1 to 6
+        if name == word(names, j) then metadata[j] = subword(line, 3)
+      end
+      iterate
+    end
+    if words(line) < 2 | verify(op, 'abcdefghijklmnopqrstuvwxyz0123456789') <> 0 then iterate
+    call arrayappend ops, space(changestr(',', line, ' '))
+  end
+  call require found = 1, 'Expected one exposed llirservices.analyse routine'
+  call storage ops, registers
+  do i = 1 to 6
+    do j = 1 to i-1
+      call require registers[j] \== registers[i], 'Storage and size locals share registers'
+    end
+    if typed = 1 then do
+      kind = '".int"'
+      if i > 3 then kind = '".binary"'
+      call require metadata[i] == kind || ' ' || registers[i], 'Wrong typed local metadata for ' || word(names, i)
+    end
+  end
+  call check_access ops, registers
+  return
+
+/* Independent handwritten target, including both producer copy windows.
+ * Each mutation below breaks one required storage or copy property. */
+controls: procedure
+  nl = '0a'x
+  witness = 'analyse() .locals=14 .expose=llirservices.analyse' || nl || ,
+    '.meta "llirservices.analyse"="b" ".llirservices..analysis" analyse() "owner=reference .llir..module"' || nl || ,
+    'call1 r0,§llir.module.blocks(),r11' || nl || 'load r1,5' || nl || ,
+    'call2 r2,§llir.arena.count(),r12,r1' || nl || 'idiv r3,r13,r2' || nl || ,
+    'icopy r4,r0' || nl || 'imult r5,r4,r2' || nl || 'icopy r6,r5' || nl || ,
+    'load r7,0x' || nl || 'bcopy r8,r7' || nl || 'bresize r8,r6' || nl || ,
+    'bresize r9,r6' || nl || 'bresize r10,r2' || nl || 'bgetu8 r1,r9,r3' || nl || ,
+    'bsetu8 r8,r3,r1' || nl || 'bcopy r10,r8,r3' || nl || 'bgetu8 r1,r10,r3' || nl || ,
+    'bsetu8 r10,r3,r1' || nl || 'bsetu8 r9,r3,r1' || nl
+  call check witness
+  old = .string[]; change = .string[]
+  old[1] = 'load r1,5'; change[1] = 'load r1,4'
+  old[2] = 'idiv r3,r13,r2'; change[2] = 'idiv r3,r13,r0'
+  old[3] = 'imult r5,r4,r2'; change[3] = 'imult r5,r2,r2'
+  old[4] = 'load r7,0x'; change[4] = 'load r7,0x01'
+  old[5] = 'bresize r10,r2'; change[5] = 'bresize r10,r6'
+  old[6] = 'bcopy r10,r8,r3'; change[6] = 'bcopy r10,r8'
+  old[7] = 'bgetu8 r1,r9,r3'; change[7] = 'bgetu8 r1,r8,r3'
+  change[8] = 'copy r13,r8'; change[9] = 'call4 r1,§rxfnsb.bincopy(),r10,r8,r3,r2'
+  i = .int; candidate = ''; rejected = 0
+  do i = 1 to change[0]
+    candidate = witness || change[i]
+    if i <= old[0] then candidate = changestr(old[i], witness, change[i])
+    rejected = 0
+    do
+      call check candidate
+    on signal error
+      rejected = 1
+    end
+    call require rejected, 'Accepted invalid operation ' || change[i]
+  end
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 1 then return 2
+  do
+    call controls
+    call check qa_common..read_text_file(argv[1])
+  on signal error,notready,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr 'IR_FLOW_RXAS|FAIL: ' || problem.message()
+    return 1
+  end
+  say 'IR_FLOW_RXAS|PASS'
+  return 0

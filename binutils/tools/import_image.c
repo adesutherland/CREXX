@@ -143,7 +143,8 @@ static const struct {
     [META_TASK_TARGET] = {2, {FIELD(task_target,symbol), FIELD(task_target,binding)}},
     [META_PROVIDER] = {2, {FIELD(provider,symbol), FIELD(provider,provider)}},
     [META_INITIALIZER] = {2, {FIELD(initializer,symbol), FIELD(initializer,function)}},
-    [META_AUTOLOAD] = {2, {FIELD(autoload,symbol), FIELD(autoload,artifact)}}
+    [META_AUTOLOAD] = {2, {FIELD(autoload,symbol), FIELD(autoload,artifact)}},
+    [META_EXTENDS] = {2, {FIELD(extends,symbol), FIELD(extends,parent_symbol)}}
 };
 #undef FIELD
 

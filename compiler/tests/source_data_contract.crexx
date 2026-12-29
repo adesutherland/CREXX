@@ -1,0 +1,68 @@
+/* Preserve embedded zeroes, Unicode and all three line endings through
+ * source scanning, imported providers and runtime source metadata. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import contract_fixture
+
+check: procedure expose classic suffix
+  arg stem = .string, text = .string, expected = .string, provider = '', provider_text = '', flags = ''
+  if rxfs..windows() = 1 then expected = changestr('0a'x, expected, '0d0a'x)
+  call contract_fixture..check_case stem, text, expected, classic, stem || suffix, provider, provider_text, flags, 1
+  return
+
+exercise: procedure expose classic suffix
+  arg argv = .string[]
+  level = contract_fixture..option_value(argv, '--level')
+  if level \== 'b' & level \== 'c' & level \== 'g' & level \== 'l' then assembler signal "ERROR","expected --level b, c, g or l"
+  classic = level == 'c'
+  suffix = '.crexx'
+  if classic = 1 then suffix = '.rexx'
+  nl = '0a'x; nul = '00'x
+  header = 'options level' || level || nl
+  text = '/* header' || nul || 'comment */' || nl || header || '/* nested /* ' || nul || ' */ comment */' || nl || ,
+    "say 'a" || nul || "bé'" || nl || "say 'DONE'" || nl || 'return 0' || nl
+  call check 'literal', text, 'a' || nul || 'bé' || nl || 'DONE' || nl
+  provider = ''
+  if classic = 0 then do
+    call check 'unicode', header || "值 = '漢🙂'" || nl || 'say 值' || nl || 'return 0' || nl, '漢🙂' || nl
+    /* Level L routine consumers import an ordinary Level B provider. */
+    provider = header
+    if level == 'l' then provider = 'options levelb' || nl
+    provider = provider || 'namespace source_provider expose get_text' || nl || '/* provider' || nul || 'comment */' || nl || ,
+      'get_text: procedure = .string' || nl || "return 'i" || nul || "m'" || nl
+    call check 'imported', header || 'import source_provider' || nl || 'say get_text()' || nl || 'return 0' || nl, ,
+      'i' || nul || 'm' || nl, 'source_provider.crexx', provider
+  end
+  else do
+    call check 'lines', header || '/* ' || nul || ' */' || nl || 'say sourceline()' || nl || 'say sourceline(2)' || nl || ,
+      'return 0' || nl, '5' || nl || '/* ' || nul || ' */' || nl
+    provider = header || '/* provider' || nul || 'comment */' || nl || "return 'i" || nul || "m'" || nl
+    call check 'imported', header || 'call source_provider' || nl || 'say result' || nl || 'exit' || nl, ,
+      'i' || nul || 'm' || nl, 'source_provider.rexx', provider, '--levelc-routine'
+  end
+  endings = .string[]; endings[1] = '0d0a'x; endings[2] = '0d'x; endings[3] = nl
+  i = .int; eol = ''
+  do i = 1 to 3
+    eol = endings[i]
+    text = 'options level' || level || eol || '/* ' || nul || ' */' || eol || "say 'TAIL'" || eol || '/* trailing' || nul || 'comment */'
+    call check 'newline' || (i - 1), text, 'TAIL' || nl
+  end
+  call contract_fixture..check_invalid 'bad', header || "say 'BEFORE'" || nl || nul || nl || "say 'AFTER'" || nl, ,
+    'bad.crexx:3:', 'bad.crexx @ 3:', 'bad.crexx'
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  do
+    call contract_fixture..start_fixture argv, 'source_data_contract'
+    call exercise argv
+    call contract_fixture..finish_fixture
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+    call contract_fixture..close_fixture
+    return 1
+  end
+  say 'PASS source data'
+  return 0

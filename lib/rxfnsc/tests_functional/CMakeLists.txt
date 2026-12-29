@@ -152,7 +152,7 @@ endforeach()
 
 # Isolated Debug measurements: 3.03s noopt / 3.69s opt for both VMs,
 # including scratch compilation/linking. Keep nested tool runs serialized.
-find_program(CREXX_NODE NAMES node nodejs)
+
 if(TARGET rxbvm)
     set(_parse_relay_vms --vm rxbvm)
     set(_parse_relay_targets rxbvm)
@@ -162,8 +162,7 @@ if(TARGET rxbvm)
     endif()
     foreach(_mode opt noopt)
         set(_test "rexxclassic_parse_relays_${_mode}")
-        add_test(NAME ${_test} COMMAND "${CREXX_NODE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/check_classic_parse_relays.cjs"
+        crexx_add_driver_test(${_test} check_classic_parse_relays
             --source-root "${CMAKE_SOURCE_DIR}" --bin-dir "${CMAKE_BINARY_DIR}/bin" --mode ${_mode} ${_parse_relay_vms})
         set_tests_properties(${_test} PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
             PASS_REGULAR_EXPRESSION "CLASSIC_PARSE_RELAYS[|]mode=${_mode}[|]seconds="

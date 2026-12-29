@@ -98,6 +98,7 @@ qscan_safe_matches: procedure = .int[]
   next_codepoint = .int
   pair_codepoint = .int
   closer_codepoint = .int
+  closer_index = .int
   assembler strlen text_length,text
   assembler strlen separator_length,separator
   assembler strlen pairs_length,pairs

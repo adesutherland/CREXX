@@ -10,9 +10,14 @@ The procedural ANSI application is also available as one source-only RXPIP
 package, `crexx-lotto` 0.1.1. It includes the application, model, checks,
 Markdown instructions and MIT licence, and uses the complete Beta 3 core's
 `rxconsole` provider. See the [package guide](rxpip/lotto-README.md). Generate
-a new archive with `python3 examples/franz-lotto/package-rxpip.py OUTPUT.rxpkg`
-from the repository root. This prepares a local artifact; it does not publish
-it. RXPIP installation is supported, with foreground execution through the
+a new archive from the repository root with `gzip` available on the host.
+
+```sh
+bash scripts/crexx-qa.sh examples/franz-lotto/package_rxpip.crexx OUTPUT.rxpkg
+```
+
+This prepares a local artifact and leaves publication to the maintainer.
+RXPIP installation is supported, with foreground execution through the
 ordinary cREXX tools because RXPIP's current `run` captures child output.
 The package prominently credits Franz Marx for the original LottoV41 example;
 Adrian Sutherland provided the cREXX console adaptation and package preparation.

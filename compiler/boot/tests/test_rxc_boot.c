@@ -178,6 +178,26 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "FAIL: rxc-boot must reject an incomplete ASSEMBLER byte\n");
             return 1;
         }
+        /* Reject non-ASCII source operator U+00AC (rxc-boot stays 7-bit ASCII) */
+        if (!write_text_file(cfg.source_path,
+                "options levelb\nmain: procedure = .int\n  say \xc2\xac" "0\n  return 0\n") ||
+            rxc_boot_compile_file(&cfg) == 0) {
+            fprintf(stderr, "FAIL: rxc-boot must reject non-ASCII U+00AC operator\n");
+            return 1;
+        }
+        /* Reject unmaskable signal BREAKPOINT (31) and class loop header */
+        if (!write_text_file(cfg.source_path,
+                "options levelb\nmain: procedure = .int\n  do\n    nop\n  on signal breakpoint\n    nop\n  end\n  return 0\n") ||
+            rxc_boot_compile_file(&cfg) == 0) {
+            fprintf(stderr, "FAIL: rxc-boot must reject masking BREAKPOINT\n");
+            return 1;
+        }
+        if (!write_text_file(cfg.source_path,
+                "options levelb\nc: class\n  v = .int\n  *: factory\n    return\nmain: procedure = .int\n  do x = .c() to 2\n    nop\n  end\n  return 0\n") ||
+            rxc_boot_compile_file(&cfg) == 0) {
+            fprintf(stderr, "FAIL: rxc-boot must reject class counted-DO header\n");
+            return 1;
+        }
     }
 
     /* 1b. Raw NUL byte in source file is rejected cleanly */

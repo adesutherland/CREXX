@@ -54,12 +54,12 @@ Start with the ordinary Ninja Debug build of this checkout on macOS or Linux.
 Enable testing, both VM cores and the LLVM backend, with `ENABLE_LLAMA=OFF`.
 The ordinary build supplies the bootstrap tools and selected bytecode inputs.
 It may use a validated `CREXX_BOOTSTRAP_DIR` or build the host from source.
-Use the same Node.js toolchain as hosted QA. Set `CREXX_NATIVE_QA=ON`
+Set `CREXX_NATIVE_QA=ON`
 before configuring and retain it for the runner. This checks each selected
 CTest command before execution and rejects missing commands or a Python
 interpreter. A positive CTest deadline in the non-measurement inventory also
-fails qualification. The shell runner calls `tools/sanitizer-fixtures.cjs` for the
-donor and native audit, and `tools/sanitizer-policy.cjs` for the prerequisite
+fails qualification. The shell runner calls `tools/sanitizer_fixture_integrity.crexx` for the
+donor and native audit, and `tools/sanitizer_policy.crexx` for the prerequisite
 plan, test inventory and JUnit results.
 
 ```sh
@@ -478,38 +478,13 @@ in ordinary or changed-owner QA and the explicit broad suite. New production
 Rexx compilers acquire language coverage on promotion. A new native bootstrap
 must retain its own lifecycle and failure checks.
 
-At **03:47 UTC every day**, the definition on `master` checks out current
-`develop` and selects the same `daily` component memory profile, including
-Sunday. There is no automatic weekly full sweep or affected-family expansion.
-Missing history, changed paths/toolchains/configurations and cache misses require
-fresh selected preparation/execution, never a broader profile. No prior broad
-baseline is required. Manual dispatch defaults to this same memory suite; full
-coverage requires an explicit full choice or version-tag release qualification.
-Legacy explicit broad profile names retain their original complete scope.
-Actual SAN findings retain their focused repair and agreed platform closure
-gates under the bounded component-memory closure policy above; a finding does
-not automatically commission a full sweep.
-The daily and full jobs use the hosted runner limit.
-Default manual dispatch from `master` also qualifies current `develop`, because this
-narrow rollout leaves master's released product sources unchanged. Explicit
-`source_ref`, branch-selected manual runs and version-tag source identity remain
-unchanged; focused historical diagnostics should provide their owning source ref.
-
-Linux x64 and macOS ARM64 use the portable artifact from the selected
-Build CREXX push. Stage 1 must have finished successfully. Other platform
-jobs can still be running. Each platform builds fresh instrumented engines
-and native providers with ccache. Linux enables leak detection. Apple
-uses ASan with platform leak detection unavailable. Daily also runs the
-component panel. Full qualification retains its source producers.
-
-```sh
-gh workflow run sanitizers.yml --ref develop -f qualification=vm-only \
-  -f daily_platform=both -f source_ref="$sha" -f source_run="$push_id"
-```
-
-Check both platform receipts against the selected revision. VM-only
-requires a fresh run of each panel and leaves the daily component and
-full assurance gates open.
+The [memory workflow](../../.github/workflows/sanitizers.yml) runs on
+request against the selected revision. It has no timer. The daily coverage
+requirement remains open until a run has completed on both hosts. Linux
+x64 runs ASan and LSan. Mac ARM runs ASan with Apple leak detection off.
+Both use an ordinary Debug tree for the VM input pair, then prepare the
+component fixtures and test the instrumented native tree. Keep explicit
+broad assurance and actual finding closure separate.
 
 To reproduce the three panels locally, configure two fresh single-config
 Ninja Debug trees with the same source, parser checkout, LLVM, compiler,
@@ -523,7 +498,7 @@ and then the native components.
 ```sh
 export CREXX_NATIVE_QA=ON
 tools/asan-run.sh --phase rxvm --build-dir <ordinary-tree> --build-jobs 4 --test-jobs 8
-node tools/sanitizer-fixtures.cjs prepare --build-dir <ordinary-tree> --profile components --build-jobs 4 --build-leaks on
+scripts/crexx-qa.sh tools/sanitizer_fixture_integrity.crexx prepare --build-dir <ordinary-tree> --profile components --build-jobs 4 --build-leaks on
 tools/asan-run.sh --build-dir <native-tree> --profile components --phase full --build-jobs 4 --test-jobs 8 --build-leaks on --leaks on
 ```
 

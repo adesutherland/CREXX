@@ -1,0 +1,30 @@
+.globals=0
+
+main() .locals=6
+    numsci 9, 1, 2
+    call r1, db_kernel()
+    say r1
+    ret 0
+
+db_kernel() .locals=8
+    numsci 9, 1, 2
+    load r1, 1
+    load r2, 100.25d
+db_loop:
+    bgt db_done, r1, 20
+    dadd r2, r2, 1.5d
+    dsub r2, r2, 0.25d
+    load r4, 3
+    itod r4
+    dadd r2, r2, r4
+    dsub r2, r2, 3d
+    dlt r5, r2, 1000d
+    brf db_bad, r5
+    inc r1
+    br db_loop
+db_bad:
+    ret "DB_BAD"
+db_done:
+    dtos r2
+    concat r0, "DB_OK|", r2
+    ret r0

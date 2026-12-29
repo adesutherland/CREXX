@@ -70,6 +70,11 @@
 #define RXFLAG_STRING_COMPONENT_MASK (RXFLAG_VM_UTF8_MASK | RXFLAG_LANG_NORMAL_FORM_MASK)
 #define RXFLAG_LANGUAGE_RESERVED_MASK UINT32_C(0x0000C000)
 
+/* Library-band heap handle root marker (top bit of RXFLAG_LIBRARY_MASK,
+ * keeping 0x00010000..0x00200000 free for RexxValue view-cache flags).
+ * Writable via SETFLAGS and scanned exactly by _rxroots.collect_handles. */
+#define RXFLAG_HEAP_HANDLE           UINT32_C(0x00800000)
+
 static inline uint32_t rxflags_replace_requested_band(uint32_t current_flags,
                                                       uint32_t requested_flags,
                                                       uint32_t band_mask) {

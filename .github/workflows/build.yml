@@ -1,0 +1,94 @@
+name: cREXX build
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/build.yml
+      - .github/workflows/bootstrap.yml
+      - .github/versions/bootstrap.env
+      - .github/versions/distribution.env
+      - .github/versions/core-vm.env
+      - .github/versions/rxbin.env
+      - .github/versions/level-g.env
+      - .github/versions/level-c.env
+      - .github/versions/native-components.env
+      - .github/versions/portable-tools.env
+      - .github/versions/platform-tools.env
+      - .github/versions/examples.env
+      - .github/versions/core-native.env
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: QA selection
+        type: choice
+        default: packages
+        options: [packages, essential, smoke, nightly, comprehensive, qualification, stress, measurement, optimizer-parity]
+      downloads:
+        description: Stage verified unsigned downloads
+        type: boolean
+        default: true
+      delivery:
+        description: Optional delivery after verified downloads
+        type: choice
+        default: unsigned
+        options: [unsigned, rehearse, sign, dev-snapshot, release]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  arm:
+    uses: ./.github/workflows/core-vm.yml
+  platforms:
+    uses: ./.github/workflows/core-vm-platforms.yml
+  bootstrap:
+    needs: arm
+    uses: ./.github/workflows/bootstrap.yml
+  rxbin:
+    needs: bootstrap
+    uses: ./.github/workflows/rxbin.yml
+  level-g:
+    needs: rxbin
+    uses: ./.github/workflows/level-g.yml
+  level-c:
+    needs: level-g
+    uses: ./.github/workflows/level-c.yml
+  native:
+    needs: [arm, platforms]
+    uses: ./.github/workflows/native-components.yml
+  portable:
+    needs: [level-c, level-g, native]
+    uses: ./.github/workflows/portable-tools.yml
+  sdk:
+    needs: portable
+    uses: ./.github/workflows/platform-tools.yml
+  examples:
+    needs: portable
+    uses: ./.github/workflows/examples.yml
+  qa:
+    needs: [sdk, examples]
+    uses: ./.github/workflows/functional-qa.yml
+    with:
+      tier: ${{ inputs.tier || 'packages' }}
+  codeql:
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+  downloads:
+    if: github.event_name == 'push' || inputs.downloads || inputs.delivery != 'unsigned'
+    needs: [qa, codeql]
+    uses: ./.github/workflows/packaging.yml
+  delivery:
+    if: github.event_name == 'workflow_dispatch' && inputs.delivery != 'unsigned'
+    needs: downloads
+    permissions:
+      actions: read
+      packages: read
+      contents: write
+    uses: ./.github/workflows/delivery.yml
+    secrets: inherit
+    with:
+      mode: ${{ inputs.delivery }}

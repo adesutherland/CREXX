@@ -32,7 +32,7 @@ metadataform: procedure = .int
   if context = 1 then return 0
   if signature == 'SSSL' & (marker == '.class' | marker == '.interface') then return 1
   if signature == 'SSSLI' & marker == '.attr' then return 1
-  if signature == 'SSL' & marker == '.implements' then return 1
+  if signature == 'SSL' & (marker == '.implements' | marker == '.extends') then return 1
   if signature == 'SSSSSL' & marker == '.member' then return 1
   if context = 2 & (signature == 'S' | signature == 'SSSR' | signature == 'SSSS') then return 1
   return 0

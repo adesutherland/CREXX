@@ -1,0 +1,736 @@
+/* Focused Level L parser probes using a prebuilt toolchain.
+ * diagnostics|resync|budgets|limits|tree|lists|composite BUILD OUTPUT
+ * captures BUILD OUTPUT [--keyword-fields]
+ * recovery BUILD OUTPUT [--backends BACKEND ...]
+ * common BUILD OUTPUT [--backends BACKEND ...] [--negative-only]
+ * The original OUTPUT argument remains positional.
+ * Every generated file belongs to a private, automatically removed workspace. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import qa_workspace
+
+require: procedure expose context
+  arg ok = .int, detail = .string
+  if ok = 0 then do
+    message = context || ' ' || detail
+    assembler signal "ERROR",message
+  end
+  return
+
+save: procedure
+  arg file = .string, data = .binary
+  call require writebinary(file, data) = binlength(data), 'Cannot write ' || file
+  return
+
+load: procedure = .string
+  arg file = .string
+  call require rxfs..isfile(file), 'Missing ' || file
+  return qa_common..read_text_file(file)
+
+run: procedure = .string expose bin suffix work commands
+  arg name = .string, args = .string[], status = 0, combined = 0, marker = ''
+  exe = bin || '/' || name || suffix
+  if name == 'cmake' then exe = name
+  out = ''; err = ''
+  commands = commands + 1
+  code = qa_common..run_tool_capture(exe, args, out, err, work)
+  data = out || err
+  ok = code = status & pos('Warning in ', data) = 0
+  if marker \== '' then ok = ok & pos(marker, data) > 0
+  if ok = 0 then call require 0, name || ' rc=' || code || ' expected ' || status || ' ' || marker || '0a'x || right(data, min(length(data), 2300))
+  if combined then return data
+  return out
+
+assemble: procedure
+  arg stem = .string, noopt = 0
+  args = .string[]
+  if noopt then args[1] = '-n'
+  call arrayappend args, stem
+  call run 'rxas', args
+  return
+
+compile: procedure expose bin
+  arg stem = .string, source = .string, imports = .string, noopt = 0
+  args = .string[]
+  if noopt then args[1] = '-n'
+  call arrayappend args, '-x'
+  call arrayappend args, '--no-exe-import'
+  call arrayappend args, '-i'
+  call arrayappend args, imports || ';' || bin
+  call arrayappend args, '-o'
+  call arrayappend args, stem
+  call arrayappend args, source
+  call run 'rxc', args
+  call assemble stem, noopt
+  return
+
+link: procedure expose bin work
+  arg language = .string, syntax = ''
+  args = .string[]
+  args[1] = '-s'; args[2] = '-o'; args[3] = work || '/linked'; args[4] = work || '/probe.rxbin'
+  args[5] = language
+  if syntax \== '' then call arrayappend args, syntax
+  call arrayappend args, bin || '/rxfnsl.rxbin'
+  call arrayappend args, bin || '/library.rxbin'
+  call run 'rxlink', args
+  return
+
+/* A probe always consumes the generated grammar on the selected route. */
+prepare: procedure expose work
+  arg generated = .string, probe = .string, source = 0, noopt = 0
+  stem = work || '/levell_settings'
+  if source then do
+    call save stem || '.crexx', generated as .binary
+    call compile stem, stem || '.crexx', work, noopt
+  end
+  else do
+    call save stem || '.rxas', generated as .binary
+    call assemble stem, noopt
+  end
+  call compile work || '/probe', probe, work, noopt
+  call link stem || '.rxbin'
+  return
+
+generate: procedure = .string expose work
+  arg spec = .string, source = 0, limits = '', status = 0, marker = '', combined = 0
+  args = .string[]
+  args[1] = work || '/input.levell'
+  call save args[1], spec as .binary
+  if source = 0 then args[2] = '--rxas'
+  i = .int
+  do i = 1 to words(limits)
+    call arrayappend args, '--limit'
+    call arrayappend args, word(limits, i)
+  end
+  return run('rxlang', args, status, combined, marker)
+
+invoke: procedure = .string expose work probes
+  arg vm = .int, data = .binary, status = .int, extra = '', combined = 0
+  args = .string[]
+  args[1] = work || '/linked.rxbin'; args[2] = '-a'; args[3] = work || '/probe.input'
+  call save args[3], data
+  i = .int
+  do i = 1 to words(extra)
+    call arrayappend args, word(extra, i)
+  end
+  probes = probes + 1
+  return run(word('rxtvm rxbvm', vm), args, status, combined)
+
+select_backend: procedure = .string expose examples nl
+  arg base = .string, name = .string, start = 'settings'
+  if name == 'regional' | name == 'pratt' then do
+    composite = load(examples || '/05-composite.levell')
+    if name == 'regional' then return composite
+    parse_pos = pos('parse: parser', composite)
+    first = pos('arithmetic: operators', composite)
+    last = pos('math.region:', composite)
+    call require parse_pos > 0 & first > parse_pos & last > first, 'Malformed composite fixture'
+    return left(composite, parse_pos-1) || 'parse: parser start arithmetic backend pratt' || nl || substr(composite, first, last-first)
+  end
+  key = 'parser start ' || start
+  call require countstr(key, base) = 1, 'Missing start rule ' || start
+  replacement = key || ' backend ' || name
+  if name == 'packrat' then replacement = replacement || ' semantics ordered'
+  return changestr(key, base, replacement)
+
+located: procedure expose nl
+  arg text = .string, offset = .int, line = .int, column = .int, excerpt = .string, marker = .int, found = "'many'"
+  vm = .int; data = ''
+  do vm = 1 to 2
+    data = invoke(vm, text as .binary, 1)
+    call require pos('STATUS|1|BYTE|' || offset || nl, data) > 0, data
+    call require pos('Expected a number or quoted string; found ' || found || '.', data) > 0, data
+    call require pos('LL_TARGET at line ' || line || ', column ' || column || ' (byte ' || offset || ')', data) > 0, data
+    call require pos(nl || '  ' || excerpt || nl || '  ' || copies(' ', marker) || '^' || nl, data) > 0, data
+  end
+  return
+
+diagnostics: procedure expose examples tests nl context probes
+  base = load(examples || '/03-unicode.levell')
+  probe = tests || '/diagnostic-probe.crexx'
+  i = .int; vm = .int; spec = ''; data = ''; text = ''; offset = .int
+  do i = 1 to 6
+    context = word('lr1 ll1 packrat earley pratt regional', i)
+    spec = select_backend(base, context)
+    call prepare generate(spec), probe
+    if i <= 4 then do
+      call located 'port = many', 7, 1, 8, 'port = many', 7
+      call located '09'x || 'port = many', 8, 1, 9, '\tport = many', 9
+      call located 'café = many', 8, 1, 8, 'caf\u{E9} = many', 12
+      call located 'cafe' || 'cc81'x || ' = many', 9, 1, 9, 'cafe\u{301} = many', 14
+      call located '𐐀 = many', 7, 1, 5, '\u{10400} = many', 12
+      call located 'port = 4' || '0d0a'x || 'next = many', 17, 2, 8, 'next = many', 7
+      call located 'port = 4' || '0d'x || 'next = many', 16, 2, 8, 'next = many', 7
+      call located 'port =', 6, 1, 7, 'port =', 6, 'end of input'
+      do vm = 1 to 2
+        data = invoke(vm, 'port = 4 many' as .binary, 1)
+        call require pos('value.error', data) = 0 & pos("unexpected 'many'", data) > 0, data
+      end
+    end
+    else do
+      text = '2+*3'; offset = 2
+      if context == 'regional' then do; text = 'workers = [2+*3]'; offset = 13; end
+      do vm = 1 to 2
+        data = invoke(vm, text as .binary, 1)
+        call require pos('STATUS|1|BYTE|' || offset, data) > 0 & pos("unexpected '*'", data) > 0, data
+        if context == 'regional' then call require pos('byte 10', data) > 0, data
+      end
+    end
+  end
+  context = 'predicate'
+  guard = 'options levell|namespace levell_settings|item: token = 1|forbidden: token = 2|scan: lexer|' || ,
+    "item.lex: rule = 'a' then emit item|forbidden.lex: rule = 'b' then emit forbidden|" || ,
+    'parse: parser start root backend packrat semantics ordered|root: rule = !guard item|guard: rule = forbidden|' || ,
+    "guard.error: diagnostic rule guard = 'Speculative guard message must stay hidden.'|"
+  call prepare generate(changestr('|', guard, nl)), probe
+  do vm = 1 to 2
+    data = invoke(vm, 'aa' as .binary, 1)
+    call require pos('Speculative guard', data) = 0 & pos("unexpected 'a'", data) > 0, data
+  end
+  call require probes = 78, 'Incomplete diagnostic matrix'
+  say 'diagnostic_target_cases=' || probes || '; backends=6; failures=0'
+  return
+
+resync: procedure expose stages tests work bin suffix nl context probes
+  prefix = changestr('|', 'options levell|namespace broken|item: token = 1|parse: parser start last.good|', nl)
+  tail = changestr('|', '|second: rule = )|last.good: rule = item|', nl)
+  broken = .string[]
+  broken[1] = 'first: rule = (item'; broken[2] = 'first: rule = $ item'; broken[3] = "first: diagnostic = 'unclosed"
+  broken[4] = 'first: rule = item /* unclosed'; broken[5] = "first: diagnostic = 'fake: rule = )'"
+  broken[6] = 'first: rule = (item /* fake: rule = ) */'
+  stage = .int; i = .int; vm = .int; dir = ''; spec = ''; data = ''
+  path = work || '/probe.input'; output = work || '/preserved.rxas'; previous = ('last good output' || nl) as .binary
+  args = .string[]
+  args[1] = '-DLEVEL_L_VM=' || bin || '/rxtvm' || suffix
+  args[3] = '-DSPEC=' || path; args[4] = '-DOUTPUT=' || output
+  args[5] = '-DFORMAT=rxas'; args[6] = '-P'; args[7] = tests || '/../cmake/generate.cmake'
+  do stage = 1 to 2
+    dir = stages || '/L' || stage
+    context = 'L' || stage
+    call compile work || '/probe', tests || '/specification-probe.crexx', dir || '/driver-imports'
+    call link dir || '/llfront.rxbin', dir || '/llsyntax.rxbin'
+    args[2] = '-DLEVEL_L_BYTECODE=' || dir || '/rxlang-linked.rxbin'
+    do i = 1 to broken[0]
+      context = 'L' || stage || ' ' || word('group lexical quote comment quoted-header commented-header', i)
+      spec = prefix || broken[i] || tail
+      do vm = 1 to 2
+        data = invoke(vm, spec as .binary, 3)
+        call require pos('CANDIDATE|last.good' || nl, data) > 0, data
+        call require pos('CANDIDATE|second' || nl, data) = 0 & pos('CANDIDATE|fake' || nl, data) = 0, data
+        if i <> 5 then call require pos('CANDIDATE|first' || nl, data) = 0, data
+        call require pos('LL_SYNTAX at line', data) > 0, data
+        if i >= 2 & i <= 4 then call require pos('LL_LEXICAL at line', data) > 0, data
+      end
+      if i = 1 then do
+        data = invoke(1, spec as .binary, 4, '1')
+        call require pos('LL_RESOURCE_LIMIT: recovery.errors budget 1, required at least 2', data) > 0, data
+      end
+      call save output, previous
+      call run 'cmake', args, 1, 1, 'LL_SYNTAX'
+      call require readbinary(output) == previous & rxfs..pathkind(output || '.tmp') = 0, 'Failed generation replaced output'
+    end
+  end
+  call require probes = 26, 'Incomplete specification recovery matrix'
+  say 'specification_candidate_cases=24; preservation_cases=12; failures=0'
+  return
+
+budget_case: procedure
+  arg input = .string, setting = .string, status = .int, expected = .string
+  vm = .int; data = ''
+  do vm = 1 to 2
+    data = invoke(vm, input as .binary, status, setting, 1)
+    call require pos(expected, data) > 0, setting || ' ' || data
+  end
+  return
+
+budgets: procedure expose tests context probes nl
+  base = load(tests || '/grammars/budget.levell')
+  i = .int; j = .int; spec = ''; text = ''; image = ''; failed = ''; size = .int; key = ''
+  do i = 1 to 6
+    context = word('lr1 ll1 packrat earley pratt regional', i)
+    spec = select_backend(base, context, 'assignment')
+    text = 'port = 42'
+    if context == 'pratt' then text = '2+3*4'
+    if context == 'regional' then text = 'workers = [2+3*4]'
+    image = generate(spec, 0, '', 0, '', 1)
+    call prepare image, tests || '/budget-probe.crexx'
+    size = binlength(text as .binary)
+    call budget_case text, '', 0, 'PARSE|0'
+    call budget_case text, 'source.bytes ' || size, 0, 'PARSE|0'
+    call budget_case text, 'parse.work 2000000', 0, 'PARSE|0'
+    call budget_case text, 'source.bytes 1', 2, 'source.bytes budget 1, required at least ' || size
+    call budget_case text, 'scan.work 1', 2, 'scan.work budget 1, required at least 2'
+    call budget_case text, 'parse.work 1', 2, 'parse.work budget 1, required at least '
+    call budget_case text, 'wrong.name 1', 3, 'unknown resource budget'
+    call budget_case text, 'parse.work 0', 3, 'positive count'
+    if i <= 4 then call budget_case text, 'tree.entries 1 project', 2, 'PROJECT|2|LL_RESOURCE_LIMIT: tree.entries budget 1, required at least 2'
+    if context == 'earley' then call budget_case text, 'earley.cells 1', 2, 'earley.cells budget 1, more required'
+    if context == 'regional' then do
+      call budget_case text, 'parse.work 2000000 recover', 0, 'RECOVER|0'
+      do j = 1 to 3
+        key = word('source.bytes scan.work parse.work', j)
+        call budget_case text, key || ' 1 recover', 2, key || ' budget 1'
+      end
+    end
+    if i = 1 then do
+      call require image == generate(spec, 0, 'lr.states=100000', 0, '', 1), 'Host budget changed successful artifact'
+      failed = generate(spec, 0, 'lr.states=1', 1, 'lr.states budget 1, required at least 2', 1)
+      call require pos('.globals=', failed) = 0 & pos('LL_LR_ADMISSION:', failed) = 0, failed
+      do j = 1 to 4
+        call generate spec, 1, word('wrong.name=1 lr.states=0 lr.states=x lr.states=9999999999999999999999999999999999999999', j), 2
+      end
+    end
+  end
+  context = 'raised-conflict'
+  spec = left(base, pos('parse: parser', base)-1) || 'parse: parser start choice' || nl || ,
+    'choice: rule = first | second' || nl || 'first: rule = number' || nl || 'second: rule = number' || nl
+  failed = generate(spec, 0, 'lr.states=100000', 1, 'LL_LR_CONFLICT', 1)
+  call require pos('LL_RESOURCE_LIMIT', failed) = 0, failed
+  call require probes = 114, 'Incomplete budget matrix'
+  say 'budget_runtime_cases=' || probes || '; build_controls=7; failures=0'
+  return
+
+limits: procedure expose work tests context commands nl
+  base = load(tests || '/grammars/budget.levell')
+  image = generate(base)
+  args = .string[]; args[1] = '--limits'
+  settings = run('rxlang', args)
+  keys = 'grammar.clauses spec.tokens cfg.productions nfa.states dfa.states lr.items lr.rhs recovery.errors recovery.declarations stage.rules grammar.repeat lexer.clauses'
+  i = .int; data = ''
+  do i = 1 to words(keys)
+    context = word(keys, i)
+    call require pos(context || '=', settings) > 0, 'Missing resource category'
+    call require image == generate(base, 0, context || '=100000'), 'Resource budget changed successful artifact'
+  end
+  keys = 'grammar.clauses spec.tokens cfg.productions nfa.states dfa.states lr.items lexer.clauses'
+  do i = 1 to words(keys)
+    context = word(keys, i)
+    data = generate(base, 0, context || '=1', 1, 'LL_RESOURCE_LIMIT: ' || context || ' budget 1, required at least ')
+    call require pos('LL_LR_ADMISSION', data) = 0 & pos('LL_BACKEND_ADMISSION', data) = 0 & pos('.globals=', data) = 0, data
+  end
+  do i = 1 to 4
+    context = word('lr.states=999999 lr.items=134217727 lr.rhs=4194304 source.bytes=2147483648', i)
+    call generate base, 1, context, 2, 'representation ceiling'
+  end
+  context = 'repeat'
+  repeated = changestr('assignment: rule =', base, 'assignment: rule = number{257} |')
+  call generate repeated, 0, '', 1, 'LL_RESOURCE_LIMIT: grammar.repeat budget 256, required at least 257'
+  call generate repeated, 0, 'grammar.repeat=300 grammar.clauses=2000 lr.states=12000'
+  /* A large grammar with a tiny active language must load without applying
+   * the original build defaults again. */
+  context = 'loader'
+  large = base
+  do i = 0 to 519
+    large = large || 'extra.' || i || ': rule = number' || nl
+  end
+  call generate large, 0, '', 1, 'grammar.clauses budget 512'
+  call prepare generate(large, 0, 'grammar.clauses=2048'), tests || '/limit-regression-probe.crexx'
+  args[1] = work || '/linked.rxbin'
+  do i = 1 to 2
+    call run word('rxtvm rxbvm', i), args, 0, 0, 'loader_and_boundary_checks=12; failures=0'
+  end
+  say 'limit_regression_commands=' || commands || '; loader_checks=24; failures=0'
+  return
+
+tree: procedure expose tests context probes
+  base = load(tests || '/grammars/budget.levell')
+  call require countstr('kind 10 arity 2', base) = 1, 'Projection fixture changed'
+  i = .int; bad = .int; route = .int; vm = .int; data = ''; spec = ''
+  do i = 1 to 4
+    context = word('lr1 ll1 packrat earley', i)
+    do bad = 0 to 1
+      spec = select_backend(base, context, 'assignment')
+      if bad then spec = changestr('kind 10 arity 2', spec, 'kind 10 arity 1')
+      do route = 0 to 1
+        call prepare generate(spec, route), tests || '/projection-probe.crexx', route
+        do vm = 1 to 2
+          data = invoke(vm, 'port = 42' as .binary, 3 * bad, '', 1)
+          if bad then call require pos('projection arity for assignment: expected 1, found 2', data) > 0, data
+          else call require pos('NODE|name.value|11|0|4', data) > 0 & pos('NODE|value|12|7|9', data) > 0 & ,
+            pos('NODE|assignment|10|0|9', data) > 0, data
+          data = invoke(vm, 'port =' as .binary, 3, '', 1)
+          call require pos('PARSE|1|PROJECT|3', data) > 0 & pos('NODE|', data) = 0, data
+        end
+      end
+    end
+  end
+  call require probes = 64, 'Incomplete tree matrix'
+  say 'tree_cases=' || probes || '; failures=0'
+  return
+
+/* A damaged specification remains a failed build on every selected stage.
+ * The proper readers can also diagnose more than the first malformed rule. */
+reject: procedure expose stages work
+  arg spec = .string, expected = .string, first = 0, count = 0
+  args = .string[]
+  args[2] = '-a'; args[3] = work || '/invalid.levell'; args[4] = '--rxas'
+  call save args[3], spec as .binary
+  i = .int; output = ''
+  do i = first to 2
+    args[1] = stages || '/L' || i || '/rxlang-linked.rxbin'
+    output = run('rxtvm', args, 1)
+    call require pos(expected, output) > 0 & pos('.globals=', output) = 0, output
+    if count > 0 then call require countstr(expected, output) = count, output
+  end
+  return
+
+captures: procedure expose tests context examples nl probes
+  arg keyword = .int
+  base = load(tests || '/grammars/budget.levell')
+  base = left(base, pos('parse: parser', base)-1) || 'parse: parser start root' || nl || ,
+    'root: rule = (identifier as item)* (equals number as contents)?' || nl || ,
+    "root.error: diagnostic rule root = 'LIST_MESSAGE {found}'" || nl
+  extra = ''
+  if keyword then do
+    base = changestr('as contents', changestr('as item', base, 'as rule'), 'as as')
+    extra = 'rule as'
+  end
+  i = .int; route = .int; vm = .int; spec = ''; data = ''
+  do i = 1 to 4
+    context = word('lr1 ll1 packrat earley', i)
+    spec = select_backend(base, context, 'root')
+    do route = 0 to 1
+      call prepare generate(spec, route), tests || '/capture-probe.crexx', route
+      do vm = 1 to 2
+        data = invoke(vm, 'a b = 42' as .binary, 0, extra, 1)
+        call require pos('FIELDS|2|1', data) > 0 & pos('ITEM|a|0|1', data) > 0 & pos('ITEM|b|2|3', data) > 0 & pos('CONTENTS|42|6|8', data) > 0, data
+        data = invoke(vm, 'a b' as .binary, 0, extra, 1)
+        call require pos('FIELDS|2|0', data) > 0, data
+        data = invoke(vm, '= 42' as .binary, 0, extra, 1)
+        call require pos('FIELDS|0|1', data) > 0 & pos('CONTENTS|42|2|4', data) > 0, data
+        data = invoke(vm, '' as .binary, 0, extra, 1)
+        call require pos('FIELDS|0|0', data) > 0, data
+        data = invoke(vm, 'a =' as .binary, 1, extra, 1)
+        call require pos('LIST_MESSAGE', data) > 0 & pos('end of input', data) > 0, data
+      end
+    end
+  end
+  call reject changestr('letters+ then emit', base, 'letters+ as invalid then emit'), 'named fields belong to parser rules'
+  context = 'worked example'
+  spec = load(examples || '/06-fields.levell')
+  expected = 'workers -> [2 + 3 * 4]' || nl || 'greeting -> "Hello"' || nl || 'limit -> [-(2 + 3) * 4]' || nl
+  source = readbinary(examples || '/expressions.settings')
+  do route = 0 to 1
+    call prepare generate(spec, route), examples || '/../settings-fields.crexx', route
+    do vm = 1 to 2
+      data = invoke(vm, source, 0, '', 1)
+      call require data == expected, data
+    end
+  end
+  call require probes = 84, 'Incomplete capture matrix'
+  say 'capture_cases=80; lexical_rejections=3; worked_example_cases=4; failures=0'
+  return
+
+recover: procedure
+  arg vm = .int, input = .binary, status = .int, marker = .string, extra = ''
+  data = invoke(vm, input, status, extra)
+  call require pos(marker, data) > 0, data
+  if status < 2 then call require pos('third -> 3', data) > 0, data
+  return
+
+recovery: procedure expose examples context probes nl
+  arg backends = .string
+  base = load(examples || '/04-recovery.levell')
+  tail = nl || 'third = 3' || nl
+  damaged = ('first = many' || nl || 'second =' || tail) as .binary
+  mixed = binconcat(('first = many' || nl || 'second = ') as .binary, binconcat(x2bin('FF'), tail as .binary))
+  i = .int; route = .int; vm = .int; k = .int; spec = ''; data = ''; bytes = '' as .binary
+  do i = 1 to words(backends)
+    context = word(backends, i)
+    spec = select_backend(base, context)
+    do route = 0 to 1
+      call prepare generate(spec, route), examples || '/../settings-recover.crexx', route
+      do vm = 1 to 2
+        call recover vm, ('first = 1' || tail) as .binary, 0, 'errors: 0'
+        data = invoke(vm, damaged, 1)
+        call require pos('errors: 2', data) > 0 & pos('third -> 3', data) > 0 & countstr('value.error:', data) = 2, data
+        call require pos('first ->', data) = 0 & pos('second ->', data) = 0, data
+        call recover vm, ('first = $' || nl || 'second = many' || tail) as .binary, 1, 'errors: 2'
+        data = invoke(vm, mixed, 1)
+        call require pos('errors: 2', data) > 0 & pos('third -> 3', data) > 0, data
+        call require pos('value.error:', data) > 0 & pos('value.error:', data) < pos('LL_UTF8:', data), data
+        call recover vm, ('first = "a;b"' || nl || 'second = many' || tail) as .binary, 1, 'first -> "a;b"'
+        call recover vm, ('third = 3' || nl || 'last =') as .binary, 1, 'end of input'
+        call recover vm, damaged, 2, 'LL_RESOURCE_LIMIT: recovery.errors budget 1, required at least 2', '1'
+        do k = 1 to 3
+          bytes = binconcat('first = ' as .binary, binconcat(x2bin(word('E282 EDA080 FF', k)), (nl || 'third = 3') as .binary))
+          call recover vm, bytes, 1, 'LL_UTF8'
+        end
+      end
+    end
+  end
+  broken = 'options levell|namespace broken|scan: lexer|item: token|parse: parser start first|' || ,
+    'first: rule = (item|second: rule = )|last.good: rule = item|'
+  call reject changestr('|', broken, nl), 'LL_SYNTAX at line', 1, 2
+  call require probes = words(backends) * 40, 'Incomplete recovery matrix'
+  say 'recovery_cases=' || probes || '; specification_resync=2; failures=0'
+  return
+
+/* Compare semantic rows with the independent recursive grammar. The new
+ * shorthand may change structural depth, but never assignment order, source
+ * spans or the byte offset of a rejected item. */
+list_result: procedure = .string expose nl
+  arg data = .string, status = .int, repeated = .int
+  lines = .string[]
+  call qa_common..split_lines data, lines
+  call require lines[1] == 'STATUS|' || status, data
+  i = .int; value = ''; fields = ''; name = ''; roots = 0
+  do i = 2 to lines[0]
+    fields = changestr('|', lines[i], ' ')
+    if status <> 0 then do
+      if word(fields, 1) == 'ERROR' then value = value || word(fields, 2) || nl
+      iterate
+    end
+    if word(fields, 1) \== 'NODE' then iterate
+    name = word(fields, 3)
+    if name == 'tail' then do
+      call require repeated = 0, data
+      iterate
+    end
+    if name == 'settings' then roots = roots + 1
+    else value = value || subword(fields, 3, 3) || nl
+  end
+  if status <> 0 then call require value \== '', data
+  else if repeated then call require roots = 1, data
+  return value
+
+lists: procedure expose examples tests context nl bin suffix work probes
+  base = load(examples || '/01-basic.crexx')
+  shorthand = 'settings: rule = separator* (assignment (separator assignment?)*)?'
+  recursive = "settings: rule = separator settings | assignment tail | ''" || nl || "  tail: rule = separator settings | ''"
+  call require countstr(shorthand, base) = 1, 'Missing repetition rule'
+  inputs = .string[]
+  inputs[1] = ''; inputs[2] = 'port=1'; inputs[3] = 'a=1;b=2;c=3'; inputs[4] = copies(nl, 3)
+  inputs[5] = nl || ';a=1;;' || nl || nl || 'b=2;' || nl; inputs[6] = 'a=1;'
+  inputs[7] = 'a=1' || nl || 'b=2'; inputs[8] = 'a="café 😀"' || '0d0a'x || 'b=2' || '0d0a'x
+  inputs[9] = 'a=1 b=2'; inputs[10] = 'a='; inputs[11] = 'a=1; b=many; c=3'; inputs[12] = '1=2'
+  results = .string[]; args = .string[]
+  args[1] = work || '/settings.crexx'; args[2] = '--rxas'
+  i = .int; shape = .int; vm = .int; noopt = .int; j = .int; key = .int; status = .int
+  spec = ''; value = ''; data = ''
+  do i = 1 to 4
+    context = word('ll1 lr1 packrat earley', i)
+    do shape = 0 to 1
+      spec = select_backend(base, context)
+      if shape = 0 then spec = changestr(shorthand, spec, recursive)
+      call save args[1], spec as .binary
+      call save work || '/levell_settings.rxas', run('rxlang', args) as .binary
+      call assemble work || '/levell_settings'
+      key = 0
+      do noopt = 0 to 1
+        call compile work || '/probe', tests || '/surface-probe.crexx', work, noopt
+        call link work || '/levell_settings.rxbin'
+        do vm = 1 to 2
+          if rxfs..isfile(bin || '/' || word('rxtvm rxbvm', vm) || suffix) = 0 then iterate
+          do j = 1 to inputs[0]
+            status = j > 8
+            data = invoke(vm, inputs[j] as .binary, status)
+            value = list_result(data, status, shape)
+            key = key + 1
+            if shape = 0 then results[key] = value
+            else call require results[key] == value, inputs[j] || ' ' || data
+          end
+        end
+      end
+      call require key > 0, 'No VM available'
+    end
+  end
+  say 'list_observations=' || probes || '; failures=0'
+  return
+
+settings_input: procedure expose examples nl
+  arg vm = .int, lesson = .int
+  input = 'workers = 4' || nl || 'greeting = "Hello, κόσμε 😀"' || nl
+  data = invoke(vm, input as .binary, 0)
+  call require data == 'workers -> 4' || nl || 'greeting -> "Hello, κόσμε 😀"' || nl, data
+  expected = 'Expected a number or quoted string; found '
+  if lesson = 1 then expected = 'expected number, string'
+  data = invoke(vm, ('workers = many' || nl) as .binary, 1)
+  call require pos(expected, data) > 0, data
+  data = invoke(vm, ('greeting = "first' || nl || 'second"' || nl) as .binary, 1)
+  call require pos('LL_LEXICAL', data) > 0 & pos(' -> ', data) = 0, data
+  data = invoke(vm, 'workers =' as .binary, 1)
+  call require pos(expected, data) > 0, data
+  data = invoke(vm, 'workers = 4 many' as .binary, 1)
+  call require pos('value.error', data) = 0, data
+  data = invoke(vm, '4 = 4' as .binary, 1)
+  call require pos('value.error', data) = 0, data
+  if lesson = 3 then do
+    data = invoke(vm, readbinary(examples || '/unicode.settings'), 0)
+    call require data == 'café -> 1' || nl || 'cafe' || 'cc81'x || ' -> 2' || nl || '温度 -> 23' || nl || ,
+      'Δ -> 4' || nl || '𐐀 -> "😀"' || nl, data
+  end
+  return
+
+common: procedure expose context examples stages probes
+  arg backends = .string, negative = .int
+  if negative then backends = ''
+  i = .int; lesson = .int; route = .int; mode = .int; vm = .int; base = ''; spec = ''; generated = ''
+  do i = 1 to words(backends)
+    context = word(backends, i)
+    do lesson = 1 to 3
+      base = load(examples || '/' || word('01-basic.crexx 02-messages.levell 03-unicode.levell', lesson))
+      spec = select_backend(base, context)
+      do route = 0 to 1
+        generated = generate(spec, route)
+        do mode = 0 to 1
+          call prepare generated, examples || '/../settings-reader.crexx', route, mode
+          do vm = 1 to 2
+            call settings_input vm, lesson
+          end
+        end
+      end
+    end
+  end
+  context = 'invalid diagnostic'
+  base = load(examples || '/02-messages.levell')
+  call reject changestr('{found}', base, '{invented}'), 'unknown diagnostic field'
+  call reject changestr('{found}', base, '{found'), 'unclosed diagnostic field'
+  call reject changestr('diagnostic rule value', base, 'diagnostic rule missing'), 'unknown diagnostic rule'
+  call reject changestr('name.value equals value', base, "name.value '=' value"), 'quoted spelling'
+  call reject changestr('parser start settings', base, 'parser start settings backend mystery'), 'backend'
+  call reject changestr('parser start settings', base, 'parser start settings backend packrat'), 'CFG alternatives require a CFG engine'
+  call reject changestr('parser start settings', base, 'parser start settings input tokens input tokens'), 'duplicate'
+  one = stages || '/L1/llsyntax.rxas'; two = stages || '/L2/llsyntax.rxas'
+  call require rxfs..isfile(one) & rxfs..isfile(two), 'Missing stage output'
+  call require readbinary(one) == readbinary(two), 'Fixed point changed'
+  call require probes = words(backends) * 152, 'Incomplete settings matrix'
+  say 'surface_cells=' || probes || '; negative_stage_cases=21; failures=0'
+  return
+
+expression: procedure expose context
+  arg vm = .int, input = .string, code = .int, expected = .string
+  data = invoke(vm, input as .binary, code)
+  call require pos('ONLY_FIRST', data) = 0 & pos('HIDDEN_PREDICATE', data) = 0, data
+  if code <> 0 then do
+    call require pos(expected, data) > 0, data
+    return
+  end
+  lines = .string[]
+  call qa_common..split_lines data, lines
+  i = .int; names = ''
+  do i = 1 to lines[0]
+    if left(lines[i], 5) == 'NODE|' then names = names word(changestr('|', lines[i], ' '), 3)
+  end
+  if context == 'regional' then do
+    /* 05-composite uses repetition for its list. There is no recursive
+     * 'tail' node after the expression, so its last operand must be checked. */
+    expected = 'settings assignment name.value identifier equals value expression ' || expected
+  end
+  call require strip(names) == expected, input || ' ' || data
+  return
+
+composite: procedure expose examples tests nl context probes
+  base = load(examples || '/05-composite.levell')
+  simple = load(examples || '/01-basic.crexx')
+  prefix = left(simple, pos('parse: parser', simple)-1)
+  specs = .string[]
+  specs[1] = base; specs[2] = select_backend(base, 'pratt')
+  specs[3] = prefix || 'parse: parser start root backend earley' || nl || 'root: rule = one | two' || nl || ,
+    'one: rule = number' || nl || 'two: rule = number' || nl
+  specs[4] = prefix || 'parse: parser start root' || nl || 'root: rule = first string | second separator' || nl || ,
+    'first: rule = number equals' || nl || 'second: rule = number equals' || nl || ,
+    "first.error: diagnostic rule first = 'ONLY_FIRST {found}'" || nl
+  specs[5] = prefix || 'parse: parser start root semantics ordered backend packrat' || nl || ,
+    'root: rule = !forbidden number' || nl || 'forbidden: rule = string' || nl || ,
+    "hidden.error: diagnostic rule forbidden = 'HIDDEN_PREDICATE {found}'" || nl
+  i = .int; route = .int; mode = .int; vm = .int; generated = ''
+  do i = 1 to 5
+    context = word('regional pratt forest shared-context predicate', i)
+    do route = 0 to 1
+      generated = generate(specs[i], route)
+      do mode = 0 to 1
+        call prepare generated, tests || '/surface-probe.crexx', route, mode
+        do vm = 1 to 2
+          select
+            when context == 'regional' then do
+              call expression vm, 'workers = [2+3*4]', 0, 'sum number product number number'
+              call expression vm, 'workers = [-(2+3)*4]', 0, 'product negative group sum number number number'
+              call expression vm, 'workers = [2+*3]', 1, 'embedded expression opened at byte 10'
+              call expression vm, 'workers = [2+3', 1, 'missing region closer'
+              call expression vm, 'workers = many', 1, 'value.error'
+            end
+            when context == 'pratt' then do
+              call expression vm, '2+3*4', 0, 'arithmetic sum number product number number'
+              call expression vm, '-(2+3)*4', 0, 'arithmetic product negative group sum number number number'
+              call expression vm, '2+*3', 1, 'expected atom'
+              call expression vm, '(2+3', 1, 'closing delimiter for byte 0'
+            end
+            when context == 'forest' then call expression vm, '1', 5, 'DERIVATIONS|2'
+            when context == 'shared-context' then call expression vm, '1 many', 1, 'expected equals'
+            otherwise call expression vm, 'many', 1, 'expected number'
+          end
+        end
+      end
+    end
+  end
+  context = 'invalid composition'
+  call generate changestr('open lbracket close rbracket', base, 'open lparen close rparen'), 0, '', 1, 'boundary/virtual token belongs to inner grammar'
+  call generate changestr('value: rule = number | string | expression', base, 'value: rule = number | string | expression | lbracket'), ,
+    0, '', 1, 'boundary token also belongs to outer grammar'
+  call generate changestr("'[' then emit lbracket", base, "'[' then emit expression"), 0, '', 1, 'virtual region token must not be emitted'
+  call generate changestr('using arithmetic', base, 'using unknown'), 0, '', 1, 'unknown operators component'
+  call generate changestr('parser start settings', simple, 'parser start settings backend pratt'), 0, '', 1, 'start must name an operators declaration'
+  call generate changestr('times precedence 20 left', base, 'times precedence 10 right'), 0, '', 1, 'mixed associativity'
+  call require probes = 96, 'Incomplete composition matrix'
+  say 'composite_cases=' || probes || '; admission_negatives=6; failures=0'
+  return
+
+main: procedure = .int expose bin stages examples tests work suffix context nl commands probes
+  arg argv = .string[]
+  if argv[0] < 3 then return 2
+  context = argv[1]
+  backends = 'lr1 ll1 packrat earley'; keyword = 0; negative = 0
+  if argv[0] > 3 then do
+    if context == 'captures' & argv[0] = 4 & argv[4] == '--keyword-fields' then keyword = 1
+    else if context == 'recovery' | context == 'common' then do
+      explicit = 0; i = .int
+      do i = 4 to argv[0]
+        if argv[i] == '--negative-only' & context == 'common' then negative = 1
+        else if argv[i] == '--backends' then do; explicit = 1; backends = ''; end
+        else do
+          if explicit = 0 then return 2
+          if argv[i] \== 'lr1' & argv[i] \== 'll1' & argv[i] \== 'packrat' & argv[i] \== 'earley' then return 2
+          backends = backends argv[i]
+        end
+      end
+      if words(backends) = 0 then return 2
+    end
+    else return 2
+  end
+  build = qa_common..physical_dir_path(argv[2])
+  bin = build || '/bin'; stages = build || '/langtools/bootstrap'
+  root = getenv('CREXX_REPO_ROOT') || '/langtools'
+  examples = root || '/examples/settings'; tests = root || '/tests'
+  suffix = ''; nl = '0a'x; commands = 0; probes = 0
+  if rxfs..windows() then suffix = '.exe'
+  work = ''; err = ''; result = 1
+  if qa_workspace..create_workspace('', work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  do
+    select
+      when context == 'diagnostics' then call diagnostics
+      when context == 'resync' then call resync
+      when context == 'budgets' then call budgets
+      when context == 'limits' then call limits
+      when context == 'tree' then call tree
+      when context == 'captures' then call captures keyword
+      when context == 'recovery' then call recovery backends
+      when context == 'lists' then call lists
+      when context == 'common' then call common backends, negative
+      when context == 'composite' then call composite
+      otherwise call require 0, 'Unknown parser check'
+    end
+    result = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return result

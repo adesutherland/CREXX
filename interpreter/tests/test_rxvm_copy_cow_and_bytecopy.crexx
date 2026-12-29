@@ -1,0 +1,279 @@
+/* Check copy-on-write and handwritten scalar and widened copy targets.
+ * The expected byte slices and live values come from the input formula. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import jit_aot_fixtures
+
+byte_sequence: procedure = .string
+  arg size = .int, step = .int, seed = .int
+  text = ''; i = .int
+  do i = 0 to size-1
+    /* Two hex digits retain exactly the low byte. */
+    text = text || d2x(i * step + seed, 2)
+  end
+  return lower(text)
+
+emit: procedure expose program nl
+  arg instruction = .string
+  program = program || '    ' || instruction || nl
+  return
+
+check: procedure
+  arg op = .string, operands = .string, message = .string
+  call emit op || ' r0, ' || operands
+  call emit 'brf ' || message || '_fail, r0'
+  return
+
+check_bytes: procedure
+  arg bytes = .string
+  if bytes == '' then do
+    call emit 'blen r8, r13'
+    call check 'ieq', 'r8, 0', 'bytes'
+  end
+  else call check 'bineq', 'r13, 0x' || bytes, 'bytes'
+  return
+
+copy_case: procedure
+  arg source = .string, n = .int, linked = 0
+  start = 5; kernel = 'copy_sparrow'; number = '873'; text = '"destination"'; fraction = '9.5'
+  if linked = 1 then do
+    start = 0; kernel = 'copy_mirror'; number = '-437'; text = '"source"'; fraction = '-4.75'
+  end
+  call require length(source) >= 2 * (start + n), 'short input slice'
+  data = substr(source, start*2+1, n*2)
+  call emit 'load g0, 0'
+  call emit 'load r10, 0x' || source
+  call emit 'scopy r10, r5'
+  call emit 'icopy r10, r6'
+  call emit 'fcopy r10, r7'
+  call emit 'setattrs r10, 1'
+  call emit 'attrseti r10, 1, 618'
+  call emit 'load r11, ' || n
+  call emit 'load r12, ' || (start-3)
+  call emit 'call3 r13, ' || kernel || '(), r10, r11, r12'
+  call check_bytes data
+  call check 'ieq', 'g0, 0', 'signals'
+  call check 'ieq', 'r13, ' || number, 'facets'
+  call check 'seq', 'r13, ' || text, 'facets'
+  call check 'feq', 'r13, ' || fraction, 'facets'
+  live = .int[]
+  live[1] = n; live[2] = 1; live[3] = -44; live[4] = -55; live[5] = -437
+  if n > 0 then do
+    live[3] = start + n - 1
+    live[4] = x2d(right(data, 2))
+  end
+  i = .int
+  do i = 1 to 5
+    call emit 'attrgeti r8, ' || i || ', r13'
+    call check 'ieq', 'r8, ' || live[i], 'live'
+  end
+  call emit 'attrgetf r8, 6, r13'
+  call check 'feq', 'r8, -4.75', 'facets'
+  call emit 'attrgets r8, 6, r13'
+  call check 'seq', 'r8, "source"', 'facets'
+  call emit 'attrgeti r8, 7, r13'
+  call check 'ieq', 'r8, 618', 'facets'
+  return
+
+fixture: procedure = .string expose program nl fixtures
+  arg mode = .string
+  if mode == 'cow' then return changestr('@SOURCE_BYTES@', qa_common..read_text_file(fixtures || '/copy_cow.rxas.in'), byte_sequence(96,37,11))
+  source = byte_sequence(280,73,131)
+  program = '.globals=1' || nl || nl
+  if mode == 'opt_foreign' then program = program || 'foreign_entry() .locals=3' || nl || '    br copy_sparrow_loop' || nl || nl
+  program = program || 'main() .locals=16' || nl
+  call emit 'load r5, "source"'
+  call emit 'load r6, -437'
+  call emit 'load r7, -4.75'
+  call emit 'sigcall bounds_response(), "OUT_OF_RANGE"'
+  call emit 'load g0, 0'
+  call emit 'load r10, 0x' || left(source, 540)
+  call emit 'load r11, 269'
+  call emit 'load r12, 5'
+  call emit 'load r8, -55'
+  call emit 'bcheckrange r10, r12, r11'
+  call check 'ieq', 'g0, 1', 'signals'
+  call check 'ieq', 'r8, -55', 'live'
+  sizes = '0 1 8 9 255 256 257 258 264 265 269'
+  i = .int; n = .int
+  do i = 1 to words(sizes)
+    call copy_case source, word(sizes, i)
+  end
+  call copy_case left(source, 540), 265
+  call copy_case source, 9, 1
+  sizes = '0 7 256 263 264 271'
+  do i = 1 to words(sizes)
+    n = word(sizes, i) as .int
+    call emit 'load r10, 0x' || source
+    call emit 'load r11, ' || n
+    call emit 'load r12, 5'
+    call emit 'call3 r13, copy_base_only(), r10, r11, r12'
+    call check_bytes substr(source, 11, n*2)
+    call emit 'load r10, 0x' || source
+    call emit 'load r11, ' || n
+    call emit 'call2 r13, copy_direct_idx(), r10, r11'
+    call check_bytes left(source, n*2)
+  end
+  call emit 'say "BYTECOPY_FACETS|PASS"'
+  call emit 'ret 0'
+  msg = ''
+  do i = 1 to 4
+    msg = word('bytes signals facets live', i)
+    program = program || msg || '_fail:' || nl
+    call emit 'say "BYTECOPY_FACETS|FAIL|' || msg || '"'
+    call emit 'ret 1'
+  end
+  program = program || nl || 'bounds_response() .locals=0' || nl || '    iadd g0, g0, 1' || nl || '    ret' || nl || nl
+  kernels = .string[]
+  call require qa_common..read_lines_file(fixtures || '/copy_byte_kernels.rxas.in', kernels) = 0, 'missing copy kernels'
+  wide = 0; guards = 0
+  do i = 1 to kernels[0]
+    select
+      when kernels[i] == '@WIDE@' then do
+        wide = 1
+        guards = guards + 1
+      end
+      when kernels[i] == '@END_WIDE@' then wide = 0
+      otherwise do
+        if wide = 0 | mode == 'wide_target' then program = program || kernels[i] || nl
+      end
+    end
+  end
+  call require guards = 3 & wide = 0, 'malformed guarded copy target'
+  return program
+
+subsequence: procedure = .int
+  arg ops = .string, target = .string
+  j = 1; i = .int
+  do i = 1 to words(ops)
+    if word(ops,i) == word(target,j) then j = j+1
+    if j > words(target) then return 1
+  end
+  return 0
+
+shape: procedure expose frames
+  arg dis = .string, mode = .string
+  lines = .string[]
+  call qa_common..split_lines dis, lines
+  names = 'copy_sparrow copy_base_only copy_direct_idx copy_mirror'
+  k = .int; i = .int; j = .int; name = ''; n = 0; ops = ''; line = ''; token = ''; highest = 0; want = ''; tail = ''
+  do k = 1 to 4
+    name = word(names, k)
+    do i = 1 to lines[0]
+      if word(lines[i], 1) == name || '()' then leave
+    end
+    call require i <= lines[0], 'missing ' || name
+    call require left(word(lines[i], 2), 8) == '.locals=', lines[i]
+    n = substr(word(lines[i], 2), 9) as .int
+    if mode == 'noopt' then frames[k] = n
+    call require n <= frames[k], name || ' frame growth'
+    ops = ''; highest = -1
+    do i = i+1 to lines[0]
+      line = lines[i]
+      if pos('*****', line) = 1 | right(word(line, 1), 2) == '()' then leave
+      if pos('*', line) > 0 then line = left(line, pos('*', line)-1)
+      if pos(':', line) > 0 then line = substr(line, pos(':', line)+1)
+      line = changestr(',', line, ' ')
+      if words(line) = 0 then iterate
+      ops = ops || ' ' || lower(word(line,1))
+      do j = 2 to words(line)
+        token = word(line, j)
+        if left(token,1) == 'r' & length(token) > 1 & verify(substr(token,2),'0123456789') = 0 then highest = max(highest, substr(token,2) as .int)
+      end
+    end
+    call require highest >= 0 & highest < n, name || ' frame overflow ' || highest || '/' || n
+    call require wordpos('bgetu8', ops) > 0 & wordpos('bsetu8', ops) > 0 & wordpos('bctp', ops) > 0, name || ops
+    if mode == 'wide_target' & name \== 'copy_mirror' then do
+      want = 'bresize bne blt blen bgetu8 bsetu8 inc bgeti64 bseti64 '
+      tail = ' bgetu8 bsetu8 bctp'
+      call require subsequence(ops, want || 'igt brt' || tail) | subsequence(ops, want || 'bgt' || tail), 'missing guarded loop ' || name
+    end
+    else call require wordpos('bgeti64', ops) = 0 & wordpos('bseti64', ops) = 0, 'unsafe widening ' || mode || ' ' || name || ops
+  end
+  return
+
+run_mode: procedure expose root rxas rxdas vm backend forge no_stdlib ext nl
+  arg mode = .string
+  call reset_jit
+  call set_variable 'CREXX_RXVM_JIT_BACKEND', backend
+  stem = root || '/' || mode
+  call require qa_common..write_text_file(stem || '.rxas', fixture(mode)) = 0, stem
+  image = assemble_rxas(rxas, stem, stem || '.rxas', mode == 'noopt' | mode == 'wide_target')
+  expected = 'BYTECOPY_FACETS|PASS' || nl
+  if mode == 'cow' then expected = 'COW_BINARY_OK' || nl || 'COW_STRING_ATTR_STEM_OK' || nl
+  else do
+    disasm = .string[]; disasm[1] = image
+    call shape vm_command(rxdas, disasm, root), mode
+  end
+  args = .string[]
+  args[1] = '--no-jit'; args[2] = '--no-autoload'; args[3] = stem
+  out = vm_command(vm, args, root)
+  call require out == expected, mode || ' ' || out
+  if mode == 'opt_foreign' | mode == 'noopt' then return
+  call set_variable 'CREXX_RXVM_JIT_AUTO_STATS', '1'
+  call set_variable 'CREXX_RXVM_JIT_HOT_THRESHOLD', '1'
+  call set_variable 'CREXX_RXVM_JIT_CACHE', root || '/cache'
+  args[1] = '--jit'
+  out = vm_command(vm, args, root)
+  call require out == expected, mode || ' JIT ' || out
+  jit = changestr('RXVM_JIT_AUTO_STATS ', vm_stderr(), '[rxvm_jit_auto] ')
+  call set_variable 'CREXX_RXVM_JIT_HOT_THRESHOLD'
+  call set_variable 'CREXX_RXVM_JIT_CACHE'
+  binary = stem || '-forged' || ext
+  build = .string[]
+  if no_stdlib = 1 then build[1] = '--no-stdlib'
+  call arrayappend build, '-o'
+  call arrayappend build, binary
+  call arrayappend build, image
+  call vm_command forge, build, root
+  empty = .string[]
+  out = vm_command(binary, empty, root)
+  call require out == expected, mode || ' Forge ' || out
+  if mode == 'cow' then do
+    aot = changestr('RXVM_JIT_AUTO_STATS ', vm_stderr(), '[rxvm_jit_auto] ')
+    call require jit_stat(jit, 'root_calls') > 0 & jit_stat(jit, 'procs') >= 1, 'no JIT entry'
+    call require jit_stat(aot, 'root_calls') > 0 & jit_stat(aot, 'aot_procs') >= 1 & jit_stat(aot, 'batches') = 0, 'no Forge entry'
+  end
+  return
+
+main: procedure = .int expose root rxas rxdas vm backend forge no_stdlib ext fixtures frames nl
+  arg argv = .string[]
+  n = argv[0]
+  if n < 4 then return 2
+  repo = getenv('CREXX_REPO_ROOT')
+  if argv[n-1] == '--source' then do
+    repo = argv[n]
+    n = n-2
+  end
+  if repo == '' | n < 4 then return 2
+  fixtures = qa_common..physical_dir_path(repo) || '/interpreter/tests/rxas'
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  rxas = rxfs..abspath(argv[1]); rxdas = rxfs..abspath(argv[2]); vm = rxfs..abspath(argv[3]); backend = rxfs..abspath(argv[4])
+  forge = qa_common..dir_name(vm) || '/rxforge' || ext
+  if n >= 5 then do
+    if argv[5] \== '--no-stdlib' then forge = rxfs..abspath(argv[5])
+  end
+  no_stdlib = qa_common..array_contains(argv, '--no-stdlib')
+  nl = '0a'x
+  frames = .int[]
+  parent = qa_common..physical_dir_path('.')
+  root = parent || '/rxvm-cow-' || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call require rxfs..mkdir(root || '/cache') = 0, root
+    call run_mode 'cow'
+    call run_mode 'noopt'
+    call run_mode 'opt'
+    call run_mode 'opt_foreign'
+    call run_mode 'wide_target'
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, root) <> 0 then return 1
+  if result = 0 then say 'RXVM_COPY_COW_AND_BYTECOPY_PASS|vm=' || qa_common..base_name(vm)
+  return result

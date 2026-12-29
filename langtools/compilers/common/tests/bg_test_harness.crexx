@@ -1,0 +1,160 @@
+/* cREXX License (MIT). Shared Level B / Level G promoted compiler test harness.
+ * Centralizes cross-platform tool resolution, scratch I/O, child execution, and
+ * compile-assemble-link-run pipelines with zero Python and zero WORDPOS. */
+options levelb
+namespace bg_test_harness expose tool_path ensure_dir write_text read_text norm_lf run_cmd compile_link_run compile_link_run_ext check_reject
+import rxfnsb
+import rxfs
+
+tool_path: procedure = .string
+  arg bindir = .string, stem = .string
+  cand = bindir || '/' || stem
+  if rxfs..isfile(cand) then return cand
+  if rxfs..isfile(cand || '.exe') then return cand || '.exe'
+  return cand
+
+ensure_dir: procedure = .int
+  arg dir = .string
+  slash = .int; parent = .string; ignored = .int; rc_mk = .int
+  if dir == '' | rxfs..isdir(dir) then return 0
+  slash = max(lastpos('/',dir),lastpos('\',dir))
+  if slash > 1 then do
+    parent = left(dir,slash-1)
+    if \rxfs..isdir(parent) then ignored = ensure_dir(parent)
+  end
+  rc_mk = rxfs..mkdir(dir)
+  if rc_mk = 0 | rxfs..isdir(dir) then return 0
+  return -1
+
+write_text: procedure = .int
+  arg path = .string, text = .string
+  slash = .int; ignored = .int; wrote = 0
+  slash = max(lastpos('/',path),lastpos('\',path))
+  if slash > 1 then ignored = ensure_dir(left(path,slash-1))
+  do
+    wrote = writebinary(path,text as .binary)
+  on signal
+    wrote = -1
+  end
+  return wrote >= 0
+
+read_text: procedure = .string
+  arg path = .string
+  raw = .binary
+  if \rxfs..isfile(path) then return ''
+  do
+    raw = readbinary(path)
+  on signal
+    return ''
+  end
+  return raw as .string
+
+norm_lf: procedure = .string
+  arg text = .string
+  return changestr('0d0a'x,text,'0a'x)
+
+run_cmd: procedure = .int
+  arg argv_ref = reference .string[], expose out = .string, expose err = .string
+  argv = dereference argv_ref
+  out = ''; err = ''
+  address crexx 'run :argv[]' output out error err
+  out = norm_lf(out)
+  err = norm_lf(err)
+  return rc
+
+compile_link_run_ext: procedure = .int
+  arg compiler = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, workdir = .string, stem = .string, ext = .string, src = .string, extra_ref = reference .string[], linklibs_ref = reference .string[], cliargs_ref = reference .string[], expose run_out = .string, expose diag_out = .string, nostrip = 0, asm_noopt = 0
+  extra = dereference extra_ref
+  linklibs = dereference linklibs_ref
+  cliargs = dereference cliargs_ref
+  i = .int
+  run_out = ''; diag_out = ''
+  srcpath = workdir || '/' || stem || ext
+  rxaspath = workdir || '/' || stem || '.rxas'
+  rxbinpath = workdir || '/' || stem || '.rxbin'
+  linkedpath = workdir || '/' || stem || '-linked.rxbin'
+  if \write_text(srcpath,src) then do; diag_out = 'cannot write ' || srcpath; return -1; end
+
+  cargv = .string[]
+  cargv[1] = compiler
+  cargv[2] = '--no-exe-import'
+  cargv[3] = '-i'
+  cargv[4] = bindir
+  do i = 1 to extra[0]
+    cargv[cargv[0]+1] = extra[i]
+  end
+  cargv[cargv[0]+1] = '-o'
+  cargv[cargv[0]+1] = workdir || '/' || stem
+  cargv[cargv[0]+1] = srcpath
+  cout = ''; cerr = ''
+  crc = run_cmd(reference cargv,cout,cerr)
+  diag_out = cout || cerr
+  if crc <> 0 then return crc
+
+  aargv = .string[]
+  aargv[1] = rxas
+  if asm_noopt then aargv[aargv[0]+1] = '-n'
+  aargv[aargv[0]+1] = '-o'
+  aargv[aargv[0]+1] = workdir || '/' || stem
+  aargv[aargv[0]+1] = rxaspath
+  aout = ''; aerr = ''
+  arc = run_cmd(reference aargv,aout,aerr)
+  if arc <> 0 then do; diag_out = aout || aerr; return arc; end
+
+  largv = .string[]
+  largv[1] = rxlink
+  if \nostrip then largv[largv[0]+1] = '-s'
+  largv[largv[0]+1] = '-o'
+  largv[largv[0]+1] = workdir || '/' || stem || '-linked'
+  largv[largv[0]+1] = rxbinpath
+  largv[largv[0]+1] = bindir || '/library.rxbin'
+  do i = 1 to linklibs[0]
+    largv[largv[0]+1] = linklibs[i]
+  end
+  lout = ''; lerr = ''
+  lrc = run_cmd(reference largv,lout,lerr)
+  if lrc <> 0 then do; diag_out = lout || lerr; return lrc; end
+
+  vargv = .string[]
+  vargv[1] = vm
+  vargv[2] = '--no-autoload'
+  vargv[3] = linkedpath
+  if cliargs[0] > 0 then do
+    vargv[vargv[0]+1] = '-a'
+    do i = 1 to cliargs[0]
+      vargv[vargv[0]+1] = cliargs[i]
+    end
+  end
+  vout = ''; verr = ''
+  vrc = run_cmd(reference vargv,vout,verr)
+  run_out = vout
+  if vrc <> 0 then diag_out = diag_out || vout || verr
+  else if diag_out == '' then diag_out = verr
+  return vrc
+
+compile_link_run: procedure = .int
+  arg compiler = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, workdir = .string, stem = .string, src = .string, extra_ref = reference .string[], expose run_out = .string, expose diag_out = .string
+  empty = .string[]
+  return compile_link_run_ext(compiler,rxas,rxlink,vm,bindir,workdir,stem,'.crexx',src,extra_ref,reference empty,reference empty,run_out,diag_out,0,0)
+
+check_reject: procedure = .int
+  arg compiler = .string, bindir = .string, workdir = .string, stem = .string, src = .string, needle = .string, expose detail = .string
+  ignored = .int
+  srcpath = workdir || '/neg_' || stem || '.crexx'
+  outstem = workdir || '/neg_' || stem
+  rxaspath = outstem || '.rxas'
+  if rxfs..isfile(rxaspath) then ignored = rxfs..delete(rxaspath)
+  okwrite = write_text(srcpath,src)
+  cargv = .string[]
+  cargv[1] = compiler
+  cargv[2] = '--no-exe-import'
+  cargv[3] = '-i'
+  cargv[4] = bindir
+  cargv[5] = '-o'
+  cargv[6] = outstem
+  cargv[7] = srcpath
+  cout = ''; cerr = ''
+  crc = run_cmd(reference cargv,cout,cerr)
+  combined = lower(cout || cerr)
+  detail = 'rc=' || crc || ' diag=' || strip(cout || cerr)
+  return okwrite & crc <> 0 & \rxfs..isfile(rxaspath) & pos(lower(needle),combined) > 0

@@ -1,0 +1,94 @@
+/* Compare each image with the same independent public Unicode contract. */
+options levelb
+import rxfnsb
+import qa_common
+import rxfs
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR", detail
+  return
+
+signature: procedure = .string
+  arg name = .string
+  select
+    when name == 'version' then return '.string ""'
+    when name == 'encode' then return '.binary "text=.string,?encoding=.string,?replacement=.binary"'
+    when name == 'decode' then return '.string "data=.binary,?encoding=.string,?replacement=.string"'
+    when name == 'isdecodable' then return '.boolean "data=.binary,?encoding=.string"'
+    when name == 'isencodingsupported' then return '.boolean "encoding=.string"'
+    when name == 'graphemecount' then return '.int "text=.string"'
+    when name == 'graphemesubstr' then return '.string "text=.string,start=.int,?length=.int,?pad=.string"'
+    when name == 'graphemepos' then return '.int "needle=.string,haystack=.string,?start=.int"'
+    when wordpos(name, 'tonfd tonfc tonfkd tonfkc') > 0 then return '.string "expose text=.string"'
+    when wordpos(name, 'isnfd isnfc isnfkd isnfkc') > 0 then return '.boolean "expose text=.string"'
+    when wordpos(name, 'touppercase tolowercase tocasefold tosimplecasefold toturkiccasefold toturkicsimplecasefold graphemereverse') > 0 then return '.string "text=.string"'
+    otherwise return ''
+  end
+  return ''
+
+check: procedure expose work
+  arg tool = .string, image = .string, classes = .string
+  /* The inline metadata alone exceeds the process capture limit. */
+  listing = work || '/image.rxas'
+  args = .string[]; args[1] = '-o'; args[2] = listing; args[3] = image
+  lines = .string[]
+  call require qa_common..run_tool_inherit(tool, args) = 0, image
+  call require qa_common..read_lines_file(listing, lines) = 0, listing
+  call require qa_common..unlink_any(listing) = 0, listing
+  exports = ''; calls = ''; types = ''
+  i = .int; ix = .int; line = ''; name = ''; lang = ''; kind = ''; rest = ''; actual = ''
+  do i = 1 to lines[0]
+    line = lines[i]
+    if pos('rxunicode.', line) = 0 then iterate
+    ix = pos('.expose=rxunicode.', line)
+    if ix > 0 then do
+      name = lower(strip(substr(line, ix+length('.expose=rxunicode.'))))
+      if pos('.',name) > 0 | words(name) <> 1 then iterate
+      call require signature(name) \== '' & wordpos(name,exports) = 0, 'unexpected export ' || name
+      exports = exports || ' ' || name
+      iterate
+    end
+    line = strip(line)
+    if pos('.meta "rxunicode.',line) <> 1 then iterate
+    ix = pos('"="',line)
+    if ix = 0 then iterate
+    start = length('.meta "rxunicode.') + 1
+    name = lower(substr(line, start, ix-start))
+    if pos('.',name) > 0 then iterate
+    lang = word(substr(line,ix+3),1)
+    lang = left(lang,length(lang)-1)
+    kind = strip(word(line,3), 'B', '"')
+    rest = subword(line,4)
+    if rest == '.class' then do
+      call require wordpos(name,classes) > 0 & wordpos(name,types) = 0, 'unexpected class ' || name
+      types = types || ' ' || name
+    end
+    if right(word(rest,1),2) \== '()' then iterate
+    actual = lower(kind) || ' ' || changestr('\?',subword(rest,2),'?')
+    call require lower(lang) == 'b' & signature(name) == actual, name || ' ' || lang || ' ' || actual
+    call require wordpos(name,calls) = 0, 'duplicate metadata for ' || name
+    calls = calls || ' ' || name
+  end
+  call require words(types) = words(classes), 'classes in ' || image || types
+  call require words(exports) = 23, 'exports in ' || image || exports
+  call require words(calls) = 23, 'functions in ' || image || calls
+  return
+
+main: procedure = .int expose work
+  arg argv = .string[]
+  if argv[0] <> 3 then return 2
+  parent = rxfs..abspath('.')
+  work = parent || '/metadata-' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  result = 1
+  do
+    call check argv[1], argv[2], ''
+    call check argv[1], argv[3], 'graphemes graphemeiterator'
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, work) <> 0 then return 1
+  if result = 0 then say 'UNICODE_PUBLIC_METADATA|PASS: B23 and G23+2'
+  return result

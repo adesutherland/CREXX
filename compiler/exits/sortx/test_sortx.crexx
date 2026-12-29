@@ -1,4 +1,4 @@
-options levelb
+options levelg
 import rxfnsb
 
 main: procedure
@@ -19,8 +19,10 @@ myOrder='DESCENDING'
 sortx a,k+2,substr(myorder,1,4)
 
 say 'After'
+if a[0] <> max then exit 1
 do i=.int(1) to a[0]
    say i a[i]
+   if a[i] \== ("Line "right(max+1-i,6,'0')) then exit 1
 end
 say 'SUCCESS'
 return

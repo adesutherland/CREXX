@@ -34,6 +34,7 @@
 #include "rxastree.h"
 #include "rxvmplugin.h"
 #include "rxsignature.h"
+#include "rxvmlinkindex.h"
 #include "platform.h"
 
 #define RXVML_SECTION_MARK "\xc2\xa7"
@@ -446,7 +447,12 @@ static int rxvml_signature_type_assignable(void* userdata,
     if (strcmp(actual_contract, expected_contract) == 0) {
         result = 1;
     } else {
-        result = rxvml_class_implements_interface(&ctx->vm, actual_contract, expected_contract);
+        result = rxvm_link_index_type_is_subtype(&ctx->vm, 0,
+                                                 actual_contract, strlen(actual_contract),
+                                                 expected_contract, strlen(expected_contract));
+        if (!result) {
+            result = rxvml_class_implements_interface(&ctx->vm, actual_contract, expected_contract);
+        }
     }
     rxvml_memory_free(ctx, actual_contract);
     rxvml_memory_free(ctx, expected_contract);
@@ -2860,5 +2866,14 @@ int rxvml_set_context_output_writer(rxvml_context* ctx,
     if (!ctx) return -1;
     ctx->vm.active.output_writer = writer;
     ctx->vm.active.output_userdata = writer ? userdata : NULL;
+    return 0;
+}
+
+int rxvml_set_context_main_thread_executor(rxvml_context* ctx,
+                                           rxvml_main_thread_executor executor,
+                                           void* userdata) {
+    if (!ctx) return -1;
+    ctx->vm.main_thread_executor = executor;
+    ctx->vm.main_thread_userdata = executor ? userdata : NULL;
     return 0;
 }

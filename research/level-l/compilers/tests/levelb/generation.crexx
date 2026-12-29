@@ -683,6 +683,7 @@ snapshot_sources: procedure = .string
 
   source_dir = work || '/source'
   catalogue = 'generated/llrxascatalog.crexx'
+  coredecl = 'generated/llcoredecl.crexx'
   unicode_source = 'generated/lludata.crexx'
   compilers = generation_sources..compilers_dir()
   level_l = generation_sources..level_l_dir()
@@ -690,7 +691,7 @@ snapshot_sources: procedure = .string
 
   do i = 1 to inv.unit_count()
     rel = inv.unit_source(i)
-    if rel \== catalogue & rel \== unicode_source then call add_unique paths, rel
+    if rel \== catalogue & rel \== coredecl & rel \== unicode_source then call add_unique paths, rel
   end
   call add_unique paths, compilers || '/tests/levelb/nested.crexx'
   call add_unique paths, compilers || '/tests/levelb/sdk.crexx'
@@ -723,6 +724,7 @@ snapshot_sources: procedure = .string
   end
 
   call add_unique paths, catalogue
+  call add_unique paths, coredecl
   if paths[0] > 1 then ignored = arraysort(paths)
 
   do i = 1 to paths[0]
@@ -730,6 +732,7 @@ snapshot_sources: procedure = .string
     dst_path = source_dir || '/' || rel
     src_path = root || '/' || rel
     if rel == catalogue then src_path = build || '/' || level_l || '/rxas/llrxascatalog.crexx'
+    else if rel == coredecl then src_path = build || '/langtools/common/llcoredecl.crexx'
     copied = copy_regular_file(src_path, dst_path, err)
     if err <> '' then return ''
     idx = map_find(hash_keys, hash_count, rel)

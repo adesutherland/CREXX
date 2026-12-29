@@ -1,0 +1,634 @@
+/* Observe generated lexers through their owning consumers on both VMs.
+ * Run contracts BUILD OUTPUT, lexer BUILD OUTPUT,
+ * comments BUILD OUTPUT [--part preparation|backends|admission|all] or
+ * gennorm2 BIN OUTPUT [--compiler rxc|rxc-b]. OUTPUT is compatibility-only.
+ * Inputs, imports and generated products belong to a fresh private workspace. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+import qa_workspace
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+save: procedure
+  arg path = .string, bytes = .binary
+  call require writebinary(path, bytes) = binlength(bytes), 'Cannot write ' || path
+  return
+
+run: procedure = .string expose bin suffix work
+  arg tool = .string, args = .string[], expected = 0, combined = 0
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(bin || '/' || tool || suffix, args, out, err, work)
+  data = out || err
+  if status <> expected | pos('Warning in ', data) > 0 | pos('WARNING', data) > 0 then ,
+    call require 0, tool || ' ' || args[1] || ' returned ' || status || '0a'x || right(data, min(length(data), 2400))
+  if combined = 1 then return data
+  return out
+
+assemble: procedure
+  arg target = .string, noopt = 0
+  args = .string[]
+  if noopt then call arrayappend args, '-n'
+  call arrayappend args, target
+  call run 'rxas', args
+  return
+
+compile: procedure expose compiler
+  arg target = .string, source = .string, imports = .string, noopt = 0, noopt_assembler = 0
+  args = .string[]
+  args[1] = '-x'; args[2] = '--no-exe-import'
+  if noopt then call arrayappend args, '-n'
+  call arrayappend args, '-i'
+  call arrayappend args, imports
+  call arrayappend args, '-o'
+  call arrayappend args, target
+  call arrayappend args, source
+  call run compiler, args
+  call assemble target, noopt_assembler
+  return
+
+link: procedure = .string expose bin
+  arg target = .string, probe = .string, language = '', parser = ''
+  args = .string[]
+  args[1] = '-s'; args[2] = '-o'; args[3] = target; args[4] = probe || '.rxbin'
+  if language \== '' then call arrayappend args, language || '.rxbin'
+  if parser \== '' then do
+    call arrayappend args, parser || '.rxbin'
+    call arrayappend args, bin || '/gennorm2_language.rxbin'
+  end
+  call arrayappend args, bin || '/rxfnsl.rxbin'
+  call arrayappend args, bin || '/library.rxbin'
+  call run 'rxlink', args
+  return target || '.rxbin'
+
+execute: procedure = .string
+  arg vm = .int, image = .string, input = '', status = 0
+  args = .string[]
+  args[1] = image
+  if input \== '' then do
+    args[2] = '-a'; args[3] = input
+  end
+  return run(word('rxtvm rxbvm', vm), args, status, input == '')
+
+copy_imports: procedure = .string expose bin
+  arg dir = .string
+  imports = dir || '/imports'
+  call require qa_common..mkdir_p(imports) = 0, imports
+  i = .int; name = ''
+  do i = 1 to 2
+    name = '/' || word('library rxfnsl', i) || '.rxbin'
+    call require qa_common..copy_file_excl(bin || name, imports || name) = 0, name
+  end
+  return imports
+
+contracts: procedure expose work tests
+  imports = copy_imports(work)
+  vm = .int; mode = .int; probe = ''; image = ''; data = ''
+  do mode = 0 to 1
+    probe = work || '/probe-' || mode
+    call compile probe, tests || '/comment-contract-probe.crexx', imports, mode
+    image = link(work || '/linked-' || mode, probe)
+    do vm = 1 to 2
+      data = execute(vm, image)
+      call require pos('comment_contract_checks=19; failures=0', data) > 0, data
+    end
+  end
+  return
+
+comment_probe: procedure = .string expose tests
+  arg dir = .string, mode = .int
+  probe = dir || '/probe-' || mode
+  call compile probe, tests || '/comment-lexer-probe.crexx', dir || '/imports', mode
+  return link(dir || '/linked-' || mode, probe, dir || '/levell_comments')
+
+generate: procedure
+  arg dir = .string, route = .string, policy = .string
+  imports = copy_imports(dir)
+  nl = '0a'x
+  text = 'options levell' || nl || 'namespace levell_comments' || nl || ,
+    'number: token' || nl || 'newline: token' || nl || policy || nl || ,
+    'scan: lexer input utf8' || nl || "  digit: charset = '0' to '9'" || nl || ,
+    '  number.lex: rule = digit+ then emit number' || nl || ,
+    '  newline.lex: rule = U+000D U+000A | U+000D | U+000A then emit newline' || nl || ,
+    "  whitespace: rule = (' ' | U+0009)+ then skip"
+  if pos(nl, policy) > 0 then text = text || nl
+  args = .string[]
+  args[1] = dir || '/input.levell'
+  call save args[1], text as .binary
+  if route == 'rxas' then args[2] = '--rxas'
+  generated = run('rxlang', args)
+  target = dir || '/levell_comments'
+  if route == 'source' then do
+    call save target || '.crexx', generated as .binary
+    call compile target, target || '.crexx', imports
+  end
+  else do
+    call save target || '.rxas', generated as .binary
+    call assemble target
+  end
+  call require qa_common..copy_file_excl(target || '.rxbin', imports || '/levell_comments.rxbin') = 0, target
+  return
+
+test_comments: procedure expose work
+  arg route = .string
+  dir = work || '/' || route
+  policy = "hash: comments line '#'" || '0a'x || "plain: comments block '/*' '*/'" || '0a'x || "nested: comments nested '(*' '*)'"
+  call generate dir, route, policy
+  call save dir || '/coherent', ('1#(* is text' || '0d0a'x || '2/* body */3(*x(*y*)z*)') as .binary
+  call save dir || '/unclosed', '1/* broken' as .binary
+  call save dir || '/eof', '1#at EOF' as .binary
+  call save dir || '/utf8', x2bin('312F2AFF2A2F')
+  mode = .int; vm = .int; image = ''; out = ''
+  do mode = 0 to 1
+    image = comment_probe(dir, mode)
+    do vm = 1 to 2
+      out = execute(vm, image, dir || '/coherent')
+      call require pos('TOKEN|number|0|1', out) > 0 & pos('TOKEN|newline|12|14', out) > 0 & ,
+        pos('TOKEN|number|14|15', out) > 0 & pos('TOKEN|number|25|26', out) > 0, 'coherent ' || out
+      out = execute(vm, image, dir || '/unclosed', 1)
+      call require pos('LL_COMMENT: unclosed block comment plain', out) > 0 & pos('BYTE|1', out) > 0, 'unclosed ' || out
+      out = execute(vm, image, dir || '/eof')
+      call require pos('TOKEN|number|0|1', out) > 0, 'eof ' || out
+      out = execute(vm, image, dir || '/utf8', 1)
+      call require pos('LL_UTF8', out) > 0 & pos('BYTE|3', out) > 0, 'utf8 ' || out
+    end
+  end
+  return
+
+test_literal: procedure expose work
+  arg route = .string, name = .string, opening = .string, closing = .string, first = .int
+  dir = work || '/' || name || '-' || route
+  call generate dir, route, "notes: comments block '" || opening || "' '" || closing || "'"
+  image = comment_probe(dir, 0)
+  file = dir || '/input.txt'
+  call save file, (opening || 'body' || closing || '2') as .binary
+  token = 'TOKEN|number|' || first || '|' || (first+1) || '0a'x
+  vm = .int; out = ''; start = 0
+  do vm = 1 to 2
+    out = changestr('0d0a'x, execute(vm, image, file), '0a'x)
+    start = pos('TOKEN|', out)
+    call require start > 0 & pos(token, out) = start & pos('TOKEN|', out, start+1) = 0, name || ' ' || out
+  end
+  return
+
+checked_lexer: procedure expose bin suffix build
+  arg part = .string
+  tools = 'rxlang rxc rxas rxlink rxtvm rxbvm library.rxbin rxfnsl.rxbin'
+  files = .string[]; hashes = .string[]; route = ''; i = .int
+  do i = 1 to words(tools)
+    files[i] = bin || '/' || word(tools, i)
+    if i <= 6 then files[i] = files[i] || suffix
+    hashes[i] = rxhash..sha256filehex(files[i])
+    call require length(hashes[i]) = 64, files[i]
+  end
+  stage = build || '/langtools/bootstrap/L2/rxlang-linked.rxbin'
+  if rxfs..pathkind(stage) = 1 then do
+    call arrayappend files, stage
+    call arrayappend hashes, rxhash..sha256filehex(stage)
+    call require length(hashes[hashes[0]]) = 64, stage
+  end
+  if part == 'lexer' then do i = 1 to 2
+      route = word('source rxas', i)
+      call test_comments route
+      call test_literal route, 'numeric', '01', '1', 7
+      call test_literal route, 'unicode', '«', '»', 8
+      call test_literal route, 'nul', '|' || '00'x, '00'x || '|', 8
+      call test_literal route, 'control', '|' || '01'x, '01'x || '|', 8
+  end
+  else call comments part
+  do i = 1 to files[0]
+    call require rxhash..sha256filehex(files[i]) == hashes[i], 'Product changed during qualification ' || files[i]
+  end
+  return
+
+/* The consumer reads a little-endian count and a byte length per UTF-8 record. */
+normalization_cases: procedure = .binary
+  rows = .string[]
+  nl = '0a'x
+  rows[1] = ''; rows[2] = 'Unicode 17.0.0' || nl; rows[3] = '0041..005A:230' || nl
+  rows[4] = '00C0=0041 0300' || nl; rows[5] = '0061>0041' || nl; rows[6] = '0041*' || nl
+  rows[7] = '# café 😀 Ελληνικά' || '0d0a'x || '0041=0042 #tail' || nl
+  rows[8] = rows[2] || '0041:0' || nl || rows[4]
+  rows[9] = '0041=' || nl; rows[10] = '110000=0041' || nl; rows[11] = 'D800=0041' || nl
+  rows[12] = '0041..0040:230' || nl; rows[13] = '0041:256' || nl; rows[14] = '0041=0042'
+  rows[15] = '0041 @' || nl; rows[16] = '#comment' || '00'x; rows[17] = '0041' || '0d'x
+  rows[18] = '0041.X' || nl; rows[19] = 'UnicodX' || nl; rows[20] = '17.0.X' || nl
+  i = .int; size = 4
+  do i = 1 to rows[0]
+    size = size + 4 + binlength(rows[i] as .binary)
+  end
+  data = .binary; bytes = .binary; offset = 4; n = 0
+  call binresize data, size
+  <at..u32>(0) data = rows[0]
+  do i = 1 to rows[0]
+    bytes = rows[i] as .binary; n = binlength(bytes)
+    <at..u32>(offset) data = n
+    if n > 0 then call bincopy data, offset + 4, bytes, 0, n
+    offset = offset + 4 + n
+  end
+  return data
+
+/* The reference lexer truncates a comment at NUL. Only this block may
+ * differ, and the replacement must report the actual byte offset. */
+observations: procedure = .string
+  arg output = .string, implementation = .string
+  expected = 'CASE|16|0|0'
+  if implementation == 'native' then expected = 'CASE|16|2|8'
+  first = pos('CASE|16|', output); after = pos('CASE|17|', output)
+  call require first > 0 & after > first & pos(expected, output) = first, implementation || ' embedded NUL control'
+  call require pos('CASE|18|2|4', output) > 0 & pos('CASE|19|2|0', output) > 0 & pos('CASE|20|2|4', output) > 0, ,
+    implementation || ' lexer backtracking'
+  return left(output, first-1) || substr(output, after)
+
+gennorm2: procedure expose root tests work bin
+  input = work || '/cases.bin'
+  call save input, normalization_cases()
+  baseline = ''; implementation = ''; lexer = ''; dir = ''; imports = ''; image = ''; output = ''
+  i = .int; mode = .int; vm = .int
+  do i = 1 to 2
+    implementation = word('reference native', i)
+    lexer = tests || '/fixtures/reference-gennorm2.crexx'
+    if i = 2 then lexer = root || '/tools/unicode/level_l_gennorm2.crexx'
+    do mode = 0 to 1
+      dir = work || '/' || implementation || '-' || mode
+      call require rxfs..mkdir(dir) = 0, dir
+      imports = dir || ';' || bin
+      call compile dir || '/level_l_gennorm2', lexer, imports, mode, mode
+      call compile dir || '/unicode_gennorm2', root || '/tools/unicode/unicode_gennorm2.crexx', imports, mode, mode
+      call compile dir || '/probe', tests || '/gennorm2-record-probe.crexx', imports, mode, mode
+      image = link(dir || '/linked', dir || '/probe', dir || '/level_l_gennorm2', dir || '/unicode_gennorm2')
+      do vm = 1 to 2
+        output = observations(execute(vm, image, input), implementation)
+        if baseline == '' then baseline = output
+        call require baseline == output, 'Generated lexer changed owning parser observations in ' || dir
+      end
+    end
+  end
+  return
+
+/* Independent expected masks are built from the marked spans in each input.
+ * Every byte of a comment becomes a space, including bytes in UTF-8 scalars. */
+blank: procedure = .string
+  arg source = .string
+  return copies(' ', binlength(source as .binary))
+
+prepared: procedure expose work image keep nl checks
+  arg source = .string, expected = .string, unclosed = ''
+  args = .string[]
+  args[1] = image; args[2] = '-a'; args[3] = work || '/input'; args[4] = keep
+  call save args[3], source as .binary
+  status = (unclosed \== ''); vm = .int; data = ''
+  do vm = 1 to 2
+    data = run(word('rxtvm rxbvm', vm), args, status)
+    call require pos('STATUS|' || status || '|BYTE|0' || nl, data) > 0, data
+    call require pos('ORIGINAL|' || bin2x(source as .binary) || nl, data) > 0, data
+    if status = 0 then call require pos('MASK|' || bin2x(expected as .binary) || nl, data) > 0, data
+    else call require pos('unclosed ' || unclosed || ' comment', data) > 0 & pos('opening bytes [0,', data) > 0, data
+    checks = checks+1
+  end
+  return
+
+prepared_cases: procedure expose keep nl
+  first = '// (* not a block'; second = '/* (* not nested */'; third = '(*a(*b*)c*)'
+  call prepared '1 ' || first || nl || '2 ' || second || ' 3 ' || third, ,
+    '1 ' || blank(first) || nl || '2 ' || blank(second) || ' 3 ' || blank(third)
+  call prepared '## complete $$1 # line' || '0d0a'x || '2', blank('## complete $$') || '1 ' || blank('# line') || '0d0a'x || '2'
+  call prepared '/* first /* text */ rest */', blank('/* first /* text */') || ' rest */'
+  quoted = '"# // /* (* <!-- ##"'
+  call prepared quoted, quoted
+  quoted = "'a''(*b' "
+  call prepared quoted || '# after' || nl || '2', quoted || blank('# after') || nl || '2'
+  quoted = '"a""/* b" '
+  call prepared quoted || '// after', quoted || blank('// after')
+  quoted = '"broken (* should remain quoted'
+  call prepared quoted, quoted
+  angle = '<!--' || '0d0a'x || 'notes' || '0d'x || 'more' || nl || '-->'
+  mask = blank(angle)
+  if keep then mask = blank('<!--') || '0d0a'x || blank('notes') || '0d'x || blank('more') || nl || blank('-->')
+  call prepared '1' || angle || '2', '1' || mask || '2'
+  call prepared '1//at EOF', '1' || blank('//at EOF')
+  call prepared '1#at EOF', '1' || blank('#at EOF')
+  call prepared '(* nested (* still open *)', '', 'nested'
+  call prepared '/* open', '', 'block'
+  call prepared '<!--open', '', 'block'
+  call prepared '1(* café 日本 😀 *)2', '1' || blank('(* café 日本 😀 *)') || '2'
+  call prepared '1/*' || '00'x || '*/2', '1     2'
+  call prepared '1(*' || '00'x || '*)2', '1     2'
+  atom = .string[]; expected = .string[]
+  atom[1] = '1'; atom[2] = '#x' || nl; atom[3] = '//x' || '0d0a'x
+  atom[4] = '/*x*/'; atom[5] = '(*x(*y*)z*)'; atom[6] = '"/*x*/"'; atom[7] = '##x$$'
+  expected[1] = '1'; expected[2] = '  ' || nl; expected[3] = '   ' || '0d0a'x
+  expected[4] = blank(atom[4]); expected[5] = blank(atom[5]); expected[6] = atom[6]; expected[7] = blank(atom[7])
+  i = .int; j = .int
+  do i = 1 to atom[0]
+    do j = 1 to atom[0]
+      call prepared atom[i] || atom[j], expected[i] || expected[j]
+    end
+  end
+  return
+
+scan_refusal: procedure
+  arg data = .string, budget = .int
+  prefix = 'LL_RESOURCE_LIMIT: scan.work budget '
+  start = pos(prefix, data); required = ''
+  call require start > 0, data
+  do while start > 0
+    start = start+length(prefix)
+    delimiter = budget || ', required at least '
+    call require substr(data, start, length(delimiter)) == delimiter, data
+    start = start+length(delimiter)
+    stop = pos('.', data, start)
+    call require stop > start, data
+    required = substr(data, start, stop-start)
+    call require datatype(required, 'W') & required > budget, data
+    start = pos(prefix, data, stop)
+  end
+  return
+
+preparation: procedure expose work tests image keep nl checks
+  dir = work || '/preparation'
+  imports = copy_imports(dir)
+  args = .string[]; mode = .int; vm = .int; probe = ''; data = ''; tool = ''
+  do mode = 0 to 1
+    probe = dir || '/probe-' || mode
+    call compile probe, tests || '/comment-preparation-probe.crexx', imports, mode
+    image = link(dir || '/linked-' || mode, probe)
+    do keep = 0 to 1
+      call prepared_cases
+    end
+    do vm = 1 to 2
+      tool = word('rxtvm rxbvm', vm)
+      call arraydrop args
+      args[1] = image; args[2] = '-a'; args[3] = dir || '/tiny'; args[4] = '0'; args[5] = '2'
+      call save args[3], '1(* many bytes *)2' as .binary
+      call scan_refusal run(tool, args, 2), 2
+      call arraydrop args
+      args[1] = image; args[2] = '-a'; args[3] = dir || '/tiny'
+      call save args[3], x2bin('31282AFF2A2932')
+      data = run(tool, args, 1)
+      call require pos('LL_UTF8:', data) > 0 & pos('unclosed', data) = 0, data
+      args[4] = '0'; args[5] = '10000000'; args[6] = 'bytes'
+      data = run(tool, args)
+      call require pos('MASK|31202020202032' || nl, data) > 0, data
+      checks = checks+3
+    end
+  end
+  return
+
+settings_spec: procedure = .string expose base nl
+  arg backend = .string, policy = .string, custom = 0
+  if custom then policy = changestr(nl, policy, ' outside quoted.text' || nl)
+  spec = changestr('scan: lexer', base, policy || 'scan: lexer')
+  if backend == 'packrat' then backend = backend || ' semantics ordered'
+  spec = changestr('parser start settings', spec, 'parser start settings backend ' || backend)
+  spec = spec || nl || 'read.errors: recovery rule settings sync separator' || nl
+  if custom then do
+    first = pos('  string.lex: rule =', spec)
+    last = pos(nl, spec, first)
+    call require first > 0 & last > first, 'Missing string rule'
+    spec = left(spec, first-1) || '  any.character: charset = scalar' || nl || ,
+      '  escaped.body: charset = scalar except (''"'' | U+005C | U+000A | U+000D)' || nl || ,
+      '  quoted.text: pattern = ''"'' (escaped.body | U+005C any.character)* ''"''' || nl || ,
+      '  string.lex: rule = quoted.text then emit string' || substr(spec, last)
+  end
+  return spec
+
+refuse_policy: procedure expose nl work checks
+  arg policy = .string, expected = .string, pattern = ''
+  spec = settings_spec('lr1', policy || nl)
+  if pattern \== '' then spec = changestr('scan: lexer', spec, 'scan: lexer' || nl || '  quoted.text: pattern = ' || pattern)
+  args = .string[]
+  args[1] = work || '/refused.levell'; args[2] = '--rxas'
+  call save args[1], spec as .binary
+  data = run('rxlang', args, 1)
+  call require pos('.globals=', data) = 0 & pos('namespace levell_settings', data) = 0, data
+  call required_text data, expected
+  checks = checks+1
+  return
+
+required_text: procedure
+  arg data = .string, expected = .string
+  if expected == '' then return
+  start = 1; stop = .int; marker = ''
+  do while start <= length(expected)
+    stop = pos('~', expected || '~', start)
+    marker = substr(expected, start, stop-start)
+    call require pos(marker, data) > 0, 'Missing ' || marker || ' ' || data
+    start = stop+1
+  end
+  return
+
+admission: procedure expose policy
+  call refuse_policy policy || "again: comments nested '#' '!'", 'duplicate opener~hash.notes~line ~byte '
+  call refuse_policy "bad: comments line ''", 'LL_COMMENT_CONTRACT~nonempty'
+  call refuse_policy "bad: comments nested '!!' '!!'", 'LL_COMMENT_CONTRACT~distinct'
+  call refuse_policy "bad: comments line '#' '!'", 'LL_COMMENT_CONTRACT'
+  call refuse_policy "bad: comments recursive '/*' '*/'", 'LL_COMMENT_CONTRACT~line, block or nested'
+  block = "bad: comments block '/*' '*/' "
+  call refuse_policy block || 'outside missing', 'unknown outside pattern'
+  call refuse_policy block || 'outside identifier', 'named lexical pattern'
+  call refuse_policy block || 'newlines hide', 'LL_COMMENT_CONTRACT~keep'
+  call refuse_policy block || 'newlines keep newlines keep', 'duplicate comment qualifier'
+  call refuse_policy "bad: comments nested '/*' '*/' mixed styles", 'unsupported comment qualifier'
+  call refuse_policy 'bad: comments line ''"''', 'LL_COMMENT_CONTRACT~overlaps default quote'
+  shield = block || 'outside quoted.text'
+  call refuse_policy shield, 'LL_NULLABLE_TOKEN', "''"
+  call refuse_policy shield, 'LL_LEX_RECURSION', 'quoted.text'
+  call refuse_policy shield, 'LL_COMMENT_CONTRACT~overlaps opener', "'/'"
+  return
+
+settings_image: procedure expose tests work image
+  arg label = .string, spec = .string, source = .int
+  dir = work || '/' || label
+  imports = copy_imports(dir)
+  args = .string[]; args[1] = dir || '/input.levell'
+  call save args[1], spec as .binary
+  if source = 0 then args[2] = '--rxas'
+  text = run('rxlang', args)
+  target = dir || '/levell_settings'
+  if source then do
+    call save target || '.crexx', text as .binary
+    call compile target, target || '.crexx', imports
+  end
+  else do
+    call save target || '.rxas', text as .binary
+    call assemble target
+  end
+  call require qa_common..copy_file_excl(target || '.rxbin', imports || '/levell_settings.rxbin') = 0, imports
+  call compile dir || '/probe', tests || '/comment-language-probe.crexx', imports
+  image = link(dir || '/linked', dir || '/probe', target)
+  return
+
+/* Every returned token must still identify its original byte spelling. */
+spans: procedure
+  arg data = .string, source = .binary
+  lines = .string[]
+  call qa_common..split_lines data, lines
+  i = .int; a = .int; b = .int; c = .int; first = .int; last = .int; line = ''; observed = ''
+  do i = 1 to lines[0]
+    line = lines[i]
+    if left(line, 6) \== 'TOKEN|' then iterate
+    a = pos('|', line, 7); b = pos('|', line, a+1); c = pos('|', line, b+1)
+    call require a > 6 & b > a+1 & c > b+1, line
+    first = substr(line, a+1, b-a-1); last = substr(line, b+1, c-b-1)
+    call require first >= 0 & last >= first & last <= binlength(source), line
+    observed = substr(line, c+1)
+    call require bin2x(binsubstr(source, first+1, last-first)) == observed, line
+  end
+  return
+
+comment_case: procedure expose work image checks nl
+  arg text = .string, status = 0, required = '', custom = -1, action = '', budget = 0, forbidden = ''
+  args = .string[]
+  args[1] = image; args[2] = '-a'; args[3] = work || '/source'
+  call save args[3], text as .binary
+  if action \== '' then args[4] = action
+  if budget > 0 then args[5] = budget
+  vm = .int; data = ''
+  do vm = 1 to 2
+    data = run(word('rxtvm rxbvm', vm), args, status)
+    call required_text data, required
+    if forbidden \== '' then call require pos(forbidden, data) = 0, data
+    if budget > 0 then do
+      call scan_refusal data, budget
+      call require pos('LL_COMMENT: unclosed', data) = 0 & pos('value.error', data) = 0, data
+    end
+    if custom >= 0 then do
+      call require pos('STATUS|' || status || '|', data) > 0 & pos('COMMENTS|6|SHIELDED|' || (6*custom) || nl, data) > 0, data
+      call require pos('POLICY|angle.notes|KEEP|1' || nl, data) > 0, data
+      if status = 0 then do
+        call require pos('TREE_VALID|1', data) > 0, data
+        call spans data, text as .binary
+      end
+    end
+    checks = checks+1
+  end
+  return
+
+settings_cases: procedure expose nl
+  arg custom = .int
+  next = nl || 'next=2'
+  call comment_case 'port=1 // (* not opened' || next, 0, '', custom
+  call comment_case 'port=1 /* /* ordinary body */' || next, 0, '', custom
+  call comment_case 'port=1 (*outer(*inner*)tail*)' || next, 0, '', custom
+  call comment_case 'port="# // /* (* <!-- ##"' || next, 0, '', custom
+  if custom then call comment_case 'port="a\" (* still quoted"' || next, 0, '', custom
+  else call comment_case 'port="a""(*b"' || next, 0, '', custom
+  call comment_case '## note $$port=1' || next, 0, '', custom
+  call comment_case 'port=1<!-- notes' || '0d0a'x || '-->next=2', 0, '', custom
+  call comment_case 'port=1/* notes' || nl || '*/next=2', 1, '', custom, '', 0, 'value.error'
+  call comment_case 'port=1#EOF', 0, '', custom
+  call comment_case 'café=1(* café 日本 😀 *)' || next, 0, '', custom
+  call comment_case 'port=1/*' || '00'x || '*/' || next, 0, '', custom
+  call comment_case 'port=1/* (* */' || next, 0, '', custom
+  call comment_case 'port=1' || next || ' /*oops', 1, 'unclosed block comment c.notes~line 2, column 8 (byte 14)', custom
+  call comment_case 'port=1' || next || ' (*oops', 1, 'unclosed nested comment rexx.notes~line 2, column 8 (byte 14)', custom
+  call comment_case 'port=1#ignored' || '0d0a'x || 'next=many', 1, "found 'many'~line 2, column 6 (byte 21)", custom
+  call comment_case 'first=many // fake;name=4' || nl || 'second=(*x*)' || nl || 'third=3', 1, ,
+    'ERRORS|2~ASSIGNMENT|third~DIAGNOSTIC|6|', -1, 'recover'
+  call comment_case 'first=1' || nl || 'second=(* never closes', 4, 'unclosed nested comment rexx.notes~DIAGNOSTIC|15|', -1, 'recover'
+  call comment_case 'port=1(* many bytes *)', 2, '', -1, 'strict', 2
+  return
+
+comment_backends: procedure expose root policy nl
+  i = .int; custom = .int; route = .int; backend = ''; spec = ''
+  do i = 1 to 4
+    backend = word('ll1 lr1 packrat earley', i)
+    do custom = 0 to 1
+      spec = settings_spec(backend, policy, custom)
+      do route = 0 to 1
+        call settings_image backend || '-' || custom || '-' || route, spec, route
+        call settings_cases custom
+      end
+    end
+  end
+  dir = root || '/langtools/examples/'
+  pratt = qa_common..read_text_file(dir || 'calculator/calculator.rxl')
+  pratt = changestr('namespace levell_calculator', pratt, 'namespace levell_settings')
+  pratt = changestr("notes: comments nested '(*' '*)'", pratt, policy)
+  regional = qa_common..read_text_file(dir || 'settings/05-composite.levell')
+  regional = changestr('scan: lexer', regional, policy || 'scan: lexer')
+  do route = 0 to 1
+    call settings_image 'pratt-' || route, pratt, route
+    call comment_case '2 // (* ignored' || nl || '+3*4', 0, 'TREE_VALID|1'
+    call comment_case '2(*outer(*inner*)tail*)+3', 0, 'TREE_VALID|1'
+    call comment_case '2/* /* body */+3', 0, 'TREE_VALID|1'
+    call comment_case '2/* masked */+*3', 1, "unexpected '*'~byte 14"
+    call comment_case '2 (* never closed', 1, 'unclosed nested comment rexx.notes~byte 2'
+    call settings_image 'regional-' || route, regional, route
+    call comment_case 'port=[2/* ] is ignored */+3*4]', 0, 'TREE_VALID|1'
+    call comment_case 'port=[2 // ] is ignored' || nl || '+3*4]', 1, 'embedded expression opened at byte 5~byte 23~\x0A'
+    call comment_case 'port=[2(* inner [ ] *)+3]', 0, 'TREE_VALID|1'
+    call comment_case 'port=[2/* body */+*3]', 1, "unexpected '*'~embedded expression opened at byte 5~byte 18"
+    call comment_case 'port=[2 (* never closed', 1, 'unclosed nested comment rexx.notes~byte 8'
+  end
+  spec = settings_spec('lr1', "notes: comments nested '(*' '*)' outside slow" || nl)
+  spec = changestr('scan: lexer', spec, 'scan: lexer' || nl || "  slow: pattern = 'a'* 'b'")
+  call settings_image 'bounded', spec, 0
+  call comment_case copies('a', 1000), 2, '', -1, 'strict', 100
+  return
+
+comments: procedure expose root checks base policy nl
+  arg part = .string
+  base = qa_common..read_text_file(root || '/langtools/examples/settings/03-unicode.levell')
+  policy = "hash.notes: comments line '#'" || nl || "slash.notes: comments line '//'" || nl || ,
+    "c.notes: comments block '/*' '*/'" || nl || "rexx.notes: comments nested '(*' '*)'" || nl || ,
+    "angle.notes: comments block '<!--' '-->' newlines keep" || nl || "long.hash: comments nested '##' '$$'" || nl
+  if part == 'preparation' | part == 'all' then call preparation
+  if part == 'backends' | part == 'all' then call comment_backends
+  if part == 'admission' | part == 'all' then call admission
+  return
+
+main: procedure = .int expose root tests bin work compiler suffix build nl image keep checks base policy
+  arg argv = .string[]
+  if argv[0] <> 3 & argv[0] <> 5 then return 2
+  root = getenv('CREXX_REPO_ROOT'); tests = root || '/langtools/tests'
+  bin = qa_common..physical_dir_path(argv[2]); compiler = 'rxc'; suffix = ''
+  if rxfs..windows() = 1 then suffix = '.exe'
+  build = bin; nl = '0a'x; image = ''; keep = 0; checks = 0; part = 'all'; base = ''; policy = ''
+  if argv[1] == 'comments' then do
+    if argv[0] = 5 then do
+      if argv[4] \== '--part' then return 2
+      part = argv[5]
+      if part \== 'preparation' & part \== 'admission' & part \== 'backends' & part \== 'all' then return 2
+    end
+    bin = bin || '/bin'
+  end
+  else if argv[1] \== 'gennorm2' then do
+    if (argv[1] \== 'contracts' & argv[1] \== 'lexer') | argv[0] <> 3 then return 2
+    bin = bin || '/bin'
+  end
+  else if argv[0] = 5 then do
+    if argv[4] \== '--compiler' then return 2
+    compiler = argv[5]
+    if compiler \== 'rxc' & compiler \== 'rxc-b' then return 2
+  end
+  work = ''; err = ''; result = 1
+  if qa_workspace..create_workspace('', work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  do
+    if argv[1] == 'contracts' then call contracts
+    else if argv[1] == 'lexer' then call checked_lexer 'lexer'
+    else if argv[1] == 'comments' then call checked_lexer part
+    else call gennorm2
+    result = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  if result <> 0 then return result
+  if argv[1] == 'contracts' then say 'contract_assertions=19; cells=4; failures=0'
+  else if argv[1] == 'lexer' then say 'lexer_cases=48; failures=0'
+  else if argv[1] == 'comments' then say 'comment_checks=' || checks || '; failures=0'
+  else say 'gennorm2_compat_cases=20; cells=8; failures=0'
+  return 0

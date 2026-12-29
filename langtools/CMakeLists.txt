@@ -1,4 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
+if(CREXX_DISTRIBUTION_ROOT)
+  include("${CMAKE_SOURCE_DIR}/cmake/CrexxDistributionTools.cmake")
+  return()
+endif()
 set(CREXX_LEVEL_L_LEXER_WORKERS "0" CACHE STRING
   "Level L lexer shards: 0 serial, or 1/2/4/8 real local task workers")
 set_property(CACHE CREXX_LEVEL_L_LEXER_WORKERS PROPERTY STRINGS 0 1 2 4 8)
@@ -185,18 +189,21 @@ endif()
 if(UNIX AND NOT CREXX_LEVEL_L_STANDALONE)
   find_program(_ll_make NAMES gmake make)
   if(_ll_make)
-    crexx_developer_test_runtime()
+
     add_custom_target(rxlang_bootstrap_order_measure
-      COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-bootstrap-build.cjs"
-        --source "${CMAKE_SOURCE_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/order-measure"
+      COMMAND ${qa_check_bootstrap_build}
+        --source "${CMAKE_SOURCE_DIR}" --bin "${CMAKE_BINARY_DIR}/bin" --vm $<TARGET_FILE:rxbvm>
+        --driver "${CREXX_QA_DRIVERS}/check_bootstrap_build/check_bootstrap_build.rxbin"
+        --common "${CREXX_QA_DRIVERS}/qa_common/qa_common.rxbin"
         --cmake "${CMAKE_COMMAND}" --make "${_ll_make}"
-      VERBATIM)
+      DEPENDS qa-driver-check_bootstrap_build VERBATIM)
     # Expanded stamp/order fixture: isolated Debug 32s. Source-only sanitizer
     # scheduling follows AGENTS.md. Tool stand-ins check ordering separately
     # from real-tool byte identity and execution.
-    add_test(NAME rxlang_bootstrap_build_order
-      COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-bootstrap-build.cjs"
-        --source "${CMAKE_SOURCE_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/order-check"
+    crexx_add_driver_test(rxlang_bootstrap_build_order check_bootstrap_build
+        --source "${CMAKE_SOURCE_DIR}" --bin "${CMAKE_BINARY_DIR}/bin" --vm $<TARGET_FILE:rxbvm>
+        --driver "${CREXX_QA_DRIVERS}/check_bootstrap_build/check_bootstrap_build.rxbin"
+        --common "${CREXX_QA_DRIVERS}/qa_common/qa_common.rxbin"
         --cmake "${CMAKE_COMMAND}" --make "${_ll_make}")
     set_tests_properties(rxlang_bootstrap_build_order PROPERTIES
       PASS_REGULAR_EXPRESSION "LEVEL_L_BUILD_ORDER[|]PASS"
@@ -219,12 +226,13 @@ if(NOT CREXX_LEVEL_L_STANDALONE)
       "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
       "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin"
       "${CMAKE_BINARY_DIR}/langtools/common/llbinmeta.rxbin"
+      "${CMAKE_BINARY_DIR}/langtools/common/llcoredecl.rxbin"
       "${CMAKE_BINARY_DIR}/langtools/compilers/common/opt/lltypedimports.rxbin")
     crexx_add_import_root(lltypedimports_projection_imports
       DIRECTORY "${_ll_contract_dir}/imports"
       OUTPUT_VARIABLE _ll_contract_staged
       FILES ${_ll_contract_inputs}
-      DEPENDS library rxfnsl rxfnsl_rxas llbinmeta llcomp_common_lltypedimports_opt
+      DEPENDS library rxfnsl rxfnsl_rxas llbinmeta llcoredecl llcomp_common_lltypedimports_opt
         ${_ll_contract_inputs})
     set(_ll_contract_test "${_ll_contract_dir}/projection")
     crexx_add_fixture_command(OUTPUT "${_ll_contract_test}-linked.rxbin"
@@ -241,7 +249,7 @@ if(NOT CREXX_LEVEL_L_STANDALONE)
     add_dependencies(lltypedimports_test fs _rxpa_objects)
     add_test(NAME lltypedimports_projection
       COMMAND $<TARGET_FILE:rxbvm> --no-autoload "${_ll_contract_test}-linked.rxbin"
-        -a $<TARGET_FILE:fs> $<TARGET_FILE:_rxpa_objects>)
+        -a $<TARGET_FILE:fs> $<TARGET_FILE:_rxpa_objects> "${_ll_contract_dir}")
     set_tests_properties(lltypedimports_projection PROPERTIES
       PASS_REGULAR_EXPRESSION "CONTRACT_PROJECT[|]checks=[0-9]+[|]failures=0"
       FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:"

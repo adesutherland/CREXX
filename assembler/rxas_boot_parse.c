@@ -188,6 +188,10 @@ static int parse_metadata(Assembler_Context *context, enum rxas_boot_section sec
         rxasmeimpl(context, symbol, option);
         return 1;
     }
+    if (kind(next) == KW_EXTENDS && last(next) && section != RXAS_DECLARATION) {
+        rxasmeextd(context, symbol, option);
+        return 1;
+    }
     if ((kind(next) == HEX || kind(next) == STRING) && last(next)) {
         rxasmeil(context, symbol, option, next);
         return 1;

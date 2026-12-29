@@ -6,7 +6,7 @@
  * identity, SHA-256 hash, path-traversal, collision, and Unicode path controls.
  */
 options levelb
-namespace package_acceptance expose run_package_acceptance
+namespace package_acceptance expose run_package_acceptance changed_engine_manifest
 import rxfnsb
 import rxjson
 import rxfs
@@ -122,6 +122,12 @@ serialize_manifest_node: procedure = .string
     return out || '}'
   end
   return 'null'
+
+/* The fingerprint and installed-project probes each need an independently
+ * named metadata revision without altering the runtime files. */
+changed_engine_manifest: procedure = .string
+  arg doc = .rxjson..jsondocument, suffix = .string
+  return serialize_manifest_node(doc, doc.root(), 'engine', qa_plan..json_quote_ecma(doc.get('engine') || suffix), '', '')
 
 invoke_helper_case: procedure = .int
   arg helper_abs = .string, manifest_p = .string, consumer_p = .string, payload_json = .string, ,
@@ -247,8 +253,6 @@ run_package_acceptance: procedure = .int
   consumer_p = qa_common..join_path(qa_common..join_path(root, 'consumer space Ω'), 'program')
   consumer_dir = qa_common..dir_name(consumer_p)
   canon_orig = serialize_manifest_node(doc, doc.root(), '', '', '', '')
-  eng_orig = ''
-  ignored = doc.node_string(doc.find('engine'), eng_orig)
 
   first_fp = ''; second_fp = ''; dummy_fp = ''
   if invoke_helper_case(helper_abs, manifest_p, consumer_p, canon_orig, 1, 1, first_fp, err_msg) <> 0 then do
@@ -260,7 +264,7 @@ run_package_acceptance: procedure = .int
     err_msg = 'fingerprint mutated destination'
     return 1
   end
-  changed_eng_json = serialize_manifest_node(doc, doc.root(), 'engine', qa_plan..json_quote_ecma(eng_orig || '-changed'), '', '')
+  changed_eng_json = changed_engine_manifest(doc, '-changed')
   if invoke_helper_case(helper_abs, manifest_p, consumer_p, changed_eng_json, 1, 1, second_fp, err_msg) <> 0 then do
     ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
     return 1

@@ -1,0 +1,188 @@
+/* Compare Level L RXAS and source image bytes. Retain the original
+ * RXAS SOURCE RECEIPT arguments. Results are reported on stdout. */
+options levelb
+import rxfnsb
+import qa_common
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+number: procedure = .int
+  arg token = .string
+  call require token \== '' & verify(token, '0123456789') = 0, 'Expected unsigned decimal ' || token
+  return token as .int
+
+register_number: procedure = .int
+  arg reg = .string
+  call require left(reg, 1) == 'r', 'Expected register ' || reg
+  return number(substr(reg, 2))
+
+decode: procedure = .binary
+  arg hex = .string
+  call require length(hex) > 0 & length(hex) <mod> 2 = 0 & verify(hex, '0123456789abcdefABCDEF') = 0, 'Invalid hex image'
+  return x2bin(hex)
+
+/* The compiled entry supplies its single image formal. The prepared
+ * entry reserves the entire optional window even for omitted arguments. */
+wrapper_image: procedure = .binary
+  arg text = .string, target = .string
+  lines = .string[]; ops = .string[]
+  call qa_common..split_lines text, lines
+  frame = -1; i = .int; line = ''; entry = ''
+  do i = 1 to lines[0]
+    line = lines[i]
+    if frame < 0 then do
+      if pos('language() .locals=', line) <> 1 then iterate
+      call require pos('.expose=', word(line, 3)) = 1 & length(word(line, 3)) > 8, 'Missing public language entry'
+      frame = number(substr(word(line, 2), 9))
+      iterate
+    end
+    if pos(' .expose=', line) > 0 & pos('()', line) > 0 then leave
+    if words(line) = 0 | left(word(line, 1), 1) == '.' then iterate
+    call arrayappend ops, space(changestr(',', line, ' '))
+  end
+  count = 1; magic = 'LFP1'
+  if target == 'prepared' then do
+    count = 3; magic = 'LDP1'
+  end
+  call require frame > 0 & ops[0] = count + 4, target || ' wrapper instructions'
+  entry = ops[count+3]
+  call require words(entry) = 4 & word(entry, 1) == 'call', 'Expected wrapper call'
+  call require strip(word(entry, 3), 'L', '§') == 'lllanguage.' || target || '()', 'Unexpected call target'
+  result = word(entry, 2); reg = word(entry, 4)
+  first = register_number(reg) + 1
+  call require register_number(result) < frame & first + count <= frame, 'Wrapper registers exceed frame'
+  call require words(ops[1]) = 3 & word(ops[1], 1) == 'load' & word(ops[1], 2) == 'r' || first, 'Image register'
+  literal = word(ops[1], 3)
+  call require left(literal, 2) == '0x', 'Image operand'
+  call require ops[2] == 'setflags r' || first || ' 256', 'Image presence'
+  if count = 3 then do
+    call require ops[3] == 'setflags r' || (first+1) || ' 512', 'Policy presence'
+    call require ops[4] == 'setflags r' || (first+2) || ' 0', 'Byte presence'
+  end
+  call require ops[count+2] == 'load ' || reg || ' ' || count, 'Physical argument count'
+  call require ops[count+4] == 'ret ' || result, 'Owned return'
+  image = decode(substr(literal, 3))
+  call require binsubstr(image, 1, 4) == magic as .binary, 'Image magic'
+  return image
+
+reject: procedure
+  arg target = .string, valid = .string, old = .string, replacement = .string
+  rejected = 0
+  do
+    call wrapper_image changestr(old, valid, replacement), target
+  on signal error
+    rejected = 1
+  end
+  call require rejected, target || ' accepted incorrect ' || old
+  return
+
+/* Handwritten controls are independent of either emitter. */
+controls: procedure
+  text = 'language() .locals=8 .expose=control.language|  load r7,0x4c465031|  setflags r7,256|' || ,
+    '  load r6,1|  call r4,§lllanguage.compiled(),r6|  ret r4|'
+  valid = changestr('|', text, '0a'x)
+  call require wrapper_image(valid, 'compiled') == 'LFP1' as .binary, 'Compiled control'
+  call reject 'compiled', valid, '.locals=8', '.locals=7'
+  call reject 'compiled', valid, 'load r6,1', 'load r6,3'
+  call reject 'compiled', valid, 'setflags r7,256', 'setflags r7,0'
+  call reject 'compiled', valid, 'load r7,0x', 'load r5,0x'
+  call reject 'compiled', valid, 'lllanguage.compiled()', 'lllanguage.prepared()'
+  call reject 'compiled', valid, 'ret r4', 'ret r3'
+  text = 'language() .locals=10 .expose=control.language|  load r7,0x4c445031|  setflags r7,256|' || ,
+    '  setflags r8,512|  setflags r9,0|  load r6,3|  call r4,§lllanguage.prepared(),r6|  ret r4|'
+  valid = changestr('|', text, '0a'x)
+  call require wrapper_image(valid, 'prepared') == 'LDP1' as .binary, 'Prepared control'
+  call reject 'prepared', valid, '.locals=10', '.locals=9'
+  call reject 'prepared', valid, 'load r6,3', 'load r6,1'
+  call reject 'prepared', valid, 'setflags r8,512', 'setflags r8,256'
+  call reject 'prepared', valid, 'setflags r9,0', 'setflags r9,256'
+  call reject 'prepared', valid, '  setflags r8,512' || '0a'x, ''
+  call reject 'prepared', valid, 'lllanguage.prepared()', 'foreign.prepared()'
+  return
+
+single_image: procedure = .int
+  arg assembly = .string, source = .string, target = .string
+  image = wrapper_image(assembly, target)
+  lines = .string[]
+  call qa_common..split_lines source, lines
+  i = .int; name = ''; literal = ''; line = ''
+  do i = 1 to lines[0]
+    line = lines[i]
+    if pos('  constant ', line) <> 1 | right(line, 13) \== "'x as .binary" then iterate
+    name = word(line, 2)
+    call require verify(name, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_') = 0, 'Image constant name'
+    start = '  constant ' || name || " = '"
+    call require pos(start, line) = 1, 'Image constant declaration'
+    literal = substr(line, length(start)+1, length(line)-length(start)-13)
+    leave
+  end
+  call require name \== '' & decode(literal) == image, 'Source and RXAS image mismatch'
+  call require qa_common..array_contains(lines, '  return lllanguage..' || target || '(' || name || ')'), 'Source entry'
+  call require binlength(image) >= 20, 'Short image'
+  call require <at..u32>(4) image = 1 & <at..u32>(8) image = binlength(image), 'Image version or length'
+  profile = <at..u32>(12) image
+  call require profile = 0 | profile = 1, 'Image profile'
+  return profile + 1
+
+/* Older emitters split lexer and parser tables into hexadecimal chunks. */
+legacy_table: procedure
+  arg assembly = .string, source = .string, name = .string, magic = .int
+  lines = .string[]; table = .binary; wordbytes = .binary
+  call qa_common..split_lines assembly, lines
+  i = .int; line = ''; at = 0; hex = ''
+  do i = 1 to lines[0]
+    line = strip(lines[i])
+    if pos('load r', line) <> 1 then iterate
+    at = pos(',0x', line)
+    if at = 0 then iterate
+    hex = substr(line, at+3)
+    if length(hex) < 24 then iterate
+    wordbytes = decode(hex)
+    if <at..u32>(0) wordbytes <> magic then iterate
+    call require binlength(table) = 0, 'Duplicate ' || name
+    table = wordbytes
+  end
+  call require binlength(table) > 0, 'Missing ' || name
+  call qa_common..split_lines source, lines
+  active = 0; raw = .binary; pattern = "chunk = '"
+  do i = 1 to lines[0]
+    line = lines[i]
+    if line == name || ': procedure = .binary' then active = 1
+    if active = 0 then iterate
+    if pos('  return result', line) = 1 then leave
+    at = pos(pattern, line)
+    if at = 0 then iterate
+    at = at + length(pattern)
+    stop = pos("'x as .binary", line, at)
+    call require stop > at, 'Invalid ' || name || ' chunk'
+    raw = raw || decode(space(substr(line, at, stop-at), 0))
+  end
+  call require raw == table, 'Mismatched ' || name
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 3 then return 2
+  pairs = 2
+  do
+    call controls
+    assembly = changestr('0d0a'x, qa_common..read_text_file(argv[1]), '0a'x)
+    source = changestr('0d0a'x, qa_common..read_text_file(argv[2]), '0a'x)
+    select
+      when pos('lllanguage.compiled(),r', assembly) > 0 then pairs = single_image(assembly, source, 'compiled')
+      when pos('lllanguage.prepared(),r', assembly) > 0 then pairs = single_image(assembly, source, 'prepared')
+      otherwise do
+        call legacy_table assembly, source, 'lexerdata', 1279542833
+        call legacy_table assembly, source, 'parserdata', 1279414833
+        call require pos('|root=', assembly) > 0 & pos('|root=', source) > 0, 'Missing root metadata'
+      end
+    end
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+    return 1
+  end
+  say 'emission_image_pairs=' || pairs || '; byte_identical=true'
+  return 0

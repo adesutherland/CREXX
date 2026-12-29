@@ -34,11 +34,20 @@ static void raw_push(RxcRawVec *v, int sym, size_t first, size_t last) {
     v->len++;
 }
 
+static inline int rxc_is_ascii_id_start(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           c == '_' || c == '!' || c == '#' || c == '$' || c == '@';
+}
+
+static inline int rxc_is_ascii_id_cont(unsigned char c) {
+    return rxc_is_ascii_id_start(c) || rxc_is_digit(c) || c == '?';
+}
+
 static size_t match_name(const unsigned char *s, size_t len, size_t at) {
     size_t p = at;
-    if (p >= len || !rxc_is_id_start(s[p])) return 0;
+    if (p >= len || !rxc_is_ascii_id_start(s[p])) return 0;
     p++;
-    while (p < len && rxc_is_id_cont(s[p])) p++;
+    while (p < len && rxc_is_ascii_id_cont(s[p])) p++;
     return p - at;
 }
 
@@ -571,6 +580,8 @@ int rxc_boot_scan(RxcUnit *u) {
             if (best_len < 3u && at + 3u <= len) {
                 if (memcmp(s + at, "...", 3u) == 0 ||
                     memcmp(s + at, "\\==", 3u) == 0 ||
+                    memcmp(s + at, "\\<<", 3u) == 0 ||
+                    memcmp(s + at, "\\>>", 3u) == 0 ||
                     memcmp(s + at, "<<=", 3u) == 0 ||
                     memcmp(s + at, ">>=", 3u) == 0) {
                     best_len = 3u;

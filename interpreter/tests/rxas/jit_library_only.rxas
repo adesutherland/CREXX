@@ -1,0 +1,8 @@
+.globals=0
+boot() .locals=1 .expose=fixture.boot
+    .meta "fixture.boot"="b" ".void" boot() ""
+    .meta "fixture.boot"=".initializer" ".void" boot() ""
+    ret
+helper() .locals=1 .expose=fixture.helper
+    say "unexpected helper entry"
+    ret 0

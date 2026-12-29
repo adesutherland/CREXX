@@ -1,0 +1,12 @@
+.globals=0
+init_loop_sum() .locals=4 .expose=init.loop_sum
+    .meta "init.loop_sum"="b" ".int" init_loop_sum() "n=.int"
+    load r1, 0
+    load r2, 1
+il_top:
+    bgt il_done, r2, a1
+    iadd r1, r1, r2
+    inc r2
+    br il_top
+il_done:
+    ret r1

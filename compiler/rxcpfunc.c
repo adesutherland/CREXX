@@ -78,6 +78,7 @@
 #include "rxpa.h"
 #include "../interpreter/rxvmparse_bindings.h"
 #include "../interpreter/rxvminvoke.h"
+#include "../interpreter/rxvmroots.h"
 #include "rxcp_val.h"
 #include "rxcp_util.h"
 #ifndef NUTF8
@@ -3247,6 +3248,16 @@ static void import_core_invocation(Context *context) {
     }
 }
 
+static void import_core_roots(Context *context) {
+    size_t i;
+    for (i = 0; i < rxvm_roots_binding_count; ++i) {
+        const rxvm_core_func_binding *binding = &rxvm_roots_bindings[i];
+        (void)rximpf_provider_f(context, "statically-linked", (char *)binding->symbol,
+            "b", (char *)binding->type, (char *)binding->args, 0, 0, 0,
+            binding->provider_id);
+    }
+}
+
 /* Load the next importable file */
 /* return 1 if a file was loaded, or 0 if no more files are available */
 static int load_another_file(Context *context) {
@@ -3260,6 +3271,7 @@ static int load_another_file(Context *context) {
         master_context->core_parse_metadata_loaded = 1;
         import_core_parse_cursor(context);
         import_core_invocation(context);
+        import_core_roots(context);
         return 1;
     }
 

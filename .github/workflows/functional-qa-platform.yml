@@ -1,0 +1,114 @@
+name: Functional QA on one platform
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        type: string
+        required: true
+      os:
+        type: string
+        required: true
+      cmake:
+        type: string
+      tier:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: >-
+      ${{ inputs.tier == 'comprehensive' && 'Prepare all functional tests' ||
+          inputs.tier == 'nightly' && 'Standard functional tests' ||
+          inputs.tier == 'packages' && 'Installed package checks' || inputs.tier }}
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/packages
+      - uses: ./.github/actions/load-sdk
+        with:
+          platform: ${{ inputs.platform }}
+      - name: Run the installed tool checks and the same Mac ARM examples on each platform
+        run: |
+          cmake -S cmake/tests/platform-tools -B checks -G Ninja -DROOT="$PWD/sdk" -DCHECK_EXAMPLES=ON
+          ctest --test-dir checks --output-on-failure --no-tests=error
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: inputs.platform == 'windows-msvc' && inputs.tier && inputs.tier != 'packages'
+        with:
+          arch: x64
+          toolset: '14.44'
+      - name: Run the selected source suite on request
+        if: inputs.tier && inputs.tier != 'packages' && inputs.tier != 'comprehensive'
+        env:
+          TIER: ${{ inputs.tier }}
+        run: |
+          cmake -S . -B qa -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ inputs.cmake }}
+          cmake --build qa --target "qa-$TIER"
+      - name: Prepare all functional tests with native optimisation and assertions
+        if: inputs.tier == 'comprehensive'
+        env:
+          DEBUG_FLAGS: ${{ inputs.platform == 'windows-msvc' && '-Zi -O2' || '-g -O2' }}
+        run: |
+          cmake -S . -B qa -G Ninja -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_C_FLAGS_DEBUG=$DEBUG_FLAGS" "-DCMAKE_CXX_FLAGS_DEBUG=$DEBUG_FLAGS" -DBUILD_TESTING=ON -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ inputs.cmake }}
+          cmake --build qa --target qa-prep-comprehensive
+          cmake -E tar cf qa.tar qa
+      - uses: actions/upload-artifact@v4
+        if: inputs.tier == 'comprehensive'
+        with:
+          name: qa-${{ inputs.platform }}
+          path: qa.tar
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+          overwrite: true
+
+  functional:
+    name: ${{ matrix.suite }}
+    if: inputs.tier == 'comprehensive'
+    needs: verify
+    runs-on: ${{ inputs.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The standard selection exceeds one hosted job on Intel Mac.
+        suite: >-
+          ${{ fromJSON(inputs.platform == 'macos-x86_64' &&
+              '["Compiler tests","Other standard tests","Additional compiler and runtime modes"]' ||
+              '["Standard functional tests","Additional compiler and runtime modes"]') }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: inputs.platform == 'windows-msvc'
+        with:
+          arch: x64
+          toolset: '14.44'
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa-${{ inputs.platform }}
+      # CTest stores absolute paths. Restore the tree at the original location
+      # on the same runner image and keep executables and symlinks intact.
+      - run: cmake -E tar xf qa.tar
+      - name: Run standard functional tests
+        if: matrix.suite == 'Standard functional tests'
+        run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^(essential|smoke|comprehensive)$' -LE '^extended-qa$'
+      - name: Run standard compiler tests
+        if: matrix.suite == 'Compiler tests'
+        run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^(essential|smoke|comprehensive)$' -L '^compiler$' -LE '^extended-qa$'
+      - name: Run the remaining standard tests
+        if: matrix.suite == 'Other standard tests'
+        run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^(essential|smoke|comprehensive)$' -LE '^(compiler|extended-qa)$'
+      - name: Run additional compiler and runtime modes
+        if: matrix.suite == 'Additional compiler and runtime modes'
+        run: ctest --test-dir qa --parallel 5 --no-tests=error --output-on-failure -L '^extended-qa$'

@@ -389,7 +389,7 @@ pool_valid_payload: procedure = .int
   constant VALUE_KINDS = 15
   constant PROC = 16
   constant EXPOSE_KINDS = 96
-  constant META_KINDS = 8388480
+  constant META_KINDS = 16777088
   n = .int; common = .int; expected_size = .int; i = .int; field = .int; id = .int
   n = <blen>(bytes)
   select
@@ -426,7 +426,7 @@ pool_valid_payload: procedure = .int
     when tag = 9 then do; expected_size = 32; common = 3; end
     when tag = 10 then do; expected_size = 20; common = 1; end
     when tag = 11 | tag = 13 then do; expected_size = 28; common = 3; end
-    when tag = 14 | tag = 22 then do; expected_size = 24; common = 2; end
+    when tag = 14 | tag = 22 | tag = 23 then do; expected_size = 24; common = 2; end
     when tag = 15 then do; expected_size = 36; common = 5; end
     when tag = 16 | tag = 21 then do; expected_size = 24; common = 1; end
     when tag = 17 then do; expected_size = 48; common = 2; end
@@ -484,7 +484,7 @@ pool_scan: procedure = .int
     id = <at..u32>(pos + 4) bytes
     tag = <at..u32>(pos + 8) bytes
     if sparse_limit > 0 & id >= sparse_limit then return 0
-    if pool >= pools_count | tag > 22 | (tag >= 7) <> metadata then return 0
+    if pool >= pools_count | tag > 23 | (tag >= 7) <> metadata then return 0
     if <at..u32>(pos + 12) bytes <> 0 then return 0
     size = <at..i64>(pos + 16) bytes
     pos = pos + 24
@@ -632,7 +632,7 @@ pools: class
   /** Look up the wire kind of one record.
    * @param pool zero-based wire pool number
    * @param id zero-based record ID within the pool
-   * @return wire kind 0..22, or -1 if absent
+   * @return wire kind 0..23, or -1 if absent
    */
   kind: method = .int
     arg pool = .int, id = .int
@@ -650,7 +650,7 @@ pools: class
     k = kind(pool,id)
     if field = 0 then return k = 4
     if field = 1 then return k = 5 | k = 6
-    return k >= 7 & k <= 22
+    return k >= 7 & k <= 23
 
   /** Copy a record's encoded payload.
    * @param pool zero-based wire pool number
@@ -667,14 +667,14 @@ pools: class
    * forward references after callers finish editing.
    * @param pool zero-based wire pool number
    * @param id reserved zero-based ID
-   * @param tag wire record kind 0..22
+   * @param tag wire record kind 0..23
    * @param bytes raw wire payload without the record header or padding
    * @return 1 for a valid slot and kind, or 0 on an invalid edit
    */
   setrecord: method = .int
     arg pool = .int, id = .int, tag = .int, bytes = .binary
     slot = .int
-    if tag < 0 | tag > 22 | id < 0 | id >= records(pool) then do
+    if tag < 0 | tag > 23 | id < 0 | id >= records(pool) then do
       _error = 'invalid record slot or kind'; return 0
     end
     slot = <packed..int>(pool) _first + id

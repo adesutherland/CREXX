@@ -1,4 +1,4 @@
-options levelb comments_dash
+options levelg comments_dash
 
 main: procedure
   trace results

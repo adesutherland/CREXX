@@ -1,0 +1,307 @@
+/* Level L source selection, mixed projects and installed tools.
+ * BUILD OUTPUT [--part forms|builds|all] [--bin BIN]
+ * OUTPUT remains positional. Only the owned scratch tree is writable. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+import qa_workspace
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+save: procedure
+  arg path = .string, text = .string
+  bytes = text as .binary
+  call require writebinary(path, bytes) = binlength(bytes), 'Cannot write ' || path
+  return
+
+hash: procedure = .string
+  arg file = .string
+  call require rxfs..isfile(file), 'Missing ' || file
+  result = rxhash..sha256filehex(file)
+  call require length(result) = 64, 'Cannot hash ' || file
+  return result
+
+set_variable: procedure
+  arg key = .string, value = .string
+  address crexx 'setenv :key :value'
+  call require rc = 0, 'Cannot set ' || key
+  return
+
+run: procedure = .string expose bin suffix work commands
+  arg tool = .string, status = .int, a = .string, b = '', c = '', d = '', e = '', f = '', g = '', h = '', i = ''
+  exe = tool
+  if pos('/', exe) = 0 then exe = bin || '/' || tool
+  args = .string[]; args[1] = a
+  if b \== '' then args[2] = b
+  if c \== '' then args[3] = c
+  if d \== '' then args[4] = d
+  if e \== '' then args[5] = e
+  if f \== '' then args[6] = f
+  if g \== '' then args[7] = g
+  if h \== '' then args[8] = h
+  if i \== '' then args[9] = i
+  out = ''; err = ''
+  commands = commands+1
+  code = qa_common..run_tool_capture(exe || suffix, args, out, err, work)
+  data = out || err
+  if code <> status | pos('Warning in ', data) > 0 then ,
+    call require 0, tool || ' ' || a || ' ' || b || ' rc=' || code || ' expected ' || status || '0a'x || right(data, min(length(data), 3500))
+  return out
+
+forms: procedure expose build work spec bare nl
+  dir = work || '/forms/'
+  call require rxfs..mkdir(work || '/forms') = 0, dir
+  names = 'explicit.crexx explicit.rxl short.rxl short.RXL legacy.levell comments.crexx'
+  i = .int; stage = .int; path = ''; text = ''; image = ''; output = ''
+  generated = .string[]
+  do i = 1 to 6
+    path = dir || word(names, i)
+    text = spec
+    if i = 3 | i = 4 then text = bare
+    if i = 6 then text = changestr('options levell', spec, '/* outer /* nested */ end */' || nl || 'OpTiOnS /* note */ LeVeLl')
+    call save path, text
+    generated[i] = run('rxlang', 0, path, '--rxas')
+    if i <> 6 then call require pos('levell_settings.language', generated[i]) > 0, path
+  end
+  do stage = 0 to 2
+    image = build || '/langtools/bootstrap/L' || stage || '/rxlang-linked.rxbin'
+    if rxfs..isfile(image) = 0 then iterate
+    do i = 1 to 3 by 2
+      path = dir || word(names, i)
+      output = run('rxtvm', 0, image, '-a', path, '--rxas')
+      call require output == generated[i], 'L' || stage || ' disagrees on ' || path
+    end
+  end
+  bad = .string[]
+  bad[1] = bare; bad[2] = changestr('options levell', spec, 'options levelg')
+  bad[3] = changestr('value: rule = number | string', bare, 'value: rule = missing')
+  messages = .string[]
+  messages[1] = 'expected options'; messages[2] = 'levell'; messages[3] = 'undefined symbol missing'
+  line = countstr(nl, left(bad[3], pos('value: rule = missing', bad[3])-1)) + 1
+  do i = 1 to 3
+    path = dir || word('missing.crexx conflict.rxl located.rxl', i)
+    call save path, bad[i]
+    output = run('rxlang', 1, path, '--rxas')
+    call require pos(path, output) > 0 & pos(messages[i], output) > 0, output
+    if i = 3 then call require pos('line ' || line || ',', output) > 0, output
+  end
+  first = build || '/langtools/bootstrap/L1/llsyntax.rxas'
+  last = build || '/langtools/bootstrap/L2/llsyntax.rxas'
+  call require hash(first) == hash(last), 'L1/L2 self-description mismatch'
+  return
+
+mixed: procedure = .string expose reader grammar work
+  arg status = 0
+  return run('crexx', status, '--program', work || '/reader', reader, grammar, '--jobs', '2')
+
+incremental: procedure expose grammar reader work sample spec bare short nl
+  output = mixed()
+  built = pos('BUILT: grammar', output)
+  call require built > 0 & built < pos('START: project member', output), output
+  image = work || '/reader.rxbin'
+  i = .int
+  do i = 1 to 2
+    output = run(word('rxtvm rxbvm', i), 0, image, '-a', sample)
+    call require output == 'port -> 7' || nl || 'greeting -> "café"' || nl, output
+  end
+  original = hash(image)
+  output = mixed()
+  call require pos('SKIP: project current', output) > 0 & pos('START:', output) = 0 & hash(image) == original, output
+  call save grammar, changestr("'0' to '9'", spec, "'0' to '8'")
+  output = mixed()
+  call require pos('BUILT: grammar', output) > 0 & pos('START: project member reader', output) > 0, output
+  call save sample, 'port=9'
+  output = run('rxtvm', 1, image, '-a', sample)
+  call require pos('SETTINGS_PARSE', output) > 0 & pos('port ->', output) = 0, output
+  stable = hash(image)
+  language = work || '/reader.crexx-build/grammars/settings grammar_grammar/settings grammar_grammar.rxbin'
+  stable_language = hash(language)
+  call save grammar, changestr('value: rule = number | string', spec, 'value: rule = missing')
+  output = mixed(1)
+  call require pos(grammar, output) > 0 & pos('undefined symbol missing', output) > 0 & pos('START: project member', output) = 0, output
+  call require hash(image) == stable & hash(language) == stable_language, 'Failed grammar changed a published image'
+  call save grammar, spec
+  call mixed
+  call require run('rxbvm', 0, image, '-a', sample) == 'port -> 9' || nl, 'Restored grammar'
+  call save short, bare
+  call run 'crexx', 0, '--program', work || '/reordered', short, reader
+  call require run('rxtvm', 0, work || '/reordered.rxbin', '-a', sample) == 'port -> 9' || nl, 'Reordered members'
+  call run 'crexx', 0, '--program', work || '/noopt', reader, short, '--noopt'
+  call require run('rxbvm', 0, work || '/noopt.rxbin', '-a', sample) == 'port -> 9' || nl, 'Unoptimized program'
+  return
+
+libraries: procedure expose work reader sample short src bare lib nl
+  library = lib || '/settings'
+  call run 'crexx', 0, '--library', library, short
+  call run 'crexx', 0, '--program', work || '/library-reader', reader, '-i', lib, '-l', library
+  call require run('rxvme', 0, work || '/library-reader.rxbin', '-a', sample) == 'port -> 9' || nl, 'Library reader'
+  second = src || '/second.rxl'
+  call save second, changestr('namespace levell_settings', bare, 'namespace second_settings')
+  call run 'crexx', 0, '--library', lib || '/both', short, second
+  call run 'crexx', 0, '--library', lib || '/second', second
+  both = src || '/both.crexx'
+  text = 'options levelb|import rxfnsb|import lllanguage|import levell_settings|import second_settings|main: procedure = .int|' || ,
+    "  first = .lllanguage..request(levell_settings..language(), 'a=1' as .binary)|" || ,
+    "  second = .lllanguage..request(second_settings..language(), 'a=2' as .binary)|" || ,
+    "  say 'two grammars' first.parse() second.parse()|  return 0|"
+  call save both, changestr('|', text, nl)
+  combined = work || '/two-combined'; separate = work || '/two-separate'
+  call run 'crexx', 0, '--program', combined, both, '-i', lib, '-l', lib || '/both'
+  call require run('rxvme', 0, combined || '.rxbin') == 'two grammars 0 0' || nl, 'Combined library'
+  call run 'crexx', 0, '--program', separate, both, '-i', lib, '-l', library, '-l', lib || '/second'
+  call require run('rxvme', 0, separate || '.rxbin') == 'two grammars 0 0' || nl, 'Separate libraries'
+  output = run('crexx', 0, short)
+  call require pos('PUBLISHED: library', output) > 0, output
+  output = run('crexx', 0, reader, short, '--args', sample)
+  call require pos('port -> 9', output) > 0, output
+  return
+
+headers: procedure expose src bare spec work reader grammar short nl
+  caps = src || '/caps.RXL'
+  call save caps, bare
+  call run 'crexx', 0, '--library', work || '/caps', caps
+  call save grammar, changestr('options levell', spec, '/* nested /* comment */ */' || nl || 'OPTIONS /* note */ LEVELL')
+  call mixed
+  call save short, changestr('options levell', spec, 'options levelg')
+  call run 'crexx', 1, '--program', work || '/reordered', short, reader
+  call save short, bare
+  collision = src || '/short.crexx'
+  call save collision, spec
+  output = run('crexx', 2, '--program', work || '/collision', short, collision)
+  call require pos('duplicate project member name', output) > 0, output
+  call require rxfs..delete(collision) = 0, 'Cannot remove collision fixture'
+  return
+
+native: procedure expose work reader short lib sample root nl
+  program = work || '/native-reader'
+  call run 'crexx', 0, '--program', program, reader, short, '--native'
+  call require run(program, 0, sample) == 'port -> 9' || nl, 'Native grammar program'
+  output = run('crexx', 0, '--program', program, reader, short, '--native')
+  call require pos('SKIP: native program current', output) > 0, output
+  program = work || '/native-library'
+  call run 'crexx', 0, '--program', program, reader, '-i', lib, '-l', lib || '/settings', '--native'
+  call require run(program, 0, sample) == 'port -> 9' || nl, 'Native library reader'
+  calculator = root || '/langtools/examples/calculator/calculator'
+  call run 'crexx', 0, '--program', work || '/calculator', calculator || '.crexx', calculator || '.rxl'
+  input = work || '/expression.calc'
+  call save input, '1+2*3'
+  output = run('rxvme', 0, work || '/calculator.rxbin', '-a', input)
+  call require pos('RESULT|7', output) > 0, output
+  return
+
+/* Give the private toolchain two distinct native builds of the same Level B
+ * observer. Both record the call and run the original signed generator. */
+identity: procedure expose bin root work short nl
+  private = work || '/toolchain'
+  tools = private || '/bin'
+  call require qa_common..mkdir_p(tools) = 0, tools
+  entries = .string[]; count = rxfs..listdir(bin, entries)
+  call require count > 0, bin
+  i = .int; item = ''
+  do i = 1 to count
+    item = entries[i]
+    if item == 'rxlang' | item == 'rxfnsl.rxbin' then iterate
+    call require qa_common..create_symlink(bin || '/' || item, tools || '/' || item) = 0, 'Cannot stage ' || item
+  end
+  runtime = tools || '/rxfnsl.rxbin'
+  call require qa_common..copy_file_excl(bin || '/rxfnsl.rxbin', runtime) = 0, runtime
+  events = work || '/generator-events'
+  call save events, ''
+  call set_variable 'CREXX_GENERATOR_EVENTS', events
+  call set_variable 'CREXX_GENERATOR_TOOL', bin || '/rxlang'
+  source = qa_common..read_text_file(root || '/langtools/tests/lexical_reuse_observer.crexx')
+  target = tools || '/rxlang'
+  driver = tools || '/crexx'
+  library = work || '/tool-change'
+  old = ''; revised = ''; program = ''; output = ''
+  do i = 1 to 2
+    call set_variable 'CREXX_HOME', qa_common..dir_name(bin)
+    revised = 'observer-' || i
+    program = work || '/' || revised
+    call save program || '.crexx', changestr('observer-a', source, revised)
+    call run 'crexx', 0, '--program', program, program || '.crexx', '--jobs', '1', '--native'
+    call require qa_common..copy_file_overwrite(program, target) = 0, target
+    call require hash(target) \== old, 'Generator identity did not change'
+    old = hash(target)
+    call set_variable 'CREXX_HOME', private
+    output = run(driver, 0, '--library', library, short)
+    call require pos('BUILT: grammar', output) > 0 & pos(revised, qa_common..read_text_file(events)) > 0, output
+  end
+  marker = work || '/runtime_identity'
+  text = 'options levelb|namespace runtime_identity expose version|version: procedure = .int|  return 1|'
+  call save marker || '.crexx', changestr('|', text, nl)
+  call run 'rxc', 0, '--no-exe-import', '-i', bin, '-o', marker, marker || '.crexx'
+  call run 'rxas', 0, marker
+  changed = binconcat(readbinary(bin || '/rxfnsl.rxbin'), readbinary(marker || '.rxbin'))
+  call require writebinary(runtime, changed) = binlength(changed), 'Cannot modify private runtime'
+  output = run(driver, 0, '--library', library, short)
+  call require pos('BUILT: grammar', output) > 0, output
+  call require rxfs..delete(target) = 0, 'Cannot remove private generator'
+  output = run(driver, 2, '--library', library, short)
+  call require pos('generator is missing', output) > 0, output
+  return
+
+builds: procedure expose root work reader grammar sample short src lib nl spec
+  src = work || '/source'
+  call require rxfs..mkdir(src) = 0, src
+  lib = work || '/library'
+  reader = src || '/reader.crexx'
+  grammar = src || '/settings grammar.crexx'
+  short = src || '/short.rxl'
+  call require qa_common..copy_file_excl(root || '/langtools/examples/settings-reader.crexx', reader) = 0, reader
+  call save grammar, spec
+  sample = work || '/sample.settings'
+  call save sample, nl || 'port=7;' || nl || nl || 'greeting="café"'
+  call incremental
+  call libraries
+  call headers
+  call native
+  if rxfs..windows() = 0 then call identity
+  return
+
+main: procedure = .int expose root build bin suffix work spec bare nl commands
+  arg argv = .string[]
+  if argv[0] < 2 then return 2
+  root = getenv('CREXX_REPO_ROOT'); build = qa_common..physical_dir_path(argv[1])
+  part = 'all'; bin = build || '/bin'; suffix = ''; nl = '0a'x; commands = 0
+  if rxfs..windows() then suffix = '.exe'
+  i = .int
+  do i = 3 to argv[0] by 2
+    if i = argv[0] then return 2
+    select
+      when argv[i] == '--part' then part = argv[i+1]
+      when argv[i] == '--bin' then bin = qa_common..physical_dir_path(argv[i+1])
+      otherwise return 2
+    end
+  end
+  if part \== 'all' & part \== 'forms' & part \== 'builds' then return 2
+  dir = ''; err = ''; result = 1
+  if qa_workspace..create_workspace('', dir, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  work = dir || '/project with spaces'; spec = ''; bare = ''
+  call time('R')
+  do
+    call require rxfs..mkdir(work) = 0, work
+    call set_variable 'CREXX_HOME', qa_common..dir_name(bin)
+    spec = qa_common..read_text_file(root || '/langtools/examples/settings/01-basic.crexx')
+    call require countstr('options levell' || nl, spec) = 1, 'Missing authored header'
+    bare = changestr('options levell' || nl, spec, '')
+    if part \== 'builds' then call forms
+    if part \== 'forms' then call builds
+    result = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(dir, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  if result = 0 then say 'authoring_build_commands=' || commands || '; failures=0; seconds=' || format(time('E'), , 2)
+  return result

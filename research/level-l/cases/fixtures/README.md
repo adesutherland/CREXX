@@ -8,8 +8,15 @@ RexxScript input/expected observations. `pika-core-*`, `c14-*` and
 `rexxfront/expected.txt` are closed-corpus projections used by the AST migration
 consumers. Their scope is narrower than full compiler equivalence.
 
-The adjacent Python generators compare expected content by default; `--update`
-requires reviewing a changed oracle. Native compiler controls never override
+The adjacent Rexx generators compare expected content by default.
+From the repository root, run
+`bash scripts/crexx-qa.sh research/level-l/cases/check_reference_fixtures.crexx MODE`
+with `config`, `config-sections`, `lrrepair`, `recovery`, `lexrecovery` or `script`.
+Run `check_consumer_fixtures.crexx` from the same directory through the
+same runner for the five language fragments. Use `check_rexxfront.crexx`
+for initial compiler trees and add `--migration` for the three raw and
+fixup projections. Review a changed oracle before using `--update`.
+Native compiler controls never override
 an independently specified language contract automatically. Raw traces and
 intermediate JSON are generated temporarily and deleted.
 

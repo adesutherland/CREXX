@@ -125,6 +125,52 @@ prepared: class
     arg origin = .int
     do i = 1 to _origins[0]; if _origins[i] = origin then return _lines[i]; end
     return 0
+  opForOrigin: method = .int
+    arg origin = .int
+    i = .int
+    do i = 1 to _origins[0]; if _origins[i] = origin then return i; end
+    return 0
+  /** Locate the origin ID of the next operation with a distinct authored origin
+   * reachable along linear fallthrough and single-successor jumps after start_op
+   * (or opForOrigin(orig_id) when start_op <= 0), using only public llir
+   * opview.next() and block.first() handles with O(N) cycle-bounded work. */
+  resumeOriginAfter: method = .int
+    arg start_op = .int, orig_id = .int
+    graph = .llir..module; total = .int; cur_id = .int
+    cur = .llir..opview; nxt = .llir..opview; blk = .llir..block
+    seen = .int[]; steps = 0; cand_id = .int; cand_orig = .int
+    call run()
+    if _error \== '' | orig_id <= 0 then return orig_id
+    graph = dereference _graph
+    total = graph.operations()
+    cur_id = start_op
+    if cur_id >= 1 & cur_id <= total then do
+      if graph.operation(cur_id).origin().id() <> orig_id then cur_id = 0
+    end
+    if cur_id < 1 | cur_id > total then cur_id = opForOrigin(orig_id)
+    if cur_id < 1 | cur_id > total then return orig_id
+    cur = graph.operation(cur_id)
+    do while cur.valid() & steps < total
+      steps = steps + 1
+      cur_id = cur.id()
+      if cur_id <= seen[0] then if seen[cur_id] then leave
+      seen[cur_id] = 1
+      nxt = cur.next()
+      if \nxt.valid() then do
+        if cur.successors() = 1 then do
+          blk = graph.block(cur.successor(1))
+          if blk.valid() then nxt = blk.first()
+        end
+      end
+      if \nxt.valid() then leave
+      cand_id = nxt.id()
+      cand_orig = nxt.origin().id()
+      if cand_orig > 0 & cand_orig <> orig_id then do
+        if cand_id <= _authored[0] then if _authored[cand_id] then return cand_orig
+      end
+      cur = nxt
+    end
+    return orig_id
   column: method = .int
     arg op = .int
     return _columns[op]

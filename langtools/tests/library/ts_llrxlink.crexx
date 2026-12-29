@@ -419,6 +419,12 @@ gc_mod: class
     f[1] = str(cls_sym); f[2] = str(ifc_sym)
     return append_meta(14,_wcount,f)
 
+  meta_extends: method = .int
+    arg sub_sym = .string, base_sym = .string
+    f = .int[]
+    f[1] = str(sub_sym); f[2] = str(base_sym)
+    return append_meta(23,_wcount,f)
+
   meta_member: method = .int
     arg owner = .string, kind = .string, mname = .string, ret_t = .string, args_s = .string
     f = .int[]
@@ -794,5 +800,118 @@ main: procedure = .int
   failures = failures+splice_checks()
   failures = failures+scaling()
   failures = failures+gc_procs_checks()
+  failures = failures+extends_link_checks()
   say 'failures=' || failures
+  return failures
+
+extends_link_checks: procedure = .int
+  cat = .llrxascatalog..catalog()
+  op_reti = cat.find('ret','I')
+  op_objtype = cat.find('objtype','RS')
+  op_resm = cat.find('resolvemethod','RRS')
+  failures = 0
+
+  /* 4-module chain: root (SubCls extends BaseCls) -> mod_base (BaseCls implements SubIf, defines BaseCls.val)
+   * -> mod_subif (SubIf extends BaseIf, plus unreferenced subif_stub) -> mod_baseif (BaseIf declares val + final tag). */
+  m_root = .gc_mod('ext_root.rxas',0)
+  call m_root.meta_class('extl.base')
+  call m_root.meta_class('extl.sub')
+  call m_root.meta_extends('extl.sub','extl.base')
+  call m_root.local_proc('main',1,'','','','')
+  call m_root.emit1(op_reti,0)
+  img_root = m_root.build()
+
+  m_root_rta = .gc_mod('ext_root_rta.rxas',0)
+  call m_root_rta.meta_interface('extl.baseif')
+  call m_root_rta.meta_member('extl.baseif','method','val','.extl..base','')
+  call m_root_rta.meta_member('extl.baseif','final method','tag','.int','')
+  call m_root_rta.meta_class('extl.base')
+  call m_root_rta.meta_class('extl.sub')
+  call m_root_rta.meta_extends('extl.sub','extl.base')
+  sid_sub = m_root_rta.str('extl.sub')
+  sid_val = m_root_rta.str('rxsig1|val|.extl..base|')
+  sid_tag = m_root_rta.str('rxsig1|tag|.int|')
+  call m_root_rta.local_proc('main',3,'','','','')
+  call m_root_rta.emit2(op_objtype,0,sid_sub)
+  call m_root_rta.emit3(op_resm,1,0,sid_val)
+  call m_root_rta.emit3(op_resm,2,0,sid_tag)
+  call m_root_rta.emit1(op_reti,0)
+  img_root_rta = m_root_rta.build()
+
+  m_base = .gc_mod('ext_base.rxas',0)
+  call m_base.meta_interface('extl.subif')
+  call m_base.meta_class('extl.sub')
+  call m_base.meta_class('extl.base')
+  call m_base.meta_implements('extl.base','extl.subif')
+  call m_base.local_proc('base_val',1,'extl.base.val','.extl..sub','','extl.base.val')
+  call m_base.emit1(op_reti,11)
+  img_base = m_base.build()
+
+  m_subif = .gc_mod('ext_subif.rxas',0)
+  call m_subif.meta_interface('extl.baseif')
+  call m_subif.meta_interface('extl.subif')
+  call m_subif.meta_extends('extl.subif','extl.baseif')
+  call m_subif.local_proc('subif_stub',1,'','','','')
+  call m_subif.emit1(op_reti,0)
+  img_subif = m_subif.build()
+
+  m_baseif = .gc_mod('ext_baseif.rxas',0)
+  call m_baseif.meta_class('extl.base')
+  call m_baseif.meta_interface('extl.baseif')
+  call m_baseif.meta_member('extl.baseif','method','val','.extl..base','')
+  call m_baseif.meta_member('extl.baseif','final method','tag','.int','')
+  call m_baseif.local_proc('baseif_tag',1,'extl.baseif.tag','.int','','extl.baseif.tag')
+  call m_baseif.emit1(op_reti,7)
+  img_baseif = m_baseif.build()
+
+  if <blen>(img_root) = 0 | <blen>(img_root_rta) = 0 | <blen>(img_base) = 0 | <blen>(img_subif) = 0 | <blen>(img_baseif) = 0 then do
+    return check(0,'build 4-module .extends link fixtures')
+  end
+
+  /* 1. Pure phase-2 selection (no resolvemethod in main, gc_procs = 0) pulls all 4 modules via .extends/.implements. */
+  job0 = .llrxlink..job()
+  call job0.input('root.rxbin',img_root)
+  call job0.input('base.rxbin',img_base)
+  call job0.input('subif.rxbin',img_subif)
+  call job0.input('baseif.rxbin',img_baseif)
+  if \job0.link(0,0,0,0) then return check(0,'4-module .extends phase-2 link: ' || job0.error())
+  rd0 = .llrxbin..image()
+  if \rd0.decode(job0.image()) then return check(0,'decode phase-2 .extends image: ' || rd0.error())
+  failures = failures + check(rd0.moduledata().count() = 4 & rd0.graphdata().count(4) = 3 & rd0.graphdata().count(7) = 6,'phase-2 transitive .extends pulls defining class and super-interfaces')
+
+  /* 2. RTA --gc-procs link with instantiated SubCls + resolvemethod retains inherited/default callables and prunes subif_stub. */
+  job1 = .llrxlink..job()
+  call job1.input('root_rta.rxbin',img_root_rta)
+  call job1.input('base.rxbin',img_base)
+  call job1.input('subif.rxbin',img_subif)
+  call job1.input('baseif.rxbin',img_baseif)
+  if \job1.link(0,0,1,1) then return failures + check(0,'4-module .extends link + gc_procs: ' || job1.error())
+  rd1 = .llrxbin..image()
+  if \rd1.decode(job1.image()) then return failures + check(0,'decode RTA .extends image: ' || rd1.error())
+  p_rta = rd1.pooldata()
+  failures = failures + check(rd1.moduledata().count() = 4 & rd1.graphdata().count(4) = 3 & rd1.graphdata().count(7) = 6 & pool_has_proc(p_rta,'base_val') & pool_has_proc(p_rta,'baseif_tag') & \pool_has_proc(p_rta,'subif_stub'),'linked RXG8 preserves 3 edges and 6 inherited/default dispatches under gc_procs while pruning subif_stub')
+
+  /* Negative link contract: SubCls implements SubIf (extending BaseIf), but neither SubCls nor BaseCls defines BaseIf.val! */
+  m_bad = .gc_mod('ext_bad.rxas',0)
+  call m_bad.meta_class('extl.badbase')
+  call m_bad.local_proc('bm',1,'extl.badbase.other','.int','','')
+  call m_bad.emit1(op_reti,1)
+  img_badbase = m_bad.build()
+
+  m_badsub = .gc_mod('ext_badsub.rxas',0)
+  call m_badsub.meta_interface('extl.subif')
+  call m_badsub.meta_class('extl.badbase')
+  call m_badsub.meta_class('extl.badsub')
+  call m_badsub.meta_extends('extl.badsub','extl.badbase')
+  call m_badsub.meta_implements('extl.badsub','extl.subif')
+  call m_badsub.local_proc('main',1,'','','','')
+  call m_badsub.emit1(op_reti,0)
+  img_badsub = m_badsub.build()
+
+  bad_job = .llrxlink..job()
+  call bad_job.input('badsub.rxbin',img_badsub)
+  call bad_job.input('badbase.rxbin',img_badbase)
+  call bad_job.input('subif.rxbin',img_subif)
+  call bad_job.input('baseif.rxbin',img_baseif)
+  failures = failures + check(\bad_job.link(0,0,0,0) & pos('does not satisfy interface member extl.baseif.val',bad_job.error()) > 0,'linker rejects unsatisfied super-interface obligation across .extends')
   return failures

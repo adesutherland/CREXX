@@ -101,9 +101,19 @@ typedef const rxpa_plugin_manifest_v1 *(*rxpa_plugin_query_v1)(void);
 #define RXPA_PROCEDURE_CAP_PROCESS_REENTRANT \
     RXPA_PLUGIN_CAP_PROCESS_REENTRANT
 #define RXPA_PROCEDURE_CAP_SESSION_AFFINE 0x00000002u
-#define RXPA_PROCEDURE_CAP_KNOWN_V2 \
+/* Procedure requires host/process main-thread execution (or an embedder
+ * main-thread trampoline registered via rxvml_set_context_main_thread_executor). */
+#define RXPA_PROCEDURE_CAP_MAIN_THREAD 0x00000004u
+/* Advisory capability reserved for async/waitable host wake-tag integration. */
+#define RXPA_PROCEDURE_CAP_ASYNC_WAITABLE 0x00000008u
+#define RXPA_PROCEDURE_CAP_MUTUAL_EXCLUSION_MASK \
     (RXPA_PROCEDURE_CAP_PROCESS_REENTRANT | \
      RXPA_PROCEDURE_CAP_SESSION_AFFINE)
+#define RXPA_PROCEDURE_CAP_KNOWN_V2 \
+    (RXPA_PROCEDURE_CAP_PROCESS_REENTRANT | \
+     RXPA_PROCEDURE_CAP_SESSION_AFFINE | \
+     RXPA_PROCEDURE_CAP_MAIN_THREAD | \
+     RXPA_PROCEDURE_CAP_ASYNC_WAITABLE)
 #define RXPA_PLUGIN_QUERY_SYMBOL_V2 "_rxpa_query_v2"
 
 typedef uint32_t (*rxpa_procedure_capability_query_v2)(

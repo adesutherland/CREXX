@@ -12,6 +12,9 @@ set(RXFNSG_REXX_MODULES
   llm)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/LevelGBuilder.cmake)
+if(CREXX_LEVEL_PACKAGE)
+  return()
+endif()
 
 add_test(
   NAME rxunicode_contract_surface

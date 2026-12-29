@@ -57,7 +57,10 @@ reject_directory: procedure = .int
     req = .addressrequest(env, command, source, sink, err)
     call req.set_sandbox_ref(reference box)
     reply = _address_dispatch_request(req)
-    if reply.get_rc() = 0 | reply.get_condition_name() \== "FAILURE" then return 2
+    if reply.get_rc() = 0 | reply.get_condition_name() \== "FAILURE" then do
+      say "Expected directory failure for" env "got" reply.get_rc() reply.get_condition_name()
+      return 2
+    end
     if reply.get_diagnostic_count() = 0 then return 3
     if reply.get_diagnostic(1) == "" then return 4
   end

@@ -4,6 +4,7 @@
 #include "rxsignature.h"
 #include "../interpreter/rxvmparse_bindings.h"
 #include "../interpreter/rxvminvoke.h"
+#include "../interpreter/rxvmroots.h"
 #include <string.h>
 
 static enum rx_core_binding_class match_binding(
@@ -42,8 +43,16 @@ enum rx_core_binding_class rx_core_binding_classify(
                 rxvm_invoke_provider_id, binding->symbol, binding->type, binding->args);
         if (result != RX_CORE_BINDING_EXTERNAL) return result;
     }
+    for (i = 0; i < rxvm_roots_binding_count; ++i) {
+        const rxvm_core_func_binding *binding = &rxvm_roots_bindings[i];
+        result = match_binding(provider, symbol, options, type, args,
+                binding->provider_id, binding->symbol, binding->type, binding->args);
+        if (result != RX_CORE_BINDING_EXTERNAL) return result;
+    }
     if (!strcmp(provider, rxvm_parse_cursor_provider_id) ||
-        !strcmp(provider, rxvm_invoke_provider_id)) return RX_CORE_BINDING_CONFLICT;
+        !strcmp(provider, rxvm_invoke_provider_id) ||
+        !strcmp(provider, rxvm_roots_provider_id) ||
+        !strcmp(provider, rxvm_checkpoint_provider_id)) return RX_CORE_BINDING_CONFLICT;
     return RX_CORE_BINDING_EXTERNAL;
 }
 
@@ -159,7 +168,7 @@ enum rx_provider_status rx_provider_bindings_visit(
         --remaining;
         entry = (const meta_entry *)pool_record(pool, const_size, (size_t)offset, sizeof(*entry));
         if (!entry || entry->prev != previous || entry->base.type < META_FUNC ||
-            entry->base.type > META_AUTOLOAD) return RX_PROVIDER_MALFORMED;
+            entry->base.type > META_EXTENDS) return RX_PROVIDER_MALFORMED;
         if (entry->base.type == META_FUNC) {
             if (entry->base.size_in_pool < sizeof(meta_func_constant)) return RX_PROVIDER_MALFORMED;
             ++functions;

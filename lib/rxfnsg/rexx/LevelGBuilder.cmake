@@ -1,6 +1,8 @@
 # CMake bootstraps one Level B program; that program owns the complete Level G
 # graph and its parallel dependency waves; shared Unicode has its own producer.
 
+set(_stage_g_controller_compiler rxc-b)
+set(_stage_g_b_tool "$<TARGET_FILE:rxc-b>")
 set(_stage_g_root "${CMAKE_CURRENT_BINARY_DIR}/stage-g")
 set(_stage_g_bootstrap_root "${_stage_g_root}/bootstrap")
 set(_stage_g_bootstrap_import_root "${_stage_g_bootstrap_root}/imports")
@@ -71,7 +73,7 @@ crexx_add_fixture_command(
           "${_stage_g_bootstrap_root}/worker-source"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
           "${_stage_g_worker_source}" "${_stage_g_worker_copy}"
-  COMMAND $<TARGET_FILE:rxc>
+  COMMAND $<TARGET_FILE:rxc-g>
           --no-exe-import
           -i "${_stage_g_bootstrap_import_root}"
           -o build_stage_g_worker
@@ -85,7 +87,7 @@ crexx_add_fixture_command(
           "${_stage_g_controller_import_root}/build_stage_g_worker.rxbin"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
           "${_stage_g_controller_source}" "${_stage_g_controller_copy}"
-  COMMAND $<TARGET_FILE:rxc>
+  COMMAND $<TARGET_FILE:${_stage_g_controller_compiler}>
           --no-exe-import
           -i "${_stage_g_bootstrap_import_root}"
           -i "${_stage_g_controller_import_root}"
@@ -98,7 +100,7 @@ crexx_add_fixture_command(
     "${_stage_g_worker_source}"
     stage_g_builder_imports
     ${_stage_g_builder_import_files}
-    rxc rxas
+    rxc-g ${_stage_g_controller_compiler} rxas
   WORKING_DIRECTORY "${_stage_g_bootstrap_root}"
   COMMENT "Bootstrapping the Level B Level G builder ..."
   VERBATIM)
@@ -142,14 +144,14 @@ crexx_add_fixture_command(
           "${CMAKE_CURRENT_SOURCE_DIR}"
           "${_stage_g_work_root}"
           "${CMAKE_BINARY_DIR}/bin"
-          "$<TARGET_FILE:rxc>"
+          "$<TARGET_FILE:rxc-g>"
           "$<TARGET_FILE:rxas>"
           "$<TARGET_FILE:rxlink>"
           "$<TARGET_FILE:rxbvm>"
           "${CMAKE_COMMAND}"
           "$<CONFIG>"
           "${CREXX_LEVEL_G_BUILD_JOBS}"
-          all
+          all ${_stage_g_b_tool}
   ${_stage_g_record_output}
   DEPENDS
     "${_stage_g_linked_builder}"
@@ -160,7 +162,7 @@ crexx_add_fixture_command(
     "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
     "$<TARGET_FILE:fs>"
-    rxc rxas rxlink rxbvm library classlib compiler_exit_bin fs
+    rxc-g ${_stage_g_controller_compiler} rxas rxlink rxbvm library classlib compiler_exit_bin fs
   WORKING_DIRECTORY "${_stage_g_bootstrap_root}"
   COMMENT "Building Level G with the shared Level B Unicode core ..."
   VERBATIM)

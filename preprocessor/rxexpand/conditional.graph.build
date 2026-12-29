@@ -1,0 +1,42 @@
+#!rxbuild steps
+BUILD_DIR = ".crexx-build/rxexpand-conditional"
+BIN = ".\\cmake-build-release\\bin"
+FORCE = true
+
+grammar: STEP
+    COMPILE GRAMMAR "preprocessor/rxexpand/rxexpand.rxl"
+    OUTPUT "rxexpandgrammar.rxbin"
+
+driver: STEP
+    COMPILE PROGRAM "preprocessor/rxexpand/rxppe.crexx"
+    OUTPUT "rxexpand.rxbin"
+    AFTER grammar
+
+expand: STEP
+    INPUT "preprocessor/rxexpand/tests/conditional.rxppe"
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BUILD_DIR}" "${BUILD_DIR}\\rxexpand.rxbin" "${BUILD_DIR}\\rxexpandgrammar.rxbin" "${BIN}\\library.rxbin" "${BIN}\\rxfnsl.rxbin" -a "preprocessor/rxexpand/tests/conditional.rxppe" "${BUILD_DIR}\\conditional.crexx"
+    OUTPUT "conditional.crexx"
+    AFTER driver
+
+run: STEP
+    COMPILE PROGRAM "expand.OUTPUT"
+    OUTPUT "conditional.rxbin"
+    AFTER expand
+
+execute: STEP
+    INPUT run.OUTPUT
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BUILD_DIR}" "${BUILD_DIR}\\conditional.rxbin" -a
+    EXPECT_RC 0
+    STAMP
+
+bad: STEP
+    INPUT "preprocessor/rxexpand/tests/conditional_bad.rxppe"
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l "${BUILD_DIR}" "${BUILD_DIR}\\rxexpand.rxbin" "${BUILD_DIR}\\rxexpandgrammar.rxbin" "${BIN}\\library.rxbin" "${BIN}\\rxfnsl.rxbin" -a "preprocessor/rxexpand/tests/conditional_bad.rxppe" "${BUILD_DIR}\\conditional_bad.crexx"
+    EXPECT_RC 8
+    AFTER execute
+    STAMP
+
+DEFAULT bad

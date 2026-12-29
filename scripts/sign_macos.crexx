@@ -1,0 +1,121 @@
+/* Sign the two verified archives on an ephemeral Apple runner. Never follow
+ * links, execute the payload or print tool arguments containing credentials.
+ * Inspection and ad hoc signatures are local tests, never release inputs. */
+options levelb
+import rxfnsb
+import rxfs
+import rxjson
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+invoke: procedure = .string
+  arg tool = .string, args = .string[]
+  out = ''; err = ''
+  rc = qa_common..run_tool_capture(tool, args, out, err)
+  call require rc = 0, tool || ' ' || args[1] || ' failed (exit ' || rc || ')'
+  return out
+
+payload: procedure expose action arch identity
+  arg root = .string
+  files = .string[]; links = .string[]; args = .string[]
+  call require qa_common..list_tree_files(root, files, links) = 0, 'Missing payload ' || root
+  call require rxfs..isfile(root || '/bin/rxc-g') = 1, 'Missing Level G'
+  call require rxfs..isfile(root || '/bin/rxappleevents.rxplugin') = 1, 'Missing Apple Events'
+  hosts = 'crexx rxc rxc-b rxc-c rxc-g rxpa-contract rxforge rxvm rxtvm rxvme rxbvm rxbvme rxbvm_audit rxpp rxdb'
+  i = .int; count = 0; file = ''; kind = ''
+  do i = 1 to files[0]
+    file = root || '/' || files[i]
+    call arraydrop args
+    args[1] = '-b'; args[2] = file
+    kind = invoke('/usr/bin/file',args)
+    if pos('Mach-O',kind) = 0 then iterate
+    call require pos(arch,kind) > 0, 'Wrong architecture for ' || files[i]
+    count = count + 1
+    if action == 'inspect' then iterate
+    say 'Signing' files[i]
+    args[1] = '--force'; args[2] = '--options'; args[3] = 'runtime'
+    args[4] = '--sign'; args[5] = identity
+    if action == 'sign' then call arrayappend args, '--timestamp'
+    if wordpos(qa_common..base_name(file), hosts) > 0 then do
+      call arrayappend args, '--entitlements'
+      call arrayappend args, getenv('CREXX_REPO_ROOT') || '/.github/signing/macos-plugin-host.entitlements'
+    end
+    call arrayappend args, file
+    call invoke '/usr/bin/codesign', args
+    call arraydrop args
+    args[1] = '--verify'; args[2] = '--strict'; args[3] = file
+    call invoke '/usr/bin/codesign', args
+  end
+  call require count > 0, 'No native code in ' || root
+  say action root count 'Mach-O files for' arch
+  return
+
+/* The installer name comes from the imported identity, which can change
+ * when a certificate is renewed. Never fall back to an unsigned package. */
+installer: procedure
+  arg root = .string, output = .string
+  key = getenv('RUNNER_TEMP') || '/crexx.keychain-db'
+  args = .string[]
+  args[1] = 'find-identity'; args[2] = '-v'; args[3] = '-p'; args[4] = 'basic'; args[5] = key
+  identities = invoke('/usr/bin/security',args)
+  start = pos('"Developer ID Installer:',identities)
+  call require start > 0, 'Missing Developer ID Installer identity'
+  finish = pos('"',identities,start+1)
+  call require finish > start+1, 'Invalid Developer ID Installer identity'
+  name = substr(identities,start+1,finish-start-1)
+  args[1] = getenv('CREXX_REPO_ROOT') || '/scripts/package-macos-pkg.sh'
+  args[2] = '--payload-dir'; args[3] = root
+  args[4] = '--package-version'; args[5] = getenv('DISTRIBUTION_VERSION')
+  args[6] = '--sign-identity'; args[7] = name
+  args[8] = '--keychain'; args[9] = key
+  args[10] = '--output'; args[11] = output
+  call invoke '/bin/bash', args
+  return
+
+notarize: procedure
+  arg file = .string
+  args = .string[]
+  args[1] = 'notarytool'; args[2] = 'submit'; args[3] = file
+  args[4] = '--apple-id'; args[5] = getenv('APPLE_ID')
+  args[6] = '--team-id'; args[7] = getenv('APPLE_TEAM_ID')
+  args[8] = '--password'; args[9] = getenv('APPLE_APP_SPECIFIC_PASSWORD')
+  args[10] = '--wait'; args[11] = '--output-format'; args[12] = 'json'
+  response = .rxjson..jsondocument(invoke('/usr/bin/xcrun',args))
+  call require response.get('status') == 'Accepted', 'Notarization rejected for ' || file
+  say 'Accepted' file response.get('id')
+  return
+
+main: procedure = .int expose action arch identity
+  arg argv = .string[]
+  if argv[0] < 2 then return 2
+  action = argv[1]; arch = argv[2]; identity = '-'
+  if arch \== 'arm64' & arch \== 'x86_64' then return 2
+  do
+    if action == 'notarize' then do
+      if argv[0] <> 5 then return 2
+      call notarize argv[3]
+      call notarize argv[4]
+      call notarize argv[5]
+      return 0
+    end
+    if argv[0] <> 4 then return 2
+    if action == 'installer' then do
+      call installer argv[3],argv[4]
+      return 0
+    end
+    if action == 'sign' then do
+      identity = getenv('APPLE_DEVELOPER_ID_IDENTITY')
+      call require identity \== '' & identity \== '-', 'Missing Developer ID Application identity'
+    end
+    else if action \== 'inspect' & action \== 'adhoc' then return 2
+    call payload argv[3]
+    call payload argv[4]
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message()
+    return 1
+  end
+  return 0

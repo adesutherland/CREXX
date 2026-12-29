@@ -1,4 +1,4 @@
-options levelb
+options levelg
 
 main: procedure = .int
   trace rexx to stderr

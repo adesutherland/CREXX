@@ -1,0 +1,9 @@
+options levelb
+
+##MACRO SERVICE id=1860, name, host=MVS, port=3270, retries
+  .gen say "service" &id &name &host &port &retries
+##MEND
+
+main: procedure = .int
+  ##SERVICE id=2000, id=1860, name=PAYROLL, retries=3
+  return 0

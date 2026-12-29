@@ -8,10 +8,12 @@ add_decl_plugin_target(mainframe_address mainframe_address.c)
 target_include_directories(mainframe_address_decl PRIVATE
     ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/interpreter)
 set_target_properties(mainframe_address_decl PROPERTIES EXCLUDE_FROM_ALL TRUE)
-add_executable(rxc_mainframe_address EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/compiler/rxc_main.c)
-target_include_directories(rxc_mainframe_address PRIVATE ${CMAKE_SOURCE_DIR}/platform)
-configure_linker_for_decl_lib(rxc_mainframe_address mainframe_address)
-target_link_libraries(rxc_mainframe_address rxclib)
+if(CREXX_BUILD_LEGACY_RXC)
+    add_executable(rxc_mainframe_address EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/compiler/rxc_main.c)
+    target_include_directories(rxc_mainframe_address PRIVATE ${CMAKE_SOURCE_DIR}/platform)
+    configure_linker_for_decl_lib(rxc_mainframe_address mainframe_address)
+    target_link_libraries(rxc_mainframe_address rxclib)
+endif()
 # Source manifests come from the owning targets, so native builds track the
 # current compiler/assembler split rather than a historical Lab source list.
 function(mainframe_source_manifest output)
@@ -32,7 +34,9 @@ function(mainframe_source_manifest output)
     endforeach()
     file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/mainframe/${output} CONTENT "${content}")
 endfunction()
-mainframe_source_manifest(compiler_sources.txt rxc_backend_objects rxc_typed_objects rxc_classic_objects)
+if(CREXX_BUILD_LEGACY_RXC)
+    mainframe_source_manifest(compiler_sources.txt rxc_backend_objects rxc_typed_objects rxc_classic_objects)
+endif()
 mainframe_source_manifest(assembler_sources.txt rxaslib)
 
 # Actual SDK-backed host checks are opt-in: a release SDK may predate command

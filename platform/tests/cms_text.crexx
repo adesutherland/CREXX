@@ -1,0 +1,265 @@
+/* Host simulation of raw IBM1047 input, output and imported source.
+ * A host run qualifies this interface only. Native CMS execution is separate.
+ */
+options levelb
+import rxfnsb
+import _rxsysb
+import rxfs
+import qa_common
+
+capture: class implements .addressbytestream
+  _target = reference .binary
+  *: factory
+    arg buffer = reference .binary
+    _target = buffer
+    return
+  input_snapshot: method = .binary
+    empty = .binary
+    return empty
+  append_bytes: method = .void
+    arg bytes = .binary
+    target = dereference _target
+    assembler bappend target,bytes
+    return
+  finish: method = .void
+    return
+
+invoke: procedure = .int
+  arg exe = .string, argv = .string[], input = .binary, expose stdout = .binary, expose stderr = .binary, cwd = .string
+  assembler bclear stdout
+  assembler bclear stderr
+  stdin_redir = .addressredirect.input_binary(input)
+  stdout_redir = .addressredirect.output_stream(.capture(reference stdout))
+  stderr_redir = .addressredirect.output_stream(.capture(reference stderr))
+  return _rxsysb..processrun(exe,argv,stdin_redir,stdout_redir,stderr_redir,cwd)
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+/* Native bytes must bypass ADDRESS's UTF-8 string conversion. Keep both
+ * diagnostic views because the host front end still emits desktop bytes. */
+transform: procedure = .binary expose codec work
+  arg data = .binary, direction = 'encode'
+  args = .string[]; args[1] = direction
+  output = .binary; errors = .binary
+  status = invoke(codec, args, data, output, errors, work)
+  call require status = 0, 'Codec failed to ' || direction
+  return output
+
+set_option: procedure
+  arg name = .string, value = .string
+  if value == '' then address crexx 'unsetenv :name'
+  else address crexx 'setenv :name :value'
+  call require rc = 0, 'Cannot set ' || name
+  return
+
+run: procedure = .binary expose source mock_rxc mock_rxas log count
+  arg cmd = .string[], cwd = '', expected = 0, failure = '', match_text = '', skip = 0
+  if cwd == '' then cwd = source
+  args = .string[]
+  call set_option 'CREXX_TEST_TEXT_FAILURE', failure
+  call set_option 'CREXX_TEST_TEXT_MATCH', match_text
+  call set_option 'CREXX_TEST_TEXT_SKIP', skip
+  detail = 'cwd=' || cwd || ' failure=' || failure || ' match=' || match_text || ' skip=' || skip || ' ' || cmd[1]
+  i = .int
+  do i = 2 to cmd[0]
+    call arrayappend args, cmd[i]
+    detail = detail || ' ' || cmd[i]
+  end
+  input = .binary; out = .binary; err = .binary
+  rc = invoke(cmd[1], args, input, out, err, cwd)
+  count = count + 1
+  detail = detail || ' rc=' || rc || '0a'x
+  merged = binconcat(out, err)
+  if cmd[1] == mock_rxc | cmd[1] == mock_rxas then do
+    view = '0a'x || '[native diagnostic view]' || '0a'x
+    merged = binconcat(merged, view as .binary)
+    merged = binconcat(merged, transform(out, 'decode'))
+    merged = binconcat(merged, transform(err, 'decode'))
+  end
+  entry = detail as .binary
+  assembler bappend log,entry
+  assembler bappend log,merged
+  if expected = -1 then call require rc > 0 & rc <> 127, detail
+  else call require rc = expected, detail
+  return merged
+
+write_sources: procedure expose source
+  arg encoded = .int
+  nl = '0a'x
+  main_text = 'options levelb' || nl || 'import cms_text_provider' || nl || 'say greeting()' || nl || 'return 0' || nl
+  provider_text = 'options levelb' || nl || 'namespace cms_text_provider expose greeting' || nl || ,
+                  '/* ' || copies('a long comment; [] ^ ', 200) || ' */' || nl || ,
+                  'greeting: procedure = .string' || nl || "return 'café ^ []'" || nl
+  main_data = main_text as .binary; provider_data = provider_text as .binary
+  if encoded = 1 then do
+    main_data = transform(main_data)
+    provider_data = transform(provider_data)
+  end
+  call require writebinary(source || '/main.crexx', main_data) >= 0, 'Cannot write main'
+  call require writebinary(source || '/provider.crexx', provider_data) >= 0, 'Cannot write provider'
+  return
+
+/* Each compiler/assembler pair uses the same source path and local output
+ * names, so byte-for-byte comparisons include the emitted debug metadata. */
+build: procedure expose work source link vm
+  arg mode = .string, label = .string, compiler = .string, assembler_path = .string, page = .string, expose products = .binary[]
+  dest = work || '/' || mode || '-' || label
+  call require qa_common..mkdir_p(dest) = 0, 'Cannot create ' || dest
+  i = .int; path = ''
+  do i = 1 to 3
+    path = dest || '/' || word('program provider linked', i) || '.rxbin'
+    if rxfs..pathkind(path) = 1 then call require rxfs..delete(path) = 0, 'Cannot reset ' || path
+    call require rxfs..pathkind(path) = 0, 'Unexpected product ' || path
+  end
+  call write_sources label == 'converted'
+  cmd = .string[]; name = ''
+  do i = 1 to 2
+    name = word('program provider', i)
+    call arraydrop cmd
+    cmd[1] = compiler; cmd[2] = '--no-exe-import'; cmd[3] = '-x'
+    if mode == 'noopt' then call arrayappend cmd, '-n'
+    if page \== '' then do
+      call arrayappend cmd, '-E'
+      call arrayappend cmd, page
+    end
+    if i = 1 then do
+      call arrayappend cmd, '-i'
+      call arrayappend cmd, source
+    end
+    call arrayappend cmd, '-o'
+    call arrayappend cmd, name
+    call arrayappend cmd, source || '/' || word('main provider', i) || '.crexx'
+    call run cmd, dest
+    call arraydrop cmd
+    cmd[1] = assembler_path
+    if mode == 'noopt' then call arrayappend cmd, '-n'
+    if page \== '' then do
+      call arrayappend cmd, '-E'
+      call arrayappend cmd, page
+    end
+    call arrayappend cmd, '-o'
+    call arrayappend cmd, name
+    call arrayappend cmd, name || '.rxas'
+    call run cmd, dest
+  end
+  call arraydrop cmd
+  cmd[1] = link; cmd[2] = '-o'; cmd[3] = 'linked'; cmd[4] = 'program.rxbin'; cmd[5] = 'provider.rxbin'
+  call run cmd, dest
+  call arraydrop cmd
+  cmd[1] = vm; cmd[2] = 'linked.rxbin'
+  products[5] = run(cmd, dest)
+  call require binpos('café ^ []' as .binary, products[5]) > 0, 'Wrong greeting in ' || dest
+  products[1] = readbinary(dest || '/program.rxas')
+  if label == 'converted' then products[1] = transform(products[1], 'decode')
+  do i = 2 to 4
+    products[i] = readbinary(dest || '/' || word('program provider linked', i-1) || '.rxbin')
+  end
+  do i = 1 to 5
+    call require binlength(products[i]) > 0, 'Empty product ' || i || ' in ' || dest
+  end
+  return
+
+compare_modes: procedure expose rxc rxas mock_rxc mock_rxas
+  arg mode = .string
+  original = .binary[]; actual = .binary[]
+  call build mode, 'default', rxc, rxas, '', original
+  i = .int; j = .int; label = ''
+  do i = 1 to 3
+    label = word('utf8 adapter-utf8 converted', i)
+    select
+      when i = 1 then call build mode, label, rxc, rxas, 'UTF8', actual
+      when i = 2 then call build mode, label, mock_rxc, mock_rxas, 'UTF8', actual
+      otherwise call build mode, label, mock_rxc, mock_rxas, 'IBM1047', actual
+    end
+    do j = 1 to 5
+      call require bincompare(original[j], actual[j]) = 0, mode || ' ' || label || ' changed ' || word('RXAS RXBIN provider linked output', j)
+    end
+  end
+  return
+
+exercise: procedure expose source work opens rxc rxas mock_rxc mock_rxas
+  call set_option 'CREXX_TEST_TEXT_LOG', opens
+  call compare_modes 'opt'
+  call compare_modes 'noopt'
+  call write_sources 1
+  tools = .string[]
+  tools[1] = rxc; tools[2] = rxas; tools[3] = mock_rxc; tools[4] = mock_rxas
+  i = .int; j = .int
+  cmd = .string[]
+  do i = 1 to 4
+    call arraydrop cmd
+    cmd[1] = tools[i]; cmd[2] = '-E'
+    call run cmd, source, 2
+    cmd[3] = 'unknown'
+    call run cmd, source, 2
+    if i <= 2 then do
+      cmd[3] = 'IBM1047'
+      call run cmd, source, 2
+    end
+  end
+  stem = work || '/failure'
+  cmd[1] = mock_rxc; cmd[2] = '--no-exe-import'; cmd[3] = '-x'
+  cmd[4] = '-o'; cmd[5] = stem; cmd[6] = source || '/main.crexx'
+  asm_args = .string[]
+  asm_args[1] = mock_rxas; asm_args[2] = '-o'; asm_args[3] = stem; asm_args[4] = work || '/opt-converted/program.rxas'
+  failure = ''; name = ''; diagnostic = .binary
+  do i = 1 to 2
+    failure = word('read close-read', i)
+    do j = 1 to 2
+      name = word('main.crexx provider.crexx', j)
+      diagnostic = run(cmd, source, -1, failure, name)
+      call require binpos('read input' as .binary, diagnostic) > 0, failure || ' ' || name
+    end
+    /* First provider open scans the header. The second imports procedures. */
+    diagnostic = run(cmd, source, -1, failure, 'provider.crexx', 1)
+    call require binpos("Importing Procedures - Can't read input" as .binary, diagnostic) > 0, failure || ' during procedure import'
+    diagnostic = run(asm_args, source, -1, failure, 'program.rxas')
+    call require binpos('read input' as .binary, diagnostic) > 0, failure || ' in assembler'
+  end
+  cmd[4] = '-d2'; cmd[5] = '-o'; cmd[6] = stem; cmd[7] = source || '/main.crexx'
+  do i = 1 to 3
+    failure = word('write close-write convert-write', i)
+    diagnostic = run(cmd, source, 2, failure, 'failure.rxas')
+    call require binpos('complete assembly output' as .binary, diagnostic) > 0, failure || ' missing output diagnostic'
+    call require binpos('Compiler Exiting - Success' as .binary, diagnostic) = 0, failure || ' wrongly reported success'
+  end
+  records = qa_common..read_text_file(opens)
+  call require records \== '' & pos('.rxbin', records) = 0, 'Invalid text adapter access log'
+  return
+
+main: procedure = .int expose rxc rxas mock_rxc mock_rxas link vm codec work source opens log count
+  arg argv = .string[]
+  names = 'rxc rxas mock-rxc mock-rxas link vm codec work'
+  if argv[0] <> 16 then return 2
+  paths = .string[]; i = .int; j = .int; slot = 0
+  do i = 1 to 8
+    paths[i] = ''
+  end
+  do i = 1 to 16 by 2
+    slot = 0
+    do j = 1 to 8
+      if argv[i] == '--' || word(names, j) then slot = j
+    end
+    if slot = 0 then return 2
+    if paths[slot] \== '' | argv[i+1] == '' then return 2
+    paths[slot] = qa_common..norm_path(rxfs..abspath(argv[i+1]))
+  end
+  rxc = paths[1]; rxas = paths[2]; mock_rxc = paths[3]; mock_rxas = paths[4]
+  link = paths[5]; vm = paths[6]; codec = paths[7]; work = paths[8]
+  source = work || '/source'; opens = work || '/opens.log'
+  count = 0; log = .binary
+  if qa_common..mkdir_p(source) <> 0 then return 1
+  if qa_common..write_text_file(opens, '') <> 0 then return 1
+  status = 1
+  do
+    call exercise
+    status = 0
+  on signal error,channel_error,notready,invalid_arguments,conversion_error,unicode_error,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if writebinary(work || '/commands.log', log) < 0 then return 1
+  if status = 0 then say 'PASS:' count 'text/import/assembly/execution and failure checks; opt/noopt products identical'
+  return status

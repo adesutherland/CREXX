@@ -1,0 +1,815 @@
+/* cREXX License (MIT). Level G Exit Protocol V2 host over loadmodule + rxinvoke.
+ * Loads compiled Level B exit bundles (rxcexits.rxbin and RXCP_EXIT_MODULE) into
+ * the compiler VM once per key, skips certified built-in exits owned natively by
+ * rxc-g, executes describe / pre_process / process in-process via rxinvoke, and
+ * interpolates {n} placeholders for strict Level G re-parsing (DEC-01). */
+options levelb
+namespace llgexits expose bridge classify_token interpolate
+import rxfnsb
+import rxfs
+import rxinvoke
+import llsymbols
+
+/* Process-wide cached exit registry so repeated in-process compilations reuse
+ * loaded exit modules and rxinvoke member catalogues without reloading RXBINs. */
+init_cache: initialiser expose _cache_key _cache_ready _cat _binds _cat_names _cat_kinds _cat_owners _cat_results _cat_args _cat_provs _exit_count _exit_cls _exit_kw _exit_fac _exit_desc _exit_prep _exit_proc _exit_map _exit_imp_base _exit_imp_cnt _exit_imps _kw_map _addkw_map _rxcp_tok_fac _rxcp_get
+  _cache_key = ''
+  _cache_ready = 0
+  _cat = .rxinvoke..catalogue
+  _binds = .rxinvoke..binding[]
+  _cat_names = .string[]
+  _cat_kinds = .int[]
+  _cat_owners = .string[]
+  _cat_results = .string[]
+  _cat_args = .string[]
+  _cat_provs = .string[]
+  _exit_count = 0
+  _exit_cls = .string[]
+  _exit_kw = .string[]
+  _exit_fac = .int[]
+  _exit_desc = .int[]
+  _exit_prep = .int[]
+  _exit_proc = .int[]
+  _exit_map = .int[]
+  _exit_imp_base = .int[]
+  _exit_imp_cnt = .int[]
+  _exit_imps = .string[]
+  _kw_map = .stem()
+  _addkw_map = .stem()
+  _rxcp_tok_fac = 0
+  _rxcp_get = .int[]
+  return
+
+is_certified_keyword: procedure = .int
+  arg kw = .string
+  select lower(strip(kw))
+    when 'address' then return 1
+    when 'parse' then return 1
+    when 'pull' then return 1
+    when 'push' then return 1
+    when 'queue' then return 1
+    when 'signal' then return 1
+    when 'trace' then return 1
+    otherwise return 0
+  end
+
+is_disabled_env: procedure = .int
+  val = lower(strip(getenv('RXCP_DISABLE_EXIT')))
+  return val == '1' | val == 'true' | val == 'yes' | val == 'on'
+
+/** Classify an exit operand token (tokens 2..N) matching rxcp_classify_exit_token_text. */
+classify_token: procedure = .string
+  arg raw = .string
+  n = length(raw); q = .string; ch = .string; body = .string
+  if n = 0 then return 'other'
+  if n = 1 then do
+    if raw == ',' then return 'comma'
+    if raw == '(' | raw == ')' | raw == '[' | raw == ']' then return 'bracket'
+    if pos(raw,'+-*/%=<>\') > 0 then return 'operator'
+  end
+  if n = 2 then do
+    if raw == '**' | raw == '//' | raw == '<=' | raw == '>=' | raw == '<>' then return 'operator'
+  end
+  q = left(raw,1)
+  if (q == "'" | q == '"') & n >= 2 then do
+    if right(raw,1) == q then return 'string_literal'
+    ch = lower(right(raw,1))
+    if (ch == 'x' | ch == 'b') & n >= 3 & substr(raw,n-1,1) == q then return 'string_literal'
+  end
+  if verify(raw,'0123456789') = 0 then return 'int_literal'
+  if left(raw,1) \== '.' & pos('.',raw) > 0 then do
+    body = raw
+    if lower(right(body,1)) == 'd' & length(body) > 1 then body = left(body,length(body)-1)
+    if datatype(body,'N') then return 'decimal_literal'
+  end
+  return 'identifier'
+
+/** Expand {1}..{N} placeholders in code against raw token slices, recording
+ * mapped token indices per output character (0 for unmapped exit text). */
+interpolate: procedure = .string
+  arg code = .string, expose slices = .string[], expose tokmap = .int[]
+  out = ''; n = length(code); num = slices[0]
+  i = 1; start = .int; idx = .int; ch = .string; rep = .string; k = .int; outpos = 0
+  assembler setattrs tokmap,0
+  do while i <= n
+    ch = substr(code,i,1)
+    if ch == '{' & i < n then do
+      if verify(substr(code,i+1,1),'0123456789') = 0 then do
+        start = i; i = i + 1; idx = 0
+        do while i <= n
+          if verify(substr(code,i,1),'0123456789') > 0 then leave
+          idx = idx * 10 + (substr(code,i,1) as .int)
+          i = i + 1
+        end
+        if i <= n & substr(code,i,1) == '}' & idx >= 1 & idx <= num then do
+          i = i + 1
+          rep = slices[idx]
+          out = out || rep
+          do k = 1 to length(rep)
+            outpos = outpos + 1
+            tokmap[outpos] = idx
+          end
+          iterate
+        end
+        out = out || '{'
+        outpos = outpos + 1
+        tokmap[outpos] = 0
+        i = start + 1
+        iterate
+      end
+    end
+    out = out || ch
+    outpos = outpos + 1
+    tokmap[outpos] = 0
+    i = i + 1
+  end
+  return out
+
+locate_bundle: procedure = .string
+  arg name = .string, roots = .string
+  cand = .string; first = .int; last = .int; dir = .string; base = .string; exedir = .string
+  if name == '' then return ''
+  cand = name
+  if lower(right(cand,6)) \== '.rxbin' then cand = cand || '.rxbin'
+  if pos('/',name) > 0 | pos('\',name) > 0 then do
+    if rxfs..isfile(name) then return rxfs..abspath(name)
+    if rxfs..isfile(cand) then return rxfs..abspath(cand)
+  end
+  first = 1
+  do while first <= length(roots)
+    last = pos(';',roots,first)
+    if last = 0 then last = length(roots) + 1
+    dir = substr(roots,first,last-first); first = last + 1
+    if dir == '' then iterate
+    base = changestr('\',dir,'/') || '/' || cand
+    if rxfs..isfile(base) then return rxfs..abspath(base)
+  end
+  do
+    exedir = rxfs..loadpath()
+    if exedir \== '' then do
+      base = changestr('\',exedir,'/') || '/' || cand
+      if rxfs..isfile(base) then return rxfs..abspath(base)
+    end
+  on signal
+    nop
+  end
+  if rxfs..isfile(cand) then return rxfs..abspath(cand)
+  return ''
+
+call_0_obj: procedure = .rxinvoke..scalar
+  arg bind = .rxinvoke..binding, recv = .rxinvoke..scalar, expose ok = .int
+  cells = .rxinvoke..scalar[]; pres = .int[]; inv = .rxinvoke..invocation; res = .rxinvoke..scalar
+  ok = 0
+  cells[1] = recv; pres[1] = 1
+  inv = rxinvoke..prepare(bind,cells,pres,1,1048576)
+  if inv.state() \== 'sealed' then do; call inv.discard(); return res; end
+  call rxinvoke..invoke(inv)
+  if inv.state() \== 'complete' then do; call inv.discard(); return res; end
+  res = inv.result()
+  ok = (res.kind() == 'nominal')
+  call inv.discard()
+  return res
+
+call_0_int: procedure = .int
+  arg bind = .rxinvoke..binding, recv = .rxinvoke..scalar, expose ok = .int
+  cells = .rxinvoke..scalar[]; pres = .int[]; inv = .rxinvoke..invocation; res = .rxinvoke..scalar; v = 0
+  ok = 0
+  cells[1] = recv; pres[1] = 1
+  inv = rxinvoke..prepare(bind,cells,pres,1,1048576)
+  if inv.state() \== 'sealed' then do; call inv.discard(); return 0; end
+  call rxinvoke..invoke(inv)
+  if inv.state() \== 'complete' then do; call inv.discard(); return 0; end
+  res = inv.result()
+  if res.kind() == 'int' then do; v = res.asint(); ok = 1; end
+  else if res.kind() == 'boolean' then do
+    if res.asboolean() then v = 1
+    else v = 0
+    ok = 1
+  end
+  call inv.discard()
+  return v
+
+call_0_str: procedure = .string
+  arg bind = .rxinvoke..binding, recv = .rxinvoke..scalar, expose ok = .int
+  cells = .rxinvoke..scalar[]; pres = .int[]; inv = .rxinvoke..invocation; res = .rxinvoke..scalar; v = ''
+  ok = 0
+  cells[1] = recv; pres[1] = 1
+  inv = rxinvoke..prepare(bind,cells,pres,1,1048576)
+  if inv.state() \== 'sealed' then do; call inv.discard(); return ''; end
+  call rxinvoke..invoke(inv)
+  if inv.state() \== 'complete' then do; call inv.discard(); return ''; end
+  res = inv.result()
+  if res.kind() == 'string' then do; v = res.astext(); ok = 1; end
+  call inv.discard()
+  return v
+
+call_1_int_obj: procedure = .rxinvoke..scalar
+  arg bind = .rxinvoke..binding, recv = .rxinvoke..scalar, ix = .int, expose ok = .int
+  cells = .rxinvoke..scalar[]; pres = .int[]; inv = .rxinvoke..invocation; res = .rxinvoke..scalar
+  ok = 0
+  cells[1] = recv; cells[2] = rxinvoke..integer(ix); pres[1] = 1; pres[2] = 1
+  inv = rxinvoke..prepare(bind,cells,pres,2,1048576)
+  if inv.state() \== 'sealed' then do; call inv.discard(); return res; end
+  call rxinvoke..invoke(inv)
+  if inv.state() \== 'complete' then do; call inv.discard(); return res; end
+  res = inv.result()
+  ok = (res.kind() == 'nominal')
+  call inv.discard()
+  return res
+
+call_1_int_str: procedure = .string
+  arg bind = .rxinvoke..binding, recv = .rxinvoke..scalar, ix = .int, expose ok = .int
+  cells = .rxinvoke..scalar[]; pres = .int[]; inv = .rxinvoke..invocation; res = .rxinvoke..scalar; v = ''
+  ok = 0
+  cells[1] = recv; cells[2] = rxinvoke..integer(ix); pres[1] = 1; pres[2] = 1
+  inv = rxinvoke..prepare(bind,cells,pres,2,1048576)
+  if inv.state() \== 'sealed' then do; call inv.discard(); return ''; end
+  call rxinvoke..invoke(inv)
+  if inv.state() \== 'complete' then do; call inv.discard(); return ''; end
+  res = inv.result()
+  if res.kind() == 'string' then do; v = res.astext(); ok = 1; end
+  call inv.discard()
+  return v
+
+add_member_row: procedure = .int
+  arg expose names = .string[], expose kinds = .int[], expose owners = .string[], expose results = .string[], expose args = .string[], expose provs = .string[], expose sig_res = .stem, expose sig_args = .stem, expose sig_prov = .stem, nm = .string, kd = .int, ow = .string, def_rt = .string, def_ag = .string
+  idx = names[0] + 1
+  sym_key = .string; rt = def_rt; ag = def_ag; pv = ''
+  if kd = 2 then sym_key = lower(ow) || '.' || 'c2a7'x || 'factory'
+  else sym_key = lower(ow) || '.' || lower(nm)
+  if sig_res.get(sym_key) \== '' then do
+    rt = sig_res.get(sym_key)
+    ag = sig_args.get(sym_key)
+    pv = sig_prov.get(sym_key)
+  end
+  names[idx] = nm; kinds[idx] = kd; owners[idx] = ow
+  results[idx] = rt; args[idx] = ag; provs[idx] = pv
+  return idx
+
+ensure_loaded: procedure = .int expose _cache_key _cache_ready _cat _binds _cat_names _cat_kinds _cat_owners _cat_results _cat_args _cat_provs _exit_count _exit_cls _exit_kw _exit_fac _exit_desc _exit_prep _exit_proc _exit_map _exit_imp_base _exit_imp_cnt _exit_imps _kw_map _addkw_map _rxcp_tok_fac _rxcp_get
+  arg roots = .string, expose err = .string
+  bundle = .string; lib_bundle = .string; extra_env = .string; extra_path = .string; key = .string
+  rc = .int; scan_dirs = .string; bslash = .int; eslash = .int; fac_tag = .string
+  imp = .llsymbols..imports; i = .int; tag = .int; iname = .string
+  sig_res = .stem(); sig_args = .stem(); sig_prov = .stem()
+  seen_cls = .stem(); classes = .string[]; has_map = .int[]; ci = .int; cls = .string
+  names = .string[]; kinds = .int[]; owners = .string[]; results = .string[]; args = .string[]; provs = .string[]
+  fac_rows = .int[]; desc_rows = .int[]; prep_rows = .int[]; proc_rows = .int[]; map_rows = .int[]
+  cells = .rxinvoke..scalar[]; pres = .int[]
+  inv = .rxinvoke..invocation; obj = .rxinvoke..scalar; desc = .rxinvoke..scalar
+  ok = 0; ver = .int; pkw = .string; lowkw = .string; fcnt = .int; fi = .int; flg = .string
+  certified_flag = .int; icnt = .int; ii = .int; iobj = .rxinvoke..scalar; ins = .string
+  acnt = .int; ai = .int; akw = .string; eid = .int; cat_ok = 0
+  err = ''
+  fac_tag = 'c2a7'x || 'factory'
+  bundle = locate_bundle('rxcexits',roots)
+  lib_bundle = locate_bundle('library',roots)
+  extra_env = strip(getenv('RXCP_EXIT_MODULE'))
+  extra_path = ''
+  if extra_env \== '' & lower(extra_env) \== 'rxcexits' & lower(extra_env) \== 'rxcexits.rxbin' then do
+    extra_path = locate_bundle(extra_env,roots)
+  end
+  if bundle == '' & extra_path == '' then return 0
+  key = bundle || '|' || extra_path
+  if _cache_ready & _cache_key == key then do
+    if _exit_count <= 0 then return 0
+    cells[1] = rxinvoke..integer(0); pres[1] = 1
+    cat_ok = 0
+    do
+      inv = rxinvoke..prepare(_binds[_exit_fac[1]],cells,pres,1,1048576)
+      call inv.discard()
+      cat_ok = 1
+    on signal
+      cat_ok = 0
+    end
+    if cat_ok then return 1
+    /* Another caller loaded modules into the VM since _cat was sealed; refresh
+     * the member catalogue and bindings in-place without reloading RXBINs. */
+    assembler setattrs _binds,0
+    do
+      _cat = rxinvoke..member_catalogue(_cat_names,_cat_kinds,_cat_owners,_cat_results,_cat_args,_cat_provs)
+      do i = 1 to _cat_names[0]
+        _binds[i] = .rxinvoke..binding(_cat,i)
+      end
+      cat_ok = 1
+    on signal
+      cat_ok = 0
+    end
+    if \cat_ok then do
+      err = 'EXIT_MODULE_LOAD_ERROR: failed to refresh Exit Protocol V2 bindings in ' || key
+      return 0
+    end
+    return 1
+  end
+
+  if lib_bundle \== '' then rc = loadmodule(lib_bundle)
+  if bundle \== '' then do
+    rc = loadmodule(bundle)
+    if rc <= 0 then do
+      err = 'EXIT_MODULE_LOAD_ERROR: failed to load rxcexits from ' || bundle
+      return 0
+    end
+  end
+  if extra_path \== '' & extra_path \== bundle then do
+    rc = loadmodule(extra_path)
+  end
+
+  /* Inspect rxcexits (+ optional extra bundle) metadata via llsymbols..imports. */
+  imp = .llsymbols..imports(67108864,67108864)
+  call imp.want('rxcp',0,1)
+  call imp.want('rxcpexits',0,1)
+  if bundle \== '' then call imp.inspect(bundle,0)
+  if extra_path \== '' & extra_path \== bundle then call imp.inspect(extra_path,0)
+  if \imp.found('rxcp') | \imp.found('rxcpexits') then do
+    scan_dirs = ''
+    if bundle \== '' then do
+      bslash = max(lastpos('/',bundle),lastpos('\',bundle))
+      if bslash > 0 then scan_dirs = left(bundle,bslash-1)
+    end
+    if extra_path \== '' then do
+      eslash = max(lastpos('/',extra_path),lastpos('\',extra_path))
+      if eslash > 0 then do
+        if scan_dirs == '' then scan_dirs = left(extra_path,eslash-1)
+        else scan_dirs = scan_dirs || ';' || left(extra_path,eslash-1)
+      end
+    end
+    if scan_dirs \== '' then call imp.read(scan_dirs,0,1)
+  end
+
+  do i = 1 to imp.count()
+    tag = imp.kind(i); iname = lower(imp.name(i))
+    if tag = 7 & sig_res.get(iname) == '' then do
+      call sig_res.set(iname,imp.third(i))
+      call sig_args.set(iname,imp.fifth(i))
+      call sig_prov.set(iname,imp.fourth(i))
+    end
+  end
+
+  do i = 1 to imp.count()
+    tag = imp.kind(i); iname = lower(imp.name(i))
+    if tag = 11 & left(iname,10) == 'rxcpexits.' & iname \== 'rxcpexits.token' then do
+      if seen_cls.get(iname) == '' & ,
+         sig_res.get(iname || '.' || fac_tag) \== '' & ,
+         sig_res.get(iname || '.describe') \== '' & ,
+         sig_res.get(iname || '.pre_process') \== '' & ,
+         sig_res.get(iname || '.process') \== '' then do
+        ci = classes[0] + 1
+        classes[ci] = imp.name(i)
+        has_map[ci] = (sig_res.get(iname || '.map_diagnostic') \== '')
+        call seen_cls.set(iname,ci as .string)
+      end
+    end
+  end
+
+  if classes[0] < 1 then do
+    _cache_key = key
+    _cache_ready = 1
+    _exit_count = 0
+    return 0
+  end
+
+  /* Register rxcp protocol helper getters (indices 1..35) + discovered exit classes. */
+  _rxcp_tok_fac = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'*',2,'rxcp.token','.rxcp..token','t=.int,st=.int,txt=.string,l=.int,c=.int,len=.int,f=.string,nt=.int,vt=.string,ts=.string,vd=.int,jb=.string')
+  _rxcp_get[1] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_protocol_version',1,'rxcp.exitdescriptor','.int','')
+  _rxcp_get[2] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_primary_keyword',1,'rxcp.exitdescriptor','.string','')
+  _rxcp_get[3] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_additional_keyword_count',1,'rxcp.exitdescriptor','.int','')
+  _rxcp_get[4] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_additional_keyword',1,'rxcp.exitdescriptor','.string','index=.int')
+  _rxcp_get[5] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_flag_count',1,'rxcp.exitdescriptor','.int','')
+  _rxcp_get[6] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_flag',1,'rxcp.exitdescriptor','.string','index=.int')
+  _rxcp_get[7] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_default_import_count',1,'rxcp.exitdescriptor','.int','')
+  _rxcp_get[8] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_default_import',1,'rxcp.exitdescriptor','.rxcp..importplan','index=.int')
+  _rxcp_get[9] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_namespace_name',1,'rxcp.importplan','.string','')
+  _rxcp_get[10] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_status',1,'rxcp.exitplan','.string','')
+  _rxcp_get[11] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_binding_count',1,'rxcp.exitplan','.int','')
+  _rxcp_get[12] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_binding',1,'rxcp.exitplan','.rxcp..bindingplan','index=.int')
+  _rxcp_get[13] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_kind',1,'rxcp.bindingplan','.string','')
+  _rxcp_get[14] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_internal_name',1,'rxcp.bindingplan','.string','')
+  _rxcp_get[15] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_value_type',1,'rxcp.bindingplan','.string','')
+  _rxcp_get[16] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_dimensions',1,'rxcp.bindingplan','.int','')
+  _rxcp_get[17] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_import_count',1,'rxcp.exitplan','.int','')
+  _rxcp_get[18] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_import',1,'rxcp.exitplan','.rxcp..importplan','index=.int')
+  _rxcp_get[19] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_helper_count',1,'rxcp.exitplan','.int','')
+  _rxcp_get[20] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_helper',1,'rxcp.exitplan','.rxcp..helperplan','index=.int')
+  _rxcp_get[21] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_helper_id',1,'rxcp.helperplan','.string','')
+  _rxcp_get[22] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_scope',1,'rxcp.helperplan','.string','')
+  _rxcp_get[23] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_line_count',1,'rxcp.helperplan','.int','')
+  _rxcp_get[24] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_line',1,'rxcp.helperplan','.string','index=.int')
+  _rxcp_get[25] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_diagnostic_count',1,'rxcp.exitplan','.int','')
+  _rxcp_get[26] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_diagnostic',1,'rxcp.exitplan','.rxcp..exitdiagnostic','index=.int')
+  _rxcp_get[27] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_severity',1,'rxcp.exitdiagnostic','.string','')
+  _rxcp_get[28] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_token_index',1,'rxcp.exitdiagnostic','.int','')
+  _rxcp_get[29] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_code',1,'rxcp.exitdiagnostic','.string','')
+  _rxcp_get[30] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_message',1,'rxcp.exitdiagnostic','.string','')
+  _rxcp_get[31] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_status',1,'rxcp.exitresult','.string','')
+  _rxcp_get[32] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_replacement_line_count',1,'rxcp.exitresult','.int','')
+  _rxcp_get[33] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_replacement_line',1,'rxcp.exitresult','.string','index=.int')
+  _rxcp_get[34] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_diagnostic_count',1,'rxcp.exitresult','.int','')
+  _rxcp_get[35] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'get_diagnostic',1,'rxcp.exitresult','.rxcp..exitdiagnostic','index=.int')
+
+  do ci = 1 to classes[0]
+    cls = classes[ci]
+    fac_rows[ci] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'*',2,cls,'.' || changestr('.',cls,'..'),'nid=.int')
+    desc_rows[ci] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'describe',1,cls,'.rxcp..exitdescriptor','')
+    prep_rows[ci] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'pre_process',1,cls,'.rxcp..exitplan','tokens=.rxcp..token[*]')
+    proc_rows[ci] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'process',1,cls,'.rxcp..exitresult','tokens=.rxcp..token[*]')
+    if has_map[ci] then map_rows[ci] = add_member_row(names,kinds,owners,results,args,provs,sig_res,sig_args,sig_prov,'map_diagnostic',1,cls,'.rxcp..exitdiagnostic','code=.string,message=.string,source=.string,origin=.string')
+    else map_rows[ci] = 0
+  end
+
+  _cat_names = names; _cat_kinds = kinds; _cat_owners = owners
+  _cat_results = results; _cat_args = args; _cat_provs = provs
+  assembler setattrs _binds,0
+  cat_ok = 0
+  do
+    _cat = rxinvoke..member_catalogue(names,kinds,owners,results,args,provs)
+    do i = 1 to names[0]
+      _binds[i] = .rxinvoke..binding(_cat,i)
+    end
+    cat_ok = 1
+  on signal
+    cat_ok = 0
+  end
+  if \cat_ok then do
+    err = 'EXIT_MODULE_LOAD_ERROR: incompatible Exit Protocol V2 contract in ' || key
+    return 0
+  end
+
+  _exit_count = 0
+  assembler setattrs _exit_cls,0; assembler setattrs _exit_kw,0
+  assembler setattrs _exit_fac,0; assembler setattrs _exit_desc,0
+  assembler setattrs _exit_prep,0; assembler setattrs _exit_proc,0
+  assembler setattrs _exit_map,0; assembler setattrs _exit_imp_base,0
+  assembler setattrs _exit_imp_cnt,0; assembler setattrs _exit_imps,0
+  _kw_map = .stem(); _addkw_map = .stem()
+
+  cells[1] = rxinvoke..integer(0); pres[1] = 1
+  do ci = 1 to classes[0]
+    inv = rxinvoke..prepare(_binds[fac_rows[ci]],cells,pres,1,1048576)
+    if inv.state() \== 'sealed' then do; call inv.discard(); iterate; end
+    call rxinvoke..invoke(inv)
+    if inv.state() \== 'complete' then do; call inv.discard(); iterate; end
+    obj = inv.result()
+    call inv.discard()
+    if obj.kind() \== 'nominal' then iterate
+    desc = call_0_obj(_binds[desc_rows[ci]],obj,ok)
+    if \ok then iterate
+    ver = call_0_int(_binds[_rxcp_get[1]],desc,ok)
+    if \ok | ver <> 2 then iterate
+    pkw = strip(call_0_str(_binds[_rxcp_get[2]],desc,ok))
+    if \ok | pkw == '' then iterate
+    lowkw = lower(pkw)
+    if is_certified_keyword(lowkw) then iterate
+    fcnt = call_0_int(_binds[_rxcp_get[5]],desc,ok)
+    certified_flag = 0
+    do fi = 1 to fcnt
+      flg = lower(strip(call_1_int_str(_binds[_rxcp_get[6]],desc,fi,ok)))
+      if flg == 'certified' then certified_flag = 1
+    end
+    if certified_flag then iterate
+    if _kw_map.get(lowkw) \== '' then iterate
+
+    _exit_count = _exit_count + 1; eid = _exit_count
+    _exit_cls[eid] = classes[ci]; _exit_kw[eid] = lowkw
+    _exit_fac[eid] = fac_rows[ci]; _exit_desc[eid] = desc_rows[ci]
+    _exit_prep[eid] = prep_rows[ci]; _exit_proc[eid] = proc_rows[ci]
+    _exit_map[eid] = map_rows[ci]
+    _exit_imp_base[eid] = _exit_imps[0]; _exit_imp_cnt[eid] = 0
+    call _kw_map.set(lowkw,eid as .string)
+
+    icnt = call_0_int(_binds[_rxcp_get[7]],desc,ok)
+    do ii = 1 to icnt
+      iobj = call_1_int_obj(_binds[_rxcp_get[8]],desc,ii,ok)
+      if \ok then iterate
+      ins = lower(strip(call_0_str(_binds[_rxcp_get[9]],iobj,ok)))
+      if ok & ins \== '' then do
+        _exit_imps[_exit_imps[0]+1] = ins
+        _exit_imp_cnt[eid] = _exit_imp_cnt[eid] + 1
+      end
+    end
+    acnt = call_0_int(_binds[_rxcp_get[3]],desc,ok)
+    do ai = 1 to acnt
+      akw = lower(strip(call_1_int_str(_binds[_rxcp_get[4]],desc,ai,ok)))
+      if ok & akw \== '' then call _addkw_map.set(akw,'1')
+    end
+  end
+
+  _cache_key = key
+  _cache_ready = 1
+  return _exit_count > 0
+
+build_token_array: procedure = .rxinvoke..scalar expose _binds _rxcp_tok_fac
+  arg expose raws = .string[], expose vtypes = .string[], expose vdims = .int[], expose joins = .string[], expose ok = .int
+  n = raws[0]; arr = .rxinvoke..scalar; i = .int; ts = .string; vt = .string; vd = .int; jb = .string
+  cells = .rxinvoke..scalar[]; pres = .int[]; k = .int
+  inv = .rxinvoke..invocation; tok = .rxinvoke..scalar
+  ok = 0
+  arr = rxinvoke..array('.rxcp..token[*]',n)
+  if arr.kind() \== 'array' then return arr
+  do k = 1 to 12
+    pres[k] = 1
+  end
+  do i = 1 to n
+    if i = 1 then ts = 'exit_primary'
+    else ts = classify_token(raws[i])
+    vt = '.unknown'
+    if i <= vtypes[0] then if vtypes[i] \== '' then vt = vtypes[i]
+    vd = 0
+    if i <= vdims[0] then vd = vdims[i]
+    jb = ''
+    if i <= joins[0] then jb = joins[i]
+    cells[1] = rxinvoke..integer(0)
+    cells[2] = rxinvoke..integer(0)
+    cells[3] = rxinvoke..text(raws[i])
+    cells[4] = rxinvoke..integer(1)
+    cells[5] = rxinvoke..integer(1)
+    cells[6] = rxinvoke..integer(length(raws[i]))
+    cells[7] = rxinvoke..text('')
+    cells[8] = rxinvoke..integer(0)
+    cells[9] = rxinvoke..text(vt)
+    cells[10] = rxinvoke..text(ts)
+    cells[11] = rxinvoke..integer(vd)
+    cells[12] = rxinvoke..text(jb)
+    inv = rxinvoke..prepare(_binds[_rxcp_tok_fac],cells,pres,12,1048576)
+    if inv.state() \== 'sealed' then do; call inv.discard(); return arr; end
+    call rxinvoke..invoke(inv)
+    if inv.state() \== 'complete' then do; call inv.discard(); return arr; end
+    tok = inv.result()
+    call inv.discard()
+    if tok.kind() \== 'nominal' then return arr
+    call arr.arrayset(i,tok)
+  end
+  ok = 1
+  return arr
+
+extract_first_error: procedure = .int expose _binds _rxcp_get
+  arg holder = .rxinvoke..scalar, cnt_idx = .int, get_idx = .int, expose tok_ix = .int, expose msg = .string
+  dcnt = .int; di = .int; ok = 0; dobj = .rxinvoke..scalar
+  sev = .string; code = .string; text = .string
+  tok_ix = 1; msg = ''
+  dcnt = call_0_int(_binds[_rxcp_get[cnt_idx]],holder,ok)
+  if \ok | dcnt < 1 then return 0
+  do di = 1 to dcnt
+    dobj = call_1_int_obj(_binds[_rxcp_get[get_idx]],holder,di,ok)
+    if \ok then iterate
+    sev = lower(strip(call_0_str(_binds[_rxcp_get[27]],dobj,ok)))
+    if sev == 'warning' | sev == 'note' then iterate
+    tok_ix = call_0_int(_binds[_rxcp_get[28]],dobj,ok)
+    if tok_ix < 1 then tok_ix = 1
+    code = strip(call_0_str(_binds[_rxcp_get[29]],dobj,ok))
+    text = strip(call_0_str(_binds[_rxcp_get[30]],dobj,ok))
+    if code \== '' & text \== '' then msg = '#' || code || ': ' || text
+    else if code \== '' then do
+      if pos(' ',code) = 0 & left(code,1) \== '#' then msg = '#' || code
+      else msg = code
+    end
+    else msg = text
+    if msg == '' then msg = '#EXIT_BRIDGE_ERROR'
+    return 1
+  end
+  return 0
+
+/** Request-scoped exit session holding per-clause exit instances, hoisted
+ * variable bindings, and deduplicated file_tail helper procedures. */
+bridge: class
+  _active = .int
+  _error = .string
+  _site_tok = .int[]
+  _site_eid = .int[]
+  _site_obj = .rxinvoke..scalar[]
+  _site_map = .stem
+  _bind_owner = .int[]
+  _bind_name = .string[]
+  _bind_type = .string[]
+  _bind_dims = .int[]
+  _helper_ids = .stem
+  _helper_src = .string[]
+
+  *: factory
+    arg roots = '', noexits = 0
+    err = ''
+    _active = 0
+    _error = ''
+    _site_map = .stem()
+    _helper_ids = .stem()
+    if noexits | is_disabled_env() then return
+    _active = ensure_loaded(roots,err)
+    _error = err
+    return
+
+  active: method = .int
+    return _active
+  error: method = .string
+    return _error
+
+  is_primary: method = .int expose _kw_map
+    arg kw = .string
+    if \_active then return 0
+    return _kw_map.get(lower(kw)) \== ''
+
+  has_site: method = .int
+    arg start_tok = .int
+    if \_active then return 0
+    return _site_map.get(start_tok as .string) \== ''
+
+  binding_count: method = .int
+    return _bind_name[0]
+  binding_owner: method = .int
+    arg i = .int
+    return _bind_owner[i]
+  binding_name: method = .string
+    arg i = .int
+    return _bind_name[i]
+  binding_type: method = .string
+    arg i = .int
+    return _bind_type[i]
+  binding_dims: method = .int
+    arg i = .int
+    return _bind_dims[i]
+
+  helper_count: method = .int
+    return _helper_src[0]
+  helper_source: method = .string
+    arg i = .int
+    return _helper_src[i]
+
+  /** Stage A: Instantiate exit for clause at start_tok, run pre_process, and
+   * collect required imports, hoisted bindings, and file_tail helpers. */
+  preprocess: method = .int expose _binds _kw_map _exit_fac _exit_prep _exit_imp_base _exit_imp_cnt _exit_imps _rxcp_get
+    arg start_tok = .int, owner_clause = .int, expose raws = .string[], expose joins = .string[], expose req_imports = .string[], expose err_tok_idx = .int, expose err_msg = .string
+    eid_str = .string; eid = .int; inv = .rxinvoke..invocation; obj = .rxinvoke..scalar
+    cells1 = .rxinvoke..scalar[]; pres1 = .int[]
+    cells2 = .rxinvoke..scalar[]; pres2 = .int[]
+    vtypes = .string[]; vdims = .int[]; ok = 0; tarr = .rxinvoke..scalar
+    plan = .rxinvoke..scalar; st = .string; sid = .int; k = .int
+    icnt = .int; iobj = .rxinvoke..scalar; ins = .string
+    bcnt = .int; bobj = .rxinvoke..scalar; bkind = .string; bname = .string; btype = .string; bdims = .int; bi = .int
+    hcnt = .int; hobj = .rxinvoke..scalar; hid = .string; hscope = .string; lcnt = .int; li = .int
+    raw_helper = .string; interp_helper = .string; dummy_map = .int[]; prev_helper = .string
+    assembler setattrs req_imports,0
+    err_tok_idx = 1; err_msg = ''
+    if \_active | raws[0] < 1 then return 0
+    eid_str = _kw_map.get(lower(raws[1]))
+    if eid_str == '' then return 0
+    eid = eid_str as .int
+
+    cells1[1] = rxinvoke..integer(start_tok); pres1[1] = 1
+    inv = rxinvoke..prepare(_binds[_exit_fac[eid]],cells1,pres1,1,1048576)
+    if inv.state() \== 'sealed' then do; call inv.discard(); err_msg = '#EXIT_BRIDGE_PREPROCESS_FAILED'; return -1; end
+    call rxinvoke..invoke(inv)
+    if inv.state() \== 'complete' then do; call inv.discard(); err_msg = '#EXIT_BRIDGE_PREPROCESS_FAILED'; return -1; end
+    obj = inv.result()
+    call inv.discard()
+    if obj.kind() \== 'nominal' then do; err_msg = '#EXIT_BRIDGE_PREPROCESS_FAILED'; return -1; end
+
+    tarr = build_token_array(raws,vtypes,vdims,joins,ok)
+    if \ok then do; err_msg = '#EXIT_BRIDGE_PREPROCESS_FAILED'; return -1; end
+
+    cells2[1] = obj; cells2[2] = tarr; pres2[1] = 1; pres2[2] = 1
+    inv = rxinvoke..prepare(_binds[_exit_prep[eid]],cells2,pres2,2,1048576)
+    if inv.state() \== 'sealed' then do; call inv.discard(); err_msg = '#EXIT_BRIDGE_PREPROCESS_FAILED'; return -1; end
+    call rxinvoke..invoke(inv)
+    if inv.state() \== 'complete' then do; call inv.discard(); err_msg = '#EXIT_BRIDGE_PREPROCESS_FAILED'; return -1; end
+    plan = inv.result()
+    obj = inv.argument(1)
+    call inv.discard()
+    if plan.kind() \== 'nominal' then do; err_msg = '#EXIT_BRIDGE_BAD_PLAN'; return -1; end
+
+    st = upper(strip(call_0_str(_binds[_rxcp_get[10]],plan,ok)))
+    if \ok then do; err_msg = '#EXIT_BRIDGE_BAD_PLAN'; return -1; end
+    if extract_first_error(plan,25,26,err_tok_idx,err_msg) | st == 'ERROR' then do
+      if err_msg == '' then err_msg = '#EXIT_BRIDGE_ERROR'
+      return -1
+    end
+
+    sid = _site_tok[0] + 1
+    _site_tok[sid] = start_tok; _site_eid[sid] = eid; _site_obj[sid] = obj
+    call _site_map.set(start_tok as .string,sid as .string)
+
+    do k = 1 to _exit_imp_cnt[eid]
+      req_imports[req_imports[0]+1] = _exit_imps[_exit_imp_base[eid]+k]
+    end
+    icnt = call_0_int(_binds[_rxcp_get[17]],plan,ok)
+    do k = 1 to icnt
+      iobj = call_1_int_obj(_binds[_rxcp_get[18]],plan,k,ok)
+      if \ok then iterate
+      ins = lower(strip(call_0_str(_binds[_rxcp_get[9]],iobj,ok)))
+      if ok & ins \== '' then req_imports[req_imports[0]+1] = ins
+    end
+
+    bcnt = call_0_int(_binds[_rxcp_get[11]],plan,ok)
+    do k = 1 to bcnt
+      bobj = call_1_int_obj(_binds[_rxcp_get[12]],plan,k,ok)
+      if \ok then iterate
+      bkind = lower(strip(call_0_str(_binds[_rxcp_get[13]],bobj,ok)))
+      bname = strip(call_0_str(_binds[_rxcp_get[14]],bobj,ok))
+      btype = strip(call_0_str(_binds[_rxcp_get[15]],bobj,ok))
+      bdims = call_0_int(_binds[_rxcp_get[16]],bobj,ok)
+      if bname \== '' & (bkind == '' | bkind == 'var' | bkind == 'internal') then do
+        bi = _bind_name[0] + 1
+        _bind_owner[bi] = owner_clause
+        _bind_name[bi] = lower(bname)
+        if btype == '' then btype = '.unknown'
+        _bind_type[bi] = btype
+        _bind_dims[bi] = bdims
+      end
+    end
+
+    hcnt = call_0_int(_binds[_rxcp_get[19]],plan,ok)
+    do k = 1 to hcnt
+      hobj = call_1_int_obj(_binds[_rxcp_get[20]],plan,k,ok)
+      if \ok then iterate
+      hid = strip(call_0_str(_binds[_rxcp_get[21]],hobj,ok))
+      hscope = lower(strip(call_0_str(_binds[_rxcp_get[22]],hobj,ok)))
+      if hscope \== 'file_tail' then do
+        err_msg = '#EXIT_BRIDGE_UNSUPPORTED_HELPER_SCOPE: ' || hscope
+        return -1
+      end
+      lcnt = call_0_int(_binds[_rxcp_get[23]],hobj,ok)
+      if hid == '' | lcnt < 1 then do
+        err_msg = '#EXIT_BRIDGE_BAD_HELPER'
+        return -1
+      end
+      raw_helper = ''
+      do li = 1 to lcnt
+        if li > 1 then raw_helper = raw_helper || '0a'x
+        raw_helper = raw_helper || call_1_int_str(_binds[_rxcp_get[24]],hobj,li,ok)
+      end
+      interp_helper = interpolate(raw_helper,raws,dummy_map)
+      prev_helper = _helper_ids.get(hid)
+      if prev_helper \== '' then do
+        if _helper_src[prev_helper as .int] \== interp_helper then do
+          err_msg = '#EXIT_BRIDGE_HELPER_CONFLICT: ' || hid
+          return -1
+        end
+      end
+      else do
+        li = _helper_src[0] + 1
+        _helper_src[li] = interp_helper
+        call _helper_ids.set(hid,li as .string)
+      end
+    end
+    return 1
+
+  /** Stage B: Execute process(tokens) with live resolved types and return
+   * status ('REPLACE'|'EMPTY'|'ACCEPT'|'REJECT'|'ERROR'), replacement lines,
+   * or a located exit diagnostic. */
+  process: method = .string expose _binds _exit_proc _rxcp_get
+    arg start_tok = .int, expose raws = .string[], expose vtypes = .string[], expose vdims = .int[], expose joins = .string[], expose repl = .string, expose err_tok_idx = .int, expose err_msg = .string
+    sid_str = .string; sid = .int; eid = .int; obj = .rxinvoke..scalar
+    cells2 = .rxinvoke..scalar[]; pres2 = .int[]
+    ok = 0; tarr = .rxinvoke..scalar; inv = .rxinvoke..invocation
+    res = .rxinvoke..scalar; st = .string; lcnt = .int; li = .int
+    repl = ''; err_tok_idx = 1; err_msg = ''
+    sid_str = _site_map.get(start_tok as .string)
+    if sid_str == '' then return 'REJECT'
+    sid = sid_str as .int
+    eid = _site_eid[sid]; obj = _site_obj[sid]
+
+    tarr = build_token_array(raws,vtypes,vdims,joins,ok)
+    if \ok then do; err_msg = '#EXIT_BRIDGE_PROCESS_FAILED'; return 'ERROR'; end
+
+    cells2[1] = obj; cells2[2] = tarr; pres2[1] = 1; pres2[2] = 1
+    inv = rxinvoke..prepare(_binds[_exit_proc[eid]],cells2,pres2,2,1048576)
+    if inv.state() \== 'sealed' then do; call inv.discard(); err_msg = '#EXIT_BRIDGE_PROCESS_FAILED'; return 'ERROR'; end
+    call rxinvoke..invoke(inv)
+    if inv.state() \== 'complete' then do; call inv.discard(); err_msg = '#EXIT_BRIDGE_PROCESS_FAILED'; return 'ERROR'; end
+    res = inv.result()
+    _site_obj[sid] = inv.argument(1)
+    call inv.discard()
+    if res.kind() \== 'nominal' then do; err_msg = '#EXIT_BRIDGE_BAD_RESULT'; return 'ERROR'; end
+
+    st = upper(strip(call_0_str(_binds[_rxcp_get[31]],res,ok)))
+    if \ok then do; err_msg = '#EXIT_BRIDGE_BAD_RESULT'; return 'ERROR'; end
+    if st == 'REJECT' then return 'REJECT'
+    if extract_first_error(res,34,35,err_tok_idx,err_msg) | st == 'ERROR' then do
+      if err_msg == '' then err_msg = '#EXIT_BRIDGE_ERROR'
+      return 'ERROR'
+    end
+    if st == 'PENDING' then do
+      err_msg = '#UNKNOWN_TYPE: unresolved identifier in compiler exit'
+      do li = 2 to raws[0]
+        if classify_token(raws[li]) == 'identifier' & left(raws[li],1) \== '.' & vtypes[li] == '.unknown' then do
+          err_tok_idx = li
+          err_msg = '#UNKNOWN_TYPE: unknown variable ' || raws[li] || ' in compiler exit'
+          leave
+        end
+      end
+      return 'ERROR'
+    end
+    if st == 'REPLACE' then do
+      lcnt = call_0_int(_binds[_rxcp_get[32]],res,ok)
+      if \ok | lcnt < 1 then do
+        err_msg = '#EXIT_BRIDGE_REPLACE_MISSING_TEXT'
+        return 'ERROR'
+      end
+      do li = 1 to lcnt
+        if li > 1 then repl = repl || '0a'x
+        repl = repl || call_1_int_str(_binds[_rxcp_get[33]],res,li,ok)
+      end
+      if strip(repl) == '' then do
+        err_msg = '#EXIT_BRIDGE_REPLACE_MISSING_TEXT'
+        return 'ERROR'
+      end
+      return 'REPLACE'
+    end
+    return 'EMPTY'

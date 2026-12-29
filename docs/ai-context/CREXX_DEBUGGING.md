@@ -38,6 +38,10 @@ infinite loop; inspect its leaf frames. Repeated
 source optimization and unused-import namespace analysis are distinct work.
 Use ordinary profiling-off Release with optimization enabled for comparisons.
 
+For a single-source `--program` without `--import-rxas`, check the product
+key first. A miss rebuilds the program with ordinary `rxc` arguments. The
+member directory should contain neither a snapshot nor an action stamp.
+
 Project logs distinguish a whole-project hit, member hits, selected compile
 wave, link barrier and publication. `WAVE ... jobs=N` counts selected members,
 not the concurrency bound. For an unexpected selection, first compare member

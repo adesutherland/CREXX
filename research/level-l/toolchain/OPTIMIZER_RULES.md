@@ -67,7 +67,7 @@ Bootstrap and existing controls MUST be reused, not reinvented:
   `research/level-l/toolchain/tests/check-optimization-confidence.cmake`, and
   maintained `langtools/rxas/tests/postlink/` independent handwritten witnesses.
   Library analysis checks live in `langtools/tests/library/`; bootstrap checks
-  in `langtools/tests/check-bootstrap.py` and `check-bootstrap-lifecycle.py`.
+  in `langtools/tests/check_bootstrap.crexx` and `check-bootstrap-lifecycle.py`.
 - VM profiling: `CREXX_VM_PROFILING=ON`; `--profile=counts` or
   `--profile=timing`, `--profile-output PATH` (CSV by suffix).
   `interpreter/rxvmprofile.c` and `interpreter/rxvminstrument_profile.h` own it;

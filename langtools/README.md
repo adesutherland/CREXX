@@ -87,8 +87,8 @@ Focused panels take an existing build and a compatibility output argument.
 Their diagnostic workspaces are private and deleted automatically:
 
 ```sh
-python3 langtools/tests/check-authoring-build.py BUILD OUTPUT
-python3 langtools/tests/check-list-shorthand.py BUILD OUTPUT
+bash scripts/crexx-qa.sh langtools/tests/check_authoring_build.crexx BUILD OUTPUT
+bash scripts/crexx-qa.sh langtools/tests/check_parser_contracts.crexx lists BUILD OUTPUT
 ```
 
 The first covers source selection, L0/L1/L2 parity, combined and separate builds,

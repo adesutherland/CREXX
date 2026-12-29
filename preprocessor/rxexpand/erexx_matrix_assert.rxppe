@@ -1,0 +1,28 @@
+options levelb
+import rxfnsb
+
+main: procedure = .int
+  matrix int A[2,3]
+  matrix int B[4,2]
+  A[2,3] = 6
+  B[4,2] = 8
+  rc = change_matrix(A,B)
+  assert rc = 0, 'matrix change failed'
+  rc2 = second_matrix_call()
+  assert rc2 = 0, 'second matrix call failed'
+  return rc
+
+change_matrix: procedure = .int
+  arg M = .matrix, M2 = .matrix
+  M[2,3] += 1
+  M2[4,2] += 1
+  assert M[2,3] = 7
+  assert M2[4,2] = 9
+  return 0
+
+second_matrix_call: procedure = .int
+  matrix int C[2,3]
+  matrix int D[4,2]
+  C[2,3] = 6
+  D[4,2] = 8
+  return change_matrix(C,D)

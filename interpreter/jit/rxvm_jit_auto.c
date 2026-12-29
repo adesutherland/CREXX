@@ -8,6 +8,7 @@
 #include "rxjtable.h"
 #include "rxvmplugins/mc_decimal/mc_decimal.h"
 #include "rxvm_jit_auto.h"
+#include "rxvm_forge_nano_c90.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -81,6 +82,7 @@ typedef struct auto_proc_slot {
     uint8_t max_formals_known;
     uint8_t max_formals;
     uint8_t uses_linkarg;
+    uint8_t uses_fiber_op;
     uint8_t purity_analyzed;
     uint8_t local_effect_free;
     uint8_t local_int_return;
@@ -231,6 +233,7 @@ struct rxvm_jit_auto_state {
     uint32_t wf_proc_count;
 
     int is_static_instance;
+    uint8_t nano_forge_mode;
     uint32_t static_memo_used;
     uint32_t active_pid_count;
     uint32_t active_hslot_count;
@@ -546,6 +549,26 @@ static uint32_t ensure_proc_id(rxvm_jit_auto_state *st, proc_runtime *proc) {
     return init_proc_slot_at(st, proc, hslot, id, NULL);
 }
 
+static uint32_t lookup_existing_proc_id(const rxvm_jit_auto_state *st, const proc_runtime *proc) {
+    if (!proc || !proc->binarySpace || !proc->binarySpace->module ||
+        proc->binarySpace->module->native || proc->start == SIZE_MAX) {
+        return UINT32_MAX;
+    }
+    const bin_space *bs = proc->binarySpace;
+    const size_t spc = proc->start;
+    const size_t mask = AUTO_HASH_SLOTS - 1u;
+    uint64_t h = (((uint64_t)(uintptr_t)bs >> 4) * UINT64_C(11400714819323198485)) ^
+                 ((uint64_t)spc * UINT64_C(14029467366897019727));
+    size_t hslot = (size_t)(h & mask);
+    while (st->proc_hash[hslot].proc_id_plus1 != 0) {
+        if (st->proc_hash[hslot].bspace == bs && st->proc_hash[hslot].start_pc == spc) {
+            return st->proc_hash[hslot].proc_id_plus1 - 1u;
+        }
+        hslot = (hslot + 1u) & mask;
+    }
+    return UINT32_MAX;
+}
+
 /* Fixed and counted calls share the same binding decision. Only bytecode
  * targets have a global compiler procedure ID. */
 static rxvm_auto_op auto_call_target(rxvm_jit_auto_state *st, module *mod, size_t cell,
@@ -582,6 +605,10 @@ static uint32_t max_formal_args_of(rxvm_jit_auto_state *st, proc_runtime *cal) {
             if (cid != UINT32_MAX) st->procs[cid].uses_linkarg = 1;
             mf = RXVM_AUTO_MAX_ARGS;
             break;
+        }
+        if (cop == OP_FIBERFORK_REG_REG_INT_REG || cop == OP_FIBERFORK_REG_REG_PROC_REG ||
+            cop == OP_FIBERPARK_REG_REG_REG || cop == OP_FIBERYIELD_REG_REG) {
+            if (cid != UINT32_MAX) st->procs[cid].uses_fiber_op = 1;
         }
         const char *cf = g_op_info[cop].fmt;
         size_t cw = fmt_word_width(cf);
@@ -800,6 +827,23 @@ static inline int auto_value_may_carry_ref(const rxvm_jit_auto_state *st, const 
     return v->num_attributes && st->ctx && st->ctx->references.active_count != 0;
 }
 
+static inline void auto_mark_active_heap_handle_dirty(rxvm_jit_auto_state *st) {
+    for (uint32_t wi = 0; wi < st->wf_proc_count; ++wi) {
+        uint32_t p = st->wf_procs[wi];
+        uint32_t dp = st->abi.proc_depth[p];
+        if (dp > 0 && st->abi.warm_frames[p] &&
+            st->abi.warm_frames[p] != (void **)g_empty_warm_frame_row) {
+            for (uint32_t k = 0; k < dp && k < RXVM_AUTO_MAX_DEPTH; ++k) {
+                stack_frame *awf = (stack_frame *)st->abi.warm_frames[p][k];
+                if (awf) awf->reference_lifetime_flags |= RXVM_JIT_HEAP_HANDLE_DIRTY;
+            }
+        }
+    }
+    for (stack_frame *af = st->root_caller_frame; af; af = af->parent) {
+        af->reference_lifetime_flags |= RXVM_JIT_HEAP_HANDLE_DIRTY;
+    }
+}
+
 static void cb_store_boxed_return(void *raw_rt, void *raw_ret, void *raw_src, void *raw_wf) {
     rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
     value *dst = (value *)raw_ret;
@@ -821,12 +865,18 @@ static void cb_store_boxed_return(void *raw_rt, void *raw_ret, void *raw_src, vo
         dst->float_value = src->float_value;
         dst->dec_fast_coeff = src->dec_fast_coeff;
         dst->object_type = src->object_type;
+        if (__builtin_expect((dst->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+            auto_mark_active_heap_handle_dirty(st);
+        }
         return;
     }
 
     int ref_res = (wf && (wf->reference_lifetime_flags & RXVM_JIT_REFERENCE_DIRTY)) ||
                   auto_value_may_carry_ref(st, src);
     copy_value(dst, src);
+    if (__builtin_expect((dst->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+        auto_mark_active_heap_handle_dirty(st);
+    }
     if (ref_res) {
         st->ref_returned_in_run = 1;
     }
@@ -913,10 +963,16 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             if (!v0 || !v1) return RXVM_AUTO_HELPER_DEOPT;
             copy_binary_value(v0, v1);
             return 0;
+        case OP_SETFLAGS_REG_INT:
+            auto_mark_active_heap_handle_dirty(st);
+            return 0;
         case OP_COPY_REG_REG: {
             if (!v0 || !v1) return RXVM_AUTO_HELPER_DEOPT;
             st->abi.global_epoch++;
             copy_value(v0, v1);
+            if (__builtin_expect((v0->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+                auto_mark_active_heap_handle_dirty(st);
+            }
             if (auto_value_may_carry_ref(st, v0)) {
                 uint32_t d = st->abi.proc_depth[proc_id];
                 if (d > 0 && st->abi.warm_frames[proc_id]) {
@@ -930,6 +986,9 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             if (!v0 || !v1) return RXVM_AUTO_HELPER_DEOPT;
             st->abi.global_epoch++;
             move_value(v0, v1);
+            if (__builtin_expect((v0->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+                auto_mark_active_heap_handle_dirty(st);
+            }
             if (auto_value_may_carry_ref(st, v0)) {
                 uint32_t d = st->abi.proc_depth[proc_id];
                 if (d > 0 && st->abi.warm_frames[proc_id]) {
@@ -1418,6 +1477,10 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             int rc = st->hooks.exec_vm_op(st->ctx, mod, proc, pc, opcode, v0, v1, v2, v3,
                                           st->root_caller_frame, &nc_cur, st->work_scratch);
             if (rc < 0) return RXVM_AUTO_HELPER_DEOPT;
+            if (!unboxed_r0 && v0 &&
+                __builtin_expect((v0->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+                auto_mark_active_heap_handle_dirty(st);
+            }
             if (unboxed_r0) {
                 st->abi.helper_int_out = (int64_t)tmp_r0.int_value;
             }
@@ -1586,6 +1649,9 @@ int32_t rxvm_auto_cb_call_native(void *rt, uint32_t caller_id, uint32_t pc, uint
         frame->reference_lifetime_flags |= RXVM_JIT_REFERENCE_DIRTY;
         st->ref_returned_in_run = 1;
     }
+    if (result && (((value *)result)->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u) {
+        auto_mark_active_heap_handle_dirty(st);
+    }
     if (scope->signal->int_value || scope->signal->string_length) {
         if (!rxvm_consume_ignored_native_signal(st->host_env, frame, pc, next_pc, scope->signal)) {
             scope->signalled = 1;
@@ -1651,6 +1717,7 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                 /* Synchronous cold-call fast path: execute callee in place without unwinding JIT callers! */
                 if (st->hooks.run_cold_frame && st->host_env &&
                     !st->procs[callee_id].uses_linkarg &&
+                    !st->procs[callee_id].uses_fiber_op &&
                     caller_proc_id < st->proc_count &&
                     st->root_caller_frame) {
                     uint32_t crd = st->cold_ret_depth;
@@ -1823,10 +1890,16 @@ static void cb_copy_reg(void *raw_rt, uint32_t proc_id, void *raw_dst, void *raw
         dst->float_value = src->float_value;
         dst->dec_fast_coeff = src->dec_fast_coeff;
         dst->object_type = src->object_type;
+        if (__builtin_expect((dst->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+            auto_mark_active_heap_handle_dirty(st);
+        }
         return;
     }
     st->abi.global_epoch++;
     copy_value(dst, src);
+    if (__builtin_expect((dst->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+        auto_mark_active_heap_handle_dirty(st);
+    }
     if (auto_value_may_carry_ref(st, dst) && proc_id < st->proc_count) {
         uint32_t d = st->abi.proc_depth[proc_id];
         if (d > 0 && st->abi.warm_frames[proc_id]) {
@@ -2862,8 +2935,16 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_SIGHALT_STRING:
             case OP_SIGPUSH_STRING:
             case OP_SIGPOP_STRING:
+            case OP_SIGPUSHM_INT:
+            case OP_SIGCATCHM_ID_REG_INT:
+            case OP_SIGPOPM_INT:
+            case OP_FIBERFORK_REG_REG_INT_REG:
             case OP_LINKARG_REG_INT:
             case OP_LINKARG_REG_REG_INT:
+                st->reject_op_counts[op]++;
+                slot->reject_reason = (uint16_t)op;
+                slot->state = AUTO_PROC_REJECTED;
+                goto fail;
             case OP_SAY_REG:
             case OP_SAY_INT:
             case OP_SAY_STRING:
@@ -2875,10 +2956,13 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_FFLUSH_REG_REG:
             case OP_FEOF_REG_REG:
             case OP_FERROR_REG_REG:
-                st->reject_op_counts[op]++;
-                slot->reject_reason = (uint16_t)op;
-                slot->state = AUTO_PROC_REJECTED;
-                goto fail;
+                if (!st->nano_forge_mode) {
+                    st->reject_op_counts[op]++;
+                    slot->reject_reason = (uint16_t)op;
+                    slot->state = AUTO_PROC_REJECTED;
+                    goto fail;
+                }
+                break;
             default:
                 break;
         }
@@ -3376,7 +3460,12 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_IOR_REG_REG_INT:
             case OP_IXOR_REG_REG_INT:
             case OP_ISHL_REG_REG_INT:
-            case OP_ISHR_REG_REG_INT: {
+            case OP_ISHR_REG_REG_INT:
+            case OP_IUSHR_REG_REG_INT:
+            case OP_ISEXT_REG_REG_INT:
+            case OP_IADDW_REG_REG_INT:
+            case OP_ISUBW_REG_REG_INT:
+            case OP_IMULW_REG_REG_INT: {
                 size_t dst = code[pc + 1].index;
                 size_t src = (op == OP_ISUB_REG_INT_REG || op == OP_IDIV_REG_INT_REG ||
                               op == OP_IMOD_REG_INT_REG ||
@@ -3405,6 +3494,10 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_IXOR_REG_REG_REG:
             case OP_ISHL_REG_REG_REG:
             case OP_ISHR_REG_REG_REG:
+            case OP_IUSHR_REG_REG_REG:
+            case OP_IADDW_REG_REG_REG:
+            case OP_ISUBW_REG_REG_REG:
+            case OP_IMULW_REG_REG_REG:
             case OP_AND_REG_REG_REG:
             case OP_OR_REG_REG_REG:
                 MARK_INT_USE(code[pc + 1].index);
@@ -3726,7 +3819,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                         size_t r = code[pc + k + 1u].index;
                         MARK_BOXED(r);
                         reg_reads[r]++;
-                        if (k == 0) reg_writes[r]++;
+                        if (k == 0 || (op == OP_FIBERFORK_REG_REG_PROC_REG && k == 1)) reg_writes[r]++;
                     }
                 }
                 if (op == OP_DCALL_REG_REG_REG) {
@@ -4398,7 +4491,8 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_IADD_REG_REG_REG: case OP_ISUB_REG_REG_REG: case OP_IMULT_REG_REG_REG:
             case OP_IDIV_REG_REG_REG: case OP_IMOD_REG_REG_REG:
             case OP_IAND_REG_REG_REG: case OP_IOR_REG_REG_REG: case OP_IXOR_REG_REG_REG:
-            case OP_ISHL_REG_REG_REG: case OP_ISHR_REG_REG_REG:
+            case OP_ISHL_REG_REG_REG: case OP_ISHR_REG_REG_REG: case OP_IUSHR_REG_REG_REG:
+            case OP_IADDW_REG_REG_REG: case OP_ISUBW_REG_REG_REG: case OP_IMULW_REG_REG_REG:
             case OP_AND_REG_REG_REG: case OP_OR_REG_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ALU_RRR);
                 ins->r0 = (uint32_t)code[pc + 1].index;
@@ -4409,6 +4503,10 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                              (op == OP_IMOD_REG_REG_REG) ? AUTO_ALU_MOD : (op == OP_IAND_REG_REG_REG) ? AUTO_ALU_AND :
                              (op == OP_IOR_REG_REG_REG) ? AUTO_ALU_OR : (op == OP_IXOR_REG_REG_REG) ? AUTO_ALU_XOR :
                              (op == OP_ISHL_REG_REG_REG) ? AUTO_ALU_SHL : (op == OP_ISHR_REG_REG_REG) ? AUTO_ALU_SHR :
+                             (op == OP_IUSHR_REG_REG_REG) ? AUTO_ALU_USHR :
+                             (op == OP_IADDW_REG_REG_REG) ? AUTO_ALU_ADDW :
+                             (op == OP_ISUBW_REG_REG_REG) ? AUTO_ALU_SUBW :
+                             (op == OP_IMULW_REG_REG_REG) ? AUTO_ALU_MULW :
                              (op == OP_AND_REG_REG_REG) ? AUTO_ALU_LAND : AUTO_ALU_LOR;
                 break;
             }
@@ -4429,7 +4527,9 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_IADD_REG_REG_INT: case OP_ISUB_REG_REG_INT: case OP_IMULT_REG_REG_INT:
             case OP_IDIV_REG_REG_INT: case OP_IMOD_REG_REG_INT:
             case OP_IAND_REG_REG_INT: case OP_IOR_REG_REG_INT: case OP_IXOR_REG_REG_INT:
-            case OP_ISHL_REG_REG_INT: case OP_ISHR_REG_REG_INT: {
+            case OP_ISHL_REG_REG_INT: case OP_ISHR_REG_REG_INT:
+            case OP_IUSHR_REG_REG_INT: case OP_ISEXT_REG_REG_INT:
+            case OP_IADDW_REG_REG_INT: case OP_ISUBW_REG_REG_INT: case OP_IMULW_REG_REG_INT: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ALU_RRI);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 2].index;
@@ -4438,7 +4538,10 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                              (op == OP_IMULT_REG_REG_INT) ? AUTO_ALU_MUL : (op == OP_IDIV_REG_REG_INT) ? AUTO_ALU_DIV :
                              (op == OP_IMOD_REG_REG_INT) ? AUTO_ALU_MOD : (op == OP_IAND_REG_REG_INT) ? AUTO_ALU_AND :
                              (op == OP_IOR_REG_REG_INT) ? AUTO_ALU_OR : (op == OP_IXOR_REG_REG_INT) ? AUTO_ALU_XOR :
-                             (op == OP_ISHL_REG_REG_INT) ? AUTO_ALU_SHL : AUTO_ALU_SHR;
+                             (op == OP_ISHL_REG_REG_INT) ? AUTO_ALU_SHL : (op == OP_ISHR_REG_REG_INT) ? AUTO_ALU_SHR :
+                             (op == OP_IUSHR_REG_REG_INT) ? AUTO_ALU_USHR : (op == OP_ISEXT_REG_REG_INT) ? AUTO_ALU_SEXT :
+                             (op == OP_IADDW_REG_REG_INT) ? AUTO_ALU_ADDW :
+                             (op == OP_ISUBW_REG_REG_INT) ? AUTO_ALU_SUBW : AUTO_ALU_MULW;
                 break;
             }
             case OP_ISUB_REG_INT_REG:
@@ -4717,6 +4820,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             }
             case OP_SETFLAGS_REG_INT: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_SETTP);
+                ins->aux = op;
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->imm = code[pc + 2].iconst;
                 break;
@@ -5243,7 +5347,8 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_STEMRESET_REG_REG:
             case OP_STEMSIZE_REG_REG:
             case OP_STEMGET_REG_REG_REG:
-            case OP_STEMSET_REG_REG_REG: {
+            case OP_STEMSET_REG_REG_REG:
+            emit_nano_sync_helper: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_VM_HELPER);
                 ins->aux = op;
                 ins->subop = helper_kind;
@@ -5266,7 +5371,12 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 if (ins->r0 != UINT32_MAX && (arena->reg_flags[ins->r0] & RXVM_AUTO_REG_UNBOXED)) {
                     ins->flags |= 4u; /* store helper int result into unboxed r0 */
                 }
-                if (op == OP_ITOS_REG || op == OP_FTOS_REG || op == OP_FEXTR_REG_REG_REG) {
+                if (op == OP_ITOS_REG || op == OP_FTOS_REG || op == OP_FEXTR_REG_REG_REG ||
+                    op == OP_SAY_REG || op == OP_SAYX_REG || op == OP_SAY_INT ||
+                    op == OP_REQ_REG_REG_REG || op == OP_RNE_REG_REG_REG ||
+                    op == OP_RLT_REG_REG_REG || op == OP_RLTE_REG_REG_REG ||
+                    op == OP_RGT_REG_REG_REG || op == OP_RGTE_REG_REG_REG ||
+                    op == OP_RSEQ_REG_REG_REG) {
                     ins->flags |= 8u; /* uses numeric_context */
                 }
                 if (op == OP_FEXTR_REG_REG_REG) {
@@ -5274,6 +5384,57 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 }
                 break;
             }
+            case OP_SAY_REG:
+            case OP_SAYX_REG:
+            case OP_SAY_STRING:
+            case OP_SAYX_STRING:
+            case OP_SAY_INT:
+            case OP_SAY_CHAR:
+            case OP_RSEQ_REG_REG_REG:
+            case OP_HEXCHAR_REG_REG_REG:
+            case OP_CONCCHAR_REG_REG_REG:
+            case OP_SUBSTCUT_REG_REG:
+            case OP_TRUNC_REG_REG_REG:
+            case OP_ATTRINS_REG_INT_REG:
+            case OP_ATTRINS_REG_INT_INT:
+            case OP_ATTRDEL_REG_INT_REG:
+            case OP_ATTRDEL_REG_INT_INT:
+            case OP_STEMGET2_REG_REG_REG_REG:
+            case OP_STEMSET2_REG_REG_REG_REG:
+            case OP_STEMKEYAT_REG_REG_REG:
+            case OP_STEMVALUEAT_REG_REG_REG:
+            case OP_TYPEOF_REG_REG:
+            case OP_GETENV_REG_STRING:
+            case OP_GETENV_REG_REG:
+            case OP_TIME_REG:
+            case OP_MTIME_REG:
+            case OP_RXVERS_REG:
+            case OP_READLINE_REG:
+            case OP_FOPEN_REG_REG_REG:
+            case OP_FCLOSE_REG_REG:
+            case OP_FREADB_REG_REG_REG:
+            case OP_FREADLINE_REG_REG:
+            case OP_FWRITE_REG_REG:
+            case OP_FWRITEB_REG_REG:
+            case OP_FFLUSH_REG_REG:
+            case OP_FEOF_REG_REG:
+            case OP_FERROR_REG_REG:
+            case OP_EXIT:
+            case OP_EXIT_INT:
+            case OP_EXIT_REG:
+            case OP_SIGNAL_STRING:
+            case OP_SIGNALT_STRING_REG:
+            case OP_SIGNAL_STRING_STRING:
+            case OP_SIGNAL_STRING_REG:
+            case OP_SIGNALT_STRING_STRING_REG:
+            case OP_SIGNAL_REG:
+            case OP_SIGNAL_REG_REG:
+                if (st->nano_forge_mode) {
+                    helper_kind = AUTO_HELPER_SYNCHRONOUS;
+                    goto emit_nano_sync_helper;
+                }
+                EMIT(AUTO_OP_DEOPT);
+                break;
             default:
                 EMIT(AUTO_OP_DEOPT);
                 break;
@@ -5667,6 +5828,10 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
                 break;
             case OP_SETFLAGS_REG_INT: {
                 uint32_t uimm = (uint32_t)code[pc + 2].iconst;
+                if ((uimm & RXFLAG_HEAP_HANDLE) != 0u) {
+                    effect_free = 0;
+                    goto finish_scan;
+                }
                 if (!((uimm & 0x300u) != 0u && (uimm & ~0x300u) == 0u)) {
                     CHECK_WRITE_LOCAL(code[pc + 1].index, slot_is_int[code[pc + 1].index]);
                 }
@@ -5676,6 +5841,7 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
             case OP_NOT_REG_REG:
             case OP_IADD_REG_REG_INT: case OP_ISUB_REG_REG_INT:
             case OP_IMULT_REG_REG_INT: case OP_IDIV_REG_REG_INT: case OP_IMOD_REG_REG_INT:
+            case OP_IADDW_REG_REG_INT: case OP_ISUBW_REG_REG_INT: case OP_IMULW_REG_REG_INT:
             case OP_IEQ_REG_REG_INT: case OP_INE_REG_REG_INT:
             case OP_IGT_REG_REG_INT: case OP_IGTE_REG_REG_INT:
             case OP_ILT_REG_REG_INT: case OP_ILTE_REG_REG_INT:
@@ -5691,6 +5857,7 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
                 break;
             case OP_IADD_REG_REG_REG: case OP_ISUB_REG_REG_REG:
             case OP_IMULT_REG_REG_REG: case OP_IDIV_REG_REG_REG: case OP_IMOD_REG_REG_REG:
+            case OP_IADDW_REG_REG_REG: case OP_ISUBW_REG_REG_REG: case OP_IMULW_REG_REG_REG:
             case OP_IEQ_REG_REG_REG: case OP_INE_REG_REG_REG:
             case OP_IGT_REG_REG_REG: case OP_IGTE_REG_REG_REG:
             case OP_ILT_REG_REG_REG: case OP_ILTE_REG_REG_REG:
@@ -6178,7 +6345,7 @@ static int check_eager_driver_loop(auto_proc_slot *s) {
     for (size_t pc = start; pc < end; ) {
         unsigned op = code[pc].instruction.opcode;
         if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) return 0;
-        if (op == OP_SIGPUSH_STRING) return 0;
+        if (op == OP_SIGPUSH_STRING || op == OP_SIGPUSHM_INT) return 0;
         const char *fmt = g_op_info[op].fmt;
         size_t w = fmt_word_width(fmt);
         if (pc + w > end) return 0;
@@ -6669,7 +6836,8 @@ static void maybe_compile_batch_ex(rxvm_jit_auto_state *st, rxvm_context *ctx, i
         drain_bg_done(st);
     }
     st->next_epoch_heat = st->total_heat + st->epoch_quantum;
-    if (st->session_failed || ctx->initialized_module_count != ctx->num_modules || ctx->link_dirty)
+    if (st->session_failed || ctx->initialized_module_count != ctx->num_modules || ctx->link_dirty ||
+        st->semantic_generation != ctx->semantic_generation || st->module_count != ctx->num_modules)
         return;
 
     if (force_sync) {
@@ -7038,6 +7206,27 @@ void rxvm_jit_auto_set_host_env(rxvm_jit_auto_state *st, void *host_env,
     if (!st) return;
     st->host_env = host_env;
     if (pending) st->abi.pending = pending;
+}
+
+void rxvm_jit_auto_scan_active_frames(void *raw_st,
+                                      void (*visit_frame)(struct stack_frame *frame, void *userdata),
+                                      void *userdata) {
+    rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_st;
+    if (!st || !visit_frame) return;
+    for (uint32_t wi = 0; wi < st->wf_proc_count; ++wi) {
+        uint32_t p = st->wf_procs[wi];
+        uint32_t dp = st->abi.proc_depth[p];
+        if (dp > 0 && st->abi.warm_frames[p] &&
+            st->abi.warm_frames[p] != (void **)g_empty_warm_frame_row) {
+            for (uint32_t k = 0; k < dp && k < RXVM_AUTO_MAX_DEPTH; ++k) {
+                stack_frame *wf = (stack_frame *)st->abi.warm_frames[p][k];
+                if (wf) visit_frame(wf, userdata);
+            }
+        }
+    }
+    for (stack_frame *af = st->root_caller_frame; af; af = af->parent) {
+        visit_frame(af, userdata);
+    }
 }
 
 void rxvm_jit_auto_set_aot_only(rxvm_jit_auto_state *st, int aot_only) {
@@ -7965,7 +8154,8 @@ static int snap_inst_needs_bytecode(const rxvm_auto_proc_desc *d,
             return ins->aux >= d->jump_table_count || !d->jump_tables[ins->aux].is_int_switch;
         case AUTO_OP_ALU_RRR: case AUTO_OP_ALU_RRI: case AUTO_OP_ALU_RIR:
             return ins->subop == AUTO_ALU_DIV || ins->subop == AUTO_ALU_MOD ||
-                   ins->subop == AUTO_ALU_SHL || ins->subop == AUTO_ALU_SHR;
+                   ins->subop == AUTO_ALU_SHL || ins->subop == AUTO_ALU_SHR ||
+                   ins->subop == AUTO_ALU_USHR || ins->subop == AUTO_ALU_SEXT;
         default:
             return 0;
     }
@@ -8087,14 +8277,19 @@ static void forge_enqueue_registry_targets(forge_reachability *r, rxvm_jit_auto_
         forge_enqueue(r, st, ctx->interface_methods[i].method_proc, FORGE_DYNAMIC_TARGET);
     for (size_t i = 0; i < ctx->num_interface_factories; ++i) {
         forge_enqueue(r, st, ctx->interface_factories[i].factory_proc, FORGE_DYNAMIC_TARGET);
-        forge_enqueue(r, st, ctx->interface_factories[i].match_proc, FORGE_DYNAMIC_TARGET);
+        /* invoke_runtime_factory_match enters run() with context->ext_proc set
+         * (handler_state.jit_auto == NULL), so match_proc and its callees run
+         * without installed AOT entries just like declared roots. */
+        forge_enqueue(r, st, ctx->interface_factories[i].match_proc,
+                      FORGE_DYNAMIC_TARGET | FORGE_DECLARED_ROOT);
     }
     for (size_t i = 0; i < ctx->graph_binding_count; ++i) {
         const rxvm_graph_binding *binding = ctx->graph_bindings[i];
         if (!binding) continue;
         for (size_t p = 0; p < binding->provider_count; ++p) {
             forge_enqueue(r, st, binding->provider_bindings[p].factory_target, FORGE_DYNAMIC_TARGET);
-            forge_enqueue(r, st, binding->provider_bindings[p].match_target, FORGE_DYNAMIC_TARGET);
+            forge_enqueue(r, st, binding->provider_bindings[p].match_target,
+                          FORGE_DYNAMIC_TARGET | FORGE_DECLARED_ROOT);
         }
     }
 }
@@ -8430,7 +8625,8 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                 } else if (me->base.type == META_TASK_TARGET) {
                     snap_flags |= RXVM_FORGE_SNAP_FLAG_NEEDS_GRAPH_OBJ;
                 } else if (me->base.type == META_INTERFACE ||
-                           me->base.type == META_IMPLEMENTS) {
+                           me->base.type == META_IMPLEMENTS ||
+                           me->base.type == META_EXTENDS) {
                     snap_flags |= (RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN |
                                    RXVM_FORGE_SNAP_FLAG_NEEDS_GRAPH_OBJ);
                 }
@@ -8695,7 +8891,8 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                  * the same lazy LINKARG fact as cb_call_cold before deciding
                  * which callers can lose their interpreter return PCs. */
                 (void)max_formal_args_of(st, st->procs[pid].proc);
-                can_deopt_to_caller[pid] = st->procs[pid].uses_linkarg ? 1u : 0u;
+                can_deopt_to_caller[pid] = (st->procs[pid].uses_linkarg ||
+                                            st->procs[pid].uses_fiber_op) ? 1u : 0u;
             } else {
                 const rxvm_auto_proc_desc *d = &descs[desc_by_pid[pid]];
                 /* Keep raw and tagged PCs disjoint. Compaction only shrinks
@@ -8709,21 +8906,54 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                 }
             }
         }
-        /* First propagate upward AOT-callee-to-AOT-caller deopt-return closure. */
+        /* Propagate upward callee-to-caller deopt-return closure across both AOT and cold procedures. */
         for (;;) {
             int changed = 0;
-            for (uint32_t idx = 0u; idx < desc_count; ++idx) {
-                const rxvm_auto_proc_desc *d = &descs[idx];
-                uint32_t pid = d->proc_id;
-                if (pid >= st->proc_count || must_retain_full[pid]) continue;
-                for (uint32_t k = 0u; k < d->inst_count; ++k) {
-                    const rxvm_auto_inst *ins = &d->insts[k];
-                    if (ins->op == AUTO_OP_CALL_DIRECT &&
-                        (ins->aux >= st->proc_count || can_deopt_to_caller[ins->aux])) {
-                        must_retain_full[pid] = 1u;
-                        can_deopt_to_caller[pid] = 1u;
-                        changed = 1;
-                        break;
+            for (uint32_t pid = 0u; pid < st->proc_count; ++pid) {
+                if (can_deopt_to_caller[pid]) continue;
+                if (desc_by_pid[pid] >= 0) {
+                    const rxvm_auto_proc_desc *d = &descs[desc_by_pid[pid]];
+                    for (uint32_t k = 0u; k < d->inst_count; ++k) {
+                        const rxvm_auto_inst *ins = &d->insts[k];
+                        if (ins->op == AUTO_OP_CALL_DIRECT &&
+                            (ins->aux >= st->proc_count || can_deopt_to_caller[ins->aux])) {
+                            must_retain_full[pid] = 1u;
+                            can_deopt_to_caller[pid] = 1u;
+                            changed = 1;
+                            break;
+                        }
+                    }
+                } else {
+                    const proc_runtime *pe = st->procs[pid].proc;
+                    const module *pmod = st->procs[pid].mod;
+                    if (pe && pmod && pmod->segment.binary &&
+                        pe->start != SIZE_MAX && pe->end > pe->start &&
+                        pe->end <= pmod->segment.inst_size) {
+                        const bin_code *pcode = pmod->segment.binary;
+                        for (size_t pc = pe->start; pc < pe->end && !can_deopt_to_caller[pid]; ) {
+                            unsigned op = pcode[pc].instruction.opcode;
+                            if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) break;
+                            const char *fmt = g_op_info[op].fmt;
+                            size_t w = fmt_word_width(fmt);
+                            if (w == 0u || pc + w > pe->end) break;
+                            if (op == OP_DCALL_REG_REG_REG) {
+                                can_deopt_to_caller[pid] = 1u;
+                                changed = 1;
+                                break;
+                            }
+                            for (size_t fi = 0u; fmt[fi]; ++fi) {
+                                if (fmt[fi] == 'P') {
+                                    proc_runtime *cal = auto_resolve_func_operand(pmod, pc + 1u + fi);
+                                    uint32_t cid = cal ? ensure_proc_id(st, cal) : UINT32_MAX;
+                                    if (cid >= st->proc_count || can_deopt_to_caller[cid]) {
+                                        can_deopt_to_caller[pid] = 1u;
+                                        changed = 1;
+                                        break;
+                                    }
+                                }
+                            }
+                            pc += w;
+                        }
                     }
                 }
             }
@@ -9759,6 +9989,8 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
                 proc_runtime *cal = auto_resolve_func_operand(m, pc + 1u + fi);
                 if (cal && cal->native_invoker && rxvm_native_requires_interpreter(cal))
                     reach.has_unknown_entry = 1;
+                if (cal && cal->name && strstr(cal->name, "_rxcheckpoint.arm") != NULL)
+                    reach.has_unknown_entry = 1;
                 uint32_t cid = forge_enqueue(&reach, st, cal, ordinary_call ? 0u : FORGE_PROCEDURE_VALUE);
                 if (cid != UINT32_MAX && ordinary_call) FORGE_PUSH_EDGE(pid, cid);
             }
@@ -9881,7 +10113,9 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
                             int ext_stdlib = (cid >= RXVM_FORGE_STDLIB_BASE && cid < RXVM_AUTO_MAX_PROCS &&
                                               !in_unit_proc[cid]);
                             if (!ext_stdlib && (cid >= st->proc_count || !in_aot[cid])) {
-                                int forces_deopt = (cid >= st->proc_count || st->procs[cid].uses_linkarg);
+                                int forces_deopt = (cid >= st->proc_count ||
+                                                    st->procs[cid].uses_linkarg ||
+                                                    st->procs[cid].uses_fiber_op);
                                 if (forces_deopt) {
                                     if (!has_loop || aot_inst_in_loop(d, k)) {
                                         drop = 1;
@@ -10009,6 +10243,10 @@ static void invalidate_if_modules_changed(rxvm_jit_auto_state *st, rxvm_context 
     if (st->semantic_generation == ctx->semantic_generation &&
         st->module_count == ctx->num_modules)
         return;
+    /* Active forged/JIT frames on the C stack own warm_frames, proc_depth, and
+     * ORC code pages. Defer invalidation until jit_pin_depth returns to 0. */
+    if (ctx->reaper.jit_pin_depth > 0 || st->native_scope != NULL || st->cold_ret_depth > 0)
+        return;
     wait_bg_idle(st);
     for (uint32_t wi = 0; wi < st->wf_proc_count; ++wi) {
         st->wf_proc_seen[st->wf_procs[wi]] = 0;
@@ -10093,6 +10331,9 @@ void rxvm_jit_auto_on_backedge(rxvm_jit_auto_state *st, struct rxvm_context *ctx
         return;
     }
     invalidate_if_modules_changed(st, ctx);
+    if (st->semantic_generation != ctx->semantic_generation ||
+        st->module_count != ctx->num_modules)
+        return;
     if (__builtin_expect(AUTO_BG_HAS_DONE_ACQUIRE(st) != 0, 0)) {
         drain_bg_done(st);
     }
@@ -10126,14 +10367,18 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     if (__builtin_expect(AUTO_BG_HAS_DONE_ACQUIRE(st) != 0, 0)) {
         drain_bg_done(st);
     }
-    uint32_t pid = ensure_proc_id(st, callee);
+    int modules_deferred = (st->semantic_generation != ctx->semantic_generation ||
+                            st->module_count != ctx->num_modules);
+    uint32_t pid = modules_deferred
+        ? lookup_existing_proc_id(st, callee)
+        : ensure_proc_id(st, callee);
     if (pid == UINT32_MAX) return 0;
     int compact = st->procs[pid].has_guard_tokens;
     if (!compact && ctx->debug_mode) return 0;
 
     rxvm_auto_fn fn = st->abi.proc_entries[pid];
     if (!fn) {
-        if (!st->session_failed && st->procs[pid].state == AUTO_PROC_ELIGIBLE) {
+        if (!modules_deferred && !st->session_failed && st->procs[pid].state == AUTO_PROC_ELIGIBLE) {
             if (st->procs[pid].calls_seen < UINT32_MAX) st->procs[pid].calls_seen++;
             if (st->procs[pid].heat < UINT32_MAX - 32u) st->procs[pid].heat += 16u;
             st->total_heat += 16u;
@@ -10289,4 +10534,874 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
         *out_resume_pc = VM_MODULE_EXECUTION_BASE(deopt_mod) + scope.resume_pc;
     }
     return 1;
+}
+
+/* =========================================================================
+ * Nano-Forge Target-Neutral IR Builder (NFG-AC-03 / NFG-AC-04 / NFG-AC-05)
+ * ========================================================================= */
+
+struct rxnano_forge_ir_arena {
+    rxvm_jit_auto_state        *st;
+    rxvm_auto_layout            layout;
+    rxvm_auto_batch             batch;
+    rxvm_auto_proc_desc        *descs;
+    decoded_proc_arena         *arenas;
+    uint32_t                    desc_count;
+    rxnano_forge_mod_meta      *modules;
+    rxnano_forge_exp_global    *exp_globals;
+    rxnano_forge_proc_meta     *all_procs;
+    int32_t                    *compiled_desc_idx;
+    rxnano_forge_native_import *native_imports;
+    char                      **native_syms_owned;
+    uint32_t                    native_syms_owned_count;
+    rxnano_forge_helper_site   *helper_sites;
+    unsigned char              *rxg8_bytes;
+};
+
+static int nano_is_sync_helper_op(uint32_t opcode) {
+    if (opcode == RXVM_AUTO_POLL_COMPACT) return 1;
+    switch (opcode) {
+        case OP_LOAD_REG_STRING:
+        case OP_LOAD_REG_BINARY:
+        case OP_SCOPY_REG_REG:
+        case OP_BCOPY_REG_REG:
+        case OP_COPY_REG_REG:
+        case OP_MOVE_REG_REG:
+        case OP_NULL_REG:
+        case OP_BCLEAR_REG:
+        case OP_SETFLAGS_REG_INT:
+        case OP_REFEXPIRE_REG:
+        case OP_REFMAKE_REG_REG:
+        case OP_SAY_REG:
+        case OP_SAYX_REG:
+        case OP_SAY_STRING:
+        case OP_SAYX_STRING:
+        case OP_SAY_INT:
+        case OP_SAY_CHAR:
+        case OP_SEQ_REG_REG_REG:
+        case OP_SNE_REG_REG_REG:
+        case OP_SLT_REG_REG_REG:
+        case OP_SLTE_REG_REG_REG:
+        case OP_SGT_REG_REG_REG:
+        case OP_SGTE_REG_REG_REG:
+        case OP_REQ_REG_REG_REG:
+        case OP_RNE_REG_REG_REG:
+        case OP_RLT_REG_REG_REG:
+        case OP_RLTE_REG_REG_REG:
+        case OP_RGT_REG_REG_REG:
+        case OP_RGTE_REG_REG_REG:
+        case OP_RSEQ_REG_REG_REG:
+        case OP_CONCAT_REG_REG_REG:
+        case OP_SCONCAT_REG_REG_REG:
+        case OP_CONCAT_REG_REG_STRING:
+        case OP_SCONCAT_REG_REG_STRING:
+        case OP_CONCAT_REG_STRING_REG:
+        case OP_SCONCAT_REG_STRING_REG:
+        case OP_APPEND_REG_REG:
+        case OP_SAPPEND_REG_REG:
+        case OP_APPENDCHAR_REG_REG:
+        case OP_CONCCHAR_REG_REG_REG:
+        case OP_STRLEN_REG_REG:
+        case OP_STRCHAR_REG_REG_REG:
+        case OP_HEXCHAR_REG_REG_REG:
+        case OP_SUBSTRING_REG_REG_REG_REG:
+        case OP_SUBSTCUT_REG_REG:
+        case OP_TRUNC_REG_REG_REG:
+        case OP_STRPOS_REG_REG_REG:
+        case OP_POSCHAR_REG_REG_REG:
+        case OP_PADSTR_REG_REG_REG:
+        case OP_FNDBLNK_REG_REG_REG:
+        case OP_FNDNBLNK_REG_REG_REG:
+        case OP_STRUPPER_REG_REG:
+        case OP_STRLOWER_REG_REG:
+        case OP_ITOS_REG:
+        case OP_BTOS_REG:
+        case OP_FTOS_REG:
+        case OP_STOI_REG_REG:
+        case OP_STOI_REG:
+        case OP_STOF_REG:
+        case OP_STOB_REG:
+        case OP_FEXTR_REG_REG_REG:
+        case OP_STOBIN_REG:
+        case OP_BINTOS_REG:
+        case OP_SETATTRS_REG_INT:
+        case OP_SETATTRS_REG_INT_INT:
+        case OP_SETATTRS_REG_REG:
+        case OP_SETATTRS_REG_REG_INT:
+        case OP_MINATTRS_REG_REG:
+        case OP_MINATTRS_REG_INT:
+        case OP_MINATTRS_REG_REG_INT:
+        case OP_MINATTRS_REG_INT_INT:
+        case OP_ATTRINS_REG_REG_REG:
+        case OP_ATTRINS_REG_REG_INT:
+        case OP_ATTRINS_REG_INT_REG:
+        case OP_ATTRINS_REG_INT_INT:
+        case OP_ATTRDEL_REG_REG_REG:
+        case OP_ATTRDEL_REG_REG_INT:
+        case OP_ATTRDEL_REG_INT_REG:
+        case OP_ATTRDEL_REG_INT_INT:
+        case OP_ATTRGETS_REG_INT_REG:
+        case OP_ATTRGETS_REG_REG_REG:
+        case OP_ATTRSETS_REG_INT_REG:
+        case OP_ATTRSETS_REG_REG_REG:
+        case OP_ATTRSETS_REG_INT_STRING:
+        case OP_ATTRSETS_REG_REG_STRING:
+        case OP_BLEN_REG_BINARY:
+        case OP_GETBYTE_REG_REG_REG:
+        case OP_BAPPEND_REG_REG:
+        case OP_BCONCAT_REG_REG_REG:
+        case OP_BRESIZE_REG_REG:
+        case OP_BINEQ_REG_REG_REG:
+        case OP_BINNE_REG_REG_REG:
+        case OP_BCHECKRANGE_REG_REG_REG:
+        case OP_BSLICE_REG_REG_REG_REG:
+        case OP_BUPDATE_REG_REG_REG:
+        case OP_BCOPY_REG_REG_REG:
+        case OP_BCOPY_REG_BINARY_REG:
+        case OP_BMOVE_REG_REG_REG:
+        case OP_BMEMMOVE_REG_REG_REG:
+        case OP_STEMINIT_REG:
+        case OP_STEMRESET_REG_REG:
+        case OP_STEMGET_REG_REG_REG:
+        case OP_STEMGET2_REG_REG_REG_REG:
+        case OP_STEMSET_REG_REG_REG:
+        case OP_STEMSET2_REG_REG_REG_REG:
+        case OP_STEMSIZE_REG_REG:
+        case OP_STEMKEYAT_REG_REG_REG:
+        case OP_STEMVALUEAT_REG_REG_REG:
+        case OP_PARSEPLAN_REG_REG_STRING:
+        case OP_JUMPI_REG_BINARY:
+        case OP_JUMPS_REG_BINARY:
+        case OP_JUMPR_REG_BINARY:
+        case OP_OBJTYPE_REG_STRING:
+        case OP_OBJUNINIT_REG_STRING:
+        case OP_ISTYPE_REG_REG_STRING:
+        case OP_CHECKTYPE_REG_STRING:
+        case OP_TYPEOF_REG_REG:
+        case OP_GETENV_REG_STRING:
+        case OP_GETENV_REG_REG:
+        case OP_TIME_REG:
+        case OP_MTIME_REG:
+        case OP_RXVERS_REG:
+        case OP_READLINE_REG:
+        case OP_FOPEN_REG_REG_REG:
+        case OP_FCLOSE_REG_REG:
+        case OP_FREADB_REG_REG_REG:
+        case OP_FREADLINE_REG_REG:
+        case OP_FWRITE_REG_REG:
+        case OP_FWRITEB_REG_REG:
+        case OP_FFLUSH_REG_REG:
+        case OP_FEOF_REG_REG:
+        case OP_FERROR_REG_REG:
+        case OP_EXIT:
+        case OP_EXIT_INT:
+        case OP_EXIT_REG:
+        case OP_SIGNAL_STRING:
+        case OP_SIGNALT_STRING_REG:
+        case OP_SIGNAL_STRING_STRING:
+        case OP_SIGNAL_STRING_REG:
+        case OP_SIGNALT_STRING_STRING_REG:
+        case OP_SIGNAL_REG:
+        case OP_SIGNAL_REG_REG:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+void rxvm_jit_auto_free_nano_ir(rxnano_forge_ir_arena *a) {
+    uint32_t i;
+    if (!a) return;
+    if (a->arenas) {
+        for (i = 0u; i < a->desc_count; i++) {
+            free_decoded_arena(&a->arenas[i]);
+        }
+        free(a->arenas);
+    }
+    free(a->descs);
+    free(a->modules);
+    free(a->exp_globals);
+    free(a->all_procs);
+    free(a->compiled_desc_idx);
+    if (a->native_syms_owned) {
+        for (i = 0u; i < a->native_syms_owned_count; i++) {
+            free(a->native_syms_owned[i]);
+        }
+        free(a->native_syms_owned);
+    }
+    free(a->native_imports);
+    free(a->helper_sites);
+    free(a->rxg8_bytes);
+    if (a->st) {
+        a->st->stats_enabled = 0;
+        rxvm_jit_auto_destroy(a->st);
+    }
+    free(a);
+}
+
+static void fill_nano_auto_layout(rxvm_auto_layout *l, uint32_t target_kind) {
+    const int is32 = (target_kind == RXVM_FORGE_TARGET_WASM32) || (sizeof(void *) == 4u);
+    memset(l, 0, sizeof(*l));
+    l->ptr_size                   = is32 ? 4u : 8u;
+    l->sig_atomic_bits            = 32u;
+    /* nano_value layout: status@0, kind@4, dec_meta@5, meta_i16@6, u.{i64,f64,dec_u64,ptr}@8 */
+    l->status_offset              = 0u;
+    l->dec_fast_flags_offset      = 4u;  /* kind */
+    l->dec_fast_digits_offset     = 5u;  /* dec_meta */
+    l->dec_fast_exp_offset        = 6u;  /* meta_i16 */
+    l->int_offset                 = 8u;
+    l->float_offset               = 8u;
+    l->dec_fast_coeff_offset      = 8u;
+    l->decimal_value_offset       = 8u;
+    l->string_value_offset        = 8u;
+    l->string_length_offset       = is32 ? 12u : 16u;
+    l->string_chars_offset        = is32 ? 12u : 16u;
+    l->binary_value_offset        = 8u;
+    l->binary_length_offset       = 0u;
+    l->binary_buffer_length_offset= 4u;
+    l->attributes_offset          = 8u;  /* u.obj pointer */
+    /* nano_obj layout: int_slot(8), graph_mod_idx(2), num_chunks(2), type_id(4),
+     * custom_type(P), num_attrs(4), max_attrs(4), attrs(P) */
+    l->num_attributes_offset      = is32 ? 20u : 24u;
+    l->native_ops_offset          = is32 ? 28u : 32u; /* repurposed: offsetof(nano_obj, attrs) */
+    l->ref_payload_offset         = 8u;  /* u.ref pointer */
+    /* nano_ref_cell layout: target(P), owner(P), next_active(P), refcount(4), owner_kind(1), valid(1) */
+    l->ref_cell_target_offset     = 0u;
+    l->ref_cell_state_offset      = is32 ? 17u : 29u; /* offsetof(nano_ref_cell, valid) */
+    l->ref_valid_state            = 1u;
+    /* rxnano_forge_wf layout: baselocals(P), owned(P), proc_id(4), owned_cnt(2), ref_flags(1) */
+    l->frame_baselocals_offset    = 0u;
+    l->frame_locals_offset        = is32 ? 4u : 8u;
+    l->frame_ref_flags_offset     = is32 ? 14u : 22u;
+    l->flag_obj_uninit            = RXFLAG_VM_OBJECT_UNINITIALIZED;
+    l->flag_public_mask           = RXNF_PUBLIC_MASK;
+    l->flag_readable_mask         = RXNF_READABLE_MASK;
+    l->flag_private_mask          = RXNF_PRIV_MASK;
+    l->utf8_valid_count_mask      = RXNF_PRIV_ASCII;
+}
+
+int rxvm_jit_auto_build_nano_ir(struct rxvm_context *ctx,
+                                const rxvm_auto_vm_hooks *hooks,
+                                size_t compile_mod_begin,
+                                size_t compile_mod_end,
+                                uint32_t llvm_target_kind,
+                                int opt_level,
+                                int strip_mode,
+                                rxnano_forge_unit *out_unit,
+                                rxnano_forge_ir_arena **out_arena) {
+    static volatile sig_atomic_t dummy_pending = 0;
+    rxnano_forge_ir_arena *a;
+    rxvm_jit_auto_state *st;
+    int32_t *mod_to_unit = NULL;
+    uint8_t *in_unit_proc = NULL;
+    uint8_t *reachable = NULL;
+    uint8_t *indirect = NULL;
+    uint32_t *bfs_q = NULL;
+    const RxGraph *unique_graph = NULL;
+    uint32_t unique_graph_count = 0u;
+    int has_multi_init = 0;
+    int used_rxg8_op = 0;
+    uint32_t unit_mod_count = 0u;
+    uint32_t exp_glob_cap = 0u, exp_glob_cnt = 0u;
+    uint32_t total_procs = 0u;
+    uint32_t main_proc_id = UINT32_MAX;
+    uint32_t nat_cap = 0u, nat_cnt = 0u;
+    uint32_t hs_cap = 0u, hs_cnt = 0u;
+    size_t mj;
+
+    if (out_arena) *out_arena = NULL;
+    if (!ctx || !hooks || !out_unit || !out_arena) return 0;
+    memset(out_unit, 0, sizeof(*out_unit));
+
+    if (compile_mod_end > ctx->num_modules) compile_mod_end = ctx->num_modules;
+    if (compile_mod_begin > compile_mod_end) compile_mod_begin = compile_mod_end;
+
+    a = (rxnano_forge_ir_arena *)calloc(1, sizeof(*a));
+    if (!a) return 0;
+
+    st = (rxvm_jit_auto_state *)calloc(1, sizeof(*st));
+    if (!st) { free(a); return 0; }
+    a->st = st;
+    st->nano_forge_mode = 1u;
+    st->abi.pending = &dummy_pending;
+    st->abi.global_epoch = 1u;
+    st->ctx = ctx;
+    st->hooks = *hooks;
+    g_loose_cmp_text = hooks->loose_cmp_text;
+    st->semantic_generation = ctx->semantic_generation;
+    st->module_count = ctx->num_modules;
+    st->memo_enabled = 0;
+    st->async_enabled = 0;
+    st->opt_level = (opt_level >= 0) ? opt_level : 2;
+
+    mod_to_unit = (int32_t *)malloc((ctx->num_modules ? ctx->num_modules : 1u) * sizeof(int32_t));
+    in_unit_proc = (uint8_t *)calloc(RXVM_AUTO_MAX_PROCS, sizeof(uint8_t));
+    a->modules = (rxnano_forge_mod_meta *)calloc(
+        (compile_mod_end > compile_mod_begin) ? (compile_mod_end - compile_mod_begin) : 1u,
+        sizeof(*a->modules));
+    if (!mod_to_unit || !in_unit_proc || !a->modules) goto fail;
+    for (mj = 0u; mj < ctx->num_modules; mj++) mod_to_unit[mj] = -1;
+
+    /* Pass 1: Assign unit module indices and compact proc_ids in proc_head chain order */
+    for (mj = compile_mod_begin; mj < compile_mod_end; mj++) {
+        module *m = ctx->modules[mj];
+        uint32_t umod;
+        uint16_t mod_proc_ord = 0u;
+        int poff;
+        if (!m || m->native) continue;
+
+        umod = unit_mod_count++;
+        mod_to_unit[mj] = (int32_t)umod;
+        a->modules[umod].name = m->name ? m->name : "";
+        a->modules[umod].num_globals = (rxn_u16)(m->segment.globals > 0 ? m->segment.globals : 0);
+        a->modules[umod].init_proc_id = 0xFFFFu;
+        a->modules[umod].exp_global_begin = (rxn_u16)exp_glob_cnt;
+        a->modules[umod].exp_global_count = 0u;
+
+        if (m->file && m->file->semantic_graph) {
+            if (unique_graph == NULL) {
+                unique_graph = m->file->semantic_graph;
+                unique_graph_count = 1u;
+            } else if (unique_graph != m->file->semantic_graph) {
+                unique_graph_count++;
+            }
+        }
+
+        /* Walk proc_head chain first so mod_proc_idx matches rxnano_load.c 1:1 */
+        for (poff = m->proc_head; poff != -1 && m->segment.const_pool; ) {
+            const proc_constant *pdef;
+            proc_runtime *pe;
+            if (poff < 0 || (size_t)poff + sizeof(proc_constant) > m->segment.const_size) break;
+            pdef = (const proc_constant *)(m->segment.const_pool + (size_t)poff);
+            if (pdef->base.type != PROC_CONST) break;
+            pe = rxvm_get_module_runtime_procedure(m, (size_t)poff);
+            if (pe && pe->frame_free_list == &pe->frame_free_list_head &&
+                pe->binarySpace == &m->segment && pe->start != SIZE_MAX) {
+                uint32_t pid = ensure_proc_id_at(st, pe, total_procs);
+                if (pid == total_procs && pid < RXVM_AUTO_MAX_PROCS) {
+                    if (total_procs >= (uint32_t)(st->proc_count ? st->proc_count : 0u)) {
+                        /* ensure_proc_id_at already bumped st->proc_count */
+                    }
+                    in_unit_proc[pid] = 1u;
+                    total_procs++;
+                }
+            }
+            mod_proc_ord++;
+            poff = pdef->next;
+        }
+        (void)mod_proc_ord;
+
+        /* Walk expose_head for exposed global registers */
+        for (poff = m->expose_head; poff != -1 && m->segment.const_pool; ) {
+            const chameleon_constant *ce;
+            if (poff < 0 || (size_t)poff + sizeof(chameleon_constant) > m->segment.const_size) break;
+            ce = (const chameleon_constant *)(m->segment.const_pool + (size_t)poff);
+            if (ce->type == EXPOSE_REG_CONST) {
+                const expose_reg_constant *er = (const expose_reg_constant *)ce;
+                if (exp_glob_cnt == exp_glob_cap) {
+                    uint32_t nc = exp_glob_cap ? exp_glob_cap * 2u : 16u;
+                    rxnano_forge_exp_global *ne = (rxnano_forge_exp_global *)realloc(
+                        a->exp_globals, (size_t)nc * sizeof(*ne));
+                    if (!ne) goto fail;
+                    a->exp_globals = ne;
+                    exp_glob_cap = nc;
+                }
+                a->exp_globals[exp_glob_cnt].sym = er->index;
+                a->exp_globals[exp_glob_cnt].mod_idx = (rxn_u16)umod;
+                a->exp_globals[exp_glob_cnt].global_idx = (rxn_u16)er->global_reg;
+                exp_glob_cnt++;
+                a->modules[umod].exp_global_count++;
+                poff = er->next;
+            } else if (ce->type == EXPOSE_PROC_CONST) {
+                poff = ((const expose_proc_constant *)ce)->next;
+            } else {
+                break;
+            }
+        }
+    }
+
+    /* Register any external bytecode modules (if present) after total_procs */
+    for (mj = 0u; mj < ctx->num_modules; mj++) {
+        module *m = ctx->modules[mj];
+        size_t pi;
+        if ((mj >= compile_mod_begin && mj < compile_mod_end) || !m || m->native || !m->procedures)
+            continue;
+        for (pi = 0u; pi < m->procedure_count; pi++) {
+            proc_runtime *pe = &m->procedures[pi];
+            if (pe->frame_free_list == &pe->frame_free_list_head &&
+                pe->binarySpace == &m->segment && pe->start != SIZE_MAX) {
+                (void)ensure_proc_id(st, pe);
+            }
+        }
+    }
+
+    /* Build all_procs[0..total_procs-1] metadata */
+    a->all_procs = (rxnano_forge_proc_meta *)calloc(total_procs ? total_procs : 1u, sizeof(*a->all_procs));
+    a->compiled_desc_idx = (int32_t *)malloc((total_procs ? total_procs : 1u) * sizeof(int32_t));
+    if (!a->all_procs || !a->compiled_desc_idx) goto fail;
+    {
+        uint32_t p;
+        for (p = 0u; p < (total_procs ? total_procs : 1u); p++) a->compiled_desc_idx[p] = -1;
+    }
+
+    for (mj = compile_mod_begin; mj < compile_mod_end; mj++) {
+        module *m = ctx->modules[mj];
+        int32_t umod = mod_to_unit[mj];
+        uint16_t ord = 0u;
+        int poff;
+        if (!m || m->native || umod < 0) continue;
+
+        for (poff = m->proc_head; poff != -1 && m->segment.const_pool; ) {
+            const proc_constant *pdef;
+            proc_runtime *pe;
+            if (poff < 0 || (size_t)poff + sizeof(proc_constant) > m->segment.const_size) break;
+            pdef = (const proc_constant *)(m->segment.const_pool + (size_t)poff);
+            if (pdef->base.type != PROC_CONST) break;
+            pe = rxvm_get_module_runtime_procedure(m, (size_t)poff);
+            if (pe && pe->frame_free_list == &pe->frame_free_list_head &&
+                pe->binarySpace == &m->segment && pe->start != SIZE_MAX) {
+                uint32_t pid = lookup_existing_proc_id(st, pe);
+                if (pid < total_procs) {
+                    rxnano_forge_proc_meta *pm = &a->all_procs[pid];
+                    const auto_proc_slot *sl = &st->procs[pid];
+                    pm->name             = pe->name ? pe->name : "";
+                    pm->expose_sym       = NULL;
+                    pm->mod_idx          = (rxn_u16)umod;
+                    pm->mod_proc_idx     = ord;
+                    pm->owned_locals     = (rxn_u16)sl->owned_locals;
+                    pm->globals_count    = (rxn_u16)(m->segment.globals > 0 ? m->segment.globals : 0);
+                    pm->arg_reg          = (rxn_u16)sl->arg_reg;
+                    pm->nominal_slots    = (rxn_u16)sl->nominal_slots;
+                    pm->start_word_pc    = (rxn_u32)pe->start;
+                    pm->needs_warm_frame = 1u;
+                    pm->has_explicit_deopt = 0u;
+                    pm->is_compiled      = 0u;
+                }
+            }
+            ord++;
+            poff = pdef->next;
+        }
+
+        for (poff = m->expose_head; poff != -1 && m->segment.const_pool; ) {
+            const chameleon_constant *ce;
+            if (poff < 0 || (size_t)poff + sizeof(chameleon_constant) > m->segment.const_size) break;
+            ce = (const chameleon_constant *)(m->segment.const_pool + (size_t)poff);
+            if (ce->type == EXPOSE_PROC_CONST) {
+                const expose_proc_constant *ep = (const expose_proc_constant *)ce;
+                proc_runtime *pe = rxvm_get_module_runtime_procedure(m, ep->procedure);
+                if (pe) {
+                    uint32_t pid = lookup_existing_proc_id(st, pe);
+                    if (pid < total_procs && !a->all_procs[pid].expose_sym) {
+                        a->all_procs[pid].expose_sym = ep->index;
+                    }
+                }
+                poff = ep->next;
+            } else if (ce->type == EXPOSE_REG_CONST) {
+                poff = ((const expose_reg_constant *)ce)->next;
+            } else {
+                break;
+            }
+        }
+
+        /* Locate module META_INITIALIZER procedure (if any) */
+        {
+            int moff = m->meta_head;
+            size_t visited = 0u;
+            uint32_t mod_init_cnt = 0u;
+            while (moff != -1 && m->segment.const_pool && visited++ <= m->segment.const_size / 8u + 1u) {
+                const meta_entry *me;
+                if (moff < 0 || (size_t)moff + sizeof(meta_entry) > m->segment.const_size) break;
+                me = (const meta_entry *)(m->segment.const_pool + (size_t)moff);
+                if (me->base.type == META_INITIALIZER &&
+                    me->base.size_in_pool >= sizeof(meta_initializer_constant)) {
+                    const meta_initializer_constant *ic = (const meta_initializer_constant *)me;
+                    proc_runtime *ip = rxvm_get_module_runtime_procedure(m, ic->function);
+                    uint32_t ipid = ip ? lookup_existing_proc_id(st, ip) : UINT32_MAX;
+                    if (ipid < total_procs) {
+                        if (mod_init_cnt == 0u) a->modules[umod].init_proc_id = (rxn_u16)ipid;
+                        else has_multi_init = 1;
+                        mod_init_cnt++;
+                    } else {
+                        has_multi_init = 1;
+                    }
+                }
+                moff = me->next;
+            }
+        }
+
+        if (main_proc_id == UINT32_MAX) {
+            proc_runtime *entry = forge_module_main(m);
+            if (entry) {
+                uint32_t mpid = lookup_existing_proc_id(st, entry);
+                if (mpid < total_procs) main_proc_id = mpid;
+            }
+        }
+    }
+
+    /* Pass 2: Reachability BFS from main + declared roots */
+    {
+        uint32_t cap = st->proc_count ? st->proc_count : 1u;
+        forge_reachability reach;
+        forge_method_marks *marks = NULL;
+        int reach_ok = 1;
+        uint32_t q_head;
+
+        reachable = (uint8_t *)calloc(cap, sizeof(uint8_t));
+        indirect  = (uint8_t *)calloc(cap, sizeof(uint8_t));
+        bfs_q     = (uint32_t *)malloc(cap * sizeof(uint32_t));
+        a->descs  = (rxvm_auto_proc_desc *)calloc(total_procs ? total_procs : 1u, sizeof(*a->descs));
+        a->arenas = (decoded_proc_arena *)calloc(total_procs ? total_procs : 1u, sizeof(*a->arenas));
+        if (!reachable || !indirect || !bfs_q || !a->descs || !a->arenas) goto fail;
+
+        memset(&reach, 0, sizeof(reach));
+        reach.cap       = cap;
+        reach.in_unit   = in_unit_proc;
+        reach.reachable = reachable;
+        reach.indirect  = indirect;
+        reach.queue     = bfs_q;
+
+        if (main_proc_id < total_procs) {
+            forge_enqueue(&reach, st, st->procs[main_proc_id].proc, 0u);
+        } else {
+            uint32_t id;
+            for (id = 0u; id < total_procs; id++) {
+                forge_enqueue(&reach, st, st->procs[id].proc, 0u);
+            }
+        }
+        for (mj = compile_mod_begin; mj < compile_mod_end; mj++) {
+            if (ctx->modules[mj] && !ctx->modules[mj]->native)
+                forge_enqueue_declared_roots(&reach, st, ctx->modules[mj]);
+        }
+
+        for (q_head = 0u; reach_ok && q_head < reach.count; q_head++) {
+            uint32_t pid = bfs_q[q_head];
+            const auto_proc_slot *s = &st->procs[pid];
+            const proc_runtime *p = s->proc;
+            const module *m = s->mod;
+            const bin_code *code;
+            size_t pc;
+            if (!p || !m || !p->binarySpace || !m->segment.binary ||
+                p->start == SIZE_MAX || p->end <= p->start || p->end > p->binarySpace->inst_size)
+                continue;
+            code = p->binarySpace->binary;
+            for (pc = p->start; pc < p->end; ) {
+                unsigned op = code[pc].instruction.opcode;
+                const char *fmt;
+                size_t w, fi;
+                if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) break;
+                fmt = g_op_info[op].fmt;
+                w = fmt_word_width(fmt);
+                if (pc + w > p->end) break;
+
+                if (op == OP_METALOADEDPROCS_REG_REG || op == OP_METALOADMODULE_REG_REG)
+                    reach.has_unknown_entry = 1;
+                if (op == OP_METALOADDATA_REG_REG_REG)
+                    reach.reads_metadata_pc = 1;
+                if (op == OP_BPON || op == OP_BPON_FUNC || op == OP_SIGIGNORE_STRING ||
+                    op == OP_SIGCALL_FUNC_STRING || op == OP_SIGCALLBR_ID_FUNC_STRING ||
+                    op == OP_SIGTRAP_FUNC_STRING)
+                    reach.has_resuming_handler = 1;
+                if (op == OP_RESOLVEMETHOD_REG_REG_STRING || op == OP_RESOLVEFACTORY_REG_STRING_REG ||
+                    op == OP_DCALL_REG_REG_REG) {
+                    if (!reach.has_dynamic_call) {
+                        reach.has_dynamic_call = 1;
+                        forge_enqueue_registry_targets(&reach, st, ctx);
+                    }
+                    if (op == OP_RESOLVEMETHOD_REG_REG_STRING &&
+                        !forge_enqueue_method(&reach, st, ctx, &marks, m, code[pc + 3u].index)) {
+                        reach_ok = 0;
+                        break;
+                    }
+                }
+                for (fi = 0u; fmt[fi]; fi++) {
+                    if (fmt[fi] != 'P') continue;
+                    proc_runtime *cal = auto_resolve_func_operand(m, pc + 1u + fi);
+                    if (cal && cal->native_invoker && rxvm_native_requires_interpreter(cal))
+                        reach.has_unknown_entry = 1;
+                    if (cal && cal->name && strstr(cal->name, "_rxcheckpoint.arm") != NULL)
+                        reach.has_unknown_entry = 1;
+                    (void)forge_enqueue(&reach, st, cal, 0u);
+                }
+                pc += w;
+            }
+        }
+        if (marks) {
+            size_t bi;
+            for (bi = 0u; bi < ctx->graph_binding_count; bi++) free(marks[bi].members);
+            free(marks);
+        }
+        if (!reach_ok) goto fail;
+
+        /* Pass 3: Decode ALL reachable eligible procedures in the unit */
+        {
+            uint32_t pid;
+            for (pid = 0u; pid < total_procs; pid++) {
+                auto_proc_slot *slot = &st->procs[pid];
+                size_t span;
+                if (!reachable[pid] || !slot->proc || slot->state != AUTO_PROC_ELIGIBLE) continue;
+                span = slot->proc->end - slot->proc->start;
+                if (span > 16384u || (uint64_t)span * (slot->owned_locals + UINT64_C(1)) > 2800000u)
+                    continue;
+                if (decode_procedure(st, slot, &a->descs[a->desc_count], &a->arenas[a->desc_count])) {
+                    rxvm_auto_proc_desc *d = &a->descs[a->desc_count];
+                    a->compiled_desc_idx[pid] = (int32_t)a->desc_count;
+                    a->all_procs[pid].needs_warm_frame   = d->needs_warm_frame;
+                    a->all_procs[pid].has_explicit_deopt = d->has_explicit_deopt;
+                    a->all_procs[pid].is_compiled        = 1u;
+                    a->desc_count++;
+                }
+            }
+        }
+
+        /* Pass 4: Collect native RXPA imports & VM_HELPER constant-pool sites */
+        {
+            uint32_t di, ki;
+            for (di = 0u; di < a->desc_count; di++) {
+                const rxvm_auto_proc_desc *d = &a->descs[di];
+                const module *m = st->procs[d->proc_id].mod;
+                uint16_t umod = a->all_procs[d->proc_id].mod_idx;
+                const bin_code *code = m ? m->segment.binary : NULL;
+                const unsigned char *cpool = m ? m->segment.const_pool : NULL;
+
+                for (ki = 0u; ki < d->inst_count; ki++) {
+                    const rxvm_auto_inst *ins = &d->insts[ki];
+                    if (ins->op == AUTO_OP_CALL_NATIVE && m && ins->aux < m->procedure_count) {
+                        uint32_t lproc = ins->aux;
+                        uint32_t ni;
+                        int found = 0;
+                        for (ni = 0u; ni < nat_cnt; ni++) {
+                            if (a->native_imports[ni].mod_idx == umod &&
+                                a->native_imports[ni].local_proc == lproc) {
+                                found = 1;
+                                break;
+                            }
+                        }
+                        if (!found) {
+                            const proc_runtime *pe = &m->procedures[lproc];
+                            size_t cpoff = (pe->definition && cpool)
+                                ? (size_t)((const unsigned char *)pe->definition - cpool) : 0u;
+                            const char *sym = (pe->definition && cpool && cpoff < m->segment.const_size)
+                                ? snap_find_imported_proc_symbol(m, pe, cpoff) : pe->name;
+                            char *sym_copy;
+                            char **nsyms;
+                            if (!sym) sym = pe->name ? pe->name : "";
+                            if (nat_cnt == nat_cap) {
+                                uint32_t nc = nat_cap ? nat_cap * 2u : 16u;
+                                rxnano_forge_native_import *nn = (rxnano_forge_native_import *)realloc(
+                                    a->native_imports, (size_t)nc * sizeof(*nn));
+                                if (!nn) goto fail;
+                                a->native_imports = nn;
+                                nat_cap = nc;
+                            }
+                            sym_copy = strdup(sym);
+                            if (!sym_copy) goto fail;
+                            nsyms = (char **)realloc(
+                                a->native_syms_owned,
+                                (size_t)(a->native_syms_owned_count + 1u) * sizeof(char *));
+                            if (!nsyms) { free(sym_copy); goto fail; }
+                            a->native_syms_owned = nsyms;
+                            a->native_syms_owned[a->native_syms_owned_count++] = sym_copy;
+                            a->native_imports[nat_cnt].mod_idx    = umod;
+                            a->native_imports[nat_cnt].pad        = 0u;
+                            a->native_imports[nat_cnt].local_proc = lproc;
+                            a->native_imports[nat_cnt].sym        = sym_copy;
+                            nat_cnt++;
+                        }
+                    } else if (ins->op == AUTO_OP_VM_HELPER ||
+                               (ins->op == AUTO_OP_JUMP_TABLE &&
+                                ins->aux < d->jump_table_count &&
+                                !d->jump_tables[ins->aux].is_int_switch)) {
+                        uint32_t hop = (ins->op == AUTO_OP_VM_HELPER) ? ins->aux : ins->r1;
+                        uint32_t wpc = ins->pc;
+                        uint32_t hi;
+                        int found = 0;
+                        if (hop == RXVM_AUTO_POLL_COMPACT || !code || hop >= OP_MAX_INSTRUCTIONS)
+                            continue;
+                        for (hi = 0u; hi < hs_cnt; hi++) {
+                            if (a->helper_sites[hi].mod_idx == umod &&
+                                a->helper_sites[hi].pc == wpc &&
+                                a->helper_sites[hi].opcode == (rxn_u16)hop) {
+                                found = 1;
+                                break;
+                            }
+                        }
+                        if (!found) {
+                            rxnano_forge_helper_site hs;
+                            memset(&hs, 0, sizeof(hs));
+                            hs.mod_idx = umod;
+                            hs.opcode  = (rxn_u16)hop;
+                            hs.pc      = wpc;
+
+                            if (hop == OP_OBJTYPE_REG_STRING || hop == OP_OBJUNINIT_REG_STRING ||
+                                hop == OP_ISTYPE_REG_REG_STRING || hop == OP_CHECKTYPE_REG_STRING) {
+                                size_t tid_off = (hop == OP_ISTYPE_REG_REG_STRING) ? 3u : 2u;
+                                RxGraph *g = (m && m->file) ? m->file->semantic_graph : NULL;
+                                const RxGraphTypeRef *tr = g
+                                    ? rx_graph_type_ref(g, (RxGraphId)code[wpc + tid_off].index)
+                                    : NULL;
+                                hs.s1 = (tr && tr->name) ? tr->name : "";
+                                hs.c1 = (rxn_i64)((tr && tr->name) ? tr->name_length : 0u);
+                                used_rxg8_op = 1;
+                            } else if (hop == OP_ATTRSETS_REG_INT_STRING && cpool) {
+                                const string_constant *cs =
+                                    (const string_constant *)(cpool + code[wpc + 3u].index);
+                                hs.c1 = (rxn_i64)code[wpc + 2u].iconst;
+                                hs.s1 = cs->string;
+                                hs.c2 = (rxn_i64)cs->string_len;
+                            } else if (hop == OP_ATTRSETS_REG_REG_STRING && cpool) {
+                                const string_constant *cs =
+                                    (const string_constant *)(cpool + code[wpc + 3u].index);
+                                hs.s1 = cs->string;
+                                hs.c2 = (rxn_i64)cs->string_len;
+                            } else {
+                                const char *fmt = g_op_info[hop].fmt;
+                                int seen_int = 0;
+                                int seen_str = 0;
+                                size_t fk;
+                                for (fk = 0u; fmt && fmt[fk]; fk++) {
+                                    if ((fmt[fk] == 'S' || fmt[fk] == 'B' || fmt[fk] == 'D') && cpool) {
+                                        const string_constant *cs =
+                                            (const string_constant *)(cpool + code[wpc + fk + 1u].index);
+                                        if (!seen_str) {
+                                            hs.s1 = cs->string;
+                                            hs.c1 = (rxn_i64)cs->string_len;
+                                            seen_str = 1;
+                                            if (hop == OP_LOAD_REG_STRING) {
+#ifndef NUTF8
+                                                hs.c2 = (cs->string_chars == cs->string_len) ? 1 : 0;
+#else
+                                                hs.c2 = 1;
+#endif
+                                            }
+                                        } else {
+                                            hs.s2 = cs->string;
+                                            hs.c2 = (rxn_i64)cs->string_len;
+                                        }
+                                    } else if (fmt[fk] == 'I' || fmt[fk] == 'C') {
+                                        if (!seen_int) {
+                                            hs.c1 = (rxn_i64)code[wpc + fk + 1u].iconst;
+                                            seen_int = 1;
+                                        } else {
+                                            hs.c2 = (rxn_i64)code[wpc + fk + 1u].iconst;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (hs_cnt == hs_cap) {
+                                uint32_t nc = hs_cap ? hs_cap * 2u : 32u;
+                                rxnano_forge_helper_site *nh = (rxnano_forge_helper_site *)realloc(
+                                    a->helper_sites, (size_t)nc * sizeof(*nh));
+                                if (!nh) goto fail;
+                                a->helper_sites = nh;
+                                hs_cap = nc;
+                            }
+                            a->helper_sites[hs_cnt++] = hs;
+                        }
+                    }
+                }
+            }
+        }
+
+        /* Serialize RXG8 graph when needed by compiled OOP type checks */
+        if (unique_graph && unique_graph_count == 1u && used_rxg8_op) {
+            size_t glen = 0u;
+            if (rx_graph_serialize(unique_graph, &a->rxg8_bytes, &glen) && a->rxg8_bytes && glen > 0u) {
+                out_unit->rxg8_data = a->rxg8_bytes;
+                out_unit->rxg8_size = glen;
+            }
+        }
+
+        /* Pass 5: Exact deopt_free closed-world soundness check */
+        {
+            int df = (strip_mode != 0) &&
+                     (main_proc_id < total_procs) &&
+                     (a->compiled_desc_idx[main_proc_id] >= 0) &&
+                     !reach.has_unknown_entry &&
+                     !reach.reads_metadata_pc &&
+                     !reach.has_resuming_handler &&
+                     !reach.has_dynamic_call &&
+                     !has_multi_init &&
+                     !(used_rxg8_op && unique_graph_count > 1u);
+            uint32_t pid, mi, di, ki;
+
+            for (pid = 0u; df && pid < total_procs; pid++) {
+                if (!reachable[pid]) continue;
+                if (a->compiled_desc_idx[pid] < 0 ||
+                    a->descs[a->compiled_desc_idx[pid]].has_explicit_deopt) {
+                    df = 0;
+                }
+            }
+            for (mi = 0u; df && mi < unit_mod_count; mi++) {
+                uint16_t ipid = a->modules[mi].init_proc_id;
+                if (ipid != 0xFFFFu &&
+                    (ipid >= total_procs || a->compiled_desc_idx[ipid] < 0 ||
+                     a->descs[a->compiled_desc_idx[ipid]].has_explicit_deopt)) {
+                    df = 0;
+                }
+            }
+            for (di = 0u; df && di < a->desc_count; di++) {
+                const rxvm_auto_proc_desc *d = &a->descs[di];
+                for (ki = 0u; ki < d->inst_count; ki++) {
+                    const rxvm_auto_inst *ins = &d->insts[ki];
+                    if (ins->op == AUTO_OP_DEOPT) {
+                        df = 0;
+                        break;
+                    }
+                    if (ins->op == AUTO_OP_CALL_DIRECT &&
+                        (ins->aux >= total_procs || a->compiled_desc_idx[ins->aux] < 0)) {
+                        df = 0;
+                        break;
+                    }
+                    if (ins->op == AUTO_OP_VM_HELPER && !nano_is_sync_helper_op(ins->aux)) {
+                        df = 0;
+                        break;
+                    }
+                }
+            }
+            out_unit->deopt_free = df;
+        }
+    }
+
+    fill_nano_auto_layout(&a->layout, llvm_target_kind);
+    memset(&a->batch, 0, sizeof(a->batch));
+    a->batch.layout               = &a->layout;
+    a->batch.callbacks            = &g_auto_callbacks;
+    a->batch.proc_count           = a->desc_count;
+    a->batch.procs                = a->descs;
+    a->batch.callee_overrides_num = st->proc_overrides_num;
+    a->batch.opt_level            = st->opt_level;
+
+    out_unit->batch               = &a->batch;
+    out_unit->module_count        = unit_mod_count;
+    out_unit->modules             = a->modules;
+    out_unit->exp_global_count    = exp_glob_cnt;
+    out_unit->exp_globals         = a->exp_globals;
+    out_unit->total_proc_count    = total_procs;
+    out_unit->all_procs           = a->all_procs;
+    out_unit->compiled_desc_idx   = a->compiled_desc_idx;
+    out_unit->main_proc_id        = (main_proc_id < total_procs) ? main_proc_id : 0u;
+    out_unit->native_import_count = nat_cnt;
+    out_unit->native_imports      = a->native_imports;
+    out_unit->helper_site_count   = hs_cnt;
+    out_unit->helper_sites        = a->helper_sites;
+    out_unit->llvm_target_kind    = llvm_target_kind;
+    out_unit->strip_mode          = strip_mode;
+
+    free(bfs_q);
+    free(indirect);
+    free(reachable);
+    free(in_unit_proc);
+    free(mod_to_unit);
+    *out_arena = a;
+    return 1;
+
+fail:
+    free(bfs_q);
+    free(indirect);
+    free(reachable);
+    free(in_unit_proc);
+    free(mod_to_unit);
+    rxvm_jit_auto_free_nano_ir(a);
+    return 0;
 }

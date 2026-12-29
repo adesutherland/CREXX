@@ -1,0 +1,684 @@
+/* Exact-byte bootstrap checks using prebuilt L0/L1/L2 tools and both VMs.
+ * BUILD OUTPUT [--tools BIN] [--only NAME ...] [--source]
+ * --only bounded-unicode gennorm2 --source selects source emission.
+ * --only xid selects the Unicode 17 XID edge and fixed-sample regression.
+ * --bin BIN [--case small|unicode|grammar|contracts|tiles|all] [--probe RXBIN]
+ * runs the one-VM threaded lexer cases. A selected grammar requires
+ * --grammar FILE --serial-rxas FILE --serial-lexer FILE [--grammar-workers N].
+ * The original OUTPUT argument remains positional. All scratch is private. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+import qa_workspace
+
+require: procedure expose panel
+  arg ok = .int, detail = .string
+  if ok = 0 then do
+    message = panel || ' ' || detail
+    assembler signal "ERROR",message
+  end
+  return
+
+run: procedure = .string expose tools suffix work
+  arg name = .string, args = .string[], wanted = 0, external = 0
+  out = ''; err = ''
+  exe = name
+  if external = 0 then exe = tools || '/' || name || suffix
+  code = qa_common..run_tool_capture(exe, args, out, err, work)
+  data = out || err
+  if wanted = -1 then do
+    call require code > 0 & code < 126 & pos('.globals=', out) = 0, name || ' refusal rc=' || code || ' ' || right(data, 220)
+    wanted = code
+  end
+  if code <> wanted | pos('Warning in ', data) > 0 | pos('PANIC:', data) > 0 then ,
+    call require 0, name || ' rc=' || code || '0a'x || right(data, min(length(data), 2500))
+  if wanted <> 0 then return data
+  return out
+
+save: procedure
+  arg path = .string, bytes = .binary
+  call require writebinary(path, bytes) = binlength(bytes), 'Cannot write ' || path
+  return
+
+/* Success means exact token numbers, offsets and byte lengths. A failed
+ * scan may emit a prefix, but must carry the expected grammar diagnostic. */
+record: procedure expose rows expected panel
+  arg bytes = .binary, tokens = '', eof = 1
+  call arrayappend rows, bin2x(bytes)
+  if tokens \== '-' & panel \== 'xid' & eof then tokens = strip(tokens || ' 0|' || binlength(bytes) || '|0')
+  call arrayappend expected, tokens
+  return
+
+payload: procedure = .binary expose rows
+  size = 4; i = .int
+  do i = 1 to rows[0]
+    size = size + 4 + binlength(x2bin(rows[i]))
+  end
+  bytes = .binary; data = .binary; at = 4; n = .int
+  call binresize data, size
+  <at..u32>(0) data = rows[0]
+  do i = 1 to rows[0]
+    bytes = x2bin(rows[i]); n = binlength(bytes)
+    <at..u32>(at) data = n
+    if n > 0 then call bincopy data, at+4, bytes, 0, n
+    at = at+4+n
+  end
+  return data
+
+check_output: procedure expose expected rows
+  arg text = .string
+  lines = .string[]
+  call qa_common..split_lines text, lines
+  i = .int; j = .int; count = 0; seen = 0; prefix = ''; label = ''
+  do i = 1 to lines[0]
+    if i = lines[0] & lines[i] == '' then leave
+    if left(lines[i], 5) == 'CASE|' then do
+      if count > 0 then do
+        if expected[count] \== '-' then call require seen = words(expected[count]), label || ' missing tokens'
+      end
+      count = count + 1; seen = 0
+      call require count <= expected[0], 'Unexpected extra case'
+      label = 'case ' || count || ' hex=' || rows[count]
+      prefix = 'CASE|' || count || '|'
+      call require left(lines[i], length(prefix)) == prefix, label || ' ' || lines[i]
+      j = pos('|', lines[i], length(prefix)+1)
+      call require j > length(prefix)+1, lines[i]
+      if expected[count] == '-' then do
+        call require substr(lines[i], length(prefix)+1, j-length(prefix)-1) \== '0' & pos('bad_', lines[i]) > 0, label || ' ' || lines[i]
+      end
+      else call require left(lines[i], length(prefix)+2) == prefix || '0|', label || ' ' || lines[i]
+      iterate
+    end
+    call require count > 0 & left(lines[i], 6) == 'TOKEN|', lines[i]
+    if expected[count] == '-' then iterate
+    seen = seen + 1
+    call require lines[i] == 'TOKEN|' || word(expected[count], seen), label || ' expected ' || expected[count] || ' saw ' || lines[i]
+  end
+  call require count = expected[0] & count > 0, 'Wrong case count ' || count
+  if expected[count] \== '-' then call require seen = words(expected[count]), label || ' missing tokens'
+  return
+
+scalar: procedure expose panel
+  arg point = .int
+  if point >= 55296 & point <= 57343 then return
+  bytes = d2c(point) as .binary
+  if panel == 'subtracted-scalars' & ((point >= 65 & point <= 90) | (point >= 65536 & point <= 131071)) then ,
+    call record bytes, '-'
+  else call record bytes, '1|0|' || binlength(bytes)
+  return
+
+scalar_cases: procedure
+  call record '' as .binary
+  edges = '0 1 64 65 90 91 127 128 2047 2048 55295 57344 65535 65536 131071 131072 1114111'
+  i = .int; j = 1
+  do i = 0 to 1114111 by 997
+    do while j <= words(edges)
+      if word(edges, j) > i then leave
+      if word(edges, j) < i then call scalar word(edges, j)
+      j = j+1
+    end
+    call scalar i
+  end
+  do while j <= words(edges)
+    call scalar word(edges, j)
+    j = j+1
+  end
+  damaged = 'FF 80 C080 E08080 EDA080 F4908080 F090 C278'
+  do i = 1 to words(damaged)
+    call record x2bin(word(damaged, i)), '-'
+  end
+  return
+
+bounded_cases: procedure
+  call record '' as .binary
+  call record 'α' as .binary, '-'
+  call record 'αα' as .binary, '1|0|4'
+  call record 'ααα' as .binary, '1|0|6'
+  call record 'αααα' as .binary, '-'
+  call record 'αα😀' as .binary, '1|0|8'
+  call record 'ααα😀' as .binary, '1|0|10'
+  call record 'αα😀αα' as .binary, '1|0|8 1|8|4'
+  call record '😀' as .binary, '-'
+  call record 'ααβ' as .binary, '-'
+  return
+
+tiny_cases: procedure
+  call record '' as .binary
+  call record '12 + alpha_2*(9-3)/4' as .binary, '1|0|2 3|3|1 2|5|7 5|12|1 7|13|1 1|14|1 4|15|1 1|16|1 8|17|1 6|18|1 1|19|1'
+  i = .int; bytes = .binary; op = .int
+  do i = 0 to 255
+    bytes = x2bin(d2x(i, 2))
+    op = pos(d2c(i), '+-*/()')
+    select
+      when i = 9 | i = 10 | i = 13 | i = 32 then call record bytes
+      when i >= 48 & i <= 57 then call record bytes, '1|0|1'
+      when i = 95 | (i >= 65 & i <= 90) | (i >= 97 & i <= 122) then call record bytes, '2|0|1'
+      when op > 0 then call record bytes, (op+2) || '|0|1'
+      otherwise call record bytes, '-'
+    end
+  end
+  return
+
+normalization_cases: procedure expose nl
+  call record '' as .binary
+  call record(('Unicode 17.0.0' || nl || '0041..005A:230' || nl || '00C0=0041 0300' || nl) as .binary, ,
+    '7|0|7 8|8|6 9|14|1 1|15|4 2|19|2 1|21|4 3|25|1 1|26|3 9|29|1 1|30|4 4|34|1 1|35|4 1|40|4 9|44|1')
+  call record(('0061>0041' || nl || '*' || nl) as .binary, '1|0|4 5|4|1 1|5|4 9|9|1 6|10|1 9|11|1')
+  call record(('# café 😀' || '0d0a'x || '0041 = 0042 # Ελληνικά' || nl) as .binary, '9|12|2 1|14|4 4|19|1 1|21|4 9|44|1')
+  call record x2bin('00'), '-'
+  call record(('#ok' || '00'x) as .binary, '-')
+  call record x2bin('0D'), '-'
+  call record 'ABC.' as .binary, '-'
+  call record x2bin('FF'), '-'
+  call record(('Unicode 17.0' || nl || '#tail') as .binary, '7|0|7 8|8|4 9|12|1')
+  /* Exercise all five records with and without newlines in every cycle.
+   * Retain 70 pairs without depending on a host-specific random stream. */
+  records = .string[]; spans = .string[]
+  records[1] = '# 😀 comment'; spans[1] = ''
+  records[2] = '0041=0042'; spans[2] = '1|0|4 4|4|1 1|5|4'
+  records[3] = '00C0>0041 0300'; spans[3] = '1|0|4 5|4|1 1|5|4 1|10|4'
+  records[4] = 'Unicode 17.0.0'; spans[4] = '7|0|7 8|8|6'
+  records[5] = '0041..005A:230'; spans[5] = '1|0|4 2|4|2 1|6|4 3|10|1 1|11|3'
+  i = .int; j = .int; n = .int
+  do i = 1 to 14
+    do j = 1 to 5
+      n = binlength(records[j] as .binary)
+      call record((records[j] || nl) as .binary, spans[j] || ' 9|' || n || '|1')
+      call record records[j] as .binary, spans[j]
+    end
+  end
+  return
+
+/* Compare against the raw UCD, independent of the generated Unicode tables.
+ * Test both roles of every sampled scalar, with offsets measured in bytes. */
+xid_tables: procedure expose root
+  arg expose points = .binary, expose starts = .binary, expose follows = .binary, sampled = 0
+  call binresize points, 1114112
+  call binresize starts, 1114112
+  call binresize follows, 1114112
+  edges = '0 127 128 2047 2048 55295 57344 65535 65536 1114111'
+  i = .int; p = .int; j = .int; low = .int; high = .int; sep = .int
+  do i = 1 to words(edges)
+    p = word(edges, i)
+    <at..u8>(p) points = 1
+  end
+  file = root || '/lib/rxfnsb/unicode/data/unicode-17.0.0/DerivedCoreProperties.txt'
+  call require translate(rxhash..sha256filehex(file)) == '24C7FED1195C482FAAEFD5C1E7EB821C5EE1FB6DE07ECDBAA64B56A99DA22C08', file
+  lines = .string[]; text = ''; name = ''; range = ''
+  call require qa_common..read_lines_file(file, lines) = 0, file
+  start_step = 1; rest_step = 1
+  if sampled then do
+    raw = qa_common..read_text_file(file)
+    start_step = max(1, countstr('; XID_Start ', raw) <idiv> 16)
+    rest_step = max(1, countstr('; XID_Continue ', raw) <idiv> 16)
+  end
+  start_index = 0; rest_index = 0; selected = 0
+  do i = 1 to lines[0]
+    text = strip(left(lines[i], pos('#', lines[i] || '#')-1))
+    if text == '' then iterate
+    sep = pos(';', text)
+    name = strip(substr(text, sep+1))
+    if name \== 'XID_Start' & name \== 'XID_Continue' then iterate
+    range = changestr('..', strip(left(text, sep-1)), ' ')
+    low = x2d(word(range, 1)); high = x2d(word(range, words(range)))
+    do p = low to high
+      if name == 'XID_Start' then <at..u8>(p) starts = 1
+      else <at..u8>(p) follows = 1
+    end
+    if sampled then do
+      if name == 'XID_Start' then do
+        selected = ((start_index <mod> start_step) = 0); start_index = start_index+1
+      end
+      else do
+        selected = ((rest_index <mod> rest_step) = 0); rest_index = rest_index+1
+      end
+      if selected = 0 then iterate
+    end
+    do p = max(0, low-1) to low+1-sampled
+      <at..u8>(p) points = 1
+    end
+    do p = high-1+sampled to min(1114111, high+1)
+      <at..u8>(p) points = 1
+    end
+  end
+  <at..u8>(95) starts = 1
+  <at..u8>(95) follows = 1
+  return
+
+xid_cases: procedure expose root
+  points = .binary; starts = .binary; follows = .binary
+  call xid_tables points, starts, follows
+  lines = .string[]; i = .int; j = .int; p = .int
+  /* Original Random(170000).randrange(0x110000) inputs before deduplication.
+   * Store only the stimuli. Expected token kinds come from the data above. */
+  file = root || '/langtools/tests/xid-samples.txt'
+  call require qa_common..read_lines_file(file, lines) = 0, file
+  count = 0
+  do i = 1 to lines[0]
+    do j = 1 to words(lines[i])
+      p = x2d(word(lines[i], j))
+      call require p >= 0 & p <= 1114111, file
+      <at..u8>(p) points = 1
+      count = count+1
+    end
+  end
+  call require count = 1000, 'Incomplete XID sample'
+  call record '' as .binary
+  bytes = .binary; n = .int; kind = .int
+  do p = 0 to 1114111
+    if <at..u8>(p) points = 0 then iterate
+    if p >= 55296 & p <= 57343 then iterate
+    bytes = d2c(p) as .binary; n = binlength(bytes)
+    kind = 2 - <at..u8>(p) starts
+    call record bytes, kind || '|0|' || n
+    bytes = binconcat('a' as .binary, bytes)
+    if <at..u8>(p) follows then call record bytes, '1|0|' || (n+1)
+    else call record bytes, '1|0|1 2|1|' || n
+  end
+  return
+
+xid_grammar: procedure = .string expose nl
+  call xid_cases
+  return 'options levell' || nl || 'namespace probe_language' || nl || 'identifier: token = 1' || nl || ,
+    'other: token = 2' || nl || 'scan: lexer' || nl || "first: charset = unicode.XID_Start | '_'" || nl || ,
+    "rest: charset = unicode.XID_Continue | '_'" || nl || 'all.characters: charset = scalar' || nl || ,
+    'name.lex: rule = first rest* then emit identifier' || nl || 'other.lex: rule = all.characters then emit other' || nl
+
+xid_generate: procedure = .string
+  arg file = .string, source = .string
+  args = .string[]; args[1] = file; args[2] = '--rxas'
+  emitted = run('rxlang', args)
+  call require pos('Unicode property data: 17.0.0', emitted) > 0, 'Wrong generated Unicode version'
+  args[1] = file || '.negative.levell'
+  call save args[1], changestr('scan: lexer', source, 'scan: lexer input bytes') as .binary
+  call require pos('properties require lexer input utf8', run('rxlang', args, 1)) > 0, 'Missing byte policy refusal'
+  call save args[1], changestr('unicode.XID_Start', source, 'unicode.Invented') as .binary
+  call require pos('unknown Unicode 17.0.0 property', run('rxlang', args, 1)) > 0, 'Missing unknown property refusal'
+  return emitted
+
+grammar: procedure = .string expose root nl panel
+  source = ''; body = ''
+  if panel == 'xid' then return xid_grammar()
+  if panel == 'tinyexpr' | panel == 'gennorm2' then do
+    if panel == 'tinyexpr' then do
+      call tiny_cases
+      source = qa_common..read_text_file(root || '/langtools/examples/tinyexpr/tinyexpr.levell')
+      source = changestr('namespace level_l_tinyexpr', source, 'namespace probe_language')
+    end
+    else do
+      call normalization_cases
+      source = qa_common..read_text_file(root || '/tools/unicode/gennorm2.levell')
+      source = changestr('namespace gennorm2_language', source, 'namespace probe_language')
+    end
+    return changestr('invalid_character', changestr('invalid_utf8', source, 'bad_utf8'), 'bad_character')
+  end
+  header = 'options levell|namespace probe_language|eof: token = 0|value: token|' || ,
+    "bad_encoding: diagnostic = 'malformed bytes'|bad_character: diagnostic = 'unmatched scalar'|scan: lexer input utf8|"
+  footer = '  end.input: rule = eof then emit eof|  malformed.input: rule = malformed then error bad_encoding|' || ,
+    '  unmatched.input: rule = otherwise then error bad_character|'
+  if panel == 'bounded-unicode' then do
+    call bounded_cases
+    body = '  pair: pattern = U+03B1{2,3}|  value.rule: rule = pair U+1F600? then emit value|'
+  end
+  else do
+    call scalar_cases
+    if panel == 'all-scalars' then body = '  all: charset = scalar|  value.rule: rule = all then emit value|'
+    else body = '  letters: charset = U+0041 to U+005A|  selected: charset = (scalar except letters) except (U+10000 to U+1FFFF)|' || ,
+      '  value.rule: rule = selected then emit value|'
+  end
+  return changestr('|', header || body || footer, nl)
+
+compile: procedure
+  arg program = .string, source = .string, imports = .string, noopt = .int
+  args = .string[]
+  if noopt then args[1] = '-n'
+  call arrayappend args, '-x'
+  call arrayappend args, '--no-exe-import'
+  call arrayappend args, '-i'
+  call arrayappend args, imports
+  call arrayappend args, '-o'
+  call arrayappend args, program
+  call arrayappend args, source
+  call run 'rxc', args
+  return
+
+exercise: procedure expose build runtime tools root work source_route panel rows expected
+  call arraydrop rows
+  call arraydrop expected
+  dir = work || '/' || panel
+  call require rxfs..mkdir(dir) = 0, 'Cannot create ' || dir
+  file = dir || '/probe.levell'
+  source = grammar()
+  call save file, source as .binary
+  args = .string[]; stage = .int; emitted = ''; first = ''
+  args[2] = '-a'; args[3] = file; args[4] = '--rxas'
+  if panel == 'xid' then emitted = xid_generate(file, source)
+  else do stage = 0 to 2
+    args[1] = build || '/langtools/bootstrap/L' || stage || '/rxlang-linked.rxbin'
+    emitted = run('rxtvm', args)
+    if stage = 0 then first = emitted
+    call require emitted \== '' & first == emitted, 'L' || stage || ' generator disagreement'
+  end
+  language = dir || '/probe_language'
+  call save language || '.rxas', emitted as .binary
+  if source_route then do
+    call arraydrop args
+    args[1] = build || '/langtools/bootstrap/L2/rxlang-linked.rxbin'; args[2] = '-a'; args[3] = file
+    call save language || '.crexx', run('rxtvm', args) as .binary
+  end
+  call probe_lexer dir, language, source_route, 0
+  return
+
+probe_lexer: procedure expose runtime tools root
+  arg dir = .string, language = .string, source_route = .int, one_vm = .int
+  args = .string[]
+  cases = dir || '/cases.bin'; probe = dir || '/probe'; linked = dir || '/linked'
+  call save cases, payload()
+  mode = .int; vm = .int; baseline = ''; output = ''
+  do mode = 0 to 1-one_vm
+    if source_route then call compile language, language || '.crexx', runtime || ';' || tools, mode
+    call arraydrop args
+    if mode then args[1] = '-n'
+    call arrayappend args, '-o'
+    call arrayappend args, language
+    call arrayappend args, language || '.rxas'
+    call run 'rxas', args
+    call compile probe, root || '/langtools/tests/bootstrap-probe.crexx', dir || ';' || runtime || ';' || tools, mode
+    call arraydrop args
+    if mode then args[1] = '-n'
+    call arrayappend args, probe
+    call run 'rxas', args
+    call arraydrop args
+    args[1] = '-s'; args[2] = '-o'; args[3] = linked; args[4] = probe || '.rxbin'; args[5] = language || '.rxbin'
+    args[6] = runtime || '/rxfnsl.rxbin'; args[7] = runtime || '/library.rxbin'
+    call run 'rxlink', args
+    call arraydrop args
+    args[1] = linked || '.rxbin'; args[2] = '-a'; args[3] = cases
+    do vm = 1+one_vm to 2
+      output = run(word('rxtvm rxbvm', vm), args)
+      if mode = 0 & vm = 1+one_vm then do
+        call check_output output
+        baseline = output
+      end
+      else call require output == baseline, 'VM or optimizer disagreement'
+    end
+  end
+  return
+
+/* The threaded fixtures intersect the Unicode property with ASCII plus
+ * five named scalars. Compute maximal munch and spans from the input text. */
+identifier_char: procedure = .int expose panel starts follows
+  arg point = .int, first = .int
+  if point = 95 then return 1
+  if panel == 'small' then return (point >= 97 & point <= 122) | (first = 0 & point >= 48 & point <= 57)
+  if point > 127 & point <> 233 & point <> 769 & point <> 955 & point <> 23383 & point <> 66560 then return 0
+  if first then return <at..u8>(point) starts
+  return <at..u8>(point) follows
+
+threaded_input: procedure
+  arg text = .string
+  tokens = ''; i = 1; begin = .int; n = .int; code = .int; offset = 0; kind = .int
+  do while i <= length(text)
+    begin = i; code = c2d(substr(text, i, 1)); i = i+1
+    select
+      when code = 32 | code = 13 | code = 10 | code = 9 then kind = 0
+      when identifier_char(code, 1) then do
+        do while i <= length(text)
+          if identifier_char(c2d(substr(text, i, 1)), 0) = 0 then leave
+          i = i+1
+        end
+        kind = 1
+        if substr(text, begin, i-begin) == 'if' then kind = 2
+      end
+      when code = 45 then do
+        kind = 4
+        if i <= length(text) then do
+          if substr(text, i, 1) == '>' then do; kind = 3; i = i+1; end
+        end
+      end
+      otherwise kind = 5
+    end
+    n = binlength(substr(text, begin, i-begin) as .binary)
+    if kind > 0 then tokens = tokens kind || '|' || offset || '|' || n
+    offset = offset+n
+  end
+  call record text as .binary, strip(tokens), 0
+  return
+
+threaded_inputs: procedure expose starts follows rows expected
+  call arraydrop rows
+  call arraydrop expected
+  points = .binary
+  call xid_tables points, starts, follows, 1
+  call threaded_input ''
+  call threaded_input 'if iffy if2 _ a0 -> - -- ->>'
+  call threaded_input 'if' || '0d0a'x || '_' || '09'x || '9' || '00'x
+  call threaded_input 'é é0 ifé λ ifλ a' || d2c(769) || ' ' || d2c(769) || ' 字 𐐀_ 🙂'
+  call threaded_input 'à β 東 𐐁 aβ ifβ'
+  extra = '233 769 955 23383 66560'
+  i = .int; p = .int; center = .int
+  do i = 1 to words(extra)
+    center = word(extra, i)
+    do p = center-1 to center+1
+      <at..u8>(p) points = 1
+    end
+  end
+  do p = 0 to 1114111
+    if <at..u8>(p) points = 0 then iterate
+    if p >= 55296 & p <= 57343 then iterate
+    call threaded_input d2c(p)
+    call threaded_input 'a' || d2c(p)
+  end
+  return
+
+threaded_product: procedure = .string
+  arg file = .string, count = .int, output = .string, selected = 0
+  args = .string[]
+  args[1] = file; args[2] = '--rxas'; args[3] = '--lexer-workers'; args[4] = count
+  if selected then do; args[5] = '--limit'; args[6] = 'dfa.states=16384'; end
+  call arrayappend args, '--lexer-out'
+  call arrayappend args, output
+  return run('rxlang', args)
+
+threaded_parity: procedure expose work panel rows
+  arg file = .string
+  dir = work || '/' || panel
+  call require rxfs..mkdir(dir) = 0, dir
+  capsule = dir || '/serial.lexer'
+  serial = threaded_product(file, 0, capsule)
+  baseline = readbinary(capsule)
+  call require serial \== '' & binlength(baseline) > 0, 'Empty serial product'
+  i = .int; count = .int; observed = ''; candidate = ''
+  do i = 1 to 4
+    count = word('1 2 4 8', i)
+    candidate = dir || '/' || count || '.lexer'
+    observed = threaded_product(file, count, candidate)
+    call require observed == serial & readbinary(candidate) == baseline, 'Output mismatch at ' || count || ' workers'
+  end
+  language = dir || '/probe_language'
+  call save language || '.rxas', serial as .binary
+  call threaded_inputs
+  call probe_lexer dir, language, 0, 1
+  say 'THREADED_LEXER_TOKENS|' || panel || '|inputs=' || rows[0] || '|failures=0'
+  return
+
+selected_grammar: procedure expose work
+  arg file = .string, rxas = .string, lexer = .string, count = .int
+  call require file \== '' & rxas \== '' & lexer \== '', 'Selected grammar needs both serial products'
+  spec = readbinary(file); base = readbinary(rxas); capsule = readbinary(lexer)
+  call require binlength(spec) > 0 & binlength(base) > 0 & binlength(capsule) > 0, 'Empty reference'
+  target = work || '/selected.lexer'
+  actual = threaded_product(file, count, target, 1)
+  call require spec == readbinary(file), 'Grammar changed during the comparison'
+  call require base == (actual as .binary) & capsule == readbinary(target), 'Prepared product mismatch'
+  say 'THREADED_LEXER_PARITY|selected-grammar|prepared=0|worker=' || count || '|failures=0'
+  return
+
+worker_probe: procedure
+  arg image = .string, selector = .string, file = ''
+  call require rxfs..isfile(image) = 1, 'Missing worker probe'
+  args = .string[]
+  args[1] = '--no-autoload'; args[2] = image; args[3] = '-a'; args[4] = selector
+  if file \== '' then args[5] = file
+  data = run('rxbvm', args)
+  call require pos('|failures=0', data) > 0 & pos('FAIL|', data) = 0, data
+  say strip(data)
+  return
+
+artifact: procedure = .string
+  arg file = .string
+  lines = .string[]; errors = .string[]
+  address crexx 'stat :file' output lines error errors
+  call require rc = 0 & lines[0] > 0, 'Cannot inspect ' || file
+  mark = pos(' mtime=', lines[1])
+  digest = rxhash..sha256filehex(file)
+  call require mark > 0 & length(digest) = 64, 'Incomplete artifact ' || file
+  return digest || substr(lines[1], mark)
+
+/* A worker refusal must leave the previous RXAS, lexer and manifest untouched.
+ * Check the command, the three file identities and the staging cleanup. */
+worker_refusals: procedure expose root tools suffix work
+  arg file = .string, cmake = .string
+  args = .string[]; args[1] = file; args[2] = '--rxas'; args[3] = '--lexer-workers'
+  args[5] = '--limit'; args[6] = 'dfa.states=1'
+  i = .int; baseline = ''; data = ''
+  do i = 1 to 5
+    args[4] = word('0 1 2 4 8', i)
+    data = run('rxlang', args, -1)
+    call require pos('LL_RESOURCE_LIMIT: dfa.states budget 1, required at least 2', data) > 0, data
+    if i = 1 then baseline = data
+    else call require data == baseline, 'First resource diagnostic changed at ' || args[4] || ' workers'
+  end
+  call arraydrop args
+  args[1] = file; args[2] = '--rxas'; args[3] = '--lexer-workers'
+  call run 'rxlang', args, -1
+  args[4] = '3'; call run 'rxlang', args, -1
+  args[4] = '-1'; call run 'rxlang', args, -1
+  args[4] = '1'; args[5] = '--lexer-workers'; args[6] = '2'
+  call run 'rxlang', args, -1
+  call arraydrop args
+  output = work || '/published.rxas'
+  wrapper = root || '/langtools/cmake/generate.cmake'
+  args[1] = '-DLEVEL_L=' || tools || '/rxlang' || suffix
+  args[2] = '-DSPEC=' || file; args[3] = '-DOUTPUT=' || output
+  args[4] = '-DFORMAT=rxas'; args[5] = '-DREUSE_LEXER=ON'; args[6] = '-DLEXER_WORKERS=4'
+  args[7] = '-P'; args[8] = wrapper
+  call run cmake, args, 0, 1
+  owned = .string[]; before = .string[]
+  owned[1] = output; owned[2] = output || '.lexer'; owned[3] = output || '.lexer.manifest'
+  do i = 1 to 3
+    before[i] = artifact(owned[i])
+  end
+  args[7] = '-DGENERATOR_LIMITS=dfa.states=1'; args[8] = '-P'; args[9] = wrapper
+  data = run(cmake, args, -1, 1)
+  call require pos('LL_RESOURCE_LIMIT', data) > 0, data
+  do i = 1 to 3
+    call require before[i] == artifact(owned[i]), 'Worker refusal replaced ' || owned[i]
+  end
+  entries = .string[]
+  call require rxfs..listdir(work, entries) >= 0, work
+  do i = 1 to entries[0]
+    call require pos('published.rxas.stage-', entries[i]) <> 1, 'Leaked staging ' || entries[i]
+  end
+  return
+
+threaded: procedure expose panel tools runtime root
+  arg argv = .string[]
+  selected = 'all'; probe = ''; file = ''; serial = ''; lexer = ''; count = 4; cmake = 'cmake'
+  call require argv[0] <mod> 2 = 0, 'Missing option value'
+  i = .int; value = ''; tools = ''
+  do i = 1 to argv[0] by 2
+    value = argv[i+1]
+    select
+      when argv[i] == '--bin' then tools = qa_common..physical_dir_path(value)
+      when argv[i] == '--case' then selected = value
+      when argv[i] == '--probe' then probe = rxfs..abspath(value)
+      when argv[i] == '--grammar' then file = rxfs..abspath(value)
+      when argv[i] == '--serial-rxas' then serial = rxfs..abspath(value)
+      when argv[i] == '--serial-lexer' then lexer = rxfs..abspath(value)
+      when argv[i] == '--grammar-workers' then count = value
+      when argv[i] == '--cmake' then cmake = value
+      otherwise call require 0, 'Invalid option ' || argv[i]
+    end
+  end
+  call require tools \== '' & rxfs..isdir(tools) = 1, 'Missing --bin'
+  runtime = tools
+  call require count = 1 | count = 2 | count = 4 | count = 8, 'Invalid worker count'
+  call require words(selected) = 1 & wordpos(selected, 'small unicode grammar contracts tiles all') > 0, 'Invalid case'
+  dir = root || '/langtools/tests/grammars/'
+  small = dir || 'threaded-lexer-small.levell'
+  if selected == 'all' | selected == 'small' then do
+    panel = 'small'
+    call threaded_parity small
+  end
+  if selected == 'all' | selected == 'unicode' then do
+    panel = 'unicode'
+    call threaded_parity dir || 'threaded-lexer-unicode.levell'
+  end
+  if selected == 'grammar' | (selected == 'all' & file \== '') then call selected_grammar file, serial, lexer, count
+  if selected == 'small' | selected == 'all' then call worker_refusals small, cmake
+  if selected == 'contracts' | (selected == 'all' & probe \== '') then do
+    call worker_probe probe, 'regular'
+    call worker_probe probe, 'transport'
+    call worker_probe probe, 'service', small
+  end
+  if selected == 'tiles' then call worker_probe probe, 'tiles'
+  say 'THREADED_LEXER|case=' || selected || '|failures=0'
+  return
+
+main: procedure = .int expose root build runtime tools suffix work panel source_route rows expected nl starts follows
+  arg argv = .string[]
+  if argv[0] < 2 then return 2
+  root = getenv('CREXX_REPO_ROOT'); build = ''
+  workers = (left(argv[1], 2) == '--')
+  if workers = 0 then build = qa_common..physical_dir_path(argv[1])
+  runtime = build || '/bin'; tools = runtime; suffix = ''; nl = '0a'x
+  if rxfs..windows() then suffix = '.exe'
+  all = 'all-scalars subtracted-scalars bounded-unicode gennorm2 tinyexpr'
+  selected = ''; source_route = 0; selecting = 0; i = .int
+  if workers = 0 then do i = 3 to argv[0]
+    select
+      when argv[i] == '--tools' then do
+        i = i+1
+        if i > argv[0] then return 2
+        tools = qa_common..physical_dir_path(argv[i])
+        selecting = 0
+      end
+      when argv[i] == '--source' then do; source_route = 1; selecting = 0; end
+      when argv[i] == '--only' then selecting = 1
+      otherwise do
+        if selecting = 0 | words(argv[i]) <> 1 | wordpos(argv[i], all 'xid') = 0 then return 2
+        selected = selected argv[i]
+      end
+    end
+  end
+  if selected == '' then selected = all
+  if source_route & wordpos('xid', selected) > 0 then return 2
+  all = all 'xid'
+  rows = .string[]; expected = .string[]
+  starts = .binary; follows = .binary
+  panel = ''; work = ''; err = ''; status = 1; panels = 0; inputs = 0
+  if qa_workspace..create_workspace('', work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  do
+    if workers then call threaded argv
+    else do i = 1 to words(all)
+      panel = word(all, i)
+      if wordpos(panel, selected) = 0 then iterate
+      call exercise
+      panels = panels+1; inputs = inputs+rows[0]
+    end
+    status = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  if status = 0 & workers = 0 then say 'bootstrap_panels=' || panels || '; cases=' || inputs || '; cells=4; failures=0'
+  return status

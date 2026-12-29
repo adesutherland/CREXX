@@ -1,4 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
+if(CREXX_DISTRIBUTION_ROOT)
+    set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME examples)
+    get_property(_before_examples GLOBAL PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS)
+endif()
 
 set(CREXX_EXAMPLE_ARTIFACT_ROOT "${CMAKE_BINARY_DIR}/example-artifacts")
 set(CREXX_ARRAY_FORMATTING_MODULE
@@ -17,8 +21,10 @@ else()
     set(CREXX_TEST_VM_TARGET rxvm)
 endif()
 
+set(CREXX_DISTRIBUTION_B "${CREXX_DISTRIBUTION_ROOT}")
 add_subdirectory(functions/array-formatting)
 add_subdirectory(exits/pprint)
+unset(CREXX_DISTRIBUTION_B)
 add_subdirectory(ui/text-inspector)
 add_subdirectory(ui/scene)
 add_subdirectory(ui/process-designer)
@@ -73,3 +79,20 @@ add_subdirectory(llm)
 add_subdirectory(native/sqlite)
 add_custom_target(crexx-demos)
 add_dependencies(crexx-demos llm_generate_demos_bin llm_address_demos_bin sqlite_address_demo_bin)
+
+if(CREXX_DISTRIBUTION_ROOT)
+    # Include the examples registered for installation by their owners.
+    get_property(_examples GLOBAL PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS)
+    list(REMOVE_ITEM _examples ${_before_examples})
+    add_dependencies(crexx-examples ${_examples})
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/functions/array-formatting/array_formatting_example.rxbin"
+        DESTINATION examples/functions/array-formatting)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/exits/pprint/pprint_example_program.rxbin"
+        DESTINATION examples/exits/pprint)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/franz-lotto/Lotto-console.rxbin"
+        "${CMAKE_CURRENT_BINARY_DIR}/franz-lotto/Lotto-line.rxbin" DESTINATION examples/franz-lotto)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/native/sqlite/sqlite_address_demo.rxbin"
+        DESTINATION examples/native/sqlite)
+    install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/llm/" DESTINATION examples/llm
+        FILES_MATCHING PATTERN "*.rxbin" PATTERN "CMakeFiles" EXCLUDE)
+endif()

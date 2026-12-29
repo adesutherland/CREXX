@@ -155,6 +155,7 @@ main: procedure = .int
   if tool="RXC" | tool="RXLINK" then do
     call arrayappend units,source||"/binutils/rxcore_parse_decl.c"
     call arrayappend units,source||"/binutils/rxcore_invoke_decl.c"
+    call arrayappend units,source||"/binutils/rxcore_roots_decl.c"
   end
   if tool="RXLINK" then call arrayappend units,source||"/binutils/rxcore_bindings.c"
   if personality="TSO" then do

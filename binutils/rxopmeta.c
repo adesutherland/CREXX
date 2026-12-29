@@ -372,6 +372,7 @@ unsigned int rxop_activation_effects(int opcode) {
         case OP_GETNUMSTD_REG:
             result |= RXOP_ACTIVATION_NUMERIC; break;
         case OP_LINKPARENT_REG_REG:
+        case OP_FIBERFORK_REG_REG_INT_REG:
             result |= RXOP_ACTIVATION_FRAME; break;
         case OP_METALOADCALLERADDR_REG:
             /* Describes the current image's actual caller/continuation. It
@@ -511,7 +512,8 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
         operand_index + 1 == rxop_call_contract(opcode).target_operand)
         return rxop_call_target_components(opcode);
     /* SIGBRV stores the register slot number, not its current value. */
-    if (opcode == OP_SIGCATCH_ID_REG_STRING && operand_index == 1)
+    if ((opcode == OP_SIGCATCH_ID_REG_STRING ||
+         opcode == OP_SIGCATCHM_ID_REG_INT) && operand_index == 1)
         return RXOP_COMPONENT_NONE;
     /* Signal producers inspect a dynamic name or integer condition. Payloads
      * are transported whole; SIGNALORIGIN separately validates its event tree. */
@@ -585,6 +587,15 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
     }
     if (opcode == OP_CHANCLOSE_REG_REG_REG ||
         opcode == OP_CHANRELEASE_REG_REG_REG) {
+        if (operand_index >= 1) return RXOP_COMPONENT_INTEGER;
+        return RXOP_COMPONENT_ALL;
+    }
+    if (opcode == OP_FIBERFORK_REG_REG_INT_REG ||
+        opcode == OP_FIBERFORK_REG_REG_PROC_REG) {
+        return RXOP_COMPONENT_ALL;
+    }
+    if (opcode == OP_FIBERPARK_REG_REG_REG ||
+        opcode == OP_FIBERYIELD_REG_REG) {
         if (operand_index >= 1) return RXOP_COMPONENT_INTEGER;
         return RXOP_COMPONENT_ALL;
     }
@@ -675,7 +686,8 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
                                   : RXOP_COMPONENT_ALL;
 
     if ((opcode >= OP_IADD_REG_REG_REG && opcode <= OP_DEC_REG) ||
-        (opcode >= OP_IPOW_REG_REG_REG && opcode <= OP_IPOW_REG_INT_REG))
+        (opcode >= OP_IPOW_REG_REG_REG && opcode <= OP_IPOW_REG_INT_REG) ||
+        (opcode >= OP_IUSHR_REG_REG_REG && opcode <= OP_IMULW_REG_REG_INT))
         return RXOP_COMPONENT_INTEGER;
     /* The bitwise and logical integer family has one typed result and only
      * integer inputs. The effects inventory decides which operand is read;
@@ -890,9 +902,15 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
     }
     if (opcode == OP_CHANCANCEL_REG_REG_REG_REG ||
         opcode == OP_CHANCLOSE_REG_REG_REG ||
-        opcode == OP_CHANRELEASE_REG_REG_REG)
+        opcode == OP_CHANRELEASE_REG_REG_REG ||
+        opcode == OP_FIBERPARK_REG_REG_REG ||
+        opcode == OP_FIBERYIELD_REG_REG)
         return operand_index == 0 ? RXOP_COMPONENT_INTEGER
                                   : RXOP_COMPONENT_NONE;
+    if (opcode == OP_FIBERFORK_REG_REG_INT_REG ||
+        opcode == OP_FIBERFORK_REG_REG_PROC_REG)
+        return operand_index < 2 ? RXOP_COMPONENT_INTEGER
+                                 : RXOP_COMPONENT_NONE;
     if (opcode == OP_PGETI_REG_REG_REG)
         return operand_index == 0 ? RXOP_COMPONENT_INTEGER
                                   : RXOP_COMPONENT_NONE;
@@ -964,7 +982,8 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
     if (opcode == OP_STEMSIZE_REG_REG)
         return RXOP_COMPONENT_INTEGER;
     if ((opcode >= OP_IADD_REG_REG_REG && opcode <= OP_DEC_REG) ||
-        (opcode >= OP_IPOW_REG_REG_REG && opcode <= OP_IPOW_REG_INT_REG))
+        (opcode >= OP_IPOW_REG_REG_REG && opcode <= OP_IPOW_REG_INT_REG) ||
+        (opcode >= OP_IUSHR_REG_REG_REG && opcode <= OP_IMULW_REG_REG_INT))
         return RXOP_COMPONENT_INTEGER;
     if (opcode >= OP_IAND_REG_REG_REG && opcode <= OP_NOT_REG_REG)
         return RXOP_COMPONENT_INTEGER;
@@ -1556,6 +1575,7 @@ int rxop_intrinsic_value_footprint_is_known(int opcode) {
         case OP_SIGBR_ID_STRING: case OP_SIGCATCH_ID_REG_STRING:
         case OP_SIGCALL_FUNC_STRING: case OP_SIGTRAP_FUNC_STRING:
         case OP_SIGCALLBR_ID_FUNC_STRING: case OP_SIGPUSH_STRING: case OP_SIGPOP_STRING:
+        case OP_SIGPUSHM_INT: case OP_SIGCATCHM_ID_REG_INT: case OP_SIGPOPM_INT:
         case OP_SIGNAL_STRING: case OP_SIGNAL_REG: case OP_SIGNAL_REG_REG:
         case OP_SIGNAL_STRING_STRING: case OP_SIGNAL_STRING_REG:
         case OP_SIGNALT_STRING_REG:
@@ -1874,7 +1894,8 @@ static int callback_binding_only(int opcode) {
 }
 
 unsigned int rxop_policy_binding_operand(int opcode) {
-    return opcode == OP_SIGCATCH_ID_REG_STRING ? 2u : 0u;
+    return (opcode == OP_SIGCATCH_ID_REG_STRING ||
+            opcode == OP_SIGCATCHM_ID_REG_INT) ? 2u : 0u;
 }
 
 const char *rxop_signal_delivery_type_name(int opcode) {
@@ -2369,7 +2390,8 @@ uint32_t rxop_flag_mask_named(const char *name) {
 static int integer_component_only(int opcode) {
     return opcode == OP_ICOPY_REG_REG ||
            opcode == OP_BGETU8_REG_REG_REG || opcode == OP_BGETU8_REG_BINARY_REG ||
-           (opcode >= OP_IADD_REG_REG_REG && opcode <= OP_IMULT_REG_REG_INT);
+           (opcode >= OP_IADD_REG_REG_REG && opcode <= OP_IMULT_REG_REG_INT) ||
+           (opcode >= OP_IADDW_REG_REG_REG && opcode <= OP_IMULW_REG_REG_INT);
 }
 
 unsigned int rxop_component_may_writes(int opcode, size_t operand_index) {
@@ -2489,8 +2511,11 @@ unsigned int rxop_integer_identity(int opcode) {
     switch (opcode) {
         case OP_IADD_REG_REG_INT:
         case OP_ISUB_REG_REG_INT:
+        case OP_IADDW_REG_REG_INT:
+        case OP_ISUBW_REG_REG_INT:
             return operands;
         case OP_IMULT_REG_REG_INT:
+        case OP_IMULW_REG_REG_INT:
             return operands | (1u << RXOP_INTEGER_IDENTITY_VALUE_SHIFT);
         default:
             return 0u;

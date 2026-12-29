@@ -1,0 +1,159 @@
+name: Sign and deliver checked downloads
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+
+jobs:
+  preflight:
+    name: Verify the delivery request and qualification
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/delivery-tools
+      - name: Exercise the release file checks without credentials
+        run: |
+          bash scripts/crexx-qa.sh scripts/tests/test_delivery.crexx
+          bash scripts/crexx-qa.sh scripts/test_macos_stapling.crexx
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+        run: bash scripts/crexx-qa.sh scripts/deliver.crexx "$MODE"
+
+  mac:
+    name: Prepare Mac downloads
+    needs: preflight
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/delivery-tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: CREXX-${{ env.DISTRIBUTION_VERSION }}-macos-${{ matrix.arch }}
+          path: inputs
+      - name: Extract the tested Core and SDK payloads
+        run: |
+          core="CREXX-$DISTRIBUTION_VERSION-macos-${{ matrix.arch }}"
+          sdk="CREXX-sdk-$DISTRIBUTION_VERSION-macos-${{ matrix.arch }}"
+          echo "CORE=$core" >> "$GITHUB_ENV"
+          echo "SDK=$sdk" >> "$GITHUB_ENV"
+          mkdir core sdk ready
+          cmake -E chdir core cmake -E tar xf "../inputs/$core.zip"
+          cmake -E chdir sdk cmake -E tar xf "../inputs/$sdk.zip"
+          bash scripts/crexx-qa.sh scripts/sign_macos.crexx inspect "${{ matrix.arch }}" core/CREXX sdk/CREXX
+      - name: Keep the original unsigned files for rehearsal
+        if: inputs.mode == 'rehearse'
+        run: cmake -E copy "inputs/$CORE.zip" "inputs/$CORE.pkg" "inputs/$SDK.zip" ready/
+      - name: Import Developer ID certificates into a temporary keychain
+        if: inputs.mode != 'rehearse'
+        env:
+          APP_CERT: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_BASE64 }}
+          APP_PASS: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          PKG_CERT: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_BASE64 }}
+          PKG_PASS: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_PASSWORD }}
+        run: |
+          umask 077
+          cd "$RUNNER_TEMP"
+          printf '%s' "$APP_CERT" | base64 -D > crexx-app.p12
+          printf '%s' "$PKG_CERT" | base64 -D > crexx-pkg.p12
+          password="$(uuidgen)"
+          key="$RUNNER_TEMP/crexx.keychain-db"
+          security create-keychain -p "$password" "$key"
+          security set-keychain-settings -lut 21600 "$key"
+          security unlock-keychain -p "$password" "$key"
+          security import crexx-app.p12 -k "$key" -P "$APP_PASS" -T /usr/bin/codesign
+          security import crexx-pkg.p12 -k "$key" -P "$PKG_PASS" -T /usr/bin/pkgbuild -T /usr/bin/productbuild -T /usr/bin/productsign
+          security list-keychains -d user -s "$key"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$key" >/dev/null
+      - name: Sign and verify every Mach-O file and build the installer from signed Core
+        if: inputs.mode != 'rehearse'
+        env:
+          APPLE_DEVELOPER_ID_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_IDENTITY }}
+        run: |
+          bash scripts/crexx-qa.sh scripts/sign_macos.crexx sign "${{ matrix.arch }}" core/CREXX sdk/CREXX
+          cmake -E chdir core cmake -E tar cf "../ready/$CORE.zip" --format=zip CREXX
+          cmake -E chdir sdk cmake -E tar cf "../ready/$SDK.zip" --format=zip CREXX
+          bash scripts/crexx-qa.sh scripts/sign_macos.crexx installer "${{ matrix.arch }}" core/CREXX "$PWD/ready/$CORE.pkg"
+          pkgutil --check-signature "ready/$CORE.pkg"
+      - name: Remove temporary signing material
+        if: always() && inputs.mode != 'rehearse'
+        run: |
+          cmake -E rm "$RUNNER_TEMP/crexx-app.p12" "$RUNNER_TEMP/crexx-pkg.p12"
+          security delete-keychain "$RUNNER_TEMP/crexx.keychain-db"
+      - name: Require Apple acceptance of both archives and the installer
+        if: inputs.mode != 'rehearse'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: bash scripts/crexx-qa.sh scripts/sign_macos.crexx notarize "${{ matrix.arch }}" "ready/$CORE.zip" "ready/$SDK.zip" "ready/$CORE.pkg"
+      - name: Staple the installer and check Gatekeeper
+        if: inputs.mode != 'rehearse'
+        run: |
+          bash scripts/staple-macos-installer.sh "ready/$CORE.pkg"
+          pkgutil --check-signature "ready/$CORE.pkg"
+          spctl --assess --type install --verbose=2 "ready/$CORE.pkg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.mode }}-macos-${{ matrix.arch }}
+          path: ready/*
+          compression-level: 0
+          if-no-files-found: error
+
+  assemble:
+    name: Check the eleven delivery files
+    if: inputs.mode == 'rehearse' || inputs.mode == 'sign'
+    needs: mac
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/delivery-tools
+      - uses: ./.github/actions/delivery-inputs
+        with:
+          mode: ${{ inputs.mode }}
+      - name: Validate the complete set without publishing
+        run: bash scripts/crexx-qa.sh scripts/deliver.crexx rehearse incoming staged
+
+  publish:
+    name: Publish the selected GitHub release
+    needs: mac
+    if: inputs.mode == 'dev-snapshot' || inputs.mode == 'release'
+    runs-on: macos-15
+    permissions:
+      actions: read
+      contents: write
+      packages: read
+    concurrency:
+      group: crexx-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/delivery-tools
+      - uses: ./.github/actions/delivery-inputs
+        with:
+          mode: ${{ inputs.mode }}
+      - name: Recheck the revision and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+        run: bash scripts/crexx-qa.sh scripts/deliver.crexx "$MODE" incoming staged

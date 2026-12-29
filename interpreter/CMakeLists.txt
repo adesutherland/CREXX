@@ -8,13 +8,17 @@ find_package(Threads REQUIRED)
 
 # Normal product tests exercise the local tools. The focused ASan pair
 # assembles standalone inputs with the donor's installed bootstrap tools.
+set(_qa_compiler rxc)
 set(_qa_assembler rxas)
+set(_qa_linker rxlink)
 set(_qa_disassembler rxdas)
 if(CREXX_QA_RXVM_ONLY)
     if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES OR NOT TARGET crexx-host-rxas)
         message(FATAL_ERROR "RXVM-only QA requires ASan and the ordinary bootstrap")
     endif()
+    crexx_resolve_producer(_qa_compiler rxc)
     crexx_resolve_producer(_qa_assembler rxas)
+    crexx_resolve_producer(_qa_linker rxlink)
     crexx_resolve_producer(_qa_disassembler rxdas)
     set(_qa_forge_options --no-stdlib)
 endif()
@@ -92,6 +96,10 @@ set(RXVM_CORE_OBJECT_SOURCES
         rxvmparse_bindings.h
         rxvminvoke.c
         rxvminvoke.h
+        rxvmroots.c
+        rxvmroots.h
+        rxvmfiber.c
+        rxvmfiber.h
         rxvmhandlerpolicy.h
         rxvmhandlers_core.inc
         rxvmhandlers_control.inc
@@ -684,7 +692,7 @@ if(NOT CREXX_VM_PROFILING)
             rxvmintp.c rxvmparse.c rxvmparse_cursor.c
             rxvmlinkindex.c rxvmmetaindex.c rxvmworker.c rxvmprogram.c
             rxvmactive.c rxvmload.c interrupt_single.c
-            rxvminvoke.c resource_single.c
+            rxvminvoke.c rxvmroots.c rxvmfiber.c resource_single.c
             rxenv.c exitfunc.c rxpacallmethod.c rxpafuncs.c
             rxvml/rxvm_run.c rxvml.c
             rxvmref.c rxpacompat.c rxvmmemory.c
@@ -696,7 +704,7 @@ if(NOT CREXX_VM_PROFILING)
             ../platform/text_codec.c ../platform/oom.c ../platform/rxinteger.c
             ../third_party/avl_tree/avl_tree.c ../rxpa/rxpa.c
             ../binutils/rxbin.c ../binutils/rxbin008.c ../binutils/rxsignature.c
-            ../binutils/rxcore_bindings.c ../binutils/rxcore_parse_decl.c ../binutils/rxcore_invoke_decl.c
+            ../binutils/rxcore_bindings.c ../binutils/rxcore_parse_decl.c ../binutils/rxcore_invoke_decl.c ../binutils/rxcore_roots_decl.c
             ../binutils/rxcontract.c ../binutils/rxsha256.c ../binutils/rxgraph.c)
 
     set(RXLEAN_COMPILE_DEFS
@@ -774,6 +782,105 @@ if(NOT CREXX_VM_PROFILING)
         target_compile_definitions(rxlean_forge_lib PRIVATE _POSIX_C_SOURCE=200809L)
         target_compile_definitions(rxlean PRIVATE _POSIX_C_SOURCE=200809L)
     endif()
+endif()
+
+# =============================================================================
+# rxnano & librxnano.a — Ultra-Compact Freestanding & XIP Engine (RXNANO-01 / NFG-01)
+# =============================================================================
+set(RXNANO_DECIMAL_BACKEND "nano" CACHE STRING
+        "Select rxnano decimal backend (nano, full, bcd370)")
+set_property(CACHE RXNANO_DECIMAL_BACKEND PROPERTY STRINGS nano full bcd370)
+string(TOLOWER "${RXNANO_DECIMAL_BACKEND}" _rxnano_dec_backend)
+if(_rxnano_dec_backend STREQUAL "nano")
+    set(_rxnano_dec_def RXNANO_DEC_BACKEND_NANO=1)
+elseif(_rxnano_dec_backend STREQUAL "full")
+    set(_rxnano_dec_def RXNANO_DEC_BACKEND_FULL=1)
+elseif(_rxnano_dec_backend STREQUAL "bcd370")
+    set(_rxnano_dec_def RXNANO_DEC_BACKEND_BCD370=1)
+else()
+    message(FATAL_ERROR
+            "Unsupported RXNANO_DECIMAL_BACKEND='${RXNANO_DECIMAL_BACKEND}'. Use nano, full, or bcd370.")
+endif()
+
+set(RXNANO_LIB_SOURCES
+        rxnano/rxnano_mem.c
+        rxnano/rxnano_value.c
+        rxnano/rxnano_ops_table.c
+        rxnano/rxnano_load.c
+        rxnano/rxnano_parse.c
+        rxnano/rxnano_rxpa.c
+        rxnano/rxnano_decimal.c
+        rxnano/rxnano_exec.c
+        rxnano/rxnano_forge_rt.c
+        rxnano/rxnano_forge_interp.c
+        rxnano/rxnano_rxpa_static.c)
+
+set(RXNANO_PRIV_INCLUDES
+        ${CMAKE_SOURCE_DIR}/binutils/include
+        ${CMAKE_SOURCE_DIR}/rxpa
+        ${CMAKE_SOURCE_DIR}/platform
+        ${CMAKE_CURRENT_SOURCE_DIR}/rxvmplugin/rxvmplugins/mc_decimal/decnumber)
+
+add_library(rxnano_lib STATIC ${RXNANO_LIB_SOURCES})
+set_target_properties(rxnano_lib PROPERTIES OUTPUT_NAME rxnano)
+target_compile_definitions(rxnano_lib PUBLIC ${_rxnano_dec_def})
+target_include_directories(rxnano_lib PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/rxnano
+        PRIVATE ${RXNANO_PRIV_INCLUDES})
+
+configure_file(rxnano/rxnano.h "${CMAKE_BINARY_DIR}/include/rxnano.h" COPYONLY)
+configure_file(rxnano/rxnano_forge_rt.h "${CMAKE_BINARY_DIR}/include/rxnano_forge_rt.h" COPYONLY)
+
+target_sources(rxforge PRIVATE
+        jit/rxvm_forge_nano_driver.c
+        jit/rxvm_forge_nano_c90.c
+        jit/rxvm_forge_nano_cms370.c)
+target_link_libraries(rxforge rxnano_lib)
+
+set(_rxnano_cli_sources rxnano/rxnano_main.c)
+set(_rxnano_cli_defs ${_rxnano_dec_def})
+set(_rxnano_cli_libs rxnano_lib ${CREXX_MATH_LIBRARY})
+if(NOT EMSCRIPTEN)
+    list(APPEND _rxnano_cli_sources rxnano/rxnano_dlopen.c)
+    list(APPEND _rxnano_cli_defs RXNANO_ENABLE_DLOPEN=1)
+    if(NOT WIN32 AND CMAKE_DL_LIBS)
+        list(APPEND _rxnano_cli_libs ${CMAKE_DL_LIBS})
+    endif()
+endif()
+
+add_executable(rxnano ${_rxnano_cli_sources})
+target_include_directories(rxnano PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/rxnano
+        ${RXNANO_PRIV_INCLUDES})
+target_compile_definitions(rxnano PRIVATE ${_rxnano_cli_defs})
+target_link_libraries(rxnano PRIVATE ${_rxnano_cli_libs})
+
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU" AND _rxvmintp_any_sanitizer EQUAL -1)
+    foreach(_rxnano_tgt IN ITEMS rxnano_lib rxnano)
+        target_compile_options(${_rxnano_tgt} PRIVATE
+                $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
+                $<$<AND:$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>
+                $<$<AND:$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>,$<C_COMPILER_ID:GNU>>:-Os>)
+    endforeach()
+    if(APPLE)
+        target_link_options(rxnano PRIVATE $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,-dead_strip>)
+    elseif(NOT WIN32 AND NOT EMSCRIPTEN)
+        target_link_options(rxnano PRIVATE $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--gc-sections>)
+    endif()
+endif()
+
+if(NOT CREXX_QA_RXVM_ONLY AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    set(_rxnano_pack_stem "${CMAKE_BINARY_DIR}/bin/rxnano-pack")
+    crexx_add_tool_command(OUTPUT "${_rxnano_pack_stem}.rxbin"
+            BYPRODUCTS "${_rxnano_pack_stem}.rxas"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/bin"
+            COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${CMAKE_BINARY_DIR}/bin"
+                    -o "${_rxnano_pack_stem}" "${CMAKE_SOURCE_DIR}/tools/rxnano-pack.crexx"
+            COMMAND $<TARGET_FILE:rxas> -o "${_rxnano_pack_stem}" "${_rxnano_pack_stem}"
+            DEPENDS rxc rxas library rxfnsl rxfnsl_rxas fs "${CMAKE_SOURCE_DIR}/tools/rxnano-pack.crexx"
+            VERBATIM)
+    add_custom_target(rxnano_pack_bin ALL DEPENDS "${_rxnano_pack_stem}.rxbin")
+    crexx_install_bytecode(rxnano_pack_bin "${_rxnano_pack_stem}.rxbin")
 endif()
 
 if(_crexx_build_jit_orc)
@@ -871,7 +978,7 @@ if(_crexx_build_jit_orc)
                 OPTIONAL)
     endif()
     if(BUILD_TESTING)
-        crexx_developer_test_runtime()
+
         set(_rxforge_test_prep_targets rxas rxlink rxdas rxforge rxvm_jit_orc rxstdlib_forge rxvml)
         if(TARGET rxlean_forge_lib)
             list(APPEND _rxforge_test_prep_targets rxlean_forge_lib)
@@ -881,9 +988,7 @@ if(_crexx_build_jit_orc)
         endif()
         # Each VM's harness launches a sequence of native Forge compilations.
         # Keep their wall-clock limits independent of other concurrent tests.
-        add_test(NAME rxvm_jit_aot_rxbvm
-                COMMAND "${CREXX_NODE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_jit_aot.cjs"
+        crexx_add_driver_test(rxvm_jit_aot_rxbvm test_rxvm_jit_aot
                     $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
                     $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>
                     $<TARGET_FILE:rxvme> "${CMAKE_BINARY_DIR}/bin/crexx${CMAKE_EXECUTABLE_SUFFIX}")
@@ -938,9 +1043,7 @@ if(_crexx_build_jit_orc)
                 TIMEOUT 0)
         crexx_register_test_prep_targets(TESTS rxvm_shared_cpool_forge
                 TARGETS test_rxvm_shared_cpool_forge test_shared_cpool_decoy_bin rxstdlib_forge)
-        add_test(NAME rxvm_decimal_regression_pack_rxbvm
-                COMMAND "${CREXX_NODE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.cjs"
+        crexx_add_driver_test(rxvm_decimal_regression_pack_rxbvm test_rxvm_decimal_regression_pack
                     $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxvm_jit_orc>
                     $<TARGET_FILE_DIR:db_decimal_dynamic> $<TARGET_FILE:rxforge>)
         set_tests_properties(rxvm_decimal_regression_pack_rxbvm PROPERTIES
@@ -948,18 +1051,14 @@ if(_crexx_build_jit_orc)
         crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxbvm
                 TARGETS rxbvm ${_rxforge_test_prep_targets} db_decimal_dynamic
                         bcd370_decimal_dynamic dfp128_decimal_dynamic)
-        add_test(NAME rxvm_copy_cow_and_bytecopy_rxbvm
-                COMMAND "${CREXX_NODE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.cjs"
+        crexx_add_driver_test(rxvm_copy_cow_and_bytecopy_rxbvm test_rxvm_copy_cow_and_bytecopy
                     $<TARGET_FILE:${_qa_assembler}> $<TARGET_FILE:${_qa_disassembler}> $<TARGET_FILE:rxbvm>
                     $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge> ${_qa_forge_options})
         set_tests_properties(rxvm_copy_cow_and_bytecopy_rxbvm PROPERTIES
                 LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 0)
         crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxbvm
                 TARGETS rxdas rxbvm ${_rxforge_test_prep_targets})
-        add_test(NAME rxvm_safety_panics_rxbvm
-                COMMAND "${CREXX_NODE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_safety_panics.cjs"
+        crexx_add_driver_test(rxvm_safety_panics_rxbvm test_rxvm_safety_panics
                     $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
                     $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
         set_tests_properties(rxvm_safety_panics_rxbvm PROPERTIES
@@ -967,9 +1066,7 @@ if(_crexx_build_jit_orc)
         crexx_register_test_prep_targets(TESTS rxvm_safety_panics_rxbvm
                 TARGETS rxbvm ${_rxforge_test_prep_targets})
         if(TARGET rxtvm)
-            add_test(NAME rxvm_jit_aot_rxtvm
-                    COMMAND "${CREXX_NODE}"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_jit_aot.cjs"
+            crexx_add_driver_test(rxvm_jit_aot_rxtvm test_rxvm_jit_aot
                         $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm>
                         $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>
                         $<TARGET_FILE:rxvme> "${CMAKE_BINARY_DIR}/bin/crexx${CMAKE_EXECUTABLE_SUFFIX}")
@@ -977,9 +1074,7 @@ if(_crexx_build_jit_orc)
                     LABELS "interpreter;jit;aot;rxforge;regression" RUN_SERIAL TRUE TIMEOUT 0)
             crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxtvm
                     TARGETS rxtvm rxvme fs fs_static ${_rxforge_test_prep_targets})
-            add_test(NAME rxvm_decimal_regression_pack_rxtvm
-                    COMMAND "${CREXX_NODE}"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.cjs"
+            crexx_add_driver_test(rxvm_decimal_regression_pack_rxtvm test_rxvm_decimal_regression_pack
                         $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm> $<TARGET_FILE:rxvm_jit_orc>
                         $<TARGET_FILE_DIR:db_decimal_dynamic> $<TARGET_FILE:rxforge>)
             set_tests_properties(rxvm_decimal_regression_pack_rxtvm PROPERTIES
@@ -987,18 +1082,14 @@ if(_crexx_build_jit_orc)
             crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxtvm
                     TARGETS rxtvm ${_rxforge_test_prep_targets} db_decimal_dynamic
                             bcd370_decimal_dynamic dfp128_decimal_dynamic)
-            add_test(NAME rxvm_copy_cow_and_bytecopy_rxtvm
-                    COMMAND "${CREXX_NODE}"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.cjs"
+            crexx_add_driver_test(rxvm_copy_cow_and_bytecopy_rxtvm test_rxvm_copy_cow_and_bytecopy
                         $<TARGET_FILE:${_qa_assembler}> $<TARGET_FILE:${_qa_disassembler}> $<TARGET_FILE:rxtvm>
                         $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge> ${_qa_forge_options})
             set_tests_properties(rxvm_copy_cow_and_bytecopy_rxtvm PROPERTIES
                     LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 0)
             crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxtvm
                     TARGETS rxdas rxtvm ${_rxforge_test_prep_targets})
-            add_test(NAME rxvm_safety_panics_rxtvm
-                    COMMAND "${CREXX_NODE}"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_safety_panics.cjs"
+            crexx_add_driver_test(rxvm_safety_panics_rxtvm test_rxvm_safety_panics
                         $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm>
                         $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
             set_tests_properties(rxvm_safety_panics_rxtvm PROPERTIES
@@ -1181,6 +1272,61 @@ target_include_directories(test_rxvmmetaindex PRIVATE
         ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree ../third_party/utf8)
 target_link_libraries(test_rxvmmetaindex PRIVATE rxvmmemory Threads::Threads)
 add_test(NAME rxvm_metadata_address_index COMMAND test_rxvmmetaindex)
+
+add_executable(test_rxnano_unit rxnano/tests/test_rxnano_unit.c)
+target_include_directories(test_rxnano_unit PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/rxnano
+        ${RXNANO_PRIV_INCLUDES})
+target_link_libraries(test_rxnano_unit PRIVATE rxnano_lib rxbin ${CREXX_MATH_LIBRARY})
+add_test(NAME rxnano_unit COMMAND test_rxnano_unit)
+set_tests_properties(rxnano_unit PROPERTIES
+        LABELS "unit;interpreter;rxnano;decimal;regression"
+        PASS_REGULAR_EXPRESSION "RXNANO_UNIT_PASS"
+        TIMEOUT 0)
+crexx_register_test_prep_targets(TESTS rxnano_unit TARGETS test_rxnano_unit)
+
+if(BUILD_TESTING)
+    foreach(_dec_var_spec IN ITEMS "nano:RXNANO_DEC_BACKEND_NANO=1"
+                                   "full:RXNANO_DEC_BACKEND_FULL=1"
+                                   "bcd370:RXNANO_DEC_BACKEND_BCD370=1")
+        string(REPLACE ":" ";" _dec_pair "${_dec_var_spec}")
+        list(GET _dec_pair 0 _dec_tag)
+        list(GET _dec_pair 1 _dec_macro)
+
+        add_library(rxnano_lib_${_dec_tag} STATIC EXCLUDE_FROM_ALL ${RXNANO_LIB_SOURCES})
+        target_compile_definitions(rxnano_lib_${_dec_tag} PUBLIC ${_dec_macro})
+        target_include_directories(rxnano_lib_${_dec_tag} PUBLIC
+                ${CMAKE_CURRENT_SOURCE_DIR}/rxnano
+                PRIVATE ${RXNANO_PRIV_INCLUDES})
+
+        set(_v_cli_libs rxnano_lib_${_dec_tag} ${CREXX_MATH_LIBRARY})
+        set(_v_cli_defs ${_dec_macro})
+        if(NOT EMSCRIPTEN)
+            list(APPEND _v_cli_defs RXNANO_ENABLE_DLOPEN=1)
+            if(NOT WIN32 AND CMAKE_DL_LIBS)
+                list(APPEND _v_cli_libs ${CMAKE_DL_LIBS})
+            endif()
+        endif()
+        add_executable(rxnano_${_dec_tag} EXCLUDE_FROM_ALL ${_rxnano_cli_sources})
+        target_include_directories(rxnano_${_dec_tag} PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/rxnano ${RXNANO_PRIV_INCLUDES})
+        target_compile_definitions(rxnano_${_dec_tag} PRIVATE ${_v_cli_defs})
+        target_link_libraries(rxnano_${_dec_tag} PRIVATE ${_v_cli_libs})
+
+        add_executable(test_rxnano_unit_${_dec_tag} EXCLUDE_FROM_ALL rxnano/tests/test_rxnano_unit.c)
+        target_include_directories(test_rxnano_unit_${_dec_tag} PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/rxnano ${RXNANO_PRIV_INCLUDES})
+        target_link_libraries(test_rxnano_unit_${_dec_tag} PRIVATE
+                rxnano_lib_${_dec_tag} rxbin ${CREXX_MATH_LIBRARY})
+        add_test(NAME rxnano_unit_${_dec_tag} COMMAND test_rxnano_unit_${_dec_tag})
+        set_tests_properties(rxnano_unit_${_dec_tag} PROPERTIES
+                LABELS "unit;interpreter;rxnano;decimal;regression"
+                PASS_REGULAR_EXPRESSION "RXNANO_UNIT_PASS"
+                TIMEOUT 0)
+        crexx_register_test_prep_targets(TESTS rxnano_unit_${_dec_tag}
+                TARGETS test_rxnano_unit_${_dec_tag})
+    endforeach()
+endif()
 set_tests_properties(rxvm_metadata_address_index PROPERTIES
         TIMEOUT 0 LABELS "interpreter;memory;regression"
         CREXX_PREP_TARGETS test_rxvmmetaindex)
@@ -1406,6 +1552,12 @@ add_test(NAME rxpa_worker_startup_transition
 set_tests_properties(rxpa_worker_startup_transition PROPERTIES
         TIMEOUT 0 LABELS "interpreter;worker;plugins;rxpa;regression")
 crexx_register_test_prep_targets(TESTS rxpa_worker_startup_transition
+        TARGETS test_rxpa_concurrency)
+add_test(NAME rxpa_main_thread_affinity
+        COMMAND test_rxpa_concurrency main-thread)
+set_tests_properties(rxpa_main_thread_affinity PROPERTIES
+        TIMEOUT 0 LABELS "interpreter;worker;plugins;rxpa;regression")
+crexx_register_test_prep_targets(TESTS rxpa_main_thread_affinity
         TARGETS test_rxpa_concurrency)
 set_tests_properties(rxvmmemory_allocator PROPERTIES
         LABELS "interpreter;memory")
@@ -2519,7 +2671,7 @@ crexx_add_tool_command(
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Assembling out-of-range opcode base fixture ...")
 set(_retired_process_opcode_bins)
-foreach(_retired_process_opcode IN ITEMS 530 682)
+foreach(_retired_process_opcode IN ITEMS 546 682)
     set(_retired_process_opcode_bin
             "tests_retired_process_opcode_${_retired_process_opcode}.rxbin")
     add_custom_command(
@@ -2538,7 +2690,7 @@ endforeach()
 add_custom_target(test_retired_process_opcode_bin ALL
         DEPENDS ${_retired_process_opcode_bins})
 add_dependencies(test_retired_process_opcode_bin rxbvm)
-foreach(_retired_process_opcode IN ITEMS 530 682)
+foreach(_retired_process_opcode IN ITEMS 546 682)
     crexx_add_vm_expected_failure_test(
             NAME retired_process_opcode_${_retired_process_opcode}_rxbvm
             RUNNER $<TARGET_FILE:rxbvm>
@@ -3662,7 +3814,7 @@ if(_crexx_build_jit_orc AND BUILD_TESTING)
     endif()
 endif()
 if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-    crexx_developer_test_runtime()
+
     set(_rxlean_test_cc "")
     set(_rxlean_test_flags)
     if(CREXX_QA_RXVM_ONLY)
@@ -3672,9 +3824,7 @@ if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripte
     if(_rxvmintp_any_sanitizer EQUAL -1)
         set(_rxlean_test_cc "${CMAKE_C_COMPILER}")
     endif()
-    add_test(NAME rxvm_rxlean_graceful_caps
-            COMMAND "${CREXX_NODE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxlean_graceful_caps.cjs"
+    crexx_add_driver_test(rxvm_rxlean_graceful_caps test_rxlean_graceful_caps
                 $<TARGET_FILE:${_qa_assembler}>
                 $<TARGET_FILE:rxlean>
                 $<TARGET_FILE:rxlean_lib>
@@ -3690,12 +3840,242 @@ if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripte
             TARGETS rxas rxlean rxlean_lib library)
     crexx_label_smoke_tests(rxvm_rxlean_graceful_caps
             PREP_TARGETS rxas rxlean rxlean_lib library)
+
+    set(_rfam_jit_backend "")
+    set(_rfam_forge_exe "")
+    set(_rfam_prep_common rxlean rxlean_lib library compiler_exit_bin)
+    if(NOT CREXX_QA_RXVM_ONLY)
+        list(APPEND _rfam_prep_common rxc rxas rxlink)
+    endif()
+    if(_crexx_build_jit_orc)
+        set(_rfam_jit_backend "$<TARGET_FILE:rxvm_jit_orc>")
+        set(_rfam_forge_exe "$<TARGET_FILE:rxforge>")
+        list(APPEND _rfam_prep_common ${_rxforge_test_prep_targets})
+    endif()
+    foreach(_rfam_vm IN ITEMS rxbvm rxtvm)
+        if(TARGET ${_rfam_vm})
+            crexx_add_driver_test(rxvm_rfam_p0_${_rfam_vm} test_rxvm_rfam_p0
+                        $<TARGET_FILE:${_qa_compiler}>
+                        $<TARGET_FILE:${_qa_assembler}>
+                        $<TARGET_FILE:${_qa_linker}>
+                        $<TARGET_FILE:${_rfam_vm}>
+                        "${CMAKE_BINARY_DIR}/bin"
+                        $<TARGET_FILE:rxlean>
+                        "${_rfam_jit_backend}"
+                        "${_rfam_forge_exe}"
+                        "${_rxlean_test_cc}"
+                        $<TARGET_FILE:rxlean_lib>
+                        "${CMAKE_BINARY_DIR}/generated" ${_rxlean_test_flags})
+            if(CREXX_QA_RXVM_ONLY)
+                set_property(TEST rxvm_rfam_p0_${_rfam_vm}
+                        PROPERTY CREXX_RXVM_PREP_TARGETS ${_rfam_vm} rxlean rxlean_lib library compiler_exit_bin)
+            endif()
+            set_tests_properties(rxvm_rfam_p0_${_rfam_vm} PROPERTIES
+                    LABELS "interpreter;rxas;rxlean;rxforge;concurrency;regression"
+                    PASS_REGULAR_EXPRESSION "RXVM_RFAM_P0_PASS"
+                    TIMEOUT 0)
+            crexx_register_test_prep_targets(TESTS rxvm_rfam_p0_${_rfam_vm}
+                    TARGETS ${_rfam_vm} ${_rfam_prep_common})
+            crexx_label_smoke_tests(rxvm_rfam_p0_${_rfam_vm}
+                    PREP_TARGETS ${_rfam_vm} ${_rfam_prep_common})
+        endif()
+    endforeach()
+endif()
+
+if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_RXVM_ONLY AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    set(_rxnano_parity_stem "${CREXX_QA_DRIVERS}/test_rxnano_parity")
+    add_custom_command(OUTPUT "${_rxnano_parity_stem}/test_rxnano_parity.rxbin"
+            BYPRODUCTS "${_rxnano_parity_stem}/test_rxnano_parity.rxas"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_rxnano_parity_stem}"
+            COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                    -i "${CREXX_QA_DRIVERS}/imports"
+                    -i "${CREXX_QA_DRIVERS}/qa_common"
+                    -i "${CREXX_QA_DRIVERS}/jit_aot_fixtures"
+                    -o "${_rxnano_parity_stem}/test_rxnano_parity"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_parity.crexx"
+            COMMAND $<TARGET_FILE:rxas-boot>
+                    -o "${_rxnano_parity_stem}/test_rxnano_parity"
+                    "${_rxnano_parity_stem}/test_rxnano_parity"
+            DEPENDS rxc rxas-boot qa_driver_imports
+                    qa-driver-qa_common qa-driver-jit_aot_fixtures
+                    "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_parity.crexx"
+            VERBATIM)
+    add_custom_target(qa-driver-test_rxnano_parity
+            DEPENDS "${_rxnano_parity_stem}/test_rxnano_parity.rxbin" rxbvm)
+    add_test(NAME rxnano_parity
+            COMMAND "${CMAKE_COMMAND}" -E env "CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}"
+                    $<TARGET_FILE:rxbvm> --no-autoload
+                    "${_rxnano_parity_stem}/test_rxnano_parity.rxbin"
+                    "${CREXX_QA_DRIVERS}/jit_aot_fixtures/jit_aot_fixtures.rxbin"
+                    "${CREXX_QA_DRIVERS}/qa_common/qa_common.rxbin"
+                    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+                    $<TARGET_FILE:fs> $<TARGET_FILE:_hash> $<TARGET_FILE:_platform>
+                    -a
+                    $<TARGET_FILE:${_qa_compiler}>
+                    $<TARGET_FILE:${_qa_assembler}>
+                    $<TARGET_FILE:${_qa_linker}>
+                    $<TARGET_FILE:rxbvm>
+                    $<TARGET_FILE:rxnano>
+                    "${CMAKE_BINARY_DIR}/bin/rxnano-pack.rxbin"
+                    "${CMAKE_BINARY_DIR}/bin")
+    set_property(TEST rxnano_parity PROPERTY CREXX_QA_DRIVER "qa-driver-test_rxnano_parity")
+    set_tests_properties(rxnano_parity PROPERTIES
+            LABELS "interpreter;rxnano;decimal;concurrency;regression"
+            PASS_REGULAR_EXPRESSION "RXNANO_PARITY_PASS"
+            TIMEOUT 0)
+    crexx_register_test_prep_targets(TESTS rxnano_parity
+            TARGETS rxc rxas rxlink rxbvm rxnano rxnano_lib rxnano_pack_bin
+                    library rxfnsl rxfnsl_rxas compiler_exit_bin fs _hash _platform)
+    crexx_label_smoke_tests(rxnano_parity
+            PREP_TARGETS rxc rxas rxlink rxbvm rxnano rxnano_lib rxnano_pack_bin
+                    library rxfnsl rxfnsl_rxas compiler_exit_bin fs _hash _platform)
+
+    set(_rxnano_dec_stem "${CREXX_QA_DRIVERS}/test_rxnano_decimal_backends")
+    crexx_add_tool_command(
+            OUTPUT "${_rxnano_dec_stem}/test_rxnano_decimal_backends.rxbin"
+            BYPRODUCTS "${_rxnano_dec_stem}/test_rxnano_decimal_backends.rxas"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_rxnano_dec_stem}"
+            COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                    -i "${CREXX_QA_DRIVERS}/imports"
+                    -i "${CREXX_QA_DRIVERS}/qa_common"
+                    -i "${CREXX_QA_DRIVERS}/jit_aot_fixtures"
+                    -o "${_rxnano_dec_stem}/test_rxnano_decimal_backends"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_decimal_backends.crexx"
+            COMMAND $<TARGET_FILE:rxas-boot>
+                    -o "${_rxnano_dec_stem}/test_rxnano_decimal_backends"
+                    "${_rxnano_dec_stem}/test_rxnano_decimal_backends"
+            DEPENDS rxc rxas-boot qa_driver_imports
+                    qa-driver-qa_common qa-driver-jit_aot_fixtures
+                    "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_decimal_backends.crexx"
+            VERBATIM)
+    add_custom_target(qa-driver-test_rxnano_decimal_backends
+            DEPENDS "${_rxnano_dec_stem}/test_rxnano_decimal_backends.rxbin" rxbvm)
+    add_test(NAME rxnano_decimal_backends
+            COMMAND "${CMAKE_COMMAND}" -E env "CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}"
+                    $<TARGET_FILE:rxbvm> --no-autoload
+                    "${_rxnano_dec_stem}/test_rxnano_decimal_backends.rxbin"
+                    "${CREXX_QA_DRIVERS}/jit_aot_fixtures/jit_aot_fixtures.rxbin"
+                    "${CREXX_QA_DRIVERS}/qa_common/qa_common.rxbin"
+                    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+                    $<TARGET_FILE:fs> $<TARGET_FILE:_hash> $<TARGET_FILE:_platform>
+                    -a
+                    $<TARGET_FILE:${_qa_compiler}>
+                    $<TARGET_FILE:${_qa_assembler}>
+                    $<TARGET_FILE:rxbvm>
+                    $<TARGET_FILE:rxnano_nano>
+                    $<TARGET_FILE:rxnano_full>
+                    $<TARGET_FILE:rxnano_bcd370>
+                    "${CMAKE_BINARY_DIR}/bin/rxnano-pack.rxbin"
+                    "${CMAKE_BINARY_DIR}/bin")
+    set_property(TEST rxnano_decimal_backends
+            PROPERTY CREXX_QA_DRIVER "qa-driver-test_rxnano_decimal_backends")
+    set_tests_properties(rxnano_decimal_backends PROPERTIES
+            LABELS "interpreter;rxnano;decimal;regression"
+            PASS_REGULAR_EXPRESSION "RXNANO_DECIMAL_BACKENDS_PASS"
+            TIMEOUT 0)
+    crexx_register_test_prep_targets(TESTS rxnano_decimal_backends
+            TARGETS rxc rxas rxbvm rxnano_nano rxnano_full rxnano_bcd370
+                    rxnano_pack_bin library rxfnsl rxfnsl_rxas fs _hash _platform)
+
+    if(TARGET rxforge)
+        set(_rxnano_forge_has_llvm 0)
+        set(_rxnano_forge_has_wasm32 0)
+        set(_rxnano_forge_llvm_targets)
+        if(TARGET rxvm_jit_orc)
+            set(_rxnano_forge_has_llvm 1)
+            set(_rxnano_forge_llvm_targets rxvm_jit_orc)
+            if(CREXX_LLVM_HAS_WASM32)
+                set(_rxnano_forge_has_wasm32 1)
+            endif()
+        endif()
+        # The separate strict C90 check uses GCC-style flags, also supported by Clang.
+        set(_rxnano_c90_cc "${CMAKE_C_COMPILER}")
+        if(MSVC OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
+            set(_rxnano_c90_cc "")
+        endif()
+        set(_rxnano_forge_stem "${CREXX_QA_DRIVERS}/test_rxnano_forge_parity")
+        crexx_add_tool_command(
+                OUTPUT "${_rxnano_forge_stem}/test_rxnano_forge_parity.rxbin"
+                BYPRODUCTS "${_rxnano_forge_stem}/test_rxnano_forge_parity.rxas"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${_rxnano_forge_stem}"
+                COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                        -i "${CREXX_QA_DRIVERS}/imports"
+                        -i "${CREXX_QA_DRIVERS}/qa_common"
+                        -i "${CREXX_QA_DRIVERS}/jit_aot_fixtures"
+                        -o "${_rxnano_forge_stem}/test_rxnano_forge_parity"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_forge_parity.crexx"
+                COMMAND $<TARGET_FILE:rxas-boot>
+                        -o "${_rxnano_forge_stem}/test_rxnano_forge_parity"
+                        "${_rxnano_forge_stem}/test_rxnano_forge_parity"
+                DEPENDS rxc rxas-boot qa_driver_imports
+                        qa-driver-qa_common qa-driver-jit_aot_fixtures
+                        "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_forge_parity.crexx"
+                VERBATIM)
+        add_custom_target(qa-driver-test_rxnano_forge_parity
+                DEPENDS "${_rxnano_forge_stem}/test_rxnano_forge_parity.rxbin" rxbvm)
+        add_test(NAME rxnano_forge_parity
+                COMMAND "${CMAKE_COMMAND}" -E env "CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}"
+                        $<TARGET_FILE:rxbvm> --no-autoload
+                        "${_rxnano_forge_stem}/test_rxnano_forge_parity.rxbin"
+                        "${CREXX_QA_DRIVERS}/jit_aot_fixtures/jit_aot_fixtures.rxbin"
+                        "${CREXX_QA_DRIVERS}/qa_common/qa_common.rxbin"
+                        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+                        $<TARGET_FILE:fs> $<TARGET_FILE:_hash> $<TARGET_FILE:_platform>
+                        -a
+                        $<TARGET_FILE:${_qa_compiler}>
+                        $<TARGET_FILE:${_qa_assembler}>
+                        $<TARGET_FILE:${_qa_linker}>
+                        $<TARGET_FILE:rxbvm>
+                        $<TARGET_FILE:rxnano>
+                        $<TARGET_FILE:rxforge>
+                        "${CMAKE_BINARY_DIR}/bin"
+                        "${CMAKE_BINARY_DIR}/include"
+                        "${_rxnano_forge_has_llvm}"
+                        "${_rxnano_c90_cc}"
+                        "${_rxnano_forge_has_wasm32}")
+        set_property(TEST rxnano_forge_parity
+                PROPERTY CREXX_QA_DRIVER "qa-driver-test_rxnano_forge_parity")
+        set_tests_properties(rxnano_forge_parity PROPERTIES
+                LABELS "interpreter;rxnano;rxforge;decimal;concurrency;regression"
+                PASS_REGULAR_EXPRESSION "RXNANO_FORGE_PARITY_PASS"
+                TIMEOUT 0)
+        crexx_register_test_prep_targets(TESTS rxnano_forge_parity
+                TARGETS rxc rxas rxlink rxbvm rxnano rxnano_lib rxforge
+                        ${_rxnano_forge_llvm_targets}
+                        library rxfnsl rxfnsl_rxas compiler_exit_bin
+                        fs fs_static cstream _hash _platform)
+        crexx_label_smoke_tests(rxnano_forge_parity
+                PREP_TARGETS rxc rxas rxlink rxbvm rxnano rxnano_lib rxforge
+                        ${_rxnano_forge_llvm_targets}
+                        library rxfnsl rxfnsl_rxas compiler_exit_bin
+                        fs fs_static cstream _hash _platform)
+
+        add_executable(test_rxnano_forge_cms370 EXCLUDE_FROM_ALL
+                rxnano/tests/test_rxnano_forge_cms370.c)
+        add_test(NAME rxnano_forge_cms370
+                COMMAND test_rxnano_forge_cms370
+                        $<TARGET_FILE:${_qa_compiler}>
+                        $<TARGET_FILE:${_qa_assembler}>
+                        $<TARGET_FILE:rxforge>
+                        "${CMAKE_BINARY_DIR}/bin"
+                        "${CMAKE_CURRENT_BINARY_DIR}/cms370_witness_work")
+        set_tests_properties(rxnano_forge_cms370 PROPERTIES
+                LABELS "unit;interpreter;rxnano;rxforge;decimal;regression"
+                PASS_REGULAR_EXPRESSION "RXNANO_FORGE_CMS370_PASS"
+                TIMEOUT 0)
+        crexx_register_test_prep_targets(TESTS rxnano_forge_cms370
+                TARGETS test_rxnano_forge_cms370 rxc rxas rxforge library
+                        rxfnsl rxfnsl_rxas compiler_exit_bin)
+        crexx_label_smoke_tests(rxnano_forge_cms370
+                PREP_TARGETS test_rxnano_forge_cms370 rxc rxas rxforge library
+                        rxfnsl rxfnsl_rxas compiler_exit_bin)
+    endif()
 endif()
 
 # Count real dispatches separately. LLVM execution and VM counters cannot
 # coexist in one build. The semantic fixtures also run in the normal engine.
 if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND CREXX_VM_PROFILING AND TARGET rxtvm)
-    crexx_developer_test_runtime()
+
     set(_dispatch_cases
         register_flags utf_flags attributes references perf2_reference_guards
         perf2_partial_reference_materialization perf2_exact_relink object_initialization
@@ -3712,8 +4092,7 @@ if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND CREXX_VM_PROFILING AND TARGET rxtvm)
         bctp_signal_continuation)
     set(_dispatch_targets ${_dispatch_cases})
     list(TRANSFORM _dispatch_targets PREPEND "run_tests_")
-    add_test(NAME rxvm_dispatch_coverage
-        COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_dispatch_coverage.cjs"
+    crexx_add_driver_test(rxvm_dispatch_coverage test_rxvm_dispatch_coverage
                 "${CMAKE_BINARY_DIR}" $<TARGET_FILE:${_qa_assembler}> ${_dispatch_cases})
     set_tests_properties(rxvm_dispatch_coverage PROPERTIES RUN_SERIAL TRUE
         LABELS "interpreter;coverage")
@@ -3728,13 +4107,17 @@ crexx_install_targets(rxbvm rxforge rxseq rxvme rxbvme rxvml rxbvml rxvmref rxvm
 if(TARGET rxlean)
     crexx_install_targets(rxlean rxlean_lib rxlean_forge_lib)
 endif()
+if(TARGET rxnano)
+    crexx_install_targets(rxnano rxnano_lib)
+    install(FILES rxnano/rxnano.h rxnano/rxnano_forge_rt.h DESTINATION include)
+endif()
 if(TARGET rxtvm)
     crexx_install_targets(rxtvm)
 endif()
 install(PROGRAMS "${CREXX_RXVM_EXECUTABLE}" DESTINATION bin)
 
 if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND NOT CREXX_VM_PROFILING)
-    crexx_developer_test_runtime()
+
     foreach(_engine rxbvm rxtvm rxlean)
         if(TARGET ${_engine})
             add_test(NAME rxvm_parse_core_${_engine}

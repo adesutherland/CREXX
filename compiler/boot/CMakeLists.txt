@@ -13,7 +13,8 @@ add_library(rxc_boot_lib STATIC
 set(_rxc_boot_includes
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/platform
-        ${CMAKE_SOURCE_DIR}/binutils/include)
+        ${CMAKE_SOURCE_DIR}/binutils/include
+        ${CMAKE_SOURCE_DIR}/interpreter)
 
 target_include_directories(rxc_boot_lib PRIVATE ${_rxc_boot_includes})
 target_link_libraries(rxc_boot_lib PUBLIC rxbin platform)

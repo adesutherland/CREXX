@@ -1,0 +1,28 @@
+/* Compile the maintained reference audit and require clean stderr. */
+options levelb
+import rxfnsb
+import qa_common
+import contract_fixture
+
+exercise: procedure
+  arg argv = .string[]
+  root = contract_fixture..option_value(argv, '--source', getenv('CREXX_REPO_ROOT'))
+  base = root || '/compiler/tests/rexx_src/levelc_bif_reference_audit'
+  source = qa_common..read_text_file(base || '.rexx')
+  expected = qa_common..read_text_file(base || '.expected')
+  call contract_fixture..check_case 'reference_audit', source, expected, 1, '', '', '', '', 0, 1
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  do
+    call contract_fixture..start_fixture argv, 'levelc_bif_reference_audit'
+    call exercise argv
+    call contract_fixture..finish_fixture
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+    call contract_fixture..close_fixture
+    return 1
+  end
+  say 'PASS Level C BIF reference audit'
+  return 0

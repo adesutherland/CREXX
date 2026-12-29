@@ -34,6 +34,10 @@ int main(void) {
     crexx_utf8_state state = {0, 0, 0};
     uint32_t scalar;
     size_t i;
+    report(NULL);
+    assert(strstr((char *)captured, "allocation: test allocation\n  requested bytes: "));
+    assert(!strstr((char *)captured, "detail:"));
+    assert(strstr((char *)captured, "source: unit.c:41 (check)\n  errno: "));
     report("non-ASCII \xc3\xa9 \xf0\x9f\x98\x80");
     assert(strstr((char *)captured, "PANIC: Out of memory\n"));
     assert(strstr((char *)captured, "unit.c:41"));

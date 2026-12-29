@@ -1,0 +1,323 @@
+/* Run the installed provider and worker checks on a disposable installation.
+ * BUILD SOURCE MODELS RECORD creates the install. --consumer PREFIX SOURCE
+ * MODELS WORK runs just the checks against an existing disposable prefix.
+ * Models are local read-only inputs. No inference throughput gate applies.
+ */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import rxjson
+import qa_common
+import qa_workspace
+import package_acceptance
+
+fail: procedure = .int
+  arg reason = .string
+  call qa_common..write_stderr reason
+  return 1
+
+/* The relocated process must resolve its own libraries. Set the ambient
+ * backend path only in the deliberate missing-GPU control. */
+check: procedure = .int expose number summary
+  arg work = .string, label = .string, cmd = .string[], prefix = .string, ,
+      marker = '', cwd = '', want_success = 1, poison = ''
+  env = .string[]
+  env[1] = '-E'; env[2] = 'env'
+  if prefix \== '' then env[3] = 'CREXX_HOME=' || prefix
+  else do
+    env[3] = '--unset=CREXX_HOME'
+    env[4] = '--unset=DYLD_LIBRARY_PATH'
+    env[5] = '--unset=DYLD_FALLBACK_LIBRARY_PATH'
+    env[6] = '--unset=LD_LIBRARY_PATH'
+    if poison == '' then env[7] = '--unset=GGML_BACKEND_PATH'
+    else env[7] = 'GGML_BACKEND_PATH=' || poison
+  end
+  if cwd == '' then cwd = work
+  number = number + 1
+  filename = work || '/' || right('0' || number, 2) || '-' || label || '.log'
+  if want_success = 0 & rxfs..pathkind(cmd[1]) <> 1 then return fail('Missing executable ' || cmd[1])
+  i = .int
+  log = 'cwd=' || cwd || '0a'x
+  do i = 1 to cmd[0]
+    call arrayappend env, cmd[i]
+    log = log || 'arg=' || cmd[i] || '0a'x
+  end
+  out = ''; err = ''
+  status = qa_common..run_tool_capture('cmake', env, out, err, cwd)
+  combined = out || err
+  log = log || 'rc=' || status || '0a'x || combined
+  if qa_common..write_text_file(filename, log) <> 0 then return fail('Cannot write ' || filename)
+  if status = 127 | (status = 0) <> want_success | ,
+     (marker \== '' & pos(marker, combined) = 0) | ,
+     (want_success = 1 & (pos('FAIL:', combined) > 0 | pos('PANIC:', combined) > 0 | pos('ERROR:', combined) > 0)) then do
+    if length(combined) > 3000 then combined = right(combined, 3000)
+    summary = summary || label || ' failed with rc=' || status || '0a'x || combined
+    return fail(label || ' failed with rc=' || status || '0a'x || combined)
+  end
+  summary = summary || 'PASS: ' || label || '0a'x
+  say 'PASS:' label
+  return 0
+
+/* Move aside the original before replacing it. Restore it even if the
+ * subprocess rejects its input or cannot start. */
+changed_input: procedure = .int
+  arg work = .string, label = .string, cmd = .string[], prefix = .string, ,
+      file = .string, text = .string, marker = .string, want_success = .int
+  saved = file || '.qa-saved'
+  if rxfs..pathkind(file) <> 1 | rxfs..pathkind(saved) <> 0 then return fail('Unexpected input ' || file)
+  if rxfs..move(file, saved) <> 0 then return fail('Cannot save ' || file)
+  result = 1
+  do
+    if qa_common..write_text_file(file, text) = 0 then result = check(work, label, cmd, prefix, marker, work, want_success)
+  on signal notready
+    result = 1
+  end
+  if rxfs..rename(saved, file) <> 0 then return fail('Cannot restore ' || file)
+  return result
+
+model_pin: procedure = .void
+  arg index = .int, expose name = .string, expose file = .string, expose digest = .string
+  if index = 1 then do
+    name = 'bge-small-en-v1.5'
+    file = 'bge-small-en-v1.5-f16.gguf'
+    digest = 'f0b2fef971e8366438bfd2d9aefea1b0115919389448806d290237f638bae999'
+  end
+  else do
+    name = 'smollm2-360m-instruct'
+    file = 'smollm2-360m-instruct-q8_0.gguf'
+    digest = '48ab3034d0dd401fbc721eb1df3217902fee7dab9078992d66431f09b7750201'
+  end
+  return
+
+model_cases: procedure = .int
+  arg work = .string, label = .string, base = .string[], prefix = .string, ,
+      cwd = .string, models = .string, marker = .string
+  i = .int; j = .int
+  file = ''; profile = ''; digest = ''; mode = ''
+  cmd = .string[]
+  do i = 1 to 2
+    call model_pin i, profile, file, digest
+    do j = 1 to 2
+      mode = 'cpu'
+      if j = 2 then mode = 'required-gpu'
+      cmd = base
+      call arrayappend cmd, mode
+      call arrayappend cmd, models || '/' || file
+      call arrayappend cmd, digest
+      call arrayappend cmd, profile
+      if check(work, label || '-' || profile || '-' || mode, cmd, prefix, marker, cwd) <> 0 then return 1
+    end
+  end
+  return 0
+
+worker_cases: procedure = .int
+  arg work = .string, name = .string, label = .string, cmd = .string[], ,
+      prefix = .string, cwd = .string, models = .string
+  if name == 'shared_worker_lifecycle' then return model_cases(work, label, cmd, prefix, cwd, models, 'PASS: four cREXX workers')
+  if name == 'provider_worker_acceptance' then do
+    profile = ''; file = ''; digest = ''
+    call model_pin 1, profile, file, digest
+    call arrayappend cmd, models || '/' || file
+    call arrayappend cmd, digest
+    return check(work, label || '-foreign', cmd, prefix, 'PASS: rxllama foreign', cwd)
+  end
+  return check(work, label || '-positive', cmd, prefix, 'PASS:', cwd)
+
+workers: procedure = .int
+  arg work = .string, prefix = .string, source = .string, models = .string, suffix = .string
+  bin = prefix || '/bin'
+  native_dir = work || '/native workers'
+  if qa_common..mkdir_p(native_dir) <> 0 then return fail('Cannot create ' || native_dir)
+  tests = .string[]
+  tests[1] = 'worker_transport_positive'
+  tests[2] = 'provider_worker_acceptance'
+  tests[3] = 'shared_worker_lifecycle'
+  i = .int
+  name = ''; target = ''; src = ''; linked = ''; native = ''
+  cmd = .string[]
+  do i = 1 to tests[0]
+    name = tests[i]
+    target = work || '/' || name
+    src = source || '/tests/native-inference/' || name || '.crexx'
+    linked = target || '-linked'
+    call arraydrop cmd
+    cmd[1] = bin || '/rxc' || suffix; cmd[2] = '--no-exe-import'; cmd[3] = '-i'; cmd[4] = bin
+    cmd[5] = '-o'; cmd[6] = target; cmd[7] = src
+    if check(work, name || '-compile', cmd, prefix) <> 0 then return 1
+    call arraydrop cmd
+    cmd[1] = bin || '/rxas' || suffix; cmd[2] = '-o'; cmd[3] = target; cmd[4] = target
+    if check(work, name || '-assemble', cmd, prefix) <> 0 then return 1
+    cmd[1] = bin || '/rxlink' || suffix; cmd[3] = linked; cmd[5] = bin || '/library'
+    if check(work, name || '-link', cmd, prefix) <> 0 then return 1
+    call arraydrop cmd
+    cmd[1] = bin || '/rxbvm' || suffix; cmd[2] = linked; cmd[3] = '-a'
+    if worker_cases(work, name, name, cmd, prefix, bin, models) <> 0 then return 1
+    native = native_dir || '/' || name
+    cmd[1] = bin || '/crexx' || suffix; cmd[2] = '--program'; cmd[3] = native
+    cmd[4] = src; cmd[5] = '--jobs'; cmd[6] = '1'; cmd[7] = '--native'
+    if check(work, name || '-native-build', cmd, prefix, 'PUBLISHED: native program') <> 0 then return 1
+    call arraydrop cmd
+    cmd[1] = native || suffix
+    if worker_cases(work, name, name || '-native', cmd, '', native_dir, models) <> 0 then return 1
+  end
+  return 0
+
+/* Provider manifests name siblings. Keep every mutation inside the
+ * disposable install or a fresh relocation directory. */
+sibling: procedure = .int
+  arg path = .string
+  return path \== '' & path \== '.' & path \== '..' & verify(path, '/\:', 'M') = 0
+
+missing_backends: procedure = .int
+  arg work = .string, providers = .string, models = .string, dest = .string, exe = .string
+  manifest = dest || '/rxllama.runtime.json'
+  doc = .rxjson..jsondocument(qa_common..read_text_file(manifest))
+  if doc.valid() <> 1 then return fail('Malformed ' || manifest)
+  profile = ''; model = ''; digest = ''
+  call model_pin 1, profile, model, digest
+  cmd = .string[]
+  cmd[1] = exe; cmd[2] = 'auto'; cmd[3] = models || '/' || model; cmd[4] = digest; cmd[5] = profile
+  removed = .string[]
+  i = .int; key = ''; path = ''; status = 0
+  do i = 1 to doc.count('backends')
+    key = 'backends.' || i || '.'
+    if left(doc.get(key || 'backend'), 3) == 'cpu' then iterate
+    path = doc.get(key || 'path')
+    if sibling(path) <> 1 then return fail('Invalid backend path ' || path)
+    call arrayappend removed, dest || '/' || path
+  end
+  if removed[0] = 0 then return fail('Missing GPU backend in ' || manifest)
+  saved = 0
+  do i = 1 to removed[0]
+    if rxfs..move(removed[i], removed[i] || '.qa-saved') <> 0 then do
+      status = fail('Cannot set aside ' || removed[i])
+      leave
+    end
+    saved = i
+  end
+  do
+    if status = 0 then status = check(work, 'missing-gpu-auto-fallback', cmd, '', 'PASS: rxllama lifecycle', dest, 1, providers)
+    cmd[2] = 'required-gpu'
+    if status = 0 then status = check(work, 'missing-required-gpu-rejected', cmd, '', '', dest, 0, providers)
+  on signal notready
+    status = 1
+  end
+  do i = 1 to saved
+    if rxfs..move(removed[i] || '.qa-saved', removed[i]) <> 0 then status = fail('Cannot restore ' || removed[i])
+  end
+  if status <> 0 then return status
+  if rxfs..move(manifest, manifest || '.qa-saved') <> 0 then return fail('Cannot set aside ' || manifest)
+  cmd[2] = 'cpu'
+  do
+    status = check(work, 'missing-runtime-manifest-rejected', cmd, '', '', dest, 0)
+  on signal notready
+    status = 1
+  end
+  if rxfs..move(manifest || '.qa-saved', manifest) <> 0 then return fail('Cannot restore ' || manifest)
+  return status
+
+consumer: procedure = .int expose number summary
+  arg prefix = .string, source = .string, models = .string, work = .string
+  number = 0
+  summary = ''
+  suffix = ''
+  if rxfs..windows() = 1 then suffix = '.exe'
+  providers = prefix || '/bin/providers'
+  manifest = providers || '/rxllama.native.json'
+  if rxfs..pathkind(manifest) <> 1 then return fail('Missing ' || manifest)
+  doc = .rxjson..jsondocument(qa_common..read_text_file(manifest))
+  if doc.valid() <> 1 then return fail('Malformed ' || manifest)
+  if doc.count('runtime_files') = 0 then return fail('No provider runtime files')
+  i = .int; path = ''
+  do i = 1 to doc.count('runtime_files')
+    path = doc.get('runtime_files.' || i || '.path')
+    if sibling(path) <> 1 then return fail('Invalid provider path ' || path)
+  end
+  project = work || '/project Ω'
+  if qa_common..mkdir_p(work) <> 0 then return fail('Cannot create ' || work)
+  if rxfs..mkdir(project) <> 0 then return fail('Expected a fresh project directory')
+  program = project || '/persistent'
+  cmd = .string[]
+  cmd[1] = prefix || '/bin/crexx' || suffix; cmd[2] = '--program'; cmd[3] = program
+  cmd[4] = source || '/tests/native-inference/lifecycle_acceptance.crexx'
+  cmd[5] = '--jobs'; cmd[6] = '1'; cmd[7] = '--native'
+  published = 'PUBLISHED: native program'; current = 'SKIP: native program current'
+  if check(work, 'project-build', cmd, prefix, published) <> 0 then return 1
+  if check(work, 'project-no-op', cmd, prefix, current) <> 0 then return 1
+  changed = package_acceptance..changed_engine_manifest(doc, '-metadata-change')
+  if changed_input(work, 'selected-metadata-invalidation', cmd, prefix, manifest, changed, published, 1) <> 0 then return 1
+  if check(work, 'restored-package', cmd, prefix, published) <> 0 then return 1
+  runtime = providers || '/' || doc.get('runtime_files.1.path')
+  executable = program || suffix
+  previous = rxhash..sha256filehex(executable)
+  if length(previous) <> 64 then return fail('Missing native executable')
+  if changed_input(work, 'stale-dependency-rejected', cmd, prefix, runtime, 'changed dependency with stale metadata', '', 0) <> 0 then return 1
+  if previous \== rxhash..sha256filehex(executable) then return fail('Stale dependency changed the program')
+  unrelated = providers || '/unused_llama_test.native.json'
+  if rxfs..pathkind(unrelated) <> 0 then return fail('Unexpected ' || unrelated)
+  if qa_common..write_text_file(unrelated, 'deliberately invalid unrelated provider metadata') <> 0 then return fail('Cannot create ' || unrelated)
+  status = 1
+  do
+    status = check(work, 'unrelated-metadata-ignored', cmd, prefix, current)
+  on signal notready
+    status = 1
+  end
+  if qa_common..unlink_any(unrelated) <> 0 then return fail('Cannot remove ' || unrelated)
+  if status <> 0 then return status
+  dest = work || '/relocated Å'
+  if rxfs..mkdir(dest) <> 0 then return fail('Expected a fresh relocation directory')
+  copy = .string[]
+  copy[1] = 'cmake'; copy[2] = '-E'; copy[3] = 'copy'
+  copy[4] = executable; copy[5] = project || '/rxllama.native.json'
+  do i = 1 to doc.count('runtime_files')
+    call arrayappend copy, project || '/' || doc.get('runtime_files.' || i || '.path')
+  end
+  call arrayappend copy, dest
+  if check(work, 'relocate', copy, prefix) <> 0 then return 1
+  base = .string[]
+  base[1] = dest || '/persistent' || suffix
+  if model_cases(work, 'relocated', base, '', dest, models, 'PASS: rxllama lifecycle') <> 0 then return 1
+  if missing_backends(work, providers, models, dest, base[1]) <> 0 then return 1
+  return workers(work, prefix, source, models, suffix)
+
+main: procedure = .int expose summary
+  arg argv = .string[]
+  start = 1
+  if argv[0] = 5 then do
+    if argv[1] == '--consumer' then start = 2
+  end
+  if argv[0] <> start + 3 then return fail('Expected BUILD SOURCE MODELS RECORD or --consumer PREFIX SOURCE MODELS WORK')
+  build = qa_common..norm_path(rxfs..abspath(argv[start]))
+  source = qa_common..norm_path(rxfs..abspath(argv[start + 1]))
+  models = qa_common..norm_path(rxfs..abspath(argv[start + 2]))
+  record = qa_common..norm_path(rxfs..abspath(argv[start + 3]))
+  if start = 2 then return consumer(build, source, models, record)
+  root = ''; err = ''
+  if qa_common..mkdir_p(record) <> 0 then return fail('Cannot create ' || record)
+  if qa_workspace..create_workspace('', root, err) <> 0 then return fail(err)
+  prefix = root || '/installed Ω'
+  if qa_common..write_text_file(record || '/workspace.txt', root) <> 0 then return fail('Cannot record workspace ' || root)
+  call time('R')
+  install = .string[]
+  install[1] = '--install'; install[2] = build; install[3] = '--prefix'; install[4] = prefix
+  out = ''; stderr = ''
+  status = qa_common..run_tool_capture('cmake', install, out, stderr)
+  if qa_common..write_text_file(record || '/00.log', out || stderr) <> 0 then return fail('Cannot write install log')
+  if status <> 0 then do
+    call qa_common..write_stderr 'Installation failed, see ' || record || '/00.log'
+    return status
+  end
+  helper = prefix || '/bin/crexx-provider-package'
+  if rxfs..windows() = 1 then helper = helper || '.exe'
+  status = package_acceptance..run_package_acceptance(helper, prefix || '/bin/providers/rxllama.native.json', err)
+  if status = 0 then err = 'PASS: native manifest identity/hash/traversal/collision/Unicode controls'
+  if qa_common..write_text_file(record || '/01.log', err || '0a'x) <> 0 then return fail('Cannot write package log')
+  if status <> 0 then return fail(err)
+  status = consumer(prefix, source, models, root || '/checks')
+  if qa_common..write_text_file(record || '/02.log', summary) <> 0 then return fail('Cannot write consumer log')
+  if status <> 0 then return fail('Failed install checks in ' || root)
+  seconds = format(time('E'), , 3)
+  if qa_common..write_text_file(record || '/elapsed-seconds.txt', seconds || '0a'x) <> 0 then return fail('Cannot write elapsed time')
+  say 'PASS: scratch install, relocated CPU/GPU consumers, cache and dynamic/native workers; seconds=' || seconds || '; evidence=' || record
+  return 0

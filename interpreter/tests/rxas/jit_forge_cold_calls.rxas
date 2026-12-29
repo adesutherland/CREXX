@@ -1,0 +1,40 @@
+.globals=0
+main() .locals=2
+    attrgets r1,1,a1
+    call1 r0,bridge(),r1
+    itos r0
+    say r0
+    ret 0
+bridge() .locals=2
+    load r1,2
+warm:
+    dec r1
+    bgt warm,r1,0
+    call1 r0,cold(),a1
+    inc r0
+    ret r0
+cold() .locals=60
+    seq r0,a1,"branch"
+    brt branch,r0
+    seq r0,a1,"trap"
+    brt trap,r0
+    sigcall handler(),"OTHER"
+    br raise
+trap:
+    sigtrap handler(),"OTHER"
+    br raise
+branch:
+    sigcallbr caught,handler(),"OTHER"
+raise:
+    call inner()
+    ret 63
+caught:
+    ret 41
+inner() .locals=1
+    signal "OTHER","payload"
+    say "resumed"
+    ret 0
+handler() .locals=1
+    attrgets r0,5,a1
+    say r0
+    ret "__rxsignal_skip"

@@ -56,6 +56,19 @@ The `crexx` wrapper detects `.rxpp` input and invokes `rxpp` before compiling.
 `rxc` does not run RXPP internally and ordinary `.crexx`, `.crx`, and `.rexx`
 inputs do not pass through RXPP.
 
+For `.rxppe` only, `crexx` invokes the separate experimental `rxppe` command
+with `-preprocess-only` and continues the usual compilation pipeline. RXEXPAND
+does not produce an RXPP `.inc` link recipe. Do not consume one left beside
+an input with the same stem. Direct `rxppe` calls accept both extensions and
+own compilation and execution unless the caller selects preprocessing only.
+Keep `rxppe`, `rxexpand.rxbin`, `rxexpandgrammar.rxbin`, `maclib.rexx` and
+`macsys.rexx` together with the SDK tools. Mac ARM builds the portable images
+and each platform packages the launcher. Building `rxpp` alone remains independent.
+
+An RXPP COMMAND handler accepts an empty operand list. Its registration
+records that property alongside the calling syntax. Ordinary fixed-argument
+macros keep their declared arity and `strictmacrocheck` diagnostics.
+
 Source-tree builds should pass `-m ${CMAKE_SOURCE_DIR}/preprocessor/maclib.rexx`
 when calling `rxpp` directly. Installed/wrapper paths use `bin/maclib.rexx`
 beside the installed `rxpp` executable.

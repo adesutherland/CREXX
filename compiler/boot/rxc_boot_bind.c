@@ -1413,6 +1413,7 @@ int rxc_boot_bind(RxcUnit *u) {
     size_t *matches = NULL;
     size_t nmatches = 0, cap_matches = 0;
     size_t implicit_addr = 0;
+    int need_rxfnsb = 0;
     size_t own_tok = 0;
     size_t previous = 0;
     const char *owner = "";
@@ -1549,6 +1550,12 @@ int rxc_boot_bind(RxcUnit *u) {
                     rxc_map_put(&u->index, "import:_rxsysb", (int)first);
                     rxc_imports_want(&imp, "_rxsysb");
                 }
+                for (i = first; i < last; i++) {
+                    if (u->tokens[i].kind == RXC_TK_ID && strcmp(tok_text(u, i), "signal") == 0) {
+                        need_rxfnsb = 1;
+                        break;
+                    }
+                }
             }
             if (previous > 0) continue;
             u->script_clause = c;
@@ -1575,12 +1582,20 @@ int rxc_boot_bind(RxcUnit *u) {
     u->clauses[previous].next_hdr = u->nclauses + 1u;
 
     if (!u->header_only) {
+        int soft_rxfnsb = 0;
+        if (need_rxfnsb && strcmp(u->ns, "rxfnsb") != 0 &&
+            u->import_roots && u->import_roots[0] != '\0' &&
+            rxc_map_get(&u->index, "import:rxfnsb") == 0) {
+            rxc_map_put(&u->index, "import:rxfnsb", 1);
+            rxc_imports_want(&imp, "rxfnsb");
+            soft_rxfnsb = 1;
+        }
         if (own_tok > 0) {
             rxc_map_put(&u->index, rxc_arena_printf(&u->arena, "import:%s", u->ns), (int)own_tok);
             rxc_imports_want(&imp, u->ns);
         }
-        if (nneeds > 0 || implicit_addr > 0 || own_tok > 0) {
-            size_t at = implicit_addr ? implicit_addr : own_tok;
+        if (nneeds > 0 || implicit_addr > 0 || own_tok > 0 || soft_rxfnsb) {
+            size_t at = implicit_addr ? implicit_addr : (own_tok ? own_tok : 1u);
             if (nneeds > 0) at = needs[1];
             rxc_imports_read(&imp, u->import_roots ? u->import_roots : "");
             if (imp.error) {

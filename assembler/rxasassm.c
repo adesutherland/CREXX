@@ -2930,6 +2930,19 @@ void rxasmeimpl(Assembler_Context *context, Assembler_Token *symbol, Assembler_T
     mentry->interface_symbol = s_iface;
 }
 
+/* Extends Metadata */
+void rxasmeextd(Assembler_Context *context, Assembler_Token *symbol, Assembler_Token *parent_symbol) {
+    size_t entry = add_meta_entry(context, sizeof(meta_extends_constant), META_EXTENDS);
+    size_t s_sym, s_parent;
+
+    s_sym = add_string_to_pool(context, symbol, (char*)symbol->token_value.string);
+    s_parent = add_string_to_pool(context, parent_symbol, (char*)parent_symbol->token_value.string);
+
+    meta_extends_constant *mentry = (meta_extends_constant*)(context->binary.const_pool + entry);
+    mentry->symbol = s_sym;
+    mentry->parent_symbol = s_parent;
+}
+
 /* Interface Member Metadata */
 void rxasmememb(Assembler_Context *context, Assembler_Token *owner, Assembler_Token *kind, Assembler_Token *member, Assembler_Token *type, Assembler_Token *args) {
     size_t entry = add_meta_entry(context, sizeof(meta_member_constant), META_MEMBER);

@@ -1,0 +1,183 @@
+/* The consumer compiler sees only core imports. At run time the real VMs
+ * discover the optional native provider or use the local HTTP fixture. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import rxjson
+import qa_common
+import http_driver_fixture
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+record: procedure expose commands output nl
+  arg label = .string, tool = .string, args = .string[], status = .int, elapsed = .string, log = .string
+  vector = '[' || jsonquote(tool)
+  i = .int
+  do i = 1 to args[0]
+    vector = vector || ',' || jsonquote(args[i])
+  end
+  if commands \== '' then commands = commands || ',' || nl
+  commands = commands || '{"label":' || jsonquote(label) || ',"argv":' || vector || '],"returncode":' || status || ,
+    ',"signal":null,"consumer_environment":true,"exit":' || status || ',"elapsed_seconds":' || elapsed || ',"log":' || jsonquote(log) || '}'
+  call require qa_common..write_text_file(output || '/commands.json','[' || commands || ']' || nl) = 0,'cannot record ' || label
+  return
+
+run: procedure expose output nl
+  arg label = .string, tool = .string, args = .string[], marker = '', http = 0
+  out = ''; err = ''; status = 1
+  ignored = time('R')
+  if http then status = http_driver_fixture..run_fixture(tool,args,output,out,err)
+  else status = qa_common..run_tool_capture(tool,args,out,err,output)
+  elapsed = time('E')
+  log = output || '/' || label || '.log'
+  text = out || err
+  call require qa_common..write_text_file(log,text) = 0,log
+  call record label,tool,args,status,elapsed,log
+  passed = status = 0 & pos('PANIC:',text) = 0 & pos('FAIL:',text) = 0
+  passed = passed & pos('ERROR: AddressSanitizer',text) = 0 & pos('ERROR: LeakSanitizer',text) = 0
+  if marker \== '' then passed = passed & pos(marker,text) > 0
+  if passed = 0 then do
+    if length(text) > 3000 then text = right(text,3000)
+    call require 0,label || ' exit ' || status || ' expected ' || marker || nl || text
+  end
+  say 'PASS: ' || label
+  return
+
+stage_imports: procedure expose imports bin
+  call require qa_common..mkdir_p(imports) = 0,imports
+  names = 'library.rxbin classlib.rxbin rxfnsg.rxbin rxcexits.rxbin rxfs.rxplugin rxjson.rxplugin'
+  i = .int; file = ''
+  do i = 1 to words(names)
+    file = word(names,i)
+    if rxfs..isfile(bin || '/' || file) then call require qa_common..copy_file_overwrite(bin || '/' || file,imports || '/' || file) = 0,file
+  end
+  entries = .string[]; count = rxfs..listdir(imports,entries)
+  call require count > 0,imports
+  do i = 1 to count
+    call require wordpos(entries[i],names) > 0,'unexpected import ' || entries[i]
+  end
+  return
+
+bytecode: procedure = .string expose bin output imports ext
+  arg label = .string, source = .string, mode = .string
+  program = output || '/' || label
+  compile = .string[]; assemble = .string[]
+  compile[1] = '--no-exe-import'
+  if mode == 'noopt' then do
+    compile[2] = '-n'; assemble[1] = '-n'
+  end
+  call arrayappend compile,'-i'
+  call arrayappend compile,imports
+  call arrayappend compile,'-o'
+  call arrayappend compile,program
+  call arrayappend compile,source
+  call run label || '-compile',bin || '/rxc' || ext,compile
+  call arrayappend assemble,'-o'
+  call arrayappend assemble,program
+  call arrayappend assemble,program
+  call run label || '-assemble',bin || '/rxas' || ext,assemble
+  link = .string[]; link[1] = '-o'; link[2] = program || '-linked'; link[3] = program
+  link[4] = imports || '/library'; link[5] = imports || '/classlib'; link[6] = imports || '/rxfnsg'
+  call run label || '-link',bin || '/rxlink' || ext,link
+  return link[2]
+
+run_case: procedure expose vms bin ext fixture hash output
+  arg name = .string, source = .string, mode = .string
+  id = name || '-' || mode
+  program = bytecode(id,source,mode)
+  i = .int; label = ''; vm = ''; args = .string[]
+  do i = 1 to words(vms)
+    label = id || '-' || word(vms,i)
+    vm = bin || '/' || word(vms,i) || ext
+    call arraydrop args
+    args[1] = program
+    if name == 'http' then call run label,vm,args,'PASS: all HTTP drivers',1
+    else do
+      args[2] = '-a'; args[3] = fixture; args[4] = hash
+      select
+        when name == 'generation' then call run label,vm,args,'PASS: native common driver'
+        when name == 'embedding' then do
+          args[5] = '64'; args[6] = 'mean'
+          call run label,vm,args,'PASS: separate common embeddings'
+        end
+        when name == 'missing' then do
+          args[3] = output || '/absent.rxplugin'; args[4] = 'provider_unavailable'
+          call run label || '-absent',vm,args,'PASS: application catches'
+          args[3] = bin || '/rxfs.rxplugin'; args[4] = 'provider_incompatible'
+          call run label || '-incompatible',vm,args,'PASS: application catches'
+        end
+        otherwise call require 0,name
+      end
+    end
+  end
+  return
+
+exercise: procedure expose build repo output bin imports ext vms fixture hash nl
+  tests = repo || '/tests/native-inference'
+  tools = build || '/lib/plugins/llama/tests'
+  bin = build || '/bin'
+  ext = ''
+  if rxfs..windows() then do
+    ext = '.exe'
+    path = qa_common..to_native_path(bin || '/providers') || ';' || qa_common..to_native_path(bin) || ';' || getenv('PATH')
+    key = 'PATH'
+    address crexx 'setenv :key :path'
+    call require rc = 0,key
+  end
+  fixture = tests || '/fixtures/llama-text.gguf'
+  hash = jsonget(qa_common..read_text_file(tests || '/fixtures/text-manifest.json'),'sha256')
+  call require length(hash) = 64 & rxhash..sha256filehex(fixture) == hash,'fixture digest'
+  imports = output || '/core-imports'
+  call stage_imports
+  /* A configured target list excludes stale executables. Older build trees
+   * have no list and discover the optional sibling VM directly. */
+  vm_list = tools || '/release-smoke-vms.txt'
+  configured = 'rxbvm'
+  if rxfs..pathkind(vm_list) <> 0 then configured = strip(qa_common..read_text_file(vm_list),'B',nl)
+  else if rxfs..isfile(bin || '/rxtvm' || ext) then configured = 'rxbvm;rxtvm'
+  call require configured == 'rxbvm' | configured == 'rxbvm;rxtvm','unexpected VM list ' || configured
+  vms = changestr(';',configured,' ')
+  i = .int; mode = ''
+  do i = 1 to 2
+    mode = word('noopt opt',i)
+    call run_case 'generation',tests || '/common_driver.crexx',mode
+    call run_case 'embedding',tests || '/common_embedding.crexx',mode
+    call run_case 'missing',tests || '/common_missing.crexx',mode
+    call run_case 'http',repo || '/lib/rxfnsg/tests_functional/ts_llm_http_common.crexx',mode
+  end
+  expected = .string[]
+  expected[1] = 'generic generation'; expected[2] = 'generic embedding'; expected[3] = 'rejected tokenizer'
+  args = .string[]
+  args[1] = fixture; args[2] = hash; args[4] = '64'
+  do i = 1 to 3
+    args[3] = word('generation embedding negative',i)
+    call run 'fixture-bridge-' || args[3],tools || '/rxllama_model_compatibility' || ext,args,'PASS: ' || expected[i]
+  end
+  return
+
+main: procedure = .int expose repo build output commands nl
+  arg argv = .string[]
+  build = ''; repo = ''; output = ''; commands = ''; nl = '0a'x
+  i = .int
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    select
+      when argv[i] == '--build' then build = rxfs..abspath(argv[i+1])
+      when argv[i] == '--source' then repo = rxfs..abspath(argv[i+1])
+      when argv[i] == '--output' then output = rxfs..abspath(argv[i+1])
+      otherwise return 2
+    end
+  end
+  if repo == '' | build == '' | output == '' then return 2
+  do
+    call exercise
+  on signal error,notready,channel_error,task_failure,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+    return 1
+  end
+  say 'PASS: common LLM driver toolchain and optional-provider controls'
+  return 0

@@ -1,0 +1,58 @@
+.globals=0
+
+main() .locals=10
+    getenv r1, "__CREXX_VM_PROFILE"
+    seq r0, r1, "rxlean"
+    brf bad_prof, r0
+
+    getenv r2, "__CREXX_VM_CAPS"
+    getenv r3, "__CREXX_VM_EXCLUDED_CAPS"
+    getenv r4, "__CREXX_VM_DECIMAL"
+
+    load r5, 0
+
+    sigbr c_sock, "NOT_IMPLEMENTED"
+    socknew r6
+    ret 31
+c_sock:
+    inc r5
+
+    sigbr c_chan, "NOT_IMPLEMENTED"
+    chanopen r6, r7, r8, r9, r0
+    ret 32
+c_chan:
+    inc r5
+
+    sigbr c_meta, "NOT_IMPLEMENTED"
+    metaloadedmodules r6
+    ret 33
+c_meta:
+    inc r5
+
+    sigbr c_time, "NOT_IMPLEMENTED"
+    time r6
+    ret 34
+c_time:
+    inc r5
+    sighalt "NOT_IMPLEMENTED"
+
+    bne bad_cnt, r5, 4
+    itos r5
+    concat r0, "GRACEFUL_OK|caught=", r5
+    concat r0, r0, "|profile="
+    append r0, r1
+    concat r0, r0, "|dec="
+    append r0, r4
+    concat r0, r0, "|caps="
+    append r0, r2
+    concat r0, r0, "|excl="
+    append r0, r3
+    say r0
+    ret 0
+
+bad_prof:
+    say "BAD_PROF"
+    ret 41
+bad_cnt:
+    say "BAD_CNT"
+    ret 42

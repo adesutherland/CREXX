@@ -319,7 +319,7 @@ static uint64_t rxbin008_read_u64_at(const unsigned char *data) {
 }
 
 static int rxbin008_is_metadata(enum const_pool_type type) {
-    return type >= META_FUNC && type <= META_AUTOLOAD;
+    return type >= META_FUNC && type <= META_EXTENDS;
 }
 
 static size_t rxbin008_bounded_strlen(const char *text, size_t available) {
@@ -380,7 +380,7 @@ static int rxbin008_scan_pool(rxbin008_pool *pool, const char *context) {
         }
         entry = (chameleon_constant *)(pool->data + offset);
         minimum = sizeof(chameleon_constant);
-        if (entry->type < STRING_CONST || entry->type > META_AUTOLOAD ||
+        if (entry->type < STRING_CONST || entry->type > META_EXTENDS ||
             entry->size_in_pool < minimum || (entry->size_in_pool & 7u) ||
             entry->size_in_pool > pool->size - offset) {
             rxbin008_set_error("RXBIN 008 %s has an invalid constant entry at offset %lu",
@@ -808,6 +808,12 @@ static int rxbin008_encode_entry_payload(const rxbin008_pool *pool,
                 (const meta_autoload_constant *)base;
             return rxbin008_payload_ref(payload, pool, entry->symbol) &&
                    rxbin008_payload_ref(payload, pool, entry->artifact);
+        }
+        case META_EXTENDS: {
+            const meta_extends_constant *entry =
+                (const meta_extends_constant *)base;
+            return rxbin008_payload_ref(payload, pool, entry->symbol) &&
+                   rxbin008_payload_ref(payload, pool, entry->parent_symbol);
         }
         case META_SOURCE_STEP: {
             const meta_source_step_constant *entry = (const meta_source_step_constant *)base;
@@ -1580,7 +1586,7 @@ static int rxbin008_parse_record_section(const rxbin008_section_view *section,
             !rxbin008_reader_u32(&reader, &flags) ||
             !rxbin008_reader_u64(&reader, &payload_size) ||
             pool_index >= pool_count || id == RXBIN008_NONE || id >= maximum_records ||
-            type > META_AUTOLOAD || flags ||
+            type > META_EXTENDS || flags ||
             metadata != rxbin008_is_metadata((enum const_pool_type)type) ||
             payload_size > (uint64_t)(reader.end - reader.cursor) ||
             !rxbin008_pool_read_grow(&pools[pool_index], id + 1u)) return 0;
@@ -1669,6 +1675,7 @@ static size_t rxbin008_native_size(const rxbin008_record_view *record) {
         case META_PROVIDER: base_size = sizeof(meta_provider_constant); goto metadata;
         case META_INITIALIZER: base_size = sizeof(meta_initializer_constant); goto metadata;
         case META_AUTOLOAD: base_size = sizeof(meta_autoload_constant); goto metadata;
+        case META_EXTENDS: base_size = sizeof(meta_extends_constant); goto metadata;
         default:
             return 0u;
 metadata:
@@ -2037,6 +2044,17 @@ static int rxbin008_fill_record(rxbin008_pool_read *pool, uint32_t id) {
                    rxbin008_reader_ref_kind(&reader, pool,
                                             RXBIN008_REF_STRING, 0,
                                             &entry->artifact) &&
+                   rxbin008_payload_done(&reader);
+        }
+        case META_EXTENDS: {
+            meta_extends_constant *entry =
+                (meta_extends_constant *)base;
+            return rxbin008_reader_ref_kind(&reader, pool,
+                                            RXBIN008_REF_STRING, 0,
+                                            &entry->symbol) &&
+                   rxbin008_reader_ref_kind(&reader, pool,
+                                            RXBIN008_REF_STRING, 0,
+                                            &entry->parent_symbol) &&
                    rxbin008_payload_done(&reader);
         }
         case META_SOURCE_STEP: {

@@ -2,7 +2,7 @@
 /* PARSE VERSION / PARSE SOURCE Example                       */
 /*------------------------------------------------------------*/
 
-options levelb
+options levelg
 import rxfnsb
 
 say "=== PARSE VERSION ==="

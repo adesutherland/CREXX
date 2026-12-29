@@ -276,8 +276,7 @@ link_library: procedure = .int
     if make_directory(cmake, link_dir) <> 0 then return 1
     control = link_dir || "/rxunicode-core.ctl"
     if write_link_control(control, link_dir || "/rxunicode-core", modules, selectors, configuration) <> 0 then return 1
-    command = .string[]
-    call arrayappend command, rxlink
+    command = crexx_stage_g_worker..tool_argv(rxlink)
     call arrayappend command, "-c"
     call arrayappend command, control
     if run_argv("link Unicode core library", command) <> 0 then return 1
@@ -519,36 +518,31 @@ main: procedure = .int
   grapheme_link_key = action_key("link-generator:grapheme", rxlink, generate_grapheme_bin, grapheme_table_bin)
   normalization_link_key = action_key("link-generator:normalization", rxlink, generate_normalization_bin, level_l_gennorm2_bin, unicode_gennorm2_bin, unicode_data_bin, unicode_normprops_bin, unicode_d_bin, level_l_runtime, gennorm2_language)
 
-  encoding_link_argv = .string[]
-  call arrayappend encoding_link_argv, rxlink
+  encoding_link_argv = crexx_stage_g_worker..tool_argv(rxlink)
   call arrayappend encoding_link_argv, "-s"
   call arrayappend encoding_link_argv, "-o"
   call arrayappend encoding_link_argv, linked_generator_dir || "/encoding_generator"
   call arrayappend encoding_link_argv, generate_encoding_bin
   call arrayappend encoding_link_argv, encoding_table_bin
-  casefold_link_argv = .string[]
-  call arrayappend casefold_link_argv, rxlink
+  casefold_link_argv = crexx_stage_g_worker..tool_argv(rxlink)
   call arrayappend casefold_link_argv, "-s"
   call arrayappend casefold_link_argv, "-o"
   call arrayappend casefold_link_argv, linked_generator_dir || "/casefold_generator"
   call arrayappend casefold_link_argv, generate_casefold_bin
   call arrayappend casefold_link_argv, casefold_table_bin
-  case_mapping_link_argv = .string[]
-  call arrayappend case_mapping_link_argv, rxlink
+  case_mapping_link_argv = crexx_stage_g_worker..tool_argv(rxlink)
   call arrayappend case_mapping_link_argv, "-s"
   call arrayappend case_mapping_link_argv, "-o"
   call arrayappend case_mapping_link_argv, linked_generator_dir || "/case_mapping_generator"
   call arrayappend case_mapping_link_argv, generate_case_mapping_bin
   call arrayappend case_mapping_link_argv, case_mapping_table_bin
-  grapheme_link_argv = .string[]
-  call arrayappend grapheme_link_argv, rxlink
+  grapheme_link_argv = crexx_stage_g_worker..tool_argv(rxlink)
   call arrayappend grapheme_link_argv, "-s"
   call arrayappend grapheme_link_argv, "-o"
   call arrayappend grapheme_link_argv, linked_generator_dir || "/grapheme_generator"
   call arrayappend grapheme_link_argv, generate_grapheme_bin
   call arrayappend grapheme_link_argv, grapheme_table_bin
-  normalization_link_argv = .string[]
-  call arrayappend normalization_link_argv, rxlink
+  normalization_link_argv = crexx_stage_g_worker..tool_argv(rxlink)
   call arrayappend normalization_link_argv, "-s"
   call arrayappend normalization_link_argv, "-o"
   call arrayappend normalization_link_argv, linked_generator_dir || "/normalization_generator"

@@ -1,0 +1,14 @@
+options levelb
+import flowdemo
+import lllanguage
+import llast
+language = flowdemo..language()
+request = .lllanguage..request(language,''x as .binary)
+if request.parse() <> 0 then exit 1
+tree = request.ast()
+draft = .flowdemo..notes(reference tree)
+notes = draft.finish()
+view = notes.at(tree.root())
+say view.getmessage()
+say view.getpriority()
+say view.hasmessage() view.haspriority() notes.size()

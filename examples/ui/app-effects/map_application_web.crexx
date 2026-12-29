@@ -1,6 +1,7 @@
 options levelg
 namespace map_application_web
 import ui_web
+import ui_contract
 import map_application
 main: procedure = .int
   arg arguments = .string[]

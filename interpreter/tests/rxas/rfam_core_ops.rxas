@@ -1,0 +1,304 @@
+/* RFAM-AC-01: Core bitwise unsigned shift, sign-extension, wrapping 64-bit
+ * modular arithmetic, and bitmask trappable-signal bracket regression suite. */
+
+.globals=0
+
+main() .locals=10 .expose=global.main
+   ieq r0,a0,0
+   brt run_positive,r0
+   getattrs r0,a1
+   ieq r0,r0,0
+   brt run_positive,r0
+   attrgets r2,1,a1
+   seq r1,r2,"positive"
+   brt run_positive,r1
+
+   seq r1,r2,"iushr_neg"
+   brt case_iushr_neg,r1
+   seq r1,r2,"iushr_64"
+   brt case_iushr_64,r1
+   seq r1,r2,"isext_0"
+   brt case_isext_0,r1
+   seq r1,r2,"isext_65"
+   brt case_isext_65,r1
+   seq r1,r2,"sigpushm_zero"
+   brt case_sigpushm_zero,r1
+   seq r1,r2,"sigpushm_kill"
+   brt case_sigpushm_kill,r1
+   seq r1,r2,"sigpushm_bit31"
+   brt case_sigpushm_bit31,r1
+   seq r1,r2,"sigcatchm_kill"
+   brt case_sigcatchm_kill,r1
+   seq r1,r2,"sigpopm_unmatched"
+   brt case_sigpopm_unmatched,r1
+
+   say "UNKNOWN_SELECTOR"
+   ret 3
+
+case_iushr_neg:
+   load r2,-1
+   load r3,-1
+   iushr r4,r2,r3
+   say "UNREACHABLE"
+   ret 9
+
+case_iushr_64:
+   load r2,-1
+   iushr r4,r2,64
+   say "UNREACHABLE"
+   ret 9
+
+case_isext_0:
+   load r2,7
+   isext r4,r2,0
+   say "UNREACHABLE"
+   ret 9
+
+case_isext_65:
+   load r2,7
+   isext r4,r2,65
+   say "UNREACHABLE"
+   ret 9
+
+case_sigpushm_zero:
+   sigpushm 0
+   say "UNREACHABLE"
+   ret 9
+
+case_sigpushm_kill:
+   sigpushm 1
+   say "UNREACHABLE"
+   ret 9
+
+case_sigpushm_bit31:
+   sigpushm 2147483648
+   say "UNREACHABLE"
+   ret 9
+
+case_sigcatchm_kill:
+   sigcatchm unreachable_catch,r5,1
+unreachable_catch:
+   say "UNREACHABLE"
+   ret 9
+
+case_sigpopm_unmatched:
+   sigpopm 2
+   say "UNREACHABLE"
+   ret 9
+
+run_positive:
+   load r1,8
+hot_loop:
+   load r2,0
+   call r3,bitwise_and_wrap_kernel(),r2
+   ieq r4,r3,1
+   brf fail_kernel,r4
+   bct hot_loop,r1
+
+   load r1,4
+sig_loop:
+   load r2,0
+   call r3,masked_signal_kernel(),r2
+   ieq r4,r3,3
+   brf fail_sig,r4
+   bct sig_loop,r1
+
+   say "RFAM_CORE_OPS_OK"
+   ret 0
+
+fail_kernel:
+   say "FAIL_KERNEL"
+   say r3
+   ret 1
+
+fail_sig:
+   say "FAIL_SIG"
+   say r3
+   ret 2
+
+bitwise_and_wrap_kernel() .locals=12
+   /* 1. IUSHR (RRR & RRI) vs signed ISHR on negative 64-bit operands */
+   load r1,-1
+   iushr r2,r1,1
+   ieq r3,r2,9223372036854775807
+   brf bad_1,r3
+
+   ishr r4,r1,1
+   ieq r3,r4,-1
+   brf bad_2,r3
+
+   load r5,63
+   iushr r2,r1,r5
+   ieq r3,r2,1
+   brf bad_3,r3
+
+   load r5,0
+   iushr r2,r1,r5
+   ieq r3,r2,-1
+   brf bad_4,r3
+
+   /* INT64_MIN = -9223372036854775807 - 1 (computed via wrapping ISUBW!) */
+   load r6,-9223372036854775807
+   isubw r6,r6,1
+   iushr r2,r6,4
+   ieq r3,r2,576460752303423488
+   brf bad_5,r3
+
+   /* 2. ISEXT widths 1, 8, 16, 32, 64 */
+   load r7,1
+   isext r2,r7,1
+   ieq r3,r2,-1
+   brf bad_6,r3
+
+   load r7,2
+   isext r2,r7,1
+   ieq r3,r2,0
+   brf bad_7,r3
+
+   load r7,255
+   isext r2,r7,8
+   ieq r3,r2,-1
+   brf bad_8,r3
+
+   load r7,384
+   isext r2,r7,8
+   ieq r3,r2,-128
+   brf bad_9,r3
+
+   load r7,32768
+   isext r2,r7,16
+   ieq r3,r2,-32768
+   brf bad_10,r3
+
+   load r7,98303
+   isext r2,r7,16
+   ieq r3,r2,32767
+   brf bad_11,r3
+
+   load r7,4294967295
+   isext r2,r7,32
+   ieq r3,r2,-1
+   brf bad_12,r3
+
+   load r7,2147483648
+   isext r2,r7,32
+   ieq r3,r2,-2147483648
+   brf bad_13,r3
+
+   isext r2,r6,64
+   ieq r3,r2,r6
+   brf bad_14,r3
+
+   /* 3. Wrapping 64-bit modular IADDW / ISUBW / IMULW (never raising OVERFLOW_UNDERFLOW) */
+   load r8,9223372036854775807
+   iaddw r2,r8,1
+   ieq r3,r2,r6
+   brf bad_15,r3
+
+   load r9,1
+   iaddw r2,r8,r9
+   ieq r3,r2,r6
+   brf bad_16,r3
+
+   isubw r2,r6,1
+   ieq r3,r2,r8
+   brf bad_17,r3
+
+   isubw r2,r6,r9
+   ieq r3,r2,r8
+   brf bad_18,r3
+
+   imulw r2,r8,2
+   ieq r3,r2,-2
+   brf bad_19,r3
+
+   load r10,-1
+   imulw r2,r6,r10
+   ieq r3,r2,r6
+   brf bad_20,r3
+
+   /* NetRexx-style 64-bit FNV-1a prime modular multiply without overflow */
+   load r10,1099511628211
+   load r11,-3750763034362895579
+   imulw r2,r11,r10
+   imulw r4,r11,1099511628211
+   ieq r3,r2,r4
+   brf bad_21,r3
+
+   ret 1
+
+bad_1:
+   ret -1
+bad_2:
+   ret -2
+bad_3:
+   ret -3
+bad_4:
+   ret -4
+bad_5:
+   ret -5
+bad_6:
+   ret -6
+bad_7:
+   ret -7
+bad_8:
+   ret -8
+bad_9:
+   ret -9
+bad_10:
+   ret -10
+bad_11:
+   ret -11
+bad_12:
+   ret -12
+bad_13:
+   ret -13
+bad_14:
+   ret -14
+bad_15:
+   ret -15
+bad_16:
+   ret -16
+bad_17:
+   ret -17
+bad_18:
+   ret -18
+bad_19:
+   ret -19
+bad_20:
+   ret -20
+bad_21:
+   ret -21
+
+/* Mask 162 = (1<<(FAILURE-1)=2) | (1<<(CONVERSION_ERROR-1)=32) | (1<<(OUT_OF_RANGE-1)=128) */
+masked_signal_kernel() .locals=8
+   load r1,0
+   sigpushm 162
+   sigcatchm outer_caught_1,r2,162
+   signal "FAILURE","masked-fail-1"
+   ret -100
+
+outer_caught_1:
+   inc r1
+   sigcatchm outer_caught_2,r2,162
+
+   /* Nested bracket overriding OUT_OF_RANGE (128) only, then popping back to outer */
+   sigpushm 128
+   sigcatchm inner_caught,r3,128
+   load r4,99
+   ichkrng r4,0,10
+   ret -101
+
+inner_caught:
+   inc r1
+   sigpopm 128
+
+   /* After sigpopm 128, OUT_OF_RANGE must route to outer_caught_2! */
+   load r4,77
+   ichkrng r4,0,5
+   ret -102
+
+outer_caught_2:
+   inc r1
+   sigpopm 162
+   ret r1

@@ -140,11 +140,29 @@ RXVM_HANDLER(RET_INT,
                                       RXVM_TRANSITION_RETURN);
             if (!current_frame) {
                 DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                complete_root_arguments(context, temp_frame);
-                rc = (int) op1I;
+                int frame_rc__ = (int) op1I;
+                if (!rxvm_fiber_active_is_child(context)) {
+                    complete_root_arguments(context, temp_frame);
+                    arguments_array = 0;
+                }
+                stack_frame *next_fiber_frame__ = 0;
+                size_t next_fiber_pc__ = 0;
+                int deadlock_sig__ = 0;
+                const char *deadlock_msg__ = 0;
+                int switched__ = context->fibers
+                    ? rxvm_fiber_on_root_return(context, temp_frame, frame_rc__, &rc,
+                                                &next_fiber_frame__, &next_fiber_pc__,
+                                                &deadlock_sig__, &deadlock_msg__)
+                    : (rc = frame_rc__, 0);
                 free_frame(temp_frame);
                 rxvm_reaper_defer_retirements(context, 1u);
-                arguments_array = 0;
+                if (switched__) {
+                    VM_ACTIVATE_FRAME(next_fiber_frame__, RXVM_TRANSITION_RETURN);
+                    rxvm_restore_frame_numeric_context(current_frame);
+                    VM_SELECT_INDEX(next_fiber_pc__, RXVM_TRANSITION_RETURN);
+                    if (deadlock_sig__) SET_SIGNAL_MSG(deadlock_sig__, deadlock_msg__);
+                    DISPATCH;
+                }
                 RXVM_HANDLER_FINISH();
             }
             rxvm_restore_frame_numeric_context(current_frame);

@@ -1,0 +1,358 @@
+/*
+ * cREXX License (MIT)
+ *
+ * End-to-end pure-Rexx qualification suite for Nano-Forge (NFG-AC-03 & NFG-AC-04):
+ *   - rxforge --runtime=rxnano --target=c90 (strict -std=c90 -pedantic -Werror, 0 B .bss)
+ *   - rxforge --runtime=rxnano (Direct LLVM backend over 16 B / 24 B nano_value)
+ *   - Deopt-free -s interpreter dead-stripping, <= 250 KiB binary size budget,
+ *     rxlink --gc-procs stdlib pruning, XIP .rxnbin deopt fallback, static RXPA (rxfs),
+ *     .extends RXG8 inheritance, rxfiber, _rxroots/_rxcheckpoint, UTF-8 cursor caching,
+ *     and 71-check arbitrary-precision decimal parity against rxbvm & rxnano.
+ */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import jit_aot_fixtures
+
+trim_out: procedure = .string
+  arg text = .string
+  return strip(changestr('0d0a'x, text, '0a'x), 'B', '0a'x)
+
+compile_levelb: procedure = .string expose rxc rxas bin_dir root
+  arg stem_name = .string, src_text = .string
+  src_file = root || '/' || stem_name || '.crexx'
+  out_stem = root || '/' || stem_name
+  call require qa_common..write_text_file(src_file, src_text) = 0, 'write_text_file failed: ' || src_file
+  cargs = .string[]
+  cargs[1] = '-i'; cargs[2] = bin_dir
+  cargs[3] = '-o'; cargs[4] = out_stem
+  cargs[5] = src_file
+  call vm_command rxc, cargs, root, 0
+  aargs = .string[]
+  aargs[1] = '-o'; aargs[2] = out_stem; aargs[3] = out_stem
+  call vm_command rxas, aargs, root, 0
+  return out_stem || '.rxbin'
+
+assemble_rxas_file: procedure = .string expose rxas root
+  arg stem_name = .string, src_path = .string
+  out_stem = root || '/' || stem_name
+  aargs = .string[]
+  aargs[1] = '-o'; aargs[2] = out_stem; aargs[3] = src_path
+  call vm_command rxas, aargs, root, 0
+  return out_stem || '.rxbin'
+
+forge_and_run: procedure = .string expose rxforge bin_dir prov_dir root
+  arg out_exe = .string, target_opt = .string, strip_opt = .int, no_std = .int, app_rxbin = .string, fixed_arena = .int
+  fargs = .string[]
+  n = 0
+  n = n + 1; fargs[n] = '--runtime=rxnano'
+  if target_opt \== '' then do
+    n = n + 1; fargs[n] = target_opt
+  end
+  if strip_opt = 1 then do
+    n = n + 1; fargs[n] = '-s'
+  end
+  if no_std = 1 then do
+    n = n + 1; fargs[n] = '--no-stdlib'
+  end
+  n = n + 1; fargs[n] = '-l'; n = n + 1; fargs[n] = root || ';' || bin_dir
+  n = n + 1; fargs[n] = '--provider-path'; n = n + 1; fargs[n] = prov_dir
+  n = n + 1; fargs[n] = '-o'; n = n + 1; fargs[n] = out_exe
+  n = n + 1; fargs[n] = app_rxbin
+  call vm_command rxforge, fargs, root, 0
+  call require rxfs..isfile(out_exe) = 1, 'Nano-Forge failed producing ' || out_exe || ': ' || vm_stderr()
+
+  rargs = .string[]
+  if fixed_arena = 1 then do
+    rargs[1] = '--arena'; rargs[2] = '128K'; rargs[3] = '--fixed-arena'
+  end
+  return trim_out(vm_command(out_exe, rargs, root, 0))
+
+assert_forge_parity: procedure expose rxbvm rxnano rxforge has_llvm bin_dir prov_dir root exe_suf
+  arg label = .string, app_rxbin = .string, use_stdlib = .int, expect_deopt_free = .int
+  bargs = .string[]
+  if use_stdlib = 1 then do
+    bargs[1] = '--no-autoload'; bargs[2] = bin_dir || '/library.rxbin'; bargs[3] = app_rxbin
+  end
+  else do
+    bargs[1] = '--no-autoload'; bargs[2] = app_rxbin
+  end
+  ref_out  = trim_out(vm_command(rxbvm, bargs, root, 0))
+  nano_out = trim_out(vm_command(rxnano, bargs, root, 0))
+  call require nano_out == ref_out, label || ' rxnano vs rxbvm mismatch'
+
+  no_std = 1 - use_stdlib
+
+  /* 1. C90 Nano-Forge (non-stripped XIP fallback + stripped -s) */
+  c90_exe   = root || '/' || label || '_c90' || exe_suf
+  c90_s_exe = root || '/' || label || '_c90_s' || exe_suf
+  out_c90   = forge_and_run(c90_exe, '--target=c90', 0, no_std, app_rxbin, 1)
+  call require out_c90 == ref_out, label || ' C90 Nano-Forge mismatch: got [' || out_c90 || '] expected [' || ref_out || ']'
+
+  out_c90_s = forge_and_run(c90_s_exe, '--target=c90', 1, no_std, app_rxbin, 1)
+  call require out_c90_s == ref_out, label || ' C90 -s Nano-Forge mismatch: got [' || out_c90_s || '] expected [' || ref_out || ']'
+
+  vargs = .string[]; vargs[1] = '--v'
+  v_c90 = trim_out(vm_command(c90_s_exe, vargs, root, 0))
+  if expect_deopt_free = 1 then do
+    call require pos('deopt-free', v_c90) > 0, label || ' C90 -s expected deopt-free package, got: ' || v_c90
+    sz_c90 = qa_common..file_size(c90_s_exe)
+    call require sz_c90 > 0 & sz_c90 <= 256000, label || ' C90 -s binary exceeded 250 KiB budget: ' || sz_c90
+    nj_args = .string[]; nj_args[1] = '--no-jit'
+    call vm_command c90_s_exe, nj_args, root, 2
+  end
+
+  /* 2. Direct LLVM Nano-Forge (when rxvm_jit_orc is built) */
+  if has_llvm = 1 then do
+    ll_exe   = root || '/' || label || '_llvm' || exe_suf
+    ll_s_exe = root || '/' || label || '_llvm_s' || exe_suf
+    out_ll   = forge_and_run(ll_exe, '--target=native', 0, no_std, app_rxbin, 1)
+    call require out_ll == ref_out, label || ' LLVM Nano-Forge mismatch: got [' || out_ll || '] expected [' || ref_out || ']'
+
+    out_ll_s = forge_and_run(ll_s_exe, '--target=native', 1, no_std, app_rxbin, 1)
+    call require out_ll_s == ref_out, label || ' LLVM -s Nano-Forge mismatch: got [' || out_ll_s || '] expected [' || ref_out || ']'
+
+    v_ll = trim_out(vm_command(ll_s_exe, vargs, root, 0))
+    if expect_deopt_free = 1 then do
+      call require pos('deopt-free', v_ll) > 0, label || ' LLVM -s expected deopt-free package, got: ' || v_ll
+      sz_ll = qa_common..file_size(ll_s_exe)
+      call require sz_ll > 0 & sz_ll <= 256000, label || ' LLVM -s binary exceeded 250 KiB budget: ' || sz_ll
+    end
+  end
+  return
+
+exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc_dir bin_dir prov_dir has_llvm has_wasm32 exe_suf root
+  nl = '0a'x
+  rfam_dir = repo || '/interpreter/tests/rxas'
+
+  /* 1. Strict ISO C90 -std=c90 -pedantic -Wall -Wextra -Werror check & 0 B mutable globals check */
+  lang_src = ,
+    'options levelg' || nl || ,
+    'import rxfnsb' || nl || ,
+    'classify: procedure = .string' || nl || ,
+    '  arg tok = .string' || nl || ,
+    '  select tok' || nl || ,
+    '    when "alpha" then return "A"' || nl || ,
+    '    when "beta"  then return "B"' || nl || ,
+    '    when "gamma" then return "G"' || nl || ,
+    '    otherwise return "?"' || nl || ,
+    '  end' || nl || ,
+    'bump: procedure = .int' || nl || ,
+    '  arg expose acc = .int, delta = .int' || nl || ,
+    '  acc = acc + delta' || nl || ,
+    '  return acc' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  numeric digits 31' || nl || ,
+    '  d1 = .decimal; d1 = "1234567890123456789012345678901"' || nl || ,
+    '  d2 = d1 * 7 + 19' || nl || ,
+    '  say "d31=" || d2' || nl || ,
+    '  line = "  Ada   Lovelace : 1815-12-10 "' || nl || ,
+    '  trimmed = strip(line)' || nl || ,
+    '  fn = ""; ln = ""; yr = ""; mo = ""; dy = ""' || nl || ,
+    '  parse var trimmed fn ln ":" yr "-" mo "-" dy' || nl || ,
+    '  say strip(fn) || "|" || strip(ln) || "|" || strip(yr) || "|" || strip(mo) || "|" || strip(dy)' || nl || ,
+    '  u = "Café naïve Ω 🚀"' || nl || ,
+    '  fwd = ""; rev = ""; k = .int' || nl || ,
+    '  do k = 1 to length(u); fwd = fwd || substr(u, k, 1); end' || nl || ,
+    '  do k = length(u) to 1 by -1; rev = rev || substr(u, k, 1); end' || nl || ,
+    '  say "ulen=" || length(u) || "|eq=" || (fwd == u) || "|rev=" || rev || "|pos=" || pos("🚀", u)' || nl || ,
+    '  tot = 10; call bump tot, 32' || nl || ,
+    '  say "tot=" || tot || "|sel=" || classify("alpha") || classify("gamma") || classify("z")' || nl || ,
+    '  return 0' || nl
+  lang_bin = compile_levelb('nfg_lang_suite', lang_src)
+
+  c_out = root || '/nfg_lang_suite.c'
+  fc_args = .string[]
+  fc_args[1] = '--runtime=rxnano'; fc_args[2] = '--target=c90'; fc_args[3] = '-s'
+  fc_args[4] = '-l'; fc_args[5] = root || ';' || bin_dir
+  fc_args[6] = '-o'; fc_args[7] = c_out; fc_args[8] = lang_bin
+  call vm_command rxforge, fc_args, root, 0
+  call require rxfs..isfile(c_out) = 1, 'C90 source emission failed'
+
+  if host_cc \== '' then do
+    cc_args = .string[]
+    cc_args[1] = '-std=c90'; cc_args[2] = '-pedantic'
+    cc_args[3] = '-Wall'; cc_args[4] = '-Wextra'; cc_args[5] = '-Werror'
+    cc_args[6] = '-I' || inc_dir
+    cc_args[7] = '-c'; cc_args[8] = c_out
+    cc_args[9] = '-o'; cc_args[10] = root || '/nfg_pedantic_chk.o'
+    call vm_command host_cc, cc_args, root, 0
+  end
+
+  call assert_forge_parity 'nfg_lang', lang_bin, 1, 1
+
+  /* 2. Full 71-check arbitrary-precision decimal suite (includes sigbr CONVERSION_ERROR traps) */
+  dec_bin = assemble_rxas_file('nfg_dec71', repo || '/interpreter/tests/tests_decimal.rxas')
+  call assert_forge_parity 'nfg_dec71', dec_bin, 0, 0
+
+  /* 3. RFAM-R1 P0 Core Ops (includes SIGPUSHM/SIGCATCHM/SIGPOPM -> hot AOT-to-XIP signal deopt!) */
+  core_bin = assemble_rxas_file('nfg_rfam_core', rfam_dir || '/rfam_core_ops.rxas')
+  call assert_forge_parity 'nfg_rfam_core', core_bin, 0, 0
+
+  /* 4. .extends RXG8 Single Class Inheritance & Interface DAGs */
+  ext_bin = assemble_rxas_file('nfg_rfam_ext', rfam_dir || '/rfam_extends_graph.rxas')
+  call assert_forge_parity 'nfg_rfam_ext', ext_bin, 0, 0
+
+  /* 5. Cooperative rxfiber Concurrency */
+  fib_obj = assemble_rxas_file('nfg_fib_obj', rfam_dir || '/rfam_fiber_concurrency.rxas')
+  fib_lnk = root || '/nfg_fib_lnk'
+  largs = .string[]
+  largs[1] = '-o'; largs[2] = fib_lnk
+  largs[3] = fib_obj; largs[4] = bin_dir || '/rxcexits.rxbin'; largs[5] = bin_dir || '/library.rxbin'
+  call vm_command rxlink, largs, root, 0
+  call assert_forge_parity 'nfg_rxfiber', fib_lnk || '.rxbin', 0, 0
+
+  /* 6. _rxroots.collect_handles & _rxcheckpoint.arm across forged warm frames & parked fibers */
+  helper_bin = assemble_rxas_file('nfg_roots_helper', rfam_dir || '/rfam_roots_fiber_helper.rxas')
+  roots_src  = root || '/nfg_roots_app'
+  roots_lnk  = root || '/nfg_roots_lnk'
+  cargs = .string[]
+  cargs[1] = '-i'; cargs[2] = root || ';' || bin_dir
+  cargs[3] = '-o'; cargs[4] = roots_src
+  cargs[5] = repo || '/interpreter/tests/rexx/rfam_roots_checkpoint_app.crexx'
+  call vm_command rxc, cargs, root, 0
+  aargs = .string[]; aargs[1] = '-o'; aargs[2] = roots_src; aargs[3] = roots_src
+  call vm_command rxas, aargs, root, 0
+  rlargs = .string[]; rlargs[1] = '--gc-procs'; rlargs[2] = '-o'; rlargs[3] = roots_lnk
+  rlargs[4] = roots_src || '.rxbin'; rlargs[5] = helper_bin
+  call vm_command rxlink, rlargs, root, 0
+  call assert_forge_parity 'nfg_roots', roots_lnk || '.rxbin', 1, 0
+
+  /* 7. Static RXPA Native Provider (rxfs) in deopt-free -s forged executables
+   *    plus rxnano multi-plugin (-p rxfs -p rxcstream) + META_AUTOLOAD regression */
+  probe_file = root || '/nfg_rxfs_probe.txt'
+  call require qa_common..write_text_file(probe_file, 'NanoForgeStaticRXPA!') = 0, 'write probe failed'
+  rxfs_src = ,
+    'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import rxfs' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  arg argv = .string[]' || nl || ,
+    '  p = argv[1]' || nl || ,
+    '  say "isfile=" || rxfs..isfile(p) || "|kind=" || rxfs..pathkind(p)' || nl || ,
+    '  return 0' || nl
+  rxfs_bin = compile_levelb('nfg_rxfs_app', rxfs_src)
+
+  b_rxfs = .string[]
+  b_rxfs[1] = '--no-autoload'; b_rxfs[2] = bin_dir || '/library.rxbin'
+  b_rxfs[3] = bin_dir || '/rxfs.rxplugin'; b_rxfs[4] = rxfs_bin
+  b_rxfs[5] = '-a'; b_rxfs[6] = probe_file
+  ref_rxfs = trim_out(vm_command(rxbvm, b_rxfs, root, 0))
+
+  /* Verify rxnano -l <bin> --provider-path <bin> -p rxfs -p rxcstream + unlinked .autoload */
+  al_helper_src = ,
+    'options levelb' || nl || ,
+    'namespace nfgauto expose tag' || nl || ,
+    'tag: procedure = .string' || nl || ,
+    '  return "AUTOLOAD_OK"' || nl
+  al_helper_bin = compile_levelb('nfgauto', al_helper_src)
+  al_app_src = ,
+    'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import rxfs' || nl || ,
+    'import nfgauto' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  arg argv = .string[]' || nl || ,
+    '  say nfgauto..tag() || "|isfile=" || rxfs..isfile(argv[1])' || nl || ,
+    '  return 0' || nl
+  al_app_file = root || '/nfg_al_app.crexx'
+  al_app_stem = root || '/nfg_al_app'
+  call require qa_common..write_text_file(al_app_file, al_app_src) = 0, 'write al_app failed'
+  ac_args = .string[]
+  ac_args[1] = '-i'; ac_args[2] = root || ';' || bin_dir
+  ac_args[3] = '-o'; ac_args[4] = al_app_stem; ac_args[5] = al_app_file
+  call vm_command rxc, ac_args, root, 0
+  aa_args = .string[]; aa_args[1] = '-o'; aa_args[2] = al_app_stem; aa_args[3] = al_app_stem
+  call vm_command rxas, aa_args, root, 0
+
+  mp_args = .string[]
+  mp_args[1] = '-l'; mp_args[2] = root || ';' || bin_dir
+  mp_args[3] = '--provider-path'; mp_args[4] = bin_dir
+  mp_args[5] = '-p'; mp_args[6] = 'rxfs'
+  mp_args[7] = '-p'; mp_args[8] = 'rxcstream'
+  mp_args[9] = al_app_stem || '.rxbin'
+  mp_args[10] = '-a'; mp_args[11] = probe_file
+  out_mp = trim_out(vm_command(rxnano, mp_args, root, 0))
+  call require out_mp == 'AUTOLOAD_OK|isfile=1', 'rxnano multi-plugin + autoload mismatch: [' || out_mp || ']'
+
+  c90_rxfs_exe = root || '/nfg_rxfs_c90_s' || exe_suf
+  fr_args = .string[]
+  fr_args[1] = '--runtime=rxnano'; fr_args[2] = '--target=c90'; fr_args[3] = '-s'
+  fr_args[4] = '-l'; fr_args[5] = root || ';' || bin_dir
+  fr_args[6] = '--provider-path'; fr_args[7] = prov_dir
+  fr_args[8] = '-o'; fr_args[9] = c90_rxfs_exe; fr_args[10] = rxfs_bin
+  call vm_command rxforge, fr_args, root, 0
+  p_args = .string[]; p_args[1] = probe_file
+  out_rxfs_c90 = trim_out(vm_command(c90_rxfs_exe, p_args, root, 0))
+  call require out_rxfs_c90 == ref_rxfs, 'C90 static RXPA rxfs mismatch: [' || out_rxfs_c90 || '] vs [' || ref_rxfs || ']'
+  v_args = .string[]; v_args[1] = '--v'
+  call require pos('deopt-free', vm_command(c90_rxfs_exe, v_args, root, 0)) > 0, 'C90 static RXPA expected deopt-free'
+
+  if has_llvm = 1 then do
+    ll_rxfs_exe = root || '/nfg_rxfs_llvm_s' || exe_suf
+    fr_args[2] = '--target=native'; fr_args[9] = ll_rxfs_exe
+    call vm_command rxforge, fr_args, root, 0
+    out_rxfs_ll = trim_out(vm_command(ll_rxfs_exe, p_args, root, 0))
+    call require out_rxfs_ll == ref_rxfs, 'LLVM static RXPA rxfs mismatch: [' || out_rxfs_ll || '] vs [' || ref_rxfs || ']'
+    call require pos('deopt-free', vm_command(ll_rxfs_exe, v_args, root, 0)) > 0, 'LLVM static RXPA expected deopt-free'
+  end
+
+  /* 8. LLVM --target=wasm32 object emission over 16 B ILP32 nano_value layout */
+  if has_wasm32 = 1 then do
+    wasm_o = root || '/nfg_lang_wasm.o'
+    fw_args = .string[]
+    fw_args[1] = '--runtime=rxnano'; fw_args[2] = '--target=wasm32'; fw_args[3] = '-s'
+    fw_args[4] = '--emit-obj'; fw_args[5] = '-l'; fw_args[6] = root || ';' || bin_dir
+    fw_args[7] = '-o'; fw_args[8] = wasm_o; fw_args[9] = lang_bin
+    call vm_command rxforge, fw_args, root, 0
+    call require qa_common..file_size(wasm_o) > 0, 'Nano-Forge --target=wasm32 object emission failed'
+  end
+  return
+
+main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc_dir bin_dir prov_dir has_llvm has_wasm32 exe_suf root
+  arg argv = .string[]
+  repo = getenv('CREXX_REPO_ROOT')
+  n = argv[0]
+  if n >= 2 then do
+    if argv[n - 1] == '--source' then do
+      repo = argv[n]
+      n = n - 2
+    end
+  end
+  if n < 9 | repo == '' then do
+    say 'Usage: test_rxnano_forge_parity <rxc> <rxas> <rxlink> <rxbvm> <rxnano> <rxforge> <bin_dir> <inc_dir> <has_llvm> [cc [has_wasm32]]'
+    return 2
+  end
+  repo     = qa_common..physical_dir_path(repo)
+  rxc      = rxfs..abspath(argv[1])
+  rxas     = rxfs..abspath(argv[2])
+  rxlink   = rxfs..abspath(argv[3])
+  rxbvm    = rxfs..abspath(argv[4])
+  rxnano   = rxfs..abspath(argv[5])
+  rxforge  = rxfs..abspath(argv[6])
+  bin_dir  = rxfs..abspath(argv[7])
+  inc_dir  = rxfs..abspath(argv[8])
+  has_llvm = 0
+  if argv[9] == '1' then has_llvm = 1
+  host_cc  = ''
+  if n >= 10 then host_cc = argv[10]
+  has_wasm32 = has_llvm
+  if n >= 11 then has_wasm32 = argv[11]
+  prov_dir = bin_dir || '/providers'
+  exe_suf  = ''
+  if pos('.exe', lower(rxforge)) > 0 then exe_suf = '.exe'
+
+  parent = qa_common..physical_dir_path('.')
+  root = parent || '/rxnano-forge-parity-' || random(10000, 99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,failure,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, root) <> 0 then return 1
+  if result = 0 then say 'RXNANO_FORGE_PARITY_PASS'
+  return result

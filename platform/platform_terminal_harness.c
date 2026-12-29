@@ -50,7 +50,7 @@ static void child_restore_mode(int result_fd) {
     if ((restored.c_lflag & ECHO) == (original.c_lflag & ECHO)) result = 'R';
 
 done:
-    (void)write(result_fd, &result, 1u);
+    if (write(result_fd, &result, 1u) != 1) _exit(1);
     _exit(result == 'R' ? 0 : 1);
 }
 
@@ -64,7 +64,7 @@ static void child_disconnect_mode(int ready_fd, int command_fd) {
     if (read_byte(command_fd, &byte) != 0 || byte != 'G') _exit(1);
     platform_term_restore();
     byte = 'D';
-    (void)write(ready_fd, &byte, 1u);
+    if (write(ready_fd, &byte, 1u) != 1) _exit(1);
     _exit(0);
 }
 

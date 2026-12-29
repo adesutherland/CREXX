@@ -1,0 +1,37 @@
+.globals=0
+main() .locals=4
+    call r1, huge_interp_caller()
+    itos r1
+    say r1
+    ret 0
+
+box_factory() .locals=4
+    null r0
+    minattrs r0, 2, 0
+    attrlink r1, r0, 1
+    load r1, 77
+    unlink r1
+    attrlink r1, r0, 2
+    load r1, 23
+    unlink r1
+    ret r0
+
+huge_interp_caller() .locals=8
+    load r1, 0
+    load r2, 1
+    load r4, 0
+{huge_pad}
+hc_loop:
+    bgt hc_done, r2, 6
+    call r3, box_factory()
+    attrlink r6, r3, 1
+    attrlink r7, r3, 2
+    iadd r1, r1, r6
+    iadd r1, r1, r7
+    unlink r6
+    unlink r7
+    inc r2
+    br hc_loop
+hc_done:
+    iadd r1, r1, r4
+    ret r1

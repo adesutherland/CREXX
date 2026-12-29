@@ -26,7 +26,7 @@ workspace_parent=$3
 [[ "$(uname -s)" == Linux ]] || die "this runner requires Linux"
 
 for required_tool in git cmake ctest ninja zip dpkg dpkg-deb realpath \
-  python3 sha256sum cc awk find sort xargs grep cut tee cp tr; do
+  bash sha256sum cc awk find sort xargs grep cut tee cp tr; do
   command -v "$required_tool" >/dev/null ||
     die "required tool is unavailable: $required_tool"
 done
@@ -49,17 +49,18 @@ workspace_parent=$(realpath "$workspace_parent")
 case "$workspace_parent/" in
   "$repository_root/"*) die "workspace parent must be outside the repository" ;;
 esac
-workspace_tool="$repository_root/tools/qa_workspace.py"
-evidence_directory=$(python3 "$workspace_tool" create --parent "$workspace_parent")
+qa_runner="$repository_root/scripts/crexx-qa.sh"
+workspace_tool="$repository_root/tools/qa_workspace.crexx"
+evidence_directory=$(bash "$qa_runner" "$workspace_tool" create --parent "$workspace_parent")
 artifact_directory="$evidence_directory/artifacts"
 mkdir -p "$artifact_directory"
 finish_workspace() {
   result=$?
   if [[ $result -eq 0 ]]; then
-    python3 "$workspace_tool" cleanup "$evidence_directory"
+    bash "$qa_runner" "$workspace_tool" cleanup "$evidence_directory"
   else
-    printf 'Active failure workspace: %s\nAfter diagnosis: python3 %q cleanup %q\n' \
-      "$evidence_directory" "$workspace_tool" "$evidence_directory" >&2
+    printf 'Active failure workspace: %s\nAfter diagnosis: bash %q %q cleanup %q\n' \
+      "$evidence_directory" "$qa_runner" "$workspace_tool" "$evidence_directory" >&2
   fi
 }
 trap finish_workspace EXIT

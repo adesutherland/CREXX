@@ -1,0 +1,7 @@
+##MACRO BUNDLE name
+  ##BUNDLE_HELP &name
+##MEND
+
+##MACRO BUNDLE_HELP name
+  .gen say "bundle" &name
+##MEND

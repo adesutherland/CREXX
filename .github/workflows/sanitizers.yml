@@ -1,0 +1,50 @@
+name: VM and component memory checks
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  memory:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, leaks: 'on' }
+          - { os: macos-15, leaks: 'off' }
+    runs-on: ${{ matrix.os }}
+    env:
+      CREXX_NATIVE_QA: "ON"
+      CC: clang
+      CXX: clang++
+      LEAKS: ${{ matrix.leaks }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install LLVM for the Linux runtime checks
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-dev
+      - name: Locate LLVM for the Mac runtime checks
+        if: runner.os == 'macOS'
+        run: brew list --versions llvm || brew install llvm
+      - name: Use one timestamp for the paired builds
+        run: |
+          echo "STAMP=$(date -u +%Y%m%dT%H%M%SZ)" >> "$GITHUB_ENV"
+      - name: Check the VM with ordinary bytecode
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/ordinary" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCREXX_ENABLE_JIT=ON -DENABLE_PARSER_MODE=OFF -DCREXX_BUILD_TIMESTAMP="$STAMP" -DCREXX_BUILD_COMMIT="$GITHUB_SHA"
+          tools/asan-run.sh --phase rxvm --build-dir "$RUNNER_TEMP/ordinary" --build-jobs 4 --test-jobs 8
+      - name: Prepare the component fixtures with the ordinary producers
+        run: scripts/crexx-qa.sh tools/sanitizer_fixture_integrity.crexx prepare --build-dir "$RUNNER_TEMP/ordinary" --profile components --build-jobs 4 --build-leaks "$LEAKS"
+      - name: Check instrumented native components
+        env:
+          FLAGS: -fsanitize=address -fno-omit-frame-pointer
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/debugasan" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCREXX_ENABLE_JIT=ON -DENABLE_PARSER_MODE=OFF -DCREXX_BUILD_TIMESTAMP="$STAMP" -DCREXX_BUILD_COMMIT="$GITHUB_SHA" -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" -DCMAKE_OBJC_FLAGS="$FLAGS" -DCREXX_QA_FIXTURE_TREE="$RUNNER_TEMP/ordinary"
+          tools/asan-run.sh --build-dir "$RUNNER_TEMP/debugasan" --profile components --phase full --build-jobs 4 --test-jobs 8 --build-leaks "$LEAKS" --leaks "$LEAKS"

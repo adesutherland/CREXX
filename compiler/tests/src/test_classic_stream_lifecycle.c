@@ -48,10 +48,31 @@ static void read_one(rxvml_context *ctx,rxvml_value *object,const char *expected
     CHECK(!rxvml_to_str(ctx,out,&text,&n)); CHECK(n==length && !memcmp(text,expected,n));
     rxvml_value_free(out); rxvml_value_free(args[0]); rxvml_value_free(args[1]);
 }
+static void check_handles(long expected) {
+    long actual = handles();
+    if (actual != expected) {
+        fprintf(stderr, "Open handles: expected %ld, found %ld\n", expected, actual);
+        exit(1);
+    }
+}
 int main(int argc,char **argv) {
     static const unsigned char bytes[]={0,255,65};
     rxvml_context *first,*second; rxvml_value *a,*b,*out=NULL; FILE *file; long baseline,initial; int i;
     CHECK(argc==3); file=fopen(argv[2],"wb"); CHECK(file); CHECK(fwrite(bytes,1,sizeof(bytes),file)==sizeof(bytes)); CHECK(!fclose(file));
+#ifdef _WIN32
+    /* GetProcessHandleCount includes first-use process resources as well
+     * as files. Load the providers before measuring two complete sessions.
+     * An exclusive reopen also checks the very first stream was released. */
+    first=context(argv[1]);
+    a=open_stream(first,argv[2]); read_one(first,a,"\0",1);
+    rxvml_value_free(a); rxvml_destroy(first);
+    {
+        HANDLE probe = CreateFileA(argv[2], GENERIC_READ, 0, NULL, OPEN_EXISTING,
+                                   FILE_ATTRIBUTE_NORMAL, NULL);
+        CHECK(probe != INVALID_HANDLE_VALUE);
+        CHECK(CloseHandle(probe));
+    }
+#endif
     initial=handles(); CHECK(initial>=0);
     first=context(argv[1]); second=context(argv[1]);
     a=open_stream(first,argv[2]); b=open_stream(second,argv[2]);
@@ -65,10 +86,10 @@ int main(int argc,char **argv) {
     /* Warm registration is complete; each unclosed payload must finalize its FD. */
     baseline=handles(); CHECK(baseline>=0);
     for(i=0;i<20;++i) { a=open_stream(second,argv[2]); read_one(second,a,"\0",1); rxvml_value_free(a); }
-    CHECK(handles()==baseline);
+    check_handles(baseline);
     /* An execution-owned value remains open until VM registry teardown. */
-    a=open_stream(second,argv[2]); CHECK(handles()==baseline+1);
+    a=open_stream(second,argv[2]); check_handles(baseline+1);
     CHECK(rxvml_reg_alloc(second,a,"rexxclassicstream.rexxclassicstream")>=0);
-    rxvml_destroy(second); CHECK(handles()==initial); CHECK(!remove(argv[2]));
+    rxvml_destroy(second); check_handles(initial); CHECK(!remove(argv[2]));
     puts("PASS: Classic stream sessions, exact NUL/FF and final handle teardown"); return 0;
 }

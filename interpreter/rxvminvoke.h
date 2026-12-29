@@ -37,7 +37,15 @@ void rxvm_invoke_init(void);
 /* Loader-owned exact metadata/provider queries; no alternative policy here. */
 const char *rxvm_invoke_metadata_string(struct module *, size_t);
 int rxvm_invoke_provider_matches(struct module *, const char *, const char *);
+int rxvm_invoke_owner_kind(struct rxvm_context *, const char *);
+int rxvm_invoke_member_provider_matches(struct module *, const char *, int,
+        const char *, const char *);
+int rxvm_invoke_find_interface_method(struct rxvm_context *, const char *,
+        const char *, const char **, const char **);
+struct proc_runtime *rxvm_invoke_resolve_method(struct rxvm_context *,
+        const char *, size_t, const char *, size_t);
 int rxvm_invoke_is_task(struct module *, const char *);
+int rxvm_invoke_is_submission_procedure(const struct proc_runtime *);
 
 struct proc_runtime *rxvm_invoke_target(rxvm_invocation *);
 size_t rxvm_invoke_count(rxvm_invocation *);

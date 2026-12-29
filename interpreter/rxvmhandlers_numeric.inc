@@ -1768,6 +1768,16 @@ RXVM_HANDLER(COPY_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - COPY R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             RXVM_PANEL_COPY_CANDIDATE(op1R, op2R);
             copy_value(op1R, op2R);
+            if (__builtin_expect((op1R->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
+                current_frame->reference_lifetime_flags |= RXVM_FRAME_HEAP_HANDLE_DIRTY;
+                if (op1R != current_frame->baselocals[REG_IDX(1)]) {
+                    stack_frame *hf__ = current_frame->parent;
+                    while (hf__) {
+                        hf__->reference_lifetime_flags |= RXVM_FRAME_HEAP_HANDLE_DIRTY;
+                        hf__ = hf__->parent;
+                    }
+                }
+            }
             DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -2167,6 +2177,99 @@ RXVM_HANDLER(ISHR_REG_REG_INT, VM_ADVANCE(3);
                         : (rxinteger)(~((~(uint64_t)lhs) >> (unsigned int)op3I));
                 REG_RETURN_INT(shifted)
             }
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(IUSHR_REG_REG_REG, VM_ADVANCE(3);
+            DEBUG("TRACE - IUSHR R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
+            {
+                rxinteger shift = op3RI;
+                if (shift < 0 || shift >= 64) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(
+                            RXSIGNAL_OUT_OF_RANGE,
+                            "Bit shift count out of range (must be 0..63)");
+                }
+                REG_RETURN_INT((rxinteger)((uint64_t)op2RI >> (unsigned int)shift))
+            }
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(IUSHR_REG_REG_INT, VM_ADVANCE(3);
+            DEBUG("TRACE - IUSHR R%d,R%d,%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
+            {
+                if (op3I < 0 || op3I >= 64) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(
+                            RXSIGNAL_OUT_OF_RANGE,
+                            "Bit shift count out of range (must be 0..63)");
+                }
+                REG_RETURN_INT((rxinteger)((uint64_t)op2RI >> (unsigned int)op3I))
+            }
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(ISEXT_REG_REG_INT, VM_ADVANCE(3);
+            DEBUG("TRACE - ISEXT R%d,R%d,%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
+            {
+                rxinteger width = op3I;
+                if (width < 1 || width > 64) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(
+                            RXSIGNAL_OUT_OF_RANGE,
+                            "Sign-extension bit width out of range (must be 1..64)");
+                }
+                if (width == 64) {
+                    REG_RETURN_INT(op2RI)
+                } else {
+                    uint64_t u = (uint64_t)op2RI;
+                    uint64_t mask = (UINT64_C(1) << (unsigned int)width) - UINT64_C(1);
+                    uint64_t sign_bit = UINT64_C(1) << (unsigned int)(width - 1);
+                    REG_RETURN_INT((rxinteger)(((u & mask) ^ sign_bit) - sign_bit))
+                }
+            }
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(IADDW_REG_REG_REG, VM_ADVANCE(3);
+            DEBUG("TRACE - IADDW R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
+            op1R->int_value = (rxinteger)((uint64_t)op2RI + (uint64_t)op3RI);
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(IADDW_REG_REG_INT, VM_ADVANCE(3);
+            DEBUG("TRACE - IADDW R%d,R%d,%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
+            op1R->int_value = (rxinteger)((uint64_t)op2RI + (uint64_t)op3I);
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(ISUBW_REG_REG_REG, VM_ADVANCE(3);
+            DEBUG("TRACE - ISUBW R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
+            op1R->int_value = (rxinteger)((uint64_t)op2RI - (uint64_t)op3RI);
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(ISUBW_REG_REG_INT, VM_ADVANCE(3);
+            DEBUG("TRACE - ISUBW R%d,R%d,%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
+            op1R->int_value = (rxinteger)((uint64_t)op2RI - (uint64_t)op3I);
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(IMULW_REG_REG_REG, VM_ADVANCE(3);
+            DEBUG("TRACE - IMULW R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
+            op1R->int_value = (rxinteger)((uint64_t)op2RI * (uint64_t)op3RI);
+            DISPATCH;
+
+)
+
+RXVM_HANDLER(IMULW_REG_REG_INT, VM_ADVANCE(3);
+            DEBUG("TRACE - IMULW R%d,R%d,%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
+            op1R->int_value = (rxinteger)((uint64_t)op2RI * (uint64_t)op3I);
             DISPATCH;
 /* -----------------------------------------------------------------------------------
  *  INOT_REG_REG  inverts all bits of an integer (op1=~op2)            pej 17 Oct 2021

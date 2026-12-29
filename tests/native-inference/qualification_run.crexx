@@ -1,0 +1,404 @@
+/* Explicit STEP-06 functional qualification. Use the maintained ASan runner
+ * for instrumented builds. No downloads or performance verdicts.
+ *
+ * --build BUILD --source SOURCE --models MODELS --output-root ROOT
+ * --suite typed|generation|generation-closeout|embedding-legacy|package-typed|package-generation
+ * [--modes cpu,required-gpu]
+ *
+ * Run a consumer directly without installing:
+ * --consumer SUITE BUILD_OR_PREFIX SOURCE MODELS NEW_WORK MODES
+ * [--start-case opt-NAME|noopt-NAME] (package-generation only)
+ * package-embedding also selects the original two STEP-04 consumers.
+ * All writes by a direct consumer stay under NEW_WORK.
+ */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import rxjson
+import qa_common
+import qa_workspace
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+save: procedure
+  arg path = .string, data = .string
+  call require qa_common..write_text_file(path, data) = 0, 'Cannot write ' || path
+  return
+
+hash_file: procedure = .string
+  arg path = .string
+  call require rxfs..isfile(path), 'Missing file ' || path
+  digest = rxhash..sha256filehex(path)
+  call require length(digest) = 64, 'Cannot hash ' || path
+  return digest
+
+append_json: procedure
+  arg expose entries = .string, item = .string
+  if entries \== '' then entries = entries || ','
+  entries = entries || item
+  return
+
+/* Capture the actual command, including the environment adjustments. Keep
+ * the failing command in dispatch.json even if it cannot start. */
+run: procedure expose work bin prefix packaged number commands nl
+  arg label = .string, tool = .string, argv = .string[], marker = '', cwd = '', isolated = 0
+  if cwd == '' then cwd = work
+  args = .string[]
+  if tool == 'cmake' then args = argv
+  else do
+    args[1] = '-E'; args[2] = 'env'; args[3] = '--unset=CREXX_LLAMA_GLUE_PROBES'
+    if isolated then do
+      args[4] = '--unset=CREXX_HOME'; args[5] = '--unset=DYLD_LIBRARY_PATH'
+      args[6] = '--unset=DYLD_FALLBACK_LIBRARY_PATH'; args[7] = '--unset=LD_LIBRARY_PATH'
+      args[8] = '--unset=GGML_BACKEND_PATH'; args[9] = '--unset=CREXX_PROVIDER_PATH'
+    end
+    else if packaged then args[4] = 'CREXX_HOME=' || prefix
+    call arrayappend args, tool
+    j = .int
+    do j = 1 to argv[0]
+      call arrayappend args, argv[j]
+    end
+  end
+  vector = '["cmake"'; i = .int
+  do i = 1 to args[0]
+    call append_json vector, jsonquote(args[i])
+  end
+  vector = vector || ']'
+  number = number + 1
+  log = work || '/' || number || '-' || label || '.log'
+  out = ''; err = ''
+  code = qa_common..run_tool_capture('cmake', args, out, err, cwd)
+  call append_json commands, '{"label":' || jsonquote(label) || ',"argv":' || vector || ,
+    ',"cwd":' || jsonquote(cwd) || ',"returncode":' || code || '}'
+  text = out || err
+  call save log, 'argv=' || vector || nl || 'cwd=' || cwd || nl || 'rc=' || code || nl || text
+  ok = code = 0 & pos('FAIL:', text) = 0 & pos('PANIC:', text) = 0 & pos('ERROR:', text) = 0
+  if marker \== '' then ok = ok & pos(marker, text) > 0
+  if ok = 0 then call require 0, label || ' rc=' || code || ' expected ' || marker || nl || right(text, min(length(text), 3000))
+  say 'PASS:' label
+  return
+
+compile: procedure = .string expose bin suffix work packaged
+  arg label = .string, file = .string, noopt = .int
+  program = work || '/' || label
+  if packaged then program = program || '-dynamic'
+  args = .string[]
+  args[1] = '--no-exe-import'
+  if noopt then args[2] = '-n'
+  call arrayappend args, '-i'
+  call arrayappend args, bin
+  call arrayappend args, '-o'
+  call arrayappend args, program
+  call arrayappend args, file
+  call run label || '-compile', bin || '/rxc' || suffix, args
+  call arraydrop args
+  args[1] = '-o'; args[2] = program; args[3] = program
+  call run label || '-assemble', bin || '/rxas' || suffix, args
+  args[2] = program || '-linked'
+  args[4] = bin || '/library'; args[5] = bin || '/classlib'; args[6] = bin || '/rxfnsg'
+  call run label || '-link', bin || '/rxlink' || suffix, args
+  return args[2]
+
+/* Reject non-relative paths before preparing destination directories. Shared
+ * runtime files may be named by several manifests, but must agree bytewise. */
+copy_runtime: procedure
+  arg from = .string, to = .string, name = .string
+  path = qa_common..to_slash(name)
+  call require path \== '' & left(path, 1) \== '/' & pos(':', path) = 0 & ,
+    pos('/../', '/' || path || '/') = 0 & pos('/./', '/' || path || '/') = 0, 'Invalid runtime path ' || name
+  src = from || '/' || path
+  dest = to || '/' || path
+  if rxfs..pathkind(dest) = 0 then call require qa_common..copy_file_excl(src, dest) = 0, 'Cannot copy ' || path
+  call require hash_file(src) == hash_file(dest), 'Runtime mismatch ' || path
+  return
+
+relocate: procedure = .string expose work bin suffix
+  arg label = .string, file = .string, noopt = .int
+  dir = work || '/' || label || ' native Ω'
+  dest = work || '/' || label || ' relocated Å'
+  call require rxfs..mkdir(dir) = 0 & rxfs..mkdir(dest) = 0, 'Expected new package directories'
+  args = .string[]
+  args[1] = '--program'; args[2] = dir || '/persistent'; args[3] = file
+  args[4] = '--jobs'; args[5] = '1'; args[6] = '--native'
+  if noopt then args[7] = '--nooptimize'
+  call run label || '-native-build', bin || '/crexx' || suffix, args, 'PUBLISHED: native program'
+  call copy_runtime dir, dest, 'persistent' || suffix
+  call require rxfs..isfile(dir || '/rxllama.native.json'), 'Missing native provider selection'
+  entries = .string[]; count = rxfs..listdir(dir, entries)
+  call require count > 0, 'Cannot enumerate native package'
+  i = .int; j = .int; manifest = ''; path = ''
+  do i = 1 to count
+    manifest = entries[i]
+    if right(manifest, 12) \== '.native.json' then iterate
+    call copy_runtime dir, dest, manifest
+    doc = .rxjson..jsondocument(qa_common..read_text_file(dir || '/' || manifest))
+    call require doc.valid(), 'Invalid manifest ' || manifest
+    call require doc.node_type(doc.find('runtime_files')) == 'array', 'Missing runtime_files in ' || manifest
+    do j = 1 to doc.count('runtime_files')
+      path = doc.get('runtime_files.' || j || '.path')
+      call copy_runtime dir, dest, path
+    end
+  end
+  return dest
+
+record_files: procedure expose packages
+  arg label = .string, dir = .string
+  files = .string[]; links = .string[]
+  call require qa_common..list_tree_files(dir, files, links) = 0, 'Cannot inspect ' || dir
+  call require links[0] = 0 & files[0] > 0, 'Expected regular relocated files'
+  digest = ''; i = .int
+  do i = 1 to files[0]
+    call append_json digest, jsonquote(files[i]) || ':' || jsonquote(hash_file(dir || '/' || files[i]))
+  end
+  call append_json packages, '{"test":' || jsonquote(label) || ',"relocated":' || jsonquote(dir) || ',"files":{' || digest || '}}'
+  return
+
+arguments: procedure = .string[] expose model digest bge bge_sha
+  arg name = .string, mode = .string, image = ''
+  args = .string[]
+  if image \== '' then args[1] = image
+  if mode == 'no-model' then return args
+  if image \== '' then args[2] = '-a'
+  if name == 'provider_acceptance' then do
+    call arrayappend args, bge
+    call arrayappend args, bge_sha
+    call arrayappend args, model
+    call arrayappend args, digest
+    call arrayappend args, mode
+    return args
+  end
+  call arrayappend args, mode
+  call arrayappend args, model
+  call arrayappend args, digest
+  if name == 'generation_overhead' then do
+    call arrayappend args, '4'
+    call arrayappend args, '1'
+  end
+  return args
+
+consumer: procedure expose work bin suffix modes packaged runs
+  arg name = .string, label = .string, src = .string, marker = .string, noopt = .int
+  file = src
+  if packaged then do
+    file = work || '/' || label || '.crexx'
+    call require qa_common..copy_file_excl(src, file) = 0, 'Cannot stage ' || src
+  end
+  image = compile(label, file, noopt)
+  selected = modes
+  if name == 'typed_configuration' then do
+    selected = 'no-model'
+    if packaged then selected = 'cpu'
+  end
+  i = .int; j = .int; mode = ''; vm = ''; exe = ''; id = ''; args = .string[]
+  do i = 1 to words(selected)
+    mode = word(selected, i)
+    args = arguments(name, mode, image)
+    do j = 1 to 2
+      vm = word('rxbvm rxtvm', j)
+      exe = bin || '/' || vm || suffix
+      if j = 2 & rxfs..isfile(exe) = 0 then iterate
+      id = label || '-' || mode || '-' || vm
+      if packaged then id = label || '-installed-' || vm || '-' || mode
+      call run id, exe, args, marker, work, packaged
+      call append_json runs, jsonquote(id)
+    end
+  end
+  if packaged = 0 then return
+  dir = relocate(label, file, noopt)
+  do i = 1 to words(selected)
+    mode = word(selected, i)
+    call run label || '-relocated-native-' || mode, dir || '/persistent' || suffix, arguments(name, mode), marker, dir, 1
+  end
+  call record_files label, dir
+  return
+
+expected: procedure = .string
+  arg name = .string
+  select
+    when name == 'typed_configuration' then return 'PASS: typed llama configuration'
+    when name == 'typed_embeddings' then return 'PASS: typed llama embeddings'
+    when name == 'persistent_embeddings' then return 'PASS: persistent typed embedding example'
+    when name == 'shared_embeddings' then return 'PASS: four typed embedding workers'
+    when name == 'typed_generation' then return 'PASS: typed llama generation'
+    when name == 'generation_overhead' then return 'PASS: NI-S5 fixed generation work'
+    when name == 'provider_acceptance' then return 'PASS: rxllama persistent embedding and generation acceptance'
+    when name == 'persistent_generation' then return 'PASS: persistent typed generation example'
+    when name == 'shared_generation' then return 'PASS: four typed generation workers'
+    when name == 'embedding_acceptance' then return 'PASS: rxllama persistent embedding acceptance'
+    when name == 'shared_worker_embeddings' then return 'PASS: four embedding workers'
+    when name == 'embedding_text_boundary' then return 'PASS: complete text is validated'
+    otherwise call require 0, 'No oracle for ' || name
+  end
+  return ''
+
+legacy: procedure expose build source work modes bge bge_sha
+  i = .int; j = .int; k = .int; name = ''; mode = ''; selected = ''; label = ''
+  args = .string[]
+  args[1] = '-DBUILD=' || build; args[2] = '-DSOURCE=' || source
+  args[5] = '-DMODEL=' || bge; args[6] = '-DHASH=' || bge_sha
+  args[10] = '-P'; args[11] = source || '/tests/native-inference/step04_toolchain.cmake'
+  do i = 1 to 2
+    name = word('embedding_text_boundary embedding_acceptance', i)
+    selected = modes
+    if i = 1 then selected = 'cpu'
+    args[7] = '-DPROGRAM=' || name; args[8] = '-DMARKER=' || expected(name)
+    do j = 1 to 2
+      args[9] = '-DNO_OPT=' || word('OFF ON', j)
+      do k = 1 to words(selected)
+        mode = word(selected, k)
+        label = name || '-' || word('opt noopt', j) || '-' || mode
+        args[3] = '-DOUTPUT=' || work || '/' || label; args[4] = '-DMODE=' || mode
+        call run label, 'cmake', args, 'PASS: four-tool embedding ' || mode, source
+      end
+    end
+  end
+  return
+
+matrix: procedure expose suite packaged prefix work source suffix bin start_case model digest bge bge_sha smol smol_sha runs packages nl
+  call require rxfs..isfile(bin || '/rxbvm' || suffix), 'Missing required portable VM'
+  if suite == 'embedding-legacy' then do
+    call legacy
+    return
+  end
+  model = bge; digest = bge_sha
+  select
+    when suite == 'typed' | suite == 'package-typed' then names = 'typed_configuration typed_embeddings persistent_embeddings shared_embeddings'
+    when suite == 'package-embedding' then names = 'embedding_acceptance shared_worker_embeddings'
+    otherwise do
+      model = smol; digest = smol_sha
+      names = 'typed_generation generation_overhead'
+      if suite == 'package-generation' then names = names || ' persistent_generation shared_generation'
+      if suite == 'generation-closeout' then do
+        call require hash_file(bge) == bge_sha, 'Embedding model SHA256 mismatch'
+        names = 'provider_acceptance persistent_generation shared_generation'
+      end
+    end
+  end
+  call require hash_file(model) == digest, 'Model SHA256 mismatch ' || model
+  sources = ''; started = start_case == ''
+  noopt = .int; i = .int; name = ''; label = ''; file = ''; path = ''
+  do noopt = 0 to 1
+    if noopt & suite == 'package-embedding' then leave
+    do i = 1 to words(names)
+      name = word(names, i)
+      label = word('opt noopt', noopt+1) || '-' || name
+      if suite == 'package-embedding' then label = name
+      if label == start_case then started = 1
+      if started = 0 then iterate
+      path = 'tests/native-inference/' || name || '.crexx'
+      if left(name, 11) == 'persistent_' | name == 'shared_embeddings' | name == 'shared_generation' then do
+        if packaged then path = 'share/crexx/llama/examples/' || name || '.crexx'
+        else path = 'lib/plugins/llama/examples/' || name || '.crexx'
+      end
+      file = source || '/' || path
+      if left(path, 6) == 'share/' then file = prefix || '/' || path
+      if noopt = 0 & packaged = 0 then call append_json sources, jsonquote(path) || ':' || jsonquote(hash_file(file))
+      call consumer name, label, file, expected(name), noopt
+    end
+  end
+  call require started, 'Unknown continuation case ' || start_case
+  if packaged then call save work || '/packages.json', '[' || packages || ']' || nl
+  else call save work || '/results.json', '{"runs":[' || runs || '],"model_sha256":' || jsonquote(digest) || ',"sources":{' || sources || '}}' || nl
+  return
+
+dispatch: procedure expose build source prefix root work record suite modes mode_text models commands packaged nl
+  if packaged & record \== '' then do
+    args = .string[]
+    args[1] = '--install'; args[2] = build; args[3] = '--prefix'; args[4] = prefix
+    call run 'install', 'cmake', args, '', source
+  end
+  call matrix
+  return
+
+main: procedure = .int expose build source models root record work prefix bin suffix suite modes mode_text packaged start_case number commands nl model digest bge bge_sha smol smol_sha runs packages
+  arg argv = .string[]
+  if argv[0] < 1 then return 2
+  build = ''; source = ''; models = ''; root = ''; work = ''; record = ''
+  suite = ''; mode_text = 'cpu'; start_case = ''
+  direct = argv[1] == '--consumer'
+  if direct then do
+    if argv[0] <> 7 & argv[0] <> 9 then return 2
+    suite = argv[2]; build = argv[3]; source = argv[4]; models = argv[5]; work = argv[6]; mode_text = argv[7]
+    if argv[0] = 9 then do
+      if suite \== 'package-generation' | argv[8] \== '--start-case' | argv[9] == '' then return 2
+      start_case = argv[9]
+    end
+  end
+  else do
+    i = .int
+    do i = 1 to argv[0] by 2
+      if i = argv[0] then return 2
+      select
+        when argv[i] == '--build' then build = argv[i+1]
+        when argv[i] == '--source' then source = argv[i+1]
+        when argv[i] == '--models' then models = argv[i+1]
+        when argv[i] == '--suite' then suite = argv[i+1]
+        when argv[i] == '--output-root' then root = argv[i+1]
+        when argv[i] == '--modes' then mode_text = argv[i+1]
+        otherwise return 2
+      end
+    end
+    if root == '' then return 2
+  end
+  if build == '' | source == '' | models == '' then return 2
+  if direct & work == '' then return 2
+  if suite \== 'typed' & suite \== 'generation' & suite \== 'generation-closeout' & suite \== 'embedding-legacy' & ,
+    suite \== 'package-typed' & suite \== 'package-generation' & suite \== 'package-embedding' then return 2
+  rest = mode_text || ','; modes = ''; mode = ''; at = .int
+  do while rest \== ''
+    at = pos(',', rest)
+    mode = left(rest, at-1)
+    if mode \== 'cpu' & mode \== 'required-gpu' & mode \== 'auto' then return 2
+    modes = modes mode
+    rest = substr(rest, at+1)
+  end
+  build = qa_common..physical_dir_path(build); source = qa_common..physical_dir_path(source)
+  models = qa_common..physical_dir_path(models)
+  packaged = left(suite, 8) == 'package-'
+  suffix = ''
+  if rxfs..windows() then suffix = '.exe'
+  prefix = build
+  if direct then work = qa_common..norm_path(rxfs..abspath(work))
+  else do
+    if qa_common..mkdir_p(root) <> 0 then return 1
+    err = ''
+    if qa_workspace..create_workspace(root, record, err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    say 'QUALIFICATION_RECORD=' || record
+    work = record || '/work'
+    if packaged then prefix = record || '/install'
+  end
+  if qa_common..mkdir_p(qa_common..dir_name(work)) <> 0 | rxfs..pathkind(work) <> 0 | rxfs..mkdir(work) <> 0 then do
+    call qa_common..write_stderr 'Expected fresh work directory ' || work
+    return 1
+  end
+  bin = prefix || '/bin'
+  bge = models || '/bge-small-en-v1.5-f16.gguf'; smol = models || '/smollm2-360m-instruct-q8_0.gguf'
+  bge_sha = 'f0b2fef971e8366438bfd2d9aefea1b0115919389448806d290237f638bae999'
+  smol_sha = '48ab3034d0dd401fbc721eb1df3217902fee7dab9078992d66431f09b7750201'
+  number = 0; commands = ''; packages = ''; runs = ''; nl = '0a'x
+  status = 1
+  ignored = time('R')
+  do
+    call dispatch
+    status = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if record \== '' then do
+    elapsed = format(time('E'), , 3)
+    identity = '{"suite":' || jsonquote(suite) || ',"modes":' || jsonquote(mode_text) || ,
+      ',"elapsed_seconds":' || elapsed || ',"build":' || jsonquote(build) || ',"source":' || jsonquote(source) || ,
+      ',"models":' || jsonquote(models) || ',"asan_options":' || jsonquote(getenv('ASAN_OPTIONS')) || ,
+      ',"driver_sha256":' || jsonquote(rxhash..sha256filehex(source || '/tests/native-inference/qualification_run.crexx')) || ,
+      ',"commands":[' || commands || '],"returncode":' || status || '}'
+    if qa_common..write_text_file(record || '/dispatch.json', identity || nl) <> 0 then return 1
+  end
+  if status = 0 then say 'PASS: STEP-06' suite 'modes=' || mode_text
+  return status

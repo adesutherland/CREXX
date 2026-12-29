@@ -132,7 +132,17 @@ execution state are process-private, so ordinary tests reserve six scheduling
 slots as a conservative memory allowance rather than lock the entire family.
 Instrumented tests retain the original family lock and full workload.
 `tests_functional/build-review.sh opt|noopt [rxas|crexx]` supplies isolated
-full-module parity builds. `check-scalar-conformance.py BIN WORK` compares the
+full-module parity builds. From the repository root, run the Level B checks
+with a prepared binary directory and a separate scratch directory for each
+panel.
+
+```sh
+bash scripts/crexx-qa.sh rexxscript/tests_functional/check_rexxscript.crexx scalar BIN WORK
+bash scripts/crexx-qa.sh rexxscript/tests_functional/check_rexxscript.crexx cli BIN WORK
+bash scripts/crexx-qa.sh rexxscript/tests_functional/check_rexxscript.crexx ast CONTROL CANDIDATE WORK
+```
+
+The `scalar` panel compares the
 same 28 scalar expressions with the current Level G compiler in both compiler
 modes and VMs. After adopting develop `54f736804`, all observations agree.
 The permanent `float-comparison-reproducer.rexx` now requires false in both
@@ -145,10 +155,19 @@ not complete Level G compatibility. The compiler can also diagnose a literal
 division by zero inside a short-circuited expression before execution; the
 interpreter checks the executed operand only.
 
-`check-cli.py BIN WORK` exercises the native executable, shared provider linkage,
-source I/O, UTF-8, syntax, undefined-variable and capability failures. Generator
-determinism/atomic failure and dual-format packed-byte checks are in
-`langtools/tests/check-generator.py` and `check-image-parity.py`.
+The `cli` panel exercises the native executable, shared provider linkage,
+source I/O, UTF-8, syntax, undefined-variable and capability failures. The
+`ast` panel compares exact output and exit status from two interpreter
+executables on 28 small programs. Append `--control-only` to observe the first
+executable before rebuilding the candidate. To check generator determinism,
+atomic failure and the packed bytes emitted in both formats, use the Level L
+drivers. Supply the generated assembly and Level B source for the same grammar
+to the second command. The last argument is retained for compatibility.
+
+```sh
+bash scripts/crexx-qa.sh langtools/tests/check_generator.crexx BIN WORK
+bash scripts/crexx-qa.sh langtools/tests/check_image_parity.crexx RXAS SOURCE RECEIPT
+```
 
 Current local qualification is macOS ARM64 Debug. Linux, Windows, sanitizer,
 install/package and hosted CI qualification of the new product are not claimed.

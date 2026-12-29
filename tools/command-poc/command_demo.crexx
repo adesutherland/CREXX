@@ -15,12 +15,34 @@ import command_bind
 import command_trap_add
 import command_trap_show
 import command_report
+import command_find
+import command_stats
+
+namespace command_demo expose complete registry
+
+registry: procedure = .string[]
+  result = .string[]
+  call arrayappend result,'command|SCAN|Scan input'
+  call arrayappend result,'command|COPY|Copy a source'
+  call arrayappend result,'command|ARCHIVE|Archive a report'
+  call arrayappend result,'command|ALLOC|Allocate a resource'
+  call arrayappend result,'command|BIND|Bind a source'
+  call arrayappend result,'command|REPORT|Create a report'
+  call arrayappend result,'command|FIND|Find text'
+  call arrayappend result,'command|STATS|Summarize a text file'
+  call arrayappend result,'command|TRAP ADD|Add a trap'
+  call arrayappend result,'command|TRAP SHOW|Show traps'
+  return result
 
 main: procedure = .int
   call show_help 'SCAN', command_scan..pcl()
   call show_help 'TRAP ADD', command_trap_add..pcl()
   call show_help 'TRAP SHOW', command_trap_show..pcl()
   call command_parser..show_help 'REPORT', command_report..pcl()
+  call command_parser..show_help 'FIND', command_find..pcl()
+  call command_parser..show_help 'STATS', command_stats..pcl()
+  call show_help_operand 'FIND CONTEXT', command_find..pcl(), 'CONTEXT'
+  call show_help_operand 'FIND COUNTONLY', command_find..pcl(), 'COUNTONLY'
   call execute 'SCAN input'
   call execute 'SCAN input FORMAT=TEXT'
   call execute 'COPY source target REPLACE=YES'
@@ -68,7 +90,73 @@ main: procedure = .int
   call show_parse 'ALLOC with invalid PCL', command_alloc..bad_pcl(), 'ALLOC FILE=abc'
   call show_parse 'ALLOC with unknown abbreviation PCL', command_alloc..bad_abbrev_pcl(), 'ALLOC FILE=abc'
   call show_parse 'ALLOC with colliding alias PCL', command_alloc..bad_alias_pcl(), 'ALLOC FILE=abc'
+  call show_parse 'ALLOC excludes with defaulted operand', command_alloc..excludes_default_pcl(), 'ALLOC FILE=abc'
+  call show_parse 'ALLOC excludes with unknown operand', command_alloc..bad_excludes_pcl(), 'ALLOC FILE=abc'
+  call execute 'FIND "connection refused" "tools/command-poc/server.log"'
+  call execute 'FIND "connection refused" "tools/command-poc/server.log" CONTEXT(BEFORE(2),AFTER(1))'
+  call execute 'FIND "connection refused" "tools/command-poc/server.log" CASE LINES(2:5) LIMIT(1)'
+  call execute 'FIND "connection refused" "tools/command-poc/server.log" LIMIT(0)'
+  call execute 'FIND "connection refused" "tools/command-poc/server.log" COUNTONLY'
+  call execute 'FIND "connection refused" "tools/command-poc/server.log" COUNTONLY LIMIT(1)'
+  call execute 'FIND "connection refused" "tools/command-poc/server.log" COUNTONLY CONTEXT(BEFORE(2))'
+  call execute 'FIND "connection refused" "tools/command-poc/server.log" CONTEXT(BEFORE(2)) COUNTONLY'
+  call execute 'FIND "connection refused" "tools/command-poc/missing.log"'
+  call execute 'FIND "connection refused" "tools/command-poc/server.log" LINES(5:2)'
+  call execute 'STATS "tools/command-poc/server.log"'
+  call execute 'STATS "tools/command-poc/missing.log"'
+
+  call show_complete 'FI'
+  call show_complete 'TRAP '
+  call show_complete 'FIND "connection refused" server.log CO'
+  call show_complete 'FIND "connection refused" server.log CONTEXT(BE'
+  call show_complete 'FIND "connection refused" server.log CONTEXT(BEFORE(2),'
+  call show_complete 'FIND "connection refused" '
+  call show_complete 'REPORT sales.csv FMT(PDF) '
+  call show_complete 'REPORT sales.csv FILTER(REGION,VALUE("Munich,'
+  call show_complete 'REPORT sales.csv FORCE '
+
   return 0
+
+show_complete: procedure = .void
+  arg line = .string
+  say '=== COMPLETE ==='
+  say line
+  suggestions = complete(line)
+  do i = 1 to suggestions[0]
+    say suggestions[i]
+  end
+  return
+
+complete: procedure = .string[]
+  arg line = .string
+  if pos(' ',line) = 0 & pos('09'x,line) = 0 then return command_parser..complete_commands(line,registry())
+  root = upper(word(line,1))
+  second = upper(word(line,2))
+  if root = 'TRAP' & words(line) <= 2 & second <> 'ADD' & second <> 'SHOW' then return command_parser..complete_commands(line,registry())
+  pcl = route_pcl(root,second)
+  if pcl[0] = 0 then do
+    result = .string[]
+    return result
+  end
+  return command_parser..complete(line,pcl)
+
+route_pcl: procedure = .string[]
+  arg root = .string, second = .string
+  result = .string[]
+  select
+    when root = 'SCAN' then result = command_scan..pcl()
+    when root = 'COPY' then result = command_copy..pcl()
+    when root = 'ARCHIVE' then result = command_archive..pcl()
+    when root = 'ALLOC' then result = command_alloc..pcl()
+    when root = 'BIND' then result = command_bind..pcl()
+    when root = 'REPORT' then result = command_report..pcl()
+    when root = 'FIND' then result = command_find..pcl()
+    when root = 'STATS' then result = command_stats..pcl()
+    when root = 'TRAP' & second = 'ADD' then result = command_trap_add..pcl()
+    when root = 'TRAP' & second = 'SHOW' then result = command_trap_show..pcl()
+    otherwise nop
+  end
+  return result
 
 show_help: procedure = .void
   arg title = .string, pcl = .string[]
@@ -77,6 +165,15 @@ show_help: procedure = .void
   help = command_parser..describe(pcl)
   do i = 1 to help[0]
     say help[i]
+  end
+  return
+
+show_help_operand: procedure = .void
+  arg title = .string, pcl = .string[], operand = .string
+  say '=== HELP ' || title || ' ==='
+  rendered = command_parser..render_help(title,pcl,'OPERANDS',operand)
+  do i = 1 to rendered[0]
+    say rendered[i]
   end
   return
 
@@ -119,6 +216,14 @@ execute: procedure = .void
       route = 'REPORT'
       pcl = command_report..pcl()
     end
+    when root = 'FIND' then do
+      route = 'FIND'
+      pcl = command_find..pcl()
+    end
+    when root = 'STATS' then do
+      route = 'STATS'
+      pcl = command_stats..pcl()
+    end
     when root = 'TRAP' & second = 'ADD' then do
       route = 'TRAP ADD'
       pcl = command_trap_add..pcl()
@@ -154,6 +259,8 @@ execute: procedure = .void
     when route = 'ALLOC' then call command_alloc..execute pdl
     when route = 'BIND' then call command_bind..execute pdl
     when route = 'REPORT' then call command_report..execute pdl
+    when route = 'FIND' then call command_find..execute pdl
+    when route = 'STATS' then call command_stats..execute pdl
     when route = 'TRAP ADD' then call command_trap_add..execute pdl
     when route = 'TRAP SHOW' then call command_trap_show..execute pdl
   end

@@ -1,0 +1,523 @@
+/* Independent readers for the five pinned language fragments in CONSUMERS.md.
+ * No generator rules or proposed parser output are inputs to this oracle.
+ * [--fixtures DIR] [--update] compares by default. The combined corpus is
+ * frozen even when updating derived per-language files. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+/* Exclusive one-based end of a sequence. Return zero for an unclosed quote. */
+scan: procedure = .int expose source
+  arg start = .int, allowed = .string
+  p = start
+  do while p <= length(source)
+    if pos(substr(source, p, 1), allowed) = 0 then leave
+    p = p+1
+  end
+  return p
+
+quote_end: procedure = .int expose source
+  arg start = .int, doubled = 1, escaped = 0
+  quote = substr(source, start, 1)
+  p = start+1; c = ''; last = 0
+  do while p <= length(source)
+    c = substr(source, p, 1); p = p+1
+    if c == quote then do
+      last = p
+      if doubled = 0 | substr(source, p, 1) \== quote then return p
+      p = p+1
+    end
+    else if escaped & c == '\' then do
+      if substr(source, p, 1) == '0a'x then return last
+      p = p+1
+    end
+  end
+  return last
+
+line_end: procedure = .int expose source nl
+  arg start = .int
+  p = pos(nl, source, start)
+  if p = 0 then return length(source)+1
+  return p
+
+number_end: procedure = .int expose source lang digits
+  arg start = .int
+  p = scan(start, digits)
+  if substr(source, p, 1) == '.' then do
+    after = scan(p+1, digits)
+    if lang == 'basic' | after > p+1 then p = after
+  end
+  exponent = 'eE'
+  if lang == 'basic' then exponent = 'eEdD'
+  if pos(substr(source, p, 1), exponent) > 0 then do
+    q = p+1
+    if pos(substr(source, q, 1), '+-') > 0 then q = q+1
+    after = scan(q, digits)
+    if after > q then p = after
+  end
+  if lang == 'basic' & pos(substr(source, p, 1), '%!#') > 0 then p = p+1
+  return p
+
+pascal_literal: procedure = .int expose source digits
+  arg start = .int
+  p = start; endpos = .int; c = ''
+  do while p <= length(source)
+    c = substr(source, p, 1)
+    if c == "'" then do
+      endpos = quote_end(p)
+      if endpos = 0 then leave
+      p = endpos
+    end
+    else if c == '#' then do
+      endpos = scan(p+1, digits)
+      if endpos = p+1 then leave
+      p = endpos
+    end
+    else leave
+  end
+  return p
+
+/* Select the longest applicable token before keyword classification. */
+token: procedure = .int expose source lang letters digits nl
+  arg i = .int, expose kind = .int
+  c = substr(source, i, 1); pair = substr(source, i, 2)
+  whitespace = '20090d0a'x
+  if lang == 'basic' then whitespace = '20090d'x
+  if lang == 'plm' then whitespace = whitespace || '0c'x
+  kind = -1
+  if pos(c, whitespace) > 0 then return scan(i, whitespace)
+  if (lang == 'lisp' & c == ';') | (lang == 'prolog' & c == '%') | ,
+     (lang == 'basic' & c == "'") | (lang == 'pascal' & pair == '//') then return line_end(i)
+  if (lang == 'plm' | lang == 'prolog') & pair == '/*' then do
+    stop = pos('*/', source, i+2)
+    if stop = 0 then return 0
+    return stop+2
+  end
+  if lang == 'pascal' then do
+    if c == '{' then do
+      stop = pos('}', source, i+1)
+      if stop = 0 then return 0
+      return stop+1
+    end
+    if pair == '(*' then do
+      stop = pos('*)', source, i+2)
+      if stop > 0 then return stop+2
+    end
+  end
+  if lang == 'lisp' then do
+    if c == '"' then do; kind = 3; return quote_end(i, 0, 1); end
+    if c == '|' then do; kind = 8; return quote_end(i, 0); end
+    symbol = pos(c, "()'.")
+    if symbol > 0 then do; kind = symbol+3; return i+1; end
+    stop = i
+    do while stop <= length(source)
+      if pos(substr(source, stop, 1), whitespace || '()''";|.') > 0 then leave
+      stop = stop+1
+    end
+    begin = i
+    if c == '-' then begin = i+1
+    kind = 1
+    if stop > begin & scan(begin, digits) = stop then kind = 2
+    return stop
+  end
+  if lang == 'prolog' then do
+    if c == "'" then do; kind = 4; return quote_end(i, 1, 1); end
+    if pos(c, letters) > 0 then do
+      kind = 2
+      if pos(c, 'abcdefghijklmnopqrstuvwxyz') > 0 then kind = 1
+      return scan(i, letters || digits)
+    end
+    if pos(c, digits) > 0 then do; kind = 3; return scan(i, digits); end
+    if pair == ':-' then do; kind = 11; return i+2; end
+    if c == '.' then do
+      if i < length(source) & pos(substr(source, i+1, 1), whitespace || '%') = 0 then return 0
+      kind = 12; return i+1
+    end
+    symbol = pos(c, '(),[]|')
+    if symbol = 0 then return 0
+    kind = symbol+4; return i+1
+  end
+  if pos(c, letters) > 0 then do
+    kind = 1
+    if lang == 'plm' then return scan(i, letters || digits || '$')
+    stop = scan(i, letters || digits)
+    if lang == 'basic' & pos(substr(source, stop, 1), '$%!#') > 0 then stop = stop+1
+    return stop
+  end
+  if pos(c, digits) > 0 then do
+    kind = 2
+    if lang == 'plm' then return scan(i, letters || digits || '$')
+    return number_end(i)
+  end
+  if lang == 'pascal' then do
+    if pair == ':=' then do; kind = 4; return i+2; end
+    if pair == '..' then do; kind = 10; return i+2; end
+    if c == '$' then do
+      kind = 2; stop = scan(i+1, digits || 'abcdefABCDEF')
+      if stop = i+1 then return 0
+      return stop
+    end
+    if c == "'" | c == '#' then do; kind = 3; return pascal_literal(i); end
+  end
+  else do
+    if c == '=' then do; kind = 4; return i+1; end
+    if lang == 'basic' & c == nl then do; kind = 10; return i+1; end
+    if (lang == 'basic' & c == '"') | (lang == 'plm' & c == "'") then do
+      kind = 3; return quote_end(i)
+    end
+  end
+  symbol = pos(c, ';+*()')
+  if symbol = 0 then return 0
+  kind = symbol+4
+  return i+1
+
+keyword: procedure = .int expose lang
+  arg text = .string
+  name = translate(text)
+  if lang == 'pascal' then do
+    if name == 'BEGIN' then return 20
+    if name == 'END' then return 21
+  end
+  if lang == 'plm' then do
+    if name == 'DO' then return 20
+    if name == 'END' then return 21
+    if name == 'DECLARE' then return 22
+    if name == 'BYTE' then return 23
+  end
+  if lang == 'basic' then do
+    if name == 'LET' then return 20
+    if name == 'PRINT' then return 21
+    if name == 'FOR' then return 22
+    if name == 'TO' then return 23
+    if name == 'NEXT' then return 24
+  end
+  return 1
+
+lex: procedure = .int expose source raw tokens lang kinds starts stops count
+  if length(source) <> binlength(source as .binary) then return 1
+  i = 1; kind = .int; after = .int; line_start = 1; span = ''
+  do while i <= length(source)
+    after = token(i, kind)
+    if after <= i then return 1
+    if kind > 0 then do
+      span = '@' || (i-1) || ':' || (after-1) || ';'
+      raw = raw || kind || span
+      if kind = 1 then kind = keyword(substr(source, i, after-i))
+      if lang \== 'basic' | line_start = 0 | kind <> 2 then do
+        tokens = tokens || kind || span
+        count = count+1
+        kinds[count] = kind; starts[count] = i-1; stops[count] = after-1
+      end
+      line_start = (kind = 10)
+    end
+    i = after
+  end
+  return 0
+
+peek: procedure = .int expose cursor kinds count
+  arg extra = 0
+  if cursor+extra > count then return 0
+  return kinds[cursor+extra]
+
+take: procedure expose cursor invalid
+  arg kind = .int
+  if kind = 0 | peek() <> kind then invalid = 1
+  else cursor = cursor+1
+  return
+
+node: procedure expose cursor invalid starts stops nodes
+  arg label = .string, first = .int
+  if invalid = 0 & cursor > first then call arrayappend nodes, label || '@' || starts[first] || ':' || stops[cursor-1] || ';'
+  return
+
+leaf: procedure expose cursor
+  arg label = .string, kind = .int
+  start = cursor
+  call take kind
+  call node label, start
+  return
+
+atom: procedure expose invalid
+  select peek()
+    when 1 then call leaf 'name', 1
+    when 2 then call leaf 'literal', 2
+    when 3 then call leaf 'literal', 3
+    when 8 then do; call take 8; call expression; call take 9; end
+    otherwise invalid = 1
+  end
+  return
+
+product: procedure expose invalid
+  call atom
+  do while invalid = 0 & peek() = 7
+    call take 7; call atom
+  end
+  return
+
+expression: procedure expose invalid
+  call product
+  do while invalid = 0 & peek() = 6
+    call take 6; call product
+  end
+  return
+
+assignment: procedure expose cursor
+  start = cursor
+  call leaf 'name', 1; call take 4; call expression
+  call node 'assignment', start
+  return
+
+block: procedure expose cursor lang invalid
+  start = cursor; declaration = .int
+  call take 20
+  if lang == 'plm' then call take 5
+  do while invalid = 0 & peek() <> 21
+    if peek() = 20 then call block
+    else if lang == 'plm' & peek() = 22 then do
+      declaration = cursor
+      call take 22; call leaf 'name', 1; call take 23; call take 5
+      call node 'declaration', declaration
+    end
+    else do
+      call assignment
+      if lang == 'plm' then call take 5
+    end
+    if lang == 'pascal' then call take 5
+  end
+  call take 21
+  if lang == 'plm' then call take 5
+  call node 'block', start
+  return
+
+basic_line: procedure expose cursor invalid
+  if peek() = 10 then do; call take 10; return; end
+  if peek() = 2 then call take 2
+  start = cursor
+  select peek()
+    when 22 then do
+      call take 22; call leaf 'name', 1; call take 4; call expression; call take 23; call expression; call take 10
+      do while invalid = 0 & peek() <> 24
+        if peek() = 2 & peek(1) = 24 then leave
+        call basic_line
+      end
+      if peek() = 2 then call take 2
+      call take 24; call leaf 'name', 1; call take 10
+      call node 'loop', start
+    end
+    when 21 then do
+      call take 21; call expression
+      do while invalid = 0 & peek() = 5
+        call take 5; call expression
+      end
+      call node 'print.statement', start; call take 10
+    end
+    otherwise do
+      if peek() = 20 then call take 20
+      call assignment; call take 10
+    end
+  end
+  return
+
+form: procedure expose cursor invalid
+  start = cursor; kind = peek()
+  select
+    when kind = 6 then do
+      call take 6; call form
+      call node 'quoted.form', start
+    end
+    when kind = 4 then do
+      call take 4
+      if peek() <> 5 then do
+        call form
+        do while invalid = 0 & peek() <> 5 & peek() <> 7
+          call form
+        end
+        if peek() = 7 then do; call take 7; call form; end
+      end
+      call take 5; call node 'list', start
+    end
+    when kind = 1 | kind = 2 | kind = 3 | kind = 8 then call leaf 'atom', kind
+    otherwise invalid = 1
+  end
+  return
+
+term: procedure expose cursor invalid
+  start = cursor; kind = peek()
+  select
+    when kind = 1 | kind = 4 then do
+      call leaf 'name', kind
+      if peek() = 5 then do
+        call take 5; call arguments; call take 6
+        call node 'compound', start
+      end
+    end
+    when kind = 2 | kind = 3 then call take kind
+    when kind = 8 then do
+      call take 8
+      if peek() <> 9 then do
+        call arguments
+        if peek() = 10 then do; call take 10; call term; end
+      end
+      call take 9; call node 'list', start
+    end
+    otherwise invalid = 1
+  end
+  return
+
+arguments: procedure expose invalid
+  call term
+  do while invalid = 0 & peek() = 7
+    call take 7; call term
+  end
+  return
+
+clause: procedure expose cursor
+  start = cursor
+  call term
+  if peek() = 11 then do; call take 11; call arguments; end
+  call take 12; call node 'clause', start
+  return
+
+document: procedure = .string expose lang invalid nodes cursor
+  call arraydrop nodes
+  cursor = 1; invalid = 0
+  if lang == 'pascal' | lang == 'plm' then call block
+  else do while invalid = 0 & peek() <> 0
+    if lang == 'basic' then call basic_line
+    else if lang == 'lisp' then call form
+    else call clause
+  end
+  if peek() <> 0 then invalid = 1
+  if invalid then return ''
+  call qa_common..sort_strings nodes
+  out = ''; i = .int
+  do i = 1 to nodes[0]
+    out = out || nodes[i]
+  end
+  return out
+
+candidate: procedure expose cases held
+  arg input = .string, split = 0
+  if qa_common..array_contains(cases, input) then return
+  call arrayappend cases, input
+  if split then call arrayappend held, input
+  return
+
+seeds: procedure expose lang cases held nl
+  call arraydrop cases; call arraydrop held
+  select lang
+    when 'pascal' then do
+      call candidate 'begin x:=1+2*3; begin value:=x; end; end'
+      call candidate "BeGiN s:='can''t'#13#10'stop'; x:=$ff; END"
+      call candidate 'begin (* note *) x:=1.25e+2; {rest} end'
+      call candidate 'begin end'
+      call candidate 'begin x:=1..2; end'
+    end
+    when 'plm' then do
+      call candidate 'DO; DECLARE A BYTE; A=0FFH; DO; A$B=A+1010B; END; END;'
+      call candidate "do; word='can''t'; /* trivia */ end;"
+      call candidate 'DO; END;'
+    end
+    when 'basic' then do
+      call candidate '10 FOR I=1 TO 2' || nl || '20 FOR J=1 TO 3' || nl || '30 PRINT I;J' || nl || '40 NEXT J' || nl || '50 NEXT I' || nl
+      call candidate 'LET total%=1D+2' || nl || 'PRINT "hello ""world""";total%' || nl
+      call candidate "10 x=1 'tail" || nl || '20 PRINT x' || nl
+      call candidate 'FORX=3' || nl
+      call candidate ''
+    end
+    when 'lisp' then do
+      call candidate "'(a (b 12) . tail)"
+      call candidate '(define (square x) (* x x)) ; end' || nl
+      call candidate '(|Case Sensitive| "escaped\" quote" -12)'
+      call candidate '()'; call candidate "'"; call candidate '(a . b c)'
+    end
+    when 'prolog' then do
+      call candidate "parent('O''Brien',X). ancestor(X,Y):-parent(X,Y),parent(Y,Z)."
+      call candidate 'member(X,[X|_]). member(X,[H|T]):-member(X,T).'
+      call candidate "p('A',A,_A). % atom versus variables" || nl
+      call candidate 'p([a,b,[c]]).'; call candidate 'p.q.'
+    end
+    otherwise call require 0, lang
+  end
+  seed = cases[1]; n = length(seed)
+  i = .int; split = .int; prefix = ''; tail = ''
+  do i = 0 to n-1
+    split = ((i <mod> 3) = 1)
+    prefix = left(seed, i); tail = substr(seed, i+2)
+    call candidate prefix || tail, split
+    if (i <mod> 4) = 0 then call candidate prefix || '@' || tail, split
+  end
+  call candidate left(seed, n-1), 1
+  call candidate left(seed, n <idiv> 2), 1
+  call candidate seed || '00'x, 1
+  call candidate seed || 'é', 1
+  call candidate "'unclosed", 1
+  call candidate '/* open', 1
+  call qa_common..sort_strings cases
+  return
+
+render: procedure = .string expose lang cases held source raw tokens invalid count nl
+  call seeds
+  i = .int; out = ''; lexstatus = .int; selected = ''; split = ''; id = ''
+  do i = 1 to cases[0]
+    source = cases[i]; raw = ''; tokens = ''; count = 0
+    lexstatus = lex(); selected = ''; invalid = 1
+    if lexstatus = 0 then selected = document()
+    else do; raw = ''; tokens = ''; end
+    split = 'development'
+    if qa_common..array_contains(held, source) then split = 'heldout'
+    id = lang || '-' || right(i-1, 3, '0')
+    out = out || lang || '|' || id || '|' || split || '|' || bin2x(source as .binary) || '|' || ,
+      lexstatus || '|' || invalid || '|' || raw || '|' || tokens || '|' || selected || nl
+  end
+  return out
+
+check: procedure expose dir update
+  arg name = .string, content = .string
+  path = dir || '/consumers-' || name || '.txt'
+  kind = rxfs..pathkind(path)
+  call require kind = 0 | kind = 1, path
+  if kind = 1 then do
+    if readbinary(path) == (content as .binary) then return
+    call require name \== 'reference', 'Frozen corpus differs, retain the original for review'
+  end
+  call require update, 'Fixture differs ' || path
+  call require qa_common..mkdir_p(dir) = 0, dir
+  call require qa_common..write_text_file(path, content) = 0, path
+  return
+
+main: procedure = .int expose dir update letters digits nl lang cases held source raw tokens invalid cursor kinds starts stops count nodes
+  arg argv = .string[]
+  dir = getenv('CREXX_REPO_ROOT') || '/research/level-l/cases/fixtures'; update = 0
+  i = .int
+  do i = 1 to argv[0]
+    if argv[i] == '--update' then update = 1
+    else if argv[i] == '--fixtures' & i < argv[0] then do; i = i+1; dir = qa_common..physical_dir_path(argv[i]); end
+    else return 2
+  end
+  letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_'; digits = '0123456789'; nl = '0a'x
+  lang = ''; cases = .string[]; held = .string[]; source = ''; raw = ''; tokens = ''
+  invalid = 0; cursor = 0; kinds = .int[]; starts = .int[]; stops = .int[]; count = 0; nodes = .string[]
+  langs = 'pascal plm basic lisp prolog'; data = .string[]; combined = ''; total = 0
+  do
+    do i = 1 to words(langs)
+      lang = word(langs, i)
+      data[i] = render()
+      combined = combined || data[i]; total = total+cases[0]
+    end
+    call check 'reference', combined
+    do i = 1 to words(langs)
+      call check word(langs, i), data[i]
+    end
+  on signal error,notready,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+    return 1
+  end
+  say 'Independent consumer fixtures' total
+  return 0

@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
+set(CREXX_DISTRIBUTION_B "${CREXX_DISTRIBUTION_ROOT}")
 
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxConcurrencyTests.cmake)
 
@@ -249,6 +250,9 @@ crexx_add_fixture_command(
   VERBATIM
 )
 
+if(CREXX_DISTRIBUTION_ROOT)
+  configure_file("${CREXX_DISTRIBUTION_ROOT}/rxbin/lib/classlib.rxbin" "${_classlib_publish_image}" COPYONLY)
+else()
 add_custom_command(
   OUTPUT "${_classlib_publish_image}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
@@ -261,6 +265,7 @@ add_custom_command(
   COMMENT "Publishing consolidated class library image ..."
   VERBATIM
 )
+endif()
 
 add_custom_target(classlib ALL
   DEPENDS "${_classlib_publish_image}"

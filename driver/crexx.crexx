@@ -35,8 +35,9 @@
  * of the option string. This determines if the strings fed to
  * it are options or filenames. The --args option needs to be last.
  *
- * If a filename has a suffix of .rxpp, the crexx precompiler
- * is invoked to perform its magic - it produces a .crexx
+ * If a filename has a suffix of .rxpp, the RXPP precompiler is
+ * invoked. A .rxppe suffix selects the parallel RXEXPAND driver;
+ * both produce a .crexx
  * which then is compiled and executed, or compiled to an
  * object file which is linked to the interpreter to
  * form a native executable.
@@ -111,6 +112,14 @@ if  platformUpper = 'WINDOWS' then dirsep = '\'
  end
  
  rxpath=rxpath||dirsep /* to avoid having to start -l with a slash */
+
+ /* In source mode even a .build argument belongs to the program. */
+ if fn[1] == '--run' then do
+   gCompiler = rxpath || 'bin' || dirsep || 'rxc-g'
+   if platformUpper == 'WINDOWS' then gCompiler = gCompiler || '.exe'
+   address crexx 'run :gCompiler :fn[]'
+   return rc
+ end
 
  /* A .graph.build file belongs to the separate graph plan runner. Keep this
   * dispatch before the ordinary .build suffix because .graph.build also ends
@@ -681,9 +690,10 @@ do i=.int(1) to filenames[0]
   externalModules = .string
   if i=filenames[0] then lastfile=1
     dotpos = lastpos('.',filename)
-  if dotpos > 0 then do
-    if right(filename,4) = 'rxpp'
-    then do /* run the preprocessor */
+   if dotpos > 0 then do
+     isRxppe = lower(right(filename,6)) = '.rxppe'
+     isRxpp = lower(right(filename,5)) = '.rxpp'
+     if isRxpp | isRxppe then do /* run the selected preprocessor */
       rxppInput = filename
       buildDir = readRxppBuildDir(rxppInput, rxfs..cwd(), dirsep)
       sourceStem = left(filename,dotpos-1)
@@ -702,22 +712,37 @@ do i=.int(1) to filenames[0]
     if verbose>3 then do
       call printFileToSTDout rxppInput, nocolor
     end
-    rxppArgs = .string[]
-    call appendArrayValue rxppArgs, rxpath||'bin'||dirsep||'rxpp'
-    call appendArrayValue rxppArgs, '-i'
-      call appendArrayValue rxppArgs, rxppInput
-    call appendArrayValue rxppArgs, '-o'
-    call appendArrayValue rxppArgs, filename'.crexx'
-    call appendArrayValue rxppArgs, '-m'
-    call appendArrayValue rxppArgs, rxpath||'bin'||dirsep||'maclib.rexx'
-    call appendArrayValue rxppArgs, '-verbose'
-    call appendArrayValue rxppArgs, verbose
-    address crexx "run :rxppArgs[]"
-    rxppManifest = filename'.inc'
+       rxppArgs = .string[]
+       if isRxppe then do
+         call appendArrayValue rxppArgs, rxpath||'bin'||dirsep||'rxppe'
+         call appendArrayValue rxppArgs, rxppInput
+         call appendArrayValue rxppArgs, filename'.crexx'
+         call appendArrayValue rxppArgs, '-b'
+         call appendArrayValue rxppArgs, rxpath||'bin'
+         call appendArrayValue rxppArgs, '-preprocess-only'
+         if verbose then call appendArrayValue rxppArgs, '-verbose'
+       end
+       else do
+         call appendArrayValue rxppArgs, rxpath||'bin'||dirsep||'rxpp'
+         call appendArrayValue rxppArgs, '-i'
+         call appendArrayValue rxppArgs, rxppInput
+         call appendArrayValue rxppArgs, '-o'
+         call appendArrayValue rxppArgs, filename'.crexx'
+         call appendArrayValue rxppArgs, '-m'
+         call appendArrayValue rxppArgs, rxpath||'bin'||dirsep||'maclib.rexx'
+         call appendArrayValue rxppArgs, '-verbose'
+         call appendArrayValue rxppArgs, verbose
+       end
+       address crexx "run :rxppArgs[]"
+    /* Only RXPP writes a link recipe. An unrelated same-stem .inc may exist. */
+    if isRxpp then rxppManifest = filename'.inc'
     if verbose then do
       if RC = 0 then res=esc||ANSI_GREEN||'OK'esc||ANSI_RESET
       else res = esc||ANSI_RED||RC||esc||ANSI_RESET
-	if compile then say '[ 'res' ] rxpp     - Preprocessed   ' esc||ANSI_BLUE||rxppInput||esc||ANSI_RESET
+         if compile then do
+           if isRxppe then say '[ 'res' ] rxppe    - Preprocessed   ' esc||ANSI_BLUE||rxppInput||esc||ANSI_RESET
+           else say '[ 'res' ] rxpp     - Preprocessed   ' esc||ANSI_BLUE||rxppInput||esc||ANSI_RESET
+         end
       end
       if RC\=0 then return RC
     end
@@ -1182,7 +1207,7 @@ return 0
 driverOutputStem: procedure = .string
 arg source = .string, cwd = .string, dirsep = .string
 filename = source
-if lower(right(filename,5)) = '.rxpp' then do
+ if lower(right(filename,5)) = '.rxpp' | lower(right(filename,6)) = '.rxppe' then do
   dotpos = lastpos('.',filename)
   sourceStem = left(filename,dotpos-1)
   buildDir = readRxppBuildDir(filename,cwd,dirsep,0)
@@ -1953,16 +1978,21 @@ if \forceRebuild & \importRxas & projectActionCurrent(finalOutput, finalStamp, p
   return 0
 end
 
+/* A one-source program has no other members to reuse. On a product miss
+ * compile it afresh. RXAS selection also depends on timestamps, so it
+ * still needs the compiler's check even when the content key matches. */
+reuseMembers = mode \== 'program' | sources[0] <> 1 | importRxas
 requests = .channelvalue[]
 do i = 1 to resolvedSources[0]
   if grammars[i] then iterate
   memberDir = memberRoot || '/' || stems[i]
   memberOutput = memberDir || '/' || stems[i] || '.rxbin'
   memberStamp = memberDir || '/action.sha256'
-  memberKey = projectMemberKey(compileKey, resolvedSources[i])
+  memberKey = ''
+  if reuseMembers then memberKey = projectMemberKey(compileKey, resolvedSources[i])
   request = projectCompileRequest(resolvedSources[i], stems[i], memberDir, sourceRoots, binaryRoots, rxc, rxas, memberKey, optimize, importRxas, diagnostics, diagnosticLocale)
   memberCurrent = 0
-  if \forceRebuild & projectActionCurrent(memberOutput, memberStamp, memberKey) then
+  if reuseMembers & \forceRebuild & projectActionCurrent(memberOutput, memberStamp, memberKey) then
     memberCurrent = crexx_build_worker..dependencies_current(request)
   if memberCurrent then
     say 'SKIP: project member current' stems[i]
@@ -2095,6 +2125,7 @@ say
 say 'The following options are available:'
 say
 say '-help              -- display (this) help info'
+say '--run [--] file [args...]  Run Level G source directly. Use as the first option.'
 say '-args              -- pass remaining argv entries to the program (final option)'
 say '-version           -- display the version number'
 say '-exec              -- execute the compiled rxbin (default)'

@@ -666,49 +666,6 @@ acquirecore: procedure = .string[]
   out[10] = core_row[5]; out[11] = core_row[6]; out[12] = core_row[7]; out[13] = core_row[8]
   return out
 
-lzss_expand: procedure = .int
-  arg input = .binary, size = .int, bytes_budget = .int, work_budget = .int, expose used_bytes = .int, expose used_work = .int, expose output = .binary
-  extent = <blen>(input); at = 0; written = 0
-  output = ''x
-  if size < 1 | extent >= size | size > extent * 18 then return -1
-  if reserve_budget(size,bytes_budget,used_bytes) = 0 then return -2
-  if reserve_budget(extent * 2,work_budget,used_work) = 0 then return -2
-  if reserve_budget(size,work_budget,used_work) = 0 then return -2
-  call binresize output,size
-  do while written < size
-    if at >= extent then return -1
-    control = <at..u8>(at) input; at = at + 1
-    if control = 0 & at + 8 <= extent & written + 8 <= size then do
-      <at..i64>(written) output = <at..i64>(at) input
-      written = written + 8; at = at + 8; iterate
-    end
-    mask = 1
-    do bit = 0 to 7 while written < size
-      if control <and> mask then do
-        if at + 2 > extent then return -1
-        first = <at..u8>(at) input; second = <at..u8>(at + 1) input; at = at + 2
-        count = (first <shr> 4) + 3; distance = (first <and> 15) * 256 + second + 1
-        if distance > written | count > size - written then return -1
-        do while distance >= 8 & count >= 8
-          <at..i64>(written) output = <at..i64>(written - distance) output
-          written = written + 8; count = count - 8
-        end
-        do copied = 1 to count
-          <at..u8>(written) output = <at..u8>(written - distance) output
-          written = written + 1
-        end
-      end
-      else do
-        if at >= extent then return -1
-        <at..u8>(written) output = <at..u8>(at) input
-        written = written + 1; at = at + 1
-      end
-      mask = mask <shl> 1
-    end
-  end
-  if at <> extent then return -1
-  return 0
-
 contract_candidates: procedure = .string[]
   arg artifact_spec = .string
   candidates = .string[]
@@ -734,67 +691,22 @@ contract_candidates: procedure = .string[]
   end
   return candidates
 
-pool_find: procedure = .int
-  arg keys = .int[], target = .int, first = .int, last = .int
-  do while first <= last
-    mid = first + (last - first) <idiv> 2
-    if keys[mid] = target then return mid
-    if keys[mid] < target then first = mid + 1
-    else last = mid - 1
-  end
-  return 0
-
-pool_string: procedure = .int
-  arg constants = .binary, keys = .int[], kinds = .int[], starts = .int[], lengths = .int[], ccount = .int, pool = .int, id = .int, expose text = .string
-  text = ''
-  if pool < 0 | id < 0 | id > 1000000 then return 0
-  idx = pool_find(keys,pool * 1000001 + id,1,ccount)
-  if idx = 0 then return 0
-  if kinds[idx] <> 0 | lengths[idx] < 16 then return 0
-  st = starts[idx]; slen = <at..i64>(st) constants
-  if slen < 0 | slen <> lengths[idx] - 16 then return 0
-  if slen > 0 then text = (<at..binary>(st + 16,slen) constants) as .string
-  if pos('00'x as .string,text) > 0 then return 0
-  return 1
-
-parse_pool_section: procedure = .int
-  arg data = .binary, is_meta = .int, expected_pools = .int, expose out_pools = .int, expose keys = .int[], expose kinds = .int[], expose starts = .int[], expose lengths = .int[], expose work_used = .int, work_cap = .int
-  extent = <blen>(data); magic = 'RXC8'
-  if is_meta then magic = 'RXD8'
-  if extent < 16 | (<at..binary>(0,4) data) <> magic as .binary then return -1
-  pools = <at..u32>(8) data; count = <at..u32>(12) data
-  if <at..u32>(4) data <> 1 | pools < 1 | pools > 65536 | count > 1000000 | count > (extent - 16) <idiv> 24 then return -1
-  if is_meta & pools <> expected_pools then return -1
-  out_pools = pools
-  if count > (work_cap - work_used) <idiv> 8 then return -2
-  work_used = work_used + count * 8
-  at = 16; previous = -1
-  do i = 1 to count
-    if at > extent - 24 then return -1
-    pool = <at..u32>(at) data; id = <at..u32>(at + 4) data; kind = <at..u32>(at + 8) data
-    size = <at..i64>(at + 16) data; key = pool * 1000001 + id
-    if pool >= pools | id > 1000000 | kind > 22 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> is_meta then return -1
-    n = keys[0] + 1; keys[n] = key; kinds[n] = kind; starts[n] = at + 24; lengths[n] = size
-    previous = key; at = at + 24 + size
-    padding = (8 - at <mod> 8) <mod> 8
-    if at + padding > extent then return -1
-    if padding > 0 then do
-      if bin2x(<at..binary>(at,padding) data) <> copies('00',padding) then return -1
-    end
-    at = at + padding
-  end
-  if at <> extent then return -1
-  return 0
-
 /** Pure-Rexx rxnative1 declaration acquisition from declaration-only RXBIN 008
- * contract images (contracts/<id>.rxbin). Never dlopens a native .rxplugin. */
+ * contract images (contracts/<id>.rxbin) via shared llbinmeta..archive.
+ * Never dlopens a native .rxplugin. */
 acquire: procedure = .string[]
   arg artifact_spec = .string, callable_name = .string, bytes_budget = .int, work_budget = .int
   used_bytes = 0; used_work = 0; fileid = 0; sym = ''; mode = 'rb'; cand_idx = 0
   candidates = .string[]
   image = .binary; chunk = .binary; eof = 0; status = 0; closed = 0
-  table_sec = .binary; const_sec = .binary; meta_sec = .binary
-  keys = .int[]; kinds = .int[]; starts = .int[]; lengths = .int[]
+  arch = .llbinmeta..archive; cat = .llbinmeta..catalog
+  c = .int; m = .int; nmodules = .int; ccount = .int; mtotal = .int; pool = .int
+  mod_name = .string; stub_proc = .int; cur_id = .int; visits = .int
+  eidx = .int; ekind = .int; next_id = .int; proc_id = .int; imported = .int; exp_name = .string
+  midx = .int; mkind = .int; mlen = .int; ok1 = .int; ok2 = .int; ok3 = .int
+  pval = .string; mown = .string; mrole = .string; mmem = .string; expected_call = .string
+  m_found = .int; m_prov = .string; m_kind = .string; m_owner = .string
+  m_res = .string; m_args = .string; m_flags = .string; m_task = .string
   out = .string[]
 
   if bytes_budget < 0 | work_budget < 0 then return fail_native('limit','Native acquisition input budget',0,0)
@@ -804,7 +716,7 @@ acquire: procedure = .string[]
     return fail_native('limit','Native acquisition input budget',used_bytes,used_work)
   end
   if callable_name == '' then return fail_native('invalid','Native declaration requires a callable name',used_bytes,used_work)
-  if left(artifact_spec,9) == 'provider:' then return fail_native('unavailable','Core provider declarations require acquirecore with llrxascatalog',used_bytes,used_work)
+  if left(artifact_spec,9) == 'provider:' then return fail_native('unavailable','Core provider declarations require acquirecore',used_bytes,used_work)
   candidates = contract_candidates(artifact_spec)
   if candidates[0] = 0 then do
     return fail_native('invalid','Native declaration requires an explicit plugin or .rxbin contract artifact',used_bytes,used_work)
@@ -837,158 +749,96 @@ acquire: procedure = .string[]
   assembler fclose closed,fileid
   if closed <> 0 then return fail_native('invalid','Cannot close native declaration contract artifact',used_bytes,used_work)
 
-  img_size = <blen>(image)
-  if reserve_budget(304,work_budget,used_work) = 0 then return fail_native('limit','Native declaration header work budget',used_bytes,used_work)
-  if img_size < 304 | (<at..binary>(0,8) image) <> 'cReXx008' as .binary then return fail_native('invalid','Invalid native contract RXBIN 008 header',used_bytes,used_work)
-  nmodules = <at..u32>(28) image
-  if <at..u32>(8) image <> 64 | <at..u32>(12) image <> 0 | <at..i64>(16) image <> img_size | <at..u32>(24) image <> 6 | nmodules = 0 | <at..i64>(32) image <> 64 then do
-    return fail_native('invalid','Invalid native contract RXBIN 008 envelope',used_bytes,used_work)
-  end
-  if bin2x(<at..binary>(40,24) image) <> copies('00',24) then return fail_native('invalid','Nonzero reserved native contract header',used_bytes,used_work)
-
-  previous = 304
-  do section = 1 to 6
-    row = 64 + (section - 1) * 40
-    flags = <at..u32>(row + 4) image
-    offset = <at..i64>(row + 16) image; stored = <at..i64>(row + 24) image; expanded = <at..i64>(row + 32) image
-    if <at..u32>(row) image <> section | flags > 1 | <at..u32>(row + 8) image <> 8 | <at..u32>(row + 12) image <> 0 | offset < previous | offset <mod> 8 <> 0 | stored < 0 | offset > img_size | stored > img_size - offset | expanded < 0 then do
-      return fail_native('invalid','Invalid native contract section directory',used_bytes,used_work)
-    end
-    if offset > previous then do
-      if bin2x(<at..binary>(previous,offset - previous) image) <> copies('00',offset - previous) then return fail_native('invalid','Nonzero native contract section padding',used_bytes,used_work)
-    end
-    previous = offset + stored
-    if flags = 0 & stored <> expanded then return fail_native('invalid','Uncompressed native contract section size mismatch',used_bytes,used_work)
-    if section = 1 | section = 3 | section = 4 then do
-      part = .binary
-      if stored > 0 then part = <at..binary>(offset,stored) image
-      if flags = 1 then do
-        exp_part = .binary
-        rc_lz = lzss_expand(part,expanded,bytes_budget,work_budget,used_bytes,used_work,exp_part)
-        if rc_lz = -2 then return fail_native('limit','Native contract decompression budget',used_bytes,used_work)
-        if rc_lz <> 0 then return fail_native('invalid','Invalid compressed native contract section',used_bytes,used_work)
-        part = exp_part
-      end
-      else do
-        if reserve_budget(expanded,work_budget,used_work) = 0 then return fail_native('limit','Native contract section work budget',used_bytes,used_work)
-      end
-      if section = 1 then table_sec = part
-      else if section = 3 then const_sec = part
-      else meta_sec = part
-    end
-  end
-  if previous <> img_size then return fail_native('invalid','Trailing bytes in native contract RXBIN 008',used_bytes,used_work)
-
-  if <blen>(table_sec) < 16 + nmodules * 88 | (<at..binary>(0,4) table_sec) <> 'RXM8' as .binary | <at..u32>(4) table_sec <> 1 | <at..u32>(8) table_sec <> nmodules then do
-    return fail_native('invalid','Invalid RXM8 table in native contract',used_bytes,used_work)
-  end
-
-  pools = 0; dummy_pools = 0
-  rc_p = parse_pool_section(const_sec,0,0,pools,keys,kinds,starts,lengths,used_work,work_budget)
-  if rc_p = -2 then return fail_native('limit','Native contract constant pool budget',used_bytes,used_work)
-  if rc_p <> 0 then return fail_native('invalid','Invalid RXC8 section in native contract',used_bytes,used_work)
-  ccount = keys[0]
-  rc_p = parse_pool_section(meta_sec,1,pools,dummy_pools,keys,kinds,starts,lengths,used_work,work_budget)
-  if rc_p = -2 then return fail_native('limit','Native contract metadata pool budget',used_bytes,used_work)
-  if rc_p <> 0 then return fail_native('invalid','Invalid RXD8 section in native contract',used_bytes,used_work)
+  arch = .llbinmeta..archive(reference image,bytes_budget - used_bytes,work_budget - used_work)
+  used_bytes = used_bytes + arch.consumed()
+  used_work = used_work + arch.work()
+  if arch.limiterror() then return fail_native('limit','Native contract metadata budget',used_bytes,used_work)
+  if arch.error() \== '' then return fail_native('invalid',arch.error(),used_bytes,used_work)
 
   found_total = 0
   sel_prov = ''; sel_name = ''; sel_kind = '0'; sel_owner = ''; sel_res = ''; sel_args = ''; sel_flags = ''; sel_task = '0'
 
-  do m = 0 to nmodules - 1
-    mrow = 16 + m * 88
-    name_off = <at..i64>(mrow) table_sec; name_len = <at..i64>(mrow + 8) table_sec
-    words = <at..i64>(mrow + 48) table_sec
-    pool = <at..u32>(mrow + 56) table_sec
-    expose_head = <at..u32>(mrow + 72) table_sec
-    meta_head = <at..u32>(mrow + 76) table_sec
-    table_size = <blen>(table_sec)
-    if name_off < 16 + nmodules * 88 | name_len < 2 | name_off + name_len > table_size then return fail_native('invalid','Invalid module name in native contract',used_bytes,used_work)
-    mod_name = (<at..binary>(name_off,name_len - 1) table_sec) as .string
-    /* BC-AC01: Native declaration contract must live in a zero-instruction module named for its provider. */
-    if words <> 0 then iterate
+  do c = 1 to arch.containers()
+    cat = arch.container(c)
+    nmodules = cat.modulecount()
+    ccount = cat.constantcount()
+    mtotal = cat.metadatacount()
+    do m = 0 to nmodules - 1
+      mod_name = cat.modulename(m)
+      /* BC-AC01: Native declaration contract must live in a zero-instruction module named for its provider. */
+      if cat.modulewords(m) <> 0 then iterate
+      pool = cat.modulepool(m)
 
-    stub_proc = -1; cur_id = expose_head; visits = 0
-    do while cur_id <> 4294967295
-      visits = visits + 1
-      if visits > ccount + 1 then return fail_native('invalid','Cyclic exposure chain in native contract',used_bytes,used_work)
-      eidx = pool_find(keys,pool * 1000001 + cur_id,1,ccount)
-      if eidx = 0 then return fail_native('invalid','Missing exposure record in native contract',used_bytes,used_work)
-      ekind = kinds[eidx]; est = starts[eidx]; elen = lengths[eidx]
-      if ekind <> 5 & ekind <> 6 then return fail_native('invalid','Invalid exposure tag in native contract',used_bytes,used_work)
-      if ekind = 6 then do
-        if elen < 16 then return fail_native('invalid','Truncated procedure exposure in native contract',used_bytes,used_work)
-        exp_name = ''
-        if elen > 16 then exp_name = (<at..binary>(est + 16,elen - 16) const_sec) as .string
-        if <at..u32>(est + 8) const_sec <> 0 & exp_name == callable_name then do
-          stub_proc = <at..u32>(est + 4) const_sec
-        end
+      stub_proc = -1; cur_id = cat.moduleexposehead(m); visits = 0
+      do while cur_id <> 4294967295
+        visits = visits + 1
+        if visits > ccount + 1 then return fail_native('invalid','Cyclic exposure chain in native contract',used_bytes,used_work)
+        eidx = cat.constrecord(pool,cur_id)
+        if eidx = 0 then return fail_native('invalid','Missing exposure record in native contract',used_bytes,used_work)
+        ekind = cat.exposure(eidx,next_id,proc_id,imported,exp_name)
+        if ekind = 0 then return fail_native('invalid','Invalid exposure record in native contract',used_bytes,used_work)
+        if ekind = 6 & imported <> 0 & exp_name == callable_name then stub_proc = proc_id
+        cur_id = next_id
       end
-      cur_id = <at..u32>(est) const_sec
-    end
-    if stub_proc < 0 then iterate
+      if stub_proc < 0 then iterate
 
-    m_found = 0; m_prov = ''; m_kind = '0'; m_owner = ''; m_res = ''; m_args = ''; m_flags = ''; m_task = '0'
-    cur_id = meta_head; visits = 0; mtotal = keys[0] - ccount
-    do while cur_id <> 4294967295
-      visits = visits + 1
-      if visits > mtotal + 1 then return fail_native('invalid','Cyclic metadata chain in native contract',used_bytes,used_work)
-      midx = pool_find(keys,pool * 1000001 + cur_id,ccount + 1,keys[0])
-      if midx = 0 then return fail_native('invalid','Missing metadata record in native contract',used_bytes,used_work)
-      mkind = kinds[midx]; mst = starts[midx]; mlen = lengths[midx]
-      if reserve_budget(mlen,work_budget,used_work) = 0 then return fail_native('limit','Native declaration metadata budget',used_bytes,used_work)
-      cur_id = <at..u32>(mst + 4) meta_sec
-      if mkind = 7 & mlen >= 36 then do
-        sym = ''
-        if pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 16) meta_sec,sym) = 0 then return fail_native('invalid','Invalid callable string in native contract',used_bytes,used_work)
-        if sym == callable_name & (<at..u32>(mst + 28) meta_sec) = stub_proc then do
-          if m_found > 0 then return fail_native('invalid','Ambiguous native declaration',used_bytes,used_work)
-          m_found = 1
-          if pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 20) meta_sec,m_flags) = 0 |,
-             pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 24) meta_sec,m_res) = 0 |,
-             pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 32) meta_sec,m_args) = 0 then do
-            return fail_native('invalid','Invalid callable metadata fields in native contract',used_bytes,used_work)
+      m_found = 0; m_prov = ''; m_kind = '0'; m_owner = ''; m_res = ''; m_args = ''; m_flags = ''; m_task = '0'
+      cur_id = cat.modulemetahead(m); visits = 0
+      do while cur_id <> 4294967295
+        visits = visits + 1
+        if visits > mtotal + 1 then return fail_native('invalid','Cyclic metadata chain in native contract',used_bytes,used_work)
+        midx = cat.metarecord(pool,cur_id)
+        if midx = 0 then return fail_native('invalid','Missing metadata record in native contract',used_bytes,used_work)
+        mkind = cat.rowkind(midx); mlen = cat.rowlength(midx)
+        if reserve_budget(mlen,work_budget,used_work) = 0 then return fail_native('limit','Native declaration metadata budget',used_bytes,used_work)
+        cur_id = cat.metanext(midx)
+        if mkind = 7 & mlen >= 36 then do
+          sym = cat.poolstring(pool,cat.metau32(midx,16),ok1)
+          if \ok1 then return fail_native('invalid','Invalid callable string in native contract',used_bytes,used_work)
+          if sym == callable_name & cat.metau32(midx,28) = stub_proc then do
+            if m_found > 0 then return fail_native('invalid','Ambiguous native declaration',used_bytes,used_work)
+            m_found = 1
+            m_flags = cat.poolstring(pool,cat.metau32(midx,20),ok1)
+            m_res = cat.poolstring(pool,cat.metau32(midx,24),ok2)
+            m_args = cat.poolstring(pool,cat.metau32(midx,32),ok3)
+            if \ok1 | \ok2 | \ok3 then return fail_native('invalid','Invalid callable metadata fields in native contract',used_bytes,used_work)
           end
         end
-      end
-      else if mkind = 20 & mlen >= 28 then do
-        sym = ''; pval = ''
-        if pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 16) meta_sec,sym) = 0 |,
-           pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 20) meta_sec,pval) = 0 then do
-          return fail_native('invalid','Invalid provider record in native contract',used_bytes,used_work)
+        else if mkind = 20 & mlen >= 28 then do
+          sym = cat.poolstring(pool,cat.metau32(midx,16),ok1)
+          pval = cat.poolstring(pool,cat.metau32(midx,20),ok2)
+          if \ok1 | \ok2 then return fail_native('invalid','Invalid provider record in native contract',used_bytes,used_work)
+          if sym == callable_name then m_prov = pval
         end
-        if sym == callable_name then m_prov = pval
-      end
-      else if mkind = 15 & mlen >= 36 then do
-        mown = ''; mrole = ''; mmem = ''
-        if pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 16) meta_sec,mown) = 0 |,
-           pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 20) meta_sec,mrole) = 0 |,
-           pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 24) meta_sec,mmem) = 0 then do
-          return fail_native('invalid','Invalid member record in native contract',used_bytes,used_work)
+        else if mkind = 15 & mlen >= 36 then do
+          mown = cat.poolstring(pool,cat.metau32(midx,16),ok1)
+          mrole = cat.poolstring(pool,cat.metau32(midx,20),ok2)
+          mmem = cat.poolstring(pool,cat.metau32(midx,24),ok3)
+          if \ok1 | \ok2 | \ok3 then return fail_native('invalid','Invalid member record in native contract',used_bytes,used_work)
+          expected_call = ''
+          if mrole == 'factory' then do
+            if mmem == '*' then expected_call = mown || '.§factory'
+            else expected_call = mown || '.§factory.' || mmem
+            if expected_call == callable_name then do; m_owner = mown; m_kind = '2'; end
+          end
+          else if mrole == 'method' | mrole == 'method final' then do
+            expected_call = mown || '.' || mmem
+            if expected_call == callable_name then do; m_owner = mown; m_kind = '1'; end
+          end
         end
-        expected_call = ''
-        if mrole == 'factory' then do
-          if mmem == '*' then expected_call = mown || '.§factory'
-          else expected_call = mown || '.§factory.' || mmem
-          if expected_call == callable_name then do; m_owner = mown; m_kind = '2'; end
-        end
-        else if mrole == 'method' | mrole == 'method final' then do
-          expected_call = mown || '.' || mmem
-          if expected_call == callable_name then do; m_owner = mown; m_kind = '1'; end
+        else if mkind = 19 & mlen >= 28 then do
+          sym = cat.poolstring(pool,cat.metau32(midx,16),ok1)
+          if \ok1 then return fail_native('invalid','Invalid task target in native contract',used_bytes,used_work)
+          if sym == callable_name then m_task = '1'
         end
       end
-      else if mkind = 19 & mlen >= 28 then do
-        sym = ''
-        if pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 16) meta_sec,sym) = 0 then return fail_native('invalid','Invalid task target in native contract',used_bytes,used_work)
-        if sym == callable_name then m_task = '1'
-      end
-    end
 
-    if m_found > 0 & m_prov \== '' & m_prov == mod_name then do
-      if found_total > 0 then return fail_native('invalid','Ambiguous native declaration across modules',used_bytes,used_work)
-      found_total = 1
-      sel_prov = m_prov; sel_name = callable_name; sel_kind = m_kind; sel_owner = m_owner
-      sel_res = m_res; sel_args = m_args; sel_flags = m_flags; sel_task = m_task
+      if m_found > 0 & m_prov \== '' & m_prov == mod_name then do
+        if found_total > 0 then return fail_native('invalid','Ambiguous native declaration across modules',used_bytes,used_work)
+        found_total = 1
+        sel_prov = m_prov; sel_name = callable_name; sel_kind = m_kind; sel_owner = m_owner
+        sel_res = m_res; sel_args = m_args; sel_flags = m_flags; sel_task = m_task
+      end
     end
   end
 

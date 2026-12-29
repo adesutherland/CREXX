@@ -1,0 +1,3 @@
+##MACRO INCLUDED name
+  .gen say "included" &name
+##MEND

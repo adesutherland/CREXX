@@ -1,0 +1,63 @@
+/* Build the flat, source-only crexx-lotto package. Never overwrite an
+ * existing output or publish a package from this local preparation tool. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import build_crexx
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 1 then do
+    call qa_common..write_stderr 'Usage: package_rxpip.crexx OUTPUT.rxpkg'
+    return 2
+  end
+  if argv[1] == '-h' | argv[1] == '--help' then do
+    say 'Usage: package_rxpip.crexx OUTPUT.rxpkg'
+    return 0
+  end
+  target = qa_common..norm_path(rxfs..abspath(argv[1]))
+  parent = qa_common..dir_name(target)
+  if rxfs..pathkind(target) <> 0 | rxfs..isdir(parent) <> 1 then do
+    call qa_common..write_stderr 'Expected a new package path in an existing directory, got ' || target
+    return 1
+  end
+  root = qa_common..join_path(getenv('CREXX_REPO_ROOT'), 'examples/franz-lotto')
+  names = .string[]; contents = .string[]
+  names[1] = 'lotto.crexx'; names[2] = 'lotto_logic.crexx'; names[3] = 'lotto_tests.crexx'
+  names[4] = 'lotto-README.md'; names[5] = 'lotto-LICENSE.txt'
+  i = .int; source = ''; text = ''
+  do i = 1 to names[0]
+    source = root || '/crexx/' || names[i]
+    if i = 4 then source = root || '/rxpip/' || names[i]
+    if i = 5 then source = root || '/LICENSE.txt'
+    if rxfs..isfile(source) <> 1 then do
+      call qa_common..write_stderr 'Missing package input ' || source
+      return 1
+    end
+    text = readbinary(source) as .string
+    /* Only the licence comment changes for the flat archive. */
+    if i <= 3 then text = changestr('see ../LICENSE.txt', text, 'see lotto-LICENSE.txt')
+    contents[i] = text
+  end
+  /* Publish locally with a no-replace move, including if another invocation
+   * creates the requested destination during compression. */
+  stage = parent || '/lotto-' || random(10000, 99999)
+  if rxfs..mkdir(stage) <> 0 then return 1
+  package = stage || '/lotto.rxpkg'
+  err = ''
+  status = build_crexx..write_rxpkg(package, names, contents, err)
+  if status = 0 then do
+    status = rxfs..move(package, target)
+    if status <> 0 then err = 'Cannot create ' || target
+  end
+  if qa_common..remove_tree_verified(parent, stage) <> 0 then do
+    call qa_common..write_stderr 'Cannot clean up ' || stage
+    return 1
+  end
+  if status <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  say 'Created ' || target
+  return 0

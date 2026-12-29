@@ -34,7 +34,7 @@ endfunction()
 # directly in DEPENDS *also* makes every relink invalidate all its products.
 # For bytecode producers depend on the tool's semantic inputs instead. Keep
 # the target dependency as well, including for commands launched by a script.
-set(_crexx_build_tools rxc rxc-boot rxc-b rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxtvm
+set(_crexx_build_tools rxc rxc-boot rxc-b rxc-g rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxtvm
     rxvme rxbvme rxforge crexx-contract rxlang rxpp)
 set(_crexx_stamp_dir "${CMAKE_BINARY_DIR}/tool-inputs/$<CONFIG>")
 
@@ -52,6 +52,8 @@ function(crexx_resolve_producer result tool)
     # The installed seed has the same explicit compiler as a local seed.
     if(CREXX_BOOTSTRAP_PRODUCERS AND tool MATCHES "^rxc(-b)?$")
         set(tool rxc-boot)
+    elseif((CREXX_RXBIN_HOST OR CREXX_DISTRIBUTION_B) AND tool STREQUAL "rxc")
+        set(tool rxc-b)
     endif()
     # Component producers load plugins from their own instrumented build.
     # A normal host cannot start ASan during dlopen, and its Forge would
@@ -109,26 +111,57 @@ function(crexx_ensure_qa_bootstrap_launcher out_var)
 endfunction()
 
 function(crexx_add_tool_command)
+    if(CREXX_DISTRIBUTION_ROOT AND CREXX_USE_PORTABLE_TOOLS)
+        # A packaged image has already been copied into its owner's output
+        # directory. Omit that producer so Ninja cannot rebuild it locally.
+        cmake_parse_arguments(PARSE_ARGV 0 pkg "VERBATIM;COMMAND_EXPAND_LISTS;USES_TERMINAL"
+            "WORKING_DIRECTORY;COMMENT;JOB_POOL;DEPFILE" "OUTPUT;BYPRODUCTS;DEPENDS;COMMAND")
+        list(GET pkg_OUTPUT 0 first)
+        get_filename_component(first "${first}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+        file(RELATIVE_PATH relative "${CMAKE_BINARY_DIR}" "${first}")
+        if(relative IN_LIST CREXX_DISTRIBUTION_IMAGES)
+            return()
+        endif()
+    endif()
     set(_args)
     set(_deps FALSE)
     set(_command FALSE)
     math(EXPR _last "${ARGC} - 1")
     foreach(_i RANGE 0 ${_last})
         set(_arg "${ARGV${_i}}")
+        if(CREXX_LEVEL_PACKAGE AND _arg STREQUAL "-DLEVEL_L=$<TARGET_FILE:rxlang>")
+            list(APPEND _args "-DLEVEL_L_VM=$<TARGET_FILE:rxbvm>" "-DLEVEL_L_BYTECODE=$<TARGET_FILE:rxlang>")
+            continue()
+        endif()
+        if((CREXX_RXBIN_HOST OR CREXX_LEVEL_PACKAGE) AND _command AND _arg MATCHES "^[$]<TARGET_FILE:([^>]+)>$")
+            crexx_resolve_producer(_tool "${CMAKE_MATCH_1}")
+            if(DEFINED _rxbin_${_tool})
+                list(APPEND _args "$<TARGET_FILE:crexx-host-rxbvm>" --no-autoload
+                    "${_rxbin_${_tool}}" "$<TARGET_FILE:crexx-host-fs>" -a)
+                set(_command FALSE)
+                continue()
+            endif()
+        endif()
         if(_command OR _deps)
             if(_arg IN_LIST _crexx_build_tools OR _arg IN_LIST CREXX_BOOTSTRAP_TOOLS OR _arg STREQUAL "rxvm_jit_orc" OR _arg STREQUAL "fs")
                 crexx_resolve_producer(_arg "${_arg}")
             endif()
         endif()
         set(_command FALSE)
-        if(_arg STREQUAL "COMMAND")
+        # Exit modules invoke the compiler after cmake -E env RXCP_DISABLE_EXIT=1.
+        if(_arg STREQUAL "COMMAND" OR (CREXX_RXBIN_HOST AND _arg STREQUAL "RXCP_DISABLE_EXIT=1"))
             set(_command TRUE)
         endif()
         if(_arg STREQUAL "DEPENDS")
             set(_deps TRUE)
         elseif(_arg MATCHES "^(COMMAND|OUTPUT|BYPRODUCTS|COMMENT|VERBATIM|WORKING_DIRECTORY|JOB_POOL|DEPFILE|COMMAND_EXPAND_LISTS|USES_TERMINAL)$")
             set(_deps FALSE)
-        elseif(_deps AND _arg IN_LIST _crexx_build_tools AND TARGET crexx_build_identity)
+        elseif(_deps AND _arg IN_LIST _crexx_build_tools AND TARGET crexx_build_identity AND NOT CREXX_LEVEL_PACKAGE)
+            if(DEFINED _rxbin_${_arg})
+                list(APPEND _args ${_rxbin_target_${_arg}} "${_rxbin_${_arg}}"
+                    crexx-host-rxbvm crexx-host-fs)
+                continue()
+            endif()
             list(APPEND _args "crexx-ready-${_arg}" "${_crexx_stamp_dir}/${_arg}.stamp")
             continue()
         endif()

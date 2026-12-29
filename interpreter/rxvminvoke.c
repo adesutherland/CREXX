@@ -52,7 +52,7 @@ const rxvm_invoke_binding rxvm_invoke_bindings[] = {
 
 typedef enum scalar_kind {
     INV_ABSENT, INV_INT, INV_BOOLEAN, INV_FLOAT, INV_DECIMAL,
-    INV_STRING, INV_BINARY, INV_NOMINAL, INV_VOID
+    INV_STRING, INV_BINARY, INV_NOMINAL, INV_ARRAY, INV_VOID
 } scalar_kind;
 typedef enum invocation_state {
     INV_SEALED, INV_RUNNING, INV_COMPLETE, INV_FAILED, INV_DISCARDED
@@ -78,6 +78,10 @@ typedef struct invoke_scalar {
 typedef struct invoke_target {
     proc_runtime *procedure;
     rx_contract_callable contract;
+    char *owner;
+    char *owner_wire;
+    char *descriptor;
+    unsigned char is_interface_method;
 } invoke_target;
 typedef struct invoke_catalogue {
     invoke_resource base;
@@ -93,6 +97,7 @@ typedef struct invoke_binding {
 struct rxvm_invocation {
     invoke_resource base;
     invoke_binding *binding;
+    proc_runtime *procedure;
     invocation_state state;
     size_t extent, count, completion_budget;
     int64_t origin_module, origin_address;
@@ -104,7 +109,7 @@ struct rxvm_invocation {
 };
 static INV_LOCAL invoke_session *current;
 static const char *const scalar_names[] = {
-    "absent", "int", "boolean", "float", "decimal", "string", "binary", "nominal", "void"
+    "absent", "int", "boolean", "float", "decimal", "string", "binary", "nominal", "array", "void"
 };
 static const char *const state_names[] = {"sealed", "running", "complete", "failed", "discarded"};
 
@@ -175,7 +180,12 @@ static void release_resource(invoke_resource *owner) {
     }
     case INV_CATALOGUE: {
         invoke_catalogue *catalogue = (invoke_catalogue *)owner;
-        for (i = 0; i < catalogue->count; ++i) rx_contract_callable_free(&catalogue->targets[i].contract);
+        for (i = 0; i < catalogue->count; ++i) {
+            rx_contract_callable_free(&catalogue->targets[i].contract);
+            free(catalogue->targets[i].owner);
+            free(catalogue->targets[i].owner_wire);
+            free(catalogue->targets[i].descriptor);
+        }
         free(catalogue->targets); break;
     }
     case INV_BINDING:
@@ -215,6 +225,81 @@ static char *exact_text(value *v) {
     if (result) { memcpy(result, text, length); result[length] = 0; }
     return result;
 }
+static char *wire_to_runtime_name(const char *wire) {
+    const char *source;
+    char *name, *dest;
+    if (!wire || wire[0] != '.' || !wire[1]) return NULL;
+    name = malloc(strlen(wire) + 1);
+    if (!name) return NULL;
+    dest = name; source = wire + 1;
+    while (*source) {
+        *dest++ = *source++;
+        if (source[-1] == '.' && *source == '.') ++source;
+    }
+    *dest = 0;
+    return name;
+}
+static char *runtime_to_wire_name(const char *runtime, size_t len) {
+    size_t i, dots = 0;
+    char *wire, *dest;
+    if (!runtime || !len) return NULL;
+    for (i = 0; i < len; ++i) if (runtime[i] == '.') ++dots;
+    wire = malloc(1 + len + dots + 1);
+    if (!wire) return NULL;
+    dest = wire; *dest++ = '.';
+    for (i = 0; i < len; ++i) {
+        *dest++ = runtime[i];
+        if (runtime[i] == '.') *dest++ = '.';
+    }
+    *dest = 0;
+    return wire;
+}
+static char *normalize_owner_name(const char *owner) {
+    char *copy;
+    if (!owner || !*owner) return NULL;
+    if (owner[0] == '.') return wire_to_runtime_name(owner);
+    copy = malloc(strlen(owner) + 1);
+    if (copy) strcpy(copy, owner);
+    return copy;
+}
+static char *format_contract_type(const rx_contract_type *t) {
+    size_t i, total;
+    char *buf, *p;
+    if (!t || !t->name) return NULL;
+    if (!t->dimensions && !t->referent) {
+        buf = malloc(strlen(t->name) + 1);
+        if (buf) strcpy(buf, t->name);
+        return buf;
+    }
+    if (t->referent) return NULL;
+    total = strlen(t->name) + 3;
+    for (i = 0; i < t->dimensions; ++i) {
+        total += (t->ranges[i].lower ? strlen(t->ranges[i].lower) + 4 : 0) +
+                 (t->ranges[i].upper ? strlen(t->ranges[i].upper) : 1) + 2;
+    }
+    buf = malloc(total);
+    if (!buf) return NULL;
+    p = buf;
+    memcpy(p, t->name, strlen(t->name)); p += strlen(t->name);
+    *p++ = '[';
+    for (i = 0; i < t->dimensions; ++i) {
+        if (i) *p++ = ',';
+        if (t->ranges[i].lower) {
+            size_t ln = strlen(t->ranges[i].lower);
+            memcpy(p, t->ranges[i].lower, ln); p += ln;
+            memcpy(p, " to ", 4); p += 4;
+            if (t->ranges[i].upper) {
+                size_t un = strlen(t->ranges[i].upper);
+                memcpy(p, t->ranges[i].upper, un); p += un;
+            } else *p++ = '*';
+        } else if (t->ranges[i].upper) {
+            size_t un = strlen(t->ranges[i].upper);
+            memcpy(p, t->ranges[i].upper, un); p += un;
+        } else *p++ = '*';
+    }
+    *p++ = ']'; *p = 0;
+    return buf;
+}
 static int same_type(const rx_contract_type *a, const rx_contract_type *b) {
     size_t i;
     if (!a->name || !b->name || strcmp(a->name, b->name) || a->dimensions != b->dimensions || !!a->referent != !!b->referent) return 0;
@@ -240,7 +325,11 @@ static int same_contract(const rx_contract_callable *a, const rx_contract_callab
     return 1;
 }
 static scalar_kind type_kind(const rx_contract_type *type) {
-    if (!type || !type->name || type->referent || type->dimensions) return INV_ABSENT;
+    if (!type || !type->name || type->referent) return INV_ABSENT;
+    if (type->dimensions) {
+        if (!strcmp(type->name, ".void") || !strcmp(type->name, ".unknown")) return INV_ABSENT;
+        return INV_ARRAY;
+    }
     if (!strcmp(type->name,".int")) return INV_INT;
     if (!strcmp(type->name,".boolean")) return INV_BOOLEAN;
     if (!strcmp(type->name,".float")) return INV_FLOAT;
@@ -248,25 +337,96 @@ static scalar_kind type_kind(const rx_contract_type *type) {
     if (!strcmp(type->name,".string")) return INV_STRING;
     if (!strcmp(type->name,".binary")) return INV_BINARY;
     if (!strcmp(type->name,".void")) return INV_VOID;
-    if (!strcmp(type->name,".object") || !strcmp(type->name,".unknown")) return INV_ABSENT;
+    if (!strcmp(type->name,".unknown")) return INV_ABSENT;
     return INV_NOMINAL;
 }
 static int object_matches(value *v, const char *type) {
-    const char *source;
-    char *name, *dest;
+    char *name;
+    size_t len;
     int result;
+    rxvm_context *ctx;
     if (!v || !v->object_type || (v->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED) ||
         !type || type[0] != '.') return 0;
-    name = malloc(strlen(type) + 1);
+    if (!strcmp(type, ".object")) return 1;
+    name = wire_to_runtime_name(type);
     if (!name) return 0;
-    dest = name; source = type + 1;
-    while (*source) {
-        *dest++ = *source++;
-        if (source[-1] == '.' && *source == '.') ++source;
+    len = strlen(name);
+    ctx = current ? current->context : rxvm_active_context_current();
+    result = (v->object_type->name_length == len && !memcmp(v->object_type->name, name, len)) ||
+             (ctx && rxvm_link_index_class_implements(ctx, 0,
+                      v->object_type->name, v->object_type->name_length, name, len));
+    free(name);
+    return result;
+}
+static int array_type_compatible(const rx_contract_type *actual, const rx_contract_type *formal) {
+    size_t i;
+    char *act_name, *frm_name;
+    int ok;
+    rxvm_context *ctx;
+    if (!actual || !formal || actual->referent || formal->referent ||
+        !actual->dimensions || actual->dimensions != formal->dimensions) return 0;
+    for (i = 0; i < actual->dimensions; ++i) {
+        if (!!actual->ranges[i].lower != !!formal->ranges[i].lower) return 0;
+        if (actual->ranges[i].lower && strcmp(actual->ranges[i].lower, formal->ranges[i].lower)) return 0;
+        if (formal->ranges[i].upper &&
+            (!actual->ranges[i].upper || strcmp(actual->ranges[i].upper, formal->ranges[i].upper))) return 0;
     }
-    *dest = 0;
-    result = v->object_type->name_length == (size_t)(dest - name) && !memcmp(v->object_type->name,name,(size_t)(dest-name));
-    free(name); return result;
+    if (!strcmp(actual->name, formal->name)) return 1;
+    if (!strcmp(formal->name, ".object")) {
+        rx_contract_type elem = { actual->name, NULL, NULL, 0 };
+        return type_kind(&elem) == INV_NOMINAL;
+    }
+    act_name = wire_to_runtime_name(actual->name);
+    frm_name = wire_to_runtime_name(formal->name);
+    ctx = current ? current->context : rxvm_active_context_current();
+    ok = act_name && frm_name && ctx &&
+         rxvm_link_index_class_implements(ctx, 0,
+                 act_name, strlen(act_name), frm_name, strlen(frm_name));
+    free(act_name); free(frm_name);
+    return ok;
+}
+static int dimension_max_elements(const rx_contract_range *range, size_t *max_out) {
+    long long low = 1, high;
+    char *end = NULL;
+    if (!range || !range->upper) { *max_out = SIZE_MAX; return 1; }
+    if (range->lower) {
+        low = strtoll(range->lower, &end, 10);
+        if (!end || *end) return 0;
+    }
+    high = strtoll(range->upper, &end, 10);
+    if (!end || *end || high < low) return 0;
+    if ((unsigned long long)(high - low) >= (unsigned long long)SIZE_MAX) return 0;
+    *max_out = (size_t)(high - low + 1);
+    return 1;
+}
+static int array_value_matches(value *v, const rx_contract_type *type, unsigned depth) {
+    size_t i, cap = SIZE_MAX;
+    rx_contract_type sub;
+    scalar_kind ek;
+    if (!v || depth > 128 || v->reference_payload || !type || !type->dimensions) return 0;
+    if (!dimension_max_elements(&type->ranges[0], &cap) || v->num_attributes > cap) return 0;
+    sub.name = type->name;
+    sub.referent = NULL;
+    sub.dimensions = type->dimensions - 1;
+    sub.ranges = sub.dimensions ? type->ranges + 1 : NULL;
+    ek = type_kind(&sub);
+    if (ek == INV_ABSENT || ek == INV_VOID) return 0;
+    for (i = 0; i < v->num_attributes; ++i) {
+        value *el = v->attributes[i];
+        if (!el || el->reference_payload) return 0;
+        if (ek == INV_ARRAY) {
+            if (!array_value_matches(el, &sub, depth + 1)) return 0;
+        } else if (ek == INV_BOOLEAN) {
+            if (el->int_value != 0 && el->int_value != 1) return 0;
+        } else if (ek == INV_BINARY) {
+            if (rxvm_value_native_ops(el)) return 0;
+        } else if (ek == INV_NOMINAL) {
+            /* Unassigned array slots hold uninitialized objects; populated slots must match sub.name. */
+            if (el->object_type && !(el->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED) &&
+                !object_matches(el, sub.name)) return 0;
+        }
+    }
+    return 1;
 }
 /* Bound the deep copy and reject reference-valued descendants before copying.
  * Native nominal payload identity remains with its registered copy owner. */
@@ -283,19 +443,158 @@ static int value_cost(value *v, size_t *remaining, unsigned depth) {
     for (i = 0; i < v->num_attributes; ++i) if (!value_cost(v->attributes[i],remaining,depth+1)) return 0;
     return 1;
 }
-static int contract_admitted(const rx_contract_callable *contract) {
+static int contract_admitted_kind(const rx_contract_callable *contract, rx_contract_callable_kind expected_kind) {
     size_t i;
-    if (contract->kind != RX_CONTRACT_PROCEDURE || contract->task || type_kind(&contract->result) == INV_ABSENT) return 0;
+    if (contract->kind != expected_kind || contract->task || type_kind(&contract->result) == INV_ABSENT) return 0;
+    if (expected_kind == RX_CONTRACT_FACTORY && type_kind(&contract->result) != INV_NOMINAL) return 0;
     for (i = 0; i < contract->arg_count; ++i) {
         const rx_contract_arg *arg = &contract->args[i];
-        rx_contract_type scalar = arg->type;
+        rx_contract_type item = arg->type;
         if (arg->vararg) {
             if (i + 1 != contract->arg_count || arg->type.dimensions) return 0;
-            scalar.dimensions = 0; scalar.ranges = NULL;
+            item.dimensions = 0; item.ranges = NULL;
         }
-        if (type_kind(&scalar) == INV_ABSENT || type_kind(&scalar) == INV_VOID) return 0;
+        if (type_kind(&item) == INV_ABSENT || type_kind(&item) == INV_VOID) return 0;
     }
     return 1;
+}
+static int populate_catalogue_entry(invoke_target *target, rxinteger raw_kind,
+                                    const char *raw_owner, const char *name,
+                                    const char *result, const char *args,
+                                    const char *provider, int allow_members) {
+    module *mod = NULL;
+    meta_func_constant *meta;
+    rx_contract_callable actual = {0};
+    rx_contract_error error;
+    rx_contract_callable_kind ckind;
+    const char *actual_name = NULL, *actual_result = NULL, *actual_args = NULL;
+    char *full_name = NULL;
+    static const char factory_prefix[] = "\xc2\xa7" "factory";
+    size_t owner_len, prefix_len = sizeof(factory_prefix) - 1u;
+    int owner_kind, accepted = 0;
+
+    if (!name || !result || !args || !provider || !strncmp(name, "rxinvoke.", 9)) return 0;
+    if (!allow_members && (raw_kind != 0 || (raw_owner && *raw_owner))) return 0;
+    if (raw_kind < 0 || raw_kind > 2) return 0;
+    ckind = (rx_contract_callable_kind)raw_kind;
+
+    if (ckind == RX_CONTRACT_PROCEDURE) {
+        if (raw_owner && *raw_owner) return 0;
+        if (rx_contract_parse_callable(RX_CONTRACT_PROCEDURE, name, result, args, 0, &target->contract, &error)) {
+            target->procedure = rxvm_link_index_resolve_procedure(current->context, NULL, name, strlen(name));
+            meta = target->procedure ? rxvm_link_index_find_function(current->context, NULL, target->procedure, &mod) : NULL;
+            if (meta && target->procedure->start != SIZE_MAX &&
+                rxvm_invoke_provider_matches(mod, name, provider) && !rxvm_invoke_is_task(mod, name)) {
+                actual_name = rxvm_invoke_metadata_string(mod, meta->symbol);
+                actual_result = rxvm_invoke_metadata_string(mod, meta->type);
+                actual_args = rxvm_invoke_metadata_string(mod, meta->args);
+                if (actual_name && !strcmp(name, actual_name) && actual_result && actual_args &&
+                    rx_contract_parse_callable(RX_CONTRACT_PROCEDURE, name, actual_result, actual_args, 0, &actual, &error)) {
+                    accepted = same_contract(&target->contract, &actual) &&
+                               contract_admitted_kind(&actual, RX_CONTRACT_PROCEDURE);
+                }
+            }
+        }
+        rx_contract_callable_free(&actual);
+        return accepted;
+    }
+
+    target->owner = normalize_owner_name(raw_owner);
+    if (!target->owner) return 0;
+    owner_len = strlen(target->owner);
+    target->owner_wire = runtime_to_wire_name(target->owner, owner_len);
+    if (!target->owner_wire) return 0;
+    owner_kind = rxvm_invoke_owner_kind(current->context, target->owner);
+    if (!owner_kind) return 0;
+
+    if (ckind == RX_CONTRACT_FACTORY) {
+        if (owner_kind != 1) return 0;
+        if (!strncmp(name, target->owner, owner_len) && name[owner_len] == '.') {
+            full_name = malloc(strlen(name) + 1);
+            if (full_name) strcpy(full_name, name);
+        } else if (!strcmp(name, "*")) {
+            size_t flen = owner_len + 1 + prefix_len + 1;
+            full_name = malloc(flen);
+            if (full_name) snprintf(full_name, flen, "%s.%s", target->owner, factory_prefix);
+        } else {
+            size_t flen = owner_len + 1 + prefix_len + 1 + strlen(name) + 1;
+            full_name = malloc(flen);
+            if (full_name) snprintf(full_name, flen, "%s.%s.%s", target->owner, factory_prefix, name);
+        }
+        if (!full_name) return 0;
+        if (rx_contract_parse_callable(RX_CONTRACT_FACTORY, full_name, result, args, 0, &target->contract, &error)) {
+            target->procedure = rxvm_link_index_resolve_procedure(current->context, NULL, full_name, strlen(full_name));
+            meta = target->procedure ? rxvm_link_index_find_function(current->context, NULL, target->procedure, &mod) : NULL;
+            if (meta && target->procedure->start != SIZE_MAX &&
+                rxvm_invoke_member_provider_matches(mod, full_name, 2, target->owner, provider) &&
+                !rxvm_invoke_is_task(mod, full_name)) {
+                actual_name = rxvm_invoke_metadata_string(mod, meta->symbol);
+                actual_result = rxvm_invoke_metadata_string(mod, meta->type);
+                actual_args = rxvm_invoke_metadata_string(mod, meta->args);
+                if (actual_name && !strcmp(full_name, actual_name) && actual_result && actual_args &&
+                    rx_contract_parse_callable(RX_CONTRACT_FACTORY, full_name, actual_result, actual_args, 0, &actual, &error)) {
+                    accepted = same_contract(&target->contract, &actual) &&
+                               contract_admitted_kind(&actual, RX_CONTRACT_FACTORY);
+                }
+            }
+        }
+        free(full_name);
+        rx_contract_callable_free(&actual);
+        return accepted;
+    }
+
+    /* RX_CONTRACT_METHOD */
+    if (!strncmp(name, target->owner, owner_len) && name[owner_len] == '.') {
+        full_name = malloc(strlen(name) + 1);
+        if (full_name) strcpy(full_name, name);
+    } else {
+        size_t flen = owner_len + 1 + strlen(name) + 1;
+        full_name = malloc(flen);
+        if (full_name) snprintf(full_name, flen, "%s.%s", target->owner, name);
+    }
+    if (!full_name) return 0;
+    if (owner_kind == 2 && !*provider) {
+        const char *member_part = full_name + owner_len + 1;
+        if (!*member_part || strchr(member_part, '.') || !strncmp(member_part, factory_prefix, prefix_len)) {
+            free(full_name); return 0;
+        }
+        if (rxvm_invoke_find_interface_method(current->context, target->owner, member_part,
+                                              &actual_result, &actual_args) &&
+            rx_contract_parse_callable(RX_CONTRACT_METHOD, member_part, result, args, 0, &target->contract, &error) &&
+            rx_contract_parse_callable(RX_CONTRACT_METHOD, member_part, actual_result, actual_args, 0, &actual, &error) &&
+            same_contract(&target->contract, &actual) &&
+            contract_admitted_kind(&actual, RX_CONTRACT_METHOD)) {
+            size_t dlen = 7 + strlen(member_part) + 1 + strlen(actual_result) + 1 + strlen(actual_args) + 1;
+            target->descriptor = malloc(dlen);
+            if (target->descriptor) {
+                snprintf(target->descriptor, dlen, "rxsig1|%s|%s|%s", member_part, actual_result, actual_args);
+                target->is_interface_method = 1;
+                accepted = 1;
+            }
+        }
+        free(full_name);
+        rx_contract_callable_free(&actual);
+        return accepted;
+    }
+    if (rx_contract_parse_callable(RX_CONTRACT_METHOD, full_name, result, args, 0, &target->contract, &error)) {
+        target->procedure = rxvm_link_index_resolve_procedure(current->context, NULL, full_name, strlen(full_name));
+        meta = target->procedure ? rxvm_link_index_find_function(current->context, NULL, target->procedure, &mod) : NULL;
+        if (meta && target->procedure->start != SIZE_MAX &&
+            rxvm_invoke_member_provider_matches(mod, full_name, 1, target->owner, provider) &&
+            !rxvm_invoke_is_task(mod, full_name)) {
+            actual_name = rxvm_invoke_metadata_string(mod, meta->symbol);
+            actual_result = rxvm_invoke_metadata_string(mod, meta->type);
+            actual_args = rxvm_invoke_metadata_string(mod, meta->args);
+            if (actual_name && !strcmp(full_name, actual_name) && actual_result && actual_args &&
+                rx_contract_parse_callable(RX_CONTRACT_METHOD, full_name, actual_result, actual_args, 0, &actual, &error)) {
+                accepted = same_contract(&target->contract, &actual) &&
+                           contract_admitted_kind(&actual, RX_CONTRACT_METHOD);
+            }
+        }
+    }
+    free(full_name);
+    rx_contract_callable_free(&actual);
+    return accepted;
 }
 PROCEDURE(make_catalogue) {
     invoke_catalogue *catalogue;
@@ -319,25 +618,40 @@ PROCEDURE(make_catalogue) {
     for (i=0; i<count; ++i) {
         char *name=exact_text(names->attributes[i]), *result=exact_text(results->attributes[i]);
         char *args=exact_text(arguments->attributes[i]), *provider=exact_text(providers->attributes[i]);
-        module *mod=NULL;
-        meta_func_constant *meta;
-        rx_contract_callable actual={0};
-        rx_contract_error error;
-        const char *actual_name=NULL, *actual_result=NULL, *actual_args=NULL;
-        invoke_target *target=&catalogue->targets[i];
-        int accepted=0;
-        if (name && result && args && provider && strncmp(name,"rxinvoke.",9) &&
-            rx_contract_parse_callable(RX_CONTRACT_PROCEDURE,name,result,args,0,&target->contract,&error)) {
-            target->procedure=rxvm_link_index_resolve_procedure(current->context,NULL,name,strlen(name));
-            meta=target->procedure ? rxvm_link_index_find_function(current->context,NULL,target->procedure,&mod) : NULL;
-            if (meta && target->procedure->start != SIZE_MAX && rxvm_invoke_provider_matches(mod,name,provider) && !rxvm_invoke_is_task(mod,name)) {
-                actual_name=rxvm_invoke_metadata_string(mod,meta->symbol);
-                actual_result=rxvm_invoke_metadata_string(mod,meta->type); actual_args=rxvm_invoke_metadata_string(mod,meta->args);
-                if (actual_name && !strcmp(name,actual_name) && actual_result && actual_args && rx_contract_parse_callable(RX_CONTRACT_PROCEDURE,name,actual_result,actual_args,0,&actual,&error))
-                    accepted=same_contract(&target->contract,&actual) && contract_admitted(&actual);
-            }
-        }
-        rx_contract_callable_free(&actual); free(name); free(result); free(args); free(provider);
+        int accepted = populate_catalogue_entry(&catalogue->targets[i], 0, NULL, name, result, args, provider, 0);
+        free(name); free(result); free(args); free(provider);
+        if (!accepted) { release_resource(&catalogue->base); RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Unavailable or conflicting retained invocation target") }
+    }
+    if (publish(RETURN,&catalogue->base,"rxinvoke.catalogue")) { RETURNSIGNAL(SIGNAL_FAILURE,"Cannot publish invocation catalogue") }
+    RESETSIGNAL
+}
+PROCEDURE(make_member_catalogue) {
+    invoke_catalogue *catalogue;
+    size_t i, count;
+    value *names, *kinds, *owners, *results, *arguments, *providers;
+    if (NUM_ARGS != 6 || !_arg || !current) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Member invocation catalogue requires six vectors") }
+    names=ARG0; kinds=ARG1; owners=ARG2; results=ARG3; arguments=ARG4; providers=ARG5;
+    if (!names || !kinds || !owners || !results || !arguments || !providers ||
+        names->num_attributes != kinds->num_attributes || names->num_attributes != owners->num_attributes ||
+        names->num_attributes != results->num_attributes || names->num_attributes != arguments->num_attributes ||
+        names->num_attributes != providers->num_attributes) {
+        RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation catalogue vectors differ")
+    }
+    count = names->num_attributes;
+    if (count > SIZE_MAX / sizeof(invoke_target)) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation catalogue too large") }
+    catalogue = calloc(1,sizeof(*catalogue));
+    if (!catalogue) { RETURNSIGNAL(SIGNAL_FAILURE,"Cannot allocate invocation catalogue") }
+    initialize(&catalogue->base,INV_CATALOGUE);
+    catalogue->targets = calloc(count ? count : 1,sizeof(*catalogue->targets));
+    catalogue->count = count; catalogue->generation = current->context->semantic_generation;
+    if (!catalogue->targets) { catalogue->count=0; release_resource(&catalogue->base); RETURNSIGNAL(SIGNAL_FAILURE,"Cannot allocate catalogue entries") }
+    for (i=0; i<count; ++i) {
+        char *name=exact_text(names->attributes[i]), *owner=exact_text(owners->attributes[i]);
+        char *result=exact_text(results->attributes[i]), *args=exact_text(arguments->attributes[i]);
+        char *provider=exact_text(providers->attributes[i]);
+        rxinteger k = kinds->attributes[i] ? kinds->attributes[i]->int_value : -1;
+        int accepted = populate_catalogue_entry(&catalogue->targets[i], k, owner, name, result, args, provider, 1);
+        free(name); free(owner); free(result); free(args); free(provider);
         if (!accepted) { release_resource(&catalogue->base); RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Unavailable or conflicting retained invocation target") }
     }
     if (publish(RETURN,&catalogue->base,"rxinvoke.catalogue")) { RETURNSIGNAL(SIGNAL_FAILURE,"Cannot publish invocation catalogue") }
@@ -363,14 +677,23 @@ PROCEDURE(make_binding) {
 static void make_scalar(scalar_kind kind, value *payload, const char *nominal, void *destination, void *signal) {
     invoke_scalar *scalar;
     size_t budget=SIZE_MAX;
+    rx_contract_type parsed_array={0};
+    rx_contract_error err;
     if (!current || (payload && !value_cost(payload,&budget,0)) ||
         (kind==INV_BOOLEAN && (!payload || (payload->int_value!=0 && payload->int_value!=1))) ||
         (kind==INV_BINARY && payload && rxvm_value_native_ops(payload)) ||
         (kind==INV_NOMINAL && !object_matches(payload,nominal))) {
         SETINT(signal,SIGNAL_INVALID_ARGUMENTS); SETSTRING(signal,"Invalid invocation scalar"); return;
     }
+    if (kind == INV_ARRAY) {
+        if (!nominal || !rx_contract_parse_type(nominal, strlen(nominal), &parsed_array, &err) ||
+            type_kind(&parsed_array) != INV_ARRAY || (payload && !array_value_matches(payload, &parsed_array, 0))) {
+            rx_contract_type_free(&parsed_array);
+            SETINT(signal,SIGNAL_INVALID_ARGUMENTS); SETSTRING(signal,"Invalid invocation array"); return;
+        }
+    }
     scalar=calloc(1,sizeof(*scalar));
-    if (!scalar) { SETINT(signal,SIGNAL_FAILURE); SETSTRING(signal,"Cannot allocate invocation scalar"); return; }
+    if (!scalar) { rx_contract_type_free(&parsed_array); SETINT(signal,SIGNAL_FAILURE); SETSTRING(signal,"Cannot allocate invocation scalar"); return; }
     initialize(&scalar->base,INV_CELL); scalar->kind=kind;
     if (payload) {
         switch (kind) {
@@ -378,6 +701,7 @@ static void make_scalar(scalar_kind kind, value *payload, const char *nominal, v
         case INV_FLOAT: scalar->payload.float_value=payload->float_value; break;
         case INV_DECIMAL: {
             if (rxvm_value_copy_decimal(&scalar->payload, payload) != 0) {
+                rx_contract_type_free(&parsed_array);
                 release_resource(&scalar->base);
                 SETINT(signal, SIGNAL_FAILURE);
                 SETSTRING(signal, "Cannot copy decimal scalar");
@@ -387,15 +711,19 @@ static void make_scalar(scalar_kind kind, value *payload, const char *nominal, v
         }
         case INV_STRING: set_string(&scalar->payload,payload->string_value ? payload->string_value : "",payload->string_length); break;
         case INV_BINARY:
-            if (prep_binary_buffer(&scalar->payload,payload->binary_length)) { release_resource(&scalar->base); SETINT(signal,SIGNAL_FAILURE); SETSTRING(signal,"Cannot copy binary scalar"); return; }
+            if (prep_binary_buffer(&scalar->payload,payload->binary_length)) { rx_contract_type_free(&parsed_array); release_resource(&scalar->base); SETINT(signal,SIGNAL_FAILURE); SETSTRING(signal,"Cannot copy binary scalar"); return; }
             if (payload->binary_length) memcpy(scalar->payload.binary_value,payload->binary_value,payload->binary_length);
             break;
-        case INV_NOMINAL: copy_value(&scalar->payload,payload); break;
+        case INV_NOMINAL: case INV_ARRAY: copy_value(&scalar->payload,payload); break;
         default: break;
         }
     }
     scalar->payload.status.all_type_flags &= ~RXFLAG_COMPILER_ABI_MASK;
-    if (nominal) {
+    if (kind == INV_ARRAY) {
+        scalar->nominal = format_contract_type(&parsed_array);
+        rx_contract_type_free(&parsed_array);
+        if (!scalar->nominal) { release_resource(&scalar->base); SETINT(signal,SIGNAL_FAILURE); SETSTRING(signal,"Cannot retain array type"); return; }
+    } else if (nominal) {
         scalar->nominal=malloc(strlen(nominal)+1);
         if (!scalar->nominal) { release_resource(&scalar->base); SETINT(signal,SIGNAL_FAILURE); SETSTRING(signal,"Cannot retain scalar type"); return; }
         strcpy(scalar->nominal,nominal);
@@ -418,6 +746,42 @@ PROCEDURE(make_nominal) {
     if (NUM_ARGS!=2 || !_arg || !ARG0 || !ARG1 || !(name=exact_text(ARG1))) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Nominal scalar requires type name") }
     make_scalar(INV_NOMINAL,ARG0,name,RETURN,SIGNAL); free(name);
 }
+PROCEDURE(make_array) {
+    char *name;
+    rxinteger size;
+    rx_contract_type parsed={0};
+    rx_contract_error err;
+    size_t cap=SIZE_MAX, i;
+    invoke_scalar *scalar;
+    if (NUM_ARGS!=2 || !_arg || !ARG0 || !ARG1 || !(name=exact_text(ARG0))) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Array capsule requires type name and size") }
+    size = ((value *)ARG1)->int_value;
+    if (size < 0 || (uint64_t)size > INT_MAX ||
+        !rx_contract_parse_type(name, strlen(name), &parsed, &err) ||
+        type_kind(&parsed) != INV_ARRAY ||
+        !dimension_max_elements(&parsed.ranges[0], &cap) || (size_t)size > cap) {
+        rx_contract_type_free(&parsed); free(name);
+        RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation array type or size")
+    }
+    free(name);
+    scalar = calloc(1, sizeof(*scalar));
+    if (!scalar) { rx_contract_type_free(&parsed); RETURNSIGNAL(SIGNAL_FAILURE,"Cannot allocate invocation array") }
+    initialize(&scalar->base, INV_CELL); scalar->kind = INV_ARRAY;
+    scalar->nominal = format_contract_type(&parsed);
+    if (!scalar->nominal || try_set_num_attributes(&scalar->payload, (size_t)size) != 0) {
+        rx_contract_type_free(&parsed); release_resource(&scalar->base);
+        RETURNSIGNAL(SIGNAL_FAILURE,"Cannot allocate invocation array elements")
+    }
+    if (parsed.dimensions == 1) {
+        rx_contract_type elem = { parsed.name, NULL, NULL, 0 };
+        if (type_kind(&elem) == INV_NOMINAL) {
+            for (i = 0; i < (size_t)size; ++i)
+                scalar->payload.attributes[i]->status.all_type_flags |= RXFLAG_VM_OBJECT_UNINITIALIZED;
+        }
+    }
+    rx_contract_type_free(&parsed);
+    if (publish(RETURN, &scalar->base, "rxinvoke.scalar")) { RETURNSIGNAL(SIGNAL_FAILURE,"Cannot publish invocation array") }
+    RESETSIGNAL
+}
 #define REQUIRE_CELL \
     invoke_scalar *scalar=(invoke_scalar *)resource(ARG0); \
     if (!valid((invoke_resource *)scalar,INV_CELL) || NUM_ARGS!=1) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Foreign or forged invocation scalar") }
@@ -432,13 +796,152 @@ SCALAR_GETTER(scalar_decimal,INV_DECIMAL)
 SCALAR_GETTER(scalar_text,INV_STRING)
 SCALAR_GETTER(scalar_binary,INV_BINARY)
 SCALAR_GETTER(scalar_nominal,INV_NOMINAL)
+METHODPROCEDURE(scalar_array_len) {
+    REQUIRE_CELL
+    if (scalar->kind != INV_ARRAY) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Scalar is not an invocation array") }
+    SETINT(RETURN, (rxinteger)scalar->payload.num_attributes);
+    RESETSIGNAL
+}
+METHODPROCEDURE(scalar_array_get) {
+    invoke_scalar *scalar = (invoke_scalar *)resource(ARG0);
+    rxinteger index;
+    rx_contract_type parsed={0}, sub={0};
+    rx_contract_error err;
+    scalar_kind ek;
+    value *el;
+    char *sub_type = NULL;
+    if (!valid((invoke_resource *)scalar, INV_CELL) || NUM_ARGS != 2 || !ARG1 || scalar->kind != INV_ARRAY) {
+        RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation array read")
+    }
+    index = ((value *)ARG1)->int_value;
+    if (index < 1 || (uint64_t)index > scalar->payload.num_attributes) {
+        RETURNSIGNAL(SIGNAL_OUT_OF_RANGE,"Invocation array index out of range")
+    }
+    if (!scalar->nominal || !rx_contract_parse_type(scalar->nominal, strlen(scalar->nominal), &parsed, &err) || !parsed.dimensions) {
+        rx_contract_type_free(&parsed);
+        RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Corrupt invocation array type")
+    }
+    sub.name = parsed.name; sub.referent = NULL;
+    sub.dimensions = parsed.dimensions - 1;
+    sub.ranges = sub.dimensions ? parsed.ranges + 1 : NULL;
+    ek = type_kind(&sub);
+    el = scalar->payload.attributes[(size_t)index - 1];
+    if (ek == INV_NOMINAL) {
+        if (!el || !el->object_type || (el->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
+            rx_contract_type_free(&parsed);
+            make_scalar(INV_ABSENT, NULL, NULL, RETURN, SIGNAL);
+            return;
+        }
+        sub_type = runtime_to_wire_name(el->object_type->name, el->object_type->name_length);
+    } else if (ek == INV_ARRAY) {
+        sub_type = format_contract_type(&sub);
+    }
+    rx_contract_type_free(&parsed);
+    make_scalar(ek, el, sub_type, RETURN, SIGNAL);
+    free(sub_type);
+}
+METHODPROCEDURE(scalar_array_set) {
+    invoke_scalar *scalar = (invoke_scalar *)resource(ARG0);
+    invoke_scalar *item = NUM_ARGS == 3 ? (invoke_scalar *)resource(ARG2) : NULL;
+    rxinteger index;
+    rx_contract_type parsed={0}, sub={0}, item_arr={0};
+    rx_contract_error err;
+    size_t cap = SIZE_MAX, old_len, k, budget = SIZE_MAX;
+    scalar_kind ek;
+    value *dest;
+    (void)RETURN;
+    if (!valid((invoke_resource *)scalar, INV_CELL) || !valid((invoke_resource *)item, INV_CELL) ||
+        NUM_ARGS != 3 || !ARG1 || scalar->kind != INV_ARRAY) {
+        RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation array write")
+    }
+    index = ((value *)ARG1)->int_value;
+    if (!scalar->nominal || !rx_contract_parse_type(scalar->nominal, strlen(scalar->nominal), &parsed, &err) ||
+        !parsed.dimensions || !dimension_max_elements(&parsed.ranges[0], &cap)) {
+        rx_contract_type_free(&parsed);
+        RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Corrupt invocation array type")
+    }
+    if (index < 1 || (uint64_t)index > cap || (uint64_t)index > INT_MAX) {
+        rx_contract_type_free(&parsed);
+        RETURNSIGNAL(SIGNAL_OUT_OF_RANGE,"Invocation array index out of range")
+    }
+    sub.name = parsed.name; sub.referent = NULL;
+    sub.dimensions = parsed.dimensions - 1;
+    sub.ranges = sub.dimensions ? parsed.ranges + 1 : NULL;
+    ek = type_kind(&sub);
+    if (item->kind == INV_ABSENT) {
+        if (ek != INV_NOMINAL) {
+            rx_contract_type_free(&parsed);
+            RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Absent element is only valid for object arrays")
+        }
+    } else if (item->kind != ek || !value_cost(&item->payload, &budget, 0) ||
+               (ek == INV_NOMINAL && !object_matches(&item->payload, sub.name)) ||
+               (ek == INV_ARRAY && (!item->nominal ||
+                !rx_contract_parse_type(item->nominal, strlen(item->nominal), &item_arr, &err) ||
+                !array_type_compatible(&item_arr, &sub) ||
+                !array_value_matches(&item->payload, &sub, 0)))) {
+        rx_contract_type_free(&item_arr);
+        rx_contract_type_free(&parsed);
+        RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation array element does not match array type")
+    }
+    rx_contract_type_free(&item_arr);
+    rx_contract_type_free(&parsed);
+    old_len = scalar->payload.num_attributes;
+    if ((size_t)index > old_len) {
+        if (try_set_num_attributes(&scalar->payload, (size_t)index) != 0) {
+            RETURNSIGNAL(SIGNAL_FAILURE,"Cannot grow invocation array")
+        }
+        if (ek == INV_NOMINAL) {
+            for (k = old_len; k < (size_t)index; ++k)
+                scalar->payload.attributes[k]->status.all_type_flags |= RXFLAG_VM_OBJECT_UNINITIALIZED;
+        }
+    }
+    dest = scalar->payload.attributes[(size_t)index - 1];
+    clear_value(dest);
+    if (item->kind == INV_ABSENT) {
+        dest->status.all_type_flags |= RXFLAG_VM_OBJECT_UNINITIALIZED;
+    } else {
+        copy_value(dest, &item->payload);
+        dest->status.all_type_flags &= ~RXFLAG_COMPILER_ABI_MASK;
+    }
+    RESETSIGNAL
+}
+
+static int scalar_matches_contract_type(invoke_scalar *scalar, const rx_contract_type *type, size_t *budget) {
+    scalar_kind expected = type_kind(type);
+    rx_contract_type actual_arr = {0};
+    rx_contract_error err;
+    int ok;
+    if (!scalar || scalar->kind != expected || !value_cost(&scalar->payload, budget, 0)) return 0;
+    if (expected == INV_NOMINAL) return object_matches(&scalar->payload, type->name);
+    if (expected == INV_ARRAY) {
+        if (!scalar->nominal || !rx_contract_parse_type(scalar->nominal, strlen(scalar->nominal), &actual_arr, &err))
+            return 0;
+        ok = array_type_compatible(&actual_arr, type) && array_value_matches(&scalar->payload, type, 0);
+        rx_contract_type_free(&actual_arr);
+        return ok;
+    }
+    return 1;
+}
+static int raw_cell_matches_contract_type(value *cell, const rx_contract_type *type, size_t *budget) {
+    scalar_kind expected = type_kind(type);
+    if (!cell || !value_cost(cell, budget, 0)) return 0;
+    if (expected == INV_BOOLEAN) return cell->int_value == 0 || cell->int_value == 1;
+    if (expected == INV_BINARY) return rxvm_value_native_ops(cell) == NULL;
+    if (expected == INV_NOMINAL) {
+        if (!cell->object_type || (cell->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) return 1;
+        return object_matches(cell, type->name);
+    }
+    if (expected == INV_ARRAY) return array_value_matches(cell, type, 0);
+    return 1;
+}
 
 PROCEDURE(prepare_invocation) {
     invoke_binding *binding;
     invoke_target *target;
+    proc_runtime *request_proc;
     rxvm_invocation *request;
     value *vector, *presence;
-    size_t i, fixed, count, extent, budget, storage;
+    size_t i, shift, user_extent, fixed, count, extent, budget, storage;
     int vararg;
     if (NUM_ARGS!=5 || !_arg || !ARG0 || !ARG1 || !ARG2 || !ARG3 || !ARG4 ||
         !valid(resource(ARG0),INV_BINDING)) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation preparation") }
@@ -447,35 +950,62 @@ PROCEDURE(prepare_invocation) {
         ((value *)ARG3)->int_value<0 || ((value *)ARG4)->int_value<0 ||
         (uint64_t)((value *)ARG3)->int_value>SIZE_MAX || (uint64_t)((value *)ARG4)->int_value>SIZE_MAX) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Stale invocation binding or invalid budget") }
     target=&binding->catalogue->targets[binding->ordinal]; vector=ARG1; presence=ARG2;
-    if (!target->procedure) {
+    extent=(size_t)((value *)ARG3)->int_value; budget=(size_t)((value *)ARG4)->int_value;
+    shift = target->contract.kind == RX_CONTRACT_METHOD ? 1u : 0u;
+    if (vector->num_attributes!=extent || presence->num_attributes!=extent || extent < shift) {
+        RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation argument extent")
+    }
+    request_proc = target->procedure;
+    if (shift) {
+        invoke_scalar *recv = (invoke_scalar *)resource(vector->attributes[0]);
+        rxinteger rpres = presence->attributes[0]->int_value;
+        if (rpres != 1 || !valid((invoke_resource *)recv, INV_CELL) ||
+            recv->kind != INV_NOMINAL || !target->owner_wire ||
+            !object_matches(&recv->payload, target->owner_wire)) {
+            RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation method receiver does not match contract")
+        }
+        if (target->is_interface_method) {
+            request_proc = rxvm_invoke_resolve_method(current->context,
+                    recv->payload.object_type->name, recv->payload.object_type->name_length,
+                    target->descriptor, strlen(target->descriptor));
+        }
+    }
+    if (!request_proc || request_proc->start == SIZE_MAX) {
         RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,
                      "Program entry cannot be prepared as an invocation")
     }
-    extent=(size_t)((value *)ARG3)->int_value; budget=(size_t)((value *)ARG4)->int_value;
+    user_extent = extent - shift;
     vararg=target->contract.arg_count && target->contract.args[target->contract.arg_count-1].vararg;
-    fixed=target->contract.arg_count-(vararg ? 1u : 0u); count=extent>fixed ? extent : fixed;
-    if (vector->num_attributes!=extent || presence->num_attributes!=extent || (!vararg && extent>fixed) ||
+    fixed=target->contract.arg_count-(vararg ? 1u : 0u);
+    count = shift + (user_extent > fixed ? user_extent : fixed);
+    if ((!vararg && user_extent>fixed) ||
         count>INT_MAX || count>(SIZE_MAX-sizeof(*request))/(sizeof(value)+sizeof(value *)+1)) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation argument extent") }
     storage=sizeof(*request)+count*(sizeof(value)+sizeof(value *)+1);
     if (storage<sizeof(*request) || storage>budget) { RETURNSIGNAL(SIGNAL_FAILURE,"Invocation resource limit") }
     budget-=storage;
-    for (i=0; i<count; ++i) {
+    if (shift) {
+        invoke_scalar *recv = (invoke_scalar *)resource(vector->attributes[0]);
+        if (!value_cost(&recv->payload, &budget, 0)) {
+            RETURNSIGNAL(SIGNAL_FAILURE,"Invocation resource limit")
+        }
+    }
+    for (i=0; i < count - shift; ++i) {
         const rx_contract_arg *formal=&target->contract.args[i<fixed ? i : fixed];
-        invoke_scalar *scalar=i<extent ? (invoke_scalar *)resource(vector->attributes[i]) : NULL;
-        rxinteger present=i<extent ? presence->attributes[i]->int_value : 0;
+        invoke_scalar *scalar=i<user_extent ? (invoke_scalar *)resource(vector->attributes[i+shift]) : NULL;
+        rxinteger present=i<user_extent ? presence->attributes[i+shift]->int_value : 0;
         rx_contract_type type=formal->type;
         if (formal->vararg) { type.dimensions=0; type.ranges=NULL; }
-        if ((present!=0 && present!=1) || (i<extent && !valid((invoke_resource *)scalar,INV_CELL)) ||
-            (!present && i<extent && scalar->kind!=INV_ABSENT) ||
+        if ((present!=0 && present!=1) || (i<user_extent && !valid((invoke_resource *)scalar,INV_CELL)) ||
+            (!present && i<user_extent && scalar->kind!=INV_ABSENT) ||
             (!present && (i>=fixed || (!formal->optional && formal->default_kind==RX_CONTRACT_NO_DEFAULT))) ||
-            (present && (scalar->kind!=type_kind(&type) ||
-             (scalar->kind==INV_NOMINAL && strcmp(scalar->nominal,type.name)) || !value_cost(&scalar->payload,&budget,0)))) {
+            (present && !scalar_matches_contract_type(scalar, &type, &budget))) {
             RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation argument does not match retained contract")
         }
     }
     request=calloc(1,sizeof(*request));
     if (!request) { RETURNSIGNAL(SIGNAL_FAILURE,"Cannot allocate invocation") }
     initialize(&request->base,INV_REQUEST); request->binding=binding; ++binding->base.refs;
+    request->procedure = request_proc;
     request->state=INV_SEALED; request->extent=extent; request->count=count; request->completion_budget=budget;
     request->result_kind=type_kind(&target->contract.result);
     request->cells=calloc(count ? count : 1,sizeof(*request->cells));
@@ -492,15 +1022,37 @@ PROCEDURE(prepare_invocation) {
             invoke_scalar *scalar=(invoke_scalar *)resource(vector->attributes[i]);
             request->presence[i]=(unsigned char)presence->attributes[i]->int_value;
             if (request->presence[i]) {
-                const rx_contract_arg *formal=&target->contract.args[i<fixed ? i : fixed];
+                unsigned int abi_flags = 768u;
+                if (shift && i == 0) abi_flags = 256u;
+                else {
+                    const rx_contract_arg *formal=&target->contract.args[(i-shift)<fixed ? (i-shift) : fixed];
+                    if (formal->by_reference) abi_flags = 256u;
+                }
                 copy_value(&request->cells[i],&scalar->payload);
-                request->cells[i].status.all_type_flags=(request->cells[i].status.all_type_flags & ~RXFLAG_COMPILER_ABI_MASK) |
-                    (formal->by_reference ? 256u : 768u);
+                request->cells[i].status.all_type_flags=(request->cells[i].status.all_type_flags & ~RXFLAG_COMPILER_ABI_MASK) | abi_flags;
+            } else if (i >= shift) {
+                const rx_contract_arg *formal=&target->contract.args[(i-shift)<fixed ? (i-shift) : fixed];
+                if (formal->by_reference)
+                    request->cells[i].status.all_type_flags = (request->cells[i].status.all_type_flags & ~RXFLAG_COMPILER_ABI_MASK) | 512u;
             }
+        } else if (i >= shift) {
+            const rx_contract_arg *formal=&target->contract.args[(i-shift)<fixed ? (i-shift) : fixed];
+            if (formal->by_reference)
+                request->cells[i].status.all_type_flags = (request->cells[i].status.all_type_flags & ~RXFLAG_COMPILER_ABI_MASK) | 512u;
         }
     }
     if (publish(RETURN,&request->base,"rxinvoke.invocation")) { RETURNSIGNAL(SIGNAL_FAILURE,"Cannot publish invocation") }
     RESETSIGNAL
+}
+PROCEDURE(invoke_once);
+int rxvm_invoke_is_submission_procedure(const proc_runtime *procedure) {
+    const rxpa_session_call_binding *binding;
+    if (!procedure || procedure->binarySpace || procedure->start == SIZE_MAX) return 0;
+    if (procedure->native_invoker == rxvm_callfunc_session) {
+        binding = (const rxpa_session_call_binding *)procedure->start;
+        return binding && binding->function == (void *)invoke_once;
+    }
+    return (void *)procedure->start == (void *)invoke_once;
 }
 PROCEDURE(invoke_once) {
     rxvm_invocation *request=NUM_ARGS==1 && _arg ? (rxvm_invocation *)resource(ARG0) : NULL;
@@ -511,7 +1063,7 @@ PROCEDURE(invoke_once) {
         !boundary->parent || boundary->request || boundary->owner_context!=context ||
         boundary->generation!=context->semantic_generation ||
         request->binding->catalogue->generation!=context->semantic_generation ||
-        !boundary->procedure || strcmp(boundary->procedure->name,"rxinvoke.invoke")) {
+        !rxvm_invoke_is_submission_procedure(boundary->procedure)) {
         RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation requires its own ordinary native-call boundary")
     }
     request->state=INV_RUNNING; request->origin_module=boundary->origin_module; request->origin_address=boundary->origin_address;
@@ -534,18 +1086,90 @@ METHODPROCEDURE(invocation_present_get) {
 METHODPROCEDURE(invocation_kind_get) { REQUIRE_REQUEST \
     if (request->state!=INV_COMPLETE) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation has no normal completion") } \
     SETSTRING(RETURN,scalar_names[request->result_kind]); RESETSIGNAL }
-METHODPROCEDURE(invocation_result_get) { REQUIRE_REQUEST \
-    if (request->state!=INV_COMPLETE || request->result_kind==INV_VOID) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation has no value completion") } \
-    make_scalar(request->result_kind,&request->result,request->result_kind==INV_NOMINAL ? \
-       request->binding->catalogue->targets[request->binding->ordinal].contract.result.name : NULL,RETURN,SIGNAL); }
+METHODPROCEDURE(invocation_result_get) {
+    char *type_str = NULL;
+    const rx_contract_type *res_type;
+    REQUIRE_REQUEST
+    if (request->state!=INV_COMPLETE || request->result_kind==INV_VOID) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation has no value completion") }
+    res_type = &request->binding->catalogue->targets[request->binding->ordinal].contract.result;
+    if (request->result_kind == INV_NOMINAL) {
+        if (!request->result.object_type || (request->result.status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
+            make_scalar(INV_ABSENT, NULL, NULL, RETURN, SIGNAL);
+            return;
+        }
+        type_str = runtime_to_wire_name(request->result.object_type->name, request->result.object_type->name_length);
+    } else if (request->result_kind == INV_ARRAY) {
+        type_str = format_contract_type(res_type);
+    }
+    make_scalar(request->result_kind, &request->result, type_str, RETURN, SIGNAL);
+    free(type_str);
+}
+METHODPROCEDURE(invocation_argument_get) {
+    rxvm_invocation *request = (rxvm_invocation *)resource(ARG0);
+    invoke_target *target;
+    rxinteger index;
+    size_t pos, shift, vararg, fixed;
+    value *cell;
+    scalar_kind akind;
+    char *type_str = NULL;
+    if (!valid((invoke_resource *)request, INV_REQUEST) || NUM_ARGS != 2 || !ARG1) {
+        RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation argument readback")
+    }
+    if (request->state != INV_COMPLETE || !request->cells) {
+        RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation argument window is unavailable")
+    }
+    index = ((value *)ARG1)->int_value;
+    if (index < 1 || (uint64_t)index > request->extent || (uint64_t)index > request->count) {
+        RETURNSIGNAL(SIGNAL_OUT_OF_RANGE,"Invocation argument index out of range")
+    }
+    pos = (size_t)index - 1;
+    target = &request->binding->catalogue->targets[request->binding->ordinal];
+    shift = target->contract.kind == RX_CONTRACT_METHOD ? 1u : 0u;
+    cell = &request->cells[pos];
+    if (!request->presence[pos]) {
+        make_scalar(INV_ABSENT, NULL, NULL, RETURN, SIGNAL);
+        return;
+    }
+    if (shift && pos == 0) {
+        if (!cell->object_type || (cell->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
+            make_scalar(INV_ABSENT, NULL, NULL, RETURN, SIGNAL);
+            return;
+        }
+        type_str = runtime_to_wire_name(cell->object_type->name, cell->object_type->name_length);
+        make_scalar(INV_NOMINAL, cell, type_str, RETURN, SIGNAL);
+        free(type_str);
+        return;
+    }
+    vararg = target->contract.arg_count && target->contract.args[target->contract.arg_count - 1].vararg;
+    fixed = target->contract.arg_count - (vararg ? 1u : 0u);
+    {
+        const rx_contract_arg *formal = &target->contract.args[(pos - shift) < fixed ? (pos - shift) : fixed];
+        rx_contract_type ftype = formal->type;
+        if (formal->vararg) { ftype.dimensions = 0; ftype.ranges = NULL; }
+        akind = type_kind(&ftype);
+        if (akind == INV_NOMINAL) {
+            if (!cell->object_type || (cell->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
+                make_scalar(INV_ABSENT, NULL, NULL, RETURN, SIGNAL);
+                return;
+            }
+            type_str = runtime_to_wire_name(cell->object_type->name, cell->object_type->name_length);
+        } else if (akind == INV_ARRAY) {
+            type_str = format_contract_type(&ftype);
+        }
+        make_scalar(akind, cell, type_str, RETURN, SIGNAL);
+        free(type_str);
+    }
+}
 METHODPROCEDURE(invocation_event_get) { REQUIRE_REQUEST \
     if (request->state!=INV_FAILED) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation has no failure event") } \
     copy_value(RETURN,&request->event); RESETSIGNAL }
 METHODPROCEDURE(invocation_discard) { REQUIRE_REQUEST (void)RETURN; \
     if (request->state==INV_RUNNING) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Cannot discard a running invocation") } \
-    if (request->state==INV_SEALED) { request->state=INV_DISCARDED; clear_window(request); } RESETSIGNAL }
+    if (request->state==INV_SEALED) { request->state=INV_DISCARDED; clear_window(request); } \
+    else if (request->state==INV_COMPLETE) { clear_window(request); } \
+    RESETSIGNAL }
 proc_runtime *rxvm_invoke_target(rxvm_invocation *request) {
-    return request->binding->catalogue->targets[request->binding->ordinal].procedure;
+    return request->procedure;
 }
 size_t rxvm_invoke_count(rxvm_invocation *request) { return request->count; }
 value **rxvm_invoke_arguments(rxvm_invocation *request) { return request->arguments; }
@@ -554,21 +1178,46 @@ void rxvm_invoke_origin(rxvm_invocation *request, int64_t *module, int64_t *addr
     *module=request->origin_module; *address=request->origin_address;
 }
 void rxvm_invoke_complete(rxvm_invocation *request, int returned_value) {
+    invoke_target *target;
     const rx_contract_type *type;
-    size_t budget;
+    size_t budget, i, shift, vararg, fixed;
     value payload={0};
+    int valid_completion = 1;
     if (!request || request->state!=INV_RUNNING) return;
-    type=&request->binding->catalogue->targets[request->binding->ordinal].contract.result;
+    target=&request->binding->catalogue->targets[request->binding->ordinal];
+    type=&target->contract.result;
     budget=request->completion_budget;
     if ((request->result_kind!=INV_VOID && !returned_value) ||
         (request->result_kind==INV_BOOLEAN && request->result.int_value!=0 && request->result.int_value!=1) ||
-        (request->result_kind==INV_NOMINAL && !object_matches(&request->result,type->name)) || (request->result_kind==INV_BINARY && rxvm_value_native_ops(&request->result)) ||
+        (request->result_kind==INV_NOMINAL && !object_matches(&request->result,type->name)) ||
+        (request->result_kind==INV_ARRAY && !array_value_matches(&request->result,type,0)) ||
+        (request->result_kind==INV_BINARY && rxvm_value_native_ops(&request->result)) ||
         !value_cost(&request->result,&budget,0)) {
+        valid_completion = 0;
+    }
+    shift = target->contract.kind == RX_CONTRACT_METHOD ? 1u : 0u;
+    vararg = target->contract.arg_count && target->contract.args[target->contract.arg_count - 1].vararg;
+    fixed = target->contract.arg_count - (vararg ? 1u : 0u);
+    if (valid_completion && shift && request->count > 0) {
+        if (!object_matches(&request->cells[0], target->owner_wire) ||
+            !value_cost(&request->cells[0], &budget, 0)) valid_completion = 0;
+    }
+    for (i = shift; valid_completion && i < request->extent && i < request->count; ++i) {
+        const rx_contract_arg *formal = &target->contract.args[(i - shift) < fixed ? (i - shift) : fixed];
+        if (request->presence[i] && formal->by_reference) {
+            rx_contract_type ftype = formal->type;
+            if (formal->vararg) { ftype.dimensions = 0; ftype.ranges = NULL; }
+            if (!raw_cell_matches_contract_type(&request->cells[i], &ftype, &budget))
+                valid_completion = 0;
+        }
+    }
+    if (!valid_completion) {
         request->state=INV_FAILED;
         set_null_string(&payload,"Target returned an incompatible or oversized invocation value");
         rxvm_invoke_failure_event(&request->event,SIGNAL_INVALID_ARGUMENTS,request->origin_module,request->origin_address,&payload);
         clear_value(&payload);
         clear_value(&request->result);
+        clear_window(request);
     } else {
         request->state=INV_COMPLETE;
         if (request->result_kind==INV_VOID) clear_value(&request->result);
@@ -581,9 +1230,12 @@ void rxvm_invoke_fail(rxvm_invocation *request, const value *event) {
     clear_value(&request->result);
 }
 void rxvm_invoke_abandon(rxvm_invocation *request) {
+    size_t i;
     if (!request) return;
     if (request->state==INV_RUNNING) request->state=INV_DISCARDED;
-    clear_window(request);
+    for (i = 0; i < request->count; ++i)
+        release_value_reference_lifetime(&request->cells[i]);
+    if (request->state!=INV_COMPLETE) clear_window(request);
 }
 void rxvm_invoke_unpin(rxvm_invocation *request) { if (request) release_resource(&request->base); }
 #define INV_CLASS(owner) ADDCLASS(owner);
@@ -598,6 +1250,7 @@ static void register_invocation(void) {
     INV_CLASS("rxinvoke.binding")
     INV_CLASS("rxinvoke.invocation")
     INV_FACTORY(make_catalogue,"rxinvoke.catalogue",".rxinvoke..catalogue","names=.string[],results=.string[],args=.string[],providers=.string[]")
+    INV_FUNCTION(make_member_catalogue,"rxinvoke.member_catalogue",".rxinvoke..catalogue","names=.string[],kinds=.int[],owners=.string[],results=.string[],args=.string[],providers=.string[]")
     INV_FACTORY(make_binding,"rxinvoke.binding",".rxinvoke..binding","catalogue=.rxinvoke..catalogue,index=.int")
     INV_FUNCTION(make_absent,"rxinvoke.absent",".rxinvoke..scalar","")
     INV_FUNCTION(make_integer,"rxinvoke.integer",".rxinvoke..scalar","value=.int")
@@ -607,6 +1260,7 @@ static void register_invocation(void) {
     INV_FUNCTION(make_text,"rxinvoke.text",".rxinvoke..scalar","value=.string")
     INV_FUNCTION(make_binary,"rxinvoke.binary",".rxinvoke..scalar","value=.binary")
     INV_FUNCTION(make_nominal,"rxinvoke.nominal",".rxinvoke..scalar","value=.object,typename=.string")
+    INV_FUNCTION(make_array,"rxinvoke.array",".rxinvoke..scalar","typename=.string,size=.int")
     INV_METHOD(scalar_tag,"rxinvoke.scalar","kind",".string","")
     INV_METHOD(scalar_integer,"rxinvoke.scalar","asint",".int","")
     INV_METHOD(scalar_boolean,"rxinvoke.scalar","asboolean",".boolean","")
@@ -615,6 +1269,9 @@ static void register_invocation(void) {
     INV_METHOD(scalar_text,"rxinvoke.scalar","astext",".string","")
     INV_METHOD(scalar_binary,"rxinvoke.scalar","asbinary",".binary","")
     INV_METHOD(scalar_nominal,"rxinvoke.scalar","asnominal",".object","")
+    INV_METHOD(scalar_array_len,"rxinvoke.scalar","arraylen",".int","")
+    INV_METHOD(scalar_array_get,"rxinvoke.scalar","arrayget",".rxinvoke..scalar","index=.int")
+    INV_METHOD(scalar_array_set,"rxinvoke.scalar","arrayset",".void","index=.int,item=.rxinvoke..scalar")
     INV_FUNCTION(prepare_invocation,"rxinvoke.prepare",".rxinvoke..invocation","binding=.rxinvoke..binding,cells=.rxinvoke..scalar[],presence=.int[],extent=.int,bytebudget=.int")
     INV_FUNCTION(invoke_once,"rxinvoke.invoke",".void","invocation=.rxinvoke..invocation")
     INV_METHOD(invocation_state_get,"rxinvoke.invocation","state",".string","")
@@ -622,6 +1279,7 @@ static void register_invocation(void) {
     INV_METHOD(invocation_present_get,"rxinvoke.invocation","present",".boolean","index=.int")
     INV_METHOD(invocation_kind_get,"rxinvoke.invocation","kind",".string","")
     INV_METHOD(invocation_result_get,"rxinvoke.invocation","result",".rxinvoke..scalar","")
+    INV_METHOD(invocation_argument_get,"rxinvoke.invocation","argument",".rxinvoke..scalar","index=.int")
     INV_METHOD(invocation_event_get,"rxinvoke.invocation","event",".object","")
     INV_METHOD(invocation_discard,"rxinvoke.invocation","discard",".void","")
 #ifdef DECL_ONLY

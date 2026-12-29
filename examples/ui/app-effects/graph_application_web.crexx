@@ -1,6 +1,7 @@
 options levelg
 namespace graph_application_web
 import ui_web
+import ui_contract
 import graph_application
 main: procedure = .int
   arg arguments = .string[]

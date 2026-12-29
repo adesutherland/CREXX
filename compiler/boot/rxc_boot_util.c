@@ -5,6 +5,7 @@
  */
 
 #include "rxc_boot.h"
+#include "rxvmentry.h"
 #include "opdata.c"
 #include <stdarg.h>
 #include <stdlib.h>
@@ -439,54 +440,41 @@ const OpInfo *rxc_find_opcode(const char *mnemonic, const OperandType *ops, size
     return NULL;
 }
 
-static const char *const rxc_signals[32] = {
-    "",                       /* 0 */
-    "KILL",                   /* 1 (unmaskable) */
-    "FAILURE",                /* 2 */
-    "ERROR",                  /* 3 */
-    "OVERFLOW_UNDERFLOW",     /* 4 */
-    "DIVISION_BY_ZERO",       /* 5 */
-    "CONVERSION_ERROR",       /* 6 */
-    "INVALID_ARGUMENTS",      /* 7 */
-    "OUT_OF_RANGE",           /* 8 */
-    "UNICODE_ERROR",          /* 9 */
-    "UNKNOWN_INSTRUCTION",    /* 10 */
-    "FUNCTION_NOT_FOUND",     /* 11 */
-    "NOT_IMPLEMENTED",        /* 12 */
-    "INVALID_SIGNAL_CODE",    /* 13 */
-    "REFERENCE_INVALID",      /* 14 */
-    "NOTREADY",               /* 15 */
-    "OBJECT_NOT_INITIALIZED", /* 16 */
-    "RXBIN_CORRUPTION",       /* 17 */
-    "CANCEL",                 /* 18 */
-    "QUIT",                   /* 19 */
-    "TERM",                   /* 20 */
-    "POSIX_INT",              /* 21 */
-    "POSIX_HUP",              /* 22 */
-    "POSIX_USR1",             /* 23 */
-    "POSIX_USR2",             /* 24 */
-    "POSIX_CHLD",             /* 25 */
-    "CHANNEL_ERROR",          /* 26 */
-    "TASK_FAILURE",           /* 27 */
-    "CLASSIC_SYNTAX",         /* 28 */
-    "CLASSIC_CONDITION",      /* 29 */
-    "OTHER",                  /* 30 */
-    "BREAKPOINT"              /* 31 */
+typedef struct {
+    int code;
+    const char *name;
+    const char *response;
+} RxcEntrySignalRow;
+
+#define RXC_BOOT_ENTRY_SIGNAL(name_, response_) { RXSIGNAL_##name_, #name_, #response_ },
+static const RxcEntrySignalRow rxc_entry_signals[] = {
+    RXVM_PROGRAM_DEFAULT_SIGNALS(RXC_BOOT_ENTRY_SIGNAL)
 };
+#undef RXC_BOOT_ENTRY_SIGNAL
 
 int rxc_signal_code(const char *upper_name) {
-    int i;
+    size_t i;
     if (!upper_name) return 0;
-    if (strcmp(upper_name, "SYNTAX") == 0) return 28;
-    for (i = 1; i <= 31; i++) {
-        if (strcmp(upper_name, rxc_signals[i]) == 0) return i;
+    if (strcmp(upper_name, "SYNTAX") == 0) return RXSIGNAL_ERROR;
+    for (i = 0u; i < sizeof(rxc_entry_signals) / sizeof(rxc_entry_signals[0]); i++) {
+        if (strcmp(upper_name, rxc_entry_signals[i].name) == 0) return rxc_entry_signals[i].code;
     }
     return 0;
 }
 
 const char *rxc_signal_name(int code) {
-    if (code < 1 || code > 31) return "";
-    return rxc_signals[code];
+    if (code < 1 || code > (int)(sizeof(rxc_entry_signals) / sizeof(rxc_entry_signals[0]))) return "";
+    return rxc_entry_signals[code - 1].name;
+}
+
+const char *rxc_signal_off_op(const char *upper_name) {
+    int code = rxc_signal_code(upper_name);
+    const char *resp;
+    if (code < 1 || code > (int)(sizeof(rxc_entry_signals) / sizeof(rxc_entry_signals[0]))) return "sighalt";
+    resp = rxc_entry_signals[code - 1].response;
+    if (strcmp(resp, "SILENT_HALT") == 0) return "sigshalt";
+    if (strcmp(resp, "IGNORE") == 0) return "sigignore";
+    return "sighalt";
 }
 
 const char *rxc_role_name(RxcRole r) {
@@ -511,6 +499,7 @@ void rxc_unit_init(RxcUnit *u, const unsigned char *source, size_t length,
     rxc_buf_init(&u->meta_buf);
     rxc_buf_init(&u->reg_meta_buf);
     rxc_buf_init(&u->out_buf);
+    rxc_buf_init(&u->warn_buf);
     u->source = source;
     u->length = length;
     u->filename = rxc_arena_strdup(&u->arena, filename ? filename : "<source>");
@@ -554,6 +543,7 @@ void rxc_unit_free(RxcUnit *u) {
     rxc_buf_free(&u->meta_buf);
     rxc_buf_free(&u->reg_meta_buf);
     rxc_buf_free(&u->out_buf);
+    rxc_buf_free(&u->warn_buf);
     rxc_map_free(&u->index);
     rxc_arena_free(&u->arena);
     memset(u, 0, sizeof(*u));
@@ -578,6 +568,52 @@ void rxc_unit_fail(RxcUnit *u, size_t tok_idx, const char *detail) {
         off = u->length;
     }
     rxc_unit_fail_offset(u, off, detail);
+}
+
+static void rxc_offset_to_line_col(const RxcUnit *u, size_t off, size_t *out_line, size_t *out_col) {
+    size_t line = 1;
+    size_t line_start = 0;
+    size_t col = 1;
+    size_t i;
+    if (off > u->length) off = u->length;
+    for (i = 0; i < off; i++) {
+        unsigned char c = u->source[i];
+        if (c == '\r') {
+            if (i + 1u < u->length && u->source[i + 1u] == '\n') {
+                if (i + 1u == off) {
+                    line++;
+                    line_start = off;
+                    break;
+                }
+                i++;
+            }
+            line++;
+            line_start = i + 1u;
+        } else if (c == '\n') {
+            line++;
+            line_start = i + 1u;
+        }
+    }
+    for (i = line_start; i < off; i++) {
+        unsigned char c = u->source[i];
+        if (c < 0x80u || c >= 0xC0u) col++;
+    }
+    *out_line = line;
+    *out_col = col;
+}
+
+void rxc_unit_warn_disjoint(RxcUnit *u, size_t use_tok, size_t prior_tok) {
+    size_t wline = 1, wcol = 1, pline = 1, pcol = 1;
+    if (!u || use_tok < 1u || use_tok > u->ntokens || prior_tok < 1u || prior_tok > u->ntokens) return;
+    rxc_offset_to_line_col(u, u->tokens[use_tok].first, &wline, &wcol);
+    rxc_offset_to_line_col(u, u->tokens[prior_tok].first, &pline, &pcol);
+    u->nwarnings++;
+    rxc_buf_printf(&u->warn_buf,
+                   "Warning in %s @ %u:%u - #NOT_IN_SAME_SCOPE: Implicit use creates a separate binding; the earlier same-named binding is at line %u, column %u. Declare this binding explicitly if intentional., \"%s\"\n",
+                   u->filename,
+                   (unsigned)wline, (unsigned)wcol,
+                   (unsigned)pline, (unsigned)pcol,
+                   u->tokens[use_tok].raw);
 }
 
 void rxc_unit_meta_line(RxcUnit *u, const char *line) {
@@ -757,6 +793,11 @@ int rxc_boot_compile_file(const RxcConfig *cfg) {
 
         free(out_stem);
         free(default_stem);
+    }
+
+    if (rc == 0 && !unit.error && unit.nwarnings > 0 && unit.warn_buf.data) {
+        fprintf(stderr, "%s%u warning(s) in source file\n",
+                unit.warn_buf.data, (unsigned)unit.nwarnings);
     }
 
     rxc_unit_free(&unit);

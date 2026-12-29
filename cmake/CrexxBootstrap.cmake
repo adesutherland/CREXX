@@ -3,15 +3,73 @@ include("${CMAKE_CURRENT_LIST_DIR}/CrexxRxasCatalog.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/CrexxBootstrapManifest.cmake")
 
 set(CREXX_BOOTSTRAP_DIR "" CACHE PATH "Relocated prefix of a cREXX bootstrap component")
+set(CREXX_RXBIN_HOST "" CACHE PATH "Extracted core VM, native and bootstrap packages for the B/L RXBIN build")
+set(CREXX_DISTRIBUTION_ROOT "" CACHE PATH "Extracted B/L, C and G packages for the remaining product targets")
+if(CREXX_DISTRIBUTION_ROOT)
+    if(CREXX_RXBIN_HOST OR CREXX_LEVEL_PACKAGE OR CREXX_BOOTSTRAP_DIR OR CREXX_PORTABLE_BUNDLE OR BUILD_TESTING)
+        message(FATAL_ERROR "Use a fresh distribution build with BUILD_TESTING=OFF")
+    endif()
+    cmake_path(ABSOLUTE_PATH CREXX_DISTRIBUTION_ROOT NORMALIZE)
+    include("${CMAKE_CURRENT_LIST_DIR}/CrexxDistributionImages.cmake")
+endif()
+set(CREXX_CORE_NATIVE_TOOLS rxpa-contract crexx-import-image llrxascataloggen)
 
 # These are host producers, separate from the product's own targets even in
 # a native build. Keep one list for the stage, install and import contracts.
 set(CREXX_BOOTSTRAP_TOOLS
-    rxc rxc-boot rxc-b rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxvme rxbvme rxforge
+    rxc rxc-boot rxc-b rxc-g rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxvme rxbvme rxforge
     rxlang rxpp llrxascataloggen
     crexx-import-image rxpa-contract crexx-provider-package crexx-contract)
 if(CREXX_THREADED_VM_SUPPORTED)
     list(APPEND CREXX_BOOTSTRAP_TOOLS rxtvm)
+endif()
+if(CREXX_DISTRIBUTION_ROOT)
+    # These native generators belong to the seed build.
+    list(REMOVE_ITEM CREXX_CORE_NATIVE_TOOLS llrxascataloggen)
+    list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS llrxascataloggen rxc-boot rxas-boot)
+endif()
+
+if(CREXX_RXBIN_HOST)
+    if(CREXX_BOOTSTRAP_DIR OR CREXX_PORTABLE_BUNDLE)
+        message(FATAL_ERROR "The B/L RXBIN build needs its own build directory and one set of host packages")
+    endif()
+    cmake_path(ABSOLUTE_PATH CREXX_RXBIN_HOST NORMALIZE)
+    foreach(_file IN ITEMS bin/rxfs.rxplugin bootstrap/bin/library-boot.rxbin)
+        if(NOT EXISTS "${CREXX_RXBIN_HOST}/${_file}")
+            message(FATAL_ERROR "Missing RXBIN host input: ${CREXX_RXBIN_HOST}/${_file}")
+        endif()
+    endforeach()
+    set(_host_tools rxbvm rxc-boot rxas-boot ${CREXX_CORE_NATIVE_TOOLS})
+    if(CREXX_THREADED_VM_SUPPORTED)
+        list(APPEND _host_tools rxtvm)
+    endif()
+    foreach(_tool IN LISTS _host_tools)
+        set(_prefix "${CREXX_RXBIN_HOST}")
+        if(_tool MATCHES "-boot$")
+            string(APPEND _prefix "/bootstrap")
+        endif()
+        set(_path "${_prefix}/bin/${_tool}${CMAKE_EXECUTABLE_SUFFIX}")
+        if(NOT EXISTS "${_path}")
+            message(FATAL_ERROR "Missing RXBIN host tool: ${_path}")
+        endif()
+        add_executable(crexx-host-${_tool} IMPORTED GLOBAL)
+        set_target_properties(crexx-host-${_tool} PROPERTIES IMPORTED_LOCATION "${_path}")
+    endforeach()
+    add_library(crexx-host-fs MODULE IMPORTED GLOBAL)
+    set_target_properties(crexx-host-fs PROPERTIES IMPORTED_LOCATION "${CREXX_RXBIN_HOST}/bin/rxfs.rxplugin")
+
+    # Commands use these images directly through the packaged VM. The normal
+    # product build still creates its native launchers from the same images.
+    set(_rxbin_rxlink "${CMAKE_BINARY_DIR}/langtools/rxlink/llrxlink-linked.rxbin")
+    set(_rxbin_rxas "${CMAKE_BINARY_DIR}/langtools/rxas/llrxas-linked.rxbin")
+    set(_rxbin_rxc "${CMAKE_BINARY_DIR}/langtools/stage1-levelb/rxc-linked.rxbin")
+    set(_rxbin_rxc-b "${CMAKE_BINARY_DIR}/langtools/stage1-levelb/rxc-b-linked.rxbin")
+    set(_rxbin_rxlang "${CMAKE_BINARY_DIR}/langtools/bootstrap/L2/rxlang-linked.rxbin")
+    set(_rxbin_target_rxlink llrxlink_bytecode)
+    set(_rxbin_target_rxas llrxas_bytecode)
+    set(_rxbin_target_rxc rxc_bytecode)
+    set(_rxbin_target_rxc-b rxc_b_bytecode)
+    set(_rxbin_target_rxlang rxlang_bootstrap)
 endif()
 
 set(_crexx_jit_file "bin/${CMAKE_SHARED_MODULE_PREFIX}rxvm_jit_orc${CMAKE_SHARED_MODULE_SUFFIX}")
@@ -78,7 +136,7 @@ if(CREXX_BOOTSTRAP_DIR)
     elseif(_format MATCHES "^FORMAT=[234]$")
         # The promoted Classic compiler is built from Rexx after the B/L
         # toolchain. Only a complete product host supplies it.
-        list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS rxc-c rxpp rxvme rxbvme)
+        list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS rxc-g rxc-c rxpp rxvme rxbvme)
         list(REMOVE_ITEM _crexx_runtime maclib.rexx macsys.rexx mathlib.rexx syslib.rexx)
         if(_format MATCHES "^FORMAT=[34]$")
             # FORMAT=4 supplies the Stage-1 toolchain without stale product
@@ -124,6 +182,9 @@ if(CREXX_BOOTSTRAP_DIR)
 endif()
 
 function(crexx_install_bootstrap)
+    if(CREXX_DISTRIBUTION_ROOT)
+        return()
+    endif()
     if(BUILD_TESTING AND TARGET sustained_vm_values_bin AND TARGET rxtvm)
         add_custom_target(qa-rxvm-inputs)
         add_dependencies(qa-rxvm-inputs library

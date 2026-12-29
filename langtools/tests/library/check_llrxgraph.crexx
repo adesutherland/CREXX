@@ -1,0 +1,65 @@
+/* Assemble the independent graph fixture, then run the Rexx-emitted image. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import qa_workspace
+
+invoke: procedure = .string expose work
+  arg tool = .string, args = .string[]
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(tool, args, out, err, work)
+  if status <> 0 | err \== '' then do
+    detail = tool || ' returned ' || status || '0a'x || out || err
+    assembler signal "ERROR",detail
+  end
+  return changestr('0d0a'x, out, '0a'x)
+
+exercise: procedure expose work
+  arg paths = .string[]
+  fixture = work || '/semantic'
+  emitted = work || '/encoded.rxbin'
+  args = .string[]
+  args[1] = '-n'; args[2] = '-o'; args[3] = fixture; args[4] = paths[4]
+  call invoke paths[1], args
+  args[1] = '--no-autoload'; args[2] = paths[3]; args[3] = '-a'
+  args[4] = fixture || '.rxbin'; args[5] = emitted; args[6] = paths[5]; args[7] = paths[6]
+  report = invoke(paths[2], args)
+  lines = .string[]
+  call qa_common..split_lines report, lines
+  if lines[0] = 0 then assembler signal "ERROR","No graph report"
+  if lines[lines[0]] \== 'failures=0' then assembler signal "ERROR",report
+  call arraydrop args
+  args[1] = '--no-autoload'; args[2] = emitted
+  observed = invoke(paths[2], args)
+  if observed \== 'GRAPH|OK' & observed \== 'GRAPH|OK' || '0a'x then do
+    detail = 'Unexpected emitted program output ' || observed
+    assembler signal "ERROR",detail
+  end
+  say strip(report, 'T', '0a'x)
+  return
+
+main: procedure = .int expose work
+  arg argv = .string[]
+  if argv[0] <> 6 then return 2
+  paths = .string[]; i = .int
+  do i = 1 to 6
+    paths[i] = qa_common..norm_path(rxfs..abspath(argv[i]))
+  end
+  work = ''; error = ''
+  if qa_workspace..create_workspace('', work, error) <> 0 then do
+    call qa_common..write_stderr error
+    return 1
+  end
+  status = 1
+  do
+    call exercise paths
+    status = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_workspace..cleanup_workspace(work, error) <> 0 then do
+    call qa_common..write_stderr error
+    return 1
+  end
+  return status

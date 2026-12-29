@@ -13,8 +13,8 @@ Authority split:
   documents the currently implemented VM runtime contracts;
 - this file owns the pre-Release-1 **`RXAS 1.0` / `RXBIN 1.0` Instruction Set
   Architecture cleanup**, the **multi-engine runtime lineup** (**RXVM Frontier**,
-  **`rxforge`**, **`rxlean`**, and **WebAssembly**), and the **Release 1.0 VM
-  performance & decimal hardware roadmap**.
+  **`rxforge`**, **`rxlean`**, **`rxwasm`**, and ultra-compact freestanding
+  **`rxnano`**), and the **Release 1.0 VM performance & decimal hardware roadmap**.
 
 ## RXFORGE tightening — Stage 1
 
@@ -762,6 +762,233 @@ by **`2026-12-24`**:
 | :--- | :--- | :--- | :--- |
 | **Foundation (`ISA-1.0`, `VM-DECIMAL-02/64LIMB`, `JIT-NUMERIC-01`, `VM-COPY-01`, `LB-COPY-01`)** | Dec 2026 *(Completed `2026-12-08`)* | `RXAS 1.0` 530-opcode ISA (`STEP01a..07`: Two-Tier Aliasing, mandatory bounds safety & untrappable panics, `HALT` wrapped overflow, legacy + Level L optimizer proofs, `-132.4 KB` VM binaries); two-tier 62-bit Base-$10^{18}$ `mc_dec64` + GDA/IEEE/Kahan/Knuth regression pack; unboxed `f64` & inline 62-bit decimal LLVM IR; intra-worker COW `>64 B` buffers, byte-copy widening, and `rxc` `LB-COPY-01` child/receiver copy elision (`RexxCPS` `42.04 MCPS`, `CD` `7.82x` VM / `38.42x` AOT, `Portfolio-v3` `1.388x` VM / `2.222x` AOT). | **done on `develop`** |
 | **Pre-Xmas Architecture Sprint (`RXVM-CLEANUP-01`, `RXDEC-HW-01`, `RXLEAN-01`, `RXFORGE-01`, `RXWASM-01`, `RXBIN-008`, `RXMOBILE-01..02`)** | **By `2026-12-24`** *(Completed `2026-12-09`)* | Land the complete stable multi-engine & decimal infrastructure before Christmas (closing the Release 1.0 interpreter feature surface): **(0)** `RXVM-CLEANUP-01` quickening retirement, zero-copy `CREXX_VM_COMPACT` `segment.binary` execution, & doc alignment (**done**); **(1)** `RXDEC-HW-01` portable `wasm32`/C99 `i64` `mc_dec64` + `ibm_bcd370` Packed BCD + `hw_dfp128` `Decimal64`/`Decimal128` (**done**); **(2)** `RXLEAN-01` `rxlean` CLI & self-contained `librxlean.a` (`351 KB` stripped macOS `arm64`, live Hercules `CMS31`/`TSO31` qualification, graceful capability degradation & `__CREXX_VM_*` runtime inquiry, 32-bit COW/4 KiB micro-slab & big-endian S/390 hardening — **done**); **(3)** standalone `rxforge` CLI (`crexx --forge [--lean]`), pre-forged 7-package `librxstdlib_forge.a` & `librxstdlib_forge_wasm.a` (`rxvme` zero-sidecar stdlib AOT), zero-LLVM native executables (`~60 ms` link), and `.rxnative` sidecar retirement (**done**); **(4)** `rxwasm` convergence (`377 KiB` raw / `145 KiB` gzipped `rxwasm.wasm` + `crexx_ui_vm.mjs` + `rxforge --target=wasm32` `.js`/`.mjs`/pure-WASI `.wasm` + Node/WASI CTest suite — **done**); **(5)** `RXBIN-008` `cReXx008` container bump & header `feature_flags` retirement (**done**); **(6)** `RXMOBILE-01..02` Android & iOS `rxlean` apps with all 6 capability bands (`REFLECTION`, `NET_TLS` via `Network.framework` / JNI `SSLSocket`, in-process `pthread` `CONCURRENCY`, `FS_IO`, `DECIMAL`, `CLOCK`), native ANSI consoles, & `local_thread_concurrency` CTest (**done**). | **done on `develop`** |
-| **Post-Xmas Phase A — Platform & Sanitizer Qualification (`ISA-1.0-CI`, `SAN-016`, `RXS-DIAG`)** | Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Ratify `RXAS 1.0` / `RXBIN 1.0` and the 3-engine + WASM lineup across all 5 hosted CI platforms; close Linux Valgrind Memcheck (`SAN-016`) and `rxvml_last_error()` hosted sanitizer gates (`RXS-DIAG-STEP08`); run guest CMS/TSO/z/OS (`rxlean` + `ibm_bcd370`) and browser/worker `rxwasm` qualification; freeze `RXAS 1.0` / `RXBIN 1.0` at Beta 5. | todo (post-Xmas) |
-| **Post-Xmas Phase B — Tightening & Performance Tuning (`PERF-BETA6-01`, `LB-COPY-02..03`)** | Feb – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | Tighten and optimize on top of the frozen architecture: Frontier private load-time `execution_image` dispatch fusions; `rxforge` interprocedural/stdlib cross-module specialization, compile-time trimming, and WASM code-size/throughput tuning; `rxlean` S/370 code-density & working-memory tuning; optional approved `LB-COPY-02..03` / `PERF-NEXT-01` tracks. | todo (post-Xmas) |
+| **Post-Xmas Phase A — Platform & Sanitizer Qualification & `RFAM-R1` `P0` Closure (`ISA-1.0-CI`, `SAN-016`, `RXS-DIAG`, `RFAM-STEP-01..04`)** | Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Land approved `RFAM-R1` `P0` Rexx-family ISA, `RXG8` `.extends`, above-ISA heap hooks, `rxfiber`, and RXPA/`appleevents` items (§7); ratify `RXAS 1.0` / `RXBIN 1.0` and the 3-engine + WASM lineup across all 5 hosted CI platforms; close Linux Valgrind Memcheck (`SAN-016`) and `rxvml_last_error()` hosted sanitizer gates (`RXS-DIAG-STEP08`); run guest CMS/TSO/z/OS (`rxlean` + `ibm_bcd370`) and browser/worker `rxwasm` qualification; freeze `RXAS 1.0` / `RXBIN 1.0` at Beta 5. | todo (post-Xmas) |
+| **Post-Xmas Phase B — Tightening & Performance Tuning (`PERF-BETA6-01`, `LB-COPY-02..03`, `RFAM-STEP-05`)** | Feb – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | Tighten and optimize on top of the frozen architecture: Frontier private load-time `execution_image` dispatch fusions; `rxforge` interprocedural/stdlib cross-module specialization, compile-time trimming, and WASM code-size/throughput tuning; `rxlean` S/370 code-density & working-memory tuning; `P1` Level N/O consumer uptake and evidence-gated `P2` `ICACHE`/async wake-tag evaluation (§7); optional approved `LB-COPY-02..03` / `PERF-NEXT-01` tracks. | todo (post-Xmas) |
 | **Release 1.0 Qualification (`PERF-RELEASE1-01`)** | Apr 2027 *(RC1 `2027-04-15` → Rel 1 `2027-05-01`)* | Optimization freeze at Beta 6 (`2027-03-31`); exact-candidate multi-platform functional, sanitizer, and `Portfolio-v3` qualification across **RXVM Frontier**, **`rxforge`**, **`rxlean`**, and **`rxwasm`**; promote qualified `develop` to `master` and tag `v1.0.0`. | todo |
+
+---
+
+## 7. Release 1 Rexx-Family ISA, Concurrency & Event-Capability Closure (`RFAM-R1`, Approved `2026-12-26`)
+
+Approved by Adrian on `2026-12-26` following the three-way architectural review
+across `research/oorexx/` (Level O), `research/netrexx/` (Level N), Levels B/G/C
+(`lib/rxfnsl/`, `langtools/`), and RXVM / `rxforge` / `rxlean` (`interpreter/`,
+`binutils/`, `rxpa/`).
+
+### Architectural Invariants & Approved Exclusions
+
+- **No `struct value` or `struct stack_frame` bloat:** Preserve
+  `sizeof(value) == 168` bytes (`160` bytes on `NUTF8`),
+  `sizeof(stack_frame) == 176` bytes, and atomic-free, lock-free intra-worker
+  `> 64` byte COW string/binary buffers (`VM-COPY-01a`). Dialect heap arenas
+  (`OoHeap`, `nrxrt._heap` with slab-stable `ATTRLINK` + `OBJTYPE`, and Level G
+  `Own<T>`/`Weak<T>`) remain modular above the ISA (`OP_OBJUNINIT_REG_STRING`
+  marks an object register uninitialized for `CHECKINIT`/`ISINIT` and is never
+  overloaded for finalization).
+- **Unchanged `RXBIN 008` wire container:** All `P0` additions keep
+  `BIN_VERSION "008"` (`cReXx008` / `RXG8`) unchanged. Appending
+  `META_EXTENDS = 23` after `META_AUTOLOAD` in
+  [`../binutils/include/rxbin.h`](../binutils/include/rxbin.h) preserves pool
+  tags `0..22`, and capability-band base offsets in
+  [`../binutils/include/rxops.h`](../binutils/include/rxops.h),
+  [`../binutils/include/rxdefs.h`](../binutils/include/rxdefs.h), and generated
+  `lib/rxfnsl/rxas/llrxascatalog.crexx` shift atomically via local C Stage-0 ->
+  Stage-1 -> Stage-2 bootstrap before refreshing distribution `.rxbin` seeds.
+- **Three-tier capability discovery (no `rxvmcaps.h` plugin pollution):**
+  [`rxvmcaps.h`](rxvmcaps.h) (`__CREXX_VM_CAPS` in [`rxenv.c`](rxenv.c))
+  remains strictly for orthogonal VM/ISA capability bands (`CORE`, `DECIMAL`,
+  `FS_IO`, `NET_TLS`, `CONCURRENCY`, `REFLECTION`, `CLOCK`). Host/OS providers
+  (`rxappleevents`, UI, IPC) advertise execution constraints through RXPA
+  procedure capability flags and `ADDRESS` environment inquiry.
+- **Evidence-gated `P2` exclusions:** Three-operand four-way monotonic inline
+  caching (`ICACHE rTargetProc, rEpochKey, fMissResolver`) and
+  `rxpa_host_services_v1` `alloc_wake_tag`/`signal_wake_tag` asynchronous host
+  migration remain deferred to **`P2`**, gated on post-`P1` Release benchmark
+  measurements (`ORX-STEP-06`) and Adrian's performance verdict.
+
+### Acceptance Criteria (`RFAM-AC-01` – `RFAM-AC-08`)
+
+| Criterion | Priority | Observable Pass Condition & Maintained Check |
+| :--- | :-: | :--- |
+| **`RFAM-AC-01`** (*`RXOP_CAP_CORE` Bitwise, Modular & Masked-Signal Ops*) | **P0** | Add `IUSHR` (`RRR`, `RRI`; unsigned logical right shift `((uint64_t)op2) >> op3`, terminal panic outside `[0..63]`), `ISEXT` (`RRI`; sign-extend low `1..64` bits of `op2`, terminal panic outside `[1..64]`), wrapping 64-bit two's-complement `IADDW`, `ISUBW`, `IMULW` (`RRR`, `RRI`; `RXSC_NONE`, never raising `OVERFLOW_UNDERFLOW`), and bitmask trappable-signal bracket `SIGPUSHM_INT` (`I`), `SIGCATCHM_ID_REG_INT` (`LRI`), `SIGPOPM_INT` (`I`) (`FLG_OPT_BARRIER`, rejecting terminal/untrappable panic bits). Fix `rxops.h` `ISHR` description to state signed arithmetic right shift. Verify across `rxtvm`, `rxbvm`, `rxlean`, `rxwasm`, `rxforge`, and `llrxascataloggen`. |
+| **`RFAM-AC-02`** (*`RXG8` Single Class Inheritance & Interface Extension*) | **P0** | Support `.meta "ns.Sub"="ns.Base" .extends` (`META_EXTENDS = 23` in `rxbin.h`) and activate `RX_GRAPH_REL_INHERITS_CLASS = 2` (both `CLASS`, out-degree `<= 1` + Kahn acyclic + root-to-leaf `dispatch_view` inheritance) and `RX_GRAPH_REL_EXTENDS_INTERFACE = 3` (both `INTERFACE`, Kahn acyclic DAG; mismatched or undeclared kinds rejected) across `rxgraph.c`, C `rxas`/`rxas-boot`, pure-Rexx `llrxas`/`llrxgraph`/`llbinmeta`, `ISTYPE`, `RESOLVEMETHOD`, and `rxforge` `RF-AC5` reachable-method selection (`RXBIN 008` wire version unchanged). Verify `test_rxgraph`, multi-level dispatch, negative cycle/multi-base/kind-mismatch rejection, and `rxforge -s` dead-method stripping. |
+| **`RFAM-AC-03`** (*Above-ISA Heap Root & Checkpoint Hooks*) | **P0** | Reserve `RXFLAG_HEAP_HANDLE` in `rxflags.h` (`SETFLAGS`-writable), implement mandatory core bindings `_rxroots.collect_handles(expose out = .binary) -> .int` (exact scan of initialized `RXFLAG_HEAP_HANDLE` registers across active + parked `rxfiber` frames, including spilled `rxforge` AOT call frames, writing unique 8-byte little-endian `int64` handle IDs) and `_rxcheckpoint.arm(symbol = .string) -> .int` + `_rxcheckpoint.pending() -> .int` backed by 1-bit `RXVM_ATTN_CHECKPOINT` merged into RXVM/`rxforge` back-edge & call-entry polls (`< 1` KB C, zero `copy_value()` overhead). Verify zero false retention after frame exit, survival across nested/forged frames and fibers, and re-entrancy-safe clause-checkpoint drain. |
+| **`RFAM-AC-04`** (*Two-Tier Concurrency: `rxfiber` in `RXOP_CAP_CORE`*) | **P0** | Add `FIBERFORK_REG_REG_INT_REG` (`RRIR`: `status, out_child_id, mode, payload` for `REPLY` frame detach returning `payload` to `frame->parent`) and `FIBERFORK_REG_REG_PROC_REG` (`RRPR`: `status, out_child_id, entry_proc(), payload` for async procedure spawn so `rxlink --gc-procs` retains `entry_proc()`, `out_child_id` stays pure-`W` in `rxas-catalog-liveness.h`, and `rxforge` binds `entry_proc()` directly), `FIBERPARK_REG_REG_REG` (`RRR`: park on `wake_tag` + optional `CLOCK` `timeout_us` over unified `rxvm_wait_table`), and `FIBERYIELD_REG_REG` (`RR`: wake parked `wake_tag` waiters + cooperative runnable rotation) to `RXOP_CAP_CORE` (`0..446`, shifting `OP_MAX_INSTRUCTIONS` to `546`; `< 2` KB C99, lazy `rxvm_fiber_table` init, zero OS threads/atomics). Enforce `c_entry_root_frame` C-callback pin rejection, `rxforge` `AUTO_EXIT_DEOPT_PC` frame materialization/unwind on park, and deterministic catchable deadlock trap when `runnable == 0 && pending_external_waits == 0`. Verify identically on `rxtvm`, `rxbvm`, freestanding `rxlean`, `rxwasm`/WASI, and `rxforge`, plus interoperability with Tier-2 `CHAN*` (`529..534`) workers. |
+| **`RFAM-AC-05`** (*RXPA Thread-Affinity Caps & `.native.json` Forge Link*) | **P0** | Keep `rxvmcaps.h` (`__CREXX_VM_CAPS`) strictly for VM/ISA bands. Add `RXPA_PROCEDURE_CAP_MAIN_THREAD` and `RXPA_PROCEDURE_CAP_ASYNC_WAITABLE` to `rxpa/crexxpa.h` (enforcing fail-fast or embedder main-thread trampoline on worker `rxvm_context` threads). Extend `rxpa/RXPluginFunction.cmake` (`add_rxpa_provider_package`) to emit `system_libs` / `frameworks` in `<provider>.native.json` and teach `rxforgemain.c:collect_static_providers()` to consume `<provider>.native.json` (`link_files` + `system_libs`) across macOS, Linux, and Windows. |
+| **`RFAM-AC-06`** (*`lib/plugins/appleevents` Hardening & Pure-Rexx QA*) | **P0** | Harden `lib/plugins/appleevents/`: portable TLS macro + OOM signal + safe arg/binding handling & `RXPA_PROCEDURE_CAP_MAIN_THREAD` in `provider.c`; multi-line stdout/stderr emission and `ERROR` vs `FAILURE` condition distinction in `rxappleevents_address.crexx`; declarative `SYSTEM_LIBS "-framework Foundation" "-framework AppKit"` verified with both `rxcpack` and `crexx --forge`; replace `run.sh` with a pure-Rexx test harness per `AGENTS.md`; fold enduring docs into `appleevents.md`/`README.md` and remove `rxAppleEvents-implementation.md` (coordinating any `CMakeLists.txt` edit with the active `.py -> .crexx` migration owner). |
+| **`RFAM-AC-07`** (*`P1` Dialect Uptake Verification*) | **P1** | Verify representative Level N (`NetRexx` `.extends`, `IUSHR`/`I*W`, `SIG*M`, `protect` over `rxfiber`) and Level O (`ooRexx` `_rxroots`/`_rxcheckpoint` `UNINIT`, `REPLY`/`Message~start`/`GUARD WHEN` over `rxfiber`) consumers end-to-end across `rxbvm`, `rxtvm`, `rxlean`, and `rxforge`. |
+| **`RFAM-AC-08`** (*Evidence-Gated `P2` `ICACHE` & Async Wake-Tag Host I/O*) | **P2** | Gate 3-operand 4-way monotonic `ICACHE rTargetProc, rEpochKey, fMissResolver` and `rxpa_host_services_v1` `alloc_wake_tag`/`signal_wake_tag` async host migration on measured post-`P1` Release benchmark evidence (`ORX-STEP-06`) and Adrian's performance verdict. |
+
+### Sequenced Implementation Steps & Dependencies
+
+1. **`RFAM-STEP-01` (`P0`, covers `RFAM-AC-01`, `RFAM-AC-02`; locked 1:1 with `agy-compilers` — *Slice A & Slice B completed locally on `develop`*):**
+   - **Slice A (`crexx-rxvm-infra`):** Land C `binutils/` (`rxops.h` core ops, `rxbin.h` `META_EXTENDS = 23`, `rxgraph.c` Pass-2 `INHERITS_CLASS=2` / `EXTENDS_INTERFACE=3` + topological `dispatch_view` fill, `rxflags.h` `RXFLAG_HEAP_HANDLE`, `rxcore_bindings.*` / `rxcore_roots_decl.c` `_rxroots.collect_handles` & `_rxcheckpoint.arm`/`pending`), `tools/generate-rxas-catalog.c` (`core_methods` + `R`/`W` operand masks), C `assembler/` (`rxas` + `rxas-boot` `.meta "Sub"="Base" .extends`), and `interpreter/` + `rxforge/` (`ISTYPE`, `RESOLVEMETHOD`, `RF-AC5`), rebuilding via local C Stage-0 -> Stage-1 -> Stage-2 bootstrap before refreshing `CREXX_RXBIN_HOST` seeds.
+   - **Slice B (`agy-compilers`):** Land pure-Rexx `lib/rxfnsl/rxas/{llrxas,llrxbin,llrxgraph,llrxi1capsule,llrxi1splice,llrxlink}.crexx`, `lib/rxfnsl/assemble/llrxasassemble.crexx`, `langtools/common/llbinmeta.crexx` for `META_EXTENDS = 23` / `.extends`, and `_rxroots` + `_rxcheckpoint` mandatory-provider lookup in `llbsymbols.crexx` and `llgsymbols.crexx`.
+2. **`RFAM-STEP-02` (`P0`, covers `RFAM-AC-03`; depends on `RFAM-STEP-01` — *Completed locally on `develop`*):**
+   - Implement `RXFLAG_HEAP_HANDLE`, mandatory core bindings `_rxroots.collect_handles(expose out = .binary) -> .int` and `_rxcheckpoint.arm(symbol = .string) -> .int` + `_rxcheckpoint.pending() -> .int`, and merged 1-bit `RXVM_ATTN_CHECKPOINT` across RXVM Frontier, `rxlean`, `rxwasm`, and `rxforge`.
+3. **`RFAM-STEP-03` (`P0`, covers `RFAM-AC-04`; depends on `RFAM-STEP-01..02` — *Completed locally on `develop`*):**
+   - Implement lazy C99 `rxvm_fiber_table` + `rxvm_wait_table` (`FIBERFORK` `RRIR`/`RRPR`, `FIBERPARK`, `FIBERYIELD`), `c_entry_root_frame` C-callback guard, `_rxroots` parked-fiber traversal, `rxforge` `AUTO_EXIT_DEOPT_PC` park unwind, and deterministic deadlock detection; verified across `rxtvm`, `rxbvm`, `rxlean`, and `rxforge` + focused ASan (`tools/asan-run.sh`).
+4. **`RFAM-STEP-04` (`P0`, covers `RFAM-AC-05`, `RFAM-AC-06`; coordinates `lib/plugins/appleevents/CMakeLists.txt` with `.py -> .crexx` migration owner — *Completed locally on `develop`*):**
+   - Land `rxpa/crexxpa.h` `MAIN_THREAD`/`ASYNC_WAITABLE` (+ `rxvml_set_context_main_thread_executor`), `<provider>.native.json` `system_libs` in `rxpa/RXPluginFunction.cmake` + `rxforgemain.c`, and `lib/plugins/appleevents/` hardening + pure-Rexx test migration + `crexx --forge` check.
+5. **`RFAM-STEP-05` (`P1` / `P2` Gate, covers `RFAM-AC-07`, `RFAM-AC-08`; depends on `RFAM-STEP-01..04`):**
+   - Qualify Level N and Level O consumers across all engines (`P1`), then run profiling-off Release benchmarks (`ORX-STEP-06`) and stop for Adrian's verdict before any `P2` `ICACHE` or async wake-tag host work.
+
+---
+
+## 8. `rxnano` Ultra-Compact Freestanding & XIP Engine (`RXNANO-01`, Approved `2026-12-27`)
+
+Approved by Adrian on `2026-12-27` to complement `rxvm` (Frontier), `rxforge`,
+and `rxlean` with an ultra-compact, freestanding, XIP-capable **`RXAS 1.0` /
+`RXBIN 008` compliant** virtual machine (`interpreter/rxnano/`) prioritizing
+minimum code size and minimum runtime RAM over dispatch speed across
+smartwatches and microcontrollers (split XIP Flash + `16–64 KB` SRAM on ARM
+Cortex-M0+/M4/M33 and RISC-V), freestanding `wasm32`, retro 16/32-bit systems,
+and contemporary 24-bit VM/370 CMS (`512 KB – 1 MB` virtual machines).
+
+### Architectural Scope, Capabilities & Approved Exclusions
+
+- **Standalone engine (`interpreter/rxnano/`):** Leaves `rxvm`, `rxlean`, and
+  `rxforge` (`rxvmintp.c`, `rxvalue.h`) untouched while directly including
+  [`../binutils/include/rxops.h`](../binutils/include/rxops.h),
+  [`../binutils/include/rxflags.h`](../binutils/include/rxflags.h),
+  [`../binutils/include/rxjtable.h`](../binutils/include/rxjtable.h), and
+  [`../rxpa/crexxpa.h`](../rxpa/crexxpa.h) in the portable C89/C99 common
+  subset (strict-alignment & endian-neutral).
+- **Capability profile (`__CREXX_VM_PROFILE="rxnano"`):** Implements **100% of
+  `RXOP_CAP_CORE` (`0..446`, including `_rxparse` `PARSEPLAN`, `.extends`
+  `RXG8` single class inheritance & interface DAGs, `_rxroots`,
+  `_rxcheckpoint`, and cooperative `rxfiber`)** + **100% of `RXOP_CAP_DECIMAL`
+  (`447..495`)** + **optional VFS-backed `RXOP_CAP_FS_IO` (`496..506`) and
+  `CLOCK` (`269..271`)**. `NET_TLS`, OS-thread `CONCURRENCY`, and `REFLECTION`
+  (`507..545`, plus `FS_IO` when `host_ops.vfs_open == NULL`) gracefully raise
+  catchable `RXSIGNAL_NOT_IMPLEMENTED` (`12`).
+- **Two-layer RXPA & zero-global native bindings:** Context-explicit
+  `rxnano_register_function(vm, name, fn)` requires zero globals; Layer 1
+  provides the opaque-handle `crexxpa.h` `rxpa_initctx` /
+  `rxpa_host_services_v1` callbacks directly over `nano_value *` (`frame->locals`
+  is already `nano_value **`, zero marshaling) using a single stack-saved
+  `_Thread_local` active-call pointer (`NULL` when idle, and compiled out
+  completely under `-DRXNANO_NO_LEGACY_RXPA=1`); Layer 2 (optional
+  `-DRXNANO_ENABLE_DLOPEN=ON` on POSIX/Windows, `0 B` on watches/MCUs/CMS)
+  layers `dlopen`/`LoadLibrary` (`_initfuncs` + `_rxpa_query_v2`) onto Layer 1
+  via `rxnano_host_ops.resolve_provider`.
+- **Delivery & packaging:** Standard `cmake --install` installs `bin/rxnano`,
+  `librxnano.a`, `include/rxnano.h`, and `bin/rxnano-pack.rxbin`. `rxnano` is
+  intentionally excluded from the minimal `core-vm` bootstrap stage until
+  explicit bootstrap requirements exist.
+
+### Acceptance Criteria (`RXNANO-AC-01` – `RXNANO-AC-05`)
+
+| Criterion | Observable Pass Condition & Maintained Check |
+| :--- | :--- |
+| **`RXNANO-AC-01`** (*Freestanding `16 B`/`24 B` `nano_value` & Dual-Ended Fixed-Buffer Arena*) | `sizeof(nano_value) <= 16` on ILP32 and `<= 24` on LP64; zero mandatory `malloc` and zero VM-state globals (`rxnano_init(vm, buf, bytes, &host_ops)` grows LIFO call frames upward without `baselocals[]` and a zero-alignment-waste segregated/coalescing heap downward; `rxnano_rxpa.c` retains only one C-stack-saved `_Thread_local` active-call pointer strictly for `crexxpa.h`'s context-free C callbacks, compiled out completely to `0 B` `.data`/`.bss` under `-DRXNANO_NO_LEGACY_RXPA=1`); preserves 64-bit `rxinteger`, zero-copy `NANO_CSTR`, lazy `nano_composite` multi-facet writes (`ITOS_REG` + `int`), pointer-stable `ATTRLINK`/`REFMAKE`, and `RXFLAG_HEAP_HANDLE`. Verified by `rxnano_unit` under ASan + UBSan (`alignment`). |
+| **`RXNANO-AC-02`** (*16-Bit Width-Flagged Bytecode, `.jtable` Backpatching, & Zero-Copy XIP `.rxnbin`*) | Encode 546 opcodes in 10 bits + three 2-bit operand-width flags `(w3,w2,w1)` in `uint16_t` headers with alignment-safe `2×uint16_t` (`i32`) / `4×uint16_t` (`i64`/`f64`) immediates. Support both **(2A)** 2-pass streaming `RXBIN 008` varint → `uint16_t` transcoding + `L` / `proc.start` / `.jtable` (`LINEAR`, `OPENHASH`, `ACPH`) target backpatching (extracting only `META_INITIALIZER`, `META_PROVIDER`, and optional `--keep-lines` `(hw_pc, line)` pairs from `RXD8`) and **(2B)** endian-tagged (`"RXNL"`/`"RXNB"`) pre-packed `.rxnbin` (`tools/rxnano-pack.crexx`) executing directly from `PROT_READ` / XIP Flash memory with zero writes and zero SRAM code/literal copies (`-DRXNANO_XIP_ONLY=1` strips LZSS/.rxbin reader while keeping `.rxnbin` explicit & autoload CLI loading working). |
+| **`RXNANO-AC-03`** (*Table Pre-Decoder, `~195`-Case `CAP_CORE` Switch, & Two-Layer RXPA*) | `const rxnano_op_desc[546]` (`3,276 B`) pre-decodes variable-width operands and materializes immediate/pool values into stack temps, routing all 546 opcodes through ~195 `subop`-parameterized switch cases. Verify bit-for-bit stdout/RC parity against `rxbvm` across `CAP_CORE` (`0..446`, `RFAM-R1` `P0` ops, `.extends` direct `RXG8` dispatch, `_rxparse` + `rxparse.cursor`, `_rxroots`, `_rxcheckpoint`, `rxfiber`), static RXPA bindings, and optional `rxnano_dlopen` loading of unmodified `.rxplugin` DSOs. |
+| **`RXNANO-AC-04`** (*Portable Zero-`decNumber`, Zero-`__uint128_t` Decimal & VFS `FS_IO`*) | Inline `uint64_t` `DIGITS 1..9` fast path (`1..18` digits stored in `0` heap bytes; default initial `DIGITS 18`, `CASE_LOWER`, `NUMERIC_STANDARD_COMMON`) + compact base-$10^4$ (`uint16_t` limb, 32-bit `uint32_t` ALU) arbitrary-precision & `DPOW` engine (optional `RXNANO_DECIMAL_BCD370` on S/370) + `rxnano_host_ops` VFS `FOPEN..FERROR`. Verify exact parity on `interpreter/tests/tests_decimal.rxas` (71 checks, 0 errors across direct `.rxbin` and 32 KiB fixed-arena LE/BE `.rxnbin`) and strategic decimal (`DIGITS 1..9`, `18`, `34`, `50`, classic/ANSI rounding, whole/fractional `DPOW`), string/UTF-8, and file I/O fixtures with zero `decNumber` linked. |
+| **`RXNANO-AC-05`** (*Binary Footprint & Freestanding Cross-Target Verification*) | Verify stripped `-Oz` `rxnano` core footprint (`< 65 KiB` on 32-bit ARM Thumb-2 XIP, `< 75 KiB` on ARMv6-M Cortex-M0+ Thumb-1, `< 95 KiB` on 32-bit RISC-V and 64-bit host core, `< 105 KiB` on uncompressed freestanding `wasm32`) using committed `interpreter/rxnano/freestanding/` target headers and harnesses (`-DRXNANO_XIP_ONLY=1 -DRXNANO_NO_LEGACY_RXPA=1`), including bare-metal QEMU execution inside a `<= 32 KiB` fixed SRAM arena on ARM Thumb-2 and 32-bit RISC-V (with Cortex-M0+ soft-float and 24-bit VM/370 CMS execution remaining open until target soft-float runtime / Hercules CMS qualification). |
+
+### Sequenced Implementation Steps (*Completed locally on `develop`*)
+
+1. **`RXNANO-01.1` (`RXNANO-AC-01` — *Completed locally on `develop`*):** Implemented `rxnano.h`, `rxnano_internal.h`, `rxnano_value.c`, and `rxnano_mem.c` (freestanding dual-ended arena, `16 B` ILP32 / `24 B` LP64 `nano_value`, `NANO_CSTR`, `nano_obj`, `nano_composite`, `nano_ref_cell`; verified by `rxnano_unit` across Release, Debug, and ASan+UBSan `alignment`).
+2. **`RXNANO-01.2` (`RXNANO-AC-02`; depends on `01.1` — *Completed locally on `develop`*):** Implemented `rxnano_load.c` (streaming `RXBIN 008` reader, 2-pass `uint16_t` transcoder + `LINEAR`/`OPENHASH`/`ACPH` `.jtable` backpatcher, direct `RXG8` reader, zero-copy `PROT_READ` / Flash XIP `.rxnbin` mounter, and `RXNANO_XIP_ONLY` `.rxnbin` routing) and pure-Rexx `tools/rxnano-pack.crexx` (`--endian=le|be`, `--keep-lines`).
+3. **`RXNANO-01.3` (`RXNANO-AC-03`; depends on `01.1..01.2` — *Completed locally on `develop`*):** Implemented `rxnano_ops_table.c` (`546 × 6 B` const pre-decoder), `rxnano_parse.c` (`PARSEPLAN` + `rxparse.cursor` core native object provider), `rxnano_rxpa.c` (`rxnano_register_function`, `_Thread_local` `crexxpa.h` bridge, `-DRXNANO_NO_LEGACY_RXPA=1` zero-global mode, and optional `rxnano_dlopen.c`), and `rxnano_exec.c` (`CAP_CORE` `0..446`).
+4. **`RXNANO-01.4` (`RXNANO-AC-04`; depends on `01.1..01.3` — *Completed locally on `develop`*):** Implemented `rxnano_decimal.c` (`CAP_DECIMAL` `447..495`: zero-`decNumber`, zero-`__uint128_t` Tier-1 `uint64_t` + Tier-2 base-$10^4$ `uint16_t`-limb engine), VFS `FS_IO` (`496..506`), and `rxvm`-coherent CLI driver `rxnano_main.c` (`--autoload`/`-n`, `-l`, `--provider-path`, `-p`/`--plugin`, `-c`/`--license`, `--arena`/`--arena-kb`, `--fixed-arena`, `--mem-stats`).
+5. **`RXNANO-01.5` (`RXNANO-AC-05`; depends on `01.1..01.4` — *Published on `develop` at `28c9a2b8a`; Cortex-M0+ soft-float & Hercules CMS runtime checks open for target platform QA*):** Wired CMake targets (`rxnano_lib`, `rxnano`, `rxnano_pack_bin`) and `cmake --install` artifacts (`bin/rxnano`, `librxnano.a`, `include/rxnano.h`, `bin/rxnano-pack.rxbin`), CTests (`rxnano_unit`, 4-way `rxnano_parity` including `interpreter/tests/tests_decimal.rxas`), `tools/sanitizer-memory-tests.json`, and committed freestanding cross-target headers & QEMU `<= 32 KiB` SRAM harnesses under `interpreter/rxnano/freestanding/`.
+
+---
+
+## 9. Pre-Release-1 VM Cross-Fertilization, Nano Foundations, Nano-Forge & VM/370 Demonstrator (`NFG-01`, Approved `2026-12-28`)
+
+### 9.1 Pre-Release-1 VM Cross-Fertilization Strategy
+
+During the pre-Release-1 performance engineering period, empirical findings from
+each VM tier (`rxvm` Frontier, `rxlean`, `rxnano`, and `rxforge`) cross-fertilize
+across the runtime family before locking Release 1 ABIs:
+
+1. **`.rxnbin` as a Candidate Universal Executable Container:** `rxnano`'s
+   endian-tagged (`RXNL`/`RXNB`), 8-byte-aligned `.rxnbin` representation
+   (10-bit opcode + three 2-bit operand-width flags `(w3,w2,w1)` in `uint16_t`
+   headers, pre-backpatched `L`/`proc.start`/`.jtable` halfword offsets, and
+   `const` literal slices) eliminates startup LZSS/varint expansion and cuts
+   in-memory bytecode by `~4x` (`0 B` private RAM under `mmap`/XIP/CMS `DCSS`),
+   making it a candidate standard container across all Release 1 VMs.
+2. **Heap-Sidecar Register Compaction (`168 B` → `16 B`/`24 B`) & Single-Array
+   Call Frames:** Replacing wide multi-facet inline registers and duplicate
+   `baselocals[]`+`locals[]` arrays with a single-facet tagged value plus lazy
+   heap sidecars (`nano_obj`, `nano_composite`, zero-copy `NANO_KIND_CSTR`, and
+   heap-header/VM-ring UTF-8 rune cursors) shrinks call frames and object arrays
+   by `~6x–7x` for L1D cache locality in Frontier `rxvm` and `rxforge` as well.
+3. **Zero-`.bss` Dynamic/Const AOT Metadata & Pre-Forge Procedure GC:**
+   Replacing `rxvm_jit_auto.c`'s `5.15 MiB` fixed `g_main_auto_state` `.bss`
+   and monolithic `library.o` function tables with exact-sized `.rodata`
+   procedure descriptors and `rxlink -s --no-inline --gc-procs` pre-shaking
+   applies back to Frontier `rxforge` as well as Nano-Forge.
+
+### 9.2 Scope, Capabilities, Platforms, Delivery & Approved Exclusions (`NFG-01`)
+
+Approved by Adrian on `2026-12-28` to complete `rxnano` string/decimal
+foundations and build **Nano-Forge (`rxforge --runtime=rxnano`)** across **three
+code-generation backends (`C90`, `LLVM`, and Direct-to-VM/370-CMS-`MODULE` with
+real S/370 register allocation)** leading into a live **VM/370 CMS Demonstrator**:
+
+- **UTF-8 cursor caching in `rxnano` (sizes accepted by Adrian, 2026-12-28).**
+  Keep `sizeof(nano_value)` unchanged (`16 B` ILP32 / `24 B` LP64) and add
+  no cursor storage to ASCII strings. Non-ASCII heap strings carry a
+  four-byte-aligned `12 B` tail for the character count, character position
+  and byte position. Caching the count avoids recounting characters during
+  indexing. Read-only XIP literals use four VM-owned slots. Each slot also
+  holds the address and byte length to identify the slice. Together the slots
+  occupy `96 B` on Mac ARM64.
+- **Selectable `rxnano` decimal backends (`-DRXNANO_DECIMAL_BACKEND=nano|full|bcd370`):**
+  Retain `0`-heap Tier-1 `NANO_KIND_DEC_INLINE` (`1..18` digits) across all
+  backends; select between **`nano`** (default `< 5 KB` base-$10^4$ Tier-2),
+  **`full`** (`decNumber`-backed arbitrary precision allocated via `rxnano`'s
+  arena for high-throughput `DIGITS > 18`), and **`bcd370`** (System/370 16-byte
+  Packed Decimal `AP`/`SP`/`MP`/`DP`/`SRP` up to 31 digits with portable C BCD
+  execution on non-S/370 hosts and hardware S/370 BCD instructions on S/370 &
+  z/Arch, promoting `> 31` digits to Tier-2).
+- **Nano-Forge (`rxforge --runtime=rxnano`) over shared `rxvm_jit_auto.c` IR:**
+  Reuses `rxvm_jit_auto.c`'s CFG, SSA scalar unboxing (`RXVM_AUTO_REG_UNBOXED`,
+  `UNBOXED_F64`), `needs_warm_frame == 0` proofs, and `must_retain_full` deopt
+  closure over a zero-`.bss` `rxnano_forge_rt` runtime bridge (with `.rxnbin`
+  XIP fallback for cold/deopt procedures, interpreter dead-stripping when
+  deopt-free under `-s`, and automatic `rxlink --gc-procs` stdlib pruning):
+  1. **`C90` Backend (`--runtime=rxnano --target=c90`):** Emits portable ISO C90
+     / freestanding C source (and compiles to native executable when `-o` is not
+     `.c`), targeting desktop `cc`, `arm-none-eabi`, `riscv32`, `wasm32`, and
+     mainframe C toolchains with zero LLVM dependency.
+  2. **`LLVM` Backend (`--runtime=rxnano`, `--target=native|wasm32`):** Lowers
+     `rxvm_auto_proc_desc[]` directly through `rxvm_jit_orc` over `16 B`/`24 B`
+     `nano_value` layout to native `.o` / executable or `.wasm`.
+  3. **Direct-to-VM/370-CMS-`MODULE` Backend (`--runtime=rxnano --target=cms370`):**
+     Performs linear-scan S/370 register allocation across `R2..R10` (single
+     32-bit GPRs + native `BCT` for 32-bit-proved scalars/pointers, up to 4
+     even-odd pairs `(R2,R3)..(R8,R9)` for 64-bit `rxinteger`, rolling `R12`
+     4 KB chunk base register, `R11` VM/frame context, `R13` save/spill frame,
+     and S/370 Packed Decimal / runtime vector calls) and emits authentic S/370
+     big-endian machine code (`RR`/`RX`/`RS`/`SI`/`SS`) directly into a CMS
+     `MODULE` image without invoking an external assembler or C compiler at
+     forge time.
+- **Approved exclusions:** Frontier `rxvm`/`rxlean` value layout remains
+  unchanged during `NFG-01` (cross-fertilization into Frontier `rxvm` is a
+  subsequent milestone); excluded `rxnano` capability bands (`NET_TLS`, OS-thread
+  `CONCURRENCY`, `REFLECTION`) keep raising catchable `NOT_IMPLEMENTED` (`12`).
+
+### 9.3 Acceptance Criteria (`NFG-AC-01` – `NFG-AC-06`)
+
+| Criterion | Observable Pass Condition & Maintained Check |
+| :--- | :--- |
+| **`NFG-AC-01`** (*Zero-Register-Cost Standard UTF-8 Cursor Cache in `rxnano`*) | `sizeof(nano_value)` remains `16 B` (ILP32) / `<= 24 B` (LP64) and ASCII `nano_str` size is unchanged. Check the `12 B` non-ASCII cursor and four XIP slots (`96 B` on Mac ARM64). Forward, backward and random UTF-8 indexing (`SUBSTR`, `STRCHAR`, `POS`, `LENGTH`) over multi-byte heap strings and `PROT_READ` XIP literals matches `rxbvm` bit for bit. A sequential scan of N characters takes `O(N)` total time. Check with `rxnano_unit` and `rxnano_parity` under Release, Debug and ASan+UBSan. |
+| **`NFG-AC-02`** (*Selectable `rxnano` Decimal Backends: `nano`, `full`, `bcd370`*) | `-DRXNANO_DECIMAL_BACKEND=nano\|full\|bcd370` builds cleanly warning-free, reports `__CREXX_VM_DECIMAL` (`nano_dec`, `nano_decnumber`, `nano_bcd370`), keeps arena-bounded allocation (`--fixed-arena` OOM containment), and passes all 71 checks of `interpreter/tests/tests_decimal.rxas` plus `DIGITS 9, 18, 31, 34, 50` parity checks across all three backends (`rxnano_decimal_backends` CTests + ASan+UBSan). |
+| **`NFG-AC-03`** (*Nano-Forge Zero-`.bss` Runtime & `C90` Backend*) | `rxforge --runtime=rxnano --target=c90` emits strict ISO C90 (`-std=c90 -pedantic` clean, `0 B` mutable globals in generated AOT module) and links standalone executables against `librxnano` (pruning unreachable stdlib procedures via `rxlink --gc-procs` and dead-stripping `nano_exec_loop` on deopt-free `-s` units while preserving `.rxnbin` XIP deopt fallback where needed). Passes `rxnano_forge_parity` across integer, decimal, string/UTF-8, `.extends` OOP, `.jtable`, `rxfiber`, and native RXPA fixtures + ASan. |
+| **`NFG-AC-04`** (*Nano-Forge `LLVM` Backend over `16 B`/`24 B` `nano_value`*) | `rxforge --runtime=rxnano` (native `.o`/executable and `--target=wasm32` when LLVM wasm32 is enabled) lowers `rxvm_auto_proc_desc[]` directly via `rxvm_jit_orc` using `nano_value` (`16 B`/`24 B`) and `nano_obj` layouts, matching `rxbvm` and `C90` Nano-Forge output bit-for-bit across `rxnano_forge_parity` with stripped single-module native executable footprint `<= 250 KiB` on disk and `<= 2.5 MiB` peak RSS (vs. Frontier `rxforge`'s `2.19 MB` disk / `7.31 MB` RSS floor). |
+| **`NFG-AC-05`** (*Direct-to-VM/370-CMS-`MODULE` S/370 Register-Allocating Backend*) | `rxforge --runtime=rxnano --target=cms370` performs real S/370 GPR allocation (`R2..R10` single GPRs / even-odd 64-bit pairs, rolling `R12` 4 KB chunk base, `R13` spill frame) and emits valid big-endian S/370 instructions (`RR`/`RX`/`RS`/`SI`/`SS`, zero ESA/zArch-only opcodes when targeting pure S/370) packaged into a valid CMS `MODULE` header + image. Verified by maintained structural S/370 machine-code/register-allocation witness & disassembler validator CTest (`rxnano_forge_cms370`). |
+| **`NFG-AC-06`** (*Live Hercules VM/370 CMS Demonstrator*) | Stage and execute both `rxnano` (`bcd370` + CMS host ops) and a directly forged `rxforge --runtime=rxnano --target=cms370` `MODULE` on a live Hercules CMS guest via Mainframe Operator, verifying expected stdout, return code `0`, and memory headroom inside the CMS virtual machine. |
+
+### 9.4 Sequenced Implementation Steps
+
+1. **`NFG-STEP-01` (`NFG-AC-01`, `NFG-AC-02` — *Completed locally on `develop`*):** Recorded `NFG-01` plan & cross-fertilization notes; implemented standard hybrid UTF-8 cursor caching (`nano_str` non-ASCII 12-byte cursor tail + `rxnano_vm` 4-slot MRU XIP cursor ring) and `-DRXNANO_DECIMAL_BACKEND=nano|full|bcd370` in `interpreter/rxnano/` with unit, parity, decimal-backend, and ASan+UBSan checks.
+2. **`NFG-STEP-02` (`NFG-AC-03`; depends on `STEP-01` — *Completed locally on `develop`*):** Implemented zero-`.bss` `interpreter/rxnano/rxnano_forge_rt.{h,c}`, strict `-std=c90 -pedantic` ISO `C90` emitter (`--runtime=rxnano --target=c90`), `.rxnbin` XIP deopt fallback (`rxnano_forge_interp.c`), deopt-free interpreter dead-stripping (`121 KiB` stripped binary, `1.44 MiB` peak RSS), static RXPA archive bridge (`rxnano_rxpa_static.c`), and `rxlink --gc-procs` pre-pass in `rxforge`.
+3. **`NFG-STEP-03` (`NFG-AC-04`; depends on `STEP-02` — *Completed locally on `develop`*):** Implemented direct `LLVM` Nano layout lowering in `rxvm_jit_orc` (`interpreter/jit/rxvm_jit_nano_orc.inc`, `--runtime=rxnano` native & `wasm32`) and qualified `rxnano_forge_parity` across C90 and LLVM backends (`121 KiB` stripped native binary, `1.44 MiB` peak RSS) + ASan+UBSan.
+4. **`NFG-STEP-04` (`NFG-AC-05`; depends on `STEP-02` — *Completed locally on `develop`*):** Implemented the Poletto-Sarkar linear-scan S/370 `R2..R10` GPR/even-odd-pair allocator (`NARROW_I32` single GPRs + native `BCT` + `WIDE_I64` pairs), rolling 4 KB `R12` chunk emitter, authentic GA22-7000 base-S/370 `RR`/`RX`/`RS`/`SI`/`SS` encoder + hardware Packed Decimal & `SVC 202` `TYPLIN` micro-runtime, and CMS24 `NOMAP` `MODULE` writer (`--runtime=rxnano --target=cms370 [--cms-vrec]`) verified by `rxnano_forge_cms370` (structural GA22-7000 disassembler + user-mode Base-S/370 CPU & `SVC 202` functional execution).
+5. **`NFG-STEP-05` (`NFG-AC-06`; depends on `STEP-01..04`; coordinated with `mainframe-operator` & `crexx-build-steward` — *Completed locally on `develop`*):** Runtime-qualified both cross-compiled `RXNANO MODULE` (`vm370-4381-v1` + `bcd370` + big-endian `RXNB` XIP inside a zero-`malloc` `32 KiB` fixed arena: `1,800 B` combined frame+heap peak, `RC=0`) and directly forged `NFGDEMO MODULE` (`rxforge --runtime=rxnano --target=cms370 --cms-vrec`, `58 KiB`, `ORIGIN 020000`: `RC=0` at both default `16 MiB` and fresh `1 MiB` CMS IPL) on live Hercules VM/370 CE 1.1.2 (`S/370 4381`) via `mainframe-operator`, committed owned paths locally on `develop`, and handed off to `crexx-build-steward` for qualification and publication.

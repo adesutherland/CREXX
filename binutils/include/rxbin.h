@@ -107,7 +107,7 @@ enum const_pool_type {
     META_FUNC, META_REG, META_CONST, META_CLEAR,
     META_CLASS, META_ATTR, META_INTERFACE, META_IMPLEMENTS, META_MEMBER, META_INLINE, META_SOURCE_STEP,
     META_TRACE_EVENT, META_TASK_TARGET, META_PROVIDER, META_INITIALIZER,
-    META_AUTOLOAD
+    META_AUTOLOAD, META_EXTENDS
 };
 
 enum rxbin_provider_flags {
@@ -351,6 +351,14 @@ typedef struct meta_autoload_constant {
     size_t symbol;
     size_t artifact;
 } meta_autoload_constant;
+
+/* Single class inheritance (CLASS -> CLASS) or interface extension
+ * (INTERFACE -> INTERFACE) relationship emitted by `.meta "Sub"="Base" .extends`. */
+typedef struct meta_extends_constant {
+    meta_entry base;
+    size_t symbol;
+    size_t parent_symbol;
+} meta_extends_constant;
 
 enum rxbin_section_flags {
     RXBIN_SECTION_INST_PACKED = 1u << 0,

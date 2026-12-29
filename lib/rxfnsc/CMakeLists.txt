@@ -378,5 +378,7 @@ set_property(TARGET rxfnsc PROPERTY CREXX_RXFNSC_MEMBER_RXAS "${RXFNSC_MEMBER_RX
 
 add_dependencies(rxfnsc library classlib cstream fs)
 
-add_subdirectory(tests_functional)
+if(NOT CREXX_LEVEL_PACKAGE)
+  add_subdirectory(tests_functional)
+endif()
 crexx_install_bytecode(rxfnsc "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin")

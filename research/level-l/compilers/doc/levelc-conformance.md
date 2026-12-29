@@ -140,10 +140,10 @@ Fixture abbreviations name maintained inputs with authored expected results:
   `B/Numeric` and `B/Bitwise` are the existing shared harnesses;
   `B/Bifs` denotes `testRexxClassicBifs.crexx` in that directory.
 - `CU` means [`compiler/tests/rexx_src/levelc_unicode_services.rexx`](../../../../compiler/tests/rexx_src/levelc_unicode_services.rexx)
-  and its `.expected`, plus [`classic_unicode_contract.py`](../../../../compiler/tests/classic_unicode_contract.py)
+  and its `.expected`, plus [`classic_unicode_contract.crexx`](../../../../compiler/tests/classic_unicode_contract.crexx)
   for ordinals/replacement omission and the independent public B
   [`ts_unicode_public.crexx`](../../../../lib/rxfnsb/unicode/tests/ts_unicode_public.crexx).
-- `CS` means the stream cases of [`classic_unicode_contract.py`](../../../../compiler/tests/classic_unicode_contract.py)
+- `CS` means the stream cases of [`classic_unicode_contract.crexx`](../../../../compiler/tests/classic_unicode_contract.crexx)
   named in the [Unicode/stream crosswalk](../../../../compiler/docs/levelc_unicode_and_streams.md#regression-crosswalk),
   [`test_classic_stream_lifecycle.c`](../../../../compiler/tests/src/test_classic_stream_lifecycle.c)
   and [`classic_stream_package.rexx`](../../../../tests/rxpa/classic_stream_package.rexx).

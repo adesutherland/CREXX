@@ -100,13 +100,19 @@ and release gates separate.
 ## Promote develop to master
 
 Reconcile any master-only commits on develop first. Qualify the resulting
-develop commit and open a pull request against master. On that pull request
-the Linux x64, macOS ARM64 and Windows MSVC core jobs run as
+develop commit and open a pull request against master. Confirm the manually
+selected packages include the changes under review. A driver change needs
+new portable tools, platform tools and distribution versions.
+The [promotion workflow](../../.github/workflows/promotion.yml) builds the
+core VMs from the proposed merge and tests the versioned SDK and examples.
+It runs optimized and unoptimized single-source programs on the newly built
+VM. The Linux x64, macOS ARM64 and Windows MSVC core jobs run as
 `Build for Ubuntu`, `Build for MacOS` and `Build for Windows` to match branch
 protection. Verify the checks on the current candidate and obtain the
 required independent approval. Respect linear history and compare the
-resulting master tree with the qualified develop tree. Monitor the full
-master build. A numbered release requires separate tag authority.
+resulting master tree with the qualified develop tree. Verify that GitHub
+lists the manual workflows on the default branch. Promotion does not
+trigger a release. A numbered release requires separate tag authority.
 
 ## Recover and hand back
 

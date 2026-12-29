@@ -89,7 +89,7 @@ without generating an object or changing the build's handler panel.
 
 ```sh
 cmake -S . -B "$build" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-python3 interpreter/tests/check-all-inline-compile.py "$build"
+bash scripts/crexx-qa.sh interpreter/tests/check_all_inline_compile.crexx "$build"
 ```
 
 For other generators or compiler command styles, set `inline_build` to a
