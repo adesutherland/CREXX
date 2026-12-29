@@ -429,13 +429,9 @@ in one pass and execute the four linear/bitset post-inline cleanup steps:
 1. Read-only scalar `attrlink -> attrget{i,f,s}` demotion, constant `brflags`
    and integer-guard branch folding, bounded jump threading, forward CFG
    reachability pruning and fallthrough `br` elision.
-2. Clobber-checked copy forwarding and backward elimination of dead `null`
-   and other dead writes using component and flag liveness. Retained counted
-   and fixed-argument calls can read the old result components.
+2. Single-domain clobber-checked copy forwarding, `<copy/tcopy> rDst, rSrc; <1op-xtoy> rDst -> <2op-xtoy> rDst, rSrc` whole-register-killing conversion fusion, and backward elimination of dead `null` and other dead writes using component and flag liveness. Retained counted and fixed-argument calls can read the old result components.
 3. Single-block local borrow-ref elision (`refmake + reflink + unlink + refexpire -> link + unlink`).
-4. Loop-cluster-extended `O(|F'| + R_temp)` bucket linear-scan local register
-   compaction keeping original caller locals pinned and `.locals` bounded by
-   simultaneous live temporary demand.
+4. Loop-cluster-extended `O(|F'| + R_temp)` 22-class single-domain bucket linear-scan local register compaction (keeping `.int`, `.float`, `.string`, `.decimal`, `.binary`, and `.object` registers strictly isolated by domain, leaving reference holders and multi-facet/polymorphic residuals non-recycled, and bounding `.locals` by per-domain live demand).
 
 ### Five approved inlining SHRUGs
 

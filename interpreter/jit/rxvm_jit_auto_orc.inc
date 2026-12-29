@@ -950,6 +950,22 @@ struct AutoProcLower {
         ir.CreateStore(result, byte_gep(cell, lay.int_offset));
     }
 
+    void write_whole_int(uint32_t r, llvm::Value *result, uint32_t pc) {
+        write_reference_test(r, result, pc);
+    }
+
+    void write_whole_float(uint32_t r, llvm::Value *result, uint32_t pc) {
+        if (is_unboxed_f64(r)) {
+            write_float_raw(r, result, pc, false);
+            return;
+        }
+        emit_slot_write_epoch(r);
+        auto *cell = read_ptr(r, pc);
+        auto *nr_ty = llvm::FunctionType::get(ir.getVoidTy(), {ptr, ptr}, false);
+        ir.CreateCall(ext_cb("rxvm_auto_cb_null_reg", nr_ty), {rt_arg, cell});
+        ir.CreateStore(result, byte_gep(cell, lay.float_offset));
+    }
+
     llvm::Value *read_float(uint32_t r, uint32_t pc) {
         if (is_unboxed_f64(r)) {
             if (r >= unboxed_f64_vars.size() || !unboxed_f64_vars[r])
@@ -1319,6 +1335,19 @@ struct AutoProcLower {
                                              ir.CreatePtrToInt(natp, word)),
                                  ir.CreatePtrToInt(dvp, word));
         return ir.CreateICmpEQ(or_p, llvm::ConstantInt::get(word, 0));
+    }
+
+    llvm::Value *emit_v_whole_clean_for_fast_dec(llvm::Value *cell) {
+        auto *base_ok = emit_v_clean_for_fast_dec(cell);
+        auto *iv = ir.CreateLoad(i64, byte_gep(cell, lay.int_offset));
+        auto *fv = ir.CreateLoad(i64, byte_gep(cell, lay.float_offset));
+        auto *st = ir.CreateZExt(ir.CreateLoad(i32, byte_gep(cell, lay.status_offset)), i64);
+        auto *sl = ir.CreateZExt(ir.CreateLoad(i32, byte_gep(cell, lay.string_length_offset)), i64);
+        auto *bl = ir.CreateZExtOrTrunc(ir.CreateLoad(word, byte_gep(cell, lay.binary_length_offset)), i64);
+        auto *na = ir.CreateZExtOrTrunc(ir.CreateLoad(word, byte_gep(cell, lay.num_attributes_offset)), i64);
+        auto *or64 = ir.CreateOr(ir.CreateOr(ir.CreateOr(iv, fv), ir.CreateOr(st, sl)),
+                                 ir.CreateOr(bl, na));
+        return ir.CreateAnd(base_ok, ir.CreateICmpEQ(or64, ir.getInt64(0)));
     }
 
     void emit_store_fast_dec(llvm::Value *cell, llvm::Value *exp16,
@@ -2415,31 +2444,33 @@ struct AutoProcLower {
                 }
                 case AUTO_OP_ITOF: {
                     auto *iv = read_int(ins.r1, ins.pc);
-                    if (ins.flags == 2u) {
-                        auto *dv = ir.CreateSelect(ir.CreateICmpNE(iv, ir.getInt64(0)),
-                                                   llvm::ConstantFP::get(f64, 1.0),
-                                                   llvm::ConstantFP::get(f64, 0.0));
-                        write_float_raw(ins.r0, dv, ins.pc, false);
+                    llvm::Value *dv = (ins.flags & 2u)
+                        ? ir.CreateSelect(ir.CreateICmpNE(iv, ir.getInt64(0)),
+                                          llvm::ConstantFP::get(f64, 1.0),
+                                          llvm::ConstantFP::get(f64, 0.0))
+                        : ir.CreateSIToFP(iv, f64);
+                    if (ins.flags & 1u) {
+                        write_whole_float(ins.r0, dv, ins.pc);
                     } else {
-                        if ((ins.flags & 1u) && !is_unboxed_f64(ins.r0)) {
-                            write_int_raw(ins.r0, iv, ins.pc, false);
-                        }
-                        write_float_raw(ins.r0, ir.CreateSIToFP(iv, f64), ins.pc, false);
+                        write_float_raw(ins.r0, dv, ins.pc, false);
                     }
                     break;
                 }
                 case AUTO_OP_FTOI: {
-                    auto *dv = read_float(ins.r0, ins.pc);
+                    uint32_t src_r = (ins.flags & 2u) ? ins.r1 : ins.r0;
+                    auto *dv = read_float(src_r, ins.pc);
                     if (ins.flags & 1u) {
-                        auto *nz = ir.CreateFCmpUNE(dv, llvm::ConstantFP::get(f64, 0.0));
-                        write_int_raw(ins.r0, ir.CreateZExt(nz, i64), ins.pc, false);
+                        auto *nz = ir.CreateZExt(ir.CreateFCmpUNE(dv, llvm::ConstantFP::get(f64, 0.0)), i64);
+                        if (ins.flags & 2u) write_whole_int(ins.r0, nz, ins.pc);
+                        else write_int_raw(ins.r0, nz, ins.pc, false);
                     } else {
                         auto *in_lo = ir.CreateFCmpOGE(dv, llvm::ConstantFP::get(f64, -9223372036854775808.0));
                         auto *in_hi = ir.CreateFCmpOLT(dv, llvm::ConstantFP::get(f64, 9223372036854775808.0));
                         guard_true(ir.CreateAnd(in_lo, in_hi), ins.pc);
                         auto *ival = ir.CreateFPToSI(dv, i64);
                         guard_true(ir.CreateFCmpOEQ(dv, ir.CreateSIToFP(ival, f64)), ins.pc);
-                        write_int_raw(ins.r0, ival, ins.pc, false);
+                        if (ins.flags & 2u) write_whole_int(ins.r0, ival, ins.pc);
+                        else write_int_raw(ins.r0, ival, ins.pc, false);
                     }
                     break;
                 }
@@ -2488,9 +2519,11 @@ struct AutoProcLower {
                     break;
                 }
                 case AUTO_OP_BTOI: {
-                    auto *v = read_int(ins.r0, ins.pc);
+                    uint32_t src_r = (ins.flags & 1u) ? ins.r1 : ins.r0;
+                    auto *v = read_int(src_r, ins.pc);
                     auto *b = ir.CreateZExt(ir.CreateICmpNE(v, ir.getInt64(0)), i64);
-                    write_int_raw(ins.r0, b, ins.pc, false);
+                    if (ins.flags & 1u) write_whole_int(ins.r0, b, ins.pc);
+                    else write_int_raw(ins.r0, b, ins.pc, false);
                     break;
                 }
                 case AUTO_OP_NOT: {
@@ -3390,7 +3423,7 @@ struct AutoProcLower {
                         auto *cur_dig = ir.CreateTrunc(nlo, i32);
                         auto *fast_ok = ir.CreateAnd(
                             ir.CreateAnd(mc_ok, ir.CreateICmpSGE(cur_dig, ir.getInt32(lit_dig))),
-                            emit_v_clean_for_fast_dec(v0));
+                            emit_v_whole_clean_for_fast_dec(v0));
 
                         auto *fast_bb = add_bb("dlit.fast");
                         auto *slow_bb = add_bb("dlit.slow");
@@ -3937,9 +3970,13 @@ struct AutoProcLower {
                     if ((ins.flags & 8u) != 0u) {
                         flush_num_ctx();
                     }
-                    const bool out_unboxed = (ins.r0 != UINT32_MAX && (ins.flags & 4u) && is_unboxed(ins.r0));
-                    if (out_unboxed && ins.r0 < unboxed_vars.size() && unboxed_vars[ins.r0]) {
+                    const bool out_unboxed_i64 = (ins.r0 != UINT32_MAX && (ins.flags & 4u) && is_unboxed(ins.r0));
+                    const bool out_unboxed_f64 = (ins.r0 != UINT32_MAX && (ins.flags & 4u) && is_unboxed_f64(ins.r0));
+                    if (out_unboxed_i64 && ins.r0 < unboxed_vars.size() && unboxed_vars[ins.r0]) {
                         ir.CreateStore(ir.CreateLoad(i64, unboxed_vars[ins.r0]),
+                                       byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, helper_int_out)));
+                    } else if (out_unboxed_f64 && ins.r0 < unboxed_f64_vars.size() && unboxed_f64_vars[ins.r0]) {
+                        ir.CreateStore(ir.CreateBitCast(ir.CreateLoad(f64, unboxed_f64_vars[ins.r0]), i64),
                                        byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, helper_int_out)));
                     }
                     auto *v0 = get_v(ins.r0);
@@ -3947,7 +3984,11 @@ struct AutoProcLower {
                     auto *v2 = get_v(ins.r2);
                     auto *v3 = (ins.flags & 32u) ? llvm::ConstantPointerNull::get(ptr) : get_v(ins.r3);
                     llvm::Value *imm_arg = ir.getInt64(ins.imm);
-                    if (ins.flags & 2u) {
+                    if (ins.flags & 1u) {
+                        imm_arg = is_unboxed_f64(ins.r1)
+                            ? ir.CreateBitCast(read_float(ins.r1, ins.pc), i64)
+                            : read_int(ins.r1, ins.pc);
+                    } else if (ins.flags & 2u) {
                         imm_arg = read_int(ins.r2, ins.pc);
                     } else if (ins.flags & 32u) {
                         imm_arg = ir.CreateAdd(read_int(ins.r3, ins.pc), ir.getInt64(ins.imm));
@@ -3958,9 +3999,12 @@ struct AutoProcLower {
                         {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(ins.pc), ir.getInt32(packed_op),
                          v0, v1, v2, v3, imm_arg});
                     guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc);
-                    if (out_unboxed && ins.r0 < unboxed_vars.size() && unboxed_vars[ins.r0]) {
+                    if (out_unboxed_i64 && ins.r0 < unboxed_vars.size() && unboxed_vars[ins.r0]) {
                         auto *hv = ir.CreateLoad(i64, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, helper_int_out)));
                         ir.CreateStore(hv, unboxed_vars[ins.r0]);
+                    } else if (out_unboxed_f64 && ins.r0 < unboxed_f64_vars.size() && unboxed_f64_vars[ins.r0]) {
+                        auto *hv = ir.CreateLoad(i64, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, helper_int_out)));
+                        ir.CreateStore(ir.CreateBitCast(hv, f64), unboxed_f64_vars[ins.r0]);
                     }
                     break;
                 }

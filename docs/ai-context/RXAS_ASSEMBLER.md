@@ -92,11 +92,14 @@ The library's `assemble` API retains its explicit allowances and defaults to lev
    publishes a staged output after successful assembly. Failed assembly or
    publication reports a diagnostic and preserves the previous image.
 
-The catalogue has 530 opcode slots. The VM-internal `INULL`, `INTERRUPT` and
-`IUNKNOWN` entries have no RXAS source spelling. The VM profile determines
-availability across the core, decimal, filesystem, networking, concurrency
-and reflection capability groups. RXBIN 008 reserves the header word formerly
-used for feature flags.
+The catalogue has 566 opcode slots (`0..565`, including 22 two-operand
+whole-register-killing `"RR"` `XTOY` conversion overloads and whole-register-killing
+`LOAD_REG_DECIMAL`). The VM-internal `INULL`, `INTERRUPT` and `IUNKNOWN`
+entries have no RXAS source spelling. The VM profile determines availability
+across the core (`0..458`), decimal (`459..515`), filesystem (`516..526`),
+networking (`527..548`), concurrency (`549..554`) and reflection (`555..565`)
+capability groups. RXBIN 008 reserves the header word formerly used for feature
+flags.
 
 ### Release 1 capsule production and caller cleanup
 
@@ -140,9 +143,9 @@ assembler's cleanup on **changed callers only**. The four steps use linear
 scans and bitsets.
 
 1. Demote eligible read-only scalar `attrlink` spans, fold constant `brflags` and other determined branches, and remove unreachable code.
-2. Eliminate single-use argument-marshalling copies and dead `null` instructions.
+2. Fuse adjacent `<copy/tcopy> rDst, rSrc; <1op-xtoy> rDst` pairs into 2-operand whole-register-killing `<2op-xtoy> rDst, rSrc` conversions when only the target domain is live on unpinned `rDst`, eliminate same-domain single-use copies, and strip dead `null` instructions without merging distinct value domains onto one register.
 3. Apply `local-borrow-ref` to eligible non-escaping local references.
-4. Compact local registers by linear scan while preserving call-window constraints.
+4. Compact local registers by linear scan across 22 single-domain storage classes (separating `.int`, `.float`, `.string`, `.decimal`, `.binary`, `.object`, link buckets, non-recycled reference holders, and non-recycled multi-facet/polymorphic residuals) while preserving call-window constraints.
 
 The [Release 1 RXI1 inlining contract](../../langtools/doc/rxas-design.md#cross-module-rxi1-inline-capsules-and-batch-splicing)
 owns capsule admission, trust and relocation.

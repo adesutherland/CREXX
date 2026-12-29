@@ -94,11 +94,19 @@ assert_forge_parity: procedure expose rxbvm rxnano rxforge has_llvm bin_dir prov
   call require out_c90_s == ref_out, label || ' C90 -s Nano-Forge mismatch: got [' || out_c90_s || '] expected [' || ref_out || ']'
 
   vargs = .string[]; vargs[1] = '--v'
+  is_sanitized = 0
+  cflags_file = bin_dir || '/crexx_native_cflags'
+  if rxfs..isfile(cflags_file) = 1 then do
+    if pos('-fsanitize=', qa_common..read_text_file(cflags_file)) > 0 then is_sanitized = 1
+  end
   v_c90 = trim_out(vm_command(c90_s_exe, vargs, root, 0))
   if expect_deopt_free = 1 then do
     call require pos('deopt-free', v_c90) > 0, label || ' C90 -s expected deopt-free package, got: ' || v_c90
     sz_c90 = qa_common..file_size(c90_s_exe)
-    call require sz_c90 > 0 & sz_c90 <= 256000, label || ' C90 -s binary exceeded 250 KiB budget: ' || sz_c90
+    call require sz_c90 > 0, label || ' C90 -s binary empty'
+    if is_sanitized = 0 then do
+      call require sz_c90 <= 256000, label || ' C90 -s binary exceeded 250 KiB budget: ' || sz_c90
+    end
     nj_args = .string[]; nj_args[1] = '--no-jit'
     call vm_command c90_s_exe, nj_args, root, 2
   end
@@ -117,7 +125,10 @@ assert_forge_parity: procedure expose rxbvm rxnano rxforge has_llvm bin_dir prov
     if expect_deopt_free = 1 then do
       call require pos('deopt-free', v_ll) > 0, label || ' LLVM -s expected deopt-free package, got: ' || v_ll
       sz_ll = qa_common..file_size(ll_s_exe)
-      call require sz_ll > 0 & sz_ll <= 256000, label || ' LLVM -s binary exceeded 250 KiB budget: ' || sz_ll
+      call require sz_ll > 0, label || ' LLVM -s binary empty'
+      if is_sanitized = 0 then do
+        call require sz_ll <= 256000, label || ' LLVM -s binary exceeded 250 KiB budget: ' || sz_ll
+      end
     end
   end
   return
@@ -308,6 +319,72 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc
     call vm_command rxforge, fw_args, root, 0
     call require qa_common..file_size(wasm_o) > 0, 'Nano-Forge --target=wasm32 object emission failed'
   end
+
+  /* 9. SDR-AC-02 & SDR-AC-03: 22 FMT_R_R 2-operand XTOY_REG_REG conversions +
+   *    LOAD_REG_DECIMAL whole-register kill + DIGITS 9 vs 19-digit STOI separation */
+  sdr_rxas_file = root || '/nfg_sdr01_2op.rxas'
+  sdr_rxas_src = ,
+    '.globals=0' || nl || ,
+    'run_sdr() .locals=16' || nl || ,
+    '    numsci 9,1,1' || nl || ,
+    '    load r0, "999"' || nl || ,
+    '    load r0, 1.23456789012d' || nl || ,
+    '    dtos r1, r0' || nl || ,
+    '    load r2, 42' || nl || ,
+    '    itob r3, r2' || nl || ,
+    '    btoi r3, r3' || nl || ,
+    '    btos r4, r3' || nl || ,
+    '    stob r5, r4' || nl || ,
+    '    btof r6, r5' || nl || ,
+    '    ftob r7, r6' || nl || ,
+    '    btod r8, r7' || nl || ,
+    '    dtob r9, r8' || nl || ,
+    '    itof r6, r2' || nl || ,
+    '    ftoi r7, r6' || nl || ,
+    '    itod r8, r7' || nl || ,
+    '    dtof r6, r8' || nl || ,
+    '    ftod r8, r6' || nl || ,
+    '    dtoi r7, r8' || nl || ,
+    '    iadd r7, r7, r9' || nl || ,
+    '    itos r10, r7' || nl || ,
+    '    load r11, "3.5"' || nl || ,
+    '    stod r12, r11' || nl || ,
+    '    dtos r12, r12' || nl || ,
+    '    stof r6, r12' || nl || ,
+    '    ftos r12, r6' || nl || ,
+    '    load r13, "Hi!"' || nl || ,
+    '    stobin r14, r13' || nl || ,
+    '    bintos r14, r14' || nl || ,
+    '    load r13, "1234567890123456789"' || nl || ,
+    '    stoi r15, r13' || nl || ,
+    '    numsci 20,1,1' || nl || ,
+    '    itos r13, r15' || nl || ,
+    '    sconcat r1, r1, r10' || nl || ,
+    '    sconcat r1, r1, r12' || nl || ,
+    '    sconcat r1, r1, r14' || nl || ,
+    '    sconcat r1, r1, r13' || nl || ,
+    '    ret r1' || nl || ,
+    'main() .locals=4' || nl || ,
+    '    call r1, run_sdr()' || nl || ,
+    '    say r1' || nl || ,
+    '    ret 0' || nl
+  call require qa_common..write_text_file(sdr_rxas_file, sdr_rxas_src) = 0, 'write sdr_rxas_file failed'
+  sdr_bin = assemble_rxas_file('nfg_sdr01_2op', sdr_rxas_file)
+  sdr_c_out = root || '/nfg_sdr01_2op.c'
+  sc_args = .string[]
+  sc_args[1] = '--runtime=rxnano'; sc_args[2] = '--target=c90'; sc_args[3] = '-s'
+  sc_args[4] = '--no-stdlib'; sc_args[5] = '-o'; sc_args[6] = sdr_c_out; sc_args[7] = sdr_bin
+  call vm_command rxforge, sc_args, root, 0
+  if host_cc \== '' then do
+    scc_args = .string[]
+    scc_args[1] = '-std=c90'; scc_args[2] = '-pedantic'
+    scc_args[3] = '-Wall'; scc_args[4] = '-Wextra'; scc_args[5] = '-Werror'
+    scc_args[6] = '-I' || inc_dir
+    scc_args[7] = '-c'; scc_args[8] = sdr_c_out
+    scc_args[9] = '-o'; scc_args[10] = root || '/nfg_sdr01_pedantic.o'
+    call vm_command host_cc, scc_args, root, 0
+  end
+  call assert_forge_parity 'nfg_sdr01', sdr_bin, 0, 1
   return
 
 main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc_dir bin_dir prov_dir has_llvm has_wasm32 exe_suf root

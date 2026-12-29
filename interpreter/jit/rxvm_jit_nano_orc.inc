@@ -1127,9 +1127,13 @@ struct NanoLlvmProcLower {
                 case AUTO_OP_ICOPY:
                     write_int(ins.r0, read_int(ins.r1), false);
                     break;
-                case AUTO_OP_BTOI:
-                    write_int(ins.r0, ir.CreateZExt(ir.CreateICmpNE(read_int(ins.r0), ir.getInt64(0)), i64), false);
+                case AUTO_OP_BTOI: {
+                    uint32_t src_r = (ins.flags & 1u) ? ins.r1 : ins.r0;
+                    write_int(ins.r0,
+                              ir.CreateZExt(ir.CreateICmpNE(read_int(src_r), ir.getInt64(0)), i64),
+                              (ins.flags & 1u) != 0u);
                     break;
+                }
                 case AUTO_OP_NOT: {
                     auto *v = read_int(ins.r1);
                     write_int(ins.r0, ir.CreateZExt(ir.CreateICmpEQ(v, ir.getInt64(0)), i64), true);
@@ -1514,25 +1518,22 @@ struct NanoLlvmProcLower {
                     break;
                 case AUTO_OP_ITOF: {
                     auto *iv = read_int(ins.r1);
-                    if (ins.flags == 2u) {
-                        auto *fv = ir.CreateSelect(ir.CreateICmpNE(iv, ir.getInt64(0)),
-                                                   llvm::ConstantFP::get(f64, 1.0),
-                                                   llvm::ConstantFP::get(f64, 0.0));
-                        write_float(ins.r0, fv, false);
-                    } else {
-                        if ((ins.flags & 1u) && !is_unboxed_f64(ins.r0)) {
-                            write_int(ins.r0, iv, false);
-                        }
-                        write_float(ins.r0, ir.CreateSIToFP(iv, f64), false);
-                    }
+                    llvm::Value *fv = (ins.flags & 2u)
+                        ? ir.CreateSelect(ir.CreateICmpNE(iv, ir.getInt64(0)),
+                                          llvm::ConstantFP::get(f64, 1.0),
+                                          llvm::ConstantFP::get(f64, 0.0))
+                        : ir.CreateSIToFP(iv, f64);
+                    write_float(ins.r0, fv, (ins.flags & 1u) != 0u);
                     break;
                 }
                 case AUTO_OP_FTOI: {
-                    auto *fv = read_float(ins.r0);
+                    uint32_t src_r = (ins.flags & 2u) ? ins.r1 : ins.r0;
+                    bool is_2op = (ins.flags & 2u) != 0u;
+                    auto *fv = read_float(src_r);
                     if (ins.flags & 1u) {
                         write_int(ins.r0,
                                   ir.CreateZExt(ir.CreateFCmpUNE(fv, llvm::ConstantFP::get(f64, 0.0)), i64),
-                                  false);
+                                  is_2op);
                     } else {
                         auto *lo = llvm::ConstantFP::get(f64, -9223372036854775808.0);
                         auto *hi = llvm::ConstantFP::get(f64, 9223372036854775808.0);
@@ -1541,7 +1542,7 @@ struct NanoLlvmProcLower {
                         llvm::Value *iv = ir.CreateFPToSI(fv, i64);
                         guard_true(ir.CreateFCmpOEQ(ir.CreateSIToFP(iv, f64), fv),
                                    ins.pc, RXSIGNAL_CONVERSION_ERROR);
-                        write_int(ins.r0, iv, false);
+                        write_int(ins.r0, iv, is_2op);
                     }
                     break;
                 }
@@ -1956,11 +1957,21 @@ struct NanoLlvmProcLower {
                     break;
                 }
                 case AUTO_OP_VM_HELPER: {
-                    bool out_unb = (ins.r0 != UINT32_MAX && (ins.flags & 4u) && is_unboxed(ins.r0));
+                    bool out_unb_i = (ins.r0 != UINT32_MAX && (ins.flags & 4u) && is_unboxed(ins.r0));
+                    bool out_unb_f = (ins.r0 != UINT32_MAX && (ins.flags & 4u) && is_unboxed_f64(ins.r0));
                     uint32_t packed = ins.aux | (static_cast<uint32_t>(ins.flags) << 24u);
                     if (ins.flags & 8u) flush_num_ctx();
-                    if (out_unb) ir.CreateStore(read_int(ins.r0), byte_gep(rt_arg, RT_HELPER_INT_OUT));
-                    llvm::Value *imm_v = (ins.flags & 2u) ? read_int(ins.r2)
+                    if (out_unb_i) {
+                        ir.CreateStore(read_int(ins.r0), byte_gep(rt_arg, RT_HELPER_INT_OUT));
+                    } else if (out_unb_f) {
+                        ir.CreateStore(ir.CreateBitCast(read_float(ins.r0), i64),
+                                       byte_gep(rt_arg, RT_HELPER_INT_OUT));
+                    }
+                    llvm::Value *imm_v = (ins.flags & 1u)
+                                         ? (is_unboxed_f64(ins.r1)
+                                                ? ir.CreateBitCast(read_float(ins.r1), i64)
+                                                : read_int(ins.r1))
+                                       : (ins.flags & 2u) ? read_int(ins.r2)
                                        : (ins.flags & 32u) ? ir.CreateAdd(read_int(ins.r3), ir.getInt64(ins.imm))
                                                            : ir.getInt64(ins.imm);
                     auto *hty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr, ptr, i64}, false);
@@ -1971,7 +1982,13 @@ struct NanoLlvmProcLower {
                          (ins.flags & 32u) ? llvm::ConstantPointerNull::get(ptr) : slot_ptr_of(ins.r3),
                          imm_v});
                     guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc, 0);
-                    if (out_unb) write_int(ins.r0, ir.CreateLoad(i64, byte_gep(rt_arg, RT_HELPER_INT_OUT)), false);
+                    if (out_unb_i) {
+                        write_int(ins.r0, ir.CreateLoad(i64, byte_gep(rt_arg, RT_HELPER_INT_OUT)), false);
+                    } else if (out_unb_f) {
+                        write_float(ins.r0,
+                                    ir.CreateBitCast(ir.CreateLoad(i64, byte_gep(rt_arg, RT_HELPER_INT_OUT)), f64),
+                                    false);
+                    }
                     break;
                 }
             }
@@ -2217,6 +2234,8 @@ int emit_nano_forge_object_impl(const rxnano_forge_unit *unit) {
         auto *mfn = llvm::Function::Create(
             fty, llvm::GlobalValue::InternalLinkage,
             pfx + "_p_" + std::to_string(d.proc_id), *mod);
+        mfn->addFnAttr(llvm::Attribute::NoUnwind);
+        if (batch.opt_level < 3) mfn->addFnAttr(llvm::Attribute::OptimizeForSize);
         if (sanitize_address) mfn->addFnAttr(llvm::Attribute::SanitizeAddress);
         const uint64_t comp = static_cast<uint64_t>(d.inst_count) *
                               static_cast<uint64_t>(d.owned_locals + 4u);
@@ -2496,6 +2515,8 @@ int emit_nano_forge_object_impl(const rxnano_forge_unit *unit) {
         auto *main_fn = llvm::Function::Create(
             main_fty, llvm::GlobalValue::ExternalLinkage, main_sym, *mod);
         main_fn->setVisibility(llvm::GlobalValue::DefaultVisibility);
+        main_fn->addFnAttr(llvm::Attribute::NoUnwind);
+        if (batch.opt_level < 3) main_fn->addFnAttr(llvm::Attribute::OptimizeForSize);
         if (sanitize_address) main_fn->addFnAttr(llvm::Attribute::SanitizeAddress);
 
         auto *entry_fty = llvm::FunctionType::get(i32, {i32, ptr, ptr}, false);

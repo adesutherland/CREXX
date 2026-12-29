@@ -89,13 +89,16 @@ Convert an in-place Boolean integer to floating point.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a7` | `btof rValue` | Set the float payload to `0.0` or `1.0`. |
+| `0x00a7` | `btof rValue` | Set the float payload to `0.0` or `1.0` in place. |
+| `0x01c0` | `btof rResult,rValue` | Convert Boolean `rValue.int` to `rResult.float` (whole-register kill). |
 
 ### Operands And Semantics
 
-Zero in the register's integer payload produces `0.0`; any nonzero value
-produces `1.0`. Only the float payload changes; the integer payload,
-attributes, type metadata, and flags remain intact.
+Zero in the source integer payload produces `0.0`; any nonzero value produces
+`1.0`. The one-register form modifies only `rValue`'s float payload. The
+two-register form reads only `rValue.int` (supporting `rResult == rValue`),
+leaves `rValue` unchanged when distinct, and clears all non-float payloads,
+attributes, and flags on `rResult`.
 
 ### Signals
 
@@ -125,12 +128,16 @@ Canonicalize an in-place Boolean integer.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a6` | `btoi rValue` | Replace any nonzero integer with `1`. |
+| `0x00a6` | `btoi rValue` | Replace any nonzero integer with `1` in place. |
+| `0x01bf` | `btoi rResult,rValue` | Convert Boolean `rValue.int` to `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
-An integer zero remains zero; every nonzero integer becomes one. No other
-payload, attribute, type field, or flag is changed.
+An integer zero remains zero; every nonzero integer becomes one. The
+one-register form leaves non-integer payloads and flags intact. The two-register
+form reads `rValue.int` (supporting `rResult == rValue`), leaves `rValue`
+unchanged when distinct, and clears all non-integer payloads, attributes, and
+flags on `rResult`.
 
 ### Signals
 
@@ -160,13 +167,16 @@ Convert an in-place Boolean integer to its one-character string form.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a8` | `btos rValue` | Set the string payload to `"0"` or `"1"`. |
+| `0x00a8` | `btos rValue` | Set the string payload to `"0"` or `"1"` in place. |
+| `0x01c1` | `btos rResult,rValue` | Convert Boolean `rValue.int` to `rResult.string` (whole-register kill). |
 
 ### Operands And Semantics
 
-Zero in the integer payload selects `"0"`; nonzero selects `"1"`. The string
-payload is replaced. The integer payload and non-string
-state remain unchanged.
+Zero in the source integer payload selects `"0"`; nonzero selects `"1"`. The
+one-register form replaces only `rValue`'s string payload. The two-register form
+reads `rValue.int` (supporting `rResult == rValue`), leaves `rValue` unchanged
+when distinct, and clears all non-string payloads, attributes, and flags on
+`rResult`.
 
 ### Signals
 
@@ -1289,12 +1299,15 @@ Canonicalize an integer payload as Boolean in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ae` | `itob rValue` | Replace zero with `0`, nonzero with `1`. |
+| `0x00ae` | `itob rValue` | Replace zero with `0`, nonzero with `1` in place. |
+| `0x01c6` | `itob rResult,rValue` | Convert `rValue.int` to Boolean `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
-Only the integer payload is normalized. Other payloads, attributes,
-type metadata, and flags remain unchanged.
+The one-register form normalizes only `rValue`'s integer payload. The
+two-register form reads `rValue.int` (supporting `rResult == rValue`), leaves
+`rValue` unchanged when distinct, and clears all non-integer payloads,
+attributes, and flags on `rResult`.
 
 ### Signals
 
@@ -1325,15 +1338,17 @@ into a separate destination.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ab` | `itof rValue` | Assign `(double)rValue.int` to its float payload. |
-| `0x00c4` | `itof rResult,rValue` | Copy `rValue.int` and its floating-point conversion into `rResult`. |
+| `0x00ab` | `itof rValue` | Assign `(double)rValue.int` to its float payload in place. |
+| `0x00c4` | `itof rResult,rValue` | Convert `rValue.int` directly to `rResult.float` (whole-register kill). |
 
 ### Operands And Semantics
 
-The in-place form changes only the destination float payload. The two-register
-form copies the source integer payload into the destination and writes its
-floating-point conversion there; the source register is unchanged. Large
-integers can round to the nearest representable host `double`.
+The in-place form changes only `rValue`'s float payload. The two-register form
+reads `rValue.int` (supporting `rResult == rValue`), leaves `rValue` unchanged
+when distinct, and performs a whole-register kill on `rResult`, writing only
+its floating-point payload (clearing any prior integer, string, decimal,
+binary, attribute, or flag state). Large integers can round to the nearest
+representable host `double`.
 
 ### Signals
 
@@ -1363,13 +1378,16 @@ Format an integer payload as a decimal string in the same register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a9` | `itos rValue` | Replace the string payload with the integer spelling. |
+| `0x00a9` | `itos rValue` | Replace the string payload with the integer spelling in place. |
+| `0x01c2` | `itos rResult,rValue` | Format `rValue.int` directly into `rResult.string` (whole-register kill). |
 
 ### Operands And Semantics
 
-Formatting uses the current frame numeric context. The string payload is
-replaced; the integer payload and other value state remain
-unchanged.
+Formatting uses the current frame numeric context. The one-register form
+replaces only `rValue`'s string payload. The two-register form reads only
+`rValue.int` (supporting `rResult == rValue`), leaves `rValue` unchanged when
+distinct, and clears all non-string payloads, attributes, and flags on
+`rResult`.
 
 ### Signals
 

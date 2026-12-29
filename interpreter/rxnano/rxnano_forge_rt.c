@@ -697,7 +697,8 @@ rxn_i32 rxnano_forge_cb_dec_unary(void *raw_rt, rxn_u32 opcode, void *raw_v0, co
     switch (opcode) {
         case OP_LOAD_REG_DECIMAL:
             if (!lit) return RXNF_HELPER_DEOPT;
-            rc = nano_dec_from_cstr(rt->vm, v0, lit, strlen(lit), &nc, 1, &sig);
+            rt->global_epoch++;
+            rc = nano_dec_from_cstr_ex(rt->vm, v0, lit, strlen(lit), &nc, 1, 0, &sig);
             break;
         case OP_STOD_REG: {
             const char *sp;
@@ -1800,13 +1801,281 @@ rxn_i32 rxnano_forge_cb_exec_helper(void *raw_rt, rxn_u32 proc_id, rxn_u32 site_
             if (!v1) return RXNF_HELPER_DEOPT;
             nano_get_str_view(v1, &sp, &sl, NULL);
             if (forge_parse_int64(sp, sl, &iv) != 0) {
+                nano_num_ctx nc;
+                nano_value dv;
+                int dsig = 0;
+                forge_unpack_num_ctx(rt, &nc);
+                nano_val_init(&dv);
+                if (nano_dec_from_cstr_ex(rt->vm, &dv, sp, sl, &nc, 0, 0, &dsig) != RXNANO_OK || dsig ||
+                    nano_dec_to_int64(rt->vm, &dv, &nc, &iv, &dsig) != RXNANO_OK || dsig) {
+                    nano_val_clear(rt->vm, &dv);
+                    rt->unhandled_sig = RXSIGNAL_CONVERSION_ERROR;
+                    return RXNF_HELPER_DEOPT;
+                }
+                nano_val_clear(rt->vm, &dv);
+            }
+            if (unboxed_r0) { rt->helper_int_out = (rxn_i64)iv; return 0; }
+            if (!v0) return RXNF_HELPER_DEOPT;
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            nano_set_int(rt->vm, v0, iv);
+            return 0;
+        }
+        case OP_BTOS_REG_REG: {
+            int64_t iv;
+            if (!v0 || (!(hflags & 1u) && !v1)) return RXNF_HELPER_DEOPT;
+            iv = (hflags & 1u) ? (int64_t)imm : nano_get_int(v1);
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            return nano_set_str(rt->vm, v0, iv ? "1" : "0", 1u) == RXNANO_OK
+                   ? 0 : RXNF_HELPER_DEOPT;
+        }
+        case OP_ITOS_REG_REG: {
+            nano_num_ctx nc;
+            nano_value dv;
+            char sbuf[64];
+            char *hbuf = NULL;
+            size_t slen = 0u;
+            int64_t iv;
+            int rc;
+            if (!v0 || (!(hflags & 1u) && !v1)) return RXNF_HELPER_DEOPT;
+            iv = (hflags & 1u) ? (int64_t)imm : nano_get_int(v1);
+            forge_unpack_num_ctx(rt, &nc);
+            nano_val_init(&dv);
+            rc = nano_dec_from_int64_ex(rt->vm, &dv, iv, &nc, 0);
+            if (rc == RXNANO_OK)
+                rc = nano_dec_to_str(rt->vm, &dv, &nc, sbuf, sizeof(sbuf), &hbuf, &slen);
+            nano_val_clear(rt->vm, &dv);
+            if (rc != RXNANO_OK) return RXNF_HELPER_DEOPT;
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            rc = nano_set_str(rt->vm, v0, hbuf ? hbuf : sbuf, slen);
+            if (hbuf) nano_free(rt->vm, hbuf);
+            return rc == RXNANO_OK ? 0 : RXNF_HELPER_DEOPT;
+        }
+        case OP_FTOS_REG_REG: {
+            nano_num_ctx nc;
+            nano_value dv;
+            char sbuf[80];
+            char *hbuf = NULL;
+            size_t slen = 0u;
+            double fv = 0.0;
+            int rc;
+            if (!v0 || (!(hflags & 1u) && !v1)) return RXNF_HELPER_DEOPT;
+            if (hflags & 1u) memcpy(&fv, &imm, sizeof(double));
+            else fv = nano_get_float(v1);
+            forge_unpack_num_ctx(rt, &nc);
+            nano_val_init(&dv);
+            rc = nano_dec_from_double_ex(rt->vm, &dv, fv, &nc, 0);
+            if (rc == RXNANO_OK)
+                rc = nano_dec_to_str(rt->vm, &dv, &nc, sbuf, sizeof(sbuf), &hbuf, &slen);
+            nano_val_clear(rt->vm, &dv);
+            if (rc != RXNANO_OK) return RXNF_HELPER_DEOPT;
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            rc = nano_set_str(rt->vm, v0, hbuf ? hbuf : sbuf, slen);
+            if (hbuf) nano_free(rt->vm, hbuf);
+            return rc == RXNANO_OK ? 0 : RXNF_HELPER_DEOPT;
+        }
+        case OP_STOB_REG_REG: {
+            const char *sp;
+            size_t sl;
+            int64_t bv;
+            if (!v1) return RXNF_HELPER_DEOPT;
+            nano_get_str_view(v1, &sp, &sl, NULL);
+            bv = (sl == 1u && sp[0] == '1') ? 1 : 0;
+            if (unboxed_r0) { rt->helper_int_out = (rxn_i64)bv; return 0; }
+            if (!v0) return RXNF_HELPER_DEOPT;
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            nano_set_int(rt->vm, v0, bv);
+            return 0;
+        }
+        case OP_STOF_REG_REG: {
+            const char *sp;
+            size_t sl;
+            double dv = 0.0;
+            if (!v1) return RXNF_HELPER_DEOPT;
+            nano_get_str_view(v1, &sp, &sl, NULL);
+            if (forge_parse_double(sp, sl, &dv) != 0) {
                 rt->unhandled_sig = RXSIGNAL_CONVERSION_ERROR;
+                return RXNF_HELPER_DEOPT;
+            }
+            if (unboxed_r0) {
+                rxn_i64 fbits = 0;
+                memcpy(&fbits, &dv, sizeof(fbits));
+                rt->helper_int_out = fbits;
+                return 0;
+            }
+            if (!v0) return RXNF_HELPER_DEOPT;
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            nano_set_float(rt->vm, v0, dv);
+            return 0;
+        }
+        case OP_STOBIN_REG_REG: {
+            const char *sp;
+            size_t sl;
+            char *tmp;
+            int rc;
+            if (!v0 || !v1) return RXNF_HELPER_DEOPT;
+            nano_get_str_view(v1, &sp, &sl, NULL);
+            tmp = nano_strdup_len(rt->vm, sp, sl);
+            if (!tmp) return RXNF_HELPER_DEOPT;
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            rc = nano_set_bin(rt->vm, v0, tmp, sl);
+            nano_free(rt->vm, tmp);
+            return rc == RXNANO_OK ? 0 : RXNF_HELPER_DEOPT;
+        }
+        case OP_BINTOS_REG_REG: {
+            const unsigned char *bp;
+            size_t bl, chars = 0u;
+            char *tmp;
+            int rc;
+            if (!v0 || !v1) return RXNF_HELPER_DEOPT;
+            nano_get_bin_view(v1, &bp, &bl);
+            if (!nano_utf8_validate((const char *)bp, bl, &chars)) {
+                rt->unhandled_sig = RXSIGNAL_UNICODE_ERROR;
+                return RXNF_HELPER_DEOPT;
+            }
+            tmp = nano_strdup_len(rt->vm, (const char *)bp, bl);
+            if (!tmp) return RXNF_HELPER_DEOPT;
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            rc = nano_set_str(rt->vm, v0, tmp, bl);
+            nano_free(rt->vm, tmp);
+            return rc == RXNANO_OK ? 0 : RXNF_HELPER_DEOPT;
+        }
+        case OP_BTOD_REG_REG:
+        case OP_ITOD_REG_REG: {
+            nano_num_ctx nc;
+            int64_t iv;
+            if (!v0 || (!(hflags & 1u) && !v1)) return RXNF_HELPER_DEOPT;
+            iv = (hflags & 1u) ? (int64_t)imm : nano_get_int(v1);
+            if (opcode == OP_BTOD_REG_REG) iv = iv ? 1 : 0;
+            forge_unpack_num_ctx(rt, &nc);
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            return nano_dec_from_int64_ex(rt->vm, v0, iv, &nc, 0) == RXNANO_OK
+                   ? 0 : RXNF_HELPER_DEOPT;
+        }
+        case OP_FTOD_REG_REG: {
+            nano_num_ctx nc;
+            double fv = 0.0;
+            if (!v0 || (!(hflags & 1u) && !v1)) return RXNF_HELPER_DEOPT;
+            if (hflags & 1u) memcpy(&fv, &imm, sizeof(double));
+            else fv = nano_get_float(v1);
+            forge_unpack_num_ctx(rt, &nc);
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            return nano_dec_from_double_ex(rt->vm, v0, fv, &nc, 0) == RXNANO_OK
+                   ? 0 : RXNF_HELPER_DEOPT;
+        }
+        case OP_STOD_REG_REG: {
+            const char *sp;
+            size_t sl;
+            nano_num_ctx nc;
+            nano_value tmp;
+            int sig = RXSIGNAL_NONE;
+            int rc;
+            if (!v0 || !v1) return RXNF_HELPER_DEOPT;
+            forge_unpack_num_ctx(rt, &nc);
+            nano_val_init(&tmp);
+            nano_get_str_view(v1, &sp, &sl, NULL);
+            rc = nano_dec_from_cstr_ex(rt->vm, &tmp, sp, sl, &nc, 1, 0, &sig);
+            if (rc != RXNANO_OK) { nano_val_clear(rt->vm, &tmp); return RXNF_HELPER_DEOPT; }
+            if (sig != RXSIGNAL_NONE) {
+                nano_val_clear(rt->vm, &tmp);
+                rt->unhandled_sig = sig;
+                return RXNF_HELPER_DEOPT;
+            }
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            rc = nano_val_copy(rt->vm, v0, &tmp);
+            nano_val_clear(rt->vm, &tmp);
+            return rc == RXNANO_OK ? 0 : RXNF_HELPER_DEOPT;
+        }
+        case OP_DTOS_REG_REG: {
+            nano_num_ctx nc;
+            char sbuf[128];
+            char *hbuf = NULL;
+            size_t slen = 0u;
+            int rc;
+            if (!v0 || !v1) return RXNF_HELPER_DEOPT;
+            forge_unpack_num_ctx(rt, &nc);
+            rc = nano_dec_to_str(rt->vm, v1, &nc, sbuf, sizeof(sbuf), &hbuf, &slen);
+            if (rc != RXNANO_OK) return RXNF_HELPER_DEOPT;
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            rc = nano_set_str(rt->vm, v0, hbuf ? hbuf : sbuf, slen);
+            if (hbuf) nano_free(rt->vm, hbuf);
+            return rc == RXNANO_OK ? 0 : RXNF_HELPER_DEOPT;
+        }
+        case OP_DTOI_REG_REG: {
+            nano_num_ctx nc;
+            int64_t iv = 0;
+            int sig = RXSIGNAL_NONE;
+            if (!v1) return RXNF_HELPER_DEOPT;
+            forge_unpack_num_ctx(rt, &nc);
+            if (nano_dec_to_int64(rt->vm, v1, &nc, &iv, &sig) != RXNANO_OK)
+                return RXNF_HELPER_DEOPT;
+            if (sig != RXSIGNAL_NONE) {
+                rt->unhandled_sig = sig;
                 return RXNF_HELPER_DEOPT;
             }
             if (unboxed_r0) { rt->helper_int_out = (rxn_i64)iv; return 0; }
             if (!v0) return RXNF_HELPER_DEOPT;
+            rt->global_epoch++;
             forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
-            return nano_set_int_comp(rt->vm, v0, iv) == RXNANO_OK ? 0 : RXNF_HELPER_DEOPT;
+            nano_set_int(rt->vm, v0, iv);
+            return 0;
+        }
+        case OP_DTOB_REG_REG: {
+            nano_num_ctx nc;
+            nano_value z;
+            int cmp = 0, sig = RXSIGNAL_NONE;
+            int64_t bv;
+            if (!v1) return RXNF_HELPER_DEOPT;
+            forge_unpack_num_ctx(rt, &nc);
+            nano_val_init(&z);
+            z.kind = NANO_KIND_DEC_INLINE;
+            z.dec_meta = 1u;
+            if (nano_dec_compare(rt->vm, v1, &z, &nc, &cmp, &sig) != RXNANO_OK)
+                return RXNF_HELPER_DEOPT;
+            if (sig != RXSIGNAL_NONE) {
+                rt->unhandled_sig = sig;
+                return RXNF_HELPER_DEOPT;
+            }
+            bv = (cmp != 0) ? 1 : 0;
+            if (unboxed_r0) { rt->helper_int_out = (rxn_i64)bv; return 0; }
+            if (!v0) return RXNF_HELPER_DEOPT;
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            nano_set_int(rt->vm, v0, bv);
+            return 0;
+        }
+        case OP_DTOF_REG_REG: {
+            double dv = 0.0;
+            int sig = RXSIGNAL_NONE;
+            if (!v1) return RXNF_HELPER_DEOPT;
+            if (nano_dec_to_double(rt->vm, v1, &dv, &sig) != RXNANO_OK)
+                return RXNF_HELPER_DEOPT;
+            if (sig != RXSIGNAL_NONE) {
+                rt->unhandled_sig = sig;
+                return RXNF_HELPER_DEOPT;
+            }
+            if (unboxed_r0) {
+                rxn_i64 fbits = 0;
+                memcpy(&fbits, &dv, sizeof(fbits));
+                rt->helper_int_out = fbits;
+                return 0;
+            }
+            if (!v0) return RXNF_HELPER_DEOPT;
+            rt->global_epoch++;
+            forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            nano_set_float(rt->vm, v0, dv);
+            return 0;
         }
         case OP_STOI_REG: {
             const char *sp;

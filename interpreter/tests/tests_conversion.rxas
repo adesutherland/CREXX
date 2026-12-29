@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=10
+main() .locals=16
     say "Test Suite: Type Conversion & Formatting"
 
     /* Section A: Standard Conversions */
@@ -272,4 +272,121 @@ frm_eng_pass:
     say "PASS: SETNUMFRM Engineering"
 frm_eng_end:
 
+    /* Section D: 2-Operand Whole-Register-Killing XTOY_REG_REG & LOAD_REG_DECIMAL */
+    say "Section D: 2-Operand Whole-Register-Killing Conversions"
+    numsci 9,1,1
+
+    /* LOAD_REG_DECIMAL whole-register + flags kill */
+    load r4, "stale"
+    setflags r4, 768
+    load r4, 12.5d
+    getflags r5, r4, 768
+    ieq r0, r5, 0
+    brf sdr_fail, r0
+    seq r0, r4, ""
+    brf sdr_fail, r0
+    dtos r5, r4
+    seq r0, r5, "12.5"
+    brf sdr_fail, r0
+
+    /* Core 2-operand conversions: ITOB, BTOI, BTOS, STOB, BTOF, FTOB, ITOF, FTOI, ITOS, STOI, STOF, FTOS, STOBIN, BINTOS */
+    load r4, 42
+    itob r5, r4
+    ieq r0, r5, 1
+    brf sdr_fail, r0
+
+    btoi r6, r5
+    ieq r0, r6, 1
+    brf sdr_fail, r0
+
+    btos r7, r6
+    seq r0, r7, "1"
+    brf sdr_fail, r0
+
+    stob r8, r7
+    ieq r0, r8, 1
+    brf sdr_fail, r0
+
+    btof r9, r8
+    feq r0, r9, 1.0
+    brf sdr_fail, r0
+
+    ftob r10, r9
+    ieq r0, r10, 1
+    brf sdr_fail, r0
+
+    setflags r11, 768
+    itof r11, r4
+    getflags r5, r11, 768
+    ieq r0, r5, 0
+    brf sdr_fail, r0
+    feq r0, r11, 42.0
+    brf sdr_fail, r0
+
+    ftoi r12, r11
+    ieq r0, r12, 42
+    brf sdr_fail, r0
+
+    itos r13, r12
+    seq r0, r13, "42"
+    brf sdr_fail, r0
+
+    load r14, "old"
+    setflags r14, 768
+    stoi r14, r13
+    getflags r5, r14, 768
+    ieq r0, r5, 0
+    brf sdr_fail, r0
+    seq r0, r14, ""
+    brf sdr_fail, r0
+    ieq r0, r14, 42
+    brf sdr_fail, r0
+
+    load r5, "3.5"
+    stof r6, r5
+    feq r0, r6, 3.5
+    brf sdr_fail, r0
+
+    ftos r7, r6
+    seq r0, r7, "3.5"
+    brf sdr_fail, r0
+
+    load r5, "Hi!"
+    stobin r8, r5
+    blen r9, r8
+    ieq r0, r9, 3
+    brf sdr_fail, r0
+
+    bintos r10, r8
+    seq r0, r10, "Hi!"
+    brf sdr_fail, r0
+
+    /* Decimal 2-operand conversions: BTOD, DTOB, ITOD, DTOF, FTOD, DTOI, STOD, DTOS */
+    load r5, 1
+    btod r6, r5
+    dtob r7, r6
+    ieq r0, r7, 1
+    brf sdr_fail, r0
+
+    itod r8, r4
+    dtof r9, r8
+    feq r0, r9, 42.0
+    brf sdr_fail, r0
+
+    ftod r10, r9
+    dtoi r11, r10
+    ieq r0, r11, 42
+    brf sdr_fail, r0
+
+    load r12, "98.75"
+    stod r13, r12
+    dtos r14, r13
+    seq r0, r14, "98.75"
+    brf sdr_fail, r0
+
+    say "PASS: 2-Operand Whole-Register-Killing Conversions"
     ret 0
+
+sdr_fail:
+    say "FAIL: 2-Operand Whole-Register-Killing Conversions"
+    ret 1

@@ -720,9 +720,16 @@ int nano_stem_key_at(rxnano_vm *vm, nano_value *dst, const nano_value *stem_v, i
 int nano_stem_val_at(rxnano_vm *vm, nano_value *dst, const nano_value *stem_v, int64_t idx1);
 
 /* --- rxnano_decimal.c --- */
+int  nano_dec_from_cstr_ex(rxnano_vm *vm, nano_value *dst, const char *s, size_t len,
+                           const nano_num_ctx *ctx, int round_to_ctx, int keep_facets,
+                           int *out_sig);
 int  nano_dec_from_cstr(rxnano_vm *vm, nano_value *dst, const char *s, size_t len,
                         const nano_num_ctx *ctx, int round_to_ctx, int *out_sig);
+int  nano_dec_from_int64_ex(rxnano_vm *vm, nano_value *dst, int64_t val,
+                            const nano_num_ctx *ctx, int keep_facets);
 int  nano_dec_from_int64(rxnano_vm *vm, nano_value *dst, int64_t val, const nano_num_ctx *ctx);
+int  nano_dec_from_double_ex(rxnano_vm *vm, nano_value *dst, double val,
+                             const nano_num_ctx *ctx, int keep_facets);
 int  nano_dec_from_double(rxnano_vm *vm, nano_value *dst, double val, const nano_num_ctx *ctx);
 int  nano_dec_to_str(rxnano_vm *vm, const nano_value *src, const nano_num_ctx *ctx,
                      char *stack_buf, size_t stack_cap, char **out_heap, size_t *out_len);

@@ -2736,7 +2736,7 @@ static void s370_allocate_proc_registers(const rxvm_auto_proc_desc *d,
                     vr[ins->r0].is_narrow32 = 0u;
                 break;
             case AUTO_OP_BTOI:
-                touch_vreg(vr, n_slots, ins->r0, i, 0, lp);
+                touch_vreg(vr, n_slots, (ins->flags & 1u) ? ins->r1 : ins->r0, i, 0, lp);
                 touch_vreg(vr, n_slots, ins->r0, i, 1, lp);
                 break;
             case AUTO_OP_NOT:
@@ -3054,29 +3054,32 @@ static void emit_load_slot_ptr(s370_buf *b, s370_chunk_mgr *cm,
 static void emit_materialize_slot_ptr(s370_buf *b, s370_chunk_mgr *cm,
                                       const s370_proc_ctx *pc, uint32_t r, unsigned r_ptr) {
     if (r < pc->n_slots && pc->vr[r].is_unboxed) {
-        /* Box current register/spill integer value into its dedicated per-slot cell */
+        /* Box current register/spill integer value into its dedicated per-slot cell.
+         * Never use R0 as a base register (B=0 means 0 in S/370) or clobber breg with R0! */
+        unsigned breg = (r_ptr == 0u) ? 1u : r_ptr;
         uint32_t box_off = pc->off_owned + r * CVAL_BYTES;
-        emit_frame_addr(b, cm, r_ptr, box_off);
+        emit_frame_addr(b, cm, breg, box_off);
         if (pc->vr[r].in_reg) {
             if (pc->vr[r].is_narrow32) {
                 unsigned pr = pc->vr[r].phys_reg;
                 S370_LR(b, 0u, pr);
                 S370_SRA(b, 0u, 0u, 31u);
-                S370_ST(b, 0u, 0u, r_ptr, CVAL_OFF_W0);
-                S370_ST(b, pr, 0u, r_ptr, CVAL_OFF_W1);
+                S370_ST(b, 0u, 0u, breg, CVAL_OFF_W0);
+                S370_ST(b, pr, 0u, breg, CVAL_OFF_W1);
             } else {
                 unsigned pe = pc->vr[r].phys_reg;
-                S370_STM(b, pe, pe + 1u, r_ptr, CVAL_OFF_W0);
+                S370_STM(b, pe, pe + 1u, breg, CVAL_OFF_W0);
             }
         } else {
             emit_frame_load32(b, cm, 0u, pc->vr[r].spill_off, 15u);
-            S370_ST(b, 0u, 0u, r_ptr, CVAL_OFF_W0);
+            S370_ST(b, 0u, 0u, breg, CVAL_OFF_W0);
             emit_frame_load32(b, cm, 0u, pc->vr[r].spill_off + 4u, 15u);
-            S370_ST(b, 0u, 0u, r_ptr, CVAL_OFF_W1);
+            S370_ST(b, 0u, 0u, breg, CVAL_OFF_W1);
         }
-        S370_MVI(b, CKIND_INT64, r_ptr, CVAL_OFF_KIND);
-        S370_MVI(b, 0u, r_ptr, CVAL_OFF_SCALE);
-        emit_frame_store32(b, cm, r_ptr, pc->off_pslots + r * 4u, 15u);
+        S370_MVI(b, CKIND_INT64, breg, CVAL_OFF_KIND);
+        S370_MVI(b, 0u, breg, CVAL_OFF_SCALE);
+        emit_frame_store32(b, cm, breg, pc->off_pslots + r * 4u, 15u);
+        if (r_ptr == 0u) S370_LR(b, 0u, breg);
         return;
     }
     emit_load_slot_ptr(b, cm, pc, r, r_ptr);
@@ -3569,7 +3572,7 @@ static int emit_cms370_procedure(s370_buf *b, s370_chunk_mgr *cm, s370_buf *roda
                 break;
 
             case AUTO_OP_BTOI:
-                emit_read_i64(b, cm, &pc, ins->r0, 0u, 1u);
+                emit_read_i64(b, cm, &pc, (ins->flags & 1u) ? ins->r1 : ins->r0, 0u, 1u);
                 S370_OR(b, 0u, 1u);
                 {
                     uint32_t z = rt_br_placeholder(b, CC_EQ);
@@ -4397,10 +4400,94 @@ static int emit_cms370_procedure(s370_buf *b, s370_chunk_mgr *cm, s370_buf *roda
                         emit_call_rt(b, CTX_FN_VAL_TO_STR);
                         break;
 
+                    case OP_ITOS_REG_REG:
+                    case OP_BTOS_REG_REG:
+                        emit_read_i64(b, cm, &pc, ins->r1, 0u, 1u);
+                        if (hop == OP_BTOS_REG_REG) {
+                            S370_OR(b, 0u, 1u);
+                            {
+                                uint32_t z = rt_br_placeholder(b, CC_EQ);
+                                S370_LA(b, 1u, 0u, 0u, 1u);
+                                rt_patch_here(b, z, cm->anchor_off);
+                            }
+                            S370_SR(b, 0u, 0u);
+                        }
+                        S370_STM(b, 0u, 1u, 11u, CTX_TMP_I64_HI);
+                        emit_load_slot_ptr(b, cm, &pc, ins->r0, 1u);
+                        emit_call_rt(b, CTX_FN_SET_I64);
+                        emit_load_slot_ptr(b, cm, &pc, ins->r0, 1u);
+                        emit_call_rt(b, CTX_FN_VAL_TO_STR);
+                        break;
+
                     case OP_STOI_REG:
                     case OP_STOB_REG:
                         emit_load_slot_ptr(b, cm, &pc, ins->r0, 1u);
                         emit_call_rt(b, CTX_FN_GET_I64);
+                        emit_write_i64(b, cm, &pc, ins->r0, 0u, 1u);
+                        break;
+
+                    case OP_STOI_REG_REG:
+                    case OP_STOB_REG_REG:
+                        emit_load_slot_ptr(b, cm, &pc, ins->r1, 1u);
+                        emit_call_rt(b, CTX_FN_GET_I64);
+                        if (hop == OP_STOB_REG_REG) {
+                            S370_OR(b, 0u, 1u);
+                            {
+                                uint32_t z = rt_br_placeholder(b, CC_EQ);
+                                S370_LA(b, 1u, 0u, 0u, 1u);
+                                rt_patch_here(b, z, cm->anchor_off);
+                            }
+                            S370_SR(b, 0u, 0u);
+                        }
+                        emit_write_i64(b, cm, &pc, ins->r0, 0u, 1u);
+                        break;
+
+                    case OP_ITOD_REG_REG:
+                    case OP_BTOD_REG_REG:
+                    case OP_STOD_REG_REG:
+                        if (hop == OP_BTOD_REG_REG) {
+                            emit_read_i64(b, cm, &pc, ins->r1, 0u, 1u);
+                            S370_OR(b, 0u, 1u);
+                            {
+                                uint32_t z = rt_br_placeholder(b, CC_EQ);
+                                S370_LA(b, 1u, 0u, 0u, 1u);
+                                rt_patch_here(b, z, cm->anchor_off);
+                            }
+                            S370_SR(b, 0u, 0u);
+                            S370_STM(b, 0u, 1u, 11u, CTX_TMP_I64_HI);
+                            emit_frame_addr(b, cm, 1u, pc.off_ret_tmp);
+                            emit_call_rt(b, CTX_FN_SET_I64);
+                            emit_frame_addr(b, cm, 0u, pc.off_ret_tmp);
+                        } else {
+                            emit_materialize_slot_ptr(b, cm, &pc, ins->r1, 0u);
+                        }
+                        emit_load_slot_ptr(b, cm, &pc, ins->r0, 1u);
+                        emit_call_rt(b, CTX_FN_BCD_FROM_VAL);
+                        break;
+
+                    case OP_DTOS_REG_REG:
+                        if (ins->r0 != ins->r1) {
+                            emit_materialize_slot_ptr(b, cm, &pc, ins->r1, 0u);
+                            emit_load_slot_ptr(b, cm, &pc, ins->r0, 1u);
+                            emit_call_rt(b, CTX_FN_COPY_VAL);
+                        }
+                        emit_load_slot_ptr(b, cm, &pc, ins->r0, 1u);
+                        emit_call_rt(b, CTX_FN_VAL_TO_STR);
+                        break;
+
+                    case OP_DTOI_REG_REG:
+                    case OP_DTOB_REG_REG:
+                        emit_load_slot_ptr(b, cm, &pc, ins->r1, 1u);
+                        emit_call_rt(b, CTX_FN_BCD_TO_I64);
+                        if (hop == OP_DTOB_REG_REG) {
+                            S370_OR(b, 0u, 1u);
+                            {
+                                uint32_t z = rt_br_placeholder(b, CC_EQ);
+                                S370_LA(b, 1u, 0u, 0u, 1u);
+                                rt_patch_here(b, z, cm->anchor_off);
+                            }
+                            S370_SR(b, 0u, 0u);
+                        }
                         emit_write_i64(b, cm, &pc, ins->r0, 0u, 1u);
                         break;
 

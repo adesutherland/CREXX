@@ -1169,22 +1169,236 @@ RXVM_HANDLER(SOCKCONNECTTLS_REG_REG_REG, VM_ADVANCE(3);
 
 
 RXVM_HANDLER(ITOF_REG_REG, VM_ADVANCE(2);
-            REG_OP(1)->int_value = REG_OP(2)->int_value;
-            REG_OP(1)->float_value = (double)REG_OP(2)->int_value;
+            {
+                double fv = (double)REG_OP(2)->int_value;
+                value_zero(REG_OP(1));
+                REG_OP(1)->float_value = fv;
+            }
             DISPATCH;
 
 
 )
 
 RXVM_HANDLER(STOI_REG_REG, VM_ADVANCE(2);
-            if (string2integer(&REG_OP(1)->int_value,
-                               REG_OP(2)->string_value,
-                               REG_OP(2)->string_length)) {
-                SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
+            {
+                rxinteger iv = 0;
+                if (string2integer(&iv,
+                                   REG_OP(2)->string_value,
+                                   REG_OP(2)->string_length)) {
+                    SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
+                } else {
+                    value_zero(REG_OP(1));
+                    REG_OP(1)->int_value = iv;
+                }
             }
             DISPATCH;
 
 
+)
+
+RXVM_HANDLER(BTOI_REG_REG, VM_ADVANCE(2);
+            {
+                rxinteger iv = REG_OP(2)->int_value ? 1 : 0;
+                value_zero(REG_OP(1));
+                REG_OP(1)->int_value = iv;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(BTOF_REG_REG, VM_ADVANCE(2);
+            {
+                double fv = REG_OP(2)->int_value ? 1.0 : 0.0;
+                value_zero(REG_OP(1));
+                REG_OP(1)->float_value = fv;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(BTOS_REG_REG, VM_ADVANCE(2);
+            {
+                int b = REG_OP(2)->int_value != 0;
+                value_zero(REG_OP(1));
+                set_null_string(REG_OP(1), b ? "1" : "0");
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(ITOS_REG_REG, VM_ADVANCE(2);
+            {
+                rxinteger iv = REG_OP(2)->int_value;
+                value_zero(REG_OP(1));
+                REG_OP(1)->int_value = iv;
+                int_to_string(&(current_frame->num_context), work1, REG_OP(1));
+                REG_OP(1)->int_value = 0;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(FTOS_REG_REG, VM_ADVANCE(2);
+            {
+                double fv = REG_OP(2)->float_value;
+                value_zero(REG_OP(1));
+                REG_OP(1)->float_value = fv;
+                float_to_string(&(current_frame->num_context), work1, REG_OP(1));
+                REG_OP(1)->float_value = 0.0;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(FTOI_REG_REG, VM_ADVANCE(2);
+            {
+                double fv = REG_OP(2)->float_value;
+                if (isnan(fv) || isinf(fv) ||
+                    fv < -9223372036854775808.0 || fv >= 9223372036854775808.0) {
+                    value_zero(REG_OP(1));
+                    SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
+                } else {
+                    value_zero(REG_OP(1));
+                    REG_OP(1)->float_value = fv;
+                    int_from_float(REG_OP(1));
+                    REG_OP(1)->float_value = 0.0;
+                    if (fv != (double)REG_OP(1)->int_value) {
+                        SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
+                    }
+                }
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(FTOB_REG_REG, VM_ADVANCE(2);
+            {
+                rxinteger iv = REG_OP(2)->float_value ? 1 : 0;
+                value_zero(REG_OP(1));
+                REG_OP(1)->int_value = iv;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(ITOB_REG_REG, VM_ADVANCE(2);
+            {
+                rxinteger iv = REG_OP(2)->int_value ? 1 : 0;
+                value_zero(REG_OP(1));
+                REG_OP(1)->int_value = iv;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(STOB_REG_REG, VM_ADVANCE(2);
+            {
+                rxinteger iv = (REG_OP(2)->string_length == 1u &&
+                                REG_OP(2)->string_value[0] == '1') ? 1 : 0;
+                value_zero(REG_OP(1));
+                REG_OP(1)->int_value = iv;
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(STOF_REG_REG, VM_ADVANCE(2);
+            {
+                double fv = 0.0;
+                if (string2float(&fv, REG_OP(2)->string_value, REG_OP(2)->string_length)) {
+                    SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
+                } else {
+                    value_zero(REG_OP(1));
+                    REG_OP(1)->float_value = fv;
+                }
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(STOBIN_REG_REG, VM_ADVANCE(2);
+            {
+                value *dst = REG_OP(1);
+                value *src = REG_OP(2);
+                if (dst == src) {
+                    if (set_binary(dst, dst->string_value, dst->string_length) != 0) {
+                        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+                    } else {
+                        size_t ai;
+                        if (dst->num_attributes && dst->attributes) {
+                            for (ai = 0; ai < dst->num_attributes; ai++)
+                                if (dst->attributes[ai]) reset_value_storage_for_reuse(dst->attributes[ai]);
+                        }
+                        dst->status.all_type_flags = 0;
+                        dst->int_value = 0;
+                        dst->float_value = 0.0;
+                        dst->object_type = 0;
+                        dst->string_length = 0;
+                        string_cache_reset(dst);
+#ifndef NUTF8
+                        dst->string_chars = 0;
+                        mark_string_normalization_certificates(dst, RXFLAG_LANG_NORMAL_FORM_MASK);
+#endif
+                        dst->num_attributes = 0;
+                        rxvm_value_set_decimal_length(dst, 0u);
+                    }
+                } else {
+                    value_zero(dst);
+                    if (set_binary(dst, src->string_value, src->string_length) != 0) {
+                        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+                    }
+                }
+            }
+            DISPATCH;
+)
+
+RXVM_HANDLER(BINTOS_REG_REG, VM_ADVANCE(2);
+            {
+                value *dst = REG_OP(1);
+                value *src = REG_OP(2);
+                if (!rxvm_value_string_metric_fits(src->binary_length)) {
+                    SET_SIGNAL_MSG(RXSIGNAL_OUT_OF_RANGE,
+                                   "Binary is too large for a string value");
+                } else {
+                    RXVM_UTF8_ONLY(
+                    {
+                        size_t chars = 0;
+                        if (validate_utf8_bytes(src->binary_value, src->binary_length, &chars) != 0) {
+                            SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR,
+                                           "Invalid UTF-8 in binary-to-string conversion");
+                        } else if (dst == src) {
+                            size_t ai;
+                            if (dst->num_attributes && dst->attributes) {
+                                for (ai = 0; ai < dst->num_attributes; ai++)
+                                    if (dst->attributes[ai]) reset_value_storage_for_reuse(dst->attributes[ai]);
+                            }
+                            dst->status.all_type_flags = 0;
+                            dst->int_value = 0;
+                            dst->float_value = 0.0;
+                            dst->object_type = 0;
+                            dst->num_attributes = 0;
+                            rxvm_value_set_decimal_length(dst, 0u);
+                            set_string_from_validated_binary(dst, chars);
+                            dst->binary_length = 0;
+                        } else {
+                            value_zero(dst);
+                            set_known_utf8_string(dst, src->binary_value, src->binary_length, chars);
+                        }
+                    }
+                    )
+                    RXVM_BYTE_ONLY(
+                    if (dst == src) {
+                        size_t ai;
+                        if (dst->num_attributes && dst->attributes) {
+                            for (ai = 0; ai < dst->num_attributes; ai++)
+                                if (dst->attributes[ai]) reset_value_storage_for_reuse(dst->attributes[ai]);
+                        }
+                        dst->status.all_type_flags = 0;
+                        dst->int_value = 0;
+                        dst->float_value = 0.0;
+                        dst->object_type = 0;
+                        dst->num_attributes = 0;
+                        rxvm_value_set_decimal_length(dst, 0u);
+                        set_string_from_validated_binary(dst, dst->binary_length);
+                        dst->binary_length = 0;
+                    } else {
+                        value_zero(dst);
+                        set_known_utf8_string(dst, src->binary_value, src->binary_length, src->binary_length);
+                    }
+                    )
+                }
+            }
+            DISPATCH;
 )
 
 

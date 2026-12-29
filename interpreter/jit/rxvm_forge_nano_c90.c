@@ -398,6 +398,13 @@ static int emit_c90_procedure(FILE *fp, const rxnano_forge_unit *unit,
           "    (void)t_rc; (void)t_st; (void)raw_a0; (void)raw_a1; (void)raw_a2; (void)raw_a3;\n",
           fp);
     if (need_pslots || n_slots > 0u) fputs("    (void)p_slots;\n", fp);
+    for (r = 0u; r < n_slots; r++) {
+        if (desc_is_used(d, r) && desc_is_unboxed(d, r)) {
+            fprintf(fp, "    (void)u_%u;\n", (unsigned)r);
+        } else if (desc_is_used(d, r) && desc_is_unboxed_f64(d, r)) {
+            fprintf(fp, "    (void)uf_%u;\n", (unsigned)r);
+        }
+    }
 
     if (d->overrides_num_ctx) {
         fprintf(fp, "    num_lo = RXNF_U64_C(%" PRIu64 ");\n    num_hi = %uu;\n",
@@ -862,29 +869,30 @@ static int emit_c90_procedure(FILE *fp, const rxnano_forge_unit *unit,
                 fputs("    t_i0 = ", fp);
                 emit_read_int(fp, d, ins->r1);
                 fputs(";\n", fp);
-                if (ins->flags == 2u) {
-                    emit_write_float(fp, d, ins->r0, "(t_i0 != 0) ? 1.0 : 0.0", 0);
+                if (ins->flags & 2u) {
+                    emit_write_float(fp, d, ins->r0, "(t_i0 != 0) ? 1.0 : 0.0",
+                                     (ins->flags & 1u) ? 1 : 0);
                 } else {
-                    if ((ins->flags & 1u) && !desc_is_unboxed_f64(d, ins->r0)) {
-                        emit_write_int(fp, d, ins->r0, "t_i0", 0);
-                    }
-                    emit_write_float(fp, d, ins->r0, "(double)t_i0", 0);
+                    emit_write_float(fp, d, ins->r0, "(double)t_i0",
+                                     (ins->flags & 1u) ? 1 : 0);
                 }
                 break;
 
             case AUTO_OP_FTOI:
                 fputs("    t_f0 = ", fp);
-                emit_read_float(fp, d, ins->r0);
+                emit_read_float(fp, d, (ins->flags & 2u) ? ins->r1 : ins->r0);
                 fputs(";\n", fp);
                 if (ins->flags & 1u) {
-                    emit_write_int(fp, d, ins->r0, "(t_f0 != 0.0) ? RXNF_I64_C(1) : RXNF_I64_C(0)", 0);
+                    emit_write_int(fp, d, ins->r0,
+                                   "(t_f0 != 0.0) ? RXNF_I64_C(1) : RXNF_I64_C(0)",
+                                   (ins->flags & 2u) ? 1 : 0);
                 } else {
                     fputs("    if (!(t_f0 >= -9223372036854775808.0 && t_f0 < 9223372036854775808.0)) ", fp);
                     emit_guard_fail(fp, ins->pc, gsig, &used_deopt);
                     fputs("\n    t_i0 = (rxn_i64)t_f0;\n    if ((double)t_i0 != t_f0) ", fp);
                     emit_guard_fail(fp, ins->pc, gsig, &used_deopt);
                     fputc('\n', fp);
-                    emit_write_int(fp, d, ins->r0, "t_i0", 0);
+                    emit_write_int(fp, d, ins->r0, "t_i0", (ins->flags & 2u) ? 1 : 0);
                 }
                 break;
 
@@ -949,9 +957,9 @@ static int emit_c90_procedure(FILE *fp, const rxnano_forge_unit *unit,
 
             case AUTO_OP_BTOI:
                 fputs("    t_i0 = (", fp);
-                emit_read_int(fp, d, ins->r0);
+                emit_read_int(fp, d, (ins->flags & 1u) ? ins->r1 : ins->r0);
                 fputs(" != 0) ? RXNF_I64_C(1) : RXNF_I64_C(0);\n", fp);
-                emit_write_int(fp, d, ins->r0, "t_i0", 0);
+                emit_write_int(fp, d, ins->r0, "t_i0", (ins->flags & 1u) ? 1 : 0);
                 break;
 
             case AUTO_OP_NOT:
@@ -1743,27 +1751,37 @@ static int emit_c90_procedure(FILE *fp, const rxnano_forge_unit *unit,
             }
 
             case AUTO_OP_VM_HELPER: {
-                int out_unb = (ins->r0 != UINT32_MAX && (ins->flags & 4u) && desc_is_unboxed(d, ins->r0));
+                int out_unb_i = (ins->r0 != UINT32_MAX && (ins->flags & 4u) && desc_is_unboxed(d, ins->r0));
+                int out_unb_f = (ins->r0 != UINT32_MAX && (ins->flags & 4u) && desc_is_unboxed_f64(d, ins->r0));
                 uint32_t packed = ins->aux | ((uint32_t)ins->flags << 24u);
                 if (ins->flags & 8u) {
                     fputs("    rt->num_lo = num_lo; rt->num_hi = num_hi;\n", fp);
                 }
-                if (out_unb) {
+                if (out_unb_i) {
                     fprintf(fp, "    rt->helper_int_out = u_%u;\n", (unsigned)ins->r0);
+                } else if (out_unb_f) {
+                    fprintf(fp, "    memcpy(&rt->helper_int_out, &uf_%u, sizeof(double));\n", (unsigned)ins->r0);
                 }
-                fputs("    t_i0 = ", fp);
-                if (ins->flags & 2u) {
-                    emit_read_int(fp, d, ins->r2);
-                } else if (ins->flags & 32u) {
-                    fputc('(', fp);
-                    emit_read_int(fp, d, ins->r3);
-                    fputs(" + ", fp);
-                    emit_i64_const(fp, ins->imm);
-                    fputc(')', fp);
+                if ((ins->flags & 1u) && desc_is_unboxed_f64(d, ins->r1)) {
+                    fprintf(fp, "    memcpy(&t_i0, &uf_%u, sizeof(double));\n", (unsigned)ins->r1);
                 } else {
-                    emit_i64_const(fp, ins->imm);
+                    fputs("    t_i0 = ", fp);
+                    if (ins->flags & 1u) {
+                        emit_read_int(fp, d, ins->r1);
+                    } else if (ins->flags & 2u) {
+                        emit_read_int(fp, d, ins->r2);
+                    } else if (ins->flags & 32u) {
+                        fputc('(', fp);
+                        emit_read_int(fp, d, ins->r3);
+                        fputs(" + ", fp);
+                        emit_i64_const(fp, ins->imm);
+                        fputc(')', fp);
+                    } else {
+                        emit_i64_const(fp, ins->imm);
+                    }
+                    fputs(";\n", fp);
                 }
-                fprintf(fp, ";\n    t_rc = rxnano_forge_cb_exec_helper(rt, %uu, %uu, %uu, ",
+                fprintf(fp, "    t_rc = rxnano_forge_cb_exec_helper(rt, %uu, %uu, %uu, ",
                         (unsigned)d->proc_id, (unsigned)ins->pc, (unsigned)packed);
                 if (ins->r0 == UINT32_MAX || desc_is_any_unboxed(d, ins->r0)) fputs("(void *)0", fp);
                 else emit_slot_ptr_expr(fp, d, ins->r0);
@@ -1780,8 +1798,10 @@ static int emit_c90_procedure(FILE *fp, const rxnano_forge_unit *unit,
                 fputs(", t_i0);\n    if (t_rc < 0) ", fp);
                 emit_guard_fail(fp, ins->pc, 0, &used_deopt);
                 fputc('\n', fp);
-                if (out_unb) {
+                if (out_unb_i) {
                     fprintf(fp, "    u_%u = rt->helper_int_out;\n", (unsigned)ins->r0);
+                } else if (out_unb_f) {
+                    fprintf(fp, "    memcpy(&uf_%u, &rt->helper_int_out, sizeof(double));\n", (unsigned)ins->r0);
                 }
                 break;
             }

@@ -804,11 +804,15 @@ Convert a string payload to the VM's narrow Boolean convention.
 | Opcode | Form | Effect |
 | --- | --- | --- |
 | `0x00af` | `stob rValue` | Write an integer Boolean in the same register. |
+| `0x01c7` | `stob rResult,rValue` | Convert `rValue.string` to Boolean `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
-The integer payload becomes `1` only when the string is exactly the single byte
-`1`; every other string becomes `0`. The string payload is unchanged.
+The integer result becomes `1` only when the source string is exactly the single
+byte `1`; every other string becomes `0`. The one-register form leaves
+`rValue.string` intact. The two-register form reads `rValue.string` (supporting
+`rResult == rValue`), leaves `rValue` unchanged when distinct, and clears all
+non-integer payloads, attributes, and flags on `rResult`.
 
 ### Signals
 
@@ -839,11 +843,15 @@ Parse a register's complete string payload as a binary64 value.
 | Opcode | Form | Effect |
 | --- | --- | --- |
 | `0x00b0` | `stof rValue` | Write the float payload in the same register. |
+| `0x01c8` | `stof rResult,rValue` | Parse `rValue.string` directly into `rResult.float` (whole-register kill). |
 
 ### Operands And Semantics
 
-The string payload remains unchanged. The whole logical string must
-match the VM numeric parser's float grammar.
+The whole logical string must match the VM numeric parser's float grammar. The
+one-register form leaves `rValue.string` intact. The two-register form validates
+and parses `rValue.string` before mutating `rResult` (`BEFORE_WRITES`,
+supporting `rResult == rValue`), leaves `rValue` unchanged when distinct, and
+clears all non-float payloads, attributes, and flags on `rResult`.
 
 ### Signals
 
@@ -875,13 +883,16 @@ directly into a separate destination.
 | Opcode | Form | Effect |
 | --- | --- | --- |
 | `0x00b1` | `stoi rValue` | Write the integer payload in the same register. |
-| `0x00c5` | `stoi rResult,rValue` | Parse `rValue.string` directly into `rResult.int`. |
+| `0x00c5` | `stoi rResult,rValue` | Parse `rValue.string` directly into `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
-The source string payload remains unchanged. In the two-register form
-the source register receives no integer side effect. The parser requires a
-complete valid integer representation within the VM integer range.
+The parser requires a complete valid integer representation within the VM
+integer range. The one-register form leaves `rValue.string` intact. In the
+two-register form, `rValue.string` is parsed and validated before `rResult` is
+modified (`BEFORE_WRITES`, supporting `rResult == rValue`), `rValue` is
+unchanged when distinct, and `rResult` receives a whole-register kill (clearing
+all non-integer payloads, attributes, and flags).
 
 ### Signals
 

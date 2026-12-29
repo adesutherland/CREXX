@@ -992,3 +992,183 @@ real S/370 register allocation)** leading into a live **VM/370 CMS Demonstrator*
 3. **`NFG-STEP-03` (`NFG-AC-04`; depends on `STEP-02` — *Completed locally on `develop`*):** Implemented direct `LLVM` Nano layout lowering in `rxvm_jit_orc` (`interpreter/jit/rxvm_jit_nano_orc.inc`, `--runtime=rxnano` native & `wasm32`) and qualified `rxnano_forge_parity` across C90 and LLVM backends (`121 KiB` stripped native binary, `1.44 MiB` peak RSS) + ASan+UBSan.
 4. **`NFG-STEP-04` (`NFG-AC-05`; depends on `STEP-02` — *Completed locally on `develop`*):** Implemented the Poletto-Sarkar linear-scan S/370 `R2..R10` GPR/even-odd-pair allocator (`NARROW_I32` single GPRs + native `BCT` + `WIDE_I64` pairs), rolling 4 KB `R12` chunk emitter, authentic GA22-7000 base-S/370 `RR`/`RX`/`RS`/`SI`/`SS` encoder + hardware Packed Decimal & `SVC 202` `TYPLIN` micro-runtime, and CMS24 `NOMAP` `MODULE` writer (`--runtime=rxnano --target=cms370 [--cms-vrec]`) verified by `rxnano_forge_cms370` (structural GA22-7000 disassembler + user-mode Base-S/370 CPU & `SVC 202` functional execution).
 5. **`NFG-STEP-05` (`NFG-AC-06`; depends on `STEP-01..04`; coordinated with `mainframe-operator` & `crexx-build-steward` — *Completed locally on `develop`*):** Runtime-qualified both cross-compiled `RXNANO MODULE` (`vm370-4381-v1` + `bcd370` + big-endian `RXNB` XIP inside a zero-`malloc` `32 KiB` fixed arena: `1,800 B` combined frame+heap peak, `RC=0`) and directly forged `NFGDEMO MODULE` (`rxforge --runtime=rxnano --target=cms370 --cms-vrec`, `58 KiB`, `ORIGIN 020000`: `RC=0` at both default `16 MiB` and fresh `1 MiB` CMS IPL) on live Hercules VM/370 CE 1.1.2 (`S/370 4381`) via `mainframe-operator`, committed owned paths locally on `develop`, and handed off to `crexx-build-steward` for qualification and publication.
+
+---
+
+## 10. Single-Domain Register Discipline & 2-Operand Killing `XTOY` Overloads (`SDR-01`, Approved `2026-12-28`)
+
+### 10.1 Architectural Decision, Scope, & Compatibility Contract
+
+Approved by Adrian on `2026-12-28` (**Option B** following the four-agent liaison
+review across `crexx-rxvm-infra`, `crexx-rxas`, `agy-compilers`, and
+`crexx-build-steward`) to eliminate simultaneous multi-domain register combining
+in RXAS while retaining same-domain disjoint-lifetime register compaction
+(`int->int`, `float->float`, `str->str`, `dec->dec`, `bin->bin`, `obj->obj`):
+
+- **Why Multi-Domain Register Combining Retires:**
+  1. In `rxnano`, packing `.int` + `.string` or `.float` + `.decimal` into one
+     register forces lazy allocation of an `88 B` (`64 B` ILP32) `nano_composite`
+     heap sidecar on every loop iteration instead of keeping values inline in
+     `16 B`/`24 B` `nano_value` slots.
+  2. In `rxforge` and Nano-Forge (`C90`, `LLVM`, `CMS370`), sharing a scalar
+     register with a non-scalar facet disqualifies SSA unboxing
+     (`RXVM_AUTO_REG_UNBOXED` / `UNBOXED_F64`), forcing stack/arena spills and
+     helper calls on hot scalar paths.
+  3. In Frontier `rxvm` / `rxlean`, multi-domain register packing blocks future
+     cross-fertilization from `168 B` multi-facet `struct value` to compact
+     `16 B`/`24 B` tagged registers (§9.1 item 2).
+- **2-Operand Whole-Register-Killing `FMT_R_R` (`"RR"`) `XTOY` Overloads & `LOAD_REG_DECIMAL` Whole-Register Kill:**
+  - Preserve all 20 existing 1-operand in-place `FMT_R` (`"R"`) `XTOY_REG`
+    instructions unchanged for legacy/handwritten multi-facet RXAS compatibility.
+  - Upgrade existing `ITOF_REG_REG` (`196`, `"RR"`) and `STOI_REG_REG` (`197`,
+    `"RR"`), plus add 20 new 2-operand `FMT_R_R` (`"RR"`) overloads under the
+    existing mnemonics:
+    - **12 in `RXOP_CAP_CORE` (`447..458`, shifting `RXOP_CAP_CORE_LAST` to `458`):**
+      `BTOI_REG_REG` (`447`), `BTOF_REG_REG` (`448`), `BTOS_REG_REG` (`449`),
+      `ITOS_REG_REG` (`450`), `FTOS_REG_REG` (`451`), `FTOI_REG_REG` (`452`),
+      `FTOB_REG_REG` (`453`), `ITOB_REG_REG` (`454`), `STOB_REG_REG` (`455`),
+      `STOF_REG_REG` (`456`), `STOBIN_REG_REG` (`457`), `BINTOS_REG_REG` (`458`).
+    - **8 in `RXOP_CAP_DECIMAL` (`508..515`, shifting `LOAD_REG_DECIMAL` to `459`,
+      `RXOP_CAP_DECIMAL_LAST` to `515`, `FS_IO` to `516..526`, `NET_TLS` to
+      `527..548`, `CONCURRENCY` to `549..554`, `REFLECTION` to `555..565`, and
+      `OP_MAX_INSTRUCTIONS` from `546` to `566`):**
+      `BTOD_REG_REG` (`508`), `STOD_REG_REG` (`509`), `DTOS_REG_REG` (`510`),
+      `DTOI_REG_REG` (`511`), `DTOB_REG_REG` (`512`), `ITOD_REG_REG` (`513`),
+      `FTOD_REG_REG` (`514`), `DTOF_REG_REG` (`515`).
+  - Every 2-operand `<xtoy> rDst, rSrc` reads only `rSrc`'s source domain
+    (safe under self-aliasing `rDst == rSrc`), leaves `rSrc` untouched when
+    `rDst != rSrc`, and performs a **whole-register + flags kill (`kill_m = 2047`,
+    `rxop_component_clears = RXOP_COMPONENT_ALL`)** on `rDst`, writing **only**
+    the destination domain on `rDst`. Signaling conversions (`STOI_REG_REG`,
+    `STOF_REG_REG`, `BINTOS_REG_REG`) validate `rSrc` before mutating `rDst`
+    (`RXOP_SIGNAL_PHASE_BEFORE_WRITES`).
+  - Align `LOAD_REG_DECIMAL` (`load rDst, <dec>d`, now opcode `459`) to a
+    whole-register + flags kill (`kill_m = 2047`, `rxop_component_clears =
+    RXOP_COMPONENT_ALL`) across `rxbvm`, `rxtvm`, `rxlean`, `rxnano`, `rxforge`,
+    Nano-Forge (`C90`, `LLVM`, `CMS370`), `rxopmeta.c`, and `llrxascatalog`,
+    while preserving its `RXSC_PLUGIN` signal contract for unverified literals
+    and separating `round_to_ctx` (precision rounding to `NUMERIC DIGITS`) from
+    `keep_facets` (facet preservation) in `rxnano`'s `nano_dec_from_cstr` /
+    `nano_dec_from_int64` / `nano_dec_from_double`.
+- **Contiguous-Band Opcode Shift & Binary Recompilation Contract (`546 -> 566`):**
+  - Preserving contiguous `rxop_capability()` bands (`binutils/include/rxdefs.h`)
+    shifts `CAP_DECIMAL..CAP_REFLECTION` opcode IDs by `+12` (`447..495 -> 459..507`)
+    and `+20` (`496..545 -> 516..565`). Pre-shift `.rxbin` and `.rxnbin` images
+    that encode opcodes `>= 447` (such as old `447 = LOAD_REG_DECIMAL`) are
+    incompatible by design and must not be mixed with post-shift VMs or tools:
+    the toolchain bootstraps cleanly from source via C Stage-0 (`rxc-boot` +
+    `rxas-boot`) → Stage-1 → Stage-2 (`lib/rxfnsl` + `langtools` + `librxstdlib_forge`),
+    followed by a two-generation self-hosted `bl-rxbin` fixed-point seed refresh
+    owned by `crexx-build-steward`.
+- **Approved exclusions:** Compiler-side direct emission of 2-operand `XTOY` in
+  `llbemit`/`llgemit`/`llcrxas` is decoupled from `SDR-01` (kept separate so
+  `llrxi1splice.crexx`'s `<tcopy> rDst, rSrc; <1op-xtoy> rDst -> <2op-xtoy> rDst, rSrc`
+  peephole upgrades existing compiler output immediately without conflating
+  compiler and VM/RXAS seed changes). Per Adrian's explicit direction
+  (`2026-12-28T17:08Z`), `research/level-l/toolchain/lib/rxfnsl/target/lltargetcleanup.crexx`
+  is also left untouched (unused by production `lib/`/`langtools/` and
+  `research/netrexx/`/`research/oorexx/`, and hash-pinned by
+  `prepare-cleanup-cost.cmake`). Deliberate multi-facet instructions in
+  explicit handwritten RXAS (`1-op XTOY_REG`, `FREADCDPT_REG_REG`) retain their
+  published semantics in a non-recycled residual register class.
+
+### 10.2 Acceptance Criteria (`SDR-AC-01` – `SDR-AC-06`)
+
+| Criterion | Observable Pass Condition & Maintained Check |
+| :--- | :--- |
+| **`SDR-AC-01`** (*566-Opcode Contiguous ISA, Whole-Kill Metadata & `forge_unboxed_mask`*) | `OP_MAX_INSTRUCTIONS == 566` with contiguous `rxop_capability()` ranges (`CORE 0..458`, `DECIMAL 459..515`, `FS_IO 516..526`, `NET_TLS 527..548`, `CONCURRENCY 549..554`, `REFLECTION 555..565`). `LOAD_REG_DECIMAL` and all 22 `"RR"` `XTOY_REG_REG` opcodes expose single-domain `rxop_component_writes(op, 0)`, `rxop_component_clears(op, 0) == RXOP_COMPONENT_ALL`, `kill_m == 2047` in `generate-rxas-catalog.c`, and exact scalar unboxing bits (`15u` / `2u` / `1u` / `0u`) in `forge_unboxed_mask()`. Verified by `rxas_optimizer_metadata` (`test_rxop_metadata`) and `assembler/tests/pipeline.cmake`. |
+| **`SDR-AC-02`** (*`LOAD_REG_DECIMAL` Whole-Register Kill & Precision/Preservation Separation*) | Executing `load r0, "old"; load r0, 12d` clears `"old"` (and all non-decimal facets/flags) across `rxbvm`, `rxtvm`, `rxlean`, `rxnano` (`nano`/`full`/`bcd370`), `rxforge`, and Nano-Forge (`C90`/`LLVM`/`CMS370`), while `load r0, 1.23456789012d` under `NUMSCI 9,1,1` rounds identically to `NUMERIC DIGITS 9` across `rxbvm` and `rxnano`, and `STOI` over 19-digit integer strings under `DIGITS 9` retains exact non-rounded parsing. Verified by `rxnano_unit*`, `rxnano_parity`, `rxnano_decimal_backends`, and `rxnano_forge_parity`. |
+| **`SDR-AC-03`** (*22 `FMT_R_R` `XTOY_REG_REG` Overloads Across All VMs & AOT/JIT Backends*) | All 22 `"RR"` `XTOY_REG_REG` conversions execute identically across `rxbvm`, `rxtvm`, `rxlean`, `rxnano` (`.rxbin` & packed `.rxnbin`), Frontier `rxforge`/ORC, and Nano-Forge (`C90`, `LLVM`, `CMS370`), including self-aliasing (`<xtoy> r0, r0`), `BEFORE_WRITES` failure atomicity on `STOI_REG_REG`/`STOF_REG_REG`/`BINTOS_REG_REG` (`rDst` untouched on `CONVERSION_ERROR`/`UNICODE_ERROR`), zero `nano_composite` allocations on single-domain 2-op chains in `rxnano`, and unboxed `i64`/`f64` scalar retention in `rxforge` & Nano-Forge (`itos r1, r0` keeps `r0` unboxed `i64`; `stoi r0, r1` keeps `r0` unboxed `i64`). |
+| **`SDR-AC-04`** (*RXAS Single-Domain Register Discipline & 2-Op `XTOY` Peephole — `crexx-rxas`*) | `lib/rxfnsl/rxas/llrxi1splice.crexx` disables cross-domain register combining across Pass 1, Pass 2, Pass 3 (`cls=14` split into `.decimal`, `.binary`, flagged-scalar, `.object`, and non-recycled multi-facet residual `cls=21`), and `dag_emit_spliced_vertex` return staging; and fuses `<copy/tcopy> rDst, rSrc; <1op-xtoy> rDst` into `<2op-xtoy> rDst, rSrc` across all 22 overloads when `rDst` is unpinned single-domain (`research/` `lltargetcleanup.crexx` excluded per Adrian `2026-12-28T17:08Z`). Verified by repurposed single-domain register-isolation witnesses and research-free `tests/rxas_optimizer/check_focused.cmake` + `check_optimizer.cmake`. |
+| **`SDR-AC-05`** (*Stage-0→1→2 Bootstrap, Performance/Footprint Panel & Focused Sanitizer Gate*) | Full C Stage-0 → Stage-1 → Stage-2 rebuild completes cleanly with zero stale pre-shift `.rxbin`/`.rxnbin` mixing; before/after measurement panel records `.locals` frame sizes, `rxnano` `nano_composite` allocations & peak arena, `rxforge`/Nano-Forge unboxing & binary sizes, and representative Release throughput for Adrian's performance governance check, followed by clean focused ASan+UBSan checks (`tools/asan-run.sh` / unit & parity targets, `0` findings). |
+| **`SDR-AC-06`** (*Two-Generation `bl-rxbin` Fixed-Point Seed Refresh & Package Qualification — `crexx-build-steward`*) | Following local commits of Slice A (`crexx-rxvm-infra`) and Slice B (`crexx-rxas`), `crexx-build-steward` executes the fresh two-generation `bl-rxbin` fixed-point rebuild (`gen1 == gen2`) and 84-check Core/SDK package qualification. |
+
+### 10.3 Sequenced Implementation Steps
+
+1. **`SDR-STEP-01` (`SDR-AC-01` — Slice A, `crexx-rxvm-infra`, *Completed locally on `develop`*):** Recorded `SDR-01` in `interpreter/ROADMAP.md`; updated `binutils/include/{rxops,rxdefs,rxopeffects,rxopsignals}.h`, `binutils/rxopmeta.c` (including single-domain component read/write projections for float, loop `BCT..BCF`, binary, and string ops), `tools/generate-rxas-catalog.c` (`kill_m = 2047` + `forge_unboxed_mask`), `tests/test_rxop_metadata.c`, and `assembler/tests/pipeline.cmake`.
+2. **`SDR-STEP-02` (`SDR-AC-02`, `SDR-AC-03`; depends on `STEP-01` — Slice A, `crexx-rxvm-infra`, *Completed locally on `develop`*):** Implemented `LOAD_REG_DECIMAL` whole-register kill + `round_to_ctx`/`keep_facets` separation and all 22 whole-register-killing `"RR"` `XTOY_REG_REG` handlers/lowerings across `rxbvm`/`rxtvm`/`rxlean`, `rxnano` (`.rxbin` & `.rxnbin`), Frontier `rxforge`/ORC, and Nano-Forge (`C90`, `LLVM` with `NoUnwind` + `OptimizeForSize`, and `CMS370`), verifying all C metadata, VM unit, decimal, and Nano-Forge CTests.
+3. **`SDR-STEP-03` (`SDR-AC-04`; depends on `STEP-01..02` — Slice B, `crexx-rxas`, *Completed locally on `develop`*):** Landed `llrxi1splice.crexx` 22-class single-domain register discipline + 22-overload `<copy/tcopy> rDst, rSrc; <1op-xtoy> rDst -> <2op-xtoy> rDst, rSrc` peephole, `docs/reference/rxas/` + `docs/ai-context/RXAS_ASSEMBLER.md` + `langtools/doc/rxas-design.md` sync, and `tests/rxas_optimizer/` witnesses (`research/` `lltargetcleanup.crexx` excluded per Adrian).
+4. **`SDR-STEP-04` (`SDR-AC-05`; depends on `STEP-01..03` — `crexx-rxvm-infra` & `crexx-rxas`, *Completed locally on `develop`*):** Verified clean Stage-0 → Stage-1 (`L1 == L2`) → Stage-2 rebuild, `78/78` Release + `78/78` Debug Slice A+B CTests, 12-round balanced interleaved (`AB`/`BA`) Release footprint & performance panel (`0` regression-guard hits; `library.rxbin` `-655` `.locals` / `-848` instructions / `99.68%` 2-op `XTOY`; `sdr01_conv_mix` faster on all 7 tiers and smaller on all 6 formats; `awfy_mandelbrot` `3.64x` faster), `563/563` ASan+UBSan `rxvm_dispatch_coverage` across `rxbvm` & `rxtvm`, and `12/12` ASan+UBSan `rxnano`/Nano-Forge/metadata checks (`0` findings).
+5. **`SDR-STEP-05` (`SDR-AC-06`; depends on `STEP-01..04` — *Completed locally on `develop`; handed off to `crexx-build-steward`*):** Removed task-owned temporary build/scratch paths, verified `git status` preserved all peer dirty/untracked files untouched, committed the 43 authorised Slice A+B paths locally on `develop`, and handed off to `crexx-build-steward` for the two-generation `bl-rxbin` fixed-point seed refresh and Core/SDK packaging qualification.
+
+---
+
+## 11. Union-Only Register ISA, 1-Op `XTOY_REG` Retirement & 24-Byte `rxvm` Register Convergence (`UOR-01`, Approved `2026-12-29`)
+
+### 11.1 Architectural Decision, Scope, & Dynamic-Value Contract
+
+Approved by Adrian on `2026-12-29` following the ground-truth review of value and
+register representations across `rxvm`, `rxlean`, `rxnano`, `rxforge`, Nano-Forge,
+Level C (`RexxValue`), Level O (`OoRef`), and Level N (`c_Rexx`), to commence
+once `crexx-build-steward` completes the `SDR-01` `bl-rxbin` seed refresh:
+
+- **Union-Only Register ISA & 1-Op `XTOY_REG` Retirement:**
+  - Every VM register holds **at most one active value domain**
+    (`empty | int | float | decimal | string | binary | object | ref`) plus its
+    `uint32_t` status/metadata flags. Every domain-writing instruction performs
+    a whole-register domain transition (releasing any prior heap/reference
+    payload before establishing the new active domain tag), enabling
+    deterministic provability and debug/safety wrong-domain read checks (§5).
+  - All 20 legacy 1-operand in-place `FMT_R` (`"R"`) `XTOY_REG` opcodes retire
+    once `rxc-boot`, Level B/G/C/N emitters, and the remaining handwritten
+    `.rxas` fixtures emit 2-operand `FMT_R_R` (`"RR"`) `<xtoy> rDst, rSrc`
+    directly (using self-aliasing `<xtoy> r0, r0` when converting in place
+    without retaining the old domain), returning `OP_MAX_INSTRUCTIONS` from
+    `566` back to `546`.
+  - `FREADCDPT_REG_REG` (`freadcdpt rDst, rFile`) narrows from dual
+    `.string`+`.int` output to single-domain `.string` output (matching its sole
+    production caller `lib/rxfnsb/rexx/fileio.crexx`, with `STRCHAR` available
+    whenever an integer codepoint is desired).
+  - Object GC-handle attachment (`lloref.crexx` / Level N `icopy rObj, htag;
+    setflags rObj, 8388608`) uses dedicated object-handle metadata (`nano_obj`
+    `int_slot` / explicit handle accessor) rather than overloading `ICOPY` onto
+    an `.object` register.
+- **`.string` Purity & Unified Dynamic-Dialect Value Memoization (Levels C, O, and N):**
+  - `.string` remains a pure single-domain UTF-8 byte sequence at the VM
+    register and heap-string level (preserving its byte-derived UTF-8 character
+    count/cursor and normalization flags, and keeping `rxnano`'s `8 B` ASCII
+    `nano_str` header bloat-free).
+  - `lib/rxfnsc/RexxValue.crexx` (the sole multi-facet `register.0.*` class in
+    cREXX) migrates off `register.0` onto 4 normal single-domain child
+    attributes (`_meta: .int`, `_str: .string`, `_int: .int`, `_dec: .decimal`,
+    fitting inline in `rxnano`'s 4-slot `nano_obj` with zero composites),
+    retiring multi-facet `register.0` overlays across Level B while preserving
+    single-domain zero-cost value wrappers (`packednumeric`'s
+    `register.0.binary`).
+  - Dynamic string↔number caching is unified across **Level C `RexxValue`**,
+    **Level O `OoRef`** (`_slot == 0`), and **Level N `c_Rexx`**:
+    1. **String → Number:** Preserve verbatim `_str` (`" 007 "`) alongside an
+       **unrounded** exact `<= 18`-digit `_dec` (`STR_WITH_EXACT_DEC18`, valid
+       across all future `NUMERIC DIGITS`/`FORM`/`FUZZ` settings while still
+       checking `sig_digits > active_digits` for `LOSTDIGITS`).
+    2. **Number → String:** Keep non-exponential arithmetic outputs
+       (`-6 <= adj_exp < active_digits`) in lazy `FIXED_INT` / `FIXED_DEC` state
+       (`_str = ''`, zero `DTOS`/`STOD`/string allocations inside arithmetic
+       loops), formatting Classic text (including preserved trailing-zero scale
+       from `.decimal` `(coeff, exp)`) only on demand.
+    3. **Typed Loops & Non-Escaping Dynamic Locals:** Add LICM hoisting for pure
+       2-op `ITOS_REG_REG` / `DTOS_REG_REG` when numeric context is
+       loop-invariant, and unbox non-escaping local loop variables in
+       `INTERPRET`-free, `EXPOSE (list)`-free dynamic frames.
+- **VM Footprint Convergence (`nano_composite` Removal & `168 B -> 24 B` `rxvm` `struct value`):**
+  - `rxnano` deletes `nano_composite` (`NANO_KIND_COMPOSITE`) completely.
+  - Frontier `rxvm` and `rxlean` replace the `168 B` multi-facet `struct value`
+    with a compact `24 B` LP64 (`16 B` ILP32) single-domain tagged union
+    (`7x` smaller registers, `~6.4x` smaller call frames, and `O(1)` 24-byte
+    tagged `COPY_REG_REG`), covers macOS/Linux/Windows/Wasm/mobile/VM370-CMS,
+    and preserves full `.rxbin` (`RXB8`) / `.rxnbin` (`RXNB`) packaging parity.
+
+### 11.2 Acceptance Criteria (`UOR-AC-01` – `UOR-AC-04`)
+
+| Criterion | Observable Pass Condition & Maintained Check |
+| :--- | :--- |
+| **`UOR-AC-01`** (*Direct 2-Op `XTOY_REG_REG` Emission & Single-Domain `FREADCDPT`/Handle Cleanup*) | `rxc-boot`, Level B/G/C/N emitters, and all maintained `.rxas` sources emit 2-operand `XTOY_REG_REG` directly (`0` 1-op `XTOY_REG` instructions emitted at `-O0`/`-O2`); `FREADCDPT_REG_REG` writes `.string` only (`charin()` parity intact); and pure-Rexx LICM hoists loop-invariant `ITOS_REG_REG`/`DTOS_REG_REG` when `ctx_w == 0`. |
+| **`UOR-AC-02`** (*Single-Domain `RexxValue` & Unified Lazy Memoization Across Levels C, O, N*) | `lib/rxfnsc/RexxValue.crexx` uses 4 single-domain attributes (`0` multi-facet `register.0` classes in repo), passes the full Classic Rexx conformance/instruction/BIF panel (including verbatim `" 007 "`, `NUMERIC DIGITS`/`FORM` changes, `LOSTDIGITS`, and trailing-zero scale `"1.50"`), and eliminates eager `Decimal -> String -> Decimal` loop round-trips across Level C `RexxValue`, Level O `OoRef`, and Level N `c_Rexx`. |
+| **`UOR-AC-03`** (*1-Op `XTOY_REG` Retirement, Union-Only ISA & `rxnano` `nano_composite` Removal*) | All 20 `FMT_R` `XTOY_REG` opcodes are removed (`OP_MAX_INSTRUCTIONS == 546`), all domain writes enforce whole-register union transitions in `rxopmeta.c` / `llrxascatalog`, `NANO_KIND_COMPOSITE` / `nano_composite` is deleted from `interpreter/rxnano/`, and `bl-rxbin` reaches a clean two-generation fixed point. |
+| **`UOR-AC-04`** (*Frontier `rxvm` & `rxlean` `168 B -> 24 B` Tagged-Union `struct value`*) | `sizeof(value) <= 24` on LP64 (`<= 16` on ILP32/Wasm32) in `rxbvm`, `rxtvm`, and `rxlean`, passing `543/543` public opcode dispatch coverage, full ordinary + `rxforge`/JIT + mobile/Wasm + ASan/UBSan suites (`0` findings), and demonstrating measured Release frame-memory and `COPY`/dispatch improvements on the maintained performance portfolio. |
+
+### 11.3 Sequenced Implementation Steps
+
+1. **`UOR-STEP-01` (`UOR-AC-01`, `UOR-AC-02`; depends on `SDR-01` `bl-rxbin` seed refresh — `agy-compilers`, `crexx-rxas`, `crexx-rxvm-infra`):** Switch `rxc-boot`, Level B/G/C/N emitters, and `.rxas` fixtures to direct 2-op `XTOY_REG_REG`; add `ITOS_REG_REG`/`DTOS_REG_REG` LICM; narrow `FREADCDPT_REG_REG` to `.string`-only; and migrate `RexxValue.crexx` off multi-facet `register.0` onto unified single-domain lazy memoization shared with `OoRef` and `c_Rexx`.
+2. **`UOR-STEP-02` (`UOR-AC-03`; depends on `UOR-STEP-01` — `crexx-rxvm-infra`, `crexx-rxas`, `crexx-build-steward`):** Retire all 20 1-op `FMT_R` `XTOY_REG` opcodes (`566 -> 546`), lock the whole-register union-only ISA metadata contract across all VMs/assemblers/AOT backends, delete `nano_composite` from `rxnano`, and refresh `bl-rxbin` via `crexx-build-steward`.
+3. **`UOR-STEP-03` (`UOR-AC-04`; depends on `UOR-STEP-02` — `crexx-rxvm-infra`, `crexx-build-steward`):** Refactor Frontier `rxvm` and `rxlean` (`rxvalue.h`, `rxvmvars.h`, handlers, `rxvmref`, `rxpashim`, `rxvm_jit_auto`/ORC) from the `168 B` multi-facet `struct value` to the `24 B` (`16 B` ILP32) single-domain tagged union layout, qualify across Release/Debug/ASan+UBSan and the Release performance panel, and hand off for packaging qualification.

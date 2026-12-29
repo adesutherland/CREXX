@@ -249,7 +249,8 @@ static void check_target_contract(const OpInfo *op) {
              * have exact I-only writes, independently checked below. */
             if (op->opcode == OP_ICOPY_REG_REG ||
                     op->opcode == OP_BGETU8_REG_REG_REG || op->opcode == OP_BGETU8_REG_BINARY_REG ||
-                    (op->opcode >= OP_IADD_REG_REG_REG && op->opcode <= OP_IMULT_REG_REG_INT)) {
+                    (op->opcode >= OP_IADD_REG_REG_REG && op->opcode <= OP_IMULT_REG_REG_INT) ||
+                    (op->opcode >= OP_IADDW_REG_REG_REG && op->opcode <= OP_IMULW_REG_REG_INT)) {
                 expected_components = RXOP_COMPONENT_INTEGER;
                 expected_flags = UINT32_C(0);
             }
@@ -2092,14 +2093,19 @@ int main(void) {
                               rxop_format_operand_count(op->format),
                       "operand policy source is out of range", op);
                 if (signal.policy_source_operand <
-                    rxop_format_operand_count(op->format))
+                    rxop_format_operand_count(op->format)) {
+                    OperandType expected_type =
+                        signal.policy_source == RXOP_SIGNAL_SOURCE_LITERAL_OPERAND
+                            ? ((op->opcode == OP_SIGPUSHM_INT ||
+                                op->opcode == OP_SIGCATCHM_ID_REG_INT ||
+                                op->opcode == OP_SIGPOPM_INT)
+                                   ? OP_INT : OP_STRING)
+                            : OP_REG;
                     check(rxop_format_operand_type(
                                   op->format,
-                                  signal.policy_source_operand) ==
-                              (signal.policy_source ==
-                                       RXOP_SIGNAL_SOURCE_LITERAL_OPERAND
-                                   ? OP_STRING : OP_REG),
+                                  signal.policy_source_operand) == expected_type,
                           "policy source operand has the wrong type", op);
+                }
             }
         } else if (signal.properties & RXOP_SIGNAL_PROP_PENDING_WRITE) {
             check((signal.policy_effect == RXOP_POLICY_EFFECT_BREAKPOINT_ENABLE_EXISTING ||
@@ -2524,12 +2530,22 @@ int main(void) {
           "numeric-context component metadata regression", NULL);
     signal = rxop_signal_contract(OP_ITOF_REG_REG);
     check(signal.state == RXOP_SIGNAL_STATE_NONE &&
+              rxop_component_writes(OP_ITOF_REG_REG, 0) ==
+                    RXOP_COMPONENT_FLOAT &&
+              rxop_component_clears(OP_ITOF_REG_REG, 0) ==
+                    RXOP_COMPONENT_ALL &&
+              rxop_component_clears(OP_STOI_REG_REG, 0) ==
+                    RXOP_COMPONENT_ALL &&
+              rxop_component_clears(OP_LOAD_REG_DECIMAL, 0) ==
+                    RXOP_COMPONENT_ALL &&
               rxop_value_derivation(OP_ITOF_REG_REG) ==
                     RXOP_DERIVATION_INTEGER_TO_FLOAT &&
               rxop_derivation_source_operand(OP_ITOF_REG_REG) == 1 &&
+              rxop_derivation_source_operand(OP_ITOS_REG_REG) == 1 &&
+              rxop_derivation_source_operand(OP_DTOS_REG_REG) == 1 &&
               rxop_derivation_source_operand(OP_ITOF_REG) == 0 &&
               rxop_derivation_source_operand(OP_LOAD_REG_INT) == SIZE_MAX,
-          "two-register conversion source metadata regression",
+          "two-register conversion source and whole-kill metadata regression",
           &op_table[OP_ITOF_REG_REG]);
     signal = rxop_signal_contract(OP_FEQ_REG_REG_FLOAT);
     check(signal.state == RXOP_SIGNAL_STATE_NONE,
@@ -2871,19 +2887,23 @@ int main(void) {
           &op_table[OP_JUMPS_REG_BINARY]);
     effects = rxop_effects(OP_CHANOPEN_REG_REG_REG_REG_REG);
     signal = rxop_signal_contract(OP_CHANOPEN_REG_REG_REG_REG_REG);
-    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 513 &&
-              OP_MAX_INSTRUCTIONS == 530 &&
-              RXOP_CAP_CORE_FIRST == 0 && RXOP_CAP_CORE_LAST == 430 &&
-              RXOP_CAP_DECIMAL_FIRST == 431 && RXOP_CAP_DECIMAL_LAST == 479 &&
-              RXOP_CAP_FS_IO_FIRST == 480 && RXOP_CAP_FS_IO_LAST == 490 &&
-              RXOP_CAP_NET_TLS_FIRST == 491 && RXOP_CAP_NET_TLS_LAST == 512 &&
-              RXOP_CAP_CONCURRENCY_FIRST == 513 && RXOP_CAP_CONCURRENCY_LAST == 518 &&
-              RXOP_CAP_REFLECTION_FIRST == 519 && RXOP_CAP_REFLECTION_LAST == 529 &&
+    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 549 &&
+              OP_MAX_INSTRUCTIONS == 566 &&
+              RXOP_CAP_CORE_FIRST == 0 && RXOP_CAP_CORE_LAST == 458 &&
+              RXOP_CAP_DECIMAL_FIRST == 459 && RXOP_CAP_DECIMAL_LAST == 515 &&
+              RXOP_CAP_FS_IO_FIRST == 516 && RXOP_CAP_FS_IO_LAST == 526 &&
+              RXOP_CAP_NET_TLS_FIRST == 527 && RXOP_CAP_NET_TLS_LAST == 548 &&
+              RXOP_CAP_CONCURRENCY_FIRST == 549 && RXOP_CAP_CONCURRENCY_LAST == 554 &&
+              RXOP_CAP_REFLECTION_FIRST == 555 && RXOP_CAP_REFLECTION_LAST == 565 &&
               rxop_capability(-1) == RXOP_CAP_INVALID &&
               rxop_capability(OP_MAX_INSTRUCTIONS) == RXOP_CAP_INVALID &&
               rxop_capability(OP_ATTRSETS_REG_REG_STRING) == RXOP_CAP_CORE &&
+              rxop_capability(OP_BTOI_REG_REG) == RXOP_CAP_CORE &&
+              rxop_capability(OP_BINTOS_REG_REG) == RXOP_CAP_CORE &&
               rxop_capability(OP_LOAD_REG_DECIMAL) == RXOP_CAP_DECIMAL &&
               rxop_capability(OP_DEXTR_REG_REG_REG) == RXOP_CAP_DECIMAL &&
+              rxop_capability(OP_BTOD_REG_REG) == RXOP_CAP_DECIMAL &&
+              rxop_capability(OP_DTOF_REG_REG) == RXOP_CAP_DECIMAL &&
               rxop_capability(OP_FOPEN_REG_REG_REG) == RXOP_CAP_FS_IO &&
               rxop_capability(OP_SOCKNEW_REG) == RXOP_CAP_NET_TLS &&
               rxop_capability(OP_CHANOPEN_REG_REG_REG_REG_REG) == RXOP_CAP_CONCURRENCY &&
@@ -2982,8 +3002,10 @@ int main(void) {
               rxop_clone_category(OP_LINKPARENT_REG_REG) == RXOP_CLONE_RETAINED,
           "external/image descriptions are distinct from operational parent-storage observation", NULL);
     check(rxop_component_write_is_known(OP_LOAD_REG_INT, 0) &&
-              !rxop_component_write_is_known(OP_FADD_REG_REG_REG, 0) &&
-              rxop_clone_category(OP_FADD_REG_REG_REG) == RXOP_CLONE_ORDINARY,
+              rxop_component_write_is_known(OP_FADD_REG_REG_REG, 0) &&
+              rxop_component_writes(OP_FADD_REG_REG_REG, 0) == RXOP_COMPONENT_FLOAT &&
+              !rxop_component_write_is_known(OP_TIME_REG, 0) &&
+              rxop_clone_category(OP_TIME_REG) == RXOP_CLONE_ORDINARY,
           "missing optional component projection does not gate ordinary cloning", NULL);
     check(!strcmp(rxop_call_contract(OP_CALL_REG_FUNC).prefix, "clear:1") &&
               !strcmp(rxop_call_contract(OP_CALL4_REG_FUNC_REG_REG_REG_REG).actual_operands,

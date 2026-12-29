@@ -835,11 +835,15 @@ Convert the current binary bytes in a register to a string value.
 | Opcode | Form | Effect |
 | --- | --- | --- |
 | `0x0093` | `bintos rReg` | Validate `rReg` binary bytes as UTF-8 and copy them to the string slot. |
+| `0x01ca` | `bintos rResult,rValue` | Validate `rValue` binary bytes as UTF-8 into `rResult.string` (whole-register kill). |
 
 ### Operands And Semantics
 
 `bintos` is a whole-register conversion. It does not require or consume a NUL
-terminator.
+terminator. In the two-register form, UTF-8 validation completes before
+`rResult` is modified (`BEFORE_WRITES`, supporting `rResult == rValue`),
+`rValue` is unchanged when distinct, and `rResult` is cleared of all non-string
+payloads, attributes, and flags.
 
 ### Signals
 
@@ -1734,11 +1738,14 @@ Convert the current string bytes in a register to a binary value.
 | Opcode | Form | Effect |
 | --- | --- | --- |
 | `0x0092` | `stobin rReg` | Copy the register string bytes into its binary slot. |
+| `0x01c9` | `stobin rResult,rValue` | Copy `rValue` string bytes directly into `rResult.binary` (whole-register kill). |
 
 ### Operands And Semantics
 
 `stobin` is a whole-register conversion. It copies the logical string bytes
-exactly and does not append a NUL terminator.
+exactly and does not append a NUL terminator. In the two-register form, `rValue`
+is unchanged when distinct (`rResult == rValue` is also supported) and `rResult`
+is cleared of all non-binary payloads, attributes, and flags.
 
 ### Related
 

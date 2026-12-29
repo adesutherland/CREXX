@@ -1,4 +1,4 @@
-* X01: place an adjacent typed-copy/XTOY derivation on the proven source.
+* SDR-01: fuse adjacent typed-copy + 1-op XTOY into 2-op killing XTOY and keep value domains isolated.
 
 decimal_to_string() .locals=4
     load r0,12d
@@ -132,3 +132,27 @@ referenced_source_observed() .locals=5
 component_placement_consumer() .locals=1
     strlen r0,a1
     ret r0
+
+single_domain_disjoint_isolation() .locals=11
+    iadd r0,a1,9
+    iadd r1,r0,5
+    itof r2,r0
+    fadd r3,r2,1.5
+    fsub r2,r3,7.5
+    ftoi r4,r2
+    iadd r1,r1,r4
+    itos r5,r0
+    concat r6,r5,"cd"
+    strlen r4,r6
+    iadd r1,r1,r4
+    itod r7,r0
+    dsub r8,r7,1d
+    dtoi r4,r8
+    iadd r1,r1,r4
+    itos r10,r4
+    stobin r9,r10
+    blen r4,r9
+    iadd r1,r1,r4
+    strlen r4,r10
+    iadd r1,r1,r4
+    ret r1

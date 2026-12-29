@@ -1,8 +1,8 @@
 /*
  * cREXX License (MIT)
  *
- * White-box unit & XIP hardware-protection test suite for rxnano (RXNANO-AC-01..04):
- *   1. sizeof(nano_value) & 546-entry rxnano_op_table exact agreement with rxbin/rxgraph.
+ * White-box unit & XIP hardware-protection test suite for rxnano (RXNANO-AC-01..04, SDR-AC-01..03):
+ *   1. sizeof(nano_value) & 566-entry rxnano_op_table exact agreement with rxbin/rxgraph.
  *   2. Strict zero-malloc fixed-buffer arena execution & deterministic OOM containment.
  *   3. Multi-facet nano_composite + pointer-stable ATTRLINK & REFMAKE across SETATTRS growth.
  *   4. Hardware-enforced PROT_READ (mprotect) zero-write .rxnbin XIP execution +
@@ -43,6 +43,17 @@ typedef struct cap_out_buf {
     char   buf[2048];
     size_t len;
 } cap_out_buf;
+
+static void *unit_ext_alloc(void *ud, size_t bytes) {
+    (void)ud;
+    return malloc(bytes);
+}
+
+static void unit_ext_free(void *ud, void *ptr, size_t bytes) {
+    (void)ud;
+    (void)bytes;
+    free(ptr);
+}
 
 static int cap_write_out(void *ud, const char *utf8, size_t len, int is_err) {
     cap_out_buf *c = (cap_out_buf *)ud;
@@ -574,6 +585,250 @@ static void test_prot_read_xip_and_rxpa_and_oom(void) {
         CHECK(big == NULL, "fixed arena without ext_alloc returns NULL cleanly on OOM");
     }
     rxnano_destroy(&vm);
+    /* Regression: ext_alloc slab (< 8 KiB) followed immediately by >= 8 KiB request
+     * that would fit inside the 16 KiB slab's remaining frontier must NOT omit
+     * nano_blk_hdr or overwrite adjacent slab blocks! */
+    {
+        rxnano_host_ops eops;
+        unsigned char *fill, *sub8k, *ge8k;
+        size_t k;
+        memset(&eops, 0, sizeof(eops));
+        eops.ext_alloc = unit_ext_alloc;
+        eops.ext_free  = unit_ext_free;
+        CHECK(rxnano_init(&vm, tiny_arena, sizeof(tiny_arena), &eops) == RXNANO_OK, "init ext_alloc crossover VM");
+        fill  = (unsigned char *)nano_alloc(&vm, 3800u);
+        sub8k = (unsigned char *)nano_alloc(&vm, 4096u); /* creates 16 KiB ext_slab (~12.2 KiB frontier left) */
+        CHECK(fill != NULL && sub8k != NULL, "ext_slab sub-8K allocation succeeds");
+        if (sub8k) memset(sub8k, 0x5Au, 4096u);
+        ge8k  = (unsigned char *)nano_alloc(&vm, 8200u); /* >= 8192u must use NANO_BLK_EXT_DIRECT */
+        CHECK(ge8k != NULL, "ext_alloc >= 8K after sub-8K slab succeeds");
+        if (ge8k) memset(ge8k, 0xA5u, 8200u);
+        if (sub8k) {
+            int intact = 1;
+            for (k = 0u; k < 4096u; k++) if (sub8k[k] != 0x5Au) { intact = 0; break; }
+            CHECK(intact, "sub-8K slab block and header remain uncorrupted by >= 8K allocation");
+        }
+        nano_free(&vm, ge8k);
+        nano_free(&vm, sub8k);
+        nano_free(&vm, fill);
+        rxnano_destroy(&vm);
+    }
+}
+
+/* 5. SDR-AC-02 & SDR-AC-03: LOAD_REG_DECIMAL whole-register kill + precision/preservation
+ *    separation, all 22 FMT_R_R XTOY_REG_REG conversions (distinct + self-alias), and
+ *    BEFORE_WRITES failure atomicity without nano_composite allocation */
+static size_t build_sdr01_rxnbin(unsigned char *out) {
+    unsigned char ro[256];
+    uint32_t ro_len = 0u;
+    uint32_t off_mname, off_pname;
+    uint32_t off_s999, off_dlit, off_s19, off_sbad, off_sfl, off_sbin, off_ok;
+    uint16_t code_words[256];
+    uint32_t cw = 0u, k;
+    uint16_t catch1_pc, catch2_pc, patch_sig1, patch_sig2;
+    double fval = 12.5;
+
+    memset(out, 0, 1024u);
+    memset(ro, 0, sizeof(ro));
+
+    off_mname = ro_len; memcpy(ro + ro_len, "sdr01mod", 9u); ro_len += 9u;
+    off_pname = ro_len; memcpy(ro + ro_len, "main", 5u);     ro_len += 5u;
+    off_s999  = ro_len; memcpy(ro + ro_len, "999", 4u);      ro_len += 4u;
+    off_dlit  = ro_len; memcpy(ro + ro_len, "1.23456789012", 14u); ro_len += 14u;
+    off_s19   = ro_len; memcpy(ro + ro_len, "1234567890123456789", 20u); ro_len += 20u;
+    off_sbad  = ro_len; memcpy(ro + ro_len, "not_int", 8u);  ro_len += 8u;
+    off_sfl   = ro_len; memcpy(ro + ro_len, "3.5", 4u);      ro_len += 4u;
+    off_sbin  = ro_len; memcpy(ro + ro_len, "Hi!", 4u);      ro_len += 4u;
+    off_ok    = ro_len; memcpy(ro + ro_len, "CONVERSION_ERROR", 17u); ro_len += 17u;
+
+    /* strs[0]="999", [1]="1.23456789012", [2]="1234567890123456789",
+     *      [3]="not_int", [4]="3.5", [5]="Hi!", [6]="CONVERSION_ERROR" */
+
+    /* 1) NUMSCI 9,1,1; load r0, "999"; load r0, 1.23456789012d -> kills "999", rounds to 9 digits */
+    code_words[cw++] = (uint16_t)OP_NUMSCI_INT_INT_INT; code_words[cw++] = 9u; code_words[cw++] = 1u; code_words[cw++] = 1u;
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_STRING;    code_words[cw++] = 0u; code_words[cw++] = 0u;
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_DECIMAL;   code_words[cw++] = 0u; code_words[cw++] = 1u;
+    code_words[cw++] = (uint16_t)OP_DTOS_REG_REG;       code_words[cw++] = 1u; code_words[cw++] = 0u;
+    code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 1u; /* "1.23456789" */
+
+    /* Verify "999" string facet on r0 was killed: stoi r2, r0 must raise CONVERSION_ERROR
+     * and leave r2 == 777 untouched (BEFORE_WRITES atomicity)! */
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_INT;       code_words[cw++] = 2u; code_words[cw++] = 777u;
+    code_words[cw++] = (uint16_t)OP_SIGBR_ID_STRING;
+    patch_sig1 = (uint16_t)cw; code_words[cw++] = 0u;   code_words[cw++] = 6u;
+    code_words[cw++] = (uint16_t)OP_STOI_REG_REG;       code_words[cw++] = 2u; code_words[cw++] = 0u;
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_INT;       code_words[cw++] = 2u; code_words[cw++] = 0u;
+    catch1_pc = (uint16_t)cw;
+    code_words[patch_sig1] = catch1_pc;
+    code_words[cw++] = (uint16_t)OP_ITOS_REG_REG;       code_words[cw++] = 1u; code_words[cw++] = 2u;
+    code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 1u; /* "777" */
+
+    /* 2) Under NUMSCI 9,1,1, STOI_REG_REG on 19-digit string parses exact 64-bit integer without rounding! */
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_STRING;    code_words[cw++] = 3u; code_words[cw++] = 2u;
+    code_words[cw++] = (uint16_t)OP_STOI_REG_REG;       code_words[cw++] = 4u; code_words[cw++] = 3u;
+    code_words[cw++] = (uint16_t)OP_NUMSCI_INT_INT_INT; code_words[cw++] = 20u; code_words[cw++] = 1u; code_words[cw++] = 1u;
+    code_words[cw++] = (uint16_t)OP_ITOS_REG_REG;       code_words[cw++] = 5u; code_words[cw++] = 4u;
+    code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 5u; /* "1234567890123456789" */
+
+    /* 3) BEFORE_WRITES failure atomicity on STOF_REG_REG ("not_int") leaves destination float untouched */
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_FLOAT;     code_words[cw++] = 6u; code_words[cw++] = 0u; /* 12.5 */
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_STRING;    code_words[cw++] = 3u; code_words[cw++] = 3u;
+    code_words[cw++] = (uint16_t)OP_SIGBR_ID_STRING;
+    patch_sig2 = (uint16_t)cw; code_words[cw++] = 0u;   code_words[cw++] = 6u;
+    code_words[cw++] = (uint16_t)OP_STOF_REG_REG;       code_words[cw++] = 6u; code_words[cw++] = 3u;
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_INT;       code_words[cw++] = 6u; code_words[cw++] = 0u;
+    catch2_pc = (uint16_t)cw;
+    code_words[patch_sig2] = catch2_pc;
+    code_words[cw++] = (uint16_t)OP_FTOS_REG_REG;       code_words[cw++] = 1u; code_words[cw++] = 6u;
+    code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 1u; /* "12.5" */
+
+    /* 4) Sweep remaining 2-op XTOY_REG_REG conversions (distinct + self-alias r7, r7):
+     *    BTOI, ITOB, ITOF, BTOF, FTOI, FTOB, BTOS, STOB, STOF, STOBIN, BINTOS,
+     *    BTOD, ITOD, FTOD, STOD, DTOS, DTOI, DTOB, DTOF */
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_INT;       code_words[cw++] = 7u; code_words[cw++] = 42u;
+    code_words[cw++] = (uint16_t)OP_ITOB_REG_REG;       code_words[cw++] = 8u; code_words[cw++] = 7u; /* 1 */
+    code_words[cw++] = (uint16_t)OP_BTOI_REG_REG;       code_words[cw++] = 8u; code_words[cw++] = 8u; /* self: 1 */
+    code_words[cw++] = (uint16_t)OP_BTOS_REG_REG;       code_words[cw++] = 8u; code_words[cw++] = 8u; /* self: "1" */
+    code_words[cw++] = (uint16_t)OP_STOB_REG_REG;       code_words[cw++] = 8u; code_words[cw++] = 8u; /* self: 1 */
+    code_words[cw++] = (uint16_t)OP_BTOF_REG_REG;       code_words[cw++] = 9u; code_words[cw++] = 8u; /* 1.0 */
+    code_words[cw++] = (uint16_t)OP_FTOB_REG_REG;       code_words[cw++] = 9u; code_words[cw++] = 9u; /* self: 1 */
+    code_words[cw++] = (uint16_t)OP_BTOD_REG_REG;       code_words[cw++] = 9u; code_words[cw++] = 9u; /* self: 1d */
+    code_words[cw++] = (uint16_t)OP_DTOB_REG_REG;       code_words[cw++] = 9u; code_words[cw++] = 9u; /* self: 1 */
+
+    code_words[cw++] = (uint16_t)OP_ITOF_REG_REG;       code_words[cw++] = 10u; code_words[cw++] = 7u; /* 42.0 */
+    code_words[cw++] = (uint16_t)OP_FTOI_REG_REG;       code_words[cw++] = 10u; code_words[cw++] = 10u; /* self: 42 */
+    code_words[cw++] = (uint16_t)OP_ITOD_REG_REG;       code_words[cw++] = 10u; code_words[cw++] = 10u; /* self: 42d */
+    code_words[cw++] = (uint16_t)OP_DTOF_REG_REG;       code_words[cw++] = 10u; code_words[cw++] = 10u; /* self: 42.0 */
+    code_words[cw++] = (uint16_t)OP_FTOD_REG_REG;       code_words[cw++] = 10u; code_words[cw++] = 10u; /* self: 42d */
+    code_words[cw++] = (uint16_t)OP_DTOI_REG_REG;       code_words[cw++] = 10u; code_words[cw++] = 10u; /* self: 42 */
+
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_STRING;    code_words[cw++] = 11u; code_words[cw++] = 4u; /* "3.5" */
+    code_words[cw++] = (uint16_t)OP_STOD_REG_REG;       code_words[cw++] = 11u; code_words[cw++] = 11u; /* self: 3.5d */
+    code_words[cw++] = (uint16_t)OP_DTOS_REG_REG;       code_words[cw++] = 11u; code_words[cw++] = 11u; /* self: "3.5" */
+    code_words[cw++] = (uint16_t)OP_STOF_REG_REG;       code_words[cw++] = 11u; code_words[cw++] = 11u; /* self: 3.5 */
+    code_words[cw++] = (uint16_t)OP_FTOS_REG_REG;       code_words[cw++] = 11u; code_words[cw++] = 11u; /* self: "3.5" */
+    code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 11u; /* "3.5" */
+
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_STRING;    code_words[cw++] = 12u; code_words[cw++] = 5u; /* "Hi!" */
+    code_words[cw++] = (uint16_t)OP_STOBIN_REG_REG;     code_words[cw++] = 12u; code_words[cw++] = 12u; /* self: bin */
+    code_words[cw++] = (uint16_t)OP_BINTOS_REG_REG;     code_words[cw++] = 12u; code_words[cw++] = 12u; /* self: "Hi!" */
+    code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 12u; /* "Hi!" */
+
+    code_words[cw++] = (uint16_t)OP_IADD_REG_REG_REG;   code_words[cw++] = 10u; code_words[cw++] = 10u; code_words[cw++] = 9u; /* 43 */
+    code_words[cw++] = (uint16_t)OP_ITOS_REG_REG;       code_words[cw++] = 10u; code_words[cw++] = 10u; /* self: "43" */
+    code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 10u; /* "43" */
+    code_words[cw++] = (uint16_t)OP_RET_INT;            code_words[cw++] = 0u;
+
+    /* Layout:
+     *   0..31    : header
+     *   32..111  : mod_dir[1]
+     *   112..167 : strs[7] (56 B)
+     *   168..175 : floats[1] (8 B, 8-aligned)
+     *   176..195 : procs[1] (20 B)
+     *   196..599 : code[]
+     *   600..855 : ro_blob
+     */
+    put_u32_end(out + 112u, off_s999, 0); put_u32_end(out + 116u, 3u  | NANO_STR_ASCII_FLAG, 0);
+    put_u32_end(out + 120u, off_dlit, 0); put_u32_end(out + 124u, 13u | NANO_STR_ASCII_FLAG, 0);
+    put_u32_end(out + 128u, off_s19,  0); put_u32_end(out + 132u, 19u | NANO_STR_ASCII_FLAG, 0);
+    put_u32_end(out + 136u, off_sbad, 0); put_u32_end(out + 140u, 7u  | NANO_STR_ASCII_FLAG, 0);
+    put_u32_end(out + 144u, off_sfl,  0); put_u32_end(out + 148u, 3u  | NANO_STR_ASCII_FLAG, 0);
+    put_u32_end(out + 152u, off_sbin, 0); put_u32_end(out + 156u, 3u  | NANO_STR_ASCII_FLAG, 0);
+    put_u32_end(out + 160u, off_ok,   0); put_u32_end(out + 164u, 16u | NANO_STR_ASCII_FLAG, 0);
+
+    memcpy(out + 168u, &fval, sizeof(double));
+
+    put_u32_end(out + 176u, 0u, 0);
+    put_u32_end(out + 180u, off_pname, 0);
+    put_u32_end(out + 184u, UINT32_MAX, 0);
+    put_u32_end(out + 188u, 16u, 0);
+    put_u16_end(out + 192u, 0u, 0);
+    put_u16_end(out + 194u, 0u, 0);
+
+    for (k = 0u; k < cw; k++) put_u16_end(out + 196u + k * 2u, code_words[k], 0);
+    memcpy(out + 600u, ro, ro_len);
+
+    memcpy(out, RXNANO_BIG_ENDIAN ? RXNANO_RXNBIN_MAGIC_BE : RXNANO_RXNBIN_MAGIC_LE, 4u);
+    put_u32_end(out + 4u,  RXNANO_RXNBIN_VERSION, 0);
+    put_u32_end(out + 8u,  896u, 0);
+    put_u32_end(out + 12u, 1u, 0);
+    put_u32_end(out + 16u, 0u, 0);
+    put_u32_end(out + 20u, 0u, 0);
+    put_u32_end(out + 24u, 32u, 0);
+    put_u32_end(out + 28u, 0u, 0);
+
+    put_u32_end(out + 32u + 0u,  off_mname, 0);
+    put_u32_end(out + 32u + 4u,  600u, 0);
+    put_u32_end(out + 32u + 8u,  ro_len, 0);
+    put_u32_end(out + 32u + 12u, 196u, 0);
+    put_u32_end(out + 32u + 16u, cw, 0);
+    put_u32_end(out + 32u + 20u, 112u, 0);
+    put_u32_end(out + 32u + 24u, 7u, 0);
+    put_u32_end(out + 32u + 28u, 112u, 0);
+    put_u32_end(out + 32u + 32u, 0u, 0);
+    put_u32_end(out + 32u + 36u, 168u, 0);
+    put_u32_end(out + 32u + 40u, 1u, 0);
+    put_u32_end(out + 32u + 44u, 176u, 0);
+    put_u32_end(out + 32u + 48u, 1u, 0);
+    put_u32_end(out + 32u + 52u, 112u, 0);
+    put_u32_end(out + 32u + 56u, 0u, 0);
+    put_u32_end(out + 32u + 60u, 0u, 0);
+    put_u32_end(out + 32u + 64u, 0u, 0);
+    put_u32_end(out + 32u + 68u, 0u, 0);
+    put_u32_end(out + 32u + 72u, 0u, 0);
+    put_u32_end(out + 32u + 76u, UINT32_C(0xFFFF0000), 0);
+    return 896u;
+}
+
+static void test_sdr01_single_domain_and_2op_xtoy(void) {
+    static unsigned char arena[32768];
+    unsigned char img[1024];
+    size_t img_len = build_sdr01_rxnbin(img);
+    rxnano_vm vm;
+    rxnano_host_ops ops;
+    cap_out_buf cap;
+    int exit_rc = -1;
+
+    /* Direct C helper check: LOAD_REG_DECIMAL whole-register kill never allocates nano_composite */
+    {
+        nano_value v;
+        nano_num_ctx nc = { 9, 0, NANO_NUM_FORM_SCI, NANO_NUM_CASE_LOWER, NANO_NUM_STD_COMMON, {0,0,0} };
+        int sig = 0;
+        CHECK(rxnano_init(&vm, arena, sizeof(arena), NULL) == RXNANO_OK, "init SDR-01 direct VM");
+        nano_val_init(&v);
+        CHECK(nano_set_str(&vm, &v, "old", 3u) == RXNANO_OK, "seed 'old' string");
+        CHECK(nano_dec_from_cstr_ex(&vm, &v, "12", 2u, &nc, 1, 0, &sig) == RXNANO_OK && sig == 0,
+              "nano_dec_from_cstr_ex(round_to_ctx=1, keep_facets=0)");
+        CHECK(v.kind != NANO_KIND_COMPOSITE, "LOAD_REG_DECIMAL whole-kill produces zero nano_composite");
+        {
+            const char *sp;
+            size_t sl;
+            nano_get_str_view(&v, &sp, &sl, NULL);
+            CHECK(sl == 0u, "LOAD_REG_DECIMAL whole-kill clears prior string facet");
+        }
+        nano_val_clear(&vm, &v);
+        rxnano_destroy(&vm);
+    }
+
+    memset(&ops, 0, sizeof(ops));
+    memset(&cap, 0, sizeof(cap));
+    ops.user_data = &cap;
+    ops.write_out = cap_write_out;
+
+    CHECK(rxnano_init(&vm, arena, sizeof(arena), &ops) == RXNANO_OK, "init SDR-01 XIP VM");
+    CHECK(rxnano_mount_xip(&vm, img, img_len) == RXNANO_OK, "mount SDR-01 .rxnbin");
+    CHECK(rxnano_link(&vm) == RXNANO_OK, "link SDR-01 .rxnbin");
+    {
+        int rrc = rxnano_run(&vm, 0, NULL, &exit_rc);
+        if (rrc != RXNANO_OK || exit_rc != 0) {
+            fprintf(stderr, "SDR-01 run failed: rrc=%d exit_rc=%d err=%s out=[%s]\n",
+                    rrc, exit_rc, rxnano_last_error(&vm), cap.buf);
+        }
+        CHECK(rrc == RXNANO_OK && exit_rc == 0, "SDR-01 .rxnbin run RC=0");
+    }
+    CHECK(strcmp(cap.buf, "1.23456789\n777\n1234567890123456789\n12.5\n3.5\nHi!\n43\n") == 0,
+          "SDR-01 22-op XTOY_REG_REG + LOAD_REG_DECIMAL whole-kill + BEFORE_WRITES output matches");
+    rxnano_destroy(&vm);
 }
 
 int main(void) {
@@ -582,6 +837,7 @@ int main(void) {
     test_decimal_specials_to_double();
     test_hybrid_utf8_cursor_cache();
     test_prot_read_xip_and_rxpa_and_oom();
+    test_sdr01_single_domain_and_2op_xtoy();
     if (g_failures != 0) {
         fprintf(stderr, "RXNANO_UNIT_FAILED (%d failures)\n", g_failures);
         return 1;

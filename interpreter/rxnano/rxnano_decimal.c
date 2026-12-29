@@ -676,8 +676,9 @@ static int bd_parse_str(rxnano_vm *vm, const char *s, size_t len, nano_bigdec *o
     return 1;
 }
 
-int nano_dec_from_cstr(rxnano_vm *vm, nano_value *dst, const char *s, size_t len,
-                       const nano_num_ctx *ctx, int round_to_ctx, int *out_sig) {
+int nano_dec_from_cstr_ex(rxnano_vm *vm, nano_value *dst, const char *s, size_t len,
+                          const nano_num_ctx *ctx, int round_to_ctx, int keep_facets,
+                          int *out_sig) {
     nano_bigdec b;
     int syn_err = 0, prc, rc;
     if (out_sig) *out_sig = RXSIGNAL_NONE;
@@ -687,7 +688,7 @@ int nano_dec_from_cstr(rxnano_vm *vm, nano_value *dst, const char *s, size_t len
     if (syn_err) {
         bd_free(vm, &b);
         if (out_sig) *out_sig = RXSIGNAL_CONVERSION_ERROR;
-        return nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, NANO_DSPEC_NAN, round_to_ctx);
+        return nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, NANO_DSPEC_NAN, keep_facets);
     }
     if (prc == 2 && out_sig) *out_sig = RXSIGNAL_OVERFLOW_UNDERFLOW;
     if (round_to_ctx && b.special == NANO_DSPEC_NONE) {
@@ -696,41 +697,56 @@ int nano_dec_from_cstr(rxnano_vm *vm, nano_value *dst, const char *s, size_t len
             return RXNANO_ERR_NOMEM;
         }
     }
-    rc = bd_store(vm, dst, &b, round_to_ctx);
+    rc = bd_store(vm, dst, &b, keep_facets);
     bd_free(vm, &b);
     return rc;
 }
 
-int nano_dec_from_int64(rxnano_vm *vm, nano_value *dst, int64_t val, const nano_num_ctx *ctx) {
+int nano_dec_from_cstr(rxnano_vm *vm, nano_value *dst, const char *s, size_t len,
+                       const nano_num_ctx *ctx, int round_to_ctx, int *out_sig) {
+    return nano_dec_from_cstr_ex(vm, dst, s, len, ctx, round_to_ctx, round_to_ctx, out_sig);
+}
+
+int nano_dec_from_int64_ex(rxnano_vm *vm, nano_value *dst, int64_t val,
+                           const nano_num_ctx *ctx, int keep_facets) {
     uint8_t neg = (val < 0) ? 1u : 0u;
     uint64_t mag = neg ? (UINT64_C(0) - (uint64_t)val) : (uint64_t)val;
     (void)ctx;
     if (mag <= NANO_DEC_FAST_MAX) {
         return nano_store_inline_dec(vm, dst, mag, 0, nano_count_digits_u64(mag),
-                                     neg, NANO_DSPEC_NONE, 1);
+                                     neg, NANO_DSPEC_NONE, keep_facets);
     }
     {
         nano_bigdec b;
         int rc;
         bd_init(&b);
         bd_set_u64(&b, mag, 0, neg);
-        rc = bd_store(vm, dst, &b, 1);
+        rc = bd_store(vm, dst, &b, keep_facets);
         bd_free(vm, &b);
         return rc;
     }
 }
 
-int nano_dec_from_double(rxnano_vm *vm, nano_value *dst, double val, const nano_num_ctx *ctx) {
+int nano_dec_from_int64(rxnano_vm *vm, nano_value *dst, int64_t val, const nano_num_ctx *ctx) {
+    return nano_dec_from_int64_ex(vm, dst, val, ctx, 1);
+}
+
+int nano_dec_from_double_ex(rxnano_vm *vm, nano_value *dst, double val,
+                            const nano_num_ctx *ctx, int keep_facets) {
     char buf[48];
     int sig = 0;
     if (isnan(val)) {
-        return nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, NANO_DSPEC_NAN, 1);
+        return nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, NANO_DSPEC_NAN, keep_facets);
     }
     if (isinf(val)) {
-        return nano_store_inline_dec(vm, dst, 0u, 0, 1, (uint8_t)(val < 0.0), NANO_DSPEC_INF, 1);
+        return nano_store_inline_dec(vm, dst, 0u, 0, 1, (uint8_t)(val < 0.0), NANO_DSPEC_INF, keep_facets);
     }
     snprintf(buf, sizeof(buf), "%.15g", val);
-    return nano_dec_from_cstr(vm, dst, buf, strlen(buf), ctx, 1, &sig);
+    return nano_dec_from_cstr_ex(vm, dst, buf, strlen(buf), ctx, 1, keep_facets, &sig);
+}
+
+int nano_dec_from_double(rxnano_vm *vm, nano_value *dst, double val, const nano_num_ctx *ctx) {
+    return nano_dec_from_double_ex(vm, dst, val, ctx, 1);
 }
 
 int nano_dec_copy_comp(rxnano_vm *vm, nano_value *dst, const nano_value *src) {

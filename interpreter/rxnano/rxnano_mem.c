@@ -63,15 +63,9 @@ static void *nano_carve_ext_slab(rxnano_vm *vm, size_t total_bytes) {
 
     if (!vm->host.ext_alloc) return NULL;
 
-    /* Try existing overflow slabs first */
-    for (s = vm->ext_slabs; s != NULL; s = s->next) {
-        if (s->frontier >= total_bytes) {
-            s->frontier -= total_bytes;
-            return s->base + s->frontier;
-        }
-    }
-
-    /* Direct external block for large requests (>= 8 KiB) */
+    /* Direct external block for large requests (>= 8 KiB) must precede slab
+     * carving because nano_alloc expects total >= 8192u to return payload
+     * directly with NANO_BLK_EXT_DIRECT header already initialized. */
     if (total_bytes >= 8192u) {
         nano_blk_hdr *bh = (nano_blk_hdr *)vm->host.ext_alloc(vm->host.user_data, total_bytes);
         if (!bh) return NULL;
@@ -80,6 +74,14 @@ static void *nano_carve_ext_slab(rxnano_vm *vm, size_t total_bytes) {
         vm->heap_live_bytes += total_bytes;
         if (vm->heap_live_bytes > vm->heap_peak_bytes) vm->heap_peak_bytes = vm->heap_live_bytes;
         return (void *)((unsigned char *)bh + sizeof(nano_blk_hdr));
+    }
+
+    /* Try existing overflow slabs for sub-8 KiB requests */
+    for (s = vm->ext_slabs; s != NULL; s = s->next) {
+        if (s->frontier >= total_bytes) {
+            s->frontier -= total_bytes;
+            return s->base + s->frontier;
+        }
     }
 
     slab_data_bytes = 16384u;

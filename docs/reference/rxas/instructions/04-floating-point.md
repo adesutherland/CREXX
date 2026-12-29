@@ -672,13 +672,16 @@ Convert a register's binary64 payload to an integer Boolean payload in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ad` | `ftob rValue` | Store integer `0` for float zero, otherwise integer `1`. |
+| `0x00ad` | `ftob rValue` | Store integer `0` for float zero, otherwise integer `1`, in place. |
+| `0x01c5` | `ftob rResult,rValue` | Convert `rValue.float` to Boolean `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
-The float payload is read and the integer payload of the same register is
-written. Both positive and negative zero become `0`; finite nonzero values
-become `1`. Other payloads, status flags, and are unchanged.
+Both positive and negative zero become `0`; finite nonzero values become `1`.
+The one-register form writes only `rValue.int`. The two-register form reads
+`rValue.float` (supporting `rResult == rValue`), leaves `rValue` unchanged when
+distinct, and clears all non-integer payloads, attributes, and flags on
+`rResult`.
 
 ### Signals
 
@@ -712,13 +715,16 @@ nearest-integer conversion and require an exact round trip.
 | Opcode | Form | Effect |
 | --- | --- | --- |
 | `0x00ac` | `ftoi rValue` | Write the converted integer payload in the same register. |
+| `0x01c4` | `ftoi rResult,rValue` | Convert `rValue.float` directly into `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
 The conversion starts with `floor(value)` and increments when the remaining
 fraction is greater than `0.5`; exact half values therefore stay at the lower
-integer. The integer payload is written before exactness is checked. The float
-payload, other payloads, status flags, and are unchanged.
+integer. The one-register form writes `rValue.int` before checking exactness and
+preserves other facets. The two-register form reads `rValue.float` (supporting
+`rResult == rValue`), leaves `rValue` unchanged when distinct, and clears all
+non-integer payloads, attributes, and flags on `rResult`.
 
 ### Signals
 
@@ -753,14 +759,17 @@ numeric context.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00aa` | `ftos rValue` | Replace the register's string payload with the formatted float value. |
+| `0x00aa` | `ftos rValue` | Replace the register's string payload with the formatted float value in place. |
+| `0x01c3` | `ftos rResult,rValue` | Format `rValue.float` directly into `rResult.string` (whole-register kill). |
 
 ### Operands And Semantics
 
-The float payload remains available and the string payload of the same register
-is replaced. Formatting honors numeric digits, form, and case after the
-extractor clamps binary64 precision to its supported range. NaN and infinity
-are rendered using the current numeric case.
+Formatting honors numeric digits, form, and case after the extractor clamps
+binary64 precision to its supported range; NaN and infinity are rendered using
+the current numeric case. The one-register form preserves `rValue.float`. The
+two-register form reads `rValue.float` (supporting `rResult == rValue`), leaves
+`rValue` unchanged when distinct, and clears all non-string payloads,
+attributes, and flags on `rResult`.
 
 ### Signals
 

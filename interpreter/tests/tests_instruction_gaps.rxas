@@ -45,6 +45,9 @@ main() .locals=90
     call r0,test_system_misc(),r19
     brf fail_system_misc, r0
 
+    call r0,test_rfam_misc(),r19
+    brf fail_rfam_misc, r0
+
     say "PASS: RXAS Instruction Gap Coverage"
     ret 0
 
@@ -77,6 +80,9 @@ fail_meta_misc:
     ret 1
 fail_system_misc:
     say "FAIL: system/io gap coverage"
+    ret 1
+fail_rfam_misc:
+    say "FAIL: rfam gap coverage"
     ret 1
 
 meta_target() .locals=0
@@ -564,4 +570,91 @@ test_system_misc() .locals=30
 
     ret 1
 system_fail:
+    ret 0
+
+test_rfam_misc() .locals=15
+    load r1,-1
+    iushr r2,r1,1
+    ieq r0,r2,9223372036854775807
+    brf rfam_fail, r0
+
+    load r5,63
+    iushr r2,r1,r5
+    ieq r0,r2,1
+    brf rfam_fail, r0
+
+    load r7,255
+    isext r2,r7,8
+    ieq r0,r2,-1
+    brf rfam_fail, r0
+
+    load r6,-9223372036854775807
+    isubw r6,r6,1
+    load r8,9223372036854775807
+    iaddw r2,r8,1
+    ieq r0,r2,r6
+    brf rfam_fail, r0
+
+    load r9,1
+    iaddw r2,r8,r9
+    ieq r0,r2,r6
+    brf rfam_fail, r0
+
+    isubw r2,r6,1
+    ieq r0,r2,r8
+    brf rfam_fail, r0
+
+    isubw r2,r6,r9
+    ieq r0,r2,r8
+    brf rfam_fail, r0
+
+    imulw r2,r8,2
+    ieq r0,r2,-2
+    brf rfam_fail, r0
+
+    load r10,-1
+    imulw r2,r6,r10
+    ieq r0,r2,r6
+    brf rfam_fail, r0
+
+    sigpushm 2
+    sigcatchm rfam_caught,r4,2
+    signal "FAILURE","rfam-gap"
+    br rfam_fail
+rfam_caught:
+    sigpopm 2
+
+    load r11,0
+    call r3,rfam_reply_helper(),r11
+    ieq r0,r3,42
+    brf rfam_fail, r0
+
+    load r4,"ok"
+    fiberfork r5,r6,rfam_spawn_helper(),r4
+    ieq r0,r5,0
+    brf rfam_fail, r0
+
+    load r8,0
+    fiberyield r5,r8
+    load r8,77
+    fiberyield r5,r8
+    load r8,0
+    fiberyield r5,r8
+    fiberyield r5,r8
+
+    ret 1
+rfam_fail:
+    ret 0
+
+rfam_reply_helper() .locals=6
+    load r1,42
+    fiberfork r2,r3,0,r1
+    load r4,77
+    load r5,0
+    fiberpark r2,r4,r5
+    ret 0
+
+rfam_spawn_helper() .locals=4
+    load r2,0
+    fiberyield r1,r2
     ret 0

@@ -10,7 +10,7 @@
 
 #include <stdint.h>
 
-#define RXNANO_MAX_OPCODES 546u
+#define RXNANO_MAX_OPCODES 566u
 
 /* 4-bit operand kind codes (0..12) */
 enum rxnano_op_kind {

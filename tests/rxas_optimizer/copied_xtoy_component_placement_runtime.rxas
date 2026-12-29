@@ -7,14 +7,16 @@ main() .locals=12
     seq r11,r1,"12"
     brf failed,r11
 
-    * The source string component is observable, so this pair must remain.
+    * LOAD_REG_DECIMAL is a whole-register kill: stale string "old" on r2 is cleared.
     load r2,"old"
     load r2,12d
     dcopy r3,r2
     dtos r3
     seq r11,r3,"12"
     brf failed,r11
-    seq r11,r2,"old"
+    seq r11,r2,""
+    brf failed,r11
+    sne r11,r2,"old"
     brf failed,r11
 
     * The copied decimal component is observable after conversion too.

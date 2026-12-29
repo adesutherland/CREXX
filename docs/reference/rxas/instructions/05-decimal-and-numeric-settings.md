@@ -3,7 +3,7 @@
 These instructions manage the current frame's numeric context (`RXOP_CAP_CORE`:
 `setnum*`, `getnum*`, `numsci`, `numeng`) and perform arbitrary-precision or
 hardware decimal arithmetic, comparison, conversion, and extraction through the
-active decimal provider (`RXOP_CAP_DECIMAL`: `0x01af..0x01df`). A decimal
+active decimal provider (`RXOP_CAP_DECIMAL`: `0x01cb..0x0203`). A decimal
 literal uses RXAS decimal syntax such as `1d` or `1.25d`. Unless an entry states
 otherwise, decimal-plugin conditions are propagated as their corresponding VM
 signal.
@@ -16,12 +16,17 @@ Convert an in-place Boolean integer to decimal.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01b1` | `btod rValue` | Set the decimal payload to zero or one. |
+| `0x01cd` | `btod rValue` | Set the decimal payload to zero or one in place. |
+| `0x01fc` | `btod rResult,rValue` | Convert Boolean `rValue.int` to `rResult.decimal` (whole-register kill). |
 
 ### Operands And Semantics
 
-Zero in the integer payload converts to decimal zero; any nonzero value converts
-to decimal one under the current context. Only the decimal payload changes.
+Zero in the source integer payload converts to decimal zero; any nonzero value
+converts to decimal one under the current context. The one-register form
+modifies only `rValue`'s decimal payload. The two-register form reads
+`rValue.int` (supporting `rResult == rValue`), leaves `rValue` unchanged when
+distinct, and clears all non-decimal payloads, attributes, and flags on
+`rResult`.
 
 ### Signals
 
@@ -729,12 +734,16 @@ Convert a decimal payload to Boolean integer in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01b5` | `dtob rValue` | Set integer to `0` for decimal zero, else `1`. |
+| `0x01d1` | `dtob rValue` | Set integer to `0` for decimal zero, else `1`, in place. |
+| `0x0200` | `dtob rResult,rValue` | Convert `rValue.decimal` to Boolean `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
-Only the integer payload changes; the decimal value remains available. The
-plugin's decimal zero test determines the canonical Boolean.
+The plugin's decimal zero test determines the canonical Boolean. The
+one-register form modifies only `rValue.int`. The two-register form reads
+`rValue.decimal` (supporting `rResult == rValue`), leaves `rValue` unchanged
+when distinct, and clears all non-integer payloads, attributes, and flags on
+`rResult`.
 
 ### Signals
 
@@ -764,12 +773,16 @@ Convert a decimal payload to host floating point in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01b8` | `dtof rValue` | Write the nearest supported `double` payload. |
+| `0x01d4` | `dtof rValue` | Write the nearest supported `double` payload in place. |
+| `0x0203` | `dtof rResult,rValue` | Convert `rValue.decimal` directly to `rResult.float` (whole-register kill). |
 
 ### Operands And Semantics
 
-Only the float payload changes; the decimal payload and other value state are
-preserved. Conversion can round when the decimal is not exactly representable.
+Conversion can round when the decimal is not exactly representable. The
+one-register form modifies only `rValue.float`. The two-register form reads
+`rValue.decimal` (supporting `rResult == rValue`), leaves `rValue` unchanged
+when distinct, and clears all non-float payloads, attributes, and flags on
+`rResult`.
 
 ### Signals
 
@@ -799,12 +812,16 @@ Convert a decimal payload to fixed-width integer in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01b4` | `dtoi rValue` | Write the converted integer payload. |
+| `0x01d0` | `dtoi rValue` | Write the converted integer payload in place. |
+| `0x01ff` | `dtoi rResult,rValue` | Convert `rValue.decimal` directly to `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
-The plugin converts under its integer-conversion rules and writes only the
-integer payload; the original decimal remains intact.
+The plugin converts under its integer-conversion rules. The one-register form
+writes only `rValue.int` while leaving `rValue.decimal` intact. The two-register
+form reads `rValue.decimal` (supporting `rResult == rValue`), leaves `rValue`
+unchanged when distinct, and clears all non-integer payloads, attributes, and
+flags on `rResult`.
 
 ### Signals
 
@@ -834,14 +851,16 @@ Format a decimal payload as a string in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01b3` | `dtos rValue` | Replace the string payload with plugin formatting. |
+| `0x01cf` | `dtos rValue` | Replace the string payload with plugin formatting in place. |
+| `0x01fe` | `dtos rResult,rValue` | Format `rValue.decimal` directly into `rResult.string` (whole-register kill). |
 
 ### Operands And Semantics
 
-The current digits, form, case, fuzz, and standard settings govern formatting.
-The string buffer is replaced with the NUL-terminated result; the decimal
-payload remains unchanged. Decimal absence formats as `nan`. The completed
-ASCII write refreshes string validity metadata.
+The current digits, form, case, fuzz, and standard settings govern formatting;
+decimal absence formats as `nan`. The one-register form preserves
+`rValue.decimal`. The two-register form reads `rValue.decimal` (supporting
+`rResult == rValue`), leaves `rValue` unchanged when distinct, and clears all
+non-string payloads, attributes, and flags on `rResult`.
 
 ### Signals
 
@@ -873,12 +892,15 @@ Convert a host floating-point payload to decimal in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01b7` | `ftod rValue` | Replace the decimal payload from `rValue.float`. |
+| `0x01d3` | `ftod rValue` | Replace the decimal payload from `rValue.float` in place. |
+| `0x0202` | `ftod rResult,rValue` | Convert `rValue.float` directly into `rResult.decimal` (whole-register kill). |
 
 ### Operands And Semantics
 
-The current decimal context governs conversion and rounding. Only the decimal
-payload changes; the source float remains stored in the same register.
+The current decimal context governs conversion and rounding. The one-register
+form modifies only `rValue.decimal`. The two-register form reads `rValue.float`
+(supporting `rResult == rValue`), leaves `rValue` unchanged when distinct, and
+clears all non-decimal payloads, attributes, and flags on `rResult`.
 
 ### Signals
 
@@ -1073,12 +1095,15 @@ Convert an integer payload to decimal in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01b6` | `itod rValue` | Replace the decimal payload from `rValue.int`. |
+| `0x01d2` | `itod rValue` | Replace the decimal payload from `rValue.int` in place. |
+| `0x0201` | `itod rResult,rValue` | Convert `rValue.int` directly into `rResult.decimal` (whole-register kill). |
 
 ### Operands And Semantics
 
-The current decimal context governs conversion. Only the decimal payload
-changes; the original integer and other value state remain intact.
+The current decimal context governs conversion. The one-register form modifies
+only `rValue.decimal`. The two-register form reads `rValue.int` (supporting
+`rResult == rValue`), leaves `rValue` unchanged when distinct, and clears all
+non-decimal payloads, attributes, and flags on `rResult`.
 
 ### Signals
 
@@ -1362,13 +1387,15 @@ Parse an in-place string payload as a decimal value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01b2` | `stod rValue` | Replace the decimal payload from the string. |
+| `0x01ce` | `stod rValue` | Replace the decimal payload from the string in place. |
+| `0x01fd` | `stod rResult,rValue` | Parse `rValue.string` directly into `rResult.decimal` (whole-register kill). |
 
 ### Operands And Semantics
 
-The string is NUL-terminated in its existing buffer if necessary, then parsed
-under the current decimal context. Only the decimal payload changes; string
-content otherwise remain unchanged.
+The source string is parsed under the current decimal context. The one-register
+form modifies only `rValue.decimal`. The two-register form reads `rValue.string`
+(supporting `rResult == rValue`), leaves `rValue` unchanged when distinct, and
+clears all non-decimal payloads, attributes, and flags on `rResult`.
 
 ### Signals
 

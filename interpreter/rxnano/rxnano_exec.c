@@ -989,12 +989,12 @@ int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_exit_rc
                     /* MOVE_REG_REG */
                     nano_val_move(vm, rv[0], rv[1]);
                 } else {
-                    /* LOAD_REG_DECIMAL */
+                    /* LOAD_REG_DECIMAL: round to context precision, whole-register kill */
                     int dsig = 0;
                     const char *sp;
                     size_t sl;
                     nano_get_str_view(rv[1], &sp, &sl, NULL);
-                    if (nano_dec_from_cstr(vm, rv[0], sp, sl, &frame->num_ctx, 0, &dsig) != RXNANO_OK)
+                    if (nano_dec_from_cstr_ex(vm, rv[0], sp, sl, &frame->num_ctx, 1, 0, &dsig) != RXNANO_OK)
                         NANO_OOM();
                     if (dsig) NANO_SIGNAL(dsig, NULL);
                 }
@@ -1327,49 +1327,69 @@ int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_exit_rc
                 break;
             }
 
-            case SEM_CONV_INPLACE: {
-                nano_value *v = rv[0];
+            case SEM_CONV_INPLACE:
+            case SEM_CONV_2OP: {
+                int keep_f = ((enum rxnano_sem_op)d->sem_op == SEM_CONV_INPLACE) ? 1 : 0;
+                nano_value *v_dst = rv[0];
+                nano_value *v_src = keep_f ? rv[0] : rv[1];
                 switch (d->subop) {
-                    case CV_BTOI:
-                        if (nano_set_int_comp(vm, v, nano_get_int(v) ? 1 : 0) != RXNANO_OK) NANO_OOM();
+                    case CV_BTOI: {
+                        int64_t iv = nano_get_int(v_src) ? 1 : 0;
+                        if (keep_f) {
+                            if (nano_set_int_comp(vm, v_dst, iv) != RXNANO_OK) NANO_OOM();
+                        } else {
+                            nano_set_int(vm, v_dst, iv);
+                        }
                         break;
-                    case CV_BTOF:
-                        if (nano_set_float_comp(vm, v, nano_get_int(v) ? 1.0 : 0.0) != RXNANO_OK) NANO_OOM();
+                    }
+                    case CV_BTOF: {
+                        double fv = nano_get_int(v_src) ? 1.0 : 0.0;
+                        if (keep_f) {
+                            if (nano_set_float_comp(vm, v_dst, fv) != RXNANO_OK) NANO_OOM();
+                        } else {
+                            nano_set_float(vm, v_dst, fv);
+                        }
                         break;
+                    }
                     case CV_BTOS: {
-                        const char *bs = nano_get_int(v) ? "1" : "0";
-                        if (nano_set_str_comp(vm, v, bs, 1u) != RXNANO_OK) NANO_OOM();
+                        const char *bs = nano_get_int(v_src) ? "1" : "0";
+                        if ((keep_f ? nano_set_str_comp(vm, v_dst, bs, 1u)
+                                    : nano_set_str(vm, v_dst, bs, 1u)) != RXNANO_OK)
+                            NANO_OOM();
                         break;
                     }
                     case CV_BTOD:
-                        if (nano_dec_from_int64(vm, v, nano_get_int(v) ? 1 : 0, &frame->num_ctx) != RXNANO_OK)
+                        if (nano_dec_from_int64_ex(vm, v_dst, nano_get_int(v_src) ? 1 : 0,
+                                                   &frame->num_ctx, keep_f) != RXNANO_OK)
                             NANO_OOM();
                         break;
                     case CV_ITOS: {
                         char ibuf[32];
-                        int64_t iv = nano_get_int(v);
+                        int64_t iv = nano_get_int(v_src);
                         uint64_t uval = (iv < 0) ? (UINT64_C(0) - (uint64_t)iv) : (uint64_t)iv;
                         int nd = 0;
                         uint64_t t = uval;
                         do { nd++; t /= 10u; } while (t > 0u);
                         if (frame->num_ctx.digits >= 19 || frame->num_ctx.digits >= nd) {
                             int n = snprintf(ibuf, sizeof(ibuf), "%lld", (long long)iv);
-                            if (nano_set_str_comp(vm, v, ibuf, (size_t)n) != RXNANO_OK) NANO_OOM();
+                            if ((keep_f ? nano_set_str_comp(vm, v_dst, ibuf, (size_t)n)
+                                        : nano_set_str(vm, v_dst, ibuf, (size_t)n)) != RXNANO_OK)
+                                NANO_OOM();
                         } else {
                             nano_value dv;
                             char sbuf[64], *hbuf = NULL;
                             size_t slen = 0u;
+                            int rc;
                             nano_val_init(&dv);
-                            if (nano_dec_from_int64(vm, &dv, iv, &frame->num_ctx) != RXNANO_OK ||
+                            if (nano_dec_from_int64_ex(vm, &dv, iv, &frame->num_ctx, 0) != RXNANO_OK ||
                                 nano_dec_to_str(vm, &dv, &frame->num_ctx, sbuf, sizeof(sbuf), &hbuf, &slen) != RXNANO_OK) {
                                 nano_val_clear(vm, &dv); NANO_OOM();
                             }
                             nano_val_clear(vm, &dv);
-                            if (nano_set_str_comp(vm, v, hbuf ? hbuf : sbuf, slen) != RXNANO_OK) {
-                                if (hbuf) nano_free(vm, hbuf);
-                                NANO_OOM();
-                            }
+                            rc = keep_f ? nano_set_str_comp(vm, v_dst, hbuf ? hbuf : sbuf, slen)
+                                        : nano_set_str(vm, v_dst, hbuf ? hbuf : sbuf, slen);
                             if (hbuf) nano_free(vm, hbuf);
+                            if (rc != RXNANO_OK) NANO_OOM();
                         }
                         break;
                     }
@@ -1377,81 +1397,119 @@ int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_exit_rc
                         nano_value dv;
                         char sbuf[80], *hbuf = NULL;
                         size_t slen = 0u;
+                        int rc;
                         nano_val_init(&dv);
-                        if (nano_dec_from_double(vm, &dv, nano_get_float(v), &frame->num_ctx) != RXNANO_OK ||
+                        if (nano_dec_from_double_ex(vm, &dv, nano_get_float(v_src), &frame->num_ctx, 0) != RXNANO_OK ||
                             nano_dec_to_str(vm, &dv, &frame->num_ctx, sbuf, sizeof(sbuf), &hbuf, &slen) != RXNANO_OK) {
                             nano_val_clear(vm, &dv); NANO_OOM();
                         }
                         nano_val_clear(vm, &dv);
-                        if (nano_set_str_comp(vm, v, hbuf ? hbuf : sbuf, slen) != RXNANO_OK) {
-                            if (hbuf) nano_free(vm, hbuf);
-                            NANO_OOM();
-                        }
+                        rc = keep_f ? nano_set_str_comp(vm, v_dst, hbuf ? hbuf : sbuf, slen)
+                                    : nano_set_str(vm, v_dst, hbuf ? hbuf : sbuf, slen);
                         if (hbuf) nano_free(vm, hbuf);
+                        if (rc != RXNANO_OK) NANO_OOM();
                         break;
                     }
                     case CV_DTOS: {
                         char sbuf[128], *hbuf = NULL;
                         size_t slen = 0u;
-                        if (nano_dec_to_str(vm, v, &frame->num_ctx, sbuf, sizeof(sbuf), &hbuf, &slen) != RXNANO_OK)
+                        int rc;
+                        if (nano_dec_to_str(vm, v_src, &frame->num_ctx, sbuf, sizeof(sbuf), &hbuf, &slen) != RXNANO_OK)
                             NANO_OOM();
-                        if (nano_set_str_comp(vm, v, hbuf ? hbuf : sbuf, slen) != RXNANO_OK) {
-                            if (hbuf) nano_free(vm, hbuf);
-                            NANO_OOM();
-                        }
+                        rc = keep_f ? nano_set_str_comp(vm, v_dst, hbuf ? hbuf : sbuf, slen)
+                                    : nano_set_str(vm, v_dst, hbuf ? hbuf : sbuf, slen);
                         if (hbuf) nano_free(vm, hbuf);
+                        if (rc != RXNANO_OK) NANO_OOM();
                         break;
                     }
-                    case CV_ITOF:
-                        if (nano_set_float_comp(vm, v, (double)nano_get_int(v)) != RXNANO_OK) NANO_OOM();
+                    case CV_ITOF: {
+                        double fv = (double)nano_get_int(v_src);
+                        if (keep_f) {
+                            if (nano_set_float_comp(vm, v_dst, fv) != RXNANO_OK) NANO_OOM();
+                        } else {
+                            nano_set_float(vm, v_dst, fv);
+                        }
                         break;
+                    }
                     case CV_FTOI: {
-                        double fv = nano_get_float(v);
-                        double fl = floor(fv);
+                        double fv = nano_get_float(v_src);
+                        double fl;
                         int64_t iv;
-                        if (isnan(fv) || isinf(fv) || fv < -9223372036854775808.0 || fv >= 9223372036854775808.0)
+                        if (isnan(fv) || isinf(fv) || fv < -9223372036854775808.0 || fv >= 9223372036854775808.0) {
+                            if (!keep_f) nano_set_int(vm, v_dst, 0);
                             NANO_SIGNAL(RXSIGNAL_CONVERSION_ERROR, "Float out of integer range");
+                        }
+                        fl = floor(fv);
                         iv = (int64_t)fl;
                         if (fv - fl > 0.5) iv++;
-                        if (nano_set_int_comp(vm, v, iv) != RXNANO_OK) NANO_OOM();
+                        if (keep_f) {
+                            if (nano_set_int_comp(vm, v_dst, iv) != RXNANO_OK) NANO_OOM();
+                        } else {
+                            nano_set_int(vm, v_dst, iv);
+                        }
+                        if (fv != (double)iv)
+                            NANO_SIGNAL(RXSIGNAL_CONVERSION_ERROR, "Float is not an exact integer");
                         break;
                     }
                     case CV_DTOI: {
                         int64_t iv = 0;
                         int dsig = 0;
-                        if (nano_dec_to_int64(vm, v, &frame->num_ctx, &iv, &dsig) != RXNANO_OK) NANO_OOM();
-                        if (dsig) NANO_SIGNAL(dsig, NULL);
-                        if (nano_set_int_comp(vm, v, iv) != RXNANO_OK) NANO_OOM();
+                        if (nano_dec_to_int64(vm, v_src, &frame->num_ctx, &iv, &dsig) != RXNANO_OK) NANO_OOM();
+                        if (keep_f) {
+                            if (dsig) NANO_SIGNAL(dsig, NULL);
+                            if (nano_set_int_comp(vm, v_dst, iv) != RXNANO_OK) NANO_OOM();
+                        } else {
+                            nano_set_int(vm, v_dst, iv);
+                            if (dsig) NANO_SIGNAL(dsig, NULL);
+                        }
                         break;
                     }
-                    case CV_FTOB:
-                        if (nano_set_int_comp(vm, v, nano_get_float(v) != 0.0 ? 1 : 0) != RXNANO_OK) NANO_OOM();
+                    case CV_FTOB: {
+                        int64_t iv = nano_get_float(v_src) != 0.0 ? 1 : 0;
+                        if (keep_f) {
+                            if (nano_set_int_comp(vm, v_dst, iv) != RXNANO_OK) NANO_OOM();
+                        } else {
+                            nano_set_int(vm, v_dst, iv);
+                        }
                         break;
+                    }
                     case CV_DTOB: {
                         nano_value zv;
                         int cmp = 0, dsig = 0;
+                        int64_t iv;
                         nano_val_init(&zv);
                         zv.kind = NANO_KIND_DEC_INLINE;
                         zv.dec_meta = 1u;
                         zv.meta_i16 = 0;
                         zv.u.dec_u64 = 0u;
-                        if (nano_dec_compare(vm, v, &zv, &frame->num_ctx, &cmp, &dsig) != RXNANO_OK) NANO_OOM();
+                        if (nano_dec_compare(vm, v_src, &zv, &frame->num_ctx, &cmp, &dsig) != RXNANO_OK) NANO_OOM();
+                        iv = cmp != 0 ? 1 : 0;
+                        if (keep_f) {
+                            if (nano_set_int_comp(vm, v_dst, iv) != RXNANO_OK) NANO_OOM();
+                        } else {
+                            nano_set_int(vm, v_dst, iv);
+                        }
                         if (dsig) NANO_SIGNAL(dsig, NULL);
-                        if (nano_set_int_comp(vm, v, cmp != 0 ? 1 : 0) != RXNANO_OK) NANO_OOM();
                         break;
                     }
-                    case CV_ITOB:
-                        if (nano_set_int_comp(vm, v, nano_get_int(v) != 0 ? 1 : 0) != RXNANO_OK) NANO_OOM();
+                    case CV_ITOB: {
+                        int64_t iv = nano_get_int(v_src) != 0 ? 1 : 0;
+                        if (keep_f) {
+                            if (nano_set_int_comp(vm, v_dst, iv) != RXNANO_OK) NANO_OOM();
+                        } else {
+                            nano_set_int(vm, v_dst, iv);
+                        }
                         break;
+                    }
                     case CV_STOB: {
                         const char *sp; size_t sl;
-                        nano_get_str_view(v, &sp, &sl, NULL);
-                        while (sl > 0u && (*sp == ' ' || *sp == '\t')) { sp++; sl--; }
-                        while (sl > 0u && (sp[sl - 1u] == ' ' || sp[sl - 1u] == '\t')) sl--;
-                        if (sl == 1u && (sp[0] == '0' || sp[0] == '1')) {
-                            if (nano_set_int_comp(vm, v, sp[0] - '0') != RXNANO_OK) NANO_OOM();
+                        int64_t iv;
+                        nano_get_str_view(v_src, &sp, &sl, NULL);
+                        iv = (sl == 1u && sp[0] == '1') ? 1 : 0;
+                        if (keep_f) {
+                            if (nano_set_int_comp(vm, v_dst, iv) != RXNANO_OK) NANO_OOM();
                         } else {
-                            NANO_SIGNAL(RXSIGNAL_CONVERSION_ERROR, "Expected boolean '0' or '1'");
+                            nano_set_int(vm, v_dst, iv);
                         }
                         break;
                     }
@@ -1461,7 +1519,7 @@ int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_exit_rc
                         const char *trim_p;
                         double fv;
                         int want_inf = 0;
-                        nano_get_str_view(v, &sp, &sl, NULL);
+                        nano_get_str_view(v_src, &sp, &sl, NULL);
                         if (sl == 0u) NANO_SIGNAL(RXSIGNAL_CONVERSION_ERROR, "Invalid float string");
                         buf = (sl + 1u <= sizeof(lbuf)) ? lbuf : (char *)nano_alloc(vm, sl + 1u);
                         if (!buf) NANO_OOM();
@@ -1480,7 +1538,11 @@ int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_exit_rc
                             NANO_SIGNAL(RXSIGNAL_CONVERSION_ERROR, "Invalid float string");
                         }
                         if (buf != lbuf) nano_free(vm, buf);
-                        if (nano_set_float_comp(vm, v, fv) != RXNANO_OK) NANO_OOM();
+                        if (keep_f) {
+                            if (nano_set_float_comp(vm, v_dst, fv) != RXNANO_OK) NANO_OOM();
+                        } else {
+                            nano_set_float(vm, v_dst, fv);
+                        }
                         break;
                     }
                     case CV_STOI: {
@@ -1488,55 +1550,64 @@ int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_exit_rc
                         nano_value dv;
                         int64_t iv = 0;
                         int dsig = 0;
-                        nano_get_str_view(v, &sp, &sl, NULL);
+                        nano_get_str_view(v_src, &sp, &sl, NULL);
                         nano_val_init(&dv);
-                        if (nano_dec_from_cstr(vm, &dv, sp, sl, &frame->num_ctx, 0, &dsig) != RXNANO_OK)
+                        if (nano_dec_from_cstr_ex(vm, &dv, sp, sl, &frame->num_ctx, 0, 0, &dsig) != RXNANO_OK)
                             NANO_OOM();
                         if (!dsig && nano_dec_to_int64(vm, &dv, &frame->num_ctx, &iv, &dsig) != RXNANO_OK) {
                             nano_val_clear(vm, &dv); NANO_OOM();
                         }
                         nano_val_clear(vm, &dv);
                         if (dsig) NANO_SIGNAL(RXSIGNAL_CONVERSION_ERROR, "Invalid integer string");
-                        if (nano_set_int_comp(vm, v, iv) != RXNANO_OK) NANO_OOM();
+                        if (keep_f) {
+                            if (nano_set_int_comp(vm, v_dst, iv) != RXNANO_OK) NANO_OOM();
+                        } else {
+                            nano_set_int(vm, v_dst, iv);
+                        }
                         break;
                     }
                     case CV_STOD: {
                         const char *sp; size_t sl;
                         char *copy_s;
                         int dsig = 0, rc;
-                        nano_get_str_view(v, &sp, &sl, NULL);
+                        nano_get_str_view(v_src, &sp, &sl, NULL);
                         copy_s = nano_strdup_len(vm, sp, sl);
                         if (!copy_s) NANO_OOM();
-                        rc = nano_dec_from_cstr(vm, v, copy_s, sl, &frame->num_ctx, 1, &dsig);
+                        rc = nano_dec_from_cstr_ex(vm, v_dst, copy_s, sl, &frame->num_ctx, 1, keep_f, &dsig);
                         nano_free(vm, copy_s);
                         if (rc != RXNANO_OK) NANO_OOM();
                         if (dsig) NANO_SIGNAL(dsig, NULL);
                         break;
                     }
                     case CV_ITOD:
-                        if (nano_dec_from_int64(vm, v, nano_get_int(v), &frame->num_ctx) != RXNANO_OK)
+                        if (nano_dec_from_int64_ex(vm, v_dst, nano_get_int(v_src), &frame->num_ctx, keep_f) != RXNANO_OK)
                             NANO_OOM();
                         break;
                     case CV_FTOD:
-                        if (nano_dec_from_double(vm, v, nano_get_float(v), &frame->num_ctx) != RXNANO_OK)
+                        if (nano_dec_from_double_ex(vm, v_dst, nano_get_float(v_src), &frame->num_ctx, keep_f) != RXNANO_OK)
                             NANO_OOM();
                         break;
                     case CV_DTOF: {
                         double fv = 0.0;
                         int dsig = 0;
-                        if (nano_dec_to_double(vm, v, &fv, &dsig) != RXNANO_OK) NANO_OOM();
-                        if (dsig) NANO_SIGNAL(dsig, NULL);
-                        if (nano_set_float_comp(vm, v, fv) != RXNANO_OK) NANO_OOM();
+                        if (nano_dec_to_double(vm, v_src, &fv, &dsig) != RXNANO_OK) NANO_OOM();
+                        if (keep_f) {
+                            if (dsig) NANO_SIGNAL(dsig, NULL);
+                            if (nano_set_float_comp(vm, v_dst, fv) != RXNANO_OK) NANO_OOM();
+                        } else {
+                            nano_set_float(vm, v_dst, fv);
+                            if (dsig) NANO_SIGNAL(dsig, NULL);
+                        }
                         break;
                     }
                     case CV_STOBIN: {
                         const char *sp; size_t sl;
                         char *tmp;
                         int rc;
-                        nano_get_str_view(v, &sp, &sl, NULL);
+                        nano_get_str_view(v_src, &sp, &sl, NULL);
                         tmp = nano_strdup_len(vm, sp, sl);
                         if (!tmp) NANO_OOM();
-                        rc = nano_set_bin(vm, v, tmp, sl);
+                        rc = nano_set_bin(vm, v_dst, tmp, sl);
                         nano_free(vm, tmp);
                         if (rc != RXNANO_OK) NANO_OOM();
                         break;
@@ -1546,12 +1617,13 @@ int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_exit_rc
                         size_t chars = 0u;
                         char *tmp;
                         int rc;
-                        nano_get_bin_view(v, &bp, &bl);
+                        nano_get_bin_view(v_src, &bp, &bl);
                         if (!nano_utf8_validate((const char *)bp, bl, &chars))
                             NANO_SIGNAL(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 in BINTOS");
                         tmp = nano_strdup_len(vm, (const char *)bp, bl);
                         if (!tmp) NANO_OOM();
-                        rc = nano_set_str_comp(vm, v, tmp, bl);
+                        rc = keep_f ? nano_set_str_comp(vm, v_dst, tmp, bl)
+                                    : nano_set_str(vm, v_dst, tmp, bl);
                         nano_free(vm, tmp);
                         if (rc != RXNANO_OK) NANO_OOM();
                         break;
@@ -1560,29 +1632,6 @@ int nano_exec_loop(rxnano_vm *vm, nano_frame *stop_below_frame, int *out_exit_rc
                 }
                 break;
             }
-
-            case SEM_CONV_2OP:
-                if (d->subop == 0u) {
-                    /* ITOF_REG_REG */
-                    nano_set_float(vm, rv[0], (double)nano_get_int(rv[1]));
-                } else {
-                    /* STOI_REG_REG */
-                    const char *sp; size_t sl;
-                    nano_value dv;
-                    int64_t iv = 0;
-                    int dsig = 0;
-                    nano_get_str_view(rv[1], &sp, &sl, NULL);
-                    nano_val_init(&dv);
-                    if (nano_dec_from_cstr(vm, &dv, sp, sl, &frame->num_ctx, 0, &dsig) != RXNANO_OK)
-                        NANO_OOM();
-                    if (!dsig && nano_dec_to_int64(vm, &dv, &frame->num_ctx, &iv, &dsig) != RXNANO_OK) {
-                        nano_val_clear(vm, &dv); NANO_OOM();
-                    }
-                    nano_val_clear(vm, &dv);
-                    if (dsig) NANO_SIGNAL(RXSIGNAL_CONVERSION_ERROR, "Invalid integer string");
-                    nano_set_int(vm, rv[0], iv);
-                }
-                break;
 
             case SEM_NUMCTX_SET: {
                 if (d->subop == 5u || d->subop == 6u) {

@@ -607,6 +607,7 @@ service: class
   _op_bctp = .int
   _op_load_dec = .int
   _op_dcopy = .int
+  _xtoy_2op = .binary
   _provider_by_sym = .int[]
   _func_by_sym = .int[]
   _meta_tail = .int[]
@@ -659,10 +660,11 @@ service: class
 
   *: factory
     arg init_tables = 1, ?shared_cap = .llrxi1capsule..service
-    sz = .int; sz_a8 = .int; op = .int; base = .int
+    sz = .int; sz_a8 = .int; op = .int; base = .int; k = .int; op1 = .int; op2 = .int
     off_imm_var = .int; off_cmp_br = .int; off_id_rule = .int; off_same_noop = .int
     off_def_comp1 = .int; off_deriv_mask = .int; off_win_op = .int; off_table_op = .int
     off_ret_store = .int; off_forge_unbox = .int; off_obs_flags = .int
+    xtoy_list = .string; mn = .string
     catalog = .llrxascatalog..catalog
     scalars = .binary
     _reg_cap = 256
@@ -692,6 +694,18 @@ service: class
     catalog = .llrxascatalog..catalog()
     _op_load_dec = catalog.find('load', 'RD')
     _op_dcopy = catalog.find('dcopy', 'RR')
+    base = sz * 8
+    assembler bresize _xtoy_2op,base
+    do op = 0 to sz - 1
+      <packed..int>(op) _xtoy_2op = -1
+    end
+    xtoy_list = 'btoi btof btos btod itos itob itof itod ftos ftoi ftob ftod stoi stof stob stod stobin bintos dtos dtoi dtob dtof'
+    do k = 1 to words(xtoy_list)
+      mn = word(xtoy_list, k)
+      op1 = catalog.find(mn, 'R')
+      op2 = catalog.find(mn, 'RR')
+      if op1 >= 0 & op1 < sz & op2 >= 0 then <packed..int>(op1) _xtoy_2op = op2
+    end
     scalars = catalog.opfactsslice(0, 192)
     _flag_readable = <packed..int>(1) scalars
     _op_checkinit = <packed..int>(2) scalars
@@ -768,16 +782,284 @@ service: class
     return
 
   share_dec_ops: method = .void
-    arg oldec = .int, odcp = .int
-    _op_load_dec = oldec; _op_dcopy = odcp
+    arg oldec = .int, odcp = .int, x2op = .binary
+    _op_load_dec = oldec; _op_dcopy = odcp; _xtoy_2op = x2op
     return
 
   /** Construct an isolated per-module worker sharing pre-cached ISA tables in O(1). */
   clone_worker: method = .service
     w = .service(0)
     call w.share_isa_tables(_svc, _opfacts, _isa_digest, _flag_fx, _comp_fx, _flag_bands, _flag_private, _flag_lang, _flag_public, _flag_pubtest, _flag_source_w, _flag_readable, _window_operand, _table_op, _return_store, _attrlink_imm, _attrlink_reg, _imm_var, _id_rule, _cmp_br, _deriv_mask, _def_comp1, _same_noop, _imp_inc, _imp_dec, _op_checkinit, _op_isinit, _op_objtype, _op_objuninit, _op_inc_reg, _op_dec_reg, _op_parseplan, _op_fextr, _op_dextr, _op_linkparent, _forge_unboxed_op, _op_obs_flags, _op_bctp)
-    call w.share_dec_ops(_op_load_dec, _op_dcopy)
+    call w.share_dec_ops(_op_load_dec, _op_dcopy, _xtoy_2op)
     return w
+
+  /** Classify a 10-bit RXOP_COMPONENT_* mask into a canonical single-domain ordinal:
+   *  0 = empty/null-only, 1 = .int/.boolean, 2 = .float, 3 = .string, 4 = .decimal,
+   *  5 = .binary (16|128), 6 = reference (64), 7 = .object/attributes (32|256|512),
+   *  -1 = multi-domain or polymorphic (1023).
+   */
+  single_domain_id: method = .int
+    arg pcomp = .int
+    m = .int
+    m = pcomp <and> 1023
+    if m = 0 then return 0
+    if m = 1 then return 1
+    if m = 2 then return 2
+    if m = 4 then return 3
+    if m = 8 then return 4
+    if (m <clear> 144) = 0 then return 5
+    if m = 64 then return 6
+    if (m <clear> 800) = 0 then return 7
+    return -1
+
+  /** Compute procedure-wide register domain masks in O(I + R) without polluting
+   *  single-domain registers across polymorphic COPY/MOVE, RET, NULL, read-only
+   *  CALL arguments, or single-assignment typed CALL results.
+   */
+  compute_proc_pure_domains: method = .void
+    arg s_cells_ref = reference .binary, s_iwords_ref = reference .binary, ,
+        tombstone_ref = reference .binary, blk_start_ref = reference .binary, ,
+        blk_end_ref = reference .binary, b_vis_ref = reference .binary, ,
+        num_blocks = .int, cur_locals = .int, state_cap = .int, ,
+        expose pure_comp_mask = .binary
+    s_cells = .binary; s_iwords = .binary; tombstone = .binary
+    blk_start = .binary; blk_end = .binary; b_vis = .binary
+    read_dom = .binary; write_dom = .binary; call_w_cnt = .binary; other_w_cnt = .binary
+    poly_touch = .binary; ce_src = .binary; ce_dst = .binary
+    adj_head = .binary; adj_to = .binary; adj_next = .binary; q_buf = .binary; in_q = .binary
+    sz_tmp = .int; sx = .int; sy = .int; b = .int; i = .int; j = .int; w = .int
+    op = .int; fbase = .int; ar = .int; imp = .int; sem = .int; rmask = .int; wmask = .int
+    spack = .int; otype = .int; tok = .int; rm_m = .int; eff_m = .int
+    ce_cnt = .int; e = .int; u = .int; v = .int; q_head = .int; q_tail = .int
+    new_m = .int; dom_v = .int
+
+    s_cells = dereference s_cells_ref
+    s_iwords = dereference s_iwords_ref
+    tombstone = dereference tombstone_ref
+    blk_start = dereference blk_start_ref
+    blk_end = dereference blk_end_ref
+    b_vis = dereference b_vis_ref
+
+    sz_tmp = (state_cap + 4) * 8
+    assembler bresize read_dom,sz_tmp; assembler bresize write_dom,sz_tmp
+    assembler bresize call_w_cnt,sz_tmp; assembler bresize other_w_cnt,sz_tmp
+    assembler bresize poly_touch,sz_tmp; assembler bresize adj_head,sz_tmp
+    sz_tmp = (state_cap * 12 + 16) * 8
+    assembler bresize q_buf,sz_tmp
+    sz_tmp = state_cap + 4
+    assembler bresize in_q,sz_tmp
+    do sx = 0 to state_cap - 1
+      <packed..int>(sx) read_dom = 0; <packed..int>(sx) write_dom = 0
+      <packed..int>(sx) call_w_cnt = 0; <packed..int>(sx) other_w_cnt = 0
+      <packed..int>(sx) poly_touch = 0
+    end
+    ce_cnt = 0
+
+    do b = 0 to num_blocks - 1
+      if (<packed..int>(b) b_vis) = 0 then iterate
+      do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+        if (<packed..int>(i) tombstone) <> 0 then iterate
+        w = <packed..int>(i) s_iwords
+        op = <at..u32>(w * 8) s_cells; fbase = op * 20
+        ar = <packed..int>(fbase) _opfacts; imp = <packed..int>(fbase + 2) _opfacts
+        sem = <packed..int>(fbase + 4) _opfacts; rmask = <packed..int>(fbase + 12) _opfacts
+        wmask = <packed..int>(fbase + 13) _opfacts; spack = <packed..int>(fbase + 15) _opfacts
+
+        if imp >= 3 & imp <= 5 & (imp - 3) < cur_locals then do
+          sx = imp - 3
+          <packed..int>(sx) read_dom = (<packed..int>(sx) read_dom) <or> 1
+          <packed..int>(sx) write_dom = (<packed..int>(sx) write_dom) <or> 1
+          <packed..int>(sx) other_w_cnt = (<packed..int>(sx) other_w_cnt) + 1
+        end
+
+        if op = 5 | op = 295 | op = 154 then do
+          tok = <at..i64>((w + 1) * 8) s_cells
+          sx = -1
+          if tok >= 0 & tok < cur_locals then sx = tok
+          else if (tok <shr> 28) = 1 & (tok <and> 268435455) < 64 then sx = cur_locals + (tok <and> 268435455)
+          tok = <at..i64>((w + 2) * 8) s_cells
+          sy = -1
+          if tok >= 0 & tok < cur_locals then sy = tok
+          else if (tok <shr> 28) = 1 & (tok <and> 268435455) < 64 then sy = cur_locals + (tok <and> 268435455)
+          if sx >= 0 then do
+            if op <> 154 then <packed..int>(sx) other_w_cnt = (<packed..int>(sx) other_w_cnt) + 1
+            <packed..int>(sx) poly_touch = 1
+            if sy >= 0 then do
+              <packed..int>(sy) poly_touch = 1
+              if sy <> sx then do
+                call buf_ensure_cap ce_src, (ce_cnt + 8) * 8
+                call buf_ensure_cap ce_dst, (ce_cnt + 8) * 8
+                <packed..int>(ce_cnt) ce_src = sy
+                <packed..int>(ce_cnt) ce_dst = sx
+                ce_cnt = ce_cnt + 1
+                if op = 154 then do
+                  <packed..int>(ce_cnt) ce_src = sx
+                  <packed..int>(ce_cnt) ce_dst = sy
+                  ce_cnt = ce_cnt + 1
+                end
+              end
+            end
+            else <packed..int>(sx) write_dom = 1023
+          end
+          else if sy >= 0 then <packed..int>(sy) poly_touch = 1
+        end
+        else if op = 150 | op = 152 | op = 153 | op = 155 | op = 296 | op = 297 then do
+          do j = 0 to ar - 1
+            otype = (spack <shr> (j * 4)) <and> 15
+            if otype = 2 then do
+              tok = <at..i64>((w + j + 1) * 8) s_cells
+              sx = -1
+              if tok >= 0 & tok < cur_locals then sx = tok
+              else if (tok <shr> 28) = 1 & (tok <and> 268435455) < 64 then sx = cur_locals + (tok <and> 268435455)
+              if sx >= 0 then do
+                if j = 0 then <packed..int>(sx) poly_touch = 1
+                else if j = 1 & (op = 152 | op = 153) then <packed..int>(sx) read_dom = (<packed..int>(sx) read_dom) <or> 32
+                else if j = 1 & op = 150 then <packed..int>(sx) read_dom = (<packed..int>(sx) read_dom) <or> 64
+                else <packed..int>(sx) read_dom = (<packed..int>(sx) read_dom) <or> 1
+              end
+            end
+          end
+        end
+        else do
+          do j = 0 to ar - 1
+            otype = (spack <shr> (j * 4)) <and> 15
+            if otype = 2 then do
+              tok = <at..i64>((w + j + 1) * 8) s_cells
+              sx = -1
+              if tok >= 0 & tok < cur_locals then sx = tok
+              else if (tok <shr> 28) = 1 & (tok <and> 268435455) < 64 then sx = cur_locals + (tok <and> 268435455)
+              if sx >= 0 then do
+                if (rmask <and> (1 <shl> j)) <> 0 | (j = 0 & (sem <and> 2048) <> 0) then do
+                  if op = 44 then <packed..int>(sx) poly_touch = 1
+                  else if ((sem <and> 6) <> 0) & j >= 2 then <packed..int>(sx) poly_touch = 1
+                  else do
+                    if j = 0 & (sem <and> 2048) <> 0 then rm_m = 1023
+                    else if j < 4 then rm_m = (<packed..int>(op * 6 + 2 + j) _comp_fx) <and> 1023
+                    else rm_m = 1023
+                    <packed..int>(sx) read_dom = (<packed..int>(sx) read_dom) <or> rm_m
+                  end
+                end
+                if (wmask <and> (1 <shl> j)) <> 0 & op <> 9 then do
+                  if ((sem <and> 6) <> 0 | op = 41) & j = 0 then do
+                    <packed..int>(sx) call_w_cnt = (<packed..int>(sx) call_w_cnt) + 1
+                    <packed..int>(sx) poly_touch = 1
+                  end
+                  else do
+                    <packed..int>(sx) other_w_cnt = (<packed..int>(sx) other_w_cnt) + 1
+                    if j = 0 then eff_m = (<packed..int>(op * 6 + 1) _comp_fx) <and> 1023
+                    else eff_m = 1023
+                    <packed..int>(sx) write_dom = (<packed..int>(sx) write_dom) <or> eff_m
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    /* 1. Propagate concrete read demands backward through pure copy-only intermediaries
+     *    (`write_dom = 0 & call_w_cnt = 0`) into formal args or single-call temps (`write_dom = 0`). */
+    if ce_cnt > 0 then do
+      sz_tmp = (ce_cnt + 4) * 8
+      assembler bresize adj_to,sz_tmp; assembler bresize adj_next,sz_tmp
+      do sx = 0 to state_cap - 1
+        <packed..int>(sx) adj_head = -1
+        <at..u8>(sx) in_q = 0
+      end
+      do e = 0 to ce_cnt - 1
+        u = <packed..int>(e) ce_dst; v = <packed..int>(e) ce_src
+        if (<packed..int>(u) write_dom) = 0 & (<packed..int>(u) call_w_cnt) = 0 & (<packed..int>(v) write_dom) = 0 then do
+          <packed..int>(e) adj_to = v
+          <packed..int>(e) adj_next = <packed..int>(u) adj_head
+          <packed..int>(u) adj_head = e
+        end
+      end
+      q_head = 0; q_tail = 0
+      do sx = 0 to state_cap - 1
+        if (<packed..int>(sx) adj_head) >= 0 & (<packed..int>(sx) read_dom) <> 0 then do
+          <packed..int>(q_tail) q_buf = sx; q_tail = q_tail + 1
+          <at..u8>(sx) in_q = 1
+        end
+      end
+      do while q_head < q_tail
+        u = <packed..int>(q_head) q_buf; q_head = q_head + 1
+        <at..u8>(u) in_q = 0
+        e = <packed..int>(u) adj_head
+        do while e >= 0
+          v = <packed..int>(e) adj_to
+          new_m = (<packed..int>(v) read_dom) <or> (<packed..int>(u) read_dom)
+          if new_m <> (<packed..int>(v) read_dom) then do
+            <packed..int>(v) read_dom = new_m
+            if (<packed..int>(v) adj_head) >= 0 & (<at..u8>(v) in_q) = 0 then do
+              <packed..int>(q_tail) q_buf = v; q_tail = q_tail + 1
+              <at..u8>(v) in_q = 1
+            end
+          end
+          e = <packed..int>(e) adj_next
+        end
+      end
+    end
+
+    /* 2. Seed initial domain mask per slot (narrowing single-assignment CALL results by concrete read_dom). */
+    do sx = 0 to state_cap - 1
+      dom_v = (<packed..int>(sx) write_dom) <or> (<packed..int>(sx) read_dom)
+      if (<packed..int>(sx) call_w_cnt) > 0 then do
+        if (<packed..int>(sx) call_w_cnt) = 1 & (<packed..int>(sx) other_w_cnt) = 0 & single_domain_id(<packed..int>(sx) read_dom) > 0 then do
+          dom_v = <packed..int>(sx) read_dom
+        end
+        else dom_v = 1023
+      end
+      else if sx >= cur_locals & dom_v = 0 & (<packed..int>(sx) poly_touch) <> 0 then do
+        dom_v = 1023
+      end
+      <packed..int>(sx) pure_comp_mask = dom_v
+    end
+
+    /* 3. Propagate domains forward across COPY/MOVE edges `sy -> sx`. */
+    if ce_cnt > 0 then do
+      do sx = 0 to state_cap - 1
+        <packed..int>(sx) adj_head = -1
+        <at..u8>(sx) in_q = 0
+      end
+      do e = 0 to ce_cnt - 1
+        u = <packed..int>(e) ce_src; v = <packed..int>(e) ce_dst
+        <packed..int>(e) adj_to = v
+        <packed..int>(e) adj_next = <packed..int>(u) adj_head
+        <packed..int>(u) adj_head = e
+      end
+      q_head = 0; q_tail = 0
+      do sx = 0 to state_cap - 1
+        if (<packed..int>(sx) adj_head) >= 0 & (<packed..int>(sx) pure_comp_mask) <> 0 then do
+          <packed..int>(q_tail) q_buf = sx; q_tail = q_tail + 1
+          <at..u8>(sx) in_q = 1
+        end
+      end
+      do while q_head < q_tail
+        u = <packed..int>(q_head) q_buf; q_head = q_head + 1
+        <at..u8>(u) in_q = 0
+        e = <packed..int>(u) adj_head
+        do while e >= 0
+          v = <packed..int>(e) adj_to
+          new_m = (<packed..int>(v) pure_comp_mask) <or> (<packed..int>(u) pure_comp_mask)
+          if new_m <> (<packed..int>(v) pure_comp_mask) then do
+            <packed..int>(v) pure_comp_mask = new_m
+            if (<packed..int>(v) adj_head) >= 0 & (<at..u8>(v) in_q) = 0 then do
+              <packed..int>(q_tail) q_buf = v; q_tail = q_tail + 1
+              <at..u8>(v) in_q = 1
+            end
+          end
+          e = <packed..int>(e) adj_next
+        end
+      end
+    end
+
+    do sx = 0 to state_cap - 1
+      if (<packed..int>(sx) pure_comp_mask) = 0 & (<packed..int>(sx) poly_touch) <> 0 then do
+        <packed..int>(sx) pure_comp_mask = 1023
+      end
+    end
+    return
 
   /** Return the underlying capsule service instance. */
   capsule_service: method = .llrxi1capsule..service
@@ -1802,6 +2084,8 @@ service: class
           end
         end
       end
+
+      call compute_proc_pure_domains reference s_cells, reference s_iwords, reference tombstone, reference blk_start, reference blk_end, reference b_vis, num_blocks, cur_locals, state_cap, pure_comp_mask
 
       if pin_all_locals <> 0 then do
         do t = 0 to cur_locals - 1
@@ -3179,7 +3463,7 @@ service: class
               <packed..int>(sx) k_has_flt = 0; <packed..int>(sx) k_has_str = 0; <packed..int>(sx) k_pure_comp = 0
               <packed..int>(sx) k_fzero = 0; <packed..int>(sx) k_fone = 0
               folded_tcopy = 0
-              if r_dst >= first_fold_dst & r_dst < cur_locals & (<packed..int>(sy) k_has_int) <> 0 then do
+              if r_dst >= first_fold_dst & r_dst < cur_locals & (<packed..int>(sy) k_has_int) <> 0 & (<packed..int>(sx) pure_comp_mask) = 1 then do
                 if ((<packed..int>(r_dst) reg_comp_mask) <clear> 1) = 0 | (((<packed..int>(r_dst) reg_comp_mask) <clear> 1025) = 0 & (<packed..int>(r_dst) has_exp_flag) = 0 & (<packed..int>(r_dst) is_ref_taken) = 0) | (<packed..int>(r_dst) k_pure_comp) = 1 then do
                   <at..u32>(w * 8) s_cells = 1; <at..u32>(w * 8 + 4) s_cells = 2
                   <at..i64>((w + 2) * 8) s_cells = <packed..int>(sy) k_int_val
@@ -3189,8 +3473,8 @@ service: class
                 end
               end
               if folded_tcopy = 0 & sx < cur_locals & full_opt & pin_all_locals = 0 then do
-                if (<packed..int>(sx) pure_comp_mask) = 1 & (<packed..int>(sx) has_exp_flag) = 0 then do
-                  if sy < cur_locals | ((r_src <shr> 28) = 1 & (r_src <and> 268435455) >= 1) then do
+                if (<packed..int>(sx) pure_comp_mask) = 1 & (<packed..int>(sx) has_exp_flag) = 0 & (<packed..int>(sy) pure_comp_mask) = 1 then do
+                  if (sy < cur_locals & (<packed..int>(sy) has_exp_flag) = 0) | ((r_src <shr> 28) = 1 & (r_src <and> 268435455) >= 1) then do
                     <packed..int>(sx) copy_src = r_src
                     <packed..int>(sx) copy_comp = 1
                     <packed..int>(sx) copy_src_ver = <packed..int>(sy) write_ver
@@ -3205,7 +3489,7 @@ service: class
               <packed..int>(sx) k_has_int = 0; <packed..int>(sx) k_has_str = 0; <packed..int>(sx) k_pure_comp = 0
               <packed..int>(sx) k_fzero = 0; <packed..int>(sx) k_fone = 0
               folded_tcopy = 0
-              if have_pools & r_dst >= first_fold_dst & r_dst < cur_locals & (<packed..int>(sy) k_has_flt) <> 0 then do
+              if have_pools & r_dst >= first_fold_dst & r_dst < cur_locals & (<packed..int>(sy) k_has_flt) <> 0 & (<packed..int>(sx) pure_comp_mask) = 2 then do
                 if ((<packed..int>(r_dst) reg_comp_mask) <clear> 2) = 0 | (((<packed..int>(r_dst) reg_comp_mask) <clear> 1026) = 0 & (<packed..int>(r_dst) has_exp_flag) = 0 & (<packed..int>(r_dst) is_ref_taken) = 0) | (<packed..int>(r_dst) k_pure_comp) = 2 then do
                   <at..u32>(w * 8) s_cells = 2; <at..u32>(w * 8 + 4) s_cells = 2
                   <at..i64>((w + 2) * 8) s_cells = <packed..int>(sy) k_flt_id
@@ -3215,8 +3499,8 @@ service: class
                 end
               end
               if folded_tcopy = 0 & sx < cur_locals & full_opt & pin_all_locals = 0 then do
-                if (<packed..int>(sx) pure_comp_mask) = 2 & (<packed..int>(sx) has_exp_flag) = 0 then do
-                  if sy < cur_locals | ((r_src <shr> 28) = 1 & (r_src <and> 268435455) >= 1) then do
+                if (<packed..int>(sx) pure_comp_mask) = 2 & (<packed..int>(sx) has_exp_flag) = 0 & (<packed..int>(sy) pure_comp_mask) = 2 then do
+                  if (sy < cur_locals & (<packed..int>(sy) has_exp_flag) = 0) | ((r_src <shr> 28) = 1 & (r_src <and> 268435455) >= 1) then do
                     <packed..int>(sx) copy_src = r_src
                     <packed..int>(sx) copy_comp = 2
                     <packed..int>(sx) copy_src_ver = <packed..int>(sy) write_ver
@@ -3231,7 +3515,7 @@ service: class
               <packed..int>(sx) k_has_int = 0; <packed..int>(sx) k_has_flt = 0; <packed..int>(sx) k_pure_comp = 0
               <packed..int>(sx) k_fzero = 0; <packed..int>(sx) k_fone = 0
               folded_tcopy = 0
-              if have_pools & r_dst >= first_fold_dst & r_dst < cur_locals & (<packed..int>(sy) k_has_str) <> 0 then do
+              if have_pools & r_dst >= first_fold_dst & r_dst < cur_locals & (<packed..int>(sy) k_has_str) <> 0 & (<packed..int>(sx) pure_comp_mask) = 4 then do
                 if ((<packed..int>(r_dst) reg_comp_mask) <clear> 4) = 0 | (((<packed..int>(r_dst) reg_comp_mask) <clear> 1028) = 0 & (<packed..int>(r_dst) has_exp_flag) = 0 & (<packed..int>(r_dst) is_ref_taken) = 0) | (<packed..int>(r_dst) k_pure_comp) = 4 then do
                   <at..u32>(w * 8) s_cells = 3; <at..u32>(w * 8 + 4) s_cells = 2
                   <at..i64>((w + 2) * 8) s_cells = <packed..int>(sy) k_str_id
@@ -3241,8 +3525,8 @@ service: class
                 end
               end
               if folded_tcopy = 0 & sx < cur_locals & full_opt & pin_all_locals = 0 then do
-                if (<packed..int>(sx) pure_comp_mask) = 4 & (<packed..int>(sx) has_exp_flag) = 0 then do
-                  if sy < cur_locals | ((r_src <shr> 28) = 1 & (r_src <and> 268435455) >= 1) then do
+                if (<packed..int>(sx) pure_comp_mask) = 4 & (<packed..int>(sx) has_exp_flag) = 0 & (<packed..int>(sy) pure_comp_mask) = 4 then do
+                  if (sy < cur_locals & (<packed..int>(sy) has_exp_flag) = 0) | ((r_src <shr> 28) = 1 & (r_src <and> 268435455) >= 1) then do
                     <packed..int>(sx) copy_src = r_src
                     <packed..int>(sx) copy_comp = 4
                     <packed..int>(sx) copy_src_ver = <packed..int>(sy) write_ver
@@ -5168,6 +5452,8 @@ service: class
     copy_r_src = .int; clobber = .int; p_kill = .int; c_kill = .int; cop_v = .int; rhs_tok = .int; imm_k = .int
     w_idx = .int; sh = .int; eff_dst_after = .int; drv_m = .int; eff_m = .int; imm_num_safe = .int; d1 = .int
     d2 = .int; d3 = .int; w_ctx = .int; kill_m = .int; ordinal = .int; rcnt_v = .int; rm_m = .int
+    nxt_dst_after = .int; xtoy_fused = .int; op2 = .int; src_dom = .int; dst_dom = .int; r_src_x = .int
+    prod_dom_id = .int; dst_dom_id = .int; xtoy_ok = .int
 
     num_blocks = _oc_num_blocks
     cur_locals = _oc_cur_locals
@@ -5179,6 +5465,7 @@ service: class
     words_per_blk = _oc_words_per_blk
     handler_ctx_u = _oc_handler_ctx_u
     any_hu = _oc_any_hu
+    xtoy_fused = 0
 
       /* Intra-block backward sweep: DCE, dead derivations, dead numsci, comparebranch & copy coalescing! */
       sz_tmp = (cur_locals + 4) * 8
@@ -5229,7 +5516,7 @@ service: class
           end
         end
 
-        nxt_i = -1; copy_dst_after = 0; copy_tmp_dead = 0
+        nxt_i = -1; nxt_dst_after = 0; copy_dst_after = 0; copy_tmp_dead = 0
         do i = (<packed..int>(b) blk_end) to (<packed..int>(b) blk_start) by -1
           if (<packed..int>(i) tombstone) <> 0 then iterate
           cl_ticks = cl_ticks + 1
@@ -5294,6 +5581,69 @@ service: class
             end
           end
 
+          /* 1B. Intra-block `<copy/tcopy> rDst, rSrc; <1op-xtoy> rDst` -> `<2op-xtoy> rDst, rSrc` peephole fusion! */
+          if pin_all_locals = 0 & nxt_i >= 0 & (op = 5 | op = 6 | op = 7 | op = 8 | op = 340 | op = _op_dcopy) then do
+            nw = <packed..int>(nxt_i) s_iwords
+            nop_v = <at..u32>(nw * 8) s_cells
+            op2 = <packed..int>(nop_v) _xtoy_2op
+            if op2 >= 0 then do
+              r_dst = <at..i64>((w + 1) * 8) s_cells
+              r_src_x = <at..i64>((w + 2) * 8) s_cells
+              if r_dst >= 0 & r_dst < cur_locals & (<at..i64>((nw + 1) * 8) s_cells) = r_dst then do
+                if (<packed..int>(r_dst) is_pinned_val) = 0 & (<packed..int>(r_dst) is_link_target) = 0 & (<packed..int>(r_dst) is_ref_taken) = 0 & (<packed..int>(r_dst) has_exp_flag) = 0 then do
+                  src_dom = (<packed..int>(op2 * 6 + 3) _comp_fx) <and> 1023
+                  dst_dom = (<packed..int>(op2 * 6 + 1) _comp_fx) <and> 1023
+                  xtoy_ok = 0
+                  if op = 5 then xtoy_ok = 1
+                  else if op = 6 & src_dom = 1 then xtoy_ok = 1
+                  else if op = 7 & src_dom = 2 then xtoy_ok = 1
+                  else if op = 8 & src_dom = 4 then xtoy_ok = 1
+                  else if op = _op_dcopy & src_dom = 8 then xtoy_ok = 1
+                  else if op = 340 & src_dom <> 0 & (src_dom <clear> 144) = 0 then xtoy_ok = 1
+                  if xtoy_ok <> 0 then do
+                    if op = 5 then do
+                      if ((nxt_dst_after <and> 1023) <clear> dst_dom) <> 0 then xtoy_ok = 0
+                    end
+                    else do
+                      if (nxt_dst_after <and> (src_dom <clear> dst_dom)) <> 0 then xtoy_ok = 0
+                    end
+                    if xtoy_ok <> 0 then do
+                      if ((<packed..int>(r_dst) pure_comp_mask) <clear> (src_dom <or> dst_dom)) <> 0 then xtoy_ok = 0
+                      else if (<packed..int>(op2 * 20 + 14) _opfacts) <> 0 & has_local_handler <> 0 then do
+                        w_idx = r_dst <shr> 2; sh = (r_dst <and> 3) * 12
+                        if (((<packed..int>(w_idx) handler_in_u) <shr> sh) <and> 2047) <> 0 then xtoy_ok = 0
+                      end
+                    end
+                  end
+                  if xtoy_ok <> 0 then do
+                    call buf_ensure_cap s_cells, (s_wpos + 4) * 8
+                    <packed..int>(nxt_i) s_iwords = s_wpos
+                    <at..u32>(s_wpos * 8) s_cells = op2
+                    <at..u32>(s_wpos * 8 + 4) s_cells = 2
+                    <at..i64>((s_wpos + 1) * 8) s_cells = r_dst
+                    <at..i64>((s_wpos + 2) * 8) s_cells = r_src_x
+                    s_wpos = s_wpos + 3
+                    <packed..int>(i) tombstone = 1
+                    <packed..int>(r_dst) live_reg = 0
+                    if (<packed..int>(op2 * 20 + 14) _opfacts) <> 0 & hu_cnt > 0 then do
+                      do t = 0 to hu_cnt - 1
+                        r_v = <packed..int>(t) hu_regs
+                        <packed..int>(r_v) live_reg = (<packed..int>(r_v) live_reg) <or> (<packed..int>(t) hu_masks)
+                      end
+                    end
+                    if r_src_x >= 0 & r_src_x < cur_locals then do
+                      <packed..int>(r_src_x) live_reg = (<packed..int>(r_src_x) live_reg) <or> (<packed..int>(op2 * 6 + 3) _comp_fx)
+                    end
+                    copy_tmp_dead = 0
+                    xtoy_fused = 1
+                    st_folded = st_folded + 1; total_changes = total_changes + 1
+                    iterate
+                  end
+                end
+              end
+            end
+          end
+
           /* 2. Single-use backward def-into-copy coalescing (`PROD rTmp, ...; copy/icopy/fcopy/scopy/bcopy/dcopy rTarget, rTmp` -> `PROD rTarget, ...`). */
           if nxt_i >= 0 & copy_tmp_dead <> 0 then do
             nw = <packed..int>(nxt_i) s_iwords
@@ -5304,10 +5654,14 @@ service: class
               if copy_r_src >= first_fold_dst & copy_r_src < cur_locals & wmask = 1 & (((<packed..int>(op * 6 + 1) _comp_fx) <and> 1023) <> 0) & (rmask <and> 1) = 0 & flw = 0 & peff = 0 & bmask = 0 & (sem <and> 2174) = 0 & (<at..i64>((w + 1) * 8) s_cells) = copy_r_src then do
                 if (<packed..int>(copy_r_src) is_pinned_val) = 0 & (<packed..int>(copy_r_src) is_link_target) = 0 & (<packed..int>(copy_r_src) is_ref_taken) = 0 then do
                   clobber = 0
+                  prod_dom_id = single_domain_id((<packed..int>(op * 6 + 1) _comp_fx) <and> 1023)
+                  if prod_dom_id <= 0 then clobber = 1
                   p_kill = (<packed..int>(op * 6) _comp_fx) <or> (<packed..int>(op) _def_comp1)
                   c_kill = (<packed..int>(cop_v * 6) _comp_fx) <or> (<packed..int>(cop_v) _def_comp1)
                   eff_dst_after = copy_dst_after
                   if copy_r_dst >= 0 & copy_r_dst < cur_locals then do
+                    dst_dom_id = single_domain_id(<packed..int>(copy_r_dst) pure_comp_mask)
+                    if dst_dom_id <> prod_dom_id & dst_dom_id <> 0 then clobber = 1
                     if (<packed..int>(copy_r_dst) has_exp_flag) = 0 then do
                       eff_dst_after = eff_dst_after <and> 1023
                       if p_kill = 0 & (<packed..int>(copy_r_dst) pure_comp_mask) <> 0 then do
@@ -5324,7 +5678,13 @@ service: class
                     if (<packed..int>(copy_r_dst) is_pinned_val) <> 0 | (<packed..int>(copy_r_dst) is_link_target) <> 0 | (<packed..int>(copy_r_dst) is_ref_taken) <> 0 then clobber = 1
                     else if (eff_dst_after <clear> c_kill) <> 0 | (eff_dst_after <clear> p_kill) <> 0 then clobber = 1
                   end
-                  else if cop_v <> 5 | p_kill <> 2047 | maysig <> 0 then clobber = 1
+                  else do
+                    if cop_v <> 5 | p_kill <> 2047 | maysig <> 0 then clobber = 1
+                    else if (copy_r_dst <shr> 28) = 1 & (copy_r_dst <and> 268435455) < 64 then do
+                      dst_dom_id = single_domain_id(<packed..int>(cur_locals + (copy_r_dst <and> 268435455)) pure_comp_mask)
+                      if dst_dom_id <> prod_dom_id & dst_dom_id <> 0 then clobber = 1
+                    end
+                  end
                   if op >= 94 & op <= 99 & clobber = 0 then do
                     do j = 1 to ar - 1
                       if ((spack <shr> (j * 4)) <and> 15) = 2 then do
@@ -5452,6 +5812,11 @@ service: class
               if (<packed..int>(copy_r_src) live_reg) = 0 | ((<packed..int>(copy_r_src) has_exp_flag) = 0 & ((<packed..int>(copy_r_src) live_reg) <and> 1023) = 0) then copy_tmp_dead = 1
             end
           end
+          nxt_dst_after = 0
+          if ar >= 1 & (spack <and> 15) = 2 then do
+            r_v = <at..i64>((w + 1) * 8) s_cells
+            if r_v >= 0 & r_v < cur_locals then nxt_dst_after = <packed..int>(r_v) live_reg
+          end
           nxt_i = i
 
           if flw = 3 then ctx_live = 0
@@ -5509,11 +5874,12 @@ service: class
         end
       end
 
-    return opt_post_dce_seams(s_cells, s_iwords, tombstone, next_live, blk_start, blk_end, b_vis, is_link_target, is_ref_taken, is_pinned_val, handler_in_u, st_forwarded, total_changes)
+    if opt_post_dce_seams(s_cells, s_iwords, tombstone, next_live, blk_start, blk_end, b_vis, is_link_target, is_ref_taken, is_pinned_val, pure_comp_mask, handler_in_u, st_forwarded, total_changes) then return 1
+    return xtoy_fused
 
   /** Census surviving definitions and uses after DCE and report whether seam forwarding requests another round. */
   opt_post_dce_seams: method = .int
-    arg expose s_cells = .binary, expose s_iwords = .binary, expose tombstone = .binary, expose next_live = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose is_pinned_val = .binary, expose handler_in_u = .binary, expose st_forwarded = .int, expose total_changes = .int
+    arg expose s_cells = .binary, expose s_iwords = .binary, expose tombstone = .binary, expose next_live = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose is_pinned_val = .binary, expose pure_comp_mask = .binary, expose handler_in_u = .binary, expose st_forwarded = .int, expose total_changes = .int
     read_cnt = .binary; write_cnt = .binary; obs_comp = .binary; non_copy_dirty = .binary; copy_w_cnt = .binary
     def_insns = .binary
     s_insns = .int; num_blocks = .int; cur_locals = .int; first_fold_dst = .int; full_opt = .int
@@ -5524,6 +5890,7 @@ service: class
     seam_fired = .int; w_ord = .int; seam_ok = .int; arm_kill = .int; prior_dirty = .int; pw = .int; pop = .int
     pfbase = .int; par = .int; psem = .int; prmask = .int; pwmask = .int; pmaysig = .int; pspack = .int
     pkmask = .int; p2w = .int; p2op = .int
+    src_dom_id = .int; dst_dom_id = .int; arm_dom_id = .int; p2_dom_id = .int; pop_dom_id = .int; r_arm_src = .int
 
     s_insns = _oc_s_insns
     num_blocks = _oc_num_blocks
@@ -5602,8 +5969,16 @@ service: class
             w_ord = <packed..int>(r_src) write_cnt
             if (<packed..int>(r_src) is_pinned_val) = 0 & (<packed..int>(r_src) is_link_target) = 0 & (<packed..int>(r_src) is_ref_taken) = 0 & (<packed..int>(r_src) read_cnt) = 1 & w_ord >= 2 & w_ord <= 4 then do
               seam_ok = 1; arm_kill = 2047
+              src_dom_id = single_domain_id(<packed..int>(r_src) pure_comp_mask)
+              if src_dom_id <= 0 then seam_ok = 0
               if r_dst >= 0 & r_dst < cur_locals then do
                 if (<packed..int>(r_dst) is_pinned_val) <> 0 | (<packed..int>(r_dst) is_link_target) <> 0 | (<packed..int>(r_dst) is_ref_taken) <> 0 then seam_ok = 0
+                dst_dom_id = single_domain_id(<packed..int>(r_dst) pure_comp_mask)
+                if dst_dom_id <> src_dom_id & dst_dom_id <> 0 then seam_ok = 0
+              end
+              else if (r_dst <shr> 28) = 1 & (r_dst <and> 268435455) < 64 then do
+                dst_dom_id = single_domain_id(<packed..int>(cur_locals + (r_dst <and> 268435455)) pure_comp_mask)
+                if dst_dom_id <> src_dom_id & dst_dom_id <> 0 then seam_ok = 0
               end
               if seam_ok then do
                 do j = 0 to w_ord - 1
@@ -5613,6 +5988,14 @@ service: class
                     pw = <packed..int>(t) s_iwords; pop = <at..u32>(pw * 8) s_cells
                     if \(pop = 1 | pop = 2 | pop = 3 | pop = 5 | pop = 6 | pop = 7 | pop = 8) | (<at..i64>((pw + 1) * 8) s_cells) <> r_src then seam_ok = 0
                     else do
+                      if pop = 5 then do
+                        r_arm_src = <at..i64>((pw + 2) * 8) s_cells
+                        if r_arm_src >= 0 & r_arm_src < cur_locals then arm_dom_id = single_domain_id(<packed..int>(r_arm_src) pure_comp_mask)
+                        else if (r_arm_src <shr> 28) = 1 & (r_arm_src <and> 268435455) < 64 then arm_dom_id = single_domain_id(<packed..int>(cur_locals + (r_arm_src <and> 268435455)) pure_comp_mask)
+                        else arm_dom_id = -1
+                      end
+                      else arm_dom_id = single_domain_id((<packed..int>(pop * 6 + 1) _comp_fx) <and> 1023)
+                      if arm_dom_id <> src_dom_id then seam_ok = 0
                       arm_kill = arm_kill <and> (<packed..int>(pop * 6) _comp_fx)
                       nxt_i = <packed..int>(t + 1) next_live
                       if nxt_i <> i then do
@@ -5683,19 +6066,30 @@ service: class
                   if pwmask = 1 & (pkmask <and> 1) <> 0 & (prmask <and> 1) = 0 & (psem <and> 2174) = 0 & (<packed..int>(pfbase + 1) _opfacts) = 0 & (<packed..int>(pfbase + 8) _opfacts) = 0 & (<packed..int>(pfbase + 11) _opfacts) = 0 then do
                     if (<at..i64>((pw + 1) * 8) s_cells) = r_src then do
                       clobber = 0
+                      if pop = 5 then pop_dom_id = single_domain_id(<packed..int>(r_src) pure_comp_mask)
+                      else pop_dom_id = single_domain_id((<packed..int>(pop * 6 + 1) _comp_fx) <and> 1023)
+                      if pop_dom_id <= 0 then clobber = 1
                       p_kill = <packed..int>(pop * 6) _comp_fx
                       c_kill = <packed..int>(op * 6) _comp_fx
                       if r_dst < 0 | r_dst >= cur_locals then do
                         if op <> 5 | p_kill <> 2047 | pmaysig <> 0 then clobber = 1
+                        else if (r_dst <shr> 28) = 1 & (r_dst <and> 268435455) < 64 then do
+                          dst_dom_id = single_domain_id(<packed..int>(cur_locals + (r_dst <and> 268435455)) pure_comp_mask)
+                          if dst_dom_id <> pop_dom_id & dst_dom_id <> 0 then clobber = 1
+                        end
                       end
-                      else if (<packed..int>(r_dst) is_pinned_val) <> 0 | (<packed..int>(r_dst) is_link_target) <> 0 | (<packed..int>(r_dst) is_ref_taken) <> 0 then clobber = 1
-                      else if op <> 5 then do
-                        if (((<packed..int>(r_dst) obs_comp) <clear> c_kill) <> 0) | (((<packed..int>(r_dst) obs_comp) <clear> p_kill) <> 0) then clobber = 1
-                      end
-                      else if p_kill <> 2047 then do
-                        if (<packed..int>(r_dst) copy_w_cnt) > 1 then prior_dirty = 2047
-                        else prior_dirty = <packed..int>(r_dst) non_copy_dirty
-                        if ((prior_dirty <and> (<packed..int>(r_dst) obs_comp)) <clear> p_kill) <> 0 then clobber = 1
+                      else do
+                        dst_dom_id = single_domain_id(<packed..int>(r_dst) pure_comp_mask)
+                        if dst_dom_id <> pop_dom_id & dst_dom_id <> 0 then clobber = 1
+                        if (<packed..int>(r_dst) is_pinned_val) <> 0 | (<packed..int>(r_dst) is_link_target) <> 0 | (<packed..int>(r_dst) is_ref_taken) <> 0 then clobber = 1
+                        else if op <> 5 then do
+                          if (((<packed..int>(r_dst) obs_comp) <clear> c_kill) <> 0) | (((<packed..int>(r_dst) obs_comp) <clear> p_kill) <> 0) then clobber = 1
+                        end
+                        else if p_kill <> 2047 then do
+                          if (<packed..int>(r_dst) copy_w_cnt) > 1 then prior_dirty = 2047
+                          else prior_dirty = <packed..int>(r_dst) non_copy_dirty
+                          if ((prior_dirty <and> (<packed..int>(r_dst) obs_comp)) <clear> p_kill) <> 0 then clobber = 1
+                        end
                       end
                       if pmaysig <> 0 & clobber = 0 then do
                         if has_local_handler <> 0 & r_dst >= 0 & r_dst < cur_locals then do
@@ -5747,13 +6141,19 @@ service: class
                 end
                 else if op = 5 & nxt2_i >= 0 & (<packed..int>(r_src) read_cnt) = 2 & (<packed..int>(r_src) write_cnt) = 2 then do
                   p2w = <packed..int>(nxt2_i) s_iwords; p2op = <at..u32>(p2w * 8) s_cells
-                  if (p2op = 1 | p2op = 2 | p2op = 3 | p2op = 5 | p2op = 6 | p2op = 7 | p2op = 8) & (<at..i64>((p2w + 1) * 8) s_cells) = r_src & (<at..i64>((pw + 1) * 8) s_cells) = r_src then do
+                  if (p2op = 1 | p2op = 2 | p2op = 3 | p2op = 5 | p2op = 6 | p2op = 7 | p2op = 8) & (<at..i64>((p2w + 1) * 8) s_cells) = r_src & (<at..i64>((pw + 1) * 8) s_cells) = r_src & (<packed..int>(pop) _deriv_mask) = 0 & (<packed..int>(pop) _xtoy_2op) < 0 then do
                     if pwmask = 1 & (prmask <and> 1) <> 0 & (psem <and> 2174) = 0 & (pmaysig = 0 | has_local_handler = 0 | (r_dst >= first_fold_dst & r_dst < cur_locals)) & (<packed..int>(pfbase + 1) _opfacts) = 0 & (<packed..int>(pfbase + 11) _opfacts) = 0 then do
                       clobber = 0
+                      if p2op = 5 then p2_dom_id = single_domain_id(<packed..int>(r_src) pure_comp_mask)
+                      else p2_dom_id = single_domain_id((<packed..int>(p2op * 6 + 1) _comp_fx) <and> 1023)
+                      pop_dom_id = single_domain_id((<packed..int>(pop * 6 + 1) _comp_fx) <and> 1023)
+                      if p2_dom_id <= 0 | pop_dom_id <> p2_dom_id then clobber = 1
                       p_kill = (<packed..int>(p2op * 6) _comp_fx) <and> 1023
                       if r_dst < 0 | r_dst >= cur_locals then clobber = 1
                       else if (<packed..int>(r_dst) is_pinned_val) <> 0 | (<packed..int>(r_dst) is_link_target) <> 0 | (<packed..int>(r_dst) is_ref_taken) <> 0 then clobber = 1
                       else do
+                        dst_dom_id = single_domain_id(<packed..int>(r_dst) pure_comp_mask)
+                        if dst_dom_id <> p2_dom_id & dst_dom_id <> 0 then clobber = 1
                         if (<packed..int>(r_dst) copy_w_cnt) > 1 then prior_dirty = 2047
                         else prior_dirty = <packed..int>(r_dst) non_copy_dirty
                         if ((prior_dirty <and> (<packed..int>(r_dst) obs_comp)) <clear> p_kill) <> 0 then clobber = 1
@@ -5809,16 +6209,18 @@ service: class
     active_end = .int; c_idx = .int; f_u = .int; l_u = .int; c1 = .int; cls = .int
     next_phys = .int; ft = .int; p_slot = .int; out_w_pos = .int; imp_op = .int
     prev_i = .int; saw_ldr = .int; pw = .int; rx_tok = .int; br_lbl = .int
-    pcomp = .int; eflg = .int; fbox = .int; r_dst = .int; r_src = .int; c_cls = .int
+    pcomp = .int; eflg = .int; fbox = .int; dom_id = .int; r_dst = .int; r_src = .int; c_cls = .int
     copy_ok = .int; elided_self = .int; p1 = .int; p2 = .int; nib = .int
     h = .int; ex_i = .int; r_h = .int; u_pos = .int; le_i = .int; le_pos = .int
     link_edge_cnt = .int; chg_lp = .int; iter_lp = .int; c_r = .int; p_r = .int
     s_insns = _oc_s_insns; num_blocks = _oc_num_blocks; orig_locals = _oc_orig_locals; cur_locals = _oc_cur_locals
     observed_size = _oc_observed_size; full_opt = _oc_full_opt; pin_all_locals = _oc_pin_all_locals
     window_base = _oc_window_base; win_pin_hi = _oc_win_pin_hi; words_per_blk = _oc_words_per_blk; hoist_cnt = _oc_hoist_cnt
+    sz_tmp = (cur_locals + 68) * 8
+    assembler bresize pure_comp_mask,sz_tmp
     sz_tmp = (cur_locals + 4) * 8
     assembler bresize is_link_target,sz_tmp; assembler bresize is_ref_holder,sz_tmp
-    assembler bresize link_bkt,sz_tmp; assembler bresize pure_comp_mask,sz_tmp
+    assembler bresize link_bkt,sz_tmp
     assembler bresize has_exp_flag,sz_tmp; assembler bresize has_forge_box,sz_tmp
     assembler bresize written_by_call,sz_tmp; assembler bresize used_in_ret,sz_tmp
 
@@ -6062,6 +6464,8 @@ service: class
         end
       end
 
+      call compute_proc_pure_domains reference s_cells, reference s_iwords, reference tombstone, reference blk_start, reference blk_end, reference b_vis, num_blocks, cur_locals, cur_locals + 64, pure_comp_mask
+
       /* Extend intervals using Pass 2 multi-block blk_in / blk_out ranges in O(B * ceil(R/4)). */
       do b = 0 to num_blocks - 1
         if (<packed..int>(b) b_vis) = 0 then iterate
@@ -6200,7 +6604,8 @@ service: class
         end
       end
 
-      /* Classify into 15 disjoint rxforge SSA storage classes (0..14) & bucket-sort by eff_first_pos! */
+      /* Classify into 22 disjoint single-domain rxforge SSA storage classes (0..21) & bucket-sort by eff_first_pos!
+       * Classes 0 (reference holders) and 21 (multi-facet / polymorphic residual) are never recycled across registers. */
       final_locals = 0
       if full_opt = 0 then final_locals = orig_locals
       do t = cur_locals - 1 to 0 by -1
@@ -6220,6 +6625,7 @@ service: class
           <packed..int>(t) has_forge_box = 1
         end
         pcomp = <packed..int>(t) pure_comp_mask
+        dom_id = single_domain_id(pcomp)
         eflg = <packed..int>(t) has_exp_flag
         fbox = <packed..int>(t) has_forge_box
         if (<packed..int>(t) is_ref_holder) <> 0 then cls = 0
@@ -6228,11 +6634,24 @@ service: class
           if bkt >= 0 & bkt <= 7 then cls = 1 + bkt
           else cls = 9
         end
-        else if pcomp = 1 & eflg = 0 & fbox = 0 then cls = 10
-        else if pcomp = 2 & eflg = 0 & fbox = 0 then cls = 11
-        else if pcomp = 1 & eflg = 0 & fbox <> 0 then cls = 12
-        else if pcomp = 4 & eflg = 0 then cls = 13
-        else cls = 14
+        else if dom_id = 1 then do
+          if eflg = 0 & fbox = 0 then cls = 10
+          else if eflg = 0 then cls = 12
+          else cls = 16
+        end
+        else if dom_id = 2 then do
+          if eflg = 0 & fbox = 0 then cls = 11
+          else if eflg = 0 then cls = 17
+          else cls = 18
+        end
+        else if dom_id = 3 then do
+          if eflg = 0 then cls = 13
+          else cls = 19
+        end
+        else if dom_id = 4 then cls = 14
+        else if dom_id = 5 then cls = 15
+        else if dom_id = 7 then cls = 20
+        else cls = 21
         <packed..int>(t) reg_class = cls
         <packed..int>(t) start_next = <packed..int>(f_u) start_head
         <packed..int>(f_u) start_head = t
@@ -6240,23 +6659,25 @@ service: class
         <packed..int>(l_u) end_head = t
       end
 
-      /* Record O(I) move-biased linear-scan handoffs across dying->born same-class copies. */
+      /* Record O(I) move-biased linear-scan handoffs across dying->born same-class single-domain copies. */
       do i = 0 to s_insns - 1
         if (<packed..int>(i) tombstone) <> 0 then iterate
         pos = <packed..int>(i) insn_emit_pos
         w = <packed..int>(i) s_iwords; op = <at..u32>(w * 8) s_cells
-        if op = 5 | op = 6 | op = 7 | op = 8 then do
+        if op = 5 | op = 6 | op = 7 | op = 8 | op = 340 | op = _op_dcopy then do
           r_dst = <at..i64>((w + 1) * 8) s_cells
           r_src = <at..i64>((w + 2) * 8) s_cells
           if r_dst >= 0 & r_dst < cur_locals & r_src >= 0 & r_src < cur_locals & r_dst <> r_src then do
             if (<packed..int>(r_dst) is_pinned_slot) = 0 & (<packed..int>(r_src) is_pinned_slot) = 0 then do
               c_cls = <packed..int>(r_dst) reg_class
-              if (c_cls >= 10 & c_cls = (<packed..int>(r_src) reg_class)) | (op = 5 & c_cls = 0 & (<packed..int>(r_dst) is_link_target) = 0 & (<packed..int>(r_src) reg_class) = 14 & (<packed..int>(pos) loop_id_at) < 0) then do
+              if c_cls >= 10 & c_cls < 21 & c_cls = (<packed..int>(r_src) reg_class) then do
                 copy_ok = 0
                 if op = 5 then copy_ok = 1
-                else if op = 6 & (c_cls = 10 | c_cls = 12) then copy_ok = 1
-                else if op = 7 & c_cls = 11 then copy_ok = 1
-                else if op = 8 & c_cls = 13 then copy_ok = 1
+                else if op = 6 & (c_cls = 10 | c_cls = 12 | c_cls = 16) then copy_ok = 1
+                else if op = 7 & (c_cls = 11 | c_cls = 17 | c_cls = 18) then copy_ok = 1
+                else if op = 8 & (c_cls = 13 | c_cls = 19) then copy_ok = 1
+                else if op = _op_dcopy & c_cls = 14 then copy_ok = 1
+                else if op = 340 & c_cls = 15 then copy_ok = 1
                 if copy_ok then do
                   if (<packed..int>(r_src) eff_first_pos) >= 0 & (<packed..int>(r_src) eff_first_pos) < pos & (<packed..int>(r_src) eff_last_pos) = pos & (<packed..int>(r_dst) eff_first_pos) = pos then do
                     if (<packed..int>(r_src) hint_claimed_by) < 0 & (<packed..int>(r_dst) move_hint_src) < 0 then do
@@ -6271,9 +6692,9 @@ service: class
         end
       end
 
-      sz_tmp = 16 * 8; assembler bresize free_top,sz_tmp
-      do cls = 0 to 15; <packed..int>(cls) free_top = 0; end
-      sz_tmp = 15 * (cur_locals + 2) * 8; assembler bresize free_stacks,sz_tmp
+      sz_tmp = 24 * 8; assembler bresize free_top,sz_tmp
+      do cls = 0 to 22; <packed..int>(cls) free_top = 0; end
+      sz_tmp = 22 * (cur_locals + 2) * 8; assembler bresize free_stacks,sz_tmp
       next_phys = 0
       if full_opt = 0 then next_phys = orig_locals
 
@@ -6286,7 +6707,7 @@ service: class
           end
           else do
             ft = <packed..int>(cls) free_top
-            c1 = (cls > 0)
+            c1 = (cls > 0 & cls < 21)
             if (<packed..int>(t) hint_claimed_by) >= 0 then do
               if (<packed..int>((<packed..int>(t) hint_claimed_by)) reg_class) = 0 then c1 = 0
             end
@@ -6310,7 +6731,7 @@ service: class
         t = <packed..int>(pos) end_head
         do while t >= 0
           cls = <packed..int>(t) reg_class
-          if cls > 0 & (<packed..int>(t) hint_claimed_by) < 0 then do
+          if cls > 0 & cls < 21 & (<packed..int>(t) hint_claimed_by) < 0 then do
             ft = <packed..int>(cls) free_top
             <packed..int>(cls * cur_locals + ft) free_stacks = <packed..int>(t) phys_reg
             <packed..int>(cls) free_top = ft + 1

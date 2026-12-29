@@ -1229,10 +1229,236 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             rxinteger parsed = 0;
             if (string2integer(&parsed, v1->string_value, v1->string_length) != 0)
                 return RXVM_AUTO_HELPER_DEOPT;
-            /* STOI updates just the integer component, even on a reference. */
-            if (unboxed_r0) st->abi.helper_int_out = (int64_t)parsed;
-            else if (v0) v0->int_value = parsed;
-            else return RXVM_AUTO_HELPER_DEOPT;
+            if (unboxed_r0) {
+                st->abi.helper_int_out = (int64_t)parsed;
+            } else if (v0) {
+                st->abi.global_epoch++;
+                value_zero(v0);
+                v0->int_value = parsed;
+            } else {
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            return 0;
+        }
+        case OP_BTOS_REG_REG: {
+            if (!v0 || (!(hflags & 1u) && !v1)) return RXVM_AUTO_HELPER_DEOPT;
+            rxinteger iv = (hflags & 1u) ? (rxinteger)imm : v1->int_value;
+            st->abi.global_epoch++;
+            value_zero(v0);
+            set_null_string(v0, iv ? "1" : "0");
+            return 0;
+        }
+        case OP_ITOS_REG_REG: {
+            if (!v0 || !st->work_scratch || (!(hflags & 1u) && !v1))
+                return RXVM_AUTO_HELPER_DEOPT;
+            rxinteger iv = (hflags & 1u) ? (rxinteger)imm : v1->int_value;
+            numeric_context nc;
+            auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &nc);
+            st->abi.global_epoch++;
+            value_zero(v0);
+            v0->int_value = iv;
+            int_to_string(&nc, st->work_scratch, v0);
+            v0->int_value = 0;
+            return 0;
+        }
+        case OP_FTOS_REG_REG: {
+            if (!v0 || !st->work_scratch || (!(hflags & 1u) && !v1))
+                return RXVM_AUTO_HELPER_DEOPT;
+            double fv = 0.0;
+            if (hflags & 1u) memcpy(&fv, &imm, sizeof(double));
+            else fv = v1->float_value;
+            numeric_context nc;
+            auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &nc);
+            st->abi.global_epoch++;
+            value_zero(v0);
+            v0->float_value = fv;
+            float_to_string(&nc, st->work_scratch, v0);
+            v0->float_value = 0.0;
+            return 0;
+        }
+        case OP_STOB_REG_REG: {
+            if (!v1) return RXVM_AUTO_HELPER_DEOPT;
+            rxinteger bv = (v1->string_length == 1u && v1->string_value[0] == '1') ? 1 : 0;
+            if (unboxed_r0) {
+                st->abi.helper_int_out = (int64_t)bv;
+            } else if (v0) {
+                st->abi.global_epoch++;
+                value_zero(v0);
+                v0->int_value = bv;
+            } else {
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            return 0;
+        }
+        case OP_STOF_REG_REG: {
+            if (!v1) return RXVM_AUTO_HELPER_DEOPT;
+            double parsed = 0.0;
+            if (string2float(&parsed, v1->string_value, v1->string_length) != 0)
+                return RXVM_AUTO_HELPER_DEOPT;
+            if (unboxed_r0) {
+                int64_t fbits = 0;
+                memcpy(&fbits, &parsed, sizeof(int64_t));
+                st->abi.helper_int_out = fbits;
+            } else if (v0) {
+                st->abi.global_epoch++;
+                value_zero(v0);
+                v0->float_value = parsed;
+            } else {
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            return 0;
+        }
+        case OP_BTOD_REG_REG:
+        case OP_ITOD_REG_REG: {
+            if (!v0 || !st->work_scratch || (!(hflags & 1u) && !v1))
+                return RXVM_AUTO_HELPER_DEOPT;
+            int is_mc = 0;
+            decplugin *dec = auto_sync_decplugin(st, &is_mc);
+            if (!dec) return RXVM_AUTO_HELPER_DEOPT;
+            rxinteger iv = (hflags & 1u) ? (rxinteger)imm : v1->int_value;
+            if (opcode == OP_BTOD_REG_REG) iv = iv ? 1 : 0;
+            st->abi.global_epoch++;
+            value_zero(v0);
+            if (is_mc) rxvm_mc_from_int(dec, v0, iv);
+            else dec->decimalFromInt(dec, v0, iv);
+            return 0;
+        }
+        case OP_FTOD_REG_REG: {
+            if (!v0 || !st->work_scratch || (!(hflags & 1u) && !v1))
+                return RXVM_AUTO_HELPER_DEOPT;
+            int is_mc = 0;
+            decplugin *dec = auto_sync_decplugin(st, &is_mc);
+            if (!dec) return RXVM_AUTO_HELPER_DEOPT;
+            double fv = 0.0;
+            if (hflags & 1u) memcpy(&fv, &imm, sizeof(double));
+            else fv = v1->float_value;
+            if (is_mc) rxvm_mc_from_double(dec, st->work_scratch, fv);
+            else dec->decimalFromDouble(dec, st->work_scratch, fv);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            st->abi.global_epoch++;
+            value_zero(v0);
+            auto_commit_decimal_scratch(v0, st->work_scratch);
+            return 0;
+        }
+        case OP_STOD_REG_REG: {
+            if (!v0 || !v1 || !st->work_scratch) return RXVM_AUTO_HELPER_DEOPT;
+            int is_mc = 0;
+            decplugin *dec = auto_sync_decplugin(st, &is_mc);
+            if (!dec) return RXVM_AUTO_HELPER_DEOPT;
+            null_terminate_string_buffer(v1);
+            if (is_mc) rxvm_mc_from_string(dec, st->work_scratch, v1->string_value);
+            else dec->decimalFromString(dec, st->work_scratch, v1->string_value);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            st->abi.global_epoch++;
+            value_zero(v0);
+            auto_commit_decimal_scratch(v0, st->work_scratch);
+            return 0;
+        }
+        case OP_DTOS_REG_REG: {
+            if (!v0 || !v1 || !st->work_scratch) return RXVM_AUTO_HELPER_DEOPT;
+            int is_mc = 0;
+            decplugin *dec = auto_sync_decplugin(st, &is_mc);
+            if (!dec) return RXVM_AUTO_HELPER_DEOPT;
+            size_t written = 0u;
+            if (is_mc) {
+                size_t sz = rxvm_mc_required_string_size(dec, v1);
+                extend_string_buffer(st->work_scratch, sz);
+                written = rxvm_mc_to_string_len(dec, v1, st->work_scratch->string_value);
+            } else {
+                size_t sz = dec->getRequiredStringSize(dec, v1);
+                extend_string_buffer(st->work_scratch, sz);
+                dec->decimalToString(dec, v1, st->work_scratch->string_value);
+                written = strlen(st->work_scratch->string_value);
+            }
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            st->abi.global_epoch++;
+            value_zero(v0);
+            set_known_utf8_string(v0, st->work_scratch->string_value, written, written);
+            return 0;
+        }
+        case OP_DTOI_REG_REG: {
+            if (!v1) return RXVM_AUTO_HELPER_DEOPT;
+            int is_mc = 0;
+            decplugin *dec = auto_sync_decplugin(st, &is_mc);
+            if (!dec) return RXVM_AUTO_HELPER_DEOPT;
+            rxinteger out_i = 0;
+            if (is_mc) rxvm_mc_to_int(dec, v1, &out_i);
+            else dec->decimalToInt(dec, v1, &out_i);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            if (unboxed_r0) {
+                st->abi.helper_int_out = (int64_t)out_i;
+            } else if (v0) {
+                st->abi.global_epoch++;
+                value_zero(v0);
+                v0->int_value = out_i;
+            } else {
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            return 0;
+        }
+        case OP_DTOB_REG_REG: {
+            if (!v1) return RXVM_AUTO_HELPER_DEOPT;
+            int is_mc = 0;
+            decplugin *dec = auto_sync_decplugin(st, &is_mc);
+            if (!dec) return RXVM_AUTO_HELPER_DEOPT;
+            int z = is_mc ? rxvm_mc_is_zero(dec, v1) : dec->decimalIsZero(dec, v1);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            rxinteger bv = z ? 0 : 1;
+            if (unboxed_r0) {
+                st->abi.helper_int_out = (int64_t)bv;
+            } else if (v0) {
+                st->abi.global_epoch++;
+                value_zero(v0);
+                v0->int_value = bv;
+            } else {
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            return 0;
+        }
+        case OP_DTOF_REG_REG: {
+            if (!v1) return RXVM_AUTO_HELPER_DEOPT;
+            int is_mc = 0;
+            decplugin *dec = auto_sync_decplugin(st, &is_mc);
+            if (!dec) return RXVM_AUTO_HELPER_DEOPT;
+            double out_f = 0.0;
+            if (is_mc) rxvm_mc_to_double(dec, v1, &out_f);
+            else dec->decimalToDouble(dec, v1, &out_f);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            if (unboxed_r0) {
+                int64_t fbits = 0;
+                memcpy(&fbits, &out_f, sizeof(int64_t));
+                st->abi.helper_int_out = fbits;
+            } else if (v0) {
+                st->abi.global_epoch++;
+                value_zero(v0);
+                v0->float_value = out_f;
+            } else {
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
             return 0;
         }
         case OP_STOI_REG: {
@@ -1470,6 +1696,7 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                 opcode == OP_ATTRSETS_REG_INT_REG || opcode == OP_ATTRSETS_REG_REG_REG ||
                 opcode == OP_ATTRSETS_REG_INT_STRING || opcode == OP_ATTRSETS_REG_REG_STRING ||
                 opcode == OP_PARSEPLAN_REG_REG_STRING || opcode == OP_BTOS_REG ||
+                opcode == OP_STOBIN_REG_REG || opcode == OP_BINTOS_REG_REG ||
                 opcode == OP_SAPPEND_REG_REG || opcode == OP_SCONCAT_REG_REG_REG ||
                 opcode == OP_SCONCAT_REG_REG_STRING || opcode == OP_SCONCAT_REG_STRING_REG) {
                 st->abi.global_epoch++;
@@ -2013,6 +2240,8 @@ static int32_t cb_dec_unary(void *raw_rt, uint32_t opcode, void *raw_v0, const c
                 dec->base.signal_string = NULL;
                 return RXVM_AUTO_HELPER_DEOPT;
             }
+            st->abi.global_epoch++;
+            value_zero(v0);
             auto_commit_decimal_scratch(v0, st->work_scratch);
             return 0;
         }
@@ -3423,7 +3652,9 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_reads[r]++; reg_writes[r]++;
                 break;
             }
-            case OP_ICOPY_REG_REG: {
+            case OP_ICOPY_REG_REG:
+            case OP_BTOI_REG_REG:
+            case OP_ITOB_REG_REG: {
                 size_t dst = code[pc + 1].index;
                 size_t src = code[pc + 2].index;
                 MARK_INT_USE(dst);
@@ -3602,8 +3833,57 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_reads[code[pc + 2].index]++;
                 break;
             case OP_ITOF_REG_REG:
+            case OP_BTOF_REG_REG:
                 MARK_FLOAT_USE(code[pc + 1].index);
                 int_used[code[pc + 2].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_FTOI_REG_REG:
+            case OP_FTOB_REG_REG:
+                MARK_INT_USE(code[pc + 1].index);
+                float_used[code[pc + 2].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_BTOS_REG_REG:
+            case OP_ITOS_REG_REG:
+            case OP_BTOD_REG_REG:
+            case OP_ITOD_REG_REG:
+                MARK_BOXED(code[pc + 1].index);
+                int_used[code[pc + 2].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_FTOS_REG_REG:
+            case OP_FTOD_REG_REG:
+                MARK_BOXED(code[pc + 1].index);
+                float_used[code[pc + 2].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_STOI_REG_REG:
+            case OP_STOB_REG_REG:
+            case OP_DTOI_REG_REG:
+            case OP_DTOB_REG_REG:
+                MARK_INT_USE(code[pc + 1].index);
+                MARK_BOXED(code[pc + 2].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_STOF_REG_REG:
+            case OP_DTOF_REG_REG:
+                MARK_FLOAT_USE(code[pc + 1].index);
+                MARK_BOXED(code[pc + 2].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_STOD_REG_REG:
+            case OP_DTOS_REG_REG:
+            case OP_STOBIN_REG_REG:
+            case OP_BINTOS_REG_REG:
+                MARK_BOXED(code[pc + 1].index);
+                MARK_BOXED(code[pc + 2].index);
                 reg_writes[code[pc + 1].index]++;
                 reg_reads[code[pc + 2].index]++;
                 break;
@@ -4360,18 +4640,24 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->flags = (op == OP_ITOF_REG_REG) ? 1u : 0u;
                 break;
             }
-            case OP_BTOF_REG: {
+            case OP_BTOF_REG:
+            case OP_BTOF_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ITOF);
                 ins->r0 = (uint32_t)code[pc + 1].index;
-                ins->r1 = ins->r0;
-                ins->flags = 2u; /* boolean -> 0.0 / 1.0 */
+                ins->r1 = (op == OP_BTOF_REG_REG) ? (uint32_t)code[pc + 2].index : ins->r0;
+                ins->flags = (uint8_t)(2u | ((op == OP_BTOF_REG_REG) ? 1u : 0u));
                 break;
             }
             case OP_FTOI_REG:
-            case OP_FTOB_REG: {
+            case OP_FTOB_REG:
+            case OP_FTOI_REG_REG:
+            case OP_FTOB_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_FTOI);
                 ins->r0 = (uint32_t)code[pc + 1].index;
-                ins->flags = (op == OP_FTOB_REG) ? 1u : 0u;
+                ins->r1 = (op == OP_FTOI_REG_REG || op == OP_FTOB_REG_REG)
+                        ? (uint32_t)code[pc + 2].index : ins->r0;
+                ins->flags = (uint8_t)(((op == OP_FTOB_REG || op == OP_FTOB_REG_REG) ? 1u : 0u) |
+                                       ((op == OP_FTOI_REG_REG || op == OP_FTOB_REG_REG) ? 2u : 0u));
                 break;
             }
             case OP_FADD_REG_REG_REG: case OP_FSUB_REG_REG_REG: case OP_FMULT_REG_REG_REG:
@@ -4468,9 +4754,14 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 break;
             }
             case OP_BTOI_REG:
-            case OP_ITOB_REG: {
+            case OP_ITOB_REG:
+            case OP_BTOI_REG_REG:
+            case OP_ITOB_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_BTOI);
                 ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (op == OP_BTOI_REG_REG || op == OP_ITOB_REG_REG)
+                        ? (uint32_t)code[pc + 2].index : ins->r0;
+                ins->flags = (op == OP_BTOI_REG_REG || op == OP_ITOB_REG_REG) ? 1u : 0u;
                 break;
             }
             case OP_NOT_REG_REG: {
@@ -5318,6 +5609,21 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_STRLOWER_REG_REG:
             case OP_STRUPPER_REG_REG:
             case OP_STOI_REG_REG:
+            case OP_BTOS_REG_REG:
+            case OP_ITOS_REG_REG:
+            case OP_FTOS_REG_REG:
+            case OP_STOB_REG_REG:
+            case OP_STOF_REG_REG:
+            case OP_STOBIN_REG_REG:
+            case OP_BINTOS_REG_REG:
+            case OP_BTOD_REG_REG:
+            case OP_STOD_REG_REG:
+            case OP_DTOS_REG_REG:
+            case OP_DTOI_REG_REG:
+            case OP_DTOB_REG_REG:
+            case OP_ITOD_REG_REG:
+            case OP_FTOD_REG_REG:
+            case OP_DTOF_REG_REG:
             case OP_STOI_REG:
             case OP_ITOS_REG:
             case OP_FTOS_REG:
@@ -5365,13 +5671,23 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->r1 = rslots[1];
                 ins->r2 = rslots[2];
                 ins->r3 = rslots[3];
+                if (ins->r1 != UINT32_MAX &&
+                    AUTO_REG_IS_ANY_UNBOXED(arena->reg_flags[ins->r1]) &&
+                    (op == OP_BTOS_REG_REG || op == OP_ITOS_REG_REG || op == OP_FTOS_REG_REG ||
+                     op == OP_BTOD_REG_REG || op == OP_ITOD_REG_REG || op == OP_FTOD_REG_REG)) {
+                    ins->flags |= 1u; /* pass unboxed r1 (i64 or f64 bits) in imm */
+                }
                 if (ins->r2 != UINT32_MAX && (arena->reg_flags[ins->r2] & RXVM_AUTO_REG_UNBOXED)) {
                     ins->flags |= 2u; /* pass unboxed r2 in imm */
                 }
-                if (ins->r0 != UINT32_MAX && (arena->reg_flags[ins->r0] & RXVM_AUTO_REG_UNBOXED)) {
-                    ins->flags |= 4u; /* store helper int result into unboxed r0 */
+                if (ins->r0 != UINT32_MAX && AUTO_REG_IS_ANY_UNBOXED(arena->reg_flags[ins->r0])) {
+                    ins->flags |= 4u; /* store helper int/f64-bits result into unboxed r0 */
                 }
                 if (op == OP_ITOS_REG || op == OP_FTOS_REG || op == OP_FEXTR_REG_REG_REG ||
+                    op == OP_ITOS_REG_REG || op == OP_FTOS_REG_REG ||
+                    op == OP_BTOD_REG_REG || op == OP_STOD_REG_REG || op == OP_DTOS_REG_REG ||
+                    op == OP_DTOI_REG_REG || op == OP_DTOB_REG_REG || op == OP_ITOD_REG_REG ||
+                    op == OP_FTOD_REG_REG || op == OP_DTOF_REG_REG ||
                     op == OP_SAY_REG || op == OP_SAYX_REG || op == OP_SAY_INT ||
                     op == OP_REQ_REG_REG_REG || op == OP_RNE_REG_REG_REG ||
                     op == OP_RLT_REG_REG_REG || op == OP_RLTE_REG_REG_REG ||
@@ -5838,6 +6154,8 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
                 break;
             }
             case OP_ICOPY_REG_REG:
+            case OP_BTOI_REG_REG:
+            case OP_ITOB_REG_REG:
             case OP_NOT_REG_REG:
             case OP_IADD_REG_REG_INT: case OP_ISUB_REG_REG_INT:
             case OP_IMULT_REG_REG_INT: case OP_IDIV_REG_REG_INT: case OP_IMOD_REG_REG_INT:
@@ -10618,6 +10936,21 @@ static int nano_is_sync_helper_op(uint32_t opcode) {
         case OP_BTOS_REG:
         case OP_FTOS_REG:
         case OP_STOI_REG_REG:
+        case OP_BTOS_REG_REG:
+        case OP_ITOS_REG_REG:
+        case OP_FTOS_REG_REG:
+        case OP_STOB_REG_REG:
+        case OP_STOF_REG_REG:
+        case OP_STOBIN_REG_REG:
+        case OP_BINTOS_REG_REG:
+        case OP_BTOD_REG_REG:
+        case OP_STOD_REG_REG:
+        case OP_DTOS_REG_REG:
+        case OP_DTOI_REG_REG:
+        case OP_DTOB_REG_REG:
+        case OP_ITOD_REG_REG:
+        case OP_FTOD_REG_REG:
+        case OP_DTOF_REG_REG:
         case OP_STOI_REG:
         case OP_STOF_REG:
         case OP_STOB_REG:

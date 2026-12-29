@@ -1080,7 +1080,7 @@ static void rxvm_mark_reference_lifetime_ancestors(stack_frame *frame) {
      * already has its whole parent chain marked for owned-backing retirement.
      * Parent links are fixed for each activation and retirement is LIFO. */
     while (frame && !(frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_CHAIN_COVERED)) {
-        frame->reference_lifetime_flags =
+        frame->reference_lifetime_flags |=
                 RXVM_FRAME_REFERENCE_DIRTY | RXVM_FRAME_REFERENCE_CHAIN_COVERED;
 #ifdef CREXX_VM_PROFILING
         writes++;
@@ -1179,7 +1179,8 @@ static void rxvm_release_frame_reference_lifetimes(stack_frame *frame) {
                                             i + (a0_index < frame->number_locals), walk);
 #endif
 
-    frame->reference_lifetime_flags = 0;
+    frame->reference_lifetime_flags &=
+            ~(unsigned)(RXVM_FRAME_REFERENCE_DIRTY | RXVM_FRAME_REFERENCE_CHAIN_COVERED);
 }
 
 #define RXVM_BIND_MKREF(frame_, destination_, cell_, frame_owner_)             \
@@ -7110,7 +7111,8 @@ static void rxvm_auto_hook_clean_warm_frame(stack_frame *frame) {
             finalize_retired_native_payloads(frame->baselocals[i]);
         }
     }
-    frame->reference_lifetime_flags = 0;
+    frame->reference_lifetime_flags &=
+            ~(unsigned)(RXVM_FRAME_REFERENCE_DIRTY | RXVM_FRAME_REFERENCE_CHAIN_COVERED);
 }
 
 static void rxvm_auto_hook_mark_ref_ancestors(stack_frame *frame) {
@@ -7271,6 +7273,13 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         case OP_SCONCAT_REG_STRING_REG: rxvm_handler_SCONCAT_REG_STRING_REG(&hs); break;
         case OP_BTOS_REG: rxvm_handler_BTOS_REG(&hs); break;
         case OP_STOB_REG: rxvm_handler_STOB_REG(&hs); break;
+        case OP_BTOS_REG_REG: rxvm_handler_BTOS_REG_REG(&hs); break;
+        case OP_ITOS_REG_REG: rxvm_handler_ITOS_REG_REG(&hs); break;
+        case OP_FTOS_REG_REG: rxvm_handler_FTOS_REG_REG(&hs); break;
+        case OP_STOB_REG_REG: rxvm_handler_STOB_REG_REG(&hs); break;
+        case OP_STOF_REG_REG: rxvm_handler_STOF_REG_REG(&hs); break;
+        case OP_STOBIN_REG_REG: rxvm_handler_STOBIN_REG_REG(&hs); break;
+        case OP_BINTOS_REG_REG: rxvm_handler_BINTOS_REG_REG(&hs); break;
         case OP_STRLOWER_REG_REG: rxvm_handler_STRLOWER_REG_REG(&hs); break;
         case OP_STRUPPER_REG_REG: rxvm_handler_STRUPPER_REG_REG(&hs); break;
         case OP_BRESIZE_REG_REG: rxvm_handler_BRESIZE_REG_REG(&hs); break;
@@ -7325,6 +7334,14 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         case OP_DMOD_REG_REG_REG: rxvm_handler_DMOD_REG_REG_REG(&hs); break;
         case OP_DMOD_REG_REG_DECIMAL: rxvm_handler_DMOD_REG_REG_DECIMAL(&hs); break;
         case OP_DMOD_REG_DECIMAL_REG: rxvm_handler_DMOD_REG_DECIMAL_REG(&hs); break;
+        case OP_BTOD_REG_REG: rxvm_handler_BTOD_REG_REG(&hs); break;
+        case OP_STOD_REG_REG: rxvm_handler_STOD_REG_REG(&hs); break;
+        case OP_DTOS_REG_REG: rxvm_handler_DTOS_REG_REG(&hs); break;
+        case OP_DTOI_REG_REG: rxvm_handler_DTOI_REG_REG(&hs); break;
+        case OP_DTOB_REG_REG: rxvm_handler_DTOB_REG_REG(&hs); break;
+        case OP_ITOD_REG_REG: rxvm_handler_ITOD_REG_REG(&hs); break;
+        case OP_FTOD_REG_REG: rxvm_handler_FTOD_REG_REG(&hs); break;
+        case OP_DTOF_REG_REG: rxvm_handler_DTOF_REG_REG(&hs); break;
         default:
             if (dummy_frame.decimal) dummy_frame.decimal->num_context = saved_dec_ctx;
             return -1;

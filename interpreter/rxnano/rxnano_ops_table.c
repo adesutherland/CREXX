@@ -247,8 +247,8 @@ const rxnano_op_desc rxnano_op_table[RXNANO_MAX_OPCODES] = {
     [OP_NUMSCI_INT_INT_INT]     = D3(SEM_NUMCTX_SET, 5, OPK_I, OPK_I, OPK_I),
     [OP_NUMENG_INT_INT_INT]     = D3(SEM_NUMCTX_SET, 6, OPK_I, OPK_I, OPK_I),
     [OP_REFSAME_REG_REG_REG]    = D3(SEM_REF, 4, OPK_R, OPK_R, OPK_R),
-    [OP_ITOF_REG_REG]           = D2(SEM_CONV_2OP, 0, OPK_R, OPK_R),
-    [OP_STOI_REG_REG]           = D2(SEM_CONV_2OP, 1, OPK_R, OPK_R),
+    [OP_ITOF_REG_REG]           = D2(SEM_CONV_2OP, CV_ITOF, OPK_R, OPK_R),
+    [OP_STOI_REG_REG]           = D2(SEM_CONV_2OP, CV_STOI, OPK_R, OPK_R),
 
     /* 198..235: Float ALU & Comparisons */
     [OP_FADD_REG_REG_REG]       = D3(SEM_FALU, SUB_ALU_ADD,  OPK_R, OPK_R, OPK_R),
@@ -512,8 +512,20 @@ const rxnano_op_desc rxnano_op_table[RXNANO_MAX_OPCODES] = {
     [OP_FIBERFORK_REG_REG_PROC_REG]= D4(SEM_FIBER, 1, OPK_R, OPK_R, OPK_P, OPK_R),
     [OP_FIBERPARK_REG_REG_REG]     = D3(SEM_FIBER, 2, OPK_R, OPK_R, OPK_R),
     [OP_FIBERYIELD_REG_REG]        = D2(SEM_FIBER, 3, OPK_R, OPK_R),
+    [OP_BTOI_REG_REG]              = D2(SEM_CONV_2OP, CV_BTOI, OPK_R, OPK_R),
+    [OP_BTOF_REG_REG]              = D2(SEM_CONV_2OP, CV_BTOF, OPK_R, OPK_R),
+    [OP_BTOS_REG_REG]              = D2(SEM_CONV_2OP, CV_BTOS, OPK_R, OPK_R),
+    [OP_ITOS_REG_REG]              = D2(SEM_CONV_2OP, CV_ITOS, OPK_R, OPK_R),
+    [OP_FTOS_REG_REG]              = D2(SEM_CONV_2OP, CV_FTOS, OPK_R, OPK_R),
+    [OP_FTOI_REG_REG]              = D2(SEM_CONV_2OP, CV_FTOI, OPK_R, OPK_R),
+    [OP_FTOB_REG_REG]              = D2(SEM_CONV_2OP, CV_FTOB, OPK_R, OPK_R),
+    [OP_ITOB_REG_REG]              = D2(SEM_CONV_2OP, CV_ITOB, OPK_R, OPK_R),
+    [OP_STOB_REG_REG]              = D2(SEM_CONV_2OP, CV_STOB, OPK_R, OPK_R),
+    [OP_STOF_REG_REG]              = D2(SEM_CONV_2OP, CV_STOF, OPK_R, OPK_R),
+    [OP_STOBIN_REG_REG]            = D2(SEM_CONV_2OP, CV_STOBIN, OPK_R, OPK_R),
+    [OP_BINTOS_REG_REG]            = D2(SEM_CONV_2OP, CV_BINTOS, OPK_R, OPK_R),
 
-    /* 447..495: CAP_DECIMAL */
+    /* 459..515: CAP_DECIMAL */
     [OP_LOAD_REG_DECIMAL]          = D2(SEM_LOAD, 3, OPK_R, OPK_D),
     [OP_DCOPY_REG_REG]             = D2(SEM_FACET_COPY, 3, OPK_R, OPK_R),
     [OP_BTOD_REG]                  = D1(SEM_CONV_INPLACE, CV_BTOD, OPK_R),
@@ -563,8 +575,16 @@ const rxnano_op_desc rxnano_op_table[RXNANO_MAX_OPCODES] = {
     [OP_DPOW_REG_REG_DECIMAL]      = D3(SEM_DALU, SUB_ALU_POW,  OPK_R, OPK_R, OPK_D),
     [OP_DPOW_REG_DECIMAL_REG]      = D3(SEM_DALU, SUB_ALU_POW,  OPK_R, OPK_D, OPK_R),
     [OP_DEXTR_REG_REG_REG]         = D3(SEM_DEXTR, 0, OPK_R, OPK_R, OPK_R),
+    [OP_BTOD_REG_REG]              = D2(SEM_CONV_2OP, CV_BTOD, OPK_R, OPK_R),
+    [OP_STOD_REG_REG]              = D2(SEM_CONV_2OP, CV_STOD, OPK_R, OPK_R),
+    [OP_DTOS_REG_REG]              = D2(SEM_CONV_2OP, CV_DTOS, OPK_R, OPK_R),
+    [OP_DTOI_REG_REG]              = D2(SEM_CONV_2OP, CV_DTOI, OPK_R, OPK_R),
+    [OP_DTOB_REG_REG]              = D2(SEM_CONV_2OP, CV_DTOB, OPK_R, OPK_R),
+    [OP_ITOD_REG_REG]              = D2(SEM_CONV_2OP, CV_ITOD, OPK_R, OPK_R),
+    [OP_FTOD_REG_REG]              = D2(SEM_CONV_2OP, CV_FTOD, OPK_R, OPK_R),
+    [OP_DTOF_REG_REG]              = D2(SEM_CONV_2OP, CV_DTOF, OPK_R, OPK_R),
 
-    /* 496..506: CAP_FS_IO */
+    /* 516..526: CAP_FS_IO */
     [OP_FOPEN_REG_REG_REG]         = D3(SEM_FS_IO, 0,  OPK_R, OPK_R, OPK_R),
     [OP_FCLOSE_REG_REG]            = D2(SEM_FS_IO, 1,  OPK_R, OPK_R),
     [OP_FFLUSH_REG_REG]            = D2(SEM_FS_IO, 2,  OPK_R, OPK_R),

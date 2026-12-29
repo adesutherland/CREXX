@@ -129,13 +129,15 @@ Load a literal value into a register or rebind one register slot to another.
 | `0x0003` | `load rDestination,"string"` | Set string payload from constant (`RXOP_CAP_CORE`). |
 | `0x0004` | `load rDestination,rSource` | Rebind destination slot to source value (`RXOP_CAP_CORE`). |
 | `0x008b` | `load rDestination,binary` | Replace binary payload with literal bytes (`RXOP_CAP_CORE`). |
-| `0x01af` | `load rDestination,decimal` | Parse decimal constant through the decimal provider (`RXOP_CAP_DECIMAL`). |
+| `0x01cb` | `load rDestination,decimal` | Whole-register load of decimal constant through the decimal provider (`RXOP_CAP_DECIMAL`). |
 
 ### Operands And Semantics
 
-Integer and float forms write only that scalar payload. String and binary forms
-replace their payload. The decimal form (`RXOP_CAP_DECIMAL`) replaces the
-decimal payload using the current numeric context. The register-to-register form
+Literal `load` forms (`integer`, `float`, `"string"`, `binary`, and `decimal`)
+perform whole-register replacement: stale payloads in other value domains,
+attributes, and public/readable status flags on `rDestination` are cleared,
+leaving only the loaded domain populated (`RXOP_COMPONENT_ALL` cleared; decimal
+literals round to the current numeric context). The register-to-register form
 changes the frame's register-pointer table persistently: later reads and writes
 through `rDestination` access the same complete value as `rSource` until another
 binding operation changes it (`copy` creates an independent value instead).

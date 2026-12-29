@@ -585,8 +585,19 @@ static unsigned char forge_unboxed_mask(const char *name, const char *sig_s) {
         return 15u;
     if (!strcmp(name, "load") && (!strcmp(sig_s, "RI") || !strcmp(sig_s, "RF")))
         return 15u;
-    if (!strcmp(name, "itof") && !strcmp(sig_s, "RR"))
-        return 15u;
+    if (!strcmp(sig_s, "RR")) {
+        if (!strcmp(name, "itof") || !strcmp(name, "btof") ||
+            !strcmp(name, "ftoi") || !strcmp(name, "ftob"))
+            return 15u;
+        if (!strcmp(name, "itos") || !strcmp(name, "ftos") ||
+            !strcmp(name, "btos") || !strcmp(name, "itod") ||
+            !strcmp(name, "ftod") || !strcmp(name, "btod"))
+            return 2u;
+        if (!strcmp(name, "stoi") || !strcmp(name, "stof") ||
+            !strcmp(name, "stob") || !strcmp(name, "dtoi") ||
+            !strcmp(name, "dtof") || !strcmp(name, "dtob"))
+            return 1u;
+    }
     if (!strcmp(name, "iadd") || !strcmp(name, "isub") || !strcmp(name, "imult") ||
         !strcmp(name, "iaddw") || !strcmp(name, "isubw") || !strcmp(name, "imulw") ||
         !strcmp(name, "idiv") || !strcmp(name, "imod") || !strcmp(name, "inc") ||
@@ -824,7 +835,9 @@ static int hex_opfacts_blob(FILE *out, const Lookup *lookup, size_t lookup_count
 
         if (ar > 0u && (sem_v & 2102) == 0 && (rmask & 1) == 0) {
             if ((kmask & 1) != 0) {
-                if (op == 9 || op == 5 || op == 295) kill_m = 2047;
+                if (op == 9 || op == 5 || op == 295 ||
+                    rxop_component_clears(op, 0u) == RXOP_COMPONENT_ALL)
+                    kill_m = 2047;
                 else if (wcomp1 == 0 && !rxop_component_write_is_known(op, 0u)) kill_m = 1023;
                 else kill_m = (wcomp1 | (int64_t)rxop_component_clears(op, 0u)) & 1023;
             } else if ((wmask & 1) != 0 && wcomp1 != 0) {
