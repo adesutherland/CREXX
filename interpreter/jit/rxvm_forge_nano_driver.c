@@ -207,11 +207,17 @@ int rxvm_jit_auto_nano_compile_unit(struct rxvm_context *ctx,
                 pm->start_word_pc <= xctx.mod_wlen[pm->mod_idx]) {
                 uint32_t exp_hw = xctx.mod_w2h[pm->mod_idx][pm->start_word_pc];
                 const rxnano_module *nm = scratch_vm->modules[pm->mod_idx];
-                uint16_t j;
+                /* The XIP table has a 32-bit count. Only the selected entry
+                 * must fit the 16-bit procedure field in a bytecode handle. */
+                uint32_t j;
                 for (j = 0u; j < nm->num_procs; j++) {
                     if (!(nm->procs[j].flags & NANO_PROC_FLG_IMPORTED) &&
                         nm->procs[j].code_hw_off == exp_hw) {
-                        pm->mod_proc_idx = j;
+                        if (j > UINT16_MAX) {
+                            fprintf(stderr, "ERROR: Nano-Forge fallback procedure index exceeds 16 bits\n");
+                            goto cleanup;
+                        }
+                        pm->mod_proc_idx = (uint16_t)j;
                         break;
                     }
                 }

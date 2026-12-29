@@ -1314,7 +1314,7 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
                 context->worker.memory_worker,
                                                  location);
         if (!loc_copy) RX_PANIC_OOM("copy rxvm module location",
-                                    strlen(location) + 1u, location);
+                                    strlen(location) + 1u, NULL);
         char *token = strtok(loc_copy, ";");
         while (token) {
             if (context->debug_mode >= 2) fprintf(stderr, "DEBUG_EXIT: Checking for module %s in location %s\n", file_name, token);
@@ -1395,7 +1395,7 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
             char *loc_copy = rxvm_load_memory_strdup(
                     context->worker.memory_worker, location);
             if (!loc_copy) RX_PANIC_OOM("copy rxvm plugin location",
-                                        strlen(location) + 1u, location);
+                                        strlen(location) + 1u, NULL);
             char *token = strtok(loc_copy, ";");
             while (token) {
                 if (context->debug_mode >= 2) fprintf(stderr, "DEBUG_EXIT: Checking for plugin %s in location %s\n", file_name, token);
@@ -1463,7 +1463,7 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
             char *full_file_name = rxvm_load_memory_alloc(
                     context->worker.memory_worker, full_file_name_size);
             if (!full_file_name) RX_PANIC_OOM("build rxpa plugin filename",
-                                               full_file_name_size, file_name);
+                                               full_file_name_size, NULL);
             if (has_ext) strcpy(full_file_name, file_name);
             else snprintf(full_file_name, full_file_name_size, "%s.rxplugin", file_name);
 

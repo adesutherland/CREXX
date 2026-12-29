@@ -689,7 +689,7 @@ int fileexists(char *name, char *type, char *dir) {
         /* Single attempt with current directory */
         len = strlen(name) + strlen(type) + 2;
         file_name = malloc(len);
-        if (!file_name) RX_PANIC_OOM("malloc file existence path", len, name);
+        if (!file_name) RX_PANIC_OOM("malloc file existence path", len, NULL);
         if (type[0] == 0 || has_extension(name, type)) snprintf(file_name, len, "%s", name);
         else snprintf(file_name, len, "%s.%s", name, type);
 #if (defined(__linux__) || defined(__APPLE__)) && !defined(CREXX_MAINFRAME_ELF)
@@ -707,7 +707,7 @@ int fileexists(char *name, char *type, char *dir) {
 
     /* Multiple directories support */
     dir_copy = platform_copy_string(dir);
-    if (!dir_copy) RX_PANIC_OOM("strdup file existence directory list", strlen(dir) + 1, dir);
+    if (!dir_copy) RX_PANIC_OOM("strdup file existence directory list", strlen(dir) + 1, NULL);
     token = dir_copy;
     while (token) {
         next_token = strchr(token, ';');
@@ -716,7 +716,7 @@ int fileexists(char *name, char *type, char *dir) {
         if (*token) {
             len = strlen(name) + strlen(type) + strlen(token) + 3;
             file_name = malloc(len);
-            if (!file_name) RX_PANIC_OOM("malloc file existence path", len, name);
+            if (!file_name) RX_PANIC_OOM("malloc file existence path", len, NULL);
             if (type[0] == 0 || has_extension(name, type)) snprintf(file_name, len, "%s/%s", token, name);
             else snprintf(file_name, len, "%s/%s.%s", token, name, type);
 #if (defined(__linux__) || defined(__APPLE__)) && !defined(CREXX_MAINFRAME_ELF)
@@ -864,7 +864,7 @@ static FILE *openfile_at(const char *name, const char *type, const char *directo
     size_t size = strlen(directory) + strlen(name) + strlen(type) + 3;
     char *path = malloc(size);
     FILE *stream;
-    if (!path) RX_PANIC_OOM("malloc openfile path", size, name);
+    if (!path) RX_PANIC_OOM("malloc openfile path", size, NULL);
     snprintf(path, size, "%s%s%s%s%s", directory, *directory ? "/" : "",
              name, add_type ? "." : "", add_type ? type : "");
 #if defined(CREXX_MAINFRAME_ELF)
@@ -895,7 +895,7 @@ static FILE *openfile_impl(const char *name, const char *type, const char *dir,
     if (!dir || !*dir || strchr(name, '/') || strchr(name, '\\'))
         return openfile_at(name, type, "", mode, output);
     dirs = platform_copy_string(dir);
-    if (!dirs) RX_PANIC_OOM("strdup openfile directory list", strlen(dir) + 1, dir);
+    if (!dirs) RX_PANIC_OOM("strdup openfile directory list", strlen(dir) + 1, NULL);
     for (entry = dirs; entry && !stream; entry = next) {
         next = strchr(entry, ';');
         if (next) *next++ = 0;
@@ -1267,13 +1267,13 @@ char *file_dir(const char *path)
         {
             if (i == 1) {
                 result = malloc(2);
-                if (!result) RX_PANIC_OOM("malloc file directory", 2, path);
+                if (!result) RX_PANIC_OOM("malloc file directory", 2, NULL);
                 result[0] = path[0];
                 result[1] = 0;
                 return result;
             }
             result = malloc(i);
-            if (!result) RX_PANIC_OOM("malloc file directory", i, path);
+            if (!result) RX_PANIC_OOM("malloc file directory", i, NULL);
             result[i-1] = 0;
             memcpy(result, path, i-1);
             return result;

@@ -83,7 +83,8 @@
 /*
  * Standard allocation failure diagnostics. Use RX_REPORT_OOM when the caller
  * can return an error, and RX_PANIC_OOM when the current code path already
- * treats allocation failure as unrecoverable.
+ * treats allocation failure as unrecoverable. Detail is optional and goes
+ * straight to stderr. Pass NULL for environment-derived paths and arguments.
  */
 void rx_report_out_of_memory(const char *operation, size_t requested_bytes,
                              const char *detail, const char *source_file,
