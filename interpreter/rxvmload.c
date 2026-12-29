@@ -834,7 +834,7 @@ static void add_module_runtime_procedure_offset(module *mod, proc_runtime_lookup
         if (!new_lookup) {
             RX_PANIC_OOM("realloc rxvm procedure runtime lookup",
                          sizeof(proc_runtime_lookup_entry) * new_capacity,
-                         mod->name);
+                         mod->native ? NULL : mod->name);
         }
         *lookup = new_lookup;
         *capacity = new_capacity;
@@ -917,7 +917,7 @@ static void build_module_runtime_procedures(module *mod) {
         if (!mod->procedures) {
             RX_PANIC_OOM("calloc rxvm procedure runtime table",
                          mod->procedure_count * sizeof(proc_runtime),
-                         mod->name);
+                         mod->native ? NULL : mod->name);
         }
     }
 
@@ -976,7 +976,7 @@ static void build_module_dynamic_site_caches(module *mod) {
     if (cache_count > UINT32_MAX ||
         mod->segment.inst_size > SIZE_MAX / sizeof(*mod->dynamic_site_cache_slots) ||
         cache_count > SIZE_MAX / sizeof(*mod->dynamic_site_caches)) {
-        RX_PANIC_OOM("size rxvm dynamic-site caches", (size_t)-1, mod->name);
+        RX_PANIC_OOM("size rxvm dynamic-site caches", (size_t)-1, mod->native ? NULL : mod->name);
     }
     mod->dynamic_site_cache_slots = (uint32_t *)rxvm_memory_alloc_bytes(
         mod->memory_worker,
@@ -988,7 +988,7 @@ static void build_module_dynamic_site_caches(module *mod) {
         RX_PANIC_OOM("allocate rxvm dynamic-site caches",
                      mod->segment.inst_size * sizeof(*mod->dynamic_site_cache_slots) +
                          cache_count * sizeof(*mod->dynamic_site_caches),
-                     mod->name);
+                     mod->native ? NULL : mod->name);
     }
     memset(mod->dynamic_site_cache_slots,
            0xff,
@@ -1183,6 +1183,7 @@ size_t rxvm_materialize_module_overlay(
         module_file *file_module_section) {
     size_t n = context->num_modules;
     void *new_buffer;
+    const char *detail = file_module_section->native ? NULL : file_module_section->name;
 
     DEBUG("Loading Module %s\n", file_module_section->name);
 
@@ -1195,8 +1196,7 @@ size_t rxvm_materialize_module_overlay(
                 sizeof(module*) * context->module_buffer_size);
         if (!new_buffer) {
             RX_PANIC_OOM("realloc rxvm module table",
-                         sizeof(module*) * context->module_buffer_size,
-                         file_module_section->name);
+                         sizeof(module*) * context->module_buffer_size, detail);
         }
         context->modules = new_buffer;
     }
@@ -1204,7 +1204,7 @@ size_t rxvm_materialize_module_overlay(
             context->worker.memory_worker,
                                                   sizeof(module));
     if (!context->modules[n]) {
-        RX_PANIC_OOM("malloc rxvm module", sizeof(module), file_module_section->name);
+        RX_PANIC_OOM("malloc rxvm module", sizeof(module), detail);
     }
     context->modules[n]->memory_worker = context->worker.memory_worker;
     context->modules[n]->segment.globals = file_module_section->header.globals;
@@ -1225,7 +1225,7 @@ size_t rxvm_materialize_module_overlay(
     if (!context->modules[n]->globals && context->modules[n]->segment.globals) {
         RX_PANIC_OOM("calloc rxvm module globals",
                      (size_t)context->modules[n]->segment.globals * sizeof(value*),
-                     file_module_section->name);
+                     detail);
     }
     context->modules[n]->globals_dont_free = rxvm_memory_calloc_bytes(
             context->worker.memory_worker,
@@ -1234,7 +1234,7 @@ size_t rxvm_materialize_module_overlay(
     if (!context->modules[n]->globals_dont_free && context->modules[n]->segment.globals) {
         RX_PANIC_OOM("calloc rxvm module globals ownership map",
                      (size_t)context->modules[n]->segment.globals * sizeof(char),
-                     file_module_section->name);
+                     detail);
     }
     context->modules[n]->unresolved_symbols = 0;
     context->modules[n]->duplicated_symbols = 0;
@@ -1475,6 +1475,8 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
             current_rxpa_context->plugin_being_loaded->header.name_size = strlen(full_file_name) + 1;
             current_rxpa_context->plugin_being_loaded->name = malloc(
                     current_rxpa_context->plugin_being_loaded->header.name_size);
+            /* Native module names carry resolved paths. Unlike bytecode
+             * module names, they must stay out of allocation diagnostics. */
             strcpy(current_rxpa_context->plugin_being_loaded->name, full_file_name);
             current_rxpa_context->plugin_being_loaded->fromfile = 0;
             current_rxpa_context->plugin_being_loaded->native = 1;
@@ -1533,7 +1535,7 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
                                     sizeof(*reference));
                     if (!reference) RX_PANIC_OOM(
                             "allocate rxpa library reference",
-                            sizeof(*reference), file_name);
+                            sizeof(*reference), expected_provider_id);
                     reference->plugin = loaded_plugin;
                     reference->next = context->rxpa_libraries;
                     context->rxpa_libraries = reference;
@@ -2276,24 +2278,24 @@ static void remember_autoload_artifact(rxvm_context *context,
         items = (char **)realloc(context->autoloaded_artifacts,
                                 capacity * sizeof(*items));
         if (!items) RX_PANIC_OOM("grow RXBIN autoload set",
-                                 capacity * sizeof(*items), artifact);
+                                 capacity * sizeof(*items), NULL);
         context->autoloaded_artifacts = items;
         begins = (size_t *)realloc(context->autoloaded_mod_begin,
                                    capacity * sizeof(*begins));
         if (!begins) RX_PANIC_OOM("grow RXBIN autoload begin set",
-                                  capacity * sizeof(*begins), artifact);
+                                  capacity * sizeof(*begins), NULL);
         context->autoloaded_mod_begin = begins;
         ends = (size_t *)realloc(context->autoloaded_mod_end,
                                  capacity * sizeof(*ends));
         if (!ends) RX_PANIC_OOM("grow RXBIN autoload end set",
-                                capacity * sizeof(*ends), artifact);
+                                capacity * sizeof(*ends), NULL);
         context->autoloaded_mod_end = ends;
         context->autoloaded_artifact_capacity = capacity;
     }
     copy_size = strlen(artifact) + 1u;
     copy = malloc(copy_size);
     if (!copy) RX_PANIC_OOM("copy RXBIN autoload stem",
-                            copy_size, artifact);
+                            copy_size, NULL);
     memcpy(copy, artifact, copy_size);
     context->autoloaded_mod_begin[context->autoloaded_artifact_count] = mod_begin;
     context->autoloaded_mod_end[context->autoloaded_artifact_count] = mod_end;
@@ -2558,7 +2560,7 @@ static size_t reserve_in_const_pool(rxpa_context *context, size_t size, enum con
         if (!context->plugin_being_loaded->constant) {
             RX_PANIC_OOM("malloc rxpa plugin constant pool",
                          context->const_buffer_size,
-                         context->plugin_being_loaded->name);
+                         NULL);
         }
         context->plugin_being_loaded->header.constant_size = 0;
     }
@@ -2570,7 +2572,7 @@ static size_t reserve_in_const_pool(rxpa_context *context, size_t size, enum con
         if (!new_buffer) {
             RX_PANIC_OOM("realloc rxpa plugin constant pool",
                          new_size,
-                         context->plugin_being_loaded->name);
+                         NULL);
         }
         context->plugin_being_loaded->constant = new_buffer;
         memset(rxpa_constant_pool_at(context, context->const_buffer_size),
@@ -2752,7 +2754,7 @@ static void append_rxpa_proc_policy(rxpa_context *context,
                 new_capacity * sizeof(*policies));
         if (!policies) RX_PANIC_OOM("grow rxpa procedure policy table",
                                     new_capacity * sizeof(*policies),
-                                    context->plugin_being_loaded->name);
+                                    NULL);
         context->proc_policies = policies;
         context->proc_policy_capacity = new_capacity;
     }

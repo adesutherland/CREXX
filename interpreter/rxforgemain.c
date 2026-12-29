@@ -181,7 +181,7 @@ static char *resolve_rxbin_input_path(const char *raw, const char *location) {
     if (!has_any_extension(raw)) {
         size_t n = strlen(raw);
         cand = (char *)malloc(n + 7u);
-        if (!cand) RX_PANIC_OOM("rxforge rxbin path", n + 7u, raw);
+        if (!cand) RX_PANIC_OOM("rxforge rxbin path", n + 7u, NULL);
         memcpy(cand, raw, n);
         memcpy(cand + n, ".rxbin", 7u);
         if (path_is_file(cand)) return cand;
@@ -227,7 +227,7 @@ static char *extract_stem(const char *path) {
     const char *dot = strrchr(base, '.');
     size_t len = dot ? (size_t)(dot - base) : strlen(base);
     char *out = (char *)malloc(len + 1u);
-    if (!out) RX_PANIC_OOM("rxforge stem", len + 1u, path);
+    if (!out) RX_PANIC_OOM("rxforge stem", len + 1u, NULL);
     if (len) memcpy(out, base, len);
     out[len] = '\0';
     return out;
@@ -237,7 +237,7 @@ static char *sanitize_ident(const char *s) {
     size_t n = s ? strlen(s) : 0u;
     size_t i;
     char *out = (char *)malloc(n + 2u);
-    if (!out) RX_PANIC_OOM("rxforge sanitize_ident", n + 2u, s);
+    if (!out) RX_PANIC_OOM("rxforge sanitize_ident", n + 2u, NULL);
     if (n == 0u) {
         strcpy(out, "pkg");
         return out;
@@ -879,7 +879,7 @@ static char *make_temp_obj_path(const char *base_path, size_t idx, uint32_t targ
 #endif
     size_t n = strlen(base_path) + 64u;
     char *buf = (char *)malloc(n);
-    if (!buf) RX_PANIC_OOM("rxforge temp obj path", n, base_path);
+    if (!buf) RX_PANIC_OOM("rxforge temp obj path", n, NULL);
     snprintf(buf, n, "%s.rxforge_%lu_%zu%s", base_path, pid_num, idx, ext);
     return buf;
 }
@@ -985,7 +985,7 @@ static int emit_library_archive(const str_list *raw_inputs,
 #endif
         size_t dn = strlen(output_archive) + 64u;
         tmp_dir = (char *)malloc(dn);
-        if (!tmp_dir) RX_PANIC_OOM("rxforge archive tmp_dir", dn, output_archive);
+        if (!tmp_dir) RX_PANIC_OOM("rxforge archive tmp_dir", dn, NULL);
         snprintf(tmp_dir, dn, "%s.rxforge_%lu.d", output_archive, pid_num);
 #ifdef _WIN32
         (void)CreateDirectoryA(tmp_dir, NULL);
@@ -1078,7 +1078,7 @@ static int emit_library_archive(const str_list *raw_inputs,
 
         overrides = (uint32_t *)malloc((context.num_modules ? context.num_modules : 1u) *
                                        sizeof(uint32_t));
-        if (!overrides) RX_PANIC_OOM("rxforge overrides", context.num_modules * 4u, resolved);
+        if (!overrides) RX_PANIC_OOM("rxforge overrides", context.num_modules * 4u, NULL);
         {
             size_t mj, ai;
             for (mj = 0u; mj < context.num_modules; ++mj) overrides[mj] = UINT32_MAX;
@@ -1209,7 +1209,7 @@ static int forge_nano_unit_main(const str_list *raw_inputs,
             unsigned char *nb_; \
             while (nc_ < app_rxbin_len + (len_)) nc_ *= 2u; \
             nb_ = (unsigned char *)realloc(app_rxbin_buf, nc_); \
-            if (!nb_) RX_PANIC_OOM("rxforge nano rxbin buf", nc_, output_path); \
+            if (!nb_) RX_PANIC_OOM("rxforge nano rxbin buf", nc_, NULL); \
             app_rxbin_buf = nb_; \
             app_rxbin_cap = nc_; \
         } \
@@ -1293,7 +1293,7 @@ static int forge_nano_unit_main(const str_list *raw_inputs,
             char *tmp_stem = (char *)malloc(tn);
             char *tmp_rxbin = (char *)malloc(tn + 8u);
             str_list lcmd = {0};
-            if (!tmp_stem || !tmp_rxbin) RX_PANIC_OOM("rxforge nano rxlink tmp", tn, output_path);
+        if (!tmp_stem || !tmp_rxbin) RX_PANIC_OOM("rxforge nano rxlink tmp", tn, NULL);
             snprintf(tmp_stem, tn, "%s.rxforge_gc_%lu", output_path, pid_num);
             snprintf(tmp_rxbin, tn + 8u, "%s.rxbin", tmp_stem);
 
@@ -1413,7 +1413,7 @@ static int forge_nano_unit_main(const str_list *raw_inputs,
                 if (target == FORGE_C90) {
                     size_t in_n = strlen(output_path) + 64u;
                     interm_path = (char *)malloc(in_n);
-                    if (!interm_path) RX_PANIC_OOM("rxforge c90 temp", in_n, output_path);
+                    if (!interm_path) RX_PANIC_OOM("rxforge c90 temp", in_n, NULL);
                     snprintf(interm_path, in_n, "%s.rxforge_%lu_nano.c", output_path, pid_num);
                 } else {
                     interm_path = emit_obj
@@ -1860,7 +1860,7 @@ int main(int argc, char *argv[]) {
             const size_t stem_len = strlen(first_stem);
             const size_t suffix_size = strlen(suf) + 1u;
             default_out = (char *)malloc(stem_len + suffix_size);
-            if (!default_out) RX_PANIC_OOM("rxforge default_out", stem_len + suffix_size, first_stem);
+            if (!default_out) RX_PANIC_OOM("rxforge default_out", stem_len + suffix_size, NULL);
             memcpy(default_out, first_stem, stem_len);
             memcpy(default_out + stem_len, suf, suffix_size);
             free(first_stem);
@@ -1945,7 +1945,7 @@ int main(int argc, char *argv[]) {
                     size_t nc_ = app_rxbin_cap ? app_rxbin_cap * 2u : ((len_) + 4096u); \
                     while (nc_ < app_rxbin_len + (len_)) nc_ *= 2u; \
                     unsigned char *nb_ = (unsigned char *)realloc(app_rxbin_buf, nc_); \
-                    if (!nb_) RX_PANIC_OOM("rxforge app rxbin buf", nc_, output_path); \
+                    if (!nb_) RX_PANIC_OOM("rxforge app rxbin buf", nc_, NULL); \
                     app_rxbin_buf = nb_; \
                     app_rxbin_cap = nc_; \
                 } \
@@ -1965,7 +1965,7 @@ int main(int argc, char *argv[]) {
                         size_t nc_ = ext_mod_cap ? ext_mod_cap * 2u : 8u; \
                         size_t *nb1_ = (size_t *)realloc(ext_mod_begins, nc_ * sizeof(size_t)); \
                         size_t *nb2_ = (size_t *)realloc(ext_mod_ends, nc_ * sizeof(size_t)); \
-                        if (!nb1_ || !nb2_) RX_PANIC_OOM("rxforge ext ranges", nc_ * 8u, (stem_)); \
+                        if (!nb1_ || !nb2_) RX_PANIC_OOM("rxforge ext ranges", nc_ * 8u, NULL); \
                         ext_mod_begins = nb1_; \
                         ext_mod_ends = nb2_; \
                         ext_mod_cap = nc_; \
@@ -2099,7 +2099,7 @@ int main(int argc, char *argv[]) {
                     : make_temp_obj_path(output_path, 0u, target_kind);
                 size_t mj, ei;
 
-                if (!overrides) RX_PANIC_OOM("rxforge app overrides", context.num_modules * 4u, output_path);
+                if (!overrides) RX_PANIC_OOM("rxforge app overrides", context.num_modules * 4u, NULL);
                 for (mj = 0u; mj < context.num_modules; ++mj) overrides[mj] = UINT32_MAX;
 
                 for (ei = 0u; ei < ext_mod_count; ++ei) {
