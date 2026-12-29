@@ -1090,6 +1090,14 @@ in RXAS while retaining same-domain disjoint-lifetime register compaction
 3. **`SDR-STEP-03` (`SDR-AC-04`; depends on `STEP-01..02` — Slice B, `crexx-rxas`, *Completed locally on `develop`*):** Landed `llrxi1splice.crexx` 22-class single-domain register discipline + 22-overload `<copy/tcopy> rDst, rSrc; <1op-xtoy> rDst -> <2op-xtoy> rDst, rSrc` peephole, `docs/reference/rxas/` + `docs/ai-context/RXAS_ASSEMBLER.md` + `langtools/doc/rxas-design.md` sync, and `tests/rxas_optimizer/` witnesses (`research/` `lltargetcleanup.crexx` excluded per Adrian).
 4. **`SDR-STEP-04` (`SDR-AC-05`; depends on `STEP-01..03` — `crexx-rxvm-infra` & `crexx-rxas`, *Completed locally on `develop`*):** Verified clean Stage-0 → Stage-1 (`L1 == L2`) → Stage-2 rebuild, `78/78` Release + `78/78` Debug Slice A+B CTests, 12-round balanced interleaved (`AB`/`BA`) Release footprint & performance panel (`0` regression-guard hits; `library.rxbin` `-655` `.locals` / `-848` instructions / `99.68%` 2-op `XTOY`; `sdr01_conv_mix` faster on all 7 tiers and smaller on all 6 formats; `awfy_mandelbrot` `3.64x` faster), `563/563` ASan+UBSan `rxvm_dispatch_coverage` across `rxbvm` & `rxtvm`, and `12/12` ASan+UBSan `rxnano`/Nano-Forge/metadata checks (`0` findings).
 5. **`SDR-STEP-05` (`SDR-AC-06`; depends on `STEP-01..04` — *Completed locally on `develop`; handed off to `crexx-build-steward`*):** Removed task-owned temporary build/scratch paths, verified `git status` preserved all peer dirty/untracked files untouched, committed the 43 authorised Slice A+B paths locally on `develop`, and handed off to `crexx-build-steward` for the two-generation `bl-rxbin` fixed-point seed refresh and Core/SDK packaging qualification.
+6. **`SDR-STEP-06` (`SDR-AC-06`, Build Steward) is complete locally on Mac ARM.**
+   The clean C bootstrap supplied the 566-opcode B/L seed. The
+   [generation check](../research/level-l/compilers/tests/levelb/generation.md)
+   reproduced G1 from its own tools in G2 and ran the SDK consumer on both
+   VMs. The extracted Core and SDK passed their package checks. All mainline
+   package versions advance together to `0.26.12.29.1`. The local seed
+   prerequisite for UOR-01 is satisfied. A further opcode renumbering
+   requires another clean seed and a new package version.
 
 ---
 
