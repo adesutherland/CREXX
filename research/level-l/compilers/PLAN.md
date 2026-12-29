@@ -26,6 +26,8 @@
 - **Signals and lexical rules (`levelb-signal.md`, `signal_handling.md`, `operators.md`):** Typed B and G map `SYNTAX` to `ERROR` (`3`) while `CLASSIC_SYNTAX` stays `28`; ordinary handler masking covers `2..30` (`#SIGNAL_CANNOT_BE_MASKED` for `1`/`31`); `SIGNAL OFF` restores VM root defaults (`RXVM_PROGRAM_DEFAULT_SIGNALS`). Promoted `levelb.rxl` and `levelg.rxl` accept both `\` and `U+00AC` (`¬`) and Unicode 17.0.0 `XID_Start`/`XID_Continue` (`rxc-boot` remains 7-bit ASCII with UTF-8 literal/comment pass-through).
 - **Order-independent imports and ambiguity diagnostics (`llsymbols`):** Provider selection is independent of `import` clause order across standalone `.rxbin`, shared multi-namespace bundles, `contracts/*.rxbin` and `.rxas` headers; unqualified cross-namespace collisions report located `LL_COMPILER_BIND: ambiguous callable / type / global` diagnostics while qualified `ns..name` / `.ns..type` bindings resolve cleanly.
 
+- **Selective project rebuilds (`CC-STEP-08`, `CC-AC-04`, `CC-AC-06`):** B and G use the resolved import set in `llsymbols` to write the existing project dependency manifest. Keep full content checks for the current namespace, direct and transitive imports, uncertain sources and binary inputs. Only an unrelated source with an unambiguous leading namespace may use the namespace check. Verify with `bg_shared_contracts` and `crexx_project_build_contract` that unrelated body edits preserve reuse, while changed imports, renamed namespaces, candidate changes and corrupt snapshots invalidate it.
+
 ### Acceptance criteria (`CC-AC-01` – `CC-AC-10`)
 
 | Criterion | Observable pass condition and verification check |

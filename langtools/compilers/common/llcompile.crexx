@@ -23,11 +23,13 @@ state: class
   _warnat = .int[]
   _warnprior = .int[]
   _warnsym = .string[]
+  _importsresolved = .int
+  _wantedns = .string[]
 
   *: factory
     arg tag = .string, domain = .string, limit = .int, cleansource = .binary
     _tag = tag; _domain = domain; _limit = limit; _cleansource = cleansource
-    _work = 0; _error = ''; _offset = 0
+    _work = 0; _error = ''; _offset = 0; _importsresolved = 0
     return
 
   tag: method = .string
@@ -85,6 +87,16 @@ state: class
   warnsymbol: method = .string
     arg i = .int
     return _warnsym[i]
+
+  setwantednamespaces: method = .void
+    arg names = .string[]
+    _wantedns = names
+    _importsresolved = 1
+    return
+  importsresolved: method = .int
+    return _importsresolved
+  wantednamespaces: method = .string[]
+    return _wantedns
 
   emitheaderonly: method = .llir..output
     arg globals_count = .int, meta_text = .string, extra_work = .int, bytes = .int
@@ -243,6 +255,13 @@ session: class
     call run()
     if _state.error() \== '' then return 0
     return _state.warningcount()
+  importsresolved: method = .int
+    call run()
+    if _state.error() \== '' then return 0
+    return _state.importsresolved()
+  wantednamespaces: method = .string[]
+    call run()
+    return _state.wantednamespaces()
   warnings: method = .string
     arg raw = 0
     out = ''; positions = .llsource..index; haspos = 0

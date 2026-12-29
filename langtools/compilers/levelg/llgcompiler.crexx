@@ -25,6 +25,7 @@ g_pipeline: class implements .llcompile..pipeline
     if front.status() <> 0 then do
       call st.fail(front.error(),front.offset()); return empty
     end
+    if front.importsresolved() then call st.setwantednamespaces(front.wantednamespaces())
     call st.setcleansource(front.sourcebytes())
     frontwork = front.work()
     if \st.debit(frontwork) then return empty

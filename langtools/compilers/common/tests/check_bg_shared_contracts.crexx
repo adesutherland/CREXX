@@ -1183,6 +1183,147 @@ verify_shared_imports_and_cli: procedure = .void expose checks failures
   chk_stale = qa_common..run_tool_capture(rxcb, chk_args, cout, cerr)
   call record_check((chk_ok = 0 & chk_stale <> 0), 'rxcb_project_deps_check_and_invalidation', 'ok=' || chk_ok || ' stale=' || chk_stale)
 
+  /* Selective F/H project member dependency snapshots across Level B and Level G:
+   * - unrelated sibling body edit keeps --check-project-dependencies current (rc=0)
+   *   and preserves identical primary RXAS;
+   * - direct & transitive imported body edits, sibling namespace edits (including
+   *   shadowing an imported namespace), candidate add/remove/rename, headerless/uncertain
+   *   candidate edits, corrupt snapshots, and CLI option changes all invalidate (rc<>0). */
+  do sel_mode = 1 to 2
+    sel_tool = rxcb; sel_opt = 'options levelb'; sel_tag = 'b'
+    if sel_mode = 2 then do; sel_tool = rxcg; sel_opt = 'options levelg'; sel_tag = 'g'; end
+    sel_root = qa_common..join_path(imp_root, 'sel_deps_' || sel_tag)
+    sel_src = qa_common..join_path(sel_root, 'src')
+    sel_empty = qa_common..join_path(sel_root, 'empty_i')
+    sel_out = qa_common..join_path(sel_root, 'out')
+    ignored = qa_common..mkdir_p(sel_src)
+    ignored = qa_common..mkdir_p(sel_empty)
+    ignored = qa_common..mkdir_p(sel_out)
+
+    f_alpha = qa_common..join_path(sel_src, 'projectalpha.crexx')
+    f_beta = qa_common..join_path(sel_src, 'projectbeta.crexx')
+    alpha_src = sel_opt || nl || 'namespace projectalpha expose alpha' || nl || 'alpha: procedure = .string' || nl || '  return "alpha"' || nl
+    beta_v1 = sel_opt || nl || 'namespace projectbeta expose beta' || nl || 'beta: procedure = .string' || nl || '  return "beta"' || nl
+    beta_v2 = sel_opt || nl || 'namespace projectbeta expose beta' || nl || 'beta: procedure = .string' || nl || '  return "updated"' || nl
+    ignored = qa_common..write_text_file(f_alpha, alpha_src)
+    ignored = qa_common..write_text_file(f_beta, beta_v1)
+
+    alpha_deps = qa_common..join_path(sel_out, 'alpha.deps')
+    alpha_rxas1 = qa_common..join_path(sel_out, 'alpha1')
+    alpha_rxas2 = qa_common..join_path(sel_out, 'alpha2')
+    sargs = .string[]
+    sargs[1] = '--no-exe-import'; sargs[2] = '-i'; sargs[3] = sel_empty
+    sargs[4] = '-s'; sargs[5] = sel_src
+    sargs[6] = '--project-dependencies'; sargs[7] = alpha_deps
+    sargs[8] = '-o'; sargs[9] = alpha_rxas1; sargs[10] = f_alpha
+    rc_sa1 = qa_common..run_tool_capture(sel_tool, sargs, cout, cerr)
+
+    scargs = .string[]
+    scargs[1] = '--no-exe-import'; scargs[2] = '-i'; scargs[3] = sel_empty
+    scargs[4] = '-s'; scargs[5] = sel_src
+    scargs[6] = '--check-project-dependencies'; scargs[7] = alpha_deps; scargs[8] = f_alpha
+    rc_sc0 = qa_common..run_tool_capture(sel_tool, scargs, cout, cerr)
+
+    /* Edit only projectbeta return literal: alpha snapshot must stay current (rc=0) and RXAS identical. */
+    ignored = qa_common..write_text_file(f_beta, beta_v2)
+    rc_sc_reuse = qa_common..run_tool_capture(sel_tool, scargs, cout, cerr)
+    sargs_cmp = .string[]
+    sargs_cmp[1] = '--no-exe-import'; sargs_cmp[2] = '-i'; sargs_cmp[3] = sel_empty
+    sargs_cmp[4] = '-s'; sargs_cmp[5] = sel_src
+    sargs_cmp[6] = '-o'; sargs_cmp[7] = alpha_rxas2; sargs_cmp[8] = f_alpha
+    rc_sa2 = qa_common..run_tool_capture(sel_tool, sargs_cmp, cout, cerr)
+    rxas_txt1 = qa_common..read_text_file(alpha_rxas1 || '.rxas')
+    rxas_txt2 = qa_common..read_text_file(alpha_rxas2 || '.rxas')
+    call record_check((rc_sa1 = 0 & rc_sc0 = 0 & rc_sc_reuse = 0 & rc_sa2 = 0 & rxas_txt1 == rxas_txt2), ,
+      'selective_deps_unused_body_reuse_' || sel_tag, 'sa1=' || rc_sa1 || ' sc0=' || rc_sc0 || ' reuse=' || rc_sc_reuse || ' eq=' || (rxas_txt1 == rxas_txt2))
+
+    /* Namespace edit on unused sibling invalidates snapshot. */
+    ignored = qa_common..write_text_file(f_beta, sel_opt || nl || 'namespace projectgamma expose beta' || nl || 'beta: procedure = .string' || nl || '  return "updated"' || nl)
+    rc_sc_ns = qa_common..run_tool_capture(sel_tool, scargs, cout, cerr)
+    ignored = qa_common..write_text_file(f_beta, beta_v2)
+
+    /* Candidate add / rename / remove invalidations. */
+    f_added = qa_common..join_path(sel_src, 'extra_unused.crexx')
+    ignored = qa_common..write_text_file(f_added, sel_opt || nl || 'namespace extraunused expose x' || nl || 'x: procedure = .int' || nl || '  return 1' || nl)
+    rc_sc_add = qa_common..run_tool_capture(sel_tool, scargs, cout, cerr)
+    ignored = qa_common..unlink_any(f_added)
+    f_beta_ren = qa_common..join_path(sel_src, 'projectbeta_renamed.crexx')
+    ignored = qa_common..unlink_any(f_beta)
+    rc_sc_rem = qa_common..run_tool_capture(sel_tool, scargs, cout, cerr)
+    ignored = qa_common..write_text_file(f_beta_ren, beta_v2)
+    rc_sc_ren = qa_common..run_tool_capture(sel_tool, scargs, cout, cerr)
+    ignored = qa_common..unlink_any(f_beta_ren)
+    ignored = qa_common..write_text_file(f_beta, beta_v2)
+
+    /* CLI option changes (-n, --import-rxas) and corrupt snapshot bytes must invalidate. */
+    scargs_n = .string[]
+    scargs_n[1] = '-n'; scargs_n[2] = '--no-exe-import'; scargs_n[3] = '-i'; scargs_n[4] = sel_empty
+    scargs_n[5] = '-s'; scargs_n[6] = sel_src
+    scargs_n[7] = '--check-project-dependencies'; scargs_n[8] = alpha_deps; scargs_n[9] = f_alpha
+    rc_sc_optn = qa_common..run_tool_capture(sel_tool, scargs_n, cout, cerr)
+    scargs_rx = .string[]
+    scargs_rx[1] = '--import-rxas'; scargs_rx[2] = '--no-exe-import'; scargs_rx[3] = '-i'; scargs_rx[4] = sel_empty
+    scargs_rx[5] = '-s'; scargs_rx[6] = sel_src
+    scargs_rx[7] = '--check-project-dependencies'; scargs_rx[8] = alpha_deps; scargs_rx[9] = f_alpha
+    rc_sc_optrx = qa_common..run_tool_capture(sel_tool, scargs_rx, cout, cerr)
+
+    /* Transitive dependency chain (cons -> midns -> leafns) + uncertain headerless sibling + shadowing. */
+    f_leaf = qa_common..join_path(sel_src, 'leaf.crexx')
+    f_mid = qa_common..join_path(sel_src, 'mid.crexx')
+    f_cons = qa_common..join_path(sel_src, 'cons.crexx')
+    f_hdrless = qa_common..join_path(sel_src, 'script_no_ns.crexx')
+    leaf_v1 = sel_opt || nl || 'namespace leafns expose lval' || nl || 'lval: procedure = .int' || nl || '  return 19' || nl
+    leaf_v2 = sel_opt || nl || 'namespace leafns expose lval' || nl || 'lval: procedure = .int' || nl || '  return 23' || nl
+    mid_v1 = sel_opt || nl || 'namespace midns expose mval' || nl || 'import leafns' || nl || 'mval: procedure = .int' || nl || '  return leafns..lval() + 1' || nl
+    cons_v1 = sel_opt || nl || 'import midns' || nl || 'main: procedure = .int' || nl || '  say midns..mval()' || nl || '  return 0' || nl
+    hdr_v1 = sel_opt || nl || 'main: procedure = .int' || nl || '  return 1' || nl
+    hdr_v2 = sel_opt || nl || 'main: procedure = .int' || nl || '  return 2' || nl
+    ignored = qa_common..write_text_file(f_leaf, leaf_v1)
+    ignored = qa_common..write_text_file(f_mid, mid_v1)
+    ignored = qa_common..write_text_file(f_cons, cons_v1)
+    ignored = qa_common..write_text_file(f_hdrless, hdr_v1)
+
+    cons_deps = qa_common..join_path(sel_out, 'cons.deps')
+    c_sargs = .string[]
+    c_sargs[1] = '--no-exe-import'; c_sargs[2] = '-i'; c_sargs[3] = bindir
+    c_sargs[4] = '-s'; c_sargs[5] = sel_src
+    c_sargs[6] = '--project-dependencies'; c_sargs[7] = cons_deps
+    c_sargs[8] = '-o'; c_sargs[9] = qa_common..join_path(sel_out, 'cons'); c_sargs[10] = f_cons
+    rc_cs = qa_common..run_tool_capture(sel_tool, c_sargs, cout, cerr)
+
+    c_chk = .string[]
+    c_chk[1] = '--no-exe-import'; c_chk[2] = '-i'; c_chk[3] = bindir
+    c_chk[4] = '-s'; c_chk[5] = sel_src
+    c_chk[6] = '--check-project-dependencies'; c_chk[7] = cons_deps; c_chk[8] = f_cons
+    /* Unused projectbeta body edit keeps cons current (rc=0). */
+    ignored = qa_common..write_text_file(f_beta, beta_v1)
+    rc_c_beta_ok = qa_common..run_tool_capture(sel_tool, c_chk, cout, cerr)
+    /* Transitive leafns body edit must invalidate cons (rc<>0). */
+    ignored = qa_common..write_text_file(f_leaf, leaf_v2)
+    rc_c_trans_inv = qa_common..run_tool_capture(sel_tool, c_chk, cout, cerr)
+    ignored = qa_common..write_text_file(f_leaf, leaf_v1)
+    /* Unused projectbeta changing namespace to shadow midns must invalidate cons (rc<>0). */
+    ignored = qa_common..write_text_file(f_beta, sel_opt || nl || 'namespace midns expose extra' || nl || 'extra: procedure = .int' || nl || '  return 7' || nl)
+    rc_c_shadow_inv = qa_common..run_tool_capture(sel_tool, c_chk, cout, cerr)
+    ignored = qa_common..write_text_file(f_beta, beta_v1)
+    /* Uncertain headerless script candidate records 'F' so body edit invalidates (rc<>0). */
+    ignored = qa_common..write_text_file(f_hdrless, hdr_v2)
+    rc_c_hdrless_inv = qa_common..run_tool_capture(sel_tool, c_chk, cout, cerr)
+    ignored = qa_common..write_text_file(f_hdrless, hdr_v1)
+    /* Corrupt snapshot bytes must invalidate (rc<>0). */
+    ignored = qa_common..write_text_file(cons_deps, 'corrupt-snapshot')
+    rc_c_corrupt_inv = qa_common..run_tool_capture(sel_tool, c_chk, cout, cerr)
+
+    call record_check((rc_cs = 0 & rc_c_beta_ok = 0 & rc_sc_ns <> 0 & rc_sc_add <> 0 & rc_sc_rem <> 0 & ,
+      rc_sc_ren <> 0 & rc_sc_optn <> 0 & rc_sc_optrx <> 0 & rc_c_trans_inv <> 0 & rc_c_shadow_inv <> 0 & ,
+      rc_c_hdrless_inv <> 0 & rc_c_corrupt_inv <> 0), ,
+      'selective_deps_invalidation_matrix_' || sel_tag, ,
+      'cs=' || rc_cs || ' beta_ok=' || rc_c_beta_ok || ' ns=' || rc_sc_ns || ' add=' || rc_sc_add || ,
+      ' rem=' || rc_sc_rem || ' ren=' || rc_sc_ren || ' optn=' || rc_sc_optn || ' optrx=' || rc_sc_optrx || ,
+      ' trans=' || rc_c_trans_inv || ' shadow=' || rc_c_shadow_inv || ' hdrless=' || rc_c_hdrless_inv || ,
+      ' corrupt=' || rc_c_corrupt_inv)
+  end
+
   /* Public rxc dispatcher routes headerless .crx to rxc-g and options levelb to rxc-b. */
   disp_g = qa_common..join_path(dir_cli, 'disp_auto.crx')
   ignored = qa_common..write_text_file(disp_g, 'arr = .int[]; append arr with 42; say arr[1]' || nl)
