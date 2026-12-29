@@ -1,0 +1,84 @@
+/* #758: exercise the single-source program used by RXBUILD. Check which
+ * work ran and what was published, without a machine-dependent time limit. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+import qa_workspace
+
+require: procedure
+  arg ok = .int, detail = .string
+  if \ok then assembler signal "ERROR",detail
+  return
+
+build: procedure expose driver work
+  arg expected = .string, option = '', success = 1
+  args = .string[]
+  args[1] = '--program'; args[2] = 'sample'; args[3] = 'sample.crexx'
+  args[4] = '-i'; args[5] = work
+  if option \== '' then args[6] = option
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(driver, args, out, err, work)
+  succeeded = status = 0
+  call require succeeded = success & pos(expected, out || err) > 0, expected || ' ' || out || err
+  if expected == 'SKIP: project current' then call require pos('START:', out) = 0, out
+  return
+
+exercise: procedure expose work vm
+  source = work || '/sample.crexx'
+  image = work || '/sample.rxbin'
+  member = work || '/sample.crexx-build/members/sample/'
+  dependency_file = member || 'dependencies.snapshot'
+  stamp = member || 'action.sha256'
+  code = changestr('|', 'options levelb|main: procedure = .int|  say 6*7|  return 0|', '0a'x)
+  call require qa_common..write_text_file(source, code) = 0, source
+  call build 'PUBLISHED: program'
+  call require rxfs..isfile(member || 'sample.rxbin'), 'Missing compiled member'
+  call require rxfs..isfile(dependency_file) = 0 & rxfs..isfile(stamp) = 0, 'Redundant member cache'
+  original = rxhash..sha256filehex(image)
+  call build 'SKIP: project current'
+  /* Discovery changes must invalidate the product even if its source is unchanged. */
+  call require qa_common..copy_file_excl(member || 'sample.rxbin', work || '/candidate.rxbin') = 0, 'New candidate'
+  call build 'START: project member sample'
+  call require rxhash..sha256filehex(image) == original, 'Unused candidate changed the program'
+  call build 'START: project member sample', '--rebuild'
+  call require rxhash..sha256filehex(image) == original, 'Rebuild changed the program'
+
+  call require qa_common..write_text_file(source, 'options levelb' || '0a'x || 'say (') = 0, source
+  call build 'FAILED:', '', 0
+  call require rxhash..sha256filehex(image) == original, 'Failed build replaced the program'
+  call require qa_common..write_text_file(source, changestr('6*7', code, '7*7')) = 0, source
+  call build 'START: project member sample'
+  args = .string[]; args[1] = image
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(vm, args, out, err, work)
+  call require status = 0 & changestr('0d'x, out, '') == '49' || '0a'x, out || err
+
+  /* Timestamp-sensitive builds must retain the member protocol. Switching
+   * back must discard it, even with the same source and output name. */
+  call build 'PUBLISHED: program', '--import-rxas'
+  call require rxfs..isfile(dependency_file) & rxfs..isfile(stamp), 'Missing RXAS member cache'
+  call build 'PUBLISHED: program'
+  call require rxfs..isfile(dependency_file) = 0 & rxfs..isfile(stamp) = 0, 'Stale RXAS member cache'
+  return
+
+main: procedure = .int expose driver vm work
+  arg argv = .string[]
+  if argv[0] <> 2 then return 2
+  driver = argv[1]; vm = argv[2]; work = ''; error_text = ''; result = 1
+  if qa_workspace..create_workspace('', work, error_text) <> 0 then do
+    call qa_common..write_stderr error_text
+    return 1
+  end
+  do
+    call exercise
+    result = 0
+  on signal error,notready,invalid_arguments,out_of_range,conversion_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(work, error_text) <> 0 then do
+    call qa_common..write_stderr error_text
+    return 1
+  end
+  return result

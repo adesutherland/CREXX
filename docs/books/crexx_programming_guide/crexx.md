@@ -238,14 +238,21 @@ optimizer parity or diagnosing generated code. Existing `-s`, `-i`, `-l`,
 Packaged RXBIN imports retain their autoload hints, so a linked program can load a
 separately published dependency from an `rxvm -l` location.
 
-The builder records project and member content keys under `<output>.crexx-build`.
+The builder records a project content key under `<output>.crexx-build`.
 A repeat with unchanged tools, options, sources and import candidates prints
 `SKIP: project current` and does no compilation, assembly or linking. Normally
-this fast path does not start `rxc`. With `--import-rxas`, the compiler's cheap
+this fast path does not start `rxc`. With `--import-rxas`, the compiler's
 checks still run because timestamp-only changes can select a different artifact.
 `--rebuild` forces every member and the final link.
 
-When project inputs change, each member first checks its own source, compiler,
+For `--program` with one source and no `--import-rxas`, the driver reuses the
+complete program or recompiles and links it. The project key already covers
+the source and import candidates. This avoids scanning them a second time
+to create a per-member snapshot. A change confined to link inputs also
+rebuilds the single member.
+
+Libraries, multi-source programs and builds with `--import-rxas` retain
+per-member keys and snapshots. Each member first checks its own source, compiler,
 assembler, wrapper and compile options. If those still match, the driver calls
 `rxc --check-project-dependencies` on the snapshot retained by that member's
 successful compile. Only members with changed action or dependency inputs enter

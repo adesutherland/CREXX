@@ -827,21 +827,25 @@ values, legacy caller declarations and incompatible or incomplete contracts.
 ### Project member invalidation and declaration lookup
 
 `driver/crexx.crexx` owns project/member action keys, worker selection and atomic
-link publication. `driver/crexx_build_worker.crexx` constructs the same compiler
-argv for compilation and dependency checking. A successful member compile uses
-`rxc --project-dependencies path`; `--check-project-dependencies path` checks
-that snapshot without compiling bodies or loading executable providers.
-`compiler/rxcp_project_dependencies.c` owns the private v1 snapshot. It reruns
-`rxfl_lst()` and calls `rxcp_importable_source_namespace()` so ordered-root,
-source-extension, header normalization, namespace exclusion and RXAS timestamp
-rules cannot drift from the actual resolver. Status 0 means current; any
-nonzero status must trigger compilation. The observe-only import report has
-unchanged semantics and is not an input to this reuse decision.
+link publication. For a single-source program without RXAS imports the product
+key is the sole reuse decision. An empty member key tells
+`driver/crexx_build_worker.crexx` to compile without a dependency snapshot
+and omit the member stamp. The worker still clears the private directory
+before compilation, including any previous snapshot and stamp. The controller
+still checks for moving inputs before linking and publishing the product.
 
-The snapshot contains a digest and one full-content/header mode byte per
-ordered selected candidate. Primary contents and resolver options are included;
-loaded source bodies and binary candidates contribute full hashes. Unloaded
-source candidates contribute the existing scanner's normalized namespace.
+Libraries, multi-source programs and RXAS imports use per-member reuse.
+The worker supplies the same resolver and compiler options to
+`rxc --project-dependencies path` and `rxc --check-project-dependencies path`.
+The latter checks an existing snapshot without compiling bodies. Any nonzero
+status requires recompilation. The import report is independent of reuse.
+
+The shared B/G compiler CLI in `langtools/compilers/common/llprojectcli.crexx`
+enumerates candidates and supplies full contents to `llprojdeps.crexx` for
+each one. The private v1 snapshot contains a digest and one full-content/header
+mode byte per ordered candidate. Primary contents and resolver options are
+included. The legacy C compiler can record header-only entries for unloaded
+source candidates using the scanner's normalized namespace.
 Candidate identity/order changes, source namespace changes and loaded input
 changes therefore invalidate it. Header-only entries never authorize reuse of
 a changed loaded body. Cross-file inline payloads make imported implementation
