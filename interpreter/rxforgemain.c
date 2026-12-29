@@ -65,13 +65,15 @@ typedef struct str_list {
     size_t cap;
 } str_list;
 
+/* Tool arguments and search paths can contain environment values. Keep
+ * allocation diagnostics useful without copying those values to stderr. */
 static char *xstrdup(const char *s) {
     size_t n;
     char *p;
     if (!s) return NULL;
     n = strlen(s) + 1u;
     p = (char *)malloc(n);
-    if (!p) RX_PANIC_OOM("rxforge strdup", n, s);
+    if (!p) RX_PANIC_OOM("rxforge strdup", n, NULL);
     memcpy(p, s, n);
     return p;
 }
@@ -81,7 +83,7 @@ static void str_list_push(str_list *l, const char *s) {
     if (l->count == l->cap) {
         size_t nc = l->cap ? l->cap * 2u : 16u;
         char **ni = (char **)realloc(l->items, nc * sizeof(*ni));
-        if (!ni) RX_PANIC_OOM("rxforge argv list", nc * sizeof(*ni), s);
+        if (!ni) RX_PANIC_OOM("rxforge argv list", nc * sizeof(*ni), NULL);
         l->items = ni;
         l->cap = nc;
     }
@@ -150,7 +152,7 @@ static char *join_path2(const char *dir, const char *leaf) {
 #endif
     need_sep = (dl > 0u && dir[dl - 1u] != '/' && dir[dl - 1u] != '\\');
     out = (char *)malloc(dl + (size_t)(need_sep ? 1 : 0) + ll + 1u);
-    if (!out) RX_PANIC_OOM("rxforge join_path2", dl + ll + 2u, leaf);
+    if (!out) RX_PANIC_OOM("rxforge join_path2", dl + ll + 2u, NULL);
     memcpy(out, dir, dl);
     if (need_sep) out[dl++] = sep;
     if (ll) memcpy(out + dl, leaf, ll);
@@ -320,7 +322,7 @@ static char *win32_quote_arg(const char *arg) {
     if (!needs_quotes) return xstrdup(arg);
     cap = len * 2u + 4u;
     out = (char *)malloc(cap);
-    if (!out) RX_PANIC_OOM("rxforge win32_quote_arg", cap, arg);
+    if (!out) RX_PANIC_OOM("rxforge win32_quote_arg", cap, NULL);
     out_pos = 0u;
     out[out_pos++] = '"';
     backslashes = 0u;
@@ -506,7 +508,7 @@ static void append_force_load_archive(str_list *link_args, const char *archive_p
     if (is_msvc && !is_wasm) {
         size_t n = strlen("/WHOLEARCHIVE:") + strlen(archive_path) + 1u;
         char *arg = (char *)malloc(n);
-        if (!arg) RX_PANIC_OOM("rxforge wholearchive", n, archive_path);
+        if (!arg) RX_PANIC_OOM("rxforge wholearchive", n, NULL);
         snprintf(arg, n, "/WHOLEARCHIVE:%s", archive_path);
         str_list_push(link_args, arg);
         free(arg);
@@ -515,7 +517,7 @@ static void append_force_load_archive(str_list *link_args, const char *archive_p
     else if (!is_wasm) {
         size_t n = strlen("-Wl,-force_load,") + strlen(archive_path) + 1u;
         char *arg = (char *)malloc(n);
-        if (!arg) RX_PANIC_OOM("rxforge force_load", n, archive_path);
+        if (!arg) RX_PANIC_OOM("rxforge force_load", n, NULL);
         snprintf(arg, n, "-Wl,-force_load,%s", archive_path);
         str_list_push(link_args, arg);
         free(arg);
@@ -684,7 +686,7 @@ static void append_native_provider_manifest_deps(const char *archive_path,
         return;
     }
     json = (char *)malloc((size_t)fsize + 1u);
-    if (!json) RX_PANIC_OOM("rxforge native.json", (size_t)fsize + 1u, manifest_path);
+    if (!json) RX_PANIC_OOM("rxforge native.json", (size_t)fsize + 1u, NULL);
     if (fread(json, 1u, (size_t)fsize, fp) != (size_t)fsize) {
         free(json);
         fclose(fp);
@@ -889,7 +891,7 @@ static char *build_provider_search(const char *sdk_bin, const char *cli_prov) {
                    (env_prov ? strlen(env_prov) : 0u) +
                    (sdk_prov ? strlen(sdk_prov) : 0u) + 8u;
     char *res = (char *)malloc(total);
-    if (!res) RX_PANIC_OOM("rxforge provider search", total, sdk_bin);
+    if (!res) RX_PANIC_OOM("rxforge provider search", total, NULL);
     res[0] = '\0';
     if (cli_prov && *cli_prov) {
         strcat(res, cli_prov);
@@ -913,7 +915,7 @@ static char *build_location_search(const char *sdk_bin, const char *cli_loc,
                    (in_dir ? strlen(in_dir) : 0u) +
                    (sdk_bin ? strlen(sdk_bin) : 0u) + 8u;
     char *res = (char *)malloc(total);
-    if (!res) RX_PANIC_OOM("rxforge location search", total, sdk_bin);
+    if (!res) RX_PANIC_OOM("rxforge location search", total, NULL);
     res[0] = '\0';
     if (cli_loc && *cli_loc) strcat(res, cli_loc);
     if (in_dir && *in_dir) {
