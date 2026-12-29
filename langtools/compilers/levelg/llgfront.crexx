@@ -148,6 +148,8 @@ unit: class
   _depns = .string[]
   _classic = .int
   _links = .int[]
+  _res_ok = .int
+  _wanted_ns = .string[]
 
   *: factory
     arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1, noexits = 0
@@ -207,6 +209,13 @@ unit: class
     return _module
   sourcebytes: method = .binary
     return _source
+  importsresolved: method = .int
+    call run()
+    if _error \== '' then return 0
+    return _res_ok
+  wantednamespaces: method = .string[]
+    call run()
+    return _wanted_ns
   usestrace: method = .int
     return _usestrace
   hastasks: method = .int
@@ -1773,6 +1782,11 @@ unit: class
     end
     call global_bindings()
     if _work+_index.work() > _cap then call fail(0,'LIMIT: declaration work budget exceeded')
+    if \_headeronly & _error == '' then do
+      if _ns \== '' then call imports.want(_ns,0)
+      _wanted_ns = imports.wantednamespaces()
+      _res_ok = 1
+    end
     return
 
   /* Parse multi-dimensional bracketed suffix tokens [first..closeb-1] into

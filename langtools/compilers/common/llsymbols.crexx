@@ -122,6 +122,8 @@ imports: class
     return _incomplete
   nscount: method = .int
     return _ns[0]
+  wantednamespaces: method = .string[]
+    return _ns
   complete: method = .int
     arg ns = .string
     return _index.get('complete:' || ns) = 1

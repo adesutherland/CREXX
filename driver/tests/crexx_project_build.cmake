@@ -313,7 +313,7 @@ if(UNIX)
     file(MAKE_DIRECTORY "${copy_prefix}/bin")
     file(GLOB copy_inputs "${tool_bin}/*.rxbin" "${tool_bin}/*.rxplugin"
             "${tool_bin}/*.dylib" "${tool_bin}/*.so")
-    file(COPY ${copy_inputs} "${CREXX}" "${tool_bin}/rxas" "${tool_bin}/rxlink"
+    file(COPY ${copy_inputs} "${CREXX}" "${tool_bin}/rxc-b" "${tool_bin}/rxas" "${tool_bin}/rxlink"
             DESTINATION "${copy_prefix}/bin")
     file(COPY_FILE "${tool_bin}/rxc" "${copy_prefix}/bin/rxc.real")
     file(WRITE "${copy_prefix}/bin/rxc" [=[#!/bin/sh
@@ -458,6 +458,8 @@ set(provider_stem "${WORK_ROOT}/output/packaged_provider")
 set(consumer_stem "${WORK_ROOT}/output/autoload_program")
 run_checked("packaged provider library"
         "${CREXX}" --library "${provider_stem}" "${provider}" --jobs 2)
+# Source imports take precedence. Test autoload with the packaged provider alone.
+file(REMOVE "${provider}")
 run_checked("autoload consumer program"
         "${CREXX}" --program "${consumer_stem}" "${consumer}" --jobs 2
         -i "${WORK_ROOT}/output")

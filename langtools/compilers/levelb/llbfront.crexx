@@ -138,6 +138,8 @@ unit: class
   _depns = .string[]
   _classic = .int
   _links = .int[]
+  _res_ok = .int
+  _wanted_ns = .string[]
 
   *: factory
     arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1
@@ -189,6 +191,13 @@ unit: class
     return _work+_index.work()
   module: method = .string
     return _module
+  importsresolved: method = .int
+    call run()
+    if _error \== '' then return 0
+    return _res_ok
+  wantednamespaces: method = .string[]
+    call run()
+    return _wanted_ns
   fail: method = .void
     arg token = .int, detail = .string
     if _error \== '' then return
@@ -1092,6 +1101,11 @@ unit: class
     end
     call global_bindings()
     if _work+_index.work() > _cap then call fail(0,'LIMIT: declaration work budget exceeded')
+    if \_headeronly & _error == '' then do
+      if _ns \== '' then call imports.want(_ns,0)
+      _wanted_ns = imports.wantednamespaces()
+      _res_ok = 1
+    end
     return
 
   /* Read a complete type or return the empty spelling. The caller decides

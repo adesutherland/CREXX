@@ -344,7 +344,7 @@ run_compile_cli: procedure = .int
       if message \== '' then do; say message; return 1; end
     end
     if projdeps \== '' | importreport \== '' then do
-      project_status = process(cmdname,resolved,rawsource,sourceroots,artifacts,exedir,userimports,optimise,importrxas,noexits,levelcode,autoload,projdeps,checkdeps,importreport)
+      project_status = process_with_session(cmdname,resolved,rawsource,sourceroots,artifacts,exedir,userimports,optimise,importrxas,noexits,levelcode,autoload,projdeps,checkdeps,importreport,1,reference result)
       if project_status <> 0 then return project_status
     end
     if result.warningcount() > 0 then do
@@ -448,8 +448,17 @@ collect_candidates: procedure = .void
  * even when the caller supplies an explicit language level. */
 process: procedure = .int
   arg cmdname = .string, resolved = .string, rawsource = .binary, sourceroots = .string, artifacts = .string, exedir = .string, userimports = .string, optimise = .int, importrxas = .int, noexits = .int, levelcode = .int, autoload = .int, projdeps = .string, checkdeps = .string, importreport = .string
+  unused_session = .llcompile..session
+  return process_with_session(cmdname,resolved,rawsource,sourceroots,artifacts,exedir,userimports,optimise,importrxas,noexits,levelcode,autoload,projdeps,checkdeps,importreport,0,reference unused_session)
+
+/* Internal manifest check/publish worker with optional compilation session provenance. */
+process_with_session: procedure = .int
+  arg cmdname = .string, resolved = .string, rawsource = .binary, sourceroots = .string, artifacts = .string, exedir = .string, userimports = .string, optimise = .int, importrxas = .int, noexits = .int, levelcode = .int, autoload = .int, projdeps = .string, checkdeps = .string, importreport = .string, has_session = .int, session_ref = reference .llcompile..session
   rawdep = .binary; cbytes = .binary
   checker = .llprojdeps..manifest; ci = .int; cmode = .string; cpath = .string
+  helper_ns = .string; imports_ok = .int; wi = .int
+  wlist = .string[]; wanted_set = .stem()
+  sess = .llcompile..session
   dep = .llprojdeps..manifest; depmsg = .string
   rep = .llprojdeps..report; ri = .int; csha = .string; cdot = .int
   cmod = .string; cstage = .string; clogical = .string; repmsg = .string
@@ -488,12 +497,28 @@ process: procedure = .int
   end
   call collect_candidates(resolved,sourceroots,artifacts,importrxas,exedir,clocs,cnames,ckinds,crootk,crooti,sroot_log,broot_log)
   if projdeps \== '' then do
+    imports_ok = 0
+    if has_session then do
+      sess = dereference session_ref
+      imports_ok = sess.importsresolved()
+      if imports_ok then do
+        wlist = sess.wantednamespaces()
+        do wi = 1 to wlist[0]
+          if wlist[wi] \== '' then call wanted_set.set(lower(wlist[wi]),'1')
+        end
+      end
+    end
     dep = .llprojdeps..manifest()
     call dep.begin(optimise,importrxas,noexits,levelcode,autoload,srcext,fileloc,filename,rawsource,sourceroots,artifacts,userimports)
     do ci = 1 to clocs[0]
       cpath = changestr('\',clocs[ci],'/') || '/' || cnames[ci]
       cbytes = readbinary(cpath)
-      call dep.add_candidate(clocs[ci],cnames[ci],ckinds[ci],'F',cbytes)
+      cmode = 'F'
+      if imports_ok & ckinds[ci] == 'source' then do
+        helper_ns = llprojdeps..peek_source_namespace(cbytes)
+        cmode = llprojdeps..select_candidate_mode(ckinds[ci],imports_ok,wanted_set.get(helper_ns) \== '',helper_ns)
+      end
+      call dep.add_candidate(clocs[ci],cnames[ci],ckinds[ci],cmode,cbytes)
     end
     depmsg = llfileoutput..publish(dep.serialize(),projdeps)
     if depmsg \== '' then do; say depmsg; return 1; end

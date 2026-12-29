@@ -1,7 +1,7 @@
 /* cREXX License (MIT). Pure-Rexx driver dependency manifest and import report codecs.
  * Shared across promoted compilers (100% options levelb, zero native plugins). */
 options levelb
-namespace llprojdeps expose sha256 sha256hex manifest report peek_source_namespace
+namespace llprojdeps expose sha256 sha256hex manifest report peek_source_namespace select_candidate_mode
 import rxfnsb
 import llir
 
@@ -71,19 +71,26 @@ sha256hex: procedure = .string
   arg bytes = .binary
   return lower(bin2x(sha256(bytes)))
 
-/** Fast leading namespace extraction for dependency-manifest 'H' candidates. */
+/** Fast leading namespace extraction for dependency-manifest 'H' candidates.
+ * Uses the same 8-line header window as front-end pre-scan and returns ''
+ * conservatively on any uncertain, non-namespace, or macro/commented header. */
 peek_source_namespace: procedure = .string
   arg expose raw = .binary
+  n = .int; full_text = .string; text = .string; cstart = .int; cend = .int
+  posline = .int; tlen = .int; lines_seen = .int; nl = .int
+  line = .string; semi = .int; cl = .string; low = .string; w1 = .string
+  padopt = .string; ns = .string
   n = <blen>(raw)
   if n < 10 then return ''
-  cap = n
-  if cap > 8192 then cap = 8192
-  text = ''
+  full_text = ''
   do
-    text = (<at..binary>(0,cap) raw) as .string
+    full_text = raw as .string
   on signal unicode_error
     return ''
   end
+  if length(full_text) > 8192 then text = left(full_text,8192)
+  else text = full_text
+  if pos('@[',text) > 0 then return ''
   do forever
     cstart = pos('/*',text)
     if cstart = 0 then leave
@@ -91,9 +98,9 @@ peek_source_namespace: procedure = .string
     if cend = 0 then do; text = left(text,cstart-1); leave; end
     text = left(text,cstart-1) || ' ' || substr(text,cend+2)
   end
-  posline = 1; tlen = length(text); clauses = 0; nl = .int; line = .string
-  semi = .int; cl = .string; low = .string; w1 = .string
-  do while posline <= tlen & clauses < 8
+  if pos('*/',text) > 0 then return ''
+  posline = 1; tlen = length(text)
+  do lines_seen = 1 to 8 while posline <= tlen
     nl = pos('0a'x,text,posline)
     if nl = 0 then nl = tlen+1
     line = substr(text,posline,nl-posline)
@@ -106,14 +113,36 @@ peek_source_namespace: procedure = .string
       if semi > 0 then do; cl = strip(left(line,semi-1)); line = strip(substr(line,semi+1)); end
       else do; cl = line; line = ''; end
       if cl == '' then iterate
-      clauses = clauses+1
+      if pos('#',cl) > 0 | pos('-',cl) > 0 | pos('/',cl) > 0 | pos(',',cl) > 0 | pos(':',cl) > 0 | pos('.',cl) > 0 | pos("'",cl) > 0 | pos('"',cl) > 0 then return ''
       low = lower(cl); w1 = word(low,1)
-      if w1 == 'options' | w1 == 'import' then iterate
-      if w1 == 'namespace' then return word(low,2)
+      if w1 == 'options' then do
+        padopt = ' ' || low || ' '
+        if pos(' levelc ',padopt) > 0 | pos(' classic ',padopt) > 0 | pos(' levell ',padopt) > 0 then return ''
+        iterate
+      end
+      if w1 == 'import' then do
+        if words(low) < 2 then return ''
+        iterate
+      end
+      if w1 == 'namespace' then do
+        ns = word(low,2)
+        if ns == '' then return ''
+        if words(low) > 2 & (words(low) < 4 | word(low,3) \== 'expose') then return ''
+        return ns
+      end
       return ''
     end
   end
   return ''
+
+/** Shared F/H dependency mode selector for --project-dependencies.
+ * Records 'H' (namespace-only digest) solely for proven unused source
+ * candidates whose leading namespace is clean, non-empty, and absent from the
+ * resolved wanted-namespace set; preserves 'F' (full SHA-256) otherwise. */
+select_candidate_mode: procedure = .string
+  arg kind = .string, imports_ok = .int, is_wanted_ns = .int, helper_ns = .string
+  if kind \== 'source' | \imports_ok | helper_ns == '' | is_wanted_ns then return 'F'
+  return 'H'
 
 /** Builder and verifier for crexx.project-dependencies/v1 binary manifests. */
 manifest: class
