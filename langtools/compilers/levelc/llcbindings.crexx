@@ -341,7 +341,7 @@ prepared: class
         if _acquisitions[first] = 'native' then do
           n = first
           do while n > 0
-            fields = lltypedimports..acquire(resolve_native_contract(_root,_artifacts[n]),_callables[n],_bytecap - _bytes,_workcap - _work)
+            fields = lltypedimports..acquire(resolve_native_contract(_root,_artifacts[n],<blen>(_callables[n] as .binary),_bytecap - _bytes,_workcap - _work),_callables[n],_bytecap - _bytes,_workcap - _work)
             if fields[0] <> 13 then do; call fail('incomplete native metadata acquisition'); return; end
             if fields[1] \== 'rxnative1' then do; call fail('unknown native metadata acquisition'); return; end
             if reserve(fields[4] as .int,fields[5] as .int) = 0 then return
@@ -614,17 +614,23 @@ join_import_path: procedure = .string
   if ch == '/' | ch == '\' then return root || rel
   return root || '/' || rel
 
-/** Select the first existing native declaration contract RXBIN across ordered roots. */
+/** Select the first existing native declaration contract RXBIN across ordered roots
+ * using the shared lltypedimports..contract_candidates precedence rule. */
 resolve_native_contract: procedure = .string
-  arg roots_spec = .string, stem = .string
-  roots = .string[]; cands = .string[]; r = .int; c = .int
-  probe = 0; closed = 0; mode = 'rb'
+  arg roots_spec = .string, stem = .string, call_bytes = 0, rem_bytes = -1, rem_work = -1
+  roots = .string[]; cands = .string[]; plugin_spec = .string
+  r = .int; c = .int; ext = .int; probe = 0; closed = 0; mode = 'rb'
   roots = import_roots(roots_spec)
+  if roots[0] = 0 then return stem || '.rxplugin'
+  if roots[0] = 1 then return join_import_path(roots[1],stem || '.rxplugin')
   do r = 1 to roots[0]
-    cands[1] = join_import_path(roots[r],'contracts/' || stem || '.rxbin')
-    cands[2] = join_import_path(roots[r],'../contracts/' || stem || '.rxbin')
-    cands[3] = join_import_path(roots[r],stem || '.rxbin')
-    do c = 1 to 3
+    plugin_spec = join_import_path(roots[r],stem || '.rxplugin')
+    if rem_bytes >= 0 then do
+      ext = <blen>(plugin_spec as .binary) + call_bytes
+      if ext > rem_bytes | ext > rem_work then return plugin_spec
+    end
+    cands = lltypedimports..contract_candidates(plugin_spec)
+    do c = 1 to cands[0]
       probe = 0
       assembler fopen probe,cands[c],mode
       if probe <> 0 then do
@@ -633,5 +639,4 @@ resolve_native_contract: procedure = .string
       end
     end
   end
-  if roots[0] > 0 then return join_import_path(roots[1],stem || '.rxplugin')
-  return stem || '.rxplugin'
+  return join_import_path(roots[1],stem || '.rxplugin')

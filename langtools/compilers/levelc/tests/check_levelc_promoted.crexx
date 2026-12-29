@@ -183,12 +183,24 @@ main: procedure = .int expose checks failures
   first_root = work_dir || '/first_root'
   second_root = work_dir || '/second_root'
   bad_rxfnsc_root = work_dir || '/bad_rxfnsc_root'
+  native_later_root = work_dir || '/native_later_root'
+  bad_native_root = work_dir || '/bad_native_root'
+  native_prec_ok_root = work_dir || '/native_prec_ok_root'
+  native_prec_bad_root = work_dir || '/native_prec_bad_root'
   ignored_mk = rxfs..mkdir(clean_cwd)
   ignored_mk = rxfs..mkdir(empty_root1)
   ignored_mk = rxfs..mkdir(empty_root2)
   ignored_mk = rxfs..mkdir(first_root)
   ignored_mk = rxfs..mkdir(second_root)
   ignored_mk = rxfs..mkdir(bad_rxfnsc_root)
+  ignored_mk = rxfs..mkdir(native_later_root)
+  ignored_mk = rxfs..mkdir(native_later_root || '/contracts')
+  ignored_mk = rxfs..mkdir(bad_native_root)
+  ignored_mk = rxfs..mkdir(bad_native_root || '/contracts')
+  ignored_mk = rxfs..mkdir(native_prec_ok_root)
+  ignored_mk = rxfs..mkdir(native_prec_ok_root || '/contracts')
+  ignored_mk = rxfs..mkdir(native_prec_bad_root)
+  ignored_mk = rxfs..mkdir(native_prec_bad_root || '/contracts')
 
   sl_src_path = work_dir || '/levelc_bif_sourceline.rexx'
   sl_src = "options levelc" || nl ||,
@@ -390,6 +402,65 @@ main: procedure = .int expose checks failures
   cmd[11] = '-o'; cmd[12] = mr_rev_out; cmd[13] = mr_src_path
   st = run_cmd(cmd,out,err,clean_cwd)
   call check(st <> 0 & pos('LL_COMPILER_IMPORT',out || err) > 0 & rxfs..isfile(mr_rev_out || '.rxas') = 0,'reversed -i order stops at incompatible first-match provider without fallthrough')
+
+  /* Dedicated native multi-root resolution & shared contract_candidates precedence */
+  bad_nat_rxas = work_dir || '/bad_rx_hash_contract.rxas'
+  bad_nat_text = '.globals=0' || nl ||,
+                 'rxhash.sha256hex() .expose=rxhash.sha256hex' || nl ||,
+                 '.meta "rxhash.sha256hex"="b" ".object[*]" rxhash.sha256hex() "data=.string"' || nl ||,
+                 '.meta "rxhash.sha256hex"=".provider" "rx_hash"' || nl
+  call check(write_text_file(bad_nat_rxas,bad_nat_text) >= 0,'write incompatible native contract fixture')
+  call arraydrop cmd
+  cmd[1] = rxas_exe; cmd[2] = '-o'; cmd[3] = bad_native_root || '/contracts/rx_hash'; cmd[4] = bad_nat_rxas
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(bad_native_root || '/contracts/rx_hash.rxbin'),'assemble incompatible native contract RXBIN')
+
+  call check(copy_bin_file(bin_dir || '/contracts/rx_hash.rxbin',native_later_root || '/contracts/rx_hash.rxbin'),'stage valid rx_hash contract in native_later_root/contracts')
+
+  nat_later_out = work_dir || '/native_later_out'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'
+  cmd[3] = '-i'; cmd[4] = empty_root1 || ';' || first_root
+  cmd[5] = '-i'; cmd[6] = second_root || ';' || native_later_root
+  cmd[7] = '--provider'; cmd[8] = 'prov_order'; cmd[9] = 'ordns.pick'
+  cmd[10] = '--native'; cmd[11] = 'rx_hash'; cmd[12] = 'rxhash.sha256hex'
+  cmd[13] = '-o'; cmd[14] = nat_later_out; cmd[15] = mr_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(nat_later_out || '.rxas'),'native contract resolves from later root without bin_dir in -i: ' || out || err)
+
+  nat_nofall_out = work_dir || '/native_nofallthrough'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'
+  cmd[3] = '-i'; cmd[4] = bad_native_root || ';' || first_root || ';' || second_root || ';' || native_later_root
+  cmd[5] = '--provider'; cmd[6] = 'prov_order'; cmd[7] = 'ordns.pick'
+  cmd[8] = '--native'; cmd[9] = 'rx_hash'; cmd[10] = 'rxhash.sha256hex'
+  cmd[11] = '-o'; cmd[12] = nat_nofall_out; cmd[13] = mr_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st <> 0 & pos('LL_COMPILER_IMPORT',out || err) > 0 & rxfs..isfile(nat_nofall_out || '.rxas') = 0,'incompatible native contract in earlier root does not fall through to later root')
+
+  call check(copy_bin_file(bin_dir || '/contracts/rx_hash.rxbin',native_prec_ok_root || '/contracts/rx_hash.rxbin'),'stage valid contracts/rx_hash.rxbin in native_prec_ok_root')
+  call check(copy_bin_file(bad_native_root || '/contracts/rx_hash.rxbin',native_prec_ok_root || '/rx_hash.rxbin'),'stage incompatible rx_hash.rxbin in native_prec_ok_root')
+  nat_prec_ok_out = work_dir || '/native_prec_ok'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'
+  cmd[3] = '-i'; cmd[4] = first_root || ';' || second_root || ';' || native_prec_ok_root
+  cmd[5] = '--provider'; cmd[6] = 'prov_order'; cmd[7] = 'ordns.pick'
+  cmd[8] = '--native'; cmd[9] = 'rx_hash'; cmd[10] = 'rxhash.sha256hex'
+  cmd[11] = '-o'; cmd[12] = nat_prec_ok_out; cmd[13] = mr_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(nat_prec_ok_out || '.rxas'),'shared contract_candidates prefers contracts/<stem>.rxbin over <stem>.rxbin in multi-root lookup: ' || out || err)
+
+  call check(copy_bin_file(bad_native_root || '/contracts/rx_hash.rxbin',native_prec_bad_root || '/contracts/rx_hash.rxbin'),'stage incompatible contracts/rx_hash.rxbin in native_prec_bad_root')
+  call check(copy_bin_file(bin_dir || '/contracts/rx_hash.rxbin',native_prec_bad_root || '/rx_hash.rxbin'),'stage valid rx_hash.rxbin in native_prec_bad_root')
+  nat_prec_bad_out = work_dir || '/native_prec_bad'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'
+  cmd[3] = '-i'; cmd[4] = first_root || ';' || second_root || ';' || native_prec_bad_root || ';' || native_later_root
+  cmd[5] = '--provider'; cmd[6] = 'prov_order'; cmd[7] = 'ordns.pick'
+  cmd[8] = '--native'; cmd[9] = 'rx_hash'; cmd[10] = 'rxhash.sha256hex'
+  cmd[11] = '-o'; cmd[12] = nat_prec_bad_out; cmd[13] = mr_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st <> 0 & pos('LL_COMPILER_IMPORT',out || err) > 0 & rxfs..isfile(nat_prec_bad_out || '.rxas') = 0,'incompatible contracts/<stem>.rxbin fails closed without falling through to <stem>.rxbin or later root')
 
   /* Negative first-match on Classic runtime: bad rxfnsc.rxbin in root 1 does not fall through to valid bin_dir in root 2 */
   call check(copy_bin_file(bin_dir || '/library.rxbin',bad_rxfnsc_root || '/rxfnsc.rxbin'),'stage foreign rxfnsc.rxbin in bad_rxfnsc_root')
