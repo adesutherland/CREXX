@@ -166,31 +166,31 @@ comparator_ = .Comparator
         if grandchild <> 0 then child_right_height = height_[grandchild]
 
         if child_left_height < child_right_height then do
-          rotate_x = child
-          rotate_y = right_[rotate_x]
-          transfer = left_[rotate_y]
-          left_[rotate_y] = rotate_x
-          right_[rotate_x] = transfer
+          branch_x = child
+          branch_y = right_[branch_x]
+          mid_link = left_[branch_y]
+          left_[branch_y] = branch_x
+          right_[branch_x] = mid_link
 
           left_height = 0
           right_height = 0
-          left_child = left_[rotate_x]
-          right_child = right_[rotate_x]
+          left_child = left_[branch_x]
+          right_child = right_[branch_x]
           if left_child <> 0 then left_height = height_[left_child]
           if right_child <> 0 then right_height = height_[right_child]
-          if left_height > right_height then height_[rotate_x] = left_height + 1
-          else height_[rotate_x] = right_height + 1
+          if left_height > right_height then height_[branch_x] = left_height + 1
+          else height_[branch_x] = right_height + 1
 
           left_height = 0
           right_height = 0
-          left_child = left_[rotate_y]
-          right_child = right_[rotate_y]
+          left_child = left_[branch_y]
+          right_child = right_[branch_y]
           if left_child <> 0 then left_height = height_[left_child]
           if right_child <> 0 then right_height = height_[right_child]
-          if left_height > right_height then height_[rotate_y] = left_height + 1
-          else height_[rotate_y] = right_height + 1
+          if left_height > right_height then height_[branch_y] = left_height + 1
+          else height_[branch_y] = right_height + 1
 
-          left_[subtree] = rotate_y
+          left_[subtree] = branch_y
         end
 
         rotate_y = subtree
@@ -429,31 +429,31 @@ comparator_ = .Comparator
         if grandchild <> 0 then child_right_height = height_[grandchild]
 
         if child_left_height < child_right_height then do
-          rotate_x = child
-          rotate_y = right_[rotate_x]
-          transfer = left_[rotate_y]
-          left_[rotate_y] = rotate_x
-          right_[rotate_x] = transfer
+          branch_x = child
+          branch_y = right_[branch_x]
+          mid_link = left_[branch_y]
+          left_[branch_y] = branch_x
+          right_[branch_x] = mid_link
 
           left_height = 0
           right_height = 0
-          left_child = left_[rotate_x]
-          right_child = right_[rotate_x]
+          left_child = left_[branch_x]
+          right_child = right_[branch_x]
           if left_child <> 0 then left_height = height_[left_child]
           if right_child <> 0 then right_height = height_[right_child]
-          if left_height > right_height then height_[rotate_x] = left_height + 1
-          else height_[rotate_x] = right_height + 1
+          if left_height > right_height then height_[branch_x] = left_height + 1
+          else height_[branch_x] = right_height + 1
 
           left_height = 0
           right_height = 0
-          left_child = left_[rotate_y]
-          right_child = right_[rotate_y]
+          left_child = left_[branch_y]
+          right_child = right_[branch_y]
           if left_child <> 0 then left_height = height_[left_child]
           if right_child <> 0 then right_height = height_[right_child]
-          if left_height > right_height then height_[rotate_y] = left_height + 1
-          else height_[rotate_y] = right_height + 1
+          if left_height > right_height then height_[branch_y] = left_height + 1
+          else height_[branch_y] = right_height + 1
 
-          left_[subtree] = rotate_y
+          left_[subtree] = branch_y
         end
 
         rotate_y = subtree
