@@ -150,6 +150,23 @@ set(INSTALLED_SDK ON)
 add_subdirectory(../native-components providers)
 
 if(CHECK_EXAMPLES)
+    # Exercise the installed --program driver with a single source (#758).
+    # Use the reviewed VM from the PR when checking a promotion.
+    if(NOT PROGRAM_VM)
+        set(PROGRAM_VM "${bin}/rxbvm")
+    endif()
+    configure_file("${sources}/lib/rxfnsb/tests_functional/ts_reverse.crexx"
+        "program-source/reverse.crexx" COPYONLY)
+    foreach(mode IN ITEMS optimize nooptimize)
+        add_test(NAME program-build-${mode} COMMAND "${bin}/crexx${exe}"
+            --program "program-${mode}" --${mode} --rebuild
+            "program-source/reverse.crexx" -l "${bin}/library.rxbin")
+        add_test(NAME program-run-${mode} COMMAND "${PROGRAM_VM}${exe}"
+            --no-autoload "program-${mode}.rxbin")
+        set_tests_properties(program-run-${mode} PROPERTIES
+            DEPENDS program-build-${mode} PASS_REGULAR_EXPRESSION "^PASS: reverse[\r\n]+$")
+    endforeach()
+
     set(array "${ROOT}/examples/functions/array-formatting")
     foreach(vm IN ITEMS rxbvm rxtvm)
         if(EXISTS "${bin}/${vm}${exe}")
