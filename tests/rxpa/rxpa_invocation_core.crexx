@@ -39,7 +39,8 @@ main: procedure = .int
     replay = 1
   end
   if replay <> 1 | result.asint() <> 42 then return 3
-  clear cells; clear presence
+  assembler setattrs cells,0
+  assembler setattrs presence,0
   binding = .rxinvoke..binding(catalogue,2)
   request = rxinvoke..prepare(binding,cells,presence,0,32768)
   call rxinvoke..invoke(request)
@@ -53,7 +54,8 @@ main: procedure = .int
   call rxinvoke..invoke(request)
   result = request.result()
   if result.asint() <> 62 then return 5
-  clear cells; clear presence
+  assembler setattrs cells,0
+  assembler setattrs presence,0
   binding = .rxinvoke..binding(catalogue,4)
   original = rxinvoke..integer(8)
   cells[1] = original; presence[1] = 1
@@ -61,7 +63,8 @@ main: procedure = .int
   call rxinvoke..invoke(request)
   result = request.result()
   if result.asint() <> 9 | original.asint() <> 8 then return 6
-  clear cells; clear presence
+  assembler setattrs cells,0
+  assembler setattrs presence,0
   binding = .rxinvoke..binding(catalogue,5)
   request = rxinvoke..prepare(binding,cells,presence,0,32768)
   trapped = 0

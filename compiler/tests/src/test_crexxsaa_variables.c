@@ -89,7 +89,7 @@ static int editor_callback(
     state->calls++;
     response->rc = 0;
 
-    if (strcmp(request->command, "DIRECT") == 0) {
+    if (strcmp(request->command, "DIRECT :direct") == 0) {
         if (get_variable_text(request, "DIRECT", &value) != CREXXSAA_VARIABLE_OK) {
             response->rc = 10;
             return 0;
@@ -113,7 +113,7 @@ static int editor_callback(
         return 0;
     }
 
-    if (strcmp(request->command, "SCALAR_COMPAT") == 0) {
+    if (strcmp(request->command, "SCALAR_COMPAT :scalar") == 0) {
         if (get_variable_text(request, "scalar.0", &value) != CREXXSAA_VARIABLE_OK) {
             response->rc = 40;
             return 0;
@@ -170,7 +170,7 @@ static int editor_callback(
         return 0;
     }
 
-    if (strcmp(request->command, "STEM") == 0) {
+    if (strcmp(request->command, "STEM :stem[]") == 0) {
         if (set_variable_text(request, "STEM.1", "stem-one") != CREXXSAA_VARIABLE_OK ||
             set_variable_text(request, "stem.0", "1") != CREXXSAA_VARIABLE_OK) {
             response->rc = 20;

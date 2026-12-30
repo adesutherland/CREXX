@@ -1,5 +1,5 @@
 /* SAN-008: imported array dimension metadata, with no application workload. */
-options levelb
+options levelg
 namespace memory_import expose Make grid
 
 Make: procedure = .void expose grid

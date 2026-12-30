@@ -152,7 +152,7 @@ cmsaddressenvironment: class implements .addressenvironment .addressinstance .ad
       return response
     end
 
-    if normalized = "EXPOSE ARRAY" then do
+    if normalized = "EXPOSE ARRAY" | normalized = "EXPOSE ARRAY :ITEMS[]" then do
       response = .addressresponse(0)
       do i = 1 to request.get_binding_count()
         binding = request.get_binding(i)
@@ -168,7 +168,7 @@ cmsaddressenvironment: class implements .addressenvironment .addressinstance .ad
       return response
     end
 
-    if normalized = "SET BUFFER UPDATED" then do
+    if normalized = "SET BUFFER UPDATED" | normalized = "SET BUFFER UPDATED :BUFFER" then do
       response = .addressresponse(0)
       do i = .int(1) to request.get_binding_count()
         binding = request.get_binding(i)

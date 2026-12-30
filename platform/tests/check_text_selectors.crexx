@@ -26,19 +26,32 @@ main: procedure = .int
   out = ''; err = ''; status = 0; expected = 0; name = ''
   do i = 1 to words(names)
     name = word(names, i)
+    args[3] = '-h'
     do j = 1 to 2
       args[2] = 'UTF8'; expected = 0
       if j = 2 then do
         args[2] = 'not-a-page'
         expected = 2
         if name == 'rxlink' then expected = 1
+        /* The dispatcher answers help itself. Exercise the selected compiler
+         * for option validation before it opens any source. */
+        if name == 'rxc' then do
+          args[3] = '--level'; args[4] = 'levelb'
+        end
       end
       status = qa_common..run_tool_capture(tools[i], args, out, err)
+      if name == 'rxc' & j = 2 then do
+        assembler setattrs args,3
+        if pos('Unsupported encoding not-a-page', out || err) = 0 then do
+          call qa_common..write_stderr 'rxc did not reject the unsupported encoding' || '0a'x || out || err
+          return 1
+        end
+      end
       if status <> expected then do
         call qa_common..write_stderr name || ' -E ' || args[2] || ' returned ' || status || ', expected ' || expected || '0a'x || out || err
         return 1
       end
-      if j = 1 & pos('-E encoding', out) = 0 then do
+      if j = 1 & pos('-E encoding', out) = 0 & pos('-E UTF8', out) = 0 then do
         call qa_common..write_stderr name || ' help omits the text selector'
         return 1
       end

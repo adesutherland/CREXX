@@ -1,6 +1,7 @@
 /* rxpa (plugin architecture) test 1 */
 
 options levelb  /* This is a rexx level b program */
+import rxpa_dynlink
 
 say "RXPA Dynamic Link Test"
 

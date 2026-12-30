@@ -5,7 +5,7 @@ ll1.1='first'
 say "Create " createll(ll1,"123")
 call listitems ll1
 do i=1 to 10
-   say push(ll1,"Record "i)
+   say stack..push(ll1,"Record "i)
 end
 call listitems ll1
 say 'insert '
@@ -34,12 +34,12 @@ call listitems ll1
 say "SWAP " swapitem(ll1,3,9)
 call listitems ll1
 do i=.int(1) to ll1.0
-   say "XPULL "i" "pull(ll1)
+   say "XPULL "i" "stack..pull(ll1)
 end
 call listitems ll1
 
 do i=.int(1) to 15
-   say 'Queue 'i' 'queue(ll1,"Line "i)
+   say 'Queue 'i' 'stack..queue(ll1,"Line "i)
 end
 call listitems ll1
 do i=.int(1) to ll1.0

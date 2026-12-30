@@ -17,9 +17,9 @@ if(compile_result EQUAL 0)
 endif()
 
 set(compile_output "${compile_stdout}${compile_stderr}")
-if(NOT compile_output MATCHES "#TYPE_MISMATCH")
+if(NOT compile_output MATCHES "#TYPE_MISMATCH|cannot convert [.]rxfnsg[.][.]packedint to [.]rxfnsg[.][.]packedfloat")
     message(FATAL_ERROR
-            "rxstats .packedint rejection lacked TYPE_MISMATCH:\n${compile_output}")
+            "rxstats .packedint rejection lacked the expected type mismatch:\n${compile_output}")
 endif()
 
 message(STATUS "PASS: rxstats rejects .packedint at compile time")

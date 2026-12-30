@@ -108,11 +108,12 @@ elseif(STAGE STREQUAL san008)
                 list(APPEND flags -n)
             endif()
             foreach(index IN ITEMS 1 0)
-                file(WRITE "${WORK}/consumer.crexx" "options levelb\nnamespace memory_import\nmain: procedure = .int expose grid\n  say grid[-2,1,${index}]\n  return 0\n")
-                memory_call(ARRAY_DIMS_MISMATCH "" -x ${flags} ${import_flags}
+                file(WRITE "${WORK}/consumer.crexx" "options levelg\nimport memory_import\nmain: procedure = .int\n  say memory_import..grid[-2,1,${index}]\n  return 0\n")
+                # Both extra selectors index the scalar left after two dimensions.
+                memory_call("#NOT_AN_ARRAY" "" -x ${flags} ${import_flags}
                     -o consumer "${WORK}/consumer.crexx")
             endforeach()
-            file(WRITE "${WORK}/consumer.crexx" "options levelb\nnamespace memory_import\nmain: procedure = .int expose grid\n  say grid[-2,1]\n  return 0\n")
+            file(WRITE "${WORK}/consumer.crexx" "options levelg\nimport memory_import\nmain: procedure = .int\n  say memory_import..grid[-2,1]\n  return 0\n")
             memory_call(success consumer.rxas -x ${flags} ${import_flags}
                 -o consumer "${WORK}/consumer.crexx")
         endforeach()

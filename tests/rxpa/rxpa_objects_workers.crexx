@@ -6,16 +6,32 @@ import rxpa_objects
 worker_session: task = .int
   arg initial = .int
   if counts("calls") \= 0 | counts("live") \= 0 then return -1
+  /* Observe the worker's live count after all factory temporaries retire. */
+  result = exercise_worker(initial)
+  if result <> 0 then return result
+  if counts("live") \= 0 then return -4
+  return counts("session")
+
+exercise_worker: procedure = .int
+  arg initial = .int
   instance = .counter.from(initial)
   object = instance as .object
   if <typeof>(object) \= ".rxpa_objects..box" | instance.add(1) \= initial + 1 then return -2
   if counts("calls") \= 1 | counts("live") \= 1 then return -3
   instance = .counter
   object = .object
-  if counts("live") \= 0 then return -4
-  return counts("session")
+  if initialized(instance) | initialized(object) then return -4
+  return 0
 
 main: procedure = .int
+  result = exercise_controller()
+  if result <> 0 then return result
+  if counts("live") \= 0 then return 3
+  if counts("sessions_created") \= 3 | counts("sessions_destroyed") \= 2 then return 4
+  say "PASS: C native objects in isolated attached worker sessions"
+  return 0
+
+exercise_controller: procedure = .int
   controller = .box(100)
   controller_session = counts("session")
   pool = .taskpool.local(2, 4)
@@ -31,9 +47,7 @@ main: procedure = .int
   end
   if counts("calls") \= 1 | counts("live") \= 1 | controller.read() \= 100 then return 2
   controller = .box
-  if counts("live") \= 0 then return 3
-  if counts("sessions_created") \= 3 | counts("sessions_destroyed") \= 2 then return 4
-  say "PASS: C native objects in isolated attached worker sessions"
+  if initialized(controller) then return 3
   return 0
 
 exit main()

@@ -3,7 +3,13 @@ namespace rxpa_objects_test
 import rxpa_objects
 
 main: procedure = .int
+  /* A factory result can have temporary owners until its frame retires. */
+  before = counts("live")
   if lifetime() \= 0 then return 20
+  if counts("live") \= before then do
+    say "FAIL: C object payload ownership" before counts("live")
+    return 3
+  end
   native = make(10)
   direct = .box(20)
   named = .box.from(30)
@@ -80,7 +86,6 @@ main: procedure = .int
   return 0
 
 lifetime: procedure = .int
-  before = counts("live")
   first = .box(1)
   second = first
   if second.read() \= 1 then return 1
@@ -92,10 +97,7 @@ lifetime: procedure = .int
   if first.read() \= 2 | second.read() \= 5 then return 2
   first = .box
   second = .box
-  if counts("live") \= before then do
-    say "FAIL: C object payload ownership" before counts("live")
-    return 3
-  end
+  if initialized(first) | initialized(second) then return 3
   return 0
 
 callback_impl: class implements .callback

@@ -9,7 +9,10 @@ call native_payload_reset
 
 /* The public SDK setter must be the first payload admission on this thread;
  * earlier COPY operations must not mask a missing setter admission mark. */
-if retire_private_payload() \= 7 then do
+/* The test observes physical frames. Pin only these call boundaries. */
+retired = .int
+assembler call retired,retire_private_payload()
+if retired \= 7 then do
     say 'retired private payload call returned an unexpected value'
     return 1
 end
@@ -17,7 +20,8 @@ if native_payload_finalizers() \= 1 then do
     say 'retired private payload was not finalized at return; actual=' || native_payload_finalizers()
     return 1
 end
-if retire_private_payload() \= 7 | native_payload_finalizers() \= 2 then do
+assembler call retired,retire_private_payload()
+if retired \= 7 | native_payload_finalizers() \= 2 then do
     say 'reused private frame did not finalize its payload once'
     return 1
 end
@@ -38,8 +42,11 @@ if native_payload_id(copy) \= 77 then do
 end
 
 stale = native_payload_make(88)
+if native_payload_id(stale) \= 88 then return 1
 finalizers_before = native_payload_finalizers()
-stale = 0
+/* Write the live caller slot. A dead local assignment can be optimized away. */
+assembler call1 retired,overwrite_payload(),stale
+if retired \= -1 then return 1
 if native_payload_finalizers() <= finalizers_before then do
     say 'native payload finalizer was not called when scalar overwrite reused a register'
     return 1
@@ -61,7 +68,8 @@ if native_payload_finalizers() < 2 then do
     return 1
 end
 
-returned = return_private_payload()
+returned = .binary
+assembler call returned,return_private_payload()
 if native_payload_id(returned) \= 103 then do
     say 'returned local payload did not reach the caller'
     return 1
@@ -74,7 +82,8 @@ if native_payload_finalizers() <= finalizers_before then do
 end
 
 borrowed = native_payload_make(105)
-returned_borrowed = return_borrowed_payload(borrowed)
+returned_borrowed = .binary
+assembler call1 returned_borrowed,return_borrowed_payload(),borrowed
 if native_payload_id(borrowed) \= 105 | native_payload_id(returned_borrowed) \= 105 then do
     say 'borrowed return did not preserve both owners'
     return 1
@@ -89,7 +98,7 @@ call native_payload_clear borrowed
 call native_payload_reset
 caught = 0
 do
-    call unwind_private_payload
+    assembler call retired,unwind_private_payload()
     say 'private payload signal unexpectedly resumed'
     return 1
 on signal error
@@ -104,27 +113,26 @@ say "OK"
 
 return 0
 
-physical_frame_controls: procedure expose PHYSICAL_FRAME_CONTROL
-    constant PHYSICAL_FRAME_CONTROL = 0
-    return
+overwrite_payload: procedure = .int
+    arg expose target = .binary
+    assembler load target,0
+    return native_payload_id(target)
 
-/* These assertions inspect physical return/unwind retirement, so retain real
- * calls in both compiler modes using the existing exposed-control pattern. */
-retire_private_payload: procedure = .int expose PHYSICAL_FRAME_CONTROL
+retire_private_payload: procedure = .int
     /* Keep one owned payload: a by-value ID query would create another owner.
      * Factory and copied-value integrity are checked independently above. */
     private_payload = native_payload_make(101)
     return 7
 
-return_private_payload: procedure = .binary expose PHYSICAL_FRAME_CONTROL
+return_private_payload: procedure = .binary
     private_payload = native_payload_make(103)
     return private_payload
 
-return_borrowed_payload: procedure = .binary expose PHYSICAL_FRAME_CONTROL
+return_borrowed_payload: procedure = .binary
     arg borrowed_payload = .binary
     return borrowed_payload
 
-unwind_private_payload: procedure = .void expose PHYSICAL_FRAME_CONTROL
+unwind_private_payload: procedure = .void
     private_payload = native_payload_make(107)
     call throw_signal
     return

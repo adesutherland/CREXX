@@ -25,7 +25,8 @@ main: procedure = .int
   call rxinvoke..invoke(request)
   result = request.result()
   if request.state() <> 'complete' | result.asint() <> 42 then return 1
-  clear cells; clear presence
+  assembler setattrs cells,0
+  assembler setattrs presence,0
   binding = .rxinvoke..binding(catalogue,2)
   request = rxinvoke..prepare(binding,cells,presence,0,32768)
   call rxinvoke..invoke(request)

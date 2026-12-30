@@ -66,7 +66,7 @@ static int editor_callback(
 
     state->calls++;
 
-    if (strcmp(request->command, "OPEN demo.txt") == 0 && request->binding_count > 0) {
+    if (strcmp(request->command, "OPEN demo.txt :buffer") == 0 && request->binding_count > 0) {
         copy_text(state->updated_value, sizeof(state->updated_value), "native-updated");
         state->updates[0].kind = "var";
         state->updates[0].internal_name = request->bindings[0].internal_name;
@@ -110,7 +110,7 @@ static int editor_callback(
         return 0;
     }
 
-    if (strcmp(request->command, "EXPOSE ARRAY") == 0) {
+    if (strcmp(request->command, "EXPOSE ARRAY :items[]") == 0) {
         for (i = 0; i < request->binding_count; i++) {
             const rxvml_address_binding* binding = &request->bindings[i];
             if (strcmp(binding->kind, "stem") == 0 &&
@@ -260,7 +260,7 @@ int main(void) {
     }
 
     if (check_equal("call 1 env", state.envs[0], "EDITOR")) goto cleanup;
-    if (check_equal("call 1 command", state.commands[0], "OPEN demo.txt")) goto cleanup;
+    if (check_equal("call 1 command", state.commands[0], "OPEN demo.txt :buffer")) goto cleanup;
     if (state.binding_counts[0] != 1) {
         fprintf(stderr, "Expected 1 binding on first call, got %d\n", state.binding_counts[0]);
         goto cleanup;
@@ -290,7 +290,7 @@ int main(void) {
     if (check_equal("call 6 command", state.commands[5], "SANDBOX DIRECT METHOD")) goto cleanup;
 
     if (check_equal("call 7 env", state.envs[6], "EDITOR")) goto cleanup;
-    if (check_equal("call 7 command", state.commands[6], "EXPOSE ARRAY")) goto cleanup;
+    if (check_equal("call 7 command", state.commands[6], "EXPOSE ARRAY :items[]")) goto cleanup;
     if (state.binding_counts[6] != 1) {
         fprintf(stderr, "Expected 1 binding on array call, got %d\n", state.binding_counts[6]);
         goto cleanup;
