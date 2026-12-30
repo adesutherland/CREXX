@@ -2778,6 +2778,7 @@ PROCEDURE(xmit_cleanup) {
 // ----------------------------------------------------------
 // Register callable names with CREXX runtime
 // ----------------------------------------------------------
+RXPA_PLUGIN_SERIAL
 LOADFUNCS
     ADDPROC(xmit_unpack,   "recv390.xmitunpack",    "b", ".int",   "infile=.string");
     ADDPROC(xmit_procdir,  "recv390.xmitdirlist",   "b", ".int",   "memberpath=.string,array=.string[]");

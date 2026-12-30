@@ -21,6 +21,7 @@ plugin_template(${plugin_name} ${test_rexx} ${PRECOMP_ARG} ${use_precomp})
 enable_testing()
 
 set_tests_properties(map_test_noopt map_test_opt PROPERTIES
+        ENVIRONMENT "CREXX_PROVIDER_PATH=$<TARGET_FILE_DIR:_map>"
         PASS_REGULAR_EXPRESSION "map smoke ok"
 )
 crexx_label_smoke_tests(map_test_noopt)

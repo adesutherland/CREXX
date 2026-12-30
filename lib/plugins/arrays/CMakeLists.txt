@@ -23,6 +23,8 @@ crexx_add_rexx_opt_matrix(
         RUNTIME_ARGS rx_arrays ${CMAKE_BINARY_DIR}/bin/library
         TEST_LABELS deprecated slow plugin_arrays
 )
+set_tests_properties(arrays_test_opt arrays_test_noopt PROPERTIES
+        ENVIRONMENT "CREXX_PROVIDER_PATH=$<TARGET_FILE_DIR:_arrays>")
 
 enable_testing()
 

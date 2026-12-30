@@ -16,6 +16,8 @@ set(use_precomp TRUE)           # TRUE pre compile needed, FALSE if not
 include(${CMAKE_SOURCE_DIR}/rxpa/CMakePluginTemplate.txt)
 
 plugin_template(${plugin_name} ${test_rexx} ${PRECOMP_ARG} ${use_precomp})
+set_tests_properties(recv390_test_opt recv390_test_noopt PROPERTIES
+        ENVIRONMENT "CREXX_PROVIDER_PATH=$<TARGET_FILE_DIR:_recv390>")
 
 enable_testing()
 #Create the static link module

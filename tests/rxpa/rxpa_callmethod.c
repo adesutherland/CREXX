@@ -45,6 +45,7 @@ PROCEDURE(invoke_failure_replaced)
     RESETSIGNAL
 }
 
+RXPA_PLUGIN_SERIAL
 LOADFUNCS
 ADDINTERFACE("rxpa_callmethod.callback");
 ADDMETHOD("rxpa_callmethod.callback", "on_value", ".int", "value=.int");

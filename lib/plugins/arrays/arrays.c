@@ -1088,6 +1088,7 @@ static int is_number(const char* str) {
  * Functions to be provided to rexx
  * -------------------------------------------------------------------------------------
  */
+RXPA_PLUGIN_SERIAL
 LOADFUNCS
 //      C Function, REXX namespace & name,      Option,Return Type, Arguments
 //  !! Do not use "to" in the parm-list, make it for example "tto", else compile fails: "expose a = .string[],from=.int,tto=.int"

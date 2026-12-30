@@ -82,6 +82,11 @@ typedef void (*rxpa_libfunc)(rxinteger, rxpa_attribute_value*, rxpa_attribute_va
 #define RXPA_PLUGIN_CAP_KNOWN_V1 RXPA_PLUGIN_CAP_PROCESS_REENTRANT
 #define RXPA_PLUGIN_QUERY_SYMBOL_V1 "_rxpa_query_v1"
 
+/* Named imports require a provider ID even for serialized plugins. A V1
+ * manifest with no capability bits keeps the default single-caller policy. */
+#define RXPA_PLUGIN_SERIAL RXPA_DECLARE_MANIFEST_V1(0u)
+#define RXPA_PLUGIN_PROCESS_REENTRANT RXPA_DECLARE_MANIFEST_V1(RXPA_PLUGIN_CAP_PROCESS_REENTRANT)
+
 typedef struct rxpa_plugin_manifest_v1 {
     size_t struct_size;
     uint32_t abi_version;
@@ -466,10 +471,10 @@ static rxpa_initctxptr _rxpa_context = &_rxpa_initctx;
     RXPA_EXTERN_C EXPORT void f(rxpa_initctxptr context) { memcpy(&_rxpa_initctx, context, sizeof(_rxpa_initctx));
 #define RXPA_PLUGIN_MANIFEST_NAME(plugin_id) EXPAND_AND_CONCATENATE(plugin_id, _manifest_v1)
 #ifndef DECL_ONLY
-#define RXPA_PLUGIN_PROCESS_REENTRANT \
+#define RXPA_DECLARE_MANIFEST_V1(flags) \
     static const rxpa_plugin_manifest_v1 RXPA_PLUGIN_MANIFEST_NAME(PLUGIN_ID) = { \
         sizeof(rxpa_plugin_manifest_v1), RXPA_PLUGIN_MANIFEST_ABI_V1, \
-        RXPA_PLUGIN_CAP_PROCESS_REENTRANT, RXPA_STRINGIFY(PLUGIN_ID) \
+        (flags), RXPA_STRINGIFY(PLUGIN_ID) \
     }; \
     RXPA_EXTERN_C EXPORT const rxpa_plugin_manifest_v1 *_rxpa_query_v1(void) { \
         return &RXPA_PLUGIN_MANIFEST_NAME(PLUGIN_ID); \
@@ -501,7 +506,7 @@ static rxpa_initctxptr _rxpa_context = &_rxpa_initctx;
         return &RXPA_PLUGIN_MANIFEST_V2_NAME(PLUGIN_ID); \
     }
 #else
-#define RXPA_PLUGIN_PROCESS_REENTRANT
+#define RXPA_DECLARE_MANIFEST_V1(flags)
 #define RXPA_PLUGIN_PROCEDURE_CAPABILITIES(query_function)
 #define RXPA_PLUGIN_SESSION_AWARE(create_function, destroy_function, enter_function, leave_function, query_function)
 #define RXPA_PLUGIN_SESSION_WITH_HOST(create_function, destroy_function, enter_function, leave_function, query_function, host_create_function)
@@ -633,10 +638,10 @@ void rxpa_resetsayexit(); /* Set Say exit function */
 #endif
 
 #ifndef DECL_ONLY
-#define RXPA_PLUGIN_PROCESS_REENTRANT \
+#define RXPA_DECLARE_MANIFEST_V1(flags) \
     INITIALIZER(UNIQUE_CAPABILITY_FUNCTION_NAME(PLUGIN_ID)) \
         rxpa_register_static_plugin_capability( \
-            RXPA_STRINGIFY(PLUGIN_ID), RXPA_PLUGIN_CAP_PROCESS_REENTRANT); \
+            RXPA_STRINGIFY(PLUGIN_ID), (flags)); \
     }
 #define RXPA_PLUGIN_PROCEDURE_CAPABILITIES(query_function) \
     static const rxpa_plugin_manifest_v2 \
@@ -667,7 +672,7 @@ void rxpa_resetsayexit(); /* Set Say exit function */
             &RXPA_PLUGIN_MANIFEST_V2_NAME(PLUGIN_ID)); \
     }
 #else
-#define RXPA_PLUGIN_PROCESS_REENTRANT
+#define RXPA_DECLARE_MANIFEST_V1(flags)
 #define RXPA_PLUGIN_PROCEDURE_CAPABILITIES(query_function)
 #define RXPA_PLUGIN_SESSION_AWARE(create_function, destroy_function, \
                                   enter_function, leave_function, \

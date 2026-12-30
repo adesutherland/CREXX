@@ -507,6 +507,7 @@ PROCEDURE(tcpflags) {
 }
 
 // RXTCP function definitions
+RXPA_PLUGIN_SERIAL
 LOADFUNCS
     ADDPROC(tcpflags,   "rxtcp.tcpflags",    "b", ".int",    "flags=.string");
     ADDPROC(waitX,      "rxtcp.wait",        "b", ".int",    "timeout=.int");

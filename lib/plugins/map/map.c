@@ -1417,6 +1417,7 @@ FINALIZER(map_fin)
  * Standard CREXX/PA export table
  * ============================================================ */
 
+RXPA_PLUGIN_SERIAL
 LOADFUNCS
     ADDPROC(getstem,            "map.getstem",        "b",     ".string","stem=.string");
     ADDPROC(setstem,            "map.putstem",        "b",     ".int",   "stem=.string,value=.string");

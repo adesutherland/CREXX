@@ -271,6 +271,7 @@ PROCEDURE(fill_push_arrays)
 #endif
 
 // Functions to be provided to rexx
+RXPA_PLUGIN_SERIAL
 LOADFUNCS
 //      C Function__,      REXX namespace & name,           Option_, Return Type_, Arguments
 ADDPROC(throw_signal,      "rxpatests.throw_signal",        "b",     ".void",      "");

@@ -23,6 +23,8 @@ crexx_add_rexx_opt_matrix(
         DEPENDS library _llist
         RUNTIME_ARGS rx_llist ${CMAKE_BINARY_DIR}/bin/library
 )
+set_tests_properties(llist_test_opt llist_test_noopt PROPERTIES
+        ENVIRONMENT "CREXX_PROVIDER_PATH=$<TARGET_FILE_DIR:_llist>")
 
 enable_testing()
 

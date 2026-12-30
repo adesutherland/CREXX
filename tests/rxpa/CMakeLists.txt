@@ -629,6 +629,8 @@ crexx_add_rexx_opt_matrix(
         FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
 
 # Reuse the unstripped noopt image for independent callback source observations.
+set_tests_properties(rxpa_callmethod_run_opt rxpa_callmethod_run_noopt PROPERTIES
+        ENVIRONMENT "CREXX_PROVIDER_PATH=$<TARGET_FILE_DIR:_rxpa_callmethod>")
 foreach(_callback_diag_vm rxbvm rxtvm)
     if(TARGET ${_callback_diag_vm})
         set(_callback_diag_test callmethod_diagnostics_${_callback_diag_vm})
@@ -639,6 +641,7 @@ foreach(_callback_diag_vm rxbvm rxtvm)
                 -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_callmethod_diagnostics.cmake)
         set_tests_properties(${_callback_diag_test} PROPERTIES TIMEOUT 0
+                ENVIRONMENT "CREXX_PROVIDER_PATH=$<TARGET_FILE_DIR:_rxpa_callmethod>"
                 LABELS "interpreter;rxpa;callback;signal;diagnostics;regression")
         crexx_register_test_prep_targets(TESTS ${_callback_diag_test} TARGETS
                 ${_callback_diag_vm} rxpa_callmethod_run_noopt_artifact _rxpa_callmethod library)
@@ -810,7 +813,8 @@ localize_test_plugin_output(_testfuncs_dynamic)
 add_dependencies(_testfuncs_dynamic rxpa library rxvm rxc) # The test (not plugin) depends on rxpa, library, rxvm, and rxc
 
 # Create static plugin module for rxvm
-add_static_plugin_target(_testfuncs rxpa_functests.c)
+# Both forms satisfy the provider identity in the shared import contract.
+add_static_plugin_target(_testfuncs PROVIDER_ID rx_testfuncs_dynamic rxpa_functests.c)
 
 # Create a version of rxvm that statically links the _testfuncs_static library
 # Basic Build
@@ -829,7 +833,7 @@ endif()
 # set_property(TARGET funcvm PROPERTY INTERPROCEDURAL_OPTIMIZATION_DEBUG FALSE)
 # set_property(TARGET funcvm PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
 # Ensure the linker includes the plugin
-configure_linker_for_static_lib(funcvm _testfuncs)
+configure_linker_for_static_lib(funcvm _testfuncs PROVIDER_ID rx_testfuncs_dynamic)
 configure_linker_for_static_lib(funcvm _rxpa_callmethod)
 enable_rxpa_test_vm_platform(funcvm)
 # Add the dependencies and link libraries
@@ -921,6 +925,8 @@ foreach(idx RANGE 0 ${num_tests})  # Iterate from 0 to len-1
     endif()
 
     add_custom_target(rxpa_${_rexxtest}_static ALL)
+    set_tests_properties(rxpa_${_rexxtest}_dynamic_opt rxpa_${_rexxtest}_dynamic_noopt PROPERTIES
+            ENVIRONMENT "CREXX_PROVIDER_PATH=$<TARGET_FILE_DIR:_testfuncs_dynamic>")
     crexx_add_rexx_opt_matrix(
             NAME rxpa_${_rexxtest}_static
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${_rexxtest_source}
