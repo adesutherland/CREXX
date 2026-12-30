@@ -1321,10 +1321,10 @@ RXVM_HANDLER(STOBIN_REG_REG, VM_ADVANCE(2);
                         dst->object_type = 0;
                         dst->string_length = 0;
                         string_cache_reset(dst);
-#ifndef NUTF8
-                        dst->string_chars = 0;
-                        mark_string_normalization_certificates(dst, RXFLAG_LANG_NORMAL_FORM_MASK);
-#endif
+                        RXVM_UTF8_ONLY(
+                            dst->string_chars = 0;
+                            mark_string_normalization_certificates(dst, RXFLAG_LANG_NORMAL_FORM_MASK);
+                        )
                         dst->num_attributes = 0;
                         rxvm_value_set_decimal_length(dst, 0u);
                     }
