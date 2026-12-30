@@ -1183,5 +1183,30 @@ once `crexx-build-steward` completes the `SDR-01` `bl-rxbin` seed refresh:
 
 ### 11.3 Sequenced Implementation Steps
 
-1. **`UOR-STEP-01 + UOR-STEP-02` Combined (`UOR-AC-01`, `UOR-AC-02`, `UOR-AC-03`; approved by Adrian `2026-12-29` as one atomic increment on `develop` to avoid an extra intermediate `bl-rxbin` seed refresh — `crexx-rxvm-infra`, `crexx-rxas`, `agy-compilers`, `crexx-build-steward`; *Completed locally on `develop`, two-generation `bl-rxbin` seed refresh handed off to `crexx-build-steward`*):** Switched `rxc-boot`, Level B/G/C/N/O emitters (plus block-local dead `'copy'`-transport SSA temporary retirement in `llbemit.crexx`), stdlib inline asm, and maintained `.rxas` fixtures to direct 2-op `XTOY_REG_REG`; added natural-loop `ITOS_REG_REG`/`DTOS_REG_REG` LICM (`opt_hoist_loop_xtoy`) and shift-proof `catalog.find()` lookups in `lib/rxfnsl/rxas/`; narrowed `FREADCDPT_REG_REG` to `.string`-only; migrated `RexxValue.crexx` off multi-facet `register.0` onto 4-slot single-domain lazy memoization unified with `OoRef` and `c_Rexx` (rejecting multi-domain `register.0` overlays in `llbfront`/`rxc_boot_bind`); retired all 22 1-op `FMT_R` `XTOY_REG` opcodes (`566 -> 544`, `541` public); deleted `nano_composite` and `nano_obj.int_slot` from `rxnano`; and verified clean C Stage-0 → Stage-1 (`L1 == L2`) → Stage-2 build, `58/58` Release CTests, approved Release performance verdict (`+43.68%` `rxbvm`, `+57.64%` `rxnano`, `+76.31%` Frontier `rxforge`, `+89.92%` Nano-Forge on `ITOS`/`DTOS` loop LICM), broad `-j30` Debug CTest (`258/258` `interpreter` + all 13 breakpoint/initializer/generation/worker-binding checks, `148/148` Slice A/B/C, `142/142` `rxfnsc`, `79/79` `rxfnsg`, `273/273` `rxfnsb`), and macOS ARM64 ASan+UBSan (`541/541` `rxvm_dispatch_coverage` on `rxbvm` & `rxtvm` + `37/37` runtime, Forge, `rxnano`, and native-owner suite, `0` findings; Linux `leaks=on` remains covered by hosted CI, and two-generation `bl-rxbin` fixed-point seed refresh + Core/SDK packaging qualification run under `crexx-build-steward`).
+1. **`UOR-STEP-01 + UOR-STEP-02` (`UOR-AC-01`, `UOR-AC-02`, `UOR-AC-03`) are complete locally on Mac ARM.**
+   Adrian approved the combined increment on 2026-12-29 so that
+   `crexx-rxvm-infra`, `crexx-rxas`, `agy-compilers` and `crexx-build-steward`
+   could change the ISA with a single seed refresh.
+
+   The bootstrap, B/G/C/N/O emitters, library assembly and maintained fixtures
+   use two-operand conversions. The assembler hoists loop-invariant `ITOS`
+   and `DTOS` and resolves opcodes through `catalog.find()`. Level B drops
+   dead block-local copy temporaries. `FREADCDPT_REG_REG` writes only the
+   string value. `RexxValue`, `OoRef` and `c_Rexx` use single-domain slots.
+   The B front end and bootstrap reject multi-domain `register.0` overlays.
+   The VM retired the 22 one-operand conversions and RXNano removed
+   `nano_composite` and `nano_obj.int_slot`.
+
+   **Build Steward.** The clean C bootstrap supplied the 544-opcode
+   `bl-rxbin` seed. The [generation check](../research/level-l/compilers/tests/levelb/generation.md)
+   reproduced G1 byte for byte in G2 at `-O1` and ran the SDK consumer on
+   `rxbvm` and `rxtvm`. The extracted Core, SDK and macOS installer payload
+   passed their package checks. All mainline packages move together to
+   `0.26.12.30.2` because the old and new opcode assignments both use
+   RXBIN 008. Keep the two sets separate.
+
+   The VM team reported the approved performance verdict and successful
+   Debug, Release and macOS sanitizer checks for the combined increment.
+   Hosted platform checks and Linux leak detection remain open.
+
 2. **`UOR-STEP-03` (`UOR-AC-04`; depends on `UOR-STEP-01 + UOR-STEP-02` — `crexx-rxvm-infra`, `crexx-build-steward`):** Refactor Frontier `rxvm` and `rxlean` (`rxvalue.h`, `rxvmvars.h`, handlers, `rxvmref`, `rxpashim`, `rxvm_jit_auto`/ORC) from the `168 B` multi-facet `struct value` to the `24 B` (`16 B` ILP32) single-domain tagged union layout, lock `rxopmeta.c` whole-register component clears across all scalar/domain writers, qualify across Release/Debug/ASan+UBSan and the Release performance panel, and hand off for packaging qualification.
