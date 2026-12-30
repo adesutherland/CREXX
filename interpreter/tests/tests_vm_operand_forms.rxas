@@ -100,7 +100,7 @@ zero:
     load r4,6.0d
     load r5,2.0d
     didiv r6,r4,r5
-    dtoi r6
+    dtoi r6, r6
     ieq r0,r6,3
     brf fail_float,r0
 

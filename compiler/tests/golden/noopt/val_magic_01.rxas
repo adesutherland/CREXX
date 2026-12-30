@@ -25,7 +25,7 @@ main() .locals=8
    icopy r3,r7
    .traceevent "A" 6 "R" "I" "r" 3 5 5 0 "len" ""
    .srcstep 6 6 17 "val_magic_01.crexx" 8 1 33 "say \"Length of a[10] (a[]):\" len"
-   itos r3
+   itos r3,r3
    .traceevent "V" 6 "R" "S" "r" 3 6 6 0 "len" ""
    sconcat r7,"Length of a[10] (a[]):",r3
    .traceevent "O" 4 "R" "S" "r" 7 6 6 0 "" ""
@@ -48,7 +48,7 @@ l28iffalse:
    icopy r4,r6
    .traceevent "A" 6 "R" "I" "r" 4 11 11 0 "len_b" ""
    .srcstep 12 12 17 "val_magic_01.crexx" 16 1 35 "say \"Length of b[5] (b[0]):\" len_b"
-   itos r4
+   itos r4,r4
    .traceevent "V" 6 "R" "S" "r" 4 12 12 0 "len_b" ""
    sconcat r7,"Length of b[5] (b[0]):",r4
    .traceevent "O" 4 "R" "S" "r" 7 12 12 0 "" ""
@@ -74,7 +74,7 @@ l51iffalse:
    icopy r5,r7
    .traceevent "A" 6 "R" "I" "r" 5 17 17 0 "len_c" ""
    .srcstep 18 18 17 "val_magic_01.crexx" 24 1 68 "say \"Length of c[3, 4] second dimension at index 1 (c[1, ]):\" len_c"
-   itos r5
+   itos r5,r5
    .traceevent "V" 6 "R" "S" "r" 5 18 18 0 "len_c" ""
    sconcat r7,"Length of c[3, 4] second dimension at index 1 (c[1, ]):",r5
    .traceevent "O" 4 "R" "S" "r" 7 18 18 0 "" ""

@@ -10,7 +10,7 @@ rloop:
     inc r2
     br rloop
 rdone:
-    itos r1
+    itos r1, r1
     concat r6, "SHARED_8MOD_OK=", r1
     say r6
     ret 0

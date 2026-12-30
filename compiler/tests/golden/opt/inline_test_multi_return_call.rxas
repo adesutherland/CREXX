@@ -42,7 +42,7 @@ l8dostart:
    br l46bexprend
 l51iffalse:
    .srcstep 9 9 17 "inline_test_multi_return_call.crexx" 14 3 18 "  say \"value\" val"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "val" ""
    sconcat r6,"value",r0
    .traceevent "O" 4 "R" "S" "r" 6 9 9 0 "" ""

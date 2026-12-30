@@ -416,6 +416,35 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir ro
   pan_comb = pan_out || vm_stderr()
   call require pos('FAIL_CAUGHT_TERMINAL_PANIC', pan_comb) = 0, 'terminal panic must not be caught: ' || pan_comb
   call require pos('PANIC:', pan_comb) > 0 & pos('OUT_OF_RANGE', pan_comb) > 0, 'expected PANIC OUT_OF_RANGE: ' || pan_comb
+
+  /* 7. Binary String & Zero-Copy Compare Parity (BSETS, BGETS, BCMPB, BCMPS + catchable OUT_OF_RANGE) */
+  bpstr_rxas = ,
+    '.globals=0' || nl || ,
+    'main() .locals=8' || nl || ,
+    '  load r0, 12' || nl || ,
+    '  bresize r1, r0' || nl || ,
+    '  load r2, 2' || nl || ,
+    '  bsets r1, r2, "true"' || nl || ,
+    '  bgets r3, r1, r2' || nl || ,
+    '  say r3' || nl || ,
+    '  load r4, 2' || nl || ,
+    '  bcmps r4, r1, "true"' || nl || ,
+    '  itos r5, r4' || nl || ,
+    '  say r5' || nl || ,
+    '  load r4, 2' || nl || ,
+    '  bcmpb r4, r1, 0x74727565' || nl || ,
+    '  itos r5, r4' || nl || ,
+    '  say r5' || nl || ,
+    '  sigcatch caught_bpstr, r6, "OUT_OF_RANGE"' || nl || ,
+    '  load r4, 10' || nl || ,
+    '  bcmpb r4, r1, 0x74727565' || nl || ,
+    '  say "FAIL_BPSTR_OOR"' || nl || ,
+    '  ret 1' || nl || ,
+    'caught_bpstr:' || nl || ,
+    '  say "CAUGHT_BPSTR_OOR"' || nl || ,
+    '  ret 0' || nl
+  bpstr_bin = assemble_rxas_file('rxnano_bpstr_parity', bpstr_rxas)
+  call assert_4way_parity 'SEM_BPSTR', bpstr_bin, 0
   return
 
 main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir root lib_le_rxnbin lib_be_rxnbin

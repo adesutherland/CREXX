@@ -199,7 +199,7 @@ l191dostart:
    .traceevent "V" 6 "R" "S" "a" 1 46 46 0 "label" ""
    concat r7,a1,":"
    .traceevent "O" 4 "R" "S" "r" 7 46 46 0 "" ""
-   itos r3
+   itos r3,r3
    .traceevent "V" 6 "R" "S" "r" 3 46 46 0 "i" ""
    concat r7,r7,r3
    .traceevent "O" 4 "R" "S" "r" 7 46 46 0 "" ""

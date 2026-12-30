@@ -140,7 +140,8 @@ static void collector_visit_value(rxvm_root_collector *c, const value *v) {
 
     uint32_t flags = v->status.all_type_flags;
     if ((flags & RXFLAG_HEAP_HANDLE) != 0u &&
-        (flags & RXFLAG_VM_OBJECT_UNINITIALIZED) == 0u) {
+        (flags & RXFLAG_VM_OBJECT_UNINITIALIZED) == 0u &&
+        v->num_attributes == 0u && !v->object_type) {
         if (c->count == c->capacity) {
             size_t new_cap = c->capacity ? (c->capacity << 1u) : 32u;
             rxinteger * grown = (rxinteger *)realloc(c->handles, new_cap * sizeof(rxinteger));

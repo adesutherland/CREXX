@@ -36,7 +36,7 @@ l17andend:
    say "bad-and"
 l20iffalse:
    .srcstep 8 8 17 "block_expr_short_circuit.crexx" 9 1 10 "say calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "calls" ""
    say r0
    .srcstep 12 12 17 "block_expr_short_circuit.crexx" 11 1 10 "if 1 | do"
@@ -61,7 +61,7 @@ l33orend:
    .srcstep 13 13 17 "block_expr_short_circuit.crexx" 14 1 4 "end then nop"
 l35iffalse:
    .srcstep 14 14 17 "block_expr_short_circuit.crexx" 15 1 10 "say calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 14 14 0 "calls" ""
    say r0
    .srcstep 19 19 17 "block_expr_short_circuit.crexx" 17 1 10 "if 1 & do"
@@ -85,7 +85,7 @@ l48andend:
    brf l51iffalse,r5
    .srcstep 20 20 17 "block_expr_short_circuit.crexx" 20 1 4 "end then say calls"
    .srcstep 18 18 17 "block_expr_short_circuit.crexx" 20 10 19 "end then say calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 18 18 0 "calls" ""
    say r0
 l51iffalse:

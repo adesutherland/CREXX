@@ -39,7 +39,7 @@ l49bexprend:
    brf l27iffalse,r4
    .srcstep 11 11 17 "inline_test_compare_expr.crexx" 6 22 26 "    if addOne(i) = 3 then say \"matched\" i"
    .srcstep 8 8 17 "inline_test_compare_expr.crexx" 6 27 42 "    if addOne(i) = 3 then say \"matched\" i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "i" ""
    sconcat r5,"matched",r0
    .traceevent "O" 4 "R" "S" "r" 5 8 8 0 "" ""
@@ -48,7 +48,7 @@ l49bexprend:
    .srcstep 12 12 17 "inline_test_compare_expr.crexx" 7 5 9 "    else say \"missed\" i"
 l27iffalse:
    .srcstep 9 9 17 "inline_test_compare_expr.crexx" 7 10 24 "    else say \"missed\" i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "i" ""
    sconcat r6,"missed",r0
    .traceevent "O" 4 "R" "S" "r" 6 9 9 0 "" ""

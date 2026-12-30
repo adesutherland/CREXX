@@ -1117,20 +1117,26 @@ once `crexx-build-steward` completes the `SDR-01` `bl-rxbin` seed refresh:
     a whole-register domain transition (releasing any prior heap/reference
     payload before establishing the new active domain tag), enabling
     deterministic provability and debug/safety wrong-domain read checks (§5).
-  - All 20 legacy 1-operand in-place `FMT_R` (`"R"`) `XTOY_REG` opcodes retire
-    once `rxc-boot`, Level B/G/C/N emitters, and the remaining handwritten
-    `.rxas` fixtures emit 2-operand `FMT_R_R` (`"RR"`) `<xtoy> rDst, rSrc`
-    directly (using self-aliasing `<xtoy> r0, r0` when converting in place
-    without retaining the old domain), returning `OP_MAX_INSTRUCTIONS` from
-    `566` back to `546`.
+  - All 22 legacy 1-operand in-place `FMT_R` (`"R"`) `XTOY_REG` opcodes
+    (`STOBIN_REG`, `BINTOS_REG`, `BTOI_REG..STOI_REG`, and `BTOD_REG..DTOF_REG`)
+    retire once `rxc-boot`, Level B/G/C/N/O emitters, and the remaining
+    handwritten `.rxas` fixtures emit 2-operand `FMT_R_R` (`"RR"`)
+    `<xtoy> rDst, rSrc` directly (using self-aliasing `<xtoy> r0, r0` when
+    converting in place without retaining the old domain), reducing
+    `OP_MAX_INSTRUCTIONS` from `566` to `544` (`541` public dispatchable
+    opcodes: `CAP_CORE 0..444`, `CAP_DECIMAL 445..493`, `CAP_FS_IO 494..504`,
+    `CAP_NET_TLS 505..526`, `CAP_CONCURRENCY 527..532`,
+    `CAP_REFLECTION 533..543`).
   - `FREADCDPT_REG_REG` (`freadcdpt rDst, rFile`) narrows from dual
     `.string`+`.int` output to single-domain `.string` output (matching its sole
     production caller `lib/rxfnsb/rexx/fileio.crexx`, with `STRCHAR` available
     whenever an integer codepoint is desired).
-  - Object GC-handle attachment (`lloref.crexx` / Level N `icopy rObj, htag;
-    setflags rObj, 8388608`) uses dedicated object-handle metadata (`nano_obj`
-    `int_slot` / explicit handle accessor) rather than overloading `ICOPY` onto
-    an `.object` register.
+  - Object GC-handle attachment (`lloref.crexx` / Level N `c_Rexx` / `Ref`)
+    tags the dedicated single-domain `.int` handle child attribute with
+    `RXFLAG_HEAP_HANDLE` (retiring `nano_obj.int_slot` alongside
+    `nano_composite`) rather than overloading `ICOPY` onto an `.object`
+    register, with VM root scanning harvesting `.int` handle cells only and
+    container `COPY` propagating summary `RXFLAG_HEAP_HANDLE` frame-dirty state.
 - **`.string` Purity & Unified Dynamic-Dialect Value Memoization (Levels C, O, and N):**
   - `.string` remains a pure single-domain UTF-8 byte sequence at the VM
     register and heap-string level (preserving its byte-derived UTF-8 character
@@ -1172,11 +1178,10 @@ once `crexx-build-steward` completes the `SDR-01` `bl-rxbin` seed refresh:
 | :--- | :--- |
 | **`UOR-AC-01`** (*Direct 2-Op `XTOY_REG_REG` Emission & Single-Domain `FREADCDPT`/Handle Cleanup*) | `rxc-boot`, Level B/G/C/N emitters, and all maintained `.rxas` sources emit 2-operand `XTOY_REG_REG` directly (`0` 1-op `XTOY_REG` instructions emitted at `-O0`/`-O2`); `FREADCDPT_REG_REG` writes `.string` only (`charin()` parity intact); and pure-Rexx LICM hoists loop-invariant `ITOS_REG_REG`/`DTOS_REG_REG` when `ctx_w == 0`. |
 | **`UOR-AC-02`** (*Single-Domain `RexxValue` & Unified Lazy Memoization Across Levels C, O, N*) | `lib/rxfnsc/RexxValue.crexx` uses 4 single-domain attributes (`0` multi-facet `register.0` classes in repo), passes the full Classic Rexx conformance/instruction/BIF panel (including verbatim `" 007 "`, `NUMERIC DIGITS`/`FORM` changes, `LOSTDIGITS`, and trailing-zero scale `"1.50"`), and eliminates eager `Decimal -> String -> Decimal` loop round-trips across Level C `RexxValue`, Level O `OoRef`, and Level N `c_Rexx`. |
-| **`UOR-AC-03`** (*1-Op `XTOY_REG` Retirement, Union-Only ISA & `rxnano` `nano_composite` Removal*) | All 20 `FMT_R` `XTOY_REG` opcodes are removed (`OP_MAX_INSTRUCTIONS == 546`), all domain writes enforce whole-register union transitions in `rxopmeta.c` / `llrxascatalog`, `NANO_KIND_COMPOSITE` / `nano_composite` is deleted from `interpreter/rxnano/`, and `bl-rxbin` reaches a clean two-generation fixed point. |
-| **`UOR-AC-04`** (*Frontier `rxvm` & `rxlean` `168 B -> 24 B` Tagged-Union `struct value`*) | `sizeof(value) <= 24` on LP64 (`<= 16` on ILP32/Wasm32) in `rxbvm`, `rxtvm`, and `rxlean`, passing `543/543` public opcode dispatch coverage, full ordinary + `rxforge`/JIT + mobile/Wasm + ASan/UBSan suites (`0` findings), and demonstrating measured Release frame-memory and `COPY`/dispatch improvements on the maintained performance portfolio. |
+| **`UOR-AC-03`** (*1-Op `XTOY_REG` Retirement, Union-Only ISA & `rxnano` `nano_composite` Removal*) | All 22 `FMT_R` `XTOY_REG` opcodes are removed (`OP_MAX_INSTRUCTIONS == 544`, `541` public dispatchable opcodes), `NANO_KIND_COMPOSITE` / `nano_composite` and `nano_obj.int_slot` are deleted from `interpreter/rxnano/`, and `bl-rxbin` reaches a clean two-generation fixed point. |
+| **`UOR-AC-04`** (*Frontier `rxvm` & `rxlean` `168 B -> 24 B` Tagged-Union `struct value`*) | `sizeof(value) <= 24` on LP64 (`<= 16` on ILP32/Wasm32) in `rxbvm`, `rxtvm`, and `rxlean`, passing `541/541` public opcode dispatch coverage, full ordinary + `rxforge`/JIT + mobile/Wasm + ASan/UBSan suites (`0` findings), and demonstrating measured Release frame-memory and `COPY`/dispatch improvements on the maintained performance portfolio. |
 
 ### 11.3 Sequenced Implementation Steps
 
-1. **`UOR-STEP-01` (`UOR-AC-01`, `UOR-AC-02`; depends on `SDR-01` `bl-rxbin` seed refresh — `agy-compilers`, `crexx-rxas`, `crexx-rxvm-infra`):** Switch `rxc-boot`, Level B/G/C/N emitters, and `.rxas` fixtures to direct 2-op `XTOY_REG_REG`; add `ITOS_REG_REG`/`DTOS_REG_REG` LICM; narrow `FREADCDPT_REG_REG` to `.string`-only; and migrate `RexxValue.crexx` off multi-facet `register.0` onto unified single-domain lazy memoization shared with `OoRef` and `c_Rexx`.
-2. **`UOR-STEP-02` (`UOR-AC-03`; depends on `UOR-STEP-01` — `crexx-rxvm-infra`, `crexx-rxas`, `crexx-build-steward`):** Retire all 20 1-op `FMT_R` `XTOY_REG` opcodes (`566 -> 546`), lock the whole-register union-only ISA metadata contract across all VMs/assemblers/AOT backends, delete `nano_composite` from `rxnano`, and refresh `bl-rxbin` via `crexx-build-steward`.
-3. **`UOR-STEP-03` (`UOR-AC-04`; depends on `UOR-STEP-02` — `crexx-rxvm-infra`, `crexx-build-steward`):** Refactor Frontier `rxvm` and `rxlean` (`rxvalue.h`, `rxvmvars.h`, handlers, `rxvmref`, `rxpashim`, `rxvm_jit_auto`/ORC) from the `168 B` multi-facet `struct value` to the `24 B` (`16 B` ILP32) single-domain tagged union layout, qualify across Release/Debug/ASan+UBSan and the Release performance panel, and hand off for packaging qualification.
+1. **`UOR-STEP-01 + UOR-STEP-02` Combined (`UOR-AC-01`, `UOR-AC-02`, `UOR-AC-03`; approved by Adrian `2026-12-29` as one atomic increment on `develop` to avoid an extra intermediate `bl-rxbin` seed refresh — `crexx-rxvm-infra`, `crexx-rxas`, `agy-compilers`, `crexx-build-steward`; *Completed locally on `develop`, two-generation `bl-rxbin` seed refresh handed off to `crexx-build-steward`*):** Switched `rxc-boot`, Level B/G/C/N/O emitters (plus block-local dead `'copy'`-transport SSA temporary retirement in `llbemit.crexx`), stdlib inline asm, and maintained `.rxas` fixtures to direct 2-op `XTOY_REG_REG`; added natural-loop `ITOS_REG_REG`/`DTOS_REG_REG` LICM (`opt_hoist_loop_xtoy`) and shift-proof `catalog.find()` lookups in `lib/rxfnsl/rxas/`; narrowed `FREADCDPT_REG_REG` to `.string`-only; migrated `RexxValue.crexx` off multi-facet `register.0` onto 4-slot single-domain lazy memoization unified with `OoRef` and `c_Rexx` (rejecting multi-domain `register.0` overlays in `llbfront`/`rxc_boot_bind`); retired all 22 1-op `FMT_R` `XTOY_REG` opcodes (`566 -> 544`, `541` public); deleted `nano_composite` and `nano_obj.int_slot` from `rxnano`; and verified clean C Stage-0 → Stage-1 (`L1 == L2`) → Stage-2 build, `58/58` Release CTests, approved Release performance verdict (`+43.68%` `rxbvm`, `+57.64%` `rxnano`, `+76.31%` Frontier `rxforge`, `+89.92%` Nano-Forge on `ITOS`/`DTOS` loop LICM), broad `-j30` Debug CTest (`258/258` `interpreter` + all 13 breakpoint/initializer/generation/worker-binding checks, `148/148` Slice A/B/C, `142/142` `rxfnsc`, `79/79` `rxfnsg`, `273/273` `rxfnsb`), and macOS ARM64 ASan+UBSan (`541/541` `rxvm_dispatch_coverage` on `rxbvm` & `rxtvm` + `37/37` runtime, Forge, `rxnano`, and native-owner suite, `0` findings; Linux `leaks=on` remains covered by hosted CI, and two-generation `bl-rxbin` fixed-point seed refresh + Core/SDK packaging qualification run under `crexx-build-steward`).
+2. **`UOR-STEP-03` (`UOR-AC-04`; depends on `UOR-STEP-01 + UOR-STEP-02` — `crexx-rxvm-infra`, `crexx-build-steward`):** Refactor Frontier `rxvm` and `rxlean` (`rxvalue.h`, `rxvmvars.h`, handlers, `rxvmref`, `rxpashim`, `rxvm_jit_auto`/ORC) from the `168 B` multi-facet `struct value` to the `24 B` (`16 B` ILP32) single-domain tagged union layout, lock `rxopmeta.c` whole-register component clears across all scalar/domain writers, qualify across Release/Debug/ASan+UBSan and the Release performance panel, and hand off for packaging qualification.

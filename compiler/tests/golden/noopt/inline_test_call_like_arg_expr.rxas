@@ -40,7 +40,7 @@ l8dostart:
    .traceevent "F" 4 "R" "I" "r" 7 6 6 0 "addone" ""
    setflags r0,256
    call2 r9,§inline_test_call_like_arg_expr.box.bump(),r0,r7
-   itos r9
+   itos r9,r9
    .traceevent "F" 4 "R" "S" "r" 9 6 6 0 "bump" ""
    say r9
 l8doinc:

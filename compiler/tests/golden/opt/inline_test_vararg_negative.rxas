@@ -24,7 +24,7 @@ main() .locals=6
    load r4,30
    .traceevent "L" 4 "R" "I" "r" 4 2 2 0 "" ""
    call4 r5,dynamicPick(),r1,r2,r3,r4
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 2 2 0 "dynamicpick" ""
    say r5
    .srcstep 5 5 17 "inline_test_vararg_negative.crexx" 10 3 28 "  say refTailCount(a, b, c)"
@@ -34,7 +34,7 @@ main() .locals=6
    .traceevent "L" 4 "R" "I" "r" 5 5 5 0 "" ""
    icopy r4,r5
 l62bexprend:
-   itos r4
+   itos r4,r4
    say r4
    .srcstep 6 6 17 "inline_test_vararg_negative.crexx" 11 3 46 "  say \"Vararg inline negative test finished.\""
    say "Vararg inline negative test finished."

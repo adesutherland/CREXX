@@ -70,37 +70,37 @@ s1_loop:
 
     /* Inline ITOD (<=18 digits), Tier-2 ITOD (19 digits, INT64_MAX, INT64_MIN), and DTOI */
     load r13, -987654321012345678
-    itod r13
+    itod r13, r13
     dsub r13, 0d, r13
-    dtoi r13
+    dtoi r13, r13
 
     load r14, 1000000000000000000
-    itod r14
-    dtoi r14
+    itod r14, r14
+    dtoi r14, r14
 
     inc r1
     br s1_loop
 s1_done:
     /* Also check INT64_MIN -> ITOD -> DTOI roundtrip and 9-digit DMULT spillover */
     load r2, -9223372036854775808
-    itod r2
-    dtoi r2
-    itos r2
+    itod r2, r2
+    dtoi r2, r2
+    itos r2, r2
 
     setnumdgts 9
     load r10, 999999999d
     dmult r6, r10, 999999999d
-    dtos r6
+    dtos r6, r6
     setnumdgts 18
 
-    dtos r4
-    dtos r5
-    dtos r7
-    dtos r8
-    dtos r9
-    dtos r12
-    itos r13
-    itos r14
+    dtos r4, r4
+    dtos r5, r5
+    dtos r7, r7
+    dtos r8, r8
+    dtos r9, r9
+    dtos r12, r12
+    itos r13, r13
+    itos r14, r14
 
     concat r15, "S1|", r4
     concat r15, r15, "|"
@@ -196,10 +196,10 @@ s2_done:
     setnumfuz 0
     deq r10, r6, r7
 
-    itos r2
-    itos r8
-    itos r9
-    itos r10
+    itos r2, r2
+    itos r8, r8
+    itos r9, r9
+    itos r10, r10
     concat r11, "S2|", r2
     concat r11, r11, "|f0="
     append r11, r8
@@ -224,7 +224,7 @@ callee_override_18() .locals=5
     load r4, 100000000000000000d
     dsub r3, r3, r4
     dadd r0, r3, r2
-    dtos r0
+    dtos r0, r0
     ret r0
 
 callee_inherit_leaf() .locals=3
@@ -242,7 +242,7 @@ callee_inherit_mutate() .locals=5
     setnumstd 1
     call r4, callee_inherit_leaf()
     dadd r0, r2, r4
-    dtos r0
+    dtos r0, r0
     ret r0
 
 callee_inherit_verify_dec() .locals=4
@@ -253,13 +253,13 @@ callee_inherit_verify_dec() .locals=4
     load r1, 1d
     ddiv r3, r1, 3d
     dadd r0, r2, r3
-    dtos r0
+    dtos r0, r0
     ret r0
 
 callee_inherit_verify_itos() .locals=2
     /* No numsci: must flush inherited DIGITS 9 before OP_ITOS so 10-digit int uses exponential form! */
     load r1, 1234567890
-    itos r1
+    itos r1, r1
     ret r1
 
 sec3_context_override_vs_inherit() .locals=9
@@ -307,22 +307,22 @@ s4_loop:
     /* 2. 19-digit (Tier-1 -> Tier-2 seam) all-9s rollover & Kahan (1 + 10^-33) - 1 at DIGITS 34 */
     numsci 19, 1, 1
     load r2, "9999999999999999999"
-    stod r2
+    stod r2, r2
     dadd r6, r2, 0.5d
 
     numsci 34, 1, 1
     load r2, 1d
     load r7, "1e-33"
-    stod r7
+    stod r7, r7
     dadd r8, r2, r7
     dsub r8, r8, r2
 
     /* 3. Knuth D Step-D6 54-digit rare add-back trigger in VM/JIT/AOT */
     numsci 54, 1, 1
     load r2, "499999999999999999500000000000000001999999999999999997"
-    stod r2
+    stod r2, r2
     load r7, "500000000000000000000000000000000001999999999999999999"
-    stod r7
+    stod r7, r7
     ddiv r9, r2, r7
 
     /* 4. DIDIV, DMOD, DPOW, DEXTR, and NUMENG uppercase */
@@ -336,27 +336,27 @@ s4_loop:
 
     numeng 9, 2, 2
     load r13, "12345678e+10"
-    stod r13
+    stod r13, r13
 
     inc r1
     br s4_loop
 s4_done:
     numsci 9, 1, 1
-    dtos r3
-    dtos r4
-    dtos r5
+    dtos r3, r3
+    dtos r4, r4
+    dtos r5, r5
     numsci 19, 1, 1
-    dtos r6
+    dtos r6, r6
     numsci 34, 1, 1
-    dtos r8
+    dtos r8, r8
     numsci 54, 1, 1
-    dtos r9
+    dtos r9, r9
     numsci 18, 1, 1
-    dtos r10
-    dtos r11
-    dtos r12
+    dtos r10, r10
+    dtos r11, r11
+    dtos r12, r12
     numeng 9, 2, 2
-    dtos r13
+    dtos r13, r13
 
     concat r0, "S4|", r3
     concat r0, r0, "|"
@@ -408,7 +408,7 @@ catch_div_zero() .locals=4
     ret "FAIL_DZ"
 dz_caught:
     sighalt "DIVISION_BY_ZERO"
-    dtos r2
+    dtos r2, r2
     ret r2
 
 hot_bad_dtoi_kernel() .locals=5
@@ -420,7 +420,7 @@ di_loop:
     bne di_ok, r1, 15
     load r3, 5.25d
 di_ok:
-    dtoi r3
+    dtoi r3, r3
     iadd a1, a1, r3
     inc r1
     br di_loop
@@ -435,7 +435,7 @@ catch_bad_dtoi() .locals=4
     ret "FAIL_DTOI"
 di_caught:
     sighalt "CONVERSION_ERROR"
-    itos r2
+    itos r2, r2
     ret r2
 
 hot_classic_frac_pow_kernel() .locals=5
@@ -462,7 +462,7 @@ catch_classic_frac_pow() .locals=4
     ret "FAIL_POW"
 fp_caught:
     sighalt "CONVERSION_ERROR"
-    dtos r2
+    dtos r2, r2
     ret r2
 
 sec5_deopt_signals() .locals=5
@@ -528,7 +528,7 @@ db_loop:
     dadd r2, r2, 1.5d
     dsub r2, r2, 0.25d
     load r4, 3
-    itod r4
+    itod r4, r4
     dadd r2, r2, r4
     dsub r2, r2, 3d
     dlt r5, r2, 1000d
@@ -538,7 +538,7 @@ db_loop:
 db_bad:
     ret "DB_BAD"
 db_done:
-    dtos r2
+    dtos r2, r2
     concat r0, "DB_OK|", r2
     ret r0
 """

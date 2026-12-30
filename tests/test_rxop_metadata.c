@@ -268,15 +268,16 @@ static void check_target_contract(const OpInfo *op) {
 static void check_conversion_metadata(int opcode, unsigned int source,
                                       unsigned int target,
                                       RxOpValueDerivation derivation) {
-    check(rxop_component_reads(opcode, 0) == source,
+    check(rxop_component_reads(opcode, 1) == source,
           "conversion source-component metadata regression",
           &op_table[opcode]);
-    check(rxop_component_writes(opcode, 0) == target,
-          "conversion target-component metadata regression",
+    check(rxop_component_writes(opcode, 0) == target &&
+              rxop_component_clears(opcode, 0) == RXOP_COMPONENT_ALL,
+          "conversion target-component and whole-kill metadata regression",
           &op_table[opcode]);
     check(rxop_value_derivation(opcode) == derivation,
           "conversion derivation metadata regression", &op_table[opcode]);
-    check(rxop_derivation_source_operand(opcode) == 0 &&
+    check(rxop_derivation_source_operand(opcode) == 1 &&
               rxop_derivation_source_component(opcode) == source,
           "conversion derivation-source metadata regression",
           &op_table[opcode]);
@@ -648,8 +649,8 @@ static void check_typed_attribute_contracts(void) {
         { OP_ATTRSETS_REG_REG_STRING, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING }
     };
     size_t i, operand;
-    check(OP_ATTRSETI_REG_INT_REG == 419 &&
-              OP_ATTRGETI_REG_INT_REG == 413 &&
+    check(OP_ATTRSETI_REG_INT_REG == 405 &&
+              OP_ATTRGETI_REG_INT_REG == 399 &&
               rxop_attribute_contract(OP_ICOPY_REG_REG).kind == RXOP_ATTRIBUTE_NONE &&
               rxop_attribute_contract(-1).kind == RXOP_ATTRIBUTE_NONE,
           "typed attributes append opcodes and do not claim unrelated instructions", NULL);
@@ -740,12 +741,23 @@ static void check_retired_inline_opcodes(void) {
                   rxop_callback_obligations(opcode) == RXOP_CALLBACK_UNKNOWN,
               "out-of-range operation is unavailable and grants no executable or optimizer contract", NULL);
     }
-    for (i = 0u; i < OP_MAX_INSTRUCTIONS; ++i)
+    for (i = 0u; i < OP_MAX_INSTRUCTIONS; ++i) {
         check(strncmp(op_table[i].mnemonic, "RESERVED_", 9u) &&
                   strncmp(op_table[i].mnemonic, "INLENTER", 8u) &&
                   strncmp(op_table[i].mnemonic, "LINKARGV", 8u) &&
                   strncmp(op_table[i].mnemonic, "QGLOBBIND", 9u),
               "retired tombstones and inline mnemonics are absent from the compacted opcode catalogue", &op_table[i]);
+        if (op_table[i].format && !strcmp(op_table[i].format, "R")) {
+            check(strncmp(op_table[i].mnemonic, "STOBIN_", 7u) &&
+                      strncmp(op_table[i].mnemonic, "BINTOS_", 7u) &&
+                      strncmp(op_table[i].mnemonic, "BTO", 3u) &&
+                      strncmp(op_table[i].mnemonic, "ITO", 3u) &&
+                      strncmp(op_table[i].mnemonic, "FTO", 3u) &&
+                      strncmp(op_table[i].mnemonic, "STO", 3u) &&
+                      strncmp(op_table[i].mnemonic, "DTO", 3u),
+                  "retired 1-operand in-place XTOY_REG opcodes are absent from the union-only catalogue", &op_table[i]);
+        }
+    }
 }
 
 static void check_value_writer_inventory(void) {
@@ -910,8 +922,8 @@ static void check_callback_execution_contracts(void) {
     static const int exits[] = { OP_EXIT, OP_EXIT_REG, OP_EXIT_INT };
     static const int byte_appends[] = { OP_APPEND_REG_REG, OP_SAPPEND_REG_REG };
     static const int intrinsic_only[] = {
-        OP_ATTRLINK_REG_REG_INT, OP_STOI_REG_REG, OP_STOI_REG,
-        OP_STOF_REG, OP_BSETI64_REG_REG_REG, OP_BSETF32_REG_REG_REG
+        OP_ATTRLINK_REG_REG_INT, OP_STOI_REG_REG, OP_STOF_REG_REG,
+        OP_BSETI64_REG_REG_REG, OP_BSETF32_REG_REG_REG
     };
     size_t member;
     check(rxop_ignored_successor_operand(OP_BCTP_ID_REG) == 0 &&
@@ -1066,7 +1078,7 @@ static void check_callback_execution_contracts(void) {
                       execution.policy_effect == intrinsic.policy_effect,
                   "reviewed COW policy/raw-field/pointer recipe has no hidden value hook", &op_table[code]);
         }
-        check((rxop_callback_obligations(OP_DTOS_REG) & RXOP_CALLBACK_UNKNOWN) &&
+        check((rxop_callback_obligations(OP_DTOS_REG_REG) & RXOP_CALLBACK_UNKNOWN) &&
                   !rxop_callback_obligations(OP_CONCAT_REG_STRING_REG) &&
                   !rxop_callback_obligations(OP_SETATTRS_REG_INT) &&
                   !rxop_callback_obligations(OP_NULL_REG),
@@ -1078,9 +1090,9 @@ static void check_callback_execution_contracts(void) {
               rxop_callback_obligations(OP_LOAD_REG_INT) == RXOP_CALLBACK_NONE &&
               execution.state == RXOP_SIGNAL_STATE_NONE,
           "scalar setter release has no Rexx callback or secondary catchable outcome", NULL);
-    check(!rxop_callback_obligations(OP_ITOS_REG) &&
-              !rxop_callback_obligations(OP_FTOS_REG) &&
-              !rxop_callback_obligations(OP_FTOI_REG) &&
+    check(!rxop_callback_obligations(OP_ITOS_REG_REG) &&
+              !rxop_callback_obligations(OP_FTOS_REG_REG) &&
+              !rxop_callback_obligations(OP_FTOI_REG_REG) &&
               !rxop_callback_obligations(OP_OBJTYPE_REG_STRING) &&
               !rxop_callback_obligations(OP_GETNUMDGTS_REG) &&
               !rxop_callback_obligations(OP_ICOPY_REG_REG) &&
@@ -1093,8 +1105,8 @@ static void check_callback_execution_contracts(void) {
               rxop_component_may_reads(OP_GETFLAGS_REG_REG_INT, 1) == RXOP_COMPONENT_NONE &&
               rxop_component_may_reads(OP_BRFLAGS_ID_REG_INT, 1) == RXOP_COMPONENT_NONE,
           "public status operations leave value components and payload hooks untouched", NULL);
-    check(rxop_signal_contract(OP_FTOI_REG).state == RXOP_SIGNAL_STATE_KNOWN &&
-              rxop_execution_signal_contract(OP_FTOI_REG).state == RXOP_SIGNAL_STATE_KNOWN,
+    check(rxop_signal_contract(OP_FTOI_REG_REG).state == RXOP_SIGNAL_STATE_KNOWN &&
+              rxop_execution_signal_contract(OP_FTOI_REG_REG).state == RXOP_SIGNAL_STATE_KNOWN,
           "float-to-integer conversion retains its intrinsic error after callback audit", NULL);
     check(rxop_callback_obligations(OP_COPY_REG_REG) == RXOP_CALLBACK_NONE &&
               !(rxop_callback_obligations(OP_COPY_REG_REG) & RXOP_CALLBACK_CAPACITY) &&
@@ -1114,7 +1126,7 @@ static void check_callback_execution_contracts(void) {
               !rxop_callback_postwrite_operand(OP_NULL_REG) &&
               !rxop_callback_postwrite_operand(OP_CONCAT_REG_STRING_REG) &&
               !rxop_callback_postwrite_operand(OP_BSLICE_REG_REG_REG_REG) &&
-              !rxop_callback_postwrite_operand(OP_STOBIN_REG) &&
+              !rxop_callback_postwrite_operand(OP_STOBIN_REG_REG) &&
               !rxop_callback_postwrite_operand(OP_CALL1_REG_FUNC_REG) &&
               !rxop_callback_postwrite_operand(OP_MAX_INSTRUCTIONS),
           "retired cleanup-callback postwrite profile no longer publishes a callback checkpoint", NULL);
@@ -1718,64 +1730,64 @@ int main(void) {
           "retired MAY_THROW bit or surviving semantic flag values drifted",
           NULL);
 
-    check_conversion_metadata(OP_BTOI_REG, RXOP_COMPONENT_INTEGER,
+    check_conversion_metadata(OP_BTOI_REG_REG, RXOP_COMPONENT_INTEGER,
                               RXOP_COMPONENT_INTEGER,
                               RXOP_DERIVATION_BOOLEAN_TO_INTEGER);
-    check_conversion_metadata(OP_BTOD_REG, RXOP_COMPONENT_INTEGER,
+    check_conversion_metadata(OP_BTOD_REG_REG, RXOP_COMPONENT_INTEGER,
                               RXOP_COMPONENT_DECIMAL,
                               RXOP_DERIVATION_BOOLEAN_TO_DECIMAL);
-    check_conversion_metadata(OP_BTOF_REG, RXOP_COMPONENT_INTEGER,
+    check_conversion_metadata(OP_BTOF_REG_REG, RXOP_COMPONENT_INTEGER,
                               RXOP_COMPONENT_FLOAT,
                               RXOP_DERIVATION_BOOLEAN_TO_FLOAT);
-    check_conversion_metadata(OP_BTOS_REG, RXOP_COMPONENT_INTEGER,
+    check_conversion_metadata(OP_BTOS_REG_REG, RXOP_COMPONENT_INTEGER,
                               RXOP_COMPONENT_STRING,
                               RXOP_DERIVATION_BOOLEAN_TO_STRING);
-    check_conversion_metadata(OP_ITOS_REG, RXOP_COMPONENT_INTEGER,
+    check_conversion_metadata(OP_ITOS_REG_REG, RXOP_COMPONENT_INTEGER,
                               RXOP_COMPONENT_STRING,
                               RXOP_DERIVATION_INTEGER_TO_STRING);
-    check_conversion_metadata(OP_FTOS_REG, RXOP_COMPONENT_FLOAT,
+    check_conversion_metadata(OP_FTOS_REG_REG, RXOP_COMPONENT_FLOAT,
                               RXOP_COMPONENT_STRING,
                               RXOP_DERIVATION_FLOAT_TO_STRING);
-    check_conversion_metadata(OP_ITOF_REG, RXOP_COMPONENT_INTEGER,
+    check_conversion_metadata(OP_ITOF_REG_REG, RXOP_COMPONENT_INTEGER,
                               RXOP_COMPONENT_FLOAT,
                               RXOP_DERIVATION_INTEGER_TO_FLOAT);
-    check_conversion_metadata(OP_FTOI_REG, RXOP_COMPONENT_FLOAT,
+    check_conversion_metadata(OP_FTOI_REG_REG, RXOP_COMPONENT_FLOAT,
                               RXOP_COMPONENT_INTEGER,
                               RXOP_DERIVATION_FLOAT_TO_INTEGER);
-    check_conversion_metadata(OP_FTOB_REG, RXOP_COMPONENT_FLOAT,
+    check_conversion_metadata(OP_FTOB_REG_REG, RXOP_COMPONENT_FLOAT,
                               RXOP_COMPONENT_INTEGER,
                               RXOP_DERIVATION_FLOAT_TO_BOOLEAN);
-    check_conversion_metadata(OP_ITOB_REG, RXOP_COMPONENT_INTEGER,
+    check_conversion_metadata(OP_ITOB_REG_REG, RXOP_COMPONENT_INTEGER,
                               RXOP_COMPONENT_INTEGER,
                               RXOP_DERIVATION_INTEGER_TO_BOOLEAN);
-    check_conversion_metadata(OP_STOB_REG, RXOP_COMPONENT_STRING,
+    check_conversion_metadata(OP_STOB_REG_REG, RXOP_COMPONENT_STRING,
                               RXOP_COMPONENT_INTEGER,
                               RXOP_DERIVATION_STRING_TO_BOOLEAN);
-    check_conversion_metadata(OP_STOF_REG, RXOP_COMPONENT_STRING,
+    check_conversion_metadata(OP_STOF_REG_REG, RXOP_COMPONENT_STRING,
                               RXOP_COMPONENT_FLOAT,
                               RXOP_DERIVATION_STRING_TO_FLOAT);
-    check_conversion_metadata(OP_STOI_REG, RXOP_COMPONENT_STRING,
+    check_conversion_metadata(OP_STOI_REG_REG, RXOP_COMPONENT_STRING,
                               RXOP_COMPONENT_INTEGER,
                               RXOP_DERIVATION_STRING_TO_INTEGER);
-    check_conversion_metadata(OP_STOD_REG, RXOP_COMPONENT_STRING,
+    check_conversion_metadata(OP_STOD_REG_REG, RXOP_COMPONENT_STRING,
                               RXOP_COMPONENT_DECIMAL,
                               RXOP_DERIVATION_STRING_TO_DECIMAL);
-    check_conversion_metadata(OP_DTOS_REG, RXOP_COMPONENT_DECIMAL,
+    check_conversion_metadata(OP_DTOS_REG_REG, RXOP_COMPONENT_DECIMAL,
                               RXOP_COMPONENT_STRING,
                               RXOP_DERIVATION_DECIMAL_TO_STRING);
-    check_conversion_metadata(OP_DTOI_REG, RXOP_COMPONENT_DECIMAL,
+    check_conversion_metadata(OP_DTOI_REG_REG, RXOP_COMPONENT_DECIMAL,
                               RXOP_COMPONENT_INTEGER,
                               RXOP_DERIVATION_DECIMAL_TO_INTEGER);
-    check_conversion_metadata(OP_DTOB_REG, RXOP_COMPONENT_DECIMAL,
+    check_conversion_metadata(OP_DTOB_REG_REG, RXOP_COMPONENT_DECIMAL,
                               RXOP_COMPONENT_INTEGER,
                               RXOP_DERIVATION_DECIMAL_TO_BOOLEAN);
-    check_conversion_metadata(OP_ITOD_REG, RXOP_COMPONENT_INTEGER,
+    check_conversion_metadata(OP_ITOD_REG_REG, RXOP_COMPONENT_INTEGER,
                               RXOP_COMPONENT_DECIMAL,
                               RXOP_DERIVATION_INTEGER_TO_DECIMAL);
-    check_conversion_metadata(OP_FTOD_REG, RXOP_COMPONENT_FLOAT,
+    check_conversion_metadata(OP_FTOD_REG_REG, RXOP_COMPONENT_FLOAT,
                               RXOP_COMPONENT_DECIMAL,
                               RXOP_DERIVATION_FLOAT_TO_DECIMAL);
-    check_conversion_metadata(OP_DTOF_REG, RXOP_COMPONENT_DECIMAL,
+    check_conversion_metadata(OP_DTOF_REG_REG, RXOP_COMPONENT_DECIMAL,
                               RXOP_COMPONENT_FLOAT,
                               RXOP_DERIVATION_DECIMAL_TO_FLOAT);
     check((RXOP_COMPONENT_ALL & RXOP_COMPONENT_NATIVE_PAYLOAD) != 0 &&
@@ -2463,18 +2475,18 @@ int main(void) {
               !rxop_signal_failure_writes_operand(&signal, 2),
           "dynamic CALL may not claim to write its target/count on failure",
           &op_table[OP_DCALL_REG_REG_REG]);
-    signal = rxop_signal_contract(OP_ITOF_REG);
+    signal = rxop_signal_contract(OP_ITOF_REG_REG);
     check(signal.state == RXOP_SIGNAL_STATE_NONE &&
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
           "integer-to-float conversion must remain stable and non-signalling",
-          &op_table[OP_ITOF_REG]);
-    signal = rxop_signal_contract(OP_BTOD_REG);
+          &op_table[OP_ITOF_REG_REG]);
+    signal = rxop_signal_contract(OP_BTOD_REG_REG);
     check(signal.state == RXOP_SIGNAL_STATE_NONE &&
               signal.dependencies ==
                   (RXOP_SIGNAL_DEP_NUMERIC_CONTEXT | RXOP_SIGNAL_DEP_PLUGIN) &&
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
           "boolean-to-decimal conversion must remain total",
-          &op_table[OP_BTOD_REG]);
+          &op_table[OP_BTOD_REG_REG]);
     signal = rxop_signal_contract(OP_SCONCAT_REG_REG_STRING);
     check(signal.state == RXOP_SIGNAL_STATE_NONE &&
               rxop_signal_contract(OP_CONCAT_REG_REG_REG).state ==
@@ -2512,19 +2524,19 @@ int main(void) {
                     RXOP_SIGNAL_PHASE_AFTER_WRITES,
           "decimal comparisons must expose their post-result plugin signal",
           &op_table[OP_DGT_REG_REG_REG]);
-    effects = rxop_effects(OP_ITOS_REG);
-    signal = rxop_signal_contract(OP_ITOS_REG);
-    check(rxop_component_reads(OP_ITOS_REG, 0) == RXOP_COMPONENT_INTEGER &&
-              rxop_component_writes(OP_ITOS_REG, 0) == RXOP_COMPONENT_STRING &&
-              rxop_value_derivation(OP_ITOS_REG) ==
+    effects = rxop_effects(OP_ITOS_REG_REG);
+    signal = rxop_signal_contract(OP_ITOS_REG_REG);
+    check(rxop_component_reads(OP_ITOS_REG_REG, 1) == RXOP_COMPONENT_INTEGER &&
+              rxop_component_writes(OP_ITOS_REG_REG, 0) == RXOP_COMPONENT_STRING &&
+              rxop_value_derivation(OP_ITOS_REG_REG) ==
                   RXOP_DERIVATION_INTEGER_TO_STRING &&
-              rxop_derivation_context_reads(OP_ITOS_REG) ==
+              rxop_derivation_context_reads(OP_ITOS_REG_REG) ==
                   RXOP_CONTEXT_NUMERIC &&
               signal.state == RXOP_SIGNAL_STATE_NONE &&
               signal.dependencies == RXOP_SIGNAL_DEP_NUMERIC_CONTEXT &&
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
           "integer-to-string component/signal metadata regression",
-          &op_table[OP_ITOS_REG]);
+          &op_table[OP_ITOS_REG_REG]);
     check(rxop_context_writes(OP_SETNUMCAS_INT) == RXOP_CONTEXT_NUMERIC &&
               rxop_context_writes(OP_GETNUMCAS_REG) == RXOP_CONTEXT_NONE,
           "numeric-context component metadata regression", NULL);
@@ -2543,7 +2555,6 @@ int main(void) {
               rxop_derivation_source_operand(OP_ITOF_REG_REG) == 1 &&
               rxop_derivation_source_operand(OP_ITOS_REG_REG) == 1 &&
               rxop_derivation_source_operand(OP_DTOS_REG_REG) == 1 &&
-              rxop_derivation_source_operand(OP_ITOF_REG) == 0 &&
               rxop_derivation_source_operand(OP_LOAD_REG_INT) == SIZE_MAX,
           "two-register conversion source and whole-kill metadata regression",
           &op_table[OP_ITOF_REG_REG]);
@@ -2551,43 +2562,43 @@ int main(void) {
     check(signal.state == RXOP_SIGNAL_STATE_NONE,
           "float comparison must remain non-signalling",
           &op_table[OP_FEQ_REG_REG_FLOAT]);
-    signal = rxop_signal_contract(OP_FTOS_REG);
-    check(rxop_component_reads(OP_FTOS_REG, 0) == RXOP_COMPONENT_FLOAT &&
-              rxop_component_writes(OP_FTOS_REG, 0) ==
+    signal = rxop_signal_contract(OP_FTOS_REG_REG);
+    check(rxop_component_reads(OP_FTOS_REG_REG, 1) == RXOP_COMPONENT_FLOAT &&
+              rxop_component_writes(OP_FTOS_REG_REG, 0) ==
                   RXOP_COMPONENT_STRING &&
-              rxop_value_derivation(OP_FTOS_REG) ==
+              rxop_value_derivation(OP_FTOS_REG_REG) ==
                   RXOP_DERIVATION_FLOAT_TO_STRING &&
-              rxop_derivation_context_reads(OP_FTOS_REG) ==
+              rxop_derivation_context_reads(OP_FTOS_REG_REG) ==
                   RXOP_CONTEXT_NUMERIC &&
               signal.state == RXOP_SIGNAL_STATE_NONE &&
               signal.dependencies == RXOP_SIGNAL_DEP_NUMERIC_CONTEXT &&
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
           "float-to-string component/signal metadata regression",
-          &op_table[OP_FTOS_REG]);
-    signal = rxop_signal_contract(OP_DTOS_REG);
-    check(rxop_component_reads(OP_DTOS_REG, 0) == RXOP_COMPONENT_DECIMAL &&
-              rxop_component_writes(OP_DTOS_REG, 0) ==
+          &op_table[OP_FTOS_REG_REG]);
+    signal = rxop_signal_contract(OP_DTOS_REG_REG);
+    check(rxop_component_reads(OP_DTOS_REG_REG, 1) == RXOP_COMPONENT_DECIMAL &&
+              rxop_component_writes(OP_DTOS_REG_REG, 0) ==
                   RXOP_COMPONENT_STRING &&
-              rxop_value_derivation(OP_DTOS_REG) ==
+              rxop_value_derivation(OP_DTOS_REG_REG) ==
                   RXOP_DERIVATION_DECIMAL_TO_STRING &&
-              rxop_derivation_context_reads(OP_DTOS_REG) ==
+              rxop_derivation_context_reads(OP_DTOS_REG_REG) ==
                   RXOP_CONTEXT_NUMERIC &&
               signal.state == RXOP_SIGNAL_STATE_NONE &&
               signal.dependencies ==
                   (RXOP_SIGNAL_DEP_NUMERIC_CONTEXT | RXOP_SIGNAL_DEP_PLUGIN) &&
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
           "decimal-to-string component/signal metadata regression",
-          &op_table[OP_DTOS_REG]);
-    signal = rxop_signal_contract(OP_ITOD_REG);
-    check(rxop_component_reads(OP_ITOD_REG, 0) == RXOP_COMPONENT_INTEGER &&
-              rxop_component_writes(OP_ITOD_REG, 0) ==
+          &op_table[OP_DTOS_REG_REG]);
+    signal = rxop_signal_contract(OP_ITOD_REG_REG);
+    check(rxop_component_reads(OP_ITOD_REG_REG, 1) == RXOP_COMPONENT_INTEGER &&
+              rxop_component_writes(OP_ITOD_REG_REG, 0) ==
                   RXOP_COMPONENT_DECIMAL &&
-              rxop_value_derivation(OP_ITOD_REG) ==
+              rxop_value_derivation(OP_ITOD_REG_REG) ==
                   RXOP_DERIVATION_INTEGER_TO_DECIMAL &&
-              rxop_derivation_source_operand(OP_ITOD_REG) == 0 &&
-              rxop_derivation_source_component(OP_ITOD_REG) ==
+              rxop_derivation_source_operand(OP_ITOD_REG_REG) == 1 &&
+              rxop_derivation_source_component(OP_ITOD_REG_REG) ==
                   RXOP_COMPONENT_INTEGER &&
-              rxop_derivation_context_reads(OP_ITOD_REG) ==
+              rxop_derivation_context_reads(OP_ITOD_REG_REG) ==
                   RXOP_CONTEXT_NUMERIC &&
               signal.state == RXOP_SIGNAL_STATE_NONE &&
               signal.phase == RXOP_SIGNAL_PHASE_NONE &&
@@ -2596,7 +2607,7 @@ int main(void) {
                   (RXOP_SIGNAL_DEP_NUMERIC_CONTEXT | RXOP_SIGNAL_DEP_PLUGIN) &&
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
           "integer-to-decimal derivation/signal metadata regression",
-          &op_table[OP_ITOD_REG]);
+          &op_table[OP_ITOD_REG_REG]);
     signal = rxop_signal_contract(OP_INC_REG);
     check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
               signal.phase == RXOP_SIGNAL_PHASE_AFTER_WRITES &&
@@ -2631,7 +2642,7 @@ int main(void) {
                   "reviewed string/storage helpers retain no invented cleanup callback",
                   &op_table[code]);
         }
-        check((rxop_callback_obligations(OP_DTOS_REG) & RXOP_CALLBACK_UNKNOWN) &&
+        check((rxop_callback_obligations(OP_DTOS_REG_REG) & RXOP_CALLBACK_UNKNOWN) &&
                   (rxop_callback_obligations(OP_LOAD_REG_DECIMAL) & RXOP_CALLBACK_UNKNOWN),
               "decimal conversion providers retain their unresolved callback contract", NULL);
         check(!rxop_callback_inputs(OP_COPY_REG_REG, 1) &&
@@ -2643,8 +2654,10 @@ int main(void) {
     check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
               signal.phase == RXOP_SIGNAL_PHASE_PARTIAL_WRITES &&
               signal.failure_writes == RXOP_OP_1 &&
-              signal.failure_component_writes == RXOP_COMPONENT_STRING,
-          "partial UTF-8 read signal metadata regression",
+              signal.failure_component_writes == RXOP_COMPONENT_STRING &&
+              rxop_component_reads(OP_FREADCDPT_REG_REG, 1) == RXOP_COMPONENT_INTEGER &&
+              rxop_component_writes(OP_FREADCDPT_REG_REG, 0) == RXOP_COMPONENT_STRING,
+          "partial UTF-8 read signal and string-only write metadata regression",
           &op_table[OP_FREADCDPT_REG_REG]);
     effects = rxop_effects(OP_REFEXPIRE_REG);
     check(effects.reads == RXOP_OP_1 && effects.writes == RXOP_OP_1 &&
@@ -2887,14 +2900,14 @@ int main(void) {
           &op_table[OP_JUMPS_REG_BINARY]);
     effects = rxop_effects(OP_CHANOPEN_REG_REG_REG_REG_REG);
     signal = rxop_signal_contract(OP_CHANOPEN_REG_REG_REG_REG_REG);
-    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 549 &&
-              OP_MAX_INSTRUCTIONS == 566 &&
-              RXOP_CAP_CORE_FIRST == 0 && RXOP_CAP_CORE_LAST == 458 &&
-              RXOP_CAP_DECIMAL_FIRST == 459 && RXOP_CAP_DECIMAL_LAST == 515 &&
-              RXOP_CAP_FS_IO_FIRST == 516 && RXOP_CAP_FS_IO_LAST == 526 &&
-              RXOP_CAP_NET_TLS_FIRST == 527 && RXOP_CAP_NET_TLS_LAST == 548 &&
-              RXOP_CAP_CONCURRENCY_FIRST == 549 && RXOP_CAP_CONCURRENCY_LAST == 554 &&
-              RXOP_CAP_REFLECTION_FIRST == 555 && RXOP_CAP_REFLECTION_LAST == 565 &&
+    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 527 &&
+              OP_MAX_INSTRUCTIONS == 544 &&
+              RXOP_CAP_CORE_FIRST == 0 && RXOP_CAP_CORE_LAST == 444 &&
+              RXOP_CAP_DECIMAL_FIRST == 445 && RXOP_CAP_DECIMAL_LAST == 493 &&
+              RXOP_CAP_FS_IO_FIRST == 494 && RXOP_CAP_FS_IO_LAST == 504 &&
+              RXOP_CAP_NET_TLS_FIRST == 505 && RXOP_CAP_NET_TLS_LAST == 526 &&
+              RXOP_CAP_CONCURRENCY_FIRST == 527 && RXOP_CAP_CONCURRENCY_LAST == 532 &&
+              RXOP_CAP_REFLECTION_FIRST == 533 && RXOP_CAP_REFLECTION_LAST == 543 &&
               rxop_capability(-1) == RXOP_CAP_INVALID &&
               rxop_capability(OP_MAX_INSTRUCTIONS) == RXOP_CAP_INVALID &&
               rxop_capability(OP_ATTRSETS_REG_REG_STRING) == RXOP_CAP_CORE &&
@@ -3187,21 +3200,21 @@ int main(void) {
                   rxop_observed_components(OP_SIGNALT_STRING_STRING_REG, 2) == RXOP_COMPONENT_INTEGER &&
                   rxop_observed_components(OP_SIGRAISEAT_STRING_REG_REG, 2) == RXOP_COMPONENT_ALL,
               "signal names, conditions and origin structure retain distinct typed observations", NULL);
-        check(rxop_effects(OP_ITOF_REG).callback_inventory_complete &&
-                  rxop_value_writer(OP_ITOF_REG, 0) == RXOP_VALUE_WRITER_FIELD &&
-                  !rxop_callback_obligations(OP_ITOF_REG) &&
-                  !rxop_component_clears(OP_ITOF_REG, 0),
-              "unary ITOF is a direct field write without a native hook or release", &op_table[OP_ITOF_REG]);
+        check(rxop_effects(OP_ITOF_REG_REG).callback_inventory_complete &&
+                  rxop_value_writer(OP_ITOF_REG_REG, 0) == RXOP_VALUE_WRITER_SETTER &&
+                  !rxop_callback_obligations(OP_ITOF_REG_REG) &&
+                  rxop_component_clears(OP_ITOF_REG_REG, 0) == RXOP_COMPONENT_ALL,
+              "2-operand ITOF is a whole-register setter without a native callback", &op_table[OP_ITOF_REG_REG]);
         {
-            static const int scalar_boolean[] = { OP_BTOF_REG, OP_FTOB_REG, OP_STOB_REG };
+            static const int scalar_boolean[] = { OP_BTOF_REG_REG, OP_FTOB_REG_REG, OP_STOB_REG_REG };
             for (ordinal = 0; ordinal < sizeof(scalar_boolean) / sizeof(scalar_boolean[0]); ++ordinal) {
                 int code = scalar_boolean[ordinal];
                 check(rxop_effects(code).callback_inventory_complete &&
                           !rxop_callback_obligations(code) &&
-                          rxop_value_writer(code, 0) == RXOP_VALUE_WRITER_FIELD &&
-                          !rxop_component_clears(code, 0) &&
+                          rxop_value_writer(code, 0) == RXOP_VALUE_WRITER_SETTER &&
+                          rxop_component_clears(code, 0) == RXOP_COMPONENT_ALL &&
                           rxop_signal_contract(code).state == RXOP_SIGNAL_STATE_NONE,
-                      "scalar boolean conversion uses only intrinsic fields without a provider or COPY hook", &op_table[code]);
+                      "scalar boolean 2-operand conversion performs whole-register kill without a provider or COPY hook", &op_table[code]);
             }
         }
     }

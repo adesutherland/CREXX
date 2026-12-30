@@ -8,7 +8,7 @@ main() .locals=6
     bmove r1,r2,r3
     load r5,1
     getbyte r4,r1,r5
-    itos r4
+    itos r4,r4
     say r4
 
     load r1,0
@@ -17,6 +17,6 @@ main() .locals=6
     bmemmove r1,r2,r3
     load r5,2
     getbyte r4,r1,r5
-    itos r4
+    itos r4,r4
     say r4
     ret

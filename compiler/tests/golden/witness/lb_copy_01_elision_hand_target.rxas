@@ -123,13 +123,13 @@ hand_measurespan() .locals=7
 
 main() .locals=4
    call r1,hand_makevec_sum()
-   ftos r1
+   ftos r1,r1
    say r1
    call r2,hand_probeorder()
-   itos r2
+   itos r2,r2
    say r2
    call r3,hand_measurespan()
-   ftos r3
+   ftos r3,r3
    say r3
    /* Negative hazard controls expected outputs:
     * snapshotSurvivesMutation: original first.x() = 1.25 survives motions_[1] overwrite to 99.0

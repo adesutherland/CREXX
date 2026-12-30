@@ -20,9 +20,9 @@ main() .locals=12
     null r9
     null r9
     load r10,3
-    itof r10
-    itof r10
-    feq r11,r10,3.0
+    itof r11,r10
+    itof r11,r10
+    feq r11,r11,3.0
     brf failed,r11
 
     load r0,5

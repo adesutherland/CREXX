@@ -19,7 +19,7 @@ main() .locals=3
    .traceevent "F" 4 "R" "I" "r" 2 4 4 0 "recurse" ""
    icopy r1,r2
 l31bexprend:
-   itos r1
+   itos r1,r1
    say r1
    .srcstep 5 5 17 "inline_test_self_recursive_negative.crexx" 6 3 54 "  say \"Self recursive inline negative test finished.\""
    say "Self recursive inline negative test finished."

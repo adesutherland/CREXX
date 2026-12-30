@@ -11,7 +11,7 @@ main() .locals=3
    load r1,10
    .traceevent "L" 4 "R" "I" "r" 1 1 1 0 "" ""
    call1 r2,mymath.myfunc(),r1
-   itos r2
+   itos r2,r2
    .traceevent "F" 4 "R" "S" "r" 2 1 1 0 "myfunc" ""
    say r2
    .srcstep 2 2 1 "15_imports.crexx" 6 15 15 "say myfunc(10)"

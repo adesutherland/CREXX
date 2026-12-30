@@ -46,7 +46,7 @@ main() .locals=4
    .traceevent "A" 6 "R" "S" "r" 3 6 6 0 "outbuf" ""
    unlink r3
    .srcstep 7 7 17 "repro_dotted_index.crexx" 8 1 22 "say \"Count: \" || lino"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 7 7 0 "lino" ""
    concat r3,"Count: ",r0
    .traceevent "O" 4 "R" "S" "r" 3 7 7 0 "" ""

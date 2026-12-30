@@ -30,7 +30,7 @@ l8dostart:
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
    .traceevent "A" 6 "R" "I" "r" 0 5 5 0 "val" ""
    .srcstep 6 6 17 "inline_test_concat_expr.crexx" 14 3 13 "  return val"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "val" ""
    scopy r4,r0
 l42bexprend:

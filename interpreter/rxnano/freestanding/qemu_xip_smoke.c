@@ -85,8 +85,7 @@ static int mcu_write_out(void *ud, const char *utf8, size_t len, int is_err) {
 static void mcu_read_sensor_direct(rxnano_vm *vm, int argc, nano_value **argv,
                                    nano_value *ret, nano_value *sig) {
     int64_t scale = (argc >= 1 && argv && argv[0]) ? nano_get_int(argv[0]) : 1;
-    nano_set_int(vm, ret, 365 * scale);
-    (void)nano_set_str_comp(vm, ret, "SENSOR_OK=36.5C", 15u);
+    (void)nano_set_str(vm, ret, "SENSOR_OK=36.5C", 15u);
     nano_set_int(vm, sig, RXSIGNAL_NONE);
 }
 
@@ -97,12 +96,12 @@ static void mcu_read_sensor_direct(rxnano_vm *vm, int argc, nano_value **argv,
     (unsigned char)((v) & 0xFFu), (unsigned char)(((v) >> 8u) & 0xFFu)
 
 __attribute__((aligned(8)))
-static const unsigned char g_flash_rxnbin[360] = {
+static const unsigned char g_flash_rxnbin[368] = {
     'R','X','N','L',
-    U32_BYTES(1u), U32_BYTES(360u), U32_BYTES(1u),
+    U32_BYTES(1u), U32_BYTES(368u), U32_BYTES(1u),
     U32_BYTES(0u), U32_BYTES(0u),   U32_BYTES(32u), U32_BYTES(0u),
 
-    U32_BYTES(0u),   U32_BYTES(256u), U32_BYTES(62u),  U32_BYTES(168u), U32_BYTES(43u),
+    U32_BYTES(0u),   U32_BYTES(264u), U32_BYTES(62u),  U32_BYTES(168u), U32_BYTES(45u),
     U32_BYTES(112u), U32_BYTES(2u),   U32_BYTES(112u), U32_BYTES(0u),   U32_BYTES(112u),
     U32_BYTES(0u),   U32_BYTES(128u), U32_BYTES(2u),   U32_BYTES(112u), U32_BYTES(0u),
     U32_BYTES(0u),   U32_BYTES(0u),   U32_BYTES(0u),   U32_BYTES(0u),   U32_BYTES(0xFFFF0000u),
@@ -116,7 +115,7 @@ static const unsigned char g_flash_rxnbin[360] = {
     U16_BYTES(OP_NUMSCI_INT_INT_INT), U16_BYTES(9u), U16_BYTES(1u), U16_BYTES(1u),
     U16_BYTES(OP_LOAD_REG_DECIMAL), U16_BYTES(0u), U16_BYTES(0u),
     U16_BYTES(OP_DADD_REG_REG_DECIMAL), U16_BYTES(1u), U16_BYTES(0u), U16_BYTES(1u),
-    U16_BYTES(OP_DTOS_REG), U16_BYTES(1u),
+    U16_BYTES(OP_DTOS_REG_REG), U16_BYTES(1u), U16_BYTES(1u),
     U16_BYTES(OP_SAY_REG), U16_BYTES(1u),
     U16_BYTES(OP_LOAD_REG_INT), U16_BYTES(2u), U16_BYTES(10u),
     U16_BYTES(OP_CALL1_REG_FUNC_REG), U16_BYTES(3u), U16_BYTES(0u), U16_BYTES(2u),
@@ -124,11 +123,11 @@ static const unsigned char g_flash_rxnbin[360] = {
     U16_BYTES(OP_LOAD_REG_INT), U16_BYTES(0u), U16_BYTES(100u),
     U16_BYTES(OP_LOAD_REG_INT), U16_BYTES(1u), U16_BYTES(0u),
     U16_BYTES(OP_IADD_REG_REG_REG), U16_BYTES(1u), U16_BYTES(1u), U16_BYTES(0u),
-    U16_BYTES(OP_BCT_ID_REG), U16_BYTES(30u), U16_BYTES(0u),
-    U16_BYTES(OP_ITOS_REG), U16_BYTES(1u),
+    U16_BYTES(OP_BCT_ID_REG), U16_BYTES(31u), U16_BYTES(0u),
+    U16_BYTES(OP_ITOS_REG_REG), U16_BYTES(1u), U16_BYTES(1u),
     U16_BYTES(OP_SAY_REG), U16_BYTES(1u),
     U16_BYTES(OP_RET_INT), U16_BYTES(0u),
-    0u, 0u,
+    0u, 0u, 0u, 0u, 0u, 0u,
 
     'm','c','u','_','m','o','d',0,
     '1','2','3','.','4','5',0,

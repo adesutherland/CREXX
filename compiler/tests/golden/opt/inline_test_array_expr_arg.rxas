@@ -60,7 +60,7 @@ l129bexprend:
 l123bexprend:
    refexpire r1
    .meta "inline_test_array_expr_arg.main.__inline_bind_105_0"
-   itos r3
+   itos r3,r3
    say r3
    .srcstep 13 13 17 "inline_test_array_expr_arg.crexx" 5 3 11 "  return 0"
    ret 0

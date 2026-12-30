@@ -117,7 +117,8 @@ static int seal_task_binding(const char *rxbin,
     int sealed = 0;
 
     if (!context) return 0;
-    if (!rxvm_load_file(context, (char *)rxbin) || rxvm_link(context) != 0) {
+    if (!rxvm_load_file(context, (char *)rxbin) || rxldmodp(context) < 0 ||
+        rxvm_link(context) != 0) {
         rxvm_destroy(context);
         return 0;
     }

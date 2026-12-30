@@ -17,7 +17,7 @@ main() .locals=2
    .traceevent "L" 4 "R" "I" "r" 0 3 3 0 "" ""
    icopy r1,r0
 l62bexprend:
-   itos r1
+   itos r1,r1
    say r1
    .srcstep 4 4 17 "repro_duplicate_call_argument.crexx" 8 3 13 "  say number"
    say "7"

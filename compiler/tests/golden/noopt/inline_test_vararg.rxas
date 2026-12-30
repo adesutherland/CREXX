@@ -14,7 +14,7 @@ main() .locals=6
    load r2,10
    .traceevent "L" 4 "R" "I" "r" 2 2 2 0 "" ""
    call1 r3,tailCount(),r2
-   itos r3
+   itos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 2 2 0 "tailcount" ""
    say r3
    .srcstep 3 3 17 "inline_test_vararg.crexx" 6 3 28 "  say tailCount(10, 20, 30)"
@@ -25,7 +25,7 @@ main() .locals=6
    load r4,30
    .traceevent "L" 4 "R" "I" "r" 4 3 3 0 "" ""
    call3 r5,tailCount(),r2,r3,r4
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 3 3 0 "tailcount" ""
    say r5
    .srcstep 4 4 17 "inline_test_vararg.crexx" 7 3 35 "  total = 1 + secondOnly(5, 7, 11)"
@@ -42,7 +42,7 @@ main() .locals=6
    .traceevent "O" 4 "R" "I" "r" 0 4 4 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 0 4 4 0 "total" ""
    .srcstep 5 5 17 "inline_test_vararg.crexx" 8 3 12 "  say total"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 5 5 0 "total" ""
    say r0
    .srcstep 6 6 17 "inline_test_vararg.crexx" 9 3 21 "  say hasThird(1, 2)"
@@ -51,7 +51,7 @@ main() .locals=6
    load r5,2
    .traceevent "L" 4 "R" "I" "r" 5 6 6 0 "" ""
    call2 r2,hasThird(),r4,r5
-   itos r2
+   itos r2,r2
    .traceevent "F" 4 "R" "S" "r" 2 6 6 0 "hasthird" ""
    say r2
    .srcstep 7 7 17 "inline_test_vararg.crexx" 10 3 24 "  say hasThird(1, 2, 3)"
@@ -62,7 +62,7 @@ main() .locals=6
    load r5,3
    .traceevent "L" 4 "R" "I" "r" 5 7 7 0 "" ""
    call3 r1,hasThird(),r3,r4,r5
-   itos r1
+   itos r1,r1
    .traceevent "F" 4 "R" "S" "r" 1 7 7 0 "hasthird" ""
    say r1
    .srcstep 8 8 17 "inline_test_vararg.crexx" 11 3 27 "  call logSecond(3, 9, 12)"
@@ -123,7 +123,7 @@ hasThird() .locals=1
    .srcstep 21 21 17 "inline_test_vararg.crexx" 25 3 24 "  return <argexists>(3)"
    icopy r0,a0
    ilte r0,3,r0
-   btoi r0
+   btoi r0,r0
    ret r0
 
 logSecond() .locals=3
@@ -141,7 +141,7 @@ logSecond() .locals=3
    linkarg r1,3
    iadd r2,a1,r1
    unlink r1
-   itos r2
+   itos r2,r2
    .traceevent "O" 4 "R" "S" "r" 2 25 25 0 "" ""
    say r2
    .srcstep 26 26 17 "inline_test_vararg.crexx" 30 3 14 "  return base"

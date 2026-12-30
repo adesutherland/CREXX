@@ -3,7 +3,7 @@
 main() .locals=12
     load r0,12d
     dcopy r1,r0
-    dtos r1
+    dtos r1,r1
     seq r11,r1,"12"
     brf failed,r11
 
@@ -11,7 +11,7 @@ main() .locals=12
     load r2,"old"
     load r2,12d
     dcopy r3,r2
-    dtos r3
+    dtos r3,r3
     seq r11,r3,"12"
     brf failed,r11
     seq r11,r2,""
@@ -19,10 +19,12 @@ main() .locals=12
     sne r11,r2,"old"
     brf failed,r11
 
-    * The copied decimal component is observable after conversion too.
+    * A distinct 2-op destination leaves the copied decimal source untouched.
     load r4,12d
     dcopy r5,r4
-    dtos r5
+    dtos r7,r5
+    seq r11,r7,"12"
+    brf failed,r11
     dadd r6,r5,1d
     deq r11,r6,13d
     brf failed,r11

@@ -53,7 +53,7 @@ l57iffalse:
    .traceevent "V" 6 "R" "I" "r" 0 13 13 0 "val" ""
    icopy r3,r0
 l52bexprend:
-   itos r3
+   itos r3,r3
    say r3
 l8doinc:
    .srcstep 4 4 17 "inline_test_nested_scope_if_do.crexx" 5 6 7 "  do i = 0 to 2"

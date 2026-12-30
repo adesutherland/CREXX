@@ -1124,9 +1124,28 @@ check_providers: procedure = .void
   return
 
 /* Section 3: Cross-module RXI1 sealing, unknown-type refinement and inline splice. */
+match_itos_say_ret: procedure = .int
+  arg itos_line = .string, say_line = .string, ret_line = .string, src_reg = .string
+  suffix = .string; r_out = .string
+  if ret_line \== 'ret 0' | left(itos_line, 5) \== 'itos ' then return 0
+  suffix = ',' || src_reg
+  if right(itos_line, length(suffix)) \== suffix then return 0
+  r_out = substr(itos_line, 6, length(itos_line) - 5 - length(suffix))
+  if \is_local_reg(r_out) then return 0
+  return say_line == ('say ' || r_out)
+
 verify_inline_caller_ops: procedure = .void
   arg ops = .string[]
   c1 = .int; c2 = .int; r1 = .string; r2 = .string; r3 = .string; r4 = .string; r5 = .string
+  if ops[0] = 5 then do
+    /* Full post-splice constant folding under 2-op ITOS_REG_REG: 12 * 3 + 6 folds to load r,42 + itos + say + ret 0. */
+    call assert_true(ops[1] == 'numsci 18,1,1', 'inline 5-op 1: ' || ops[1])
+    call assert_true(left(ops[2], 5) == 'load ' & right(ops[2], 3) == ',42', 'inline 5-op 2: ' || ops[2])
+    r4 = substr(ops[2], 6, length(ops[2]) - 8)
+    call assert_true(is_local_reg(r4), 'inline 5-op r4: ' || r4)
+    call assert_true(match_itos_say_ret(ops[3], ops[4], ops[5], r4), 'inline 5-op ending mismatch')
+    return
+  end
   if ops[0] = 7 then do
     /* Post-splice constant/immediate folding: 12 * 3 folds to 36 (load r1,12 DCE'd), leaving load 6 + load 36 + iadd + itos + say + ret 0. */
     call assert_true(ops[1] == 'numsci 18,1,1', 'inline 7-op 1: ' || ops[1])
@@ -1140,7 +1159,7 @@ verify_inline_caller_ops: procedure = .void
     call assert_true(left(ops[4], 5) == 'iadd ' & c2 > 5, 'inline 7-op 4: ' || ops[4])
     r4 = substr(ops[4], 6, c2 - 6)
     call assert_true(is_local_reg(r4) & (ops[4] == ('iadd ' || r4 || ',' || r3 || ',' || r2) | ops[4] == ('iadd ' || r4 || ',' || r3 || ',6')), 'inline 7-op iadd: ' || ops[4])
-    call assert_true(ops[5] == ('itos ' || r4) & ops[6] == ('say ' || r4) & ops[7] == 'ret 0', 'inline 7-op ending mismatch')
+    call assert_true(match_itos_say_ret(ops[5], ops[6], ops[7], r4), 'inline 7-op ending mismatch')
     return
   end
   if ops[0] <> 8 & ops[0] <> 9 then call fail_now 'unexpected inline caller op count ' || ops[0]
@@ -1160,14 +1179,14 @@ verify_inline_caller_ops: procedure = .void
   r4 = substr(ops[5], 6, c2 - 6)
   call assert_true(is_local_reg(r4) & ops[5] == ('iadd ' || r4 || ',' || r3 || ',' || r2), 'inline iadd operands: ' || ops[5])
   if ops[0] = 8 then do
-    call assert_true(ops[6] == ('itos ' || r4) & ops[7] == ('say ' || r4) & ops[8] == 'ret 0', 'inline 8-op ending mismatch')
+    call assert_true(match_itos_say_ret(ops[6], ops[7], ops[8], r4), 'inline 8-op ending mismatch')
   end
   else do
     c1 = pos(',', ops[6])
     call assert_true(left(ops[6], 5) == 'copy ' & c1 > 5, 'inline copy op: ' || ops[6])
     r5 = substr(ops[6], 6, c1 - 6)
     call assert_true(is_local_reg(r5) & ops[6] == ('copy ' || r5 || ',' || r4), 'inline copy operands: ' || ops[6])
-    call assert_true(ops[7] == ('itos ' || r5) & ops[8] == ('say ' || r5) & ops[9] == 'ret 0', 'inline 9-op ending mismatch')
+    call assert_true(match_itos_say_ret(ops[7], ops[8], ops[9], r5), 'inline 9-op ending mismatch')
   end
   return
 
@@ -1267,7 +1286,7 @@ check_splice: procedure = .void
     end
     if mode == 'off' then do
       call assert_true(ops[0] = 7, 'off caller op count=' || ops[0])
-      call assert_true(ops[1] == 'numsci 18,1,1' & ops[2] == 'load r1,12' & ops[3] == 'load r2,6' & ops[4] == 'call2 r3,triple(),r1,r2' & ops[5] == 'itos r3' & ops[6] == 'say r3' & ops[7] == 'ret 0', 'off caller ops mismatch')
+      call assert_true(ops[1] == 'numsci 18,1,1' & ops[2] == 'load r1,12' & ops[3] == 'load r2,6' & ops[4] == 'call2 r3,triple(),r1,r2' & ops[5] == 'itos r3,r3' & ops[6] == 'say r3' & ops[7] == 'ret 0', 'off caller ops mismatch')
     end
     else do
       call verify_inline_caller_ops ops
@@ -1340,7 +1359,7 @@ check_counted_splice: procedure = .void
     mod1 = first_module_lines(all_lines)
     text = join_lines(mod1)
     call assert_true((pos('call2 ', text) > 0) = (mode == 'off'), 'counted call2 presence in ' || mode)
-    call assert_true((pos('imult ', text) > 0 & pos('iadd ', text) > 0) = (mode == 'on'), 'counted inline arithmetic in ' || mode)
+    call assert_true(((pos('imult ', text) > 0 & pos('iadd ', text) > 0) | (pos(',42', text) > 0 & pos('call2 ', text) = 0)) = (mode == 'on'), 'counted inline arithmetic in ' || mode)
     call assert_true(has_counted_window(mod1), 'missing contiguous counted call window in ' || mode)
     call execute_vms tools, result, ('50' || nl), work
   end
@@ -1393,7 +1412,7 @@ check_counted_link_unwind_splice: procedure = .void
     '    null r5' || nl || ,
     '    getattrs r8,r1' || nl || ,
     '    iadd r8,r8,r3' || nl || ,
-    '    itos r8' || nl || ,
+    '    itos r8,r8' || nl || ,
     '    say r8' || nl || ,
     '    ret 0' || nl || ,
     'fail_touch() .expose=unwindprov.fail_touch' || nl || ,
@@ -1468,10 +1487,10 @@ table_caller_template: procedure = .string
     'wrong: .jcase Choices 17' || nl || ,
     '    ret 2' || nl || ,
     'hit: .jcase Choices 42' || nl || ,
-    '    itos r3' || nl || ,
+    '    itos r3,r3' || nl || ,
     '    say r3' || nl || ,
     '    copy r0,g0' || nl || ,
-    '    itos r0' || nl || ,
+    '    itos r0,r0' || nl || ,
     '    say r0' || nl || ,
     '    ret 0' || nl || ,
     'triple() .expose=math.triple' || nl
@@ -1512,11 +1531,14 @@ verify_table_module: procedure = .void
     line = mod1[i]
     if right(line, length(tbl_name) + 10) == ('.jcase ' || tbl_name || ' 42') then do
       if left(mod1[i + 1], 5) == 'itos ' then do
-        reg_tok = substr(mod1[i + 1], 6)
-        if is_local_reg(reg_tok) & mod1[i + 2] == ('say ' || reg_tok) then do
-          if left(mod1[i + 3], 5) == 'copy ' then do
-            p_comma = pos(',g0', mod1[i + 3])
-            if p_comma > 6 & is_local_reg(substr(mod1[i + 3], 6, p_comma - 6)) then has_case42 = 1
+        p_comma = pos(',', mod1[i + 1])
+        if p_comma > 6 then do
+          reg_tok = substr(mod1[i + 1], 6, p_comma - 6)
+          if is_local_reg(reg_tok) & is_local_reg(substr(mod1[i + 1], p_comma + 1)) & mod1[i + 2] == ('say ' || reg_tok) then do
+            if left(mod1[i + 3], 5) == 'copy ' | left(mod1[i + 3], 5) == 'itos ' then do
+              p_comma = pos(',g0', mod1[i + 3])
+              if p_comma > 6 & is_local_reg(substr(mod1[i + 3], 6, p_comma - 6)) then has_case42 = 1
+            end
           end
         end
       end
@@ -1601,28 +1623,28 @@ return_caller_source: procedure = .string
     'main() .locals=3' || nl || ,
     '    load r1,19' || nl || ,
     '    call r1,nothing()' || nl || ,
-    '    itos r1' || nl || ,
+    '    itos r1,r1' || nl || ,
     '    say r1' || nl || ,
     '    load r1,"before"' || nl || ,
     '    call1 r1,give(),r0' || nl || ,
     '    say r1' || nl || ,
-    '    itos r1' || nl || ,
+    '    itos r1,r1' || nl || ,
     '    say r1' || nl || ,
     '    load r0,73' || nl || ,
     '    load r2,0' || nl || ,
     '    call r0,bare(),r2' || nl || ,
-    '    itos r0' || nl || ,
+    '    itos r0,r0' || nl || ,
     '    say r0' || nl || ,
     '    load r2,3' || nl || ,
     '    call1 r0,give(),r2' || nl || ,
-    '    itos r0' || nl || ,
+    '    itos r0,r0' || nl || ,
     '    say r0' || nl || ,
     '    ret 0' || nl
 
 verify_inlined_returns_caller: procedure = .void
   arg caller_lines = .string[], caller_text = .string
   i = .int; has_null_seq = .int; has_before_seq = .int; has_bare_call = .int
-  reg_tok = .string; next_line = .string; prefix = .string
+  reg_tok = .string; next_line = .string; prefix = .string; p_comma = .int; out_tok = .string
 
   call assert_true(pos('call1 ', caller_text) = 0 & countstr('call ', caller_text) = 1, 'expected call1 eliminated and 1 counted call retained')
   call assert_true(countstr('say ', caller_text) = 5, 'expected 5 say instructions in returns caller')
@@ -1631,8 +1653,12 @@ verify_inlined_returns_caller: procedure = .void
   do i = 1 to caller_lines[0] - 2
     if left(caller_lines[i], 5) == 'null ' then do
       reg_tok = substr(caller_lines[i], 6)
-      if is_local_reg(reg_tok) then do
-        if caller_lines[i + 1] == ('itos ' || reg_tok) & caller_lines[i + 2] == ('say ' || reg_tok) then has_null_seq = 1
+      if is_local_reg(reg_tok) & left(caller_lines[i + 1], 5) == 'itos ' then do
+        p_comma = pos(',', caller_lines[i + 1])
+        if p_comma > 6 & substr(caller_lines[i + 1], p_comma + 1) == reg_tok then do
+          out_tok = substr(caller_lines[i + 1], 6, p_comma - 6)
+          if is_local_reg(out_tok) & caller_lines[i + 2] == ('say ' || out_tok) then has_null_seq = 1
+        end
       end
     end
   end
@@ -1641,7 +1667,13 @@ verify_inlined_returns_caller: procedure = .void
     if left(caller_lines[i], 5) == 'load ' & right(caller_lines[i], 9) == ',"before"' then do
       reg_tok = substr(caller_lines[i], 6, length(caller_lines[i]) - 14)
       if is_local_reg(reg_tok) then do
-        if caller_lines[i + 1] == ('load ' || reg_tok || ',7') & caller_lines[i + 2] == ('say ' || reg_tok) & caller_lines[i + 3] == ('itos ' || reg_tok) & caller_lines[i + 4] == ('say ' || reg_tok) then has_before_seq = 1
+        if caller_lines[i + 1] == ('load ' || reg_tok || ',7') & caller_lines[i + 2] == ('say ' || reg_tok) & left(caller_lines[i + 3], 5) == 'itos ' then do
+          p_comma = pos(',', caller_lines[i + 3])
+          if p_comma > 6 & substr(caller_lines[i + 3], p_comma + 1) == reg_tok then do
+            out_tok = substr(caller_lines[i + 3], 6, p_comma - 6)
+            if is_local_reg(out_tok) & caller_lines[i + 4] == ('say ' || out_tok) then has_before_seq = 1
+          end
+        end
       end
     end
   end

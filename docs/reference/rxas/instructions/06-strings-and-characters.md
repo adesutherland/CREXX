@@ -373,7 +373,7 @@ without decoding a textual plan at runtime.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0104` | `parseplan rResults,rSource,"descriptor"` | Populate result vector `rResults` from `rSource` using `"descriptor"`. |
+| `0x00f6` | `parseplan rResults,rSource,"descriptor"` | Populate result vector `rResults` from `rSource` using `"descriptor"`. |
 
 ### Operands And Semantics
 
@@ -797,20 +797,18 @@ main() .locals=3
 
 ## `stob`
 
-Convert a string payload to the VM's narrow Boolean convention.
+Convert a string register to the VM's narrow Boolean integer convention.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00af` | `stob rValue` | Write an integer Boolean in the same register. |
-| `0x01c7` | `stob rResult,rValue` | Convert `rValue.string` to Boolean `rResult.int` (whole-register kill). |
+| `0x01b9` | `stob rResult,rValue` | Convert `rValue.string` to Boolean `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
-The integer result becomes `1` only when the source string is exactly the single
-byte `1`; every other string becomes `0`. The one-register form leaves
-`rValue.string` intact. The two-register form reads `rValue.string` (supporting
+The integer result becomes `1` only when `rValue.string` is exactly the single
+byte `1`; every other string becomes `0`. Reads `rValue.string` (supporting
 `rResult == rValue`), leaves `rValue` unchanged when distinct, and clears all
 non-integer payloads, attributes, and flags on `rResult`.
 
@@ -826,7 +824,7 @@ This instruction does not raise a conversion signal.
 
 main() .locals=1
     load r0,"1"
-    stob r0
+    stob r0,r0
     ret
 ```
 
@@ -842,14 +840,12 @@ Parse a register's complete string payload as a binary64 value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00b0` | `stof rValue` | Write the float payload in the same register. |
-| `0x01c8` | `stof rResult,rValue` | Parse `rValue.string` directly into `rResult.float` (whole-register kill). |
+| `0x01ba` | `stof rResult,rValue` | Parse `rValue.string` directly into `rResult.float` (whole-register kill). |
 
 ### Operands And Semantics
 
-The whole logical string must match the VM numeric parser's float grammar. The
-one-register form leaves `rValue.string` intact. The two-register form validates
-and parses `rValue.string` before mutating `rResult` (`BEFORE_WRITES`,
+The whole logical string must match the VM numeric parser's float grammar.
+Validates and parses `rValue.string` before mutating `rResult` (`BEFORE_WRITES`,
 supporting `rResult == rValue`), leaves `rValue` unchanged when distinct, and
 clears all non-float payloads, attributes, and flags on `rResult`.
 
@@ -865,7 +861,7 @@ Invalid or out-of-range numeric text raises `CONVERSION_ERROR`.
 
 main() .locals=1
     load r0,"12.5"
-    stof r0
+    stof r0,r0
     ret
 ```
 
@@ -875,21 +871,18 @@ main() .locals=1
 
 ## `stoi`
 
-Parse a register's complete string payload as a VM integer, either in place or
-directly into a separate destination.
+Parse a register's complete string payload as a VM integer.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00b1` | `stoi rValue` | Write the integer payload in the same register. |
-| `0x00c5` | `stoi rResult,rValue` | Parse `rValue.string` directly into `rResult.int` (whole-register kill). |
+| `0x00b7` | `stoi rResult,rValue` | Parse `rValue.string` directly into `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
 The parser requires a complete valid integer representation within the VM
-integer range. The one-register form leaves `rValue.string` intact. In the
-two-register form, `rValue.string` is parsed and validated before `rResult` is
+integer range. `rValue.string` is parsed and validated before `rResult` is
 modified (`BEFORE_WRITES`, supporting `rResult == rValue`), `rValue` is
 unchanged when distinct, and `rResult` receives a whole-register kill (clearing
 all non-integer payloads, attributes, and flags).
@@ -906,7 +899,7 @@ Invalid or out-of-range text raises `CONVERSION_ERROR`.
 
 main() .locals=1
     load r0,"42"
-    stoi r0
+    stoi r0,r0
     ret
 ```
 

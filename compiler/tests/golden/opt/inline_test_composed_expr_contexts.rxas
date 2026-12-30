@@ -18,7 +18,7 @@ main() .locals=6
    icopy r2,r1
 l174bexprend:
    iadd r2,r2,11
-   itos r2
+   itos r2,r2
    .traceevent "O" 4 "R" "S" "r" 2 4 4 0 "" ""
    say r2
    .srcstep 10 10 17 "inline_test_composed_expr_contexts.crexx" 7 3 65 "  say \"prefix:\" || labelFor(leftValue(2)) || \":\" || rightText(5)"
@@ -33,7 +33,7 @@ l196bexprend:
    icopy r2,r3
    .traceevent "A" 6 "R" "I" "r" 2 7 7 0 "value" ""
    .srcstep 8 8 17 "inline_test_composed_expr_contexts.crexx" 40 3 29 "  return \"[\" || value || \"]\""
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 10 10 0 "value" ""
    concat r3,"[",r2
    .traceevent "O" 4 "R" "S" "r" 3 10 10 0 "" ""
@@ -65,7 +65,7 @@ l224bexprend:
    .traceevent "O" 4 "R" "I" "r" 2 16 16 0 "" ""
    icopy r1,r2
 l220bexprend:
-   itos r1
+   itos r1,r1
    say r1
    .srcstep 17 17 17 "inline_test_composed_expr_contexts.crexx" 10 3 12 "  calls = 0"
    .meta "inline_test_composed_expr_contexts.main.calls"="b" ".int" r0
@@ -73,13 +73,13 @@ l220bexprend:
    .traceevent "L" 4 "R" "I" "r" 0 17 17 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 0 17 17 0 "calls" ""
    .srcstep 18 18 17 "inline_test_composed_expr_contexts.crexx" 12 8 28 "  else say \"and-skip\" calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 18 18 0 "calls" ""
    sconcat r3,"and-skip",r0
    .traceevent "O" 4 "R" "S" "r" 3 18 18 0 "" ""
    say r3
    .srcstep 19 19 17 "inline_test_composed_expr_contexts.crexx" 14 31 50 "  if one() | bump(calls) then say \"or-skip\" calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 19 19 0 "calls" ""
    sconcat r3,"or-skip",r0
    .traceevent "O" 4 "R" "S" "r" 3 19 19 0 "" ""
@@ -99,7 +99,7 @@ l240bexprend:
    brf l69iffalse,r2
    .srcstep 26 26 17 "inline_test_composed_expr_contexts.crexx" 17 26 30 "  if one() & bump(calls) then say \"and-hit\" calls"
    .srcstep 23 23 17 "inline_test_composed_expr_contexts.crexx" 17 31 50 "  if one() & bump(calls) then say \"and-hit\" calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 23 23 0 "calls" ""
    sconcat r1,"and-hit",r0
    .traceevent "O" 4 "R" "S" "r" 1 23 23 0 "" ""
@@ -125,7 +125,7 @@ l249bexprend:
    brf l81iffalse,r2
    .srcstep 34 34 17 "inline_test_composed_expr_contexts.crexx" 20 27 31 "  if zero() | bump(calls) then say \"or-hit\" calls"
    .srcstep 31 31 17 "inline_test_composed_expr_contexts.crexx" 20 32 50 "  if zero() | bump(calls) then say \"or-hit\" calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 31 31 0 "calls" ""
    sconcat r1,"or-hit",r0
    .traceevent "O" 4 "R" "S" "r" 1 31 31 0 "" ""

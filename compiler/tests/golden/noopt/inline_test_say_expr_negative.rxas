@@ -56,7 +56,7 @@ asString() .locals=2
    ret "two"
 l34iffalse:
    .srcstep 15 15 17 "inline_test_say_expr_negative.crexx" 14 3 13 "  return val"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 15 15 0 "val" ""
    ret a1
    .meta "inline_test_say_expr_negative.asstring.val"

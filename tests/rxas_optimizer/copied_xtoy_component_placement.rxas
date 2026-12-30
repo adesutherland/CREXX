@@ -1,9 +1,9 @@
-* SDR-01: fuse adjacent typed-copy + 1-op XTOY into 2-op killing XTOY and keep value domains isolated.
+* UOR-01: fuse adjacent typed-copy + self-aliased 2-op XTOY into direct 2-op XTOY and keep value domains isolated.
 
 decimal_to_string() .locals=4
     load r0,12d
     dcopy r1,r0
-    dtos r1
+    dtos r1,r1
     .traceevent "A" 6 "R" "S" "r" 1 0 0 0 "provider-string" ""
     strlen r2,r1
     ret r2
@@ -11,7 +11,7 @@ decimal_to_string() .locals=4
 integer_to_string() .locals=4
     load r0,12
     icopy r1,r0
-    itos r1
+    itos r1,r1
     .traceevent "A" 6 "R" "S" "r" 1 0 0 0 "placed-string-delete" ""
     strlen r2,r1
     ret r2
@@ -19,7 +19,7 @@ integer_to_string() .locals=4
 float_to_string() .locals=4
     load r0,1.25
     fcopy r1,r0
-    ftos r1
+    ftos r1,r1
     strlen r2,r1
     ret r2
 
@@ -27,23 +27,25 @@ source_result_observed() .locals=4
     load r0,"old"
     load r0,12
     icopy r1,r0
-    itos r1
+    itos r1,r1
     strlen r2,r1
     strlen r3,r0
     ret r2
 
-temporary_input_observed() .locals=4
+temporary_input_observed() .locals=5
     load r0,12
+    refmake r4,r1
     icopy r1,r0
-    itos r1
-    strlen r2,r1
+    itos r2,r1
+    strlen r2,r2
     iadd r3,r1,1
+    iadd r2,r2,r3
     ret r2
 
 source_result_changed() .locals=4
     load r0,12
     icopy r1,r0
-    itos r1
+    itos r1,r1
     load r0,"changed"
     strlen r2,r1
     ret r2
@@ -51,22 +53,22 @@ source_result_changed() .locals=4
 read_write_result() .locals=4
     load r0,12
     icopy r1,r0
-    itos r1
-    stoi r1
+    itos r1,r1
+    stoi r1,r1
     ret r1
 
 context_boundary_not_crossed() .locals=4
     load r0,12
     icopy r1,r0
     setnumdgts 7
-    itos r1
+    itos r1,r1
     strlen r2,r1
     ret r2
 
 branch_phi_observed() .locals=4
     load r0,12
     icopy r1,r0
-    itos r1
+    itos r1,r1
     brt branch_phi_changed,a0
     br branch_phi_use
 branch_phi_changed:
@@ -78,7 +80,7 @@ branch_phi_use:
 linked_result_observed() .locals=4
     load r0,12
     icopy r1,r0
-    itos r1
+    itos r1,r1
     link r2,r1
     strlen r3,r2
     unlink r2
@@ -87,7 +89,7 @@ linked_result_observed() .locals=4
 call_result_observed() .locals=4
     load r0,12
     icopy r1,r0
-    itos r1
+    itos r1,r1
     call1 r2,component_placement_consumer(),r1
     ret r2
 
@@ -96,7 +98,7 @@ signal_handler_observes_source_result() .locals=5
     load r0,"old"
     load r0,12
     icopy r1,r0
-    itos r1
+    itos r1,r1
     inc0
     strlen r2,r1
     ret r2
@@ -107,7 +109,7 @@ component_placement_signal_handler:
 metadata_observes_result() .locals=4
     load r0,12
     icopy r1,r0
-    itos r1
+    itos r1,r1
     .meta "fixture.x1"="result" ".string" r1
     strlen r2,r1
     ret r2
@@ -115,7 +117,7 @@ metadata_observes_result() .locals=4
 trace_observes_temporary_input() .locals=4
     load r0,12
     icopy r1,r0
-    itos r1
+    itos r1,r1
     .traceevent "V" 6 "R" "I" "r" 1 0 0 0 "temporary-input" ""
     strlen r2,r1
     ret r2
@@ -124,7 +126,7 @@ referenced_source_observed() .locals=5
     load r0,12
     refmake r2,r0
     icopy r1,r0
-    itos r1
+    itos r1,r1
     strlen r3,r1
     refcopy r4,r2
     ret r3

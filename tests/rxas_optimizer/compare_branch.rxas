@@ -331,7 +331,7 @@ leave_in_place_loop:
 case_compare_destination_source_overlap_live() .locals=5
     ieq r0,r0,r1
     brt preserve_live_overlap,r0
-    itos r0
+    itos r0,r0
     say r0
     ret
 preserve_live_overlap:

@@ -1,0 +1,155 @@
+/* UOR-01 handwritten target & runtime oracle for natural-loop ITOS_REG_REG / DTOS_REG_REG LICM.
+ *
+ * Positive targets:
+ *   1. itos_loop_hoist: loop-entry-dominating `itos r2,a2` with invariant `a2` and zero `ctx_w`
+ *      hoists into the loop header prefix before the retargeted backedge label (`0` `itos` inside
+ *      the loop body), while preserving 0-trip and multi-trip behavior.
+ *   2. dtos_loop_dedup_hoist: loop-entry-dominating `dtos r2,a2` plus a duplicate inner `dtos r3,a2`
+ *      on the same invariant `a2` collapse to a single hoisted `dtos` before the retargeted backedge.
+ *
+ * Negative fail-closed controls:
+ *   3. itos_loop_mutated_source: `inc r3` mutates the source inside the loop -> `itos` retained in loop.
+ *   4. dtos_loop_context_mutated: `setnumdgts 5` mutates numeric context in loop -> `dtos` retained in loop.
+ *   5. itos_loop_conditional_arm: `itos` lies behind `brf` in a conditional arm -> retained in loop.
+ */
+.globals=0
+
+main() .locals=10
+    numsci 9,1,1
+
+    /* 1a. Hoisted ITOS: 3 trips -> "42:42:42:" */
+    load r1,3
+    load r2,42
+    call2 r0,itos_loop_hoist(),r1,r2
+    seq r9,r0,"42:42:42:"
+    brf failed,r9
+
+    /* 1b. Hoisted ITOS: 0 trips -> "" */
+    load r1,0
+    load r2,42
+    call2 r0,itos_loop_hoist(),r1,r2
+    seq r9,r0,""
+    brf failed,r9
+
+    /* 2. Hoisted + deduplicated DTOS across diamond loop: 2 trips, branch taken -> "7.5|7.5|7.5|7.5|" */
+    load r1,2
+    load r2,7.5d
+    load r3,1
+    call3 r0,dtos_loop_dedup_hoist(),r1,r2,r3
+    seq r9,r0,"7.5|7.5|7.5|7.5|"
+    brf failed,r9
+
+    /* 3. Negative control: mutated integer source -> "10,11,12," */
+    load r1,3
+    load r2,10
+    call2 r0,itos_loop_mutated_source(),r1,r2
+    seq r9,r0,"10,11,12,"
+    brf failed,r9
+
+    /* 4. Negative control: numeric context mutated mid-loop -> iter 1 at DIGITS 9, iter 2 at DIGITS 5 */
+    load r1,2
+    load r2,1.234567d
+    call2 r0,dtos_loop_context_mutated(),r1,r2
+    seq r9,r0,"1.234567/1.2346/"
+    brf failed,r9
+
+    /* 5. Negative control: conditional arm ITOS with flag=0 -> "skip;skip;" and flag=1 -> "99;99;" */
+    load r1,2
+    load r2,99
+    load r3,0
+    call3 r0,itos_loop_conditional_arm(),r1,r2,r3
+    seq r9,r0,"skip;skip;"
+    brf failed,r9
+
+    load r1,2
+    load r2,99
+    load r3,1
+    call3 r0,itos_loop_conditional_arm(),r1,r2,r3
+    seq r9,r0,"99;99;"
+    brf failed,r9
+
+    say "PASS: UOR-01 loop XTOY LICM"
+    ret 0
+
+failed:
+    say "FAIL: UOR-01 loop XTOY LICM"
+    ret 1
+
+itos_loop_hoist() .locals=4
+    load r0,""
+    ble itos_hoist_done,a1,0
+    load r1,0
+itos_hoist_hdr:
+    itos r2,a2
+    concat r0,r0,r2
+    concat r0,r0,":"
+    inc r1
+    blt itos_hoist_hdr,r1,a1
+itos_hoist_done:
+    ret r0
+
+dtos_loop_dedup_hoist() .locals=5
+    load r0,""
+    ble dtos_hoist_done,a1,0
+    load r1,0
+dtos_hoist_hdr:
+    dtos r2,a2
+    concat r0,r0,r2
+    concat r0,r0,"|"
+    brf dtos_hoist_latch,a3
+    dtos r3,a2
+    concat r0,r0,r3
+    concat r0,r0,"|"
+dtos_hoist_latch:
+    inc r1
+    blt dtos_hoist_hdr,r1,a1
+dtos_hoist_done:
+    ret r0
+
+itos_loop_mutated_source() .locals=4
+    load r0,""
+    ble itos_mut_done,a1,0
+    load r1,0
+    icopy r3,a2
+itos_mut_hdr:
+    itos r2,r3
+    concat r0,r0,r2
+    concat r0,r0,","
+    inc r3
+    inc r1
+    blt itos_mut_hdr,r1,a1
+itos_mut_done:
+    ret r0
+
+dtos_loop_context_mutated() .locals=4
+    numsci 9,1,1
+    load r0,""
+    ble dtos_ctx_done,a1,0
+    load r1,0
+dtos_ctx_hdr:
+    dtos r2,a2
+    concat r0,r0,r2
+    concat r0,r0,"/"
+    setnumdgts 5
+    inc r1
+    blt dtos_ctx_hdr,r1,a1
+dtos_ctx_done:
+    ret r0
+
+itos_loop_conditional_arm() .locals=4
+    load r0,""
+    ble itos_cond_done,a1,0
+    load r1,0
+itos_cond_hdr:
+    brf itos_cond_skip,a3
+    itos r2,a2
+    concat r0,r0,r2
+    concat r0,r0,";"
+    br itos_cond_latch
+itos_cond_skip:
+    concat r0,r0,"skip;"
+itos_cond_latch:
+    inc r1
+    blt itos_cond_hdr,r1,a1
+itos_cond_done:
+    ret r0

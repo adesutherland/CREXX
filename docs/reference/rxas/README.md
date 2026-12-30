@@ -16,32 +16,33 @@ forms, signal/panic contracts, and validated RXAS examples.
 
 ## Current Inventory (`RXAS 1.0` / `RXBIN 008`)
 
-- Total ISA opcodes in `binutils/include/rxops.h`: 566 (`0x0000..0x0235`)
+- Total ISA opcodes in `binutils/include/rxops.h`: 544 (`0x0000..0x021f`)
 - Authoritative database: `binutils/include/rxops.h`, filtered by
-  `rxop_is_source_mnemonic()` in `binutils/include/rxdefs.h`
+  `rxop_is_source_mnemonic()` in `binutils/include/rxdefs.h` (541 public source-accepted opcodes)
 - Human-readable inventory source: `rxas -i`, which applies the same filter
+- Register value discipline: union-only single-domain registers (`empty | int | float | decimal | string | binary | object | ref`) plus `uint32_t` status flags; all 22 `XTOY` conversions use 2-operand whole-register-killing `"RR"` forms (`<xtoy> rDst,rSrc`, supporting self-aliasing `rDst == rSrc`).
 
 ### Excluded Internal Opcode Rows
 
-The reference documents only mnemonics accepted in RXAS source. Out of the 566
+The reference documents only mnemonics accepted in RXAS source. Out of the 544
 entries in `binutils/include/rxops.h`, `rxop_is_source_mnemonic()` excludes the
-three internal/runtime-only opcodes `INULL` (`0x0000`), `INTERRUPT` (`0x0131`),
-and `IUNKNOWN` (`0x0132`), and any `RESERVED_*` row (none in `RXAS 1.0`). Both
+three internal/runtime-only opcodes `INULL` (`0x0000`), `INTERRUPT` (`0x0123`),
+and `IUNKNOWN` (`0x0124`), and any `RESERVED_*` row (none in `RXAS 1.0`). Both
 the assembler parser lookup and `rxas -i` apply this exact filter.
 
 ### Capability Profile Ranges
 
 `RXBIN 008` carries no container-header feature flags and organizes the
-566-opcode `RXAS 1.0` ISA into six contiguous capability ranges:
+544-opcode `RXAS 1.0` ISA into six contiguous capability ranges:
 
 | Capability | Opcode range | Description |
 | --- | --- | --- |
-| `RXOP_CAP_CORE` | `0x0000..0x01ca` (`0..458`) | Mandatory core ISA (control, movement, 64-bit integer, float, string, binary, 2-operand killing conversions, 1-based attributes, stems, references, objects, signals, fibers, clock/console) |
-| `RXOP_CAP_DECIMAL` | `0x01cb..0x0203` (`459..515`) | Arbitrary-precision and hardware/128-bit decimal ISA (including whole-register-killing `load rDst,decimal` and 2-operand decimal conversions) |
-| `RXOP_CAP_FS_IO` | `0x0204..0x020e` (`516..526`) | Host file-stream I/O (`fopen`..`ferror`) |
-| `RXOP_CAP_NET_TLS` | `0x020f..0x0224` (`527..548`) | VM-managed TCP socket and client TLS ISA (`sock*`) |
-| `RXOP_CAP_CONCURRENCY` | `0x0225..0x022a` (`549..554`) | Provider channel and concurrency ISA (`chanopen`..`chanrelease`) |
-| `RXOP_CAP_REFLECTION` | `0x022b..0x0235` (`555..565`) | Module reflection and dynamic loading ISA (`metaload*`, `metadecodeinst`) |
+| `RXOP_CAP_CORE` | `0x0000..0x01bc` (`0..444`) | Mandatory core ISA (control, movement, 64-bit integer, float, string, binary, 2-operand killing conversions, 1-based attributes, stems, references, objects, signals, fibers, clock/console) |
+| `RXOP_CAP_DECIMAL` | `0x01bd..0x01ed` (`445..493`) | Arbitrary-precision and hardware/128-bit decimal ISA (including whole-register-killing `load rDst,decimal` and 2-operand decimal conversions) |
+| `RXOP_CAP_FS_IO` | `0x01ee..0x01f8` (`494..504`) | Host file-stream I/O (`fopen`..`ferror`, with single-domain `.string` `freadcdpt`) |
+| `RXOP_CAP_NET_TLS` | `0x01f9..0x020e` (`505..526`) | VM-managed TCP socket and client TLS ISA (`sock*`) |
+| `RXOP_CAP_CONCURRENCY` | `0x020f..0x0214` (`527..532`) | Provider channel and concurrency ISA (`chanopen`..`chanrelease`) |
+| `RXOP_CAP_REFLECTION` | `0x0215..0x021f` (`533..543`) | Module reflection and dynamic loading ISA (`metaload*`, `metadecodeinst`) |
 
 ## Source Syntax
 

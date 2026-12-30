@@ -33,6 +33,7 @@ static int observed_signal;
 #define RXVM_BYTE_ONLY(...)
 #endif
 #define string_cache_reset(value) ((void)0)
+#define rxvm_release_non_string_payloads(value) ((void)0)
 /* The fixture checks decoded text and counts. RXVM tests own value flags. */
 #define clear_vm_private_flags(value) ((void)0)
 #define clear_string_normalization_certificates(value) ((void)0)
@@ -68,17 +69,6 @@ static int validate_utf8_bytes(const char *text, size_t length, size_t *chars) {
 }
 static void refresh_utf8_flags(fixture_value *value) {
     assert(!validate_utf8_bytes(value->string_value, value->string_length, &value->string_chars));
-}
-static void utf8codepoint(const char *text, int *scalar) {
-    crexx_utf8_state state = {0, 0, 0};
-    uint32_t decoded;
-    size_t i;
-    for (i = 0; i < 4; ++i) {
-        int ready = crexx_utf8_feed(&state, (unsigned char)text[i], &decoded);
-        assert(ready >= 0);
-        if (ready) { *scalar = (int)decoded; return; }
-    }
-    assert(0);
 }
 #include "mainframe_handler_selectors.h"
 #undef FIXTURE_READLINE_REG
@@ -126,25 +116,26 @@ int main(void) {
         expect_line(which, (const unsigned char *)"", 0);
     }
     reset_stdin();
+    output.int_value = 777;
     run_freadcdpt();
 #ifdef NUTF8
-    assert(output.int_value == 0xc1 && output.string_length == 1 && (unsigned char)buffer[0] == 0xc1);
+    assert(output.int_value == 777 && output.string_length == 1 && (unsigned char)buffer[0] == 0xc1);
     run_freadcdpt();
-    assert(output.int_value == 0x51 && output.string_length == 1 && (unsigned char)buffer[0] == 0x51);
+    assert(output.int_value == 777 && output.string_length == 1 && (unsigned char)buffer[0] == 0x51);
 #else
-    assert(output.int_value == 'A' && output.string_length == 1 && buffer[0] == 'A');
+    assert(output.int_value == 777 && output.string_length == 1 && output.string_chars == 1 && buffer[0] == 'A');
     run_freadcdpt();
-    assert(output.int_value == 0xe9 && output.string_length == 2 && !memcmp(buffer, "\xc3\xa9", 2));
+    assert(output.int_value == 777 && output.string_length == 2 && output.string_chars == 1 && !memcmp(buffer, "\xc3\xa9", 2));
 #endif
-    run_freadcdpt(); assert(output.int_value == '\n');
-    run_freadcdpt(); assert(output.int_value == '\n');
+    run_freadcdpt(); assert(output.string_length == 1 && buffer[0] == '\n');
+    run_freadcdpt(); assert(output.string_length == 1 && buffer[0] == '\n');
     run_freadcdpt();
 #ifdef NUTF8
-    assert(output.int_value == 0xc2);
+    assert(output.string_length == 1 && (unsigned char)buffer[0] == 0xc2);
 #else
-    assert(output.int_value == 'B');
+    assert(output.string_length == 1 && output.string_chars == 1 && buffer[0] == 'B');
 #endif
-    run_freadcdpt(); assert(output.int_value == -1 && !output.string_length && !observed_signal);
+    run_freadcdpt(); assert(output.int_value == 777 && !output.string_length && !observed_signal);
     assert(dup2(saved, 0) == 0); close(saved);
     return 0;
 }

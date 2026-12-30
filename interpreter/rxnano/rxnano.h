@@ -76,8 +76,7 @@ enum rxnano_val_kind {
     NANO_KIND_OBJ        = 7,
     NANO_KIND_DEC_HEAP   = 8,
     NANO_KIND_REF        = 9,
-    NANO_KIND_COMPOSITE  = 10,
-    NANO_KIND_STEM       = 11
+    NANO_KIND_STEM       = 10
 };
 
 struct nano_str;
@@ -85,12 +84,11 @@ struct nano_bin;
 struct nano_obj;
 struct nano_dec;
 struct nano_ref_cell;
-struct nano_composite;
 struct nano_stem;
 struct rxnano_vm;
 
 /*
- * Compact register value:
+ * Compact single-domain union register value:
  *   - 16 bytes exact on 32-bit (ILP32: Cortex-M, RISC-V rv32, wasm32, 68k, S/370)
  *   - 24 bytes exact on 64-bit (LP64 / LLP64)
  */
@@ -98,7 +96,7 @@ typedef struct nano_value {
     uint32_t status;      /* RXFLAG_* public bands + VM-private bits in 0xFF */
     uint8_t  kind;        /* enum rxnano_val_kind */
     uint8_t  dec_meta;    /* bit 7 = sign (1=neg), bits 0..6 = digits (1..18) */
-    int16_t  meta_i16;    /* signed base-10 exponent for NANO_KIND_DEC_INLINE */
+    int16_t  meta_i16;    /* base-10 exponent for NANO_KIND_DEC_INLINE, or interned type_tag_id when NANO_PRIV_TYPED */
     union {
         int64_t                i64;
         double                 f64;
@@ -112,7 +110,6 @@ typedef struct nano_value {
         struct nano_obj       *obj;
         struct nano_dec       *dec;
         struct nano_ref_cell  *ref;
-        struct nano_composite *comp;
         struct nano_stem      *stem;
     } u;
 } nano_value;

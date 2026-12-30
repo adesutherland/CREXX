@@ -288,7 +288,9 @@ struct NanoLlvmProcLower {
 
     void write_cell_int(llvm::Value *cell, llvm::Value *val, bool whole) {
         auto *st = ir.CreateLoad(i32, cell);
-        auto *no_ref = ir.CreateICmpEQ(ir.CreateAnd(st, ir.getInt32(RXNF_PRIV_HAS_REF)), ir.getInt32(0));
+        auto *no_ref = ir.CreateICmpEQ(
+            ir.CreateAnd(st, ir.getInt32(RXNF_PRIV_HAS_REF | RXNF_PRIV_TYPED | RXNF_PUBLIC_MASK)),
+            ir.getInt32(0));
         auto *kind = ir.CreateLoad(i8, byte_gep(cell, 4u));
         uint8_t max_k = whole ? RXNF_KIND_DEC_INLINE : RXNF_KIND_INT64;
         auto *k_ok = ir.CreateICmpULE(kind, ir.getInt8(max_k));
@@ -359,7 +361,9 @@ struct NanoLlvmProcLower {
 
     void write_cell_float(llvm::Value *cell, llvm::Value *val, bool whole) {
         auto *st = ir.CreateLoad(i32, cell);
-        auto *no_ref = ir.CreateICmpEQ(ir.CreateAnd(st, ir.getInt32(RXNF_PRIV_HAS_REF)), ir.getInt32(0));
+        auto *no_ref = ir.CreateICmpEQ(
+            ir.CreateAnd(st, ir.getInt32(RXNF_PRIV_HAS_REF | RXNF_PRIV_TYPED | RXNF_PUBLIC_MASK)),
+            ir.getInt32(0));
         auto *kind = ir.CreateLoad(i8, byte_gep(cell, 4u));
         llvm::Value *k_ok = whole
             ? ir.CreateICmpULE(kind, ir.getInt8(RXNF_KIND_DEC_INLINE))

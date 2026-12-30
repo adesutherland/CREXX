@@ -90,11 +90,11 @@ l50dostart:
    .traceevent "V" 6 "R" "I" "r" 0 16 16 0 "counter" ""
    call2 r9,mixed_classify(),r8,r0
    unlink r8
-   itos r9
+   itos r9,r9
    .traceevent "F" 4 "R" "S" "r" 9 16 16 0 "mixed_classify" ""
    say r9
    .srcstep 17 17 17 "select_dispatch_mixed.crexx" 20 5 16 "    say counter"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 17 17 0 "counter" ""
    say r0
 l50doinc:
@@ -109,7 +109,7 @@ l50doend:
    load r9,40
    .traceevent "L" 4 "R" "I" "r" 9 20 20 0 "" ""
    call2 r6,otherwise_if(),r8,r9
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 20 20 0 "otherwise_if" ""
    say r6
    .srcstep 21 21 17 "select_dispatch_mixed.crexx" 23 3 27 "  say otherwise_if(99, 40)"
@@ -118,7 +118,7 @@ l50doend:
    load r9,40
    .traceevent "L" 4 "R" "I" "r" 9 21 21 0 "" ""
    call2 r6,otherwise_if(),r8,r9
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 21 21 0 "otherwise_if" ""
    say r6
    .srcstep 22 22 17 "select_dispatch_mixed.crexx" 24 3 26 "  say otherwise_if(99, 0)"
@@ -127,7 +127,7 @@ l50doend:
    load r9,0
    .traceevent "L" 4 "R" "I" "r" 9 22 22 0 "" ""
    call2 r6,otherwise_if(),r8,r9
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 22 22 0 "otherwise_if" ""
    say r6
    .srcstep 23 23 17 "select_dispatch_mixed.crexx" 25 3 11 "  return 0"

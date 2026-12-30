@@ -264,7 +264,7 @@ lexinteger_bad:
 
 lexerror() .locals=2
     copy r0,a2
-    itos r0
+    itos r0,r0
     concat r1,"LL_LEXER_WORKER: ",a1
     concat r1,r1," status="
     concat r1,r1,r0

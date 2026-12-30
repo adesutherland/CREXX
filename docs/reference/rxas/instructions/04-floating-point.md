@@ -21,8 +21,8 @@ Add two binary64 values. This is the normal float addition primitive.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00c6` | `fadd rDst,rLeft,rRight` | Set the float payload of `rDst` to `rLeft + rRight`. |
-| `0x00c7` | `fadd rDst,rLeft,float` | Add a float literal or float constant to `rLeft`. |
+| `0x00b8` | `fadd rDst,rLeft,rRight` | Set the float payload of `rDst` to `rLeft + rRight`. |
+| `0x00b9` | `fadd rDst,rLeft,float` | Add a float literal or float constant to `rLeft`. |
 
 ### Operands And Semantics
 
@@ -95,9 +95,9 @@ Divide one binary64 value by another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00cd` | `fdiv rDst,rDividend,rDivisor` | Divide two register float payloads. |
-| `0x00ce` | `fdiv rDst,rDividend,float` | Divide a register float payload by a float literal. |
-| `0x00cf` | `fdiv rDst,float,rDivisor` | Divide a float literal by a register float payload. |
+| `0x00bf` | `fdiv rDst,rDividend,rDivisor` | Divide two register float payloads. |
+| `0x00c0` | `fdiv rDst,rDividend,float` | Divide a register float payload by a float literal. |
+| `0x00c1` | `fdiv rDst,float,rDivisor` | Divide a float literal by a register float payload. |
 
 ### Operands And Semantics
 
@@ -135,8 +135,8 @@ Boolean result.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00d6` | `feq rResult,rLeft,rRight` | Set `rResult` to `1` when the register float payloads compare equal. |
-| `0x00d7` | `feq rResult,rLeft,float` | Compare a register float payload with a float literal. |
+| `0x00c8` | `feq rResult,rLeft,rRight` | Set `rResult` to `1` when the register float payloads compare equal. |
+| `0x00c9` | `feq rResult,rLeft,float` | Compare a register float payload with a float literal. |
 
 ### Operands And Semantics
 
@@ -174,7 +174,7 @@ float formatting.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00eb` | `fextr rCoefficient,rExponent,rFloat` | Extract `rFloat = coefficient * 10**exponent`. |
+| `0x00dd` | `fextr rCoefficient,rExponent,rFloat` | Extract `rFloat = coefficient * 10**exponent`. |
 
 ### Operands And Semantics
 
@@ -214,9 +214,9 @@ Compare two binary64 values and return whether the left value is greater.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00da` | `fgt rResult,rLeft,rRight` | Compare two register float payloads. |
-| `0x00db` | `fgt rResult,rLeft,float` | Compare a register float payload with a literal. |
-| `0x00dc` | `fgt rResult,float,rRight` | Compare a literal with a register float payload. |
+| `0x00cc` | `fgt rResult,rLeft,rRight` | Compare two register float payloads. |
+| `0x00cd` | `fgt rResult,rLeft,float` | Compare a register float payload with a literal. |
+| `0x00ce` | `fgt rResult,float,rRight` | Compare a literal with a register float payload. |
 
 ### Operands And Semantics
 
@@ -251,7 +251,7 @@ Branch when one register's binary64 value is greater than another's.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00e6` | `fgtbr label,rLeft,rRight` | Branch to `label` when `rLeft > rRight`; otherwise continue. |
+| `0x00d8` | `fgtbr label,rLeft,rRight` | Branch to `label` when `rLeft > rRight`; otherwise continue. |
 
 ### Operands And Semantics
 
@@ -291,9 +291,9 @@ or equal to the right value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00dd` | `fgte rResult,rLeft,rRight` | Compare two register float payloads. |
-| `0x00de` | `fgte rResult,rLeft,float` | Compare a register float payload with a literal. |
-| `0x00df` | `fgte rResult,float,rRight` | Compare a literal with a register float payload. |
+| `0x00cf` | `fgte rResult,rLeft,rRight` | Compare two register float payloads. |
+| `0x00d0` | `fgte rResult,rLeft,float` | Compare a register float payload with a literal. |
+| `0x00d1` | `fgte rResult,float,rRight` | Compare a literal with a register float payload. |
 
 ### Operands And Semantics
 
@@ -330,9 +330,9 @@ result as a float payload.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00d0` | `fidiv rDst,rDividend,rDivisor` | Truncate a register/register quotient. |
-| `0x00d1` | `fidiv rDst,rDividend,float` | Truncate a register/literal quotient. |
-| `0x00d2` | `fidiv rDst,float,rDivisor` | Truncate a literal/register quotient. |
+| `0x00c2` | `fidiv rDst,rDividend,rDivisor` | Truncate a register/register quotient. |
+| `0x00c3` | `fidiv rDst,rDividend,float` | Truncate a register/literal quotient. |
+| `0x00c4` | `fidiv rDst,float,rDivisor` | Truncate a literal/register quotient. |
 
 ### Operands And Semantics
 
@@ -368,9 +368,9 @@ Compare two binary64 values and return whether the left value is less.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00e0` | `flt rResult,rLeft,rRight` | Compare two register float payloads. |
-| `0x00e1` | `flt rResult,rLeft,float` | Compare a register float payload with a literal. |
-| `0x00e2` | `flt rResult,float,rRight` | Compare a literal with a register float payload. |
+| `0x00d2` | `flt rResult,rLeft,rRight` | Compare two register float payloads. |
+| `0x00d3` | `flt rResult,rLeft,float` | Compare a register float payload with a literal. |
+| `0x00d4` | `flt rResult,float,rRight` | Compare a literal with a register float payload. |
 
 ### Operands And Semantics
 
@@ -405,7 +405,7 @@ Branch when one register's binary64 value is less than another's.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00e7` | `fltbr label,rLeft,rRight` | Branch to `label` when `rLeft < rRight`; otherwise continue. |
+| `0x00d9` | `fltbr label,rLeft,rRight` | Branch to `label` when `rLeft < rRight`; otherwise continue. |
 
 ### Operands And Semantics
 
@@ -445,9 +445,9 @@ equal to the right value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00e3` | `flte rResult,rLeft,rRight` | Compare two register float payloads. |
-| `0x00e4` | `flte rResult,rLeft,float` | Compare a register float payload with a literal. |
-| `0x00e5` | `flte rResult,float,rRight` | Compare a literal with a register float payload. |
+| `0x00d5` | `flte rResult,rLeft,rRight` | Compare two register float payloads. |
+| `0x00d6` | `flte rResult,rLeft,float` | Compare a register float payload with a literal. |
+| `0x00d7` | `flte rResult,float,rRight` | Compare a literal with a register float payload. |
 
 ### Operands And Semantics
 
@@ -485,9 +485,9 @@ operands.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00d3` | `fmod rDst,rDividend,rDivisor` | Remainder of two register float payloads. |
-| `0x00d4` | `fmod rDst,rDividend,float` | Remainder with a literal divisor. |
-| `0x00d5` | `fmod rDst,float,rDivisor` | Remainder with a literal dividend. |
+| `0x00c5` | `fmod rDst,rDividend,rDivisor` | Remainder of two register float payloads. |
+| `0x00c6` | `fmod rDst,rDividend,float` | Remainder with a literal divisor. |
+| `0x00c7` | `fmod rDst,float,rDivisor` | Remainder with a literal dividend. |
 
 ### Operands And Semantics
 
@@ -523,8 +523,8 @@ Multiply two binary64 values.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00cb` | `fmult rDst,rLeft,rRight` | Multiply two register float payloads. |
-| `0x00cc` | `fmult rDst,rLeft,float` | Multiply a register float payload by a literal. |
+| `0x00bd` | `fmult rDst,rLeft,rRight` | Multiply two register float payloads. |
+| `0x00be` | `fmult rDst,rLeft,float` | Multiply a register float payload by a literal. |
 
 ### Operands And Semantics
 
@@ -560,8 +560,8 @@ result.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00d8` | `fne rResult,rLeft,rRight` | Compare two register float payloads. |
-| `0x00d9` | `fne rResult,rLeft,float` | Compare a register float payload with a literal. |
+| `0x00ca` | `fne rResult,rLeft,rRight` | Compare two register float payloads. |
+| `0x00cb` | `fne rResult,rLeft,float` | Compare a register float payload with a literal. |
 
 ### Operands And Semantics
 
@@ -597,9 +597,9 @@ function.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00e8` | `fpow rDst,rBase,rExponent` | Power with two register float payloads. |
-| `0x00e9` | `fpow rDst,rBase,float` | Power with a literal exponent. |
-| `0x00ea` | `fpow rDst,float,rExponent` | Power with a literal base. |
+| `0x00da` | `fpow rDst,rBase,rExponent` | Power with two register float payloads. |
+| `0x00db` | `fpow rDst,rBase,float` | Power with a literal exponent. |
+| `0x00dc` | `fpow rDst,float,rExponent` | Power with a literal base. |
 
 ### Operands And Semantics
 
@@ -635,9 +635,9 @@ Subtract one binary64 value from another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00c8` | `fsub rDst,rLeft,rRight` | Subtract two register float payloads. |
-| `0x00c9` | `fsub rDst,rLeft,float` | Subtract a literal from a register float payload. |
-| `0x00ca` | `fsub rDst,float,rRight` | Subtract a register float payload from a literal. |
+| `0x00ba` | `fsub rDst,rLeft,rRight` | Subtract two register float payloads. |
+| `0x00bb` | `fsub rDst,rLeft,float` | Subtract a literal from a register float payload. |
+| `0x00bc` | `fsub rDst,float,rRight` | Subtract a register float payload from a literal. |
 
 ### Operands And Semantics
 
@@ -666,22 +666,20 @@ main() .locals=2
 
 ## `ftob`
 
-Convert a register's binary64 payload to an integer Boolean payload in place.
+Convert a register's binary64 payload to a canonical integer Boolean (`0` or `1`).
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ad` | `ftob rValue` | Store integer `0` for float zero, otherwise integer `1`, in place. |
-| `0x01c5` | `ftob rResult,rValue` | Convert `rValue.float` to Boolean `rResult.int` (whole-register kill). |
+| `0x01b7` | `ftob rResult,rValue` | Convert `rValue.float` to Boolean `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
 Both positive and negative zero become `0`; finite nonzero values become `1`.
-The one-register form writes only `rValue.int`. The two-register form reads
-`rValue.float` (supporting `rResult == rValue`), leaves `rValue` unchanged when
-distinct, and clears all non-integer payloads, attributes, and flags on
-`rResult`.
+Reads `rValue.float` (supporting `rResult == rValue`), leaves `rValue`
+unchanged when distinct, and clears all non-integer payloads, attributes, and
+flags on `rResult`.
 
 ### Signals
 
@@ -697,7 +695,7 @@ should apply `ftob` only to finite values.
 
 main() .locals=1
     load r0,-0.25
-    ftob r0
+    ftob r0,r0
     ret
 ```
 
@@ -714,17 +712,15 @@ nearest-integer conversion and require an exact round trip.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ac` | `ftoi rValue` | Write the converted integer payload in the same register. |
-| `0x01c4` | `ftoi rResult,rValue` | Convert `rValue.float` directly into `rResult.int` (whole-register kill). |
+| `0x01b6` | `ftoi rResult,rValue` | Convert `rValue.float` directly into `rResult.int` (whole-register kill). |
 
 ### Operands And Semantics
 
 The conversion starts with `floor(value)` and increments when the remaining
 fraction is greater than `0.5`; exact half values therefore stay at the lower
-integer. The one-register form writes `rValue.int` before checking exactness and
-preserves other facets. The two-register form reads `rValue.float` (supporting
-`rResult == rValue`), leaves `rValue` unchanged when distinct, and clears all
-non-integer payloads, attributes, and flags on `rResult`.
+integer. Reads `rValue.float` (supporting `rResult == rValue`), leaves `rValue`
+unchanged when distinct, and clears all non-integer payloads, attributes, and
+flags on `rResult`.
 
 ### Signals
 
@@ -742,7 +738,7 @@ finite values representable by the VM integer type.
 
 main() .locals=1
     load r0,42.0
-    ftoi r0
+    ftoi r0,r0
     ret
 ```
 
@@ -759,16 +755,14 @@ numeric context.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00aa` | `ftos rValue` | Replace the register's string payload with the formatted float value in place. |
-| `0x01c3` | `ftos rResult,rValue` | Format `rValue.float` directly into `rResult.string` (whole-register kill). |
+| `0x01b5` | `ftos rResult,rValue` | Format `rValue.float` directly into `rResult.string` (whole-register kill). |
 
 ### Operands And Semantics
 
 Formatting honors numeric digits, form, and case after the extractor clamps
 binary64 precision to its supported range; NaN and infinity are rendered using
-the current numeric case. The one-register form preserves `rValue.float`. The
-two-register form reads `rValue.float` (supporting `rResult == rValue`), leaves
-`rValue` unchanged when distinct, and clears all non-string payloads,
+the current numeric case. Reads `rValue.float` (supporting `rResult == rValue`),
+leaves `rValue` unchanged when distinct, and clears all non-string payloads,
 attributes, and flags on `rResult`.
 
 ### Signals
@@ -783,7 +777,7 @@ This conversion does not signal for NaN or infinity.
 
 main() .locals=1
     load r0,12.5
-    ftos r0
+    ftos r0,r0
     ret
 ```
 

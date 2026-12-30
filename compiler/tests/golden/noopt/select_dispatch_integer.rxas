@@ -35,20 +35,20 @@ l12dostart:
    .srcstep 7 7 17 "select_dispatch_integer.crexx" 9 5 20 "    say classify(i)"
    .traceevent "V" 6 "R" "I" "r" 0 7 7 0 "i" ""
    call1 r7,classify(),r0
-   itos r7
+   itos r7,r7
    .traceevent "F" 4 "R" "S" "r" 7 7 7 0 "classify" ""
    say r7
    .srcstep 8 8 17 "select_dispatch_integer.crexx" 10 5 22 "    say no_default(i)"
    .traceevent "V" 6 "R" "I" "r" 0 8 8 0 "i" ""
    call1 r5,no_default(),r0
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 8 8 0 "no_default" ""
    say r5
    .srcstep 9 9 17 "select_dispatch_integer.crexx" 11 5 34 "    say nested_classify(i, inner)"
    .traceevent "V" 6 "R" "I" "r" 0 9 9 0 "i" ""
    .traceevent "V" 6 "R" "I" "r" 1 9 9 0 "inner" ""
    call2 r8,nested_classify(),r0,r1
-   itos r8
+   itos r8,r8
    .traceevent "F" 4 "R" "S" "r" 8 9 9 0 "nested_classify" ""
    say r8
 l12doinc:
@@ -61,7 +61,7 @@ l12doend:
    load r8,5000000000
    .traceevent "L" 4 "R" "I" "r" 8 12 12 0 "" ""
    call1 r6,classify(),r8
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 12 12 0 "classify" ""
    say r6
    .srcstep 13 13 17 "select_dispatch_integer.crexx" 14 3 11 "  return 0"

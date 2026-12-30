@@ -214,8 +214,7 @@ regions: procedure = .int
         if line \== 'bne ' || dest || ' ' || flag || ' ' || zero then leave
       end
       else do
-        if line == 'itob ' || predicate then iterate
-        if line == 'icopy ' || dest || ' ' || predicate then do
+        if (op == 'itob' | op == 'icopy') & line == op || ' ' || dest || ' ' || predicate then do
           predicate = dest
           iterate
         end
@@ -561,8 +560,8 @@ region_controls: procedure
   branch = '|brf mutable,r2'
   call sample 'control', 1, 'attrlink r2,a1,7' || branch
   call sample 'control', 1, flag || branch
-  call sample 'control', 1, flag || '|itob r2' || branch
-  call sample 'control', 1, flag || '|icopy r3,r2|itob r3|icopy r4,r3|brf mutable,r4'
+  call sample 'control', 1, flag || '|itob r2,r2' || branch
+  call sample 'control', 1, flag || '|itob r3,r2|icopy r4,r3|brf mutable,r4'
   cold = flag || '|load r3,0|ieq r4,r2,r3|icopy r5,r4|brf mutable,r5'
   call sample 'cold-control', 1, cold
   call sample 'cold-control', 1, flag || '|bne mutable,r2,0'
@@ -574,7 +573,7 @@ region_controls: procedure
   call sample 'cold-control', 0, changestr('icopy r5,r4', cold, 'icopy r5,r2')
   call sample 'cold-control', 0, changestr('brf mutable,r5', cold, 'brf mutable,r2')
   call sample 'cold-control', 0, flag || '|beq mutable,r2,0'
-  call sample 'control', 0, flag || '|itob r3' || branch
+  call sample 'control', 0, flag || '|itob r3,r3' || branch
   call sample 'control', 0, flag || '|load r2,1' || branch
   call sample 'control', 0, flag || '|copy r4,a1' || branch
   call sample 'control', 0, 'attrgeti r2,7,a2' || branch

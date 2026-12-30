@@ -19,7 +19,7 @@ main() .locals=3
    .traceevent "F" 4 "R" "I" "r" 2 4 4 0 "right" ""
    icopy r1,r2
 l43bexprend:
-   itos r1
+   itos r1,r1
    say r1
    .srcstep 5 5 17 "inline_test_mutual_recursive_negative.crexx" 6 3 56 "  say \"Mutual recursive inline negative test finished.\""
    say "Mutual recursive inline negative test finished."

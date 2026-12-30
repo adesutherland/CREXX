@@ -356,8 +356,8 @@ signal_case: procedure expose tier bridge
   err = observe(name,expected,status)
   if name == 'relay' then do
     call require pos('PANIC: payload (SIGNAL OTHER)',err) > 0,err
-    sites = '145 91 54 11'
-    if tier = 2 then sites = (145-bridge) || ' ' || (91-bridge) || ' 42 11'
+    sites = '147 92 55 11'
+    if tier = 2 then sites = (147-bridge) || ' ' || (92-bridge) || ' 43 11'
     call require trace_sites(err) == sites, err
   end
   if tier > 0 then call stats counters,err

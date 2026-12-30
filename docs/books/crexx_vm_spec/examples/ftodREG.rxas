@@ -1,8 +1,8 @@
 /* Test ftod */
 main() .locals=4
     load r3,1001.1
-    ftod r3
-    dtos r3
+    ftod r3,r3
+    dtos r3,r3
     seq r0,r3,"1001.1"
     brt test4end,r0
     sayx "failed: "

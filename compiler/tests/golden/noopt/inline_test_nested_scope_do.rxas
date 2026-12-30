@@ -26,7 +26,7 @@ l8dostart:
    .srcstep 5 5 17 "inline_test_nested_scope_do.crexx" 6 5 21 "    say scopedAdd(i)"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
    call1 r5,scopedAdd(),r0
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 5 5 0 "scopedadd" ""
    say r5
 l8doinc:

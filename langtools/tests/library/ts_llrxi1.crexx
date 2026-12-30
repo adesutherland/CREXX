@@ -562,7 +562,7 @@ main: procedure = .int
   op_scopy = cat.find('scopy', 'RR')
   op_iadd_rri = cat.find('iadd', 'RRI')
   op_blt_lri = cat.find('blt', 'LRI')
-  op_stobin = cat.find('stobin', 'R')
+  op_stobin = cat.find('stobin', 'RR')
   op_blen = cat.find('blen', 'RR')
   op_ret = cat.find('ret', '')
   op_null = cat.find('null', 'R')
@@ -1014,11 +1014,11 @@ optimize_rxbin_checks: procedure = .int
   op_brf = cat.find('brf', 'LR')
   op_sigbr = cat.find('sigbr', 'LS')
   op_strlen = cat.find('strlen', 'RR')
-  op_itos = cat.find('itos', 'R')
+  op_itos = cat.find('itos', 'RR')
   op_scopy = cat.find('scopy', 'RR')
   op_iadd_rri = cat.find('iadd', 'RRI')
   op_blt_lri = cat.find('blt', 'LRI')
-  op_stoi = cat.find('stoi', 'R')
+  op_stoi = cat.find('stoi', 'RR')
   op_dec = cat.find('dec', 'R')
   op_fcopy = cat.find('fcopy', 'RR')
   op_fadd_rrr = cat.find('fadd', 'RRR')
@@ -1124,17 +1124,17 @@ optimize_rxbin_checks: procedure = .int
   sid_conv = b_w3.add_string('CONVERSION')
   pid = b_w3.add_local_proc('wide_sig_dce', 'demo.widesig', 80)
   /* locals=80 (r0..r79 = 0..79), a0=80, a1=81
-   * sigbr(3) + load r75(3) + load r70(3) + strlen(3) + itos(2) + scopy(3) + stoi(2) + iadd(4) + ret(2) = 25 words */
-  call b_w3.emit2(op_sigbr, b_w3.cur_word() + 25, sid_conv)
+   * sigbr(3) + load r75(3) + load r70(3) + strlen(3) + itos(3) + scopy(3) + stoi(3) + iadd(4) + ret(2) = 27 words */
+  call b_w3.emit2(op_sigbr, b_w3.cur_word() + 27, sid_conv)
   call b_w3.emit2(op_loadi, 75, zigzag(777))
   call b_w3.emit2(op_loadi, 70, zigzag(555))
   call b_w3.emit2(op_strlen, 10, 81)
-  call b_w3.emit1(op_itos, 10)
+  call b_w3.emit2(op_itos, 13, 10)
   call b_w3.emit2(op_scopy, 12, 81)
-  call b_w3.emit1(op_stoi, 12)
+  call b_w3.emit2(op_stoi, 12, 12)
   call b_w3.emit3(op_iadd_rrr, 11, 10, 12)
   call b_w3.emit1(op_retr, 11)
-  /* handler entry at +25 words: */
+  /* handler entry at +27 words: */
   call b_w3.emit1(op_retr, 75)
   opt_w3 = sp.optimize_rxbin(b_w3.finish(), 1, 1, 1000000, 1000000, 0)
   txt_w3 = render_plain_rxas(opt_w3.rxbin())
@@ -1792,7 +1792,7 @@ phase4_4c_checks: procedure = .int
   op_scopy = cat.find('scopy', 'RR')
   op_iadd_rri = cat.find('iadd', 'RRI')
   op_blt_lri = cat.find('blt', 'LRI')
-  op_stobin = cat.find('stobin', 'R')
+  op_stobin = cat.find('stobin', 'RR')
   op_blen = cat.find('blen', 'RR')
   failures = failures + check(op_loadi >= 0 & op_loadb >= 0 & op_attrlink >= 0 & op_unlink >= 0 & op_setattrs >= 0 & op_blen >= 0 & op_bresize >= 0 & op_bappend >= 0 & op_bgetu8 >= 0 & op_bsetu8 >= 0 & op_bgt_lrr >= 0 & op_bge_lri >= 0 & op_call1 >= 0, 'W9 catalog opcodes resolved')
 
@@ -1824,18 +1824,18 @@ phase4_4c_checks: procedure = .int
   exp_w9a = '.globals=0' || nl || nl
   exp_w9a = exp_w9a || 'w9a_coalesce() .locals=4 .expose=demo.w9a' || nl
   exp_w9a = exp_w9a || '   load r0,0' || nl
-  exp_w9a = exp_w9a || '   attrlink r2,a1,1' || nl
-  exp_w9a = exp_w9a || '   bgetu8 r3,r2,r0' || nl
+  exp_w9a = exp_w9a || '   attrlink r1,a1,1' || nl
+  exp_w9a = exp_w9a || '   bgetu8 r2,r1,r0' || nl
   exp_w9a = exp_w9a || '   load r0,1' || nl
-  exp_w9a = exp_w9a || '   iadd r1,r3,5' || nl
-  exp_w9a = exp_w9a || '   bgetu8 r3,r2,r0' || nl
-  exp_w9a = exp_w9a || '   iadd r1,r1,r3' || nl
+  exp_w9a = exp_w9a || '   iadd r3,r2,5' || nl
+  exp_w9a = exp_w9a || '   bgetu8 r2,r1,r0' || nl
+  exp_w9a = exp_w9a || '   iadd r3,r3,r2' || nl
   exp_w9a = exp_w9a || '   load r0,2' || nl
-  exp_w9a = exp_w9a || '   bsetu8 r2,r0,r1' || nl
-  exp_w9a = exp_w9a || '   bgetu8 r3,r2,r0' || nl
-  exp_w9a = exp_w9a || '   unlink r2' || nl
-  exp_w9a = exp_w9a || '   iadd r3,r3,7' || nl
-  exp_w9a = exp_w9a || '   ret r3' || nl || nl
+  exp_w9a = exp_w9a || '   bsetu8 r1,r0,r3' || nl
+  exp_w9a = exp_w9a || '   bgetu8 r2,r1,r0' || nl
+  exp_w9a = exp_w9a || '   unlink r1' || nl
+  exp_w9a = exp_w9a || '   iadd r2,r2,7' || nl
+  exp_w9a = exp_w9a || '   ret r2' || nl || nl
   if txt_w9a \== exp_w9a then do
     say '--- ACTUAL W9a ---'; say txt_w9a
     say '--- EXPECT W9a ---'; say exp_w9a
@@ -2056,7 +2056,7 @@ cyclic_worklist_checks: procedure = .int
   op_scopy = cat.find('scopy', 'RR')
   op_iadd_rri = cat.find('iadd', 'RRI')
   op_blt_lri = cat.find('blt', 'LRI')
-  op_stobin = cat.find('stobin', 'R')
+  op_stobin = cat.find('stobin', 'RR')
   op_blen = cat.find('blen', 'RR')
 
   b_w10 = .rxbin_mod('optw10')
@@ -2168,7 +2168,7 @@ call_expose_copy_checks: procedure = .int
   op_scopy = cat.find('scopy', 'RR')
   op_iadd_rri = cat.find('iadd', 'RRI')
   op_blt_lri = cat.find('blt', 'LRI')
-  op_stobin = cat.find('stobin', 'R')
+  op_stobin = cat.find('stobin', 'RR')
   op_blen = cat.find('blen', 'RR')
 
   b_cal = .rxbin_mod('optw11cal')
@@ -2347,7 +2347,7 @@ call_expose_copy_checks: procedure = .int
   pid = b_w13.add_local_proc('drv_w13', 'demo.drv_w13', 6)
   /* locals = 6 (r0..r5), a1 = 7 (.int cond), a2 = 8 (.string) */
   call b_w13.emit2(op_scopy, 4, 8)
-  call b_w13.emit1(op_stobin, 4)
+  call b_w13.emit2(op_stobin, 4, 4)
   call b_w13.emit2(op_copy, 5, 4)
   /* brf(3) + loadi(3) + br(2) = +8 words to arm 2 */
   call b_w13.emit2(op_brf, b_w13.cur_word() + 8, 7)
@@ -2447,25 +2447,25 @@ call_expose_copy_checks: procedure = .int
   opt_w15_l2 = sp.optimize_rxbin(raw_w15, 2, 1, 1000000, 1000000, 0)
   failures = failures + check(opt_w15.error() == '' & opt_w15_l2.error() == '', 'W15 optimize_rxbin succeeds at levels 1 and 2')
   txt_w15 = render_plain_rxas(opt_w15.rxbin())
-  /* Pass 3 partitions pure unboxed i64 slots (cls=10: bgetu8 offset/accum) from whole-value slots
-   * (cls=14: bgetu16/bgetu32/blen/bineq). Both procedures lose the dead binary
-   * materialisation. The other BINEQ operand still needs the live 0x0102 load. */
+  /* Pass 3 partitions single-domain .int slots (cls=10: offsets, byte/len/eq results) from
+   * single-domain .binary slots (cls=15: 0x0102 load). Both procedures lose the dead binary
+   * materialisation while never combining .int and .binary into the same physical register. */
   exp_w15 = '.globals=0' || nl || nl
-  exp_w15 = exp_w15 || 'drv_w15() .locals=4' || nl
+  exp_w15 = exp_w15 || 'drv_w15() .locals=3' || nl
   exp_w15 = exp_w15 || '   load r0,0' || nl
-  exp_w15 = exp_w15 || '   bgetu8 r2,0x070809000a000000,r0' || nl
-  exp_w15 = exp_w15 || '   load r1,2' || nl
-  exp_w15 = exp_w15 || '   bgetu16 r3,0x070809000a000000,r1' || nl
-  exp_w15 = exp_w15 || '   iadd r2,r2,r3' || nl
-  exp_w15 = exp_w15 || '   blen r3,0x070809000a000000' || nl
-  exp_w15 = exp_w15 || '   iadd r2,r2,r3' || nl
-  exp_w15 = exp_w15 || '   ret r2' || nl || nl
-  exp_w15 = exp_w15 || 'drv_w15b() .locals=3' || nl
+  exp_w15 = exp_w15 || '   bgetu8 r1,0x070809000a000000,r0' || nl
+  exp_w15 = exp_w15 || '   load r0,2' || nl
+  exp_w15 = exp_w15 || '   bgetu16 r2,0x070809000a000000,r0' || nl
+  exp_w15 = exp_w15 || '   iadd r1,r1,r2' || nl
+  exp_w15 = exp_w15 || '   blen r2,0x070809000a000000' || nl
+  exp_w15 = exp_w15 || '   iadd r1,r1,r2' || nl
+  exp_w15 = exp_w15 || '   ret r1' || nl || nl
+  exp_w15 = exp_w15 || 'drv_w15b() .locals=4' || nl
   exp_w15 = exp_w15 || '   load r0,4' || nl
   exp_w15 = exp_w15 || '   bgetu32 r1,0x070809000a000000,r0' || nl
-  exp_w15 = exp_w15 || '   load r0,0x0102' || nl
-  exp_w15 = exp_w15 || '   bineq r2,r0,0x070809000a000000' || nl
-  exp_w15 = exp_w15 || '   iadd r1,r1,r2' || nl
+  exp_w15 = exp_w15 || '   load r2,0x0102' || nl
+  exp_w15 = exp_w15 || '   bineq r3,r2,0x070809000a000000' || nl
+  exp_w15 = exp_w15 || '   iadd r1,r1,r3' || nl
   exp_w15 = exp_w15 || '   ret r1' || nl || nl
   if txt_w15 \== exp_w15 then do
     say '--- ACTUAL W15 ---'; say txt_w15

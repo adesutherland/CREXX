@@ -37,7 +37,7 @@ l20iffalse:
    say "and-left-ok"
 l20ifend:
    .srcstep 8 8 17 "inline_test_short_circuit_expr.crexx" 9 3 12 "  say calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "calls" ""
    say r0
    .srcstep 11 11 17 "inline_test_short_circuit_expr.crexx" 11 3 25 "  if 1 | probe(0, calls) then say \"or-left-ok\""
@@ -62,7 +62,7 @@ l32iffalse:
    say "bad-or-left"
 l32ifend:
    .srcstep 14 14 17 "inline_test_short_circuit_expr.crexx" 13 3 12 "  say calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 14 14 0 "calls" ""
    say r0
    .srcstep 17 17 17 "inline_test_short_circuit_expr.crexx" 15 3 22 "  if \\probe(0, calls) then say \"not-ok\""
@@ -84,7 +84,7 @@ l43iffalse:
    say "bad-not"
 l43ifend:
    .srcstep 20 20 17 "inline_test_short_circuit_expr.crexx" 17 3 12 "  say calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 20 20 0 "calls" ""
    say r0
    .srcstep 23 23 17 "inline_test_short_circuit_expr.crexx" 19 3 25 "  if 1 & probe(1, calls) then say \"and-right-ok\""
@@ -109,7 +109,7 @@ l55iffalse:
    say "bad-and-right"
 l55ifend:
    .srcstep 26 26 17 "inline_test_short_circuit_expr.crexx" 21 3 12 "  say calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 26 26 0 "calls" ""
    say r0
    .srcstep 29 29 17 "inline_test_short_circuit_expr.crexx" 23 3 25 "  if 0 | probe(1, calls) then say \"or-right-ok\""
@@ -134,7 +134,7 @@ l67iffalse:
    say "bad-or-right"
 l67ifend:
    .srcstep 32 32 17 "inline_test_short_circuit_expr.crexx" 25 3 12 "  say calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 32 32 0 "calls" ""
    say r0
    .srcstep 33 33 17 "inline_test_short_circuit_expr.crexx" 27 3 44 "  say \"Short circuit inline test finished.\""

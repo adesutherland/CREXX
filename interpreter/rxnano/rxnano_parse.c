@@ -691,9 +691,8 @@ static const rxpa_native_payload_ops g_npc_ops = {
 static nano_parse_cursor *npc_unwrap(const nano_value *v) {
     const nano_bin *b = NULL;
     nano_parse_cursor *c = NULL;
-    if (!v) return NULL;
-    if (v->kind == NANO_KIND_BIN) b = v->u.bin;
-    else if (v->kind == NANO_KIND_COMPOSITE && (v->u.comp->facets & NANO_FACET_BIN)) b = v->u.comp->bin;
+    if (!v || v->kind != NANO_KIND_BIN) return NULL;
+    b = v->u.bin;
     if (!b || b->ops != &g_npc_ops || b->byte_len != sizeof(c)) return NULL;
     memcpy(&c, b->data, sizeof(c));
     return c;
@@ -749,8 +748,7 @@ static void npc_set_signal(rxnano_vm *vm, nano_value *sig, int code, int classic
         default:
             sc = RXSIGNAL_INVALID_ARGUMENTS; msg = NANO_DIAG_STR("Invalid compact compiled PARSE descriptor"); break;
     }
-    nano_set_int(vm, sig, sc);
-    (void)nano_set_str_comp(vm, sig, msg, strlen(msg));
+    nano_rxpa_set_signal(vm, sig, sc, msg);
 }
 
 static void npc_factory(rxnano_vm *vm, int argc, nano_value **argv,

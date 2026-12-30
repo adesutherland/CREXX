@@ -26,7 +26,7 @@ main() .locals=3
 l12andfalse:
    load r2,0
 l12andend:
-   btos r2
+   btos r2,r2
    .traceevent "O" 4 "R" "S" "r" 2 3 3 0 "" ""
    say r2
    .srcstep 4 4 17 "06_logic.crexx" 5 1 10 "say t | f   /* 1 */"
@@ -38,13 +38,13 @@ l12andend:
 l16ortrue:
    load r2,1
 l16orend:
-   btos r2
+   btos r2,r2
    .traceevent "O" 4 "R" "S" "r" 2 4 4 0 "" ""
    say r2
    .srcstep 5 5 17 "06_logic.crexx" 6 1 7 "say \\t      /* 0 */"
    .traceevent "V" 6 "R" "B" "r" 1 5 5 0 "t" ""
    not r2,r1
-   btos r2
+   btos r2,r2
    .traceevent "P" 4 "R" "S" "r" 2 5 5 0 "" ""
    say r2
    .srcstep 6 6 1 "06_logic.crexx" 6 7 7 "say \\t      /* 0 */"

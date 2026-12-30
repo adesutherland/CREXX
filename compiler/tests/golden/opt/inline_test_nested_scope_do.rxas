@@ -47,7 +47,7 @@ l8dostart:
    .traceevent "L" 4 "R" "I" "r" 3 11 11 0 "" ""
    icopy r4,r3
 l48bexprend:
-   itos r4
+   itos r4,r4
    say r4
 l8doinc:
    .srcstep 4 4 17 "inline_test_nested_scope_do.crexx" 5 6 7 "  do i = 1 to 3"

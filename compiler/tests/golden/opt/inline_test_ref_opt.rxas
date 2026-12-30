@@ -26,10 +26,10 @@ main() .locals=3
    .traceevent "V" 6 "R" "I" "r" 0 6 6 0 "x" ""
    icopy r2,r0
 l60bexprend:
-   itos r2
+   itos r2,r2
    say r2
    .srcstep 7 7 17 "inline_test_ref_opt.crexx" 7 3 8 "  say x"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 7 7 0 "x" ""
    say r0
    .srcstep 8 8 17 "inline_test_ref_opt.crexx" 8 3 13 "  say optAdd()"

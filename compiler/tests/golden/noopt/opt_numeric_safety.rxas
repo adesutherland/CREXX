@@ -28,10 +28,10 @@ ScenarioA() .locals=2
    numsci 5,2,1
    .srcstep 6 6 17 "opt_numeric_safety.crexx" 16 5 15 "    say 1.0d/3"
    load r1,3
-   itod r1
+   itod r1,r1
    .traceevent "L" 4 "R" "D" "r" 1 6 6 0 "" ""
    ddiv r1,1.0d,r1
-   dtos r1
+   dtos r1,r1
    .traceevent "O" 4 "R" "S" "r" 1 6 6 0 "" ""
    say r1
    .srcstep 7 7 17 "opt_numeric_safety.crexx" 17 5 11 "    return"
@@ -46,10 +46,10 @@ ScenarioB() .locals=1
    setnumstd 1
    .srcstep 9 9 17 "opt_numeric_safety.crexx" 22 5 15 "    say 1.0d/3"
    load r0,3
-   itod r0
+   itod r0,r0
    .traceevent "L" 4 "R" "D" "r" 0 9 9 0 "" ""
    ddiv r0,1.0d,r0
-   dtos r0
+   dtos r0,r0
    .traceevent "O" 4 "R" "S" "r" 0 9 9 0 "" ""
    say r0
    .srcstep 10 10 17 "opt_numeric_safety.crexx" 23 5 11 "    return"
@@ -66,7 +66,7 @@ ScenarioC() .locals=2
    load r1,2
    .traceevent "L" 4 "R" "I" "r" 1 12 12 0 "" ""
    imod r1,5,r1
-   itos r1
+   itos r1,r1
    .traceevent "O" 4 "R" "S" "r" 1 12 12 0 "" ""
    say r1
    .srcstep 13 13 17 "opt_numeric_safety.crexx" 31 5 11 "    return"

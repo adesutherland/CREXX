@@ -29,13 +29,13 @@ l25dostart:
    .srcstep 6 6 17 "inline_test_condition_contexts.crexx" 33 3 19 "  return value < 2"
    .traceevent "V" 6 "R" "I" "r" 0 0 0 0 "value" ""
    ilt r2,r0,2
-   btoi r2
+   btoi r2,r2
    .traceevent "O" 4 "R" "I" "r" 2 0 0 0 "" ""
    icopy r3,r2
 l99bexprend:
    brf l25doend,r3
    .srcstep 9 9 17 "inline_test_condition_contexts.crexx" 14 5 18 "    say \"while\" i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "i" ""
    sconcat r4,"while",r0
    .traceevent "O" 4 "R" "S" "r" 4 9 9 0 "" ""
@@ -57,7 +57,7 @@ l25doend:
    .srcstep 20 20 17 "inline_test_condition_contexts.crexx" 19 3 5 "  do until atLeastTwo(j)"
 l43dostart:
    .srcstep 18 18 17 "inline_test_condition_contexts.crexx" 20 5 18 "    say \"until\" j"
-   itos r1
+   itos r1,r1
    .traceevent "V" 6 "R" "S" "r" 1 18 18 0 "j" ""
    sconcat r2,"until",r1
    .traceevent "O" 4 "R" "S" "r" 2 18 18 0 "" ""
@@ -76,7 +76,7 @@ l43doinc:
    .srcstep 15 15 17 "inline_test_condition_contexts.crexx" 37 3 20 "  return value >= 2"
    .traceevent "V" 6 "R" "I" "r" 1 0 0 0 "value" ""
    igte r4,r1,2
-   btoi r4
+   btoi r4,r4
    .traceevent "O" 4 "R" "I" "r" 4 0 0 0 "" ""
    icopy r3,r4
 l108bexprend:

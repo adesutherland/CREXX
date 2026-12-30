@@ -14,7 +14,7 @@ main() .locals=4
    load r2,2.0
    .traceevent "L" 4 "R" "F" "r" 2 1 1 0 "" ""
    call2 r3,localmax(),r1,r2
-   ftos r3
+   ftos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 1 1 0 "localmax" ""
    say r3
    .srcstep 2 2 17 "inline_test_vararg_dynamic_loop.crexx" 5 3 21 "  say localmax(1, 0)"
@@ -23,7 +23,7 @@ main() .locals=4
    load r3,0.0
    .traceevent "L" 4 "R" "F" "r" 3 2 2 0 "" ""
    call2 r0,localmax(),r2,r3
-   ftos r0
+   ftos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 2 2 0 "localmax" ""
    say r0
    .srcstep 3 3 17 "inline_test_vararg_dynamic_loop.crexx" 6 3 21 "  say localmax(1, 5)"
@@ -32,7 +32,7 @@ main() .locals=4
    load r3,5.0
    .traceevent "L" 4 "R" "F" "r" 3 3 3 0 "" ""
    call2 r0,localmax(),r2,r3
-   ftos r0
+   ftos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 3 3 0 "localmax" ""
    say r0
    .srcstep 4 4 17 "inline_test_vararg_dynamic_loop.crexx" 7 3 11 "  return 0"

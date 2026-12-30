@@ -497,6 +497,7 @@ imports: class
       if right(lowent,6) == '.rxbin' then do
         fpath = dir || '/' || entries[i]
         if \has_active_deferred(fpath) then do
+          if lowent == 'llbcompiler.rxbin' | lowent == 'llgcompiler.rxbin' | lowent == 'llccompiler.rxbin' | lowent == 'llgdynamic.rxbin' | lowent == 'llcdynamic.rxbin' | lowent == 'llcbrowser.rxbin' | lowent == 'llrexx.rxbin' | lowent == 'rxexpand.rxbin' | lowent == 'rxnano-pack.rxbin' then iterate
           if (left(lowent,2) == 'll' | left(lowent,6) == 'rxfnsl' | lowent == 'rxlanglib.rxbin') & \wantsll() then iterate
           if lowent == 'library.rxbin' & \wanted('rxfnsb') & \wanted('_rxsysb') then iterate
           if lowent == 'classlib.rxbin' & \wantsclasslib() then iterate

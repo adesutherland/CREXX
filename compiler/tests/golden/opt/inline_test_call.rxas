@@ -28,7 +28,7 @@ l8dostart:
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
    .traceevent "A" 6 "R" "I" "r" 0 5 5 0 "val" ""
    .srcstep 6 6 17 "inline_test_call.crexx" 13 3 36 "  say \"Double for\" val \"is\" val * 2"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 6 6 0 "val" ""
    sconcat r4,"Double for",r0
    .traceevent "O" 4 "R" "S" "r" 4 6 6 0 "" ""
@@ -36,7 +36,7 @@ l8dostart:
    .traceevent "O" 4 "R" "S" "r" 4 6 6 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 0 6 6 0 "val" ""
    imult r5,r0,2
-   itos r5
+   itos r5,r5
    .traceevent "O" 4 "R" "S" "r" 5 6 6 0 "" ""
    sconcat r5,r4,r5
    .traceevent "O" 4 "R" "S" "r" 5 6 6 0 "" ""

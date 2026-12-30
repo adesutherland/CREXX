@@ -436,6 +436,28 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    /* 6. Reject retired multi-domain register.0 overlays */
+    {
+        const char *bad_reg0 =
+            "options levelb\n"
+            "multi: class\n"
+            "  iv = .int with register.0.int\n"
+            "  sv = .string with register.0.string\n";
+        if (!write_text_file("rxc_boot_multi_reg0.crexx", bad_reg0)) {
+            fprintf(stderr, "FAIL: cannot write rxc_boot_multi_reg0.crexx\n");
+            return 1;
+        }
+        snprintf(cmd, sizeof(cmd), "\"%s\" -x -i \"\" --no-exe-import -o rxc_boot_multi_reg0 rxc_boot_multi_reg0.crexx",
+                 rxc_boot);
+        rc = run_cmd_capture(cmd, out, sizeof(out));
+        remove("rxc_boot_multi_reg0.crexx");
+        remove("rxc_boot_multi_reg0.rxas");
+        if (rc == 0 || strstr(out, "register.0") == NULL) {
+            fprintf(stderr, "FAIL: multi-domain register.0 was not rejected (rc=%d): %s\n", rc, out);
+            return 1;
+        }
+    }
+
     remove("rxc_boot_bad.crexx");
     remove("rxc_boot_keep.rxas");
     remove("rxc_boot_ok.crexx");

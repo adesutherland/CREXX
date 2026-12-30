@@ -10,6 +10,9 @@
  * copies of the Software, and to permit persons to whom the Software is
  * furnished to do so, subject to the following conditions:
  *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
  * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
  * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -23,17 +26,33 @@ options levelb comments_dash numeric_classic
 namespace rexxvalue expose RexxValue rexxvalue_numeric_mode rexxvalue_set_numeric_mode rexxvalue_numeric_digits rexxvalue_set_numeric_digits rexxvalue_numeric_fuzz rexxvalue_set_numeric_fuzz rexxvalue_select_missing
 import rxfnsb
 
--- RexxValue cache flags live in the VM value status word.
-rexxvalue_constants: procedure expose RV_FLAG_STRING RV_FLAG_INT RV_FLAG_FLOAT RV_FLAG_DECIMAL RV_FLAG_BINARY RV_FLAG_TEXT RV_FLAGS_STRING_TEXT RV_FLAGS_STRING_BINARY_TEXT RV_NUMERIC_DECIMAL RV_NUMERIC_FLOAT RV_NUMERIC_DEFAULT_DIGITS RV_NUMERIC_DEFAULT_FUZZ
+-- RexxValue public cache flags (bits 16..21) and internal 4-slot memoization bitfields in _meta.
+rexxvalue_constants: procedure expose RV_FLAG_STRING RV_FLAG_INT RV_FLAG_FLOAT RV_FLAG_DECIMAL RV_FLAG_BINARY RV_FLAG_TEXT RV_FLAGS_STRING_TEXT RV_FLAGS_STRING_BINARY_TEXT RV_PUBLIC_FLAG_MASK RV_META_HEX_BIN RV_META_INT_IS_F64 RV_META_CLASSIC_LAZY RV_META_EXACT_DEC18 RV_META_NON_NUM_C RV_META_WHOLE_C RV_META_FORM_ENG RV_META_ZERO_SCALE RV_META_SIG_SHIFT RV_META_SCALE_SHIFT RV_META_DIGITS_SHIFT RV_NUMERIC_DECIMAL RV_NUMERIC_FLOAT RV_NUMERIC_DEFAULT_DIGITS RV_NUMERIC_DEFAULT_FUZZ
   constant RV_FLAG_STRING = 0x00010000   -- 65536: string view current
   constant RV_FLAG_INT = 0x00020000      -- 131072: int view current
   constant RV_FLAG_FLOAT = 0x00040000    -- 262144: float view current
   constant RV_FLAG_DECIMAL = 0x00080000  -- 524288: decimal view current
   constant RV_FLAG_BINARY = 0x00100000   -- 1048576: binary view current
   constant RV_FLAG_TEXT = 0x00200000     -- 2097152: binary contents are valid text
+  constant RV_PUBLIC_FLAG_MASK = 0x003f0000
 
   constant RV_FLAGS_STRING_TEXT = RV_FLAG_STRING + RV_FLAG_TEXT
   constant RV_FLAGS_STRING_BINARY_TEXT = RV_FLAG_STRING + RV_FLAG_BINARY + RV_FLAG_TEXT
+
+  -- Internal single-domain 4-slot (_meta, _str, _int, _dec) memoization flags (bits 0..15):
+  constant RV_META_HEX_BIN = 1           -- _str holds bin2x(raw) for unvalidated raw BYTE binary
+  constant RV_META_INT_IS_F64 = 2        -- _int holds IEEE-754 f64 bits for RV_FLAG_FLOAT
+  constant RV_META_CLASSIC_LAZY = 4      -- lazy Classic arithmetic result in _dec (_str == '')
+  constant RV_META_EXACT_DEC18 = 8       -- _str validated as ASCII Classic number <=18 digits, unrounded _dec cached
+  constant RV_META_NON_NUM_C = 16        -- _str validated as non-numeric under ASCII Classic rules
+  constant RV_META_WHOLE_C = 32          -- value known to be an exact Classic whole number
+  constant RV_META_FORM_ENG = 64         -- lazy Classic op_form == 2 (ENGINEERING)
+  constant RV_META_ZERO_SCALE = 128      -- Classic fractional scale is guaranteed 0
+
+  -- Packed upper-bit shifts in 64-bit _meta (max < 2^51):
+  constant RV_META_SIG_SHIFT = 4194304          -- 2^22 (5 bits: 0..31 last_nonzero_sig)
+  constant RV_META_SCALE_SHIFT = 134217728      -- 2^27 (12 bits: 0..4095 fractional scale)
+  constant RV_META_DIGITS_SHIFT = 549755813888  -- 2^39 (12 bits: 0..4095 op_digits)
 
   constant RV_NUMERIC_DECIMAL = 0
   constant RV_NUMERIC_FLOAT = 1
@@ -83,154 +102,364 @@ ensure_rexxvalue_numeric_context: procedure expose _rv_numeric_mode _rv_numeric_
   _rv_numeric_ready = 1
   return
 
+_rv_pack_f64_bits: procedure = .int
+  arg val = .float
+  buf = .binary
+  sz = 8
+  assembler bresize buf,sz
+  <at..f64>(0) buf = val
+  return <at..i64>(0) buf
+
+_rv_unpack_f64_bits: procedure = .float
+  arg bits = .int
+  buf = .binary
+  sz = 8
+  assembler bresize buf,sz
+  <at..i64>(0) buf = bits
+  return <at..f64>(0) buf
+
+_rv_pow10_limit: procedure = .decimal
+  arg exp_n = .int
+  select exp_n
+    when 0 then return 1d
+    when 1 then return 10d
+    when 2 then return 100d
+    when 3 then return 1000d
+    when 4 then return 10000d
+    when 5 then return 100000d
+    when 6 then return 1000000d
+    when 7 then return 10000000d
+    when 8 then return 100000000d
+    when 9 then return 1000000000d
+    when 10 then return 10000000000d
+    when 11 then return 100000000000d
+    when 12 then return 1000000000000d
+    when 13 then return 10000000000000d
+    when 14 then return 100000000000000d
+    when 15 then return 1000000000000000d
+    when 16 then return 10000000000000000d
+    when 17 then return 100000000000000000d
+    when 18 then return 1000000000000000000d
+    otherwise return 0d
+  end
+  return 0d
+
 /**
- * Classic Rexx scalar value proof.
+ * Classic Rexx single-domain 4-slot scalar value carrier.
  *
- * All typed views below are mapped to register.0: the containing VM value
- * itself. The cache flags live in that same value's status word.
+ * Fits inline in rxnano's 4-slot nano_obj (_meta, _str, _int, _dec) with zero
+ * multi-facet register.0 overlays and unified lazy string<->decimal memoization.
  */
 RexxValue: class
-  string_value = .string with register.0.string
-  int_value = .int with register.0.int
-  float_value = .float with register.0.float
-  decimal_value = .decimal with register.0.decimal
-  binary_value = .binary with register.0.binary
-  cache_flags = .int with register.0.flags.library
+  _meta = .int
+  _str = .string
+  _int = .int
+  _dec = .decimal
 
   *: factory
     arg value = .string
-    temp = .string
-    temp = value
-    string_value = temp
-    cache_flags = RV_FLAGS_STRING_TEXT
+    _meta = RV_FLAGS_STRING_TEXT
+    _str = value
+    _int = 0
+    _dec = 0d
     return
 
   fromInt: factory
     arg value = .int
-    temp = 0
-    temp = value
-    int_value = temp
-    cache_flags = RV_FLAG_INT
+    _meta = RV_FLAG_INT + RV_META_ZERO_SCALE + RV_META_WHOLE_C
+    _str = ""
+    _int = value
+    _dec = 0d
     return
 
   fromFloat: factory
     arg value = .float
-    temp = 0 as .float
-    temp = value
-    float_value = temp
-    cache_flags = RV_FLAG_FLOAT
+    _meta = RV_FLAG_FLOAT + RV_META_INT_IS_F64
+    _str = ""
+    _int = _rv_pack_f64_bits(value)
+    _dec = 0d
     return
 
   fromDecimal: factory
     arg value = .decimal
-    temp = "0" as .decimal
-    temp = value
-    decimal_value = temp
-    cache_flags = RV_FLAG_DECIMAL
+    _meta = RV_FLAG_DECIMAL
+    _str = ""
+    _int = 0
+    _dec = value
+    return
+
+  fromClassicLazyDecimal: factory
+    arg value = .decimal, op_digits = .int, op_form = .int, op_scale = .int, zero_scale_known = 0, whole_known = 0
+    sc = .int
+    m = .int
+    sc = op_scale
+    if sc < 0 then sc = 0
+    if sc > 4094 then sc = 4095
+    m = RV_FLAG_DECIMAL + RV_META_CLASSIC_LAZY
+    if op_form = 2 then m = m + RV_META_FORM_ENG
+    if zero_scale_known then m = m + RV_META_ZERO_SCALE
+    if whole_known then m = m + RV_META_WHOLE_C
+    m = m + (sc * RV_META_SCALE_SHIFT) + (op_digits * RV_META_DIGITS_SHIFT)
+    _meta = m
+    _str = ""
+    _int = 0
+    _dec = value
     return
 
   fromBinary: factory
     arg value = .binary
-    temp = .binary
-    temp = value
-    binary_value = temp
-    cache_flags = RV_FLAG_BINARY
+    _meta = RV_FLAG_BINARY + RV_META_HEX_BIN
+    _str = bin2x(value)
+    _int = 0
+    _dec = 0d
     return
 
   fromBinaryText: factory
     arg value = .binary
-    bytes = .binary
     text = .string
-    bytes = value
-    text = bytes as .string            -- validates the bytes as Level B text
-    binary_value = bytes
-    string_value = text
-    cache_flags = RV_FLAGS_STRING_BINARY_TEXT
+    text = value as .string            -- validates the bytes as Level B text
+    _meta = RV_FLAGS_STRING_BINARY_TEXT
+    _str = text
+    _int = 0
+    _dec = 0d
     return
 
   setString: method = .void
     arg value = .string
-    temp = .string
-    temp = value
-    string_value = temp
-    cache_flags = RV_FLAGS_STRING_TEXT
+    _meta = RV_FLAGS_STRING_TEXT
+    _str = value
+    _int = 0
+    _dec = 0d
     return
 
   setInt: method = .void
     arg value = .int
-    temp = 0
-    temp = value
-    int_value = temp
-    cache_flags = RV_FLAG_INT
+    _meta = RV_FLAG_INT + RV_META_ZERO_SCALE + RV_META_WHOLE_C
+    _str = ""
+    _int = value
+    _dec = 0d
     return
 
   setFloat: method = .void
     arg value = .float
-    temp = 0 as .float
-    temp = value
-    float_value = temp
-    cache_flags = RV_FLAG_FLOAT
+    _meta = RV_FLAG_FLOAT + RV_META_INT_IS_F64
+    _str = ""
+    _int = _rv_pack_f64_bits(value)
+    _dec = 0d
     return
 
   setDecimal: method = .void
     arg value = .decimal
-    temp = "0" as .decimal
-    temp = value
-    decimal_value = temp
-    cache_flags = RV_FLAG_DECIMAL
+    _meta = RV_FLAG_DECIMAL
+    _str = ""
+    _int = 0
+    _dec = value
     return
 
   setBinary: method = .void
     arg value = .binary
-    temp = .binary
-    temp = value
-    binary_value = temp
-    cache_flags = RV_FLAG_BINARY
+    _meta = RV_FLAG_BINARY + RV_META_HEX_BIN
+    _str = bin2x(value)
+    _int = 0
+    _dec = 0d
     return
 
   setBinaryText: method = .void
     arg value = .binary
-    bytes = .binary
     text = .string
-    bytes = value
-    text = bytes as .string
-    binary_value = bytes
-    string_value = text
-    cache_flags = RV_FLAGS_STRING_BINARY_TEXT
+    text = value as .string
+    _meta = RV_FLAGS_STRING_BINARY_TEXT
+    _str = text
+    _int = 0
+    _dec = 0d
     return
 
   cacheFlags: method = .int
-    return cache_flags
+    return _meta <and> RV_PUBLIC_FLAG_MASK
 
   hasString: method = .boolean
-    flags = cache_flags
-    if (flags <has> RV_FLAG_STRING) then return 1
+    if (_meta <and> RV_FLAG_STRING) <> 0 then return 1
     return 0
 
   hasInt: method = .boolean
-    flags = cache_flags
-    if (flags <has> RV_FLAG_INT) then return 1
+    if (_meta <and> RV_FLAG_INT) <> 0 then return 1
     return 0
 
   hasFloat: method = .boolean
-    flags = cache_flags
-    if (flags <has> RV_FLAG_FLOAT) then return 1
+    if (_meta <and> RV_FLAG_FLOAT) <> 0 then return 1
     return 0
 
   hasDecimal: method = .boolean
-    flags = cache_flags
-    if (flags <has> RV_FLAG_DECIMAL) then return 1
+    if (_meta <and> RV_FLAG_DECIMAL) <> 0 then return 1
     return 0
 
   hasBinary: method = .boolean
-    flags = cache_flags
-    if (flags <has> RV_FLAG_BINARY) then return 1
+    if (_meta <and> RV_FLAG_BINARY) <> 0 then return 1
     return 0
 
   hasText: method = .boolean
-    flags = cache_flags
-    if (flags <has> RV_FLAG_TEXT) then return 1
+    if (_meta <and> RV_FLAG_TEXT) <> 0 then return 1
     return 0
+
+  /** Fast check returning 1 when already a validated ASCII Classic number within
+   * exponent limit (>= 9), 0 when definitely non-numeric in ASCII, -1 when
+   * RexxClassicDatatype must inspect configured blanks/digits/limits. */
+  classicReadyNumberState: method = .int
+    arg exp_limit = 9
+    m = .int
+    saved_dg = .int
+    saved_fz = .int
+    sig = .int
+    sc = .int
+    is_w = .int
+    parsed = .decimal
+    status = .int
+    m = _meta
+    if (m <and> RV_META_CLASSIC_LAZY) <> 0 then return 1
+    if (m <and> RV_META_EXACT_DEC18) <> 0 then return 1
+    if ((m <and> RV_FLAG_INT) <> 0) & ((m <and> RV_FLAG_STRING) = 0) then return 1
+    if exp_limit < 3 then return -1
+    if ((m <and> RV_FLAG_STRING) <> 0) & ((m <and> RV_META_NON_NUM_C) = 0) then do
+      sig = 0; sc = 0; is_w = 0; parsed = 0d
+      assembler getnumdgts saved_dg
+      assembler getnumfuz saved_fz
+      status = _rv_try_parse_exact_dec18(_str, saved_dg, saved_fz, parsed, sig, sc, is_w)
+      if status = 1 then do
+        _dec = parsed
+        m = (m <or> RV_META_EXACT_DEC18)
+        if sc = 0 then m = (m <or> RV_META_ZERO_SCALE)
+        if is_w then m = (m <or> RV_META_WHOLE_C)
+        m = m + (sig * RV_META_SIG_SHIFT) + (sc * RV_META_SCALE_SHIFT)
+        _meta = m
+        return 1
+      end
+    end
+    return -1
+
+  /** Fast check for exact Classic whole number when already in numeric cache. */
+  isReadyWholeClassicNumber: method = .int
+    numeric digits inherited
+    m = .int
+    ival = .int
+    saved_dg = .int
+    eq = .int
+    m = _meta
+    if (m <and> RV_META_WHOLE_C) <> 0 then return 1
+    if ((m <and> RV_FLAG_INT) <> 0) & ((m <and> RV_FLAG_STRING) = 0) & ((m <and> RV_META_CLASSIC_LAZY) = 0) then return 1
+    if ((m <and> RV_META_CLASSIC_LAZY) <> 0) | ((m <and> RV_META_EXACT_DEC18) <> 0) then do
+      if _dec = 0d then return 1
+      saved_dg = 0
+      assembler getnumdgts saved_dg
+      do
+        if saved_dg < 19 then assembler setnumdgts 19
+        ival = _dec as .int
+        eq = ((ival as .decimal) = _dec)
+        if saved_dg < 19 then assembler setnumdgts saved_dg
+        if eq then do
+          _meta = m <or> RV_META_WHOLE_C
+          return 1
+        end
+        return 0
+      on signal
+        if saved_dg < 19 then assembler setnumdgts saved_dg
+        return -1
+      end
+    end
+    return -1
+
+  /** Fast 0/1 check without string allocation for pure fromInt booleans; -1 if string check needed. */
+  fastLogicalBit: method = .int
+    m = .int
+    m = _meta
+    if ((m <and> RV_FLAG_INT) <> 0) & ((m <and> RV_FLAG_STRING) = 0) & ((m <and> RV_META_CLASSIC_LAZY) = 0) then do
+      if _int = 0 then return 0
+      if _int = 1 then return 1
+    end
+    if (m <and> RV_FLAG_STRING) <> 0 then do
+      if _str == "0" then return 0
+      if _str == "1" then return 1
+    end
+    return -1
+
+  /** Populate STR_WITH_EXACT_DEC18 or NON_NUM_C on a string-backed RexxValue. */
+  _ensureClassicStringScan: method = .int
+    m = .int
+    saved_dg = .int
+    saved_fz = .int
+    sig = .int
+    sc = .int
+    is_w = .int
+    parsed = .decimal
+    status = .int
+    m = _meta
+    if (m <and> RV_META_CLASSIC_LAZY) <> 0 then return 1
+    if (m <and> RV_META_EXACT_DEC18) <> 0 then return 1
+    if (m <and> RV_META_NON_NUM_C) <> 0 then return 0
+    if ((m <and> RV_FLAG_INT) <> 0) & ((m <and> RV_FLAG_STRING) = 0) then return 1
+    if (m <and> RV_FLAG_STRING) = 0 then do
+      if (m <and> RV_FLAG_DECIMAL) <> 0 then return 1
+      if (m <and> RV_FLAG_FLOAT) <> 0 then return 1
+      return _rv_is_number_text(asString(1), 1)
+    end
+    sig = 0; sc = 0; is_w = 0; parsed = 0d
+    assembler getnumdgts saved_dg
+    assembler getnumfuz saved_fz
+    status = _rv_try_parse_exact_dec18(_str, saved_dg, saved_fz, parsed, sig, sc, is_w)
+    if status = 1 then do
+      _dec = parsed
+      m = (m <or> RV_META_EXACT_DEC18)
+      if sc = 0 then m = (m <or> RV_META_ZERO_SCALE)
+      if is_w then m = (m <or> RV_META_WHOLE_C)
+      m = m + (sig * RV_META_SIG_SHIFT) + (sc * RV_META_SCALE_SHIFT)
+      _meta = m
+      return 1
+    end
+    if status = 0 then do
+      _meta = m <or> RV_META_NON_NUM_C
+      return 0
+    end
+    return 2
+
+  /** Return Classic fractional scale without DTOS whenever possible. */
+  classicFractionScale: method = .int
+    m = .int
+    sc = .int
+    op_dg = .int
+    rem = .int
+    lim_dec = .decimal
+    abs_dec = .decimal
+    m = _meta
+    if (m <and> RV_META_ZERO_SCALE) <> 0 then return 0
+    if (m <and> RV_META_EXACT_DEC18) <> 0 then do
+      sc = (m <idiv> RV_META_SCALE_SHIFT) <and> 4095
+      if sc < 4095 then return sc
+      return _rv_control_fraction_scale(_str)
+    end
+    if (m <and> RV_META_CLASSIC_LAZY) <> 0 then do
+      sc = (m <idiv> RV_META_SCALE_SHIFT) <and> 4095
+      op_dg = (m <idiv> RV_META_DIGITS_SHIFT) <and> 4095
+      if sc > 0 & sc < 4095 & op_dg > sc then do
+        rem = op_dg - sc
+        if rem <= 18 then do
+          abs_dec = _dec
+          if abs_dec < 0d then abs_dec = -abs_dec
+          lim_dec = _rv_pow10_limit(rem)
+          if abs_dec >= 0.000001d & abs_dec < lim_dec then return sc
+        end
+      end
+      return _rv_control_fraction_scale(asString(1))
+    end
+    if ((m <and> RV_FLAG_INT) <> 0) & ((m <and> RV_FLAG_STRING) = 0) then return 0
+    if ((m <and> RV_FLAG_STRING) <> 0) then do
+      if _ensureClassicStringScan() = 1 then do
+        m = _meta
+        if (m <and> RV_META_ZERO_SCALE) <> 0 then return 0
+        sc = (m <idiv> RV_META_SCALE_SHIFT) <and> 4095
+        if sc < 4095 then return sc
+      end
+      return _rv_control_fraction_scale(_str)
+    end
+    return _rv_control_fraction_scale(asString(1))
 
   asString: method = .string
     numeric digits inherited
@@ -238,54 +467,67 @@ RexxValue: class
     numeric form inherited
     arg ?classic = 0
     temp = .string
-    flags = cache_flags
-    if (flags <has> RV_FLAG_STRING) then return string_value
-    if (flags <has> RV_FLAG_DECIMAL) then do
+    raw = .binary
+    m = .int
+    op_dg = .int
+    op_fm = .int
+    op_sc = .int
+    numeric_digits = .int
+    numeric_fuzz = .int
+    digits_setting = .int
+    form_setting = .int
+    fval = .float
+    m = _meta
+    if (m <and> RV_FLAG_STRING) <> 0 then return _str
+    if (m <and> RV_META_CLASSIC_LAZY) <> 0 then do
+      op_dg = (m <idiv> RV_META_DIGITS_SHIFT) <and> 4095
+      op_sc = (m <idiv> RV_META_SCALE_SHIFT) <and> 4095
+      op_fm = 1
+      if (m <and> RV_META_FORM_ENG) <> 0 then op_fm = 2
+      if op_sc >= 4095 then op_sc = 0
+      temp = _rv_format_lazy_classic_dec(_dec, op_dg, op_fm, op_sc)
+      _str = temp
+      _meta = (m <and> RV_PUBLIC_FLAG_MASK) <or> RV_FLAGS_STRING_TEXT
+      return temp
+    end
+    if (m <and> RV_FLAG_DECIMAL) <> 0 then do
       if \classic then do
         numeric_digits = rexxvalue_numeric_digits()
         numeric_fuzz = rexxvalue_numeric_fuzz()
         assembler setnumdgts numeric_digits
         assembler setnumfuz numeric_fuzz
+        temp = _dec as .string
       end
-      temp = decimal_value as .string
-      if classic then do
-        digits_setting = .int
-        form_setting = .int
+      else do
+        digits_setting = 0
+        form_setting = 0
         assembler getnumdgts digits_setting
         assembler getnumfrm form_setting
-        temp = _rv_classic_decimal_text(temp, digits_setting, form_setting)
+        temp = _rv_format_lazy_classic_dec(_dec, digits_setting, form_setting, 0)
       end
-      string_value = temp
-      new_flags = flags <set> RV_FLAG_STRING
-      if (flags <has> RV_FLAG_TEXT) = 0 then new_flags = new_flags <set> RV_FLAG_TEXT
-      cache_flags = new_flags
+      _str = temp
+      _meta = m <or> RV_FLAGS_STRING_TEXT
       return temp
     end
-    if (flags <has> RV_FLAG_INT) then do
-      temp = int_value as .string
-      string_value = temp
-      new_flags = .int
-      new_flags = flags <set> RV_FLAG_STRING
-      if (flags <has> RV_FLAG_TEXT) = 0 then new_flags = new_flags <set> RV_FLAG_TEXT
-      cache_flags = new_flags
+    if (m <and> RV_FLAG_INT) <> 0 then do
+      temp = _int as .string
+      _str = temp
+      _meta = m <or> RV_FLAGS_STRING_TEXT
       return temp
     end
-    if (flags <has> RV_FLAG_FLOAT) then do
-      temp = float_value as .string
-      string_value = temp
-      new_flags = .int
-      new_flags = flags <set> RV_FLAG_STRING
-      if (flags <has> RV_FLAG_TEXT) = 0 then new_flags = new_flags <set> RV_FLAG_TEXT
-      cache_flags = new_flags
+    if (m <and> RV_FLAG_FLOAT) <> 0 then do
+      fval = asFloat(classic)
+      temp = fval as .string
+      _str = temp
+      _meta = _meta <or> RV_FLAGS_STRING_TEXT
       return temp
     end
-    if (flags <has> RV_FLAG_BINARY) then do
-      temp = binary_value as .string
-      string_value = temp
-      new_flags = .int
-      new_flags = flags <set> RV_FLAG_STRING
-      if (flags <has> RV_FLAG_TEXT) = 0 then new_flags = new_flags <set> RV_FLAG_TEXT
-      cache_flags = new_flags
+    if (m <and> RV_FLAG_BINARY) <> 0 then do
+      if (m <and> RV_META_HEX_BIN) <> 0 then raw = x2bin(_str)
+      else raw = _str as .binary
+      temp = raw as .string
+      _str = temp
+      _meta = ((m <or> RV_FLAGS_STRING_TEXT) <and> (-1 - RV_META_HEX_BIN))
       return temp
     end
     return ""
@@ -295,10 +537,11 @@ RexxValue: class
    * @return Three values: first word, second word, and unparsed tail
    */
   parseThreeWords: method = .RexxValue[]
-    source = asString()
+    source = .string
     parts = .string[]
-    assembler parseplan parts,source,"50010800060003000300010000000000000001010600010106000101"x
     fields = .RexxValue[]
+    source = asString()
+    assembler parseplan parts,source,"50010800060003000300010000000000000001010600010106000101"x
     fields[1] = .RexxValue(parts[1])
     fields[2] = .RexxValue(parts[2])
     fields[3] = .RexxValue(parts[3])
@@ -309,10 +552,11 @@ RexxValue: class
    * @return Four values: first, second, third, and unparsed tail
    */
   parseFourWords: method = .RexxValue[]
-    source = asString()
+    source = .string
     parts = .string[]
-    assembler parseplan parts,source,"5001080008000400030001000000000000000101060001010600010106000101"x
     fields = .RexxValue[]
+    source = asString()
+    assembler parseplan parts,source,"5001080008000400030001000000000000000101060001010600010106000101"x
     fields[1] = .RexxValue(parts[1])
     fields[2] = .RexxValue(parts[2])
     fields[3] = .RexxValue(parts[3])
@@ -324,10 +568,11 @@ RexxValue: class
    * @return Three values: first, second, and third word
    */
   parseThreeWordsDrop: method = .RexxValue[]
-    source = asString()
+    source = .string
     parts = .string[]
-    assembler parseplan parts,source,"5001080008000300030001000000000000000101060001010600010106000100"x
     fields = .RexxValue[]
+    source = asString()
+    assembler parseplan parts,source,"5001080008000300030001000000000000000101060001010600010106000100"x
     fields[1] = .RexxValue(parts[1])
     fields[2] = .RexxValue(parts[2])
     fields[3] = .RexxValue(parts[3])
@@ -338,10 +583,11 @@ RexxValue: class
    * @return Two values: first word and source after one following separator
    */
   parseWordAndRest: method = .RexxValue[]
-    source = asString()
+    source = .string
     parts = .string[]
-    assembler parseplan parts,source,"500108000400020003000100000000000000010106000101"x
     fields = .RexxValue[]
+    source = asString()
+    assembler parseplan parts,source,"500108000400020003000100000000000000010106000101"x
     fields[1] = .RexxValue(parts[1])
     fields[2] = .RexxValue(parts[2])
     return fields
@@ -355,9 +601,12 @@ RexxValue: class
   parseWordTemplate: method = .RexxValue[]
     arg item_count = .int
     fields = .RexxValue[]
+    remaining = .RexxValue
+    pair = .RexxValue[]
+    index = .int
     if item_count < 1 then return fields
     remaining = .RexxValue(asString())
-    if item_count > 1 then do index = .int(1) to item_count - 1
+    if item_count > 1 then do index = 1 to item_count - 1
       pair = remaining.parseWordAndRest()
       fields[index] = pair[1]
       remaining = pair[2]
@@ -371,38 +620,46 @@ RexxValue: class
     numeric form inherited
     arg ?classic = 0
     temp = 0
-    flags = cache_flags
-    if classic & (flags <has> RV_FLAG_STRING) then do
-      number = _rv_classic_number_text(string_value) as .decimal
+    m = .int
+    number = .decimal
+    numeric_digits = .int
+    numeric_fuzz = .int
+    fval = .float
+    text = .string
+    m = _meta
+    if classic then do
+      if (m <and> RV_FLAG_INT) <> 0 & (m <and> RV_FLAG_STRING) = 0 & (m <and> RV_META_CLASSIC_LAZY) = 0 then return _int
+      number = asDecimal(1)
       return number as .int
     end
-    if (flags <has> RV_FLAG_INT) then return int_value
-    if (flags <has> RV_FLAG_DECIMAL) then do
-      if \classic then do
-        numeric_digits = rexxvalue_numeric_digits()
-        numeric_fuzz = rexxvalue_numeric_fuzz()
-        assembler setnumdgts numeric_digits
-        assembler setnumfuz numeric_fuzz
-      end
-      temp = decimal_value as .int
+    if (m <and> RV_FLAG_INT) <> 0 then return _int
+    if (m <and> RV_FLAG_DECIMAL) <> 0 then do
+      numeric_digits = rexxvalue_numeric_digits()
+      numeric_fuzz = rexxvalue_numeric_fuzz()
+      assembler setnumdgts numeric_digits
+      assembler setnumfuz numeric_fuzz
+      temp = _dec as .int
     end
-    else if (flags <has> RV_FLAG_FLOAT) then
-      temp = float_value as .int
-    else if (flags <has> RV_FLAG_STRING) then
-      temp = string_value as .int
-    else if (flags <has> RV_FLAG_BINARY) then do
-      text = .string
-      text = binary_value as .string
-      string_value = text
-      new_flags = flags <set> RV_FLAG_STRING
-      if (flags <has> RV_FLAG_TEXT) = 0 then new_flags = new_flags <set> RV_FLAG_TEXT
-      cache_flags = new_flags
+    else if (m <and> RV_FLAG_FLOAT) <> 0 then do
+      fval = asFloat(0)
+      if (m <and> RV_FLAG_DECIMAL) = 0 & (m <and> RV_FLAG_STRING) = 0 then do
+        _dec = fval as .decimal
+        _meta = _meta <or> RV_FLAG_DECIMAL
+      end
+      temp = fval as .int
+    end
+    else if (m <and> RV_FLAG_STRING) <> 0 then do
+      temp = _str as .int
+    end
+    else if (m <and> RV_FLAG_BINARY) <> 0 then do
+      text = asString(0)
       temp = text as .int
     end
-    else
-      temp = string_value as .int
-    int_value = temp
-    cache_flags = cache_flags <set> RV_FLAG_INT
+    else do
+      temp = _str as .int
+    end
+    _int = temp
+    _meta = (_meta <or> RV_FLAG_INT) <and> (-1 - RV_META_INT_IS_F64)
     return temp
 
   asFloat: method = .float
@@ -411,34 +668,52 @@ RexxValue: class
     numeric form inherited
     arg ?classic = 0
     temp = 0 as .float
-    flags = cache_flags
-    if (flags <has> RV_FLAG_FLOAT) then return float_value
-    if (flags <has> RV_FLAG_DECIMAL) then do
-      if \classic then do
-        numeric_digits = rexxvalue_numeric_digits()
-        numeric_fuzz = rexxvalue_numeric_fuzz()
-        assembler setnumdgts numeric_digits
-        assembler setnumfuz numeric_fuzz
-      end
-      temp = decimal_value as .float
+    m = .int
+    numeric_digits = .int
+    numeric_fuzz = .int
+    text = .string
+    m = _meta
+    if (m <and> RV_FLAG_FLOAT) <> 0 then do
+      if (m <and> RV_META_INT_IS_F64) <> 0 then return _rv_unpack_f64_bits(_int)
+      if (m <and> RV_FLAG_DECIMAL) <> 0 then return _dec as .float
+      if (m <and> RV_FLAG_STRING) <> 0 then return _str as .float
+      if (m <and> RV_FLAG_INT) <> 0 then return _int as .float
     end
-    else if (flags <has> RV_FLAG_INT) then
-      temp = int_value as .float
-    else if (flags <has> RV_FLAG_STRING) then
-      temp = string_value as .float
-    else if (flags <has> RV_FLAG_BINARY) then do
-      text = .string
-      text = binary_value as .string
-      string_value = text
-      new_flags = flags <set> RV_FLAG_STRING
-      if (flags <has> RV_FLAG_TEXT) = 0 then new_flags = new_flags <set> RV_FLAG_TEXT
-      cache_flags = new_flags
+    if classic then do
+      temp = asDecimal(1) as .float
+      if (_meta <and> RV_FLAG_INT) = 0 then do
+        _int = _rv_pack_f64_bits(temp)
+        _meta = (_meta <or> RV_FLAG_FLOAT) <or> RV_META_INT_IS_F64
+      end
+      return temp
+    end
+    if (m <and> RV_FLAG_DECIMAL) <> 0 then do
+      numeric_digits = rexxvalue_numeric_digits()
+      numeric_fuzz = rexxvalue_numeric_fuzz()
+      assembler setnumdgts numeric_digits
+      assembler setnumfuz numeric_fuzz
+      temp = _dec as .float
+    end
+    else if (m <and> RV_FLAG_INT) <> 0 then do
+      temp = _int as .float
+    end
+    else if (m <and> RV_FLAG_STRING) <> 0 then do
+      temp = _str as .float
+    end
+    else if (m <and> RV_FLAG_BINARY) <> 0 then do
+      text = asString(0)
       temp = text as .float
     end
-    else
-      temp = string_value as .float
-    float_value = temp
-    cache_flags = cache_flags <set> RV_FLAG_FLOAT
+    else do
+      temp = _str as .float
+    end
+    if (_meta <and> RV_FLAG_INT) = 0 then do
+      _int = _rv_pack_f64_bits(temp)
+      _meta = (_meta <or> RV_FLAG_FLOAT) <or> RV_META_INT_IS_F64
+    end
+    else do
+      _meta = _meta <or> RV_FLAG_FLOAT
+    end
     return temp
 
   asDecimal: method = .decimal
@@ -446,102 +721,146 @@ RexxValue: class
     numeric fuzz inherited
     numeric form inherited
     arg ?classic = 0
-    temp = "0" as .decimal
-    flags = cache_flags
-    -- Classic strings are reparsed under the active precision at each use.
-    if classic & (flags <has> RV_FLAG_STRING) then
-      return _rv_classic_number_text(string_value) as .decimal
-    if (flags <has> RV_FLAG_DECIMAL) then return decimal_value
+    temp = 0d
+    m = .int
+    digits_setting = .int
+    sig = .int
+    scan_res = .int
+    numeric_digits = .int
+    numeric_fuzz = .int
+    fval = .float
+    text = .string
+    m = _meta
+    if classic then do
+      if (m <and> RV_META_CLASSIC_LAZY) <> 0 then do
+        digits_setting = 0
+        assembler getnumdgts digits_setting
+        sig = (m <idiv> RV_META_DIGITS_SHIFT) <and> 4095
+        if sig <= digits_setting then return _dec
+        return 0d + _dec
+      end
+      if (m <and> RV_META_EXACT_DEC18) <> 0 then do
+        digits_setting = 0
+        assembler getnumdgts digits_setting
+        sig = (m <idiv> RV_META_SIG_SHIFT) <and> 31
+        if sig <= digits_setting then return _dec
+        return 0d + _dec
+      end
+      if ((m <and> RV_FLAG_INT) <> 0) & ((m <and> RV_FLAG_STRING) = 0) then do
+        if (m <and> RV_FLAG_DECIMAL) <> 0 then temp = _dec
+        else do
+          digits_setting = 0
+          assembler getnumdgts digits_setting
+          if digits_setting < 19 then assembler setnumdgts 19
+          temp = _int as .decimal
+          if digits_setting < 19 then assembler setnumdgts digits_setting
+          _dec = temp
+          _meta = m <or> RV_FLAG_DECIMAL
+        end
+        return 0d + temp
+      end
+      if (m <and> RV_FLAG_STRING) <> 0 then do
+        scan_res = _ensureClassicStringScan()
+        if scan_res = 1 then do
+          digits_setting = 0
+          assembler getnumdgts digits_setting
+          sig = (_meta <idiv> RV_META_SIG_SHIFT) <and> 31
+          if sig <= digits_setting then return _dec
+          return 0d + _dec
+        end
+        return _rv_classic_number_text(_str) as .decimal
+      end
+      if (m <and> RV_FLAG_DECIMAL) <> 0 then return 0d + _dec
+    end
+    if (m <and> RV_FLAG_DECIMAL) <> 0 then return _dec
+    if (m <and> RV_META_EXACT_DEC18) <> 0 then do
+      numeric_digits = rexxvalue_numeric_digits()
+      numeric_fuzz = rexxvalue_numeric_fuzz()
+      assembler setnumdgts numeric_digits
+      assembler setnumfuz numeric_fuzz
+      sig = (m <idiv> RV_META_SIG_SHIFT) <and> 31
+      if sig <= numeric_digits then return _dec
+      return 0d + _dec
+    end
     if \classic then do
       numeric_digits = rexxvalue_numeric_digits()
       numeric_fuzz = rexxvalue_numeric_fuzz()
       assembler setnumdgts numeric_digits
       assembler setnumfuz numeric_fuzz
     end
-    if (flags <has> RV_FLAG_INT) then
-      temp = int_value as .decimal
-    else if (flags <has> RV_FLAG_FLOAT) then
-      temp = float_value as .decimal
-    else if (flags <has> RV_FLAG_STRING) then
-      temp = string_value as .decimal
-    else if (flags <has> RV_FLAG_BINARY) then do
-      text = .string
-      text = binary_value as .string
-      string_value = text
-      new_flags = flags <set> RV_FLAG_STRING
-      if (flags <has> RV_FLAG_TEXT) = 0 then new_flags = new_flags <set> RV_FLAG_TEXT
-      cache_flags = new_flags
+    if (m <and> RV_FLAG_INT) <> 0 then
+      temp = _int as .decimal
+    else if (m <and> RV_FLAG_FLOAT) <> 0 then do
+      fval = asFloat(classic)
+      temp = fval as .decimal
+    end
+    else if (m <and> RV_FLAG_STRING) <> 0 then
+      temp = _str as .decimal
+    else if (m <and> RV_FLAG_BINARY) <> 0 then do
+      text = asString(classic)
       temp = text as .decimal
     end
     else
-      temp = string_value as .decimal
-    decimal_value = temp
-    cache_flags = cache_flags <set> RV_FLAG_DECIMAL
+      temp = _str as .decimal
+    _dec = temp
+    _meta = _meta <or> RV_FLAG_DECIMAL
     return temp
 
   asBinary: method = .binary
     temp = .binary
-    flags = cache_flags
-    if (flags <has> RV_FLAG_BINARY) then return binary_value
-    if (flags <has> RV_FLAG_STRING) then
-      temp = string_value as .binary
-    else if (flags <has> RV_FLAG_DECIMAL) then do
+    m = .int
+    numeric_digits = .int
+    numeric_fuzz = .int
+    text = .string
+    m = _meta
+    if (m <and> RV_FLAG_BINARY) <> 0 then do
+      if (m <and> RV_META_HEX_BIN) <> 0 then return x2bin(_str)
+      return _str as .binary
+    end
+    if (m <and> RV_FLAG_STRING) <> 0 then do
+      temp = _str as .binary
+      _meta = m <or> RV_FLAG_BINARY
+      return temp
+    end
+    if ((m <and> RV_FLAG_DECIMAL) <> 0) & ((m <and> RV_META_CLASSIC_LAZY) = 0) then do
       numeric_digits = rexxvalue_numeric_digits()
       numeric_fuzz = rexxvalue_numeric_fuzz()
       assembler setnumdgts numeric_digits
       assembler setnumfuz numeric_fuzz
-      text = decimal_value as .string
-      string_value = text
-      new_flags = flags <set> RV_FLAG_STRING
-      if (flags <has> RV_FLAG_TEXT) = 0 then new_flags = new_flags <set> RV_FLAG_TEXT
-      cache_flags = new_flags
-      temp = text as .binary
+      text = _dec as .string
+      _str = text
+      _meta = (m <or> RV_FLAGS_STRING_BINARY_TEXT)
+      return text as .binary
     end
-    else if (flags <has> RV_FLAG_INT) then do
-      text = .string
-      text = int_value as .string
-      string_value = text
-      new_flags = .int
-      new_flags = flags <set> RV_FLAG_STRING
-      if (flags <has> RV_FLAG_TEXT) = 0 then new_flags = new_flags <set> RV_FLAG_TEXT
-      cache_flags = new_flags
-      temp = text as .binary
-    end
-    else if (flags <has> RV_FLAG_FLOAT) then do
-      text = .string
-      text = float_value as .string
-      string_value = text
-      new_flags = .int
-      new_flags = flags <set> RV_FLAG_STRING
-      if (flags <has> RV_FLAG_TEXT) = 0 then new_flags = new_flags <set> RV_FLAG_TEXT
-      cache_flags = new_flags
-      temp = text as .binary
-    end
-    else
-      temp = "" as .binary
-    binary_value = temp
-    cache_flags = cache_flags <set> RV_FLAG_BINARY
-    return temp
+    text = asString(0)
+    _meta = _meta <or> RV_FLAG_BINARY
+    return text as .binary
 
   validateText: method = .boolean
-    flags = cache_flags
-    if (flags <has> RV_FLAG_TEXT) then return 1
-    if (flags <has> RV_FLAG_BINARY) then do
-      text = .string
-      text = binary_value as .string
-      string_value = text
-      new_flags = flags <set> RV_FLAG_TEXT
-      if (flags <has> RV_FLAG_STRING) = 0 then new_flags = new_flags <set> RV_FLAG_STRING
-      cache_flags = new_flags
+    m = .int
+    raw = .binary
+    text = .string
+    m = _meta
+    if (m <and> RV_FLAG_TEXT) <> 0 then return 1
+    if (m <and> RV_FLAG_BINARY) <> 0 then do
+      if (m <and> RV_META_HEX_BIN) <> 0 then raw = x2bin(_str)
+      else raw = _str as .binary
+      text = raw as .string
+      _str = text
+      _meta = ((m <or> RV_FLAGS_STRING_TEXT) <and> (-1 - RV_META_HEX_BIN))
       return 1
     end
-    text = .string
-    text = asString()
+    text = asString(0)
     return 1
 
   binaryLength: method = .int
     len = 0
+    m = .int
     bytes = .binary
+    m = _meta
+    if ((m <and> RV_FLAG_BINARY) <> 0) & ((m <and> RV_META_HEX_BIN) <> 0) then do
+      return length(_str) <idiv> 2
+    end
     bytes = asBinary()
     assembler blen len,bytes
     return len
@@ -563,26 +882,43 @@ RexxValue: class
     arg other = .RexxValue
     return .RexxValue(asString() || " " || other.asString())
 
-  /** Materialize a Classic arithmetic result at the operation's precision. */
+  /** Materialize or lazily wrap a Classic arithmetic result at the operation's precision. */
   _decimalResult: method = .RexxValue
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
-    arg value = .decimal, ?classic = 0
+    arg value = .decimal, ?classic = 0, ?op_scale = 0, ?zero_scale = 0, ?whole_known = 0
+    digits_setting = .int
+    form_setting = .int
+    result = .RexxValue
+    displayed = .string
+    if \classic then return .RexxValue.fromDecimal(value)
+    digits_setting = 0
+    form_setting = 1
+    assembler getnumdgts digits_setting
+    assembler getnumfrm form_setting
+    if value = 0d then return .RexxValue.fromClassicLazyDecimal(0d, digits_setting, form_setting, 0, 1, 1)
+    if digits_setting >= 1 & digits_setting <= 4094 & op_scale <= 4094 then do
+      return .RexxValue.fromClassicLazyDecimal(value, digits_setting, form_setting, op_scale, zero_scale, whole_known)
+    end
     result = .RexxValue.fromDecimal(value)
-    if classic then displayed = result.asString(1)
+    displayed = result.asString(1)
+    if op_scale > 0 then return _classicScaledResult(result, op_scale)
     return result
 
-  /** Keep the fractional scale of Classic addition and multiplication. */
+  /** Keep the fractional scale of Classic addition and multiplication (eager fallback for >4094 digits/scale). */
   _classicScaledResult: method = .RexxValue
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
     arg result = .RexxValue, scale = .int
-    if scale <= 0 | result.asDecimal(1) = 0 then return result
+    result_text = .string
+    digits_setting = .int
+    limit = .int
+    if scale <= 0 | result.asDecimal(1) = 0d then return result
     result_text = result.asString(1)
     if pos("E", upper(result_text)) > 0 then return result
-    digits_setting = .int
+    digits_setting = 0
     assembler getnumdgts digits_setting
     limit = _rv_control_result_scale(result_text, digits_setting)
     if limit < scale then scale = limit
@@ -594,14 +930,61 @@ RexxValue: class
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
+    m = .int
+    digits_setting = .int
+    sig = .int
+    scan_res = .int
+    original = .string
+    text = .string
+    exponent_at = .int
+    significant = .int
+    started = .int
+    index = .int
+    digit = .string
+    coeff = .string
+    adj_exp = .int
+    dot_pos = .int
+    digits_setting = 0
+    assembler getnumdgts digits_setting
+    m = _meta
+    if (m <and> RV_META_NON_NUM_C) <> 0 then return ""
+    if ((m <and> RV_FLAG_INT) <> 0) & ((m <and> RV_FLAG_STRING) = 0) & ((m <and> RV_META_CLASSIC_LAZY) = 0) then do
+      if digits_setting >= 19 then return ""
+      if _int > -1000000000 & _int < 1000000000 & digits_setting >= 9 then return ""
+    end
+    if (m <and> RV_META_EXACT_DEC18) <> 0 then do
+      sig = (m <idiv> RV_META_SIG_SHIFT) <and> 31
+      if sig <= digits_setting then return ""
+      return _str
+    end
+    if (m <and> RV_META_CLASSIC_LAZY) <> 0 then do
+      sig = (m <idiv> RV_META_DIGITS_SHIFT) <and> 4095
+      if sig <= digits_setting then return ""
+      coeff = ""; adj_exp = 0
+      assembler dextr coeff, adj_exp, _dec
+      if coeff == "0" | coeff == "-0" | coeff == "nan" | coeff == "inf" | coeff == "-inf" then return ""
+      if left(coeff, 1) == "-" then coeff = substr(coeff, 2)
+      dot_pos = pos(".", coeff)
+      if dot_pos > 0 then sig = length(coeff) - 1
+      else sig = length(coeff)
+      if sig <= digits_setting then return ""
+      return asString(1)
+    end
+    if (m <and> RV_FLAG_STRING) <> 0 then do
+      scan_res = _ensureClassicStringScan()
+      if scan_res = 0 then return ""
+      if scan_res = 1 then do
+        sig = (_meta <idiv> RV_META_SIG_SHIFT) <and> 31
+        if sig <= digits_setting then return ""
+        return _str
+      end
+    end
     original = asString(1)
     if \_rv_is_number_text(original) then return ""
     text = _rv_classic_number_text(original)
     if left(text, 1) = "+" | left(text, 1) = "-" then text = substr(text, 2)
     exponent_at = pos("E", upper(text))
     if exponent_at > 0 then text = left(text, exponent_at - 1)
-    digits_setting = .int
-    assembler getnumdgts digits_setting
     significant = 0
     started = 0
     do index = 1 to length(text)
@@ -619,6 +1002,14 @@ RexxValue: class
   classicAbsolute: method = .RexxValue
     numeric form inherited
     arg normalized = .string
+    text = .string
+    exponent_at = .int
+    mantissa = .string
+    significant = .int
+    started = .int
+    index = .int
+    digit = .string
+    form_setting = .int
     text = strip(normalized)
     if left(text, 1) = "+" | left(text, 1) = "-" then text = substr(text, 2)
     exponent_at = pos("E", upper(text))
@@ -633,7 +1024,7 @@ RexxValue: class
       if started then significant = significant + 1
     end
     if significant = 0 then return .RexxValue("0")
-    form_setting = .int
+    form_setting = 1
     assembler getnumfrm form_setting
     return .RexxValue(_rv_classic_decimal_text(text, significant, form_setting))
 
@@ -642,95 +1033,102 @@ RexxValue: class
     numeric fuzz inherited
     numeric form inherited
     arg other = .RexxValue, ?classic = 0
+    float_result = 0 as .float
+    result = 0d
+    scale = 0
+    left_scale = 0
+    right_scale = 0
+    numeric_digits = .int
+    numeric_fuzz = .int
     if \classic & rexxvalue_numeric_mode() = RV_NUMERIC_FLOAT then do
-      float_result = 0 as .float
       float_result = asFloat() + other.asFloat()
       return .RexxValue.fromFloat(float_result)
     end
-    result = "0" as .decimal
-    scale = .int
     if \classic then do
       numeric_digits = rexxvalue_numeric_digits()
       numeric_fuzz = rexxvalue_numeric_fuzz()
       assembler setnumdgts numeric_digits
       assembler setnumfuz numeric_fuzz
+      result = asDecimal(0) + other.asDecimal(0)
+      return .RexxValue.fromDecimal(result)
     end
-    if classic then do
-      left_scale = _rv_control_fraction_scale(asString(1))
-      right_scale = _rv_control_fraction_scale(other.asString(1))
-      scale = left_scale
-      if right_scale > scale then scale = right_scale
-    end
-    result = asDecimal(classic) + other.asDecimal(classic)
-    value = _decimalResult(result, classic)
-    if classic then return _classicScaledResult(value, scale)
-    return value
+    left_scale = classicFractionScale()
+    right_scale = other.classicFractionScale()
+    scale = left_scale
+    if right_scale > scale then scale = right_scale
+    result = asDecimal(1) + other.asDecimal(1)
+    return _decimalResult(result, 1, scale, (scale = 0))
 
   subtract: method = .RexxValue
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
     arg other = .RexxValue, ?classic = 0
+    float_result = 0 as .float
+    result = 0d
+    scale = 0
+    left_scale = 0
+    right_scale = 0
+    numeric_digits = .int
+    numeric_fuzz = .int
     if \classic & rexxvalue_numeric_mode() = RV_NUMERIC_FLOAT then do
-      float_result = 0 as .float
       float_result = asFloat() - other.asFloat()
       return .RexxValue.fromFloat(float_result)
     end
-    result = "0" as .decimal
-    scale = .int
     if \classic then do
       numeric_digits = rexxvalue_numeric_digits()
       numeric_fuzz = rexxvalue_numeric_fuzz()
       assembler setnumdgts numeric_digits
       assembler setnumfuz numeric_fuzz
+      result = asDecimal(0) - other.asDecimal(0)
+      return .RexxValue.fromDecimal(result)
     end
-    if classic then do
-      left_scale = _rv_control_fraction_scale(asString(1))
-      right_scale = _rv_control_fraction_scale(other.asString(1))
-      scale = left_scale
-      if right_scale > scale then scale = right_scale
-    end
-    result = asDecimal(classic) - other.asDecimal(classic)
-    value = _decimalResult(result, classic)
-    if classic then return _classicScaledResult(value, scale)
-    return value
+    left_scale = classicFractionScale()
+    right_scale = other.classicFractionScale()
+    scale = left_scale
+    if right_scale > scale then scale = right_scale
+    result = asDecimal(1) - other.asDecimal(1)
+    return _decimalResult(result, 1, scale, (scale = 0))
 
   multiply: method = .RexxValue
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
     arg other = .RexxValue, ?classic = 0
+    float_result = 0 as .float
+    result = 0d
+    scale = 0
+    numeric_digits = .int
+    numeric_fuzz = .int
     if \classic & rexxvalue_numeric_mode() = RV_NUMERIC_FLOAT then do
-      float_result = 0 as .float
       float_result = asFloat() * other.asFloat()
       return .RexxValue.fromFloat(float_result)
     end
-    result = "0" as .decimal
-    scale = .int
     if \classic then do
       numeric_digits = rexxvalue_numeric_digits()
       numeric_fuzz = rexxvalue_numeric_fuzz()
       assembler setnumdgts numeric_digits
       assembler setnumfuz numeric_fuzz
+      result = asDecimal(0) * other.asDecimal(0)
+      return .RexxValue.fromDecimal(result)
     end
-    if classic then scale = _rv_control_fraction_scale(asString(1)) +,
-                            _rv_control_fraction_scale(other.asString(1))
-    result = asDecimal(classic) * other.asDecimal(classic)
-    value = _decimalResult(result, classic)
-    if classic then return _classicScaledResult(value, scale)
-    return value
+    scale = classicFractionScale() + other.classicFractionScale()
+    result = asDecimal(1) * other.asDecimal(1)
+    return _decimalResult(result, 1, scale, (scale = 0))
 
   divide: method = .RexxValue
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
     arg other = .RexxValue, ?classic = 0
+    float_result = 0 as .float
+    result = 0d
+    numeric_digits = .int
+    numeric_fuzz = .int
     if \classic & rexxvalue_numeric_mode() = RV_NUMERIC_FLOAT then do
-      float_result = 0 as .float
       float_result = asFloat() / other.asFloat()
       return .RexxValue.fromFloat(float_result)
     end
-    result = "0" as .decimal
     if \classic then do
       numeric_digits = rexxvalue_numeric_digits()
       numeric_fuzz = rexxvalue_numeric_fuzz()
@@ -738,102 +1136,109 @@ RexxValue: class
       assembler setnumfuz numeric_fuzz
     end
     result = asDecimal(classic) / other.asDecimal(classic)
-    return _decimalResult(result, classic)
+    return _decimalResult(result, classic, 0, 0)
 
   integerDivide: method = .RexxValue
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
     arg other = .RexxValue, ?classic = 0
+    float_result = 0 as .float
+    int_result = 0
+    result = 0d
+    left_decimal = 0d
+    right_decimal = 0d
+    numeric_digits = .int
+    numeric_fuzz = .int
     if \classic & rexxvalue_numeric_mode() = RV_NUMERIC_FLOAT then do
-      float_result = 0 as .float
-      int_result = 0
       float_result = asFloat() / other.asFloat()
       int_result = float_result as .int
       return .RexxValue.fromFloat(int_result as .float)
     end
-    result = "0" as .decimal
     if \classic then do
       numeric_digits = rexxvalue_numeric_digits()
       numeric_fuzz = rexxvalue_numeric_fuzz()
       assembler setnumdgts numeric_digits
       assembler setnumfuz numeric_fuzz
+      result = asDecimal(0) % other.asDecimal(0)
+      return .RexxValue.fromDecimal(result)
     end
-    if classic then do
-      left_decimal = _rv_integer_decimal(self)
-      right_decimal = _rv_integer_decimal(other)
-      result = left_decimal % right_decimal
-    end
-    else result = asDecimal(classic) % other.asDecimal(classic)
-    return _decimalResult(result, classic)
+    left_decimal = _rv_integer_decimal(self)
+    right_decimal = _rv_integer_decimal(other)
+    result = left_decimal % right_decimal
+    return _decimalResult(result, 1, 0, 1, 1)
 
   remainder: method = .RexxValue
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
     arg other = .RexxValue, ?classic = 0
+    left_float = 0 as .float
+    right_float = 0 as .float
+    quotient = 0
+    float_result = 0 as .float
+    result = 0d
+    left_decimal = 0d
+    right_decimal = 0d
+    numeric_digits = .int
+    numeric_fuzz = .int
     if \classic & rexxvalue_numeric_mode() = RV_NUMERIC_FLOAT then do
-      left_float = 0 as .float
-      right_float = 0 as .float
-      quotient = 0
-      float_result = 0 as .float
       left_float = asFloat()
       right_float = other.asFloat()
       quotient = (left_float / right_float) as .int
       float_result = left_float - (right_float * (quotient as .float))
       return .RexxValue.fromFloat(float_result)
     end
-    left_dec = "0" as .decimal
-    right_dec = "0" as .decimal
-    result = "0" as .decimal
-    quotient = .int
-    quotient = 0
     if \classic then do
       numeric_digits = rexxvalue_numeric_digits()
       numeric_fuzz = rexxvalue_numeric_fuzz()
       assembler setnumdgts numeric_digits
       assembler setnumfuz numeric_fuzz
+      result = asDecimal(0) // other.asDecimal(0)
+      return .RexxValue.fromDecimal(result)
     end
-    if classic then do
-      left_decimal = _rv_integer_decimal(self)
-      right_decimal = _rv_integer_decimal(other)
-      result = left_decimal // right_decimal
-    end
-    else result = asDecimal(classic) // other.asDecimal(classic)
-    return _decimalResult(result, classic)
+    left_decimal = _rv_integer_decimal(self)
+    right_decimal = _rv_integer_decimal(other)
+    result = left_decimal // right_decimal
+    return _decimalResult(result, 1, 0, 0)
 
   power: method = .RexxValue
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
     arg other = .RexxValue, ?classic = 0
+    float_result = 0 as .float
+    result = 0d
+    numeric_digits = .int
+    numeric_fuzz = .int
     if \classic & rexxvalue_numeric_mode() = RV_NUMERIC_FLOAT then do
-      float_result = 0 as .float
       float_result = asFloat() ** other.asFloat()
       return .RexxValue.fromFloat(float_result)
     end
-    result = "0" as .decimal
     if \classic then do
       numeric_digits = rexxvalue_numeric_digits()
       numeric_fuzz = rexxvalue_numeric_fuzz()
       assembler setnumdgts numeric_digits
       assembler setnumfuz numeric_fuzz
+      result = asDecimal(0) ** other.asInt(0)
+      return .RexxValue.fromDecimal(result)
     end
-    if classic then result = asDecimal(1) ** other.asDecimal(1)
-    else result = asDecimal(classic) ** other.asInt(classic)
-    return _decimalResult(result, classic)
+    result = asDecimal(1) ** other.asDecimal(1)
+    return _decimalResult(result, 1, 0, 0)
 
   negate: method = .RexxValue
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
     arg ?classic = 0
+    float_result = 0 as .float
+    result = 0d
+    numeric_digits = .int
+    numeric_fuzz = .int
     if \classic & rexxvalue_numeric_mode() = RV_NUMERIC_FLOAT then do
-      float_result = 0 as .float
       float_result = -asFloat()
       return .RexxValue.fromFloat(float_result)
     end
-    result = "0" as .decimal
     if \classic then do
       numeric_digits = rexxvalue_numeric_digits()
       numeric_fuzz = rexxvalue_numeric_fuzz()
@@ -841,19 +1246,21 @@ RexxValue: class
       assembler setnumfuz numeric_fuzz
     end
     result = -asDecimal(classic)
-    return _decimalResult(result, classic)
+    return _decimalResult(result, classic, 0, ((_meta <and> RV_META_ZERO_SCALE) <> 0))
 
   positive: method = .RexxValue
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
     arg ?classic = 0
+    float_result = 0 as .float
+    result = 0d
+    numeric_digits = .int
+    numeric_fuzz = .int
     if \classic & rexxvalue_numeric_mode() = RV_NUMERIC_FLOAT then do
-      float_result = 0 as .float
       float_result = asFloat()
       return .RexxValue.fromFloat(float_result)
     end
-    result = "0" as .decimal
     if \classic then do
       numeric_digits = rexxvalue_numeric_digits()
       numeric_fuzz = rexxvalue_numeric_fuzz()
@@ -861,12 +1268,20 @@ RexxValue: class
       assembler setnumfuz numeric_fuzz
     end
     result = asDecimal(classic)
-    return _decimalResult(result, classic)
+    return _decimalResult(result, classic, 0, ((_meta <and> RV_META_ZERO_SCALE) <> 0))
 
   logicalValue: method = .boolean
+    bit = .int
+    bit = fastLogicalBit()
+    if bit >= 0 then return bit
     return _rv_logical_text(asString())
 
   logicalIfValue: method = .boolean
+    bit = .int
+    text = .string
+    message = .string
+    bit = fastLogicalBit()
+    if bit >= 0 then return bit
     text = asString()
     if text == "0" then return 0
     if text == "1" then return 1
@@ -875,6 +1290,11 @@ RexxValue: class
     return 0
 
   logicalWhenValue: method = .boolean
+    bit = .int
+    text = .string
+    message = .string
+    bit = fastLogicalBit()
+    if bit >= 0 then return bit
     text = asString()
     if text == "0" then return 0
     if text == "1" then return 1
@@ -883,6 +1303,11 @@ RexxValue: class
     return 0
 
   logicalWhileValue: method = .boolean
+    bit = .int
+    text = .string
+    message = .string
+    bit = fastLogicalBit()
+    if bit >= 0 then return bit
     text = asString()
     if text == "0" then return 0
     if text == "1" then return 1
@@ -891,6 +1316,11 @@ RexxValue: class
     return 0
 
   logicalUntilValue: method = .boolean
+    bit = .int
+    text = .string
+    message = .string
+    bit = fastLogicalBit()
+    if bit >= 0 then return bit
     text = asString()
     if text == "0" then return 0
     if text == "1" then return 1
@@ -903,6 +1333,9 @@ RexxValue: class
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
+    text = .string
+    message = .string
+    if classicReadyNumberState(9) = 1 then return self
     text = asString(1)
     if datatype(text, "N") <> "1" then do
       message = "RXC-LC-41.4: DO TO value must be numeric; found " || text
@@ -915,6 +1348,9 @@ RexxValue: class
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
+    text = .string
+    message = .string
+    if classicReadyNumberState(9) = 1 then return self
     text = asString(1)
     if datatype(text, "N") <> "1" then do
       message = "RXC-LC-41.5: DO BY value must be numeric; found " || text
@@ -927,6 +1363,9 @@ RexxValue: class
     numeric digits inherited
     numeric fuzz inherited
     numeric form inherited
+    text = .string
+    message = .string
+    if classicReadyNumberState(9) = 1 then return self
     text = asString(1)
     if datatype(text, "N") <> "1" then do
       message = "RXC-LC-41.6: DO control start value must be numeric; found " || text
@@ -940,6 +1379,14 @@ RexxValue: class
     numeric fuzz inherited
     numeric form inherited
     arg other = .RexxValue, ?classic = 0
+    left_scale = .int
+    right_scale = .int
+    scale = .int
+    result = .RexxValue
+    result_text = .string
+    scale_limit = .int
+    numeric_digits = .int
+    numeric_fuzz = .int
     if classic then return add(other, 1)
     left_scale = _rv_control_fraction_scale(asString())
     right_scale = _rv_control_fraction_scale(other.asString())
@@ -947,7 +1394,7 @@ RexxValue: class
     if right_scale > scale then scale = right_scale
     result = add(other)
     if rexxvalue_numeric_mode() = RV_NUMERIC_FLOAT | scale = 0 then return result
-    if result.asDecimal() = 0 then return result
+    if result.asDecimal() = 0d then return result
     result_text = result.asString()
     scale_limit = _rv_control_result_scale(result_text, rexxvalue_numeric_digits())
     if scale_limit < scale then scale = scale_limit
@@ -964,27 +1411,41 @@ RexxValue: class
     numeric fuzz inherited
     numeric form inherited
     arg limit = .RexxValue, step = .RexxValue
-    text = asString(1)
-    if datatype(text, "N") <> "1" then do
-      control_message = "RXC-LC-41.6: DO control variable must be numeric; found " || text
-      assembler signal "ERROR", control_message
+    text = .string
+    limit_text = .string
+    step_text = .string
+    control_message = .string
+    limit_message = .string
+    by_message = .string
+    cur_dec = .decimal
+    lim_dec = .decimal
+    step_dec = .decimal
+    if classicReadyNumberState(9) <> 1 then do
+      text = asString(1)
+      if datatype(text, "N") <> "1" then do
+        control_message = "RXC-LC-41.6: DO control variable must be numeric; found " || text
+        assembler signal "ERROR", control_message
+      end
     end
-    limit_text = limit.asString(1)
-    if datatype(limit_text, "N") <> "1" then do
-      limit_message = "RXC-LC-41.4: DO TO value must be numeric; found " || limit_text
-      assembler signal "ERROR", limit_message
+    if limit.classicReadyNumberState(9) <> 1 then do
+      limit_text = limit.asString(1)
+      if datatype(limit_text, "N") <> "1" then do
+        limit_message = "RXC-LC-41.4: DO TO value must be numeric; found " || limit_text
+        assembler signal "ERROR", limit_message
+      end
     end
-    step_text = step.asString(1)
-    if datatype(step_text, "N") <> "1" then do
-      by_message = "RXC-LC-41.5: DO BY value must be numeric; found " || step_text
-      assembler signal "ERROR", by_message
+    if step.classicReadyNumberState(9) <> 1 then do
+      step_text = step.asString(1)
+      if datatype(step_text, "N") <> "1" then do
+        by_message = "RXC-LC-41.5: DO BY value must be numeric; found " || step_text
+        assembler signal "ERROR", by_message
+      end
     end
-    if step.asDecimal(1) < 0 then do
-      lower_comparison = compareGreaterOrEqual(limit, 1)
-      return lower_comparison.logicalValue()
-    end
-    upper_comparison = compareLessOrEqual(limit, 1)
-    return upper_comparison.logicalValue()
+    cur_dec = asDecimal(1)
+    lim_dec = limit.asDecimal(1)
+    step_dec = step.asDecimal(1)
+    if step_dec < 0d then return cur_dec >= lim_dec
+    return cur_dec <= lim_dec
 
   /** Advance a Classic DO control variable by its fixed BY value. */
   controlStepBy: method = .RexxValue
@@ -992,40 +1453,66 @@ RexxValue: class
     numeric fuzz inherited
     numeric form inherited
     arg step = .RexxValue
-    text = asString(1)
-    if datatype(text, "N") <> "1" then do
-      step_message = "RXC-LC-41.6: DO control variable must be numeric; found " || text
-      assembler signal "ERROR", step_message
+    text = .string
+    step_text = .string
+    step_message = .string
+    advance_message = .string
+    if classicReadyNumberState(9) <> 1 then do
+      text = asString(1)
+      if datatype(text, "N") <> "1" then do
+        step_message = "RXC-LC-41.6: DO control variable must be numeric; found " || text
+        assembler signal "ERROR", step_message
+      end
     end
-    step_text = step.asString(1)
-    if datatype(step_text, "N") <> "1" then do
-      advance_message = "RXC-LC-41.5: DO BY value must be numeric; found " || step_text
-      assembler signal "ERROR", advance_message
+    if step.classicReadyNumberState(9) <> 1 then do
+      step_text = step.asString(1)
+      if datatype(step_text, "N") <> "1" then do
+        advance_message = "RXC-LC-41.5: DO BY value must be numeric; found " || step_text
+        assembler signal "ERROR", advance_message
+      end
     end
-    return controlNumericAdd(step, 1)
+    return add(step, 1)
 
   logicalResult: method = .RexxValue
-    return _rv_bool_value(_rv_logical_text(asString()))
+    return _rv_bool_value(logicalValue())
 
   logicalNot: method = .RexxValue
-    return _rv_bool_value(\_rv_logical_text(asString()))
+    return _rv_bool_value(\logicalValue())
 
   logicalAnd: method = .RexxValue
     arg other = .RexxValue
-    left_bool = _rv_logical_left_text(asString(), "&")
-    right_bool = _rv_logical_right_text(other.asString(), "&")
+    lb = .int
+    rb = .int
+    left_bool = .boolean
+    right_bool = .boolean
+    lb = fastLogicalBit()
+    if lb >= 0 then left_bool = (lb <> 0)
+    else left_bool = _rv_logical_left_text(asString(), "&")
+    rb = other.fastLogicalBit()
+    if rb >= 0 then right_bool = (rb <> 0)
+    else right_bool = _rv_logical_right_text(other.asString(), "&")
     return _rv_bool_value(left_bool & right_bool)
 
   logicalOr: method = .RexxValue
     arg other = .RexxValue
-    left_bool = _rv_logical_left_text(asString(), "|")
-    right_bool = _rv_logical_right_text(other.asString(), "|")
+    lb = .int
+    rb = .int
+    left_bool = .boolean
+    right_bool = .boolean
+    lb = fastLogicalBit()
+    if lb >= 0 then left_bool = (lb <> 0)
+    else left_bool = _rv_logical_left_text(asString(), "|")
+    rb = other.fastLogicalBit()
+    if rb >= 0 then right_bool = (rb <> 0)
+    else right_bool = _rv_logical_right_text(other.asString(), "|")
     return _rv_bool_value(left_bool | right_bool)
 
   logicalXor: method = .RexxValue
     arg other = .RexxValue
-    left_bool = _rv_logical_text(asString())
-    right_bool = _rv_logical_text(other.asString())
+    left_bool = .boolean
+    right_bool = .boolean
+    left_bool = logicalValue()
+    right_bool = other.logicalValue()
     return _rv_bool_value((left_bool & \right_bool) | (\left_bool & right_bool))
 
   compareEqual: method = .RexxValue
@@ -1101,10 +1588,12 @@ RexxValue: class
 
   compare: method = .int
     arg other = .RexxValue
-    left = asString()
-    right = other.asString()
-    if left = right then return 0
-    if left < right then return -1
+    left_s = .string
+    right_s = .string
+    left_s = asString()
+    right_s = other.asString()
+    if left_s = right_s then return 0
+    if left_s < right_s then return -1
     return 1
 
 _rv_bool_value: procedure = .RexxValue
@@ -1120,6 +1609,7 @@ rexxvalue_select_missing: procedure = .void
 
 _rv_logical_text: procedure = .boolean
   arg text = .string
+  message = .string
   if text == "0" then return 0
   if text == "1" then return 1
   message = "RXC-LC-34: Logical value must be exactly 0 or 1; found " || text
@@ -1128,6 +1618,7 @@ _rv_logical_text: procedure = .boolean
 
 _rv_logical_left_text: procedure = .boolean
   arg text = .string, op_name = .string
+  message = .string
   if text == "0" then return 0
   if text == "1" then return 1
   message = "RXC-LC-34.5: Left operand of logical " || op_name || " must be exactly 0 or 1; found " || text
@@ -1136,20 +1627,252 @@ _rv_logical_left_text: procedure = .boolean
 
 _rv_logical_right_text: procedure = .boolean
   arg text = .string, op_name = .string
+  message = .string
   if text == "0" then return 0
   if text == "1" then return 1
   message = "RXC-LC-34.6: Right operand of logical " || op_name || " must be exactly 0 or 1; found " || text
   assembler signal "ERROR", message
   return 0
 
+/** Parse an ASCII Classic number with <=18 mantissa digits and <=3 exponent digits
+ * into an unrounded 18-digit .decimal while preserving caller digits/fuzz.
+ * Returns: 0 = not an ASCII Classic number, 1 = cached exact <=18-digit decimal,
+ *          2 = valid ASCII Classic number >18 mantissa digits or >3 exponent digits. */
+_rv_try_parse_exact_dec18: procedure = .int
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg raw = .string, saved_dg = .int, saved_fz = .int, expose out_dec = .decimal, expose out_last_sig = .int, expose out_scale = .int, expose out_whole = .int
+  n = .int
+  i = .int
+  last = .int
+  cp = .int
+  neg = .int
+  saw_digit = .int
+  saw_dot = .int
+  mant_digits = .int
+  sig_pos = .int
+  last_nonzero = .int
+  last_nonzero_mant = .int
+  frac_digits = .int
+  exp_neg = .int
+  exp_digits = .int
+  exp_val = .int
+  dec_pos = .int
+  clean = .string
+  sc = .int
+
+  out_dec = 0d; out_last_sig = 0; out_scale = 0; out_whole = 0
+  n = 0
+  assembler strlen n, raw
+  if n = 0 then return 0
+  i = 0; last = n - 1
+  do while i <= last
+    assembler strchar cp, raw, i
+    if cp <> 32 then leave
+    i = i + 1
+  end
+  if i > last then return 0
+  do while last >= i
+    assembler strchar cp, raw, last
+    if cp <> 32 then leave
+    last = last - 1
+  end
+
+  neg = 0
+  assembler strchar cp, raw, i
+  if cp = 43 | cp = 45 then do
+    if cp = 45 then neg = 1
+    i = i + 1
+    do while i <= last
+      assembler strchar cp, raw, i
+      if cp <> 32 then leave
+      i = i + 1
+    end
+    if i > last then return 0
+  end
+
+  saw_digit = 0; saw_dot = 0; mant_digits = 0; sig_pos = 0; last_nonzero = 0; last_nonzero_mant = 0; frac_digits = 0
+  clean = ""
+  if neg then clean = "-"
+
+  do while i <= last
+    assembler strchar cp, raw, i
+    if cp >= 48 & cp <= 57 then do
+      saw_digit = 1
+      mant_digits = mant_digits + 1
+      if saw_dot then frac_digits = frac_digits + 1
+      if cp <> 48 then last_nonzero_mant = mant_digits
+      if cp <> 48 | sig_pos > 0 then do
+        sig_pos = sig_pos + 1
+        if cp <> 48 then last_nonzero = sig_pos
+      end
+      assembler appendchar clean, cp
+      i = i + 1
+    end
+    else if cp = 46 then do
+      if saw_dot then return 0
+      saw_dot = 1
+      assembler appendchar clean, cp
+      i = i + 1
+    end
+    else leave
+  end
+
+  if saw_digit = 0 then return 0
+
+  exp_val = 0; exp_digits = 0; exp_neg = 0
+  if i <= last then do
+    assembler strchar cp, raw, i
+    if cp <> 69 & cp <> 101 then return 0
+    cp = 69
+    assembler appendchar clean, cp
+    i = i + 1
+    if i > last then return 0
+    assembler strchar cp, raw, i
+    if cp = 43 | cp = 45 then do
+      if cp = 45 then exp_neg = 1
+      assembler appendchar clean, cp
+      i = i + 1
+      if i > last then return 0
+    end
+    do while i <= last
+      assembler strchar cp, raw, i
+      if cp < 48 | cp > 57 then return 0
+      if exp_digits < 5 & (cp <> 48 | exp_val > 0) then do
+        exp_digits = exp_digits + 1
+        exp_val = exp_val * 10 + (cp - 48)
+      end
+      else if cp <> 48 | exp_val > 0 then exp_digits = exp_digits + 1
+      assembler appendchar clean, cp
+      i = i + 1
+    end
+    if exp_neg then exp_val = -exp_val
+  end
+
+  if mant_digits > 18 | sig_pos > 18 | exp_digits > 3 then return 2
+
+  assembler setnumfuz 0
+  assembler setnumdgts 18
+  out_dec = clean as .decimal
+  assembler setnumdgts saved_dg
+  assembler setnumfuz saved_fz
+
+  out_last_sig = last_nonzero
+  sc = 0
+  if saw_dot then do
+    sc = frac_digits - exp_val
+    if sc < 0 then sc = 0
+    if sc > 4094 then sc = 4095
+  end
+  out_scale = sc
+  if last_nonzero_mant = 0 then out_whole = 1
+  else do
+    dec_pos = mant_digits - frac_digits + exp_val
+    if dec_pos <= 0 then out_whole = 0
+    else if dec_pos >= mant_digits then out_whole = 1
+    else out_whole = (last_nonzero_mant <= dec_pos)
+  end
+  return 1
+
+/** Format a lazy Classic .decimal via DEXTR + saved operation (op_digits, op_form, op_scale). */
+_rv_format_lazy_classic_dec: procedure = .string
+  arg val_dec = .decimal, precision = .int, form = .int, op_scale = .int
+  coeff = .string
+  adj_exp = .int
+  sign = .string
+  text = .string
+  dot = .int
+  significant = .string
+  use_exponent = .int
+  exponent_out = .int
+  coefficient_before = .int
+  coefficient = .string
+  point = .int
+  int_part = .string
+  frac_part = .string
+  scale = .int
+  limit = .int
+
+  coeff = ""
+  adj_exp = 0
+  assembler dextr coeff, adj_exp, val_dec
+  if coeff == "0" | coeff == "-0" then return "0"
+  if coeff == "nan" | coeff == "inf" | coeff == "-inf" then return coeff
+
+  sign = ""
+  text = coeff
+  if left(text, 1) == "-" then do
+    sign = "-"
+    text = substr(text, 2)
+  end
+  dot = pos(".", text)
+  if dot = 0 then significant = text
+  else significant = left(text, dot - 1) || substr(text, dot + 1)
+
+  do while length(significant) > precision & right(significant, 1) == "0"
+    significant = left(significant, length(significant) - 1)
+  end
+
+  use_exponent = (adj_exp >= precision) | (adj_exp < -6)
+  if use_exponent then do
+    if length(significant) < precision then
+      significant = significant || copies("0", precision - length(significant))
+    exponent_out = adj_exp
+    coefficient_before = 1
+    if form = 2 then do
+      do while exponent_out // 3 <> 0
+        exponent_out = exponent_out - 1
+      end
+      coefficient_before = adj_exp - exponent_out + 1
+    end
+    if length(significant) < coefficient_before then
+      significant = significant || copies("0", coefficient_before - length(significant))
+    coefficient = left(significant, coefficient_before)
+    if length(significant) > coefficient_before then
+      coefficient = coefficient || "." || substr(significant, coefficient_before + 1)
+    if exponent_out >= 0 then return sign || coefficient || "E+" || exponent_out
+    return sign || coefficient || "E" || exponent_out
+  end
+
+  point = adj_exp + 1
+  if point <= 0 then do
+    int_part = "0"
+    frac_part = copies("0", 0 - point) || significant
+  end
+  else if point >= length(significant) then do
+    int_part = significant || copies("0", point - length(significant))
+    frac_part = ""
+  end
+  else do
+    int_part = left(significant, point)
+    frac_part = substr(significant, point + 1)
+  end
+
+  if op_scale > 0 then do
+    scale = op_scale
+    limit = precision - adj_exp - 1
+    if limit < scale then scale = limit
+    if scale > length(frac_part) then
+      frac_part = frac_part || copies("0", scale - length(frac_part))
+  end
+
+  if frac_part == "" then return sign || int_part
+  return sign || int_part || "." || frac_part
+
 /** Preserve an integer-operation operand until the VM applies its guard digits. */
 _rv_integer_decimal: procedure = .decimal
   numeric digits inherited
   numeric form inherited
   arg value = .RexxValue
-  text = _rv_classic_number_text(value.asString(1))
   precision = .int
+  text = .string
   assembler getnumdgts precision
+  if value.classicReadyNumberState(9) = 1 then do
+    if precision < 19 then assembler setnumdgts 19
+    return value.asDecimal(1)
+  end
+  text = _rv_classic_number_text(value.asString(1))
   if length(text) > precision then precision = length(text)
   assembler setnumdgts precision
   return text as .decimal
@@ -1157,6 +1880,7 @@ _rv_integer_decimal: procedure = .decimal
 /** Canonical ASCII numeric spelling without changing the original string view. */
 _rv_classic_number_text: procedure = .string
   arg value = .string
+  text = .string
   text = strip(value)
   if left(text,1) == "+" | left(text,1) == "-" then
     text = left(text,1) || strip(substr(text,2))
@@ -1164,6 +1888,12 @@ _rv_classic_number_text: procedure = .string
 
 _rv_is_number_text: procedure = .boolean
   arg value = .string, ?classic = 1
+  text = .string
+  posn = .int
+  saw_digit = .int
+  saw_dot = .int
+  ch = .string
+  i = .int
   text = strip(value)
   if classic then text = _rv_classic_number_text(value)
   if length(text) = 0 then return 0
@@ -1204,6 +1934,22 @@ _rv_is_number_text: procedure = .boolean
 /** Apply Classic exponent thresholds to a rounded decimal's text view. */
 _rv_classic_decimal_text: procedure = .string
   arg rendered = .string, precision = .int, form = .int
+  text = .string
+  sign = .string
+  exponent = .int
+  exponent_at = .int
+  point_at = .int
+  digits_before = .int
+  all_digits = .string
+  first = .int
+  index = .int
+  adjusted = .int
+  significant = .string
+  use_exponent = .int
+  exponent_out = .int
+  coefficient_before = .int
+  coefficient = .string
+  point = .int
   text = strip(rendered)
   if \_rv_is_number_text(text) then return rendered
   sign = ""
@@ -1265,9 +2011,24 @@ _rv_compare_standard: procedure = .int
   numeric digits inherited
   numeric fuzz inherited
   numeric form inherited
-  arg left = .RexxValue, right = .RexxValue, classic = .int
-  left_text = left.asString(classic)
-  right_text = right.asString(classic)
+  arg left_v = .RexxValue, right_v = .RexxValue, classic = .int
+  left_dec = .decimal
+  right_dec = .decimal
+  left_text = .string
+  right_text = .string
+  numeric_digits = .int
+  numeric_fuzz = .int
+  if classic then do
+    if left_v.classicReadyNumberState(9) = 1 & right_v.classicReadyNumberState(9) = 1 then do
+      left_dec = left_v.asDecimal(1)
+      right_dec = right_v.asDecimal(1)
+      if left_dec = right_dec then return 0
+      if left_dec < right_dec then return -1
+      return 1
+    end
+  end
+  left_text = left_v.asString(classic)
+  right_text = right_v.asString(classic)
   if _rv_is_number_text(left_text, classic) & _rv_is_number_text(right_text, classic) then do
     if \classic then do
       numeric_digits = rexxvalue_numeric_digits()
@@ -1275,8 +2036,8 @@ _rv_compare_standard: procedure = .int
       assembler setnumdgts numeric_digits
       assembler setnumfuz numeric_fuzz
     end
-    left_dec = left.asDecimal(classic)
-    right_dec = right.asDecimal(classic)
+    left_dec = left_v.asDecimal(classic)
+    right_dec = right_v.asDecimal(classic)
     if left_dec = right_dec then return 0
     if left_dec < right_dec then return -1
     return 1
@@ -1284,9 +2045,11 @@ _rv_compare_standard: procedure = .int
   return _rv_compare_loose_text(left_text, right_text)
 
 _rv_compare_loose_text: procedure = .int
-  arg left = .string, right = .string
-  left_text = strip(left)
-  right_text = strip(right)
+  arg left_s = .string, right_s = .string
+  left_text = .string
+  right_text = .string
+  left_text = strip(left_s)
+  right_text = strip(right_s)
   if length(left_text) < length(right_text) then
     left_text = left_text || copies(" ", length(right_text) - length(left_text))
   else if length(right_text) < length(left_text) then
@@ -1296,14 +2059,19 @@ _rv_compare_loose_text: procedure = .int
   return 1
 
 _rv_compare_strict_text: procedure = .int
-  arg left = .string, right = .string
-  if left == right then return 0
-  if left << right then return -1
+  arg left_s = .string, right_s = .string
+  if left_s == right_s then return 0
+  if left_s << right_s then return -1
   return 1
 
 /** Fractional places contributed by a numeric operand after its exponent. */
 _rv_control_fraction_scale: procedure = .int
   arg value = .string
+  text = .string
+  exponent = .int
+  exponent_at = .int
+  decimal_at = .int
+  scale = .int
   text = strip(value)
   exponent = 0
   exponent_at = pos("E", upper(text))
@@ -1320,6 +2088,15 @@ _rv_control_fraction_scale: procedure = .int
 /** Maximum fixed fractional places allowed by the current precision. */
 _rv_control_result_scale: procedure = .int
   arg value = .string, precision = .int
+  text = .string
+  exponent = .int
+  exponent_at = .int
+  decimal_at = .int
+  digits_before = .int
+  digits = .string
+  first_significant = .int
+  index = .int
+  magnitude = .int
   text = strip(value)
   exponent = 0
   exponent_at = pos("E", upper(text))

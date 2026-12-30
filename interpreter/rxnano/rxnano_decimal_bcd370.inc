@@ -393,13 +393,14 @@ static int nbcd_from_u64(uint8_t bcd16[16], uint64_t mag, int neg) {
  *   - 1..18 digits & |exp| <= 30000 -> 0-heap NANO_KIND_DEC_INLINE
  *   - 19..31 digits -> 16-byte NANO_DSPEC_BCD16 nano_dec */
 static int nbcd_store(rxnano_vm *vm, nano_value *dst, const uint8_t bcd16[16],
-                      int digits, int32_t exp, int keep_facets) {
+                      int digits, int32_t exp) {
     uint8_t neg = (uint8_t)(!nbcd_is_zero(bcd16, 16) &&
                             nbcd_sign_is_neg((uint8_t)(bcd16[15] & 0x0Fu)));
     nano_dec *hd;
     size_t bytes;
 
-    if (digits <= 18 && exp >= -NANO_DEC_FAST_EMAX && exp <= NANO_DEC_FAST_EMAX) {
+    if (!(dst->status & NANO_PRIV_TYPED) &&
+        digits <= 18 && exp >= -NANO_DEC_FAST_EMAX && exp <= NANO_DEC_FAST_EMAX) {
         uint64_t coeff = 0u;
         int k;
         for (k = digits - 1; k >= 0; k--) {
@@ -407,7 +408,7 @@ static int nbcd_store(rxnano_vm *vm, nano_value *dst, const uint8_t bcd16[16],
         }
         if (coeff <= NANO_DEC_FAST_MAX) {
             int cdig = (coeff == 0u) ? 1 : nano_count_digits_u64(coeff);
-            return nano_store_inline_dec(vm, dst, coeff, exp, cdig, neg, NANO_DSPEC_NONE, keep_facets);
+            return nano_store_inline_dec(vm, dst, coeff, exp, cdig, neg, NANO_DSPEC_NONE);
         }
     }
 
@@ -422,20 +423,7 @@ static int nbcd_store(rxnano_vm *vm, nano_value *dst, const uint8_t bcd16[16],
     memcpy(hd->limbs, bcd16, 16u);
     if (neg) nbcd_set_sign((uint8_t *)hd->limbs, 16, 1);
     else     nbcd_set_sign((uint8_t *)hd->limbs, 16, 0);
-
-    if (!keep_facets || dst->kind == NANO_KIND_NONE ||
-        dst->kind == NANO_KIND_DEC_INLINE || dst->kind == NANO_KIND_DEC_HEAP) {
-        nano_val_reset_whole(vm, dst);
-        dst->kind = NANO_KIND_DEC_HEAP;
-        dst->u.dec = hd;
-        return RXNANO_OK;
-    }
-    if (nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, 0u, 1) != RXNANO_OK) {
-        nano_free(vm, hd);
-        return RXNANO_ERR_NOMEM;
-    }
-    dst->u.comp->dec_is_heap = 1u;
-    dst->u.comp->dec_heap = hd;
+    nano_commit_heap_dec(vm, dst, hd);
     return RXNANO_OK;
 }
 
@@ -483,20 +471,6 @@ static int nbcd_try_unpack(const nano_value *v, nbcd_num *out) {
         }
         return 0;
     }
-    if (v->kind == NANO_KIND_COMPOSITE && v->u.comp && (v->u.comp->facets & NANO_FACET_DEC)) {
-        nano_value tmp;
-        memset(&tmp, 0, sizeof(tmp));
-        if (!v->u.comp->dec_is_heap) {
-            tmp.kind = NANO_KIND_DEC_INLINE;
-            tmp.dec_meta = v->u.comp->dec_meta;
-            tmp.meta_i16 = v->u.comp->dec_exp_i16;
-            tmp.u.dec_u64 = v->u.comp->dec_u64;
-        } else {
-            tmp.kind = NANO_KIND_DEC_HEAP;
-            tmp.u.dec = v->u.comp->dec_heap;
-        }
-        return nbcd_try_unpack(&tmp, out);
-    }
     if (v->kind == NANO_KIND_INT64) {
         int64_t iv = v->u.i64;
         int neg = iv < 0;
@@ -540,7 +514,7 @@ static int nbcd_try_add_sub(rxnano_vm *vm, nano_value *dst,
     if (nbcd_is_zero(na.bcd, 16) && nbcd_is_zero(nb.bcd, 16)) {
         uint8_t z[16];
         nbcd_zero(z, 16, 0);
-        *out_ok_rc = nbcd_store(vm, dst, z, 1, na.exp < nb.exp ? na.exp : nb.exp, 0);
+        *out_ok_rc = nbcd_store(vm, dst, z, 1, na.exp < nb.exp ? na.exp : nb.exp);
         return 1;
     }
 
@@ -556,7 +530,7 @@ static int nbcd_try_add_sub(rxnano_vm *vm, nano_value *dst,
                 dsum = nbcd_count_digits(out16, 16);
             }
             if (out_exp >= -NBCD_SAFE_EXP && out_exp <= NBCD_SAFE_EXP) {
-                *out_ok_rc = nbcd_store(vm, dst, out16, dsum, out_exp, 0);
+                *out_ok_rc = nbcd_store(vm, dst, out16, dsum, out_exp);
                 return 1;
             }
         }
@@ -587,7 +561,7 @@ static int nbcd_try_add_sub(rxnano_vm *vm, nano_value *dst,
         out_digits = nbcd_count_digits(out16, 16);
     }
     if (out_exp < -NBCD_SAFE_EXP || out_exp > NBCD_SAFE_EXP) return 0;
-    *out_ok_rc = nbcd_store(vm, dst, out16, out_digits, out_exp, 0);
+    *out_ok_rc = nbcd_store(vm, dst, out16, out_digits, out_exp);
     return 1;
 }
 
@@ -612,7 +586,7 @@ static int nbcd_try_mul(rxnano_vm *vm, nano_value *dst,
     if (nbcd_is_zero(na.bcd, 16) || nbcd_is_zero(nb.bcd, 16)) {
         uint8_t z[16];
         nbcd_zero(z, 16, 0);
-        *out_ok_rc = nbcd_store(vm, dst, z, 1, 0, 0);
+        *out_ok_rc = nbcd_store(vm, dst, z, 1, 0);
         return 1;
     }
     nbcd_mp_raw(prod32, na.bcd, (int)na.digits, nb.bcd, (int)nb.digits);
@@ -625,7 +599,7 @@ static int nbcd_try_mul(rxnano_vm *vm, nano_value *dst,
         out_digits = nbcd_count_digits(out16, 16);
     }
     if (exp < -NBCD_SAFE_EXP || exp > NBCD_SAFE_EXP) return 0;
-    *out_ok_rc = nbcd_store(vm, dst, out16, out_digits, exp, 0);
+    *out_ok_rc = nbcd_store(vm, dst, out16, out_digits, exp);
     return 1;
 }
 
@@ -653,7 +627,7 @@ static int nbcd_try_div(rxnano_vm *vm, nano_value *dst,
     if (nbcd_is_zero(na.bcd, 16)) {
         uint8_t z[16];
         nbcd_zero(z, 16, 0);
-        *out_ok_rc = nbcd_store(vm, dst, z, 1, 0, 0);
+        *out_ok_rc = nbcd_store(vm, dst, z, 1, 0);
         return 1;
     }
 
@@ -686,7 +660,7 @@ static int nbcd_try_div(rxnano_vm *vm, nano_value *dst,
         }
     }
     if (exp < -NBCD_SAFE_EXP || exp > NBCD_SAFE_EXP) return 0;
-    *out_ok_rc = nbcd_store(vm, dst, out16, digits, exp, 0);
+    *out_ok_rc = nbcd_store(vm, dst, out16, digits, exp);
     return 1;
 }
 

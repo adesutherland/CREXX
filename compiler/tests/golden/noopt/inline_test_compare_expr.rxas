@@ -32,7 +32,7 @@ l8dostart:
    brf l27iffalse,r5
    .srcstep 8 8 17 "inline_test_compare_expr.crexx" 6 22 26 "    if addOne(i) = 3 then say \"matched\" i"
    .srcstep 5 5 17 "inline_test_compare_expr.crexx" 6 27 42 "    if addOne(i) = 3 then say \"matched\" i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 5 5 0 "i" ""
    sconcat r4,"matched",r0
    .traceevent "O" 4 "R" "S" "r" 4 5 5 0 "" ""
@@ -41,7 +41,7 @@ l8dostart:
    .srcstep 9 9 17 "inline_test_compare_expr.crexx" 7 5 9 "    else say \"missed\" i"
 l27iffalse:
    .srcstep 6 6 17 "inline_test_compare_expr.crexx" 7 10 24 "    else say \"missed\" i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 6 6 0 "i" ""
    sconcat r3,"missed",r0
    .traceevent "O" 4 "R" "S" "r" 3 6 6 0 "" ""

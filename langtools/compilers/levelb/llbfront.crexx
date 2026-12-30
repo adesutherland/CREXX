@@ -752,6 +752,7 @@ unit: class
 
   registerfield: method = .void
     arg owner = .string, name = .string, type = .string, slot = .int, at = .int, view = 0, vtrans = '', mask = 0, writable = 1
+    r0key = .string
     id = _index.get('type:' || owner)
     if id <= 0 then do; call fail(at,'BIND: missing attribute owner ' || owner); return; end
     if slot < 0 | (slot = 0 & view = 0) | slot > 2147483647 then do; call fail(at,'TYPE: invalid stored slot ' || name); return; end
@@ -759,6 +760,14 @@ unit: class
     if _index.get(key) <> 0 then do
       if at > 0 then call fail(at,'BIND: duplicate attribute ' || name)
       return
+    end
+    if slot = 0 & view = 1 then do
+      r0key = 'reg0val:' || owner
+      if _index.get(r0key) <> 0 then do
+        call fail(at,'TYPE: multiple register.0 value-domain views are retired; use single-domain attributes')
+        return
+      end
+      call _index.put(r0key,1)
     end
     j = _attributes[0]+1; _attributes[j] = name; _aslot[j] = slot; _atypes[j] = type
     _aview[j] = view; _atrans[j] = vtrans; _amask[j] = mask; _awrite[j] = writable

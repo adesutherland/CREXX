@@ -10,7 +10,7 @@
 
 scalar() .locals=8 .expose=retainedbench.scalar
     copy r4,a1
-    stoi r4
+    stoi r4,r4
     copy r5,r4
     load r6,0
 scalar_loop:
@@ -32,12 +32,12 @@ scalar_leaf() .locals=0
 
 hotlarge() .locals=12 .expose=retainedbench.hotlarge
     copy r4,a1
-    stoi r4
+    stoi r4,r4
     copy r5,r4
     load r6,0
     load r10,1
     copy r11,a2
-    stoi r11
+    stoi r11,r11
 hotlarge_loop:
     call r0,scratch(),r10
     iadd r6,r6,r0
@@ -54,12 +54,12 @@ hotlarge_fail:
 
 hotsmall() .locals=12 .expose=retainedbench.hotsmall
     copy r4,a1
-    stoi r4
+    stoi r4,r4
     copy r5,r4
     load r6,0
     load r10,1
     copy r11,a2
-    stoi r11
+    stoi r11,r11
     call r0,scratch(),r10
     ieq r0,r0,37
     brf hotsmall_fail,r0

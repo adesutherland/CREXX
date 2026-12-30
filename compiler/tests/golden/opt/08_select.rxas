@@ -117,7 +117,7 @@ l140iffalse:
    .srcstep 27 27 17 "08_select.crexx" 47 1 19 "return errors <> 0"
    .traceevent "V" 6 "R" "I" "r" 2 27 27 0 "errors" ""
    ine r4,r2,0
-   btoi r4
+   btoi r4,r4
    .traceevent "O" 4 "R" "I" "r" 4 27 27 0 "" ""
    ret r4
    .meta "08_select.main.choice"

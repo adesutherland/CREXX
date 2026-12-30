@@ -88,7 +88,7 @@ no_clock_degraded:
 
 fail_timed:
    say "FAIL_TIMED_PARK"
-   itos r1
+   itos r1, r1
    say r1
    ret 2
 

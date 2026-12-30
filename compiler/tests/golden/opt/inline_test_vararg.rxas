@@ -20,7 +20,7 @@ main() .locals=19
    icopy r3,r2
 l109bexprend:
    .meta "inline_test_vararg.main.__inline_varg_array_50"
-   itos r3
+   itos r3,r3
    say r3
    .srcstep 10 10 17 "inline_test_vararg.crexx" 6 3 28 "  say tailCount(10, 20, 30)"
    .srcstep 9 9 17 "inline_test_vararg.crexx" 6 7 16 "  say tailCount(10, 20, 30)"
@@ -45,7 +45,7 @@ l109bexprend:
    icopy r6,r3
 l118bexprend:
    .meta "inline_test_vararg.main.__inline_varg_array_50"
-   itos r6
+   itos r6,r6
    say r6
    .srcstep 16 16 17 "inline_test_vararg.crexx" 7 3 35 "  total = 1 + secondOnly(5, 7, 11)"
    .meta "inline_test_vararg.main.total"="b" ".int" r0
@@ -75,7 +75,7 @@ l141bexprend:
    .traceevent "O" 4 "R" "I" "r" 0 16 16 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 0 16 16 0 "total" ""
    .srcstep 17 17 17 "inline_test_vararg.crexx" 8 3 12 "  say total"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 17 17 0 "total" ""
    say r0
    .srcstep 23 23 17 "inline_test_vararg.crexx" 9 3 21 "  say hasThird(1, 2)"
@@ -101,7 +101,7 @@ l141bexprend:
    icopy r12,r9
 l164bexprend:
    .meta "inline_test_vararg.main.__inline_varg_array_74"
-   itos r12
+   itos r12,r12
    say r12
    .srcstep 30 30 17 "inline_test_vararg.crexx" 10 3 24 "  say hasThird(1, 2, 3)"
    .srcstep 29 29 17 "inline_test_vararg.crexx" 10 7 15 "  say hasThird(1, 2, 3)"
@@ -132,7 +132,7 @@ l164bexprend:
    icopy r16,r12
 l182bexprend:
    .meta "inline_test_vararg.main.__inline_varg_array_74"
-   itos r16
+   itos r16,r16
    say r16
    .srcstep 35 35 17 "inline_test_vararg.crexx" 11 3 27 "  call logSecond(3, 9, 12)"
    .meta "inline_test_vararg.main.__inline_varg_array_91"="b" ".int[2]" r17

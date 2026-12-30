@@ -14,6 +14,6 @@ main() .locals=5
     load r1, 20
     call1 r2, init_loop_sum(), r1
     iadd r3, g0, r2
-    itos r3
+    itos r3, r3
     say r3
     ret 0

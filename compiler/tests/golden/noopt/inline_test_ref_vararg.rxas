@@ -28,7 +28,7 @@ main() .locals=8
    .traceevent "V" 6 "R" "I" "r" 1 4 4 0 "second" ""
    .traceevent "V" 6 "R" "I" "r" 2 4 4 0 "third" ""
    call3 r7,countTail(),r0,r1,r2
-   itos r7
+   itos r7,r7
    .traceevent "F" 4 "R" "S" "r" 7 4 4 0 "counttail" ""
    say r7
    .srcstep 5 5 17 "inline_test_ref_vararg.crexx" 9 3 39 "  say pickSecond(first, second, third)"
@@ -36,7 +36,7 @@ main() .locals=8
    .traceevent "V" 6 "R" "I" "r" 1 5 5 0 "second" ""
    .traceevent "V" 6 "R" "I" "r" 2 5 5 0 "third" ""
    call3 r3,pickSecond(),r0,r1,r2
-   itos r3
+   itos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 5 5 0 "picksecond" ""
    say r3
    .srcstep 6 6 17 "inline_test_ref_vararg.crexx" 10 3 38 "  say hasSecond(first, second, third)"
@@ -44,7 +44,7 @@ main() .locals=8
    .traceevent "V" 6 "R" "I" "r" 1 6 6 0 "second" ""
    .traceevent "V" 6 "R" "I" "r" 2 6 6 0 "third" ""
    call3 r3,hasSecond(),r0,r1,r2
-   itos r3
+   itos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 6 6 0 "hassecond" ""
    say r3
    .srcstep 7 7 17 "inline_test_ref_vararg.crexx" 11 3 37 "  say hasFifth(first, second, third)"
@@ -52,7 +52,7 @@ main() .locals=8
    .traceevent "V" 6 "R" "I" "r" 1 7 7 0 "second" ""
    .traceevent "V" 6 "R" "I" "r" 2 7 7 0 "third" ""
    call3 r3,hasFifth(),r0,r1,r2
-   itos r3
+   itos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 7 7 0 "hasfifth" ""
    say r3
    .srcstep 8 8 17 "inline_test_ref_vararg.crexx" 12 3 41 "  say mutateSecond(first, second, third)"
@@ -60,19 +60,19 @@ main() .locals=8
    .traceevent "V" 6 "R" "I" "r" 1 8 8 0 "second" ""
    .traceevent "V" 6 "R" "I" "r" 2 8 8 0 "third" ""
    call3 r3,mutateSecond(),r0,r1,r2
-   itos r3
+   itos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 8 8 0 "mutatesecond" ""
    say r3
    .srcstep 9 9 17 "inline_test_ref_vararg.crexx" 13 3 12 "  say first"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "first" ""
    say r0
    .srcstep 10 10 17 "inline_test_ref_vararg.crexx" 14 3 13 "  say second"
-   itos r1
+   itos r1,r1
    .traceevent "V" 6 "R" "S" "r" 1 10 10 0 "second" ""
    say r1
    .srcstep 11 11 17 "inline_test_ref_vararg.crexx" 15 3 12 "  say third"
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 11 11 0 "third" ""
    say r2
    .srcstep 12 12 17 "inline_test_ref_vararg.crexx" 16 3 11 "  return 0"
@@ -111,7 +111,7 @@ hasSecond() .locals=1
    .srcstep 21 21 17 "inline_test_ref_vararg.crexx" 28 3 24 "  return <argexists>(2)"
    icopy r0,a0
    ilte r0,2,r0
-   btoi r0
+   btoi r0,r0
    ret r0
 
 hasFifth() .locals=1
@@ -122,7 +122,7 @@ hasFifth() .locals=1
    .srcstep 24 24 17 "inline_test_ref_vararg.crexx" 32 3 24 "  return <argexists>(5)"
    icopy r0,a0
    ilte r0,5,r0
-   btoi r0
+   btoi r0,r0
    ret r0
 
 bumpOne() .locals=1

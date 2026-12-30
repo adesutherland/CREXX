@@ -48,7 +48,7 @@ l16doneg1:
    brt l16doend,r1
 l16doneg2:
    .srcstep 9 9 17 "inline_test_loop_bound_expr.crexx" 11 5 10 "    say i"
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 9 9 0 "i" ""
    say r2
 l16doinc:

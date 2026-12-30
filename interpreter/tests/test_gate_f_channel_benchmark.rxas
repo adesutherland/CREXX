@@ -53,7 +53,7 @@ latency_loop:
     ine r5,r0,0
     brt fail_close_latency,r5
     say "GF_CHANNEL_LATENCY_JOBS: 1024"
-    itos r14
+    itos r14,r14
     sayx "GF_CHANNEL_LATENCY_US: "
     say r14
 
@@ -103,7 +103,7 @@ throughput_wait_loop:
     ine r5,r0,0
     brt fail_close_throughput,r5
     say "GF_CHANNEL_THROUGHPUT_JOBS: 256"
-    itos r14
+    itos r14,r14
     sayx "GF_CHANNEL_THROUGHPUT_US: "
     say r14
     say "PASS: Gate F F1b channel benchmark"
@@ -147,15 +147,15 @@ fail_close_throughput:
     ret 1
 
 identity() .locals=1 .expose=gatefbench.identity
-    stoi a1
-    ret a1
+    stoi r0,a1
+    ret r0
 
-spin() .locals=3 .expose=gatefbench.spin
-    stoi a1
+spin() .locals=4 .expose=gatefbench.spin
+    stoi r3,a1
     load r0,0
     load r1,1
 spin_loop:
-    igt r2,r1,a1
+    igt r2,r1,r3
     brt spin_done,r2
     inc r0
     inc r1

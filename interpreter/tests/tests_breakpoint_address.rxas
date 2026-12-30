@@ -12,7 +12,7 @@ main() .locals=1
     say "target"
     ret 0
 
-trace() .locals=8
+trace() .locals=9
     attrlink r0,a1,2
     attrlink r1,a1,3
     metaloaddata r2,r0,r1
@@ -27,8 +27,8 @@ trace() .locals=8
     attrlink r6,r5,1
     attrlink r7,r5,10
     sayx "bp-event: "
-    itos r6
-    say r6
+    itos r8,r6
+    say r8
     sayx "bp-symbol: "
     say r7
     br breakpoint_done

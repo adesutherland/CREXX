@@ -1,10 +1,10 @@
 /*
  * cREXX License (MIT)
  *
- * White-box unit & XIP hardware-protection test suite for rxnano (RXNANO-AC-01..04, SDR-AC-01..03):
- *   1. sizeof(nano_value) & 566-entry rxnano_op_table exact agreement with rxbin/rxgraph.
+ * White-box unit & XIP hardware-protection test suite for rxnano (RXNANO-AC-01..04, SDR-AC-01..03, UOR-AC-03):
+ *   1. sizeof(nano_value) & 544-entry rxnano_op_table exact agreement with rxbin/rxgraph.
  *   2. Strict zero-malloc fixed-buffer arena execution & deterministic OOM containment.
- *   3. Multi-facet nano_composite + pointer-stable ATTRLINK & REFMAKE across SETATTRS growth.
+ *   3. Single-domain union transitions + pointer-stable ATTRLINK & REFMAKE across SETATTRS growth.
  *   4. Hardware-enforced PROT_READ (mprotect) zero-write .rxnbin XIP execution +
  *      cross-endian RXNB/RXNL byte-swapping mounter.
  *   5. Layer-1 static crexxpa.h PROCEDURE() binding over opaque nano_value * handles.
@@ -74,12 +74,11 @@ PROCEDURE(unit_rxpa_sum_tag) {
     char msg[64];
     snprintf(msg, sizeof(msg), "%s=%lld", tag, (long long)(a + b));
     SETSTRING(RETURN, msg);
-    SETINT(RETURN, a + b);
     RESETSIGNAL;
 }
 
 LOADFUNCS
-    ADDPROC(unit_rxpa_sum_tag, "unitrxpa.sum_tag", "b", ".int", "a=.int,b=.int,tag=.string");
+    ADDPROC(unit_rxpa_sum_tag, "unitrxpa.sum_tag", "b", ".string", "a=.int,b=.int,tag=.string");
 ENDLOADFUNCS
 
 /* 1. Verify sizeof(nano_value) & exact 546-opcode table agreement with binutils */
@@ -129,7 +128,7 @@ static void test_opcode_table_and_value_size(void) {
     }
 }
 
-/* 2. Verify multi-facet nano_composite & pointer-stable ATTRLINK/REFMAKE across growth */
+/* 2. Verify single-domain union transitions, zero-alloc register.0 type tags, & pointer-stable ATTRLINK/REFMAKE */
 static void test_value_facets_and_stable_attrs(void) {
     static unsigned char arena[32768];
     rxnano_vm vm;
@@ -139,6 +138,10 @@ static void test_value_facets_and_stable_attrs(void) {
     nano_ref_cell *rcell;
     const char *sp;
     size_t sl;
+    uint16_t tid;
+    uint16_t got_mod = 0u;
+    uint32_t got_tid = 0u;
+    const char *got_ct = NULL;
     nano_num_ctx nctx = { 9, 0, NANO_NUM_FORM_SCI, NANO_NUM_CASE_LOWER, NANO_NUM_STD_COMMON, {0,0,0} };
 
     CHECK(rxnano_init(&vm, arena, sizeof(arena), NULL) == RXNANO_OK, "rxnano_init fixed arena");
@@ -147,16 +150,24 @@ static void test_value_facets_and_stable_attrs(void) {
     nano_set_int(&vm, &v, 4242);
     CHECK(v.kind == NANO_KIND_INT64 && nano_get_int(&v) == 4242, "initial int64");
 
-    /* Add string facet without clobbering int64 */
-    CHECK(nano_set_str_comp(&vm, &v, "4242", 4u) == RXNANO_OK, "nano_set_str_comp");
-    CHECK(v.kind == NANO_KIND_COMPOSITE, "promoted to NANO_KIND_COMPOSITE");
-    CHECK(nano_get_int(&v) == 4242, "int64 facet preserved alongside string");
+    /* Writing string performs whole-domain union overwrite (clobbers int64) */
+    CHECK(nano_set_str(&vm, &v, "4242", 4u) == RXNANO_OK, "nano_set_str union transition");
+    CHECK(v.kind == NANO_KIND_STR, "union kind transitioned to NANO_KIND_STR");
+    CHECK(nano_get_int(&v) == 0, "prior int64 domain cleared on string write");
 
-    /* Add decimal facet without clobbering int64 or string */
-    CHECK(nano_dec_from_int64(&vm, &v, 4242, &nctx) == RXNANO_OK, "nano_dec_from_int64 comp");
+    /* Writing decimal performs whole-domain union overwrite (clobbers string) */
+    CHECK(nano_dec_from_int64(&vm, &v, 4242, &nctx) == RXNANO_OK, "nano_dec_from_int64 union transition");
+    CHECK(v.kind == NANO_KIND_DEC_INLINE, "union kind transitioned to NANO_KIND_DEC_INLINE");
     nano_get_str_view(&v, &sp, &sl, NULL);
-    CHECK(sl == 4u && memcmp(sp, "4242", 4u) == 0, "string facet preserved alongside decimal");
-    CHECK(nano_get_int(&v) == 4242, "int64 facet preserved alongside decimal + string");
+    CHECK(sl == 0u, "prior string domain cleared on decimal write");
+
+    /* Zero-alloc single-domain register.0 type tag survives single-domain value writes */
+    tid = nano_intern_type_tag(&vm, UINT16_MAX, UINT32_MAX, "reg0prov.pbox");
+    CHECK(tid > 0u && nano_apply_type_tag(&vm, &v, tid) == RXNANO_OK, "intern & apply type tag");
+    CHECK(nano_set_bin(&vm, &v, "XYZ", 3u) == RXNANO_OK && v.kind == NANO_KIND_BIN, "register.0.binary write");
+    CHECK(nano_get_val_type(&vm, &v, &got_mod, &got_tid, &got_ct) == 1 &&
+          got_ct && strcmp(got_ct, "reg0prov.pbox") == 0,
+          "single-domain register.0.binary preserves class type tag without nano_obj");
 
     /* Pointer-stable chunked object growth: inline 3 -> 64 attributes */
     nano_val_init(&obj_v);
@@ -411,8 +422,8 @@ static size_t build_test_rxnbin(unsigned char *out, int be) {
      *   32..111:  rxnano_rxnbin_mod_dir[0] (80 B)
      *   112..135: strs[3] (24 B)
      *   136..175: procs[2] (40 B: proc 0 = imported unitrxpa.sum_tag, proc 1 = main)
-     *   176..271: code[] (uint16_t stream)
-     *   272..351: ro_blob */
+     *   176..287: code[] (uint16_t stream, 53 halfwords = 106 B)
+     *   288..359: ro_blob */
     unsigned char ro[96];
     uint32_t off_mname, off_d1, off_d2, off_tag, off_p0_name, off_p0_exp, off_p1_name, ro_len = 0u;
     uint16_t code_words[64];
@@ -434,7 +445,7 @@ static size_t build_test_rxnbin(unsigned char *out, int be) {
     code_words[cw++] = (uint16_t)OP_NUMSCI_INT_INT_INT; code_words[cw++] = 9u; code_words[cw++] = 1u; code_words[cw++] = 1u;
     code_words[cw++] = (uint16_t)OP_LOAD_REG_DECIMAL;   code_words[cw++] = 0u; code_words[cw++] = 0u;
     code_words[cw++] = (uint16_t)OP_DADD_REG_REG_DECIMAL; code_words[cw++] = 1u; code_words[cw++] = 0u; code_words[cw++] = 1u;
-    code_words[cw++] = (uint16_t)OP_DTOS_REG;           code_words[cw++] = 1u;
+    code_words[cw++] = (uint16_t)OP_DTOS_REG_REG;       code_words[cw++] = 1u; code_words[cw++] = 1u;
     code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 1u;
 
     code_words[cw++] = (uint16_t)OP_LOAD_REG_INT;       code_words[cw++] = 2u; code_words[cw++] = 19u;
@@ -451,7 +462,7 @@ static size_t build_test_rxnbin(unsigned char *out, int be) {
         code_words[cw++] = (uint16_t)OP_IADD_REG_REG_REG; code_words[cw++] = 1u; code_words[cw++] = 1u; code_words[cw++] = 0u;
         code_words[cw++] = (uint16_t)OP_BCT_ID_REG;       code_words[cw++] = loop_hw; code_words[cw++] = 0u;
     }
-    code_words[cw++] = (uint16_t)OP_ITOS_REG;           code_words[cw++] = 1u;
+    code_words[cw++] = (uint16_t)OP_ITOS_REG_REG;       code_words[cw++] = 1u; code_words[cw++] = 1u;
     code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 1u;
     code_words[cw++] = (uint16_t)OP_RET_INT;            code_words[cw++] = 0u;
 
@@ -478,8 +489,8 @@ static size_t build_test_rxnbin(unsigned char *out, int be) {
     /* Populate code[] at offset 176 */
     for (k = 0u; k < cw; k++) put_u16_end(out + 176u + k * 2u, code_words[k], be);
 
-    /* Populate ro_blob at offset 280 */
-    memcpy(out + 280u, ro, ro_len);
+    /* Populate ro_blob at offset 288 */
+    memcpy(out + 288u, ro, ro_len);
 
     /* Header at 0..31 & mod_dir at 32..111 */
     memcpy(out, be ? RXNANO_RXNBIN_MAGIC_BE : RXNANO_RXNBIN_MAGIC_LE, 4u);
@@ -492,7 +503,7 @@ static size_t build_test_rxnbin(unsigned char *out, int be) {
     put_u32_end(out + 28u, 0u, be);
 
     put_u32_end(out + 32u + 0u,  off_mname, be);
-    put_u32_end(out + 32u + 4u,  280u, be);
+    put_u32_end(out + 32u + 4u,  288u, be);
     put_u32_end(out + 32u + 8u,  ro_len, be);
     put_u32_end(out + 32u + 12u, 176u, be);
     put_u32_end(out + 32u + 16u, cw, be);
@@ -789,7 +800,7 @@ static void test_sdr01_single_domain_and_2op_xtoy(void) {
     cap_out_buf cap;
     int exit_rc = -1;
 
-    /* Direct C helper check: LOAD_REG_DECIMAL whole-register kill never allocates nano_composite */
+    /* Direct C helper check: LOAD_REG_DECIMAL whole-register kill clears prior string domain */
     {
         nano_value v;
         nano_num_ctx nc = { 9, 0, NANO_NUM_FORM_SCI, NANO_NUM_CASE_LOWER, NANO_NUM_STD_COMMON, {0,0,0} };
@@ -797,9 +808,10 @@ static void test_sdr01_single_domain_and_2op_xtoy(void) {
         CHECK(rxnano_init(&vm, arena, sizeof(arena), NULL) == RXNANO_OK, "init SDR-01 direct VM");
         nano_val_init(&v);
         CHECK(nano_set_str(&vm, &v, "old", 3u) == RXNANO_OK, "seed 'old' string");
-        CHECK(nano_dec_from_cstr_ex(&vm, &v, "12", 2u, &nc, 1, 0, &sig) == RXNANO_OK && sig == 0,
-              "nano_dec_from_cstr_ex(round_to_ctx=1, keep_facets=0)");
-        CHECK(v.kind != NANO_KIND_COMPOSITE, "LOAD_REG_DECIMAL whole-kill produces zero nano_composite");
+        nano_val_reset_whole(&vm, &v);
+        CHECK(nano_dec_from_cstr(&vm, &v, "12", 2u, &nc, 1, &sig) == RXNANO_OK && sig == 0,
+              "nano_dec_from_cstr(round_to_ctx=1)");
+        CHECK(v.kind == NANO_KIND_DEC_INLINE, "LOAD_REG_DECIMAL produces NANO_KIND_DEC_INLINE");
         {
             const char *sp;
             size_t sl;

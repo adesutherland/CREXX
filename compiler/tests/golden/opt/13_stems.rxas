@@ -152,7 +152,7 @@ l98iffalse:
    .srcstep 26 26 17 "13_stems.crexx" 33 1 19 "return errors <> 0"
    .traceevent "V" 6 "R" "I" "r" 3 26 26 0 "errors" ""
    ine r7,r3,0
-   btoi r7
+   btoi r7,r7
    .traceevent "O" 4 "R" "I" "r" 7 26 26 0 "" ""
    ret r7
    .meta "13_stems.main.alpha"

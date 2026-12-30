@@ -13,11 +13,11 @@ main() .locals=3
    .traceevent "L" 4 "R" "I" "r" 0 1 1 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 0 1 1 0 "calls" ""
    .srcstep 2 2 17 "block_expr_short_circuit.crexx" 9 1 10 "say calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 2 2 0 "calls" ""
    say r0
    .srcstep 3 3 17 "block_expr_short_circuit.crexx" 15 1 10 "say calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 3 3 0 "calls" ""
    say r0
    .srcstep 8 8 17 "block_expr_short_circuit.crexx" 17 1 10 "if 1 & do"
@@ -35,7 +35,7 @@ l47bexprend:
    brf l51iffalse,r2
    .srcstep 9 9 17 "block_expr_short_circuit.crexx" 20 1 4 "end then say calls"
    .srcstep 7 7 17 "block_expr_short_circuit.crexx" 20 10 19 "end then say calls"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 7 7 0 "calls" ""
    say r0
 l51iffalse:

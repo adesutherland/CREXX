@@ -74,12 +74,12 @@ typedef char rxnf_u64_chk[sizeof(rxn_u64) == 8u ? 1 : -1];
 #define RXNF_KIND_OBJ        7u
 #define RXNF_KIND_DEC_HEAP   8u
 #define RXNF_KIND_REF        9u
-#define RXNF_KIND_COMPOSITE  10u
-#define RXNF_KIND_STEM       11u
+#define RXNF_KIND_STEM       10u
 
 /* Public & private nano_value.status masks matching rxflags.h & rxnano_internal.h */
 #define RXNF_PRIV_ASCII      ((rxn_u32)0x00000004u)
 #define RXNF_PRIV_HAS_REF    ((rxn_u32)0x00000008u)
+#define RXNF_PRIV_TYPED      ((rxn_u32)0x00000010u)
 #define RXNF_PRIV_MASK       ((rxn_u32)0x000000FFu)
 #define RXNF_OBJ_UNINIT      ((rxn_u32)0x00000080u)
 #define RXNF_PUBLIC_MASK     ((rxn_u32)0x7FFF0300u)
@@ -130,7 +130,6 @@ typedef struct rxnf_value {
 } rxnf_value;
 
 struct rxnf_obj_view {
-    rxn_i64      int_slot;
     rxn_u16      graph_mod_idx;
     rxn_u16      num_chunks;
     rxn_u32      type_id;

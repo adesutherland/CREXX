@@ -22,10 +22,10 @@ log()    .locals=1 .expose=my.log
          say r0
          say a1
          ret
-	 say_module_g()  .locals=1
+	 say_module_g()  .locals=2
 	 load r0,"module global="
-         itos g0
-         concat r0,r0,g0
+         itos r1,g0
+         concat r0,r0,r1
          say r0
          ret
 say_exposed_g()  .expose=global.say_exposed_g

@@ -137,7 +137,7 @@ data_fail:
 
 test_numeric_misc() .locals=30
     load r1,7
-    itof r1
+    itof r1,r1
     feq r0,r1,7.0
     brf numeric_fail, r0
 
@@ -174,22 +174,22 @@ test_numeric_misc() .locals=30
     brf numeric_fail, r0
 
     load r4,0.0
-    ftob r4
+    ftob r4,r4
     ieq r0,r4,0
     brf numeric_fail, r0
 
     load r4,1
-    btof r4
+    btof r4,r4
     feq r0,r4,1.0
     brf numeric_fail, r0
 
     load r4,1
-    btos r4
+    btos r4,r4
     seq r0,r4,"1"
     brf numeric_fail, r0
 
     load r4,"1"
-    stob r4
+    stob r4,r4
     ieq r0,r4,1
     brf numeric_fail, r0
 
@@ -298,11 +298,11 @@ test_string_misc() .locals=30
     brf string_fail, r0
 
     load r1,"ABC"
-    stobin r1
+    stobin r1,r1
     blen r2,r1
     ieq r0,r2,3
     brf string_fail, r0
-    bintos r1
+    bintos r1,r1
     seq r0,r1,"ABC"
     brf string_fail, r0
 
@@ -554,15 +554,19 @@ test_system_misc() .locals=30
     ine r0,r3,0
     brf system_fail, r0
     freadcdpt r5,r3
-    ieq r0,r5,65
+    seq r0,r5,"A"
     brf system_fail, r0
     freadcdpt r5,r3
-    ieq r0,r5,233
+    load r6,0
+    strchar r7,r5,r6
+    ieq r0,r7,233
     brf system_fail, r0
     ferror r6,r3
     ieq r0,r6,0
     brf system_fail, r0
     freadcdpt r5,r3
+    seq r0,r5,""
+    brf system_fail, r0
     feof r6,r3
     ine r0,r6,0
     brf system_fail, r0

@@ -20,14 +20,14 @@ main() .locals=3
    .srcstep 3 3 17 "inline_test_array_return_temp.crexx" 6 3 13 "  say pair[1]"
    setattrs r0,2
    attrlink r2,r0,1
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 3 3 0 "pair" ""
    say r2
    unlink r2
    .srcstep 4 4 17 "inline_test_array_return_temp.crexx" 7 3 13 "  say pair[2]"
    setattrs r0,2
    attrlink r2,r0,2
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 4 4 0 "pair" ""
    say r2
    unlink r2

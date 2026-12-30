@@ -685,6 +685,7 @@ storage: class
   setsource: method = .int
     arg id = .int, name = .string, first = .int, last = .int
     validation = .binary
+    validated_text = .string
     if editable(id) = 0 then return 0
     f = field(id,name)
     if f = 0 then do
@@ -698,7 +699,7 @@ storage: class
       if last > first then do
         /* Discard this span-sized validation value, not a retained string. */
         validation = span(first,last)
-        assembler bintos validation
+        assembler bintos validated_text,validation
       end
       _text[f] = ''; _textstart[f] = first; _textfinish[f] = last; _set[f] = 1
       return 1

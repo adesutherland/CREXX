@@ -10,7 +10,7 @@ joined_key_fixed_point_private_local() .locals=8
 joined_key_fixed_point_loop:
     brt joined_key_fixed_point_done,r7
     iadd r1,r1,1
-    itos r1
+    itos r1,r1
     concat r5,"Key.",r1
     .traceevent "C" 4 "R" "S" "r" 5 1 1 0 "seed-key" ""
     stemset r0,r5,r2

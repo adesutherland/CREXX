@@ -35,7 +35,7 @@ main() .locals=7
    .srcstep 5 5 17 "inline_test_complex_lhs_assign.crexx" 8 3 15 "  say values[2]"
    setattrs r1,3
    attrlink r6,r1,2
-   itos r6
+   itos r6,r6
    .traceevent "V" 6 "R" "S" "r" 6 5 5 0 "values" ""
    say r6
    unlink r6

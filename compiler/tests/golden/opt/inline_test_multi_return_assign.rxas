@@ -60,7 +60,7 @@ l65iffalse:
 l54bexprend:
    .traceevent "A" 6 "R" "I" "r" 1 14 14 0 "result" ""
    .srcstep 15 15 17 "inline_test_multi_return_assign.crexx" 7 5 15 "    say result"
-   itos r1
+   itos r1,r1
    .traceevent "V" 6 "R" "S" "r" 1 15 15 0 "result" ""
    say r1
 l8doinc:

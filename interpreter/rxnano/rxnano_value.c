@@ -1,9 +1,9 @@
 /*
  * cREXX License (MIT)
  *
- * Compact 16-byte (ILP32) / 24-byte (LP64) nano_value implementation,
- * pointer-stable chunked object attributes, lazy multi-facet nano_composite,
- * Two-Tier Aliasing reference lifetimes, stateless UTF-8, and native stems.
+ * Compact 16-byte (ILP32) / 24-byte (LP64) single-domain union nano_value
+ * implementation, pointer-stable chunked object attributes, Two-Tier Aliasing
+ * reference lifetimes, stateless UTF-8, and native stems.
  */
 
 #include "rxnano_internal.h"
@@ -82,26 +82,6 @@ static void nano_free_stem(rxnano_vm *vm, nano_stem *st) {
     nano_free(vm, st);
 }
 
-static void nano_free_composite(rxnano_vm *vm, nano_composite *c) {
-    if (!c) return;
-    if ((c->facets & NANO_FACET_DEC) && c->dec_is_heap && c->dec_heap) {
-        nano_free(vm, c->dec_heap);
-    }
-    if ((c->facets & NANO_FACET_STR) && !c->str_is_cstr && c->str) {
-        nano_free(vm, c->str);
-    }
-    if ((c->facets & NANO_FACET_BIN) && c->bin) {
-        nano_free_bin(vm, c->bin);
-    }
-    if ((c->facets & NANO_FACET_OBJ) && c->obj) {
-        nano_free_obj(vm, c->obj);
-    }
-    if ((c->facets & NANO_FACET_REF) && c->ref) {
-        nano_ref_release(vm, c->ref);
-    }
-    nano_free(vm, c);
-}
-
 /* Release any heap payload owned by v while preserving NANO_PRIV_HAS_REF bit
  * (which belongs to the storage slot itself rather than its current value!). */
 void nano_val_reset_whole(rxnano_vm *vm, nano_value *v) {
@@ -112,7 +92,6 @@ void nano_val_reset_whole(rxnano_vm *vm, nano_value *v) {
         case NANO_KIND_OBJ:       nano_free_obj(vm, v->u.obj); break;
         case NANO_KIND_DEC_HEAP:  nano_free(vm, v->u.dec); break;
         case NANO_KIND_REF:       nano_ref_release(vm, v->u.ref); break;
-        case NANO_KIND_COMPOSITE: nano_free_composite(vm, v->u.comp); break;
         case NANO_KIND_STEM:      nano_free_stem(vm, v->u.stem); break;
         default: break;
     }
@@ -131,153 +110,51 @@ void nano_val_clear(rxnano_vm *vm, nano_value *v) {
     v->status = 0u;
 }
 
-/* Promote a single-kind value into NANO_KIND_COMPOSITE so a second facet can coexist. */
-static nano_composite *nano_promote_composite(rxnano_vm *vm, nano_value *v) {
-    nano_composite *c;
-    if (v->kind == NANO_KIND_COMPOSITE) return v->u.comp;
-    c = (nano_composite *)nano_zalloc(vm, sizeof(nano_composite));
-    if (!c) return NULL;
-    switch (v->kind) {
-        case NANO_KIND_INT64:
-            c->facets = NANO_FACET_INT;
-            c->i64 = v->u.i64;
-            break;
-        case NANO_KIND_FLOAT64:
-            c->facets = NANO_FACET_FLOAT;
-            c->f64 = v->u.f64;
-            break;
-        case NANO_KIND_DEC_INLINE:
-            c->facets = NANO_FACET_DEC;
-            c->dec_is_heap = 0u;
-            c->dec_meta = v->dec_meta;
-            c->dec_exp_i16 = v->meta_i16;
-            c->dec_u64 = v->u.dec_u64;
-            break;
-        case NANO_KIND_DEC_HEAP:
-            c->facets = NANO_FACET_DEC;
-            c->dec_is_heap = 1u;
-            c->dec_heap = v->u.dec;
-            break;
-        case NANO_KIND_CSTR:
-            c->facets = NANO_FACET_STR;
-            c->str_is_cstr = 1u;
-            c->cstr_ptr = v->u.cstr.ptr;
-            c->cstr_len = v->u.cstr.len;
-            break;
-        case NANO_KIND_STR:
-            c->facets = NANO_FACET_STR;
-            c->str_is_cstr = 0u;
-            c->str = v->u.str;
-            break;
-        case NANO_KIND_BIN:
-            c->facets = NANO_FACET_BIN;
-            c->bin = v->u.bin;
-            break;
-        case NANO_KIND_OBJ:
-            c->facets = NANO_FACET_OBJ | (v->u.obj->int_slot != 0 ? NANO_FACET_INT : 0u);
-            c->i64 = v->u.obj->int_slot;
-            c->obj = v->u.obj;
-            break;
-        case NANO_KIND_REF:
-            c->facets = NANO_FACET_REF;
-            c->ref = v->u.ref;
-            break;
-        default:
-            break;
-    }
-    v->kind = NANO_KIND_COMPOSITE;
-    v->dec_meta = 0u;
-    v->meta_i16 = 0;
-    v->u.comp = c;
-    return c;
-}
-
 /* --- Integer Accessors --- */
 void nano_set_int(rxnano_vm *vm, nano_value *v, int64_t val) {
-    uint32_t keep_flags = v->status & (NANO_PRIV_HAS_REF | RXFLAG_PUBLIC_WRITABLE_MASK);
+    uint32_t keep_flags = v->status & (NANO_PRIV_HAS_REF | NANO_PRIV_TYPED | RXFLAG_PUBLIC_WRITABLE_MASK);
+    int16_t keep_tag = (v->status & NANO_PRIV_TYPED) ? v->meta_i16 : 0;
     if (v->kind > NANO_KIND_CSTR) nano_val_reset_whole(vm, v);
     v->status = keep_flags;
     v->kind = NANO_KIND_INT64;
     v->dec_meta = 0u;
-    v->meta_i16 = 0;
+    v->meta_i16 = keep_tag;
     v->u.i64 = val;
-}
-
-int nano_set_int_comp(rxnano_vm *vm, nano_value *v, int64_t val) {
-    if (v->kind == NANO_KIND_NONE || v->kind == NANO_KIND_INT64) {
-        v->kind = NANO_KIND_INT64;
-        v->u.i64 = val;
-        return RXNANO_OK;
-    }
-    if (v->kind == NANO_KIND_OBJ) {
-        v->u.obj->int_slot = val;
-        return RXNANO_OK;
-    }
-    {
-        nano_composite *c = nano_promote_composite(vm, v);
-        if (!c) return RXNANO_ERR_NOMEM;
-        c->facets |= NANO_FACET_INT;
-        c->i64 = val;
-        if (c->obj) c->obj->int_slot = val;
-        return RXNANO_OK;
-    }
 }
 
 int64_t nano_get_int(const nano_value *v) {
     if (!v) return 0;
-    switch (v->kind) {
-        case NANO_KIND_INT64:     return v->u.i64;
-        case NANO_KIND_OBJ:       return v->u.obj ? v->u.obj->int_slot : 0;
-        case NANO_KIND_COMPOSITE: return (v->u.comp->facets & NANO_FACET_INT) ? v->u.comp->i64 : 0;
-        default:                  return 0;
-    }
+    return (v->kind == NANO_KIND_INT64) ? v->u.i64 : 0;
 }
 
 /* --- Float Accessors --- */
 void nano_set_float(rxnano_vm *vm, nano_value *v, double val) {
-    uint32_t keep_flags = v->status & (NANO_PRIV_HAS_REF | RXFLAG_PUBLIC_WRITABLE_MASK);
+    uint32_t keep_flags = v->status & (NANO_PRIV_HAS_REF | NANO_PRIV_TYPED | RXFLAG_PUBLIC_WRITABLE_MASK);
+    int16_t keep_tag = (v->status & NANO_PRIV_TYPED) ? v->meta_i16 : 0;
     if (v->kind > NANO_KIND_CSTR) nano_val_reset_whole(vm, v);
     v->status = keep_flags;
     v->kind = NANO_KIND_FLOAT64;
     v->dec_meta = 0u;
-    v->meta_i16 = 0;
+    v->meta_i16 = keep_tag;
     v->u.f64 = val;
-}
-
-int nano_set_float_comp(rxnano_vm *vm, nano_value *v, double val) {
-    if (v->kind == NANO_KIND_NONE || v->kind == NANO_KIND_FLOAT64) {
-        v->kind = NANO_KIND_FLOAT64;
-        v->u.f64 = val;
-        return RXNANO_OK;
-    }
-    {
-        nano_composite *c = nano_promote_composite(vm, v);
-        if (!c) return RXNANO_ERR_NOMEM;
-        c->facets |= NANO_FACET_FLOAT;
-        c->f64 = val;
-        return RXNANO_OK;
-    }
 }
 
 double nano_get_float(const nano_value *v) {
     if (!v) return 0.0;
-    if (v->kind == NANO_KIND_FLOAT64) return v->u.f64;
-    if (v->kind == NANO_KIND_COMPOSITE && (v->u.comp->facets & NANO_FACET_FLOAT)) {
-        return v->u.comp->f64;
-    }
-    return 0.0;
+    return (v->kind == NANO_KIND_FLOAT64) ? v->u.f64 : 0.0;
 }
 
 /* --- String Accessors (Zero-Copy CSTR + Heap nano_str) --- */
 void nano_set_cstr(rxnano_vm *vm, nano_value *v, const char *ptr, uint32_t len, int is_ascii) {
-    uint32_t keep_ref = v->status & NANO_PRIV_HAS_REF;
+    uint32_t keep_flags = v->status & (NANO_PRIV_HAS_REF | NANO_PRIV_TYPED | RXFLAG_PUBLIC_WRITABLE_MASK);
+    int16_t keep_tag = (v->status & NANO_PRIV_TYPED) ? v->meta_i16 : 0;
     if (v->kind > NANO_KIND_CSTR) nano_val_reset_whole(vm, v);
     v->kind = NANO_KIND_CSTR;
     v->dec_meta = 0u;
-    v->meta_i16 = 0;
+    v->meta_i16 = keep_tag;
     v->u.cstr.ptr = ptr ? ptr : "";
     v->u.cstr.len = len;
-    v->status = keep_ref | RXFLAG_VM_UTF8_VALID |
+    v->status = keep_flags | RXFLAG_VM_UTF8_VALID |
                 (is_ascii ? (NANO_PRIV_ASCII | RXFLAG_VM_UTF8_COUNT_VALID | RXFLAG_LANG_NORMAL_FORM_MASK) : 0u);
 }
 
@@ -329,7 +206,9 @@ static nano_str *nano_alloc_str(rxnano_vm *vm, const char *ptr, size_t len) {
 
 int nano_set_str(rxnano_vm *vm, nano_value *v, const char *ptr, size_t len) {
     int is_ascii = nano_bytes_are_ascii(ptr ? ptr : "", len);
-    uint32_t keep_ref;
+    uint32_t keep_flags = v->status & (NANO_PRIV_HAS_REF | NANO_PRIV_TYPED | RXFLAG_PUBLIC_WRITABLE_MASK);
+    int16_t keep_tag = (v->status & NANO_PRIV_TYPED) ? v->meta_i16 : 0;
+    (void)nano_alloc_str;
     /* In-place reuse when v already owns a uniquely-sized nano_str (with UTF-8 tail if !is_ascii)
      * and ptr does not alias it. */
     if (v->kind == NANO_KIND_STR && v->u.str) {
@@ -347,7 +226,8 @@ int nano_set_str(rxnano_vm *vm, nano_value *v, const char *ptr, size_t len) {
                 tc->cur_char = 0u;
                 tc->cur_byte = 0u;
             }
-            v->status = (v->status & NANO_PRIV_HAS_REF) | RXFLAG_VM_UTF8_VALID |
+            v->meta_i16 = keep_tag;
+            v->status = keep_flags | RXFLAG_VM_UTF8_VALID |
                         (is_ascii ? (NANO_PRIV_ASCII | RXFLAG_VM_UTF8_COUNT_VALID) : 0u);
             return RXNANO_OK;
         }
@@ -355,39 +235,12 @@ int nano_set_str(rxnano_vm *vm, nano_value *v, const char *ptr, size_t len) {
     {
         nano_str *ns = nano_alloc_str_ex(vm, ptr, len, is_ascii);
         if (!ns) return RXNANO_ERR_NOMEM;
-        keep_ref = v->status & NANO_PRIV_HAS_REF;
         nano_val_reset_whole(vm, v);
         v->kind = NANO_KIND_STR;
+        v->meta_i16 = keep_tag;
         v->u.str = ns;
-        v->status = keep_ref | RXFLAG_VM_UTF8_VALID |
+        v->status = keep_flags | RXFLAG_VM_UTF8_VALID |
                     (is_ascii ? (NANO_PRIV_ASCII | RXFLAG_VM_UTF8_COUNT_VALID) : 0u);
-        return RXNANO_OK;
-    }
-}
-
-int nano_set_str_comp(rxnano_vm *vm, nano_value *v, const char *ptr, size_t len) {
-    int is_ascii = nano_bytes_are_ascii(ptr ? ptr : "", len);
-    nano_str *ns;
-    if (v->kind == NANO_KIND_NONE || v->kind == NANO_KIND_STR || v->kind == NANO_KIND_CSTR) {
-        return nano_set_str(vm, v, ptr, len);
-    }
-    ns = nano_alloc_str_ex(vm, ptr, len, is_ascii);
-    if (!ns) return RXNANO_ERR_NOMEM;
-    {
-        nano_composite *c = nano_promote_composite(vm, v);
-        if (!c) {
-            nano_free(vm, ns);
-            return RXNANO_ERR_NOMEM;
-        }
-        if ((c->facets & NANO_FACET_STR) && !c->str_is_cstr && c->str) {
-            nano_free(vm, c->str);
-        }
-        c->facets |= NANO_FACET_STR;
-        c->str_is_cstr = 0u;
-        c->str = ns;
-        if (is_ascii) v->status |= NANO_PRIV_ASCII;
-        else v->status &= ~NANO_PRIV_ASCII;
-        v->status &= ~RXFLAG_VM_OBJECT_UNINITIALIZED;
         return RXNANO_OK;
     }
 }
@@ -409,20 +262,6 @@ void nano_get_str_view(const nano_value *v, const char **out_ptr, size_t *out_le
         *out_ptr = v->u.str->data;
         *out_len = (size_t)v->u.str->byte_len;
         if (out_ascii) *out_ascii = (v->status & NANO_PRIV_ASCII) != 0u;
-        return;
-    }
-    if (v->kind == NANO_KIND_COMPOSITE && (v->u.comp->facets & NANO_FACET_STR)) {
-        if (v->u.comp->str_is_cstr) {
-            *out_ptr = v->u.comp->cstr_ptr ? v->u.comp->cstr_ptr : "";
-            *out_len = (size_t)v->u.comp->cstr_len;
-        } else if (v->u.comp->str) {
-            *out_ptr = v->u.comp->str->data;
-            *out_len = (size_t)v->u.comp->str->byte_len;
-        } else {
-            *out_ptr = "";
-            *out_len = 0u;
-        }
-        if (out_ascii) *out_ascii = nano_bytes_are_ascii(*out_ptr, *out_len);
         return;
     }
     *out_ptr = "";
@@ -449,21 +288,24 @@ static nano_bin *nano_alloc_bin(rxnano_vm *vm, const void *ptr, size_t len, size
 
 int nano_set_bin(rxnano_vm *vm, nano_value *v, const void *ptr, size_t len) {
     nano_bin *nb = nano_alloc_bin(vm, ptr, len, len);
-    uint32_t keep_ref;
+    uint32_t keep_flags;
+    int16_t keep_tag;
     if (!nb) return RXNANO_ERR_NOMEM;
-    keep_ref = v->status & NANO_PRIV_HAS_REF;
+    keep_flags = v->status & (NANO_PRIV_HAS_REF | NANO_PRIV_TYPED | RXFLAG_PUBLIC_WRITABLE_MASK);
+    keep_tag = (v->status & NANO_PRIV_TYPED) ? v->meta_i16 : 0;
     nano_val_reset_whole(vm, v);
-    v->status = keep_ref;
+    v->status = keep_flags;
     v->kind = NANO_KIND_BIN;
+    v->meta_i16 = keep_tag;
     v->u.bin = nb;
     return RXNANO_OK;
 }
 
 nano_bin *nano_ensure_writable_bin(rxnano_vm *vm, nano_value *v, size_t min_cap) {
-    nano_bin *cur = NULL;
+    nano_bin *cur = (v->kind == NANO_KIND_BIN) ? v->u.bin : NULL;
     nano_bin *nb;
-    if (v->kind == NANO_KIND_BIN) cur = v->u.bin;
-    else if (v->kind == NANO_KIND_COMPOSITE && (v->u.comp->facets & NANO_FACET_BIN)) cur = v->u.comp->bin;
+    uint32_t keep_flags;
+    int16_t keep_tag;
 
     if (cur && !cur->ops && cur->cap >= min_cap) return cur;
     {
@@ -473,56 +315,111 @@ nano_bin *nano_ensure_writable_bin(rxnano_vm *vm, nano_value *v, size_t min_cap)
         if (!nb) return NULL;
         if (new_cap > old_len) memset(nb->data + old_len, 0, new_cap - old_len);
     }
-    if (v->kind == NANO_KIND_NONE || v->kind == NANO_KIND_BIN) {
-        if (cur) nano_free_bin(vm, cur);
-        v->kind = NANO_KIND_BIN;
-        v->u.bin = nb;
-        return nb;
-    }
-    {
-        nano_composite *c = nano_promote_composite(vm, v);
-        if (!c) {
-            nano_free_bin(vm, nb);
-            return NULL;
-        }
-        if ((c->facets & NANO_FACET_BIN) && c->bin) nano_free_bin(vm, c->bin);
-        c->facets |= NANO_FACET_BIN;
-        c->bin = nb;
-        return nb;
-    }
+    keep_flags = v->status & (NANO_PRIV_HAS_REF | NANO_PRIV_TYPED | RXFLAG_PUBLIC_WRITABLE_MASK);
+    keep_tag = (v->status & NANO_PRIV_TYPED) ? v->meta_i16 : 0;
+    nano_val_reset_whole(vm, v);
+    v->status = keep_flags;
+    v->kind = NANO_KIND_BIN;
+    v->meta_i16 = keep_tag;
+    v->u.bin = nb;
+    return nb;
 }
 
 void nano_get_bin_view(const nano_value *v, const unsigned char **out_ptr, size_t *out_len) {
     static const unsigned char empty_b[1] = {0};
-    if (!v) {
-        *out_ptr = empty_b;
-        *out_len = 0u;
-        return;
-    }
-    if (v->kind == NANO_KIND_BIN && v->u.bin) {
+    if (v && v->kind == NANO_KIND_BIN && v->u.bin) {
         *out_ptr = v->u.bin->data;
         *out_len = (size_t)v->u.bin->byte_len;
-        return;
-    }
-    if (v->kind == NANO_KIND_COMPOSITE && (v->u.comp->facets & NANO_FACET_BIN) && v->u.comp->bin) {
-        *out_ptr = v->u.comp->bin->data;
-        *out_len = (size_t)v->u.comp->bin->byte_len;
         return;
     }
     *out_ptr = empty_b;
     *out_len = 0u;
 }
 
-/* --- Object / Array Chunked Attribute Storage --- */
+/* --- Interned Type Tags & Object / Array Chunked Attribute Storage --- */
+uint16_t nano_intern_type_tag(rxnano_vm *vm, uint16_t mod_idx,
+                              uint32_t type_id, const char *custom_type) {
+    uint16_t i;
+    if (!vm) return 0u;
+    for (i = 0u; i < vm->num_type_tags; i++) {
+        const nano_type_tag *t = &vm->type_tags[i];
+        if (t->graph_mod_idx == mod_idx && t->type_id == type_id) {
+            if (t->custom_type == custom_type) return (uint16_t)(i + 1u);
+            if (t->custom_type && custom_type && strcmp(t->custom_type, custom_type) == 0)
+                return (uint16_t)(i + 1u);
+        }
+    }
+    if (vm->num_type_tags >= UINT16_C(0xFFFE)) return 0u;
+    if (vm->num_type_tags == vm->cap_type_tags) {
+        uint16_t ncap = (uint16_t)(vm->cap_type_tags ? vm->cap_type_tags * 2u : 8u);
+        nano_type_tag *nt = (nano_type_tag *)nano_realloc(
+            vm, vm->type_tags,
+            (size_t)vm->cap_type_tags * sizeof(nano_type_tag),
+            (size_t)ncap * sizeof(nano_type_tag));
+        if (!nt) return 0u;
+        vm->type_tags = nt;
+        vm->cap_type_tags = ncap;
+    }
+    vm->type_tags[vm->num_type_tags].graph_mod_idx = mod_idx;
+    vm->type_tags[vm->num_type_tags].pad = 0u;
+    vm->type_tags[vm->num_type_tags].type_id = type_id;
+    vm->type_tags[vm->num_type_tags].custom_type = custom_type;
+    vm->num_type_tags++;
+    return vm->num_type_tags;
+}
+
+int nano_apply_type_tag(rxnano_vm *vm, nano_value *v, uint16_t tag_id) {
+    if (!vm || !v || tag_id == 0u || tag_id > vm->num_type_tags) return RXNANO_ERR_ARGS;
+    if (v->kind == NANO_KIND_DEC_INLINE) {
+        if (nano_dec_spill_inline_to_heap(vm, v) != RXNANO_OK) return RXNANO_ERR_NOMEM;
+    }
+    if (v->kind == NANO_KIND_OBJ && v->u.obj) {
+        const nano_type_tag *t = &vm->type_tags[tag_id - 1u];
+        v->u.obj->graph_mod_idx = t->graph_mod_idx;
+        v->u.obj->type_id = t->type_id;
+        v->u.obj->custom_type = t->custom_type;
+    }
+    v->status |= NANO_PRIV_TYPED;
+    v->meta_i16 = (int16_t)tag_id;
+    return RXNANO_OK;
+}
+
+int nano_get_val_type(const rxnano_vm *vm, const nano_value *v,
+                      uint16_t *out_mod_idx, uint32_t *out_type_id,
+                      const char **out_custom_type) {
+    if (out_mod_idx) *out_mod_idx = UINT16_MAX;
+    if (out_type_id) *out_type_id = UINT32_MAX;
+    if (out_custom_type) *out_custom_type = NULL;
+    if (!v) return 0;
+    if (v->kind == NANO_KIND_OBJ && v->u.obj &&
+        (v->u.obj->type_id != UINT32_MAX || v->u.obj->custom_type != NULL)) {
+        if (out_mod_idx) *out_mod_idx = v->u.obj->graph_mod_idx;
+        if (out_type_id) *out_type_id = v->u.obj->type_id;
+        if (out_custom_type) *out_custom_type = v->u.obj->custom_type;
+        return 1;
+    }
+    if (vm && (v->status & NANO_PRIV_TYPED)) {
+        uint16_t tid = (uint16_t)v->meta_i16;
+        if (tid > 0u && tid <= vm->num_type_tags) {
+            const nano_type_tag *t = &vm->type_tags[tid - 1u];
+            if (out_mod_idx) *out_mod_idx = t->graph_mod_idx;
+            if (out_type_id) *out_type_id = t->type_id;
+            if (out_custom_type) *out_custom_type = t->custom_type;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 nano_obj *nano_get_obj(const nano_value *v) {
     if (!v) return NULL;
-    if (v->kind == NANO_KIND_OBJ) return v->u.obj;
-    if (v->kind == NANO_KIND_COMPOSITE && (v->u.comp->facets & NANO_FACET_OBJ)) return v->u.comp->obj;
-    return NULL;
+    return (v->kind == NANO_KIND_OBJ) ? v->u.obj : NULL;
 }
 
 nano_obj *nano_ensure_obj(rxnano_vm *vm, nano_value *v) {
     nano_obj *o = nano_get_obj(v);
+    uint32_t keep_flags;
+    int16_t keep_tag;
     uint32_t i;
     if (o) return o;
 
@@ -530,34 +427,29 @@ nano_obj *nano_ensure_obj(rxnano_vm *vm, nano_value *v) {
     if (!o) return NULL;
     o->graph_mod_idx = UINT16_MAX;
     o->type_id = UINT32_MAX;
+    if (vm && (v->status & NANO_PRIV_TYPED)) {
+        uint16_t tid = (uint16_t)v->meta_i16;
+        if (tid > 0u && tid <= vm->num_type_tags) {
+            o->graph_mod_idx = vm->type_tags[tid - 1u].graph_mod_idx;
+            o->type_id = vm->type_tags[tid - 1u].type_id;
+            o->custom_type = vm->type_tags[tid - 1u].custom_type;
+        }
+    }
     o->max_attrs = NANO_OBJ_INLINE_ATTRS;
     o->attrs = o->inline_ptrs;
     for (i = 0u; i < NANO_OBJ_INLINE_ATTRS; i++) {
         o->inline_ptrs[i] = &o->inline_vals[i];
     }
 
-    if (v->kind == NANO_KIND_NONE) {
-        v->kind = NANO_KIND_OBJ;
-        v->u.obj = o;
-        return o;
-    }
-    if (v->kind == NANO_KIND_INT64) {
-        o->int_slot = v->u.i64;
-        v->kind = NANO_KIND_OBJ;
-        v->u.obj = o;
-        return o;
-    }
-    {
-        nano_composite *c = nano_promote_composite(vm, v);
-        if (!c) {
-            nano_free_obj(vm, o);
-            return NULL;
-        }
-        if (c->facets & NANO_FACET_INT) o->int_slot = c->i64;
-        c->facets |= NANO_FACET_OBJ;
-        c->obj = o;
-        return o;
-    }
+    keep_flags = v->status & (NANO_PRIV_HAS_REF | NANO_PRIV_TYPED |
+                              RXFLAG_VM_OBJECT_UNINITIALIZED | RXFLAG_PUBLIC_WRITABLE_MASK);
+    keep_tag = (v->status & NANO_PRIV_TYPED) ? v->meta_i16 : 0;
+    nano_val_reset_whole(vm, v);
+    v->status = keep_flags;
+    v->kind = NANO_KIND_OBJ;
+    v->meta_i16 = keep_tag;
+    v->u.obj = o;
+    return o;
 }
 
 static int nano_obj_reserve_attrs(rxnano_vm *vm, nano_obj *o, size_t needed) {
@@ -687,6 +579,8 @@ int nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
 
     if (!src || src->kind == NANO_KIND_NONE) {
         dst->status = dst_ref_flag | (src ? (src->status & ~NANO_PRIV_HAS_REF) : 0u);
+        dst->meta_i16 = src ? src->meta_i16 : 0;
+        if (dst->status & RXFLAG_HEAP_HANDLE) vm->heap_handles_used = 1u;
         return RXNANO_OK;
     }
 
@@ -697,6 +591,7 @@ int nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
         case NANO_KIND_CSTR:
             *dst = *src;
             dst->status = (src->status & ~NANO_PRIV_HAS_REF) | dst_ref_flag;
+            if (dst->status & RXFLAG_HEAP_HANDLE) vm->heap_handles_used = 1u;
             return RXNANO_OK;
 
         case NANO_KIND_STR:
@@ -707,7 +602,9 @@ int nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
                 nano_utf8_cursor *dcur = nano_str_utf8_tail(dst->u.str);
                 if (scur && dcur) *dcur = *scur;
             }
+            dst->meta_i16 = src->meta_i16;
             dst->status = (src->status & ~NANO_PRIV_HAS_REF) | dst_ref_flag;
+            if (dst->status & RXFLAG_HEAP_HANDLE) vm->heap_handles_used = 1u;
             return RXNANO_OK;
 
         case NANO_KIND_BIN: {
@@ -715,7 +612,7 @@ int nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
             if (sb->ops && sb->ops->copy) {
                 nano_val_reset_whole(vm, dst);
                 nano_rxpa_payload_copy(vm, sb->ops, dst, src);
-                if (dst->kind != NANO_KIND_BIN && dst->kind != NANO_KIND_COMPOSITE)
+                if (dst->kind != NANO_KIND_BIN)
                     return RXNANO_ERR_NOMEM;
             } else {
                 if (nano_set_bin(vm, dst, sb->data, sb->byte_len) != RXNANO_OK)
@@ -723,7 +620,9 @@ int nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
                 dst->u.bin->ops = sb->ops;
                 dst->u.bin->payload_flags = sb->payload_flags;
             }
+            dst->meta_i16 = src->meta_i16;
             dst->status = (src->status & ~NANO_PRIV_HAS_REF) | dst_ref_flag;
+            if (dst->status & RXFLAG_HEAP_HANDLE) vm->heap_handles_used = 1u;
             return RXNANO_OK;
         }
 
@@ -734,13 +633,16 @@ int nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
             if (!nd) return RXNANO_ERR_NOMEM;
             memcpy(nd, sd, dbytes);
             dst->kind = NANO_KIND_DEC_HEAP;
+            dst->meta_i16 = src->meta_i16;
             dst->u.dec = nd;
             dst->status = (src->status & ~NANO_PRIV_HAS_REF) | dst_ref_flag;
+            if (dst->status & RXFLAG_HEAP_HANDLE) vm->heap_handles_used = 1u;
             return RXNANO_OK;
         }
 
         case NANO_KIND_REF:
             dst->kind = NANO_KIND_REF;
+            dst->meta_i16 = src->meta_i16;
             dst->u.ref = src->u.ref;
             if (dst->u.ref) dst->u.ref->refcount++;
             dst->status = (src->status & ~NANO_PRIV_HAS_REF) | dst_ref_flag;
@@ -749,9 +651,9 @@ int nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
         case NANO_KIND_OBJ: {
             const nano_obj *so = src->u.obj;
             nano_obj *no = nano_ensure_obj(vm, dst);
+            uint32_t child_handle = 0u;
             uint32_t i;
             if (!no) return RXNANO_ERR_NOMEM;
-            no->int_slot = so->int_slot;
             no->graph_mod_idx = so->graph_mod_idx;
             no->type_id = so->type_id;
             no->custom_type = so->custom_type;
@@ -760,18 +662,23 @@ int nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
             for (i = 0u; i < so->num_attrs; i++) {
                 if (nano_val_copy(vm, no->attrs[i], so->attrs[i]) != RXNANO_OK)
                     return RXNANO_ERR_NOMEM;
+                child_handle |= (no->attrs[i]->status & RXFLAG_HEAP_HANDLE);
             }
-            dst->status = (src->status & ~NANO_PRIV_HAS_REF) | dst_ref_flag;
+            dst->meta_i16 = src->meta_i16;
+            dst->status = (src->status & ~NANO_PRIV_HAS_REF) | dst_ref_flag | child_handle;
+            if (dst->status & RXFLAG_HEAP_HANDLE) vm->heap_handles_used = 1u;
             return RXNANO_OK;
         }
 
         case NANO_KIND_STEM: {
             const nano_stem *ss = src->u.stem;
+            uint32_t child_handle = 0u;
             uint32_t i;
             if (nano_stem_init(vm, dst) != RXNANO_OK) return RXNANO_ERR_NOMEM;
             dst->u.stem->gen = ss->gen;
             if (nano_val_copy(vm, &dst->u.stem->def_val, &ss->def_val) != RXNANO_OK)
                 return RXNANO_ERR_NOMEM;
+            child_handle |= (dst->u.stem->def_val.status & RXFLAG_HEAP_HANDLE);
             for (i = 0u; i < ss->count; i++) {
                 if (ss->entries[i].gen == ss->gen && ss->entries[i].key) {
                     if (nano_stem_set(vm, dst,
@@ -779,81 +686,12 @@ int nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
                                       ss->entries[i].key->byte_len,
                                       NULL, 0u, 0, &ss->entries[i].val) != RXNANO_OK)
                         return RXNANO_ERR_NOMEM;
+                    child_handle |= (ss->entries[i].val.status & RXFLAG_HEAP_HANDLE);
                 }
             }
-            dst->status = (src->status & ~NANO_PRIV_HAS_REF) | dst_ref_flag;
-            return RXNANO_OK;
-        }
-
-        case NANO_KIND_COMPOSITE: {
-            const nano_composite *sc = src->u.comp;
-            nano_composite *nc = (nano_composite *)nano_zalloc(vm, sizeof(nano_composite));
-            if (!nc) return RXNANO_ERR_NOMEM;
-            nc->facets = sc->facets;
-            nc->i64 = sc->i64;
-            nc->f64 = sc->f64;
-            if (sc->facets & NANO_FACET_DEC) {
-                if (!sc->dec_is_heap) {
-                    nc->dec_is_heap = 0u;
-                    nc->dec_meta = sc->dec_meta;
-                    nc->dec_exp_i16 = sc->dec_exp_i16;
-                    nc->dec_u64 = sc->dec_u64;
-                } else if (sc->dec_heap) {
-                    size_t db = offsetof(nano_dec, limbs) + (size_t)sc->dec_heap->num_limbs * sizeof(uint16_t);
-                    nc->dec_heap = (nano_dec *)nano_alloc(vm, db);
-                    if (!nc->dec_heap) { nano_free_composite(vm, nc); return RXNANO_ERR_NOMEM; }
-                    memcpy(nc->dec_heap, sc->dec_heap, db);
-                    nc->dec_is_heap = 1u;
-                }
-            }
-            if (sc->facets & NANO_FACET_STR) {
-                if (sc->str_is_cstr) {
-                    nc->str_is_cstr = 1u;
-                    nc->cstr_ptr = sc->cstr_ptr;
-                    nc->cstr_len = sc->cstr_len;
-                } else if (sc->str) {
-                    nc->str = nano_alloc_str(vm, sc->str->data, sc->str->byte_len);
-                    if (!nc->str) { nano_free_composite(vm, nc); return RXNANO_ERR_NOMEM; }
-                    {
-                        const nano_utf8_cursor *scur = nano_str_utf8_tail_const(sc->str);
-                        nano_utf8_cursor *dcur = nano_str_utf8_tail(nc->str);
-                        if (scur && dcur) *dcur = *scur;
-                    }
-                }
-            }
-            if ((sc->facets & NANO_FACET_BIN) && sc->bin) {
-                nano_value tmp_b;
-                nano_value src_b;
-                nano_val_init(&tmp_b);
-                nano_val_init(&src_b);
-                src_b.kind = NANO_KIND_BIN;
-                src_b.u.bin = sc->bin;
-                if (nano_val_copy(vm, &tmp_b, &src_b) != RXNANO_OK) {
-                    nano_free_composite(vm, nc);
-                    return RXNANO_ERR_NOMEM;
-                }
-                nc->bin = tmp_b.u.bin;
-            }
-            if ((sc->facets & NANO_FACET_OBJ) && sc->obj) {
-                nano_value tmp_o;
-                nano_value src_o;
-                nano_val_init(&tmp_o);
-                nano_val_init(&src_o);
-                src_o.kind = NANO_KIND_OBJ;
-                src_o.u.obj = sc->obj;
-                if (nano_val_copy(vm, &tmp_o, &src_o) != RXNANO_OK) {
-                    nano_free_composite(vm, nc);
-                    return RXNANO_ERR_NOMEM;
-                }
-                nc->obj = tmp_o.u.obj;
-            }
-            if ((sc->facets & NANO_FACET_REF) && sc->ref) {
-                nc->ref = sc->ref;
-                nc->ref->refcount++;
-            }
-            dst->kind = NANO_KIND_COMPOSITE;
-            dst->u.comp = nc;
-            dst->status = (src->status & ~NANO_PRIV_HAS_REF) | dst_ref_flag;
+            dst->meta_i16 = src->meta_i16;
+            dst->status = (src->status & ~NANO_PRIV_HAS_REF) | dst_ref_flag | child_handle;
+            if (dst->status & RXFLAG_HEAP_HANDLE) vm->heap_handles_used = 1u;
             return RXNANO_OK;
         }
     }
@@ -876,9 +714,7 @@ void nano_val_move(rxnano_vm *vm, nano_value *dst, nano_value *src) {
 /* --- Two-Tier Aliasing: First-Class Escaping Reference Cells --- */
 nano_ref_cell *nano_get_ref(const nano_value *v) {
     if (!v) return NULL;
-    if (v->kind == NANO_KIND_REF) return v->u.ref;
-    if (v->kind == NANO_KIND_COMPOSITE && (v->u.comp->facets & NANO_FACET_REF)) return v->u.comp->ref;
-    return NULL;
+    return (v->kind == NANO_KIND_REF) ? v->u.ref : NULL;
 }
 
 static void nano_classify_ref_target(rxnano_vm *vm, nano_frame *frame,
@@ -1053,7 +889,7 @@ size_t nano_utf8_char_to_byte(const char *s, size_t byte_len, int is_ascii, size
 }
 
 /* Locate or populate a cursor slot for non-ASCII v:
- *   - Heap NANO_KIND_STR (or NANO_KIND_COMPOSITE heap str): uses its own aligned tail cursor.
+ *   - Heap NANO_KIND_STR: uses its own aligned tail cursor.
  *   - Read-only XIP / PROT_READ NANO_KIND_CSTR: uses vm->utf8_mru[4] ring. */
 static nano_utf8_cursor *nano_utf8_get_cursor(rxnano_vm *vm, const nano_value *v,
                                               const char *s, size_t byte_len,
@@ -1064,10 +900,6 @@ static nano_utf8_cursor *nano_utf8_get_cursor(rxnano_vm *vm, const nano_value *v
     if (!v) return NULL;
     if (v->kind == NANO_KIND_STR && v->u.str) {
         return nano_str_utf8_tail(v->u.str);
-    }
-    if (v->kind == NANO_KIND_COMPOSITE && v->u.comp &&
-        (v->u.comp->facets & NANO_FACET_STR) && !v->u.comp->str_is_cstr && v->u.comp->str) {
-        return nano_str_utf8_tail(v->u.comp->str);
     }
     if (!vm || byte_len > UINT32_C(0x7FFFFFF0)) return NULL;
     for (i = 0u; i < NANO_UTF8_MRU_SLOTS; i++) {

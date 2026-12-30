@@ -6,7 +6,7 @@ main() .locals=6
     attrgets r1,1,a1
     sigcatch outer,r2,"FAILURE"
     call1 r0,bridge(),r1
-    itos r0
+    itos r0, r0
     say r0
     ret 0
 outer:
@@ -64,7 +64,7 @@ deep:
 convert() .locals=2
     sigbr invalid,"CONVERSION_ERROR"
     load r1,"x"
-    stof r1
+    stof r1, r1
     ret 95
 invalid:
     ret 41

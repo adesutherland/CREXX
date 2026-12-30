@@ -7,6 +7,6 @@ main() .locals=2
     sigignore "OUT_OF_RANGE"
     load r1,1
     call1 r0,driver(),r1
-    itos r0
+    itos r0, r0
     say r0
     ret 0

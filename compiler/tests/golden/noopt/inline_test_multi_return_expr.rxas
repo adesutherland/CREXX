@@ -30,7 +30,7 @@ l8dostart:
    call1 r6,classify(),r0
    .traceevent "F" 4 "R" "I" "r" 6 5 5 0 "classify" ""
    iadd r6,r6,10
-   itos r6
+   itos r6,r6
    .traceevent "O" 4 "R" "S" "r" 6 5 5 0 "" ""
    say r6
 l8doinc:

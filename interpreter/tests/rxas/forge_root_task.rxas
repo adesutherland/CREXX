@@ -6,7 +6,7 @@
 
 main() .locals=1
     call r0,sibling()
-    itos r0
+    itos r0, r0
     say r0
     ret 0
 

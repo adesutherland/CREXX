@@ -119,12 +119,10 @@ main: procedure = .int
   call target.candidate(1,'integer')
   call target.candidate(3,'integer')
   call target.record('load','r1,1')
-  call target.record('icopy','r2,r1')
-  call target.record('itos','r2')
+  call target.record('itos','r2,r1')
   call target.record('say','r2')
   call target.record('load','r3,3')
-  call target.record('icopy','r4,r3')
-  call target.record('itos','r4')
+  call target.record('itos','r4,r3')
   call target.record('say','r4')
   call target.record('ret','0')
   result = target.finish()
@@ -427,9 +425,20 @@ splice ticks and `0` cleanup ticks). Modified callers splice all admitted sites
 in one pass and execute the four linear/bitset post-inline cleanup steps:
 
 1. Read-only scalar `attrlink -> attrget{i,f,s}` demotion, constant `brflags`
-   and integer-guard branch folding, bounded jump threading, forward CFG
-   reachability pruning and fallthrough `br` elision.
-2. Single-domain clobber-checked copy forwarding, `<copy/tcopy> rDst, rSrc; <1op-xtoy> rDst -> <2op-xtoy> rDst, rSrc` whole-register-killing conversion fusion, and backward elimination of dead `null` and other dead writes using component and flag liveness. Retained counted and fixed-argument calls can read the old result components.
+   and integer-guard branch folding, EBB 4-slot redundant pure 2-operand `XTOY`
+   forwarding (`<xtoy> rDst2, rSrc -> copy rDst2, rDst1`), bounded jump
+   threading, forward CFG reachability pruning, fallthrough `br` elision, and
+   `O(I + B + E)` natural-loop `ITOS_REG_REG` / `DTOS_REG_REG` LICM hoisting
+   (`opt_hoist_loop_xtoy`, hoisting loop-entry-dominating conversions when
+   `ctx_w == 0` and `rSrc` is loop-invariant via in-loop backedge retargeting
+   and rewriting duplicate in-loop `(op, rSrc)` conversions to `scopy`).
+2. Single-domain clobber-checked copy forwarding across `copy`, `icopy`,
+   `fcopy`, `scopy`, `dcopy` and `bcopy`, `<copy/tcopy> rDst, rSrc; <2op-xtoy> rDst, rDst -> <2op-xtoy> rDst, rSrc`
+   self-aliased conversion fusion over the 544-opcode union-only ISA (using
+   `llrxascatalog.find()` cached opcodes rather than hardcoded slot numbers),
+   and backward elimination of dead `null` and other dead writes using
+   component and flag liveness. Retained counted and fixed-argument calls can
+   read the old result components.
 3. Single-block local borrow-ref elision (`refmake + reflink + unlink + refexpire -> link + unlink`).
 4. Loop-cluster-extended `O(|F'| + R_temp)` 22-class single-domain bucket linear-scan local register compaction (keeping `.int`, `.float`, `.string`, `.decimal`, `.binary`, and `.object` registers strictly isolated by domain, leaving reference holders and multi-facet/polymorphic residuals non-recycled, and bounding `.locals` by per-domain live demand).
 

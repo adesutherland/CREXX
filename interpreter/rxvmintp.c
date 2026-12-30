@@ -7271,8 +7271,6 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         case OP_SCONCAT_REG_REG_STRING: rxvm_handler_SCONCAT_REG_REG_STRING(&hs); break;
         case OP_SCONCAT_REG_REG_REG: rxvm_handler_SCONCAT_REG_REG_REG(&hs); break;
         case OP_SCONCAT_REG_STRING_REG: rxvm_handler_SCONCAT_REG_STRING_REG(&hs); break;
-        case OP_BTOS_REG: rxvm_handler_BTOS_REG(&hs); break;
-        case OP_STOB_REG: rxvm_handler_STOB_REG(&hs); break;
         case OP_BTOS_REG_REG: rxvm_handler_BTOS_REG_REG(&hs); break;
         case OP_ITOS_REG_REG: rxvm_handler_ITOS_REG_REG(&hs); break;
         case OP_FTOS_REG_REG: rxvm_handler_FTOS_REG_REG(&hs); break;
@@ -7289,8 +7287,6 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         case OP_BUPDATE_REG_REG_REG: rxvm_handler_BUPDATE_REG_REG_REG(&hs); break;
         case OP_BMOVE_REG_REG_REG: rxvm_handler_BMOVE_REG_REG_REG(&hs); break;
         case OP_BMEMMOVE_REG_REG_REG: rxvm_handler_BMEMMOVE_REG_REG_REG(&hs); break;
-        case OP_BINTOS_REG: rxvm_handler_BINTOS_REG(&hs); break;
-        case OP_STOBIN_REG: rxvm_handler_STOBIN_REG(&hs); break;
         case OP_BCHECKRANGE_REG_REG_REG: rxvm_handler_BCHECKRANGE_REG_REG_REG(&hs); break;
         case OP_BINEQ_REG_REG_REG: rxvm_handler_BINEQ_REG_REG_REG(&hs); break;
         case OP_BINNE_REG_REG_REG: rxvm_handler_BINNE_REG_REG_REG(&hs); break;

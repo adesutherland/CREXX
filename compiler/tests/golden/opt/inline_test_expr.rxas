@@ -39,7 +39,7 @@ l46bexprend:
    .traceevent "O" 4 "R" "I" "r" 1 8 8 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 1 8 8 0 "result" ""
    .srcstep 9 9 17 "inline_test_expr.crexx" 7 5 26 "    say \"Computed\" result"
-   itos r1
+   itos r1,r1
    .traceevent "V" 6 "R" "S" "r" 1 9 9 0 "result" ""
    sconcat r5,"Computed",r1
    .traceevent "O" 4 "R" "S" "r" 5 9 9 0 "" ""

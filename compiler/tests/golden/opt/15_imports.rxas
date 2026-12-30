@@ -14,7 +14,7 @@ main() .locals=2
    .traceevent "L" 4 "R" "I" "r" 0 3 3 0 "" ""
    icopy r1,r0
 l39bexprend:
-   itos r1
+   itos r1,r1
    say r1
    .srcstep 4 4 1 "15_imports.crexx" 6 15 15 "say myfunc(10)"
    ret

@@ -1,4 +1,5 @@
 options levelb
+import _rxsysb
 namespace rxvml_spans expose command function identity interrupt clocks forcedsignal
 
 command: procedure = ._rxsysb..addressresponse

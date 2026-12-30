@@ -28,7 +28,7 @@ main() .locals=9
    .traceevent "V" 6 "R" "I" "r" 1 4 4 0 "second" ""
    .traceevent "V" 6 "R" "I" "r" 2 4 4 0 "third" ""
    call3 r7,countTail(),r0,r1,r2
-   itos r7
+   itos r7,r7
    .traceevent "F" 4 "R" "S" "r" 7 4 4 0 "counttail" ""
    say r7
    .srcstep 5 5 17 "inline_test_ref_vararg_runtime.crexx" 9 3 40 "  say readTail(2, first, second, third)"
@@ -38,7 +38,7 @@ main() .locals=9
    .traceevent "V" 6 "R" "I" "r" 1 5 5 0 "second" ""
    .traceevent "V" 6 "R" "I" "r" 2 5 5 0 "third" ""
    call4 r8,readTail(),r4,r0,r1,r2
-   itos r8
+   itos r8,r8
    .traceevent "F" 4 "R" "S" "r" 8 5 5 0 "readtail" ""
    say r8
    .srcstep 6 6 17 "inline_test_ref_vararg_runtime.crexx" 10 3 39 "  say hasTail(2, first, second, third)"
@@ -48,7 +48,7 @@ main() .locals=9
    .traceevent "V" 6 "R" "I" "r" 1 6 6 0 "second" ""
    .traceevent "V" 6 "R" "I" "r" 2 6 6 0 "third" ""
    call4 r3,hasTail(),r5,r0,r1,r2
-   itos r3
+   itos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 6 6 0 "hastail" ""
    say r3
    .srcstep 7 7 17 "inline_test_ref_vararg_runtime.crexx" 11 3 39 "  say hasTail(5, first, second, third)"
@@ -58,7 +58,7 @@ main() .locals=9
    .traceevent "V" 6 "R" "I" "r" 1 7 7 0 "second" ""
    .traceevent "V" 6 "R" "I" "r" 2 7 7 0 "third" ""
    call4 r3,hasTail(),r5,r0,r1,r2
-   itos r3
+   itos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 7 7 0 "hastail" ""
    say r3
    .srcstep 8 8 17 "inline_test_ref_vararg_runtime.crexx" 12 3 50 "  say mutateTailIndirect(2, first, second, third)"
@@ -68,19 +68,19 @@ main() .locals=9
    .traceevent "V" 6 "R" "I" "r" 1 8 8 0 "second" ""
    .traceevent "V" 6 "R" "I" "r" 2 8 8 0 "third" ""
    call4 r3,mutateTailIndirect(),r5,r0,r1,r2
-   itos r3
+   itos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 8 8 0 "mutatetailindirect" ""
    say r3
    .srcstep 9 9 17 "inline_test_ref_vararg_runtime.crexx" 13 3 12 "  say first"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "first" ""
    say r0
    .srcstep 10 10 17 "inline_test_ref_vararg_runtime.crexx" 14 3 13 "  say second"
-   itos r1
+   itos r1,r1
    .traceevent "V" 6 "R" "S" "r" 1 10 10 0 "second" ""
    say r1
    .srcstep 11 11 17 "inline_test_ref_vararg_runtime.crexx" 15 3 12 "  say third"
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 11 11 0 "third" ""
    say r2
    .srcstep 12 12 17 "inline_test_ref_vararg_runtime.crexx" 16 3 11 "  return 0"
@@ -127,7 +127,7 @@ hasTail() .locals=2
    icopy r1,a0
    isub r1,r1,1
    ilte r1,a1,r1
-   btoi r1
+   btoi r1,r1
    ret r1
    .meta "inline_test_ref_vararg_runtime.hastail.which"
 

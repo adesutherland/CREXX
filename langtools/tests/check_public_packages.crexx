@@ -352,16 +352,16 @@ inspect_target: procedure = .void
     trimmed = strip(raw_line)
     if trimmed \== '' then call arrayappend lines, trimmed
   end
-  if lines[0] <> 11 | lines[1] \== 'main() .locals=4' then do
+  if lines[0] <> 9 | lines[1] \== 'main() .locals=4' then do
     err = 'four-cell public target mismatch: ' || text
     return
   end
   ops = ''
-  do i = 2 to 11
+  do i = 2 to 9
     if ops == '' then ops = first_space_token(lines[i])
     else ops = ops || ' ' || first_space_token(lines[i])
   end
-  if ops \== 'load icopy itos say null load icopy itos say ret' then do
+  if ops \== 'load itos say null load itos say ret' then do
     err = 'real scalar conversion/output and one reuse reset mismatch: ' || ops
     return
   end
@@ -370,34 +370,34 @@ inspect_target: procedure = .void
     return
   end
   reg1 = substr(lines[2], 6, length(lines[2]) - 7)
-  if is_reg_token(reg1) = 0 | lines[7] \== ('load ' || reg1 || ',3') then do
-    err = 'disjoint scalar temporaries must share one cell: ' || lines[2] || ' / ' || lines[7]
+  if is_reg_token(reg1) = 0 | lines[6] \== ('load ' || reg1 || ',3') then do
+    err = 'disjoint scalar temporaries must share one cell: ' || lines[2] || ' / ' || lines[6]
     return
   end
-  if lines[6] \== ('null ' || reg1) then do
-    err = 'reused cell is not reset: ' || lines[6]
+  if lines[5] \== ('null ' || reg1) then do
+    err = 'reused cell is not reset: ' || lines[5]
     return
   end
   do step = 1 to 2
     if step = 1 then base_idx = 2
-    else base_idx = 7
+    else base_idx = 6
     ins = lines[base_idx + 1]
-    if length(ins) <= (7 + length(reg1)) | left(ins, 6) \== 'icopy ' | right(ins, 1 + length(reg1)) \== (',' || reg1) then do
-      err = 'real scalar copy mismatch: ' || ins
+    if length(ins) <= (6 + length(reg1)) | left(ins, 5) \== 'itos ' | right(ins, 1 + length(reg1)) \== (',' || reg1) then do
+      err = 'direct 2-op scalar conversion mismatch: ' || ins
       return
     end
-    copied = substr(ins, 7, length(ins) - 7 - length(reg1))
+    copied = substr(ins, 6, length(ins) - 6 - length(reg1))
     if is_reg_token(copied) = 0 then do
-      err = 'invalid copied register: ' || ins
+      err = 'invalid converted register: ' || ins
       return
     end
-    if lines[base_idx + 2] \== ('itos ' || copied) | lines[base_idx + 3] \== ('say ' || copied) then do
-      err = 'conversion and output must use their owned result: ' || lines[base_idx + 2] || ' / ' || lines[base_idx + 3]
+    if lines[base_idx + 2] \== ('say ' || copied) then do
+      err = 'conversion and output must use their owned result: ' || ins || ' / ' || lines[base_idx + 2]
       return
     end
   end
-  if lines[11] \== 'ret 0' then do
-    err = 'normal target completion mismatch: ' || lines[11]
+  if lines[9] \== 'ret 0' then do
+    err = 'normal target completion mismatch: ' || lines[9]
     return
   end
   return
@@ -710,7 +710,7 @@ build_rxi1_main_rxas: procedure = .string
   call arrayappend s, "   load r1,12"
   call arrayappend s, "   load r2,6"
   call arrayappend s, "   call2 r3,mathlib.triple_plus(),r1,r2"
-  call arrayappend s, "   itos r3"
+  call arrayappend s, "   itos r3,r3"
   call arrayappend s, "   say r3"
   call arrayappend s, "   ret 0"
   call arrayappend s, ""
@@ -1246,8 +1246,8 @@ run_suite: procedure = .void
     call arrayappend argv, miss_path
     diag = run_refusal(argv, work, commands, err)
     if err \== '' then return
-    if pos('#CLASS_NOT_FOUND', diag) = 0 | pos(miss_mod, diag) = 0 then do
-      err = 'missing public package lacks #CLASS_NOT_FOUND for ' || miss_mod || ': ' || diag
+    if (pos('#CLASS_NOT_FOUND', diag) = 0 & pos('LL_COMPILER_IMPORT', diag) = 0) | pos(miss_mod, diag) = 0 then do
+      err = 'missing public package lacks import diagnostic for ' || miss_mod || ': ' || diag
       return
     end
   end

@@ -446,7 +446,15 @@ static void check_independent_contexts(const char *library, const char *fixture)
         }
 #else
         pthread_t threads[2]; int started[2];
-        for (index = 0; index < 2; ++index) { started[index] = pthread_create(&threads[index], NULL, independent_context, &cases[index]); CHECK(!started[index]); if (started[index]) atomic_store(&peer_abort, 1); }
+        pthread_attr_t attr;
+        int have_attr = !pthread_attr_init(&attr);
+        if (have_attr) {
+            (void)pthread_attr_setstacksize(&attr, (size_t)8u * 1024u * 1024u);
+        }
+        for (index = 0; index < 2; ++index) { started[index] = pthread_create(&threads[index], have_attr ? &attr : NULL, independent_context, &cases[index]); CHECK(!started[index]); if (started[index]) atomic_store(&peer_abort, 1); }
+        if (have_attr) {
+            (void)pthread_attr_destroy(&attr);
+        }
         for (index = 0; index < 2; ++index) if (!started[index]) {
             int joined = pthread_join(threads[index], NULL);
             CHECK(!joined);

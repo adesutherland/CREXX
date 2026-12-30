@@ -42,7 +42,7 @@ l7doinc:
    br l7dostart
 l7doend:
    .srcstep 8 8 17 "sumLoop1000.crexx" 8 1 49 "say \"the sum of the numbers 1 to 100000 is:\" sum"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "sum" ""
    sconcat r3,"the sum of the numbers 1 to 100000 is:",r0
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""

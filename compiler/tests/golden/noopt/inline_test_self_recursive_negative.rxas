@@ -14,7 +14,7 @@ main() .locals=3
    load r1,3
    .traceevent "L" 4 "R" "I" "r" 1 2 2 0 "" ""
    call1 r2,recurse(),r1
-   itos r2
+   itos r2,r2
    .traceevent "F" 4 "R" "S" "r" 2 2 2 0 "recurse" ""
    say r2
    .srcstep 3 3 17 "inline_test_self_recursive_negative.crexx" 6 3 54 "  say \"Self recursive inline negative test finished.\""

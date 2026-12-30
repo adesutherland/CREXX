@@ -26,25 +26,25 @@ stable() .locals=1
 typed() .locals=3
     load r1,0x4142
     blen r0,r1
-    itos r0
+    itos r0,r0
     say r0
     load r2,0
     bgetu8 r0,r1,r2
-    itos r0
+    itos r0,r0
     say r0
     load r2,1
     bgetu8 r0,r1,r2
-    itos r0
+    itos r0,r0
     say r0
     say "payload"
     load r0,17
-    itos r0
+    itos r0,r0
     say r0
     load r0,2.5
-    ftos r0
+    ftos r0,r0
     say r0
     load r0,19d
-    dtos r0
+    dtos r0,r0
     say r0
     ret
 

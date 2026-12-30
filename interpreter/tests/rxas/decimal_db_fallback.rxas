@@ -15,7 +15,7 @@ db_loop:
     dadd r2, r2, 1.5d
     dsub r2, r2, 0.25d
     load r4, 3
-    itod r4
+    itod r4, r4
     dadd r2, r2, r4
     dsub r2, r2, 3d
     dlt r5, r2, 1000d
@@ -25,6 +25,6 @@ db_loop:
 db_bad:
     ret "DB_BAD"
 db_done:
-    dtos r2
+    dtos r2, r2
     concat r0, "DB_OK|", r2
     ret r0

@@ -25,7 +25,7 @@ l9dostart:
    .srcstep 5 5 17 "select_dispatch_fallback.crexx" 7 5 26 "    say duplicate_case(i)"
    .traceevent "V" 6 "R" "I" "r" 1 5 5 0 "i" ""
    call1 r5,duplicate_case(),r1
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 5 5 0 "duplicate_case" ""
    say r5
    .srcstep 6 6 17 "select_dispatch_fallback.crexx" 8 5 32 "    say dynamic_case(i, i + 10)"
@@ -34,7 +34,7 @@ l9dostart:
    iadd r5,r1,10
    .traceevent "O" 4 "R" "I" "r" 5 6 6 0 "" ""
    call2 r6,dynamic_case(),r1,r5
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 6 6 0 "dynamic_case" ""
    say r6
 l9doinc:

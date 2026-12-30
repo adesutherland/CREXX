@@ -38,9 +38,9 @@ if(MODE STREQUAL "compiler")
         run_tool("${frontend}.rxas" "${RXC}" -x --no-exe-import --no-autoload
             ${flags} -o "${frontend}" "${source}/binary_offset.crexx")
         file(READ "${WORK}/${frontend}.rxas" emitted)
-        if((frontend STREQUAL "plain" AND NOT emitted MATCHES "\n[ \t]+stobin ") OR
-           (frontend STREQUAL "default" AND NOT emitted MATCHES "\n[ \t]+load r[0-9]+,0x070809000[aA]000000"))
-            message(FATAL_ERROR "Missing ${frontend} binary conversion in ${emitted}")
+        if((frontend STREQUAL "plain" AND NOT emitted MATCHES "\n[ \t]*(stobin|bcopy) ") OR
+           (frontend STREQUAL "default" AND (NOT emitted MATCHES "\n[ \t]*load r[0-9]+,0x070809000[aA]000000" OR emitted MATCHES "\n[ \t]*(stobin|bcopy) ")))
+            message(FATAL_ERROR "Missing ${frontend} binary optimization difference in ${emitted}")
         endif()
         run_tool("${frontend}.rxbin" "${RXAS}" -O0 -o "${frontend}" "${frontend}.rxas")
         execute_image("${frontend}.rxbin" "24\n" 0 "")

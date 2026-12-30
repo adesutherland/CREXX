@@ -11,7 +11,7 @@ main()  .locals=8
 loop:
    blt  endloop,r2,r3
    dec  r2
-   itos r2
+   itos r2,r2
    say  r2
    br   loop
 endloop:

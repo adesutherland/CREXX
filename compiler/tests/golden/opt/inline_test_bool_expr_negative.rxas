@@ -31,14 +31,14 @@ l8dostart:
    .srcstep 6 6 17 "inline_test_bool_expr_negative.crexx" 14 3 17 "  return val = 2"
    .traceevent "V" 6 "R" "I" "r" 0 10 10 0 "val" ""
    ieq r3,r0,2
-   btoi r3
+   btoi r3,r3
    .traceevent "O" 4 "R" "I" "r" 3 10 10 0 "" ""
    icopy r4,r3
 l49bexprend:
    brf l27iffalse,r4
    .srcstep 11 11 17 "inline_test_bool_expr_negative.crexx" 6 17 18 "    if isTwo(i) | 0 then say \"truthy\" i"
    .srcstep 8 8 17 "inline_test_bool_expr_negative.crexx" 6 26 40 "    if isTwo(i) | 0 then say \"truthy\" i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "i" ""
    sconcat r5,"truthy",r0
    .traceevent "O" 4 "R" "S" "r" 5 8 8 0 "" ""
@@ -47,7 +47,7 @@ l49bexprend:
    .srcstep 12 12 17 "inline_test_bool_expr_negative.crexx" 7 5 9 "    else say \"falsey\" i"
 l27iffalse:
    .srcstep 9 9 17 "inline_test_bool_expr_negative.crexx" 7 10 24 "    else say \"falsey\" i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "i" ""
    sconcat r6,"falsey",r0
    .traceevent "O" 4 "R" "S" "r" 6 9 9 0 "" ""

@@ -13,7 +13,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 1 1 1 0 "" ""
    setflags r1,768
    call1 r2,c_padded(),r1
-   itos r2
+   itos r2,r2
    .traceevent "F" 4 "R" "S" "r" 2 1 1 0 "c_padded" ""
    say r2
    .srcstep 2 2 17 "select_dispatch_strings.crexx" 6 3 25 "  say c_numeric(\"02.00\")"
@@ -21,7 +21,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 2 2 0 "" ""
    setflags r2,768
    call1 r0,c_numeric(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 2 2 0 "c_numeric" ""
    say r0
    .srcstep 3 3 17 "select_dispatch_strings.crexx" 7 3 22 "  say c_mixed(\"03.0\")"
@@ -29,7 +29,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 3 3 0 "" ""
    setflags r2,768
    call1 r0,c_mixed(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 3 3 0 "c_mixed" ""
    say r0
    .srcstep 4 4 17 "select_dispatch_strings.crexx" 8 3 24 "  say c_mixed(\"green \")"
@@ -37,7 +37,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 4 4 0 "" ""
    setflags r2,768
    call1 r0,c_mixed(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 4 4 0 "c_mixed" ""
    say r0
    .srcstep 5 5 17 "select_dispatch_strings.crexx" 9 3 28 "  say strict_string(\"beta\")"
@@ -45,7 +45,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 5 5 0 "" ""
    setflags r2,768
    call1 r0,strict_string(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 5 5 0 "strict_string" ""
    say r0
    .srcstep 6 6 17 "select_dispatch_strings.crexx" 10 3 29 "  say strict_string(\"beta \")"
@@ -53,7 +53,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 6 6 0 "" ""
    setflags r2,768
    call1 r0,strict_string(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 6 6 0 "strict_string" ""
    say r0
    .srcstep 7 7 17 "select_dispatch_strings.crexx" 11 3 32 "  say padded_string(\"gamma   \")"
@@ -61,7 +61,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 7 7 0 "" ""
    setflags r2,768
    call1 r0,padded_string(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 7 7 0 "padded_string" ""
    say r0
    .srcstep 8 8 17 "select_dispatch_strings.crexx" 12 3 32 "  say numeric_string(\"003.000\")"
@@ -69,7 +69,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 8 8 0 "" ""
    setflags r2,768
    call1 r0,numeric_string(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 8 8 0 "numeric_string" ""
    say r0
    .srcstep 9 9 17 "select_dispatch_strings.crexx" 13 3 28 "  say numeric_string(\"nan\")"
@@ -77,7 +77,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 9 9 0 "" ""
    setflags r2,768
    call1 r0,numeric_string(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 9 9 0 "numeric_string" ""
    say r0
    .srcstep 10 10 17 "select_dispatch_strings.crexx" 14 3 27 "  say mixed_string(\"02.0\")"
@@ -85,7 +85,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 10 10 0 "" ""
    setflags r2,768
    call1 r0,mixed_string(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 10 10 0 "mixed_string" ""
    say r0
    .srcstep 11 11 17 "select_dispatch_strings.crexx" 15 3 30 "  say mixed_string(\"blue   \")"
@@ -93,7 +93,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 11 11 0 "" ""
    setflags r2,768
    call1 r0,mixed_string(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 11 11 0 "mixed_string" ""
    say r0
    .srcstep 12 12 17 "select_dispatch_strings.crexx" 16 3 32 "  say duplicate_padded(\"same \")"
@@ -101,7 +101,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 12 12 0 "" ""
    setflags r2,768
    call1 r0,duplicate_padded(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 12 12 0 "duplicate_padded" ""
    say r0
    .srcstep 13 13 17 "select_dispatch_strings.crexx" 17 3 32 "  say duplicate_numeric(\"01.0\")"
@@ -109,7 +109,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 2 13 13 0 "" ""
    setflags r2,768
    call1 r0,duplicate_numeric(),r2
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 13 13 0 "duplicate_numeric" ""
    say r0
    .srcstep 14 14 17 "select_dispatch_strings.crexx" 18 3 38 "  say binary_select(\"fe\"x as .binary)"
@@ -118,7 +118,7 @@ main() .locals=4
    bcopy r2,r0
    setflags r2,768
    call1 r3,binary_select(),r2
-   itos r3
+   itos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 14 14 0 "binary_select" ""
    say r3
    .srcstep 15 15 17 "select_dispatch_strings.crexx" 19 3 37 "  say binary_short(\"fe\"x as .binary)"
@@ -127,7 +127,7 @@ main() .locals=4
    bcopy r3,r1
    setflags r3,768
    call1 r0,binary_short(),r3
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 15 15 0 "binary_short" ""
    say r0
    .srcstep 16 16 17 "select_dispatch_strings.crexx" 20 3 37 "  say binary_short(\"fd\"x as .binary)"
@@ -136,7 +136,7 @@ main() .locals=4
    bcopy r3,r1
    setflags r3,768
    call1 r0,binary_short(),r3
-   itos r0
+   itos r0,r0
    .traceevent "F" 4 "R" "S" "r" 0 16 16 0 "binary_short" ""
    say r0
    .srcstep 17 17 17 "select_dispatch_strings.crexx" 21 3 19 "  say nan_key(\"2\")"
@@ -144,7 +144,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 3 17 17 0 "" ""
    setflags r3,768
    call1 r1,nan_key(),r3
-   itos r1
+   itos r1,r1
    .traceevent "F" 4 "R" "S" "r" 1 17 17 0 "nan_key" ""
    say r1
    .srcstep 18 18 17 "select_dispatch_strings.crexx" 22 3 28 "  say padded_two(\"second \")"
@@ -152,7 +152,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 3 18 18 0 "" ""
    setflags r3,768
    call1 r1,padded_two(),r3
-   itos r1
+   itos r1,r1
    .traceevent "F" 4 "R" "S" "r" 1 18 18 0 "padded_two" ""
    say r1
    .srcstep 19 19 17 "select_dispatch_strings.crexx" 23 3 26 "  say numeric_two(\"02.0\")"
@@ -160,7 +160,7 @@ main() .locals=4
    .traceevent "L" 4 "R" "S" "r" 3 19 19 0 "" ""
    setflags r3,768
    call1 r1,numeric_two(),r3
-   itos r1
+   itos r1,r1
    .traceevent "F" 4 "R" "S" "r" 1 19 19 0 "numeric_two" ""
    say r1
    .srcstep 20 20 17 "select_dispatch_strings.crexx" 24 3 11 "  return 0"
@@ -782,7 +782,7 @@ l446iffalse:
    load r5,"\0"
    .traceevent "L" 4 "R" "S" "r" 5 179 179 0 "" ""
    scopy r6,r5
-   stobin r6
+   stobin r6,r6
    binne r6,a1,r6
    .traceevent "O" 4 "R" "B" "r" 6 179 179 0 "" ""
    brf l445iffalse,r6

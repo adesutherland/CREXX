@@ -3,7 +3,7 @@
 .globals=0
 main() .locals=1
     call r0,hot()
-    itos r0
+    itos r0, r0
     say r0
     call caller()
     ret 0

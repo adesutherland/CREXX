@@ -17,7 +17,7 @@ main() .locals=6
     sayx "Test 1 (load)"
     inc r2
     load r3,1.23456e3d
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"1234.56"
     brt test1end,r0
     inc r1
@@ -30,8 +30,8 @@ test1end:
     sayx "Test 2 (stod and dtos)"
     inc r2
     load r3,"1e3"
-    stod r3
-    dtos r3
+    stod r3, r3
+    dtos r3, r3
     seq r0,r3,"1000"
     brt test2end,r0
     inc r1
@@ -46,7 +46,7 @@ test2end:
     inc r2
     load r3,"not-a-number"
     sigbr test2_1caught, "CONVERSION_ERROR"
-    stod r3
+    stod r3, r3
     inc r1
     sayx " - failed "
 test2_1caught:
@@ -57,8 +57,8 @@ test2_1caught:
     sayx "Test 3 (itod)"
     inc r2
     load r3,1001
-    itod r3
-    dtos r3
+    itod r3, r3
+    dtos r3, r3
     seq r0,r3,"1001"
     brt test3end,r0
     inc r1
@@ -71,8 +71,8 @@ test3end:
     sayx "Test 4 (ftod)"
     inc r2
     load r3,1001.1
-    ftod r3
-    dtos r3
+    ftod r3, r3
+    dtos r3, r3
     seq r0,r3,"1001.1"
     brt test4end,r0
     inc r1
@@ -84,8 +84,8 @@ test4end:
     sayx "Test 5 (dtoi)"
     inc r2
     load r3,1234d
-    dtoi r3
-    itos r3
+    dtoi r3, r3
+    itos r3, r3
     seq r0,r3,"1234"
     brt test5end,r0
     inc r1
@@ -98,7 +98,7 @@ test5end:
     inc r2
     load r3,12.34d
     sigbr test5_1end, "CONVERSION_ERROR" /* Set signal to branch */
-    dtoi r3 /* This should cause a signal */
+    dtoi r3, r3 /* This should cause a signal */
     inc r1
     sayx " - failed "
 test5_1end:
@@ -109,8 +109,8 @@ test5_1end:
     sayx "Test 6 (dtof)"
     inc r2
     load r3,1.23456e3d
-    dtof r3
-    ftos r3
+    dtof r3, r3
+    ftos r3, r3
     seq r0,r3,"1234.56"
     brt test6end,r0
     inc r1
@@ -125,7 +125,7 @@ test6end:
     load r3,1.23456e3d
     load r4,5.4321e3d
     dadd r5,r3,r4
-    dtos r5
+    dtos r5, r5
     seq r0,r5,"6666.66"
     brt test7end,r0
     inc r1
@@ -139,7 +139,7 @@ test7end:
     inc r2
     load r3,1.23456e3d
     dadd r4,r3,1e3
-    dtos r4
+    dtos r4, r4
     seq r0,r4,"2234.56"
     brt test8end,r0
     inc r1
@@ -154,7 +154,7 @@ test8end:
     load r3,1.23456e3d
     load r4,5.4321e3d
     dsub r5,r3,r4
-    dtos r5
+    dtos r5, r5
     seq r0,r5,"-4197.54"
     brt test9end,r0
     inc r1
@@ -168,7 +168,7 @@ test9end:
     inc r2
     load r3,1.23456e3d
     dsub r4,r3,1e3
-    dtos r4
+    dtos r4, r4
     seq r0,r4,"234.56"
     brt test10end,r0
     inc r1
@@ -182,7 +182,7 @@ test10end:
     inc r2
     load r3,1.23456e3d
     dsub r4,1e3,r3
-    dtos r4
+    dtos r4, r4
     seq r0,r4,"-234.56"
     brt test11end,r0
     inc r1
@@ -197,7 +197,7 @@ test11end:
     load r3,1.23456e3d
     load r4,5.4321e3d
     dmult r5,r3,r4
-    dtos r5
+    dtos r5, r5
     seq r0,r5,"6706253.376"
     brt test12end,r0
     inc r1
@@ -211,7 +211,7 @@ test12end:
     inc r2
     load r3,1.23456e3d
     dmult r4,r3,2d
-    dtos r4
+    dtos r4, r4
     seq r0,r4,"2469.12"
     brt test13end,r0
     inc r1
@@ -226,7 +226,7 @@ test13end:
     load r3,1.234567e3d
     load r4,2d
     ddiv r5,r3,r4
-    dtos r5
+    dtos r5, r5
     seq r0,r5,"617.2835"
     brt test14end,r0
     inc r1
@@ -240,7 +240,7 @@ test14end:
     inc r2
     load r3,1.23456e3d
     ddiv r4,r3,2d
-    dtos r4
+    dtos r4, r4
     seq r0,r4,"617.28"
     brt test15end,r0
     inc r1
@@ -254,7 +254,7 @@ test15end:
     inc r2
     load r3,3d
     ddiv r4,9d,r3
-    dtos r4
+    dtos r4, r4
     seq r0,r4,"3"
     brt test16end,r0
     inc r1
@@ -284,7 +284,7 @@ test16_1end:
     brt test17end,r5
     inc r1
     sayx " - failed "
-    itos r5
+    itos r5, r5
     say r5
 test17end:
 
@@ -298,7 +298,7 @@ test17end:
     brt test18end,r5
     inc r1
     sayx " - failed "
-    itos r5
+    itos r5, r5
     say r5
 test18end:
 
@@ -312,7 +312,7 @@ test18end:
     brt test19end,r5
     inc r1
     sayx " - failed "
-    itos r5
+    itos r5, r5
     say r5
 test19end:
 
@@ -326,7 +326,7 @@ test19end:
     brt test20end,r5
     inc r1
     sayx " - failed "
-    itos r5
+    itos r5, r5
     say r5
 test20end:
 
@@ -340,7 +340,7 @@ test20end:
     brt test21end,r5
     inc r1
     sayx " - failed "
-    itos r5
+    itos r5, r5
     say r5
 test21end:
 
@@ -354,7 +354,7 @@ test21end:
     brt test22end,r5
     inc r1
     sayx " - failed "
-    itos r5
+    itos r5, r5
     say r5
 test22end:
 
@@ -368,7 +368,7 @@ test22end:
     brt test23end,r5
     inc r1
     sayx " - failed "
-    itos r5
+    itos r5, r5
     say r5
 test23end:
 
@@ -382,7 +382,7 @@ test23end:
     brt test24end,r5
     inc r1
     sayx " - failed "
-    itos r5
+    itos r5, r5
     say r5
 test24end:
 
@@ -395,7 +395,7 @@ test24end:
     brt test25end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test25end:
 
@@ -480,7 +480,7 @@ test31_end:
     brt test32end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test32end:
 
@@ -493,7 +493,7 @@ test32end:
     brf test33end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test33end:
 
@@ -506,7 +506,7 @@ test33end:
     brt test34end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test34end:
 
@@ -519,7 +519,7 @@ test34end:
     brf test35end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test35end:
 
@@ -532,7 +532,7 @@ test35end:
     brt test36end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test36end:
 
@@ -545,7 +545,7 @@ test36end:
     brf test37end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test37end:
 
@@ -558,7 +558,7 @@ test37end:
     brt test38end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test38end:
 
@@ -571,7 +571,7 @@ test38end:
     brf test39end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test39end:
 
@@ -584,7 +584,7 @@ test39end:
     brt test40end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test40end:
 
@@ -597,7 +597,7 @@ test40end:
     brf test41end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test41end:
 
@@ -610,7 +610,7 @@ test41end:
     brt test42end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test42end:
 
@@ -623,7 +623,7 @@ test42end:
     brf test43end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test43end:
 
@@ -636,7 +636,7 @@ test43end:
     brt test44end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test44end:
 
@@ -649,7 +649,7 @@ test44end:
     brf test45end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test45end:
 
@@ -662,7 +662,7 @@ test45end:
     brt test46end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test46end:
 
@@ -675,7 +675,7 @@ test46end:
     brf test47end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test47end:
 
@@ -688,7 +688,7 @@ test47end:
     brt test48end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test48end:
 
@@ -701,7 +701,7 @@ test48end:
     brf test49end,r4
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test49end:
 
@@ -711,7 +711,7 @@ test49end:
     inc r2
     load r3,1.23456e3d
     dcopy r4,r3
-    dtos r4
+    dtos r4, r4
     seq r0,r4,"1234.56"
     brt test50end,r0
     inc r1
@@ -726,7 +726,7 @@ test50end:
     load r3,2d
     load r4,3d
     dpow r5,r3,r4
-    dtos r5
+    dtos r5, r5
     seq r0,r5,"8"
     brt test52end,r0
     inc r1
@@ -740,7 +740,7 @@ test52end:
     inc r2
     load r3,2d
     dpow r4,r3,3d
-    dtos r4
+    dtos r4, r4
     seq r0,r4,"8"
     brt test53end,r0
     inc r1
@@ -754,7 +754,7 @@ test53end:
     inc r2
     load r3,3d
     dpow r4,2d,r3
-    dtos r4
+    dtos r4, r4
     seq r0,r4,"8"
     brt test54end,r0
     inc r1
@@ -780,7 +780,7 @@ test55part2:
     brt test55end,r0
     inc r1
     sayx " - failed exponent "
-    itos r4
+    itos r4, r4
     say r4
 test55end:
 
@@ -795,7 +795,7 @@ test55end:
     brt test56end,r0
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test56end:
 
@@ -809,7 +809,7 @@ test56end:
     brt test57end,r0
     inc r1
     sayx " - failed "
-    itos r4
+    itos r4, r4
     say r4
 test57end:
 
@@ -821,7 +821,7 @@ test57end:
 
     load r3,100d
     dadd r3,r3,1d
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"101"
     brt test58sub_rrd,r0
     inc r1
@@ -830,7 +830,7 @@ test57end:
 test58sub_rrd:
     load r3,100d
     dsub r3,r3,1d
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"99"
     brt test58sub_drr,r0
     inc r1
@@ -839,7 +839,7 @@ test58sub_rrd:
 test58sub_drr:
     load r3,1d
     dsub r3,100d,r3
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"99"
     brt test58mult_rrd,r0
     inc r1
@@ -848,7 +848,7 @@ test58sub_drr:
 test58mult_rrd:
     load r3,100d
     dmult r3,r3,2d
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"200"
     brt test58div_rrd,r0
     inc r1
@@ -857,7 +857,7 @@ test58mult_rrd:
 test58div_rrd:
     load r3,100d
     ddiv r3,r3,4d
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"25"
     brt test58div_drr,r0
     inc r1
@@ -866,7 +866,7 @@ test58div_rrd:
 test58div_drr:
     load r3,4d
     ddiv r3,100d,r3
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"25"
     brt test58idiv_rrd,r0
     inc r1
@@ -875,7 +875,7 @@ test58div_drr:
 test58idiv_rrd:
     load r3,100d
     didiv r3,r3,4d
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"25"
     brt test58idiv_drr,r0
     inc r1
@@ -884,7 +884,7 @@ test58idiv_rrd:
 test58idiv_drr:
     load r3,4d
     didiv r3,100d,r3
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"25"
     brt test58mod_rrd,r0
     inc r1
@@ -893,7 +893,7 @@ test58idiv_drr:
 test58mod_rrd:
     load r3,101d
     dmod r3,r3,4d
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"1"
     brt test58mod_drr,r0
     inc r1
@@ -902,7 +902,7 @@ test58mod_rrd:
 test58mod_drr:
     load r3,4d
     dmod r3,101d,r3
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"1"
     brt test58mod_rrr_left,r0
     inc r1
@@ -912,7 +912,7 @@ test58mod_rrr_left:
     load r3,101d
     load r4,4d
     dmod r3,r3,r4
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"1"
     brt test58mod_rrr_right,r0
     inc r1
@@ -922,7 +922,7 @@ test58mod_rrr_right:
     load r3,101d
     load r4,4d
     dmod r4,r3,r4
-    dtos r4
+    dtos r4, r4
     seq r0,r4,"1"
     brt test58pow_rrd,r0
     inc r1
@@ -931,7 +931,7 @@ test58mod_rrr_right:
 test58pow_rrd:
     load r3,2d
     dpow r3,r3,3d
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"8"
     brt test58pow_drr,r0
     inc r1
@@ -940,7 +940,7 @@ test58pow_rrd:
 test58pow_drr:
     load r3,3d
     dpow r3,2d,r3
-    dtos r3
+    dtos r3, r3
     seq r0,r3,"8"
     brt test58end,r0
     inc r1
@@ -1046,7 +1046,7 @@ test60end:
     load r3,1d
     load r4,3d
     ddiv r5,r3,r4
-    dtos r5
+    dtos r5, r5
     sne r0,r5,"0.333333333"
     brt test61fail,r0
     br test61end
@@ -1078,7 +1078,7 @@ test61end:
     load r3,1d
     load r4,3d
     ddiv r5,r3,r4
-    dtos r5
+    dtos r5, r5
     sne r0,r5,"0.333333"
     brt test62fail,r0
     br test62end
@@ -1093,26 +1093,26 @@ test62end:
     inc r2
     numsci 9,2,2
     load r3,1e20d
-    dtos r3
+    dtos r3, r3
     setnumdgts 9
     setnumfuz 0
     setnumfrm 1
     setnumcas 2
     setnumstd 2
     load r4,1e20d
-    dtos r4
+    dtos r4, r4
     sne r0,r3,r4
     brt test63fail,r0
     numeng 6,1,1
     load r3,1e20d
-    dtos r3
+    dtos r3, r3
     setnumdgts 6
     setnumfuz 0
     setnumfrm 2
     setnumcas 1
     setnumstd 1
     load r4,1e20d
-    dtos r4
+    dtos r4, r4
     sne r0,r3,r4
     brt test63fail,r0
     br test63end
@@ -1254,12 +1254,12 @@ test67end:
     inc r2
     numsci 6,2,1
     load r3,1e20d
-    dtos r3
+    dtos r3, r3
     sne r0,r3,"1E+20"
     brt test68fail,r0
     numeng 6,1,1
     load r3,1e20d
-    dtos r3
+    dtos r3, r3
     sne r0,r3,"100e+18"
     brt test68fail,r0
     br test68end
@@ -1276,41 +1276,41 @@ test68end:
     numsci 5,1,1
     load r3,1.23445d
     dadd r3,r3,0d
-    dtos r3
+    dtos r3, r3
     sne r0,r3,"1.2344"
     brt test69fail,r0
     numsci 5,1,2
     load r3,1.23445d
     dadd r3,r3,0d
-    dtos r3
+    dtos r3, r3
     sne r0,r3,"1.2345"
     brt test69fail,r0
     numsci 6,1,1
     load r3,12344.5d
     setnumdgts 5
     dadd r3,r3,0d
-    dtos r3
+    dtos r3, r3
     sne r0,r3,"12344"
     brt test69fail,r0
     numsci 6,1,1
     load r3,12345.5d
     setnumdgts 5
     dadd r3,r3,0d
-    dtos r3
+    dtos r3, r3
     sne r0,r3,"12346"
     brt test69fail,r0
     numsci 6,1,1
     load r3,-12344.5d
     setnumdgts 5
     dadd r3,r3,0d
-    dtos r3
+    dtos r3, r3
     sne r0,r3,"-12344"
     brt test69fail,r0
     numsci 6,1,2
     load r3,12344.5d
     setnumdgts 5
     dadd r3,r3,0d
-    dtos r3
+    dtos r3, r3
     sne r0,r3,"12345"
     brt test69fail,r0
     br test69end
@@ -1323,11 +1323,11 @@ test69end:
    /* Print and return results */
    say ""
    sayx "Tests Run: "
-   itos r2
+   itos r2, r2
    say r2
 
    sayx "Error Count: "
-   itos r1
+   itos r1, r1
    say r1
 
    ret r1

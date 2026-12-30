@@ -28,7 +28,7 @@ l8dostart:
    call1 r4,addOne(),r0
    .traceevent "F" 4 "R" "I" "r" 4 5 5 0 "addone" ""
    call1 r6,keepValue(),r4
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 5 5 0 "keepvalue" ""
    say r6
 l8doinc:

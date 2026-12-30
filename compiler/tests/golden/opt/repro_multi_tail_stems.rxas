@@ -313,7 +313,7 @@ l246iffalse:
    .srcstep 52 52 17 "repro_multi_tail_stems.crexx" 61 1 19 "return errors <> 0"
    .traceevent "V" 6 "R" "I" "r" 4 52 52 0 "errors" ""
    ine r5,r4,0
-   btoi r5
+   btoi r5,r5
    .traceevent "O" 4 "R" "I" "r" 5 52 52 0 "" ""
    ret r5
    .meta "repro_multi_tail_stems.main.a"

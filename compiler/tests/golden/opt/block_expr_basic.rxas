@@ -26,7 +26,7 @@ l19bexprend:
    .traceevent "O" 4 "R" "I" "r" 1 4 4 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 1 4 4 0 "total" ""
    .srcstep 5 5 17 "block_expr_basic.crexx" 8 1 10 "say total"
-   itos r1
+   itos r1,r1
    .traceevent "V" 6 "R" "S" "r" 1 5 5 0 "total" ""
    say r1
    .srcstep 11 11 17 "block_expr_basic.crexx" 10 1 12 "nested = do"
@@ -53,7 +53,7 @@ l43bexprend:
    icopy r0,r5
    .traceevent "A" 6 "R" "I" "r" 0 11 11 0 "nested" ""
    .srcstep 12 12 17 "block_expr_basic.crexx" 17 1 11 "say nested"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 12 12 0 "nested" ""
    say r0
    .srcstep 15 15 17 "block_expr_basic.crexx" 19 1 11 "say 1 + do"
@@ -66,7 +66,7 @@ l43bexprend:
 l54bexprend:
    .meta "block_expr_basic.main.y"
    iadd r4,r4,1
-   itos r4
+   itos r4,r4
    .traceevent "O" 4 "R" "S" "r" 4 15 15 0 "" ""
    say r4
    .srcstep 16 16 1 "block_expr_basic.crexx" 19 15 15 "  leave with y"

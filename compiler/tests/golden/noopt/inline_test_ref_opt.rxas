@@ -18,18 +18,18 @@ main() .locals=5
    .srcstep 3 3 17 "inline_test_ref_opt.crexx" 6 3 17 "  say refBump(x)"
    .traceevent "V" 6 "R" "I" "r" 0 3 3 0 "x" ""
    call1 r3,refBump(),r0
-   itos r3
+   itos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 3 3 0 "refbump" ""
    say r3
    .srcstep 4 4 17 "inline_test_ref_opt.crexx" 7 3 8 "  say x"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 4 4 0 "x" ""
    say r0
    .srcstep 5 5 17 "inline_test_ref_opt.crexx" 8 3 13 "  say optAdd()"
    setflags r2,0
    setflags r3,0
    call2 r4,optAdd(),r2,r3
-   itos r4
+   itos r4,r4
    .traceevent "F" 4 "R" "S" "r" 4 5 5 0 "optadd" ""
    say r4
    .srcstep 6 6 17 "inline_test_ref_opt.crexx" 9 3 16 "  say optAdd(3)"
@@ -38,7 +38,7 @@ main() .locals=5
    setflags r3,256
    setflags r4,0
    call2 r1,optAdd(),r3,r4
-   itos r1
+   itos r1,r1
    .traceevent "F" 4 "R" "S" "r" 1 6 6 0 "optadd" ""
    say r1
    .srcstep 7 7 17 "inline_test_ref_opt.crexx" 10 3 38 "  say \"Ref/opt inline test finished.\""

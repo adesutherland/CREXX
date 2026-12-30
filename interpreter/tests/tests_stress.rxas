@@ -61,7 +61,7 @@ main() .locals=20
     brt fib_pass, r0
     say "FAIL: Recursion (fib(20) did not return 6765)"
     say "Result was:"
-    itos r2
+    itos r2, r2
     say r2
     br fib_end
 fib_pass:
@@ -99,10 +99,10 @@ fib_end:
 swap_fail:
     say "FAIL: Argument Aliasing"
     say "r11 (expected 20):"
-    itos r11
+    itos r11, r11
     say r11
     say "r12 (expected 10):"
-    itos r12
+    itos r12, r12
     say r12
 swap_end:
 

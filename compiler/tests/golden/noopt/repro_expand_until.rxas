@@ -54,7 +54,7 @@ l20orend:
    br l13dostart
 l13doend:
    .srcstep 10 10 17 "repro_expand_until.crexx" 10 1 23 "say \"Count: \" || count"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 10 10 0 "count" ""
    concat r3,"Count: ",r0
    .traceevent "O" 4 "R" "S" "r" 3 10 10 0 "" ""

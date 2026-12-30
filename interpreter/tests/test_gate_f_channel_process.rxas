@@ -276,8 +276,8 @@ fail_close:
     ret 1
 
 identity() .locals=1
-    stoi a1
-    ret a1
+    stoi r0,a1
+    ret r0
 
 loop_forever() .locals=1
     load r0,0
@@ -286,10 +286,10 @@ loop_again:
     br loop_again
 
 stateful() .locals=1 .expose=gatef.process_stateful
-    itof g0
-    stof a1
-    fadd g0,g0,a1
-    ftoi g0
+    itof g0,g0
+    stof r0,a1
+    fadd g0,g0,r0
+    ftoi g0,g0
     ret g0
 
 /* Splice the final assembler/linker-relocated identity into the v1 RXCV

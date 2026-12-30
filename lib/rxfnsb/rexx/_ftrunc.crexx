@@ -40,16 +40,17 @@ namespace _rxsysb expose _ftrunc
 _ftrunc: procedure = .string
   arg number = .float
   result = ""
+  formatted = ""
   decimal_point = "."
   point_position = 1
   formatted_length = .int
   fraction_length = .int
 
-  assembler ftos number
-  assembler strpos point_position,decimal_point,number
+  assembler ftos formatted,number
+  assembler strpos point_position,decimal_point,formatted
   if point_position = 0 then return result
-  assembler strlen formatted_length,number
+  assembler strlen formatted_length,formatted
   fraction_length = formatted_length - point_position
   if fraction_length <= 0 then return result
-  assembler substring result,number,point_position,fraction_length
+  assembler substring result,formatted,point_position,fraction_length
   return result

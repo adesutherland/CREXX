@@ -15,7 +15,7 @@ main() .locals=8
     say r4
     stemset r0,r6,r3
     stemsize r7,r0
-    itos r7
+    itos r7,r7
     say r7
     load r5,1
     stemkeyat r4,r0,r5

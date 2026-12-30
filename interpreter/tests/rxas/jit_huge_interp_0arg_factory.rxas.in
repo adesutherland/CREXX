@@ -1,7 +1,7 @@
 .globals=0
 main() .locals=4
     call r1, huge_interp_caller()
-    itos r1
+    itos r1, r1
     say r1
     ret 0
 

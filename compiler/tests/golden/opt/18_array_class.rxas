@@ -65,7 +65,7 @@ process() .locals=10
    .meta "18_array_class_main.process.items"="b" ".item[*]" a1
    .srcstep 18 18 17 "18_array_class_main.crexx" 19 5 44 "    say \"Inside process, Items.0 =\" items.0"
    getattrs r4,a1,0
-   itos r4
+   itos r4,r4
    .traceevent "V" 6 "R" "S" "r" 4 18 18 0 "items" ""
    sconcat r4,"Inside process, Items.0 =",r4
    .traceevent "O" 4 "R" "S" "r" 4 18 18 0 "" ""

@@ -54,7 +54,7 @@ l77iffalse:
    .traceevent "V" 6 "R" "I" "r" 3 14 14 0 "val" ""
    icopy r4,r3
 l64bexprend:
-   itos r4
+   itos r4,r4
    say r4
 l8doinc:
    .srcstep 4 4 17 "inline_test_call_arg_expr.crexx" 5 6 7 "  do i = 1 to 4"

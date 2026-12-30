@@ -12,7 +12,7 @@ check:
 	brt succeed,r0
 	say "failed exponent"
 succeed:	
-	itos r4
+	itos r4,r4
 	say r4
 	ret
 	

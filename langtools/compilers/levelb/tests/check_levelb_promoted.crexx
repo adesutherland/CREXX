@@ -459,6 +459,7 @@ main: procedure = .int expose checks failures
   call expect_reject rxcb, bindir, workdir, 'dyn_numeric', 'options levelb' || nl || 'd = 12; numeric digits d' || nl, 'whole number'
   call expect_reject rxcb, bindir, workdir, 'mid_inherited', 'options levelb' || nl || 'x = 1; numeric digits inherited' || nl, 'inherited'
   call expect_reject rxcb, bindir, workdir, 'bare_reg0', 'options levelb' || nl || 'c: class' || nl || '  f = .int with register.0' || nl, 'register'
+  call expect_reject rxcb, bindir, workdir, 'multi_reg0', 'options levelb' || nl || 'c: class' || nl || '  iv = .int with register.0.int' || nl || '  sv = .string with register.0.string' || nl, 'register.0'
   call expect_reject rxcb, bindir, workdir, 'ro_flag', 'options levelb' || nl || 'c: class' || nl || '  nf = .int with register.0.flags.vm' || nl || '  *: factory' || nl || '    nf = 1' || nl, 'read-only'
 
   /* 5. CC-AC-08 Representative RXAS witnesses (llirinline & switchplan .jtable)

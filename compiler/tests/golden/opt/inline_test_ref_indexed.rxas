@@ -63,19 +63,19 @@ main() .locals=5
    attrgeti r1,r2,g1
    .traceevent "V" 6 "R" "I" "r" 1 10 10 0 "values" ""
 l67bexprend:
-   itos r1
+   itos r1,r1
    say r1
    .srcstep 11 11 17 "inline_test_ref_indexed.crexx" 11 1 13 "say values[1]"
    setattrs g1,3
    attrlink r4,g1,1
-   itos r4
+   itos r4,r4
    .traceevent "V" 6 "R" "S" "r" 4 11 11 0 "values" ""
    say r4
    unlink r4
    .srcstep 12 12 17 "inline_test_ref_indexed.crexx" 12 1 13 "say values[2]"
    setattrs g1,3
    attrlink r4,g1,2
-   itos r4
+   itos r4,r4
    .traceevent "V" 6 "R" "S" "r" 4 12 12 0 "values" ""
    say r4
    unlink r4

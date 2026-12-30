@@ -1,167 +1,173 @@
-* PERF3-11 M01 metadata-driven one-register XTOY repetition proof.
+* PERF3-11 / UOR-01 metadata-driven 2-operand XTOY repetition proof.
 
 itof_old_floor() .locals=24
-    load r0,3
-    itof r0
+    load r1,3
+    itof r0,r1
     brt itof_old_floor_left,a0
     br itof_old_floor_join
 itof_old_floor_left:
     load r23,1
 itof_old_floor_join:
-    itof r0
+    itof r0,r1
     ret r0
 
 ftos_repeat() .locals=24
     load r1,1.25
-    ftos r1
-    ftos r1
-    ret r1
+    ftos r0,r1
+    ftos r0,r1
+    ret r0
 
 ftos_context_write() .locals=24
     load r2,1.25
-    ftos r2
+    ftos r0,r2
+    brt ftos_context_early,a0
     setnumcas 2
-    ftos r2
-    ret r2
+    ftos r0,r2
+ftos_context_early:
+    ret r0
 
 dtos_repeat() .locals=24
     load r3,12d
-    dtos r3
-    dtos r3
-    ret r3
+    dtos r0,r3
+    dtos r0,r3
+    ret r0
 
 dtos_context_write() .locals=24
     load r4,12d
-    dtos r4
+    dtos r0,r4
+    brt dtos_context_early,a0
     setnumdgts 18
-    dtos r4
-    ret r4
+    dtos r0,r4
+dtos_context_early:
+    ret r0
 
 itod_repeat() .locals=24
     load r5,12
-    itod r5
-    itod r5
-    ret r5
+    itod r0,r5
+    itod r0,r5
+    ret r0
 
 itod_source_write() .locals=24
     load r6,12
-    itod r6
+    itod r0,r6
     load r6,13
-    itod r6
-    ret r6
+    itod r0,r6
+    ret r0
 
 itod_context_write() .locals=24
     load r7,12
-    itod r7
+    itod r0,r7
+    brt itod_context_early,a0
     setnumdgts 19
-    itod r7
-    ret r7
+    itod r0,r7
+itod_context_early:
+    ret r0
 
 itod_skip_continuation() .locals=24
     sigtrap xtoy_skip_signal(),"FAILURE"
     load r8,12
-    itod r8
-    itod r8
-    ret r8
+    itod r0,r8
+    itod r0,r8
+    ret r0
 
 itod_trace_batch() .locals=24
     load r9,12
-    itod r9
-    .traceevent "V" 6 "R" "D" "r" 9 1 1 0 "first-decimal" ""
-    itod r9
-    .traceevent "A" 6 "R" "D" "r" 9 1 1 0 "second-decimal" ""
-    ret r9
+    itod r0,r9
+    .traceevent "V" 6 "R" "D" "r" 0 1 1 0 "first-decimal" ""
+    itod r0,r9
+    .traceevent "A" 6 "R" "D" "r" 0 1 1 0 "second-decimal" ""
+    ret r0
 
 itod_link_transfer() .locals=24
     load r10,12
-    itod r10
+    itod r0,r10
     link r11,r10
-    itod r11
+    itod r0,r11
     unlink r11
-    ret r10
+    ret r0
 
 btod_repeat() .locals=26
     load r12,1
-    btod r12
-    btod r12
-    ret r12
+    btod r0,r12
+    btod r0,r12
+    ret r0
 
 btof_repeat() .locals=26
     load r13,1
-    btof r13
-    btof r13
-    ret r13
+    btof r0,r13
+    btof r0,r13
+    ret r0
 
 btos_repeat() .locals=26
     load r14,1
-    btos r14
-    btos r14
-    ret r14
+    btos r0,r14
+    btos r0,r14
+    ret r0
 
 ftob_repeat() .locals=26
     load r15,1.25
-    ftob r15
-    ftob r15
-    ret r15
+    ftob r0,r15
+    ftob r0,r15
+    ret r0
 
 stob_repeat() .locals=26
     load r16,"1"
-    stob r16
-    stob r16
-    ret r16
+    stob r0,r16
+    stob r0,r16
+    ret r0
 
 ftoi_signal_path() .locals=26
     load r17,1.0
-    ftoi r17
-    ftoi r17
-    ret r17
+    ftoi r0,r17
+    ftoi r0,r17
+    ret r0
 
 stof_signal_path() .locals=26
     load r18,"1.25"
-    stof r18
-    stof r18
-    ret r18
+    stof r0,r18
+    stof r0,r18
+    ret r0
 
 stod_signal_path() .locals=26
     load r19,"12"
-    stod r19
-    stod r19
-    ret r19
+    stod r0,r19
+    stod r0,r19
+    ret r0
 
 dtoi_signal_path() .locals=26
     load r20,12d
-    dtoi r20
-    dtoi r20
-    ret r20
+    dtoi r0,r20
+    dtoi r0,r20
+    ret r0
 
 dtob_signal_path() .locals=26
     load r21,12d
-    dtob r21
-    dtob r21
-    ret r21
+    dtob r0,r21
+    dtob r0,r21
+    ret r0
 
 ftod_signal_path() .locals=26
     load r22,12.0
-    ftod r22
-    ftod r22
-    ret r22
+    ftod r0,r22
+    ftod r0,r22
+    ret r0
 
 dtof_signal_path() .locals=26
     load r23,12d
-    dtof r23
-    dtof r23
-    ret r23
+    dtof r0,r23
+    dtof r0,r23
+    ret r0
 
 btoi_same_component() .locals=26
     load r24,1
-    btoi r24
-    btoi r24
+    btoi r24,r24
+    btoi r24,r24
     ret r24
 
 itob_same_component() .locals=26
     load r25,1
-    itob r25
-    itob r25
+    itob r25,r25
+    itob r25,r25
     ret r25
 
 xtoy_skip_signal() .locals=0

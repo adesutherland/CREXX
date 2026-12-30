@@ -19,7 +19,7 @@ main() .locals=3
    .srcstep 3 3 17 "12_arrays_lvlb.crexx" 5 1 10 "say ary[1]"
    setattrs r0,5
    attrlink r2,r0,1
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 3 3 0 "ary" ""
    say r2
    unlink r2

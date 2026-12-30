@@ -34,7 +34,7 @@ l7dostart:
    brf l27iffalse,r6
    .srcstep 8 8 17 "basic_loops.crexx" 4 16 20 "  if i % 2 = 0 then say i || \" is even\""
    .srcstep 5 5 17 "basic_loops.crexx" 4 21 40 "  if i % 2 = 0 then say i || \" is even\""
-   itos r3
+   itos r3,r3
    .traceevent "V" 6 "R" "S" "r" 3 5 5 0 "i" ""
    concat r7,r3," is even"
    .traceevent "O" 4 "R" "S" "r" 7 5 5 0 "" ""
@@ -43,7 +43,7 @@ l7dostart:
    .srcstep 9 9 17 "basic_loops.crexx" 5 3 7 "  else say i || \" is odd\""
 l27iffalse:
    .srcstep 6 6 17 "basic_loops.crexx" 5 8 26 "  else say i || \" is odd\""
-   itos r3
+   itos r3,r3
    .traceevent "V" 6 "R" "S" "r" 3 6 6 0 "i" ""
    concat r8,r3," is odd"
    .traceevent "O" 4 "R" "S" "r" 8 6 6 0 "" ""
@@ -74,7 +74,7 @@ l37dostart:
    .traceevent "O" 4 "R" "B" "r" 8 0 0 0 "" ""
    brf l37doend,r8
    .srcstep 15 15 17 "basic_loops.crexx" 11 3 16 "  say \"j=\" || j"
-   itos r1
+   itos r1,r1
    .traceevent "V" 6 "R" "S" "r" 1 15 15 0 "j" ""
    concat r7,"j=",r1
    .traceevent "O" 4 "R" "S" "r" 7 15 15 0 "" ""
@@ -101,7 +101,7 @@ l37doend:
    .srcstep 25 25 17 "basic_loops.crexx" 17 1 3 "do until k = 3"
 l61dostart:
    .srcstep 22 22 17 "basic_loops.crexx" 18 3 16 "  say \"k=\" || k"
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 22 22 0 "k" ""
    concat r7,"k=",r2
    .traceevent "O" 4 "R" "S" "r" 7 22 22 0 "" ""
@@ -126,7 +126,7 @@ l61doinc:
    br l61dostart
 l61doend:
    .srcstep 27 27 17 "basic_loops.crexx" 22 1 23 "say \"Total: \" || count"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 27 27 0 "count" ""
    concat r8,"Total: ",r0
    .traceevent "O" 4 "R" "S" "r" 8 27 27 0 "" ""

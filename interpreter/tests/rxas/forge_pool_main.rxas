@@ -5,7 +5,7 @@ literals() .expose=witness.literals
     .meta "witness.literals"="b" ".int" literals() "offset=.int"
 main() .locals=2
     call r0,driver()
-    itos r0
+    itos r0, r0
     say r0
     say "live fallback text"
     ret 0

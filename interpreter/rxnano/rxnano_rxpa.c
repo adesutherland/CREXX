@@ -11,7 +11,6 @@
 #include "rxnano_internal.h"
 
 int nano_set_object_type(rxnano_vm *vm, nano_value *v, const char *class_name) {
-    nano_obj *o;
     uint16_t m;
     char norm[128];
     size_t i = 0u, out = 0u, nlen;
@@ -31,21 +30,20 @@ int nano_set_object_type(rxnano_vm *vm, nano_value *v, const char *class_name) {
     }
     norm[out] = '\0';
 
-    o = nano_ensure_obj(vm, v);
-    if (!o) return -1;
     for (m = 0u; m < vm->num_modules; m++) {
         rxnano_module *mod = vm->modules[m];
         uint32_t tid = 0u;
         if (mod->rxg8 && nano_rxg8_find_type_by_name(mod->rxg8, mod->rxg8_len, norm, out, &tid)) {
-            o->graph_mod_idx = m;
-            o->type_id = tid;
-            o->custom_type = nano_rxg8_type_name(mod->rxg8, mod->rxg8_len, tid, NULL);
+            const char *canon = nano_rxg8_type_name(mod->rxg8, mod->rxg8_len, tid, NULL);
+            uint16_t tag_id = nano_intern_type_tag(vm, m, tid, canon);
+            if (tag_id == 0u || nano_apply_type_tag(vm, v, tag_id) != RXNANO_OK) return -1;
             v->status &= ~RXFLAG_VM_OBJECT_UNINITIALIZED;
             return 0;
         }
     }
     if (strcmp(norm, "rxparse.cursor") == 0) {
-        o->custom_type = "rxparse.cursor";
+        uint16_t tag_id = nano_intern_type_tag(vm, UINT16_MAX, UINT32_MAX, "rxparse.cursor");
+        if (tag_id == 0u || nano_apply_type_tag(vm, v, tag_id) != RXNANO_OK) return -1;
         v->status &= ~RXFLAG_VM_OBJECT_UNINITIALIZED;
         return 0;
     }
@@ -86,7 +84,7 @@ static int nano_host_string_set(rxpa_attribute_value av, const char *data, size_
     nano_value *v = (nano_value *)av;
     if (!vm || !v || (!data && byte_len > 0u)) return -1;
     if (!nano_utf8_validate(data ? data : "", byte_len, NULL)) return -1;
-    return nano_set_str_comp(vm, v, data ? data : "", byte_len) == RXNANO_OK ? 0 : -1;
+    return nano_set_str(vm, v, data ? data : "", byte_len) == RXNANO_OK ? 0 : -1;
 }
 
 static int nano_host_object_set_type(rxpa_attribute_value av, const char *class_name) {
@@ -180,8 +178,7 @@ static char *nano_cb_getstring(rxpa_attribute_value av) {
     rxnano_copyout_node *node;
 
     if (!vm || !v) return (char *)"";
-    if (v->kind == NANO_KIND_STR || v->kind == NANO_KIND_CSTR ||
-        (v->kind == NANO_KIND_COMPOSITE && (v->u.comp->facets & NANO_FACET_STR))) {
+    if (v->kind == NANO_KIND_STR || v->kind == NANO_KIND_CSTR) {
         nano_get_str_view(v, &p, &len, NULL);
     } else if (v->kind == NANO_KIND_INT64) {
         int n = snprintf(dec_buf, sizeof(dec_buf), "%lld", (long long)v->u.i64);
@@ -214,22 +211,29 @@ static char *nano_cb_getstring(rxpa_attribute_value av) {
 
 static void nano_cb_setstring(rxpa_attribute_value av, const char *s) {
     rxnano_vm *vm = g_nano_active_vm;
-    if (!vm || !av) return;
-    (void)nano_set_str_comp(vm, (nano_value *)av, s ? s : "", s ? strlen(s) : 0u);
+    nano_value *v = (nano_value *)av;
+    if (!vm || !v) return;
+    (void)nano_set_str(vm, v, s ? s : "", s ? strlen(s) : 0u);
+    if (v == vm->rxpa_sig_slot) {
+        v->meta_i16 = (int16_t)vm->rxpa_sig_code;
+    }
 }
 
 static void nano_cb_setint(rxpa_attribute_value av, rxinteger val) {
     rxnano_vm *vm = g_nano_active_vm;
-    if (!vm || !av) return;
-    (void)nano_set_int_comp(vm, (nano_value *)av, (int64_t)val);
+    nano_value *v = (nano_value *)av;
+    if (!vm || !v) return;
+    if (v == vm->rxpa_sig_slot) {
+        vm->rxpa_sig_code = (int32_t)val;
+    }
+    nano_set_int(vm, v, (int64_t)val);
 }
 
 static rxinteger nano_cb_getint(rxpa_attribute_value av) {
     const nano_value *v = (const nano_value *)av;
     if (!v) return 0;
-    if (v->kind == NANO_KIND_INT64 || v->kind == NANO_KIND_OBJ ||
-        (v->kind == NANO_KIND_COMPOSITE && (v->u.comp->facets & NANO_FACET_INT))) {
-        return (rxinteger)nano_get_int(v);
+    if (v->kind == NANO_KIND_INT64) {
+        return (rxinteger)v->u.i64;
     }
     if (v->kind == NANO_KIND_STR || v->kind == NANO_KIND_CSTR) {
         const char *p; size_t l;
@@ -253,7 +257,7 @@ static rxinteger nano_cb_getint(rxpa_attribute_value av) {
 static void nano_cb_setfloat(rxpa_attribute_value av, double val) {
     rxnano_vm *vm = g_nano_active_vm;
     if (!vm || !av) return;
-    (void)nano_set_float_comp(vm, (nano_value *)av, val);
+    nano_set_float(vm, (nano_value *)av, val);
 }
 
 static double nano_cb_getfloat(rxpa_attribute_value av) {
@@ -284,9 +288,8 @@ static void *nano_cb_getnativepayload(rxpa_attribute_value av, size_t *out_len,
     if (out_len) *out_len = 0u;
     if (out_ops) *out_ops = NULL;
     if (out_flags) *out_flags = 0u;
-    if (!v) return NULL;
-    if (v->kind == NANO_KIND_BIN) b = v->u.bin;
-    else if (v->kind == NANO_KIND_COMPOSITE && (v->u.comp->facets & NANO_FACET_BIN)) b = v->u.comp->bin;
+    if (!v || v->kind != NANO_KIND_BIN) return NULL;
+    b = v->u.bin;
     if (!b) return NULL;
     if (out_len) *out_len = (size_t)b->byte_len;
     if (out_ops) *out_ops = b->ops;
@@ -532,6 +535,28 @@ int rxnano_register_rxpa_plugin(rxnano_vm *vm,
 }
 #endif /* !RXNANO_NO_LEGACY_RXPA */
 
+void nano_rxpa_set_signal(rxnano_vm *vm, nano_value *sig, int code, const char *msg) {
+    if (!vm || !sig) return;
+    nano_val_reset_whole(vm, sig);
+    if (code <= 0) return;
+    if (msg && msg[0]) {
+        (void)nano_set_str(vm, sig, msg, strlen(msg));
+        sig->meta_i16 = (int16_t)code;
+    } else {
+        nano_set_int(vm, sig, (int64_t)code);
+    }
+}
+
+int nano_rxpa_sig_code(const nano_value *sig) {
+    if (!sig) return 0;
+    if (sig->kind == NANO_KIND_INT64) return (int)sig->u.i64;
+    if ((sig->kind == NANO_KIND_STR || sig->kind == NANO_KIND_CSTR) &&
+        !(sig->status & NANO_PRIV_TYPED)) {
+        return (int)sig->meta_i16;
+    }
+    return 0;
+}
+
 int nano_rxpa_invoke(rxnano_vm *vm, uint32_t native_idx, int argc,
                      nano_value **argv, nano_value *ret, nano_value *sig) {
     const rxnano_native_entry *ent;
@@ -545,18 +570,23 @@ int nano_rxpa_invoke(rxnano_vm *vm, uint32_t native_idx, int argc,
     if (ent->legacy_fn) {
         rxnano_vm *prev_vm = g_nano_active_vm;
         rxnano_copyout_node *saved_copyout = vm->copyout_head;
+        nano_value *prev_sig_slot = vm->rxpa_sig_slot;
+        int32_t prev_sig_code = vm->rxpa_sig_code;
         void *prev_cookie = NULL;
         int entered_session = 0;
 
         vm->copyout_head = NULL;
+        vm->rxpa_sig_slot = sig;
+        vm->rxpa_sig_code = 0;
         g_nano_active_vm = vm;
 
         if (ent->session_idx >= 0 && (uint16_t)ent->session_idx < vm->num_sessions) {
             rxnano_plugin_session *ps = &vm->sessions[ent->session_idx];
             if (ps->has_v2 && ps->manifest.session_enter) {
                 if (ps->manifest.session_enter(ps->session_ptr, ent->proc_caps, &prev_cookie) != 0) {
-                    nano_set_int(vm, sig, RXSIGNAL_FAILURE);
-                    nano_set_str(vm, sig, "RXPA plugin session_enter failed", 32u);
+                    nano_rxpa_set_signal(vm, sig, RXSIGNAL_FAILURE, "RXPA plugin session_enter failed");
+                    vm->rxpa_sig_slot = prev_sig_slot;
+                    vm->rxpa_sig_code = prev_sig_code;
                     g_nano_active_vm = prev_vm;
                     vm->copyout_head = saved_copyout;
                     return RXNANO_OK;
@@ -579,6 +609,8 @@ int nano_rxpa_invoke(rxnano_vm *vm, uint32_t native_idx, int argc,
             vm->copyout_head = nxt;
         }
         vm->copyout_head = saved_copyout;
+        vm->rxpa_sig_slot = prev_sig_slot;
+        vm->rxpa_sig_code = prev_sig_code;
         g_nano_active_vm = prev_vm;
         return RXNANO_OK;
     }
@@ -617,8 +649,8 @@ static void nano_scan_val_roots(const nano_value *v, int64_t *handles,
     }
     if (*io_seen < seen_cap) seen[(*io_seen)++] = v;
 
-    if (v->status & RXFLAG_HEAP_HANDLE) {
-        int64_t hid = nano_get_int(v);
+    if ((v->status & RXFLAG_HEAP_HANDLE) && v->kind == NANO_KIND_INT64) {
+        int64_t hid = v->u.i64;
         if (hid > 0) {
             int dup_id = 0;
             for (s = 0u; s < *io_cnt; s++) {
@@ -632,6 +664,14 @@ static void nano_scan_val_roots(const nano_value *v, int64_t *handles,
         uint32_t k;
         for (k = 0u; k < o->num_attrs; k++) {
             nano_scan_val_roots(o->attrs[k], handles, io_cnt, max_cap,
+                                seen, io_seen, seen_cap, depth + 1);
+        }
+    } else if (v->kind == NANO_KIND_STEM && v->u.stem) {
+        uint32_t k;
+        nano_scan_val_roots(&v->u.stem->def_val, handles, io_cnt, max_cap,
+                            seen, io_seen, seen_cap, depth + 1);
+        for (k = 0u; k < v->u.stem->count; k++) {
+            nano_scan_val_roots(&v->u.stem->entries[k].val, handles, io_cnt, max_cap,
                                 seen, io_seen, seen_cap, depth + 1);
         }
     }

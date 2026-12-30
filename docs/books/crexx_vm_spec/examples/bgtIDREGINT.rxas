@@ -10,7 +10,7 @@ loop:
     br    loop
 endloop:    
     say r4
-    itos r3
+    itos r3,r3
     load r2,"we ran this "
     concat r3,r2,r3
     concat r3,r3," times."

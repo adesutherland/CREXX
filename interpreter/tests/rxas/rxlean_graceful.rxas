@@ -37,7 +37,7 @@ c_time:
     sighalt "NOT_IMPLEMENTED"
 
     bne bad_cnt, r5, 4
-    itos r5
+    itos r5, r5
     concat r0, "GRACEFUL_OK|caught=", r5
     concat r0, r0, "|profile="
     append r0, r1

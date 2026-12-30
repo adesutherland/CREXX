@@ -6,13 +6,13 @@ main() .locals=8
     load r1,5
     load r7,73
     call r0,optional(),r1
-    itos r0
+    itos r0, r0
     say r0
-    itos r7
+    itos r7, r7
     say r7
     load r7,0
     call r0,empty(),r7
-    itos r0
+    itos r0, r0
     say r0
     ret 0
 

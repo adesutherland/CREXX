@@ -30,6 +30,7 @@ foreach(_scenario values providers levell)
   set(_sustained_dependencies library)
   set(_sustained_native_imports)
   set(_sustained_provider_inputs)
+  set(_sustained_extra_import_flags)
   if(_scenario STREQUAL "providers")
     if(CREXX_QA_PROVIDER_BYTECODE AND NOT CREXX_QA_FIXTURE_TREE)
       # Only the ordinary QA donor can import these images. The provider
@@ -45,6 +46,11 @@ foreach(_scenario values providers levell)
     endif()
     list(APPEND _sustained_dependencies _sustainedvm)
     list(APPEND _sustained_native_imports "${_sustained_dir}/provider/rx_sustainedvm.rxplugin")
+    get_target_property(_sustainedvm_contract _sustainedvm CREXX_RXPA_CONTRACT)
+    if(_sustainedvm_contract)
+      list(APPEND _sustained_provider_inputs "${_sustainedvm_contract}")
+    endif()
+    list(APPEND _sustained_extra_import_flags -i "${_sustained_dir}/provider")
     list(APPEND _sustained_provider_inputs "${CMAKE_SOURCE_DIR}/tests/rxpa/rxpa_objects.c"
       "${_sustained_source}/sustained_vm_provider.c")
   elseif(_scenario STREQUAL "levell")
@@ -59,6 +65,7 @@ foreach(_scenario values providers levell)
   crexx_add_fixture_command(OUTPUT "${_sustained_dir}/${_scenario}-linked.rxbin"
     BYPRODUCTS "${_sustained_dir}/${_scenario}.rxas" "${_sustained_dir}/${_scenario}.rxbin"
     COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_sustained_dir}/imports-${_scenario}"
+      ${_sustained_extra_import_flags}
       -o "${_sustained_dir}/${_scenario}" "${_sustained_source}/rexx/sustained_vm_${_scenario}.crexx"
     COMMAND $<TARGET_FILE:rxas> "${_sustained_dir}/${_scenario}"
     COMMAND $<TARGET_FILE:rxlink> -r "${_scenario}" -s -o "${_sustained_dir}/${_scenario}-linked"

@@ -4,7 +4,7 @@ This inventory indexes every source-accepted `RXAS 1.0` (`RXBIN 008`) instructio
 Every source-accepted mnemonic from `rxas -i` and `binutils/include/rxops.h`
 appears exactly once with its primary section.
 
-- Source-accepted `rxas -i` inventory: `binutils/include/rxops.h` (566 total ISA opcodes `0x0000..0x0235` minus internal `INULL`, `INTERRUPT`, and `IUNKNOWN`), including 22 two-operand whole-register-killing `XTOY` conversion overloads (`"RR"`).
+- Source-accepted `rxas -i` inventory: `binutils/include/rxops.h` (544 total ISA opcodes `0x0000..0x021f` minus internal `INULL`, `INTERRUPT`, and `IUNKNOWN` = 541 public opcodes), with all 22 `XTOY` conversions unified on their two-operand whole-register-killing `"RR"` form (1-operand `FMT_R` `XTOY` retired in `UOR-01`).
 
 ## Section Counts
 
@@ -66,7 +66,7 @@ appears exactly once with its primary section.
 | `bgt` | 2 | [Program Control And Calls](instructions/01-program-control.md#bgt) |
 | `bineq` | 2 | [Binary Memory](instructions/07-binary-memory.md#bineq) |
 | `binne` | 2 | [Binary Memory](instructions/07-binary-memory.md#binne) |
-| `bintos` | 2 | [Binary Memory](instructions/07-binary-memory.md#bintos) |
+| `bintos` | 1 | [Binary Memory](instructions/07-binary-memory.md#bintos) |
 | `ble` | 2 | [Program Control And Calls](instructions/01-program-control.md#ble) |
 | `blen` | 2 | [Binary Memory](instructions/07-binary-memory.md#blen) |
 | `blt` | 2 | [Program Control And Calls](instructions/01-program-control.md#blt) |
@@ -92,10 +92,10 @@ appears exactly once with its primary section.
 | `bsetu32` | 1 | [Binary Memory](instructions/07-binary-memory.md#bsetu32) |
 | `bsetu8` | 1 | [Binary Memory](instructions/07-binary-memory.md#bsetu8) |
 | `bslice` | 1 | [Binary Memory](instructions/07-binary-memory.md#bslice) |
-| `btod` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#btod) |
-| `btof` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#btof) |
-| `btoi` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#btoi) |
-| `btos` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#btos) |
+| `btod` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#btod) |
+| `btof` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#btof) |
+| `btoi` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#btoi) |
+| `btos` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#btos) |
 | `bupdate` | 1 | [Binary Memory](instructions/07-binary-memory.md#bupdate) |
 | `call` | 3 | [Program Control And Calls](instructions/01-program-control.md#call) |
 | `call1` | 1 | [Program Control And Calls](instructions/01-program-control.md#call1) |
@@ -138,10 +138,10 @@ appears exactly once with its primary section.
 | `dpow` | 3 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dpow) |
 | `dropchar` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#dropchar) |
 | `dsub` | 3 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dsub) |
-| `dtob` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtob) |
-| `dtof` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtof) |
-| `dtoi` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtoi) |
-| `dtos` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtos) |
+| `dtob` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtob) |
+| `dtof` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtof) |
+| `dtoi` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtoi) |
+| `dtos` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtos) |
 | `erase` | 1 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md#erase) |
 | `exit` | 3 | [Program Control And Calls](instructions/01-program-control.md#exit) |
 | `fadd` | 2 | [Floating Point](instructions/04-floating-point.md#fadd) |
@@ -171,10 +171,10 @@ appears exactly once with its primary section.
 | `freadcdpt` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#freadcdpt) |
 | `freadline` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#freadline) |
 | `fsub` | 3 | [Floating Point](instructions/04-floating-point.md#fsub) |
-| `ftob` | 2 | [Floating Point](instructions/04-floating-point.md#ftob) |
-| `ftod` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#ftod) |
-| `ftoi` | 2 | [Floating Point](instructions/04-floating-point.md#ftoi) |
-| `ftos` | 2 | [Floating Point](instructions/04-floating-point.md#ftos) |
+| `ftob` | 1 | [Floating Point](instructions/04-floating-point.md#ftob) |
+| `ftod` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#ftod) |
+| `ftoi` | 1 | [Floating Point](instructions/04-floating-point.md#ftoi) |
+| `ftos` | 1 | [Floating Point](instructions/04-floating-point.md#ftos) |
 | `fwrite` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fwrite) |
 | `fwriteb` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fwriteb) |
 | `fwritecdpt` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fwritecdpt) |
@@ -215,10 +215,10 @@ appears exactly once with its primary section.
 | `isinit` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#isinit) |
 | `istype` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#istype) |
 | `isub` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#isub) |
-| `itob` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#itob) |
-| `itod` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#itod) |
-| `itof` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#itof) |
-| `itos` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#itos) |
+| `itob` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#itob) |
+| `itod` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#itod) |
+| `itof` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#itof) |
+| `itos` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#itos) |
 | `ixor` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ixor) |
 | `jumpb` | 1 | [Program Control And Calls](instructions/01-program-control.md#jumpb) |
 | `jumpbs` | 1 | [Program Control And Calls](instructions/01-program-control.md#jumpbs) |
@@ -340,11 +340,11 @@ appears exactly once with its primary section.
 | `stemset2` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#stemset2) |
 | `stemsize` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#stemsize) |
 | `stemvalueat` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#stemvalueat) |
-| `stob` | 2 | [Strings And Characters](instructions/06-strings-and-characters.md#stob) |
-| `stobin` | 2 | [Binary Memory](instructions/07-binary-memory.md#stobin) |
-| `stod` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#stod) |
-| `stof` | 2 | [Strings And Characters](instructions/06-strings-and-characters.md#stof) |
-| `stoi` | 2 | [Strings And Characters](instructions/06-strings-and-characters.md#stoi) |
+| `stob` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#stob) |
+| `stobin` | 1 | [Binary Memory](instructions/07-binary-memory.md#stobin) |
+| `stod` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#stod) |
+| `stof` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#stof) |
+| `stoi` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#stoi) |
 | `strchar` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#strchar) |
 | `strlen` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#strlen) |
 | `strlower` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#strlower) |

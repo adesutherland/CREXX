@@ -11,6 +11,6 @@ main() .locals=6
     iadd r2,r2,r4
     blen r5,r0
     iadd r2,r2,r5
-    itos r2
+    itos r2,r2
     say r2
     ret 0

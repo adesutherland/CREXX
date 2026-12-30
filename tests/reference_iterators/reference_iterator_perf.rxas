@@ -57,10 +57,10 @@ direct_done:
     ieq r0, r22, 24000
     brf fail_direct_checksum, r0
     say "reference_iterator_perf direct checksum"
-    itos r22
+    itos r22, r22
     say r22
     say "reference_iterator_perf direct elapsed"
-    itos r25
+    itos r25, r25
     say r25
 
     setattrs r10, 2
@@ -89,10 +89,10 @@ parent_done:
     ieq r0, r20, 24000
     brf fail_parent_checksum, r0
     say "reference_iterator_perf parent checksum"
-    itos r20
+    itos r20, r20
     say r20
     say "reference_iterator_perf parent elapsed"
-    itos r25
+    itos r25, r25
     say r25
 
     setattrs r30, 2
@@ -123,10 +123,10 @@ backing_done:
     ieq r0, r20, 24000
     brf fail_backing_checksum, r0
     say "reference_iterator_perf backing checksum"
-    itos r20
+    itos r20, r20
     say r20
     say "reference_iterator_perf backing elapsed"
-    itos r25
+    itos r25, r25
     say r25
 
     say "PASS: Reference Iterator Performance Smoke"

@@ -274,12 +274,8 @@ selector: class
     call _out.line('   seq r3,r7,r6')
     call _out.line('   brt lbl_tr_values,r3')
     call _out.line('   call1 r8,§rxfnsb.tracecontext.address(),r4')
-    call _out.line('   icopy r20,r8')
-    call _out.line('   itos r20')
-    call _out.line('   scopy r13,r20')
-    call _out.line('   icopy r20,r2')
-    call _out.line('   itos r20')
-    call _out.line('   scopy r14,r20')
+    call _out.line('   itos r13,r8')
+    call _out.line('   itos r14,r2')
     call _out.line('   load r9,"ASM|"')
     call _out.line('   concat r9,r9,r14')
     call _out.line('   load r6,"|"')
@@ -297,15 +293,9 @@ selector: class
     call _out.line('   call1 r7,§rxfnsb.tracecontext.source(),r4')
     call _out.line('   call1 r8,§rxfnsb.tracecontext.line(),r4')
     call _out.line('   call1 r12,§rxfnsb.tracecontext.column(),r4')
-    call _out.line('   icopy r20,r8')
-    call _out.line('   itos r20')
-    call _out.line('   scopy r13,r20')
-    call _out.line('   icopy r20,r12')
-    call _out.line('   itos r20')
-    call _out.line('   scopy r15,r20')
-    call _out.line('   icopy r20,r2')
-    call _out.line('   itos r20')
-    call _out.line('   scopy r14,r20')
+    call _out.line('   itos r13,r8')
+    call _out.line('   itos r15,r12')
+    call _out.line('   itos r14,r2')
     call _out.line('   load r9,"SRC|"')
     call _out.line('   concat r9,r9,r14')
     call _out.line('   load r6,"|"')
@@ -383,8 +373,7 @@ selector: class
     call _out.line('   linkparent r19,r16')
     call _out.line('   icopy r20,r19')
     call _out.line('   unlink r19')
-    call _out.line('   itos r20')
-    call _out.line('   scopy r22,r20')
+    call _out.line('   itos r22,r20')
     call _out.line('   setflags r22,768')
     call _out.line('   call1 r0,§rxfnsb._trace_supply_parent_value(),r22')
     call _out.line('   br lbl_tr_vemit')
@@ -395,8 +384,7 @@ selector: class
     call _out.line('   linkparent r19,r16')
     call _out.line('   fcopy r21,r19')
     call _out.line('   unlink r19')
-    call _out.line('   ftos r21')
-    call _out.line('   scopy r22,r21')
+    call _out.line('   ftos r22,r21')
     call _out.line('   setflags r22,768')
     call _out.line('   call1 r0,§rxfnsb._trace_supply_parent_value(),r22')
     call _out.line('   br lbl_tr_vemit')
@@ -827,25 +815,6 @@ selector: class
     end
     return result
 
-  formatprivate: method = .void
-    arg slot = .int, v = .int, conversion = .int
-    ir = dereference _ir
-    if _pinned[slot] | _borrow[slot] > 0 | _roshare[slot] > 0 | _roborrow[slot] > 0 then return
-    arena = dereference _arena
-    if _type[arena.get(4,v,3)] \== 'g.integer' then return
-    if arena.get(3,conversion,5) <> 1 then return
-    result = arena.result(conversion); next = arena.get(3,conversion,3)
-    if next = 0 | _index.uses(result) <> 1 then return
-    site = _site[next]
-    if site = 0 then return
-    if ir.sitemnemonic(site) \== 'say' | _index.use(result,1) <> next then return
-    code = _catalog.find(ir.sitemnemonic(_site[conversion]),'R')
-    if code < 0 then return
-    if _catalog.readcomponents(code,1) <> 1 | _catalog.writecomponents(code,1) <> 4 then return
-    if _catalog.signalstate(code) <> 0 | _catalog.kills(code,1) then return
-    _direct[result] = slot
-    return
-
   adjacent: method = .void
     arg fn = .int
     ir = dereference _ir
@@ -918,7 +887,6 @@ selector: class
         if _index.opcode(consumer) = 7 | form == 'op' then do
           slot = arena.get(3,id,12)
           _skip[id] = 1; _loc[v] = _storage[slot]
-          if form == 'op' then call formatprivate(slot,v,consumer)
         end
         iterate
       end

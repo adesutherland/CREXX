@@ -34,7 +34,7 @@ main() .locals=4
    .traceevent "V" 6 "R" "I" "r" 1 0 0 0 "power" ""
    ipow r2,r0,r1
    .srcstep 6 6 17 "pow.crexx" 12 1 22 "say \"result =\" result /* The compiler converts integer to string */"
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 6 6 0 "result" ""
    sconcat r3,"result =",r2
    .traceevent "O" 4 "R" "S" "r" 3 6 6 0 "" ""

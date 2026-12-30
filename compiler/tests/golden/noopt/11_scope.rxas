@@ -43,7 +43,7 @@ Inner() .locals=2
    .traceevent "L" 4 "R" "I" "r" 0 9 9 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 0 9 9 0 "a" ""
    .srcstep 10 10 17 "11_scope.crexx" 11 3 21 "  say \"Inner A is\" a"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 10 10 0 "a" ""
    sconcat r1,"Inner A is",r0
    .traceevent "O" 4 "R" "S" "r" 1 10 10 0 "" ""

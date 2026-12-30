@@ -4182,32 +4182,6 @@ static int emit_cms370_procedure(s370_buf *b, s370_chunk_mgr *cm, s370_buf *roda
                         emit_call_rt(b, CTX_FN_BCD_FROM_STR);
                         break;
                     }
-                    case OP_ITOD_REG:
-                    case OP_BTOD_REG:
-                    case OP_STOD_REG:
-                        emit_materialize_slot_ptr(b, cm, &pc, ins->r0, 0u);
-                        emit_load_slot_ptr(b, cm, &pc, ins->r0, 1u);
-                        emit_call_rt(b, CTX_FN_BCD_FROM_VAL);
-                        break;
-                    case OP_DTOS_REG:
-                        emit_load_slot_ptr(b, cm, &pc, ins->r0, 1u);
-                        emit_call_rt(b, CTX_FN_VAL_TO_STR);
-                        break;
-                    case OP_DTOI_REG:
-                    case OP_DTOB_REG:
-                        emit_load_slot_ptr(b, cm, &pc, ins->r0, 1u);
-                        emit_call_rt(b, CTX_FN_BCD_TO_I64);
-                        if (ins->aux == OP_DTOB_REG) {
-                            S370_OR(b, 0u, 1u);
-                            {
-                                uint32_t z = rt_br_placeholder(b, CC_EQ);
-                                S370_LA(b, 1u, 0u, 0u, 1u);
-                                rt_patch_here(b, z, cm->anchor_off);
-                            }
-                            S370_SR(b, 0u, 0u);
-                        }
-                        emit_write_i64(b, cm, &pc, ins->r0, 0u, 1u);
-                        break;
                     default:
                         break;
                 }
@@ -4394,12 +4368,6 @@ static int emit_cms370_procedure(s370_buf *b, s370_chunk_mgr *cm, s370_buf *roda
                         }
                         break;
 
-                    case OP_ITOS_REG:
-                    case OP_BTOS_REG:
-                        emit_materialize_slot_ptr(b, cm, &pc, ins->r0, 1u);
-                        emit_call_rt(b, CTX_FN_VAL_TO_STR);
-                        break;
-
                     case OP_ITOS_REG_REG:
                     case OP_BTOS_REG_REG:
                         emit_read_i64(b, cm, &pc, ins->r1, 0u, 1u);
@@ -4417,13 +4385,6 @@ static int emit_cms370_procedure(s370_buf *b, s370_chunk_mgr *cm, s370_buf *roda
                         emit_call_rt(b, CTX_FN_SET_I64);
                         emit_load_slot_ptr(b, cm, &pc, ins->r0, 1u);
                         emit_call_rt(b, CTX_FN_VAL_TO_STR);
-                        break;
-
-                    case OP_STOI_REG:
-                    case OP_STOB_REG:
-                        emit_load_slot_ptr(b, cm, &pc, ins->r0, 1u);
-                        emit_call_rt(b, CTX_FN_GET_I64);
-                        emit_write_i64(b, cm, &pc, ins->r0, 0u, 1u);
                         break;
 
                     case OP_STOI_REG_REG:

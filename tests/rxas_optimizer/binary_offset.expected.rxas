@@ -10,6 +10,6 @@ main() .locals=3
     iadd r1,r1,r2
     blen r2,0x070809000a000000
     iadd r1,r1,r2
-    itos r1
+    itos r1,r1
     say r1
     ret 0

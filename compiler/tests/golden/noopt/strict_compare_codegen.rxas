@@ -23,7 +23,7 @@ main() .locals=3
    .traceevent "L" 4 "R" "I" "r" 1 4 4 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 1 4 4 0 "right" ""
    .srcstep 6 6 17 "strict_compare_codegen.crexx" 10 3 17 "  if left == \"2\" then return 1"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 6 6 0 "left" ""
    seq r2,r0,"2"
    .traceevent "O" 4 "R" "B" "r" 2 6 6 0 "" ""
@@ -33,9 +33,9 @@ main() .locals=3
    ret 1
 l23iffalse:
    .srcstep 9 9 17 "strict_compare_codegen.crexx" 12 3 19 "  if left >> right then return 2"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "left" ""
-   itos r1
+   itos r1,r1
    .traceevent "V" 6 "R" "S" "r" 1 9 9 0 "right" ""
    sgt r2,r0,r1
    .traceevent "O" 4 "R" "B" "r" 2 9 9 0 "" ""

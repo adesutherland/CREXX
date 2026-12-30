@@ -40,7 +40,7 @@ install_catch:
     sigcatch caught,r5,"OVERFLOW_UNDERFLOW"
 run:
     call1 r0,driver(),r3
-    itos r0
+    itos r0, r0
     say r0
     ret 0
 caught:
@@ -48,7 +48,7 @@ caught:
     attrlink r7,r6,4
     say r7
     call r0,state()
-    itos r0
+    itos r0, r0
     say r0
     ret 0
 range_branch:

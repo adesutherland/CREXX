@@ -48,7 +48,7 @@ maybeLog() .locals=2
    ret
 l32iffalse:
    .srcstep 12 12 17 "inline_test_void_fallthrough_call.crexx" 14 3 18 "  say \"value\" val"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 12 12 0 "val" ""
    sconcat r1,"value",a1
    .traceevent "O" 4 "R" "S" "r" 1 12 12 0 "" ""
@@ -79,7 +79,7 @@ l50iffalse:
    .traceevent "V" 6 "R" "I" "a" 1 20 20 0 "left" ""
    .traceevent "V" 6 "R" "I" "a" 2 20 20 0 "right" ""
    iadd r2,a1,a2
-   itos r2
+   itos r2,r2
    .traceevent "O" 4 "R" "S" "r" 2 20 20 0 "" ""
    sconcat r2,"pair",r2
    .traceevent "O" 4 "R" "S" "r" 2 20 20 0 "" ""

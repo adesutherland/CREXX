@@ -24,7 +24,7 @@ l15dostart:
    igt r2,r0,r1
    brt l15doend,r2
    .srcstep 5 5 17 "02_flow.crexx" 8 5 10 "    say i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 5 5 0 "i" ""
    say r0
 l15doinc:

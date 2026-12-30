@@ -1,7 +1,7 @@
 .globals=0
 main() .locals=4
-    itos a0
-    say a0
+    itos r0, a0
+    say r0
     beq done, a0, 0
     attrlink r1, a1, 1
     say r1

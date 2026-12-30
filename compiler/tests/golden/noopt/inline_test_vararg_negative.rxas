@@ -36,7 +36,7 @@ main() .locals=10
    .traceevent "V" 6 "R" "I" "r" 1 6 6 0 "b" ""
    .traceevent "V" 6 "R" "I" "r" 2 6 6 0 "c" ""
    call4 r9,dynamicPick(),r3,r0,r1,r2
-   itos r9
+   itos r9,r9
    .traceevent "F" 4 "R" "S" "r" 9 6 6 0 "dynamicpick" ""
    say r9
    .srcstep 7 7 17 "inline_test_vararg_negative.crexx" 10 3 28 "  say refTailCount(a, b, c)"
@@ -44,7 +44,7 @@ main() .locals=10
    .traceevent "V" 6 "R" "I" "r" 1 7 7 0 "b" ""
    .traceevent "V" 6 "R" "I" "r" 2 7 7 0 "c" ""
    call3 r5,refTailCount(),r0,r1,r2
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 7 7 0 "reftailcount" ""
    say r5
    .srcstep 8 8 17 "inline_test_vararg_negative.crexx" 11 3 46 "  say \"Vararg inline negative test finished.\""

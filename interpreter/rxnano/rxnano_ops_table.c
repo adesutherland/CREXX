@@ -1,7 +1,7 @@
 /*
  * cREXX License (MIT)
  *
- * Canonical 546-entry opcode descriptor table for rxnano (3,276 bytes const).
+ * Canonical 544-entry opcode descriptor table for rxnano (3,264 bytes const).
  * Indexed by OP_* enumerators from binutils/include/rxops.h so opcode IDs
  * remain locked at compile time to the RXAS 1.0 ISA contract.
  */
@@ -185,7 +185,7 @@ const rxnano_op_desc rxnano_op_table[RXNANO_MAX_OPCODES] = {
     [OP_OR_REG_REG_REG]     = D3(SEM_ILOGIC, 1, OPK_R, OPK_R, OPK_R),
     [OP_NOT_REG_REG]        = D2(SEM_ILOGIC, 2, OPK_R, OPK_R),
 
-    /* 139..147: Binary Core */
+    /* 139..145: Binary Core */
     [OP_LOAD_REG_BINARY]        = D2(SEM_LOAD, 1, OPK_R, OPK_B),
     [OP_BLEN_REG_REG]           = D2(SEM_BINFO, 0, OPK_R, OPK_R),
     [OP_SETBYTE_REG_REG_REG]    = D3(SEM_BMUT, 3, OPK_R, OPK_R, OPK_R),
@@ -193,10 +193,8 @@ const rxnano_op_desc rxnano_op_table[RXNANO_MAX_OPCODES] = {
     [OP_BAPPEND_REG_REG]        = D2(SEM_BMUT, 5, OPK_R, OPK_R),
     [OP_BSLICE_REG_REG_REG_REG] = D4(SEM_BMUT, 6, OPK_R, OPK_R, OPK_R, OPK_R),
     [OP_BUPDATE_REG_REG_REG]    = D3(SEM_BMUT, 7, OPK_R, OPK_R, OPK_R),
-    [OP_STOBIN_REG]             = D1(SEM_CONV_INPLACE, CV_STOBIN, OPK_R),
-    [OP_BINTOS_REG]             = D1(SEM_CONV_INPLACE, CV_BINTOS, OPK_R),
 
-    /* 148..165: References, Links, Attributes Count */
+    /* 146..163: References, Links, Attributes Count */
     [OP_REFMAKE_REG_REG]        = D2(SEM_REF, 0, OPK_R, OPK_R),
     [OP_REFCOPY_REG_REG]        = D2(SEM_REF, 1, OPK_R, OPK_R),
     [OP_REFLINK_REG_REG]        = D2(SEM_REF, 2, OPK_R, OPK_R),
@@ -216,19 +214,7 @@ const rxnano_op_desc rxnano_op_table[RXNANO_MAX_OPCODES] = {
     [OP_MINATTRS_REG_REG_INT]   = D3(SEM_ATTRS_LEN, 5, OPK_R, OPK_R, OPK_I),
     [OP_MINATTRS_REG_INT_INT]   = D3(SEM_ATTRS_LEN, 5, OPK_R, OPK_I, OPK_I),
 
-    /* 166..197: Conversions, Numeric Context, REFSAME */
-    [OP_BTOI_REG]               = D1(SEM_CONV_INPLACE, CV_BTOI, OPK_R),
-    [OP_BTOF_REG]               = D1(SEM_CONV_INPLACE, CV_BTOF, OPK_R),
-    [OP_BTOS_REG]               = D1(SEM_CONV_INPLACE, CV_BTOS, OPK_R),
-    [OP_ITOS_REG]               = D1(SEM_CONV_INPLACE, CV_ITOS, OPK_R),
-    [OP_FTOS_REG]               = D1(SEM_CONV_INPLACE, CV_FTOS, OPK_R),
-    [OP_ITOF_REG]               = D1(SEM_CONV_INPLACE, CV_ITOF, OPK_R),
-    [OP_FTOI_REG]               = D1(SEM_CONV_INPLACE, CV_FTOI, OPK_R),
-    [OP_FTOB_REG]               = D1(SEM_CONV_INPLACE, CV_FTOB, OPK_R),
-    [OP_ITOB_REG]               = D1(SEM_CONV_INPLACE, CV_ITOB, OPK_R),
-    [OP_STOB_REG]               = D1(SEM_CONV_INPLACE, CV_STOB, OPK_R),
-    [OP_STOF_REG]               = D1(SEM_CONV_INPLACE, CV_STOF, OPK_R),
-    [OP_STOI_REG]               = D1(SEM_CONV_INPLACE, CV_STOI, OPK_R),
+    /* 164..183: Numeric Context, REFSAME, ITOF_REG_REG, STOI_REG_REG */
     [OP_SETNUMDGTS_REG]         = D1(SEM_NUMCTX_SET, 0, OPK_R),
     [OP_SETNUMDGTS_INT]         = D1(SEM_NUMCTX_SET, 0, OPK_I),
     [OP_GETNUMDGTS_REG]         = D1(SEM_NUMCTX_GET, 0, OPK_R),
@@ -525,17 +511,9 @@ const rxnano_op_desc rxnano_op_table[RXNANO_MAX_OPCODES] = {
     [OP_STOBIN_REG_REG]            = D2(SEM_CONV_2OP, CV_STOBIN, OPK_R, OPK_R),
     [OP_BINTOS_REG_REG]            = D2(SEM_CONV_2OP, CV_BINTOS, OPK_R, OPK_R),
 
-    /* 459..515: CAP_DECIMAL */
+    /* 445..493: CAP_DECIMAL */
     [OP_LOAD_REG_DECIMAL]          = D2(SEM_LOAD, 3, OPK_R, OPK_D),
     [OP_DCOPY_REG_REG]             = D2(SEM_FACET_COPY, 3, OPK_R, OPK_R),
-    [OP_BTOD_REG]                  = D1(SEM_CONV_INPLACE, CV_BTOD, OPK_R),
-    [OP_STOD_REG]                  = D1(SEM_CONV_INPLACE, CV_STOD, OPK_R),
-    [OP_DTOS_REG]                  = D1(SEM_CONV_INPLACE, CV_DTOS, OPK_R),
-    [OP_DTOI_REG]                  = D1(SEM_CONV_INPLACE, CV_DTOI, OPK_R),
-    [OP_DTOB_REG]                  = D1(SEM_CONV_INPLACE, CV_DTOB, OPK_R),
-    [OP_ITOD_REG]                  = D1(SEM_CONV_INPLACE, CV_ITOD, OPK_R),
-    [OP_FTOD_REG]                  = D1(SEM_CONV_INPLACE, CV_FTOD, OPK_R),
-    [OP_DTOF_REG]                  = D1(SEM_CONV_INPLACE, CV_DTOF, OPK_R),
     [OP_DADD_REG_REG_REG]          = D3(SEM_DALU, SUB_ALU_ADD,  OPK_R, OPK_R, OPK_R),
     [OP_DADD_REG_REG_DECIMAL]      = D3(SEM_DALU, SUB_ALU_ADD,  OPK_R, OPK_R, OPK_D),
     [OP_DSUB_REG_REG_REG]          = D3(SEM_DALU, SUB_ALU_SUB,  OPK_R, OPK_R, OPK_R),

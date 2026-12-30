@@ -89,7 +89,7 @@ icopy_reg_end:
     /* SAY_REG_INT */
     say "PASS: SAY_REG_INT (next line should be 999)"
     load r1, 999
-    itos r1
+    itos r1, r1
     say r1
 
     ret 0

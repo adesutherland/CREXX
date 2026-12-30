@@ -113,7 +113,7 @@ main() .locals=3
     say r0
     load r1,"áb"
     call1 r0,rxunicode.graphemecount(),r1
-    itos r0
+    itos r0,r0
     say r0
     load r1,0xc1
     load r2,"IBM-1047"

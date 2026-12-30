@@ -10,20 +10,20 @@ main() .locals=43
     load r5,6
     load r6,10
     call r0,known(),r1
-    itos r0
+    itos r0, r0
     say r0
-    itos r6
-    say r6
+    itos r0, r6
+    say r0
 
     load r1,32
     call r0,known(),r1
-    itos r0
+    itos r0, r0
     say r0
 
     load r1,5
     imult r1,r1,7
     call r0,overwritten(),r1
-    itos r0
+    itos r0, r0
     say r0
 
     load r1,33
@@ -31,15 +31,15 @@ main() .locals=43
     load r1,5
 join:
     call r0,alternate(),r1
-    itos r0
+    itos r0, r0
     say r0
 
     load r1,33
     call r0,large(),r1
-    itos r0
+    itos r0, r0
     say r0
-    itos r6
-    say r6
+    itos r0, r6
+    say r0
 
     /* The table enters the CALL without executing the nearer load. */
     .jtable modes linear
@@ -48,7 +48,7 @@ join:
     load r1,5
 through_table: .jcase modes 0
     call r0,tabled(),r1
-    itos r0
+    itos r0, r0
     say r0
 
     /* The write between count initialization and CALL uses another name.
@@ -59,18 +59,18 @@ through_table: .jcase modes 0
     load r42,33
     call r0,linked(),r7
     unlink r42
-    itos r0
+    itos r0, r0
     say r0
 
     call r0,outer()
-    itos r0
+    itos r0, r0
     say r0
     iadd r38,r37,6
     call1 r0,runtime_count(),r38
-    itos r0
+    itos r0, r0
     say r0
     call r0,oversized()
-    itos r0
+    itos r0, r0
     say r0
     ret 0
 

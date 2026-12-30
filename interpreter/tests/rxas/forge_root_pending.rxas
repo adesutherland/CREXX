@@ -18,20 +18,20 @@ reset_loop:
     bgt reset_loop,r0,0
     ret r0
 
-main() .locals=1
+main() .locals=2
     sigbr handled,"OTHER"
     call g0,leaf()
-    itos g0
-    say g0
-    itos g2
-    say g2
+    itos r1,g0
+    say r1
+    itos r1,g2
+    say r1
     ret 0
 handled:
     load r0,"handled"
     seq g3,r0,r0
     say r0
-    itos g2
-    say g2
+    itos r1,g2
+    say r1
     ret 0
 
 leaf() .locals=3

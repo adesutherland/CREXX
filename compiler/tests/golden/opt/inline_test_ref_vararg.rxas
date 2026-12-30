@@ -22,7 +22,7 @@ main() .locals=3
    .traceevent "L" 4 "R" "I" "r" 0 4 4 0 "" ""
    icopy r2,r0
 l125bexprend:
-   itos r2
+   itos r2,r2
    say r2
    .srcstep 7 7 17 "inline_test_ref_vararg.crexx" 9 3 39 "  say pickSecond(first, second, third)"
    .srcstep 6 6 17 "inline_test_ref_vararg.crexx" 9 7 17 "  say pickSecond(first, second, third)"
@@ -30,7 +30,7 @@ l125bexprend:
    .traceevent "V" 6 "R" "I" "r" 1 7 7 0 "second" ""
    icopy r2,r1
 l129bexprend:
-   itos r2
+   itos r2,r2
    say r2
    .srcstep 10 10 17 "inline_test_ref_vararg.crexx" 10 3 38 "  say hasSecond(first, second, third)"
    .srcstep 9 9 17 "inline_test_ref_vararg.crexx" 10 7 16 "  say hasSecond(first, second, third)"
@@ -39,7 +39,7 @@ l129bexprend:
    .traceevent "L" 4 "R" "B" "r" 2 10 10 0 "" ""
    icopy r0,r2
 l133bexprend:
-   itos r0
+   itos r0,r0
    say r0
    .srcstep 13 13 17 "inline_test_ref_vararg.crexx" 11 3 37 "  say hasFifth(first, second, third)"
    .srcstep 12 12 17 "inline_test_ref_vararg.crexx" 11 7 15 "  say hasFifth(first, second, third)"
@@ -48,7 +48,7 @@ l133bexprend:
    .traceevent "L" 4 "R" "B" "r" 2 13 13 0 "" ""
    icopy r0,r2
 l137bexprend:
-   itos r0
+   itos r0,r0
    say r0
    .srcstep 16 16 17 "inline_test_ref_vararg.crexx" 12 3 41 "  say mutateSecond(first, second, third)"
    .srcstep 15 15 17 "inline_test_ref_vararg.crexx" 12 7 19 "  say mutateSecond(first, second, third)"
@@ -58,12 +58,12 @@ l137bexprend:
    .traceevent "F" 4 "R" "I" "r" 2 16 16 0 "bumpone" ""
    icopy r0,r2
 l141bexprend:
-   itos r0
+   itos r0,r0
    say r0
    .srcstep 17 17 17 "inline_test_ref_vararg.crexx" 13 3 12 "  say first"
    say "10"
    .srcstep 18 18 17 "inline_test_ref_vararg.crexx" 14 3 13 "  say second"
-   itos r1
+   itos r1,r1
    .traceevent "V" 6 "R" "S" "r" 1 18 18 0 "second" ""
    say r1
    .srcstep 19 19 17 "inline_test_ref_vararg.crexx" 15 3 12 "  say third"

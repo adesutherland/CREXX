@@ -327,7 +327,7 @@ main() .locals=4
     load r1,"hello, rxas"
     say r1
     bgetu8 r2,table,r0
-    itos r2
+    itos r2,r2
     say r2
     ret
 ```

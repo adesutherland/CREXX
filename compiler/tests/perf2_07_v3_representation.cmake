@@ -24,10 +24,9 @@ foreach(mode IN ITEMS noopt opt)
   endif()
 
   file(READ "${base}.rxas" rxas_text)
-  if(NOT rxas_text MATCHES "dcopy r[0-9]+,r[0-9]+" OR
-     NOT rxas_text MATCHES "dtos r[0-9]+" OR
+  if(NOT rxas_text MATCHES "dtos r[0-9]+,[arg][0-9]+" OR
      NOT rxas_text MATCHES "strlen r[0-9]+,r[0-9]+")
-    message(FATAL_ERROR "${mode} RXAS lost the distinguishing dcopy/dtos/strlen sequence")
+    message(FATAL_ERROR "${mode} RXAS lost the distinguishing dtos/strlen sequence")
   endif()
 
   execute_process(

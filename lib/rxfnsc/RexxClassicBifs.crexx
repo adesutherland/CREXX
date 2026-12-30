@@ -377,72 +377,116 @@ rexxclassic_expression_binary: procedure = .RexxValue
   numeric fuzz inherited
   numeric form inherited
   arg context_ref = reference .RexxBifCallContext, left = .RexxValue, right = .RexxValue
+  context = .RexxBifCallContext
+  op = .string
+  symbol = .string
+  lb = .int
+  rb = .int
+  left_text = .string
+  right_text = .string
+  config = .RexxClassicConfig
+  exp_lim = .int
+  left_state = .int
+  right_state = .int
+  normalized_left = .string
+  normalized_right = .string
+  work_left = .RexxValue
+  work_right = .RexxValue
+  compare = .int
+  rw = .int
+  code = .string
   context = dereference context_ref
   op = context.name()
   call context.clearError()
-  left_text = left.asString(1)
-  right_text = right.asString(1)
   symbol = _expression_operator(op)
   if op = "LOGICALAND" | op = "LOGICALOR" | op = "LOGICALXOR" then do
-    if left_text \== "0" & left_text \== "1" then
-      return _expression_error(context_ref,"34.5",symbol,left_text,right_text)
-    if right_text \== "0" & right_text \== "1" then
-      return _expression_error(context_ref,"34.6",symbol,right_text,left_text)
+    lb = left.fastLogicalBit()
+    if lb < 0 then do
+      left_text = left.asString(1)
+      if left_text \== "0" & left_text \== "1" then
+        return _expression_error(context_ref,"34.5",symbol,left_text,right.asString(1))
+    end
+    rb = right.fastLogicalBit()
+    if rb < 0 then do
+      right_text = right.asString(1)
+      if right_text \== "0" & right_text \== "1" then
+        return _expression_error(context_ref,"34.6",symbol,right_text,left.asString(1))
+    end
     if op = "LOGICALAND" then return left.logicalAnd(right)
     if op = "LOGICALOR" then return left.logicalOr(right)
     return left.logicalXor(right)
   end
   config = context.characterConfig()
-  left_state = 0
-  right_state = 0
-  normalized_left = rexxclassic_datatype_normalize_number(left,config,left_state)
-  normalized_right = rexxclassic_datatype_normalize_number(right,config,right_state)
+  exp_lim = config.exponentDigitLimit()
+  work_left = left
+  work_right = right
+  normalized_left = ""
+  normalized_right = ""
+  if \config.isByteProfile() & left.classicReadyNumberState(exp_lim) = 1 then do
+    left_state = 1
+  end
+  else do
+    left_state = 0
+    normalized_left = rexxclassic_datatype_normalize_number(left,config,left_state)
+    if left_state = 1 then work_left = .RexxValue(normalized_left)
+  end
+  if \config.isByteProfile() & right.classicReadyNumberState(exp_lim) = 1 then do
+    right_state = 1
+  end
+  else do
+    right_state = 0
+    normalized_right = rexxclassic_datatype_normalize_number(right,config,right_state)
+    if right_state = 1 then work_right = .RexxValue(normalized_right)
+  end
   compare = left(op,7) = "COMPARE"
   if \compare | (left_state > 0 & right_state > 0) then do
-    if left_state = 2 then return _expression_error(context_ref,"41.7",symbol,left_text,right_text)
-    if right_state = 2 then return _expression_error(context_ref,"41.7",symbol,right_text,left_text)
-    if left_state = 0 then return _expression_error(context_ref,"41.1",symbol,left_text,right_text)
-    if right_state = 0 then return _expression_error(context_ref,"41.2",symbol,right_text,left_text)
-    left = .RexxValue(normalized_left)
-    right = .RexxValue(normalized_right)
+    if left_state = 2 then return _expression_error(context_ref,"41.7",symbol,left.asString(1),right.asString(1))
+    if right_state = 2 then return _expression_error(context_ref,"41.7",symbol,right.asString(1),left.asString(1))
+    if left_state = 0 then return _expression_error(context_ref,"41.1",symbol,left.asString(1),right.asString(1))
+    if right_state = 0 then return _expression_error(context_ref,"41.2",symbol,right.asString(1),left.asString(1))
   end
   if op = "DIVIDE" | op = "INTEGERDIVIDE" | op = "REMAINDER" then do
-    if right.asDecimal(1) = 0 then return _expression_error(context_ref,"42.3",symbol,left_text,right_text)
+    if work_right.asDecimal(1) = 0d then return _expression_error(context_ref,"42.3",symbol,left.asString(1),right.asString(1))
   end
   if op = "POWER" then do
-    if \rexxclassic_datatype_number_is_whole(normalized_right) then
-      return _expression_error(context_ref,"26.8",symbol,right_text,left_text)
+    rw = work_right.isReadyWholeClassicNumber()
+    if rw = 0 then return _expression_error(context_ref,"26.8",symbol,right.asString(1),left.asString(1))
+    if rw < 0 then do
+      if normalized_right == "" then normalized_right = rexxclassic_datatype_normalize_number(right,config,right_state)
+      if \rexxclassic_datatype_number_is_whole(normalized_right) then
+        return _expression_error(context_ref,"26.8",symbol,right.asString(1),left.asString(1))
+    end
   end
   do
     select
-      when op = "ADD" then return left.add(right,1)
-      when op = "SUBTRACT" then return left.subtract(right,1)
-      when op = "MULTIPLY" then return left.multiply(right,1)
-      when op = "DIVIDE" then return left.divide(right,1)
-      when op = "INTEGERDIVIDE" then return left.integerDivide(right,1)
-      when op = "REMAINDER" then return left.remainder(right,1)
-      when op = "POWER" then return left.power(right,1)
-      when op = "COMPAREEQUAL" then return left.compareEqual(right,1)
-      when op = "COMPARENOTEQUAL" then return left.compareNotEqual(right,1)
-      when op = "COMPAREGREATERTHAN" then return left.compareGreaterThan(right,1)
-      when op = "COMPARELESSTHAN" then return left.compareLessThan(right,1)
-      when op = "COMPAREGREATEROREQUAL" then return left.compareGreaterOrEqual(right,1)
-      when op = "COMPARELESSOREQUAL" then return left.compareLessOrEqual(right,1)
+      when op = "ADD" then return work_left.add(work_right,1)
+      when op = "SUBTRACT" then return work_left.subtract(work_right,1)
+      when op = "MULTIPLY" then return work_left.multiply(work_right,1)
+      when op = "DIVIDE" then return work_left.divide(work_right,1)
+      when op = "INTEGERDIVIDE" then return work_left.integerDivide(work_right,1)
+      when op = "REMAINDER" then return work_left.remainder(work_right,1)
+      when op = "POWER" then return work_left.power(work_right,1)
+      when op = "COMPAREEQUAL" then return work_left.compareEqual(work_right,1)
+      when op = "COMPARENOTEQUAL" then return work_left.compareNotEqual(work_right,1)
+      when op = "COMPAREGREATERTHAN" then return work_left.compareGreaterThan(work_right,1)
+      when op = "COMPARELESSTHAN" then return work_left.compareLessThan(work_right,1)
+      when op = "COMPAREGREATEROREQUAL" then return work_left.compareGreaterOrEqual(work_right,1)
+      when op = "COMPARELESSOREQUAL" then return work_left.compareLessOrEqual(work_right,1)
       otherwise do
         assembler signal "INVALID_ARGUMENTS", "Unknown Classic expression operator"
       end
     end
   on signal division_by_zero
-    return _expression_error(context_ref,"42.3",symbol,left_text,right_text)
+    return _expression_error(context_ref,"42.3",symbol,left.asString(1),right.asString(1))
   on signal conversion_error
-    if op = "INTEGERDIVIDE" then return _expression_error(context_ref,"26.11",symbol,left_text,right_text)
-    if op = "REMAINDER" then return _expression_error(context_ref,"26.12",symbol,left_text,right_text)
-    if op = "POWER" then return _expression_error(context_ref,"26.8",symbol,right_text,left_text)
-    return _expression_error(context_ref,"41.1",symbol,left_text,right_text)
+    if op = "INTEGERDIVIDE" then return _expression_error(context_ref,"26.11",symbol,left.asString(1),right.asString(1))
+    if op = "REMAINDER" then return _expression_error(context_ref,"26.12",symbol,left.asString(1),right.asString(1))
+    if op = "POWER" then return _expression_error(context_ref,"26.8",symbol,right.asString(1),left.asString(1))
+    return _expression_error(context_ref,"41.1",symbol,left.asString(1),right.asString(1))
   on signal overflow_underflow as problem
     code = "42.1"
     if pos("Underflow",problem.message()) > 0 then code = "42.2"
-    return _expression_error(context_ref,code,symbol,left_text,right_text)
+    return _expression_error(context_ref,code,symbol,left.asString(1),right.asString(1))
   end
   return .RexxValue("")
 
@@ -457,39 +501,62 @@ rexxclassic_expression_unary: procedure = .RexxValue
   numeric fuzz inherited
   numeric form inherited
   arg context_ref = reference .RexxBifCallContext, value = .RexxValue
+  context = .RexxBifCallContext
+  op = .string
+  symbol = .string
+  code = .string
+  bit = .int
+  text = .string
+  config = .RexxClassicConfig
+  state = .int
+  normalized = .string
+  work_val = .RexxValue
+  arithmetic_code = .string
   context = dereference context_ref
   op = context.name()
   call context.clearError()
-  text = value.asString(1)
   symbol = "+"
   if op = "NEGATE" then symbol = "-"
   if op = "LOGICALIFVALUE" | op = "LOGICALWHENVALUE" | op = "LOGICALWHILEVALUE" | op = "LOGICALUNTILVALUE" then do
+    bit = value.fastLogicalBit()
+    if bit >= 0 then return value
     code = "34.1"
     if op = "LOGICALWHENVALUE" then code = "34.2"
     if op = "LOGICALWHILEVALUE" then code = "34.3"
     if op = "LOGICALUNTILVALUE" then code = "34.4"
+    text = value.asString(1)
     if text \== "0" & text \== "1" then return _expression_error(context_ref,code,"",text,"")
     return value
   end
   if op = "LOGICALNOT" then do
+    bit = value.fastLogicalBit()
+    if bit = 0 then return .RexxValue.fromInt(1)
+    if bit = 1 then return .RexxValue.fromInt(0)
+    text = value.asString(1)
     if text \== "0" & text \== "1" then return _expression_error(context_ref,"34.6","\",text,"")
     return value.logicalNot()
   end
   config = context.characterConfig()
-  state = 0
-  normalized = rexxclassic_datatype_normalize_number(value,config,state)
-  if state = 2 then return _expression_error(context_ref,"41.7",symbol,text,"")
-  if state = 0 then return _expression_error(context_ref,"41.3",symbol,text,"")
-  value = .RexxValue(normalized)
+  work_val = value
+  if \config.isByteProfile() & value.classicReadyNumberState(config.exponentDigitLimit()) = 1 then do
+    state = 1
+  end
+  else do
+    state = 0
+    normalized = rexxclassic_datatype_normalize_number(value,config,state)
+    if state = 2 then return _expression_error(context_ref,"41.7",symbol,value.asString(1),"")
+    if state = 0 then return _expression_error(context_ref,"41.3",symbol,value.asString(1),"")
+    work_val = .RexxValue(normalized)
+  end
   do
-    if op = "NEGATE" then return value.negate(1)
-    return value.positive(1)
+    if op = "NEGATE" then return work_val.negate(1)
+    return work_val.positive(1)
   on signal conversion_error
-    return _expression_error(context_ref,"41.3",symbol,text,"")
+    return _expression_error(context_ref,"41.3",symbol,value.asString(1),"")
   on signal overflow_underflow as problem
     arithmetic_code = "42.1"
     if pos("Underflow",problem.message()) > 0 then arithmetic_code = "42.2"
-    return _expression_error(context_ref,arithmetic_code,symbol,text,"")
+    return _expression_error(context_ref,arithmetic_code,symbol,value.asString(1),"")
   end
   return .RexxValue("")
 

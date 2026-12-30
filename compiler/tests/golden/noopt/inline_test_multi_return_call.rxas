@@ -55,7 +55,7 @@ maybeLog() .locals=2
    ret
 l33iffalse:
    .srcstep 15 15 17 "inline_test_multi_return_call.crexx" 14 3 18 "  say \"value\" val"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 15 15 0 "val" ""
    sconcat r1,"value",a1
    .traceevent "O" 4 "R" "S" "r" 1 15 15 0 "" ""

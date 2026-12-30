@@ -25,8 +25,8 @@ main() .locals=9
    say "test_simple_no_subscope OK"
    br l49ifend
 l49iffalse:
-   itos g2
-   concat r2,"test_simple_no_subscope FAIL: y=",g2
+   itos r2,g2
+   concat r2,"test_simple_no_subscope FAIL: y=",r2
    say r2
 l49ifend:
    load r2,0
@@ -36,8 +36,8 @@ l49ifend:
    say "test_simple OK"
    br l62ifend
 l62iffalse:
-   itos g2
-   concat r3,"test_simple FAIL: y=",g2
+   itos r3,g2
+   concat r3,"test_simple FAIL: y=",r3
    say r3
 l62ifend:
    load r3,0
@@ -63,8 +63,8 @@ l77ifend:
    say "test_nested OK"
    br l90ifend
 l90iffalse:
-   itos g1
-   concat r4,"test_nested FAIL: x=",g1
+   itos r4,g1
+   concat r4,"test_nested FAIL: x=",r4
    say r4
 l90ifend:
    load r6,0
@@ -74,8 +74,8 @@ l90ifend:
    say "test_shadowing OK"
    br l103ifend
 l103iffalse:
-   itos g1
-   concat r3,"test_shadowing FAIL: x=",g1
+   itos r3,g1
+   concat r3,"test_shadowing FAIL: x=",r3
    say r3
 l103ifend:
    setattrs g0,10
@@ -99,8 +99,8 @@ l115ifend:
    say "test_top_level_typed OK"
    br l128ifend
 l128iffalse:
-   itos g3
-   concat r6,"test_top_level_typed FAIL: z=",g3
+   itos r6,g3
+   concat r6,"test_top_level_typed FAIL: z=",r6
    say r6
 l128ifend:
    ret

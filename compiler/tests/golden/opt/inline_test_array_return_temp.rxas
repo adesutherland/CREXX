@@ -25,14 +25,14 @@ l69bexprend:
    .srcstep 5 5 17 "inline_test_array_return_temp.crexx" 6 3 13 "  say pair[1]"
    setattrs r0,2
    attrlink r3,r0,1
-   itos r3
+   itos r3,r3
    .traceevent "V" 6 "R" "S" "r" 3 5 5 0 "pair" ""
    say r3
    unlink r3
    .srcstep 6 6 17 "inline_test_array_return_temp.crexx" 7 3 13 "  say pair[2]"
    setattrs r0,2
    attrlink r3,r0,2
-   itos r3
+   itos r3,r3
    .traceevent "V" 6 "R" "S" "r" 3 6 6 0 "pair" ""
    say r3
    unlink r3

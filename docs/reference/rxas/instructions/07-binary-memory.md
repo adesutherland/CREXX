@@ -103,7 +103,7 @@ operand.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0166` | `bcheckrange rBin,rOffset,rLen` | Assert that `rOffset..rOffset+rLen` is inside `rBin`. |
+| `0x0158` | `bcheckrange rBin,rOffset,rLen` | Assert that `rOffset..rOffset+rLen` is inside `rBin`. |
 
 ### Operands And Semantics
 
@@ -141,7 +141,7 @@ Clear a binary register by setting its logical byte length to zero.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0156` | `bclear rBin` | Set `rBin` to an empty binary value. |
+| `0x0148` | `bclear rBin` | Set `rBin` to an empty binary value. |
 
 ### Operands And Semantics
 
@@ -176,10 +176,10 @@ source slice into a temporary register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x017d` | `bcmpb rCmp,rBin,rNeedle` | Compare a slice of `rBin` with binary register `rNeedle`. |
-| `0x017e` | `bcmpb rCmp,bConst,rNeedle` | Compare a slice of binary constant `bConst` with binary register `rNeedle`. |
-| `0x017f` | `bcmpb rCmp,rBin,bConst` | Compare a slice of `rBin` with binary constant `bConst`. |
-| `0x0180` | `bcmpb rCmp,bConst,bConst` | Compare a slice of one binary constant with another binary constant. |
+| `0x016f` | `bcmpb rCmp,rBin,rNeedle` | Compare a slice of `rBin` with binary register `rNeedle`. |
+| `0x0170` | `bcmpb rCmp,bConst,rNeedle` | Compare a slice of binary constant `bConst` with binary register `rNeedle`. |
+| `0x0171` | `bcmpb rCmp,rBin,bConst` | Compare a slice of `rBin` with binary constant `bConst`. |
+| `0x0172` | `bcmpb rCmp,bConst,bConst` | Compare a slice of one binary constant with another binary constant. |
 
 ### Operands And Semantics
 
@@ -219,10 +219,10 @@ copying the source field into a temporary string register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0181` | `bcmps rCmp,rBin,rString` | Compare a binary-register text field with string register `rString`. |
-| `0x0182` | `bcmps rCmp,rBin,sConst` | Compare a binary-register text field with string constant `sConst`. |
-| `0x0183` | `bcmps rCmp,bConst,rString` | Compare a binary-constant text field with string register `rString`. |
-| `0x0184` | `bcmps rCmp,bConst,sConst` | Compare a binary-constant text field with string constant `sConst`. |
+| `0x0173` | `bcmps rCmp,rBin,rString` | Compare a binary-register text field with string register `rString`. |
+| `0x0174` | `bcmps rCmp,rBin,sConst` | Compare a binary-register text field with string constant `sConst`. |
+| `0x0175` | `bcmps rCmp,bConst,rString` | Compare a binary-constant text field with string register `rString`. |
+| `0x0176` | `bcmps rCmp,bConst,sConst` | Compare a binary-constant text field with string constant `sConst`. |
 
 ### Operands And Semantics
 
@@ -297,9 +297,9 @@ a register or constant source.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0154` | `bcopy rDst,rSrc` | Copy the whole binary payload of register `rSrc` into `rDst`. |
-| `0x0168` | `bcopy rDst,rSrc,rOffset` | Copy `blen(rDst)` bytes from binary register `rSrc` at `rOffset` into `rDst`. |
-| `0x0169` | `bcopy rDst,bConst,rOffset` | Copy `blen(rDst)` bytes from binary constant `bConst` at `rOffset` into `rDst`. |
+| `0x0146` | `bcopy rDst,rSrc` | Copy the whole binary payload of register `rSrc` into `rDst`. |
+| `0x015a` | `bcopy rDst,rSrc,rOffset` | Copy `blen(rDst)` bytes from binary register `rSrc` at `rOffset` into `rDst`. |
+| `0x015b` | `bcopy rDst,bConst,rOffset` | Copy `blen(rDst)` bytes from binary constant `bConst` at `rOffset` into `rDst`. |
 
 ### Operands And Semantics
 
@@ -336,7 +336,7 @@ Fill every byte in a binary register with one byte value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0157` | `bfill rBin,rByte` | Fill the current logical byte range of `rBin` with `rByte`. |
+| `0x0149` | `bfill rBin,rByte` | Fill the current logical byte range of `rBin` with `rByte`. |
 
 ### Operands And Semantics
 
@@ -372,8 +372,8 @@ Read an IEEE binary32 field and widen it into a VM float register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0173` | `bgetf32 rOut,rBin,rOffset` | Read 4 little-endian bytes from binary register `rBin`. |
-| `0x0174` | `bgetf32 rOut,bConst,rOffset` | Read 4 little-endian bytes from binary constant `bConst`. |
+| `0x0165` | `bgetf32 rOut,rBin,rOffset` | Read 4 little-endian bytes from binary register `rBin`. |
+| `0x0166` | `bgetf32 rOut,bConst,rOffset` | Read 4 little-endian bytes from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -410,8 +410,8 @@ Read an IEEE binary64 field into a VM float register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x015e` | `bgetf64 rOut,rBin,rOffset` | Read 8 little-endian bytes from binary register `rBin`. |
-| `0x0170` | `bgetf64 rOut,bConst,rOffset` | Read 8 little-endian bytes from binary constant `bConst`. |
+| `0x0150` | `bgetf64 rOut,rBin,rOffset` | Read 8 little-endian bytes from binary register `rBin`. |
+| `0x0162` | `bgetf64 rOut,bConst,rOffset` | Read 8 little-endian bytes from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -448,8 +448,8 @@ Read a signed 16-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x015b` | `bgeti16 rOut,rBin,rOffset` | Read signed 16-bit field from binary register `rBin`. |
-| `0x016d` | `bgeti16 rOut,bConst,rOffset` | Read signed 16-bit field from binary constant `bConst`. |
+| `0x014d` | `bgeti16 rOut,rBin,rOffset` | Read signed 16-bit field from binary register `rBin`. |
+| `0x015f` | `bgeti16 rOut,bConst,rOffset` | Read signed 16-bit field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -486,8 +486,8 @@ Read a signed 32-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x015d` | `bgeti32 rOut,rBin,rOffset` | Read signed 32-bit field from binary register `rBin`. |
-| `0x016f` | `bgeti32 rOut,bConst,rOffset` | Read signed 32-bit field from binary constant `bConst`. |
+| `0x014f` | `bgeti32 rOut,rBin,rOffset` | Read signed 32-bit field from binary register `rBin`. |
+| `0x0161` | `bgeti32 rOut,bConst,rOffset` | Read signed 32-bit field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -525,8 +525,8 @@ storage form for `.int`.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0171` | `bgeti64 rOut,rBin,rOffset` | Read signed 64-bit field from binary register `rBin`. |
-| `0x0172` | `bgeti64 rOut,bConst,rOffset` | Read signed 64-bit field from binary constant `bConst`. |
+| `0x0163` | `bgeti64 rOut,rBin,rOffset` | Read signed 64-bit field from binary register `rBin`. |
+| `0x0164` | `bgeti64 rOut,bConst,rOffset` | Read signed 64-bit field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -563,8 +563,8 @@ Read a signed 8-bit integer field and sign-extend it into an integer register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0159` | `bgeti8 rOut,rBin,rOffset` | Read signed byte from binary register `rBin`. |
-| `0x016b` | `bgeti8 rOut,bConst,rOffset` | Read signed byte from binary constant `bConst`. |
+| `0x014b` | `bgeti8 rOut,rBin,rOffset` | Read signed byte from binary register `rBin`. |
+| `0x015d` | `bgeti8 rOut,bConst,rOffset` | Read signed byte from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -601,8 +601,8 @@ Read a zero-terminated UTF-8 field from binary memory into a string register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0177` | `bgets rString,rBin,rOffset` | Read a NUL-terminated UTF-8 field from binary register `rBin`. |
-| `0x0178` | `bgets rString,bConst,rOffset` | Read a NUL-terminated UTF-8 field from binary constant `bConst`. |
+| `0x0169` | `bgets rString,rBin,rOffset` | Read a NUL-terminated UTF-8 field from binary register `rBin`. |
+| `0x016a` | `bgets rString,bConst,rOffset` | Read a NUL-terminated UTF-8 field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -641,8 +641,8 @@ Read an unsigned 16-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x015a` | `bgetu16 rOut,rBin,rOffset` | Read unsigned 16-bit field from binary register `rBin`. |
-| `0x016c` | `bgetu16 rOut,bConst,rOffset` | Read unsigned 16-bit field from binary constant `bConst`. |
+| `0x014c` | `bgetu16 rOut,rBin,rOffset` | Read unsigned 16-bit field from binary register `rBin`. |
+| `0x015e` | `bgetu16 rOut,bConst,rOffset` | Read unsigned 16-bit field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -679,8 +679,8 @@ Read an unsigned 32-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x015c` | `bgetu32 rOut,rBin,rOffset` | Read unsigned 32-bit field from binary register `rBin`. |
-| `0x016e` | `bgetu32 rOut,bConst,rOffset` | Read unsigned 32-bit field from binary constant `bConst`. |
+| `0x014e` | `bgetu32 rOut,rBin,rOffset` | Read unsigned 32-bit field from binary register `rBin`. |
+| `0x0160` | `bgetu32 rOut,bConst,rOffset` | Read unsigned 32-bit field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -717,8 +717,8 @@ Read an unsigned byte field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0158` | `bgetu8 rOut,rBin,rOffset` | Read one unsigned byte from binary register `rBin`. |
-| `0x016a` | `bgetu8 rOut,bConst,rOffset` | Read one unsigned byte from binary constant `bConst`. |
+| `0x014a` | `bgetu8 rOut,rBin,rOffset` | Read one unsigned byte from binary register `rBin`. |
+| `0x015c` | `bgetu8 rOut,bConst,rOffset` | Read one unsigned byte from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -760,8 +760,8 @@ compares both lengths and all bytes and does not interpret an integer offset.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x018b` | `bineq rResult,rLeft,rRight` | Set `rResult` to one when both complete binary values are equal. |
-| `0x018c` | `bineq rResult,rLeft,bConst` | Compare a binary register with a binary constant. |
+| `0x017d` | `bineq rResult,rLeft,rRight` | Set `rResult` to one when both complete binary values are equal. |
+| `0x017e` | `bineq rResult,rLeft,bConst` | Compare a binary register with a binary constant. |
 
 ### Operands And Semantics
 
@@ -798,8 +798,8 @@ Compare two complete logical binary values for inequality.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x018d` | `binne rResult,rLeft,rRight` | Test register lengths and bytes. |
-| `0x018e` | `binne rResult,rLeft,bConst` | Compare register with binary constant. |
+| `0x017f` | `binne rResult,rLeft,rRight` | Test register lengths and bytes. |
+| `0x0180` | `binne rResult,rLeft,bConst` | Compare register with binary constant. |
 
 ### Operands And Semantics
 
@@ -828,22 +828,21 @@ main() .locals=2
 
 ## `bintos`
 
-Convert the current binary bytes in a register to a string value.
+Convert binary bytes in a register to a validated UTF-8 string value.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0093` | `bintos rReg` | Validate `rReg` binary bytes as UTF-8 and copy them to the string slot. |
-| `0x01ca` | `bintos rResult,rValue` | Validate `rValue` binary bytes as UTF-8 into `rResult.string` (whole-register kill). |
+| `0x01bc` | `bintos rResult,rValue` | Validate `rValue` binary bytes as UTF-8 into `rResult.string` (whole-register kill). |
 
 ### Operands And Semantics
 
 `bintos` is a whole-register conversion. It does not require or consume a NUL
-terminator. In the two-register form, UTF-8 validation completes before
-`rResult` is modified (`BEFORE_WRITES`, supporting `rResult == rValue`),
-`rValue` is unchanged when distinct, and `rResult` is cleared of all non-string
-payloads, attributes, and flags.
+terminator. UTF-8 validation completes before `rResult` is modified
+(`BEFORE_WRITES`, supporting `rResult == rValue`), `rValue` is unchanged when
+distinct, and `rResult` is cleared of all non-string payloads, attributes, and
+flags.
 
 ### Signals
 
@@ -857,7 +856,7 @@ Raises `UNICODE_ERROR` when the binary bytes are not valid UTF-8.
 
 main() .locals=1
     load r0,0x6869
-    bintos r0
+    bintos r0,r0
     ret
 ```
 
@@ -874,7 +873,7 @@ Return the logical byte length of a binary register or binary constant.
 | Opcode | Form | Effect |
 | --- | --- | --- |
 | `0x008c` | `blen rOut,rBin` | Store the logical byte length of binary register `rBin` in `rOut`. |
-| `0x0167` | `blen rOut,bConst` | Store the logical byte length of binary constant `bConst` in `rOut`. |
+| `0x0159` | `blen rOut,bConst` | Store the logical byte length of binary constant `bConst` in `rOut`. |
 
 ### Operands And Semantics
 
@@ -908,7 +907,7 @@ ranges are safe.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x017c` | `bmemmove rBin,rDstOffset,rLen` | Copy `rLen` bytes within `rBin`. |
+| `0x016e` | `bmemmove rBin,rDstOffset,rLen` | Copy `rLen` bytes within `rBin`. |
 
 ### Operands And Semantics
 
@@ -947,7 +946,7 @@ destination offsets.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x017b` | `bmove rDst,rSrc,rLen` | Copy `rLen` bytes from `rSrc` to `rDst`. |
+| `0x016d` | `bmove rDst,rSrc,rLen` | Copy `rLen` bytes from `rSrc` to `rDst`. |
 
 ### Operands And Semantics
 
@@ -989,7 +988,7 @@ Resize a binary register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0155` | `bresize rBin,rLen` | Set the logical byte length of `rBin` to `rLen`. |
+| `0x0147` | `bresize rBin,rLen` | Set the logical byte length of `rBin` to `rLen`. |
 
 ### Operands And Semantics
 
@@ -1028,7 +1027,7 @@ Write an IEEE binary32 field from a VM float register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0176` | `bsetf32 rBin,rOffset,rValue` | Write 4 little-endian bytes to `rBin` at `rOffset`. |
+| `0x0168` | `bsetf32 rBin,rOffset,rValue` | Write 4 little-endian bytes to `rBin` at `rOffset`. |
 
 ### Operands And Semantics
 
@@ -1066,7 +1065,7 @@ Write an IEEE binary64 field from a VM float register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0165` | `bsetf64 rBin,rOffset,rValue` | Write 8 little-endian bytes to `rBin` at `rOffset`. |
+| `0x0157` | `bsetf64 rBin,rOffset,rValue` | Write 8 little-endian bytes to `rBin` at `rOffset`. |
 
 ### Operands And Semantics
 
@@ -1104,7 +1103,7 @@ Write a signed 16-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0162` | `bseti16 rBin,rOffset,rValue` | Write signed 16-bit field to `rBin`. |
+| `0x0154` | `bseti16 rBin,rOffset,rValue` | Write signed 16-bit field to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1143,7 +1142,7 @@ Write a signed 32-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0164` | `bseti32 rBin,rOffset,rValue` | Write signed 32-bit field to `rBin`. |
+| `0x0156` | `bseti32 rBin,rOffset,rValue` | Write signed 32-bit field to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1183,7 +1182,7 @@ storage form for `.int`.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0175` | `bseti64 rBin,rOffset,rValue` | Write signed 64-bit field to `rBin`. |
+| `0x0167` | `bseti64 rBin,rOffset,rValue` | Write signed 64-bit field to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1221,7 +1220,7 @@ Write a signed 8-bit integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0160` | `bseti8 rBin,rOffset,rValue` | Write one signed byte to `rBin`. |
+| `0x0152` | `bseti8 rBin,rOffset,rValue` | Write one signed byte to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1260,8 +1259,8 @@ Write a string into binary memory as UTF-8 bytes followed by a zero terminator.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0179` | `bsets rBin,rOffset,rString` | Write a string register plus NUL to `rBin`. |
-| `0x017a` | `bsets rBin,rOffset,sConst` | Write a string constant plus NUL to `rBin`. |
+| `0x016b` | `bsets rBin,rOffset,rString` | Write a string register plus NUL to `rBin`. |
+| `0x016c` | `bsets rBin,rOffset,sConst` | Write a string constant plus NUL to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1298,7 +1297,7 @@ Write an unsigned 16-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0161` | `bsetu16 rBin,rOffset,rValue` | Write unsigned 16-bit field to `rBin`. |
+| `0x0153` | `bsetu16 rBin,rOffset,rValue` | Write unsigned 16-bit field to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1335,7 +1334,7 @@ Write an unsigned 32-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0163` | `bsetu32 rBin,rOffset,rValue` | Write unsigned 32-bit field to `rBin`. |
+| `0x0155` | `bsetu32 rBin,rOffset,rValue` | Write unsigned 32-bit field to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1373,7 +1372,7 @@ Write an unsigned byte field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x015f` | `bsetu8 rBin,rOffset,rValue` | Write one unsigned byte to `rBin`. |
+| `0x0151` | `bsetu8 rBin,rOffset,rValue` | Write one unsigned byte to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1524,7 +1523,7 @@ register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x019a` | `pgetf rOut,rBin,rIndex` | Read `rOut.float = ((rxfloat *)rBin)[rIndex.int]`. |
+| `0x018c` | `pgetf rOut,rBin,rIndex` | Read `rOut.float = ((rxfloat *)rBin)[rIndex.int]`. |
 
 ### Operands And Semantics
 
@@ -1570,7 +1569,7 @@ register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0198` | `pgeti rOut,rBin,rIndex` | Read `rOut.int = ((rxinteger *)rBin)[rIndex.int]`. |
+| `0x018a` | `pgeti rOut,rBin,rIndex` | Read `rOut.int = ((rxinteger *)rBin)[rIndex.int]`. |
 
 ### Operands And Semantics
 
@@ -1617,7 +1616,7 @@ register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x019b` | `psetf rBin,rIndex,rValue` | Write `((rxfloat *)rBin)[rIndex.int] = rValue.float`. |
+| `0x018d` | `psetf rBin,rIndex,rValue` | Write `((rxfloat *)rBin)[rIndex.int] = rValue.float`. |
 
 ### Operands And Semantics
 
@@ -1659,7 +1658,7 @@ register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0199` | `pseti rBin,rIndex,rValue` | Write `((rxinteger *)rBin)[rIndex.int] = rValue.int`. |
+| `0x018b` | `pseti rBin,rIndex,rValue` | Write `((rxinteger *)rBin)[rIndex.int] = rValue.int`. |
 
 ### Operands And Semantics
 
@@ -1731,21 +1730,20 @@ main() .locals=3
 
 ## `stobin`
 
-Convert the current string bytes in a register to a binary value.
+Convert string bytes in a register to a binary value.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0092` | `stobin rReg` | Copy the register string bytes into its binary slot. |
-| `0x01c9` | `stobin rResult,rValue` | Copy `rValue` string bytes directly into `rResult.binary` (whole-register kill). |
+| `0x01bb` | `stobin rResult,rValue` | Copy `rValue` string bytes directly into `rResult.binary` (whole-register kill). |
 
 ### Operands And Semantics
 
 `stobin` is a whole-register conversion. It copies the logical string bytes
-exactly and does not append a NUL terminator. In the two-register form, `rValue`
-is unchanged when distinct (`rResult == rValue` is also supported) and `rResult`
-is cleared of all non-binary payloads, attributes, and flags.
+exactly and does not append a NUL terminator. `rValue` is unchanged when
+distinct (`rResult == rValue` is also supported) and `rResult` is cleared of all
+non-binary payloads, attributes, and flags.
 
 ### Related
 
@@ -1762,6 +1760,6 @@ Allocation failure raises `FAILURE`; the string is assumed already valid UTF-8.
 .globals=0
 main() .locals=1
     load r0,"hi"
-    stobin r0
+    stobin r0,r0
     ret
 ```

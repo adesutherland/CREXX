@@ -614,9 +614,8 @@ static RxcVal convert_val(RxcBody *b, RxcVal x, const char *target_t, int is_exp
         const char *op = NULL;
         if (strcmp(from, ".string") == 0 && strcmp(target_t, ".boolean") == 0) {
             const char *dst = alloc_reg(b);
-            emit_inst(b, "scopy", rxc_arena_printf(&b->u->arena, "%s,%s", dst, v.reg));
-            emit_inst(b, "stoi", dst);
-            emit_inst(b, "itob", dst);
+            emit_inst(b, "stoi", rxc_arena_printf(&b->u->arena, "%s,%s", dst, v.reg));
+            emit_inst(b, "itob", rxc_arena_printf(&b->u->arena, "%s,%s", dst, dst));
             return val_rvalue(target_t, dst);
         }
         if (strcmp(target_t, ".binary") == 0 && strcmp(from, ".string") == 0) {
@@ -627,11 +626,8 @@ static RxcVal convert_val(RxcBody *b, RxcVal x, const char *target_t, int is_exp
             op = rxc_arena_printf(&b->u->arena, "%cto%c", from[1], target_t[1]);
         }
         if (op) {
-            /* All RXAS 1.0 xtoy conversions are 1-operand in-place instructions!
-             * Copy into a fresh register first so v.reg is never mutated. */
             const char *dst = alloc_reg(b);
-            emit_inst(b, transport_op(from), rxc_arena_printf(&b->u->arena, "%s,%s", dst, v.reg));
-            emit_inst(b, op, dst);
+            emit_inst(b, op, rxc_arena_printf(&b->u->arena, "%s,%s", dst, v.reg));
             return val_rvalue(target_t, dst);
         }
     } else if (!is_simple_type(target_t) && !is_simple_type(from) &&
@@ -3920,8 +3916,7 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
 
                 emit_inst(b, "copy", rxc_arena_printf(&b->u->arena, "%s,%s", stem_slot, stem_v.reg));
                 emit_inst(b, "getattrs", rxc_arena_printf(&b->u->arena, "%s,%s", cnt_reg, arr_slot));
-                emit_inst(b, "icopy", rxc_arena_printf(&b->u->arena, "%s,%s", cnt_str, cnt_reg));
-                emit_inst(b, "itos", cnt_str);
+                emit_inst(b, "itos", rxc_arena_printf(&b->u->arena, "%s,%s", cnt_str, cnt_reg));
                 sr[0] = stem_slot; sr[1] = zero_s.reg; sr[2] = cnt_str;
                 (void)emit_fixed_runtime_call(b, p_stem_set, sr, st, se, 3u);
 
@@ -3933,8 +3928,7 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
                     const char *kstr = alloc_reg(b);
                     const char *elink = alloc_reg(b);
                     const char *eval = alloc_reg(b);
-                    emit_inst(b, "icopy", rxc_arena_printf(&b->u->arena, "%s,%s", kstr, idx_reg));
-                    emit_inst(b, "itos", kstr);
+                    emit_inst(b, "itos", rxc_arena_printf(&b->u->arena, "%s,%s", kstr, idx_reg));
                     emit_inst(b, "attrlink", rxc_arena_printf(&b->u->arena, "%s,%s,%s", elink, arr_slot, idx_reg));
                     emit_inst(b, "scopy", rxc_arena_printf(&b->u->arena, "%s,%s", eval, elink));
                     emit_inst(b, "unlink", elink);
@@ -3995,8 +3989,7 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
 
                 gr[0] = req_slot; gr[1] = bidx_reg; gr[2] = zero_s.reg;
                 cstr_v = emit_fixed_runtime_call(b, p_get_sval, gr, gt, ge, 3u);
-                emit_inst(b, "scopy", rxc_arena_printf(&b->u->arena, "%s,%s", ncnt_reg, cstr_v.reg));
-                emit_inst(b, "stoi", ncnt_reg);
+                emit_inst(b, "stoi", rxc_arena_printf(&b->u->arena, "%s,%s", ncnt_reg, cstr_v.reg));
                 emit_inst(b, "setattrs", rxc_arena_printf(&b->u->arena, "%s,%s", arr_slot, ncnt_reg));
 
                 emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,1", idx_reg));
@@ -4007,8 +4000,7 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
                     const char *kstr = alloc_reg(b);
                     const char *elink = alloc_reg(b);
                     RxcVal sval;
-                    emit_inst(b, "icopy", rxc_arena_printf(&b->u->arena, "%s,%s", kstr, idx_reg));
-                    emit_inst(b, "itos", kstr);
+                    emit_inst(b, "itos", rxc_arena_printf(&b->u->arena, "%s,%s", kstr, idx_reg));
                     gr[0] = req_slot; gr[1] = bidx_reg; gr[2] = kstr;
                     sval = emit_fixed_runtime_call(b, p_get_sval, gr, gt, ge, 3u);
                     emit_inst(b, "attrlink", rxc_arena_printf(&b->u->arena, "%s,%s,%s", elink, arr_slot, idx_reg));

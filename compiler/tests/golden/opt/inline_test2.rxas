@@ -24,7 +24,7 @@ main() .locals=9
    .traceevent "L" 4 "R" "I" "r" 6 2 2 0 "" ""
    load r1,5
    call r7,largeProc(),r1
-   itos r7
+   itos r7,r7
    .traceevent "F" 4 "R" "S" "r" 7 2 2 0 "largeproc" ""
    sconcat r7,"LargeProc result:",r7
    .traceevent "O" 4 "R" "S" "r" 7 2 2 0 "" ""
@@ -38,7 +38,7 @@ main() .locals=9
    .traceevent "F" 4 "R" "I" "r" 5 5 5 0 "helper" ""
    icopy r7,r5
 l238bexprend:
-   itos r7
+   itos r7,r7
    sconcat r7,"NestedCallProc result:",r7
    .traceevent "O" 4 "R" "S" "r" 7 5 5 0 "" ""
    say r7
@@ -67,7 +67,7 @@ l238bexprend:
    .traceevent "L" 4 "R" "I" "r" 7 15 15 0 "" ""
    icopy r6,r7
 l336bexprend:
-   itos r6
+   itos r6,r6
    sconcat r6,"Method result:",r6
    .traceevent "O" 4 "R" "S" "r" 6 15 15 0 "" ""
    say r6

@@ -620,31 +620,10 @@ selector: class
     end
     return result
 
-  /** For SAY of an unexposed integer, the single-register conversion
-   * writes only the string component. Its immediate consumer reads that
-   * component before any clobber. The typed slot still owns its integer. */
-  formatprivate: method = .void
-    arg slot = .int, v = .int, conversion = .int
-    if _pinned[slot] | _borrow[slot] > 0 | _roborrow[slot] > 0 then return
-    arena = dereference _arena
-    if _type[arena.get(4,v,3)] \== 'b.integer' then return
-    if arena.get(3,conversion,5) <> 1 then return
-    result = arena.result(conversion); next = arena.get(3,conversion,3)
-    if next = 0 | _index.uses(result) <> 1 then return
-    site = _site[next]
-    if site = 0 then return
-    if _mnemonic[site] \== 'say' | _index.use(result,1) <> next then return
-    code = _catalog.find(_mnemonic[_site[conversion]],'R')
-    if code < 0 then return
-    if _catalog.readcomponents(code,1) <> 1 | _catalog.writecomponents(code,1) <> 4 then return
-    if _catalog.signalstate(code) <> 0 | _catalog.kills(code,1) then return
-    _direct[result] = slot
-    return
-
   /** A single-use scalar read may use its slot directly at the next
    * instruction. Cross only an omitted literal, never a possible effect.
-   * Use the component rule above for a live private integer. All other
-   * in-place conversions must consume a dying temporary. */
+   * Under single-domain union registers, conversions emit 2-operand RR directly
+   * without mutating the source slot. */
   adjacent: method = .void
     arg fn = .int
     arena = dereference _arena
@@ -714,7 +693,6 @@ selector: class
         if _index.opcode(consumer) = 7 | form == 'op' then do
           slot = arena.get(3,id,12)
           _skip[id] = 1; _loc[v] = _storage[slot]
-          if form == 'op' then call formatprivate(slot,v,consumer)
         end
         iterate
       end
@@ -765,6 +743,8 @@ selector: class
     graph = dereference _graph; arena = dereference _arena
     next = 0; largest = -1; needresult = 0; needresolver = 0
     candidates = .int[]; emitblocks = .int[]; site = .int; op = .llir..opview
+    retirehead = .int[]; retirenext = .int[]; defblk = .int; canretire = .int
+    uop = .int; ucode = .int; lastuse = .int; scan = .int; rv = .int
     i = .int; j = .int; k = .int; id = .int; count = .int; slot = .int; v = .int; b = .int
     ord = .int; wop = .int; rop = .int; hasread = .int; sw = .int; c = .int
     _protection = 0; _currentfn = fn
@@ -840,6 +820,38 @@ selector: class
       if _reuse[v] > 0 then do; _loc[v] = _loc[_reuse[v]]; iterate; end
       _loc[v] = 'r' || next
       if _type[arena.get(4,v,3)] == 'b.integer' then candidates[candidates[0]+1] = next
+      else if transport(arena.get(4,v,3)) == 'copy' then do
+        defblk = _index.opblock(id); canretire = 1
+        do j = 1 to _index.uses(v)
+          uop = _index.use(v,j); ucode = _index.opcode(uop)
+          if _skip[uop] then do
+            if _optimise & _switches.deadop(uop) then iterate
+            if ucode = 4 & _storage[_index.opslot(uop)] == '' then iterate
+            canretire = 0; leave
+          end
+          if ucode = 4 & _storage[_index.opslot(uop)] == '' then iterate
+          if _index.opblock(uop) <> defblk | ucode = 5 | ucode = 6 | ucode = 7 | ucode = 10 then do
+            canretire = 0; leave
+          end
+          if _site[uop] > 0 then if _form[_site[uop]] == 'raw' then do
+            canretire = 0; leave
+          end
+        end
+        if canretire then do
+          lastuse = id; scan = arena.get(3,id,3)
+          do while scan > 0
+            if \_skip[scan] then do
+              if \( _index.opcode(scan) = 4 & _storage[_index.opslot(scan)] == '' ) then do
+                do j = 1 to _index.uses(v)
+                  if _index.use(v,j) = scan then do; lastuse = scan; leave; end
+                end
+              end
+            end
+            scan = arena.get(3,scan,3)
+          end
+          retirenext[v] = retirehead[lastuse]; retirehead[lastuse] = v
+        end
+      end
       next = next+1
     end
     _scratch = next; next = next+needresult
@@ -900,6 +912,11 @@ selector: class
         if \_skip[id] then do
           op = graph.operation(id)
           call selectone(op)
+          rv = retirehead[id]
+          do while rv > 0 & _error == ''
+            call record('null',_loc[rv])
+            rv = retirenext[rv]
+          end
         end
         id = arena.get(3,id,3)
       end

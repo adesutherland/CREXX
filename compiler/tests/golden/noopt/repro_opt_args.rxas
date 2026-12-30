@@ -66,19 +66,19 @@ l26a:
    setflags a3,0
 l29a:
    .srcstep 8 8 17 "repro_opt_args.crexx" 10 3 27 "  say \"a=\" a \"b=\" b \"c=\" c"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 8 8 0 "a" ""
    sconcat r3,"a=",a1
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
    sconcat r3,r3,"b="
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
-   itos a2
+   itos a2,a2
    .traceevent "V" 6 "R" "S" "a" 2 8 8 0 "b" ""
    sconcat r3,r3,a2
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
    sconcat r3,r3,"c="
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
-   itos a3
+   itos a3,a3
    .traceevent "V" 6 "R" "S" "a" 3 8 8 0 "c" ""
    sconcat r3,r3,a3
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""

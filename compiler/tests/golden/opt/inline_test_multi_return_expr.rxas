@@ -58,7 +58,7 @@ l64iffalse:
    icopy r3,r5
 l53bexprend:
    iadd r4,r3,10
-   itos r4
+   itos r4,r4
    .traceevent "O" 4 "R" "S" "r" 4 14 14 0 "" ""
    say r4
 l8doinc:

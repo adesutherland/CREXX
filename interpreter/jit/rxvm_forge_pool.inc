@@ -619,6 +619,42 @@ done:
     free(p.map);
 }
 
+/* Keep PROC_CONST.start synchronized with compacted snapshot bytecode offsets
+ * so worker contexts materializing overlays from rxvm_program_generation
+ * resolve post-strip procedure entry PCs rather than pre-strip offsets. */
+static int snap_sync_proc_starts(forge_snapshot_builder *b, uint32_t index) {
+    uint64_t bytes = b->pool_sizes[index];
+    if (!bytes || !b->pool_ptrs[index]) return 1;
+    for (uint32_t mi = 0; mi < b->module_count; ++mi) {
+        const rxvm_forge_snap_module *sm = &b->modules[mi];
+        if (sm->pool_idx != index) continue;
+        for (uint32_t pi = 0; pi < sm->proc_count; ++pi) {
+            const rxvm_forge_snap_proc *sp = &b->procs[sm->proc_begin + pi];
+            if (sp->kind != RXVM_FORGE_SNAP_PROC_OWNED_BYTECODE) continue;
+            if (sp->cpool_offset > bytes ||
+                bytes - (size_t)sp->cpool_offset < offsetof(proc_constant, name) + 1u) {
+                return 0;
+            }
+            const proc_constant *src_pc =
+                (const proc_constant *)(b->pool_ptrs[index] + (size_t)sp->cpool_offset);
+            if (src_pc->base.type != PROC_CONST) return 0;
+            if (src_pc->start != (size_t)sp->start) {
+                if (!b->owned_pools[index]) {
+                    unsigned char *copy = malloc((size_t)bytes);
+                    if (!copy) return 0;
+                    memcpy(copy, b->pool_ptrs[index], (size_t)bytes);
+                    b->owned_pools[index] = copy;
+                    b->pool_ptrs[index] = copy;
+                }
+                proc_constant *dst_pc =
+                    (proc_constant *)(b->owned_pools[index] + (size_t)sp->cpool_offset);
+                dst_pc->start = (size_t)sp->start;
+            }
+        }
+    }
+    return 1;
+}
+
 static int snap_compact_pools(forge_snapshot_builder *b, module *const *mods, int needs_contracts,
                               int needs_callables, int report) {
     snap_pool_needs needs = {.contracts = needs_contracts, .callables = needs_callables};
@@ -633,6 +669,7 @@ static int snap_compact_pools(forge_snapshot_builder *b, module *const *mods, in
         before += b->pool_sizes[i];
         if (!snap_copy_tables(b, i, mods)) return 0;
         if (compact) snap_compact_pool(b, i, &needs);
+        if (!snap_sync_proc_starts(b, i)) return 0;
         after += b->pool_sizes[i];
     }
     if (report) fprintf(stderr, "[rxforge-strip] orig_pool=%" PRIu64

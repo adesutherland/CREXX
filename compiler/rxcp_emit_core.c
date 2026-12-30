@@ -1097,8 +1097,10 @@ void type_promotion(ASTNode *node) {
     char *temp;
 
     if (emit_promotion[node->value_type][node->target_type]) { /* Check that there is a promotion */
-        temp = mprintf("   %s %c%d\n",
+        temp = mprintf("   %s %c%d,%c%d\n",
                        emit_promotion[node->value_type][node->target_type],
+                       node->register_type,
+                       node->register_num,
                        node->register_type,
                        node->register_num);
         output_append_text(node->output, temp);

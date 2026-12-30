@@ -343,6 +343,14 @@ static void register_field(RxcUnit *u, const char *owner, const char *name,
         }
         return;
     }
+    if (slot == 0 && view_kind == RXC_VIEW_VALUE) {
+        char *r0key = rxc_arena_printf(&u->arena, "reg0val:%s", owner);
+        if (rxc_map_get(&u->index, r0key) != 0) {
+            rxc_unit_fail(u, at_tok, "TYPE: multiple register.0 value-domain views are retired; use single-domain attributes");
+            return;
+        }
+        rxc_map_put(&u->index, r0key, 1);
+    }
     if (u->nattrs + 2u > u->cap_attrs) {
         size_t ncap = u->cap_attrs ? u->cap_attrs * 2u : 64u;
         RxcAttr *na = (RxcAttr *)realloc(u->attrs, ncap * sizeof(RxcAttr));

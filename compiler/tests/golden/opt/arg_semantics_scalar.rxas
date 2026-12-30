@@ -24,7 +24,7 @@ main() .locals=5
    .traceevent "O" 4 "R" "I" "r" 1 5 5 0 "" ""
    icopy r2,r1
 l136bexprend:
-   itos r2
+   itos r2,r2
    concat r2,"int-read=",r2
    .traceevent "O" 4 "R" "S" "r" 2 5 5 0 "" ""
    say r2
@@ -42,12 +42,12 @@ l136bexprend:
    .srcstep 8 8 17 "arg_semantics_scalar.crexx" 26 3 15 "  return value"
    .traceevent "V" 6 "R" "I" "r" 2 10 10 0 "value" ""
 l145bexprend:
-   itos r2
+   itos r2,r2
    concat r2,"int-mut=",r2
    .traceevent "O" 4 "R" "S" "r" 2 10 10 0 "" ""
    say r2
    .srcstep 11 11 17 "arg_semantics_scalar.crexx" 8 3 24 "  say \"int-after=\" || i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 11 11 0 "i" ""
    concat r2,"int-after=",r0
    .traceevent "O" 4 "R" "S" "r" 2 11 11 0 "" ""
@@ -59,7 +59,7 @@ l145bexprend:
    .traceevent "O" 4 "R" "I" "r" 0 12 12 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 0 12 12 0 "i" ""
    .srcstep 14 14 17 "arg_semantics_scalar.crexx" 10 3 22 "  say \"int-ref=\" || i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 14 14 0 "i" ""
    concat r2,"int-ref=",r0
    .traceevent "O" 4 "R" "S" "r" 2 14 14 0 "" ""

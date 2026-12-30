@@ -10,7 +10,7 @@ main() .locals=0
     signal "OTHER","attr payload"
     ret 0
 
-attr_handler() .locals=8
+attr_handler() .locals=9
     attrlink r0,a1,1
     attrlink r1,a1,2
     attrlink r2,a1,3
@@ -18,8 +18,8 @@ attr_handler() .locals=8
     attrlink r4,a1,5
 
     sayx "attr-code: "
-    itos r0
-    say r0
+    itos r8,r0
+    say r8
     sayx "attr-name: "
     say r3
     sayx "attr-payload: "

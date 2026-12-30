@@ -2,11 +2,11 @@
 main() .locals=4
   call r0,catalog()
   call1 r1,count(),r0
-  itos r1
+  itos r1,r1
   say r1
   call r2,compression()
   call1 r3,work(),r2
-  itos r3
+  itos r3,r3
   say r3
   ret 0
 catalog() .expose=llrxascatalog.catalog.§factory

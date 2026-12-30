@@ -42,6 +42,7 @@
 /* VM-private flag bits inside RXFLAG_VM_PRIVATE_MASK (0x000000FF) */
 #define NANO_PRIV_ASCII   UINT32_C(0x00000004)
 #define NANO_PRIV_HAS_REF UINT32_C(0x00000008)
+#define NANO_PRIV_TYPED   UINT32_C(0x00000010)
 
 /* Numeric context constants matching RXAS 1.0 */
 #define NANO_NUM_FORM_SCI    1u
@@ -204,7 +205,6 @@ typedef struct nano_bin {
 /* Pointer-stable chunked attribute storage so ATTRLINK & REFMAKE pointers
  * never move when SETATTRS / MINATTRS / ATTRINS / ATTRDEL grow an object. */
 typedef struct nano_obj {
-    int64_t     int_slot;       /* Coexisting integer slot (e.g. RXFLAG_HEAP_HANDLE) */
     uint16_t    graph_mod_idx;  /* Module owning RXG8 type definition (UINT16_MAX = custom/none) */
     uint16_t    num_chunks;
     uint32_t    type_id;        /* RXG8 type ID (UINT32_MAX = none / custom_type_name) */
@@ -217,6 +217,15 @@ typedef struct nano_obj {
     nano_value  *chunks[NANO_OBJ_MAX_CHUNKS];
     uint32_t     chunk_caps[NANO_OBJ_MAX_CHUNKS];
 } nano_obj;
+
+/* Interned class type descriptor for zero-allocation single-domain register.0
+ * value wrappers (e.g. packednumeric register.0.binary) and native payloads. */
+typedef struct nano_type_tag {
+    uint16_t    graph_mod_idx;
+    uint16_t    pad;
+    uint32_t    type_id;
+    const char *custom_type;
+} nano_type_tag;
 
 /* Base-10^4 arbitrary-precision decimal sidecar (> 18 digits or wide exponent) */
 typedef struct nano_dec {
@@ -245,36 +254,6 @@ typedef struct nano_ref_cell {
     uint8_t               valid;
     uint16_t              reserved;
 } nano_ref_cell;
-
-/* Rare multi-facet sidecar used only when a component-only write adds a second
- * simultaneous facet to an already-populated register (e.g. ITOS_REG r1). */
-#define NANO_FACET_INT   0x01u
-#define NANO_FACET_FLOAT 0x02u
-#define NANO_FACET_DEC   0x04u
-#define NANO_FACET_STR   0x08u
-#define NANO_FACET_BIN   0x10u
-#define NANO_FACET_OBJ   0x20u
-#define NANO_FACET_REF   0x40u
-
-typedef struct nano_composite {
-    uint8_t        facets;
-    uint8_t        dec_is_heap;
-    uint8_t        dec_meta;
-    uint8_t        str_is_cstr;
-    int16_t        dec_exp_i16;
-    uint16_t       reserved;
-    int64_t        i64;
-    double         f64;
-    uint64_t       dec_u64;
-    nano_dec      *dec_heap;
-    const char    *cstr_ptr;
-    uint32_t       cstr_len;
-    uint32_t       pad32;
-    nano_str      *str;
-    nano_bin      *bin;
-    nano_obj      *obj;
-    nano_ref_cell *ref;
-} nano_composite;
 
 /* Compact associative stem (STEMINIT..STEMVALUEAT) */
 typedef struct nano_stem_entry {
@@ -582,6 +561,11 @@ struct rxnano_vm {
 #endif
     say_exit_bytes_func   say_exit;
     rxnano_copyout_node  *copyout_head;
+    nano_value           *rxpa_sig_slot;
+    int32_t               rxpa_sig_code;
+    nano_type_tag        *type_tags;
+    uint16_t              num_type_tags;
+    uint16_t              cap_type_tags;
 
     /* Exposed cross-module symbol directory */
     struct {
@@ -668,22 +652,25 @@ int  nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src);
 void nano_val_move(rxnano_vm *vm, nano_value *dst, nano_value *src);
 
 void nano_set_int(rxnano_vm *vm, nano_value *v, int64_t val);
-int  nano_set_int_comp(rxnano_vm *vm, nano_value *v, int64_t val);
 int64_t nano_get_int(const nano_value *v);
 
 void nano_set_float(rxnano_vm *vm, nano_value *v, double val);
-int  nano_set_float_comp(rxnano_vm *vm, nano_value *v, double val);
 double nano_get_float(const nano_value *v);
 
 void nano_set_cstr(rxnano_vm *vm, nano_value *v, const char *ptr, uint32_t len, int is_ascii);
 int  nano_set_str(rxnano_vm *vm, nano_value *v, const char *ptr, size_t len);
-int  nano_set_str_comp(rxnano_vm *vm, nano_value *v, const char *ptr, size_t len);
 void nano_get_str_view(const nano_value *v, const char **out_ptr, size_t *out_len, int *out_ascii);
 
 int  nano_set_bin(rxnano_vm *vm, nano_value *v, const void *ptr, size_t len);
 nano_bin *nano_ensure_writable_bin(rxnano_vm *vm, nano_value *v, size_t min_cap);
 void nano_get_bin_view(const nano_value *v, const unsigned char **out_ptr, size_t *out_len);
 
+uint16_t nano_intern_type_tag(rxnano_vm *vm, uint16_t mod_idx,
+                              uint32_t type_id, const char *custom_type);
+int  nano_apply_type_tag(rxnano_vm *vm, nano_value *v, uint16_t tag_id);
+int  nano_get_val_type(const rxnano_vm *vm, const nano_value *v,
+                       uint16_t *out_mod_idx, uint32_t *out_type_id,
+                       const char **out_custom_type);
 nano_obj *nano_ensure_obj(rxnano_vm *vm, nano_value *v);
 nano_obj *nano_get_obj(const nano_value *v);
 int  nano_obj_set_num_attrs(rxnano_vm *vm, nano_value *v, size_t count);
@@ -720,23 +707,17 @@ int nano_stem_key_at(rxnano_vm *vm, nano_value *dst, const nano_value *stem_v, i
 int nano_stem_val_at(rxnano_vm *vm, nano_value *dst, const nano_value *stem_v, int64_t idx1);
 
 /* --- rxnano_decimal.c --- */
-int  nano_dec_from_cstr_ex(rxnano_vm *vm, nano_value *dst, const char *s, size_t len,
-                           const nano_num_ctx *ctx, int round_to_ctx, int keep_facets,
-                           int *out_sig);
+int  nano_dec_spill_inline_to_heap(rxnano_vm *vm, nano_value *v);
 int  nano_dec_from_cstr(rxnano_vm *vm, nano_value *dst, const char *s, size_t len,
                         const nano_num_ctx *ctx, int round_to_ctx, int *out_sig);
-int  nano_dec_from_int64_ex(rxnano_vm *vm, nano_value *dst, int64_t val,
-                            const nano_num_ctx *ctx, int keep_facets);
 int  nano_dec_from_int64(rxnano_vm *vm, nano_value *dst, int64_t val, const nano_num_ctx *ctx);
-int  nano_dec_from_double_ex(rxnano_vm *vm, nano_value *dst, double val,
-                             const nano_num_ctx *ctx, int keep_facets);
 int  nano_dec_from_double(rxnano_vm *vm, nano_value *dst, double val, const nano_num_ctx *ctx);
 int  nano_dec_to_str(rxnano_vm *vm, const nano_value *src, const nano_num_ctx *ctx,
                      char *stack_buf, size_t stack_cap, char **out_heap, size_t *out_len);
 int  nano_dec_to_int64(rxnano_vm *vm, const nano_value *src, const nano_num_ctx *ctx,
                        int64_t *out_i64, int *out_sig);
 int  nano_dec_to_double(rxnano_vm *vm, const nano_value *src, double *out_f64, int *out_sig);
-int  nano_dec_copy_comp(rxnano_vm *vm, nano_value *dst, const nano_value *src);
+int  nano_dec_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src);
 int  nano_dec_add_sub(rxnano_vm *vm, nano_value *dst, const nano_value *a,
                       const nano_value *b, int subtract, const nano_num_ctx *ctx, int *out_sig);
 int  nano_dec_mul(rxnano_vm *vm, nano_value *dst, const nano_value *a,
@@ -781,6 +762,8 @@ void nano_rxpa_payload_finalize(rxnano_vm *vm, const rxpa_native_payload_ops *op
 int  nano_rxpa_register_core_bindings(rxnano_vm *vm);
 int  nano_rxpa_invoke(rxnano_vm *vm, uint32_t native_idx, int argc,
                       nano_value **argv, nano_value *ret, nano_value *sig);
+void nano_rxpa_set_signal(rxnano_vm *vm, nano_value *sig, int code, const char *msg);
+int  nano_rxpa_sig_code(const nano_value *sig);
 void nano_rxpa_destroy_sessions(rxnano_vm *vm);
 int  nano_rxg8_find_type_by_name(const unsigned char *rxg8, uint32_t rxg8_len,
                                  const char *canon_name, size_t name_len, uint32_t *out_id);

@@ -37,7 +37,7 @@ l19orend:
    brf l28iffalse,r6
    .srcstep 8 8 17 "inline_test_expr_negative.crexx" 6 32 36 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
    .srcstep 5 5 17 "inline_test_expr_negative.crexx" 6 37 51 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 5 5 0 "i" ""
    sconcat r5,"truthy",r0
    .traceevent "O" 4 "R" "S" "r" 5 5 5 0 "" ""
@@ -46,7 +46,7 @@ l19orend:
    .srcstep 9 9 17 "inline_test_expr_negative.crexx" 7 5 9 "    else say \"falsey\" i"
 l28iffalse:
    .srcstep 6 6 17 "inline_test_expr_negative.crexx" 7 10 24 "    else say \"falsey\" i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 6 6 0 "i" ""
    sconcat r4,"falsey",r0
    .traceevent "O" 4 "R" "S" "r" 4 6 6 0 "" ""

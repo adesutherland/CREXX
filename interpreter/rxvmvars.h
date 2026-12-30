@@ -1726,10 +1726,14 @@ RX_INLINE void set_float(value *v, double value) {
     v->float_value = value;
 }
 
-RX_INLINE void set_string_metric(value *v, char *value,
-                                 rxvm_string_metric length) {
+RX_INLINE void rxvm_release_non_string_payloads(value *v) {
     if (v->reference_payload) rxvm_reference_value_release_payload(v);
     if (rxvm_value_native_ops(v)) clear_binary_payload(v);
+}
+
+RX_INLINE void set_string_metric(value *v, char *value,
+                                 rxvm_string_metric length) {
+    rxvm_release_non_string_payloads(v);
     prep_string_buffer_metric(v, length);
     memcpy(v->string_value, value, v->string_length);
     RXVM_PANEL_COPY_BYTES(v->string_length);
@@ -2071,8 +2075,11 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
 
     /* Copy Attributes */
     set_num_attributes(dest,source->num_attributes);
-    for (i = 0; i < dest->num_attributes; i++)
+    for (i = 0; i < dest->num_attributes; i++) {
         copy_value(dest->attributes[i], source->attributes[i]);
+        if (dest->attributes[i]->status.all_type_flags & RXFLAG_HEAP_HANDLE)
+            dest->status.all_type_flags |= RXFLAG_HEAP_HANDLE;
+    }
 }
 
 /* Move a value */

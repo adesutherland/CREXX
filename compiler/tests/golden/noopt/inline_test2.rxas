@@ -24,7 +24,7 @@ main() .locals=8
    .traceevent "L" 4 "R" "I" "r" 6 2 2 0 "" ""
    load r1,5
    call r7,largeProc(),r1
-   itos r7
+   itos r7,r7
    .traceevent "F" 4 "R" "S" "r" 7 2 2 0 "largeproc" ""
    sconcat r7,"LargeProc result:",r7
    .traceevent "O" 4 "R" "S" "r" 7 2 2 0 "" ""
@@ -33,7 +33,7 @@ main() .locals=8
    load r7,10
    .traceevent "L" 4 "R" "I" "r" 7 3 3 0 "" ""
    call1 r5,nestedCallProc(),r7
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 3 3 0 "nestedcallproc" ""
    sconcat r7,"NestedCallProc result:",r5
    .traceevent "O" 4 "R" "S" "r" 7 3 3 0 "" ""
@@ -49,7 +49,7 @@ main() .locals=8
    .traceevent "L" 4 "R" "I" "r" 7 5 5 0 "" ""
    setflags r0,256
    call2 r4,§inline_test2.myclass.mymethod(),r0,r7
-   itos r4
+   itos r4,r4
    .traceevent "F" 4 "R" "S" "r" 4 5 5 0 "mymethod" ""
    sconcat r7,"Method result:",r4
    .traceevent "O" 4 "R" "S" "r" 7 5 5 0 "" ""
@@ -58,7 +58,7 @@ main() .locals=8
    load r7,1
    .traceevent "L" 4 "R" "I" "r" 7 6 6 0 "" ""
    call1 r5,multiReturn(),r7
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 6 6 0 "multireturn" ""
    sconcat r7,"MultiReturn result:",r5
    .traceevent "O" 4 "R" "S" "r" 7 6 6 0 "" ""

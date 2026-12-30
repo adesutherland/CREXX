@@ -3,24 +3,24 @@
 .globals=0
 main() .locals=3
     call r1,total()
-    itos r1
+    itos r1, r1
     say r1
     call r1,table_loop()
-    itos r1
+    itos r1, r1
     say r1
     load r2,"north   "
     call1 r1,words(),r2
-    itos r1
+    itos r1, r1
     say r1
     load r2,"missing"
     call1 r1,words(),r2
-    itos r1
+    itos r1, r1
     say r1
     call r1,bytes()
-    itos r1
+    itos r1, r1
     say r1
     call r1,numbers()
-    itos r1
+    itos r1, r1
     say r1
     ret 0
 

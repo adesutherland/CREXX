@@ -9,16 +9,16 @@ main() .locals=8
    load r1,12
    load r2,6
    call2 r3,triple(),r1,r2
-   itod r3
+   itod r3,r3
    load r4,8
-   itod r4
+   itod r4,r4
    load r5,2
    dcopy r6,r3
    setflags r6,256
    dcopy r7,r4
    setflags r7,768
    call r0,total(),r5
-   dtos r0
+   dtos r0,r0
    say r0
    ret 0
 total() .locals=1

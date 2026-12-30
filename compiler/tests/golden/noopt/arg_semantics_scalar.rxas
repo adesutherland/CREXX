@@ -16,7 +16,7 @@ main() .locals=5
    .srcstep 2 2 17 "arg_semantics_scalar.crexx" 6 3 35 "  say \"int-read=\" || inspectInt(i)"
    .traceevent "V" 6 "R" "I" "r" 0 2 2 0 "i" ""
    call1 r4,inspectInt(),r0
-   itos r4
+   itos r4,r4
    .traceevent "F" 4 "R" "S" "r" 4 2 2 0 "inspectint" ""
    concat r4,"int-read=",r4
    .traceevent "O" 4 "R" "S" "r" 4 2 2 0 "" ""
@@ -24,13 +24,13 @@ main() .locals=5
    .srcstep 3 3 17 "arg_semantics_scalar.crexx" 7 3 30 "  say \"int-mut=\" || addTen(i)"
    .traceevent "V" 6 "R" "I" "r" 0 3 3 0 "i" ""
    call1 r2,addTen(),r0
-   itos r2
+   itos r2,r2
    .traceevent "F" 4 "R" "S" "r" 2 3 3 0 "addten" ""
    concat r4,"int-mut=",r2
    .traceevent "O" 4 "R" "S" "r" 4 3 3 0 "" ""
    say r4
    .srcstep 4 4 17 "arg_semantics_scalar.crexx" 8 3 24 "  say \"int-after=\" || i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 4 4 0 "i" ""
    concat r4,"int-after=",r0
    .traceevent "O" 4 "R" "S" "r" 4 4 4 0 "" ""
@@ -40,7 +40,7 @@ main() .locals=5
    call1 r2,addOneRef(),r0
    .traceevent "F" 4 "R" "V" "r" 2 5 5 0 "addoneref" ""
    .srcstep 6 6 17 "arg_semantics_scalar.crexx" 10 3 22 "  say \"int-ref=\" || i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 6 6 0 "i" ""
    concat r4,"int-ref=",r0
    .traceevent "O" 4 "R" "S" "r" 4 6 6 0 "" ""

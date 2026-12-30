@@ -1926,11 +1926,7 @@ void emit_expression(ASTNode *node, void *payload) {
             if (!node->output) node->output = output_f();
             if (child1->output) output_concat(node->output, child1->output);
 
-            if (node->value_type != TP_OBJECT &&
-                (node->register_type != child1->register_type ||
-                 node->register_num != child1->register_num) &&
-                ((child1->value_type == TP_INTEGER && node->value_type == TP_FLOAT) ||
-                 (child1->value_type == TP_STRING && node->value_type == TP_INTEGER))) {
+            if (node->value_type != TP_OBJECT) {
                 const char *direct_promotion =
                         emit_promotion[child1->value_type][node->value_type];
                 if (direct_promotion) {
@@ -1973,16 +1969,6 @@ void emit_expression(ASTNode *node, void *payload) {
                 output_append_text(node->output, temp1);
                 free(temp1);
                 if (temp2) free(temp2);
-            } else if (node->value_type != TP_OBJECT) {
-                const char *promotion = emit_promotion[child1->value_type][node->value_type];
-                if (promotion) {
-                    temp1 = mprintf("   %s %c%d\n",
-                                    promotion,
-                                    node->register_type,
-                                    node->register_num);
-                    output_append_text(node->output, temp1);
-                    free(temp1);
-                }
             }
 
             type_promotion(node);
@@ -2134,7 +2120,9 @@ void emit_expression(ASTNode *node, void *payload) {
                     free(temp1);
                     free(base_operand);
                     if (info.value_type == TP_DECIMAL) {
-                        temp1 = mprintf("   stod %c%d\n",
+                        temp1 = mprintf("   stod %c%d,%c%d\n",
+                                        node->register_type,
+                                        node->register_num,
                                         node->register_type,
                                         node->register_num);
                         output_append_text(node->output, temp1);
@@ -2182,14 +2170,18 @@ void emit_expression(ASTNode *node, void *payload) {
 
                 if (node->value_type == TP_STRING || node->target_type == TP_STRING ||
                     node->value_type == TP_DECIMAL || node->target_type == TP_DECIMAL) {
-                    temp1 = mprintf("   bintos %c%d\n",
+                    temp1 = mprintf("   bintos %c%d,%c%d\n",
+                                    node->register_type,
+                                    node->register_num,
                                     node->register_type,
                                     node->register_num);
                     output_append_text(node->output, temp1);
                     free(temp1);
                 }
                 if (node->value_type == TP_DECIMAL || node->target_type == TP_DECIMAL) {
-                    temp1 = mprintf("   stod %c%d\n",
+                    temp1 = mprintf("   stod %c%d,%c%d\n",
+                                    node->register_type,
+                                    node->register_num,
                                     node->register_type,
                                     node->register_num);
                     output_append_text(node->output, temp1);
@@ -2318,8 +2310,9 @@ void emit_expression(ASTNode *node, void *payload) {
                 temp2 = NULL;
                 if (load_type == TP_DECIMAL &&
                          rx_decimal_special_literal(node->decimal_value)) {
-                    temp1 = mprintf("   load %c%d,\"%s\"\n   stod %c%d\n",
+                    temp1 = mprintf("   load %c%d,\"%s\"\n   stod %c%d,%c%d\n",
                                     node->register_type, node->register_num, node->decimal_value,
+                                    node->register_type, node->register_num,
                                     node->register_type, node->register_num);
                 }
                 else {

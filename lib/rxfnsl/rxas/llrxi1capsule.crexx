@@ -628,7 +628,7 @@ module_result: class
     return .proc_summary(-1, '', '', 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, empty)
 
 /** Stateful RXI1 capsule producer, decoder, and RXAS witness/splice renderer.
- * Caches all 530 opcode contracts from llrxascatalog in a dense <packed..int>
+ * Caches all ISA opcode contracts from llrxascatalog in a dense <packed..int>
  * array at construction time so per-module and per-procedure O(I) analysis
  * performs zero string/BIF lookups in its hot instruction loops.
  *
@@ -676,21 +676,161 @@ service: class
   _graph_cidx = .binary
   _cur_stamp = .int
   _op_count = .int
+  _core_ops = .binary
   _op_fiberfork_i = .int
   _op_fiberfork_p = .int
   _op_fiberpark = .int
   _op_fiberyield = .int
+  _op_refmake = .int
+  _op_attrlink_r = .int
+  _op_attrlink_i = .int
+  _op_link = .int
+  _op_unlink = .int
+  _op_setnumdgts_i = .int
+  _op_setnumfuz_i = .int
+  _op_setnumfrm_i = .int
+  _op_setnumcas_i = .int
+  _op_setnumstd_i = .int
+  _op_numsci = .int
+  _op_numeng = .int
+  _op_call1 = .int
+  _op_call4 = .int
+  _op_linkarg_i = .int
+  _op_linkarg_ri = .int
+  _op_refexpire = .int
+  _op_interrupt = .int
+  _op_iunknown = .int
+  _op_sigpush = .int
+  _op_sigpop = .int
+  _op_attrgeti_i = .int
+  _op_attrgeti_r = .int
+  _op_attrgetf_i = .int
+  _op_attrgetf_r = .int
+  _op_attrgets_i = .int
+  _op_attrgets_r = .int
+  _op_attrseti_ir = .int
+  _op_attrseti_ii = .int
+  _op_attrsetf_ir = .int
+  _op_attrsetf_if = .int
+  _op_attrsets_ir = .int
+  _op_attrsets_is = .int
 
   *: factory
     cat = .llrxascatalog..catalog
     scalars = .binary
     off_opfacts = .int; off_flag_fx = .int; off_comp_fx = .int
+    sz_ops = .int; op_i = .int; mn_i = .string
     cat = .llrxascatalog..catalog()
     _op_count = cat.count()
     _op_fiberfork_i = cat.find('fiberfork','RRIR')
     _op_fiberfork_p = cat.find('fiberfork','RRPR')
     _op_fiberpark = cat.find('fiberpark','RRR')
     _op_fiberyield = cat.find('fiberyield','RR')
+    _op_refmake = cat.find('refmake','RR')
+    _op_attrlink_r = cat.find('attrlink','RRR')
+    _op_attrlink_i = cat.find('attrlink','RRI')
+    _op_link = cat.find('link','RR')
+    _op_unlink = cat.find('unlink','R')
+    _op_setnumdgts_i = cat.find('setnumdgts','I')
+    _op_setnumfuz_i = cat.find('setnumfuz','I')
+    _op_setnumfrm_i = cat.find('setnumfrm','I')
+    _op_setnumcas_i = cat.find('setnumcas','I')
+    _op_setnumstd_i = cat.find('setnumstd','I')
+    _op_numsci = cat.find('numsci','III')
+    _op_numeng = cat.find('numeng','III')
+    _op_call1 = cat.find('call1','RPR')
+    _op_call4 = cat.find('call4','RPRRRR')
+    _op_linkarg_i = cat.find('linkarg','RI')
+    _op_linkarg_ri = cat.find('linkarg','RRI')
+    _op_refexpire = cat.find('refexpire','R')
+    _op_interrupt = -1; _op_iunknown = -1
+    do op_i = 0 to _op_count - 1
+      mn_i = cat.mnemonic(op_i)
+      if mn_i == 'interrupt' then _op_interrupt = op_i
+      else if mn_i == 'iunknown' then _op_iunknown = op_i
+    end
+    _op_sigpush = cat.find('sigpush','S')
+    _op_sigpop = cat.find('sigpop','S')
+    _op_attrgeti_i = cat.find('attrgeti','RIR')
+    _op_attrgeti_r = cat.find('attrgeti','RRR')
+    _op_attrgetf_i = cat.find('attrgetf','RIR')
+    _op_attrgetf_r = cat.find('attrgetf','RRR')
+    _op_attrgets_i = cat.find('attrgets','RIR')
+    _op_attrgets_r = cat.find('attrgets','RRR')
+    _op_attrseti_ir = cat.find('attrseti','RIR')
+    _op_attrseti_ii = cat.find('attrseti','RII')
+    _op_attrsetf_ir = cat.find('attrsetf','RIR')
+    _op_attrsetf_if = cat.find('attrsetf','RIF')
+    _op_attrsets_ir = cat.find('attrsets','RIR')
+    _op_attrsets_is = cat.find('attrsets','RIS')
+    sz_ops = 68 * 8; assembler bresize _core_ops,sz_ops
+    <packed..int>(0) _core_ops = _op_refmake
+    <packed..int>(1) _core_ops = cat.find('refcopy','RR')
+    <packed..int>(2) _core_ops = cat.find('reflink','RR')
+    <packed..int>(3) _core_ops = cat.find('refvalid','RR')
+    <packed..int>(4) _core_ops = _op_attrlink_r
+    <packed..int>(5) _core_ops = _op_attrlink_i
+    <packed..int>(6) _core_ops = _op_link
+    <packed..int>(7) _core_ops = _op_unlink
+    <packed..int>(8) _core_ops = cat.find('setattrs','RR')
+    <packed..int>(9) _core_ops = cat.find('setattrs','RI')
+    <packed..int>(10) _core_ops = cat.find('minattrs','RII')
+    <packed..int>(11) _core_ops = cat.find('setnumdgts','R')
+    <packed..int>(12) _core_ops = _op_setnumdgts_i
+    <packed..int>(13) _core_ops = cat.find('getnumdgts','R')
+    <packed..int>(14) _core_ops = cat.find('setnumfuz','R')
+    <packed..int>(15) _core_ops = _op_setnumfuz_i
+    <packed..int>(16) _core_ops = cat.find('getnumfuz','R')
+    <packed..int>(17) _core_ops = cat.find('setnumfrm','R')
+    <packed..int>(18) _core_ops = _op_setnumfrm_i
+    <packed..int>(19) _core_ops = cat.find('getnumfrm','R')
+    <packed..int>(20) _core_ops = cat.find('setnumcas','R')
+    <packed..int>(21) _core_ops = _op_setnumcas_i
+    <packed..int>(22) _core_ops = cat.find('getnumcas','R')
+    <packed..int>(23) _core_ops = cat.find('setnumstd','R')
+    <packed..int>(24) _core_ops = _op_setnumstd_i
+    <packed..int>(25) _core_ops = cat.find('getnumstd','R')
+    <packed..int>(26) _core_ops = _op_numsci
+    <packed..int>(27) _core_ops = _op_numeng
+    <packed..int>(28) _core_ops = cat.find('fadd','RRR')
+    <packed..int>(29) _core_ops = cat.find('fmod','RFR')
+    <packed..int>(30) _core_ops = cat.find('feq','RRR')
+    <packed..int>(31) _core_ops = cat.find('flte','RFR')
+    <packed..int>(32) _core_ops = _op_call1
+    <packed..int>(33) _core_ops = _op_call4
+    <packed..int>(34) _core_ops = cat.find('say','R')
+    <packed..int>(35) _core_ops = cat.find('bpon','P')
+    <packed..int>(36) _core_ops = cat.find('bpon','')
+    <packed..int>(37) _core_ops = cat.find('move','RR')
+    <packed..int>(38) _core_ops = _op_linkarg_i
+    <packed..int>(39) _core_ops = _op_linkarg_ri
+    <packed..int>(40) _core_ops = _op_refexpire
+    <packed..int>(41) _core_ops = cat.find('setflags','RRI')
+    <packed..int>(42) _core_ops = cat.find('setflags','RI')
+    <packed..int>(43) _core_ops = cat.find('getflags','RRI')
+    <packed..int>(44) _core_ops = cat.find('brflags','LRI')
+    <packed..int>(45) _core_ops = _op_interrupt
+    <packed..int>(46) _core_ops = _op_iunknown
+    <packed..int>(47) _core_ops = _op_sigpush
+    <packed..int>(48) _core_ops = _op_sigpop
+    <packed..int>(49) _core_ops = cat.find('attrins','RRR')
+    <packed..int>(50) _core_ops = cat.find('attrdel','RII')
+    <packed..int>(51) _core_ops = cat.find('bcopy','RR')
+    <packed..int>(52) _core_ops = _op_attrgeti_i
+    <packed..int>(53) _core_ops = _op_attrgeti_r
+    <packed..int>(54) _core_ops = _op_attrgetf_i
+    <packed..int>(55) _core_ops = _op_attrgetf_r
+    <packed..int>(56) _core_ops = _op_attrgets_i
+    <packed..int>(57) _core_ops = _op_attrgets_r
+    <packed..int>(58) _core_ops = _op_attrseti_ir
+    <packed..int>(59) _core_ops = _op_attrseti_ii
+    <packed..int>(60) _core_ops = _op_attrsetf_ir
+    <packed..int>(61) _core_ops = _op_attrsetf_if
+    <packed..int>(62) _core_ops = _op_attrsets_ir
+    <packed..int>(63) _core_ops = _op_attrsets_is
+    <packed..int>(64) _core_ops = cat.find('attrsets','RRS')
+    <packed..int>(65) _core_ops = cat.find('itos','RR')
+    <packed..int>(66) _core_ops = cat.find('dtos','RR')
     scalars = cat.opfactsslice(0, 8)
     _isa_digest = <packed..int>(0) scalars
     _flag_bands = cat.opfactsslice(192, 56)
@@ -729,6 +869,10 @@ service: class
   /** Borrow the pre-cached 7-element <packed..int> flag-band mask table. */
   flag_bands_table: method = .binary
     return _flag_bands
+
+  /** Borrow the pre-cached 67-element <packed..int> shift-proof core opcode table. */
+  core_ops_table: method = .binary
+    return _core_ops
 
   /** Query the canonical mnemonic string for opcode 0..count-1 (lazily populated on demand). */
   opcode_mnemonic: method = .string
@@ -968,24 +1112,24 @@ service: class
     arg op = .int, cells_ref = reference .binary, w = .int
     cells = .binary; v1 = .int; v2 = .int; v3 = .int
     cells = dereference cells_ref
-    if op = 193 | op = 194 then do
+    if op = _op_numsci | op = _op_numeng then do
       v1 = <at..i64>((w + 1) * 8) cells
       v2 = <at..i64>((w + 2) * 8) cells
       v3 = <at..i64>((w + 3) * 8) cells
       if v1 >= 5 & (v2 = 1 | v2 = 2) & (v3 = 1 | v3 = 2) then return 1
       return 0
     end
-    if op = 179 then do
+    if op = _op_setnumdgts_i then do
       v1 = <at..i64>((w + 1) * 8) cells
       if v1 >= 5 then return 1
       return 0
     end
-    if op = 182 then do
+    if op = _op_setnumfuz_i then do
       v1 = <at..i64>((w + 1) * 8) cells
       if v1 >= 0 then return 1
       return 0
     end
-    if op = 185 | op = 188 | op = 191 then do
+    if op = _op_setnumfrm_i | op = _op_setnumcas_i | op = _op_setnumstd_i then do
       v1 = <at..i64>((w + 1) * 8) cells
       if v1 = 1 | v1 = 2 then return 1
       return 0
@@ -1106,10 +1250,10 @@ service: class
     return 0
 
   /** General O(I) intra-procedural read-only scalar attrlink -> attrget{i,f,s} demotion pass.
-   * Identifies owned-local attrlink spans (152 = ATTRLINK_REG_REG_REG, 153 = ATTRLINK_REG_REG_INT)
-   * closed by balanced unlink (155) along all paths (including multi-unlink or early ret exits),
+   * Identifies owned-local attrlink spans (ATTRLINK_REG_REG_REG, ATTRLINK_REG_REG_INT)
+   * closed by balanced unlink along all paths (including multi-unlink or early ret exits),
    * verifies strict dominance, zero writes/escapes on rTmp, strictly single-scalar read component
-   * (1=INT -> 413/414, 2=FLOAT -> 415/416, 4=STRING -> 417/418), non-mutation of rObj.(idx) during
+   * (1=INT -> attrgeti, 2=FLOAT -> attrgetf, 4=STRING -> attrgets), non-mutation of rObj.(idx) during
    * the span, and zero post-unlink reads of rTmp prior to overwrite or ret.
    * Rewrites qualifying attrlink cells in-place (swapping operands 2 and 3) and tombstones unlinks.
    */
@@ -1181,7 +1325,7 @@ service: class
           r_src = <at..i64>((w + 2) * 8) cells
           if r_src >= 0 & r_src < reg_cap then <packed..int>(r_src) ref_taken = 1
         end
-        if op = 152 | op = 153 then do
+        if op = _op_attrlink_r | op = _op_attrlink_i then do
           rtmp = <at..i64>((w + 1) * 8) cells
           robj = <at..i64>((w + 2) * 8) cells
           ridx = <at..i64>((w + 3) * 8) cells
@@ -1373,7 +1517,7 @@ service: class
                   rcnib = 8
                   if j < 8 then rcnib = (rcpack <shr> (j * 4)) <and> 15
                   if rcnib = 0 | (sem <and> 70) <> 0 then rcnib = 8
-                  else if (sem <and> 16) <> 0 & \(op = 152 & j = 2) then rcnib = 8
+                  else if (sem <and> 16) <> 0 & \(op = _op_attrlink_r & j = 2) then rcnib = 8
                   <packed..int>(s * 8 + 7) span_meta = (<packed..int>(s * 8 + 7) span_meta) <or> rcnib
                 end
               end
@@ -1452,7 +1596,7 @@ service: class
                 if is_w | is_ind_w then do
                   mreg = <at..i64>((w + j + 1) * 8) cells
                   m_root = mreg; m_k = 0; lit_k = 0
-                  if j = 0 & (op = 419 | op = 421 | op = 423 | op = 425 | op = 427 | op = 429) then do
+                  if j = 0 & (op = _op_attrseti_ir | op = _op_attrseti_ii | op = _op_attrsetf_ir | op = _op_attrsetf_if | op = _op_attrsets_ir | op = _op_attrsets_is) then do
                     lit_k = <at..i64>((w + 2) * 8) cells
                   end
                   if mreg >= 0 & mreg < p_locals & (<packed..int>(mreg) active_sid) <> 0 then do
@@ -1492,7 +1636,7 @@ service: class
               <packed..int>(lreg) active_k = -1
             end
             else do
-              if op = 153 then do
+              if op = _op_attrlink_i then do
                 robj = <at..i64>((w + 2) * 8) cells
                 imm_k = <at..i64>((w + 3) * 8) cells
                 if robj >= 0 & robj < p_locals & (<packed..int>(robj) active_sid) <> 0 then do
@@ -1502,7 +1646,7 @@ service: class
                 end
                 else do; n_root = robj; n_k = imm_k; end
               end
-              else if op = 152 then do
+              else if op = _op_attrlink_r then do
                 robj = <at..i64>((w + 2) * 8) cells
                 if robj >= 0 & robj < p_locals & (<packed..int>(robj) active_sid) <> 0 then do
                   n_root = <packed..int>(robj) active_root
@@ -1511,7 +1655,7 @@ service: class
                 end
                 else do; n_root = robj; n_k = -1; end
               end
-              else if op = 154 | op = 4 then do
+              else if op = _op_link | op = 4 then do
                 robj = <at..i64>((w + 2) * 8) cells
                 if robj >= 0 & robj < p_locals & (<packed..int>(robj) active_sid) <> 0 then do
                   n_root = <packed..int>(robj) active_root
@@ -2006,13 +2150,13 @@ service: class
         ridx = <packed..int>(sid * 8 + 5) span_meta
         rm = (<packed..int>(sid * 8 + 7) span_meta) <and> 15
         if rm = 1 then do
-          if op = 153 then new_op = 413; else new_op = 414
+          if op = _op_attrlink_i then new_op = _op_attrgeti_i; else new_op = _op_attrgeti_r
         end
         else if rm = 2 then do
-          if op = 153 then new_op = 415; else new_op = 416
+          if op = _op_attrlink_i then new_op = _op_attrgetf_i; else new_op = _op_attrgetf_r
         end
         else do
-          if op = 153 then new_op = 417; else new_op = 418
+          if op = _op_attrlink_i then new_op = _op_attrgets_i; else new_op = _op_attrgets_r
         end
         w = <packed..int>(i) insn_words
         <at..u32>(w * 8) cells = new_op
@@ -2358,7 +2502,7 @@ service: class
         op = <at..u32>(w * 8) cells
         ar = <at..u32>(w * 8 + 4) cells
         if w + ar >= ew then do; rej = 10; leave; end
-        if op = 152 | op = 153 then has_attrlink = 1
+        if op = _op_attrlink_r | op = _op_attrlink_i then has_attrlink = 1
         <packed..int>(w - sw) word_to_insn = raw_insns
         <packed..int>(raw_insns) insn_words = w
         <packed..int>(raw_insns) tombstone = 0
@@ -2409,9 +2553,9 @@ service: class
         spack = <packed..int>(fbase + 15) _opfacts
 
         /* DUTY-REFLECT: observations != 0, internal ops, fiber frame/park barriers, exit*, dcall, dynamic linkarg, counted window. */
-        if obs <> 0 | op = 0 | op = 305 | op = 306 | op = _op_fiberfork_i | op = _op_fiberfork_p | op = _op_fiberpark | op = _op_fiberyield then do; rej = 3; leave; end
+        if obs <> 0 | op = 0 | op = _op_interrupt | op = _op_iunknown | op = _op_fiberfork_i | op = _op_fiberfork_p | op = _op_fiberpark | op = _op_fiberyield then do; rej = 3; leave; end
         if flw = 3 & rkind = 0 then do; rej = 3; leave; end
-        if op = 42 | op = 296 | op = 297 | imp = 7 then do; rej = 3; leave; end
+        if op = 42 | op = _op_linkarg_i | op = _op_linkarg_ri | imp = 7 then do; rej = 3; leave; end
         if (spack <and> (1 <shl> 28)) <> 0 then do; rej = 10; leave; end
 
         if (sem <and> 6) <> 0 then do
@@ -2419,9 +2563,9 @@ service: class
         end
         if rkind >= 2 then has_result = 1
         if (sem <and> 48) <> 0 then has_links = 1
-        if imp = 6 | op = 296 | op = 297 then uses_a0 = 1
-        if op = 297 then formal_wmask = RXBIN_NONE
-        else if op = 296 then do
+        if imp = 6 | op = _op_linkarg_i | op = _op_linkarg_ri then uses_a0 = 1
+        if op = _op_linkarg_ri then formal_wmask = RXBIN_NONE
+        else if op = _op_linkarg_i then do
           f_ord = <at..i64>((w + 2) * 8) cells
           if f_ord >= 1 & f_ord <= 32 then formal_wmask = formal_wmask <or> (1 <shl> (f_ord - 1))
           if f_ord > max_formal then max_formal = f_ord
@@ -2534,7 +2678,7 @@ service: class
           end
         end
 
-        if op = 152 | op = 153 | op = 154 then do
+        if op = _op_attrlink_r | op = _op_attrlink_i | op = _op_link then do
           lreg = <at..i64>((w + 1) * 8) cells
           reg_v = <at..i64>((w + 2) * 8) cells
           if lreg < 0 | lreg >= p_locals then do; rej = 9; leave; end
@@ -2548,7 +2692,7 @@ service: class
           end
           if r_part = 1 & r_ord >= 1 then do
             <packed..int>(lreg) link_formal = r_ord
-            if op = 154 & r_ord <= 32 then formal_wmask = formal_wmask <or> (1 <shl> (r_ord - 1))
+            if op = _op_link & r_ord <= 32 then formal_wmask = formal_wmask <or> (1 <shl> (r_ord - 1))
           end
           else if r_part = 0 & r_ord >= 0 & r_ord < p_locals then do
             <packed..int>(lreg) link_formal = <packed..int>(r_ord) link_formal
@@ -2784,7 +2928,7 @@ service: class
         ctx_r = <packed..int>(fbase + 5) _opfacts
         ctx_w = (<packed..int>(fbase + 6) _opfacts) <and> 31
         bmask = <packed..int>(fbase + 11) _opfacts
-        if entry_can_scan & entry_num_insn < 0 & (op = 193 | op = 194) then do
+        if entry_can_scan & entry_num_insn < 0 & (op = _op_numsci | op = _op_numeng) then do
           entry_num_insn = i
           entry_can_scan = 0
         end
@@ -2813,7 +2957,7 @@ service: class
         if maysig <> 0 then do
           if immediate_numeric_safe(op, reference cells, w) = 0 then do
             proc_may_signal = 1
-            if op <> 148 then reflife_may_signal = 1
+            if op <> _op_refmake then reflife_may_signal = 1
           end
         end
       end
@@ -2825,7 +2969,7 @@ service: class
           v1 = <at..i64>((w + 1) * 8) cells
           v2 = <at..i64>((w + 2) * 8) cells
           v3 = <at..i64>((w + 3) * 8) cells
-          if op = 193 & v1 = 18 & v2 = 1 & v3 = 1 then do
+          if op = _op_numsci & v1 = 18 & v2 = 1 & v3 = 1 then do
             ctx_mode = 1
             num_wmask = 31
           end
@@ -3320,7 +3464,7 @@ service: class
             cap_cdata_len = buf_append_bytes(cap_cdata, cap_cdata_len, c_bytes)
             <packed..int>(c_sig) sig_pool_ids = c_idx
             call buf_ensure_cap norm_cells, (norm_words + 4) * 8
-            <at..u32>(norm_words * 8) norm_cells = 311
+            <at..u32>(norm_words * 8) norm_cells = _op_sigpush
             <at..u32>(norm_words * 8 + 4) norm_cells = 1
             <at..i64>((norm_words + 1) * 8) norm_cells = c_idx
             norm_words = norm_words + 2
@@ -3422,7 +3566,7 @@ service: class
             do lreg = 0 to p_locals - 1
               if (ul_mask <and> (1 <shl> lreg)) <> 0 then do
                 call buf_ensure_cap norm_cells, (norm_words + 4) * 8
-                <at..u32>(norm_words * 8) norm_cells = 155
+                <at..u32>(norm_words * 8) norm_cells = _op_unlink
                 <at..u32>(norm_words * 8 + 4) norm_cells = 1
                 <at..i64>((norm_words + 1) * 8) norm_cells = lreg
                 norm_words = norm_words + 2
@@ -3445,7 +3589,7 @@ service: class
             <packed..int>(c_idx) bound_map_out = <packed..int>(c_sig) orig_sig_pids
             cap_cdata_len = buf_append_bytes(cap_cdata, cap_cdata_len, c_bytes)
             call buf_ensure_cap norm_cells, (norm_words + 4) * 8
-            <at..u32>(norm_words * 8) norm_cells = 312
+            <at..u32>(norm_words * 8) norm_cells = _op_sigpop
             <at..u32>(norm_words * 8 + 4) norm_cells = 1
             <at..i64>((norm_words + 1) * 8) norm_cells = c_idx
             norm_words = norm_words + 2
@@ -3582,7 +3726,7 @@ service: class
           do lreg = 0 to 31
             if (ref_emask <and> (1 <shl> lreg)) <> 0 then do
               call buf_ensure_cap norm_cells, (norm_words + 4) * 8
-              <at..u32>(norm_words * 8) norm_cells = 299
+              <at..u32>(norm_words * 8) norm_cells = _op_refexpire
               <at..u32>(norm_words * 8 + 4) norm_cells = 1
               <at..i64>((norm_words + 1) * 8) norm_cells = lreg
               norm_words = norm_words + 2
@@ -3595,7 +3739,7 @@ service: class
             if (sig_pmask <and> (1 <shl> c_sig)) <> 0 then do
               c_idx = <packed..int>(c_sig) sig_pool_ids
               call buf_ensure_cap norm_cells, (norm_words + 4) * 8
-              <at..u32>(norm_words * 8) norm_cells = 312
+              <at..u32>(norm_words * 8) norm_cells = _op_sigpop
               <at..u32>(norm_words * 8 + 4) norm_cells = 1
               <at..i64>((norm_words + 1) * 8) norm_cells = c_idx
               norm_words = norm_words + 2
@@ -3867,7 +4011,7 @@ service: class
   call_exposes_local: method = .int
     arg op = .int, expose cells = .binary, w = .int, locals = .int
     if op = 41 | op = 42 then return 1
-    if op < 256 | op > 259 then return 0
+    if op < _op_call1 | op > _op_call4 then return 0
     ar = <at..u32>(w * 8 + 4) cells
     do j = 3 to ar
       reg = <at..i64>((w + j) * 8) cells
@@ -4114,7 +4258,7 @@ service: class
       ar = <at..u32>(w * 8 + 4) cells
       spack = <packed..int>(op * 20 + 15) _opfacts
       /* Elide default numsci 18,1,1 when splicing into standard numsci 18,1,1 caller. */
-      if dec.ctx_mode() = 1 & op = 193 & (<at..i64>((w + 1) * 8) cells) = 18 & (<at..i64>((w + 2) * 8) cells) = 1 & (<at..i64>((w + 3) * 8) cells) = 1 then do
+      if dec.ctx_mode() = 1 & op = _op_numsci & (<at..i64>((w + 1) * 8) cells) = 18 & (<at..i64>((w + 2) * 8) cells) = 1 & (<at..i64>((w + 3) * 8) cells) = 1 then do
         w = w + ar + 1; idx = idx + 1; iterate
       end
       out_len = buf_append_str(out, out_len, '   ' || opcode_mnemonic(op))

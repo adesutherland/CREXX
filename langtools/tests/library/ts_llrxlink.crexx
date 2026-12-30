@@ -160,7 +160,7 @@ splice_checks: procedure = .int
       code = modules.cell(0,pc); ops = ops || cat.mnemonic(code) || ' '
       pc = pc+modules.arity(code)+1
     end
-    if expected then ok = ops == 'numsci load load iadd itos say ret ' | ops == 'numsci load load imult iadd itos say ret ' | ops == 'numsci load load imult iadd copy itos say ret '
+    if expected then ok = ops == 'numsci load itos say ret ' | ops == 'numsci load load iadd itos say ret ' | ops == 'numsci load load imult iadd itos say ret ' | ops == 'numsci load load imult iadd copy itos say ret '
     else ok = ops == 'numsci load load call2 itos say ret '
     failures = failures+check(ok,'cell sequence mode' mode ops)
   end
@@ -606,7 +606,7 @@ gc_procs_checks: procedure = .int
   op_call0 = cat.find('call','RP'); op_call1 = cat.find('call1','RPR'); op_call2 = cat.find('call2','RPRR')
   op_reti = cat.find('ret','I'); op_retr = cat.find('ret','R'); op_retv = cat.find('ret','')
   op_beq = cat.find('beq','LRI'); op_jumpi = cat.find('jumpi','RB'); op_jumps = cat.find('jumps','RB')
-  op_itos = cat.find('itos','R'); op_sayr = cat.find('say','R')
+  op_itos = cat.find('itos','RR'); op_sayr = cat.find('say','R')
   op_objtype = cat.find('objtype','RS'); op_resm = cat.find('resolvemethod','RRS'); op_dcall = cat.find('dcall','RRR')
   op_mlprocs = cat.find('metaloadedprocs','RR')
   op_call_rp = cat.find('call','RP')
@@ -702,7 +702,7 @@ gc_procs_checks: procedure = .int
   js_hit = app_b.cur_pc()
   call app_b.emit2(op_call_rp,0,pid_rta)        /* r0 = run_rta_box() = 100 */
   call app_b.emit3(op_iadd_rrr,0,0,3)           /* r0 = 100 + 50 = 150 */
-  call app_b.emit1(op_itos,0)
+  call app_b.emit2(op_itos,0,0)
   call app_b.emit1(op_sayr,0)
   call app_b.emit1(op_reti,0)
   call app_b.patch_jtable_targets(jt_i,ji_miss,ji_hit)

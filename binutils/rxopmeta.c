@@ -719,20 +719,6 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
     if (opcode == OP_BINEQ_REG_REG_REG || opcode == OP_BINEQ_REG_REG_BINARY ||
         opcode == OP_BINNE_REG_REG_REG || opcode == OP_BINNE_REG_REG_BINARY)
         return operand_index == 0 ? RXOP_COMPONENT_ALL : RXOP_COMPONENT_BINARY;
-    if (opcode == OP_BTOI_REG || opcode == OP_BTOD_REG ||
-        opcode == OP_BTOF_REG || opcode == OP_BTOS_REG ||
-        opcode == OP_ITOS_REG || opcode == OP_ITOF_REG ||
-        opcode == OP_ITOB_REG || opcode == OP_ITOD_REG)
-        return RXOP_COMPONENT_INTEGER;
-    if (opcode == OP_FTOS_REG || opcode == OP_FTOI_REG ||
-        opcode == OP_FTOB_REG || opcode == OP_FTOD_REG)
-        return RXOP_COMPONENT_FLOAT;
-    if (opcode == OP_STOB_REG || opcode == OP_STOF_REG ||
-        opcode == OP_STOI_REG || opcode == OP_STOD_REG)
-        return RXOP_COMPONENT_STRING;
-    if (opcode == OP_DTOS_REG || opcode == OP_DTOI_REG ||
-        opcode == OP_DTOB_REG || opcode == OP_DTOF_REG)
-        return RXOP_COMPONENT_DECIMAL;
     if ((opcode >= OP_FADD_REG_REG_REG && opcode <= OP_FMOD_REG_FLOAT_REG) ||
         (opcode >= OP_FPOW_REG_REG_REG && opcode <= OP_FPOW_REG_FLOAT_REG))
         return RXOP_COMPONENT_FLOAT;
@@ -797,10 +783,8 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
              : (operand_index == 1 ? RXOP_COMPONENT_INTEGER : RXOP_COMPONENT_NONE);
     if (opcode == OP_JUMPI_REG_BINARY)
         return operand_index == 0 ? RXOP_COMPONENT_INTEGER : RXOP_COMPONENT_NONE;
-    if (opcode == OP_STOBIN_REG)
-        return RXOP_COMPONENT_STRING;
-    if (opcode == OP_BINTOS_REG)
-        return RXOP_COMPONENT_BINARY;
+    if (opcode == OP_FREADCDPT_REG_REG || opcode == OP_FREADLINE_REG_REG)
+        return operand_index == 1 ? RXOP_COMPONENT_INTEGER : RXOP_COMPONENT_NONE;
     if (operand_index == 1) {
         if (opcode == OP_ITOF_REG_REG || opcode == OP_BTOI_REG_REG ||
             opcode == OP_BTOF_REG_REG || opcode == OP_BTOS_REG_REG ||
@@ -1033,7 +1017,8 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
         opcode == OP_BGETF32_REG_REG_REG || opcode == OP_BGETF32_REG_BINARY_REG)
         return RXOP_COMPONENT_FLOAT;
     if (opcode == OP_BGETS_REG_REG_REG || opcode == OP_BGETS_REG_BINARY_REG ||
-        opcode == OP_STRLOWER_REG_REG || opcode == OP_STRUPPER_REG_REG)
+        opcode == OP_STRLOWER_REG_REG || opcode == OP_STRUPPER_REG_REG ||
+        opcode == OP_FREADCDPT_REG_REG || opcode == OP_FREADLINE_REG_REG)
         return RXOP_COMPONENT_STRING;
     if (opcode == OP_BCLEAR_REG || opcode == OP_BFILL_REG_REG ||
         opcode == OP_BCOPY_REG_REG_REG || opcode == OP_BCOPY_REG_BINARY_REG ||
@@ -1115,33 +1100,22 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
         return RXOP_COMPONENT_INTEGER;
     if (opcode >= OP_REQ_REG_REG_REG && opcode <= OP_RLTE_REG_STRING_REG)
         return RXOP_COMPONENT_INTEGER;
-    if (opcode == OP_BTOS_REG || opcode == OP_ITOS_REG ||
-        opcode == OP_FTOS_REG || opcode == OP_DTOS_REG ||
-        opcode == OP_BINTOS_REG ||
-        opcode == OP_BTOS_REG_REG || opcode == OP_ITOS_REG_REG ||
+    if (opcode == OP_BTOS_REG_REG || opcode == OP_ITOS_REG_REG ||
         opcode == OP_FTOS_REG_REG || opcode == OP_DTOS_REG_REG ||
         opcode == OP_BINTOS_REG_REG)
         return RXOP_COMPONENT_STRING;
-    if (opcode == OP_BTOF_REG || opcode == OP_ITOF_REG ||
-        opcode == OP_STOF_REG || opcode == OP_DTOF_REG ||
-        opcode == OP_ITOF_REG_REG || opcode == OP_BTOF_REG_REG ||
+    if (opcode == OP_ITOF_REG_REG || opcode == OP_BTOF_REG_REG ||
         opcode == OP_STOF_REG_REG || opcode == OP_DTOF_REG_REG)
         return RXOP_COMPONENT_FLOAT;
-    if (opcode == OP_BTOD_REG || opcode == OP_STOD_REG ||
-        opcode == OP_ITOD_REG || opcode == OP_FTOD_REG ||
-        opcode == OP_BTOD_REG_REG || opcode == OP_STOD_REG_REG ||
+    if (opcode == OP_BTOD_REG_REG || opcode == OP_STOD_REG_REG ||
         opcode == OP_ITOD_REG_REG || opcode == OP_FTOD_REG_REG)
         return RXOP_COMPONENT_DECIMAL;
-    if (opcode == OP_BTOI_REG || opcode == OP_FTOI_REG ||
-        opcode == OP_FTOB_REG || opcode == OP_ITOB_REG ||
-        opcode == OP_STOB_REG || opcode == OP_STOI_REG ||
-        opcode == OP_DTOI_REG || opcode == OP_DTOB_REG ||
-        opcode == OP_STOI_REG_REG || opcode == OP_BTOI_REG_REG ||
+    if (opcode == OP_STOI_REG_REG || opcode == OP_BTOI_REG_REG ||
         opcode == OP_FTOI_REG_REG || opcode == OP_FTOB_REG_REG ||
         opcode == OP_ITOB_REG_REG || opcode == OP_STOB_REG_REG ||
         opcode == OP_DTOI_REG_REG || opcode == OP_DTOB_REG_REG)
         return RXOP_COMPONENT_INTEGER;
-    if (opcode == OP_STOBIN_REG || opcode == OP_STOBIN_REG_REG)
+    if (opcode == OP_STOBIN_REG_REG)
         return RXOP_COMPONENT_BINARY;
     return RXOP_COMPONENT_NONE;
 }
@@ -1191,45 +1165,45 @@ unsigned int rxop_component_clears(int opcode, size_t operand_index) {
 }
 
 RxOpValueDerivation rxop_value_derivation(int opcode) {
-    if (opcode == OP_BTOI_REG || opcode == OP_BTOI_REG_REG)
+    if (opcode == OP_BTOI_REG_REG)
         return RXOP_DERIVATION_BOOLEAN_TO_INTEGER;
-    if (opcode == OP_BTOD_REG || opcode == OP_BTOD_REG_REG)
+    if (opcode == OP_BTOD_REG_REG)
         return RXOP_DERIVATION_BOOLEAN_TO_DECIMAL;
-    if (opcode == OP_BTOF_REG || opcode == OP_BTOF_REG_REG)
+    if (opcode == OP_BTOF_REG_REG)
         return RXOP_DERIVATION_BOOLEAN_TO_FLOAT;
-    if (opcode == OP_BTOS_REG || opcode == OP_BTOS_REG_REG)
+    if (opcode == OP_BTOS_REG_REG)
         return RXOP_DERIVATION_BOOLEAN_TO_STRING;
-    if (opcode == OP_ITOS_REG || opcode == OP_ITOS_REG_REG)
+    if (opcode == OP_ITOS_REG_REG)
         return RXOP_DERIVATION_INTEGER_TO_STRING;
-    if (opcode == OP_FTOS_REG || opcode == OP_FTOS_REG_REG)
+    if (opcode == OP_FTOS_REG_REG)
         return RXOP_DERIVATION_FLOAT_TO_STRING;
-    if (opcode == OP_DTOS_REG || opcode == OP_DTOS_REG_REG)
+    if (opcode == OP_DTOS_REG_REG)
         return RXOP_DERIVATION_DECIMAL_TO_STRING;
-    if (opcode == OP_ITOF_REG || opcode == OP_ITOF_REG_REG)
+    if (opcode == OP_ITOF_REG_REG)
         return RXOP_DERIVATION_INTEGER_TO_FLOAT;
-    if (opcode == OP_FTOI_REG || opcode == OP_FTOI_REG_REG)
+    if (opcode == OP_FTOI_REG_REG)
         return RXOP_DERIVATION_FLOAT_TO_INTEGER;
-    if (opcode == OP_FTOB_REG || opcode == OP_FTOB_REG_REG)
+    if (opcode == OP_FTOB_REG_REG)
         return RXOP_DERIVATION_FLOAT_TO_BOOLEAN;
-    if (opcode == OP_ITOB_REG || opcode == OP_ITOB_REG_REG)
+    if (opcode == OP_ITOB_REG_REG)
         return RXOP_DERIVATION_INTEGER_TO_BOOLEAN;
-    if (opcode == OP_STOB_REG || opcode == OP_STOB_REG_REG)
+    if (opcode == OP_STOB_REG_REG)
         return RXOP_DERIVATION_STRING_TO_BOOLEAN;
-    if (opcode == OP_STOF_REG || opcode == OP_STOF_REG_REG)
+    if (opcode == OP_STOF_REG_REG)
         return RXOP_DERIVATION_STRING_TO_FLOAT;
-    if (opcode == OP_STOI_REG || opcode == OP_STOI_REG_REG)
+    if (opcode == OP_STOI_REG_REG)
         return RXOP_DERIVATION_STRING_TO_INTEGER;
-    if (opcode == OP_STOD_REG || opcode == OP_STOD_REG_REG)
+    if (opcode == OP_STOD_REG_REG)
         return RXOP_DERIVATION_STRING_TO_DECIMAL;
-    if (opcode == OP_DTOI_REG || opcode == OP_DTOI_REG_REG)
+    if (opcode == OP_DTOI_REG_REG)
         return RXOP_DERIVATION_DECIMAL_TO_INTEGER;
-    if (opcode == OP_DTOB_REG || opcode == OP_DTOB_REG_REG)
+    if (opcode == OP_DTOB_REG_REG)
         return RXOP_DERIVATION_DECIMAL_TO_BOOLEAN;
-    if (opcode == OP_ITOD_REG || opcode == OP_ITOD_REG_REG)
+    if (opcode == OP_ITOD_REG_REG)
         return RXOP_DERIVATION_INTEGER_TO_DECIMAL;
-    if (opcode == OP_FTOD_REG || opcode == OP_FTOD_REG_REG)
+    if (opcode == OP_FTOD_REG_REG)
         return RXOP_DERIVATION_FLOAT_TO_DECIMAL;
-    if (opcode == OP_DTOF_REG || opcode == OP_DTOF_REG_REG)
+    if (opcode == OP_DTOF_REG_REG)
         return RXOP_DERIVATION_DECIMAL_TO_FLOAT;
     return RXOP_DERIVATION_NONE;
 }
@@ -1237,7 +1211,7 @@ RxOpValueDerivation rxop_value_derivation(int opcode) {
 size_t rxop_derivation_source_operand(int opcode) {
     if (rxop_value_derivation(opcode) == RXOP_DERIVATION_NONE)
         return SIZE_MAX;
-    return rxop_is_two_op_xtoy(opcode) ? 1 : 0;
+    return 1u;
 }
 
 unsigned int rxop_derivation_source_component(int opcode) {

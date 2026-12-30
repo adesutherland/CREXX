@@ -109,7 +109,7 @@ int main(int argc, char **argv) {
     operand_count = 0;
     surrogate = operand_count == 0 ? OP_CNOP : (operand_count == 3
             ? OP_FADD_REG_REG_REG
-            : (operand_count == 2 ? OP_APPENDCHAR_REG_REG : OP_STOBIN_REG));
+            : (operand_count == 2 ? OP_APPENDCHAR_REG_REG : OP_UNLINK_REG));
     instructions[0].instruction.opcode = surrogate;
     instructions[0].instruction.no_ops = operand_count;
     instructions[operand_count + 1] = instructions[4];

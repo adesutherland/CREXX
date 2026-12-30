@@ -46,7 +46,7 @@ logDouble() .locals=3
    .srcstep 11 11 17 "inline_test_call.crexx" 12 7 17 "  arg val = .int"
    .meta "inline_test_call.logdouble.val"="b" ".int" a1
    .srcstep 12 12 17 "inline_test_call.crexx" 13 3 36 "  say \"Double for\" val \"is\" val * 2"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 12 12 0 "val" ""
    sconcat r1,"Double for",a1
    .traceevent "O" 4 "R" "S" "r" 1 12 12 0 "" ""
@@ -54,7 +54,7 @@ logDouble() .locals=3
    .traceevent "O" 4 "R" "S" "r" 1 12 12 0 "" ""
    .traceevent "V" 6 "R" "I" "a" 1 12 12 0 "val" ""
    imult r2,a1,2
-   itos r2
+   itos r2,r2
    .traceevent "O" 4 "R" "S" "r" 2 12 12 0 "" ""
    sconcat r2,r1,r2
    .traceevent "O" 4 "R" "S" "r" 2 12 12 0 "" ""

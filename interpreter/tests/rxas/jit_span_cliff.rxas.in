@@ -4,7 +4,7 @@ main() .locals=4
     load r1, 1
     load r2, 5
     call r3, loop_driver(), r1
-    itos r3
+    itos r3, r3
     concat r2, "CLIFF_OK=", r3
     say r2
     ret 0

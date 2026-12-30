@@ -13,13 +13,13 @@ main() .locals=10
 joined_loop:
     brt joined_done,r6
     iadd r1,r1,1
-    itos r1
-    concat r5,"Key.",r1
+    itos r7,r1
+    concat r5,"Key.",r7
     .traceevent "C" 4 "R" "S" "r" 5 1 1 0 "seed-key" ""
     stemset r4,r5,r3
     iadd r1,r1,1
-    itos r1
-    concat r2,"Key.",r1
+    itos r7,r1
+    concat r2,"Key.",r7
     .traceevent "C" 4 "R" "S" "r" 2 2 2 0 "candidate-key" ""
     stemget r0,r4,r2
     load r6,1

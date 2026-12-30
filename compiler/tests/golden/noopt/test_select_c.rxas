@@ -174,7 +174,7 @@ l180ifend:
    .traceevent "L" 4 "R" "I" "r" 2 49 49 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 2 49 49 0 "scope_var" ""
    .srcstep 50 50 17 "test_select_c.crexx" 56 5 28 "    say \"Scope: \" scope_var"
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 50 50 0 "scope_var" ""
    sconcat r4,"Scope: ",r2
    .traceevent "O" 4 "R" "S" "r" 4 50 50 0 "" ""

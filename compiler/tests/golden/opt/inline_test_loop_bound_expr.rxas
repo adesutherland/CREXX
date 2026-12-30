@@ -40,7 +40,7 @@ l16dostart:
    igt r2,r0,r1
    brt l16doend,r2
    .srcstep 9 9 17 "inline_test_loop_bound_expr.crexx" 11 5 10 "    say i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "i" ""
    say r0
 l16doinc:

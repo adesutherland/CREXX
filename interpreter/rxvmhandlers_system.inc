@@ -52,8 +52,9 @@ RXVM_HANDLER(FERROR_REG_REG, VM_ADVANCE(2);
 RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
         DEBUG("TRACE - FREADCDPT R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
         {
+            FILE *stream = (FILE *)(uintptr_t)op2R->int_value;
+            rxvm_release_non_string_payloads(op1R);
             RXVM_UTF8_ONLY(
-            int codepoint;
             int first_byte;
             int next_byte;
             int invalid = 0;
@@ -62,9 +63,8 @@ RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
             prep_string_buffer(op1R, 4);
 
             /* Read the first byte - determines length */
-            first_byte = platform_text_getc((FILE *)(uintptr_t)op2R->int_value);
+            first_byte = platform_text_getc(stream);
             if (first_byte == EOF) {
-                op1R->int_value = -1;
                 rxvm_value_set_string_length_known(op1R, 0u);
                 op1R->string_chars = 0;
                 string_cache_reset(op1R);
@@ -84,17 +84,17 @@ RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
                 }
 
                 if (op1R->string_length > 1) {
-                    next_byte = platform_text_getc((FILE *)(uintptr_t)op2R->int_value);
+                    next_byte = platform_text_getc(stream);
                     if (next_byte == EOF) invalid = 1;
                     else op1R->string_value[1] = (char)next_byte;
                 }
                 if (op1R->string_length > 2) {
-                    next_byte = platform_text_getc((FILE *)(uintptr_t)op2R->int_value);
+                    next_byte = platform_text_getc(stream);
                     if (next_byte == EOF) invalid = 1;
                     else op1R->string_value[2] = (char)next_byte;
                 }
                 if (op1R->string_length > 3) {
-                    next_byte = platform_text_getc((FILE *)(uintptr_t)op2R->int_value);
+                    next_byte = platform_text_getc(stream);
                     if (next_byte == EOF) invalid = 1;
                     else op1R->string_value[3] = (char)next_byte;
                 }
@@ -102,8 +102,6 @@ RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
                 if (invalid || validate_utf8_bytes(op1R->string_value, op1R->string_length, &chars) != 0) {
                     SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 codepoint in text file read");
                 } else {
-                    utf8codepoint(op1R->string_value, &codepoint);
-                    op1R->int_value = codepoint;
                     rxvm_value_set_string_chars_known(op1R, chars);
                     string_cache_reset(op1R);
                     if (chars == op1R->string_length)
@@ -114,14 +112,12 @@ RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
             )
             RXVM_BYTE_ONLY(
             {
-                int byte = fgetc( (FILE*)(uintptr_t)op2R->int_value );
+                int byte = fgetc(stream);
                 if (byte == EOF) {
-                    op1R->int_value = -1;
                     op1R->string_length = 0;
                 } else {
                     prep_string_buffer(op1R, 1);
-                    op1R->int_value = (unsigned char)byte;
-                    op1R->string_value[0] = op1R->int_value;
+                    op1R->string_value[0] = (char)(unsigned char)byte;
                     op1R->string_length = 1;
                 }
             }

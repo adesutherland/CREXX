@@ -22,11 +22,11 @@ main() .locals=6
    .traceevent "V" 6 "R" "I" "r" 0 3 3 0 "number" ""
    .traceevent "V" 6 "R" "I" "r" 0 3 3 0 "number" ""
    call2 r5,combine_numbers(),r0,r0
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 3 3 0 "combine_numbers" ""
    say r5
    .srcstep 4 4 17 "repro_duplicate_call_argument.crexx" 8 3 13 "  say number"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 4 4 0 "number" ""
    say r0
    .srcstep 5 5 17 "repro_duplicate_call_argument.crexx" 9 3 31 "  say combine_text(text, text)"

@@ -36,18 +36,18 @@ second_entry() .locals=10
 alias_key_loop:
     brt alias_key_done,r7
     iadd r1,r1,1
-    itos r1
-    concat r5,"Key.",r1
+    itos r6,r1
+    concat r5,"Key.",r6
     .traceevent "C" 4 "R" "S" "r" 5 1 1 0 "seed-key" ""
     stemset r0,r5,r2
     load r5,"temporary-reused"
-    concat r3,"Key.",r1
+    concat r3,"Key.",r6
     .traceevent "C" 4 "R" "S" "r" 3 2 2 0 "repeated-key" ""
     stemget r4,r0,r3
     load r7,1
     br alias_key_loop
 alias_key_done:
-    itos a1
+    itos a1,a1
     concat r6,g0,":"
     concat r6,r6,a1
     concat r6,r6,":"

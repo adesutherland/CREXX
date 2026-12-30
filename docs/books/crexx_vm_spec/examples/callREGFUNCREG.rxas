@@ -7,7 +7,7 @@ main() .locals=4
    load r2,"The quick brown fox jumps over the lazy dog"
    setflags r2,512
    call r3,words(),r1
-   itos r3
+   itos r3,r3
    say r3
    .srcstep 2 2 1 "words.rexx" 5 57 57 "say words('The quick brown fox jumps over the lazy dog')"
    ret

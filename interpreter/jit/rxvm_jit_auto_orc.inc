@@ -406,13 +406,19 @@ static bool compile_ir_with_host_asan_cc(const llvm::Module &module,
     llvm::SmallString<256> parent_dir(output_object_path);
     llvm::sys::path::remove_filename(parent_dir);
     if (!parent_dir.empty()) {
-        (void)llvm::sys::fs::create_directories(parent_dir);
+        if (std::error_code dir_ec = llvm::sys::fs::create_directories(parent_dir)) {
+            llvm::errs() << "ERROR: rxforge failed writing '" << output_object_path
+                         << "': " << dir_ec.message() << '\n';
+            return false;
+        }
     }
 
     llvm::SmallString<256> ll_path;
     int ll_fd = -1;
-    if (llvm::sys::fs::createUniqueFile(
+    if (std::error_code ll_ec = llvm::sys::fs::createUniqueFile(
             llvm::Twine(output_object_path) + ".asan%%%%%%.ll", ll_fd, ll_path)) {
+        llvm::errs() << "ERROR: rxforge failed writing '" << output_object_path
+                     << "': " << ll_ec.message() << '\n';
         return false;
     }
     {
@@ -420,17 +426,22 @@ static bool compile_ir_with_host_asan_cc(const llvm::Module &module,
         write_portable_llvm_ir(module, ll_out);
         ll_out.flush();
         if (ll_out.has_error()) {
+            std::error_code io_ec = ll_out.error();
             ll_out.clear_error();
             (void)llvm::sys::fs::remove(ll_path);
+            llvm::errs() << "ERROR: rxforge failed writing '" << output_object_path
+                         << "': " << io_ec.message() << '\n';
             return false;
         }
     }
 
     llvm::SmallString<256> tmp_obj;
     int obj_fd = -1;
-    if (llvm::sys::fs::createUniqueFile(
+    if (std::error_code tmp_ec = llvm::sys::fs::createUniqueFile(
             llvm::Twine(output_object_path) + ".tmp%%%%%%.o", obj_fd, tmp_obj)) {
         (void)llvm::sys::fs::remove(ll_path);
+        llvm::errs() << "ERROR: rxforge failed writing '" << output_object_path
+                     << "': " << tmp_ec.message() << '\n';
         return false;
     }
 #ifdef _WIN32
@@ -475,9 +486,22 @@ static bool compile_ir_with_host_asan_cc(const llvm::Module &module,
     }
 
     uint64_t obj_size = 0;
-    if (llvm::sys::fs::file_size(tmp_obj, obj_size) || obj_size == 0 ||
-        llvm::sys::fs::rename(tmp_obj, output_object_path)) {
+    if (std::error_code sz_ec = llvm::sys::fs::file_size(tmp_obj, obj_size)) {
         (void)llvm::sys::fs::remove(tmp_obj);
+        llvm::errs() << "ERROR: rxforge failed writing '" << output_object_path
+                     << "': " << sz_ec.message() << '\n';
+        return false;
+    }
+    if (obj_size == 0) {
+        (void)llvm::sys::fs::remove(tmp_obj);
+        llvm::errs() << "ERROR: rxforge failed writing '" << output_object_path
+                     << "': empty output object\n";
+        return false;
+    }
+    if (std::error_code ren_ec = llvm::sys::fs::rename(tmp_obj, output_object_path)) {
+        (void)llvm::sys::fs::remove(tmp_obj);
+        llvm::errs() << "ERROR: rxforge failed writing '" << output_object_path
+                     << "': " << ren_ec.message() << '\n';
         return false;
     }
     return true;

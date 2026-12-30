@@ -44,7 +44,7 @@ l68bexprend:
    brf l28iffalse,r3
    .srcstep 14 14 17 "inline_test_expr_negative.crexx" 6 28 29 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
    .srcstep 11 11 17 "inline_test_expr_negative.crexx" 6 37 51 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 11 11 0 "i" ""
    sconcat r5,"truthy",r0
    .traceevent "O" 4 "R" "S" "r" 5 11 11 0 "" ""
@@ -53,7 +53,7 @@ l68bexprend:
    .srcstep 15 15 17 "inline_test_expr_negative.crexx" 7 5 9 "    else say \"falsey\" i"
 l28iffalse:
    .srcstep 12 12 17 "inline_test_expr_negative.crexx" 7 10 24 "    else say \"falsey\" i"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 12 12 0 "i" ""
    sconcat r4,"falsey",r0
    .traceevent "O" 4 "R" "S" "r" 4 12 12 0 "" ""

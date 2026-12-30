@@ -30,6 +30,28 @@
 #define CREXX_VM_HANDLER_PANEL 20
 #endif
 
+/* Under unoptimized (-O0) ASan/UBSan builds, Clang/GCC assign disjoint stack
+ * redzones and sanitizer check temporaries to every inlined handler scope in
+ * rxvm_run_owned_core() (~517 KiB per frame at panel 20), overflowing 8 MiB
+ * stacks on deep synchronous AOT<->cold recursion. Outlining all handlers
+ * (panel 1) keeps every handler sanitizer-instrumented while shrinking
+ * rxvm_run_owned_core() to ~2 KiB per frame; explicit panel 0 remains intact
+ * for check_all_inline_compile syntax verification. */
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+#define RXVM_HANDLER_UNOPT_SANITIZER_CHECK 1
+#endif
+#endif
+#if !defined(RXVM_HANDLER_UNOPT_SANITIZER_CHECK) && \
+    (defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_UNDEFINED__))
+#define RXVM_HANDLER_UNOPT_SANITIZER_CHECK 1
+#endif
+#if defined(RXVM_HANDLER_UNOPT_SANITIZER_CHECK) && !defined(__OPTIMIZE__) && \
+    (CREXX_VM_HANDLER_PANEL != 0)
+#undef CREXX_VM_HANDLER_PANEL
+#define CREXX_VM_HANDLER_PANEL 1
+#endif
+
 #define RXVM_HANDLER_CAT_INNER(left_, right_) left_ ## right_
 #define RXVM_HANDLER_CAT(left_, right_) RXVM_HANDLER_CAT_INNER(left_, right_)
 
@@ -210,8 +232,6 @@
 #define RXVM_HANDLER_TIER_BAPPEND_REG_REG MAXIMUM
 #define RXVM_HANDLER_TIER_BSLICE_REG_REG_REG_REG MAXIMUM
 #define RXVM_HANDLER_TIER_BUPDATE_REG_REG_REG MAXIMUM
-#define RXVM_HANDLER_TIER_STOBIN_REG HOT_30
-#define RXVM_HANDLER_TIER_BINTOS_REG HOT_30
 #define RXVM_HANDLER_TIER_REFMAKE_REG_REG HOT_15
 #define RXVM_HANDLER_TIER_REFCOPY_REG_REG MAXIMUM
 #define RXVM_HANDLER_TIER_REFLINK_REG_REG MAXIMUM
@@ -231,26 +251,6 @@
 #define RXVM_HANDLER_TIER_MINATTRS_REG_INT HOT_05
 #define RXVM_HANDLER_TIER_MINATTRS_REG_REG_INT HOT_10
 #define RXVM_HANDLER_TIER_MINATTRS_REG_INT_INT HOT_15
-#define RXVM_HANDLER_TIER_BTOI_REG HOT_10
-#define RXVM_HANDLER_TIER_BTOD_REG MAXIMUM
-#define RXVM_HANDLER_TIER_BTOF_REG MAXIMUM
-#define RXVM_HANDLER_TIER_BTOS_REG MAXIMUM
-#define RXVM_HANDLER_TIER_ITOS_REG HOT_20
-#define RXVM_HANDLER_TIER_FTOS_REG HOT_30
-#define RXVM_HANDLER_TIER_ITOF_REG HOT_30
-#define RXVM_HANDLER_TIER_FTOI_REG MAXIMUM
-#define RXVM_HANDLER_TIER_FTOB_REG MAXIMUM
-#define RXVM_HANDLER_TIER_ITOB_REG MAXIMUM
-#define RXVM_HANDLER_TIER_STOB_REG MAXIMUM
-#define RXVM_HANDLER_TIER_STOF_REG HOT_30
-#define RXVM_HANDLER_TIER_STOI_REG HOT_15
-#define RXVM_HANDLER_TIER_STOD_REG HOT_15
-#define RXVM_HANDLER_TIER_DTOS_REG HOT_10
-#define RXVM_HANDLER_TIER_DTOI_REG MAXIMUM
-#define RXVM_HANDLER_TIER_DTOB_REG MAXIMUM
-#define RXVM_HANDLER_TIER_ITOD_REG MAXIMUM
-#define RXVM_HANDLER_TIER_FTOD_REG MAXIMUM
-#define RXVM_HANDLER_TIER_DTOF_REG MAXIMUM
 #define RXVM_HANDLER_TIER_SETNUMDGTS_REG MAXIMUM
 #define RXVM_HANDLER_TIER_SETNUMDGTS_INT MAXIMUM
 #define RXVM_HANDLER_TIER_GETNUMDGTS_REG MAXIMUM

@@ -3,6 +3,7 @@ options levelb
 namespace initdep expose touch value
 
 first: initialiser expose state
+  state = .int
   state = state * 10 + 3
 
 second: initialiser expose state

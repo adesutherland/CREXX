@@ -758,8 +758,8 @@ fail_teardown_start:
     ret 1
 
 identity() .locals=1
-    stoi a1
-    ret a1
+    stoi r0,a1
+    ret r0
 
 loop_forever() .locals=1
     load r0,0

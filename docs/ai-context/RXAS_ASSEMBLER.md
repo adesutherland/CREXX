@@ -92,14 +92,16 @@ The library's `assemble` API retains its explicit allowances and defaults to lev
    publishes a staged output after successful assembly. Failed assembly or
    publication reports a diagnostic and preserves the previous image.
 
-The catalogue has 566 opcode slots (`0..565`, including 22 two-operand
-whole-register-killing `"RR"` `XTOY` conversion overloads and whole-register-killing
-`LOAD_REG_DECIMAL`). The VM-internal `INULL`, `INTERRUPT` and `IUNKNOWN`
-entries have no RXAS source spelling. The VM profile determines availability
-across the core (`0..458`), decimal (`459..515`), filesystem (`516..526`),
-networking (`527..548`), concurrency (`549..554`) and reflection (`555..565`)
-capability groups. RXBIN 008 reserves the header word formerly used for feature
-flags.
+The catalogue has 544 opcode slots (`0..543`, retiring all 22 legacy 1-operand
+`"R"` `XTOY_REG` instructions so every conversion uses a 2-operand
+whole-register-killing `"RR"` `XTOY_REG_REG` overload alongside
+whole-register-killing `LOAD_REG_DECIMAL` and `.string`-only `FREADCDPT_REG_REG`).
+The VM-internal `INULL`, `INTERRUPT` and `IUNKNOWN`
+entries have no RXAS source spelling (`541` source-accepted opcodes). The VM
+profile determines availability across the core (`0..444`), decimal (`445..493`),
+filesystem (`494..504`), networking (`505..526`), concurrency (`527..532`) and
+reflection (`533..543`) capability groups. RXBIN 008 reserves the header word
+formerly used for feature flags.
 
 ### Release 1 capsule production and caller cleanup
 
@@ -142,10 +144,10 @@ instructions), splices admitted capsules in one batch, and invokes the
 assembler's cleanup on **changed callers only**. The four steps use linear
 scans and bitsets.
 
-1. Demote eligible read-only scalar `attrlink` spans, fold constant `brflags` and other determined branches, and remove unreachable code.
-2. Fuse adjacent `<copy/tcopy> rDst, rSrc; <1op-xtoy> rDst` pairs into 2-operand whole-register-killing `<2op-xtoy> rDst, rSrc` conversions when only the target domain is live on unpinned `rDst`, eliminate same-domain single-use copies, and strip dead `null` instructions without merging distinct value domains onto one register.
+1. Demote eligible read-only scalar `attrlink` spans, forward EBB copies and redundant pure 2-operand `XTOY` conversions, hoist loop-invariant `attrlink` and pure `itos`/`dtos` conversions (`ctx_w == 0`), fold constant `brflags` and other determined branches, and remove unreachable code.
+2. Fuse adjacent `<copy/tcopy> rDst, rSrc; <2op-xtoy> rDst, rDst` self-aliased pairs into `<2op-xtoy> rDst, rSrc` conversions when unpinned, eliminate same-domain single-use copies, and strip dead `null` instructions without merging distinct value domains onto one register.
 3. Apply `local-borrow-ref` to eligible non-escaping local references.
-4. Compact local registers by linear scan across 22 single-domain storage classes (separating `.int`, `.float`, `.string`, `.decimal`, `.binary`, `.object`, link buckets, non-recycled reference holders, and non-recycled multi-facet/polymorphic residuals) while preserving call-window constraints.
+4. Compact local registers by linear scan across 22 single-domain storage classes (separating `.int`, `.float`, `.string`, `.decimal`, `.binary`, `.object`, link buckets, non-recycled reference holders, and non-recycled polymorphic residuals) while preserving call-window constraints.
 
 The [Release 1 RXI1 inlining contract](../../langtools/doc/rxas-design.md#cross-module-rxi1-inline-capsules-and-batch-splicing)
 owns capsule admission, trust and relocation.
@@ -508,8 +510,8 @@ slot, not its string slot. Binary-memory VM instructions exposed at RXAS are:
 - `bappend rDst,rRight`
 - `bslice rDst,rSrc,rStart,rLen`
 - `bupdate rDst,rOffset,rSrc`
-- `stobin rReg`
-- `bintos rReg`
+- `stobin rDst,rSrc`
+- `bintos rDst,rSrc`
 
 Indexes, offsets, and lengths are bytes and zero-based. The typed `bget*` and
 `bset*` instructions use canonical little-endian storage order; they do not use
@@ -568,10 +570,11 @@ unsupported. Release 1 source lowering also uses
 target-sized `bcopy`, typed reads/writes, and zero-copy compares where a
 materialized slice is unnecessary. `setbyte` and `bupdate` are strict and
 raise `OUT_OF_RANGE` for invalid indexes, bytes outside `0..255`, or overlay
-writes past the destination length. `stobin` copies the register's current
-string bytes into its binary slot. `bintos` validates the register's current
-binary bytes as UTF-8 and copies them into its string slot; invalid bytes raise
-`UNICODE_ERROR` in UTF builds.
+writes past the destination length. `stobin rDst,rSrc` copies `rSrc`'s string
+bytes directly into `rDst.binary` (whole-register kill, supporting
+`rDst == rSrc`). `bintos rDst,rSrc` validates `rSrc`'s binary bytes as UTF-8
+(`BEFORE_WRITES`) and copies them into `rDst.string` (whole-register kill);
+invalid bytes raise `UNICODE_ERROR` in UTF builds.
 
 The explicit string form is
 `substring rDst,rSrc,rStart,rLen`, where positions and lengths count Unicode
@@ -635,11 +638,11 @@ these accesses. These are precision limits, not extra runtime effects.
 
 The pure-Rexx assembler can demote a read-only attribute link to a typed
 load during ordinary intra-procedural optimisation, before RXI1 capsule
-selection. Replace `attrlink rTmp,rObj,idx` (152 RRR or 153 RRI) at its
+selection. Replace `attrlink rTmp,rObj,idx` (150 RRR or 151 RRI) at its
 original site with a typed getter using operands `rTmp,idx,rObj`, and remove
-the matching `unlink rTmp` (155). The getter puts the one-based index **before**
-the object. Its literal/register opcode pairs are `attrgeti` 413/414 (INT),
-`attrgetf` 415/416 (FLOAT) and `attrgets` 417/418 (STRING), with forms
+the matching `unlink rTmp` (153). The getter puts the one-based index **before**
+the object. Its literal/register opcode pairs are `attrgeti` 399/400 (INT),
+`attrgetf` 401/402 (FLOAT) and `attrgets` 403/404 (STRING), with forms
 RIR/RRR respectively. The original
 bounds check and its terminal `OUT_OF_RANGE` outcome stay at the load site.
 
@@ -893,7 +896,7 @@ fusion or reproduce the former fall-through defect.
   barriers. `RXOP_EFFECT_KNOWN` rows certify a complete route inventory;
   ordinary rows retain an unknown route. `rxop_callback_obligations()` combines
   that completeness with selector, host, invocation and other executable
-  callback routes. The reviewed `STOI RR/R`, `STOF R`
+  callback routes. The reviewed `STOI RR`, `STOF RR`
   and packed `BSETI64 RRR`/`BSETF32 RRR` bodies have no Rexx callback route;
   their intrinsic failure, attribute binding and binary mutation obligations
   remain independent and may still be unknown. Transparent native COPY hooks
@@ -999,8 +1002,8 @@ fusion or reproduce the former fall-through defect.
   derived from the canonical `rxops.h` flow/flags. A non-classified state also
   forces the returned barrier bit.
 
-The current `RXAS 1.0` inventories each have 530 contiguous entries (`0..529`):
-527 source-accepted opcodes across the six `RxOpCapability` blocks and three
+The current `RXAS 1.0` inventories each have 544 contiguous entries (`0..543`):
+541 source-accepted opcodes across the six `RxOpCapability` blocks and three
 internal handlers (`INULL`, `INTERRUPT`, `IUNKNOWN`), with zero `RESERVED_*`
 tombstones. Inventory sizes come from `test_rxop_metadata`; coverage is not
 inferred from an instruction name or format. The tests mechanically validate
@@ -1014,10 +1017,11 @@ instructions. Argument and global coordinates may alias. A rewrite must
 preserve value and binding observations, hidden call windows, signal
 continuations, released references, native handles and executable TRACE.
 Descriptive metadata can describe the transformed layout. Typed copies
-(`icopy`, `fcopy`, `scopy`, `dcopy`, `bcopy`) transfer their specified
-components. Full `copy` and source-destructive `move` have distinct ownership
-effects. In particular, `bcopy` transfers the binary payload without copying
-public, compiler or library status flags.
+(`icopy`, `fcopy`, `scopy`, `dcopy`, `bcopy`) replace the destination's active
+value domain (union-only register transition) while preserving surviving status
+flags per `rxop_flag_contract`. Full `copy` and source-destructive `move` have
+distinct ownership effects. In particular, `bcopy` transfers the binary payload
+without copying public, compiler or library status flags.
 
 Signal support adds action-aware and dynamic-name forms:
 
@@ -1167,12 +1171,12 @@ The current public instructions are:
 
 | Opcode | RXAS form | Outputs | Inputs |
 | ---: | --- | --- | --- |
-| `513` | `chanopen rStatus,rChannel,rProviderType,rRequiredCapabilities,rConfiguration` | status, channel | provider type `.int`, capability mask `.int`, canonical RXCV `.binary` |
-| `514` | `chanstart rStatus,rTicket,rChannel,rEnvelope,rWaitMicroseconds` | status, ticket | channel `.int`, RXCV envelope `.binary`, relative wait `.int` |
-| `515` | `chanwait rStatus,rCompletion,rChannel,rWaitMicroseconds` | status, completion | channel `.int`, relative wait `.int` |
-| `516` | `chancancel rStatus,rChannel,rTicket,rReason` | status | channel/ticket `.int`, RXCV reason `.binary` |
-| `517` | `chanclose rStatus,rChannel,rMode` | status | channel `.int`, mode `.int` |
-| `518` | `chanrelease rStatus,rChannel,rTicket` | status | channel/ticket `.int` |
+| `527` | `chanopen rStatus,rChannel,rProviderType,rRequiredCapabilities,rConfiguration` | status, channel | provider type `.int`, capability mask `.int`, canonical RXCV `.binary` |
+| `528` | `chanstart rStatus,rTicket,rChannel,rEnvelope,rWaitMicroseconds` | status, ticket | channel `.int`, RXCV envelope `.binary`, relative wait `.int` |
+| `529` | `chanwait rStatus,rCompletion,rChannel,rWaitMicroseconds` | status, completion | channel `.int`, relative wait `.int` |
+| `530` | `chancancel rStatus,rChannel,rTicket,rReason` | status | channel/ticket `.int`, RXCV reason `.binary` |
+| `531` | `chanclose rStatus,rChannel,rMode` | status | channel `.int`, mode `.int` |
+| `532` | `chanrelease rStatus,rChannel,rTicket` | status | channel/ticket `.int` |
 
 The two-output forms require distinct output registers. Outputs may alias input
 registers because the VM snapshots inputs before writing failure defaults or

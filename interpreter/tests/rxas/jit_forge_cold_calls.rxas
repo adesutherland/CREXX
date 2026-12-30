@@ -2,7 +2,7 @@
 main() .locals=2
     attrgets r1,1,a1
     call1 r0,bridge(),r1
-    itos r0
+    itos r0, r0
     say r0
     ret 0
 bridge() .locals=2

@@ -26,7 +26,7 @@ l8dostart:
    .srcstep 5 5 17 "inline_test_nested_scope_exposed_call.crexx" 6 5 17 "    say outer(i)"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
    call1 r5,outer(),r0
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 5 5 0 "outer" ""
    say r5
 l8doinc:

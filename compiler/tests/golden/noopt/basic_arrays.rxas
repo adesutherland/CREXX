@@ -28,7 +28,7 @@ l10dostart:
    .traceevent "C" 4 "R" "I" "r" 2 5 5 0 "s" ""
    setattrs r1,10
    attrlink r5,r1,r2
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 5 5 0 "i" ""
    concat r6,"Item ",r2
    .traceevent "O" 4 "R" "S" "r" 6 5 5 0 "" ""
@@ -58,7 +58,7 @@ l76dostart:
    igt r4,r6,r5
    brt l76doend,r4
    .srcstep 12 12 17 "basic_arrays.crexx" 8 3 33 "  say \"Arr \" || i || \": \" || s[i]"
-   itos r6
+   itos r6,r6
    .traceevent "V" 6 "R" "S" "r" 6 12 12 0 "i" ""
    concat r3,"Arr ",r6
    .traceevent "O" 4 "R" "S" "r" 3 12 12 0 "" ""

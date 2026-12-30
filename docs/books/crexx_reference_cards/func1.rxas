@@ -7,9 +7,9 @@ func1()  .locals=3 .expose=global.func1
          load r2,"In func1()"
          call r0,log(),r1
          ret
-say_exposed_g() .locals=1 .expose=global.say_exposed_g
+say_exposed_g() .locals=2 .expose=global.say_exposed_g
          load r0,"exposed global="
-         itos g0
-         concat r0,r0,g0
+         itos r1,g0
+         concat r0,r0,r1
          say r0
          ret

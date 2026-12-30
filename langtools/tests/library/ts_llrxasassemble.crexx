@@ -406,7 +406,7 @@ extends_checks: procedure = .int
   do q74_reg = 73 to 1 by -1
     q74_src = q74_src || '  unlink r' || q74_reg || nl
   end
-  q74_src = q74_src || '  refcopy r74,r75' || nl || '  itos r74' || nl || '  say r74' || nl || '  ret 0' || nl || ,
+  q74_src = q74_src || '  refcopy r74,r75' || nl || '  itos r74,r74' || nl || '  say r74' || nl || '  ret 0' || nl || ,
     'capture() .locals=1' || nl || '  refmake r0,a1' || nl || '  ret r0' || nl
   q74_o1 = svc.assemble(q74_src as .binary, 'q74-o1.rxas', 'ts:q741', , , , 1)
   q74_o2 = svc.assemble(q74_src as .binary, 'q74-o2.rxas', 'ts:q742', , , , 2)

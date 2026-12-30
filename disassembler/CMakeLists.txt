@@ -188,6 +188,11 @@ file(GENERATE OUTPUT "${_rxdas_large_binary_source}" CONTENT
 main() .locals=2
    load r0,prepared
    blen r1,r0
+   itos r1,r1
+   say r1
+   bclear r0
+   blen r1,r0
+   itos r1,r1
    say r1
    ret 0
 ")

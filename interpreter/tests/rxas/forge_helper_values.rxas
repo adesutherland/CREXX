@@ -10,7 +10,7 @@ main() .locals=5
 run:
     sigbr caught,"CONVERSION_ERROR"
     call1 r0,driver(),r2
-    itos r0
+    itos r0,r0
     say r0
     ret 0
 caught:
@@ -54,8 +54,10 @@ values() .locals=15
     seq r9,r3,"🔥é"
     brf failed_alias,r9
 
-    /* These integer writes preserve the substring, reference and array. */
-    stoi r2,a1
+    /* ICOPY and STRLEN preserve the substring, reference and array;
+     * 2-operand STOI_REG_REG performs a whole-register kill on its destination. */
+    stoi r10,a1
+    icopy r2,r10
     bne failed_int,r2,37
     strlen r2,r3
     bne failed_int,r2,2
@@ -68,12 +70,12 @@ values() .locals=15
 
     load r10,"19"
     setattrs r10,1
-    stoi r10
+    stoi r10,r10
     bne failed_int,r10,19
-    seq r9,r10,"19"
+    seq r9,r10,""
     brf failed_int,r9
     getattrs r9,r10
-    bne failed_int,r9,1
+    bne failed_int,r9,0
 
     /* Binary LOAD clears cached string facts. Counting characters must
      * refresh them without changing the source integer. The blank search
@@ -130,7 +132,7 @@ values() .locals=15
     bne failed_move,r9,4
 
     /* The decimal callbacks also share this compact frame. Comparison
-     * replaces a reference, but formatting and extraction preserve it. */
+     * and 2-op formatting replace a reference, while extraction preserves it. */
     load r7,21d
     refmake r8,r1
     deq r8,r7,r7
@@ -144,11 +146,12 @@ values() .locals=15
     bne failed_decimal,r9,0
     refmake r8,r1
     dcopy r8,r7
-    dtos r8
+    dtos r8,r8
     seq r9,r8,"21"
     brf failed_decimal,r9
     refvalid r9,r8
-    bne failed_decimal,r9,1
+    bne failed_decimal,r9,0
+    refmake r8,r1
     refmake r6,r1
     dextr r8,r6,r7
     refsame r9,r8,r6

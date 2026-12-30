@@ -40,18 +40,19 @@ namespace _rxsysb expose _itrunc
 _itrunc: procedure = .string
   arg number = .float
   result = ""
+  formatted = ""
   decimal_point = "."
   point_position = 1
   integer_length = .int
   start = 0
 
-  assembler ftos number
-  assembler strpos point_position,decimal_point,number
+  assembler ftos formatted,number
+  assembler strpos point_position,decimal_point,formatted
   if point_position = 0 then do
-    assembler scopy result,number
+    assembler scopy result,formatted
     return result
   end
   integer_length = point_position - 1
   if integer_length <= 0 then return result
-  assembler substring result,number,start,integer_length
+  assembler substring result,formatted,start,integer_length
   return result

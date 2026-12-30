@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=6
+main() .locals=7
    .meta "utf1.main"="b" ".void" main() ""
    setnumdgts 18
    setnumfuz 0
@@ -59,19 +59,19 @@ main() .locals=6
    .traceevent "L" 4 "R" "I" "r" 0 10 10 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 0 10 10 0 "grossmann" ""
    .srcstep 11 11 17 "utf1.crexx" 19 1 14 "say Großmann"
-   itos r1
-   .traceevent "V" 6 "R" "S" "r" 1 11 11 0 "großmann" ""
-   say r1
+   itos r6,r1
+   .traceevent "V" 6 "R" "S" "r" 6 11 11 0 "großmann" ""
+   say r6
    .srcstep 12 12 17 "utf1.crexx" 20 1 14 "say GROßMANN"
-   itos r1
-   .traceevent "V" 6 "R" "S" "r" 1 12 12 0 "großmann" ""
-   say r1
+   itos r6,r1
+   .traceevent "V" 6 "R" "S" "r" 6 12 12 0 "großmann" ""
+   say r6
    .srcstep 13 13 17 "utf1.crexx" 21 1 15 "say GROẞMANN"
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 13 13 0 "groẞmann" ""
    say r2
    .srcstep 14 14 17 "utf1.crexx" 22 1 14 "say GROSSMANN"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 14 14 0 "grossmann" ""
    say r0
    .srcstep 15 15 1 "utf1.crexx" 22 14 14 "say GROSSMANN"

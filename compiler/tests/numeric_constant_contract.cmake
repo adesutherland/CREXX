@@ -244,8 +244,8 @@ foreach(level IN ITEMS levelb levelg)
 endforeach()
 
 # Begin with an admitted infinity and inject the exact bits through the owning
-# RXBIN API. This independently tests RXDAS output, including signaling NaNs.
-# Check bits via binary storage, and integer payloads after LOAD_FLOAT/RET_FLOAT.
+# RXBIN API. This independently tests RXDAS output, including signaling NaNs,
+# and verifies exact IEEE-754 bit preservation across LOAD_FLOAT and RET_FLOAT.
 foreach(bits IN ITEMS 7ff0000000000000 fff0000000000000 7ff8000000000000
         7ff8000000001234 fff8000000001234 7ff0000000000001 fff0000000004321
         3fd3333333333334 8000000000000000 00000000000007e8)
@@ -253,11 +253,11 @@ foreach(bits IN ITEMS 7ff0000000000000 fff0000000000000 7ff8000000000000
     string(SUBSTRING "${bits}" 8 8 low_bits)
     math(EXPR signed_bits "(0x${high_bits} << 32) | 0x${low_bits}" OUTPUT_FORMAT DECIMAL)
     set(stem "${WORK_DIR}/bits_${bits}")
-    file(WRITE "${stem}.rxas" ".globals=1\nmain() .locals=6\nload r0,0x0000000000000000\nload r1,inf\nload r5,0\nbsetf64 r0,r5,r1\nbgeti64 r2,r0,r5\nieq r3,r2,${signed_bits}\nitos r3\nsay r3\nload r4,23\nload r4,inf\nitos r4\nsay r4\nload g0,0\ncall g0,give()\nitos g0\nsay g0\nret\ngive() .locals=1\nload g0,42\nret inf\n")
+    file(WRITE "${stem}.rxas" ".globals=1\nmain() .locals=6\nload r0,0x0000000000000000\nload r1,inf\nload r5,0\nbsetf64 r0,r5,r1\nbgeti64 r2,r0,r5\nieq r3,r2,${signed_bits}\nitos r3,r3\nsay r3\ncall g0,give()\nbsetf64 r0,r5,g0\nbgeti64 r2,r0,r5\nieq r3,r2,${signed_bits}\nitos r3,r3\nsay r3\nret\ngive() .locals=1\nret inf\n")
     run_checked("${RXAS}" -n -o "${stem}" "${stem}.rxas")
     run_checked("${MUTATE_FLOAT}" "${stem}.rxbin" "${stem}_exact.rxbin" "${bits}")
     foreach(runner IN LISTS runners)
-        run_output("1\n23\n42\n" "${runner}" "${stem}_exact.rxbin")
+        run_output("1\n1\n" "${runner}" "${stem}_exact.rxbin")
     endforeach()
     run_checked("${RXDAS}" -o "${stem}_dump.rxas" "${stem}_exact.rxbin")
     file(READ "${stem}_dump.rxas" dump)
@@ -273,14 +273,14 @@ foreach(bits IN ITEMS 7ff0000000000000 fff0000000000000 7ff8000000000000
         run_checked("${RXAS}" ${asm_flags} -o "${image}" "${stem}_dump.rxas")
         run_checked("${RXLINK}" -o "${image}_linked" "${image}.rxbin")
         foreach(runner IN LISTS runners)
-            run_output("1\n23\n42\n" "${runner}" "${image}_linked.rxbin")
+            run_output("1\n1\n" "${runner}" "${image}_linked.rxbin")
         endforeach()
     endforeach()
 endforeach()
 
 # Readable literals are case insensitive. Function/label names and longer
 # identifiers keep their existing tokens. Decimal overloads use provider text.
-file(WRITE "${WORK_DIR}/spelling.rxas" "main() .locals=4\nload r0,+INF\nfeq r1,r0,inf\nitos r1\nsay r1\nload r0,-iNf\nflt r1,r0,0.0\nitos r1\nsay r1\nload r0,NaN\nfne r1,r0,r0\nitos r1\nsay r1\nload r2,\"0\"\nstod r2\ndadd r2,r2,inf\ndtos r2\nsay r2\nload r2,\"0\"\nstod r2\ndadd r2,r2,nan(fff8000000001234)\ndtos r2\nsay r2\ncall r3,inf()\nitos r3\nsay r3\nret\ninf() .locals=1\ninf:\nret 7\n")
+file(WRITE "${WORK_DIR}/spelling.rxas" "main() .locals=4\nload r0,+INF\nfeq r1,r0,inf\nitos r1,r1\nsay r1\nload r0,-iNf\nflt r1,r0,0.0\nitos r1,r1\nsay r1\nload r0,NaN\nfne r1,r0,r0\nitos r1,r1\nsay r1\nload r2,\"0\"\nstod r2,r2\ndadd r2,r2,inf\ndtos r2,r2\nsay r2\nload r2,\"0\"\nstod r2,r2\ndadd r2,r2,nan(fff8000000001234)\ndtos r2,r2\nsay r2\ncall r3,inf()\nitos r3,r3\nsay r3\nret\ninf() .locals=1\ninf:\nret 7\n")
 foreach(asm_mode IN ITEMS noopt opt)
     set(asm_flags)
     if(asm_mode STREQUAL "noopt")

@@ -8,21 +8,21 @@ main() .locals=8
     bcopy r3,r1,r4
     load r4,0
     bgetu8 r5,r3,r4
-    itos r5
+    itos r5,r5
     say r5
     load r4,2
     bgetu8 r6,r3,r4
-    itos r6
+    itos r6,r6
     say r6
 
     load r4,1
     bcopy r3,table,r4
     load r4,0
     bgetu8 r5,r3,r4
-    itos r5
+    itos r5,r5
     say r5
 
     blen r7,0x0102030405
-    itos r7
+    itos r7,r7
     say r7
     ret

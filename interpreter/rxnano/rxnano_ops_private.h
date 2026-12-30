@@ -10,7 +10,7 @@
 
 #include <stdint.h>
 
-#define RXNANO_MAX_OPCODES 566u
+#define RXNANO_MAX_OPCODES 544u
 
 /* 4-bit operand kind codes (0..12) */
 enum rxnano_op_kind {
@@ -73,7 +73,7 @@ enum rxnano_bmem_subop {
     SUB_BMEM_F64 = 8
 };
 
-/* Subop values for SEM_CONV_INPLACE */
+/* Subop values for SEM_CONV_2OP (all 22 FMT_R_R XTOY_REG_REG conversions) */
 enum rxnano_conv_subop {
     CV_BTOI = 0, CV_BTOF, CV_BTOS, CV_BTOD,
     CV_ITOS, CV_FTOS, CV_DTOS,
@@ -107,8 +107,7 @@ enum rxnano_sem_op {
     SEM_DCMP,             /* DEQ..DLTE */
     SEM_DBR_CMP,          /* DGTBR, DLTBR, DEQBR */
     SEM_DEXTR,            /* DEXTR */
-    SEM_CONV_INPLACE,     /* BTOI, BTOF, BTOS, BTOD, ITOS, FTOS, DTOS, ITOF_1, FTOI, DTOI, FTOB, DTOB, ITOB, STOB, STOF, STOI_1, STOD, ITOD, FTOD, DTOF, STOBIN, BINTOS */
-    SEM_CONV_2OP,         /* ITOF_REG_REG, STOI_REG_REG */
+    SEM_CONV_2OP,         /* All 22 FMT_R_R XTOY_REG_REG conversions (whole-register kill) */
     SEM_NUMCTX_SET,       /* SETNUMDGTS, SETNUMFUZ, SETNUMFRM, SETNUMCAS, SETNUMSTD, NUMSCI, NUMENG */
     SEM_NUMCTX_GET,       /* GETNUMDGTS, GETNUMFUZ, GETNUMFRM, GETNUMCAS, GETNUMSTD */
     SEM_SCMP,             /* SEQ, SNE, SGT, SGTE, SLT, SLTE, RSEQ */

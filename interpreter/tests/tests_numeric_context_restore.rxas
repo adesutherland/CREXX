@@ -12,7 +12,7 @@ main() .locals=5
     setnumdgts 7
     load r1,1d
     ddiv r2,r1,3d
-    dtos r2
+    dtos r2, r2
     seq r0,r2,"0.3333333"
     brf fail_equal_return,r0
 
@@ -24,7 +24,7 @@ main() .locals=5
     brf fail_void_return,r0
     load r1,1d
     ddiv r2,r1,3d
-    dtos r2
+    dtos r2, r2
     seq r0,r2,"0.333333333"
     brf fail_void_return,r0
 
@@ -34,7 +34,7 @@ main() .locals=5
     brf fail_value_return,r0
     load r1,1d
     ddiv r2,r1,3d
-    dtos r2
+    dtos r2, r2
     seq r0,r2,"0.333333333"
     brf fail_value_return,r0
 
@@ -45,13 +45,13 @@ main() .locals=5
 branch_caught:
     load r1,1d
     ddiv r2,r1,3d
-    dtos r2
+    dtos r2, r2
     seq r0,r2,"0.333333333"
     brf fail_branch,r0
     setnumdgts 7
     load r1,1d
     ddiv r2,r1,3d
-    dtos r2
+    dtos r2, r2
     seq r0,r2,"0.3333333"
     brf fail_branch,r0
 
@@ -62,7 +62,7 @@ branch_caught:
 branch_value_caught:
     load r1,1d
     ddiv r2,r1,3d
-    dtos r2
+    dtos r2, r2
     seq r0,r2,"0.333333333"
     brf fail_branch_value,r0
 
@@ -71,7 +71,7 @@ branch_value_caught:
     signal "OTHER","returning handler"
     load r1,1d
     ddiv r2,r1,3d
-    dtos r2
+    dtos r2, r2
     seq r0,r2,"0.333333333"
     brf fail_signal_call,r0
 
@@ -83,7 +83,7 @@ branch_value_caught:
 call_branch_caught:
     load r1,1d
     ddiv r2,r1,3d
-    dtos r2
+    dtos r2, r2
     seq r0,r2,"0.333333333"
     brf fail_call_branch,r0
     say "PASS: numeric context restored"

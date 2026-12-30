@@ -18,8 +18,8 @@ main() .locals=4
 l6dostart:
    igt r2,r0,r1
    brt l6doend,r2
-   itos r0
-   say r0
+   itos r2,r0
+   say r2
 l6doinc:
  iadd r0,r3,r0
    br l6dostart

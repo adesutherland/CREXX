@@ -2,14 +2,14 @@
 
 These instructions span four `RXAS 1.0` capability profile ranges:
 
-- `RXOP_CAP_CORE` (`0x0105..0x0112`, including host `CLOCK` queries on `time`,
+- `RXOP_CAP_CORE` (`0x00f7..0x0104`, including host `CLOCK` queries on `time`,
   `mtime`, and `xtime`): console I/O (`say`, `sayx`, `readline`), environment
   lookup (`getenv`), and clock queries (`time`, `mtime`, `xtime`).
-- `RXOP_CAP_FS_IO` (`0x01e0..0x01ea`, opcodes `480..490`): host file-stream I/O
+- `RXOP_CAP_FS_IO` (`0x01ee..0x01f8`, opcodes `494..504`): host file-stream I/O
   (`fopen` through `ferror`).
-- `RXOP_CAP_NET_TLS` (`0x01eb..0x0200`, opcodes `491..512`): VM-managed TCP and
+- `RXOP_CAP_NET_TLS` (`0x01f9..0x020e`, opcodes `505..526`): VM-managed TCP and
   client TLS sockets (`socknew` through `sockconnecttls`).
-- `RXOP_CAP_CONCURRENCY` (`0x0201..0x0206`, opcodes `513..518`): provider
+- `RXOP_CAP_CONCURRENCY` (`0x020f..0x0214`, opcodes `527..532`): provider
   channels for concurrent tasks and structured external/process operations
   (`chanopen` through `chanrelease`).
 
@@ -26,7 +26,7 @@ Request cancellation of one operation owned by a channel.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0204` | `chancancel rStatus,rChannel,rTicket,rReason` | Return cancellation status. |
+| `0x0212` | `chancancel rStatus,rChannel,rTicket,rReason` | Return cancellation status. |
 
 ### Operands And Semantics
 
@@ -63,7 +63,7 @@ Close a channel using drain or cancel semantics.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0205` | `chanclose rStatus,rChannel,rMode` | Close and release the channel lifecycle. |
+| `0x0213` | `chanclose rStatus,rChannel,rMode` | Close and release the channel lifecycle. |
 
 ### Operands And Semantics
 
@@ -104,7 +104,7 @@ Open one provider channel with explicit capability requirements.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0201` | `chanopen rStatus,rChannel,rProviderType,rRequiredCapabilities,rConfiguration` | Return status and a channel capability. |
+| `0x020f` | `chanopen rStatus,rChannel,rProviderType,rRequiredCapabilities,rConfiguration` | Return status and a channel capability. |
 
 ### Operands And Semantics
 
@@ -142,7 +142,7 @@ Release one successfully observed terminal request while keeping its channel ope
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0206` | `chanrelease rStatus,rChannel,rTicket` | Destroy request state and invalidate its ticket. |
+| `0x0214` | `chanrelease rStatus,rChannel,rTicket` | Destroy request state and invalidate its ticket. |
 
 ### Operands And Semantics
 
@@ -166,8 +166,8 @@ release, return `13` (`STALE_CAPABILITY`). Wrong execution owners return `14`;
 a live ticket belonging to another channel returns `15` (`UNKNOWN_TICKET`).
 
 In `RXAS 1.0` / `RXBIN 008`, `chanopen` through `chanrelease` occupy the
-contiguous `RXOP_CAP_CONCURRENCY` capability range (`0x0201..0x0206`, opcodes
-`513..518`) with no container-header feature flags.
+contiguous `RXOP_CAP_CONCURRENCY` capability range (`0x020f..0x0214`, opcodes
+`527..532`) with no container-header feature flags.
 
 ### Signals
 
@@ -197,7 +197,7 @@ Submit one canonical operation envelope to an open channel.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0202` | `chanstart rStatus,rTicket,rChannel,rEnvelope,rWaitMicroseconds` | Return admission status and ticket. |
+| `0x0210` | `chanstart rStatus,rTicket,rChannel,rEnvelope,rWaitMicroseconds` | Return admission status and ticket. |
 
 ### Operands And Semantics
 
@@ -239,7 +239,7 @@ Observe the next completion from a channel.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0203` | `chanwait rStatus,rCompletion,rChannel,rWaitMicroseconds` | Return status and canonical completion. |
+| `0x0211` | `chanwait rStatus,rCompletion,rChannel,rWaitMicroseconds` | Return status and canonical completion. |
 
 ### Operands And Semantics
 
@@ -280,7 +280,7 @@ Close an open C stream and return its C-library status.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e1` | `fclose rStatus,rFile` | Store `fclose` return code. |
+| `0x01ef` | `fclose rStatus,rFile` | Store `fclose` return code. |
 
 ### Operands And Semantics
 
@@ -316,7 +316,7 @@ Read an open stream's end-of-file indicator.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e9` | `feof rStatus,rFile` | Store the C `feof` result. |
+| `0x01f7` | `feof rStatus,rFile` | Store the C `feof` result. |
 
 ### Operands And Semantics
 
@@ -352,7 +352,7 @@ Read an open stream's error indicator.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01ea` | `ferror rStatus,rFile` | Store the C `ferror` result. |
+| `0x01f8` | `ferror rStatus,rFile` | Store the C `ferror` result. |
 
 ### Operands And Semantics
 
@@ -388,7 +388,7 @@ Flush buffered output on a C stream.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e2` | `fflush rStatus,rFile` | Store the C `fflush` return code. |
+| `0x01f0` | `fflush rStatus,rFile` | Store the C `fflush` return code. |
 
 ### Operands And Semantics
 
@@ -423,7 +423,7 @@ Open a C stream or obtain a standard-stream handle.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e0` | `fopen rFile,rFilename,rMode` | Store an opaque `FILE *`. |
+| `0x01ee` | `fopen rFile,rFilename,rMode` | Store an opaque `FILE *`. |
 
 ### Operands And Semantics
 
@@ -461,7 +461,7 @@ Read up to a requested byte count into a binary payload.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e3` | `freadb rBinary,rFile,rCount` | Store bytes actually read. |
+| `0x01f1` | `freadb rBinary,rFile,rCount` | Store bytes actually read. |
 
 ### Operands And Semantics
 
@@ -494,19 +494,22 @@ main() .locals=4
 
 ## `freadcdpt`
 
-Read one UTF-8 code point from a C stream.
+Read one UTF-8 code point from a C stream into a single-domain string register.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e5` | `freadcdpt rCodepoint,rFile` | Store code point integer and UTF-8 string. |
+| `0x01f3` | `freadcdpt rString,rFile` | Store one UTF-8 character string (or empty string at EOF). |
 
 ### Operands And Semantics
 
-The destination string becomes the one code point and its integer payload the
-Unicode scalar. At EOF integer becomes `-1` and the
-string becomes empty. The stream advances by the encoded byte count.
+The destination string becomes the decoded one-character UTF-8 string (or single
+byte in non-UTF builds), or empty string `""` at EOF. Under the union-only
+`RXAS 1.0` contract (`UOR-01`), `freadcdpt` writes only the `.string` domain on
+`rString` (releasing any prior reference or native payload); callers that also
+need the integer code point extract it with `strchar`. The stream advances by
+the encoded byte count.
 
 ### Signals
 
@@ -535,7 +538,7 @@ Read one text line from a C stream without its line ending.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e4` | `freadline rLine,rFile` | Read through LF, CRLF, CR, or EOF. |
+| `0x01f2` | `freadline rLine,rFile` | Read through LF, CRLF, CR, or EOF. |
 
 ### Operands And Semantics
 
@@ -570,7 +573,7 @@ Write a register's complete string bytes to a C stream.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e6` | `fwrite rFile,rString` | Write the logical string byte length. |
+| `0x01f4` | `fwrite rFile,rString` | Write the logical string byte length. |
 
 ### Operands And Semantics
 
@@ -605,7 +608,7 @@ Write a register's complete binary payload to a C stream.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e7` | `fwriteb rFile,rBinary` | Write the logical binary byte length. |
+| `0x01f5` | `fwriteb rFile,rBinary` | Write the logical binary byte length. |
 
 ### Operands And Semantics
 
@@ -639,7 +642,7 @@ Encode and write one Unicode code point to a C stream.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e8` | `fwritecdpt rFile,rCodepoint` | Write UTF-8 bytes for the integer. |
+| `0x01f6` | `fwritecdpt rFile,rCodepoint` | Write UTF-8 bytes for the integer. |
 
 ### Operands And Semantics
 
@@ -674,8 +677,8 @@ Read an environment variable by name.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0111` | `getenv rValue,rName` | Name from a register string. |
-| `0x0112` | `getenv rValue,"NAME"` | Name from a string constant. |
+| `0x0103` | `getenv rValue,rName` | Name from a register string. |
+| `0x0104` | `getenv rValue,"NAME"` | Name from a string constant. |
 
 ### Operands And Semantics
 
@@ -705,7 +708,7 @@ Read local time-of-day as microseconds since local midnight.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x010e` | `mtime rMicroseconds` | Store local wall-clock time of day. |
+| `0x0100` | `mtime rMicroseconds` | Store local wall-clock time of day. |
 
 ### Operands And Semantics
 
@@ -739,7 +742,7 @@ Read one LF-terminated line from standard input.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x010c` | `readline rLine` | Read from `stdin` through LF or EOF. |
+| `0x00fe` | `readline rLine` | Read from `stdin` through LF or EOF. |
 
 ### Operands And Semantics
 
@@ -773,11 +776,11 @@ Write a value to VM standard output followed by a newline.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0105` | `say rString` | Write register string bytes. |
-| `0x0108` | `say integer` | Format signed integer. |
-| `0x0109` | `say float` | Format float with `%.15g`. |
-| `0x010a` | `say "string"` | Write string constant. |
-| `0x010b` | `say 'c'` | Write character literal. |
+| `0x00f7` | `say rString` | Write register string bytes. |
+| `0x00fa` | `say integer` | Format signed integer. |
+| `0x00fb` | `say float` | Format float with `%.15g`. |
+| `0x00fc` | `say "string"` | Write string constant. |
+| `0x00fd` | `say 'c'` | Write character literal. |
 
 ### Operands And Semantics
 
@@ -810,8 +813,8 @@ Write string bytes to VM standard output without a newline.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0106` | `sayx rString` | Write register string. |
-| `0x0107` | `sayx "string"` | Write string constant. |
+| `0x00f8` | `sayx rString` | Write register string. |
+| `0x00f9` | `sayx "string"` | Write string constant. |
 
 ### Operands And Semantics
 
@@ -844,7 +847,7 @@ Accept one client from a VM-managed listening socket.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f0` | `sockaccept rClient,rServer` | Store accepted client handle or error code. |
+| `0x01fe` | `sockaccept rClient,rServer` | Store accepted client handle or error code. |
 
 ### Operands And Semantics
 
@@ -878,7 +881,7 @@ Bind a VM-managed socket to a host/address string and port.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01ee` | `sockbind rSocket,rHost,rPort` | Bind the socket endpoint. |
+| `0x01fc` | `sockbind rSocket,rHost,rPort` | Bind the socket endpoint. |
 
 ### Operands And Semantics
 
@@ -912,7 +915,7 @@ Enable or disable blocking mode on a VM-managed socket.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f8` | `sockblocking rStatus,rSocket,rEnabled` | Store socket-layer status. |
+| `0x0206` | `sockblocking rStatus,rSocket,rEnabled` | Store socket-layer status. |
 
 ### Operands And Semantics
 
@@ -945,7 +948,7 @@ Close a VM-managed socket handle.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01ec` | `sockclose rStatus,rSocket` | Close handle and store status. |
+| `0x01fa` | `sockclose rStatus,rSocket` | Close handle and store status. |
 
 ### Operands And Semantics
 
@@ -979,7 +982,7 @@ Connect a VM-managed TCP socket to a host and port.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01ed` | `sockconnect rSocket,rHost,rPort` | Attempt a plain TCP connection. |
+| `0x01fb` | `sockconnect rSocket,rHost,rPort` | Attempt a plain TCP connection. |
 
 ### Operands And Semantics
 
@@ -1013,7 +1016,7 @@ Connect a VM-managed socket and establish client TLS in one operation.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0200` | `sockconnecttls rSocket,rHost,rPort` | TCP connect plus TLS handshake. |
+| `0x020e` | `sockconnecttls rSocket,rHost,rPort` | TCP connect plus TLS handshake. |
 
 ### Operands And Semantics
 
@@ -1048,7 +1051,7 @@ Read the last error text stored for a VM-managed socket.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01fe` | `sockerror rText,rSocket` | Format last error into destination string. |
+| `0x020c` | `sockerror rText,rSocket` | Format last error into destination string. |
 
 ### Operands And Semantics
 
@@ -1082,7 +1085,7 @@ Set the native `SO_KEEPALIVE` option on a socket.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01fa` | `sockkeepalive rStatus,rSocket,rEnabled` | Store option status. |
+| `0x0208` | `sockkeepalive rStatus,rSocket,rEnabled` | Store option status. |
 
 ### Operands And Semantics
 
@@ -1115,7 +1118,7 @@ Put a bound socket into listening state.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01ef` | `socklisten rStatus,rSocket,rBacklog` | Store listen status. |
+| `0x01fd` | `socklisten rStatus,rSocket,rBacklog` | Store listen status. |
 
 ### Operands And Semantics
 
@@ -1148,7 +1151,7 @@ Format a socket's local endpoint.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01fc` | `socklocal rEndpoint,rSocket` | Store local host/port text. |
+| `0x020a` | `socklocal rEndpoint,rSocket` | Store local host/port text. |
 
 ### Operands And Semantics
 
@@ -1181,7 +1184,7 @@ Create a VM-managed IPv4/IPv6-capable TCP socket entry.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01eb` | `socknew rSocket` | Store a new handle or failure code. |
+| `0x01f9` | `socknew rSocket` | Store a new handle or failure code. |
 
 ### Operands And Semantics
 
@@ -1215,7 +1218,7 @@ Set the native `TCP_NODELAY` option.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f9` | `socknodelay rStatus,rSocket,rEnabled` | Store option status. |
+| `0x0207` | `socknodelay rStatus,rSocket,rEnabled` | Store option status. |
 
 ### Operands And Semantics
 
@@ -1247,7 +1250,7 @@ Format a connected socket's peer endpoint.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01fb` | `sockpeer rEndpoint,rSocket` | Store peer host/port text. |
+| `0x0209` | `sockpeer rEndpoint,rSocket` | Store peer host/port text. |
 
 ### Operands And Semantics
 
@@ -1280,7 +1283,7 @@ Query bytes immediately available to receive from a socket.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f6` | `sockpending rCount,rSocket` | Store pending-byte count/status. |
+| `0x0204` | `sockpending rCount,rSocket` | Store pending-byte count/status. |
 
 ### Operands And Semantics
 
@@ -1312,7 +1315,7 @@ Receive up to a requested byte count as UTF-8 text.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f4` | `sockrecv rString,rSocket,rMaximum` | Receive into string payload. |
+| `0x0202` | `sockrecv rString,rSocket,rMaximum` | Receive into string payload. |
 
 ### Operands And Semantics
 
@@ -1346,7 +1349,7 @@ Receive up to a requested byte count as binary data.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f5` | `sockrecvb rBinary,rSocket,rMaximum` | Receive into binary payload. |
+| `0x0203` | `sockrecvb rBinary,rSocket,rMaximum` | Receive into binary payload. |
 
 ### Operands And Semantics
 
@@ -1380,7 +1383,7 @@ Send a complete string payload on a connected socket.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f2` | `socksend rCount,rSocket,rString` | Store bytes sent/status. |
+| `0x0200` | `socksend rCount,rSocket,rString` | Store bytes sent/status. |
 
 ### Operands And Semantics
 
@@ -1414,7 +1417,7 @@ Send a complete binary payload on a connected socket.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f3` | `socksendb rCount,rSocket,rBinary` | Store bytes sent/status. |
+| `0x0201` | `socksendb rCount,rSocket,rBinary` | Store bytes sent/status. |
 
 ### Operands And Semantics
 
@@ -1447,7 +1450,7 @@ Shut down socket receive, send, or both directions.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f1` | `sockshutdown rStatus,rSocket,rMode` | Store shutdown status. |
+| `0x01ff` | `sockshutdown rStatus,rSocket,rMode` | Store shutdown status. |
 
 ### Operands And Semantics
 
@@ -1480,7 +1483,7 @@ Upgrade an already connected socket to client TLS.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01ff` | `sockstarttls rStatus,rSocket,rHost` | Store TLS-handshake status. |
+| `0x020d` | `sockstarttls rStatus,rSocket,rHost` | Store TLS-handshake status. |
 
 ### Operands And Semantics
 
@@ -1513,7 +1516,7 @@ Read the last numeric status stored for a socket.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01fd` | `sockstatus rStatus,rSocket` | Store socket-layer status. |
+| `0x020b` | `sockstatus rStatus,rSocket` | Store socket-layer status. |
 
 ### Operands And Semantics
 
@@ -1546,7 +1549,7 @@ Set socket send/receive timeout in milliseconds.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f7` | `socktimeout rStatus,rSocket,rMilliseconds` | Store option status. |
+| `0x0205` | `socktimeout rStatus,rSocket,rMilliseconds` | Store option status. |
 
 ### Operands And Semantics
 
@@ -1579,7 +1582,7 @@ Read wall-clock seconds adjusted by the platform timezone offset.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x010d` | `time rSeconds` | Store `gettimeofday().tv_sec - timezone`. |
+| `0x00ff` | `time rSeconds` | Store `gettimeofday().tv_sec - timezone`. |
 
 ### Operands And Semantics
 
@@ -1614,7 +1617,7 @@ Read one selected platform time property.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x010f` | `xtime rValue,"selector"` | Select by the first constant byte. |
+| `0x0101` | `xtime rValue,"selector"` | Select by the first constant byte. |
 
 ### Operands And Semantics
 

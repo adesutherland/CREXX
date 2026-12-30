@@ -51,23 +51,23 @@ null_intervening_write() .locals=22
     ret r9
 
 redundant_conversion_join() .locals=23
-    load r22,3
-    itof r22
+    load r21,3
+    itof r22,r21
     brt redundant_conversion_left,a0
     br redundant_conversion_join
 redundant_conversion_left:
     br redundant_conversion_join
 redundant_conversion_join:
-    itof r22
+    itof r22,r21
     feq r9,r22,3.0
     ret r9
 
 conversion_intervening_write() .locals=24
-    load r23,3
-    itof r23
+    load r21,3
+    itof r23,r21
     feq r8,r23,3.0
-    load r23,4
-    itof r23
+    load r21,4
+    itof r23,r21
     feq r9,r23,4.0
     iadd r9,r9,r8
     ret r9

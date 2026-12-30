@@ -47,7 +47,7 @@ main() .locals=5
    attrgeti r3,1,r0
    .traceevent "V" 6 "R" "I" "r" 3 14 14 0 "val" ""
 l77bexprend:
-   itos r3
+   itos r3,r3
    say r3
    .srcstep 15 15 17 "class_import_main.crexx" 8 1 9 "return 0"
    ret 0

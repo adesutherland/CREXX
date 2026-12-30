@@ -10,7 +10,7 @@
 
 static size_t allocation_calls;
 static size_t fail_allocation;
-static void *live_index_allocations[16];
+static void *live_index_allocations[32];
 static size_t live_index_count;
 static int failures;
 

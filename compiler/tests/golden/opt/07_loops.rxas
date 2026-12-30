@@ -24,7 +24,7 @@ l3dostart:
    igt r3,r1,r2
    brt l3doend,r3
    .srcstep 4 4 17 "07_loops.crexx" 5 5 10 "    say i"
-   itos r1
+   itos r1,r1
    .traceevent "V" 6 "R" "S" "r" 1 4 4 0 "i" ""
    say r1
 l3doinc:
@@ -47,7 +47,7 @@ l19dostart:
    .traceevent "O" 4 "R" "B" "r" 4 0 0 0 "" ""
    brf l19doend,r4
    .srcstep 9 9 17 "07_loops.crexx" 11 5 18 "    say \"While\" j"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "j" ""
    sconcat r3,"While",r0
    .traceevent "O" 4 "R" "S" "r" 3 9 9 0 "" ""

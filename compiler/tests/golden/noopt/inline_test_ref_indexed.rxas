@@ -37,20 +37,20 @@ main() .locals=4
    .traceevent "V" 6 "R" "I" "r" 2 5 5 0 "values" ""
    call1 r3,refBump(),r2
    unlink r2
-   itos r3
+   itos r3,r3
    .traceevent "F" 4 "R" "S" "r" 3 5 5 0 "refbump" ""
    say r3
    .srcstep 6 6 17 "inline_test_ref_indexed.crexx" 11 1 13 "say values[1]"
    setattrs g1,3
    attrlink r3,g1,1
-   itos r3
+   itos r3,r3
    .traceevent "V" 6 "R" "S" "r" 3 6 6 0 "values" ""
    say r3
    unlink r3
    .srcstep 7 7 17 "inline_test_ref_indexed.crexx" 12 1 13 "say values[2]"
    setattrs g1,3
    attrlink r3,g1,2
-   itos r3
+   itos r3,r3
    .traceevent "V" 6 "R" "S" "r" 3 7 7 0 "values" ""
    say r3
    unlink r3

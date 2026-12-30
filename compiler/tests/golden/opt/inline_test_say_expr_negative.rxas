@@ -41,7 +41,7 @@ l8dostart:
    br l43bexprend
 l48iffalse:
    .srcstep 9 9 17 "inline_test_say_expr_negative.crexx" 14 3 13 "  return val"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 11 11 0 "val" ""
    scopy r3,r0
 l43bexprend:

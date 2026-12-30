@@ -3,6 +3,7 @@ options levelb
 namespace initlate expose value
 
 boot: initialiser expose state
+  state = .int
   state = state + 7
 
 value: procedure = .int expose state

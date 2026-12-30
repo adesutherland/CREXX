@@ -71,14 +71,14 @@ l35iffalse:
    .srcstep 13 13 17 "inline_test_ref_negative.crexx" 11 1 13 "say values[1]"
    setattrs g1,3
    attrlink r4,g1,1
-   itos r4
+   itos r4,r4
    .traceevent "V" 6 "R" "S" "r" 4 13 13 0 "values" ""
    say r4
    unlink r4
    .srcstep 14 14 17 "inline_test_ref_negative.crexx" 12 1 13 "say values[2]"
    setattrs g1,3
    attrlink r4,g1,2
-   itos r4
+   itos r4,r4
    .traceevent "V" 6 "R" "S" "r" 4 14 14 0 "values" ""
    say r4
    unlink r4

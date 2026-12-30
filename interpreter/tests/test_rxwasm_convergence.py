@@ -67,7 +67,7 @@ done_ni:
 utf8_int64_kernel() .locals=8
     load r2, "αβγ🚀"
     strlen r3, r2
-    itos r3
+    itos r3, r3
     load r4, 9007199254740991
     load r6, 0
 loop4:
@@ -76,7 +76,7 @@ loop4:
     inc r6
     br loop4
 done4:
-    itos r4
+    itos r4, r4
     concat r5, "UTF8_LEN=", r3
     concat r5, r5, "|INT64="
     concat r5, r5, r4
@@ -155,11 +155,11 @@ main() .locals=3
     mtime r0
     xtime r1, "U"
     xtime r2, "Z"
-    itos r0
+    itos r0, r0
     say r0
-    itos r1
+    itos r1, r1
     say r1
-    itos r2
+    itos r2, r2
     say r2
     ret 0
 """
@@ -172,10 +172,11 @@ main() .locals=2
     xtime r1, "U"
     say "continued"
     ret 0
-report() .locals=1
+report() .locals=2
     attrlink r0, a1, 1
-    itos r0
-    say r0
+    itos r1, r0
+    unlink r0
+    say r1
     ret
 """
 
@@ -473,7 +474,7 @@ def main() -> int:
         ui_rxas = tmp / "ui_echo.rxas"
         # The Worker has its own JS realm. Check local time after two Asyncify
         # resumptions at 02:30 UTC in July (22:30 Eastern the previous day).
-        clock = "    mtime r0\n    itos r0\n    say r0" if ns.clock_enabled else ""
+        clock = "    mtime r0\n    itos r0, r0\n    say r0" if ns.clock_enabled else ""
         ui_rxas.write_text(UI_ASYNC_ECHO_RXAS.format(clock=clock), encoding="utf-8")
         run_cmd([rxas_bin, "-o", str(tmp / "ui_echo"), str(ui_rxas)])
         ui_rxbin = tmp / "ui_echo.rxbin"

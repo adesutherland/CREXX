@@ -1461,15 +1461,6 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             }
             return 0;
         }
-        case OP_STOI_REG: {
-            if (!v0) return RXVM_AUTO_HELPER_DEOPT;
-            rxinteger parsed = 0;
-            if (string2integer(&parsed, v0->string_value, v0->string_length) != 0)
-                return RXVM_AUTO_HELPER_DEOPT;
-            st->abi.global_epoch++;
-            v0->int_value = parsed;
-            return 0;
-        }
         case OP_BAPPEND_REG_REG: {
             if (!v0 || !v1) return RXVM_AUTO_HELPER_DEOPT;
             st->abi.global_epoch++;
@@ -1578,37 +1569,6 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             string_sconcat_const_var(v0, (string_constant *)(cpool + inst[2].index), v1);
             return 0;
         }
-        case OP_ITOS_REG: {
-            if (!v0 || !st->work_scratch)
-                return RXVM_AUTO_HELPER_DEOPT;
-            numeric_context nc;
-            auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &nc);
-            int_to_string(&nc, st->work_scratch, v0);
-            return 0;
-        }
-        case OP_FTOS_REG: {
-            if (!v0 || !st->work_scratch)
-                return RXVM_AUTO_HELPER_DEOPT;
-            numeric_context nc;
-            auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &nc);
-            float_to_string(&nc, st->work_scratch, v0);
-            return 0;
-        }
-        case OP_STOF_REG: {
-            if (!v0) return RXVM_AUTO_HELPER_DEOPT;
-            double parsed = 0.0;
-            if (string2float(&parsed, v0->string_value, v0->string_length) != 0)
-                return RXVM_AUTO_HELPER_DEOPT;
-            st->abi.global_epoch++;
-            v0->float_value = parsed;
-            return 0;
-        }
-        case OP_STOB_REG: {
-            if (!v0) return RXVM_AUTO_HELPER_DEOPT;
-            st->abi.global_epoch++;
-            v0->int_value = (v0->string_length == 1u && v0->string_value[0] == '1') ? 1 : 0;
-            return 0;
-        }
         case OP_FEXTR_REG_REG_REG: {
             if (!v0 || !v1 || !v2) return RXVM_AUTO_HELPER_DEOPT;
             numeric_context nc;
@@ -1695,7 +1655,7 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                 opcode == OP_ATTRSETF_REG_INT_FLOAT || opcode == OP_ATTRSETF_REG_REG_FLOAT ||
                 opcode == OP_ATTRSETS_REG_INT_REG || opcode == OP_ATTRSETS_REG_REG_REG ||
                 opcode == OP_ATTRSETS_REG_INT_STRING || opcode == OP_ATTRSETS_REG_REG_STRING ||
-                opcode == OP_PARSEPLAN_REG_REG_STRING || opcode == OP_BTOS_REG ||
+                opcode == OP_PARSEPLAN_REG_REG_STRING ||
                 opcode == OP_STOBIN_REG_REG || opcode == OP_BINTOS_REG_REG ||
                 opcode == OP_SAPPEND_REG_REG || opcode == OP_SCONCAT_REG_REG_REG ||
                 opcode == OP_SCONCAT_REG_REG_STRING || opcode == OP_SCONCAT_REG_STRING_REG) {
@@ -2243,94 +2203,6 @@ static int32_t cb_dec_unary(void *raw_rt, uint32_t opcode, void *raw_v0, const c
             st->abi.global_epoch++;
             value_zero(v0);
             auto_commit_decimal_scratch(v0, st->work_scratch);
-            return 0;
-        }
-        case OP_STOD_REG: {
-            null_terminate_string_buffer(v0);
-            if (is_mc) rxvm_mc_from_string(dec, st->work_scratch, v0->string_value);
-            else dec->decimalFromString(dec, st->work_scratch, v0->string_value);
-            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
-                dec->base.signal_number = 0;
-                dec->base.signal_string = NULL;
-                return RXVM_AUTO_HELPER_DEOPT;
-            }
-            auto_commit_decimal_scratch(v0, st->work_scratch);
-            return 0;
-        }
-        case OP_ITOD_REG: {
-            if (is_mc) rxvm_mc_from_int(dec, v0, v0->int_value);
-            else dec->decimalFromInt(dec, v0, v0->int_value);
-            return 0;
-        }
-        case OP_BTOD_REG: {
-            rxinteger b = v0->int_value ? 1 : 0;
-            if (is_mc) rxvm_mc_from_int(dec, v0, b);
-            else dec->decimalFromInt(dec, v0, b);
-            return 0;
-        }
-        case OP_FTOD_REG: {
-            if (is_mc) rxvm_mc_from_double(dec, st->work_scratch, v0->float_value);
-            else dec->decimalFromDouble(dec, st->work_scratch, v0->float_value);
-            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
-                dec->base.signal_number = 0;
-                dec->base.signal_string = NULL;
-                return RXVM_AUTO_HELPER_DEOPT;
-            }
-            auto_commit_decimal_scratch(v0, st->work_scratch);
-            return 0;
-        }
-        case OP_DTOS_REG: {
-            /* Formatting writes only the string component. */
-            if (is_mc) {
-                size_t sz = rxvm_mc_required_string_size(dec, v0);
-                extend_string_buffer(v0, sz);
-                size_t written = rxvm_mc_to_string_len(dec, v0, v0->string_value);
-                finish_ascii_string_write(v0, written);
-            } else {
-                size_t sz = dec->getRequiredStringSize(dec, v0);
-                extend_string_buffer(v0, sz);
-                dec->decimalToString(dec, v0, v0->string_value);
-                finish_ascii_string_write(v0, strlen(v0->string_value));
-            }
-            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
-                dec->base.signal_number = 0;
-                dec->base.signal_string = NULL;
-                return RXVM_AUTO_HELPER_DEOPT;
-            }
-            return 0;
-        }
-        case OP_DTOI_REG: {
-            rxinteger out_i = 0;
-            if (is_mc) rxvm_mc_to_int(dec, v0, &out_i);
-            else dec->decimalToInt(dec, v0, &out_i);
-            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
-                dec->base.signal_number = 0;
-                dec->base.signal_string = NULL;
-                return RXVM_AUTO_HELPER_DEOPT;
-            }
-            v0->int_value = out_i;
-            return 0;
-        }
-        case OP_DTOB_REG: {
-            int z = is_mc ? rxvm_mc_is_zero(dec, v0) : dec->decimalIsZero(dec, v0);
-            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
-                dec->base.signal_number = 0;
-                dec->base.signal_string = NULL;
-                return RXVM_AUTO_HELPER_DEOPT;
-            }
-            v0->int_value = z ? 0 : 1;
-            return 0;
-        }
-        case OP_DTOF_REG: {
-            double out_f = 0.0;
-            if (is_mc) rxvm_mc_to_double(dec, v0, &out_f);
-            else dec->decimalToDouble(dec, v0, &out_f);
-            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
-                dec->base.signal_number = 0;
-                dec->base.signal_string = NULL;
-                return RXVM_AUTO_HELPER_DEOPT;
-            }
-            v0->float_value = out_f;
             return 0;
         }
         default:
@@ -3051,10 +2923,6 @@ static int auto_try_preparse_fast_dec_lit(const char *str, uint32_t len,
 static uint8_t auto_dec_subop_of(unsigned op) {
     switch (op) {
         case OP_LOAD_REG_DECIMAL: return AUTO_DEC_LOAD_LIT;
-        case OP_ITOD_REG:         return AUTO_DEC_ITOD;
-        case OP_BTOD_REG:         return AUTO_DEC_BTOD;
-        case OP_DTOI_REG:         return AUTO_DEC_DTOI;
-        case OP_DTOB_REG:         return AUTO_DEC_DTOB;
         case OP_DADD_REG_REG_REG:
         case OP_DADD_REG_REG_DECIMAL:
             return AUTO_DEC_ADD;
@@ -3625,8 +3493,6 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 break;
             }
             case OP_LOAD_REG_INT:
-            case OP_BTOI_REG:
-            case OP_ITOB_REG:
             case OP_INC_REG:
             case OP_DEC_REG:
             case OP_BCTP_ID_REG:
@@ -3886,14 +3752,6 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 MARK_BOXED(code[pc + 2].index);
                 reg_writes[code[pc + 1].index]++;
                 reg_reads[code[pc + 2].index]++;
-                break;
-            case OP_ITOF_REG:
-            case OP_BTOF_REG:
-            case OP_FTOI_REG:
-            case OP_FTOB_REG:
-                MARK_BOXED(code[pc + 1].index);
-                reg_reads[code[pc + 1].index]++;
-                reg_writes[code[pc + 1].index]++;
                 break;
             case OP_FADD_REG_REG_REG:
             case OP_FSUB_REG_REG_REG:
@@ -4632,32 +4490,26 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->r1 = (uint32_t)code[pc + 2].index;
                 break;
             }
-            case OP_ITOF_REG:
             case OP_ITOF_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ITOF);
                 ins->r0 = (uint32_t)code[pc + 1].index;
-                ins->r1 = (op == OP_ITOF_REG_REG) ? (uint32_t)code[pc + 2].index : ins->r0;
-                ins->flags = (op == OP_ITOF_REG_REG) ? 1u : 0u;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->flags = 1u;
                 break;
             }
-            case OP_BTOF_REG:
             case OP_BTOF_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ITOF);
                 ins->r0 = (uint32_t)code[pc + 1].index;
-                ins->r1 = (op == OP_BTOF_REG_REG) ? (uint32_t)code[pc + 2].index : ins->r0;
-                ins->flags = (uint8_t)(2u | ((op == OP_BTOF_REG_REG) ? 1u : 0u));
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->flags = 3u;
                 break;
             }
-            case OP_FTOI_REG:
-            case OP_FTOB_REG:
             case OP_FTOI_REG_REG:
             case OP_FTOB_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_FTOI);
                 ins->r0 = (uint32_t)code[pc + 1].index;
-                ins->r1 = (op == OP_FTOI_REG_REG || op == OP_FTOB_REG_REG)
-                        ? (uint32_t)code[pc + 2].index : ins->r0;
-                ins->flags = (uint8_t)(((op == OP_FTOB_REG || op == OP_FTOB_REG_REG) ? 1u : 0u) |
-                                       ((op == OP_FTOI_REG_REG || op == OP_FTOB_REG_REG) ? 2u : 0u));
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->flags = (uint8_t)(((op == OP_FTOB_REG_REG) ? 1u : 0u) | 2u);
                 break;
             }
             case OP_FADD_REG_REG_REG: case OP_FSUB_REG_REG_REG: case OP_FMULT_REG_REG_REG:
@@ -4753,15 +4605,12 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->r1 = (uint32_t)code[pc + 2].index;
                 break;
             }
-            case OP_BTOI_REG:
-            case OP_ITOB_REG:
             case OP_BTOI_REG_REG:
             case OP_ITOB_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_BTOI);
                 ins->r0 = (uint32_t)code[pc + 1].index;
-                ins->r1 = (op == OP_BTOI_REG_REG || op == OP_ITOB_REG_REG)
-                        ? (uint32_t)code[pc + 2].index : ins->r0;
-                ins->flags = (op == OP_BTOI_REG_REG || op == OP_ITOB_REG_REG) ? 1u : 0u;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->flags = 1u;
                 break;
             }
             case OP_NOT_REG_REG: {
@@ -5427,32 +5276,22 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->r1 = (uint32_t)code[pc + 2].index;
                 break;
             }
-            case OP_LOAD_REG_DECIMAL:
-            case OP_BTOD_REG:
-            case OP_STOD_REG:
-            case OP_DTOS_REG:
-            case OP_DTOI_REG:
-            case OP_DTOB_REG:
-            case OP_ITOD_REG:
-            case OP_FTOD_REG:
-            case OP_DTOF_REG: {
+            case OP_LOAD_REG_DECIMAL: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_DEC_UNARY);
                 ins->aux = op;
                 ins->subop = auto_dec_subop_of(op);
                 ins->r0 = (uint32_t)code[pc + 1].index;
-                if (op == OP_LOAD_REG_DECIMAL) {
-                    string_constant *cs = (string_constant *)(cpool + code[pc + 2].index);
-                    ins->cpool_off = (uint32_t)(code[pc + 2].index + offsetof(string_constant, string));
-                    ins->str_ptr = cs->string;
-                    ins->str_len = (uint32_t)cs->string_len;
-                    ins->flags = 1u;
-                    uint64_t lit_c = 0;
-                    uint32_t lit_m = 0;
-                    if (auto_try_preparse_fast_dec_lit(cs->string, (uint32_t)cs->string_len, &lit_c, &lit_m)) {
-                        ins->flags |= 2u;
-                        ins->imm = (int64_t)lit_c;
-                        ins->target0 = lit_m;
-                    }
+                string_constant *cs = (string_constant *)(cpool + code[pc + 2].index);
+                ins->cpool_off = (uint32_t)(code[pc + 2].index + offsetof(string_constant, string));
+                ins->str_ptr = cs->string;
+                ins->str_len = (uint32_t)cs->string_len;
+                ins->flags = 1u;
+                uint64_t lit_c = 0;
+                uint32_t lit_m = 0;
+                if (auto_try_preparse_fast_dec_lit(cs->string, (uint32_t)cs->string_len, &lit_c, &lit_m)) {
+                    ins->flags |= 2u;
+                    ins->imm = (int64_t)lit_c;
+                    ins->target0 = lit_m;
                 }
                 break;
             }
@@ -5624,13 +5463,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_ITOD_REG_REG:
             case OP_FTOD_REG_REG:
             case OP_DTOF_REG_REG:
-            case OP_STOI_REG:
-            case OP_ITOS_REG:
-            case OP_FTOS_REG:
-            case OP_STOF_REG:
             case OP_FEXTR_REG_REG_REG:
-            case OP_BTOS_REG:
-            case OP_STOB_REG:
             case OP_BRESIZE_REG_REG:
             case OP_BCOPY_REG_BINARY_REG:
             case OP_BCOPY_REG_REG_REG:
@@ -5640,8 +5473,6 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_BCONCAT_REG_REG_REG:
             case OP_BMOVE_REG_REG_REG:
             case OP_BMEMMOVE_REG_REG_REG:
-            case OP_BINTOS_REG:
-            case OP_STOBIN_REG:
             case OP_BCHECKRANGE_REG_REG_REG:
             case OP_BINEQ_REG_REG_REG:
             case OP_BINNE_REG_REG_REG:
@@ -5683,7 +5514,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 if (ins->r0 != UINT32_MAX && AUTO_REG_IS_ANY_UNBOXED(arena->reg_flags[ins->r0])) {
                     ins->flags |= 4u; /* store helper int/f64-bits result into unboxed r0 */
                 }
-                if (op == OP_ITOS_REG || op == OP_FTOS_REG || op == OP_FEXTR_REG_REG_REG ||
+                if (op == OP_FEXTR_REG_REG_REG ||
                     op == OP_ITOS_REG_REG || op == OP_FTOS_REG_REG ||
                     op == OP_BTOD_REG_REG || op == OP_STOD_REG_REG || op == OP_DTOS_REG_REG ||
                     op == OP_DTOI_REG_REG || op == OP_DTOB_REG_REG || op == OP_ITOD_REG_REG ||
@@ -6184,7 +6015,6 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
                 CHECK_READ_REG(code[pc + 3].index, AUTO_PARAM_INT);
                 CHECK_WRITE_LOCAL(code[pc + 1].index, 1);
                 break;
-            case OP_BTOI_REG: case OP_ITOB_REG:
             case OP_INC_REG: case OP_DEC_REG:
                 CHECK_READ_REG(code[pc + 1].index, AUTO_PARAM_INT);
                 CHECK_WRITE_LOCAL(code[pc + 1].index, 1);
@@ -8557,6 +8387,7 @@ typedef struct {
     int has_resuming_handler;
     int has_unknown_entry;
     int reads_metadata_pc;
+    int has_task_target;
 } forge_reachability;
 
 /* Match interpreter startup: search the module's procedure chain in order.
@@ -8682,12 +8513,47 @@ static void forge_enqueue_declared_roots(forge_reachability *r, rxvm_jit_auto_st
                 const unsigned char *bytes = (const unsigned char *)blob->string;
                 RxCallableId primary = auto_jt_u32(bytes + 8);
                 uint32_t auxiliary = auto_jt_u32(bytes + 76);
+                r->has_task_target = 1;
                 forge_enqueue(r, st, rxvm_bound_graph_callable(m->graph_binding, primary), FORGE_DECLARED_ROOT);
                 if (auxiliary)
                     forge_enqueue(r, st, rxvm_bound_graph_callable(m->graph_binding, auxiliary - 1u), FORGE_DECLARED_ROOT);
             }
         }
         off = entry->next;
+    }
+}
+
+/* Retain executor worker channel-transport callables (resolved by symbol
+ * outside the bytecode instruction stream in rxvmexecutor.c) as declared
+ * interpreter roots whenever any META_TASK_TARGET ("RXTB") is present. */
+static void forge_enqueue_task_support_roots(forge_reachability *r,
+                                             rxvm_jit_auto_state *st,
+                                             const rxvm_context *ctx) {
+    static const char sfx_from_chan[] = ".§factory.from_channel";
+    static const char sfx_to_chan[] = ".to_channel";
+    const size_t len_from_chan = sizeof(sfx_from_chan) - 1u;
+    const size_t len_to_chan = sizeof(sfx_to_chan) - 1u;
+    if (!r || !r->has_task_target || !ctx) return;
+    for (size_t bk = 0u; bk < ctx->graph_binding_count; ++bk) {
+        const rxvm_graph_binding *gb = ctx->graph_bindings[bk];
+        if (!gb || !gb->graph) continue;
+        for (size_t cid = 0u; cid < gb->callable_count; ++cid) {
+            RxGraphCallableView view;
+            size_t slen;
+            if (!rx_graph_callable(gb->graph, (RxCallableId)cid, &view) ||
+                !view.symbol) continue;
+            slen = strlen(view.symbol);
+            if (strcmp(view.symbol, "concurrency.channelvalue_impl.§factory.from_encoded") == 0 ||
+                strcmp(view.symbol, "concurrency.channelvalue_impl.encode") == 0 ||
+                strcmp(view.symbol, "concurrency.taskcontext_impl.§factory.new") == 0 ||
+                (slen > len_from_chan &&
+                 memcmp(view.symbol + slen - len_from_chan, sfx_from_chan, len_from_chan) == 0) ||
+                (slen > len_to_chan &&
+                 memcmp(view.symbol + slen - len_to_chan, sfx_to_chan, len_to_chan) == 0)) {
+                forge_enqueue(r, st, rxvm_bound_graph_callable(gb, (RxCallableId)cid),
+                              FORGE_DECLARED_ROOT);
+            }
+        }
     }
 }
 
@@ -9202,17 +9068,25 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
             }
         }
 
+        int any_fiber_op = 0;
         for (uint32_t pid = 0u; pid < st->proc_count; ++pid) {
+            (void)max_formal_args_of(st, st->procs[pid].proc);
+            if (st->procs[pid].uses_fiber_op) any_fiber_op = 1;
             if (desc_by_pid[pid] < 0) {
                 must_retain_full[pid] = 1u;
                 /* Fixed calls need no formal count during decoding. Prime
                  * the same lazy LINKARG fact as cb_call_cold before deciding
-                 * which callers can lose their interpreter return PCs. */
-                (void)max_formal_args_of(st, st->procs[pid].proc);
-                can_deopt_to_caller[pid] = (st->procs[pid].uses_linkarg ||
-                                            st->procs[pid].uses_fiber_op) ? 1u : 0u;
+                 * which callers can lose their interpreter return PCs.
+                 * Bit 0 (1u) marks direct AOT-stack deopt; bit 1 (2u) marks
+                 * cross-frame rxfiber unwind that also crosses run_cold_frame. */
+                if (st->procs[pid].uses_linkarg) can_deopt_to_caller[pid] |= 1u;
+                if (st->procs[pid].uses_fiber_op) can_deopt_to_caller[pid] |= 3u;
             } else {
                 const rxvm_auto_proc_desc *d = &descs[desc_by_pid[pid]];
+                if (st->procs[pid].uses_fiber_op) {
+                    must_retain_full[pid] = 1u;
+                    can_deopt_to_caller[pid] |= 3u;
+                }
                 /* Keep raw and tagged PCs disjoint. Compaction only shrinks
                  * the module, so the original extent bounds relocated PCs. */
                 if (d->has_explicit_deopt || (in_cycle && in_cycle[pid]) ||
@@ -9220,42 +9094,49 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     snap_needs_continuation(d, st->procs[pid].proc, &counts[pid]) ||
                     st->procs[pid].mod->segment.inst_size > RXVM_AUTO_FAULT_PC_MASK) {
                     must_retain_full[pid] = 1u;
-                    can_deopt_to_caller[pid] = 1u;
+                    can_deopt_to_caller[pid] |= 1u;
                 }
             }
         }
-        /* Propagate upward callee-to-caller deopt-return closure across both AOT and cold procedures. */
+        /* Propagate upward callee-to-caller deopt-return closure:
+         * AOT callers inherit both direct-deopt (1u) and fiber-unwind (2u),
+         * while cold run_cold_frame boundaries propagate only fiber-unwind (2u). */
         for (;;) {
             int changed = 0;
             for (uint32_t pid = 0u; pid < st->proc_count; ++pid) {
-                if (can_deopt_to_caller[pid]) continue;
                 if (desc_by_pid[pid] >= 0) {
                     const rxvm_auto_proc_desc *d = &descs[desc_by_pid[pid]];
+                    uint8_t want_mask = any_fiber_op ? 3u : 1u;
+                    if ((can_deopt_to_caller[pid] & want_mask) == want_mask) continue;
                     for (uint32_t k = 0u; k < d->inst_count; ++k) {
                         const rxvm_auto_inst *ins = &d->insts[k];
-                        if (ins->op == AUTO_OP_CALL_DIRECT &&
-                            (ins->aux >= st->proc_count || can_deopt_to_caller[ins->aux])) {
-                            must_retain_full[pid] = 1u;
-                            can_deopt_to_caller[pid] = 1u;
-                            changed = 1;
-                            break;
+                        if (ins->op == AUTO_OP_CALL_DIRECT) {
+                            uint8_t cbits = (ins->aux >= st->proc_count)
+                                ? want_mask : can_deopt_to_caller[ins->aux];
+                            uint8_t nbits = (uint8_t)(can_deopt_to_caller[pid] | cbits);
+                            if (nbits != can_deopt_to_caller[pid]) {
+                                can_deopt_to_caller[pid] = nbits;
+                                must_retain_full[pid] = 1u;
+                                changed = 1;
+                                if ((nbits & want_mask) == want_mask) break;
+                            }
                         }
                     }
-                } else {
+                } else if (any_fiber_op && !(can_deopt_to_caller[pid] & 2u)) {
                     const proc_runtime *pe = st->procs[pid].proc;
                     const module *pmod = st->procs[pid].mod;
                     if (pe && pmod && pmod->segment.binary &&
                         pe->start != SIZE_MAX && pe->end > pe->start &&
                         pe->end <= pmod->segment.inst_size) {
                         const bin_code *pcode = pmod->segment.binary;
-                        for (size_t pc = pe->start; pc < pe->end && !can_deopt_to_caller[pid]; ) {
+                        for (size_t pc = pe->start; pc < pe->end && !(can_deopt_to_caller[pid] & 2u); ) {
                             unsigned op = pcode[pc].instruction.opcode;
                             if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) break;
                             const char *fmt = g_op_info[op].fmt;
                             size_t w = fmt_word_width(fmt);
                             if (w == 0u || pc + w > pe->end) break;
                             if (op == OP_DCALL_REG_REG_REG) {
-                                can_deopt_to_caller[pid] = 1u;
+                                can_deopt_to_caller[pid] |= 3u;
                                 changed = 1;
                                 break;
                             }
@@ -9263,8 +9144,8 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                                 if (fmt[fi] == 'P') {
                                     proc_runtime *cal = auto_resolve_func_operand(pmod, pc + 1u + fi);
                                     uint32_t cid = cal ? ensure_proc_id(st, cal) : UINT32_MAX;
-                                    if (cid >= st->proc_count || can_deopt_to_caller[cid]) {
-                                        can_deopt_to_caller[pid] = 1u;
+                                    if (cid >= st->proc_count || (can_deopt_to_caller[cid] & 2u)) {
+                                        can_deopt_to_caller[pid] |= 3u;
                                         changed = 1;
                                         break;
                                     }
@@ -10228,6 +10109,7 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
      * even if they are already reachable for native compilation. */
     for (size_t mi = compile_mod_begin; mi < compile_mod_end; ++mi)
         forge_enqueue_declared_roots(&reach, st, ctx->modules[mi]);
+    forge_enqueue_task_support_roots(&reach, st, ctx);
 
     forge_method_marks *marks = NULL;
     int reach_ok = 1;
@@ -10932,9 +10814,6 @@ static int nano_is_sync_helper_op(uint32_t opcode) {
         case OP_FNDNBLNK_REG_REG_REG:
         case OP_STRUPPER_REG_REG:
         case OP_STRLOWER_REG_REG:
-        case OP_ITOS_REG:
-        case OP_BTOS_REG:
-        case OP_FTOS_REG:
         case OP_STOI_REG_REG:
         case OP_BTOS_REG_REG:
         case OP_ITOS_REG_REG:
@@ -10951,12 +10830,7 @@ static int nano_is_sync_helper_op(uint32_t opcode) {
         case OP_ITOD_REG_REG:
         case OP_FTOD_REG_REG:
         case OP_DTOF_REG_REG:
-        case OP_STOI_REG:
-        case OP_STOF_REG:
-        case OP_STOB_REG:
         case OP_FEXTR_REG_REG_REG:
-        case OP_STOBIN_REG:
-        case OP_BINTOS_REG:
         case OP_SETATTRS_REG_INT:
         case OP_SETATTRS_REG_INT_INT:
         case OP_SETATTRS_REG_REG:
@@ -11093,10 +10967,10 @@ static void fill_nano_auto_layout(rxvm_auto_layout *l, uint32_t target_kind) {
     l->binary_length_offset       = 0u;
     l->binary_buffer_length_offset= 4u;
     l->attributes_offset          = 8u;  /* u.obj pointer */
-    /* nano_obj layout: int_slot(8), graph_mod_idx(2), num_chunks(2), type_id(4),
+    /* nano_obj layout: graph_mod_idx(2), num_chunks(2), type_id(4),
      * custom_type(P), num_attrs(4), max_attrs(4), attrs(P) */
-    l->num_attributes_offset      = is32 ? 20u : 24u;
-    l->native_ops_offset          = is32 ? 28u : 32u; /* repurposed: offsetof(nano_obj, attrs) */
+    l->num_attributes_offset      = is32 ? 12u : 16u;
+    l->native_ops_offset          = is32 ? 20u : 24u; /* repurposed: offsetof(nano_obj, attrs) */
     l->ref_payload_offset         = 8u;  /* u.ref pointer */
     /* nano_ref_cell layout: target(P), owner(P), next_active(P), refcount(4), owner_kind(1), valid(1) */
     l->ref_cell_target_offset     = 0u;
@@ -11405,6 +11279,7 @@ int rxvm_jit_auto_build_nano_ir(struct rxvm_context *ctx,
             if (ctx->modules[mj] && !ctx->modules[mj]->native)
                 forge_enqueue_declared_roots(&reach, st, ctx->modules[mj]);
         }
+        forge_enqueue_task_support_roots(&reach, st, ctx);
 
         for (q_head = 0u; reach_ok && q_head < reach.count; q_head++) {
             uint32_t pid = bfs_q[q_head];

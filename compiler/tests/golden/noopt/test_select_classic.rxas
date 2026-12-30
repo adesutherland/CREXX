@@ -136,7 +136,7 @@ l133ifend:
    .traceevent "L" 4 "R" "I" "r" 2 41 41 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 2 41 41 0 "scope_var" ""
    .srcstep 42 42 17 "test_select_classic.crexx" 54 5 28 "    say \"Scope: \" scope_var"
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 42 42 0 "scope_var" ""
    sconcat r3,"Scope: ",r2
    .traceevent "O" 4 "R" "S" "r" 3 42 42 0 "" ""

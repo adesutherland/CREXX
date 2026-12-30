@@ -455,7 +455,7 @@ run_parity_suite: procedure = .void
     '   load r1,12' || nl || ,
     '   load r2,6' || nl || ,
     '   call2 r3,mathlib.triple_plus(),r1,r2' || nl || ,
-    '   itos r3' || nl || ,
+    '   itos r3,r3' || nl || ,
     '   say r3' || nl || ,
     '   ret 0' || nl || nl
 
@@ -862,5 +862,5 @@ check_cli_contract: procedure = .void
   output = space(run_cmd(argv, work))
   call assert_true pos('0x0001 load {REG,INT} Load op1 with op2',output) > 0, 'missing LOAD_REG_INT listing'
   call assert_true pos('0x001f br {ID} Branch to op1',output) > 0, 'missing BR_ID listing'
-  call assert_true pos('0x0000 ',output) = 0 & pos('0x0131 ',output) = 0 & pos('0x0132 ',output) = 0, 'internal opcode listed'
+  call assert_true pos('0x0000 ',output) = 0 & pos('0x0123 ',output) = 0 & pos('0x0124 ',output) = 0, 'internal opcode listed'
   return

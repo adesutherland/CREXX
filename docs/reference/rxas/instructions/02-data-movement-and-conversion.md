@@ -1,9 +1,11 @@
 # Data Movement And Conversion
 
 These instructions copy, transfer, clear, load, bind, or inspect/update status
-flags on register values. Scalar loads change only their named payload unless
-stated otherwise; full-value copy and move include every payload, attribute,
-type, flag, and reference association.
+flags on register values. Under the `RXAS 1.0` union-only register discipline,
+each register holds at most one active value domain (`empty`, `int`, `float`,
+`decimal`, `string`, `binary`, `object`, or `ref`) plus its `uint32_t` status
+flags; full-value copy and move transfer the active domain, attributes, object
+type, flags, and reference association together.
 
 ## `copy`
 
@@ -50,7 +52,7 @@ Reset a register to the VM's empty value state.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0126` | `erase rValue` | Clear every value component. |
+| `0x0118` | `erase rValue` | Clear every value component. |
 
 ### Operands And Semantics
 
@@ -86,7 +88,7 @@ Read selected readable status-flag bits from a register value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x012e` | `getflags rFlags,rValue,mask` | Store `rValue.readable_flags & mask` into `rFlags.int`. |
+| `0x0120` | `getflags rFlags,rValue,mask` | Store `rValue.readable_flags & mask` into `rFlags.int`. |
 
 ### Operands And Semantics
 
@@ -129,7 +131,7 @@ Load a literal value into a register or rebind one register slot to another.
 | `0x0003` | `load rDestination,"string"` | Set string payload from constant (`RXOP_CAP_CORE`). |
 | `0x0004` | `load rDestination,rSource` | Rebind destination slot to source value (`RXOP_CAP_CORE`). |
 | `0x008b` | `load rDestination,binary` | Replace binary payload with literal bytes (`RXOP_CAP_CORE`). |
-| `0x01cb` | `load rDestination,decimal` | Whole-register load of decimal constant through the decimal provider (`RXOP_CAP_DECIMAL`). |
+| `0x01bd` | `load rDestination,decimal` | Whole-register load of decimal constant through the decimal provider (`RXOP_CAP_DECIMAL`). |
 
 ### Operands And Semantics
 
@@ -170,7 +172,7 @@ Transfer a complete value and its owned storage to another register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0127` | `move rDestination,rSource` | Move the value, then reinitialize source. |
+| `0x0119` | `move rDestination,rSource` | Move the value, then reinitialize source. |
 
 ### Operands And Semantics
 
@@ -245,17 +247,17 @@ value while preserving VM-private flags.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x012c` | `setflags rValue,rRequested,mask` | Masked replacement in source-writable (library/user) flag bands. |
-| `0x012d` | `setflags rValue,flags` | Band-aware update of externally writable status-flag bands. |
+| `0x011e` | `setflags rValue,rRequested,mask` | Masked replacement in source-writable (library/user) flag bands. |
+| `0x011f` | `setflags rValue,flags` | Band-aware update of externally writable status-flag bands. |
 
 ### Operands And Semantics
 
-In the three-operand masked form (`0x012c`), only bits selected by both `mask`
+In the three-operand masked form (`0x011e`), only bits selected by both `mask`
 and `RXFLAG_SOURCE_WRITABLE_MASK` (library plus user bands) are replaced using
 the corresponding bits of `rRequested.int`; compiler-ABI, protected-language,
 VM-private, reserved, and unselected bits are preserved.
 
-In the two-operand literal form (`0x012d`), `flags` updates externally writable
+In the two-operand literal form (`0x011f`), `flags` updates externally writable
 status-flag bands (`RXFLAG_PUBLIC_WRITABLE_MASK`: compiler-ABI,
 protected-language, library, and user bands) while preserving VM-private and
 reserved bits. Payloads, attributes, and type metadata remain unchanged in both

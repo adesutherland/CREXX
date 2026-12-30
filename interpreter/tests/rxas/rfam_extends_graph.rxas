@@ -137,7 +137,7 @@ fail_tag:
    ret 8
 fail_score:
    say "FAIL_SCORE"
-   itos r9
+   itos r9, r9
    say r9
    ret 9
 fail_leaf:

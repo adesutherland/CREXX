@@ -1409,6 +1409,16 @@ verify_shared_imports_and_cli: procedure = .void expose checks failures
   ignored = qa_common..unlink_any(qa_common..join_path(dir_bv, 'bviewns.rxas'))
   call record_check((rc_bvp = 0), 'prep_b_register_view_provider', cout || cerr)
 
+  bv_multi_file = qa_common..join_path(dir_bv_src, 'multi_reg0_bad.crexx')
+  ignored = qa_common..write_text_file(bv_multi_file, ,
+    'options levelb' || nl || ,
+    'badmulti: class' || nl || ,
+    '  iv = .int with register.0.int' || nl || ,
+    '  sv = .string with register.0.string' || nl)
+  cargs[5] = '-o'; cargs[6] = qa_common..join_path(dir_bv, 'multi_reg0_bad'); cargs[7] = bv_multi_file
+  rc_bvm = qa_common..run_tool_capture(rxcb, cargs, cout, cerr)
+  call record_check((rc_bvm <> 0 & pos('register.0', lower(cout || cerr)) > 0), 'b_rejects_multi_domain_register0', cout || cerr)
+
   /* Compiled G (opt via -i RXBIN, and -n via -s B source-header scan) exercises both carrier and binbox. */
   bv_use_aot = qa_common..join_path(imp_root, 'use_bview_aot.crexx')
   ignored = qa_common..write_text_file(bv_use_aot, ,

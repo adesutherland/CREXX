@@ -335,61 +335,87 @@ static int bd_round(rxnano_vm *vm, nano_bigdec *b, int32_t max_digits,
     return 1;
 }
 
-/* Store inline or heap decimal into dst (either whole-register or preserving facets) */
+/* Store heap nano_dec into dst while preserving slot ref flag, writable flags, and optional type_tag */
+static void nano_commit_heap_dec(rxnano_vm *vm, nano_value *dst, nano_dec *hd) {
+    uint32_t keep_flags = dst->status & (NANO_PRIV_HAS_REF | NANO_PRIV_TYPED | RXFLAG_PUBLIC_WRITABLE_MASK);
+    int16_t keep_tag = (dst->status & NANO_PRIV_TYPED) ? dst->meta_i16 : 0;
+    nano_val_reset_whole(vm, dst);
+    dst->status = keep_flags;
+    dst->kind = NANO_KIND_DEC_HEAP;
+    dst->dec_meta = 0u;
+    dst->meta_i16 = keep_tag;
+    dst->u.dec = hd;
+}
+
+/* Store inline or heap decimal into single-domain union dst */
 static int nano_store_inline_dec(rxnano_vm *vm, nano_value *dst, uint64_t coeff,
                                  int32_t exp, int digits, uint8_t neg,
-                                 uint8_t special, int keep_facets) {
-    uint8_t meta = (uint8_t)((neg ? NANO_DMETA_NEG : 0u) |
-                             (special ? NANO_DMETA_SPECIAL : 0u) |
-                             ((uint8_t)digits & NANO_DMETA_DIGMASK));
-    uint64_t u = special ? (uint64_t)special : coeff;
-    if (!keep_facets || dst->kind == NANO_KIND_NONE ||
-        dst->kind == NANO_KIND_DEC_INLINE || dst->kind == NANO_KIND_DEC_HEAP) {
-        nano_val_reset_whole(vm, dst);
+                                 uint8_t special) {
+    if (dst->status & NANO_PRIV_TYPED) {
+        nano_bigdec b;
+        nano_dec *hd;
+        size_t bytes;
+        bd_init(&b);
+        if (special != NANO_DSPEC_NONE) {
+            b.neg = neg;
+            b.special = special;
+        } else {
+            bd_set_u64(&b, coeff, exp, neg);
+        }
+        bytes = offsetof(nano_dec, limbs) + (size_t)b.nlimbs * sizeof(uint16_t);
+        hd = (nano_dec *)nano_alloc(vm, bytes);
+        if (!hd) { bd_free(vm, &b); return RXNANO_ERR_NOMEM; }
+        hd->exp = b.exp;
+        hd->digits = (uint16_t)digits;
+        hd->num_limbs = (uint16_t)b.nlimbs;
+        hd->neg = neg;
+        hd->special = special;
+        memcpy(hd->limbs, b.limbs, (size_t)b.nlimbs * sizeof(uint16_t));
+        bd_free(vm, &b);
+        nano_commit_heap_dec(vm, dst, hd);
+        return RXNANO_OK;
+    }
+    {
+        uint32_t keep_flags = dst->status & (NANO_PRIV_HAS_REF | RXFLAG_PUBLIC_WRITABLE_MASK);
+        uint8_t meta = (uint8_t)((neg ? NANO_DMETA_NEG : 0u) |
+                                 (special ? NANO_DMETA_SPECIAL : 0u) |
+                                 ((uint8_t)digits & NANO_DMETA_DIGMASK));
+        uint64_t u = special ? (uint64_t)special : coeff;
+        if (dst->kind > NANO_KIND_CSTR) nano_val_reset_whole(vm, dst);
+        dst->status = keep_flags;
         dst->kind = NANO_KIND_DEC_INLINE;
         dst->dec_meta = meta;
         dst->meta_i16 = (int16_t)exp;
         dst->u.dec_u64 = u;
         return RXNANO_OK;
     }
-    /* Materialize or update NANO_KIND_COMPOSITE */
-    if (dst->kind != NANO_KIND_COMPOSITE) {
-        nano_value saved = *dst;
-        nano_composite *c = (nano_composite *)nano_zalloc(vm, sizeof(nano_composite));
-        if (!c) return RXNANO_ERR_NOMEM;
-        switch ((enum rxnano_val_kind)saved.kind) {
-            case NANO_KIND_INT64:   c->facets |= NANO_FACET_INT;   c->i64 = saved.u.i64; break;
-            case NANO_KIND_FLOAT64: c->facets |= NANO_FACET_FLOAT; c->f64 = saved.u.f64; break;
-            case NANO_KIND_CSTR:    c->facets |= NANO_FACET_STR;   c->str_is_cstr = 1u;
-                                    c->cstr_ptr = saved.u.cstr.ptr; c->cstr_len = saved.u.cstr.len; break;
-            case NANO_KIND_STR:     c->facets |= NANO_FACET_STR;   c->str = saved.u.str; break;
-            case NANO_KIND_BIN:     c->facets |= NANO_FACET_BIN;   c->bin = saved.u.bin; break;
-            case NANO_KIND_OBJ:     c->facets |= NANO_FACET_OBJ;   c->obj = saved.u.obj; break;
-            case NANO_KIND_REF:     c->facets |= NANO_FACET_REF;   c->ref = saved.u.ref; break;
-            default: break;
-        }
-        dst->kind = NANO_KIND_COMPOSITE;
-        dst->u.comp = c;
-    }
-    if (dst->u.comp->dec_is_heap && dst->u.comp->dec_heap) {
-        nano_free(vm, dst->u.comp->dec_heap);
-        dst->u.comp->dec_heap = NULL;
-    }
-    dst->u.comp->facets |= NANO_FACET_DEC;
-    dst->u.comp->dec_is_heap = 0u;
-    dst->u.comp->dec_meta = meta;
-    dst->u.comp->dec_exp_i16 = (int16_t)exp;
-    dst->u.comp->dec_u64 = u;
-    return RXNANO_OK;
 }
 
-static int bd_store(rxnano_vm *vm, nano_value *dst, const nano_bigdec *b, int keep_facets) {
+int nano_dec_spill_inline_to_heap(rxnano_vm *vm, nano_value *v) {
+    uint8_t meta, neg, spec;
+    int digs;
+    int32_t exp;
+    uint64_t coeff;
+    if (!v || v->kind != NANO_KIND_DEC_INLINE) return RXNANO_OK;
+    meta = v->dec_meta;
+    neg = (meta & NANO_DMETA_NEG) ? 1u : 0u;
+    spec = (meta & NANO_DMETA_SPECIAL) ? (uint8_t)v->u.dec_u64 : NANO_DSPEC_NONE;
+    digs = (int)(meta & NANO_DMETA_DIGMASK);
+    exp = (int32_t)v->meta_i16;
+    coeff = spec ? 0u : v->u.dec_u64;
+    v->status |= NANO_PRIV_TYPED;
+    v->meta_i16 = 0;
+    return nano_store_inline_dec(vm, v, coeff, exp, digs > 0 ? digs : 1, neg, spec);
+}
+
+static int bd_store(rxnano_vm *vm, nano_value *dst, const nano_bigdec *b) {
     nano_dec *hd;
     size_t bytes;
     if (b->special != NANO_DSPEC_NONE) {
-        return nano_store_inline_dec(vm, dst, 0u, 0, 1, b->neg, b->special, keep_facets);
+        return nano_store_inline_dec(vm, dst, 0u, 0, 1, b->neg, b->special);
     }
-    if (b->digits <= 18u && b->exp >= -NANO_DEC_FAST_EMAX && b->exp <= NANO_DEC_FAST_EMAX) {
+    if (!(dst->status & NANO_PRIV_TYPED) &&
+        b->digits <= 18u && b->exp >= -NANO_DEC_FAST_EMAX && b->exp <= NANO_DEC_FAST_EMAX) {
         uint64_t coeff = 0u;
         uint32_t i;
         for (i = b->nlimbs; i > 0u; i--) {
@@ -397,7 +423,7 @@ static int bd_store(rxnano_vm *vm, nano_value *dst, const nano_bigdec *b, int ke
         }
         if (coeff <= NANO_DEC_FAST_MAX) {
             return nano_store_inline_dec(vm, dst, coeff, b->exp, (int)b->digits,
-                                         b->neg, NANO_DSPEC_NONE, keep_facets);
+                                         b->neg, NANO_DSPEC_NONE);
         }
     }
     bytes = offsetof(nano_dec, limbs) + (size_t)b->nlimbs * sizeof(uint16_t);
@@ -409,20 +435,7 @@ static int bd_store(rxnano_vm *vm, nano_value *dst, const nano_bigdec *b, int ke
     hd->neg = b->neg;
     hd->special = NANO_DSPEC_NONE;
     memcpy(hd->limbs, b->limbs, (size_t)b->nlimbs * sizeof(uint16_t));
-
-    if (!keep_facets || dst->kind == NANO_KIND_NONE ||
-        dst->kind == NANO_KIND_DEC_INLINE || dst->kind == NANO_KIND_DEC_HEAP) {
-        nano_val_reset_whole(vm, dst);
-        dst->kind = NANO_KIND_DEC_HEAP;
-        dst->u.dec = hd;
-        return RXNANO_OK;
-    }
-    if (nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, 0u, 1) != RXNANO_OK) {
-        nano_free(vm, hd);
-        return RXNANO_ERR_NOMEM;
-    }
-    dst->u.comp->dec_is_heap = 1u;
-    dst->u.comp->dec_heap = hd;
+    nano_commit_heap_dec(vm, dst, hd);
     return RXNANO_OK;
 }
 
@@ -475,24 +488,6 @@ static int bd_unpack(rxnano_vm *vm, const nano_value *v, const nano_num_ctx *ctx
         memcpy(out->limbs, d->limbs, (size_t)d->num_limbs * sizeof(uint16_t));
         if (out->special == NANO_DSPEC_NONE) bd_recalc_digits(out);
         return 1;
-    }
-    if (v->kind == NANO_KIND_COMPOSITE && v->u.comp && (v->u.comp->facets & NANO_FACET_DEC)) {
-        const nano_composite *c = v->u.comp;
-        if (!c->dec_is_heap) {
-            out->neg = (c->dec_meta & NANO_DMETA_NEG) ? 1u : 0u;
-            if (c->dec_meta & NANO_DMETA_SPECIAL) {
-                out->special = (uint8_t)c->dec_u64;
-                return 1;
-            }
-            bd_set_u64(out, c->dec_u64, (int32_t)c->dec_exp_i16, out->neg);
-            return 1;
-        } else if (c->dec_heap) {
-            nano_value tv;
-            memset(&tv, 0, sizeof(tv));
-            tv.kind = NANO_KIND_DEC_HEAP;
-            tv.u.dec = c->dec_heap;
-            return bd_unpack(vm, &tv, ctx, out, out_sig);
-        }
     }
     if (v->kind == NANO_KIND_INT64) {
         int64_t iv = v->u.i64;
@@ -676,9 +671,8 @@ static int bd_parse_str(rxnano_vm *vm, const char *s, size_t len, nano_bigdec *o
     return 1;
 }
 
-int nano_dec_from_cstr_ex(rxnano_vm *vm, nano_value *dst, const char *s, size_t len,
-                          const nano_num_ctx *ctx, int round_to_ctx, int keep_facets,
-                          int *out_sig) {
+int nano_dec_from_cstr(rxnano_vm *vm, nano_value *dst, const char *s, size_t len,
+                       const nano_num_ctx *ctx, int round_to_ctx, int *out_sig) {
     nano_bigdec b;
     int syn_err = 0, prc, rc;
     if (out_sig) *out_sig = RXSIGNAL_NONE;
@@ -688,7 +682,7 @@ int nano_dec_from_cstr_ex(rxnano_vm *vm, nano_value *dst, const char *s, size_t 
     if (syn_err) {
         bd_free(vm, &b);
         if (out_sig) *out_sig = RXSIGNAL_CONVERSION_ERROR;
-        return nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, NANO_DSPEC_NAN, keep_facets);
+        return nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, NANO_DSPEC_NAN);
     }
     if (prc == 2 && out_sig) *out_sig = RXSIGNAL_OVERFLOW_UNDERFLOW;
     if (round_to_ctx && b.special == NANO_DSPEC_NONE) {
@@ -697,59 +691,44 @@ int nano_dec_from_cstr_ex(rxnano_vm *vm, nano_value *dst, const char *s, size_t 
             return RXNANO_ERR_NOMEM;
         }
     }
-    rc = bd_store(vm, dst, &b, keep_facets);
+    rc = bd_store(vm, dst, &b);
     bd_free(vm, &b);
     return rc;
 }
 
-int nano_dec_from_cstr(rxnano_vm *vm, nano_value *dst, const char *s, size_t len,
-                       const nano_num_ctx *ctx, int round_to_ctx, int *out_sig) {
-    return nano_dec_from_cstr_ex(vm, dst, s, len, ctx, round_to_ctx, round_to_ctx, out_sig);
-}
-
-int nano_dec_from_int64_ex(rxnano_vm *vm, nano_value *dst, int64_t val,
-                           const nano_num_ctx *ctx, int keep_facets) {
+int nano_dec_from_int64(rxnano_vm *vm, nano_value *dst, int64_t val, const nano_num_ctx *ctx) {
     uint8_t neg = (val < 0) ? 1u : 0u;
     uint64_t mag = neg ? (UINT64_C(0) - (uint64_t)val) : (uint64_t)val;
     (void)ctx;
     if (mag <= NANO_DEC_FAST_MAX) {
         return nano_store_inline_dec(vm, dst, mag, 0, nano_count_digits_u64(mag),
-                                     neg, NANO_DSPEC_NONE, keep_facets);
+                                     neg, NANO_DSPEC_NONE);
     }
     {
         nano_bigdec b;
         int rc;
         bd_init(&b);
         bd_set_u64(&b, mag, 0, neg);
-        rc = bd_store(vm, dst, &b, keep_facets);
+        rc = bd_store(vm, dst, &b);
         bd_free(vm, &b);
         return rc;
     }
 }
 
-int nano_dec_from_int64(rxnano_vm *vm, nano_value *dst, int64_t val, const nano_num_ctx *ctx) {
-    return nano_dec_from_int64_ex(vm, dst, val, ctx, 1);
-}
-
-int nano_dec_from_double_ex(rxnano_vm *vm, nano_value *dst, double val,
-                            const nano_num_ctx *ctx, int keep_facets) {
+int nano_dec_from_double(rxnano_vm *vm, nano_value *dst, double val, const nano_num_ctx *ctx) {
     char buf[48];
     int sig = 0;
     if (isnan(val)) {
-        return nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, NANO_DSPEC_NAN, keep_facets);
+        return nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, NANO_DSPEC_NAN);
     }
     if (isinf(val)) {
-        return nano_store_inline_dec(vm, dst, 0u, 0, 1, (uint8_t)(val < 0.0), NANO_DSPEC_INF, keep_facets);
+        return nano_store_inline_dec(vm, dst, 0u, 0, 1, (uint8_t)(val < 0.0), NANO_DSPEC_INF);
     }
     snprintf(buf, sizeof(buf), "%.15g", val);
-    return nano_dec_from_cstr_ex(vm, dst, buf, strlen(buf), ctx, 1, keep_facets, &sig);
+    return nano_dec_from_cstr(vm, dst, buf, strlen(buf), ctx, 1, &sig);
 }
 
-int nano_dec_from_double(rxnano_vm *vm, nano_value *dst, double val, const nano_num_ctx *ctx) {
-    return nano_dec_from_double_ex(vm, dst, val, ctx, 1);
-}
-
-int nano_dec_copy_comp(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
+int nano_dec_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
     nano_bigdec b;
     int sig = 0, rc;
     if (dst == src) return RXNANO_OK;
@@ -761,11 +740,10 @@ int nano_dec_copy_comp(rxnano_vm *vm, nano_value *dst, const nano_value *src) {
             (int32_t)src->meta_i16,
             (int)(meta & NANO_DMETA_DIGMASK),
             (uint8_t)((meta & NANO_DMETA_NEG) != 0u),
-            (meta & NANO_DMETA_SPECIAL) ? (uint8_t)src->u.dec_u64 : NANO_DSPEC_NONE,
-            1);
+            (meta & NANO_DMETA_SPECIAL) ? (uint8_t)src->u.dec_u64 : NANO_DSPEC_NONE);
     }
     if (!bd_unpack(vm, src, NULL, &b, &sig)) { bd_free(vm, &b); return RXNANO_ERR_NOMEM; }
-    rc = bd_store(vm, dst, &b, 1);
+    rc = bd_store(vm, dst, &b);
     bd_free(vm, &b);
     return rc;
 }
@@ -1611,7 +1589,7 @@ int nano_dec_add_sub(rxnano_vm *vm, nano_value *dst, const nano_value *a,
             else if (eb > ea && cb != 0u) cb *= NANO_POW10_U64[eb - ea];
 
             if (ca == 0u && cb == 0u) {
-                return nano_store_inline_dec(vm, dst, 0u, rexp, 1, 0u, NANO_DSPEC_NONE, 0);
+                return nano_store_inline_dec(vm, dst, 0u, rexp, 1, 0u, NANO_DSPEC_NONE);
             }
             if (na == nb) {
                 rc = ca + cb;
@@ -1623,11 +1601,11 @@ int nano_dec_add_sub(rxnano_vm *vm, nano_value *dst, const nano_value *a,
                 rc = cb - ca;
                 rneg = nb;
             } else {
-                return nano_store_inline_dec(vm, dst, 0u, rexp, 1, 0u, NANO_DSPEC_NONE, 0);
+                return nano_store_inline_dec(vm, dst, 0u, rexp, 1, 0u, NANO_DSPEC_NONE);
             }
             rdig = nano_count_digits_u64(rc);
             nano_round_u64_fast(&rc, &rexp, &rdig, prec, half_even);
-            return nano_store_inline_dec(vm, dst, rc, rexp, rdig, rneg, NANO_DSPEC_NONE, 0);
+            return nano_store_inline_dec(vm, dst, rc, rexp, rdig, rneg, NANO_DSPEC_NONE);
         }
     }
 
@@ -1649,7 +1627,7 @@ int nano_dec_add_sub(rxnano_vm *vm, nano_value *dst, const nano_value *a,
             bd_unpack(vm, b, ctx, &w[1], out_sig)) {
             if (subtract) w[1].neg ^= 1u;
             if (bd_add_sub_core(vm, &w[2], &w[0], &w[1], prec, half_even, 1, out_sig))
-                rc = bd_store(vm, dst, &w[2], 0);
+                rc = bd_store(vm, dst, &w[2]);
         }
         bd_free_n(vm, w, 3);
         return rc;
@@ -1680,11 +1658,11 @@ int nano_dec_mul(rxnano_vm *vm, nano_value *dst, const nano_value *a,
             int32_t rexp = ea + eb;
             int rdig;
             if (rc == 0u) {
-                return nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, NANO_DSPEC_NONE, 0);
+                return nano_store_inline_dec(vm, dst, 0u, 0, 1, 0u, NANO_DSPEC_NONE);
             }
             rdig = nano_count_digits_u64(rc);
             nano_round_u64_fast(&rc, &rexp, &rdig, prec, half_even);
-            return nano_store_inline_dec(vm, dst, rc, rexp, rdig, rneg, NANO_DSPEC_NONE, 0);
+            return nano_store_inline_dec(vm, dst, rc, rexp, rdig, rneg, NANO_DSPEC_NONE);
         }
     }
 
@@ -1705,7 +1683,7 @@ int nano_dec_mul(rxnano_vm *vm, nano_value *dst, const nano_value *a,
         if (bd_unpack(vm, a, ctx, &w[0], out_sig) &&
             bd_unpack(vm, b, ctx, &w[1], out_sig) &&
             bd_mul_core(vm, &w[2], &w[0], &w[1], prec, half_even, 1, out_sig))
-            rc = bd_store(vm, dst, &w[2], 0);
+            rc = bd_store(vm, dst, &w[2]);
         bd_free_n(vm, w, 3);
         return rc;
     }
@@ -1734,7 +1712,7 @@ int nano_dec_div(rxnano_vm *vm, nano_value *dst, const nano_value *a,
             bd_unpack(vm, b, ctx, &w[1], out_sig) &&
             bd_div_core(vm, &w[2], &w[0], &w[1], div_mode, nano_ctx_digits(ctx),
                         nano_is_half_even(ctx), 1, out_sig))
-            rc = bd_store(vm, dst, &w[2], 0);
+            rc = bd_store(vm, dst, &w[2]);
         bd_free_n(vm, w, 3);
         return rc;
     }
@@ -1970,7 +1948,7 @@ int nano_dec_pow(rxnano_vm *vm, nano_value *dst, const nano_value *a,
 
     if (w[0].special == NANO_DSPEC_NAN || w[1].special == NANO_DSPEC_NAN) {
         w[2].special = NANO_DSPEC_NAN;
-        rc = bd_store(vm, dst, &w[2], 0);
+        rc = bd_store(vm, dst, &w[2]);
         goto cleanup;
     }
 
@@ -1982,7 +1960,7 @@ int nano_dec_pow(rxnano_vm *vm, nano_value *dst, const nano_value *a,
     if (is_classic && !is_whole) {
         w[2].special = NANO_DSPEC_NAN;
         if (out_sig) *out_sig = RXSIGNAL_CONVERSION_ERROR;
-        rc = bd_store(vm, dst, &w[2], 0);
+        rc = bd_store(vm, dst, &w[2]);
         goto cleanup;
     }
 
@@ -1993,7 +1971,7 @@ int nano_dec_pow(rxnano_vm *vm, nano_value *dst, const nano_value *a,
         } else {
             bd_set_u64(&w[2], 1u, 0, 0u);
         }
-        rc = bd_store(vm, dst, &w[2], 0);
+        rc = bd_store(vm, dst, &w[2]);
         goto cleanup;
     }
 
@@ -2004,7 +1982,7 @@ int nano_dec_pow(rxnano_vm *vm, nano_value *dst, const nano_value *a,
         } else {
             bd_set_u64(&w[2], 0u, 0, 0u);
         }
-        rc = bd_store(vm, dst, &w[2], 0);
+        rc = bd_store(vm, dst, &w[2]);
         goto cleanup;
     }
 
@@ -2018,7 +1996,7 @@ int nano_dec_pow(rxnano_vm *vm, nano_value *dst, const nano_value *a,
 
         if (w[0].exp == 0 && w[0].nlimbs == 1u && w[0].limbs[0] == 1u) {
             bd_set_u64(&w[2], 1u, 0, (uint8_t)(w[0].neg && (n & 1u)));
-            rc = bd_store(vm, dst, &w[2], 0);
+            rc = bd_store(vm, dst, &w[2]);
             goto cleanup;
         }
 
@@ -2068,7 +2046,7 @@ int nano_dec_pow(rxnano_vm *vm, nano_value *dst, const nano_value *a,
         }
         if (w[2].special == NANO_DSPEC_NONE && !bd_is_zero(&w[2]) && w[2].exp < 0)
             bd_strip_trailing_zeros(&w[2], 0);
-        rc = bd_store(vm, dst, &w[2], 0);
+        rc = bd_store(vm, dst, &w[2]);
         goto cleanup;
     }
 
@@ -2076,12 +2054,12 @@ int nano_dec_pow(rxnano_vm *vm, nano_value *dst, const nano_value *a,
     if (w[0].neg && !is_whole) {
         w[2].special = NANO_DSPEC_NAN;
         if (out_sig) *out_sig = RXSIGNAL_CONVERSION_ERROR;
-        rc = bd_store(vm, dst, &w[2], 0);
+        rc = bd_store(vm, dst, &w[2]);
         goto cleanup;
     }
     if (w[0].exp == 0 && w[0].nlimbs == 1u && w[0].limbs[0] == 1u && !w[0].neg) {
         bd_set_u64(&w[2], 1u, 0, 0u);
-        rc = bd_store(vm, dst, &w[2], 0);
+        rc = bd_store(vm, dst, &w[2]);
         goto cleanup;
     }
     {
@@ -2098,7 +2076,7 @@ int nano_dec_pow(rxnano_vm *vm, nano_value *dst, const nano_value *a,
         }
         if (w[2].special == NANO_DSPEC_NONE && !bd_is_zero(&w[2]) && w[2].exp < 0)
             bd_strip_trailing_zeros(&w[2], 0);
-        rc = bd_store(vm, dst, &w[2], 0);
+        rc = bd_store(vm, dst, &w[2]);
     }
 
 cleanup:
@@ -2281,7 +2259,7 @@ int nano_dec_canonical_key(rxnano_vm *vm, const nano_value *src, const nano_num_
         char *hbuf = NULL;
         size_t flen = 0u;
         nano_val_init(&tv);
-        if (bd_store(vm, &tv, &b, 0) != RXNANO_OK) { bd_free(vm, &b); return 0; }
+        if (bd_store(vm, &tv, &b) != RXNANO_OK) { bd_free(vm, &b); return 0; }
         bd_free(vm, &b);
         kctx.digits = nano_ctx_digits(ctx);
         kctx.fuzz = 0;

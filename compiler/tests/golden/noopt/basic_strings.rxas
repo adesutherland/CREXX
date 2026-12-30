@@ -45,7 +45,7 @@ main() .locals=10
    .traceevent "V" 6 "R" "S" "r" 2 7 7 0 "c" ""
    setflags r2,256
    call1 r6,rxfnsb.length(),r2
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 7 7 0 "length" ""
    say r6
    .srcstep 8 8 17 "basic_strings.crexx" 12 1 20 "say substr(c, 1, 5)"
@@ -68,7 +68,7 @@ main() .locals=10
    setflags r2,256
    setflags r9,0
    call3 r5,rxfnsb.pos(),r7,r2,r9
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 9 9 0 "pos" ""
    say r5
    .srcstep 10 10 17 "basic_strings.crexx" 14 1 7 "return"

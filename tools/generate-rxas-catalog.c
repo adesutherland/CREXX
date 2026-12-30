@@ -761,10 +761,11 @@ static int hex_opfacts_blob(FILE *out, const Lookup *lookup, size_t lookup_count
             else if (c == 'D') otype = 8;
             else if (c == 'B') otype = 9;
             if (otype == 7) {
-                if ((op == 51 || op == 56 || op == 57) && j == 2u) otype = 10;
-                else if (op == 55 && j == 3u) otype = 10;
-                else if (op == 52 && j == 3u) otype = 11;
-                else if (op == 53 && j == 2u) otype = 12;
+                if ((op == OP_OBJTYPE_REG_STRING || op == OP_CHECKTYPE_REG_STRING ||
+                     op == OP_OBJUNINIT_REG_STRING) && j == 2u) otype = 10;
+                else if (op == OP_ISTYPE_REG_REG_STRING && j == 3u) otype = 10;
+                else if (op == OP_RESOLVEMETHOD_REG_REG_STRING && j == 3u) otype = 11;
+                else if (op == OP_RESOLVEFACTORY_REG_STRING_REG && j == 2u) otype = 12;
             }
             spack |= (otype << (j0 * 4u));
             if (rxop_effect_branch_target_operand(&effect, j0))
@@ -835,7 +836,7 @@ static int hex_opfacts_blob(FILE *out, const Lookup *lookup, size_t lookup_count
 
         if (ar > 0u && (sem_v & 2102) == 0 && (rmask & 1) == 0) {
             if ((kmask & 1) != 0) {
-                if (op == 9 || op == 5 || op == 295 ||
+                if (op == OP_NULL_REG || op == OP_COPY_REG_REG || op == OP_MOVE_REG_REG ||
                     rxop_component_clears(op, 0u) == RXOP_COMPONENT_ALL)
                     kill_m = 2047;
                 else if (wcomp1 == 0 && !rxop_component_write_is_known(op, 0u)) kill_m = 1023;
@@ -847,9 +848,9 @@ static int hex_opfacts_blob(FILE *out, const Lookup *lookup, size_t lookup_count
         put_blob_i64(blob, OPFACTS_OFF_CAP_COMP_FX + (size_t)(op * 6) * 8u, kill_m);
 
         if (ar > 0u && (wmask & 1) != 0) {
-            if (op == 9 || op == 5 || op == 295) eff_m = 2047;
-            else if (op == 300 || op == 301) eff_m = 1024;
-            else if (op == 102 || op == 103) eff_m = 1028;
+            if (op == OP_NULL_REG || op == OP_COPY_REG_REG || op == OP_MOVE_REG_REG) eff_m = 2047;
+            else if (op == OP_SETFLAGS_REG_REG_INT || op == OP_SETFLAGS_REG_INT) eff_m = 1024;
+            else if (op == OP_SAPPEND_REG_REG || op == OP_APPEND_REG_REG) eff_m = 1028;
             else if (wcomp1 != 0) {
                 eff_m = wcomp1;
                 if ((wcomp1 & 4) != 0) eff_m |= 1024;
@@ -866,7 +867,7 @@ static int hex_opfacts_blob(FILE *out, const Lookup *lookup, size_t lookup_count
             if (j0 < ar && (rmask & (1LL << j0)) != 0) {
                 int64_t rc_m = (int64_t)(rxop_component_reads(op, j0) & 1023u);
                 int64_t rf_m = 0;
-                if ((op == 102 || op == 103) && j0 <= 1u) rc_m = 4;
+                if ((op == OP_SAPPEND_REG_REG || op == OP_APPEND_REG_REG) && j0 <= 1u) rc_m = 4;
                 if (rxop_flag_may_reads(op, j0) != 0u ||
                     rxop_observed_flags(op, j0) != 0u || rc_m == 1023) {
                     rf_m = 1024;
@@ -939,7 +940,7 @@ static int hex_opfacts_blob(FILE *out, const Lookup *lookup, size_t lookup_count
         int64_t rmask = 0, wmask = 0, sem_v = (int64_t)effect.semantics;
         int is_comm, is_bcomm, rel, rkind;
 
-        if (op == 4 || op == 261 || ar < 1u || ar > 3u || (sem_v & 64) != 0) continue;
+        if (op == OP_LOAD_REG_REG || op == OP_SAY_REG || ar < 1u || ar > 3u || (sem_v & 64) != 0) continue;
         for (j0 = 0; info->mnemonic[j0] && info->mnemonic[j0] != '_' && j0 + 1 < sizeof(name); ++j0)
             name[j0] = (char)tolower((unsigned char)info->mnemonic[j0]);
         name[j0] = 0;
@@ -1038,7 +1039,8 @@ static int hex_opfacts_blob(FILE *out, const Lookup *lookup, size_t lookup_count
             if (cand_op >= 0) {
                 if (rcomp == 4u) {
                     put_blob_i64(blob, slot_base + 2 * 8u, ((int64_t)cand_op << 2) | ((int64_t)swap_b << 1));
-                } else if ((rkind == 2 && rxop_return_kind(cand_op) == 5) || (op >= 322 && op <= 339)) {
+                } else if ((rkind == 2 && rxop_return_kind(cand_op) == 5) ||
+                           (op >= OP_REQ_REG_REG_REG && op <= OP_RLTE_REG_STRING_REG)) {
                     put_blob_i64(blob, slot_base + 2 * 8u, ((int64_t)cand_op << 2) | ((int64_t)swap_b << 1) | 1);
                 }
             }

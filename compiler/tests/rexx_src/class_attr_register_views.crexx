@@ -8,45 +8,45 @@ class_attr_register_view_constants: procedure expose FLAG_LIBRARY_ONE FLAG_USER_
   return
 
 main: procedure = .int
-slot = .MappedSlot()
+sslot = .StringSlot()
+islot = .IntSlot()
+fslot = .FloatSlot()
+dslot = .DecimalSlot()
+bslot = .BinarySlot()
 
-call slot.setString("41")
-say "string=" || slot.asString()
+call sslot.setString("41")
+say "string=" || sslot.asString()
 
-call slot.setInt(42)
-say "int=" || slot.asIntText()
-call slot.increment()
-say "increment=" || slot.asIntText()
+call islot.setInt(42)
+say "int=" || islot.asIntText()
+call islot.increment()
+say "increment=" || islot.asIntText()
 
 f = 3.5 as .float
-call slot.setFloat(f)
-say "float=" || slot.asFloatText()
+call fslot.setFloat(f)
+say "float=" || fslot.asFloatText()
 
 d = "12" as .decimal
-call slot.setDecimal(d)
-say "decimal=" || slot.asDecimalText()
+call dslot.setDecimal(d)
+say "decimal=" || dslot.asDecimalText()
 
-call slot.setBinary("4142"x as .binary)
-say "binary-length=" || slot.asBinaryLength()
+call bslot.setBinary("4142"x as .binary)
+say "binary-length=" || bslot.asBinaryLength()
 
-call slot.clearPublicFlags()
-call slot.setFlagViews()
-say "flags-public=" || slot.asPublicFlags()
-say "flags-library=" || slot.asLibraryFlags()
-say "flags-user=" || slot.asUserFlags()
-call slot.clearLibraryFlags()
-say "flags-after-clear-library=" || slot.asPublicFlags()
-say "flags-public-keeps-compiler=" || slot.publicKeepsCompiler()
-say "flags-language=" || slot.asLanguageFlags()
+call sslot.clearPublicFlags()
+call sslot.setFlagViews()
+say "flags-public=" || sslot.asPublicFlags()
+say "flags-library=" || sslot.asLibraryFlags()
+say "flags-user=" || sslot.asUserFlags()
+call sslot.clearLibraryFlags()
+say "flags-after-clear-library=" || sslot.asPublicFlags()
+say "flags-public-keeps-compiler=" || sslot.publicKeepsCompiler()
+say "flags-language=" || sslot.asLanguageFlags()
 
 return 0
 
-MappedSlot: class
+StringSlot: class
   text = .string with register.0.string
-  number = .int with register.0.int
-  approx = .float with register.0.float
-  exact = .decimal with register.0.decimal
-  bytes = .binary with register.0.binary
   public_flags = .int with register.0.flags.public
   library_flags = .int with register.0.flags.library
   user_flags = .int with register.0.flags.user
@@ -63,46 +63,8 @@ MappedSlot: class
     text = value
     return
 
-  setInt: method = .void
-    arg value = .int
-    number = value
-    return
-
-  increment: method = .void
-    number = number + 1
-    return
-
-  setFloat: method = .void
-    arg value = .float
-    approx = value
-    return
-
-  setDecimal: method = .void
-    arg value = .decimal
-    exact = value
-    return
-
-  setBinary: method = .void
-    arg value = .binary
-    bytes = value
-    return
-
   asString: method = .string
     return text
-
-  asIntText: method = .string
-    return number as .string
-
-  asFloatText: method = .string
-    return approx as .string
-
-  asDecimalText: method = .string
-    return exact as .string
-
-  asBinaryLength: method = .int
-    len = 0
-    assembler blen len,bytes
-    return len
 
   clearPublicFlags: method = .void
     public_flags = 0
@@ -135,3 +97,69 @@ MappedSlot: class
 
   asUserFlags: method = .string
     return user_flags as .string
+
+IntSlot: class
+  number = .int with register.0.int
+
+  *: factory
+    number = 0
+    return
+
+  setInt: method = .void
+    arg value = .int
+    number = value
+    return
+
+  increment: method = .void
+    number = number + 1
+    return
+
+  asIntText: method = .string
+    return number as .string
+
+FloatSlot: class
+  approx = .float with register.0.float
+
+  *: factory
+    approx = 0.0
+    return
+
+  setFloat: method = .void
+    arg value = .float
+    approx = value
+    return
+
+  asFloatText: method = .string
+    return approx as .string
+
+DecimalSlot: class
+  exact = .decimal with register.0.decimal
+
+  *: factory
+    exact = 0d
+    return
+
+  setDecimal: method = .void
+    arg value = .decimal
+    exact = value
+    return
+
+  asDecimalText: method = .string
+    return exact as .string
+
+BinarySlot: class
+  bytes = .binary with register.0.binary
+
+  *: factory
+    bytes = ""x
+    return
+
+  setBinary: method = .void
+    arg value = .binary
+    bytes = value
+    return
+
+  asBinaryLength: method = .int
+    len = 0
+    assembler blen len,bytes
+    return len

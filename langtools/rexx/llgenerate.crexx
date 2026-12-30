@@ -908,9 +908,7 @@ request: class
           call line('  copy r8,a2'); call line('  setflags r8,256')
           call asmload(9,p as .string)
           call asmload(10,asmquote(shape.type(p)),768)
-          if shape.type(p) = '.int' then do
-            call line('  icopy r11,a3'); call line('  itos r11')
-          end
+          if shape.type(p) = '.int' then call line('  itos r11,a3')
           else call line('  scopy r11,a3')
           call line('  setflags r11,768')
           call asmcall(0,'llannotation.store.put',5)
@@ -923,7 +921,7 @@ request: class
             call asmload(8,p as .string)
             call asmcall(0,'llannotation.entry.' || member,2)
             call line('  unlink r7')
-            if member = 'get' & resulttype = '.int' then call line('  stoi r0')
+            if member = 'get' & resulttype = '.int' then call line('  stoi r0,r0')
             call line('  ret r0')
           end
         end

@@ -82,10 +82,10 @@ l35iffalse:
 l55iffalse:
    .srcstep 12 12 33 "repro_multi_tail_stems.crexx" 17 1 29 "root.123.45 = \"numeric-left\""
    load r5,123
-   itos r5
+   itos r5,r5
    concat r5,r5,"."
    load r10,45
-   itos r10
+   itos r10,r10
    concat r8,r5,r10
    .traceevent "C" 4 "R" "S" "r" 8 12 12 0 "root" ""
    load r9,"numeric-left"
@@ -94,10 +94,10 @@ l55iffalse:
    .traceevent "A" 6 "R" "S" "r" 9 12 12 0 "root" ""
    .srcstep 13 13 33 "repro_multi_tail_stems.crexx" 18 1 30 "root.12.345 = \"numeric-right\""
    load r6,12
-   itos r6
+   itos r6,r6
    concat r6,r6,"."
    load r5,345
-   itos r5
+   itos r5,r5
    concat r9,r6,r5
    .traceevent "C" 4 "R" "S" "r" 9 13 13 0 "root" ""
    load r10,"numeric-right"
@@ -106,10 +106,10 @@ l55iffalse:
    .traceevent "A" 6 "R" "S" "r" 10 13 13 0 "root" ""
    .srcstep 16 16 17 "repro_multi_tail_stems.crexx" 19 1 33 "if root.123.45 \\= \"numeric-left\" then do"
    load r7,123
-   itos r7
+   itos r7,r7
    concat r7,r7,"."
    load r6,45
-   itos r6
+   itos r6,r6
    concat r10,r7,r6
    .traceevent "C" 4 "R" "S" "r" 10 16 16 0 "root" ""
    stemget r7,r4,r10
@@ -125,10 +125,10 @@ l55iffalse:
    .traceevent "A" 6 "R" "I" "r" 1 14 14 0 "errors" ""
    .srcstep 15 15 17 "repro_multi_tail_stems.crexx" 21 3 56 "  say \"Numeric multi-tail lookup mismatch:\" root.123.45"
    load r6,123
-   itos r6
+   itos r6,r6
    concat r6,r6,"."
    load r5,45
-   itos r5
+   itos r5,r5
    concat r9,r6,r5
    .traceevent "C" 4 "R" "S" "r" 9 15 15 0 "root" ""
    stemget r6,r4,r9
@@ -365,7 +365,7 @@ l246iffalse:
    .srcstep 55 55 17 "repro_multi_tail_stems.crexx" 61 1 19 "return errors <> 0"
    .traceevent "V" 6 "R" "I" "r" 1 55 55 0 "errors" ""
    ine r10,r1,0
-   btoi r10
+   btoi r10,r10
    .traceevent "O" 4 "R" "I" "r" 10 55 55 0 "" ""
    ret r10
    .meta "repro_multi_tail_stems.main.a"

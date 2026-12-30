@@ -31,19 +31,19 @@ l20dostart:
    .srcstep 6 6 17 "select_dispatch_general.crexx" 9 5 27 "    say if_classify(index)"
    .traceevent "V" 6 "R" "I" "r" 1 6 6 0 "index" ""
    call1 r7,if_classify(),r1
-   itos r7
+   itos r7,r7
    .traceevent "F" 4 "R" "S" "r" 7 6 6 0 "if_classify" ""
    say r7
    .srcstep 7 7 17 "select_dispatch_general.crexx" 10 5 32 "    say classic_classify(index)"
    .traceevent "V" 6 "R" "I" "r" 1 7 7 0 "index" ""
    call1 r5,classic_classify(),r1
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 7 7 0 "classic_classify" ""
    say r5
    .srcstep 8 8 17 "select_dispatch_general.crexx" 11 5 31 "    say strict_classify(index)"
    .traceevent "V" 6 "R" "I" "r" 1 8 8 0 "index" ""
    call1 r5,strict_classify(),r1
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 8 8 0 "strict_classify" ""
    say r5
    .srcstep 9 9 17 "select_dispatch_general.crexx" 12 5 36 "    say mixed_if(index + 11, index)"
@@ -52,7 +52,7 @@ l20dostart:
    .traceevent "O" 4 "R" "I" "r" 6 9 9 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 1 9 9 0 "index" ""
    call2 r8,mixed_if(),r6,r1
-   itos r8
+   itos r8,r8
    .traceevent "F" 4 "R" "S" "r" 8 9 9 0 "mixed_if" ""
    say r8
 l20doinc:
@@ -67,14 +67,14 @@ l20doend:
    load r8,99
    .traceevent "L" 4 "R" "I" "r" 8 12 12 0 "" ""
    call2 r5,mixed_if(),r7,r8
-   itos r5
+   itos r5,r5
    .traceevent "F" 4 "R" "S" "r" 5 12 12 0 "mixed_if" ""
    say r5
    .srcstep 13 13 17 "select_dispatch_general.crexx" 16 3 23 "  say referenced_if(2)"
    load r8,2
    .traceevent "L" 4 "R" "I" "r" 8 13 13 0 "" ""
    call1 r6,referenced_if(),r8
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 13 13 0 "referenced_if" ""
    say r6
    .srcstep 14 14 17 "select_dispatch_general.crexx" 17 3 20 "  exposed_value = 3"
@@ -84,11 +84,11 @@ l20doend:
    .srcstep 15 15 17 "select_dispatch_general.crexx" 18 3 32 "  say exposed_if(exposed_value)"
    .traceevent "V" 6 "R" "I" "r" 0 15 15 0 "exposed_value" ""
    call1 r6,exposed_if(),r0
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 15 15 0 "exposed_if" ""
    say r6
    .srcstep 16 16 17 "select_dispatch_general.crexx" 19 3 20 "  say exposed_value"
-   itos r0
+   itos r0,r0
    .traceevent "V" 6 "R" "S" "r" 0 16 16 0 "exposed_value" ""
    say r0
    .srcstep 17 17 17 "select_dispatch_general.crexx" 20 3 21 "  say string_if(\"b\")"
@@ -96,28 +96,28 @@ l20doend:
    .traceevent "L" 4 "R" "S" "r" 8 17 17 0 "" ""
    setflags r8,768
    call1 r6,string_if(),r8
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 17 17 0 "string_if" ""
    say r6
    .srcstep 18 18 17 "select_dispatch_general.crexx" 21 3 18 "  say short_if(2)"
    load r8,2
    .traceevent "L" 4 "R" "I" "r" 8 18 18 0 "" ""
    call1 r6,short_if(),r8
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 18 18 0 "short_if" ""
    say r6
    .srcstep 19 19 17 "select_dispatch_general.crexx" 22 3 19 "  say public_if(2)"
    load r8,2
    .traceevent "L" 4 "R" "I" "r" 8 19 19 0 "" ""
    call1 r6,public_if(),r8
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 19 19 0 "public_if" ""
    say r6
    .srcstep 20 20 17 "select_dispatch_general.crexx" 23 3 22 "  say duplicate_if(1)"
    load r8,1
    .traceevent "L" 4 "R" "I" "r" 8 20 20 0 "" ""
    call1 r6,duplicate_if(),r8
-   itos r6
+   itos r6,r6
    .traceevent "F" 4 "R" "S" "r" 6 20 20 0 "duplicate_if" ""
    say r6
    .srcstep 21 21 17 "select_dispatch_general.crexx" 24 3 11 "  return 0"
@@ -380,12 +380,12 @@ strict_classify() .locals=14
    .srcstep 95 95 17 "select_dispatch_general.crexx" 57 7 19 "  arg value = .int"
    .meta "select_dispatch_general.strict_classify.value"="b" ".int" a1
    .srcstep 126 126 17 "select_dispatch_general.crexx" 59 3 17 "  if value == -1 then return -410"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 126 126 0 "value" ""
    load r1,1
    .traceevent "L" 4 "R" "I" "r" 1 126 126 0 "" ""
    isub r2,0,r1
-   itos r2
+   itos r2,r2
    .traceevent "P" 4 "R" "S" "r" 2 126 126 0 "" ""
    seq r2,a1,r2
    .traceevent "O" 4 "R" "B" "r" 2 126 126 0 "" ""
@@ -401,10 +401,10 @@ strict_classify() .locals=14
    .srcstep 128 128 17 "select_dispatch_general.crexx" 60 3 7 "  else if value == 0 then return 410"
 l259iffalse:
    .srcstep 123 123 17 "select_dispatch_general.crexx" 60 8 21 "  else if value == 0 then return 410"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 123 123 0 "value" ""
    load r5,0
-   itos r5
+   itos r5,r5
    .traceevent "L" 4 "R" "S" "r" 5 123 123 0 "" ""
    seq r5,a1,r5
    .traceevent "O" 4 "R" "B" "r" 5 123 123 0 "" ""
@@ -416,10 +416,10 @@ l259iffalse:
    .srcstep 125 125 17 "select_dispatch_general.crexx" 61 3 7 "  else if value == 1 then return 420"
 l258iffalse:
    .srcstep 120 120 17 "select_dispatch_general.crexx" 61 8 21 "  else if value == 1 then return 420"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 120 120 0 "value" ""
    load r6,1
-   itos r6
+   itos r6,r6
    .traceevent "L" 4 "R" "S" "r" 6 120 120 0 "" ""
    seq r6,a1,r6
    .traceevent "O" 4 "R" "B" "r" 6 120 120 0 "" ""
@@ -431,10 +431,10 @@ l258iffalse:
    .srcstep 122 122 17 "select_dispatch_general.crexx" 62 3 7 "  else if value == 2 then return 430"
 l257iffalse:
    .srcstep 117 117 17 "select_dispatch_general.crexx" 62 8 21 "  else if value == 2 then return 430"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 117 117 0 "value" ""
    load r7,2
-   itos r7
+   itos r7,r7
    .traceevent "L" 4 "R" "S" "r" 7 117 117 0 "" ""
    seq r7,a1,r7
    .traceevent "O" 4 "R" "B" "r" 7 117 117 0 "" ""
@@ -446,10 +446,10 @@ l257iffalse:
    .srcstep 119 119 17 "select_dispatch_general.crexx" 63 3 7 "  else if value == 3 then return 440"
 l256iffalse:
    .srcstep 114 114 17 "select_dispatch_general.crexx" 63 8 21 "  else if value == 3 then return 440"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 114 114 0 "value" ""
    load r8,3
-   itos r8
+   itos r8,r8
    .traceevent "L" 4 "R" "S" "r" 8 114 114 0 "" ""
    seq r8,a1,r8
    .traceevent "O" 4 "R" "B" "r" 8 114 114 0 "" ""
@@ -461,10 +461,10 @@ l256iffalse:
    .srcstep 116 116 17 "select_dispatch_general.crexx" 64 3 7 "  else if value == 4 then return 450"
 l255iffalse:
    .srcstep 111 111 17 "select_dispatch_general.crexx" 64 8 21 "  else if value == 4 then return 450"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 111 111 0 "value" ""
    load r9,4
-   itos r9
+   itos r9,r9
    .traceevent "L" 4 "R" "S" "r" 9 111 111 0 "" ""
    seq r9,a1,r9
    .traceevent "O" 4 "R" "B" "r" 9 111 111 0 "" ""
@@ -476,10 +476,10 @@ l255iffalse:
    .srcstep 113 113 17 "select_dispatch_general.crexx" 65 3 7 "  else if value == 5 then return 460"
 l254iffalse:
    .srcstep 108 108 17 "select_dispatch_general.crexx" 65 8 21 "  else if value == 5 then return 460"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 108 108 0 "value" ""
    load r10,5
-   itos r10
+   itos r10,r10
    .traceevent "L" 4 "R" "S" "r" 10 108 108 0 "" ""
    seq r10,a1,r10
    .traceevent "O" 4 "R" "B" "r" 10 108 108 0 "" ""
@@ -491,10 +491,10 @@ l254iffalse:
    .srcstep 110 110 17 "select_dispatch_general.crexx" 66 3 7 "  else if value == 6 then return 470"
 l253iffalse:
    .srcstep 105 105 17 "select_dispatch_general.crexx" 66 8 21 "  else if value == 6 then return 470"
-   itos a1
+   itos a1,a1
    .traceevent "V" 6 "R" "S" "a" 1 105 105 0 "value" ""
    load r11,6
-   itos r11
+   itos r11,r11
    .traceevent "L" 4 "R" "S" "r" 11 105 105 0 "" ""
    seq r11,a1,r11
    .traceevent "O" 4 "R" "B" "r" 11 105 105 0 "" ""

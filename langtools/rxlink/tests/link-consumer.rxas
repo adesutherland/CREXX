@@ -6,6 +6,6 @@ main() .locals=4
    load r1,12
    load r2,6
    call2 r3,triple(),r1,r2
-   itos r3
+   itos r3,r3
    say r3
    ret 0

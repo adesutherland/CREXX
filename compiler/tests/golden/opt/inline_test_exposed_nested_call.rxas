@@ -43,7 +43,7 @@ l75bexprend:
    .traceevent "A" 6 "R" "I" "r" 1 9 9 0 "result" ""
    .srcstep 11 11 17 "inline_test_exposed_nested_call.crexx" 7 5 26 "    say \"Computed\" result"
    .meta "inline_test_exposed_nested_call.main.result"="b" ".int" r1
-   itos r1
+   itos r1,r1
    .traceevent "V" 6 "R" "S" "r" 1 11 11 0 "result" ""
    sconcat r5,"Computed",r1
    .traceevent "O" 4 "R" "S" "r" 5 11 11 0 "" ""

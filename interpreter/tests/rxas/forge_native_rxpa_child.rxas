@@ -40,16 +40,16 @@ main() .locals=15
     say r0
     call1 r0,result(),r9
     call1 r11,asint(),r0
-    itos r11
+    itos r11,r11
     say r11
     call1 r0,state(),r10
     say r0
     call1 r0,result(),r10
     call1 r11,asint(),r0
-    itos r11
+    itos r11,r11
     say r11
-    itos g0
-    say g0
+    itos r11,g0
+    say r11
     ret 0
 
 run_children() .locals=4

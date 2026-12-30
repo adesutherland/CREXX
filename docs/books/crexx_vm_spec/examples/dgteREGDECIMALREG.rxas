@@ -5,7 +5,7 @@ main() .locals=5
 	say "failed"
 	ret
 succeed:	
-	itos r4
+	itos r4,r4
 	say r4
 	ret
 

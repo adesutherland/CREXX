@@ -25,7 +25,7 @@ main() .locals=3
    .traceevent "O" 4 "R" "I" "r" 2 3 3 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 2 3 3 0 "k" ""
    .srcstep 4 4 17 "03_calc.crexx" 6 1 6 "say k"
-   itos r2
+   itos r2,r2
    .traceevent "V" 6 "R" "S" "r" 2 4 4 0 "k" ""
    say r2
    .srcstep 5 5 1 "03_calc.crexx" 6 6 6 "say k"

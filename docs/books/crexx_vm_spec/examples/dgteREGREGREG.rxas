@@ -6,7 +6,7 @@ main() .locals=6
 	inc r1	
 	say "failed"
 succeed:	
-	itos r5
+	itos r5,r5
 	say r5
 	ret
 	
