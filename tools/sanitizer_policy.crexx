@@ -370,9 +370,26 @@ rxvm_runtime_tests: procedure
   call qa_common..sort_strings out_names
   return
 
+/* These switches also guard the CTest registrations. Only an explicit OFF
+ * removes a panel. A missing test or missing configuration is never a waiver. */
+disabled_panels: procedure
+  arg policy_doc = .rxjson..jsondocument, legacy = .string, parser = .string, expose disabled = .string[]
+  call arraydrop disabled
+  if legacy == 'OFF' then call panel_tests_array policy_doc, 'legacy_rxc', disabled
+  if parser == 'OFF' then do
+    editor = .string[]
+    call panel_tests_array policy_doc, 'editor_parser', editor
+    i = .int
+    do i = 1 to editor[0]
+      call arrayappend disabled, editor[i]
+    end
+  end
+  return
+
 daily_panels: procedure
   arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], ,
-      expose out_counts = .string[], expose out_runtime = .string[], expose out_components = .string[]
+      expose out_counts = .string[], expose out_runtime = .string[], expose out_components = .string[], ,
+      legacy = '', parser = ''
   call arraydrop out_counts
   call arraydrop out_runtime
   call arraydrop out_components
@@ -389,7 +406,10 @@ daily_panels: procedure
   call add_unique_str 'sanitizer_fixture_integrity', out_runtime
   call qa_common..sort_strings out_runtime
 
+  disabled = .string[]
+  call disabled_panels policy_doc, legacy, parser, disabled
   do i = 1 to mem_tests_sorted[0]
+    if qa_common..array_contains(disabled, mem_tests_sorted[i]) = 1 then iterate
     if qa_common..bsearch_contains(rt, mem_tests_sorted[i]) = 0 then do
       call arrayappend out_components, mem_tests_sorted[i]
     end
@@ -578,7 +598,9 @@ profile_names: procedure = .int
     end
   end
   else if prof == 'components' then do
-    call daily_panels policy_doc, mem_tests_sorted, counts_p, rt_p, kept
+    cfg_doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(build_dir, 'qa-fixture-config.json')))
+    call daily_panels policy_doc, mem_tests_sorted, counts_p, rt_p, kept, ,
+      cfg_doc.get('CREXX_BUILD_LEGACY_RXC'), cfg_doc.get('ENABLE_PARSER_MODE')
   end
   else if prof == 'owners' then do
     if owner_tests(policy_doc, mem_tests_sorted, pattern, kept, err_msg) <> 0 then return 1
@@ -1624,7 +1646,8 @@ combined_panels: procedure = .int
   end
 
   p_cnt = .string[]; p_rt = .string[]; p_comp = .string[]
-  call daily_panels policy_doc, mem_tests_sorted, p_cnt, p_rt, p_comp
+  call daily_panels policy_doc, mem_tests_sorted, p_cnt, p_rt, p_comp, ,
+    base_doc.get('identity.configuration.CREXX_BUILD_LEGACY_RXC'), base_doc.get('identity.configuration.ENABLE_PARSER_MODE')
 
   if verify_single_daily_panel('rxvm-counts', counts_doc, p_cnt, base_doc, llvm, host, err_msg) <> 0 then return 1
   if verify_single_daily_panel('rxvm-runtime', runtime_doc, p_rt, base_doc, llvm, host, err_msg) <> 0 then return 1
@@ -1774,10 +1797,13 @@ run_inventory: procedure = .int
 
   miss = .string[]
   if prof == 'daily' then do
+    disabled = .string[]
+    call disabled_panels policy_doc, cfg_doc.get('CREXX_BUILD_LEGACY_RXC'), cfg_doc.get('ENABLE_PARSER_MODE'), disabled
     do i = 1 to req_sorted[0]
       if qa_common..bsearch_contains(univ_names, req_sorted[i]) = 0 then call add_unique_str req_sorted[i], miss
     end
     do i = 1 to reg_sorted[0]
+      if qa_common..array_contains(disabled, reg_sorted[i]) = 1 then iterate
       if qa_common..bsearch_contains(univ_names, reg_sorted[i]) = 0 then call add_unique_str reg_sorted[i], miss
     end
     if miss[0] > 0 then do

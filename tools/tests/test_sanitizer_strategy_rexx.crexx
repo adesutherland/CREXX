@@ -127,6 +127,21 @@ main: procedure = .int
   /* 2. Dispatch vs runtime panels, complete coverage, and combined daily/VM receipts */
   p_cnt = .string[]; p_rt = .string[]; p_comp = .string[]
   call sanitizer_policy..daily_panels pdoc, mem_t, p_cnt, p_rt, p_comp
+  /* The C compiler and editor adapters have distinct CMake guards. Missing
+   * configuration must keep the full inventory for strict validation. */
+  mainline = .string[]; legacy = .string[]
+  call sanitizer_policy..daily_panels pdoc, mem_t, p_cnt, p_rt, mainline, 'OFF', 'OFF'
+  call sanitizer_policy..daily_panels pdoc, mem_t, p_cnt, p_rt, legacy, 'ON', 'OFF'
+  if mainline[0] + 10 <> legacy[0] | legacy[0] + 9 <> p_comp[0] | ,
+     qa_common..array_contains(mainline, 'memory_compiler_lifecycle') = 0 | ,
+     qa_common..array_contains(mainline, 'test_rxas_05_boot_diagnostics') = 0 | ,
+     qa_common..array_contains(mainline, 'compiler_contract_builder') = 1 | ,
+     qa_common..array_contains(legacy, 'compiler_contract_builder') = 0 | ,
+     qa_common..array_contains(legacy, 'test_rxas_01_init') = 1 | ,
+     qa_common..array_contains(p_comp, 'test_rxas_01_init') = 0 then do
+    call qa_common..write_stderr 'FAIL optional compiler and parser panel membership'
+    return 1
+  end
   if p_cnt[0] <> 2 | p_cnt[1] \== 'rxvm_dispatch_coverage' | p_cnt[2] \== 'sanitizer_fixture_integrity' then do
     call qa_common..write_stderr 'FAIL rxvm-counts panel membership'
     return 1

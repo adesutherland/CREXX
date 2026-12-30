@@ -23,6 +23,16 @@ during a Unicode worker build, and the instrumented Forge owns native
 archive emission. Retain the donor identity for fixture validation.
 See [SAN-QA-034](../SANITIZER-WORKLIST.md#san-qa-034--component-preparation-crosses-the-asan-provider-boundary).
 
+The hosted workflow checks the component inventory before preparing VM
+inputs. Its paired Debug builds use native `-O1` with assertions and debug
+symbols so the ordinary VM can run the self-hosted toolchain efficiently.
+The optional C compiler tests, including the SAN-010 through SAN-012
+regressions, belong to builds with `CREXX_BUILD_LEGACY_RXC` enabled. The
+editor adapter tests require `ENABLE_PARSER_MODE`. Only an explicit `OFF`
+in the recorded build configuration removes the corresponding requirements.
+A missing test for an enabled component fails preparation. The mainline
+still checks the production compilers and bootstrap assembler.
+
 The native component panel requires the five mainframe I/O simulations on
 both hosts. The two handler modes, ordinary and batch streams, and console
 signals run against the maintained [host fixtures](../../platform/tests/Mainframe.cmake).

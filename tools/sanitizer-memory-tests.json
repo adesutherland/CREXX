@@ -298,7 +298,6 @@
         "rxpa_process_reentrant_manifest",
         "rxpa_signal_funcs_dynamic_opt",
         "rxpa_signal_funcs_static_opt",
-        "rxpa_staticlink_run_opt",
         "rxpa_string_funcs_dynamic_opt",
         "rxpa_string_funcs_static_opt",
         "rxplatform_rxbvm_opt",
@@ -331,29 +330,45 @@
         "treemap_test_opt"
       ]
     },
-    "compiler": {
-      "boundary": "Legacy native compiler compatibility ends at RXAS. Cover allocation failure, cleanup, public services, concurrent imports, successful and rejected inputs and all mapped sanitizer regressions.",
+    "legacy_rxc": {
+      "boundary": "Allocation, import, service and static-link checks for the optional C compiler and its CMS harness (CREXX_BUILD_LEGACY_RXC).",
       "tests": [
         "ast_allocation_failure",
         "classic_frontend_service",
         "compiler_contract_builder",
         "frame_control_ast",
-        "highlight_cache",
         "import_directory_errors",
         "import_discovery_snapshot",
-        "memory_classic_compiler_lifecycle",
-        "memory_compiler_lifecycle",
-        "memory_san008_import_bounds",
+        "platform_cms_text",
         "rxpa_allocation_failure",
-        "san003_inline_scoped_array_actual_compile",
-        "san004_task_pending_object_result_compile",
-        "san006_import_context_lifetime",
-        "san007_imported_inline_payload_lifetime",
-        "symbol_allocation_failure",
+        "rxpa_staticlink_run_opt",
+        "symbol_allocation_failure"
+      ]
+    },
+    "editor_parser": {
+      "boundary": "The optional native C compiler and assembler editor adapters (ENABLE_PARSER_MODE).",
+      "tests": [
+        "highlight_cache",
         "syntaxhighlight_empty",
         "syntaxhighlight_root_file",
         "syntaxhighlight_srcmap_generated",
-        "syntaxhighlight_syntax_error"
+        "syntaxhighlight_syntax_error",
+        "test_rxas_01_init",
+        "test_rxas_02_edits",
+        "test_rxas_03_token_types",
+        "test_rxas_04_errors"
+      ]
+    },
+    "compiler": {
+      "boundary": "Production compilation through RXAS, including import bounds and lifetime regressions.",
+      "tests": [
+        "memory_classic_compiler_lifecycle",
+        "memory_compiler_lifecycle",
+        "memory_san008_import_bounds",
+        "san003_inline_scoped_array_actual_compile",
+        "san004_task_pending_object_result_compile",
+        "san006_import_context_lifetime",
+        "san007_imported_inline_payload_lifetime"
       ]
     },
     "assembler": {
@@ -381,10 +396,6 @@
         "rxasjumptablebadtypemismatch",
         "rxasjumptablebadunknown",
         "rxasjumptablebadutf8",
-        "test_rxas_01_init",
-        "test_rxas_02_edits",
-        "test_rxas_03_token_types",
-        "test_rxas_04_errors",
         "test_rxas_05_boot_diagnostics"
       ]
     },
@@ -411,7 +422,6 @@
         "platform_cms31_selection",
         "platform_cms_directory",
         "platform_cms_selection",
-        "platform_cms_text",
         "platform_terminal_disconnect",
         "platform_terminal_restore",
         "record_allocation_failure",

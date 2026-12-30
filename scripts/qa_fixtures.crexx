@@ -475,6 +475,7 @@ configure_vm_tree: procedure = .int
   call arrayappend keys, 'CREXX_BUILD_TIMESTAMP'
   call arrayappend keys, 'CREXX_BUILD_CHANNEL'
   call arrayappend keys, 'CREXX_BUILD_RESEARCH_COMPILERS'
+  call arrayappend keys, 'CREXX_BUILD_LEGACY_RXC'
   call arrayappend keys, 'CREXX_FORGE_DEBUG_TOOLS'
   call arrayappend keys, 'CREXX_VM_HANDLER_PANEL'
   call arrayappend keys, 'CREXX_LEVEL_G_BUILD_JOBS'
