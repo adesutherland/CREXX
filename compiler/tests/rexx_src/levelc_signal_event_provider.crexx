@@ -2,7 +2,7 @@ options levelb
 namespace levelc_signal_event_provider expose raiseevent
 import rexxactivation
 import rexxclassicconditionevent
-
+import rexxvalue
 raiseevent: procedure = .void
   arg frame = .RexxActivationArguments
   kind = frame.argument(1).asInt()

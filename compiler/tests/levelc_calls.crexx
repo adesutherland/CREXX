@@ -167,7 +167,7 @@ run: procedure = .string expose root exit_case
   return changestr('0d0a'x, out || err, '0a'x)
 
 compile: procedure = .string expose root sourcedir bin rxc rxas mode exit_case assembly_text
-  arg stem = .string, input = '', search = 0, routine = 0, scenario = '', binary_only = 0, provider = ''
+  arg stem = .string, input = '', bindings = '', routine = 0, scenario = '', binary_only = 0
   cwd = root
   if input == '' then input = sourcedir || '/' || stem || '.rexx'
   args = .string[]
@@ -176,20 +176,24 @@ compile: procedure = .string expose root sourcedir bin rxc rxas mode exit_case a
     original = input
     input = cwd || '/' || qa_common..base_name(original)
     call require qa_common..copy_file_excl(original, input) = 0, input
-    args[1] = '-i'; args[2] = root
-  end
-  else if search = 1 then do
-    args[1] = '-s'; args[2] = sourcedir
   end
   assembly = cwd || '/' || stem || '.rxas'
   binary = cwd || '/' || stem || '.rxbin'
   call arrayappend args, '-i'
   call arrayappend args, bin
   if mode == 'noopt' then call arrayappend args, '-n'
-  if routine = 1 then call arrayappend args, '--levelc-routine'
-  if provider \== '' then do
-    call arrayappend args, '--import'
-    call arrayappend args, provider
+  if routine = 1 then do
+    call arrayappend args, '--routine'
+    call arrayappend args, 'fixture.' || stem
+  end
+  if bindings \== '' then do
+    call arrayappend args, '-i'
+    call arrayappend args, root
+    do i = 1 to words(bindings) by 2
+      call arrayappend args, '--provider'
+      call arrayappend args, word(bindings,i)
+      call arrayappend args, word(bindings,i+1)
+    end
   end
   call arrayappend args, '-o'
   call arrayappend args, assembly
@@ -202,7 +206,7 @@ compile: procedure = .string expose root sourcedir bin rxc rxas mode exit_case a
   end
   asm = .string[]; asm[1] = '-o'; asm[2] = binary; asm[3] = assembly
   call run rxas, asm, 0, '', cwd
-  if routine = 1 & exit_case = 0 then call require pos('.expose=', assembly_text) > 0 & pos('__rxcp_levelc_body()', assembly_text) > 0 & ,
+  if routine = 1 & exit_case = 0 then call require pos('.expose=fixture.' || stem, assembly_text) > 0 & pos('llprovider()', assembly_text) > 0 & ,
     pos('0a'x || 'main() .locals=', '0a'x || assembly_text) = 0, 'unexpected routine layout ' || stem
   return binary
 
@@ -213,8 +217,8 @@ link: procedure = .string expose bin rxlink root
   do i = 1 to binaries[0]
     call arrayappend args, binaries[i]
   end
-  do i = 1 to 3
-    call arrayappend args, bin || '/' || word('library classlib rxfnsc',i) || '.rxbin'
+  do i = 1 to 5
+    call arrayappend args, bin || '/' || word('library classlib rxfnsc llctarget rxunicode-core',i) || '.rxbin'
   end
   call run rxlink, args, 0, '', cwd
   return args[2]
@@ -224,6 +228,7 @@ execute: procedure = .string expose bin rxvm
   args = .string[]; args[1] = image
   if libraries = 1 then do
     args[2] = bin || '/library'; args[3] = bin || '/classlib'; args[4] = bin || '/rxfnsc'
+    args[5] = bin || '/llctarget'; args[6] = bin || '/rxunicode-core'
   end
   if argument \== '' then do
     call arrayappend args, '-a'
@@ -234,7 +239,7 @@ execute: procedure = .string expose bin rxvm
 exit_modes: procedure
   arg stem = .string, input = '', scenario = ''
   binaries = .string[]
-  binaries[1] = compile(stem, input, 0, 0, scenario)
+  binaries[1] = compile(stem, input, '', 0, scenario)
   linked = link(stem, binaries)
   i = .int; image = ''
   do i = 1 to 2
@@ -265,7 +270,7 @@ exit_modes: procedure
 delayed: procedure expose source mode
   arg scenario = .string
   stem = 'levelc_call_' || scenario || '_' || mode
-  binary = compile(stem, source, 0, 0, scenario)
+  binary = compile(stem, source, '', 0, scenario)
   if scenario == 'missing' then do
     failure = execute(binary, -1, '', '', 1)
     call require pos('RXC-LC-16.1: Label not found: ABSENT',failure) > 0 & ,
@@ -288,25 +293,28 @@ delayed: procedure expose source mode
   call require output == expand_lines(expected), scenario || ' ' || output
   return
 
-missing_external: procedure expose sourcedir assembly_text nl
+missing_external: procedure expose sourcedir assembly_text nl bin
   i = .int; stem = ''; output = ''
   binaries = .string[]
+  /* An unresolved call now reaches the Classic runtime resolver. Its
+   * diagnostic must appear only when execution reaches the call. */
+  binaries[2] = bin || '/llcdynamic.rxbin'
   do i = 1 to 2
     stem = 'levelc_call_missing_' || word('unreachable reached',i)
-    binaries[1] = compile(stem, '', 1)
-    call require pos('RXC-LC-43.1', assembly_text) > 0 & pos('missing_provider()', assembly_text) = 0, stem
+    binaries[1] = compile(stem)
+    call require pos(',llcdynamic.resolve(),', assembly_text) > 0 & pos('missing_provider()', assembly_text) = 0, stem
     if i = 1 then do
       output = execute(link(stem,binaries))
       call require output == 'unreached-safe' || nl, output
     end
     else do
       output = execute(link(stem,binaries), -1)
-      call require pos('RXC-LC-43.1: Could not find routine MISSING_PROVIDER',output) > 0 & ,
+      call require pos('RXC-LC-43.1: Routine not found: MISSING_PROVIDER',output) > 0 & ,
         pos('source: levelc_call_missing_reached.rexx:2:1: call missing_provider',output) > 0 & pos('after' || nl, output) = 0, output
     end
   end
-  binaries[2] = compile('levelc_call_alias_provider', sourcedir || '/levelc_call_alias_provider.crexx', 1)
-  binaries[1] = compile('levelc_call_alias_consumer', '', 1)
+  binaries[3] = compile('levelc_call_alias_provider', sourcedir || '/levelc_call_alias_provider.crexx')
+  binaries[1] = compile('levelc_call_alias_consumer', '', 'levelc_call_alias_provider levelc_call_alias.typedentry')
   call require pos('levelc_call_alias.typedentry()', assembly_text) > 0 & pos('levelc_call_alias_provider.typedentry()', assembly_text) = 0, 'alias'
   output = execute(link('alias', binaries))
   call require output == expand_lines('alias=ALIAS-RESULT\ndone\n'), output
@@ -329,16 +337,20 @@ bad_signature: procedure expose root rxc bin nl
 external_calls: procedure expose sourcedir nl
   providers = .string[]
   i = .int; j = .int; binary_only = .int
-  do i = 1 to 3
-    providers[i] = compile('levelc_call_external_' || word('leaf middle handler',i), '', 1, 1)
-  end
-  providers[4] = compile('levelc_call_external_bg', sourcedir || '/levelc_call_external_bg.crexx', 1)
+  leaf = 'levelc_call_external_leaf fixture.levelc_call_external_leaf'
+  middle = 'levelc_call_external_middle fixture.levelc_call_external_middle'
+  handler = 'levelc_call_external_handler fixture.levelc_call_external_handler'
+  typed = 'levelc_call_external_bg levelc_call_external_bg.typedentry'
+  providers[1] = compile('levelc_call_external_leaf', '', '', 1)
+  providers[2] = compile('levelc_call_external_middle', '', leaf, 1)
+  providers[3] = compile('levelc_call_external_handler', '', '', 1)
+  providers[4] = compile('levelc_call_external_bg', sourcedir || '/levelc_call_external_bg.crexx')
   expected = 'leaf-args=3|1|0|1\nleaf-data=410042|3|2|É🙂\nleaf-pool=LIT\nleaf-source=arg first, second, third\n' || ,
     'result=410042|410042\ncaller-pool=caller\nleaf-args=0|0|0|0\nleaf-data=|0|0|\nleaf-pool=LIT\nleaf-source=arg first, second, third\n' || ,
     "void=LIT|LIT\nlocal=LOCAL\nbg=BG-RESULT|BG-RESULT\ncaller-source=shared = 'caller'\n"
   consumer = ''; cwd = ''; stem = ''; output = ''; binaries = .string[]
   do binary_only = 0 to 1
-    consumer = compile('levelc_call_external_consumer', '', 1, 0, '', binary_only, 'levelc_call_external_bg')
+    consumer = compile('levelc_call_external_consumer', '', leaf middle typed, 0, '', binary_only)
     cwd = qa_common..dir_name(consumer)
     stem = 'external'
     if binary_only = 1 then stem = 'binary_only/external'
@@ -349,11 +361,13 @@ external_calls: procedure expose sourcedir nl
     output = execute(link(stem, binaries, cwd), 0, '', cwd)
     call require output == expand_lines(expected), output
   end
-  binaries[1] = compile('levelc_call_external_trap', '', 1, 0, 'external')
-  output = execute(link('trap', binaries))
+  trap = .string[]
+  trap[1] = compile('levelc_call_external_trap', '', handler, 0, 'external')
+  trap[2] = providers[3]
+  output = execute(link('trap', trap))
   call require output == expand_lines('trap=ERROR|CALL|DELAY|0|LIT\nafter=prior|prior|5\n'), output
   one = .string[]
-  one[1] = compile('levelc_call_signal_override', '', 1, 0, 'override')
+  one[1] = compile('levelc_call_signal_override', '', '', 0, 'override')
   output = execute(link('override', one))
   call require output == 'after-override' || nl, output
   call bad_signature 'badarg', '.void', 'frame = .string'
@@ -373,9 +387,10 @@ exercise: procedure expose source
     when kind == 'exit-handler' then call exit_modes 'levelc_exit_handler', source, 'exit'
     when kind == 'exit-external' then do
       binaries = .string[]
-      binaries[1] = compile('levelc_exit_provider', '', 1, 1)
-      binaries[2] = compile('levelc_exit_eof_provider', '', 1, 1)
-      binaries[3] = compile('levelc_exit_consumer', '', 1)
+      binaries[1] = compile('levelc_exit_provider', '', '', 1)
+      binaries[2] = compile('levelc_exit_eof_provider', '', '', 1)
+      binaries[3] = compile('levelc_exit_consumer', '', ,
+        'levelc_exit_provider fixture.levelc_exit_provider levelc_exit_eof_provider fixture.levelc_exit_eof_provider')
       call execute link('levelc_exit', binaries), 0, 'value=雪|00|2|77\nevaluated-once\nonce=once|77\nempty=VAR|0|77\nbare=LIT|77\nprovider-end\nprovider-resumed\neof=LIT|77\n'
     end
     when kind == 'delayed' then call delayed scenario

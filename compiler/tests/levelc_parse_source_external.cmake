@@ -20,22 +20,20 @@ file(COPY "${SOURCE_DIR}/levelc_parse_source_provider.rexx"
 file(COPY_FILE "${SOURCE_DIR}/levelc_parse_source_consumer.rexx"
                "${source_path}/consumer source file.rexx")
 
-foreach(name IN ITEMS levelc_parse_source_provider levelc_parse_source_consumer)
+set(provider levelc_parse_source_provider)
+foreach(name IN ITEMS ${provider} levelc_parse_source_consumer)
     if(name STREQUAL "levelc_parse_source_consumer")
         set(source "${source_path}/consumer source file.rexx")
+        set(binding -i "${work}" --provider "${provider}" "fixture.${provider}")
     else()
         set(source "${source_path}/${name}.rexx")
+        set(binding --routine "fixture.${provider}")
     endif()
     set(assembly "${work}/${name}.rxas")
     set(binary "${work}/${name}.rxbin")
-    if(name STREQUAL "levelc_parse_source_provider")
-        set(provider_flag --levelc-routine)
-    else()
-        set(provider_flag)
-    endif()
     execute_process(
-            COMMAND "${RXC}" ${rxc_flags} -s "${source_path}" -i "${BINDIR}"
-                    ${provider_flag} -o "${assembly}" "${source}"
+            COMMAND "${RXC}" ${rxc_flags} --no-exe-import -i "${BINDIR}"
+                    ${binding} -o "${assembly}" "${source}"
             WORKING_DIRECTORY "${work}"
             OUTPUT_VARIABLE output ERROR_VARIABLE error RESULT_VARIABLE result)
     if(NOT result EQUAL 0)
@@ -56,7 +54,7 @@ execute_process(
                 "${work}/levelc_parse_source_provider.rxbin"
                 "${work}/levelc_parse_source_consumer.rxbin"
                 "${BINDIR}/library.rxbin" "${BINDIR}/classlib.rxbin"
-                "${BINDIR}/rxfnsc.rxbin"
+                "${BINDIR}/rxfnsc.rxbin" "${BINDIR}/llctarget.rxbin" "${BINDIR}/rxunicode-core.rxbin"
         WORKING_DIRECTORY "${work}"
         OUTPUT_VARIABLE output ERROR_VARIABLE error RESULT_VARIABLE result)
 if(NOT result EQUAL 0)

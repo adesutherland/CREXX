@@ -1,19 +1,7 @@
 #include <stdio.h>
 
-#include "rxvml.h"
+#include "levelc_host_runtime.h"
 
-#ifndef CREXX_TEST_BINDIR
-#define CREXX_TEST_BINDIR "."
-#endif
-#ifndef CREXX_TEST_LIBRARY_PATH
-#define CREXX_TEST_LIBRARY_PATH "library.rxbin"
-#endif
-#ifndef CREXX_TEST_CLASSLIB_PATH
-#define CREXX_TEST_CLASSLIB_PATH "classlib.rxbin"
-#endif
-#ifndef CREXX_TEST_RXFNSC_PATH
-#define CREXX_TEST_RXFNSC_PATH "rxfnsc.rxbin"
-#endif
 #ifndef CREXX_TEST_COMPLETION_MODULE
 #define CREXX_TEST_COMPLETION_MODULE "levelc_return_status7.rxbin"
 #endif
@@ -27,9 +15,7 @@ int main(void) {
     int program_rc = -1;
     int failed = 1;
     if (!ctx) return 1;
-    if (rxvml_load_module_file(ctx, CREXX_TEST_LIBRARY_PATH) <= 0 ||
-        rxvml_load_module_file(ctx, CREXX_TEST_CLASSLIB_PATH) <= 0 ||
-        rxvml_load_module_file(ctx, CREXX_TEST_RXFNSC_PATH) <= 0 ||
+    if (!load_levelc_runtime(ctx) ||
         rxvml_load_module_file(ctx, CREXX_TEST_COMPLETION_MODULE) <= 0) {
         rxvml_last_error(ctx, &error);
         fprintf(stderr, "%s host module load failed: %s\n",

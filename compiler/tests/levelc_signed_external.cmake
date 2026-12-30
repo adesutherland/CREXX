@@ -32,27 +32,26 @@ function(run_checked label)
     endif()
 endfunction()
 
+if(BG_PROVIDER)
+    set(export "${PROVIDER}.${BG_PROVIDER}")
+else()
+    set(export "fixture.${PROVIDER}")
+endif()
 foreach(stem "${PROVIDER}" "${CONSUMER}")
     if(stem STREQUAL "${PROVIDER}")
         if(BG_PROVIDER)
-            set(provider_flag)
+            set(binding)
             set(source_suffix .crexx)
         else()
-            set(provider_flag --levelc-routine)
+            set(binding --routine "${export}")
             set(source_suffix .rexx)
         endif()
-        set(import_flag)
     else()
-        set(provider_flag)
+        set(binding -i "${workdir}" --provider "${PROVIDER}" "${export}")
         set(source_suffix .rexx)
-        if(BG_PROVIDER)
-            set(import_flag --import "${PROVIDER}")
-        else()
-            set(import_flag)
-        endif()
     endif()
-    run_checked("compile ${stem}" "${RXC}" ${flags} ${provider_flag} ${import_flag}
-            -s "${SOURCE_DIR}" -i "${BINDIR}" -o "${stem}"
+    run_checked("compile ${stem}" "${RXC}" ${flags} ${binding}
+            -i "${BINDIR}" -o "${stem}"
             "${SOURCE_DIR}/${stem}${source_suffix}")
     run_checked("assemble ${stem}" "${RXAS}" -o "${stem}.rxbin" "${stem}")
 endforeach()
@@ -60,7 +59,7 @@ endforeach()
 run_checked("link ${NAME}" "${RXLINK}" -o "${NAME}_image.rxbin"
         "${CONSUMER}.rxbin" "${PROVIDER}.rxbin"
         "${BINDIR}/library.rxbin" "${BINDIR}/classlib.rxbin"
-        "${BINDIR}/rxfnsc.rxbin")
+        "${BINDIR}/rxfnsc.rxbin" "${BINDIR}/llctarget.rxbin" "${BINDIR}/rxunicode-core.rxbin")
 execute_process(COMMAND "${RXVM}" "${NAME}_image.rxbin"
         WORKING_DIRECTORY "${workdir}"
         OUTPUT_VARIABLE output ERROR_VARIABLE error RESULT_VARIABLE result)

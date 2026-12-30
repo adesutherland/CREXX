@@ -158,6 +158,14 @@ if(CHECK_EXAMPLES)
     configure_file("${sources}/lib/rxfnsb/tests_functional/ts_reverse.crexx"
         "program-source/reverse.crexx" COPYONLY)
     foreach(mode IN ITEMS optimize nooptimize)
+        # #763 requires both halves of a Classic external call. Exercise
+        # the shipped compiler, provider metadata, linker and VM together.
+        add_test(NAME classic-provider-${mode} COMMAND "${CMAKE_COMMAND}"
+            "-DRXC=${bin}/rxc${exe}" "-DRXAS=${bin}/rxas${exe}"
+            "-DRXLINK=${bin}/rxlink${exe}" "-DRXVM=${PROGRAM_VM}${exe}"
+            "-DBINDIR=${bin}" "-DSOURCE_DIR=${sources}/compiler/tests/rexx_src"
+            "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}" "-DNOOPT=$<STREQUAL:${mode},nooptimize>"
+            -P "${sources}/compiler/tests/levelc_parse_source_external.cmake")
         add_test(NAME program-build-${mode} COMMAND "${bin}/crexx${exe}"
             --program "program-${mode}" --${mode} --rebuild
             "program-source/reverse.crexx" -l "${bin}/library.rxbin")

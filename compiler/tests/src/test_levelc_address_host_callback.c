@@ -1,21 +1,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "rxvml.h"
+#include "levelc_host_runtime.h"
 
-#ifndef CREXX_TEST_BINDIR
-#define CREXX_TEST_BINDIR "."
-#endif
-
-#ifndef CREXX_TEST_LIBRARY_PATH
-#define CREXX_TEST_LIBRARY_PATH "library"
-#endif
-#ifndef CREXX_TEST_CLASSLIB_PATH
-#define CREXX_TEST_CLASSLIB_PATH "classlib"
-#endif
-#ifndef CREXX_TEST_RXFNSC_PATH
-#define CREXX_TEST_RXFNSC_PATH "rxfnsc"
-#endif
 #ifndef CREXX_TEST_ADDRESS_MODULE
 #define CREXX_TEST_ADDRESS_MODULE "levelc_address_host_callback.rxbin"
 #endif
@@ -123,9 +110,7 @@ int main(void) {
     int failed = 0;
     if (!ctx) return 1;
 
-    if (rxvml_load_module_file(ctx, CREXX_TEST_LIBRARY_PATH) <= 0 ||
-        rxvml_load_module_file(ctx, CREXX_TEST_CLASSLIB_PATH) <= 0 ||
-        rxvml_load_module_file(ctx, CREXX_TEST_RXFNSC_PATH) <= 0 ||
+    if (!load_levelc_runtime(ctx) ||
         rxvml_load_module_file(ctx, CREXX_TEST_ADDRESS_MODULE) <= 0) {
         rxvml_last_error(ctx, &error);
         fprintf(stderr, "ADDRESS fixture load failed: %s\n",

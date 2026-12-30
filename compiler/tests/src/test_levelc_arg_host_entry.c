@@ -1,21 +1,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "rxvml.h"
+#include "levelc_host_runtime.h"
 
-#ifndef CREXX_TEST_BINDIR
-#define CREXX_TEST_BINDIR "."
-#endif
-
-#ifndef CREXX_TEST_LIBRARY_PATH
-#define CREXX_TEST_LIBRARY_PATH "library"
-#endif
-#ifndef CREXX_TEST_CLASSLIB_PATH
-#define CREXX_TEST_CLASSLIB_PATH "classlib"
-#endif
-#ifndef CREXX_TEST_RXFNSC_PATH
-#define CREXX_TEST_RXFNSC_PATH "rxfnsc"
-#endif
 #ifndef CREXX_TEST_ARG_MODULE
 #define CREXX_TEST_ARG_MODULE "levelc_arg_host_entry.rxbin"
 #endif
@@ -85,9 +72,7 @@ int main(void) {
         fprintf(stderr, "could not create ARG host context\n");
         return 1;
     }
-    if (rxvml_load_module_file(ctx, CREXX_TEST_LIBRARY_PATH) <= 0 ||
-        rxvml_load_module_file(ctx, CREXX_TEST_CLASSLIB_PATH) <= 0 ||
-        rxvml_load_module_file(ctx, CREXX_TEST_RXFNSC_PATH) <= 0 ||
+    if (!load_levelc_runtime(ctx) ||
         rxvml_load_module_file(ctx, CREXX_TEST_ARG_MODULE) <= 0) {
         const char *error = NULL;
         rxvml_last_error(ctx, &error);

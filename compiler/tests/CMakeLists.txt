@@ -6674,6 +6674,7 @@ add_levelc_runtime_slice_test(levelc_return_whole
 add_levelc_runtime_slice_test(levelc_return_whole_noopt
         rexx_src/levelc_return_whole.rexx
         "keyword=8\nshared=雪2;root=雪2\nprivate=inside;secret=SECRET\nbare=RESULT\nempty=VAR;len=0\ncounted=1;count=1\nfunction=E900;chars=2\nloop=1\n" -n)
+set(_classic_provider_targets rxc rxas rxlink rxvm library classlib rxfnsc llctarget rxunicode_core fs cstream)
 foreach(_exit_mode IN ITEMS opt noopt)
     foreach(_exit_case IN ITEMS whole external handler)
         if(_exit_case STREQUAL "whole")
@@ -6696,7 +6697,7 @@ foreach(_exit_mode IN ITEMS opt noopt)
                     --mode ${_exit_mode})
         set_tests_properties(levelc_exit_${_exit_case}_${_exit_mode} PROPERTIES
                 LABELS "compiler;levelc"
-                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+                CREXX_PREP_TARGETS "${_classic_provider_targets}"
                 RUN_SERIAL TRUE)
     endforeach()
 endforeach()
@@ -6753,7 +6754,7 @@ foreach(_mode IN ITEMS opt noopt)
                 --mode ${_mode})
     set_tests_properties(levelc_call_external_${_mode} PROPERTIES
             LABELS "compiler;levelc"
-            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+            CREXX_PREP_TARGETS "${_classic_provider_targets}"
             RUN_SERIAL TRUE)
 endforeach()
 foreach(_mode IN ITEMS opt noopt)
@@ -6768,7 +6769,7 @@ foreach(_mode IN ITEMS opt noopt)
                 --mode ${_mode})
     set_tests_properties(levelc_call_missing_external_${_mode} PROPERTIES
             LABELS "compiler;levelc"
-            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+            CREXX_PREP_TARGETS "${_classic_provider_targets};llcdynamic"
             RUN_SERIAL TRUE)
 endforeach()
 foreach(_mode IN ITEMS opt noopt)
@@ -7032,7 +7033,7 @@ foreach(_parse_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_parse_source_external.cmake)
     set_tests_properties(levelc_parse_source_external_${_parse_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE
-            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "${_classic_provider_targets}")
 endforeach()
 foreach(_address_mode IN ITEMS opt noopt)
     if(_address_mode STREQUAL "noopt")
@@ -7073,7 +7074,7 @@ foreach(_address_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
     set_tests_properties(levelc_address_external_${_address_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE
-            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "${_classic_provider_targets}")
     if(UNIX)
         add_test(NAME levelc_address_input_exact_${_address_mode}
                 COMMAND ${CMAKE_COMMAND}
@@ -7441,12 +7442,12 @@ foreach(_signal_mode IN ITEMS opt noopt)
             -DNAME=levelc_signal_event_matrix
             -DPROVIDER=levelc_signal_event_provider
             -DCONSUMER=levelc_signal_event_matrix
-            -DBG_PROVIDER=1
+            -DBG_PROVIDER=raiseevent
             -DNOOPT=$<STREQUAL:${_signal_mode},noopt>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
     set_tests_properties(levelc_signal_event_matrix_${_signal_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE
-            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "${_classic_provider_targets}")
 endforeach()
 add_levelc_runtime_slice_test(levelc_slice4_procedure_missing_arg
         rexx_src/levelc_slice4_procedure_missing_arg.rexx "2|\n")
@@ -8716,8 +8717,8 @@ crexx_add_import_root(compiler_host_c_imports
         DIRECTORY "${_compiler_host_c_import_root}"
         OUTPUT_VARIABLE _compiler_host_c_import_files
         FILES "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
-                "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin"
-        DEPENDS rxfnsc classlib rxunicode_core)
+                "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin" "${CMAKE_BINARY_DIR}/bin/llctarget.rxbin"
+        DEPENDS rxfnsc classlib rxunicode_core llctarget)
 
 # Bridge Connectivity Test
 crexx_add_tool_command(
@@ -8917,11 +8918,8 @@ add_executable(test_levelc_say_host_output src/test_levelc_say_host_output.c)
 target_link_libraries(test_levelc_say_host_output PRIVATE rxvml rxpashim)
 target_include_directories(test_levelc_say_host_output PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 target_compile_definitions(test_levelc_say_host_output PRIVATE
-        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
-        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib"
-        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc"
         CREXX_TEST_SAY_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_say_host_output.rxbin")
-add_dependencies(test_levelc_say_host_output levelc_say_host_output_bin library rxfnsc)
+add_dependencies(test_levelc_say_host_output levelc_say_host_output_bin)
 
 crexx_add_tool_command(
         OUTPUT levelc_address_host_callback.rxbin
@@ -8936,11 +8934,8 @@ add_executable(test_levelc_address_host_callback src/test_levelc_address_host_ca
 target_link_libraries(test_levelc_address_host_callback PRIVATE rxvml rxpashim)
 target_include_directories(test_levelc_address_host_callback PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 target_compile_definitions(test_levelc_address_host_callback PRIVATE
-        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
-        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib"
-        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc"
         CREXX_TEST_ADDRESS_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_address_host_callback.rxbin")
-add_dependencies(test_levelc_address_host_callback levelc_address_host_callback_bin library rxfnsc)
+add_dependencies(test_levelc_address_host_callback levelc_address_host_callback_bin)
 
 crexx_add_tool_command(
         OUTPUT levelc_arg_host_entry.rxbin
@@ -8955,15 +8950,16 @@ add_executable(test_levelc_arg_host_entry src/test_levelc_arg_host_entry.c)
 target_link_libraries(test_levelc_arg_host_entry PRIVATE rxvml rxpashim)
 target_include_directories(test_levelc_arg_host_entry PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 target_compile_definitions(test_levelc_arg_host_entry PRIVATE
-        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
-        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib"
-        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc"
         CREXX_TEST_ARG_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_arg_host_entry.rxbin")
-add_dependencies(test_levelc_arg_host_entry levelc_arg_host_entry_bin library rxfnsc)
+add_dependencies(test_levelc_arg_host_entry levelc_arg_host_entry_bin)
 
+# The last part of the export is the unqualified name used by Classic CALL.
+set(_classic_call_export fixture.levelc_call_host_provider)
 crexx_add_tool_command(
         OUTPUT levelc_call_host_provider.rxbin
-        COMMAND $<TARGET_FILE:rxc> --no-exe-import --levelc-routine -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_call_host_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_provider.rexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import --routine "${_classic_call_export}"
+                -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}"
+                -o levelc_call_host_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_provider.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_call_host_provider
         DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
                 compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_provider.rexx
@@ -8976,7 +8972,10 @@ crexx_add_import_root(compiler_host_classic_call_imports
         FILES "${CMAKE_CURRENT_BINARY_DIR}/levelc_call_host_provider.rxbin")
 crexx_add_tool_command(
         OUTPUT levelc_call_host_entry.rxbin
-        COMMAND $<TARGET_FILE:rxc> --no-exe-import -s ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -i "${_compiler_host_classic_call_import_root}" -o levelc_call_host_entry ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_entry.rexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import --provider levelc_call_host_provider "${_classic_call_export}"
+                -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}"
+                -i "${_compiler_host_classic_call_import_root}"
+                -o levelc_call_host_entry ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_entry.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_call_host_entry
         DEPENDS rxc rxas compiler_host_classic_call_imports ${_compiler_host_classic_call_import_files}
                 compiler_host_imports ${_compiler_host_import_files}
@@ -8988,19 +8987,9 @@ add_executable(test_levelc_call_host_entry src/test_levelc_call_host_entry.c)
 target_link_libraries(test_levelc_call_host_entry PRIVATE rxvml rxpashim)
 target_include_directories(test_levelc_call_host_entry PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 target_compile_definitions(test_levelc_call_host_entry PRIVATE
-        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
-        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib"
-        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc"
         CREXX_TEST_CALL_PROVIDER="${CMAKE_CURRENT_BINARY_DIR}/levelc_call_host_provider.rxbin"
         CREXX_TEST_CALL_ENTRY="${CMAKE_CURRENT_BINARY_DIR}/levelc_call_host_entry.rxbin")
-add_dependencies(test_levelc_call_host_entry levelc_call_host_entry_bin library rxfnsc)
-# Classic now owns a private native stream provider. Embedded clients select
-# the installed runtime/provider directory through the existing VM option.
-foreach(_classic_host IN ITEMS test_levelc_say_host_output test_levelc_address_host_callback
-        test_levelc_arg_host_entry test_levelc_call_host_entry)
-    target_compile_definitions(${_classic_host} PRIVATE CREXX_TEST_BINDIR="${CMAKE_BINARY_DIR}/bin")
-    add_dependencies(${_classic_host} classlib rxfnsg cstream)
-endforeach()
+add_dependencies(test_levelc_call_host_entry levelc_call_host_entry_bin)
 
 crexx_add_tool_command(
         OUTPUT levelc_return_status7.rxbin
@@ -9015,12 +9004,8 @@ add_executable(test_levelc_return_host_entry src/test_levelc_completion_host_ent
 target_link_libraries(test_levelc_return_host_entry PRIVATE rxvml rxpashim)
 target_include_directories(test_levelc_return_host_entry PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 target_compile_definitions(test_levelc_return_host_entry PRIVATE
-        CREXX_TEST_BINDIR="${CMAKE_BINARY_DIR}/bin"
-        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library.rxbin"
-        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
-        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
         CREXX_TEST_COMPLETION_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_return_status7.rxbin")
-add_dependencies(test_levelc_return_host_entry levelc_return_status7_bin library rxfnsc)
+add_dependencies(test_levelc_return_host_entry levelc_return_status7_bin)
 
 crexx_add_tool_command(
         OUTPUT levelc_exit_status7.rxbin
@@ -9035,13 +9020,17 @@ add_executable(test_levelc_exit_host_entry src/test_levelc_completion_host_entry
 target_link_libraries(test_levelc_exit_host_entry PRIVATE rxvml rxpashim)
 target_include_directories(test_levelc_exit_host_entry PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 target_compile_definitions(test_levelc_exit_host_entry PRIVATE
-        CREXX_TEST_BINDIR="${CMAKE_BINARY_DIR}/bin"
-        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library.rxbin"
-        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
-        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
         CREXX_TEST_COMPLETION_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_exit_status7.rxbin"
         CREXX_TEST_INSTRUCTION="EXIT")
-add_dependencies(test_levelc_exit_host_entry levelc_exit_status7_bin library rxfnsc)
+add_dependencies(test_levelc_exit_host_entry levelc_exit_status7_bin)
+
+# Embedded hosts share the same Classic modules and native providers.
+foreach(_classic_host IN ITEMS test_levelc_say_host_output test_levelc_address_host_callback
+        test_levelc_arg_host_entry test_levelc_call_host_entry
+        test_levelc_return_host_entry test_levelc_exit_host_entry)
+    target_compile_definitions(${_classic_host} PRIVATE CREXX_TEST_BINDIR="${CMAKE_BINARY_DIR}/bin")
+    add_dependencies(${_classic_host} library classlib rxfnsc llctarget rxunicode_core fs cstream)
+endforeach()
 
 crexx_add_tool_command(
         OUTPUT dynamic_load_provider.rxbin
@@ -9366,7 +9355,7 @@ foreach(_numeric_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
     set_tests_properties(levelc_numeric_external_${_numeric_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE
-            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "${_classic_provider_targets}")
 endforeach()
 add_levelc_runtime_syntax_signal_test(levelc_numeric_digits_huge
         rexx_src/levelc_numeric_digits_huge.rexx "33.2" "before\n"
@@ -10115,7 +10104,7 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
             FIXTURES_SETUP source-data-${_source_level} RUN_SERIAL ${_contract_nested_serial}
             PROCESSORS ${_contract_nested_processors}
             LABELS "compiler;source;level${_source_level};comprehensive"
-            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "${_classic_provider_targets}")
     endforeach()
 endif()
 
@@ -10256,7 +10245,7 @@ crexx_add_driver_test(classic_unicode_contract_opt classic_unicode_contract --bi
 set_tests_properties(classic_unicode_contract_opt PROPERTIES
     LABELS "compiler;levelc;unicode;streams;comprehensive"
     RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_contract_nested_processors}
-    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc;rxfnsg;cstream")
+    CREXX_PREP_TARGETS "${_classic_provider_targets};rxfnsg")
 
 add_executable(test_classic_stream_lifecycle src/test_classic_stream_lifecycle.c)
 target_link_libraries(test_classic_stream_lifecycle PRIVATE rxvml rxpashim)

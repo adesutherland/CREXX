@@ -238,7 +238,7 @@ source_file: procedure = .string expose sources
   return path
 
 compile: procedure expose bin base
-  arg choice = .string, stem = .string, output = .string, file = .string, flags = ''
+  arg choice = .string, stem = .string, output = .string, file = .string, flags = '', binding = ''
   dir = base || '/' || choice || '/' || stem
   call require qa_common..mkdir_p(dir) = 0, dir
   prefix = dir || '/' || output
@@ -247,6 +247,13 @@ compile: procedure expose bin base
   i = .int
   do i = 1 to words(flags)
     call arrayappend args, word(flags, i)
+  end
+  if binding \== '' then do
+    call arrayappend args, '-i'
+    call arrayappend args, dir
+    call arrayappend args, '--provider'
+    call arrayappend args, binding
+    call arrayappend args, 'fixture.' || binding
   end
   call arrayappend args, '-i'
   call arrayappend args, bin
@@ -263,7 +270,11 @@ execute: procedure = .string expose base mode bin linked dirty
   arg stem = .string, classic = .int, provider = .string, status = .int, strict = .int
   dir = base || '/' || mode || '/' || stem
   libs = .string[]; libs[1] = bin || '/library.rxbin'; libs[2] = bin || '/classlib.rxbin'
-  if classic = 1 then call arrayappend libs, bin || '/rxfnsc.rxbin'
+  if classic = 1 then do
+    call arrayappend libs, bin || '/rxfnsc.rxbin'
+    call arrayappend libs, bin || '/llctarget.rxbin'
+    call arrayappend libs, bin || '/rxunicode-core.rxbin'
+  end
   if provider \== '' then call arrayappend libs, dir || '/' || provider || '.rxbin'
   args = .string[]; args[1] = dir || '/program.rxbin'
   i = .int
@@ -317,9 +328,14 @@ check_case: procedure expose stage prepare fresh mode
     modes = 'opt noopt'
     if fresh = 1 then modes = mode
     i = .int
+    binding = ''
+    if classic = 1 & aux \== '' then do
+      binding = provider
+      flags = '--routine fixture.' || binding
+    end
     do i = 1 to words(modes)
-      call compile word(modes, i), stem, 'program', file
       if aux \== '' then call compile word(modes, i), stem, provider, aux, flags
+      call compile word(modes, i), stem, 'program', file, '', binding
     end
   end
   if prepare = 1 then return
@@ -330,13 +346,13 @@ check_case: procedure expose stage prepare fresh mode
   return
 
 check_invalid: procedure expose stage bin
-  arg stem = .string, text = .string, diagnostic = .string, alternative = '', name = 'program.rexx'
+  arg stem = .string, text = .string, diagnostic = .string, alternative = '', name = 'program.rexx', status = 2
   call require component(name), 'expected one filename'
-  signature = name || '|' || rxhash..sha256hex(text as .binary) || '|' || diagnostic || '|' || alternative
+  signature = name || '|' || rxhash..sha256hex(text as .binary) || '|' || diagnostic || '|' || alternative || '|' || status
   call remember stem, signature, '', 'invalid'
   if stage == '' then return
   args = .string[]; args[1] = '--diagnostics'; args[2] = 'raw'; args[3] = '-i'; args[4] = bin
   args[5] = '-o'; args[6] = stage || '/' || stem || '_invalid'; args[7] = source_file(stem, name, text)
-  output = run_tool(tool('rxc'), args, stage, 2, 0)
+  output = run_tool(tool('rxc'), args, stage, status, 0)
   call require pos(diagnostic, output) > 0 | (alternative \== '' & pos(alternative, output) > 0), stem || ' ' || output
   return

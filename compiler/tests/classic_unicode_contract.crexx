@@ -65,8 +65,14 @@ execute: procedure = .binary expose bin work noopt linked vm
   call write_file script, source
   args = .string[]
   if noopt = 1 then args[1] = '-n'
-  call arrayappend args, '-s'
-  call arrayappend args, work
+  if extra \== '' then do
+    routine = qa_common..stem_name(extra)
+    call arrayappend args, '-i'
+    call arrayappend args, work
+    call arrayappend args, '--provider'
+    call arrayappend args, routine
+    call arrayappend args, 'fixture.' || routine
+  end
   call arrayappend args, '-i'
   call arrayappend args, bin
   call arrayappend args, '-o'
@@ -83,8 +89,8 @@ execute: procedure = .binary expose bin work noopt linked vm
   end
   call arrayappend run, assemble[2]
   i = .int
-  do i = 1 to 4
-    call arrayappend run, bin || '/' || word('library classlib rxfnsc rxfnsg',i) || '.rxbin'
+  do i = 1 to 5
+    call arrayappend run, bin || '/' || word('library classlib rxfnsc rxfnsg llctarget',i) || '.rxbin'
   end
   if extra \== '' then call arrayappend run, extra
   if linked = 1 then do
@@ -126,7 +132,8 @@ symbols: procedure expose src work noopt bin hex
   call write_file provider || '.rexx', expand_lines("options levelc\nɐ='provider'\nsay value('ɐ') symbol('ɐ') length('🙂')\nreturn\n")
   args = .string[]
   if noopt = 1 then args[1] = '-n'
-  call arrayappend args, '--levelc-routine'
+  call arrayappend args, '--routine'
+  call arrayappend args, 'fixture.变量'
   call arrayappend args, '-i'
   call arrayappend args, bin
   call arrayappend args, '-o'
