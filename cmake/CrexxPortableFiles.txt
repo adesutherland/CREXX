@@ -32,6 +32,11 @@ debugger/rxdb_linked.rxbin
 preprocessor/linked/rxpp/rxpp_linked.rxbin
 tools/rxbuild/rxbuild/rxbuild-linked.rxbin
 tools/rxbuild/rxgraphbuild/graph_reader-linked.rxbin
+qa-drivers/qa_common/qa_common.rxbin
+qa-drivers/jit_aot_fixtures/jit_aot_fixtures.rxbin
+qa-drivers/test_rxvm_dispatch_coverage/test_rxvm_dispatch_coverage.rxbin
+qa-drivers/test_rxvm_copy_cow_and_bytecopy/test_rxvm_copy_cow_and_bytecopy.rxbin
+qa-drivers/test_rxlean_graceful_caps/test_rxlean_graceful_caps.rxbin
 qa-fixture-validator/qa_common.rxbin
 qa-fixture-validator/qa_plan.rxbin
 qa-fixture-validator/qa_fixtures.rxbin

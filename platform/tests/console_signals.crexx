@@ -125,7 +125,7 @@ exercise: procedure expose vm codec nl last_error
   call invoke vm,args,15,'NOTREADY'
   return
 
-main: procedure = .int expose assembler_tool vm codec work log count nl
+main: procedure = .int expose assembler_tool vm codec work log count nl last_error
   arg argv = .string[]
   assembler_tool = ''; vm = ''; codec = ''; parent = ''; i = .int
   do i = 1 to argv[0] by 2
@@ -142,7 +142,7 @@ main: procedure = .int expose assembler_tool vm codec work log count nl
   if qa_common..mkdir_p(parent) <> 0 then return 1
   work = parent || '/console-' || random(10000,99999)
   if rxfs..mkdir(work) <> 0 then return 1
-  count = 0; nl = '0a'x; log = .binary; result = 1
+  count = 0; nl = '0a'x; log = .binary; last_error = .binary; result = 1
   do
     call exercise
     call require count = 27,'wrong command count'

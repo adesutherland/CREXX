@@ -1570,7 +1570,7 @@ verify_single_daily_panel: procedure = .int
   is_cnt = (panel_name == 'rxvm-counts')
   want_prof = 'OFF'; if is_cnt = 1 then want_prof = 'ON'
   want_llvm = exp_llvm; if is_cnt = 1 then want_llvm = ''
-  want_prep = 'external-ordinary-fixtures'; if is_cnt = 1 then want_prep = 'external-bootstrap'
+  want_prep = 'external-ordinary-fixtures'
   if rdoc.get('identity.configuration.CREXX_VM_PROFILING') \== want_prof | ,
      rdoc.get('identity.configuration.CREXX_QA_LLVM_VERSION') \== want_llvm | ,
      (panel_name \== 'components' & rdoc.get('identity.configuration.CREXX_QA_HOST_SHA256') \== exp_host) | ,

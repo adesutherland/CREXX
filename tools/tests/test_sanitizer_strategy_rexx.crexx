@@ -62,7 +62,7 @@ make_panel_json: procedure = .string
   llvm_s = '18'
   if is_cnt = 1 then llvm_s = ''
   prep_s = 'external-ordinary-fixtures'
-  if is_cnt = 1 then prep_s = 'external-bootstrap'
+  if override_kind == 'no_fixtures' then prep_s = 'external-bootstrap'
   objs_n = 10
   if override_kind == 'objs0' then objs_n = 0
   prods_j = '[]'
@@ -192,6 +192,11 @@ main: procedure = .int
   end
 
   /* 3. Mixed hosts, stale providers, missing cases, and hidden rebuilds must fail */
+  bare_cnt = .rxjson..jsondocument(make_panel_json('rxvm-counts', p_cnt, 'no_fixtures'))
+  if sanitizer_policy..combined_vm(pdoc, mem_t, bare_cnt, rt_doc, rec_j, err) = 0 then do
+    call qa_common..write_stderr 'FAIL dispatch panel without ordinary fixtures'
+    return 1
+  end
   bads = .string[]
   bads[1] = 'pop'; bads[2] = 'dec_exec'; bads[3] = 'incomplete'; bads[4] = 'host'
   bads[5] = 'deps'; bads[6] = 'src'; bads[7] = 'prov'; bads[8] = 'prof_on'

@@ -138,6 +138,7 @@ write_donor_fixture_set: procedure = .int
   src_sha = source_digest_for_src(qa_common..join_path(repo_phys, 'src.crexx'))
 
   donor_cfg = '{' || nl || ,
+    '  "CREXX_VM_PROFILING": "OFF", "CREXX_QA_LLVM_VERSION": "23", "LLVM_DIR": "llvm",' || nl || ,
     '  "CMAKE_HOME_DIRECTORY": ' || jsonquote(repo_phys) || ',' || nl || ,
     '  "CMAKE_BINARY_DIR": ' || jsonquote(donor_phys) || ',' || nl || ,
     '  "CMAKE_BUILD_TYPE": "Debug",' || nl || ,
@@ -149,6 +150,7 @@ write_donor_fixture_set: procedure = .int
   if qa_common..write_text_file(qa_common..join_path(donor_phys, 'qa-fixture-config.json'), donor_cfg) <> 0 then return 1
 
   build_cfg = '{' || nl || ,
+    '  "CREXX_VM_PROFILING": "OFF", "CREXX_QA_LLVM_VERSION": "23", "LLVM_DIR": "llvm",' || nl || ,
     '  "CMAKE_HOME_DIRECTORY": ' || jsonquote(repo_phys) || ',' || nl || ,
     '  "CMAKE_BINARY_DIR": ' || jsonquote(build_phys) || ',' || nl || ,
     '  "CMAKE_BUILD_TYPE": "Debug",' || nl || ,
@@ -164,6 +166,7 @@ write_donor_fixture_set: procedure = .int
     '  "identity": {' || nl || ,
     '    "source": ' || jsonquote(src_sha) || ',' || nl || ,
     '    "configuration": {' || nl || ,
+    '      "CREXX_VM_PROFILING": "OFF", "CREXX_QA_LLVM_VERSION": "23", "LLVM_DIR": "llvm",' || nl || ,
     '      "CMAKE_HOME_DIRECTORY": ' || jsonquote(repo_phys) || ',' || nl || ,
     '      "CMAKE_BINARY_DIR": "<BUILD>",' || nl || ,
     '      "CMAKE_BUILD_TYPE": "Debug",' || nl || ,
@@ -305,6 +308,18 @@ main: procedure = .int
 
   /* Case 10: Real normalized configuration key mismatch fails */
   saved_bcfg = qa_common..read_text_file(qa_common..join_path(build_dir, 'qa-fixture-config.json'))
+  counts_cfg = changestr('"CREXX_VM_PROFILING": "OFF", "CREXX_QA_LLVM_VERSION": "23", "LLVM_DIR": "llvm"', saved_bcfg, ,
+    '"CREXX_VM_PROFILING": "ON", "CREXX_QA_LLVM_VERSION": "", "LLVM_DIR": ""')
+  call qa_common..write_text_file qa_common..join_path(build_dir, 'qa-fixture-config.json'), counts_cfg
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc <> 0 & pos('CREXX_VM_PROFILING', err) > 0, 'reject-unmarked-profile-change', err, passes, failures
+  counts_cfg = changestr('"CREXX_VM_PROFILING"', counts_cfg, '"CREXX_QA_VM_COUNTS": "ON", "CREXX_VM_PROFILING"')
+  call qa_common..write_text_file qa_common..join_path(build_dir, 'qa-fixture-config.json'), counts_cfg
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc = 0, 'accept-dispatch-counts-without-llvm', err, passes, failures
+  call qa_common..write_text_file qa_common..join_path(build_dir, 'qa-fixture-config.json'), changestr('"Debug"', counts_cfg, '"Release"')
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc <> 0 & pos('CMAKE_BUILD_TYPE', err) > 0, 'reject-unrelated-counts-change', err, passes, failures
   bad_bcfg = changestr('"-O0 -g -fsanitize=address -fno-omit-frame-pointer"', saved_bcfg, '"-O2 -g -fsanitize=address"')
   call qa_common..write_text_file qa_common..join_path(build_dir, 'qa-fixture-config.json'), bad_bcfg
   rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)

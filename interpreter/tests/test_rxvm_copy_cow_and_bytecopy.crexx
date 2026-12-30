@@ -260,7 +260,8 @@ main: procedure = .int expose root rxas rxdas vm backend forge no_stdlib ext fix
   nl = '0a'x
   frames = .int[]
   parent = qa_common..physical_dir_path('.')
-  root = parent || '/rxvm-cow-' || random(10000,99999)
+  /* Both engines can start together in the same CTest directory. */
+  root = parent || '/rxvm-cow-' || qa_common..base_name(vm) || '-' || random(10000,99999)
   if rxfs..mkdir(root) <> 0 then return 1
   result = 1
   do

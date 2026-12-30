@@ -192,12 +192,19 @@ verify_candidate_identity: procedure = .int
   exp_cnt = manifest_doc.members('identity.configuration', exp_keys)
 
   cfg_node = manifest_doc.find('identity.configuration')
+  /* The dispatch receiver counts VM instructions without LLVM. Only the
+   * native configuration differs. Still compare every donor key and reject
+   * absent fields, a profiled donor or LLVM settings on this receiver. */
+  counts = (cfg_doc.get('CREXX_QA_VM_COUNTS') == 'ON' & cfg_doc.get('CREXX_QA_FIXTURE_TREE') \== '' & ,
+            cfg_doc.get('CREXX_VM_PROFILING') == 'ON' & manifest_doc.get('identity.configuration.CREXX_VM_PROFILING') == 'OFF' & ,
+            cfg_doc.get('CREXX_QA_LLVM_VERSION') == '' & cfg_doc.get('LLVM_DIR') == '')
   kept_keys = .string[]
   cfg_diff_keys = ''
   exp_v = ''
   i = .int
   do i = 1 to cfg_cnt
     k = cfg_keys[i]
+    if counts = 1 & k == 'CREXX_QA_VM_COUNTS' then iterate
     if is_ignored_config_key(k) = 1 then iterate
     call arrayappend kept_keys, k
     norm_v = normalize_config_value(k, cfg_doc.get(k), cfg_bin, candidate_dir)
@@ -208,6 +215,7 @@ verify_candidate_identity: procedure = .int
       else cfg_diff_keys = cfg_diff_keys || ',' || k
     end
     else if norm_v \== exp_v then do
+      if counts = 1 & (k == 'CREXX_VM_PROFILING' | k == 'CREXX_QA_LLVM_VERSION' | k == 'LLVM_DIR') then iterate
       if cfg_diff_keys == '' then cfg_diff_keys = k
       else cfg_diff_keys = cfg_diff_keys || ',' || k
     end

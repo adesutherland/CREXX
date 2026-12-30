@@ -51,12 +51,12 @@ set(_unicode_linked_builder
 if(CREXX_BOOTSTRAP_DIR AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES AND
    EXISTS "${CREXX_BOOTSTRAP_DIR}/bin/providers/rx_hash.rxplugin")
   set(_unicode_hash_plugin "${CREXX_BOOTSTRAP_DIR}/bin/providers/rx_hash.rxplugin")
-  set(_unicode_hash_dep)
 else()
   set(_unicode_hash_plugin "${CMAKE_BINARY_DIR}/bin/rx_hash.rxplugin")
-  set(_unicode_hash_dep _hash)
 endif()
 
+# Even with the host plugin, the compiler reads bin/contracts/rx_hash.rxbin
+# from the build tree. The local _hash target exports that declaration.
 crexx_add_import_root(unicode_builder_imports
   DIRECTORY "${_unicode_bootstrap_import_root}"
   OUTPUT_VARIABLE _unicode_builder_import_files
@@ -65,7 +65,7 @@ crexx_add_import_root(unicode_builder_imports
     "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
     "${_unicode_hash_plugin}"
-  DEPENDS library classlib compiler_exit_bin ${_unicode_hash_dep}
+  DEPENDS library classlib compiler_exit_bin _hash
   COMMENT "Staging exact imports for the Level B Unicode core builder ...")
 
 crexx_add_tool_command(

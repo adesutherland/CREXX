@@ -74,12 +74,18 @@ target_compile_definitions(rxvm_mainframe_console_harness PRIVATE
 set_property(TARGET rxvm_mainframe_console_harness PROPERTY C_STANDARD 99)
 target_link_libraries(rxvm_mainframe_console_harness PRIVATE rxbvml)
 
+set(_console_assembler rxas)
+if(CREXX_QA_OWNERS)
+    crexx_resolve_producer(_console_assembler rxas)
+endif()
+set(_console_prep ${_console_assembler} rxvm_mainframe_console_harness text_fixture_codec)
+list(FILTER _console_prep EXCLUDE REGEX "^crexx-host-")
 crexx_add_driver_test(mainframe_console_signals console_signals
-        --assembler $<TARGET_FILE:rxas> --vm $<TARGET_FILE:rxvm_mainframe_console_harness>
+        --assembler $<TARGET_FILE:${_console_assembler}> --vm $<TARGET_FILE:rxvm_mainframe_console_harness>
         --codec $<TARGET_FILE:text_fixture_codec>
         --work ${CMAKE_CURRENT_BINARY_DIR}/console-signals)
 # Debug 0.37 s; Apple ASan 4.09 s (2026-09-30).
 # Serialize the tool/VM matrix on shared hosts.
 set_tests_properties(mainframe_console_signals PROPERTIES
         LABELS "platform;text;cms;vm" RUN_SERIAL TRUE TIMEOUT 0
-        CREXX_PREP_TARGETS "rxas;rxvm_mainframe_console_harness;text_fixture_codec")
+        CREXX_PREP_TARGETS "${_console_prep}")

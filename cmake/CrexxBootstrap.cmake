@@ -188,6 +188,8 @@ function(crexx_install_bootstrap)
     if(BUILD_TESTING AND TARGET sustained_vm_values_bin AND TARGET rxtvm)
         add_custom_target(qa-rxvm-inputs)
         add_dependencies(qa-rxvm-inputs library
+            qa-driver-test_rxvm_dispatch_coverage qa-driver-test_rxvm_copy_cow_and_bytecopy
+            qa-driver-test_rxlean_graceful_caps
             compiler_exit_bin test_rxvml_spans_bin test_context_output_bin test_initializer_lineage_bin
             test_persistent_worker_executor_bin sustained_vm_values_bin sustained_vm_providers_bin
             rxparse_cursor_core_artifact test_module_initializer_bins test_program_generation_control_bins

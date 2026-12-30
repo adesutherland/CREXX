@@ -34,15 +34,22 @@ function(crexx_qa_driver source)
         list(APPEND deps qa_driver_g_imports ${_qa_g_imports})
         list(APPEND modules "${_qa_bin}/classlib.rxbin" "${_qa_bin}/rxfnsg.rxbin")
     endif()
-    add_custom_command(OUTPUT "${stem}/${name}.rxbin"
-        BYPRODUCTS "${stem}/${name}.rxas"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${stem}"
-        COMMAND $<TARGET_FILE:rxc> --no-exe-import ${imports}
-            -o "${stem}/${name}" "${CMAKE_SOURCE_DIR}/${source}"
-        COMMAND $<TARGET_FILE:rxas-boot> -o "${stem}/${name}" "${stem}/${name}"
-        DEPENDS rxc rxas-boot ${deps} ${modules} "${CMAKE_SOURCE_DIR}/${source}"
-        VERBATIM)
-    add_custom_target(qa-driver-${name} DEPENDS "${stem}/${name}.rxbin" rxbvm)
+    # A sealed driver needs only its runtime modules. Its import projections,
+    # intermediate assembly and compiler belong exclusively to the donor.
+    if(CREXX_QA_FIXTURE_TREE)
+        crexx_add_fixture_command(OUTPUT "${stem}/${name}.rxbin"
+            DEPENDS ${modules} VERBATIM)
+    else()
+        crexx_add_fixture_command(OUTPUT "${stem}/${name}.rxbin"
+            BYPRODUCTS "${stem}/${name}.rxas"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${stem}"
+            COMMAND $<TARGET_FILE:rxc> --no-exe-import ${imports}
+                -o "${stem}/${name}" "${CMAKE_SOURCE_DIR}/${source}"
+            COMMAND $<TARGET_FILE:rxas-boot> -o "${stem}/${name}" "${stem}/${name}"
+            DEPENDS rxc rxas-boot ${deps} ${modules} "${CMAKE_SOURCE_DIR}/${source}"
+            VERBATIM)
+    endif()
+    add_custom_target(qa-driver-${name} DEPENDS "${stem}/${name}.rxbin" rxbvm library fs _hash _platform)
     set(qa_${name} "${CMAKE_COMMAND}" -E env "CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}"
         "$<TARGET_FILE:rxbvm>" --no-autoload "${stem}/${name}.rxbin" ${modules}
         "${_qa_bin}/library.rxbin" "$<TARGET_FILE:fs>" "$<TARGET_FILE:_hash>"
@@ -72,6 +79,9 @@ crexx_qa_driver(compiler/tests/source_data_contract.crexx USES contract_fixture)
 crexx_qa_driver(driver/tests/crexx_driver_output_lock.crexx LEVEL_G)
 crexx_qa_driver(driver/tests/crexx_single_program.crexx USES qa_workspace qa_plan)
 crexx_qa_driver(interpreter/tests/jit_aot_fixtures.crexx)
+crexx_qa_driver(interpreter/rxnano/tests/test_rxnano_parity.crexx USES jit_aot_fixtures)
+crexx_qa_driver(interpreter/rxnano/tests/test_rxnano_decimal_backends.crexx USES jit_aot_fixtures)
+crexx_qa_driver(interpreter/rxnano/tests/test_rxnano_forge_parity.crexx USES jit_aot_fixtures)
 crexx_qa_driver(interpreter/tests/test_rxlean_graceful_caps.crexx USES jit_aot_fixtures)
 crexx_qa_driver(interpreter/tests/test_rxvm_copy_cow_and_bytecopy.crexx USES jit_aot_fixtures)
 crexx_qa_driver(interpreter/tests/test_rxvm_decimal_regression_pack.crexx USES jit_aot_fixtures)

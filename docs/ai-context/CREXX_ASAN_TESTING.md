@@ -67,14 +67,20 @@ export CREXX_NATIVE_QA=ON
 tools/asan-run.sh --phase rxvm --build-dir cmake-build-debug --build-jobs 8 --test-jobs 8
 ```
 
-By default the command builds `qa-rxvm-inputs`, including the initializer lineage
-fixture, seals the donor and creates two fresh instrumented trees.
+The ordinary Debug compiler and VM build `qa-rxvm-inputs`, including the
+dispatch, copy and RXLean drivers and their shared helpers. Both ASan trees
+take the sealed bytecode and run it with their own instrumented VMs and
+native providers. The dispatch tree enables instruction counts and omits
+LLVM. The runtime tree uses the donor's LLVM configuration. The fixture
+check still compares source, dependencies and other build settings.
+In a dedicated owner build, installed Rexx tools can prepare inputs.
+Native provider exporters and Forge stay instrumented.
 For hosted VM qualification, use the verified Stage 1 artifact from the
 same source revision. Configure an ordinary Ninja Debug tree with LLVM
 and `-DCREXX_PORTABLE_BUNDLE="$bundle"` and build `qa-vm-host`. It
 provides the VM, native filesystem and hash providers, their native
 contract writer and two launchers
-for handwritten assembler tests. The runner checks the 30 selected inputs
+for handwritten assembler tests. The runner checks the selected inputs
 against the digest admitted by CMake before sealing the private donor.
 The profiling panel uses the bootstrap's PARSE cursor. The runtime panel
 also takes the linked signal, retirement, reentrancy, initialization and

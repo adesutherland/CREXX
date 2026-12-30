@@ -295,7 +295,8 @@ function(crexx_add_fixture_command)
         list(GET _files 0 _primary)
         if(_primary MATCHES "^tests/memory/[^/]+[.]rxbin$" OR
            _primary MATCHES "^langtools/(rxlink|rxas|rxdas)/ll(rxlink|rxas|rxdas)-linked[.]rxbin$" OR
-           _primary STREQUAL "bin/library.rxbin")
+           _primary STREQUAL "lib/classlib/linked/main/classlib.rxbin" OR
+           _primary STREQUAL "bin/rxfnsg.rxbin" OR _primary STREQUAL "bin/library.rxbin")
             set(_tools)
             set(FIX_DEPENDS)
         elseif(_primary MATCHES "^tests/san002_[^/]+[.]rxbin$" AND NOT CREXX_QA_PROVIDER_SHA256)
@@ -527,6 +528,19 @@ function(crexx_finalize_qa_fixtures)
             set(_qfv_have_compiler TRUE)
         endif()
 
+        # A receiver can import the validator while still building the QA
+        # policy tools. Their declarations must have their own producer.
+        if(_qfv_have_compiler AND NOT CREXX_QA_RXVM_ONLY)
+            crexx_add_tool_command(
+                OUTPUT "${_qfv_contracts}/rxfs.rxbin" "${_qfv_contracts}/rx_hash.rxbin"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${_qfv_contracts}"
+                COMMAND "${_qfv_contract_tool}" --rxbin --provider rxfs
+                        "${_qfv_fs_plugin}" -o "${_qfv_contracts}/rxfs.rxbin"
+                COMMAND "${_qfv_contract_tool}" --rxbin --provider rx_hash
+                        "${_qfv_hash_plugin}" -o "${_qfv_contracts}/rx_hash.rxbin"
+                DEPENDS ${_qfv_deps}
+                VERBATIM)
+        endif()
         if(_qfv_prebuilt_donor)
             if(NOT _qfv_vm OR NOT _qfv_lib_rxbin)
                 message(FATAL_ERROR "Cannot resolve host VM runtime for prebuilt sanitizer_fixture_integrity")
@@ -571,15 +585,8 @@ function(crexx_finalize_qa_fixtures)
                 crexx_add_tool_command(
                     OUTPUT "${_qfv_main_rxbin}" "${_qfv_common_rxbin}"
                     BYPRODUCTS
-                        "${_qfv_contracts}/rxfs.rxbin"
-                        "${_qfv_contracts}/rx_hash.rxbin"
                         "${_qfv_dir}/qa_common.rxas"
                         "${_qfv_dir}/sanitizer_fixture_integrity.rxas"
-                    COMMAND "${CMAKE_COMMAND}" -E make_directory "${_qfv_contracts}"
-                    COMMAND "${_qfv_contract_tool}" --rxbin --provider rxfs
-                            "${_qfv_fs_plugin}" -o "${_qfv_contracts}/rxfs.rxbin"
-                    COMMAND "${_qfv_contract_tool}" --rxbin --provider rx_hash
-                            "${_qfv_hash_plugin}" -o "${_qfv_contracts}/rx_hash.rxbin"
                     COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
                             "${_qfv_rxc}" -x --no-exe-import
                             -i "${_qfv_lib_dir}" -i "${_qfv_contracts}"
@@ -593,6 +600,7 @@ function(crexx_finalize_qa_fixtures)
                     COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
                             "${_qfv_rxas}" -o sanitizer_fixture_integrity sanitizer_fixture_integrity
                     DEPENDS ${_qfv_deps}
+                            "${_qfv_contracts}/rxfs.rxbin" "${_qfv_contracts}/rx_hash.rxbin"
                             "${CMAKE_SOURCE_DIR}/scripts/lib/qa_common.crexx"
                             "${CMAKE_SOURCE_DIR}/tools/sanitizer_fixture_integrity.crexx"
                     COMMENT "Compiling Rexx QA fixture integrity validator"
@@ -990,6 +998,10 @@ function(crexx_finalize_qa_fixtures)
     set(_config "{}")
     if(CREXX_QA_OWNERS AND TARGET crexx-host-rxlink)
         string(JSON _config SET "${_config}" CREXX_QA_OWNERS "\"ON\"")
+    endif()
+    if(CREXX_QA_RXVM_ONLY AND CREXX_QA_FIXTURE_TREE AND CREXX_VM_PROFILING
+            AND NOT TARGET rxvm_jit_orc)
+        string(JSON _config SET "${_config}" CREXX_QA_VM_COUNTS "\"ON\"")
     endif()
     set(CREXX_QA_LLVM_VERSION "")
     if(TARGET rxvm_jit_orc)

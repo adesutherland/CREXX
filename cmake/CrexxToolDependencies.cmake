@@ -55,11 +55,11 @@ function(crexx_resolve_producer result tool)
     elseif((CREXX_RXBIN_HOST OR CREXX_DISTRIBUTION_B) AND tool STREQUAL "rxc")
         set(tool rxc-b)
     endif()
-    # Component producers load plugins from their own instrumented build.
-    # A normal host cannot start ASan during dlopen, and its Forge would
-    # emit unsanitized code. The separate VM pair uses sealed ordinary
-    # images and its ordinary assembler, without those producer commands.
-    if(CREXX_QA_AUDIT_NATIVE_SOURCES AND NOT CREXX_QA_RXVM_ONLY)
+    # Owner builds can run pure Rexx producers on the ordinary host.
+    # Native exporters can load instrumented providers, and Forge emits
+    # native code. Keep those producers and the VMs under test local.
+    if(CREXX_QA_AUDIT_NATIVE_SOURCES AND NOT CREXX_QA_RXVM_ONLY AND
+       NOT (CREXX_QA_OWNERS AND tool MATCHES "^(rxc(-[bgc])?|rxas|rxlink|rxdas|rxlang|crexx-contract|rxpp)$"))
         set(${result} "${tool}" PARENT_SCOPE)
         return()
     endif()

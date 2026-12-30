@@ -16,11 +16,13 @@ if(CREXX_QA_RXVM_ONLY)
     if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES OR NOT TARGET crexx-host-rxas)
         message(FATAL_ERROR "RXVM-only QA requires ASan and the ordinary bootstrap")
     endif()
+    set(_qa_forge_options --no-stdlib)
+endif()
+if(CREXX_QA_RXVM_ONLY OR CREXX_QA_OWNERS)
     crexx_resolve_producer(_qa_compiler rxc)
     crexx_resolve_producer(_qa_assembler rxas)
     crexx_resolve_producer(_qa_linker rxlink)
     crexx_resolve_producer(_qa_disassembler rxdas)
-    set(_qa_forge_options --no-stdlib)
 endif()
 
 set(CMAKE_C_STANDARD 11) # required by the concurrency atomics
@@ -3832,7 +3834,8 @@ if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripte
                 "${CMAKE_SOURCE_DIR}"
                 "${CMAKE_BINARY_DIR}/generated" ${_rxlean_test_flags})
     if(CREXX_QA_RXVM_ONLY)
-        set_property(TEST rxvm_rxlean_graceful_caps PROPERTY CREXX_RXVM_PREP_TARGETS rxlean rxlean_lib library)
+        set_property(TEST rxvm_rxlean_graceful_caps PROPERTY CREXX_RXVM_PREP_TARGETS
+            rxlean rxlean_lib library qa-driver-test_rxlean_graceful_caps)
     endif()
     set_tests_properties(rxvm_rxlean_graceful_caps PROPERTIES
             LABELS "interpreter;rxlean;decimal;regression" TIMEOUT 0)
@@ -3883,34 +3886,12 @@ if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripte
 endif()
 
 if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_RXVM_ONLY AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-    set(_rxnano_parity_stem "${CREXX_QA_DRIVERS}/test_rxnano_parity")
-    add_custom_command(OUTPUT "${_rxnano_parity_stem}/test_rxnano_parity.rxbin"
-            BYPRODUCTS "${_rxnano_parity_stem}/test_rxnano_parity.rxas"
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_rxnano_parity_stem}"
-            COMMAND $<TARGET_FILE:rxc> --no-exe-import
-                    -i "${CREXX_QA_DRIVERS}/imports"
-                    -i "${CREXX_QA_DRIVERS}/qa_common"
-                    -i "${CREXX_QA_DRIVERS}/jit_aot_fixtures"
-                    -o "${_rxnano_parity_stem}/test_rxnano_parity"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_parity.crexx"
-            COMMAND $<TARGET_FILE:rxas-boot>
-                    -o "${_rxnano_parity_stem}/test_rxnano_parity"
-                    "${_rxnano_parity_stem}/test_rxnano_parity"
-            DEPENDS rxc rxas-boot qa_driver_imports
-                    qa-driver-qa_common qa-driver-jit_aot_fixtures
-                    "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_parity.crexx"
-            VERBATIM)
-    add_custom_target(qa-driver-test_rxnano_parity
-            DEPENDS "${_rxnano_parity_stem}/test_rxnano_parity.rxbin" rxbvm)
-    add_test(NAME rxnano_parity
-            COMMAND "${CMAKE_COMMAND}" -E env "CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}"
-                    $<TARGET_FILE:rxbvm> --no-autoload
-                    "${_rxnano_parity_stem}/test_rxnano_parity.rxbin"
-                    "${CREXX_QA_DRIVERS}/jit_aot_fixtures/jit_aot_fixtures.rxbin"
-                    "${CREXX_QA_DRIVERS}/qa_common/qa_common.rxbin"
-                    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-                    $<TARGET_FILE:fs> $<TARGET_FILE:_hash> $<TARGET_FILE:_platform>
-                    -a
+    # Installed host tools have no local Ninja targets to prepare.
+    set(_nano_compile ${_qa_compiler} ${_qa_assembler})
+    set(_nano_link ${_qa_linker})
+    list(FILTER _nano_compile EXCLUDE REGEX "^crexx-host-")
+    list(FILTER _nano_link EXCLUDE REGEX "^crexx-host-")
+    crexx_add_driver_test(rxnano_parity test_rxnano_parity
                     $<TARGET_FILE:${_qa_compiler}>
                     $<TARGET_FILE:${_qa_assembler}>
                     $<TARGET_FILE:${_qa_linker}>
@@ -3918,47 +3899,18 @@ if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_R
                     $<TARGET_FILE:rxnano>
                     "${CMAKE_BINARY_DIR}/bin/rxnano-pack.rxbin"
                     "${CMAKE_BINARY_DIR}/bin")
-    set_property(TEST rxnano_parity PROPERTY CREXX_QA_DRIVER "qa-driver-test_rxnano_parity")
     set_tests_properties(rxnano_parity PROPERTIES
             LABELS "interpreter;rxnano;decimal;concurrency;regression"
             PASS_REGULAR_EXPRESSION "RXNANO_PARITY_PASS"
             TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS rxnano_parity
-            TARGETS rxc rxas rxlink rxbvm rxnano rxnano_lib rxnano_pack_bin
+            TARGETS ${_nano_compile} ${_nano_link} rxbvm rxnano rxnano_lib rxnano_pack_bin
                     library rxfnsl rxfnsl_rxas compiler_exit_bin fs _hash _platform)
     crexx_label_smoke_tests(rxnano_parity
-            PREP_TARGETS rxc rxas rxlink rxbvm rxnano rxnano_lib rxnano_pack_bin
+            PREP_TARGETS ${_nano_compile} ${_nano_link} rxbvm rxnano rxnano_lib rxnano_pack_bin
                     library rxfnsl rxfnsl_rxas compiler_exit_bin fs _hash _platform)
 
-    set(_rxnano_dec_stem "${CREXX_QA_DRIVERS}/test_rxnano_decimal_backends")
-    crexx_add_tool_command(
-            OUTPUT "${_rxnano_dec_stem}/test_rxnano_decimal_backends.rxbin"
-            BYPRODUCTS "${_rxnano_dec_stem}/test_rxnano_decimal_backends.rxas"
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_rxnano_dec_stem}"
-            COMMAND $<TARGET_FILE:rxc> --no-exe-import
-                    -i "${CREXX_QA_DRIVERS}/imports"
-                    -i "${CREXX_QA_DRIVERS}/qa_common"
-                    -i "${CREXX_QA_DRIVERS}/jit_aot_fixtures"
-                    -o "${_rxnano_dec_stem}/test_rxnano_decimal_backends"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_decimal_backends.crexx"
-            COMMAND $<TARGET_FILE:rxas-boot>
-                    -o "${_rxnano_dec_stem}/test_rxnano_decimal_backends"
-                    "${_rxnano_dec_stem}/test_rxnano_decimal_backends"
-            DEPENDS rxc rxas-boot qa_driver_imports
-                    qa-driver-qa_common qa-driver-jit_aot_fixtures
-                    "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_decimal_backends.crexx"
-            VERBATIM)
-    add_custom_target(qa-driver-test_rxnano_decimal_backends
-            DEPENDS "${_rxnano_dec_stem}/test_rxnano_decimal_backends.rxbin" rxbvm)
-    add_test(NAME rxnano_decimal_backends
-            COMMAND "${CMAKE_COMMAND}" -E env "CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}"
-                    $<TARGET_FILE:rxbvm> --no-autoload
-                    "${_rxnano_dec_stem}/test_rxnano_decimal_backends.rxbin"
-                    "${CREXX_QA_DRIVERS}/jit_aot_fixtures/jit_aot_fixtures.rxbin"
-                    "${CREXX_QA_DRIVERS}/qa_common/qa_common.rxbin"
-                    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-                    $<TARGET_FILE:fs> $<TARGET_FILE:_hash> $<TARGET_FILE:_platform>
-                    -a
+    crexx_add_driver_test(rxnano_decimal_backends test_rxnano_decimal_backends
                     $<TARGET_FILE:${_qa_compiler}>
                     $<TARGET_FILE:${_qa_assembler}>
                     $<TARGET_FILE:rxbvm>
@@ -3967,14 +3919,12 @@ if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_R
                     $<TARGET_FILE:rxnano_bcd370>
                     "${CMAKE_BINARY_DIR}/bin/rxnano-pack.rxbin"
                     "${CMAKE_BINARY_DIR}/bin")
-    set_property(TEST rxnano_decimal_backends
-            PROPERTY CREXX_QA_DRIVER "qa-driver-test_rxnano_decimal_backends")
     set_tests_properties(rxnano_decimal_backends PROPERTIES
             LABELS "interpreter;rxnano;decimal;regression"
             PASS_REGULAR_EXPRESSION "RXNANO_DECIMAL_BACKENDS_PASS"
             TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS rxnano_decimal_backends
-            TARGETS rxc rxas rxbvm rxnano_nano rxnano_full rxnano_bcd370
+            TARGETS ${_nano_compile} rxbvm rxnano_nano rxnano_full rxnano_bcd370
                     rxnano_pack_bin library rxfnsl rxfnsl_rxas fs _hash _platform)
 
     if(TARGET rxforge)
@@ -3993,35 +3943,7 @@ if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_R
         if(MSVC OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
             set(_rxnano_c90_cc "")
         endif()
-        set(_rxnano_forge_stem "${CREXX_QA_DRIVERS}/test_rxnano_forge_parity")
-        crexx_add_tool_command(
-                OUTPUT "${_rxnano_forge_stem}/test_rxnano_forge_parity.rxbin"
-                BYPRODUCTS "${_rxnano_forge_stem}/test_rxnano_forge_parity.rxas"
-                COMMAND "${CMAKE_COMMAND}" -E make_directory "${_rxnano_forge_stem}"
-                COMMAND $<TARGET_FILE:rxc> --no-exe-import
-                        -i "${CREXX_QA_DRIVERS}/imports"
-                        -i "${CREXX_QA_DRIVERS}/qa_common"
-                        -i "${CREXX_QA_DRIVERS}/jit_aot_fixtures"
-                        -o "${_rxnano_forge_stem}/test_rxnano_forge_parity"
-                        "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_forge_parity.crexx"
-                COMMAND $<TARGET_FILE:rxas-boot>
-                        -o "${_rxnano_forge_stem}/test_rxnano_forge_parity"
-                        "${_rxnano_forge_stem}/test_rxnano_forge_parity"
-                DEPENDS rxc rxas-boot qa_driver_imports
-                        qa-driver-qa_common qa-driver-jit_aot_fixtures
-                        "${CMAKE_CURRENT_SOURCE_DIR}/rxnano/tests/test_rxnano_forge_parity.crexx"
-                VERBATIM)
-        add_custom_target(qa-driver-test_rxnano_forge_parity
-                DEPENDS "${_rxnano_forge_stem}/test_rxnano_forge_parity.rxbin" rxbvm)
-        add_test(NAME rxnano_forge_parity
-                COMMAND "${CMAKE_COMMAND}" -E env "CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}"
-                        $<TARGET_FILE:rxbvm> --no-autoload
-                        "${_rxnano_forge_stem}/test_rxnano_forge_parity.rxbin"
-                        "${CREXX_QA_DRIVERS}/jit_aot_fixtures/jit_aot_fixtures.rxbin"
-                        "${CREXX_QA_DRIVERS}/qa_common/qa_common.rxbin"
-                        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-                        $<TARGET_FILE:fs> $<TARGET_FILE:_hash> $<TARGET_FILE:_platform>
-                        -a
+        crexx_add_driver_test(rxnano_forge_parity test_rxnano_forge_parity
                         $<TARGET_FILE:${_qa_compiler}>
                         $<TARGET_FILE:${_qa_assembler}>
                         $<TARGET_FILE:${_qa_linker}>
@@ -4033,14 +3955,12 @@ if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_R
                         "${_rxnano_forge_has_llvm}"
                         "${_rxnano_c90_cc}"
                         "${_rxnano_forge_has_wasm32}")
-        set_property(TEST rxnano_forge_parity
-                PROPERTY CREXX_QA_DRIVER "qa-driver-test_rxnano_forge_parity")
         set_tests_properties(rxnano_forge_parity PROPERTIES
                 LABELS "interpreter;rxnano;rxforge;decimal;concurrency;regression"
                 PASS_REGULAR_EXPRESSION "RXNANO_FORGE_PARITY_PASS"
                 TIMEOUT 0)
         crexx_register_test_prep_targets(TESTS rxnano_forge_parity
-                TARGETS rxc rxas rxlink rxbvm rxnano rxnano_lib rxforge
+                TARGETS ${_nano_compile} ${_nano_link} rxbvm rxnano rxnano_lib rxforge
                         ${_rxnano_forge_llvm_targets}
                         library rxfnsl rxfnsl_rxas compiler_exit_bin
                         fs fs_static cstream _hash _platform)
@@ -4146,7 +4066,8 @@ if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND NOT CREXX_VM_PROFILING)
         endif()
         if(TEST rxvm_copy_cow_and_bytecopy_${_engine})
             set_property(TEST rxvm_copy_cow_and_bytecopy_${_engine}
-                PROPERTY CREXX_RXVM_PREP_TARGETS "${_engine};rxvm_jit_orc;rxforge;rxvml")
+                PROPERTY CREXX_RXVM_PREP_TARGETS
+                    ${_engine} rxvm_jit_orc rxforge rxvml qa-driver-test_rxvm_copy_cow_and_bytecopy)
         endif()
     endforeach()
 endif()

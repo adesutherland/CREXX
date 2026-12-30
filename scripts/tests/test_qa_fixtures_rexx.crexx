@@ -74,6 +74,10 @@ main: procedure = .int
         qa_plan..json_quote_ecma(srepo) || ',"CMAKE_BINARY_DIR":' || qa_plan..json_quote_ecma(qa_common..physical_dir_path(donor)) || '}'
   ignored = qa_common..write_text_file(qa_common..join_path(donor, 'qa-fixture-config.json'), cfg)
   wanted = 'bin/library.rxbin bin/rxcexits.rxbin interpreter/test_rxvml_spans.rxbin interpreter/test_context_output.rxbin' || ,
+    ' qa-drivers/qa_common/qa_common.rxbin qa-drivers/jit_aot_fixtures/jit_aot_fixtures.rxbin' || ,
+    ' qa-drivers/test_rxvm_dispatch_coverage/test_rxvm_dispatch_coverage.rxbin' || ,
+    ' qa-drivers/test_rxvm_copy_cow_and_bytecopy/test_rxvm_copy_cow_and_bytecopy.rxbin' || ,
+    ' qa-drivers/test_rxlean_graceful_caps/test_rxlean_graceful_caps.rxbin' || ,
     ' interpreter/test_initializer_lineage.rxbin interpreter/test_persistent_worker_executor.rxbin' || ,
     ' interpreter/test_reentrancy.rxbin interpreter/test_initializer_dependency.rxbin interpreter/test_initializer_root.rxbin' || ,
     ' interpreter/test_initializer_late.rxbin interpreter/test_initializer_failure.rxbin interpreter/test_initializers_linked.rxbin' || ,
@@ -113,7 +117,7 @@ main: procedure = .int
   call record_check rc = 0, 'stage-admitted-inputs', err, passes, failures
   if rc = 0 then do
     doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(staged, 'qa-fixtures.json')))
-    call record_check doc.get('fixture_package') == key & doc.node_count(doc.find('artifacts')) = 30, ,
+    call record_check doc.get('fixture_package') == key & doc.node_count(doc.find('artifacts')) = words(wanted), ,
                       'sealed-inventory', err, passes, failures
     do i = 1 to words(wanted)
       rel = word(wanted, i)
