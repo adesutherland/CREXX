@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Explicit static provider selections, owned by C. */
 options levelb
-namespace llcbindings expose binding definition prepared
+namespace llcbindings expose binding definition prepared append_roots import_roots join_import_path resolve_native_contract
 import rxfnsb
 import llbinmeta
 import lltypedimports
@@ -84,7 +84,7 @@ definition: class
  * is selected; later queries own small checked records, never image snapshots.
  * Acquisition/projection limits retain LL_RESOURCE_LIMIT after charging their
  * returned counters; other metadata failures retain LL_COMPILER_IMPORT.
- * @param root explicit artifact directory
+ * @param root explicit ordered semicolon-delimited artifact directory list
  * @param bindings ordered selections, not source files or a search path
  * @param bytes aggregate logical retained/acquired payload allowance
  * @param work aggregate logical acquisition/metadata/query allowance
@@ -113,11 +113,13 @@ prepared: class
   _definitions = .llcbindings..definition[]
   *: factory
     arg root = .string, bindings = .binding[], bytes = .int, work = .int
+    roots = .string[]
     _bytecap = bytes; _workcap = work; _count = bindings[0]; _snapshot = 0
     if bytes < 0 | work < 0 then do
       _error = 'LL_RESOURCE_LIMIT: provider allowance is negative'; _ready = 1; return
     end
-    if pos('00'x as .string,root) > 0 | (bindings[0] > 0 & root = '') then do
+    roots = import_roots(root)
+    if pos('00'x as .string,root) > 0 | (bindings[0] > 0 & roots[0] = 0) then do
       _error = 'LL_COMPILER_IMPORT: provider requires an explicit NUL-free artifact directory'; _ready = 1; return
     end
     extent = <blen>(root as .binary)
@@ -228,13 +230,20 @@ prepared: class
    * retained payload; actual acquired bytes and reserved read work never refund. */
   readimage: method = .binary
     arg artifact = .string
-    image = .binary; chunk = .binary; fileid = 0; eof = 0; status = 0; closed = 0
-    path = _root || '/' || artifact || '.rxbin'; mode = 'rb'
-    assembler fopen fileid,path,mode
+    image = .binary; chunk = .binary; roots = .string[]; path = .string
+    r = .int; wanted = .int; size = .int
+    fileid = 0; eof = 0; status = 0; closed = 0; mode = 'rb'
+    roots = import_roots(_root)
+    do r = 1 to roots[0]
+      path = join_import_path(roots[r],artifact || '.rxbin')
+      fileid = 0
+      assembler fopen fileid,path,mode
+      if fileid <> 0 then leave
+    end
     if fileid = 0 then do; call fail('cannot open provider ' || artifact); return image; end
     do
     do while eof = 0 & _error = ''
-      wanted = min(32768,_bytecap - _bytes,_workcap - _work)
+      wanted = min(32768,_bytecap - _bytes,_workcap - _work) as .int
       if wanted <= 0 then do
         ignored = reserve(1,1); leave
       end
@@ -332,7 +341,7 @@ prepared: class
         if _acquisitions[first] = 'native' then do
           n = first
           do while n > 0
-            fields = lltypedimports..acquire(_root || '/' || _artifacts[n] || '.rxplugin',_callables[n],_bytecap - _bytes,_workcap - _work)
+            fields = lltypedimports..acquire(resolve_native_contract(_root,_artifacts[n]),_callables[n],_bytecap - _bytes,_workcap - _work)
             if fields[0] <> 13 then do; call fail('incomplete native metadata acquisition'); return; end
             if fields[1] \== 'rxnative1' then do; call fail('unknown native metadata acquisition'); return; end
             if reserve(fields[4] as .int,fields[5] as .int) = 0 then return
@@ -553,3 +562,76 @@ prepared: class
 scalar: procedure = .int
   arg type = .string
   return type == '.string' | type == '.binary' | type == '.int' | type == '.float' | type == '.decimal' | type == '.boolean' | type == '.rexxvalue' | type == '.rexxvalue..rexxvalue'
+
+/** Append a non-empty -i directory or semicolon-delimited list preserving order. */
+append_roots: procedure = .string
+  arg current = .string, item = .string
+  if item == '' then return current
+  if current == '' then return item
+  return current || ';' || item
+
+trim_import_root: procedure = .string
+  arg dir = .string
+  out = .string; ch = .string
+  out = dir
+  do while length(out) > 1
+    ch = right(out,1)
+    if ch \== '/' & ch \== '\' then leave
+    if length(out) = 3 & substr(out,2,1) == ':' then leave
+    if length(out) = 2 & left(out,1) == '\' & ch == '\' then leave
+    out = left(out,length(out) - 1)
+  end
+  return out
+
+/** Split a semicolon-delimited -i directory list into ordered, non-empty,
+ * deduplicated roots without trimming significant path spaces. */
+import_roots: procedure = .string[]
+  arg spec = .string
+  roots = .string[]; first = .int; last = .int; entry = .string
+  j = .int; seen = .int
+  if spec == '' then return roots
+  first = 1
+  do while first <= length(spec)
+    last = pos(';',spec,first)
+    if last = 0 then last = length(spec) + 1
+    entry = trim_import_root(substr(spec,first,last - first))
+    first = last + 1
+    if entry == '' then iterate
+    seen = 0
+    do j = 1 to roots[0]
+      if roots[j] == entry then do; seen = 1; leave; end
+    end
+    if \seen then roots[roots[0] + 1] = entry
+  end
+  return roots
+
+/** Join an import root and relative artifact filename without doubling slashes. */
+join_import_path: procedure = .string
+  arg root = .string, rel = .string
+  ch = .string
+  if root == '' then return rel
+  ch = right(root,1)
+  if ch == '/' | ch == '\' then return root || rel
+  return root || '/' || rel
+
+/** Select the first existing native declaration contract RXBIN across ordered roots. */
+resolve_native_contract: procedure = .string
+  arg roots_spec = .string, stem = .string
+  roots = .string[]; cands = .string[]; r = .int; c = .int
+  probe = 0; closed = 0; mode = 'rb'
+  roots = import_roots(roots_spec)
+  do r = 1 to roots[0]
+    cands[1] = join_import_path(roots[r],'contracts/' || stem || '.rxbin')
+    cands[2] = join_import_path(roots[r],'../contracts/' || stem || '.rxbin')
+    cands[3] = join_import_path(roots[r],stem || '.rxbin')
+    do c = 1 to 3
+      probe = 0
+      assembler fopen probe,cands[c],mode
+      if probe <> 0 then do
+        assembler fclose closed,probe
+        return cands[c]
+      end
+    end
+  end
+  if roots[0] > 0 then return join_import_path(roots[1],stem || '.rxplugin')
+  return stem || '.rxplugin'

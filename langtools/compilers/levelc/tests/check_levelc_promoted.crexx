@@ -31,8 +31,19 @@ write_text_file: procedure = .int
   end
   return wrote
 
+copy_bin_file: procedure = .int
+  arg src = .string, dst = .string
+  raw = .binary; wrote = 0
+  do
+    raw = readbinary(src)
+    wrote = writebinary(dst,raw)
+  on signal
+    return -1
+  end
+  return wrote >= 0
+
 run_cmd: procedure = .int
-  arg argv = .string[], expose out_str = .string, expose err_str = .string
+  arg argv = .string[], expose out_str = .string, expose err_str = .string, cwd = ''
   out_str = ''; err_str = ''
   exe = argv[1]
   tail = .string[]
@@ -43,7 +54,8 @@ run_cmd: procedure = .int
   in_redir = ._rxsysb..addressredirect.none()
   out_redir = _rxsysb.._redir2string(reference out_str)
   err_redir = _rxsysb.._redir2string(reference err_str)
-  return _rxsysb..processrun(exe,tail,in_redir,out_redir,err_redir)
+  if cwd == '' then return _rxsysb..processrun(exe,tail,in_redir,out_redir,err_redir)
+  return _rxsysb..processrun(exe,tail,in_redir,out_redir,err_redir,cwd)
 
 main: procedure = .int expose checks failures
   arg argv = .string[]
@@ -84,11 +96,12 @@ main: procedure = .int expose checks failures
   call check(bad_parsed.status() <> 0 & bad_tokens.size() > 0,'CHL-AC01 incomplete source retains tokens and error')
 
   /* 3. Standalone llrexx, llrexx.rxbin, and rxc-c --run (RCMD-AC01..07) */
+  rxc_exe = resolve_exe(bin_dir || '/rxc')
   rxcc_exe = resolve_exe(bin_dir || '/rxc-c')
   llrexx_exe = resolve_exe(bin_dir || '/llrexx')
   rxas_exe = resolve_exe(bin_dir || '/rxas')
   rxlink_exe = resolve_exe(bin_dir || '/rxlink')
-  call check(rxcc_exe \== '' & llrexx_exe \== '' & rxas_exe \== '' & rxlink_exe \== '','promoted binaries exist in bin/')
+  call check(rxc_exe \== '' & rxcc_exe \== '' & llrexx_exe \== '' & rxas_exe \== '' & rxlink_exe \== '','promoted binaries exist in bin/')
 
   prog_path = work_dir || '/interp.rexx'
   prog_src = "parse arg a, b" || nl ||,
@@ -160,6 +173,254 @@ main: procedure = .int expose checks failures
   st = run_cmd(cmd,out,err)
   out_norm = changestr('0d0a'x as .string,out,nl)
   call check(st = 0 & out_norm == ('123456789020|bcd|y|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' || nl),'VM execution of AOT Classic BIF + delayed CALL + native RXPA SHA-256')
+
+  /* 5. Ordered multi-root -i search & executable fallback across rxc and rxc-c:
+   *    default, explicit, duplicate, second-root fallback, strict first-match,
+   *    missing-artifact negatives, and linked consumer execution. */
+  clean_cwd = work_dir || '/clean_cwd'
+  empty_root1 = work_dir || '/empty_root1'
+  empty_root2 = work_dir || '/empty_root2'
+  first_root = work_dir || '/first_root'
+  second_root = work_dir || '/second_root'
+  bad_rxfnsc_root = work_dir || '/bad_rxfnsc_root'
+  ignored_mk = rxfs..mkdir(clean_cwd)
+  ignored_mk = rxfs..mkdir(empty_root1)
+  ignored_mk = rxfs..mkdir(empty_root2)
+  ignored_mk = rxfs..mkdir(first_root)
+  ignored_mk = rxfs..mkdir(second_root)
+  ignored_mk = rxfs..mkdir(bad_rxfnsc_root)
+
+  sl_src_path = work_dir || '/levelc_bif_sourceline.rexx'
+  sl_src = "options levelc" || nl ||,
+           "/* retained comment */" || nl ||,
+           "" || nl ||,
+           "say sourceline()" || nl ||,
+           "say sourceline('+0002')" || nl ||,
+           "say length(sourceline(3))" || nl ||,
+           "call nested" || nl ||,
+           "signal on syntax name bad" || nl ||,
+           "say sourceline(18)" || nl ||,
+           "exit" || nl ||,
+           "nested: procedure" || nl ||,
+           "  say sourceline(1)" || nl ||,
+           "  return" || nl ||,
+           "bad:" || nl ||,
+           "  say rc sigl condition('c')" || nl ||,
+           "  say pos('17',condition('d')) > 0" || nl ||,
+           "  exit" || nl
+  sl_expected = '17' || nl || '/* retained comment */' || nl || '0' || nl || 'options levelc' || nl || '40 9 SYNTAX' || nl || '1' || nl
+  call check(write_text_file(sl_src_path,sl_src) >= 0,'write sourceline multi-root fixture')
+
+  /* 5a. Default (no -i) from clean directory via executable fallback */
+  sl_def_rxc = work_dir || '/sl_default_rxc'
+  call arraydrop cmd
+  cmd[1] = rxc_exe; cmd[2] = '-o'; cmd[3] = sl_def_rxc; cmd[4] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_def_rxc || '.rxas'),'rxc default executable fallback without -i: ' || out || err)
+
+  sl_def_rxcc = work_dir || '/sl_default_rxcc'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '-o'; cmd[3] = sl_def_rxcc; cmd[4] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_def_rxcc || '.rxas'),'rxc-c default executable fallback without -i: ' || out || err)
+
+  /* 5b. Explicit single root (--no-exe-import -i <bin_dir>) */
+  sl_exp_rxc = work_dir || '/sl_explicit_rxc'
+  call arraydrop cmd
+  cmd[1] = rxc_exe; cmd[2] = '--no-exe-import'; cmd[3] = '-i'; cmd[4] = bin_dir
+  cmd[5] = '-o'; cmd[6] = sl_exp_rxc; cmd[7] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_exp_rxc || '.rxas'),'rxc explicit single root --no-exe-import: ' || out || err)
+
+  sl_exp_rxcc = work_dir || '/sl_explicit_rxcc'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'; cmd[3] = '-i'; cmd[4] = bin_dir
+  cmd[5] = '-o'; cmd[6] = sl_exp_rxcc; cmd[7] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_exp_rxcc || '.rxas'),'rxc-c explicit single root --no-exe-import: ' || out || err)
+
+  /* 5c. Duplicate roots: rxc -i <bin_dir>, rxc-c -i "<bin_dir>;<bin_dir>", repeated -i */
+  sl_dup_rxc = work_dir || '/sl_dup_rxc'
+  call arraydrop cmd
+  cmd[1] = rxc_exe; cmd[2] = '-i'; cmd[3] = bin_dir; cmd[4] = '-o'; cmd[5] = sl_dup_rxc; cmd[6] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_dup_rxc || '.rxas'),'rxc -i <bin_dir> with executable fallback duplicate: ' || out || err)
+
+  sl_dup_semi = work_dir || '/sl_dup_semi'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'; cmd[3] = '-i'; cmd[4] = bin_dir || ';' || bin_dir
+  cmd[5] = '-o'; cmd[6] = sl_dup_semi; cmd[7] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_dup_semi || '.rxas'),'rxc-c semicolon duplicate roots: ' || out || err)
+
+  sl_dup_rep = work_dir || '/sl_dup_rep'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'; cmd[3] = '-i'; cmd[4] = bin_dir; cmd[5] = '-i'; cmd[6] = bin_dir
+  cmd[7] = '-o'; cmd[8] = sl_dup_rep; cmd[9] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_dup_rep || '.rxas'),'rxc-c repeated -i duplicate roots: ' || out || err)
+
+  /* 5d. Library in second root & cwd list combinations */
+  sl_sec_rxc = work_dir || '/sl_second_rxc'
+  call arraydrop cmd
+  cmd[1] = rxc_exe; cmd[2] = '-i'; cmd[3] = empty_root1; cmd[4] = '-o'; cmd[5] = sl_sec_rxc; cmd[6] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_sec_rxc || '.rxas'),'rxc -i <empty> falls back to second root (executable dir): ' || out || err)
+
+  sl_bin_dot = work_dir || '/sl_bin_dot'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'; cmd[3] = '-i'; cmd[4] = bin_dir || ';.'
+  cmd[5] = '-o'; cmd[6] = sl_bin_dot; cmd[7] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_bin_dot || '.rxas'),'rxc-c -i "<bin_dir>;." from clean cwd: ' || out || err)
+
+  sl_dot_bin = work_dir || '/sl_dot_bin'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'; cmd[3] = '-i'; cmd[4] = '.;' || bin_dir
+  cmd[5] = '-o'; cmd[6] = sl_dot_bin; cmd[7] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_dot_bin || '.rxas'),'rxc-c -i ".;<bin_dir>" finds Classic runtime in second root: ' || out || err)
+
+  /* Assemble, link (preserving source lines), and run the rxc -i <bin_dir> sourceline consumer */
+  sl_linked = work_dir || '/sl_dup_linked'
+  call arraydrop cmd
+  cmd[1] = rxas_exe; cmd[2] = sl_dup_rxc
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_dup_rxc || '.rxbin'),'assemble sourceline multi-root output')
+
+  call arraydrop cmd
+  cmd[1] = rxlink_exe; cmd[2] = '-o'; cmd[3] = sl_linked
+  cmd[4] = sl_dup_rxc || '.rxbin'
+  cmd[5] = bin_dir || '/llctarget.rxbin'
+  cmd[6] = bin_dir || '/rxfnsc.rxbin'
+  cmd[7] = bin_dir || '/classlib.rxbin'
+  cmd[8] = bin_dir || '/rxunicode-core.rxbin'
+  cmd[9] = bin_dir || '/library.rxbin'
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(sl_linked || '.rxbin'),'link sourceline multi-root consumer')
+
+  call arraydrop cmd
+  cmd[1] = vm_exe; cmd[2] = '--no-autoload'; cmd[3] = sl_linked || '.rxbin'
+  cmd[4] = fs_plugin; cmd[5] = cs_plugin
+  st = run_cmd(cmd,out,err,clean_cwd)
+  out_norm = changestr('0d0a'x as .string,out,nl)
+  call check(st = 0 & out_norm == sl_expected,'execute sourceline multi-root consumer: ' || out_norm || err)
+
+  /* 5e. First-match order & split Classic/provider/native roots */
+  p1_rxas = first_root || '/prov_order.rxas'
+  p1_text = '.globals=0' || nl ||,
+            'pick() .locals=1 .expose=ordns.pick' || nl ||,
+            '.meta "ordns.pick"="b" ".string" pick() "tag=.string"' || nl ||,
+            'concat r0,"FIRST:",a1' || nl ||,
+            'ret r0' || nl
+  call check(write_text_file(p1_rxas,p1_text) >= 0,'write first_root prov_order.rxas')
+  call arraydrop cmd
+  cmd[1] = rxas_exe; cmd[2] = '-o'; cmd[3] = first_root || '/prov_order'; cmd[4] = p1_rxas
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(first_root || '/prov_order.rxbin'),'assemble first_root prov_order.rxbin')
+
+  p2_rxas = second_root || '/prov_order.rxas'
+  p2_text = '.globals=0' || nl ||,
+            'pick() .locals=1 .expose=ordns.pick' || nl ||,
+            '.meta "ordns.pick"="b" ".object[*]" pick() "tag=.string"' || nl ||,
+            'null r0' || nl ||,
+            'ret r0' || nl
+  call check(write_text_file(p2_rxas,p2_text) >= 0,'write second_root incompatible prov_order.rxas')
+  call arraydrop cmd
+  cmd[1] = rxas_exe; cmd[2] = '-o'; cmd[3] = second_root || '/prov_order'; cmd[4] = p2_rxas
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(second_root || '/prov_order.rxbin'),'assemble second_root incompatible prov_order.rxbin')
+
+  /* Stage Classic runtime ONLY in second_root (not in first_root!) */
+  call check(copy_bin_file(bin_dir || '/rxfnsc.rxbin',second_root || '/rxfnsc.rxbin'),'stage rxfnsc.rxbin in second_root')
+  call check(copy_bin_file(bin_dir || '/llctarget.rxbin',second_root || '/llctarget.rxbin'),'stage llctarget.rxbin in second_root')
+  call check(copy_bin_file(bin_dir || '/library.rxbin',second_root || '/library.rxbin'),'stage library.rxbin in second_root')
+
+  mr_src_path = work_dir || '/multi_root_consumer.rexx'
+  mr_src = "options levelc" || nl ||,
+           "say ordns.pick('ok') || '|' || left(rxhash.sha256hex('abc'), 8)" || nl ||,
+           "return 0" || nl
+  call check(write_text_file(mr_src_path,mr_src) >= 0,'write multi-root provider/native consumer')
+
+  /* Positive first-match + provider in second root + Classic runtime in third root + native contract in fourth root */
+  mr_out = work_dir || '/multi_root_out'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'
+  cmd[3] = '-i'; cmd[4] = empty_root1 || ';' || first_root
+  cmd[5] = '-i'; cmd[6] = second_root || ';' || bin_dir
+  cmd[7] = '--provider'; cmd[8] = 'prov_order'; cmd[9] = 'ordns.pick'
+  cmd[10] = '--native'; cmd[11] = 'rx_hash'; cmd[12] = 'rxhash.sha256hex'
+  cmd[13] = '-o'; cmd[14] = mr_out; cmd[15] = mr_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(mr_out || '.rxas'),'first-match provider in root 2 wins over incompatible root 3 while runtime/native load from roots 3/4: ' || out || err)
+
+  /* Link and execute the multi-root Classic consumer */
+  mr_linked = work_dir || '/multi_root_linked'
+  call arraydrop cmd
+  cmd[1] = rxas_exe; cmd[2] = mr_out
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(mr_out || '.rxbin'),'assemble multi-root consumer')
+
+  call arraydrop cmd
+  cmd[1] = rxlink_exe; cmd[2] = '-s'; cmd[3] = '-o'; cmd[4] = mr_linked
+  cmd[5] = mr_out || '.rxbin'
+  cmd[6] = first_root || '/prov_order.rxbin'
+  cmd[7] = bin_dir || '/llctarget.rxbin'
+  cmd[8] = bin_dir || '/rxfnsc.rxbin'
+  cmd[9] = bin_dir || '/classlib.rxbin'
+  cmd[10] = bin_dir || '/rxunicode-core.rxbin'
+  cmd[11] = bin_dir || '/library.rxbin'
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st = 0 & rxfs..isfile(mr_linked || '.rxbin'),'link multi-root consumer with promoted libraries')
+
+  call arraydrop cmd
+  cmd[1] = vm_exe; cmd[2] = '--no-autoload'; cmd[3] = mr_linked || '.rxbin'
+  cmd[4] = fs_plugin; cmd[5] = cs_plugin; cmd[6] = hash_plugin
+  st = run_cmd(cmd,out,err,clean_cwd)
+  out_norm = changestr('0d0a'x as .string,out,nl)
+  call check(st = 0 & out_norm == ('FIRST:ok|ba7816bf' || nl),'execute multi-root Classic consumer: ' || out_norm || err)
+
+  /* Negative first-match: reversing root order selects incompatible second_root/prov_order.rxbin without fallthrough */
+  mr_rev_out = work_dir || '/multi_root_rev'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'
+  cmd[3] = '-i'; cmd[4] = second_root || ';' || first_root || ';' || bin_dir
+  cmd[5] = '--provider'; cmd[6] = 'prov_order'; cmd[7] = 'ordns.pick'
+  cmd[8] = '--native'; cmd[9] = 'rx_hash'; cmd[10] = 'rxhash.sha256hex'
+  cmd[11] = '-o'; cmd[12] = mr_rev_out; cmd[13] = mr_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st <> 0 & pos('LL_COMPILER_IMPORT',out || err) > 0 & rxfs..isfile(mr_rev_out || '.rxas') = 0,'reversed -i order stops at incompatible first-match provider without fallthrough')
+
+  /* Negative first-match on Classic runtime: bad rxfnsc.rxbin in root 1 does not fall through to valid bin_dir in root 2 */
+  call check(copy_bin_file(bin_dir || '/library.rxbin',bad_rxfnsc_root || '/rxfnsc.rxbin'),'stage foreign rxfnsc.rxbin in bad_rxfnsc_root')
+  bad_rt_out = work_dir || '/bad_rt_first_match'
+  call arraydrop cmd
+  cmd[1] = rxc_exe; cmd[2] = '-i'; cmd[3] = bad_rxfnsc_root; cmd[4] = '-o'; cmd[5] = bad_rt_out; cmd[6] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st <> 0 & pos('LL_COMPILER_IMPORT',out || err) > 0 & rxfs..isfile(bad_rt_out || '.rxas') = 0,'foreign rxfnsc.rxbin in first root fails closed without falling back to executable dir')
+
+  /* 5f. Missing negatives: absent Classic runtime & absent --provider across all roots */
+  miss_rxc_out = work_dir || '/missing_rxc'
+  call arraydrop cmd
+  cmd[1] = rxc_exe; cmd[2] = '--no-exe-import'; cmd[3] = '-i'; cmd[4] = empty_root1
+  cmd[5] = '-o'; cmd[6] = miss_rxc_out; cmd[7] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st <> 0 & pos('LL_COMPILER_IMPORT',out || err) > 0 & rxfs..isfile(miss_rxc_out || '.rxas') = 0,'rxc --no-exe-import with missing runtime fails closed')
+
+  miss_rxcc_out = work_dir || '/missing_rxcc'
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--no-exe-import'; cmd[3] = '-i'; cmd[4] = empty_root1 || ';' || empty_root2
+  cmd[5] = '-o'; cmd[6] = miss_rxcc_out; cmd[7] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st <> 0 & pos('LL_COMPILER_IMPORT',out || err) > 0 & rxfs..isfile(miss_rxcc_out || '.rxas') = 0,'rxc-c --no-exe-import across multiple empty roots fails closed')
+
+  miss_prov_out = work_dir || '/missing_prov'
+  call arraydrop cmd
+  cmd[1] = rxc_exe; cmd[2] = '-i'; cmd[3] = empty_root1
+  cmd[4] = '--provider'; cmd[5] = 'nonexistent_provider_pkg'; cmd[6] = 'ordns.pick'
+  cmd[7] = '-o'; cmd[8] = miss_prov_out; cmd[9] = sl_src_path
+  st = run_cmd(cmd,out,err,clean_cwd)
+  call check(st <> 0 & pos('LL_COMPILER_IMPORT',out || err) > 0 & rxfs..isfile(miss_prov_out || '.rxas') = 0,'missing --provider across all roots fails closed')
 
   say 'LEVELC_PROMOTED|checks=' || checks || '|failures=' || failures
   return failures

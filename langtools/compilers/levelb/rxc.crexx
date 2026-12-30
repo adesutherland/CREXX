@@ -110,6 +110,7 @@ forward_levelc: procedure = .int
   outpath = llprojectcli..default_output_spec(resolved,outspec,location)
   finalargs = .string[]
   if \optimise then finalargs[finalargs[0]+1] = '-n'
+  finalargs[finalargs[0]+1] = '--no-exe-import'
   finalargs[finalargs[0]+1] = '-i'
   finalargs[finalargs[0]+1] = artifacts
   finalargs[finalargs[0]+1] = '-o'

@@ -379,7 +379,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
         TIMEOUT 0
         LABELS "level-l;levelc;compiler;smoke")
       crexx_label_smoke_tests(${_tname}
-        PREP_TARGETS levelc_promoted_test_image rxc-c llrexx llrexx_bytecode llctarget llcbrowser
+        PREP_TARGETS levelc_promoted_test_image rxc rxc-c llrexx llrexx_bytecode llctarget llcbrowser
           llccompiler llcdynamic rxas rxlink library classlib rxfnsc rxunicode_core fs cstream _hash ${_vm})
     endif()
   endforeach()

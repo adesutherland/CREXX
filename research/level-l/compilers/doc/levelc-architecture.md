@@ -385,10 +385,13 @@ or other completion raises 44.1 at the call. Missing ordinary routines raise
 SIGL to the call line; direct BIF/missing calls do not.
 
 The external phase can use an explicit Classic packet provider, ordinary scalar
-bytecode/RXPA export or process binding. Prepared selections own checked metadata
-and aliases under explicit roots. Duplicate/ambiguous selections fail even in
-dead source; no filename-derived callable identity or ambient import fallback
-is allowed. Acquisition and projection have aggregate byte/work limits.
+bytecode/RXPA export or process binding. Prepared selections and Classic target
+imports resolve artifacts across the caller's explicit ordered `;`-delimited
+import roots in strict first-match order (only genuine file absence advances to
+the next root). Duplicate/ambiguous selections fail even in
+dead source; no filename-derived callable identity or ambient service fallback
+is allowed (the CLI commands append their executable directory unless
+`--no-exe-import` is specified). Acquisition and projection have aggregate byte/work limits.
 Binutils `rxcontract` owns signature grammar; its bounded projection preserves
 formal order, expose/optional/vararg/default and complete type identities.
 

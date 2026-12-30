@@ -930,7 +930,7 @@ those implementations and the conformance profile.
 `llrxc-c --run [--] file [argument ...]` selects the shared [interpreter](#run-a-source-file-directly). The options below apply to compilation.
 
 ```text
-llrxc-c [-n] -i runtime-images -o output.rxas
+llrxc-c [-n] [--no-exe-import] [-i dir1[;dir2...]] -o output.rxas
         [--provider artifact-stem qualified-callable]
         [--native artifact-stem qualified-callable]
         [--executable alias path]
@@ -940,11 +940,12 @@ llrxc-c [-n] -i runtime-images -o output.rxas
 
 | Option | Meaning |
 |---|---|
-| `-i directory` | Required target runtime-image and explicit provider metadata directory. |
+| `-i dir1[;dir2...]` | Ordered target runtime-image and provider metadata directory list (repeatable). Unless `--no-exe-import` is set, the compiler executable directory is appended as a fallback root. |
+| `--no-exe-import` | Do not append the compiler executable directory to the `-i` import search list. |
 | `-o path` | Required completed RXAS output path. |
 | `-n` | Disable optional semantic IR optimization. Admission and mandatory construction cleanup remain active. |
-| `--provider artifact callable` | Select an existing RXBIN Classic packet export or admitted ordinary typed scalar procedure. The artifact stem is resolved under `-i`. |
-| `--native artifact callable` | Select an RXPA callable from its owning native provider declaration and identity. |
+| `--provider artifact callable` | Select an existing RXBIN Classic packet export or admitted ordinary typed scalar procedure. The artifact stem is resolved in left-to-right order across `-i` roots. |
+| `--native artifact callable` | Select an RXPA callable from its owning native provider declaration contract (`contracts/<stem>.rxbin`, `../contracts/<stem>.rxbin`, `<stem>.rxbin`) across `-i` roots. |
 | `--executable alias path` | Bind a routine alias to an explicit executable, using direct argv and shared process services. |
 | `--routine export` | Generate a signed Classic activation-packet provider instead of a command main. |
 | `--host export` | Generate an ordinary typed host request/result export instead of a command main. |
@@ -974,7 +975,8 @@ claim is an error, so avoid simultaneous writers to one destination.
 ## Embedding the compiler service
 
 A B host can import `llccompiler` and submit exact UTF-8 `.binary` source with
-an explicit artifact directory. The service does no command I/O, file publication,
+an explicit artifact directory or semicolon-delimited ordered directory list
+(the embedded service performs no executable-directory or cwd fallback). The service does no command I/O, file publication,
 process exit or native source compilation. Its constructor is:
 
 ```text

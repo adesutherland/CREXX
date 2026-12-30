@@ -315,6 +315,36 @@ compilation: class
     end
     call fail('LOWERING: missing local routine ' || identity)
     return ''
+  readpackage: method = .binary
+    arg package = .string
+    image = .binary; roots = .string[]; candidate = .string; selected = ''
+    r = .int; probe = 0; closed = 0; mode = 'rb'
+    if pos('00'x as .string,_path) > 0 then do
+      call fail('IMPORT: cannot read ' || package || '.rxbin')
+      return image
+    end
+    roots = llcbindings..import_roots(_path)
+    do r = 1 to roots[0]
+      candidate = llcbindings..join_import_path(roots[r],package || '.rxbin')
+      probe = 0
+      assembler fopen probe,candidate,mode
+      if probe <> 0 then do
+        assembler fclose closed,probe
+        selected = candidate
+        leave
+      end
+    end
+    if selected == '' then do
+      call fail('IMPORT: cannot read ' || package || '.rxbin')
+      return image
+    end
+    do
+      image = readbinary(selected)
+    on signal
+      call fail('IMPORT: cannot read ' || package || '.rxbin')
+      return ''x
+    end
+    return image
   importsignature: method = .lltypedimports..signature
     arg package = .string, name = .string
     i = .int; n = .int
@@ -348,12 +378,8 @@ compilation: class
       /* Keep lazy-reader state on one live typed owner for this request.
        * A value copy made before lookup would repeatedly decode the image. */
       if _classicready = 0 then do
-        do
-          image = readbinary(_path || '/' || package || '.rxbin')
-        on signal
-          call fail('IMPORT: cannot read ' || package || '.rxbin')
-          return .lltypedimports..signature.failed(_error)
-        end
+        image = readpackage(package)
+        if _error <> '' then return .lltypedimports..signature.failed(_error)
         _classiccatalog = .lltypedimports..catalog(image,67108864)
         _classicready = 1
       end
@@ -365,12 +391,8 @@ compilation: class
         if _packages[i] = package then found = i
       end
       if found = 0 then do
-        do
-          image = readbinary(_path || '/' || package || '.rxbin')
-        on signal
-          call fail('IMPORT: cannot read ' || package || '.rxbin')
-          return .lltypedimports..signature.failed(_error)
-        end
+        image = readpackage(package)
+        if _error <> '' then return .lltypedimports..signature.failed(_error)
         catalog = .lltypedimports..catalog(image,67108864)
         found = _packages[0] + 1; _packages[found] = package
       end
