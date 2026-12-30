@@ -37,27 +37,32 @@ namespace rxfnsb expose compare
  *
  * @param left first string
  * @param right second string
- * @param pad exactly one codepoint used beyond the shorter string
+ * @param pad optional single codepoint used beyond the shorter string
  * @return first differing 1-based position, or zero
  */
 compare: procedure = .int
   arg left = .string, right = .string, pad = " "
-  left_length = .int
-  right_length = .int
+  left_length = 0
+  right_length = 0
   common_length = .int
-  pad_length = .int
-  pad_character = .int
-  left_character = .int
-  right_character = .int
-  pad_index = 0
+  pad_length = 0
+  pad_character = 32
+  left_character = 0
+  right_character = 0
+  zero = 0
   i = .int
 
-  assembler strlen pad_length,pad
-  if pad_length <> 1 then
-    assembler signal "INVALID_ARGUMENTS","COMPARE pad must contain exactly one character"
-  assembler strchar pad_character,pad,pad_index
+  if ?pad then do
+    assembler strlen pad_length,pad
+    if pad_length <> 1 then
+      assembler signal "INVALID_ARGUMENTS","COMPARE pad must contain exactly one character"
+    assembler strchar pad_character,pad,zero
+  end
   assembler strlen left_length,left
   assembler strlen right_length,right
+  if left_length = right_length then do
+    if left == right then return 0
+  end
 
   common_length = left_length
   if right_length < common_length then common_length = right_length

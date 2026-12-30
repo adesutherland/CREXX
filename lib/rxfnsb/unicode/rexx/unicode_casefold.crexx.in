@@ -47,13 +47,24 @@ casefold: procedure = .string
   arg source = .string, mode = .int
   result = ""
   source_length = 0
+  source_index = .int
+  zero = 0
+  changed = 0
+  codepoint = 0
+  descriptor = 0
+  record_offset = 0
+  mapped = 0
+  special = 0
+  first = 0
+  count = 0
+  component_index = 0
+  component = 0
   assembler strlen source_length,source
   do source_index = 0 to source_length - 1
-    codepoint = 0
     assembler strchar codepoint,source,source_index
     descriptor = <at..u32>(64 + codepoint * 4) UNICODE_CASEFOLD_DATA
     if descriptor = 0 then do
-      assembler appendchar result,codepoint
+      if changed then assembler appendchar result,codepoint
       iterate
     end
 
@@ -63,6 +74,11 @@ casefold: procedure = .string
       if mode = 3 then do
         special = <at..u32>(record_offset + 8) UNICODE_CASEFOLD_DATA
         if special \= 0x110000 then mapped = special
+      end
+      if changed = 0 then do
+        if mapped = codepoint then iterate
+        changed = 1
+        if source_index > 0 then assembler substring result,source,zero,source_index
       end
       assembler appendchar result,mapped
       iterate
@@ -74,11 +90,29 @@ casefold: procedure = .string
       first = <at..u32>(record_offset + 16) UNICODE_CASEFOLD_DATA
       count = <at..u8>(record_offset + 21) UNICODE_CASEFOLD_DATA
     end
-    if count = 0 then assembler appendchar result,codepoint
-    else do component_index = 0 to count - 1
+    if count = 0 then do
+      if changed then assembler appendchar result,codepoint
+    end
+    else if count = 1 & changed = 0 then do
       component = <at..u32>(<at..u32>(32) UNICODE_CASEFOLD_DATA +,
-                  (first + component_index) * 4) UNICODE_CASEFOLD_DATA
-      assembler appendchar result,component
+                  first * 4) UNICODE_CASEFOLD_DATA
+      if component \= codepoint then do
+        changed = 1
+        if source_index > 0 then assembler substring result,source,zero,source_index
+        assembler appendchar result,component
+      end
+    end
+    else do
+      if changed = 0 then do
+        changed = 1
+        if source_index > 0 then assembler substring result,source,zero,source_index
+      end
+      do component_index = 0 to count - 1
+        component = <at..u32>(<at..u32>(32) UNICODE_CASEFOLD_DATA +,
+                    (first + component_index) * 4) UNICODE_CASEFOLD_DATA
+        assembler appendchar result,component
+      end
     end
   end
+  if changed = 0 then return source
   return result

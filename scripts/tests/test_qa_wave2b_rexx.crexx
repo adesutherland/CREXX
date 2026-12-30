@@ -341,8 +341,8 @@ test_books_and_generations: procedure = .int
   slugs[1] = 'language-reference'; slugs[2] = 'programming-guide'
   slugs[3] = 'vm-specification';   slugs[4] = 'library-reference'
   i = .int
-  valid_pdf_b = binconcat(('%PDF-1.7' || '0a'x || '%') as .binary, ,
-    binconcat('80e9cffa'x as .binary, ('0a'x || '1 0 obj << >> endobj' || '0a'x || '%%EOF' || '0a'x) as .binary))
+  valid_pdf_b = (('%PDF-1.7' || '0a'x || '%') as .binary) || ,
+    ('80e9cffa'x as .binary) || (('0a'x || '1 0 obj << >> endobj' || '0a'x || '%%EOF' || '0a'x) as .binary)
   do i = 1 to 4
     if writebinary(qa_common..join_path(books_dir, 'CREXX-dev-snapshot-' || slugs[i] || '.pdf'), valid_pdf_b) < 0 then do
       return fail_msg('write valid book pdf')

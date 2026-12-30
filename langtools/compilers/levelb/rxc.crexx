@@ -175,7 +175,9 @@ main: procedure = .int
 
   if ishelp then return usage()
   if isver then do
-    say 'cREXX Pure-Rexx Compiler Dispatcher (rxc)'
+    ver = ''
+    assembler rxvers ver
+    say 'cREXX Pure-Rexx Compiler Dispatcher (rxc) ' || ver
     return 0
   end
   if islic then do

@@ -1257,7 +1257,7 @@ project: procedure = .llast..storage
       end
     end
     if rule = 0 then do
-      counts[raw] = min(2,ca + cb); mapped[raw] = one
+      counts[raw] = <min>(2,ca + cb); mapped[raw] = one
       if counts[raw] = 1 & memo_key = 'group' then call _store.cover(one,source.start(raw),source.finish(raw))
       iterate
     end

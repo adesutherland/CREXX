@@ -53,7 +53,7 @@ parsestring: procedure
   return
 
 parsestring_values: procedure
-  arg parse_string = .string, tokenhi = .int, expose token = .string[], expose token_type = .int[], expose variable = .string[], expose variable_content = .string[], template = "unknown", token_value = .string[]
+  arg parse_string = .string, tokenhi = .int, expose token = .string[], expose token_type = .int[], expose variable = .string[], expose variable_content = .string[], template = "unknown", expose token_value = .string[]
   source_length = .int
   pointer = .int
   variable_count = .int

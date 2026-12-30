@@ -170,16 +170,16 @@ main: procedure = .int
 
   truncated = binsubstr(state, 1, 151)
   failures = failures + checkRejectedFinal("truncated state", truncated, "invalid length")
-  wrong_version = binsetbyte(state, 9, 2)
+  wrong_version = .binary; wrong_version = state; <at..u8>(8) wrong_version = 2
   failures = failures + checkRejectedFinal("wrong-version state", wrong_version, "unsupported")
-  wrong_magic = binsetbyte(state, 1, 0)
+  wrong_magic = .binary; wrong_magic = state; <at..u8>(0) wrong_magic = 0
   failures = failures + checkRejectedUpdate("malformed state", wrong_magic, "invalid magic")
-  wrong_flags = binsetbyte(state, 10, 1)
+  wrong_flags = .binary; wrong_flags = state; <at..u8>(9) wrong_flags = 1
   failures = failures + checkRejectedFinal("invalid-format state", wrong_flags, "invalid format")
-  inconsistent = binsetbyte(state, 53, 1)
+  inconsistent = .binary; inconsistent = state; <at..u8>(52) inconsistent = 1
   failures = failures + checkRejectedFinal("inconsistent state", inconsistent, "internally inconsistent")
-  corrupt = binsetbyte(state, 121, 0)
-  if binbyte(state, 121) = 0 then corrupt = binsetbyte(state, 121, 1)
+  corrupt = .binary; corrupt = state; <at..u8>(120) corrupt = 0
+  if binbyte(state, 121) = 0 then <at..u8>(120) corrupt = 1
   failures = failures + checkRejectedFinal("corrupt state", corrupt, "integrity check failed")
 
   large = .binary

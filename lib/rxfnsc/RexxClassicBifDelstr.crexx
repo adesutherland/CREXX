@@ -59,8 +59,8 @@ rexxclassicbif_delstr: procedure = .RexxValue
     available = byte_length - prefix_length
     if \length_supplied then delete_length = available
     if delete_length >= available then do
-      result_bytes = rexxclassic_byte_slice(bytes,0,prefix_length)
-      return .RexxValue.fromBinary(result_bytes)
+      prefix_bytes = rexxclassic_byte_slice(bytes,0,prefix_length)
+      return .RexxValue.fromBinary(prefix_bytes)
     end
     result_bytes = rexxclassic_byte_slice(bytes,0,prefix_length)
     tail_start = prefix_length + delete_length

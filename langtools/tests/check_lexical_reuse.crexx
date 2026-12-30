@@ -374,7 +374,7 @@ exercise_cache: procedure expose work tool events cache manifest output current 
   call wrapped 1
   call require bincompare(readbinary(cache), bytes) = 0 & stamp(cache) == cache_time & bincompare(readbinary(manifest), metadata) = 0, 'Warm generation rewrote cache'
   call require stamp(output) == fixed, 'Equal bytes rewrote output'
-  corrupt = binconcat(bytes, 'corrupt' as .binary)
+  corrupt = bytes || ('corrupt' as .binary)
   call require writebinary(cache, corrupt) = binlength(corrupt), 'Cannot corrupt cache'
   call wrapped 0
   call require bincompare(readbinary(cache), bytes) = 0, 'Corrupt cache was reused'

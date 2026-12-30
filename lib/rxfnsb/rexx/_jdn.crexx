@@ -23,13 +23,14 @@
  */
 
 /**
- * Validated proleptic-Gregorian calendar primitives for the DATE cluster.
+ * Validated proleptic-Gregorian calendar primitives, input parser, and output
+ * formatter for the Level B DATE cluster.
  *
  * @docType runtime-function
  * @see lib/rxfnsb/rexx/_jdn.md
  */
 options levelb numeric_classic
-namespace _rxsysb expose _jdn _datefromjdn _datevalid _leapyear _daysinmonth _dateformat
+namespace _rxsysb expose _jdn _datefromjdn _datevalid _leapyear _daysinmonth _dateformat _datei _dateo
 
 /**
  * Convert a valid Gregorian date to its Julian day number.
@@ -68,10 +69,6 @@ _daysinmonth: procedure = .int
 
 /**
  * Resolve one documented extended Level B DATE format abbreviation.
- *
- * Codes are private to the DATE cluster. `output_format` distinguishes the
- * historical single-letter input `S` (STANDARD) from output `S` (SORTED).
- * Zero means the supplied name is not a documented abbreviation.
  */
 _dateformat: procedure = .int
   arg format = .string, output_format = .boolean
@@ -182,6 +179,7 @@ _date_abbrev: procedure = .boolean
   candidate_length = .int
   canonical_code = .int
   candidate_code = .int
+  index = .int
   assembler strlen canonical_length,canonical
   assembler strlen candidate_length,candidate
   if candidate_length < minimum | candidate_length > canonical_length then return 0
@@ -191,3 +189,540 @@ _date_abbrev: procedure = .boolean
     if canonical_code <> candidate_code then return 0
   end
   return 1
+
+/**
+ * Parse an extended Level B DATE input.
+ *
+ * @param idate input date text
+ * @param format documented Level B DATE input format or abbreviation
+ * @param isep optional one-codepoint separator override
+ * @return Julian day number
+ * @signal INVALID_ARGUMENTS invalid format, separator, or date
+ */
+_datei: procedure = .int
+  arg idate = .string, format = .string, isep = ""
+  format_code = .int
+  input_length = .int
+  separator_length = .int
+  day = .int
+  month = .int
+  year = .int
+  value = .int
+  remainder = .int
+  day_of_year = .int
+  jdn = .int
+  weekday = .int
+
+  format_code = _dateformat(format,0)
+  assembler strlen input_length,idate
+  assembler strlen separator_length,isep
+  if format_code = 0 | input_length = 0 | separator_length > 1 then call _datei_fail
+
+  if format_code >= 15 & format_code <= 18 then do
+    if \_date_integer(idate,value) then call _datei_fail
+    select
+      when format_code = 15 then do
+        if value < 0 | value > 3652058 then call _datei_fail
+        return value + 1721426
+      end
+      when format_code = 16 then do
+        if value < -719162 | value > 2932896 then call _datei_fail
+        return value + 2440588
+      end
+      when format_code = 17 then do
+        if value < -62135596800 | value > 253402300799 then call _datei_fail
+        day_of_year = value % 86400
+        remainder = value // 86400
+        if value < 0 & remainder <> 0 then day_of_year = day_of_year - 1
+        return day_of_year + 2440588
+      end
+      otherwise do
+        if value < 1721426 | value > 5373484 then call _datei_fail
+        return value
+      end
+    end
+  end
+
+  if format_code = 3 then do
+    if input_length <> 8 then call _datei_fail
+    if \_date_unsigned_span(idate,0,4,year) then call _datei_fail
+    if \_date_unsigned_span(idate,4,2,month) then call _datei_fail
+    if \_date_unsigned_span(idate,6,2,day) then call _datei_fail
+    return _jdn(day,month,year)
+  end
+  if format_code = 14 then do
+    if input_length <> 7 then call _datei_fail
+    if \_date_unsigned_span(idate,0,4,year) then call _datei_fail
+    if \_date_unsigned_span(idate,4,3,day_of_year) then call _datei_fail
+    if year < 1 | year > 9999 then call _datei_fail
+    if day_of_year < 1 | day_of_year > 365 + _leapyear(year) then call _datei_fail
+    return _jdn(1,1,year) + day_of_year - 1
+  end
+
+  if format_code = 1 | format_code = 2 | format_code = 13 then do
+    if \_date_named(idate,format_code,day,month,year,weekday) then call _datei_fail
+    jdn = _jdn(day,month,year)
+    if format_code = 13 then do
+      if jdn // 7 + 1 <> weekday then call _datei_fail
+    end
+    return jdn
+  end
+
+  if format_code = 4 | format_code = 5 | format_code = 6 | format_code = 7 |,
+     format_code = 8 | format_code = 9 | format_code = 10 | format_code = 11 |,
+     format_code = 12 | format_code = 23 | format_code = 24 then do
+    if \_date_separated(idate,format_code,isep,day,month,year) then call _datei_fail
+    return _jdn(day,month,year)
+  end
+
+  call _datei_fail
+  return 0
+
+_date_separated: procedure = .boolean
+  arg source = .string, format_code = .int, separator = .string, expose day = .int, expose month = .int, expose year = .int
+  source_length = .int
+  separator_code = .int
+  first = .int
+  second = .int
+  third = .int
+  first_digits = .int
+  second_digits = .int
+  third_digits = .int
+  position = 0
+  year_digits = .int
+
+  assembler strlen source_length,source
+  if separator = "" then separator = _date_default_separator(format_code)
+  assembler strchar separator_code,separator,position
+
+  if \_date_component(source,source_length,position,separator_code,first,first_digits) then return 0
+  if position >= source_length then return 0
+  if \_date_component(source,source_length,position,separator_code,second,second_digits) then return 0
+  if position >= source_length then return 0
+  if \_date_component(source,source_length,position,-1,third,third_digits) then return 0
+  if position <> source_length then return 0
+  if first_digits < 1 | first_digits > 4 | second_digits < 1 | second_digits > 2 | third_digits < 1 | third_digits > 4 then return 0
+
+  if format_code = 5 | format_code = 12 then do
+    if first_digits <> 4 | second_digits > 2 | third_digits > 2 then return 0
+    year = first
+    month = second
+    day = third
+    return 1
+  end
+
+  if format_code = 4 then do
+    if first_digits <> 2 | second_digits > 2 | third_digits > 2 then return 0
+    year = 2000 + first
+    month = second
+    day = third
+    return 1
+  end
+
+  if format_code = 10 | format_code = 11 then do
+    year_digits = 2
+    if format_code = 11 then year_digits = 4
+    if first_digits > 2 | second_digits > 2 | third_digits <> year_digits then return 0
+    month = first
+    day = second
+    year = third
+    if year_digits = 2 then year = 2000 + year
+    return 1
+  end
+
+  year_digits = 2
+  if format_code = 7 | format_code = 9 | format_code = 24 then year_digits = 4
+  if first_digits > 2 | second_digits > 2 | third_digits <> year_digits then return 0
+  day = first
+  month = second
+  year = third
+  if year_digits = 2 then year = 2000 + year
+  return 1
+
+_date_component: procedure = .boolean
+  arg source = .string, source_length = .int, expose position = .int, separator_code = .int, expose value = .int, expose digits = .int
+  codepoint = .int
+  value = 0
+  digits = 0
+  do while position < source_length
+    assembler strchar codepoint,source,position
+    if codepoint < 48 | codepoint > 57 then leave
+    value = value * 10 + codepoint - 48
+    digits = digits + 1
+    position = position + 1
+  end
+  if digits = 0 then return 0
+  if separator_code < 0 then return position = source_length
+  if position >= source_length then return 0
+  assembler strchar codepoint,source,position
+  if codepoint <> separator_code then return 0
+  position = position + 1
+  return 1
+
+_date_named: procedure = .boolean
+  arg source = .string, format_code = .int, expose day = .int, expose month = .int, expose year = .int, expose weekday = .int
+  source_length = .int
+  position = 0
+  token1 = .string
+  token2 = .string
+  token3 = .string
+  token4 = .string
+  extra_token = .string
+  token_length = .int
+
+  assembler strlen source_length,source
+  if \_date_next_token(source,source_length,position,token1) then return 0
+  if \_date_next_token(source,source_length,position,token2) then return 0
+  if \_date_next_token(source,source_length,position,token3) then return 0
+
+  if format_code = 13 then do
+    if \_date_next_token(source,source_length,position,token4) then return 0
+    if _date_next_token(source,source_length,position,extra_token) then return 0
+    weekday = _date_weekday_number(token1)
+    month = _date_month_number(token2)
+    assembler strlen token_length,token3
+    if token_length < 1 | token_length > 2 | \_date_unsigned(token3,day) then return 0
+    assembler strlen token_length,token4
+    if token_length <> 4 | \_date_unsigned(token4,year) then return 0
+    return weekday > 0 & month > 0
+  end
+
+  if _date_next_token(source,source_length,position,token4) then return 0
+  assembler strlen token_length,token1
+  if token_length < 1 | token_length > 2 | \_date_unsigned(token1,day) then return 0
+  month = _date_month_number(token2)
+  assembler strlen token_length,token3
+  if token_length <> 4 | \_date_unsigned(token3,year) then return 0
+  return month > 0
+
+_date_next_token: procedure = .boolean
+  arg source = .string, source_length = .int, expose position = .int, expose token = .string
+  codepoint = .int
+  token = ""
+  do while position < source_length
+    assembler strchar codepoint,source,position
+    if codepoint > 32 & codepoint <> 44 then leave
+    position = position + 1
+  end
+  do while position < source_length
+    assembler strchar codepoint,source,position
+    if codepoint <= 32 | codepoint = 44 then leave
+    assembler appendchar token,codepoint
+    position = position + 1
+  end
+  return token <> ""
+
+_date_month_number: procedure = .int
+  arg name = .string
+  normalized = .string
+  normalized_length = .int
+  assembler strupper normalized,name
+  assembler strlen normalized_length,normalized
+  if normalized_length < 3 then return 0
+  if _date_name_prefix("JANUARY",normalized) then return 1
+  if _date_name_prefix("FEBRUARY",normalized) then return 2
+  if _date_name_prefix("MARCH",normalized) then return 3
+  if _date_name_prefix("APRIL",normalized) then return 4
+  if _date_name_prefix("MAY",normalized) then return 5
+  if _date_name_prefix("JUNE",normalized) then return 6
+  if _date_name_prefix("JULY",normalized) then return 7
+  if _date_name_prefix("AUGUST",normalized) then return 8
+  if _date_name_prefix("SEPTEMBER",normalized) then return 9
+  if _date_name_prefix("OCTOBER",normalized) then return 10
+  if _date_name_prefix("NOVEMBER",normalized) then return 11
+  if _date_name_prefix("DECEMBER",normalized) then return 12
+  return 0
+
+_date_weekday_number: procedure = .int
+  arg name = .string
+  normalized = .string
+  normalized_length = .int
+  assembler strupper normalized,name
+  assembler strlen normalized_length,normalized
+  if normalized_length < 3 then return 0
+  if _date_name_prefix("MONDAY",normalized) then return 1
+  if _date_name_prefix("TUESDAY",normalized) then return 2
+  if _date_name_prefix("WEDNESDAY",normalized) then return 3
+  if _date_name_prefix("THURSDAY",normalized) then return 4
+  if _date_name_prefix("FRIDAY",normalized) then return 5
+  if _date_name_prefix("SATURDAY",normalized) then return 6
+  if _date_name_prefix("SUNDAY",normalized) then return 7
+  return 0
+
+_date_name_prefix: procedure = .boolean
+  arg canonical = .string, candidate = .string
+  canonical_length = .int
+  candidate_length = .int
+  canonical_code = .int
+  candidate_code = .int
+  index = .int
+  assembler strlen canonical_length,canonical
+  assembler strlen candidate_length,candidate
+  if candidate_length > canonical_length then return 0
+  do index = 0 to candidate_length - 1
+    assembler strchar canonical_code,canonical,index
+    assembler strchar candidate_code,candidate,index
+    if canonical_code <> candidate_code then return 0
+  end
+  return 1
+
+_date_unsigned: procedure = .boolean
+  arg text = .string, expose value = .int
+  text_length = .int
+  assembler strlen text_length,text
+  return _date_unsigned_span(text,0,text_length,value)
+
+_date_unsigned_span: procedure = .boolean
+  arg text = .string, start = .int, count = .int, expose value = .int
+  codepoint = .int
+  index = .int
+  value = 0
+  if count < 1 then return 0
+  do index = start to start + count - 1
+    assembler strchar codepoint,text,index
+    if codepoint < 48 | codepoint > 57 then return 0
+    value = value * 10 + codepoint - 48
+  end
+  return 1
+
+_date_integer: procedure = .boolean
+  arg text = .string, expose value = .int
+  text_length = .int
+  position = 0
+  codepoint = .int
+  sign = 1
+  magnitude = 0
+  assembler strlen text_length,text
+  if text_length = 0 then return 0
+  assembler strchar codepoint,text,position
+  if codepoint = 43 | codepoint = 45 then do
+    if codepoint = 45 then sign = -1
+    position = 1
+    if position = text_length then return 0
+  end
+  if text_length - position > 12 then return 0
+  do while position < text_length
+    assembler strchar codepoint,text,position
+    if codepoint < 48 | codepoint > 57 then return 0
+    magnitude = magnitude * 10 + codepoint - 48
+    position = position + 1
+  end
+  value = magnitude * sign
+  return 1
+
+_date_default_separator: procedure = .string
+  arg format_code = .int
+  if format_code = 8 | format_code = 9 then return "."
+  if format_code = 12 | format_code = 23 | format_code = 24 then return "-"
+  return "/"
+
+_datei_fail: procedure
+  assembler signal "INVALID_ARGUMENTS","DATE input does not match the requested Level B format"
+  return
+
+/**
+ * Format a supported Julian day number.
+ *
+ * @param jdn Julian day number for Gregorian year 1 through 9999
+ * @param format documented Level B DATE output format or abbreviation
+ * @param osep optional one-codepoint separator override
+ * @return formatted date; numeric results are strings
+ * @signal INVALID_ARGUMENTS invalid JDN, format, or separator
+ */
+_dateo: procedure = .string
+  arg jdn = .int, format = .string, osep = ""
+  format_code = .int
+  separator_length = .int
+  year = .int
+  month = .int
+  day = .int
+  day_of_year = .int
+  weekday = .int
+  base_day = .int
+  century_start = .int
+  century_day = .int
+  separator = .string
+  year_text = .string
+  short_year = .string
+  month_text = .string
+  day_text = .string
+
+  format_code = _dateformat(format,1)
+  assembler strlen separator_length,osep
+  if format_code = 0 | separator_length > 1 then call _dateo_fail
+  call _datefromjdn jdn,year,month,day,day_of_year,weekday,base_day
+
+  select
+    when format_code = 15 then return _date_signed_text(base_day)
+    when format_code = 16 then return _date_signed_text(base_day - 719162)
+    when format_code = 17 then return _date_signed_text((base_day - 719162) * 86400)
+    when format_code = 18 then return _date_signed_text(jdn)
+    when format_code = 14 then return _date_digits(year,4) || _date_digits(day_of_year,3)
+    when format_code = 19 then return _date_digits(day_of_year,3)
+    when format_code = 20 then return _date_weekday_name(weekday)
+    when format_code = 21 then return _date_month_name(month)
+    when format_code = 22 then do
+      century_start = year % 100 * 100
+      if century_start = 0 then century_start = 1
+      century_day = jdn - _jdn(1,1,century_start) + 1
+      return _date_signed_text(century_day)
+    end
+    when format_code = 1 then
+      return _date_digits(day,0) || " " || _date_month_abbreviation(month) || " " || _date_digits(year,4)
+    when format_code = 2 then
+      return _date_digits(day,2) || " " || _date_month_name(month) || " " || _date_digits(year,4)
+    when format_code = 3 then
+      return _date_digits(year,4) || _date_digits(month,2) || _date_digits(day,2)
+    when format_code = 13 then
+      return _date_weekday_name(weekday) || ", " || _date_month_name(month) || " " || _date_digits(day,2) || ", " || _date_digits(year,4)
+    otherwise nop
+  end
+
+  year_text = _date_digits(year,4)
+  short_year = _date_digits(year // 100,2)
+  month_text = _date_digits(month,2)
+  day_text = _date_digits(day,2)
+
+  select
+    when format_code = 4 then do
+      separator = _date_output_separator(osep,"/")
+      return short_year || separator || month_text || separator || day_text
+    end
+    when format_code = 5 then do
+      separator = _date_output_separator(osep,"/")
+      return year_text || separator || month_text || separator || day_text
+    end
+    when format_code = 6 then do
+      separator = _date_output_separator(osep,"/")
+      return day_text || separator || month_text || separator || short_year
+    end
+    when format_code = 7 then do
+      separator = _date_output_separator(osep,"/")
+      return day_text || separator || month_text || separator || year_text
+    end
+    when format_code = 8 then do
+      separator = _date_output_separator(osep,".")
+      return day_text || separator || month_text || separator || short_year
+    end
+    when format_code = 9 then do
+      separator = _date_output_separator(osep,".")
+      return day_text || separator || month_text || separator || year_text
+    end
+    when format_code = 10 then do
+      separator = _date_output_separator(osep,"/")
+      return month_text || separator || day_text || separator || short_year
+    end
+    when format_code = 11 then do
+      separator = _date_output_separator(osep,"/")
+      return month_text || separator || day_text || separator || year_text
+    end
+    when format_code = 12 then do
+      separator = _date_output_separator(osep,"-")
+      return year_text || separator || month_text || separator || day_text
+    end
+    when format_code = 23 then do
+      separator = _date_output_separator(osep,"-")
+      return day_text || separator || month_text || separator || short_year
+    end
+    when format_code = 24 then do
+      separator = _date_output_separator(osep,"-")
+      return day_text || separator || month_text || separator || year_text
+    end
+    when format_code = 25 then do
+      separator = osep
+      return year_text || separator || month_text || separator || day_text
+    end
+    otherwise call _dateo_fail
+  end
+  return ""
+
+_date_digits: procedure = .string
+  arg value = .int, width = .int
+  divisor = 1
+  digit = .int
+  codepoint = .int
+  index = .int
+  result = ""
+  if width > 0 then do index = 2 to width
+    divisor = divisor * 10
+  end
+  else do while value % divisor >= 10
+    divisor = divisor * 10
+  end
+  do while divisor > 0
+    digit = value % divisor
+    codepoint = digit + 48
+    assembler appendchar result,codepoint
+    value = value // divisor
+    divisor = divisor % 10
+  end
+  return result
+
+_date_signed_text: procedure = .string
+  arg value = .int
+  result = ""
+  minus = .int
+  if value < 0 then do
+    minus = 45
+    assembler appendchar result,minus
+    value = 0 - value
+  end
+  return result || _date_digits(value,0)
+
+_date_output_separator: procedure = .string
+  arg override = .string, default_separator = .string
+  if override = "" then return default_separator
+  return override
+
+_date_month_abbreviation: procedure = .string
+  arg month = .int
+  select
+    when month = 1 then return "Jan"
+    when month = 2 then return "Feb"
+    when month = 3 then return "Mar"
+    when month = 4 then return "Apr"
+    when month = 5 then return "May"
+    when month = 6 then return "Jun"
+    when month = 7 then return "Jul"
+    when month = 8 then return "Aug"
+    when month = 9 then return "Sep"
+    when month = 10 then return "Oct"
+    when month = 11 then return "Nov"
+    otherwise return "Dec"
+  end
+  return ""
+
+_date_month_name: procedure = .string
+  arg month = .int
+  select
+    when month = 1 then return "January"
+    when month = 2 then return "February"
+    when month = 3 then return "March"
+    when month = 4 then return "April"
+    when month = 5 then return "May"
+    when month = 6 then return "June"
+    when month = 7 then return "July"
+    when month = 8 then return "August"
+    when month = 9 then return "September"
+    when month = 10 then return "October"
+    when month = 11 then return "November"
+    otherwise return "December"
+  end
+  return ""
+
+_date_weekday_name: procedure = .string
+  arg weekday = .int
+  select
+    when weekday = 1 then return "Monday"
+    when weekday = 2 then return "Tuesday"
+    when weekday = 3 then return "Wednesday"
+    when weekday = 4 then return "Thursday"
+    when weekday = 5 then return "Friday"
+    when weekday = 6 then return "Saturday"
+    otherwise return "Sunday"
+  end
+  return ""
+
+_dateo_fail: procedure
+  assembler signal "INVALID_ARGUMENTS","DATE output format or separator is invalid"
+  return

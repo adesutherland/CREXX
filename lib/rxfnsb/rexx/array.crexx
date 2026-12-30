@@ -1,0 +1,708 @@
+/*
+ * cREXX License (MIT)
+ *
+ * Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/**
+ * Consolidated Level B string-array manipulation and search library.
+ *
+ * @docType runtime-function
+ * @see lib/rxfnsb/rexx/arrayappend.md
+ */
+options levelb
+namespace rxfnsb expose arrayappend arraycontains arraycopy arraydelete arraydrop arrayfind arrayget arrayhi arrayindexof arrayinsert arrayjoin arraymove arraypop arrayprepend arrayreverse arrayset arrayshift arraysort
+
+/**
+ * Append one string value one or more times.
+ *
+ * @param array exposed array using array[0] as its high-water mark
+ * @param value string assigned to each appended slot
+ * @param count optional non-negative number of copies; defaults to one
+ * @return the new array high-water mark
+ * @signal INVALID_ARGUMENTS count is negative
+ */
+arrayappend: procedure = .int
+  arg expose array = .string[], value = .string, count = 1
+  hi = array[0]
+  from = .int
+  i = .int
+  if count < 0 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYAPPEND count must be non-negative"
+  if count = 0 then return hi
+  from = hi + 1
+  if count = 1 then do
+    array[from] = value
+    return from
+  end
+  assembler ATTRINS array,from,count
+  i = from
+  do count
+    array[i] = value
+    i = i + 1
+  end
+  return array[0]
+
+/**
+ * Report whether a string array contains a complete matching element.
+ *
+ * @param array exposed read-only string array using array[0] as high-water
+ * @param value complete string value to match
+ * @param case optional 1 for case-sensitive or 0 for uppercase-folded matching
+ * @return one for a match, otherwise zero
+ * @signal INVALID_ARGUMENTS case is not 0 or 1
+ */
+arraycontains: procedure = .int
+  arg expose array = .string[], value = .string, case = 1
+  if case <> 0 & case <> 1 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYCONTAINS case flag must be zero or one"
+  return arrayindexof(array,value,1,case) > 0
+
+/**
+ * Copy a bounded slice into a new one-based string array.
+ *
+ * @param array read-only source array using array[0] as its high-water mark
+ * @param from optional first source index; negative values count from the end
+ * @param count optional non-negative maximum length; zero means through end
+ * @return a new independently mutable array containing the selected strings
+ * @signal INVALID_ARGUMENTS count is negative
+ */
+arraycopy: procedure = .string[]
+  arg expose array = .string[], from = 1, count = 0
+  high = array[0]
+  available = .int
+  source_index = .int
+  target_index = .int
+  source_value = ""
+  target_value = ""
+  result = .string[]
+  if count < 0 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYCOPY count must be non-negative"
+  if from < 0 then from = high + from + 1
+  if from < 1 | from > high then return result
+
+  available = high - from + 1
+  if count = 0 | count > available then count = available
+  assembler SETATTRS result,count
+
+  source_index = from
+  target_index = 1
+  do count
+    assembler attrlink source_value,array,source_index
+    assembler attrlink target_value,result,target_index
+    assembler scopy target_value,source_value
+    assembler unlink source_value
+    assembler unlink target_value
+    assembler inc source_index
+    assembler inc target_index
+  end
+  return result
+
+/**
+ * Delete a range from a one-based string array.
+ *
+ * @param array exposed array using array[0] as its high-water mark
+ * @param from positive first index to delete
+ * @param count non-negative maximum number of elements to delete
+ * @return the new array high-water mark
+ * @signal INVALID_ARGUMENTS invalid position or count
+ */
+arraydelete: procedure = .int
+  arg expose array = .string[], from = .int, count = .int
+  hi = array[0]
+  available = .int
+  if from < 1 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYDELETE position must be positive"
+  if count < 0 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYDELETE count must be non-negative"
+  if count = 0 | hi < 1 | from > hi then return hi
+
+  available = hi - from + 1
+  if count > available then count = available
+
+  assembler ATTRDEL array,from,count
+  return array[0]
+
+/**
+ * Clear every logical element from a string array.
+ *
+ * @param array exposed string array using array[0] as its high-water mark
+ * @return zero, the new high-water mark
+ */
+arraydrop: procedure = .int
+  arg expose array = .string[]
+  assembler SETATTRS array,0
+  return 0
+
+/**
+ * Return the first array index whose element contains a substring.
+ *
+ * @param needle substring to locate
+ * @param array exposed read-only one-based string array
+ * @param from optional first array index; values below one clamp to one
+ * @param case_sensitive optional 1 for case-sensitive or 0 for folded matching
+ * @return first matching array index, or zero
+ * @signal INVALID_ARGUMENTS case_sensitive is not 0 or 1
+ */
+arrayfind: procedure = .int
+  arg needle = .string, expose array = .string[], from = 1, case_sensitive = 1
+  high = array[0]
+  index = .int
+  found_position = .int
+  candidate = .string
+  folded_needle = ""
+  folded_candidate = ""
+
+  if case_sensitive <> 0 & case_sensitive <> 1 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYFIND case-sensitive flag must be zero or one"
+  if needle == "" | high < 1 then return 0
+  if from < 1 then from = 1
+  if from > high then return 0
+
+  if case_sensitive then do index = from to high
+    candidate = array[index]
+    found_position = 1
+    assembler strpos found_position,needle,candidate
+    if found_position > 0 then return index
+  end
+  else do
+    assembler strupper folded_needle,needle
+    do index = from to high
+      candidate = array[index]
+      assembler strupper folded_candidate,candidate
+      found_position = 1
+      assembler strpos found_position,folded_needle,folded_candidate
+      if found_position > 0 then return index
+    end
+  end
+  return 0
+
+/**
+ * Return one array element, or a fallback for an out-of-range index.
+ *
+ * @param array exposed read-only string array using array[0] as high-water
+ * @param index one-based element index
+ * @param default fallback value; defaults to the empty string
+ * @return array[index] when index is in range, otherwise default
+ */
+arrayget: procedure = .string
+  arg expose array = .string[], index = .int, default = ""
+  if index < 1 then return default
+  if index > array[0] then return default
+  return array[index]
+
+/**
+ * Query an array high-water mark or shrink it in place.
+ *
+ * @param array exposed string array using array[0] as its high-water mark
+ * @param mode optional case-insensitive GET or SET; omitted means GET
+ * @param newhi positive smaller mark used only with SET
+ * @return the resulting array high-water mark
+ * @signal INVALID_ARGUMENTS invalid mode or mode/newhi combination
+ */
+arrayhi: procedure = .int
+  arg expose array = .string[], ?mode = .string, ?newhi = .int
+  high = .int
+  mode_len = .int
+  ch = 0
+  zero = 0
+  assembler getattrs high,array,0
+  if ?mode then do
+    assembler strlen mode_len,mode
+    if mode_len > 0 then assembler strchar ch,mode,zero
+    assembler iand ch,ch,-33
+    if ch = 71 then do
+      if ?newhi then
+        assembler signal "INVALID_ARGUMENTS", "ARRAYHI GET does not accept a new high-water mark"
+      return high
+    end
+    if ch <> 83 then
+      assembler signal "INVALID_ARGUMENTS", "ARRAYHI mode must be GET or SET"
+    if ?newhi then do
+      if newhi >= high then return high
+      if newhi < 1 then return high
+      assembler SETATTRS array,newhi
+      return newhi
+    end
+    assembler signal "INVALID_ARGUMENTS", "ARRAYHI SET requires a new high-water mark"
+  end
+  return high
+
+/**
+ * Return the first complete-element match at or after a start index.
+ *
+ * @param array exposed read-only string array using array[0] as high-water
+ * @param value complete string value to match
+ * @param from optional first index; values below one clamp to one
+ * @param case optional 1 for case-sensitive or 0 for uppercase-folded matching
+ * @return first matching one-based index, otherwise zero
+ * @signal INVALID_ARGUMENTS case is not 0 or 1
+ */
+arrayindexof: procedure = .int
+  arg expose array = .string[], value = .string, from = 1, case = 1
+  high = array[0]
+  i = .int
+  folded_value = ""
+  folded_candidate = ""
+  candidate = .string
+
+  if case <> 0 & case <> 1 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYINDEXOF case flag must be zero or one"
+  if from < 1 then from = 1
+  if from > high then return 0
+
+  if case = 1 then do i = from to high
+    if array[i] == value then return i
+  end
+  else do
+    assembler strupper folded_value,value
+    do i = from to high
+      candidate = array[i]
+      assembler strupper folded_candidate,candidate
+      if folded_candidate == folded_value then return i
+    end
+  end
+  return 0
+
+/**
+ * Open and initialise a gap in a one-based string array.
+ *
+ * @param array exposed array using array[0] as its high-water mark
+ * @param from positive insertion position; beyond the end clamps to append
+ * @param count non-negative number of slots to insert
+ * @param default optional value assigned to every inserted slot
+ * @return the new array high-water mark
+ * @signal INVALID_ARGUMENTS invalid position or count
+ */
+arrayinsert: procedure = .int
+  arg expose array = .string[], from = .int, count = .int, default = ""
+  hi = array[0]
+  i = .int
+  if from < 1 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYINSERT position must be positive"
+  if count < 0 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYINSERT count must be non-negative"
+  if count = 0 then return hi
+
+  if from > hi + 1 then from = hi + 1
+  assembler ATTRINS array,from,count
+
+  i = from
+  do count
+    array[i] = default
+    i = i + 1
+  end
+  return array[0]
+
+/**
+ * Join array elements with a separator.
+ *
+ * @param array exposed read-only one-based string array
+ * @param separator optional text inserted between adjacent elements
+ * @return joined string
+ */
+arrayjoin: procedure = .string
+  arg expose array = .string[], separator = ""
+  out = ""
+  high = array[0]
+  i = .int
+  item = .string
+  do i = 1 to high
+    if i > 1 then assembler append out,separator
+    item = array[i]
+    assembler append out,item
+  end
+  return out
+
+/**
+ * Move a block within one string array.
+ *
+ * @param array exposed string array using array[0] as its high-water mark
+ * @param from positive first source index
+ * @param count non-negative maximum number of values to move
+ * @param tto positive insertion position in the original array
+ * @return the unchanged array high-water mark
+ * @signal INVALID_ARGUMENTS invalid source, count, or destination
+ */
+arraymove: procedure = .int
+  arg expose array = .string[], from = .int, count = .int, tto = .int
+  hi = array[0]
+  available = .int
+  source_start = .int
+  source_index = .int
+  target_index = .int
+  source_value = ""
+  target_value = ""
+
+  if from < 1 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYMOVE source position must be positive"
+  if count < 0 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYMOVE count must be non-negative"
+  if tto < 1 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYMOVE destination position must be positive"
+  if count = 0 | hi < 1 | from > hi then return hi
+
+  available = hi - from + 1
+  if count > available then count = available
+  if tto > hi + 1 then tto = hi + 1
+  if tto >= from & tto - from <= count then return hi
+
+  assembler ATTRINS array,tto,count
+  if tto < from then source_start = from + count
+  else source_start = from
+
+  source_index = source_start
+  target_index = tto
+  do count
+    assembler attrlink source_value,array,source_index
+    assembler attrlink target_value,array,target_index
+    assembler scopy target_value,source_value
+    assembler unlink source_value
+    assembler unlink target_value
+    assembler inc source_index
+    assembler inc target_index
+  end
+
+  assembler ATTRDEL array,source_start,count
+  return array[0]
+
+/**
+ * Remove and return the last array element.
+ *
+ * @param array exposed one-based string array to mutate
+ * @param default optional value returned when array is empty
+ * @return removed value, or default
+ */
+arraypop: procedure = .string
+  arg expose array = .string[], default = ""
+  hi = array[0]
+  item = .string
+  if hi < 1 then return default
+  item = array[hi]
+  assembler ATTRDEL array,hi,1
+  return item
+
+/**
+ * Prepend one string value one or more times.
+ *
+ * @param array exposed array using array[0] as its high-water mark
+ * @param value string assigned to each prepended slot
+ * @param count optional non-negative number of copies; defaults to one
+ * @return the new array high-water mark
+ * @signal INVALID_ARGUMENTS count is negative
+ */
+arrayprepend: procedure = .int
+  arg expose array = .string[], value = .string, count = 1
+  hi = array[0]
+  from = 1
+  i = 1
+  if count < 0 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYPREPEND count must be non-negative"
+  if count = 0 then return hi
+
+  assembler ATTRINS array,from,count
+  do count
+    array[i] = value
+    i = i + 1
+  end
+  return array[0]
+
+/**
+ * Reverse an array in place.
+ *
+ * @param array exposed one-based string array to mutate
+ * @return unchanged array high-water mark
+ */
+arrayreverse: procedure = .int
+  arg expose array = .string[]
+  high = array[0]
+  left_idx = 1
+  right_idx = high
+  tmp = .string
+  do while left_idx < right_idx
+    tmp = array[left_idx]
+    array[left_idx] = array[right_idx]
+    array[right_idx] = tmp
+    left_idx = left_idx + 1
+    right_idx = right_idx - 1
+  end
+  return high
+
+/**
+ * Set one array element, growing the array when required.
+ *
+ * @param array exposed string array using array[0] as its high-water mark
+ * @param index positive one-based target index
+ * @param value string assigned at index
+ * @param fill optional value assigned to intervening growth slots
+ * @return the resulting array high-water mark
+ * @signal INVALID_ARGUMENTS index is not positive
+ */
+arrayset: procedure = .int
+  arg expose array = .string[], index = .int, value = .string, fill = ""
+  hi = array[0]
+  from = .int
+  count = .int
+  gap_count = .int
+  i = .int
+  if index < 1 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYSET index must be positive"
+
+  if index > hi then do
+    from = hi + 1
+    count = index - hi
+    assembler ATTRINS array,from,count
+    gap_count = count - 1
+    if fill <> "" then do
+      i = from
+      do gap_count
+        array[i] = fill
+        i = i + 1
+      end
+    end
+  end
+
+  array[index] = value
+  return array[0]
+
+/**
+ * Remove and return the first array element.
+ *
+ * @param array exposed one-based string array to mutate
+ * @param default optional value returned when array is empty
+ * @return removed value, or default
+ */
+arrayshift: procedure = .string
+  arg expose array = .string[], default = ""
+  item = .string
+  if array[0] < 1 then return default
+  item = array[1]
+  assembler ATTRDEL array,1,1
+  return item
+
+/**
+ * Sort a string array in place by a substring key.
+ *
+ * @param a exposed one-based string array to mutate
+ * @param offset optional positive one-based key start
+ * @param order optional ASC or DESC, case-insensitive
+ * @param debug optional 0/1 summary-output flag
+ * @return unchanged array high-water mark
+ * @signal INVALID_ARGUMENTS invalid offset, order, or debug flag
+ */
+arraysort: procedure = .int
+  arg expose a = .string[], offset = 1, order = "ASC", debug = 0
+  n = a[0]
+  folded_order = ""
+  descending = .boolean
+  keys = .string[]
+  zero_offset = .int
+  index = .int
+  item = .string
+  item_length = .int
+  key = .string
+  key_length = .int
+  comparison = .int
+  start = .int
+  root = .int
+  child = .int
+  heap_end = .int
+  temp_value = .string
+  temp_key = .string
+
+  if offset < 1 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYSORT offset must be positive"
+  if debug <> 0 & debug <> 1 then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYSORT debug flag must be zero or one"
+
+  assembler strupper folded_order,order
+  if folded_order <> "ASC" & folded_order <> "DESC" then
+    assembler signal "INVALID_ARGUMENTS", "ARRAYSORT order must be ASC or DESC"
+  descending = folded_order = "DESC"
+
+  if debug = 1 then say "ARRAYSORT offset="offset", order="folded_order", items="n
+  if n <= 1 then return n
+
+  /* Fast path: offset = 1 sorts a[] directly in-place with zero key allocations. */
+  if offset = 1 then do
+    call _arraysort_direct a,n,descending
+    return n
+  end
+
+  zero_offset = offset - 1
+  do index = 1 to n
+    item = a[index]
+    assembler strlen item_length,item
+    key = ""
+    if zero_offset < item_length then do
+      key_length = item_length - zero_offset
+      assembler substring key,item,zero_offset,key_length
+    end
+    keys[index] = key
+  end
+
+  assembler idiv start,n,2
+  do start = start to 1 by -1
+    root = start
+    temp_value = a[root]
+    temp_key = keys[root]
+    child = root * 2
+    do while child <= n
+      if child < n then do
+        if descending then do
+          assembler slt comparison,keys[child + 1],keys[child]
+          if comparison then child = child + 1
+        end
+        else do
+          assembler sgt comparison,keys[child + 1],keys[child]
+          if comparison then child = child + 1
+        end
+      end
+      if descending then do
+        assembler slte comparison,temp_key,keys[child]
+        if comparison then leave
+      end
+      else do
+        assembler sgte comparison,temp_key,keys[child]
+        if comparison then leave
+      end
+      a[root] = a[child]
+      keys[root] = keys[child]
+      root = child
+      child = root * 2
+    end
+    a[root] = temp_value
+    keys[root] = temp_key
+  end
+
+  heap_end = n
+  do while heap_end > 1
+    temp_value = a[heap_end]
+    temp_key = keys[heap_end]
+    a[heap_end] = a[1]
+    keys[heap_end] = keys[1]
+    heap_end = heap_end - 1
+
+    root = 1
+    child = 2
+    do while child <= heap_end
+      if child < heap_end then do
+        if descending then do
+          assembler slt comparison,keys[child + 1],keys[child]
+          if comparison then child = child + 1
+        end
+        else do
+          assembler sgt comparison,keys[child + 1],keys[child]
+          if comparison then child = child + 1
+        end
+      end
+      if descending then do
+        assembler slte comparison,temp_key,keys[child]
+        if comparison then leave
+      end
+      else do
+        assembler sgte comparison,temp_key,keys[child]
+        if comparison then leave
+      end
+      a[root] = a[child]
+      keys[root] = keys[child]
+      root = child
+      child = root * 2
+    end
+    a[root] = temp_value
+    keys[root] = temp_key
+  end
+  return n
+
+_arraysort_direct: procedure = .void
+  arg expose a = .string[], n = .int, descending = .boolean
+  comparison = .int
+  start = .int
+  root = .int
+  child = .int
+  heap_end = .int
+  temp_value = .string
+
+  assembler idiv start,n,2
+  do start = start to 1 by -1
+    root = start
+    temp_value = a[root]
+    child = root * 2
+    do while child <= n
+      if child < n then do
+        if descending then do
+          assembler slt comparison,a[child + 1],a[child]
+          if comparison then child = child + 1
+        end
+        else do
+          assembler sgt comparison,a[child + 1],a[child]
+          if comparison then child = child + 1
+        end
+      end
+      if descending then do
+        assembler slte comparison,temp_value,a[child]
+        if comparison then leave
+      end
+      else do
+        assembler sgte comparison,temp_value,a[child]
+        if comparison then leave
+      end
+      a[root] = a[child]
+      root = child
+      child = root * 2
+    end
+    a[root] = temp_value
+  end
+
+  heap_end = n
+  do while heap_end > 1
+    temp_value = a[heap_end]
+    a[heap_end] = a[1]
+    heap_end = heap_end - 1
+
+    root = 1
+    child = 2
+    do while child <= heap_end
+      if child < heap_end then do
+        if descending then do
+          assembler slt comparison,a[child + 1],a[child]
+          if comparison then child = child + 1
+        end
+        else do
+          assembler sgt comparison,a[child + 1],a[child]
+          if comparison then child = child + 1
+        end
+      end
+      if descending then do
+        assembler slte comparison,temp_value,a[child]
+        if comparison then leave
+      end
+      else do
+        assembler sgte comparison,temp_value,a[child]
+        if comparison then leave
+      end
+      a[root] = a[child]
+      root = child
+      child = root * 2
+    end
+    a[root] = temp_value
+  end
+  return

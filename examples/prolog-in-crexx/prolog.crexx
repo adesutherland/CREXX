@@ -2804,7 +2804,7 @@ SolveBuiltin: procedure = .string expose CLHEAD CLBODY PRED PREDLIST CLCOUNTER
     end
     when key = 'downcase_atom/2' then do
       v = Deref(ArgN(goal,1))
-      lc = translate(AtomText(v), xrange('a','z'), xrange('A','Z'))
+      lc = translate(AtomText(v), sequence('a','z'), sequence('A','Z'))
       if Unify(ArgN(goal,2), MkQAtom(lc)) = '1' then return Solve(rest)
       return '0'
     end

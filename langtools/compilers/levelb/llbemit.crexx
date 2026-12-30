@@ -90,6 +90,19 @@ selector: class
   _sigtrap_syms = .string[]
   _sigtrap_thunks = .string[]
   _sigtrap_mod = .string
+  _reflect = .int[]
+  _after_reflect_call = .int
+  _curblock = .int
+  _blk_jumped = .int[]
+  _blk_dirty = .int[]
+  _reused_src = .int[]
+  _slot_state = .int[]
+  _slot_const = .string[]
+  _slot_reg = .string[]
+  _slot_fqn = .string[]
+  _slot_wt = .string[]
+  _slot_published = .int[]
+  _fqn_active = .stem
 
   *: factory
     _catalog = .llrxascatalog..catalog()
@@ -237,6 +250,10 @@ selector: class
   operators: method = .void
     arg ieqop = .int, seqop = .int, truthop = .int
     _ieqop = ieqop; _seqop = seqop; _truthop = truthop
+    return
+  setreflect: method = .void
+    arg fn = .int, level = .int
+    _reflect[fn] = level
     return
 
   operandkind: method = .string
@@ -436,7 +453,8 @@ selector: class
           s = slotof(id,_part[part])
           if s > 0 then do
             j = part - _first[site] + 1; slotwritten = 1
-            if _form[site] == 'raw' & \extwrite then do
+            if _form[site] == 'metareg' then slotwritten = 0
+            else if _form[site] == 'raw' & \extwrite then do
               if \_catalog.writes(rawop,j) & \_catalog.failurewrites(rawop,j) then slotwritten = 0
             end
             if slotwritten then call rec.write('core.slot.' || s)
@@ -462,8 +480,94 @@ selector: class
   record: method = .void
     arg mnemonic = .string, operands = ''
     if \charge(1+length(mnemonic)+length(operands)) then return
+    if left(mnemonic,1) \== '.' & right(mnemonic,1) \== ':' then _after_reflect_call = 0
     call _target.record(mnemonic,operands,_origin)
     if _target.error() \== '' then call fail(_target.error())
+    return
+
+  record_meta_line: method = .void
+    arg operands = .string, activeslot = 0, fqn = ''
+    if _after_reflect_call then call record('cnop')
+    call record('.meta',operands)
+    if _optimise & fqn \== '' then call _fqn_active.set(lower(fqn),activeslot as .string)
+    return
+
+  exact_const_fact: method = .int
+    arg vid = .int, expose outtext = .string
+    graph = dereference _graph
+    defid = .int; op = .llir..opview; vh = .llir..valuehandle; bits = .binary; tname = .string
+    outtext = ''
+    if vid <= 0 then return 0
+    defid = _index.definition(vid)
+    if defid <= 0 then return 0
+    if _index.opcode(defid) <> 1 then return 0
+    op = graph.operation(defid); vh = op.result(); bits = vh.bytes(); tname = _type[vh.type().id()]
+    select tname
+      when 'core.boolean' then do; outtext = '' || (<at..u8>(0) bits); return 1; end
+      when 'b.integer' then do; outtext = '' || (<at..i64>(0) bits); return 1; end
+      when 'b.text' then do; outtext = bits as .string; return 1; end
+      when 'b.decimal' then do; outtext = bits as .string; return 1; end
+      when 'b.float' then do; outtext = bits as .string; return 1; end
+      otherwise return 0
+    end
+    return 0
+
+  safe_emitted_reg: method = .int
+    arg vid = .int, typeid = .int, expose regout = .string
+    defid = .int; loc = .string
+    regout = ''
+    if vid <= 0 then return 0
+    if transport(typeid) == 'copy' then return 0
+    defid = _index.definition(vid)
+    if defid <= 0 then return 0
+    if defid <= _skip[0] then if _skip[defid] then return 0
+    if vid <= _direct[0] then if _direct[vid] > 0 then return 0
+    if vid <= _reused_src[0] then if _reused_src[vid] then return 0
+    if vid > _loc[0] then return 0
+    loc = _loc[vid]
+    if left(loc,1) \== 'r' then return 0
+    regout = loc
+    return 1
+
+  emit_eliminated_slot_meta: method = .void
+    arg slot = .int
+    fqn = .string; wt = .string; st = 0; vreg = .int
+    if slot < 1 | slot > _slot_fqn[0] then return
+    fqn = _slot_fqn[slot]; wt = _slot_wt[slot]
+    if fqn == '' then return
+    if _curblock > 0 & _curblock <= _blk_jumped[0] then do
+      if _blk_jumped[_curblock] then _blk_dirty[_blk_dirty[0]+1] = slot
+    end
+    if slot <= _slot_state[0] then st = _slot_state[slot]
+    if st = 1 then do
+      call record_meta_line(llrxastext..quote(fqn as .binary) || '="b" ' || llrxastext..quote(wt as .binary) || ' ' || llrxastext..quote(_slot_const[slot] as .binary),slot,fqn)
+    end
+    else if st = 3 then do
+      vreg = substr(_slot_reg[slot],2) as .int
+      call _target.pin(vreg)
+      call record_meta_line(llrxastext..quote(fqn as .binary) || '="b" ' || llrxastext..quote(wt as .binary) || ' @r' || vreg,slot,fqn)
+    end
+    else do
+      call record_meta_line(llrxastext..quote(fqn as .binary),0,fqn)
+    end
+    return
+
+  flush_arm_meta: method = .void
+    d = .int; ds = .int; dfqn = .string; empty_ints = .int[]
+    if \_optimise | _curblock <= 0 | _curblock > _blk_jumped[0] then return
+    if \_blk_jumped[_curblock] then return
+    do d = 1 to _blk_dirty[0]
+      ds = _blk_dirty[d]
+      if ds >= 1 & ds <= _slot_fqn[0] then do
+        dfqn = _slot_fqn[ds]
+        if dfqn \== '' then do
+          if _fqn_active.get(lower(dfqn)) == (ds as .string) then do
+            call record_meta_line(llrxastext..quote(dfqn as .binary),0,dfqn)
+          end
+        end
+      end
+    end
+    _blk_dirty = empty_ints
     return
 
   anchor: method = .void
@@ -486,7 +590,7 @@ selector: class
     end
     p = _positions.position(_offset)
     if p.error() \== '' then do; call fail(p.error()); return; end
-    endp = _positions.position(min(src.last(),p.last()))
+    endp = _positions.position(<min>(src.last(),p.last()))
     if endp.error() \== '' then do; call fail(endp.error()); return; end
     content = <at..binary>(p.first(),p.last()-p.first()) _source
     flags = 17
@@ -747,7 +851,13 @@ selector: class
     uop = .int; ucode = .int; lastuse = .int; scan = .int; rv = .int
     i = .int; j = .int; k = .int; id = .int; count = .int; slot = .int; v = .int; b = .int
     ord = .int; wop = .int; rop = .int; hasread = .int; sw = .int; c = .int
-    _protection = 0; _currentfn = fn
+    fn_reflect = 0; bpos = .int[]; jdiff = .int[]; empty_ints = .int[]
+    termid = .int; succb = .int; pu = .int; pv = .int; runj = .int
+    line = .string; at_r = .int; vreg = .int
+    burst_fqn = .string[]; burst_idx = .int[]; burst_n = .int; skip_rec = .int[]
+    qend = .int; fqn_key = .string; found_b = .int
+    _protection = 0; _currentfn = fn; _after_reflect_call = 0; _curblock = 0
+    if fn <= _reflect[0] then fn_reflect = _reflect[fn]
     if _optimise then do
       do i = 1 to _index.functionoperations(fn)
         id = _index.functionoperation(fn,i)
@@ -794,6 +904,15 @@ selector: class
       end
     end
     if _optimise then call adjacent(fn)
+    if _optimise & fn_reflect > 0 then do
+      do i = 1 to _index.functionoperations(fn)
+        id = _index.functionoperation(fn,i)
+        if arena.get(3,id,7) > 0 then do
+          v = arena.result(id)
+          if v <= _reuse[0] then if _reuse[v] > 0 then _reused_src[_reuse[v]] = 1
+        end
+      end
+    end
     do i = 1 to _index.functionoperations(fn)
       id = _index.functionoperation(fn,i)
       if _skip[id] then iterate
@@ -805,9 +924,9 @@ selector: class
           if form == 'indirect' then count = count-1
           if form == 'factory' then needresolver = 1
           if arena.get(3,id,7) = 0 then needresult = 1
-          if count > 4 | form \== 'direct' then largest = max(largest,count)
+          if count > 4 | form \== 'direct' then largest = <max>(largest,count)
           else do j = 1 to count
-            if _part[_first[site]+j-1] == '-' then largest = max(largest,count)
+            if _part[_first[site]+j-1] == '-' then largest = <max>(largest,count)
           end
         end
       end
@@ -891,12 +1010,44 @@ selector: class
     end
     do i = 1 to _index.functionblocks(fn)
       b = _index.functionblock(fn,i)
-      if _optimise then if _switches.collapsed(b) then iterate
+      if _optimise then if _switches.collapsed(b) then do
+        bpos[b] = <max>(1,emitblocks[0])
+        iterate
+      end
       emitblocks[emitblocks[0]+1] = b
+      bpos[b] = emitblocks[0]
+    end
+    if _optimise & fn_reflect > 0 then do
+      _fqn_active = .stem()
+      do i = 1 to emitblocks[0]+1; jdiff[i] = 0; end
+      do i = 1 to _index.functionblocks(fn)
+        b = _index.functionblock(fn,i); pu = bpos[b]; _blk_jumped[b] = 0
+        termid = arena.get(2,b,3)
+        do j = 1 to arena.get(3,termid,9)
+          succb = arena.successor(termid,j); pv = 0
+          if succb > 0 & succb <= bpos[0] then pv = bpos[succb]
+          if pv > pu + 1 then do
+            jdiff[pu+1] = jdiff[pu+1] + 1
+            jdiff[pv] = jdiff[pv] - 1
+          end
+        end
+      end
+      runj = 0
+      do i = 1 to emitblocks[0]
+        runj = runj + jdiff[i]
+        b = emitblocks[i]
+        _blk_jumped[b] = (runj > 0)
+      end
+      do i = 1 to _index.functionslots(fn)
+        slot = _index.functionslot(fn,i)
+        _slot_state[slot] = 0; _slot_const[slot] = ''; _slot_reg[slot] = ''
+        _slot_fqn[slot] = ''; _slot_wt[slot] = ''; _slot_published[slot] = 0
+      end
     end
     _lastorigin = 0
     do i = 1 to emitblocks[0] while _error == ''
-      b = emitblocks[i]; _next = 0
+      b = emitblocks[i]; _next = 0; _curblock = b
+      if _optimise & fn_reflect > 0 then _blk_dirty = empty_ints
       if i < emitblocks[0] then _next = emitblocks[i+1]
       _origin = 0
       if _optimise then do k = 1 to _switches.targetcases(b)
@@ -921,11 +1072,46 @@ selector: class
         id = arena.get(3,id,3)
       end
     end
+    _curblock = 0
     if _error \== '' then return
     result = _target.finish(_optimise)
     if \result.valid() then do; call fail(result.error()); return; end
+    burst_n = 0
+    do i = headerlines+1 to result.records()
+      line = result.text(i)
+      if left(line,7) == '.meta "' & pos('=".',line) = 0 then do
+        qend = pos('"',line,8)
+        if qend > 8 then do
+          fqn_key = lower(substr(line,8,qend-8))
+          found_b = 0
+          do j = 1 to burst_n
+            if burst_fqn[j] == fqn_key then do
+              skip_rec[burst_idx[j]] = 1
+              burst_idx[j] = i
+              found_b = 1
+              leave
+            end
+          end
+          if \found_b then do
+            burst_n = burst_n + 1
+            burst_fqn[burst_n] = fqn_key
+            burst_idx[burst_n] = i
+          end
+        end
+      end
+      else if left(line,1) \== '.' & right(line,1) \== ':' then burst_n = 0
+    end
     do i = 1 to result.records()
-      call _out.line(result.text(i),result.origin(i))
+      if i <= skip_rec[0] then if skip_rec[i] then iterate
+      line = result.text(i)
+      if left(line,6) == '.meta ' then do
+        at_r = lastpos(' @r',line)
+        if at_r > 0 & lastpos('"',line) < at_r then do
+          vreg = substr(line,at_r+3) as .int
+          line = left(line,at_r) || 'r' || result.assigned(vreg)
+        end
+      end
+      call _out.line(line,result.origin(i))
       /* Global register metadata belongs inside the first procedure,
        * after its callable and initializer records. */
       if fn = 1 & i = headerlines & _registermeta \== '' then call _out.line(_registermeta)
@@ -1064,6 +1250,9 @@ selector: class
       when count = 0 then call record('call',dest || ',' || target || '()')
       otherwise call record('call' || count,dest || ',' || target || '()' || args)
     end
+    if target == '§rxfnsb.value' | target == '§rxfnsb.symbol' | ((target == 'value' | target == 'symbol') & left(_identity[_currentfn],7) == 'rxfnsb.') then do
+      _after_reflect_call = 1
+    end
     if window then do i = 1 to count
       if linked[i] then call record('unlink','r' || (_callbase+i))
     end
@@ -1105,16 +1294,82 @@ selector: class
     if no <> _next then call record('br','lbl' || no)
     return
 
+  emitmeta: method = .void
+    arg op = .llir..opview, site = .int
+    mform = _form[site]; first = _first[site]
+    reg = .string; fqn = .string; wt = .string; valtext = .string; vreg = .int; mslot = .int; fn_reflect = 0
+    if _currentfn > 0 & _currentfn <= _reflect[0] then fn_reflect = _reflect[_currentfn]
+    select mform
+      when 'metaclear' then do
+        fqn = _part[first]
+        call record_meta_line(llrxastext..quote(fqn as .binary),0,fqn)
+      end
+      when 'metaconst' then do
+        fqn = _part[first]; wt = _part[first+1]; valtext = _part[first+2]
+        call record_meta_line(llrxastext..quote(fqn as .binary) || '="b" ' || llrxastext..quote(wt as .binary) || ' ' || llrxastext..quote(valtext as .binary),0,fqn)
+      end
+      when 'metaglob' then do
+        reg = _part[first]; fqn = _part[first+1]; wt = _part[first+2]
+        call record_meta_line(llrxastext..quote(fqn as .binary) || '="b" ' || llrxastext..quote(wt as .binary) || ' ' || reg,0,fqn)
+      end
+      when 'metareg' then do
+        mslot = slotof(op.id(),_part[first])
+        reg = ''
+        if mslot > 0 & mslot <= _storage[0] then reg = _storage[mslot]
+        fqn = _part[first+1]; wt = _part[first+2]
+        if _optimise & mslot > 0 then do
+          _slot_fqn[mslot] = fqn; _slot_wt[mslot] = wt; _slot_published[mslot] = 1
+        end
+        if reg == '' then do
+          if _optimise & mslot > 0 then call emit_eliminated_slot_meta(mslot)
+          return
+        end
+        if left(reg,1) == 'a' & _optimise & fn_reflect = 2 then do
+          call record_meta_line(llrxastext..quote(fqn as .binary),0,fqn)
+          return
+        end
+        if left(reg,1) == 'r' then do
+          vreg = substr(reg,2) as .int
+          call _target.pin(vreg)
+          reg = '@r' || vreg
+        end
+        call record_meta_line(llrxastext..quote(fqn as .binary) || '="b" ' || llrxastext..quote(wt as .binary) || ' ' || reg,mslot,fqn)
+      end
+      otherwise nop
+    end
+    return
+
   selectone: method = .void
     arg op = .llir..opview
     arena = dereference _arena; id = op.id(); code = _index.opcode(id); site = _site[id]
     dest = 'r' || _scratch; slot = .int; ordinal = .int; move = .string
+    fn_reflect = 0; ctext = ''; creg = ''
+    if _currentfn > 0 & _currentfn <= _reflect[0] then fn_reflect = _reflect[_currentfn]
+    if site > 0 then if left(_form[site],4) == 'meta' then do
+      call emitmeta(op,site)
+      return
+    end
+    if (code = 5 | code = 6 | code = 7 | code = 10) & _optimise & fn_reflect > 0 then call flush_arm_meta()
     if op.results() then dest = _loc[op.result().id()]
     if code = 2 then return
     if code = 5 | code = 10 then do; if op.successor(1) = _next then return; end
     if code = 4 then do
       slot = arena.get(3,id,12)
-      if _storage[slot] == '' then return
+      if _storage[slot] == '' then do
+        if _optimise & fn_reflect > 0 then do
+          if exact_const_fact(op.input(1).id(),ctext) then do
+            _slot_state[slot] = 1; _slot_const[slot] = ctext; _slot_reg[slot] = ''
+          end
+          else if safe_emitted_reg(op.input(1).id(),op.input(1).type().id(),creg) then do
+            _slot_state[slot] = 3; _slot_const[slot] = ''; _slot_reg[slot] = creg
+          end
+          else do
+            _slot_state[slot] = 2; _slot_const[slot] = ''; _slot_reg[slot] = ''
+          end
+          if slot <= _slot_published[0] then if _slot_published[slot] then call emit_eliminated_slot_meta(slot)
+        end
+        return
+      end
     end
     call anchor(op.origin())
     select

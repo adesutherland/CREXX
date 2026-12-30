@@ -1138,14 +1138,8 @@ populate_library_units: procedure = .void
   call cmake_members root, bif_rxas, 'RXASBINS', '.rxbin', rxas_names, err
   if err <> '' then return
 
-  inactive_rexx[1] = 'fail'
-  inactive_rexx[2] = 'test'
+  /* Only the native ADDRESS bridge is assembled outside RXASBINS. */
   inactive_rxas[1] = address_name
-  inactive_rxas[2] = 'dectest'
-  inactive_rxas[3] = 'testbifs'
-  inactive_rxas[4] = 'pos'
-  inactive_rxas[5] = 'lastpos'
-  inactive_rxas[6] = 'words'
 
   call check_library_folder_inventory root, bif_rexx, rexx_names, inactive_rexx, '.crexx', err
   if err <> '' then return

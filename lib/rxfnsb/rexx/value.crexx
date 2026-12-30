@@ -23,14 +23,14 @@
  */
 
 /**
- * Level B caller-register VALUE helper.
+ * Level B caller-register VALUE and compiled-symbol SYMBOL helpers.
  *
  * @docType runtime-function
  * @see lib/rxfnsb/rexx/value.md
  */
 options levelb
 
-namespace rxfnsb expose value
+namespace rxfnsb expose value symbol
 
 /**
  * Return the value of one visible scalar or constant in the caller frame.
@@ -57,6 +57,8 @@ value: procedure = .string
   constant_value = .string
   string_value = .string
   int_value = .int
+  bool_value = .boolean
+  decimal_value = .decimal
   float_value = .float
   register_number = .int
   module = .int
@@ -108,6 +110,20 @@ value: procedure = .string
 
         assembler attrlink type,meta_entry,3
         assembler attrlink register_number,meta_entry,4
+        /* Copy the typed value before detaching from the caller. Reading
+         * a numeric register as text can return an empty string. */
+        if type = ".boolean" then do
+          assembler linkparent bool_value,register_number
+          bool_copy = bool_value
+          assembler unlink bool_value
+          return bool_copy
+        end
+        if type = ".decimal" then do
+          assembler linkparent decimal_value,register_number
+          decimal_copy = decimal_value
+          assembler unlink decimal_value
+          return decimal_copy
+        end
         if type = ".int" then do
           assembler linkparent int_value,register_number
           int_copy = int_value
@@ -131,3 +147,84 @@ value: procedure = .string
   end
 
   return fallback
+
+/**
+ * Classify a Level B source symbol at the call site.
+ *
+ * @param inputsymbol candidate source spelling
+ * @return `BAD`, `LIT`, or `VAR`
+ */
+symbol: procedure = .string
+  arg inputsymbol = .string
+
+  symbol_length = .int
+  assembler strlen symbol_length,inputsymbol
+  if symbol_length = 0 then return "BAD"
+
+  result = .string
+  reg = .string
+  sym = .string
+  keywords = .string
+  keyword_probe = .string
+  needle = .string
+  ch = .int
+  idx = .int
+  a = .int
+  i = .int
+  module = .int
+  addr = .int
+  stop_scan = .boolean
+  address_object = 0
+  meta_array = 0
+  meta_entry = ""
+
+  /* Valid Level B symbol characters: ASCII letters, digits, underscore, period. */
+  do idx = 0 to symbol_length - 1
+    assembler strchar ch,inputsymbol,idx
+    if (ch >= 97 & ch <= 122) | (ch >= 65 & ch <= 90) | (ch >= 48 & ch <= 57) | ch = 95 | ch = 46 then iterate
+    return "BAD"
+  end
+
+  /* Check if it is a Level B reserved word. */
+  assembler strlower reg,inputsymbol
+  keywords = " address arg assembler by call digits do drop else end error exit expose for forever if import input interpret" ||,
+             " iterate leave loop namespace nop numeric off on options otherwise output parse procedure pull push queue return" ||,
+             " say select signal then to trace until upper value var version void when while with "
+  keyword_probe = " " || reg || " "
+  if pos(keyword_probe, keywords) > 0 then return "BAD"
+  needle = "." || reg || "@"
+
+  assembler metaloadcalleraddr address_object
+  assembler attrlink module,address_object,1
+  assembler attrlink addr,address_object,2
+
+  result = "LIT"
+  do a = addr to 0 by -1
+    stop_scan = 0
+    assembler metaloaddata meta_array,module,a
+    do i = 1 to meta_array
+      assembler attrlink meta_entry,meta_array,i
+      if meta_entry = ".meta_func" then do
+        stop_scan = 1
+        iterate
+      end
+      if meta_entry = ".meta_clear" then do
+        assembler attrlink sym,meta_entry,1
+        if pos(needle, sym || "@") > 0 then return "LIT"
+        iterate
+      end
+      if meta_entry = ".meta_const" then do
+        assembler attrlink sym,meta_entry,1
+        if pos(needle, sym || "@") > 0 then return "VAR"
+        iterate
+      end
+      if meta_entry = ".meta_reg" then do
+        assembler attrlink sym,meta_entry,1
+        if pos(needle, sym || "@") > 0 then return "VAR"
+        iterate
+      end
+    end
+    if stop_scan then leave
+  end
+
+  return result

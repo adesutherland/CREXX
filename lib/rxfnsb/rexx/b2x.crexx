@@ -23,7 +23,7 @@
  */
 
 /**
- * Level B B2X implementation.
+ * Level B B2X implementation using a pre-sized O(N) byte buffer.
  *
  * @docType runtime-function
  * @see lib/rxfnsb/rexx/b2x.md
@@ -40,16 +40,20 @@ namespace rxfnsb expose b2x
  */
 b2x: procedure = .string
   arg binary = .string
-  table = "0123456789ABCDEF"
   result = ""
-  binary_length = .int
+  buf = .binary
+  binary_length = 0
   bit_count = 0
+  out_len = .int
+  out_pos = 0
   group_size = .int
   group_count = 0
   value = 0
-  codepoint = .int
-  hexadecimal = .int
+  codepoint = 0
+  hex_byte = .int
   index = 0
+  last = .int
+  i = .int
   blank_character = 32
   zero_character = 48
   one_character = 49
@@ -75,19 +79,25 @@ b2x: procedure = .string
     else assembler signal "INVALID_ARGUMENTS","B2X accepts only 0, 1, and blank"
   end
 
+  if bit_count = 0 then return result
+  out_len = (bit_count + 3) % 4
+  assembler bresize buf,out_len
+
   group_size = bit_count // 4
   if group_size = 0 then group_size = 4
-  do i = .int(0) to binary_length - 1
+  do i = 0 to binary_length - 1
     assembler strchar codepoint,binary,i
     if codepoint = blank_character then iterate
     value = value * 2 + codepoint - zero_character
     group_count = group_count + 1
     if group_count = group_size then do
-      assembler strchar hexadecimal,table,value
-      assembler appendchar result,hexadecimal
+      if value < 10 then hex_byte = value + 48
+      else hex_byte = value + 55
+      assembler setbyte buf,out_pos,hex_byte
+      out_pos = out_pos + 1
       group_size = 4
       group_count = 0
       value = 0
     end
   end
-  return result
+  return buf as .string

@@ -353,12 +353,20 @@ main: procedure = .int
   integer_source = source_dir || "/integer.crexx"
   decimal_source = source_dir || "/decimal.crexx"
   packednumeric_source = source_dir || "/packednumeric.crexx"
+  rxsocket_source = source_dir || "/rxsocket.crexx"
+  regex_source = source_dir || "/regex.crexx"
+  fmtmask_source = source_dir || "/fmtmask.crexx"
+  qextra_source = source_dir || "/qextra.crexx"
   httpcodec_source = source_dir || "/httpcodec.crexx"
   httpcore_source = source_dir || "/httpcore.crexx"
 
   integer_key = action_key(b_identity || ":integer:-x", integer_source, library, classlib)
   decimal_key = action_key(b_identity || ":decimal:-x", decimal_source, library, classlib)
   packednumeric_key = action_key(b_identity || ":packednumeric:-x", packednumeric_source, library, classlib)
+  rxsocket_key = action_key(b_identity || ":rxsocket:-x", rxsocket_source, library, classlib)
+  regex_key = action_key(b_identity || ":regex:-x", regex_source, library, classlib)
+  fmtmask_key = action_key(b_identity || ":fmtmask:-x", fmtmask_source, library, classlib)
+  qextra_key = action_key(b_identity || ":qextra:-x", qextra_source, library, classlib)
   httpcodec_key = action_key(b_identity || ":httpcodec:-x", httpcodec_source, library, classlib)
   httpcore_key = action_key(b_identity || ":httpcore:-x", httpcore_source, library, classlib)
 
@@ -372,6 +380,10 @@ main: procedure = .int
   call queue_compile wave1, "integer", integer_source, members_root || "/integer", base_imports, b_compiler, rxas, cmake, integer_key, 0
   call queue_compile wave1, "decimal", decimal_source, members_root || "/decimal", base_imports, b_compiler, rxas, cmake, decimal_key, 0
   call queue_compile wave1, "packednumeric", packednumeric_source, members_root || "/packednumeric", base_imports, b_compiler, rxas, cmake, packednumeric_key, 0
+  call queue_compile wave1, "rxsocket", rxsocket_source, members_root || "/rxsocket", base_imports, b_compiler, rxas, cmake, rxsocket_key, 0
+  call queue_compile wave1, "regex", regex_source, members_root || "/regex", base_imports, b_compiler, rxas, cmake, regex_key, 0
+  call queue_compile wave1, "fmtmask", fmtmask_source, members_root || "/fmtmask", base_imports, b_compiler, rxas, cmake, fmtmask_key, 0
+  call queue_compile wave1, "qextra", qextra_source, members_root || "/qextra", base_imports, b_compiler, rxas, cmake, qextra_key, 0
   call queue_compile wave1, "httpcodec", httpcodec_source, members_root || "/httpcodec", base_imports, b_compiler, rxas, cmake, httpcodec_key, 0
   call queue_compile wave1, "httpcore", httpcore_source, members_root || "/httpcore", base_imports, b_compiler, rxas, cmake, httpcore_key, 0
   if run_task_wave(pool, worker_target, wave1, "G1 independent base members") <> 0 then do
@@ -380,9 +392,14 @@ main: procedure = .int
   end
 
   http_private = imports_root || "/http-private"
+  rxsocket_bin = members_root || "/rxsocket/rxsocket.rxbin"
   httpcodec_bin = members_root || "/httpcodec/httpcodec.rxbin"
   httpcore_bin = members_root || "/httpcore/httpcore.rxbin"
   if reset_import_root(cmake, http_private) <> 0 then do
+    call pool.close()
+    return 1
+  end
+  if stage_import(cmake, http_private, rxsocket_bin, "rxsocket.rxbin") <> 0 then do
     call pool.close()
     return 1
   end
@@ -396,7 +413,7 @@ main: procedure = .int
   end
 
   http_source = source_dir || "/http.crexx"
-  http_key = action_key(tool_identity || ":http:-x", http_source, library, classlib, httpcodec_bin, httpcore_bin)
+  http_key = action_key(tool_identity || ":http:-x", http_source, library, classlib, rxsocket_bin, httpcodec_bin, httpcore_bin)
   wave2 = .channelvalue[]
   call queue_compile wave2, "http", http_source, members_root || "/http", base_imports || ";" || http_private, rxc, rxas, cmake, http_key, 0
   if run_task_wave(pool, worker_target, wave2, "G2 public HTTP") <> 0 then do
@@ -411,6 +428,10 @@ main: procedure = .int
     return 1
   end
   if stage_import(cmake, http_public, http_bin, "rxfnsg.rxbin") <> 0 then do
+    call pool.close()
+    return 1
+  end
+  if stage_import(cmake, http_public, rxsocket_bin, "rxsocket.rxbin") <> 0 then do
     call pool.close()
     return 1
   end
@@ -432,8 +453,8 @@ main: procedure = .int
     call pool.close()
     return 1
   end
-  httpserver_key = action_key(tool_identity || ":httpserver:-x", httpserver_source, library, classlib, http_bin, httpcore_bin)
-  llm_key = action_key(tool_identity || ":llm:-x", llm_source, library, classlib, http_bin, httpcore_bin, packednumeric_bin, filesystem_plugin)
+  httpserver_key = action_key(tool_identity || ":httpserver:-x", httpserver_source, library, classlib, http_bin, rxsocket_bin, httpcore_bin)
+  llm_key = action_key(tool_identity || ":llm:-x", llm_source, library, classlib, http_bin, rxsocket_bin, httpcore_bin, packednumeric_bin, filesystem_plugin)
   wave3 = .channelvalue[]
   call queue_compile wave3, "httpserver", httpserver_source, members_root || "/httpserver", base_imports || ";" || http_public, rxc, rxas, cmake, httpserver_key, 0
   call queue_compile wave3, "llm", llm_source, members_root || "/llm", base_imports || ";" || http_public || ";" || llm_imports, rxc, rxas, cmake, llm_key, 0
@@ -466,7 +487,11 @@ main: procedure = .int
   names[1] = "integer"
   names[2] = "decimal"
   names[3] = "packednumeric"
-  next_name = 4
+  names[4] = "rxsocket"
+  names[5] = "regex"
+  names[6] = "fmtmask"
+  names[7] = "qextra"
+  next_name = 8
   if scope_name = "all" then do
     names[next_name] = "unicode"
     next_name = next_name + 1

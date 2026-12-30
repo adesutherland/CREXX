@@ -22,10 +22,9 @@
  * SOFTWARE.
  */
 
-/* rexx */
 /**
  * Return the conventional 32-bit FNV-1a hash of a text value's exact UTF-8
- * bytes.
+ * bytes without copying to `.binary`.
  *
  * @param input_value text to hash
  * @return unsigned 32-bit hash as an integer in 0..4294967295
@@ -38,11 +37,7 @@ namespace rxfnsb expose fnv
 
 fnv: procedure = .int
   arg input_value = .string
-
-  bytes = input_value as .binary
-  len = 0
+  max_len = 9223372036854775807
   hashr = 0
-
-  assembler blen len,bytes
-  assembler rxhash hashr,input_value,len
+  assembler rxhash hashr,input_value,max_len
   return hashr

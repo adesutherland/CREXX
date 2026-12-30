@@ -40,17 +40,17 @@ namespace rxfnsb expose words
  */
 words: procedure = .int
   arg string = .string
-  string_length = .int
-  assembler strlen string_length,string
+  string_length = 0
   scan = 0
   count = 0
+  assembler strlen string_length,string
   if string_length = 0 then return 0
 
   do while scan < string_length
     assembler fndnblnk scan,string,scan
-    if scan < 0 then leave
+    if scan < 0 then return count
     count = count + 1
     assembler fndblnk scan,string,scan
-    if scan < 0 then leave
+    if scan < 0 then return count
   end
   return count

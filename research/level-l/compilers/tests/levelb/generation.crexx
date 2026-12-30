@@ -1666,7 +1666,7 @@ expand_probe_targets: procedure = .void
   return
 
 compare_generations: procedure = .void
-  arg first = .generation_builder, second = .generation_builder, expose total_files = .int, expose rxas_count = .int, expose rxbin_count = .int, expose err = .string
+  arg first = .generation_builder, second = .generation_builder, inv = .generation_sources..generation_inventory, tools = .int, expose total_files = .int, expose rxas_count = .int, expose rxbin_count = .int, expose err = .string
   out1 = .string[]
   out2 = .string[]
   i = .int
@@ -1703,8 +1703,13 @@ compare_generations: procedure = .void
       return
     end
   end
-  if rxas_count < 200 | rxbin_count < 200 then do
-    err = 'unexpectedly small generation inventory: rxas=' || rxas_count || ' rxbin=' || rxbin_count
+  /* Each unit produces one assembly file and one binary. Each package
+   * and command adds one linked image. The only other output is lludata. */
+  units = inv.unit_count()
+  images = units + inv.package_count() + tools
+  if rxas_count <> units | rxbin_count <> images | total_files <> units + images + 1 then do
+    err = 'incomplete generation inventory: rxas=' || rxas_count || '/' || units ||,
+          ' rxbin=' || rxbin_count || '/' || images || ' total=' || total_files
     return
   end
   say 'LEVEL_B_GENERATION_EQUAL|files=' || total_files || '|rxas=' || rxas_count || '|rxbin=' || rxbin_count
@@ -2187,7 +2192,7 @@ run_generation_workflow: procedure = .void
   total_files = 0
   rxas_count = 0
   rxbin_count = 0
-  call compare_generations g1, g2, total_files, rxas_count, rxbin_count, err
+  call compare_generations g1, g2, inv, g0_names[0], total_files, rxas_count, rxbin_count, err
   if err <> '' then return
 
   call run_consumer_check work_dir || '/g2-consumer', sources_dir, g2_cmd_names, g2_cmd_imgs, g2, inv, vm, 'sdk', '3' || nl || 'FAILURE' || nl, vm.vm_count(), 'CONSUMER', opt_level, err

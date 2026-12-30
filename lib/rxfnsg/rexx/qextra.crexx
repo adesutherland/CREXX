@@ -1,0 +1,458 @@
+/*
+ * cREXX License (MIT)
+ *
+ * Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/**
+ * Extended Level G quote-aware delimiter, pair, and word utilities:
+ * qextractall, qextractpair, qremoveall, qsplitsafe, qsubword,
+ * qwordindex, qwordlength, qwordpos.
+ */
+options levelb
+namespace rxfnsg expose qextractall qextractpair qremoveall qsplitsafe qsubword qwordindex qwordlength qwordpos
+import rxfnsb
+
+/**
+ * Extract all top-level balanced spans without rescanning extracted values.
+ *
+ * @param open non-empty opening delimiter
+ * @param close non-empty distinct closing delimiter
+ * @param text source text
+ * @param start optional positive one-based codepoint position
+ * @param mode X or E for contents, I or C to include delimiters
+ * @return extracted spans in source order
+ * @signal INVALID_ARGUMENTS invalid arguments or malformed quote/pair grammar
+ */
+qextractall: procedure = .string[]
+  arg open = .string, close = .string, text = .string, start = 1, mode = 'X'
+  folded_mode = _qextra_pair_mode(mode, "QEXTRACTALL mode must be X, E, I, or C")
+  spans = qscan_pair_spans(open,close,text,start)
+  parts = .string[]
+  count = 0
+  index = .int
+  base = .int
+  assembler idiv count,spans[0],4
+  do index = 1 to count
+    base = (index - 1) * 4
+    if folded_mode = 73 then
+      parts[index] = substr(text,spans[base + 1] + 1,spans[base + 4] - spans[base + 1])
+    else
+      parts[index] = substr(text,spans[base + 2] + 1,spans[base + 3] - spans[base + 2])
+  end
+  return parts
+
+/**
+ * Extract the first top-level balanced pair at or after start.
+ *
+ * @param open non-empty opening delimiter
+ * @param close non-empty distinct closing delimiter
+ * @param text source text
+ * @param start optional positive one-based codepoint position
+ * @param mode X or E for contents, I or C to include delimiters
+ * @return the selected span, or empty when no opening delimiter is present
+ * @signal INVALID_ARGUMENTS invalid arguments or malformed quote/pair grammar
+ */
+qextractpair: procedure = .string
+  arg open = .string, close = .string, text = .string, start = 1, mode = 'X'
+  folded_mode = _qextra_pair_mode(mode, "QEXTRACTPAIR mode must be X, E, I, or C")
+  spans = qscan_pair_spans(open,close,text,start)
+  if spans[0] = 0 then return ''
+  if folded_mode = 73 then
+    return substr(text,spans[1] + 1,spans[4] - spans[1])
+  return substr(text,spans[2] + 1,spans[3] - spans[2])
+
+/**
+ * Remove every balanced top-level pair in one positional reconstruction pass.
+ *
+ * @param open non-empty opening delimiter
+ * @param close non-empty distinct closing delimiter
+ * @param text source text
+ * @param mode I or C removes complete spans; X or E removes contents only
+ * @return reconstructed text
+ * @signal INVALID_ARGUMENTS invalid arguments or malformed quote/pair grammar
+ */
+qremoveall: procedure = .string
+  arg open = .string, close = .string, text = .string, mode = 'I'
+  folded_mode = _qextra_pair_mode(mode, "QREMOVEALL mode must be I, C, X, or E")
+  spans = qscan_pair_spans(open,close,text,1)
+  if spans[0] = 0 then return text
+
+  text_length = 0
+  assembler strlen text_length,text
+  out = ''
+  slice = ''
+  cursor = 0
+  remove_start = .int
+  remove_end = .int
+  keep_len = .int
+  count = 0
+  index = .int
+  base = .int
+  assembler idiv count,spans[0],4
+  do index = 1 to count
+    base = (index - 1) * 4
+    if folded_mode = 73 then do
+      remove_start = spans[base + 1]
+      remove_end = spans[base + 4]
+    end
+    else do
+      remove_start = spans[base + 2]
+      remove_end = spans[base + 3]
+    end
+    keep_len = remove_start - cursor
+    if keep_len > 0 then do
+      slice = ''
+      assembler substring slice,text,cursor,keep_len
+      assembler append out,slice
+    end
+    cursor = remove_end
+  end
+  keep_len = text_length - cursor
+  if keep_len > 0 then do
+    slice = ''
+    assembler substring slice,text,cursor,keep_len
+    assembler append out,slice
+  end
+  return out
+
+/**
+ * Split exact fields on separators outside quotes and pair stacks.
+ * Pair configuration consists of one-codepoint opener/closer pairs.
+ *
+ * @param text source text
+ * @param sep non-empty separator
+ * @param start optional positive position at which separators become active
+ * @param pairs optional opener/closer codepoint pairs, default ()
+ * @return exact fields; the prefix before start remains in the first field
+ * @signal INVALID_ARGUMENTS invalid arguments, quotes, or pair grammar
+ */
+qsplitsafe: procedure = .string[]
+  arg text = .string, sep = .string, start = 1, pairs = '()'
+  matches = _qscan_safe_matches(text,sep,start,pairs)
+  parts = .string[]
+  separator_length = 0
+  assembler strlen separator_length,sep
+  field_start = 1
+  index = .int
+  separator_position = .int
+  do index = 1 to matches[0]
+    separator_position = matches[index]
+    parts[index] = substr(text,field_start,separator_position - field_start)
+    field_start = separator_position + separator_length
+  end
+  parts[matches[0] + 1] = substr(text,field_start)
+  return parts
+
+/**
+ * Return words beginning at wordnum while preserving their original separators.
+ * Omitted count selects through the last word; explicit zero returns empty.
+ *
+ * @param string source text
+ * @param wordnum positive one-based first word
+ * @param count optional non-negative number of words
+ * @return the selected source span without outer whitespace
+ * @signal INVALID_ARGUMENTS invalid index/count or unmatched quote
+ */
+qsubword: procedure = .string
+  arg string = .string, wordnum = .int, count = 0
+  count_supplied = ?count
+  if wordnum < 1 then
+    assembler signal "INVALID_ARGUMENTS", "QSUBWORD word number must be positive"
+  if count_supplied & count < 0 then
+    assembler signal "INVALID_ARGUMENTS", "QSUBWORD count must not be negative"
+  if count_supplied & count = 0 then return ''
+
+  spans = _qscan_word_spans(string)
+  word_count = 0
+  assembler idiv word_count,spans[0],2
+  if wordnum > word_count then return ''
+  last_word = word_count
+  if count_supplied & wordnum + count - 1 < last_word then
+    last_word = wordnum + count - 1
+  first_base = (wordnum - 1) * 2
+  last_base = (last_word - 1) * 2
+  first_start = spans[first_base + 1]
+  last_end = spans[last_base + 1] + spans[last_base + 2]
+  return substr(string,first_start + 1,last_end - first_start)
+
+/**
+ * @param line source text
+ * @param wanted positive one-based word number
+ * @return one-based codepoint position, or zero when absent
+ * @signal INVALID_ARGUMENTS invalid index or unmatched quote
+ */
+qwordindex: procedure = .int
+  arg line = .string, wanted = .int
+  if wanted < 1 then
+    assembler signal "INVALID_ARGUMENTS", "QWORDINDEX word number must be positive"
+  spans = _qscan_word_spans(line)
+  current_word = 0
+  start_index = .int
+  do start_index = 1 to spans[0] by 2
+    current_word = current_word + 1
+    if current_word = wanted then return spans[start_index] + 1
+  end
+  return 0
+
+/**
+ * @param string source text
+ * @param wordnum positive one-based word number
+ * @return codepoint length including quote delimiters, or zero when absent
+ * @signal INVALID_ARGUMENTS invalid index or unmatched quote
+ */
+qwordlength: procedure = .int
+  arg string = .string, wordnum = .int
+  if wordnum < 1 then
+    assembler signal "INVALID_ARGUMENTS", "QWORDLENGTH word number must be positive"
+  spans = _qscan_word_spans(string)
+  current_word = 0
+  length_index = .int
+  do length_index = 2 to spans[0] by 2
+    current_word = current_word + 1
+    if current_word = wordnum then return spans[length_index]
+  end
+  return 0
+
+/**
+ * @param search quote-aware word sequence
+ * @param string source text
+ * @param start optional positive one-based source word number
+ * @return first matching word number, or zero
+ * @signal INVALID_ARGUMENTS invalid start or unmatched quote
+ */
+qwordpos: procedure = .int
+  arg search = .string, string = .string, start = 1
+  if start < 1 then
+    assembler signal "INVALID_ARGUMENTS", "QWORDPOS start must be positive"
+  search_spans = _qscan_word_spans(search)
+  text_spans = _qscan_word_spans(string)
+  search_count = 0
+  text_count = 0
+  assembler idiv search_count,search_spans[0],2
+  assembler idiv text_count,text_spans[0],2
+  if search_count = 0 | start > text_count then return 0
+  last_start = text_count - search_count + 1
+  candidate = .int
+  matched = .boolean
+  offset = .int
+  search_base = .int
+  text_base = .int
+  search_word = ""
+  text_word = ""
+  do candidate = start to last_start
+    matched = 1
+    do offset = 0 to search_count - 1
+      search_base = offset * 2
+      text_base = (candidate + offset - 1) * 2
+      search_word = substr(search,search_spans[search_base + 1] + 1,search_spans[search_base + 2])
+      text_word = substr(string,text_spans[text_base + 1] + 1,text_spans[text_base + 2])
+      if search_word <> text_word then do
+        matched = 0
+        leave
+      end
+    end
+    if matched then return candidate
+  end
+  return 0
+
+/* ---- Module-private helpers ---- */
+
+_qextra_pair_mode: procedure = .int
+  arg mode = .string, err_msg = .string
+  mode_len = 0
+  ch = 0
+  zero = 0
+  assembler strlen mode_len,mode
+  if mode_len = 0 then assembler signal "INVALID_ARGUMENTS", err_msg
+  assembler strchar ch,mode,zero
+  if ch >= 97 & ch <= 122 then ch = ch - 32
+  if ch = 69 then ch = 88 /* 'E' -> 'X' (88) */
+  if ch = 67 then ch = 73 /* 'C' -> 'I' (73) */
+  if ch <> 88 & ch <> 73 then assembler signal "INVALID_ARGUMENTS", err_msg
+  return ch
+
+_qscan_safe_matches: procedure = .int[]
+  arg text = .string, separator = .string, start = .int, pairs = .string
+  if start < 1 then
+    assembler signal "INVALID_ARGUMENTS", "QSPLITSAFE start must be positive"
+
+  text_length = 0
+  separator_length = 0
+  pairs_length = 0
+  remainder = 0
+  codepoint = 0
+  next_codepoint = 0
+  pair_codepoint = 0
+  closer_codepoint = 0
+  closer_index = .int
+  assembler strlen text_length,text
+  assembler strlen separator_length,separator
+  assembler strlen pairs_length,pairs
+  if separator_length = 0 then
+    assembler signal "INVALID_ARGUMENTS", "QSPLITSAFE separator must not be empty"
+  assembler imod remainder,pairs_length,2
+  if remainder <> 0 then
+    assembler signal "INVALID_ARGUMENTS", "QSPLITSAFE pairs must contain opener/closer codepoint pairs"
+
+  matches = .int[]
+  stack = .int[]
+  match_count = 0
+  depth = 0
+  quote = 0
+  next_match = start
+  assembler strpos next_match,separator,text
+  index = 0
+  current = .int
+  next_index = .int
+  opener = .boolean
+  closer = .boolean
+  pair_index = .int
+  do while index < text_length
+    current = index + 1
+    if next_match > 0 & next_match < current then do
+      next_match = current
+      assembler strpos next_match,separator,text
+    end
+    assembler strchar codepoint,text,index
+
+    if quote <> 0 then do
+      if codepoint = quote then do
+        next_index = index + 1
+        if next_index < text_length then do
+          assembler strchar next_codepoint,text,next_index
+          if next_codepoint = quote then do
+            index = index + 2
+            iterate
+          end
+        end
+        quote = 0
+      end
+    end
+    else if codepoint = 34 | codepoint = 39 then quote = codepoint
+    else do
+      opener = 0
+      closer = 0
+      pair_index = 0
+      do while pair_index < pairs_length
+        assembler strchar pair_codepoint,pairs,pair_index
+        if codepoint = pair_codepoint then do
+          closer_index = pair_index + 1
+          assembler strchar closer_codepoint,pairs,closer_index
+          depth = depth + 1
+          stack[depth] = closer_codepoint
+          opener = 1
+          leave
+        end
+        closer_index = pair_index + 1
+        assembler strchar pair_codepoint,pairs,closer_index
+        if codepoint = pair_codepoint then closer = 1
+        pair_index = pair_index + 2
+      end
+
+      if \opener & closer then do
+        if depth = 0 | codepoint <> stack[depth] then
+          assembler signal "INVALID_ARGUMENTS", "mismatched closer in QSPLITSAFE text"
+        depth = depth - 1
+      end
+      else if \opener & depth = 0 & next_match = current then do
+        match_count = match_count + 1
+        matches[match_count] = current
+      end
+    end
+
+    if next_match = current then do
+      next_match = current + separator_length
+      assembler strpos next_match,separator,text
+    end
+    index = index + 1
+  end
+  if quote <> 0 then
+    assembler signal "INVALID_ARGUMENTS", "unmatched quote in QSPLITSAFE text"
+  if depth <> 0 then
+    assembler signal "INVALID_ARGUMENTS", "unclosed pair in QSPLITSAFE text"
+  return matches
+
+_qscan_word_spans: procedure = .int[]
+  arg text = .string
+  spans = .int[]
+  text_length = 0
+  codepoint = 0
+  next_codepoint = 0
+  assembler strlen text_length,text
+  quote = 0
+  word_start = -1
+  word_count = 0
+  index = 0
+  next_index = .int
+  is_blank = .boolean
+  base = .int
+  do while index < text_length
+    assembler strchar codepoint,text,index
+    if quote <> 0 then do
+      if codepoint = quote then do
+        next_index = index + 1
+        if next_index < text_length then do
+          assembler strchar next_codepoint,text,next_index
+          if next_codepoint = quote then do
+            index = index + 2
+            iterate
+          end
+        end
+        quote = 0
+      end
+      index = index + 1
+      iterate
+    end
+
+    if codepoint = 34 | codepoint = 39 then do
+      if word_start < 0 then word_start = index
+      quote = codepoint
+      index = index + 1
+      iterate
+    end
+
+    is_blank = (codepoint >= 9 & codepoint <= 13) | codepoint = 32 | codepoint = 133 |,
+               codepoint = 160 | codepoint = 5760 | (codepoint >= 8192 & codepoint <= 8202) |,
+               codepoint = 8232 | codepoint = 8233 | codepoint = 8239 | codepoint = 8287 |,
+               codepoint = 12288
+    if is_blank then do
+      if word_start >= 0 then do
+        word_count = word_count + 1
+        base = (word_count - 1) * 2
+        spans[base + 1] = word_start
+        spans[base + 2] = index - word_start
+        word_start = -1
+      end
+    end
+    else if word_start < 0 then word_start = index
+    index = index + 1
+  end
+
+  if quote <> 0 then
+    assembler signal "INVALID_ARGUMENTS", "unmatched quote in quote-aware words"
+  if word_start >= 0 then do
+    word_count = word_count + 1
+    base = (word_count - 1) * 2
+    spans[base + 1] = word_start
+    spans[base + 2] = text_length - word_start
+  end
+  return spans

@@ -25,7 +25,6 @@
 options levelb comments_dash numeric_classic
 namespace rexx expose rexx
 import data           -- for .ObjectPrintable
-import _rxsysb
 import rxfnsb
 
 /**
@@ -613,7 +612,7 @@ val = .string
  */
   reradix: method = .rexx
     arg fromRadix = .int, toRadix = .int
-    return .rexx(._rxsysb..reradix(val,fromRadix,toRadix))
+    return .rexx(_reradix(val,fromRadix,toRadix))
 
 /**
  * Generate a character sequence from this value to another value.
@@ -635,7 +634,7 @@ val = .string
  */
   xrange: method = .rexx
     arg tos = .string
-    return .rexx(.rxfnsb..xrange(val,tos))
+    return .rexx(_xrange(val,tos))
 
 /**
  * Return the datatype classification or test a datatype.
@@ -717,4 +716,144 @@ _classic_decimal: procedure = .decimal
   end
 
   result = normalized
+  return result
+
+/**
+ * Convert an unsigned integer between radices 2 through 16.
+ *
+ * @param subject source digits, using ASCII 0-9 and A-F case-insensitively
+ * @param FromRadix source radix from 2 through 16
+ * @param ToRadix target radix from 2 through 16
+ * @return uppercase target digits
+ * @signal INVALID_ARGUMENTS invalid radix, empty input, or invalid digit
+ */
+_reradix: procedure = .string
+  arg subject = .string, FromRadix = .int, ToRadix = .int
+  subject_length = .int
+  codepoint = .int
+  digit = .int
+  index = .int
+  group_length = .int
+  input_index = .int
+  count = .int
+  bit_value = .int
+  output_count = .int
+  carry = .int
+  output_index = .int
+  combined = .int
+  input_digits = .int[]
+  table = "0123456789ABCDEF"
+  result = ""
+
+  if FromRadix < 2 | FromRadix > 16 | ToRadix < 2 | ToRadix > 16 then
+    assembler signal "INVALID_ARGUMENTS", "RERADIX radices must be from 2 through 16"
+
+  assembler strlen subject_length,subject
+  if subject_length = 0 then
+    assembler signal "INVALID_ARGUMENTS", "RERADIX subject must contain at least one digit"
+
+  do index = 0 to subject_length - 1
+    assembler strchar codepoint,subject,index
+    if codepoint >= 48 & codepoint <= 57 then digit = codepoint - 48
+    else if codepoint >= 65 & codepoint <= 70 then digit = codepoint - 55
+    else if codepoint >= 97 & codepoint <= 102 then digit = codepoint - 87
+    else assembler signal "INVALID_ARGUMENTS", "RERADIX subject contains a non-digit"
+    if digit >= FromRadix then
+      assembler signal "INVALID_ARGUMENTS", "RERADIX digit is outside the source radix"
+    input_digits[index + 1] = digit
+  end
+
+  if FromRadix = 2 & ToRadix = 16 then do
+    group_length = subject_length // 4
+    if group_length = 0 then group_length = 4
+    input_index = 1
+    do while input_index <= subject_length
+      digit = 0
+      do count = 1 to group_length
+        digit = digit * 2 + input_digits[input_index]
+        input_index = input_index + 1
+      end
+      assembler strchar codepoint,table,digit
+      assembler appendchar result,codepoint
+      group_length = 4
+    end
+    return result
+  end
+
+  if FromRadix = 16 & ToRadix = 2 then do
+    do input_index = 1 to subject_length
+      digit = input_digits[input_index]
+      bit_value = 8
+      do 4
+        if digit >= bit_value then do
+          codepoint = 49
+          digit = digit - bit_value
+        end
+        else codepoint = 48
+        assembler appendchar result,codepoint
+        assembler idiv bit_value,bit_value,2
+      end
+    end
+    return result
+  end
+
+  output_digits = .int[]
+  output_count = 1
+  output_digits[1] = 0
+  do input_index = 1 to subject_length
+    carry = input_digits[input_index]
+    do output_index = 1 to output_count
+      combined = output_digits[output_index] * FromRadix + carry
+      output_digits[output_index] = combined // ToRadix
+      carry = combined % ToRadix
+    end
+    do while carry > 0
+      output_count = output_count + 1
+      output_digits[output_count] = carry // ToRadix
+      carry = carry % ToRadix
+    end
+  end
+
+  do output_index = output_count to 1 by -1
+    digit = output_digits[output_index]
+    assembler strchar codepoint,table,digit
+    assembler appendchar result,codepoint
+  end
+  return result
+
+/**
+ * Return the inclusive U+0000..U+00FF range, wrapping at U+00FF.
+ *
+ * @param from one byte-domain Unicode character
+ * @param tos one byte-domain Unicode character
+ * @return inclusive range containing at most 256 characters
+ * @signal INVALID_ARGUMENTS an endpoint is not one character in the byte domain
+ * @deprecated use sequence for non-wrapping Unicode ranges
+ */
+_xrange: procedure = .string
+  arg from = .string, tos = .string
+  from_length = .int
+  to_length = .int
+  from_codepoint = .int
+  to_codepoint = .int
+  current = .int
+  result = ""
+  index = 0
+
+  assembler strlen from_length,from
+  assembler strlen to_length,tos
+  if from_length <> 1 | to_length <> 1 then
+    assembler signal "INVALID_ARGUMENTS", "XRANGE endpoints must each contain exactly one character"
+  assembler strchar from_codepoint,from,index
+  assembler strchar to_codepoint,tos,index
+  if from_codepoint > 255 | to_codepoint > 255 then
+    assembler signal "INVALID_ARGUMENTS", "XRANGE endpoints must be in the U+0000 through U+00FF byte domain"
+
+  current = from_codepoint
+  do 256
+    assembler appendchar result,current
+    if current = to_codepoint then return result
+    if current = 255 then current = 0
+    else assembler inc current
+  end
   return result

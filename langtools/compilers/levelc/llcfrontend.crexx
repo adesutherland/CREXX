@@ -2140,10 +2140,10 @@ request: class
         return _block.constantbytes(type('value'),decoded as .binary,origin)
       end
       when kind = 'Name' then do
-        name = node.text('spelling')
+        variable_name = node.text('spelling')
         do
           op = _block.operation(_contract.operation('crexx.c.load'),origin)
-          call op.input('context',_block.load(_contextslot,origin)); call op.attribute('name',name as .binary)
+          call op.input('context',_block.load(_contextslot,origin)); call op.attribute('name',variable_name as .binary)
           built = op.finish(); return built.result()
         end
       end

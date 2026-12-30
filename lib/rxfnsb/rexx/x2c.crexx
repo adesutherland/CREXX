@@ -23,7 +23,7 @@
  */
 
 /**
- * Typed Level B Unicode-byte X2C implementation.
+ * Typed Level B Unicode-byte X2C implementation using a pre-sized O(N) UTF-8 buffer.
  *
  * @docType runtime-function
  * @see lib/rxfnsb/rexx/x2c.md
@@ -40,14 +40,19 @@ namespace rxfnsb expose x2c
  */
 x2c: procedure = .string
   arg hexadecimal = .string
-  hexadecimal_length = .int
+  hexadecimal_length = 0
   hexadecimal_digits = 0
-  codepoint = .int
-  remainder = .int
+  max_bytes = .int
+  out_pos = 0
+  codepoint = 0
+  remainder = 0
   nibble = .int
   high_nibble = -1
   byte = .int
+  utf8_lead = .int
+  utf8_trail = .int
   blank_character = 32
+  buf = .binary
   result = ""
   index = 0
 
@@ -76,6 +81,10 @@ x2c: procedure = .string
       assembler signal "INVALID_ARGUMENTS", "X2C input contains a non-hexadecimal character"
   end
 
+  if hexadecimal_digits = 0 then return result
+  max_bytes = ((hexadecimal_digits + 1) <idiv> 2) * 2
+  assembler bresize buf,max_bytes
+
   assembler iand remainder,hexadecimal_digits,1
   if remainder <> 0 then high_nibble = 0
   do index = 0 to hexadecimal_length - 1
@@ -87,8 +96,22 @@ x2c: procedure = .string
     if high_nibble < 0 then high_nibble = nibble
     else do
       byte = high_nibble * 16 + nibble
-      assembler appendchar result,byte
+      if byte < 128 then do
+        assembler setbyte buf,out_pos,byte
+        out_pos = out_pos + 1
+      end
+      else do
+        assembler ishr utf8_lead,byte,6
+        utf8_lead = 192 + utf8_lead
+        assembler iand utf8_trail,byte,63
+        utf8_trail = 128 + utf8_trail
+        assembler setbyte buf,out_pos,utf8_lead
+        out_pos = out_pos + 1
+        assembler setbyte buf,out_pos,utf8_trail
+        out_pos = out_pos + 1
+      end
       high_nibble = -1
     end
   end
-  return result
+  if out_pos < max_bytes then assembler bresize buf,out_pos
+  return buf as .string

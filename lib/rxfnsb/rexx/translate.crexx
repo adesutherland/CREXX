@@ -51,19 +51,31 @@ translate: procedure = .string
   output_supplied = ?output_table
   input_supplied = ?input_table
   pad_length = .int
-  pad_codepoint = .int
+  pad_codepoint = 32
   source_length = .int
   output_length = 0
+  source_index = .int
   source_codepoint = .int
   replacement_codepoint = .int
   table_position = .int
   zero = 0
+  changed = 0
+  out_pos = 0
+  max_bytes = .int
+  b0 = .int
+  b1 = .int
+  b2 = .int
+  b3 = .int
+  prefix = ""
+  buf = .binary
   result = ""
 
-  assembler strlen pad_length,pad
-  if pad_length <> 1 then
-    assembler signal "INVALID_ARGUMENTS","TRANSLATE pad must contain exactly one character"
-  assembler strchar pad_codepoint,pad,zero
+  if ?pad then do
+    assembler strlen pad_length,pad
+    if pad_length <> 1 then
+      assembler signal "INVALID_ARGUMENTS","TRANSLATE pad must contain exactly one character"
+    assembler strchar pad_codepoint,pad,zero
+  end
 
   if \output_supplied & \input_supplied then do
     assembler strupper result,source
@@ -71,7 +83,7 @@ translate: procedure = .string
   end
 
   assembler strlen source_length,source
-  if source_length = 0 then return result
+  if source_length = 0 then return source
   if output_supplied then assembler strlen output_length,output_table
 
   do source_index = 0 to source_length - 1
@@ -88,6 +100,69 @@ translate: procedure = .string
         assembler strchar replacement_codepoint,output_table,table_position
       else replacement_codepoint = pad_codepoint
     end
-    assembler appendchar result,replacement_codepoint
+
+    if changed = 0 then do
+      if replacement_codepoint = source_codepoint then iterate
+      changed = 1
+      if source_index > 0 then do
+        assembler substring prefix,source,zero,source_index
+        buf = prefix as .binary
+        assembler blen out_pos,buf
+      end
+      max_bytes = out_pos + (source_length - source_index) * 4
+      assembler bresize buf,max_bytes
+    end
+
+    if replacement_codepoint < 128 then do
+      assembler setbyte buf,out_pos,replacement_codepoint
+      out_pos = out_pos + 1
+    end
+    else if replacement_codepoint < 2048 then do
+      assembler ishr b0,replacement_codepoint,6
+      b0 = b0 + 192
+      assembler iand b1,replacement_codepoint,63
+      b1 = b1 + 128
+      assembler setbyte buf,out_pos,b0
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b1
+      out_pos = out_pos + 1
+    end
+    else if replacement_codepoint < 65536 then do
+      assembler ishr b0,replacement_codepoint,12
+      b0 = b0 + 224
+      assembler ishr b1,replacement_codepoint,6
+      assembler iand b1,b1,63
+      b1 = b1 + 128
+      assembler iand b2,replacement_codepoint,63
+      b2 = b2 + 128
+      assembler setbyte buf,out_pos,b0
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b1
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b2
+      out_pos = out_pos + 1
+    end
+    else do
+      assembler ishr b0,replacement_codepoint,18
+      b0 = b0 + 240
+      assembler ishr b1,replacement_codepoint,12
+      assembler iand b1,b1,63
+      b1 = b1 + 128
+      assembler ishr b2,replacement_codepoint,6
+      assembler iand b2,b2,63
+      b2 = b2 + 128
+      assembler iand b3,replacement_codepoint,63
+      b3 = b3 + 128
+      assembler setbyte buf,out_pos,b0
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b1
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b2
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b3
+      out_pos = out_pos + 1
+    end
   end
-  return result
+  if changed = 0 then return source
+  assembler bresize buf,out_pos
+  return buf as .string

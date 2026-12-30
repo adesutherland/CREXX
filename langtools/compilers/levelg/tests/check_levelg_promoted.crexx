@@ -811,6 +811,7 @@ main: procedure = .int expose checks failures
   exit_libs[1] = bindir || '/rxfnsc.rxbin'
   exit_libs[2] = bindir || '/rexxscript.rxbin'
   exit_libs[3] = bindir || '/classlib.rxbin'
+  exit_libs[4] = bindir || '/rxfnsg.rxbin'
   rc_exits = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_exits_all','.crexx',exits_src,reference empty,reference exit_libs,reference empty,out,diag)
   if rxfs..isfile(execio_tmp) then ignored = rxfs..delete(execio_tmp)
   ok_exits = (rc_exits = 0 & ,

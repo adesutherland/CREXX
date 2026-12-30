@@ -58,6 +58,11 @@ builder: class
   _upper = .int[]
   _rootplace = .int[]
   _reftaken = .int[]
+  _placename = .string[]
+  _metaemitted = .int[]
+  _isconstplace = .int[]
+  _constwire = .string[]
+  _constval = .string[]
   _temporary = .int
   _borrowed = .int
   _borrow = .int[]
@@ -66,6 +71,7 @@ builder: class
   _alllinks = .int
   _alllink = .int[]
   _loop = .int
+  _label = .string[]
   _control = .string[]
   _controlcell = .int[]
   _controlbase = .string[]
@@ -205,12 +211,15 @@ builder: class
     _propowner[_places] = ''; _propslot[_places] = 0; _propkey[_places] = 0
     _origin[_places] = 1; _upper[_places] = 0
     _rootplace[_places] = 0; _reftaken[_places] = 0
+    _placename[_places] = ''; _metaemitted[_places] = 0
+    _isconstplace[_places] = 0; _constwire[_places] = ''; _constval[_places] = ''
     return -_places
 
   localcell: method = .int
     arg name = .string, t = .string, formal = 0, defaultval = 0, decltok = 0, isshadow = 0
     ir = dereference _draft
     x = place(t,ir.slot(name,t,formal,defaultval))
+    _placename[-x] = name
     _varscope[-x] = _active
     _rootplace[-x] = -x
     prevb = _locals.get(name)
@@ -235,9 +244,72 @@ builder: class
     _active = _nextscope
     return
 
+  publishplace: method = .void
+    arg x = .int
+    u = dereference _unit; ir = dereference _draft
+    id = .int; pname = .string
+    if x >= 0 | _error \== '' then return
+    id = -x
+    if _cell[id] <= 0 | _metaemitted[id] then return
+    pname = _placename[id]
+    if pname == '' | left(pname,1) == '$' then return
+    _metaemitted[id] = 1
+    call ir.bindmeta(_cell[id],u.identity(_proc) || '.' || pname,u.wiretype_of(_type[id]))
+    return
+
+  restore_or_clear_var: method = .void
+    arg n = .int
+    u = dereference _unit; ir = dereference _draft
+    entry = .string; vname = .string; fqn = .string
+    vp = .int; prevx = .int; previd = .int; g = .int; lit = .int
+    entry = _localname[n]
+    if left(entry,7) == '$taken:' then return
+    vp = _varplace[n]
+    if vp <= 0 then return
+    if \_metaemitted[vp] then return
+    vname = entry
+    fqn = u.identity(_proc) || '.' || vname
+    if _prevbinding[n] \== '' then do
+      prevx = _prevbinding[n] as .int
+      if prevx < 0 then do
+        previd = -prevx
+        if _metaemitted[previd] then do
+          if _isconstplace[previd] then call ir.constmeta(fqn,_constwire[previd],_constval[previd])
+          else call ir.bindmeta(_cell[previd],fqn,u.wiretype_of(_type[previd]))
+          return
+        end
+      end
+      call ir.clearmeta(fqn)
+      return
+    end
+    g = u.globalid(_proc,vname)
+    if g >= 0 then do
+      call ir.globalmeta('g' || g,u.globalnamebyid(g),u.globalwirebyid(g))
+      return
+    end
+    lit = u.sharedconstant(vname)
+    if lit > 0 then do
+      call emit_one_shared_const(vname,lit)
+      return
+    end
+    call ir.clearmeta(fqn)
+    return
+
+  expiremeta_scope: method = .void
+    arg scopeid = .int
+    ir = dereference _draft
+    n = .int
+    if scopeid <= 1 | \ir.alive() then return
+    n = _introduced[scopeid]
+    do while n > 0
+      call restore_or_clear_var(n)
+      n = _prev[n]
+    end
+    return
+
   expirescope: method = .void
     arg scopeid = .int
-    vp = .int
+    vp = .int; n = .int
     if scopeid <= 1 then return
     ir = dereference _draft
     if \ir.alive() then return
@@ -247,6 +319,7 @@ builder: class
       if vp > 0 then if _cell[vp] > 0 & _reftaken[vp] > 0 then do
         call ir.raw('refexpire','%s' || _cell[vp])
       end
+      call restore_or_clear_var(n)
       n = _prev[n]
     end
     return
@@ -482,7 +555,10 @@ builder: class
     end
     v = convert(source,t)
     if _error \== '' then return
-    if _cell[id] > 0 then call ir.store(_cell[id],v)
+    if _cell[id] > 0 then do
+      call ir.store(_cell[id],v)
+      call publishplace(dest)
+    end
     else do
       suffix = component(t)
       if _key[id] \== '' & suffix \== '' then call ir.raw('attrset' || suffix,_base[id] || ',' || _key[id] || ',%v' || v)
@@ -537,6 +613,127 @@ builder: class
     if right(t,2) == '[]' | left(t,10) == 'reference ' then return ir.emit('null',t,'%out')
     if t == '.object' then return ir.emit('objuninit',t,'%out,"object"')
     return ir.emit('objuninit',t,'%out,"' || u.classid(t) || '"')
+
+  is_numeric_intrinsic_type: method = .int
+    arg t = .string
+    return t == '.int' | t == '.boolean' | t == '.float' | t == '.decimal' | t == '.string'
+
+  numeric_angle_intrinsic: method = .int
+    arg op = .string, at = .int
+    ir = dereference _draft
+    is_minmax = (op == '<min>' | op == '<max>')
+    is_max = (op == '<max>')
+    raw_args = .int[]; conv_args = .int[]; n = 0; k = .int
+    av = .int; vt = .string; t = '.int'; pre = 'i'; zlit = .int
+    accslot = .int; curv = .int; nxtv = .int; upd_lbl = .int; keep_lbl = .int
+    rslot = .int; ok_lbl = .int; pos_lbl = .int; chk_neg = .int; neg_lbl = .int; zero_lbl = .int; done_lbl = .int
+    min64 = .int; ovf_lbl = .int
+    if \expect('(') then return 0
+    if token() == ')' then return fail('SYNTAX: ' || op || ' requires at least one argument',at)
+    do forever
+      if token() == ',' | token() == ')' | boundary() then return fail('SYNTAX: missing argument for ' || op,at)
+      av = expression(1)
+      if _error \== '' then return 0
+      vt = dtype(av)
+      if \is_numeric_intrinsic_type(vt) then return fail('TYPE: ' || op || ' requires numeric operands',at)
+      if vt == '.decimal' then t = '.decimal'
+      else if t \== '.decimal' & (vt == '.float' | vt == '.string') then t = '.float'
+      n = n+1; raw_args[n] = av
+      if \take(',') then leave
+      if \is_minmax then return fail('SYNTAX: too many arguments for ' || op,at)
+    end
+    if \expect(')') then return 0
+    if t == '.decimal' then pre = 'd'
+    else if t == '.float' then pre = 'f'
+    do k = 1 to n
+      conv_args[k] = convert(raw_args[k],t)
+      if _error \== '' then return 0
+    end
+    if is_minmax then do
+      if t == '.float' then do k = 1 to n
+        ok_lbl = ir.label(); ovf_lbl = ir.label()
+        call ir.branch(ir.op('fne','.boolean',conv_args[k],conv_args[k]),ovf_lbl,ok_lbl)
+        call ir.mark(ovf_lbl)
+        call ir.raw('signal','"INVALID_ARGUMENTS","' || op || ' does not accept NaN"')
+        call ir.jump(ok_lbl)
+        call ir.mark(ok_lbl)
+      end
+      if n = 1 then return conv_args[1]
+      accslot = temp(t)
+      call ir.store(accslot,conv_args[1])
+      do k = 2 to n
+        curv = ir.read(accslot); nxtv = conv_args[k]
+        upd_lbl = ir.label(); keep_lbl = ir.label()
+        if is_max then call ir.branch(ir.op(pre || 'gt','.boolean',nxtv,curv),upd_lbl,keep_lbl)
+        else call ir.branch(ir.op(pre || 'lt','.boolean',nxtv,curv),upd_lbl,keep_lbl)
+        call ir.mark(upd_lbl)
+        call ir.store(accslot,nxtv)
+        call ir.jump(keep_lbl)
+        call ir.mark(keep_lbl)
+      end
+      return ir.read(accslot)
+    end
+    if op == '<sign>' then do
+      rslot = temp('.int')
+      if t == '.decimal' then zlit = ir.literal('.decimal','0')
+      else if t == '.float' then zlit = ir.literal('.float','0.0')
+      else zlit = ir.literal('.int','0')
+      if t == '.float' then do
+        ok_lbl = ir.label(); ovf_lbl = ir.label()
+        call ir.branch(ir.op('fne','.boolean',conv_args[1],conv_args[1]),ovf_lbl,ok_lbl)
+        call ir.mark(ovf_lbl)
+        call ir.raw('signal','"INVALID_ARGUMENTS","<sign> does not accept NaN"')
+        call ir.jump(ok_lbl)
+        call ir.mark(ok_lbl)
+      end
+      pos_lbl = ir.label(); chk_neg = ir.label(); neg_lbl = ir.label(); zero_lbl = ir.label(); done_lbl = ir.label()
+      call ir.branch(ir.op(pre || 'gt','.boolean',conv_args[1],zlit),pos_lbl,chk_neg)
+      call ir.mark(pos_lbl)
+      call ir.store(rslot,ir.literal('.int','1'))
+      call ir.jump(done_lbl)
+      call ir.mark(chk_neg)
+      call ir.branch(ir.op(pre || 'lt','.boolean',conv_args[1],zlit),neg_lbl,zero_lbl)
+      call ir.mark(neg_lbl)
+      call ir.store(rslot,ir.literal('.int','-1'))
+      call ir.jump(done_lbl)
+      call ir.mark(zero_lbl)
+      call ir.store(rslot,ir.literal('.int','0'))
+      call ir.jump(done_lbl)
+      call ir.mark(done_lbl)
+      return ir.read(rslot)
+    end
+    rslot = temp(t)
+    pos_lbl = ir.label(); neg_lbl = ir.label(); done_lbl = ir.label()
+    if t == '.int' then do
+      min64 = ir.literal('.int','-9223372036854775808')
+      ovf_lbl = ir.label(); chk_neg = ir.label()
+      call ir.branch(ir.op('ieq','.boolean',conv_args[1],min64),ovf_lbl,chk_neg)
+      call ir.mark(ovf_lbl)
+      call ir.store(rslot,ir.literal('.int','0'))
+      call ir.raw('signal','"OVERFLOW_UNDERFLOW","<abs> cannot represent abs(INT64_MIN)"')
+      call ir.jump(done_lbl)
+      call ir.mark(chk_neg)
+      call ir.branch(ir.op('ilt','.boolean',conv_args[1],ir.literal('.int','0')),neg_lbl,pos_lbl)
+      call ir.mark(neg_lbl)
+      call ir.store(rslot,ir.op('isub','.int',ir.literal('.int','0'),conv_args[1]))
+      call ir.jump(done_lbl)
+      call ir.mark(pos_lbl)
+      call ir.store(rslot,conv_args[1])
+      call ir.jump(done_lbl)
+      call ir.mark(done_lbl)
+      return ir.read(rslot)
+    end
+    if t == '.decimal' then zlit = ir.literal('.decimal','0')
+    else zlit = ir.literal('.float','0.0')
+    call ir.branch(ir.op(pre || 'lte','.boolean',conv_args[1],zlit),neg_lbl,pos_lbl)
+    call ir.mark(neg_lbl)
+    call ir.store(rslot,ir.op(pre || 'sub',t,zlit,conv_args[1]))
+    call ir.jump(done_lbl)
+    call ir.mark(pos_lbl)
+    call ir.store(rslot,conv_args[1])
+    call ir.jump(done_lbl)
+    call ir.mark(done_lbl)
+    return ir.read(rslot)
 
   /** Parse one invocation. Arguments are evaluated lexically. Value actuals
    * become immutable IR inputs, whereas exposed actuals carry only a slot.
@@ -611,6 +808,8 @@ builder: class
     end
     if parens then if \expect(')') then return 0
     if _error \== '' then return 0
+    if u.identity(id) == 'rxfnsb.value' then call ir.markreflective(1)
+    else if u.identity(id) == 'rxfnsb.symbol' then call ir.markreflective(0)
     /* All four dispatch forms return through this enclosing binding. */
     v = .int; t = u.result(id); descriptor = .string
     select
@@ -642,7 +841,7 @@ builder: class
       when op == '<or>' | op == '<set>' then return 5
       when op == '<xor>' then return 6
       when op == '<and>' | op == '<has>' | op == '<clear>' then return 7
-      when op == '<shl>' | op == '<shr>' then return 8
+      when op == '<shl>' | op == '<shr>' | op == '<ushr>' then return 8
       when op == '+' | op == '-' then return 9
       when op == '*' | op == '/' | op == '%' | op == '//' | op == '<idiv>' | op == '<mod>' | op == '<rem>' then return 10
       when op == '**' then return 11
@@ -717,7 +916,7 @@ builder: class
       when op == '<clear>' then do; code = 'and'; b = ir.op('inot','.int',b); end
       when op == '<has>' then do
         bits = ir.op('iand','.int',a,b)
-        return ir.op('ieq','.boolean',bits,b)
+        return ir.op('ine','.boolean',bits,ir.literal('.int','0'))
       end
       otherwise code = substr(op,2,length(op)-2)
     end
@@ -747,7 +946,7 @@ builder: class
     if left(op,1) == '<' & right(op,1) == '>' & length(op) > 2 then return 1
     if op == '' | op == 'then' | op == 'else' | op == 'to' | op == 'by' | op == 'for' | op == 'while' | op == 'until' then return 0
     if op == 'end' | op == 'otherwise' | op == 'when' then return 0
-    if _inaddress & (op == 'output' | op == 'error' | op == 'input') then return 0
+    if _inaddress & (op == 'output' | op == 'error' | op == 'input' | op == 'expose' | op == 'sandbox') then return 0
     u = dereference _unit; k = u.kind(_pos)
     return k == 'number' | k == 'string' | k == 'id' | k == 'type' | k == 'presence' | op == '('
 
@@ -828,7 +1027,7 @@ builder: class
    * 0 with ordinary unquoted text. The caller checks _error before use.
    * Only text expressions require a UTF-8 conversion of the decoded bytes. */
   literalparts: method = .int
-    arg spelling = .string, expose body = .string
+    arg spelling = .string, expose body = .string, immediate = 0
     quote = left(spelling,1)
     suffix = lower(right(spelling,1))
     if suffix \== quote then spelling = left(spelling,length(spelling)-1)
@@ -840,7 +1039,10 @@ builder: class
         if length(raw) <mod> 8 <> 0 | verify(raw,'01') > 0 then return fail('TYPE: expected whole bytes of binary digits',_pos-1)
         raw = b2x(raw)
       end
-      else if length(raw) <mod> 2 <> 0 | verify(raw,'0123456789abcdefABCDEF') > 0 then return fail('TYPE: expected whole hexadecimal bytes',_pos-1)
+      else do
+        if verify(raw,'0123456789abcdefABCDEF') > 0 | (immediate & length(raw) <mod> 2 <> 0) then return fail('TYPE: expected whole hexadecimal bytes',_pos-1)
+        if length(raw) <mod> 2 <> 0 then raw = '0' || raw
+      end
       body = raw
       return 1
     end
@@ -911,6 +1113,7 @@ builder: class
       when '<and>' then return 3
       when '<shl>' then return 4
       when '<shr>' then return 4
+      when '<ushr>' then return 4
       when '+' then return 5
       when '-' then return 5
       when '*' then return 6
@@ -923,7 +1126,7 @@ builder: class
 
   evalint_atom: method = .int
     arg expose cur = .int, last = .int, expose ok = .int, depth = .int
-    u = dereference _unit; v = .int
+    u = dereference _unit; v = .int; closep = .int; icur = .int; argc = .int; acc = .int
     if cur >= last then do; ok = 0; return 0; end
     tok = u.text(cur); k = u.kind(cur)
     if tok == '+' then do; cur = cur+1; return evalint_atom(cur,last,ok,depth); end
@@ -945,6 +1148,36 @@ builder: class
       if \ok | icur <> closep then do; ok = 0; return 0; end
       cur = closep+1
       return v
+    end
+    if tok == '<min>' | tok == '<max>' | tok == '<abs>' | tok == '<sign>' then do
+      if cur+1 >= last | u.text(cur+1) \== '(' then do; ok = 0; return 0; end
+      closep = u.match(cur+1)
+      if closep <= cur+2 | closep >= last then do; ok = 0; return 0; end
+      icur = cur+2; argc = 0; acc = 0
+      do while icur < closep
+        v = evalint_bin(icur,closep,1,ok,depth)
+        if \ok then return 0
+        if argc = 0 then acc = v
+        else if tok == '<min>' then do; if v < acc then acc = v; end
+        else if tok == '<max>' then do; if v > acc then acc = v; end
+        argc = argc+1
+        if icur < closep then do
+          if u.text(icur) \== ',' | icur+1 >= closep then do; ok = 0; return 0; end
+          icur = icur+1
+        end
+      end
+      if argc = 0 | ((tok == '<abs>' | tok == '<sign>') & argc <> 1) then do; ok = 0; return 0; end
+      if tok == '<abs>' then do
+        if acc = -9223372036854775808 then do; ok = 0; return 0; end
+        if acc < 0 then acc = -acc
+      end
+      else if tok == '<sign>' then do
+        if acc > 0 then acc = 1
+        else if acc < 0 then acc = -1
+        else acc = 0
+      end
+      cur = closep+1
+      return acc
     end
     if k == 'number' then do; cur = cur+1; return parseintlit(tok,ok); end
     if k == 'id' then do
@@ -980,6 +1213,13 @@ builder: class
           when '<shr>' then do
             if rhs < 0 | rhs >= 64 then do; ok = 0; return 0; end
             lhs = lhs <shr> rhs
+          end
+          when '<ushr>' then do
+            if rhs < 0 | rhs >= 64 then do; ok = 0; return 0; end
+            if rhs > 0 then do
+              if lhs >= 0 then lhs = lhs <shr> rhs
+              else lhs = ((lhs <shr> 1) <and> 9223372036854775807) <shr> (rhs - 1)
+            end
           end
           when '+' then lhs = lhs + rhs
           when '-' then lhs = lhs - rhs
@@ -1169,7 +1409,8 @@ builder: class
 
   postfix: method = .int
     arg x = .int
-    u = dereference _unit
+    ir = dereference _draft; u = dereference _unit
+    aid = .int; field = .int; fkey = .string; baseop = .string; rslot = .int; p = .int
     do while _error == '' & _pos < _stop
       if take('[') then do
         zero = token() == '0' & token(1) == ']'
@@ -1197,6 +1438,21 @@ builder: class
         end
         else if kind \== 'number' & name \== '' & token() == '(' then do
           x = invoke(name,dtype(x),x,1)
+        end
+        else if _owner \== '' & kind \== 'number' & name \== '' & u.actualtype(dtype(x)) == _owner & u.attrid(_owner,name) > 0 then do
+          aid = u.attrid(_owner,name)
+          if x < 0 & _cell[-x] > 0 then baseop = '%s' || _cell[-x]
+          else if x < 0 & _propowner[-x] == '' then baseop = '%s' || addressslot(x)
+          else do
+            rslot = temp(_owner); call ir.store(rslot,readvalue(x)); baseop = '%s' || rslot
+          end
+          if _error \== '' then return 0
+          field = u.slotbyid(aid); fkey = ''
+          if field > 0 then fkey = field as .string
+          p = place(u.attrtypebyid(aid),0,baseop,fkey)
+          _attrid[-p] = aid
+          if x < 0 then _rootplace[-p] = _rootplace[-x]
+          x = p
         end
         else if hasprop(dtype(x)) then do
           x = dottedprop(x,tokat)
@@ -1326,6 +1582,7 @@ builder: class
         if left(t,10) \== 'reference ' then return fail('TYPE: snapshot requires a reference',at)
         x = ir.op('refcopy',substr(t,11),readvalue(v))
       end
+      when op == '<min>' | op == '<max>' | op == '<abs>' | op == '<sign>' then x = numeric_angle_intrinsic(op,at)
       when op == '<blen>' | op == '<refvalid>' | op == '<typeof>' | op == 'initialized' | op == 'typeof' then do
         if \expect('(') then return 0
         v = expression()
@@ -1392,6 +1649,7 @@ builder: class
             call maybe_warn_disjoint(op,lhstok)
             x = localcell(op,'.string',0,0,lhstok,0)
             call ir.store(_cell[-x],ir.literal('.string',''))
+            call publishplace(x)
           end
           if x = 0 then do
             if token() == '[' | (left(token(),1) == '.' & u.start(_pos) = u.finish(at)) then do
@@ -1515,7 +1773,7 @@ builder: class
         when kind == 'string' then do
           spelling = u.raw(_pos); _pos = _pos+1
           text = .string
-          radix = literalparts(spelling,text)
+          radix = literalparts(spelling,text,1)
           if _error \== '' then return
           if radix then part = u.quotedbytes(x2bin(text))
           else part = u.quoted(text)
@@ -1649,6 +1907,7 @@ builder: class
             call maybe_warn_disjoint(name,at)
             dest = localcell(name,vt || '[]',0,0,at,0)
             call ir.raw('null',operand(dest))
+            call publishplace(dest)
             _pos = subpos
             dest = postfix(dest)
             if _error \== '' then return
@@ -1691,6 +1950,7 @@ builder: class
       if dtype(dest) \== substr(t,11) then do; call fail('TYPE: invalid dereference type',at); return; end
       s = _cell[-dest]
       call ir.raw('reflink','%s' || s || ',' || operand(ref))
+      call publishplace(dest)
       _links = _links+1; _link[_links] = s
       _alllinks = _alllinks+1; _alllink[_alllinks] = s
       return
@@ -1726,20 +1986,23 @@ builder: class
         /* A fresh array has no elements, including on a second activation.
          * Never reset an exposed array or an existing caller binding. */
         call ir.raw('null',operand(dest))
+        call publishplace(dest)
       end
       if t \== dtype(dest) then do; call fail('TYPE: incompatible array declaration',at); return; end
       _origin[-dest] = low; _upper[-dest] = high
       if high > 0 then call ir.raw('minattrs',operand(dest) || ',' || high)
       return
     end
+    isconst_int = 0; const_ival = 0; cok = 0; cval = 0
     if constantdef then do
       if dest <> 0 then do; call fail('NAME: duplicate constant' name,at); return; end
-      if u.kind(_pos) == 'number' & token(1) == ';' then call _named.set(name,token())
-      else do
-        cok = 0; cval = evalintconst(_pos,u.endclause(_pos),cok,0)
-        if cok then call _named.set(name,cval as .string)
-        else call _named.set(name,'#')
+      cok = 0; cval = evalintconst(_pos,u.endclause(_pos),cok,0)
+      if cok then do
+        isconst_int = 1; const_ival = cval
+        call _named.set(name,cval as .string)
       end
+      else if u.kind(_pos) == 'number' & token(1) == ';' then call _named.set(name,token())
+      else call _named.set(name,'#')
     end
     if isexplicit & _pos < _stop then if u.kind(_pos) == 'type' & token(1) == '(' then do
       t = u.actualtype(token())
@@ -1778,6 +2041,18 @@ builder: class
       call u.registerglobal(name,dtype(v))
       _type[-dest] = dtype(v)
     end
+    if constantdef & dest < 0 & _cell[-dest] > 0 then do
+      if isconst_int then do
+        _metaemitted[-dest] = 1; _isconstplace[-dest] = 1
+        _constwire[-dest] = '.int'; _constval[-dest] = const_ival as .string
+        call ir.constmeta(u.identity(_proc) || '.' || name,'.int',_constval[-dest])
+      end
+      else if ir.isliteral(v) & dtype(v) \== '.binary' then do
+        _metaemitted[-dest] = 1; _isconstplace[-dest] = 1
+        _constwire[-dest] = u.wiretype_of(dtype(v)); _constval[-dest] = ir.literaltext(v)
+        call ir.constmeta(u.identity(_proc) || '.' || name,_constwire[-dest],_constval[-dest])
+      end
+    end
     call assign(dest,v)
     return
 
@@ -1806,7 +2081,7 @@ builder: class
 
   whentopxor: method = .int
     u = dereference _unit
-    k = _pos; pdepth = 0; limit = min(_stop,u.endclause(_pos))
+    k = _pos; pdepth = 0; limit = <min>(_stop,u.endclause(_pos))
     tk = .string
     do while k < limit
       if \account() then return 1
@@ -1822,9 +2097,24 @@ builder: class
     return 0
 
   selection: method = .void
-    ir = dereference _draft
+    ir = dereference _draft; u = dereference _unit
     target = 0; test = .int; splitor = .int; nextitem = .int
-    if \boundary() then target = readvalue(expression())
+    cl_end = .int; nxt = .string; glued = .int
+    if \boundary() then do
+      cl_end = <min>(_stop,u.endclause(_pos))
+      if u.kind(_pos) == 'id' & token() == 'case' & _pos+1 < cl_end then do
+        nxt = token(1)
+        glued = (u.start(_pos+1) = u.finish(_pos))
+        if \((nxt == '(' & glued) | nxt == '[' | (left(nxt,1) == '.' & glued)) then do
+          if lookup('case') = 0 & u.sharedconstant('case') = 0 & _named.get('case') == '' then do
+            call fail('SYNTAX: cREXX uses SELECT expr (without CASE)',_pos)
+            return
+          end
+        end
+      end
+      target = readvalue(expression())
+      if _error \== '' then return
+    end
     call separators()
     done = ir.label(); found = 0
     do while take('when') & _error == ''
@@ -1876,7 +2166,7 @@ builder: class
   transfer: method = .void
     arg command = .string
     ir = dereference _draft
-    curp = .int
+    curp = .int; matched_label = 0
     if command == 'leave' & token() == 'with' then do
       _pos = _pos+1
       if _yield = 0 then do; call fail('LEAVE WITH outside a DO expression'); return; end
@@ -1895,20 +2185,32 @@ builder: class
     n = _loop
     if name \== '' then do
       do while n > 0
+        if _label[n] == name then do; matched_label = 1; leave; end
         if _control[n] == name then leave
         n = n-1
       end
       if n >= 1 then do
-        curp = lookup(name)
-        if curp >= 0 then do
-          call fail('LOOP: #INVALID_CONTROL_VARIABLE: invalid control variable ' || name,nametok); return
+        if command == 'iterate' & _repeat[n] = 0 then do
+          call fail('LOOP: #INVALID_CONTROL_VARIABLE: cannot ITERATE non-loop DO block ' || name,nametok); return
         end
-        if _cell[-curp] <> _controlcell[n] | _base[-curp] \== _controlbase[n] then do
-          call fail('LOOP: #INVALID_CONTROL_VARIABLE: invalid control variable ' || name,nametok); return
+        if \matched_label then do
+          curp = lookup(name)
+          if curp >= 0 then do
+            call fail('LOOP: #INVALID_CONTROL_VARIABLE: invalid control variable ' || name,nametok); return
+          end
+          if _cell[-curp] <> _controlcell[n] | _base[-curp] \== _controlbase[n] then do
+            call fail('LOOP: #INVALID_CONTROL_VARIABLE: invalid control variable ' || name,nametok); return
+          end
         end
       end
       else do
         call fail('LOOP: #INVALID_CONTROL_VARIABLE: no matching loop for' command name,nametok); return
+      end
+    end
+    else do
+      do while n > 0
+        if _repeat[n] > 0 then leave
+        n = n-1
       end
     end
     if n < 1 then do; call fail('LOOP: no matching loop for' command name,nametok); return; end
@@ -1932,6 +2234,7 @@ builder: class
     if \expect('end') then return 0
     if _yields[_yield] = 0 | ir.alive() then return fail('DO: block expression requires LEAVE WITH on each path')
     call ir.mark(_merge[_yield])
+    call expiremeta_scope(_active)
     value = ir.read(_yields[_yield])
     _links = _cross[_yield]; _yield = _yield-1
     call exitscope()
@@ -1992,8 +2295,18 @@ builder: class
   repetition: method = .void
     arg start = .int, command = .string
     ir = dereference _draft; u = dereference _unit
+    lbl = .string
     if take('parallel') then do; call fail('PROFILE: DO PARALLEL is outside Level B',start); return; end
-    if boundary() & command == 'do' then do; call group(start); return; end
+    lbl = ''
+    if token() == 'label' & token(1) \== '=' then do
+      _pos = _pos+1
+      if boundary() | u.kind(_pos) \== 'id' then do
+        call fail('DO: expected loop label name after LABEL',_pos); return
+      end
+      lbl = token(); _pos = _pos+1
+      if take('parallel') then do; call fail('PROFILE: DO PARALLEL is outside Level B',start); return; end
+    end
+    if boundary() & command == 'do' then do; call group(start,lbl); return; end
     call enterscope()
     name = ''; aritht = '.int'; control = 0; bound = 0; step = 0; forrem = 0; varying = 0; down = 0; steptext = '1'; test = .int
     initv = .int; lvt = .string; forval = .int; ap = .string
@@ -2067,7 +2380,7 @@ builder: class
       forrem = place('.int',temp('.int'))
       call assign(forrem,forval)
     end
-    else if token() \== 'while' & token() \== 'until' & token() \== 'forever' then do
+    else if \boundary() & token() \== 'while' & token() \== 'until' & token() \== 'forever' then do
       bound = convert(expression(),'.int')
       control = place('.int',temp('.int'))
       call assign(control,ir.literal('.int','1'))
@@ -2113,7 +2426,7 @@ builder: class
       _pos = u.endclause(_pos)
     end
     if \boundary() then do; call fail('DO: unexpected loop option' token()); return; end
-    _loop = _loop+1; _control[_loop] = name
+    _loop = _loop+1; _label[_loop] = lbl; _control[_loop] = name
     _loopscope[_loop] = _active
     if control < 0 then do
       _controlcell[_loop] = _cell[-control]
@@ -2128,7 +2441,10 @@ builder: class
     call ir.mark(body)
     call statements()
     if \expect('end') then return
-    if name \== '' then call take(name)
+    if \boundary() & token() \== 'else' then do
+      if (lbl \== '' & token() == lbl) | (name \== '' & token() == name) then _pos = _pos+1
+      else do; call fail('DO: mismatched END label ' || token(),_pos); return; end
+    end
     if ir.alive() then do; call cleanup(_scope[_loop],_signals); call ir.jump(advance); end
     _links = _scope[_loop]; _loop = _loop-1
     call ir.mark(advance)
@@ -2202,11 +2518,11 @@ builder: class
     return
 
   group: method = .void
-    arg start = .int
+    arg start = .int, lbl = ''
     ir = dereference _draft; u = dereference _unit
-    k = .int; slot = .int; m = .int; j = .int; keep = .int
+    k = .int; slot = .int; m = .int; j = .int; keep = .int; outer_scope = .int
     saved = _signals; base = _links; all_start = _alllinks; arm = _handler[start]; done = 0
-    if arm > 0 then done = ir.label()
+    if arm > 0 | lbl \== '' then done = ir.label()
     do while arm > 0 & _error == ''
       _mark[arm] = ir.label()
       stop = u.endclause(arm); first = arm+2; slot = 0
@@ -2232,9 +2548,18 @@ builder: class
       if slot > 0 then call ir.raw('sigcatch',head || ',%s' || slot || tag)
       else call ir.raw('sigbr',head || tag)
     end
+    outer_scope = _active
     call enterscope()
     bodyscope = _active
+    if lbl \== '' then do
+      _loop = _loop+1; _label[_loop] = lbl; _control[_loop] = ''
+      _controlcell[_loop] = 0; _controlbase[_loop] = ''
+      _loopscope[_loop] = outer_scope
+      _repeat[_loop] = 0; _after[_loop] = done
+      _scope[_loop] = base; _protect[_loop] = saved
+    end
     call statements()
+    if lbl \== '' then _loop = _loop-1
     if _error \== '' then return
     body_links = _links; all_end = _alllinks
     if ir.alive() then do
@@ -2242,6 +2567,7 @@ builder: class
       call expirescope(bodyscope)
       if done > 0 then call ir.jump(done)
     end
+    armscopes = .int[]
     active = _signals; _signals = saved
     arm = _handler[start]
     do while arm <> 0 & _error == ''
@@ -2258,10 +2584,12 @@ builder: class
         if \keep then call ir.raw('unlink','%s' || _alllink[m])
       end
       call enterscope()
+      armscopes[armscopes[0]+1] = _active
       if _signalvar[arm] > 0 then do
         name = u.text(u.endclause(arm)-1)
         x = localcell(name,'.signal')
         call ir.store(_cell[-x],ir.read(_signalvar[arm]))
+        call publishplace(x)
       end
       _pos = u.endclause(arm)
       call statements()
@@ -2276,8 +2604,20 @@ builder: class
     end
     _links = base
     call exitscope()
-    call expect('end')
-    if done > 0 then call ir.mark(done)
+    if \expect('end') then return
+    if \boundary() & token() \== 'else' then do
+      if lbl \== '' & token() == lbl then _pos = _pos+1
+      else do; call fail('DO: mismatched END label ' || token(),_pos); return; end
+    end
+    if done > 0 then do
+      call ir.mark(done)
+      if armscopes[0] > 0 then do
+        do k = armscopes[0] to 1 by -1
+          call expiremeta_scope(armscopes[k])
+        end
+        call expiremeta_scope(bodyscope)
+      end
+    end
     return
 
   raisesignal: method = .void
@@ -2549,6 +2889,176 @@ builder: class
     call invoke(name,'',0,0)
     return
 
+  clear_statement: method = .void
+    arg stmt_tok = .int
+    ir = dereference _draft; u = dereference _unit
+    ttok = .int; tname = .string; dest = .int; dt = .string; arrslot = .int
+    subname = .string; aid = .int; field = .int; fkey = .string; baseop = .string; p = .int
+    if _pos >= _stop | u.kind(_pos) \== 'id' then do
+      call fail('SYNTAX: expected array variable name',stmt_tok); return
+    end
+    ttok = _pos; tname = token(); _pos = _pos+1
+    if u.sharedconstant(tname) > 0 | _named.get(tname) \== '' then do
+      call fail('TYPE: cannot clear constant ' || tname,ttok); return
+    end
+    dest = lookup(tname)
+    if dest = 0 then do
+      if _taken.get(tname) \== '' then call fail('TYPE: cannot clear constant ' || tname,ttok)
+      else call fail('NAME: unknown variable ' || tname,ttok)
+      return
+    end
+    do while _error == '' & _pos < _stop & left(token(),1) == '.' & u.start(_pos) = u.finish(_pos-1)
+      if token(1) == '(' then do
+        call fail('TYPE: #INVALID_LHS_ARRAY: method result cannot be cleared',_pos); return
+      end
+      subname = substr(token(),2)
+      if _owner \== '' & u.kind(_pos) \== 'number' & subname \== '' & u.actualtype(dtype(dest)) == _owner & u.attrid(_owner,subname) > 0 then do
+        aid = u.attrid(_owner,subname)
+        _pos = _pos+1
+        if dest < 0 & _cell[-dest] > 0 then baseop = '%s' || _cell[-dest]
+        else baseop = '%s' || addressslot(dest)
+        if _error \== '' then return
+        field = u.slotbyid(aid); fkey = ''
+        if field > 0 then fkey = field as .string
+        p = place(u.attrtypebyid(aid),0,baseop,fkey)
+        _attrid[-p] = aid
+        if dest < 0 then _rootplace[-p] = _rootplace[-dest]
+        dest = p
+        iterate
+      end
+      call fail('TYPE: #INVALID_LHS_ARRAY: subscripted target not permitted in array mutation',_pos); return
+    end
+    if token() == '[' then do
+      call fail('TYPE: #INVALID_LHS_ARRAY: subscripted target not permitted in array mutation',_pos); return
+    end
+    if dest >= 0 | _propowner[-dest] \== '' then do
+      call fail('TYPE: #NOT_AN_ARRAY: ' || tname || ' is not a 1-D dynamic array',ttok); return
+    end
+    if _attrid[-dest] > 0 & u.attrviewbyid(_attrid[-dest]) > 0 then do
+      call fail('TYPE: #NOT_AN_ARRAY: register view cannot be cleared',ttok); return
+    end
+    dt = dtype(dest)
+    if dt == '' | dt == '.unknown' then do
+      call fail('TYPE: #UNKNOWN_TYPE: unknown type for ' || tname,stmt_tok); return
+    end
+    if right(dt,2) \== '[]' then do
+      call fail('TYPE: #NOT_AN_ARRAY: ' || tname || ' is not an array',ttok); return
+    end
+    if _origin[-dest] <> 1 | _upper[-dest] > 0 then do
+      call fail('TYPE: #ARRAY_DIMS_MISMATCH: clear requires a 1-based dynamic array',stmt_tok); return
+    end
+    arrslot = addressslot(dest)
+    if _error \== '' then return
+    call ir.raw('setattrs','%s' || arrslot || ',0')
+    return
+
+  parse_statement: method = .void
+    arg at = .int
+    ir = dereference _draft; u = dereference _unit
+    cl_end = .int; count = .int; i = .int; tok = .int; mp = .int
+    kinds = .string[]; texts = .string[]; raws = .string[]; glues = .int[]; pairs = .int[]
+    p = .llscalar..parse_clause_plan
+    sf = .int; sl = .int; sname = .string; splace = .int; lit = .int; ntext = .string
+    savepos = .int; savestop = .int; sexpr = .int; srcval = .int; srcslot = .int; srcsnap = .int
+    resslot = .int; r = .int; rval = .int; tf = .int; tl = .int; tname = .string
+    dest = .int; bname = .string
+    cl_end = <min>(_stop,u.endclause(at))
+    count = cl_end - at
+    do i = 1 to count
+      tok = at + i - 1
+      kinds[i] = u.kind(tok); texts[i] = u.text(tok); raws[i] = u.raw(tok)
+      if i > 1 & u.start(tok) = u.finish(tok-1) then glues[i] = 1
+      else glues[i] = 0
+      mp = u.match(tok)
+      if mp >= at & mp < cl_end then pairs[i] = mp - at + 1
+      else pairs[i] = 0
+    end
+    p = .llscalar..parse_clause_plan(kinds,texts,raws,glues,pairs,count,1)
+    _pos = cl_end
+    if p.error() \== '' then do
+      call fail(p.error(),at + <max>(1,p.errortoken()) - 1); return
+    end
+    sf = at + p.sourcefirst() - 1; sl = at + p.sourcelast() - 1
+    if p.sourcekind() == 'var' then do
+      sname = u.text(sf)
+      splace = lookup(sname)
+      if splace < 0 then do
+        if dtype(splace) == '' then do
+          call fail('NAME: unknown variable ' || sname,sf); return
+        end
+        srcval = convert(splace,'.string')
+      end
+      else do
+        lit = u.sharedconstant(sname)
+        ntext = _named.get(sname)
+        if lit > 0 then srcval = convert(sharedvalue(lit),'.string')
+        else if ntext \== '' & ntext \== '#' then srcval = convert(numbervalue(ntext),'.string')
+        else do
+          call fail('NAME: unknown variable ' || sname,sf); return
+        end
+      end
+    end
+    else do
+      savepos = _pos; savestop = _stop
+      _pos = sf; _stop = sl + 1
+      sexpr = expression(1,'.string')
+      if _error == '' & _pos <> _stop then call fail('SYNTAX: unexpected token in PARSE source expression',_pos)
+      _pos = savepos; _stop = savestop
+      if _error \== '' then return
+      srcval = convert(sexpr,'.string')
+    end
+    if _error \== '' then return
+    if p.casemode() == 'upper' then srcval = ir.emit('strupper','.string','%out,%v' || srcval)
+    else if p.casemode() == 'lower' then srcval = ir.emit('strlower','.string','%out,%v' || srcval)
+    srcslot = temp('.string')
+    call ir.store(srcslot,srcval)
+    srcsnap = ir.read(srcslot)
+    resslot = temp('.string[]')
+    call ir.raw('null','%s' || resslot)
+    call ir.raw('parseplan','%s' || resslot || ',%v' || srcsnap || ',' || u.quotedbytes(p.descriptor()))
+    do r = 1 to p.resultcount()
+      rval = ir.emit('attrgets','.string','%out,' || r || ',%s' || resslot)
+      tf = at + p.targetfirst(r) - 1; tl = at + p.targetlast(r) - 1
+      tname = p.targetname(r)
+      if tf = tl & tname \== '' then do
+        if u.sharedconstant(tname) > 0 | _named.get(tname) \== '' then do
+          call fail('TYPE: cannot assign to constant ' || tname,tf); return
+        end
+        dest = lookup(tname)
+        if dest = 0 then do
+          if _taken.get(tname) \== '' then do; call fail('TYPE: cannot assign to taken constant ' || tname,tf); return; end
+          call maybe_warn_disjoint(tname,tf)
+          dest = localcell(tname,'.string',0,0,tf,0)
+        end
+        else if dtype(dest) == '' then do
+          call u.registerglobal(tname,'.string')
+          _type[-dest] = '.string'
+        end
+        call assign(dest,rval)
+      end
+      else do
+        savepos = _pos; savestop = _stop
+        _pos = tf; _stop = tl + 1
+        bname = u.text(_pos)
+        if u.sharedconstant(bname) > 0 | _named.get(bname) \== '' then do
+          _pos = savepos; _stop = savestop
+          call fail('TYPE: cannot assign to constant ' || bname,tf); return
+        end
+        dest = lookup(bname)
+        if dest = 0 then do; _pos = savepos; _stop = savestop; call fail('NAME: unknown variable ' || bname,tf); return; end
+        _pos = _pos + 1
+        dest = postfix(dest)
+        if _error == '' & (_pos <> _stop | dest >= 0) then do
+          call fail('PARSE: #INVALID_ARGUMENTS: invalid PARSE target',tf)
+        end
+        _pos = savepos; _stop = savestop
+        if _error \== '' then return
+        call assign(dest,rval)
+      end
+      if _error \== '' then return
+    end
+    return
+
   statement: method = .void
     if \account() then return
     if _depth >= _nesting then do; call fail('LL_RESOURCE_LIMIT: Level B statement nesting'); return; end
@@ -2583,7 +3093,9 @@ builder: class
       when op == 'call' then do; name = token(); _pos = _pos+1; call command(name); end
       when op == 'assembler' then call assembly()
       when op == 'numeric' then call midnumeric(at)
-      when op == 'parse' | op == 'append' | op == 'insert' | op == 'remove' | op == 'clear' | op == 'task' | op == 'interpret' | op == 'pull' | op == 'push' | op == 'queue' | op == 'drop' | op == 'trace' | op == 'procedure' then do
+      when op == 'parse' then call parse_statement(at)
+      when op == 'clear' then call clear_statement(at)
+      when op == 'append' | op == 'insert' | op == 'remove' | op == 'task' | op == 'interpret' | op == 'pull' | op == 'push' | op == 'queue' | op == 'drop' | op == 'trace' | op == 'procedure' then do
         call fail('PROFILE: ' || op || ' is outside Level B',at)
       end
       when op == 'signal' then call raisesignal()
@@ -2682,6 +3194,92 @@ builder: class
     end
     return 0
 
+  emit_one_shared_const: method = .void
+    arg cname = .string, first = .int
+    u = dereference _unit; ir = dereference _draft
+    fqn = u.identity(_proc) || '.' || cname
+    last = u.endclause(first); wanted = ''; cok = 0; cval = 0
+    numtok = .int; numt = .string; wt = .string; spelling = .string; quote = .string; part = .string
+    sbody = .string; radix = .int; j = .int; parts = .string[]
+    if last > first+2 & u.text(last-2) == 'as' then do
+      wanted = u.actualtype(u.text(last-1)); last = last-2
+    end
+    if wanted == '.binary' then do
+      call ir.constmeta(fqn,'.binary','')
+      return
+    end
+    cval = evalintconst(first,last,cok,0)
+    if cok then do
+      call ir.constmeta(fqn,'.int',cval as .string)
+      return
+    end
+    numtok = 0; numt = ''
+    if first+1 = last & u.kind(first) == 'number' then do
+      numtok = first; numt = u.text(first)
+    end
+    else if first+2 = last & (u.text(first) == '+' | u.text(first) == '-') & u.kind(first+1) == 'number' then do
+      numtok = first+1; numt = u.text(first+1)
+      if u.text(first) == '-' then numt = '-' || numt
+    end
+    if numtok > 0 then do
+      if right(numt,1) == 'd' then do
+        wt = '.decimal'; if _floatsbin then wt = '.float'
+        call ir.constmeta(fqn,wt,left(numt,length(numt)-1))
+        return
+      end
+      if pos('.',numt) > 0 | pos('e',numt) > 0 then do
+        wt = '.float'; if \_floatsbin & (_decimals | wanted == '.decimal') then wt = '.decimal'
+        call ir.constmeta(fqn,wt,numt)
+        return
+      end
+    end
+    if u.kind(first) \== 'string' then return
+    spelling = u.raw(first)
+    if first+1 < last then do
+      quote = left(spelling,1)
+      do j = first to last-1
+        part = u.raw(j)
+        if u.kind(j) \== 'string' | left(part,1) \== quote then return
+        if j < last-1 then do
+          if right(part,1) \== quote then return
+          part = left(part,length(part)-1)
+        end
+        if j > first then part = substr(part,2)
+        parts[parts[0]+1] = part
+      end
+      spelling = u.joined(parts,first)
+    end
+    radix = literalparts(spelling,sbody)
+    if _error \== '' then return
+    if radix then do
+      do
+        sbody = x2bin(sbody) as .string
+      on signal unicode_error
+        call ir.constmeta(fqn,'.binary','')
+        return
+      end
+    end
+    call ir.constmeta(fqn,'.string',sbody)
+    return
+
+  emit_entry_meta: method = .void
+    u = dereference _unit; ir = dereference _draft
+    g = .int; gfull = .string; gshort = .string; sc = .int; cname = .string; lit = .int
+    do g = 0 to u.globals()-1
+      gfull = u.globalnamebyid(g)
+      gshort = substr(gfull,lastpos('.',gfull)+1)
+      if u.globalid(_proc,gshort) >= 0 then do
+        if _proc > 1 then call ir.globalmeta('g' || g,gfull,u.globalwirebyid(g))
+      end
+      else if _proc = 1 then call ir.clearmeta(gfull)
+    end
+    do sc = 1 to u.sharedconstantcount()
+      cname = u.sharedconstantname(sc)
+      lit = u.sharedconstant(cname)
+      if lit > 0 then call emit_one_shared_const(cname,lit)
+    end
+    return
+
   routine: method = .void
     u = dereference _unit; ir = dereference _draft
     last = .int; defval = .int
@@ -2700,6 +3298,8 @@ builder: class
       call context()
       if _error \== '' then return
     end
+    call emit_entry_meta()
+    if _error \== '' then return
     shift = 0
     if _role == 'method' then do
       shift = 1
@@ -2739,6 +3339,7 @@ builder: class
         call ir.jump(yes); call ir.mark(yes)
         _pos = resume
       end
+      call publishplace(x)
     end
     if _pos <= u.count() then call ir.at(u.start(_pos),u.finish(_pos))
     call statements()
@@ -2796,7 +3397,6 @@ builder: class
   anchors: method = .void
     arg text = .string, expose names = .string[], expose places = .int[], expose stems = .int[], expose hasstem = .int
     n = length(text); i = 1
-    hasstem = 0
     if \account(n) then return
     do while i < n
       braced = substr(text,i,2) == '${'
@@ -2865,13 +3465,17 @@ builder: class
     ir = dereference _draft; u = dereference _unit
     values = .int[]; slots = .int[]; setvals = .int[]; setslots = .int[]
     anames = .string[]; aplaces = .int[]; astems = .int[]; hasstem = 0
-    i = .int; x = .int; klit = .int; nlit = .int; arrslot = .int; ignored = .int
+    has_expose = 0; has_sandbox = 0; sbxslot = 0; sbxv = .int; sx = .int; sdt = .string
+    ename = .string; eraw = .string; ex = .int; edt = .string; is_arr = .int; dup = .int; seen = .int; ek = .int
+    plinksbx = 0; papplysbx = 0; lv = .int[]; ls = .int[]; sbv = .int[]; sbs = .int[]
+    i = .int; j = .int; p = .int; x = .int; klit = .int; nlit = .int; arrslot = .int; ignored = .int
     pset = .int; envv = .int; rcval = .int; headkind = .string; t1k = ''
     if _pos < _stop then t1k = u.kind(_pos)
     headkind = llscalar..classify_address_head(implicit,t1k,token(),boundary(),token(1),boundary_at(_pos+1),boundary_at(_pos+2))
     select headkind
       when 'err_empty' then do; call fail('ADDRESS: requires an environment or command'); return; end
       when 'err_value_missing' then do; call fail('ADDRESS: ADDRESS VALUE requires an expression'); return; end
+      when 'err_sandbox_cmd' then do; call fail('ADDRESS: #ADDRESS SANDBOX must be attached to a command'); return; end
       when 'err_cmd_missing' then do; call fail('ADDRESS: requires a command expression'); return; end
       when 'set_value' then do
         _pos = _pos+1
@@ -2913,13 +3517,78 @@ builder: class
       _pos = _pos+1
     end
     else values[1] = ir.literal('.string','')
-    literal = ''
+    cmd_from = _pos; cmd_to = _pos; cmd_ti = .int
     if boundary() then do; call fail('ADDRESS: requires a command expression'); return; end
-    if u.kind(_pos) == 'string' then literal = u.raw(_pos)
+    cmd_from = _pos
     prevaddr = _inaddress; _inaddress = 1
     values[2] = convert(expression(),'.string')
     _inaddress = prevaddr
+    cmd_to = _pos - 1
     do while \boundary() & _error == ''
+      if take('expose') then do
+        if has_expose then do; call fail('ADDRESS: duplicate EXPOSE'); return; end
+        has_expose = 1
+        if boundary() | token() == 'input' | token() == 'output' | token() == 'error' | token() == 'expose' | token() == 'sandbox' then do
+          call fail('ADDRESS: EXPOSE clause requires an operand'); return
+        end
+        do while \boundary() & _error == ''
+          if token() == 'input' | token() == 'output' | token() == 'error' | token() == 'expose' | token() == 'sandbox' then leave
+          if take(',') then iterate
+          if u.kind(_pos) \== 'id' then do; call fail('ADDRESS: EXPOSE only accepts variable names'); return; end
+          ename = token(); eraw = u.raw(_pos); _pos = _pos+1; is_arr = 0
+          if right(eraw,1) == '.' & length(ename) > 1 then do
+            ename = left(ename,length(ename)-1); is_arr = 1
+          end
+          else if token() == '[' & token(1) == ']' then do
+            _pos = _pos+2; is_arr = 1
+          end
+          else if token() == '.' then do
+            _pos = _pos+1; is_arr = 1
+          end
+          ex = lookup(ename)
+          if ex = 0 then do; call fail('ADDRESS: unknown EXPOSE variable' ename); return; end
+          edt = dtype(ex)
+          if edt == '.string[]' then is_arr = 1
+          else if is_arr then do; call fail('ADDRESS: EXPOSE array bindings must be .string[]'); return; end
+          else if edt \== '.string' then do; call fail('ADDRESS: expected string binding for' ename); return; end
+          seen = 0
+          do dup = 1 to anames[0]
+            if anames[dup] == ename & astems[dup] = is_arr then do; seen = 1; leave; end
+          end
+          if \seen then do
+            if is_arr then hasstem = 1
+            ek = anames[0]+1
+            anames[ek] = ename; aplaces[ek] = ex; astems[ek] = is_arr
+          end
+        end
+        iterate
+      end
+      if take('sandbox') then do
+        if has_sandbox then do; call fail('ADDRESS: duplicate SANDBOX'); return; end
+        has_sandbox = 1
+        if boundary() | token() == 'input' | token() == 'output' | token() == 'error' | token() == 'expose' | token() == 'sandbox' then do
+          call fail('ADDRESS: SANDBOX clause requires an operand'); return
+        end
+        if u.kind(_pos) == 'id' & (boundary_at(_pos+1) | token(1) == 'input' | token(1) == 'output' | token(1) == 'error' | token(1) == 'expose' | token(1) == 'sandbox') then do
+          sx = lookup(token())
+          if sx = 0 then do; call fail('NAME: unknown variable' token()); return; end
+          _pos = _pos+1
+          sdt = u.actualtype(dtype(sx))
+          if sdt \== '._rxsysb..addresssandbox' & \u.implements(sdt,'._rxsysb..addresssandbox') then do
+            call fail('TYPE: cannot convert' dtype(sx) 'to ._rxsysb..addresssandbox'); return
+          end
+          sbxslot = addressslot(sx)
+        end
+        else do
+          prevaddr = _inaddress; _inaddress = 1
+          sbxv = convert(expression(),'._rxsysb..addresssandbox')
+          _inaddress = prevaddr
+          if _error \== '' then return
+          sbxslot = temp('._rxsysb..addresssandbox')
+          call ir.store(sbxslot,sbxv)
+        end
+        iterate
+      end
       select
         when take('input') then i = 3
         when take('output') then i = 4
@@ -2944,19 +3613,26 @@ builder: class
     do i = 3 to 5
       if values[i] = 0 then values[i] = redirect('noredir')
     end
-    if literal \== '' then do
-      unq = literal
-      qch = left(unq,1)
-      if (qch == '"' | qch == "'") & length(unq) >= 2 then do
-        if lower(right(unq,1)) \== lower(qch) then unq = left(unq,length(unq)-1)
-        unq = changestr(qch || qch,substr(unq,2,length(unq)-2),qch)
+    do cmd_ti = cmd_from to cmd_to
+      if u.kind(cmd_ti) == 'string' then do
+        unq = u.raw(cmd_ti)
+        qch = left(unq,1)
+        if (qch == '"' | qch == "'") & length(unq) >= 2 then do
+          if lower(right(unq,1)) \== lower(qch) then unq = left(unq,length(unq)-1)
+          unq = changestr(qch || qch,substr(unq,2,length(unq)-2),qch)
+        end
+        call anchors(unq,anames,aplaces,astems,hasstem)
+        if _error \== '' then leave
       end
-      call anchors(unq,anames,aplaces,astems,hasstem)
     end
     if _error \== '' then return
     rcval = 0
     if \hasstem then do
-      p = u.resolve('_rxsysb.._address')
+      if has_sandbox then do
+        p = u.resolve('_rxsysb.._address_with_sandbox')
+        values[6] = 0; slots[6] = sbxslot
+      end
+      else p = u.resolve('_rxsysb.._address')
       if p = 0 then do; call fail('ADDRESS: missing runtime procedure'); return; end
       do i = 1 to anames[0]
         j = values[0]+1
@@ -2977,12 +3653,20 @@ builder: class
       papplystem = u.resolve('_rxsysb.._address_apply_response_request_stem')
       pgetsval = u.resolve('get_binding_stem_value','._rxsysb..addressrequest')
       pgetrc = u.resolve('get_rc','._rxsysb..addressresponse')
-      if pnewreq = 0 | pstemnew = 0 | pstemset = 0 | pbindnew = 0 | psetsref = 0 | paddplan = 0 | pdispatch = 0 | papplyvar = 0 | papplystem = 0 | pgetsval = 0 | pgetrc = 0 then do
+      if has_sandbox then do
+        plinksbx = u.resolve('_rxsysb.._address_link_request_sandbox')
+        papplysbx = u.resolve('_rxsysb.._address_apply_response_sandbox')
+      end
+      if pnewreq = 0 | pstemnew = 0 | pstemset = 0 | pbindnew = 0 | psetsref = 0 | paddplan = 0 | pdispatch = 0 | papplyvar = 0 | papplystem = 0 | pgetsval = 0 | pgetrc = 0 | (has_sandbox & (plinksbx = 0 | papplysbx = 0)) then do
         call fail('ADDRESS: missing _rxsysb stem runtime procedures'); return
       end
       reqv = runtimecall(pnewreq,values,slots)
       reqslot = temp(u.result(pnewreq))
       call ir.store(reqslot,reqv)
+      if has_sandbox then do
+        lv[1] = 0; ls[1] = reqslot; lv[2] = 0; ls[2] = sbxslot
+        ignored = runtimecall(plinksbx,lv,ls)
+      end
       emptys = ir.literal('.string','')
       zeros = ir.literal('.string','0')
       do i = 1 to anames[0]
@@ -3042,6 +3726,10 @@ builder: class
       dv[1] = ir.read(reqslot); ds[1] = 0
       respslot = temp(u.result(pdispatch))
       call ir.store(respslot,runtimecall(pdispatch,dv,ds))
+      if has_sandbox then do
+        sbv[1] = ir.read(respslot); sbs[1] = 0; sbv[2] = 0; sbs[2] = sbxslot
+        ignored = runtimecall(papplysbx,sbv,sbs)
+      end
       do i = 1 to anames[0]
         nlit = ir.literal('.string',anames[i])
         if \astems[i] then do

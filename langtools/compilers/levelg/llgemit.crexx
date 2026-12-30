@@ -682,7 +682,7 @@ selector: class
     end
     p = _positions.position(_offset)
     if p.error() \== '' then do; call fail(p.error()); return; end
-    endp = _positions.position(min(src.last(),p.last()))
+    endp = _positions.position(<min>(src.last(),p.last()))
     if endp.error() \== '' then do; call fail(endp.error()); return; end
     content = <at..binary>(p.first(),p.last()-p.first()) _source
     flags = 17
@@ -1004,9 +1004,9 @@ selector: class
           if form == 'indirect' then count = count-1
           if form == 'factory' then needresolver = 1
           if arena.get(3,id,7) = 0 then needresult = 1
-          if count > 4 | form \== 'direct' then largest = max(largest,count)
+          if count > 4 | form \== 'direct' then largest = <max>(largest,count)
           else do j = 1 to count
-            if ir.part(ir.sitefirst(site)+j-1) == '-' then largest = max(largest,count)
+            if ir.part(ir.sitefirst(site)+j-1) == '-' then largest = <max>(largest,count)
           end
         end
       end

@@ -1,0 +1,625 @@
+/*
+ * cREXX License (MIT)
+ *
+ * Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/**
+ * Consolidated Level B quote-aware text helpers:
+ * qpos, qsplit, qstripcomment, qword, qwords.
+ *
+ * @docType runtime-function
+ * @see lib/rxfnsb/rexx/quote-aware.md
+ */
+options levelb
+namespace rxfnsb expose qpos qsplit qstripcomment qword qwords qscan_pair_spans
+
+/**
+ * Find the first occurrence of needle outside single or double quotes in a
+ * single zero-array-allocation pass. Doubled matching quotes escape a quote
+ * and unmatched quotes signal.
+ *
+ * @param needle non-empty string to locate
+ * @param text source text
+ * @param start optional positive one-based codepoint position
+ * @return one-based codepoint position, or zero when absent
+ * @signal INVALID_ARGUMENTS invalid needle, start, or quote grammar
+ */
+qpos: procedure = .int
+  arg needle = .string, text = .string, start = 1
+  if start < 1 then
+    assembler signal "INVALID_ARGUMENTS", "quote-aware start must be positive"
+
+  text_length = 0
+  needle_length = 0
+  codepoint = 0
+  next_codepoint = 0
+  assembler strlen text_length,text
+  assembler strlen needle_length,needle
+  if needle_length = 0 then
+    assembler signal "INVALID_ARGUMENTS", "quote-aware delimiter must not be empty"
+
+  first_match = 0
+  next_match = start
+  assembler strpos next_match,needle,text
+  quote = 0
+  index = 0
+  current = .int
+  next_index = .int
+
+  do while index < text_length
+    current = index + 1
+    if first_match = 0 & next_match > 0 & next_match < current then do
+      next_match = current
+      assembler strpos next_match,needle,text
+    end
+
+    assembler strchar codepoint,text,index
+    if quote <> 0 then do
+      if codepoint = quote then do
+        next_index = index + 1
+        if next_index < text_length then do
+          assembler strchar next_codepoint,text,next_index
+          if next_codepoint = quote then do
+            index = index + 2
+            iterate
+          end
+        end
+        quote = 0
+      end
+    end
+    else if codepoint = 34 | codepoint = 39 then quote = codepoint
+    else if first_match = 0 & next_match = current then first_match = current
+
+    if first_match = 0 & next_match = current then do
+      next_match = current + needle_length
+      assembler strpos next_match,needle,text
+    end
+    index = index + 1
+  end
+
+  if quote <> 0 then
+    assembler signal "INVALID_ARGUMENTS", "unmatched quote in quote-aware text"
+  return first_match
+
+/**
+ * Split text without losing whitespace, empty fields, or quote delimiters.
+ *
+ * @param text source text
+ * @param sep non-empty separator
+ * @return exact fields including leading, adjacent, and trailing empty fields
+ * @signal INVALID_ARGUMENTS invalid separator or quote grammar
+ */
+qsplit: procedure = .string[]
+  arg text = .string, sep = .string
+  matches = _qscan_outside_matches(text,sep,1)
+  parts = .string[]
+  separator_length = 0
+  text_length = 0
+  assembler strlen separator_length,sep
+  assembler strlen text_length,text
+  field_start = 0
+  index = .int
+  sep_zero = .int
+  field_len = .int
+  piece = ""
+  do index = 1 to matches[0]
+    sep_zero = matches[index] - 1
+    field_len = sep_zero - field_start
+    if field_len > 0 then do
+      piece = ""
+      assembler substring piece,text,field_start,field_len
+      parts[index] = piece
+    end
+    else parts[index] = ""
+    field_start = sep_zero + separator_length
+  end
+  field_len = text_length - field_start
+  if field_len > 0 then do
+    piece = ""
+    assembler substring piece,text,field_start,field_len
+    parts[matches[0] + 1] = piece
+  end
+  else parts[matches[0] + 1] = ""
+  return parts
+
+/**
+ * Remove comments by position while preserving all original line endings.
+ * An omitted or empty close selects line-comment mode.
+ *
+ * @param open non-empty comment opener
+ * @param close optional block-comment closer
+ * @param text source text
+ * @return source with comments removed and CRLF, LF, or CR retained
+ * @signal INVALID_ARGUMENTS invalid delimiters or malformed quote/pair grammar
+ */
+qstripcomment: procedure = .string
+  arg open = .string, close = '', text = .string
+  spans = .int[]
+  if close == '' then spans = _qscan_line_comment_spans(open,text)
+  else spans = qscan_pair_spans(open,close,text,1)
+
+  if spans[0] = 0 then return text
+
+  text_length = 0
+  assembler strlen text_length,text
+  out = ''
+  slice = ''
+  cursor = 0
+  count = 0
+  index = .int
+  base = .int
+  remove_start = .int
+  remove_end = .int
+  keep_len = .int
+
+  if close == '' then do
+    assembler idiv count,spans[0],2
+    do index = 1 to count
+      base = (index - 1) * 2
+      remove_start = spans[base + 1]
+      remove_end = spans[base + 2]
+      keep_len = remove_start - cursor
+      if keep_len > 0 then do
+        slice = ''
+        assembler substring slice,text,cursor,keep_len
+        assembler append out,slice
+      end
+      cursor = remove_end
+    end
+  end
+  else do
+    assembler idiv count,spans[0],4
+    do index = 1 to count
+      base = (index - 1) * 4
+      remove_start = spans[base + 1]
+      remove_end = spans[base + 4]
+      keep_len = remove_start - cursor
+      if keep_len > 0 then do
+        slice = ''
+        assembler substring slice,text,cursor,keep_len
+        assembler append out,slice
+      end
+      cursor = remove_end
+    end
+  end
+
+  keep_len = text_length - cursor
+  if keep_len > 0 then do
+    slice = ''
+    assembler substring slice,text,cursor,keep_len
+    assembler append out,slice
+  end
+  return out
+
+/**
+ * Return the requested word in a single zero-array-allocation pass, preserving
+ * quote delimiters and doubled quotes.
+ *
+ * @param line source text
+ * @param wanted positive one-based word number
+ * @return selected word, or empty when absent
+ * @signal INVALID_ARGUMENTS invalid index or unmatched quote
+ */
+qword: procedure = .string
+  arg line = .string, wanted = .int
+  if wanted < 1 then
+    assembler signal "INVALID_ARGUMENTS", "QWORD word number must be positive"
+
+  text_length = 0
+  codepoint = 0
+  next_codepoint = 0
+  assembler strlen text_length,line
+  quote = 0
+  word_start = -1
+  word_count = 0
+  found_start = -1
+  found_len = 0
+  index = 0
+  next_index = .int
+  is_blank = .boolean
+  result = ''
+
+  do while index < text_length
+    assembler strchar codepoint,line,index
+    if quote <> 0 then do
+      if codepoint = quote then do
+        next_index = index + 1
+        if next_index < text_length then do
+          assembler strchar next_codepoint,line,next_index
+          if next_codepoint = quote then do
+            index = index + 2
+            iterate
+          end
+        end
+        quote = 0
+      end
+      index = index + 1
+      iterate
+    end
+
+    if codepoint = 34 | codepoint = 39 then do
+      if word_start < 0 then word_start = index
+      quote = codepoint
+      index = index + 1
+      iterate
+    end
+
+    is_blank = (codepoint >= 9 & codepoint <= 13) | codepoint = 32 | codepoint = 133 |,
+               codepoint = 160 | codepoint = 5760 | (codepoint >= 8192 & codepoint <= 8202) |,
+               codepoint = 8232 | codepoint = 8233 | codepoint = 8239 | codepoint = 8287 |,
+               codepoint = 12288
+    if is_blank then do
+      if word_start >= 0 then do
+        word_count = word_count + 1
+        if word_count = wanted then do
+          found_start = word_start
+          found_len = index - word_start
+        end
+        word_start = -1
+      end
+    end
+    else if word_start < 0 then word_start = index
+    index = index + 1
+  end
+
+  if quote <> 0 then
+    assembler signal "INVALID_ARGUMENTS", "unmatched quote in quote-aware words"
+  if word_start >= 0 then do
+    word_count = word_count + 1
+    if word_count = wanted then do
+      found_start = word_start
+      found_len = text_length - word_start
+    end
+  end
+
+  if found_start < 0 | found_len <= 0 then return ''
+  assembler substring result,line,found_start,found_len
+  return result
+
+/**
+ * Count Unicode quote-aware words in one zero-array-allocation scan.
+ *
+ * @param line source text
+ * @return number of quote-aware words
+ * @signal INVALID_ARGUMENTS unmatched quote
+ */
+qwords: procedure = .int
+  arg line = .string
+  text_length = 0
+  codepoint = 0
+  next_codepoint = 0
+  assembler strlen text_length,line
+  quote = 0
+  in_word = 0
+  word_count = 0
+  index = 0
+  next_index = .int
+  is_blank = .boolean
+
+  do while index < text_length
+    assembler strchar codepoint,line,index
+    if quote <> 0 then do
+      if codepoint = quote then do
+        next_index = index + 1
+        if next_index < text_length then do
+          assembler strchar next_codepoint,line,next_index
+          if next_codepoint = quote then do
+            index = index + 2
+            iterate
+          end
+        end
+        quote = 0
+      end
+      index = index + 1
+      iterate
+    end
+
+    if codepoint = 34 | codepoint = 39 then do
+      if in_word = 0 then do
+        in_word = 1
+        word_count = word_count + 1
+      end
+      quote = codepoint
+      index = index + 1
+      iterate
+    end
+
+    is_blank = (codepoint >= 9 & codepoint <= 13) | codepoint = 32 | codepoint = 133 |,
+               codepoint = 160 | codepoint = 5760 | (codepoint >= 8192 & codepoint <= 8202) |,
+               codepoint = 8232 | codepoint = 8233 | codepoint = 8239 | codepoint = 8287 |,
+               codepoint = 12288
+    if is_blank then in_word = 0
+    else if in_word = 0 then do
+      in_word = 1
+      word_count = word_count + 1
+    end
+    index = index + 1
+  end
+
+  if quote <> 0 then
+    assembler signal "INVALID_ARGUMENTS", "unmatched quote in quote-aware words"
+  return word_count
+
+/* ---- Quote-aware scanners ---- */
+
+_qscan_outside_matches: procedure = .int[]
+  arg text = .string, needle = .string, start = .int
+  if start < 1 then
+    assembler signal "INVALID_ARGUMENTS", "quote-aware start must be positive"
+
+  text_length = 0
+  needle_length = 0
+  codepoint = 0
+  next_codepoint = 0
+  assembler strlen text_length,text
+  assembler strlen needle_length,needle
+  if needle_length = 0 then
+    assembler signal "INVALID_ARGUMENTS", "quote-aware delimiter must not be empty"
+
+  matches = .int[]
+  match_count = 0
+  next_match = start
+  assembler strpos next_match,needle,text
+  quote = 0
+  index = 0
+  current = .int
+  next_index = .int
+  do while index < text_length
+    current = index + 1
+    if next_match > 0 & next_match < current then do
+      next_match = current
+      assembler strpos next_match,needle,text
+    end
+
+    assembler strchar codepoint,text,index
+    if quote <> 0 then do
+      if codepoint = quote then do
+        next_index = index + 1
+        if next_index < text_length then do
+          assembler strchar next_codepoint,text,next_index
+          if next_codepoint = quote then do
+            index = index + 2
+            iterate
+          end
+        end
+        quote = 0
+      end
+    end
+    else if codepoint = 34 | codepoint = 39 then quote = codepoint
+    else if next_match = current then do
+      match_count = match_count + 1
+      matches[match_count] = current
+    end
+
+    if next_match = current then do
+      next_match = current + needle_length
+      assembler strpos next_match,needle,text
+    end
+    index = index + 1
+  end
+  if quote <> 0 then
+    assembler signal "INVALID_ARGUMENTS", "unmatched quote in quote-aware text"
+  return matches
+
+/**
+ * Return top-level balanced spans as groups of four zero-based positions:
+ * open start, inner start, inner end, end exclusive.
+ * Level B comment removal and the Level G pair functions use these same spans.
+ * @param open non-empty opening delimiter
+ * @param close non-empty distinct closing delimiter
+ * @param text source text
+ * @param start positive one-based codepoint position
+ * @return four positions per balanced outer pair, in source order
+ * @signal INVALID_ARGUMENTS invalid arguments, unbalanced pairs or quotes
+ */
+qscan_pair_spans: procedure = .int[]
+  arg open = .string, close = .string, text = .string, start = .int
+  if start < 1 then
+    assembler signal "INVALID_ARGUMENTS", "quote-aware start must be positive"
+
+  text_length = 0
+  open_length = 0
+  close_length = 0
+  codepoint = 0
+  next_codepoint = 0
+  assembler strlen text_length,text
+  assembler strlen open_length,open
+  assembler strlen close_length,close
+  if open_length = 0 | close_length = 0 then
+    assembler signal "INVALID_ARGUMENTS", "pair delimiters must not be empty"
+  if open == close then
+    assembler signal "INVALID_ARGUMENTS", "pair delimiters must be different"
+
+  spans = .int[]
+  span_count = 0
+  depth = 0
+  quote = 0
+  top_open = 0
+  top_inner = 0
+  next_open = start
+  next_close = start
+  assembler strpos next_open,open,text
+  assembler strpos next_close,close,text
+  index = 0
+  current = .int
+  next_index = .int
+  base = .int
+  do while index < text_length
+    current = index + 1
+    if next_open > 0 & next_open < current then do
+      next_open = current
+      assembler strpos next_open,open,text
+    end
+    if next_close > 0 & next_close < current then do
+      next_close = current
+      assembler strpos next_close,close,text
+    end
+
+    assembler strchar codepoint,text,index
+    if quote <> 0 then do
+      if codepoint = quote then do
+        next_index = index + 1
+        if next_index < text_length then do
+          assembler strchar next_codepoint,text,next_index
+          if next_codepoint = quote then do
+            index = index + 2
+            iterate
+          end
+        end
+        quote = 0
+      end
+      if next_open = current then do
+        next_open = current + 1
+        assembler strpos next_open,open,text
+      end
+      if next_close = current then do
+        next_close = current + 1
+        assembler strpos next_close,close,text
+      end
+      index = index + 1
+      iterate
+    end
+
+    if codepoint = 34 | codepoint = 39 then do
+      quote = codepoint
+      index = index + 1
+      iterate
+    end
+
+    if next_open = current then do
+      if depth = 0 then do
+        top_open = index
+        top_inner = index + open_length
+      end
+      depth = depth + 1
+      index = index + open_length
+      next_open = index + 1
+      next_close = index + 1
+      assembler strpos next_open,open,text
+      assembler strpos next_close,close,text
+      iterate
+    end
+
+    if next_close = current & depth > 0 then do
+      depth = depth - 1
+      if depth = 0 then do
+        span_count = span_count + 1
+        base = (span_count - 1) * 4
+        spans[base + 1] = top_open
+        spans[base + 2] = top_inner
+        spans[base + 3] = index
+        spans[base + 4] = index + close_length
+      end
+      index = index + close_length
+      next_open = index + 1
+      next_close = index + 1
+      assembler strpos next_open,open,text
+      assembler strpos next_close,close,text
+      iterate
+    end
+
+    if next_close = current then
+      assembler signal "INVALID_ARGUMENTS", "mismatched closer in pair text"
+    index = index + 1
+  end
+  if quote <> 0 then
+    assembler signal "INVALID_ARGUMENTS", "unmatched quote in pair text"
+  if depth <> 0 then
+    assembler signal "INVALID_ARGUMENTS", "unclosed delimiter pair"
+  return spans
+
+_qscan_line_comment_spans: procedure = .int[]
+  arg marker = .string, text = .string
+  text_length = 0
+  marker_length = 0
+  codepoint = 0
+  next_codepoint = 0
+  assembler strlen text_length,text
+  assembler strlen marker_length,marker
+  if marker_length = 0 then
+    assembler signal "INVALID_ARGUMENTS", "line-comment marker must not be empty"
+
+  spans = .int[]
+  span_count = 0
+  quote = 0
+  next_marker = 1
+  assembler strpos next_marker,marker,text
+  index = 0
+  current = .int
+  next_index = .int
+  comment_start = .int
+  base = .int
+  do while index < text_length
+    current = index + 1
+    if next_marker > 0 & next_marker < current then do
+      next_marker = current
+      assembler strpos next_marker,marker,text
+    end
+
+    assembler strchar codepoint,text,index
+    if quote <> 0 then do
+      if codepoint = quote then do
+        next_index = index + 1
+        if next_index < text_length then do
+          assembler strchar next_codepoint,text,next_index
+          if next_codepoint = quote then do
+            index = index + 2
+            iterate
+          end
+        end
+        quote = 0
+      end
+      if next_marker = current then do
+        next_marker = current + 1
+        assembler strpos next_marker,marker,text
+      end
+      index = index + 1
+      iterate
+    end
+
+    if codepoint = 34 | codepoint = 39 then do
+      quote = codepoint
+      index = index + 1
+      iterate
+    end
+
+    if next_marker = current then do
+      comment_start = index
+      index = index + marker_length
+      do while index < text_length
+        assembler strchar codepoint,text,index
+        if codepoint = 10 | codepoint = 13 then leave
+        index = index + 1
+      end
+      span_count = span_count + 1
+      base = (span_count - 1) * 2
+      spans[base + 1] = comment_start
+      spans[base + 2] = index
+      next_marker = index + 1
+      assembler strpos next_marker,marker,text
+      iterate
+    end
+    index = index + 1
+  end
+  if quote <> 0 then
+    assembler signal "INVALID_ARGUMENTS", "unmatched quote in line-comment text"
+  return spans

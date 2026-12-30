@@ -413,7 +413,7 @@ unit: class
 
   setbudget: method = .void
     arg n = .int
-    _maxwork = min(n,_maxwork)
+    _maxwork = <min>(n,_maxwork)
     if _maxwork <= _work then call fail('LL_RESOURCE_LIMIT: Level G lowering work')
     return
   fail: method = .void
@@ -805,7 +805,7 @@ unit: class
     if form \== 'direct' then _retain[_fn] = 1
     call recordsite(r,form,target)
     if resolver > 0 then do; call usevalue(r,resolver); call recordoperand(r,'%v'); end
-    _actual[r] = _actualslot[0]; _count[r] = max(values[0],slots[0])
+    _actual[r] = _actualslot[0]; _count[r] = <max>(values[0],slots[0])
     if form == 'direct' then do
       found = _targets.get(target)
       if found \== '' then do
@@ -813,7 +813,7 @@ unit: class
         if \_fistask[f] then do
           _call[r] = f
           _localcall[r] = f
-          _count[r] = max(_count[r],_arity[f])
+          _count[r] = <max>(_count[r],_arity[f])
           _prior[r] = _incoming[f]; _incoming[f] = r
           _outgoing[_fn] = _outgoing[_fn]+1
         end

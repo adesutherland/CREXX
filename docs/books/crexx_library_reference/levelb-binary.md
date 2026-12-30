@@ -1,92 +1,61 @@
 ## Level B binary helpers
 
-`binary.crexx` is the typed Level B binary library. It has two deliberately
-different position conventions:
+Import `rxfnsb` from `library.rxbin`. Positions for inspecting a value
+start at **one**. Byte offsets for changing a buffer start at **zero**.
 
-- the copy-returning `BIN*` value helpers use 1-based byte positions;
-- the exposed packed-memory mutators use zero-based byte offsets matching
-  `<at..type>` and RXAS binary-memory instructions.
+| Function | Result |
+| --- | --- |
+| `binlength(data)` | Number of bytes. |
+| `binbyte(data, position)` | Byte value, or −1 outside the buffer. |
+| `binsubstr(data, start, count)` | A copy of the selected bytes. Omit the count or use a negative count to take the rest. |
+| `binpos(needle, data, start)` | First matching position at or after the optional start, or zero for no match or an empty needle. |
+| `bincompare(a, b)` | First differing position, or zero for equal values. |
+| `bin2x(data)` | Two uppercase hexadecimal digits per byte. |
+| `x2bin(hex)` | Decoded bytes. Blanks are ignored and an odd digit count is padded on the left with zero. |
 
-This module is not a Level C Classic BIF. There is consequently no same-named
-`lib/rxfnsc` implementation or Level C contract.
+A nonpositive start for `binsubstr` or `binpos`, or an invalid hexadecimal
+digit for `x2bin`, signals `INVALID_ARGUMENTS`.
 
-## Binary value helpers
+### Changing a buffer
 
-| Function | Result | Contract |
-| --- | --- | --- |
-| `binlength(data = .binary)` | `.int` | Logical byte length. |
-| `binbyte(data = .binary, position = .int)` | `.int` | Byte at a 1-based position, or `-1` outside the value. |
-| `binsetbyte(data = .binary, position = .int, byte = .int)` | `.binary` | Copy with one byte replaced. |
-| `binsubstr(data = .binary, start = .int, count = -1)` | `.binary` | Copied slice; a negative count means through the end. |
-| `binconcat(left = .binary, right = .binary)` | `.binary` | Byte concatenation. |
-| `binoverlay(new = .binary, target = .binary, start = .int)` | `.binary` | Fixed-size overlay into a copy. |
-| `bininsert(new = .binary, target = .binary, before = .int)` | `.binary` | Insert before a 1-based position; prepend at `before <= 1`, append past the end. |
-| `bindelstr(target = .binary, start = .int, count = 0)` | `.binary` | Delete bytes; zero means through the end. |
-| `binpos(needle = .binary, haystack = .binary, start = 1)` | `.int` | First 1-based match or zero; an empty needle returns zero. |
-| `bincompare(left = .binary, right = .binary)` | `.int` | Zero when equal, otherwise the first differing 1-based position. |
-| `bin2x(data = .binary)` | `.string` | Two uppercase hexadecimal digits per byte. |
-| `x2bin(hex = .string)` | `.binary` | Decode hex, ignoring ASCII blanks and left-padding an odd nibble. |
-
-`binsetbyte` and `binoverlay` raise `OUT_OF_RANGE` for invalid byte ranges;
-`binsetbyte` also uses it for a byte outside `0..255`. `binsubstr`, `bindelstr`,
-and `binpos` raise `INVALID_ARGUMENTS` for a nonpositive 1-based start.
-`bindelstr` raises it for a negative count, and `x2bin` raises it for any
-non-blank character that is not hexadecimal.
-
-```rexx
-data = "001122ff"x as .binary
-binlength(data)                                      /* 4 */
-binbyte(data, 2)                                     /* 17 */
-bin2x(binsubstr(data, 2, 2))                         /* "1122" */
-bin2x(binoverlay("abcd"x as .binary, data, 2))      /* "00ABCDFF" */
-binpos("1122"x as .binary, data)                    /* 2 */
-bincompare(data, "001123ff"x as .binary)            /* 3 */
-bin2x(x2bin("ff 00 aa"))                            /* "FF00AA" */
-```
-
-The search implementation compares each candidate directly in the binary
-buffer; it does not materialize a slice or call a byte helper for every byte.
-Equal-length `bincompare` values also take the whole-value zero-copy fast path.
-
-## Packed-memory mutators
-
-The first argument of each mutator is declared with `arg expose`, so the
-caller's binary variable changes in place. Successful calls return the new
-logical byte length, except that fixed-size operations naturally return the
-unchanged length.
+The first argument is a variable updated in place. Invalid spans, negative
+lengths and byte values outside 0 through 255 signal `OUT_OF_RANGE`.
 
 | Function | Effect |
 | --- | --- |
-| `binresize(data, length)` | Preserve or zero-grow to `length`. |
-| `binclear(data)` | Set the logical length to zero. |
-| `binfill(data, byte)` | Fill every current byte. |
-| `binfillat(data, offset, length, byte)` | Fill a zero-based span. |
-| `bincopy(dst, dst_offset, src, src_offset, length)` | Copy between binary values. |
-| `binmemmove(data, dst_offset, src_offset, length)` | Overlap-safe move within one value. |
-| `binappend(dst, src)` | Append every source byte. |
-| `binupdate(dst, offset, src)` | Fixed-size overlay. |
-| `binmakegap(data, offset, length)` | Open a zero-filled gap. |
-| `bindrop(data, offset, length)` | Delete a span. |
+| `binresize(data, length)` | Shorten the buffer or extend it with zeros. |
+| `binclear(data)` | Set the length to zero. |
+| `binfill(data, byte)` | Write one byte value throughout the current buffer. |
+| `bincopy(dst, dst_offset, src, src_offset, length)` | Copy a span of bytes. |
+| `binappend(dst, src)` | Append the entire source. |
 
-Every offset and length is `.int`. Invalid spans, negative lengths, and bytes
-outside `0..255` raise `OUT_OF_RANGE`. A zero-length span is valid when its
-offset is from zero through the current length, inclusive. Fixed-size writes
-never grow the destination; use `binresize`, `binappend`, or `binmakegap` when
-growth is required.
+### Migrating retired binary helpers
+
+Check spans against the original length before changing a buffer. For a
+zero-based offset `off` and length `n`, require `0 <= off <= size` and
+`0 <= n <= size - off`. Make a copy first when the caller expects an
+unchanged original.
+
+| Retired helper | Replacement |
+| --- | --- |
+| `binconcat(a, b)` | Use the binary concatenation operator between the values, as in the example below. |
+| `binsetbyte(data, pos, byte)` | Set `result = data`, then `<at..u8>(pos - 1) result = byte`. |
+| `binoverlay(src, data, pos)` | Copy the target to `result`, then `call bincopy result, pos - 1, src, 0, binlength(src)`. |
+| `bininsert(src, data, before)` | Clamp the one-based position to 1 through `binlength(data) + 1`, then join the prefix, inserted bytes and suffix. |
+| `bindelstr(data, start, count)` | Join the prefix before `start` and the suffix after the removed span. A zero or omitted count deletes through the end. Require a positive start and nonnegative count. |
+| `binupdate(dst, off, src)` | Use `call bincopy dst, off, src, 0, binlength(src)`. |
+| `binfillat(data, off, n, byte)` | Resize a temporary buffer to `n`, fill it with `binfill`, then copy it to `off` with `bincopy`. |
+| `binmemmove(data, dst, src, n)` | Save `part = binsubstr(data, src + 1, n)` before `call bincopy data, dst, part, 0, n`. This preserves overlapping bytes. |
+| `binmakegap(data, off, n)` | Save the suffix at `off + 1`, resize to `off`, extend to `off + n`, then append the saved suffix. |
+| `bindrop(data, off, n)` | Save the suffix at `off + n + 1`, resize to `off`, then append the saved suffix. |
 
 ```rexx
-page = "00112233"x as .binary
-call binmakegap page, 2, 2       /* 00 11 00 00 22 33 */
-call binfillat page, 2, 2, 255   /* 00 11 FF FF 22 33 */
-call bindrop page, 2, 2          /* 00 11 22 33 */
+data = x2bin("00112233")
+part = binsubstr(data, 1, 3)
+call bincopy data, 1, part, 0, 3
+say bin2x(data)                    /* 00001122 */
+say bin2x(data || x2bin("FF"))     /* 00001122FF */
 ```
 
-`bincopy` and `binmemmove` lower inside the library to the VM's checked move
-instructions, avoiding a temporary chunk. `binmakegap` and `bindrop` likewise
-use overlap-safe in-buffer moves.
-
-The focused harness is
-`lib/rxfnsb/tests_functional/ts_binary.crexx`. It covers the examples,
-copy-versus-mutation behavior, long search, overlap in both directions,
-zero-length boundary spans, and each documented signal family in optimized and
-unoptimized selector overlays.
+See the [packed buffer guide](../crexx_programming_guide/binary_memory.md)
+for a complete gap insertion routine.

@@ -57,8 +57,10 @@ embed: procedure expose root fixtures rxas archive cc repo generated flags
 reject: procedure expose root rxlean
   arg bytes = .binary, name = .string, offset = .int, value = .int
   path = root || '/' || name || '.rxbin'
-  /* RXBIN offsets are zero-based. BINSETBYTE uses one-based indexing. */
-  copy = binsetbyte(bytes, offset+1, value)
+  /* RXBIN offsets are zero-based. */
+  copy = .binary
+  copy = bytes
+  <at..u8>(offset) copy = value
   call require writebinary(path, copy) = binlength(bytes), path
   args = .string[]; args[1] = '--no-autoload'; args[2] = path
   call vm_command rxlean, args, root, -1

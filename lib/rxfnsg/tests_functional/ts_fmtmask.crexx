@@ -1,0 +1,24 @@
+options levelb
+import rxfnsg
+
+errors = 0
+errors = errors + check("[ 12.45]", "[" || fmtmask("999.99", "12.45") || "]", "decimal picture preserves fractional digits")
+errors = errors + check("[ 12]", "[" || fmtmask("999", "12") || "]", "integer picture preserves alignment")
+errors = errors + check("Name: Fred        Price:   $64.31  Qty:  12", fmtmask("Name: XXXXXXXXXX  Price: $$$$9.99  Qty: 999", "Fred", "64.31", "12"), "multi-field report picture")
+errors = errors + check("  €64.31", fmtmask("€€€€9.99", "64.31"), "euro decimal width")
+errors = errors + check("  £64.31", fmtmask("££££9.99", "64.31"), "pound decimal width")
+errors = errors + check("  ¥64.31", fmtmask("¥¥¥¥9.99", "64.31"), "yen decimal width")
+ctrl = "A" || "030405"x || "B"
+errors = errors + check(ctrl, fmtmask("XXXXX", ctrl), "control bytes 03..05 preserved in values")
+nul = "A" || "00"x || "B"
+errors = errors + check(nul || "  12", fmtmask("XXX 999", nul, "12"), "embedded NUL does not act as stop sentinel")
+errors = errors + check("Qty:  12 units", fmtmask("Qty: 999 units", "12"), "trailing literal preserved after last argument")
+
+if errors = 0 then say "PASS: fmtmask"
+return errors <> 0
+
+check: procedure = .int
+  arg expected = .string, actual = .string, label = .string
+  if expected == actual then return 0
+  say "FAIL: FMTMASK" label "expected <" || expected || "> got <" || actual || ">"
+  return 1

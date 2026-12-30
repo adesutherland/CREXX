@@ -711,6 +711,7 @@ service: class
   _dag_site_is_cross = .binary
   _dag_site_actuals = .binary
   _caller_has_handler = .int
+  _caller_has_sigcatch = .int
   _caller_link_reg = .binary
 
   *: factory
@@ -8388,6 +8389,7 @@ service: class
     cells = .binary; insn_words = .binary
     i = .int; w = .int; op = .int; fbase = .int; sem = .int; peff = .int; tok = .int
     _caller_has_handler = 0
+    _caller_has_sigcatch = 0
     if raw_insns <= 0 | p_locals <= 0 then return
     cells = dereference cells_ref
     insn_words = dereference insn_words_ref
@@ -8402,6 +8404,8 @@ service: class
       sem = <packed..int>(fbase + 4) _opfacts
       peff = <packed..int>(fbase + 8) _opfacts
       if peff = 7 | peff = 9 | peff = 14 then _caller_has_handler = 1
+      /* RXOP_POLICY_EFFECT_BRANCH_VALUE (14) = SIGCATCH / SIGCATCHM (.signal payload). */
+      if peff = 14 then _caller_has_sigcatch = 1
       if (sem <and> 16) <> 0 | op = 4 then do
         tok = <at..i64>((w + 1) * 8) cells
         if tok >= 0 & tok < p_locals then <at..u8>(tok) _caller_link_reg = 1
@@ -8439,7 +8443,7 @@ service: class
     site_flags_buf = .binary; site_arity_buf = .binary; site_dst_buf = .binary; site_is_cross = .binary
     site_actuals = .binary; cand_insns = .binary; cand_cnt = .int; has_kint = .binary; kint_val = .binary
     dirty_kint = .binary; dk_cnt = .int; call_ok = .int; has_dst = .int; dst_tok = .int; act_arity = .int
-    rcnt_r = .int; kval = .int; e_idx = .int; is_cross = .int; raw_cap = .binary; dec_st = .int; need_ctx = .int
+    rcnt_r = .int; win_ord = .int; kval = .int; e_idx = .int; is_cross = .int; raw_cap = .binary; dec_st = .int; need_ctx = .int
     strip_n18 = .int; ctx_mask = .int; cap_insns = .int; fields = .binary; off = .int
     buf_ref = reference .binary
     buf_ref = reference _dag_site_cap_idx; site_cap_idx = dereference buf_ref
@@ -8496,7 +8500,7 @@ service: class
       obs = <packed..int>(fbase + 7) _opfacts; peff_p = <packed..int>(fbase + 8) _opfacts
       bmask = <packed..int>(fbase + 11) _opfacts; spack = <packed..int>(fbase + 15) _opfacts
       if op <> 39 & op <> 40 & op <> 41 & \(op >= _op_call1 & op <= _op_call4) then do
-        if obs <> 0 | op = 0 | op = _op_interrupt | op = _op_iunknown | op = 42 | imp = 7 then caller_reflect = 1
+        if obs <> 0 | op = 0 | op = _op_interrupt | op = _op_iunknown then caller_reflect = 1
       end
       if op = _op_linkparent then caller_pin_p = 1
       if entry_can_scan & (op = _op_numsci | op = _op_numeng) then do
@@ -8647,7 +8651,8 @@ service: class
                         need_ctx = 1; ctx_mask = dec.numeric_write_mask() <and> 31
                       end
                       if call_ok <> 0 then do
-                        if op = 41 & (dec.flags() <and> 16) <> 0 then do
+                        if _caller_has_sigcatch <> 0 & is_cross = 0 & (dec.flags() <and> 16) <> 0 then call_ok = 0
+                        else if op = 41 & (dec.flags() <and> 16) <> 0 then do
                           if counted_window_link_unwind_veto(rcnt_r, act_arity, p_locals) then call_ok = 0
                         end
                       end
@@ -8679,8 +8684,9 @@ service: class
           end
         end
         else if wmask <> 0 | (sem <and> 2096) <> 0 | (sem <and> 6) <> 0 then do
-          if op = 41 | op = 42 then do
-            rcnt_r = <at..i64>((w + 3) * 8) cells
+          win_ord = <at..u8>(op) _window_operand
+          if win_ord > 0 then do
+            rcnt_r = <at..i64>((w + win_ord) * 8) cells
             if rcnt_r >= 0 & rcnt_r < p_locals then do
               do j = rcnt_r + 1 to p_locals - 1; <packed..int>(j) has_kint = 0; end
             end
@@ -9907,7 +9913,7 @@ service: class
     site_actuals = .binary; cand_insns = .binary; cand_cnt = .int
     sites_seen = .int; acc_sites = .int; rej_seal = .int; rej_duty = .int; rej_budg = .int
     added_insns = .int; has_dst = .int; dst_tok = .int; callee_pid = .int; act_arity = .int; call_ok = .int
-    rcnt_r = .int; kval = .int; e_idx = .int; c_sym = .string; raw_cap = .binary; dec_st = .int
+    rcnt_r = .int; win_ord = .int; kval = .int; e_idx = .int; c_sym = .string; raw_cap = .binary; dec_st = .int
     dec = .llrxi1capsule..decoded_capsule; is_cross = .int; need_ctx = .int; strip_n18 = .int; ctx_mask = .int
     s_cells = .binary; s_iwords = .binary; s_insns = .int; s_wpos = .int; orig_to_sp = .binary
     cur_locals = .int; site_tbase = .int; site_a0 = .int; ctx_r0 = .int; cap_flag_bits = .int
@@ -10251,7 +10257,7 @@ service: class
         spack = <packed..int>(fbase + 15) _opfacts
 
         if op <> 39 & op <> 40 & op <> 41 & \(op >= _op_call1 & op <= _op_call4) then do
-          if obs <> 0 | op = 0 | op = _op_interrupt | op = _op_iunknown | op = 42 | imp = 7 then caller_reflect = 1
+          if obs <> 0 | op = 0 | op = _op_interrupt | op = _op_iunknown then caller_reflect = 1
         end
         if entry_can_scan & (op = _op_numsci | op = _op_numeng) then do
           if op = _op_numsci & (<at..i64>((w + 1) * 8) cells) = 18 & (<at..i64>((w + 2) * 8) cells) = 1 & (<at..i64>((w + 3) * 8) cells) = 1 then do
@@ -10435,7 +10441,8 @@ service: class
                           ctx_mask = dec.numeric_write_mask() <and> 31
                         end
                         if call_ok <> 0 then do
-                          if op = 41 & (dec.flags() <and> 16) <> 0 then do
+                          if _caller_has_sigcatch <> 0 & is_cross = 0 & (dec.flags() <and> 16) <> 0 then call_ok = 0
+                          else if op = 41 & (dec.flags() <and> 16) <> 0 then do
                             if counted_window_link_unwind_veto(rcnt_r, act_arity, p_locals) then call_ok = 0
                           end
                         end
@@ -10468,8 +10475,9 @@ service: class
             end
           end
           else if wmask <> 0 | (sem <and> 2096) <> 0 | (sem <and> 6) <> 0 then do
-            if op = 41 | op = 42 then do
-              rcnt_r = <at..i64>((w + 3) * 8) cells
+            win_ord = <at..u8>(op) _window_operand
+            if win_ord > 0 then do
+              rcnt_r = <at..i64>((w + win_ord) * 8) cells
               if rcnt_r >= 0 & rcnt_r < p_locals then do
                 do j = rcnt_r + 1 to p_locals - 1
                   <packed..int>(j) has_kint = 0

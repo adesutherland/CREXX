@@ -282,7 +282,7 @@ drain_response: procedure = .binary
     end
 
     chunk = outcome.value().as_binary()
-    if binlength(chunk) > 0 then result = binconcat(result, chunk)
+    if binlength(chunk) > 0 then call binappend result, chunk
     if outcome.details().field("eof").as_boolean() then leave
   end
 

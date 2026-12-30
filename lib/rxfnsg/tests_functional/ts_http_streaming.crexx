@@ -22,7 +22,7 @@ endpoint_read_exact: procedure = .binary
     completion = request.wait(-1)
     if completion.succeeded() = 0 then return result
     chunk = completion.value().as_binary()
-    if binlength(chunk) > 0 then result = binconcat(result, chunk)
+    if binlength(chunk) > 0 then call binappend result, chunk
     if completion.details().field("eof").as_boolean() then leave
   end
   return result
@@ -187,7 +187,7 @@ drain_response: procedure = .binary
       return ''x as .binary
     end
     chunk = completion.value().as_binary()
-    if binlength(chunk) > 0 then result = binconcat(result, chunk)
+    if binlength(chunk) > 0 then call binappend result, chunk
     if completion.details().field("eof").as_boolean() then leave
   end
   call endpoint.close()

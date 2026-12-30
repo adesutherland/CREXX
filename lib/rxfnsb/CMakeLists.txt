@@ -15,7 +15,6 @@ endif()
 
 crexx_add_staged_subdirectory(rexx)
 crexx_add_staged_subdirectory(rxas)
-# add_subdirectory(native)
 
 if(CREXX_BOOTSTRAP_PRODUCERS)
     # The first linker runs before the shared-pool library exists. Preserve the

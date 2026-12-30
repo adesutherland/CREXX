@@ -519,4 +519,49 @@ is_identifier: procedure = .int
 
   return 1
 
-
+/**
+ * Replaces a word within a string.
+ *
+ * <p>Syntax:</p>
+ *
+ * <pre>
+ * WORDREP(string, wordnum, newword [, mode])
+ * </pre>
+ *
+ * @param string  source string
+ * @param wordnum word number to replace, 1-based
+ * @param newword replacement word
+ * @param mode    replacement mode:
+ *                <ul>
+ *                  <li>{@code N} normal replacement, default; replacement may
+ *                      change string length and subsequent words may shift</li>
+ *                  <li>{@code P} preserve original word width; replacement
+ *                      occurs in-place, shorter replacements are blank padded,
+ *                      longer replacements are truncated, and subsequent
+ *                      columns remain aligned</li>
+ *                </ul>
+ *
+ * @return modified string; if {@code wordnum} does not exist, the original
+ *         string is returned unchanged
+ *
+ * @example
+ * WORDREP(line,3,'BIF')
+ * WORDREP(line,3,'BUILTIN','N')
+ * WORDREP(line,3,'BIF','P')
+ * @author Peter Jacob
+ */
+wordrep: procedure = .string
+  arg string = .string, wordnum = .int, newword = .string, mode = 'NOPRESERVE'
+  mode = translate(substr(mode, 1, 1))
+  p = wordindex(string, wordnum)
+  if p = 0 then return string
+  oldword = word(string, wordnum)
+  if mode = 'P' then do
+    width = length(oldword)
+    repl = left(newword, width)
+    return overlay(repl, string, p)
+  end
+  leftpart = substr(string, 1, p - 1)
+  afterpos = p + length(oldword)
+  rightpart = substr(string, afterpos)
+  return leftpart || newword || rightpart

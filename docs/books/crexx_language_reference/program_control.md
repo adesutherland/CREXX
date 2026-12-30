@@ -271,9 +271,10 @@ end
 - `DO WHILE e` executes the body as long as `e` is true.
 - `DO UNTIL e` executes until `e` becomes true (i.e., repeats while `\e`).
 
-### LEAVE and ITERATE
-- `ITERATE` restarts the current loop at the next iteration (optionally naming a control variable to target an outer loop).
-- `LEAVE` exits the current loop immediately (optionally naming a control variable to target an outer loop).
+### LEAVE, ITERATE, and DO LABEL
+- `DO LABEL name ... END [name]` attaches an explicit label to a `DO` or `LOOP` block so outer loops (including `DO WHILE`, `DO UNTIL`, `DO FOREVER`, and simple `DO` blocks for `LEAVE name`) can be targeted unambiguously without a counted control variable.
+- `ITERATE [name]` restarts the innermost active loop (or the active loop matching `DO LABEL name` or counted control variable `name`) at the next iteration.
+- `LEAVE [name]` exits the innermost active loop (or the active loop/labeled `DO` block matching `name`) immediately.
 
 ### Block Expressions
 

@@ -258,10 +258,10 @@ parser: class
      * or recovery gaps that can be beyond the last consumed token's end.
      * Keep the parent hull consistent with those original-source children. */
     if a > 0 then do
-      first = min(first,_tree.start(a)); finish = max(finish,_tree.finish(a))
+      first = <min>(first,_tree.start(a)); finish = <max>(finish,_tree.finish(a))
     end
     if b > 0 then do
-      first = min(first,_tree.start(b)); finish = max(finish,_tree.finish(b))
+      first = <min>(first,_tree.start(b)); finish = <max>(finish,_tree.finish(b))
     end
     _projected[node] = _tree.add(kind,name,first,finish,a,b)
     return _projected[node]

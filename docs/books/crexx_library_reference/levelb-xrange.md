@@ -1,24 +1,14 @@
-## xrange
+## Migrating from `xrange`
+
+Use the `.rexx` method in `classlib.rxbin` with the initial character as
+the receiver and the final character as the argument.
 
 ```rexx
-xrange(from = .string, tos = .string) = .string
+import rexx
+say .rexx("a").xrange("f").toString()  /* abcdef */
 ```
 
-The native Level B `xrange` helper returns the inclusive byte-domain character
-range from `from` through `tos`. Each endpoint must be exactly one Unicode
-character from U+0000 through U+00FF. The range wraps from U+00FF to U+0000
-when `from` is greater than `tos`, and therefore contains between one and 256
-characters.
-
-```rexx
-xrange("a", "f")  /* "abcdef" */
-```
-
-An empty, multi-character, or out-of-domain endpoint raises
-`INVALID_ARGUMENTS`. The implementation directly appends at most 256
-codepoints and never prints a deprecation warning. It remains a legacy
-byte-domain helper; use `sequence` for a non-wrapping Unicode range.
-
-Classic Level C XRANGE is a distinct configuration-coded BIF documented in
-[`lib/rxfnsc/xrange.md`](../../../lib/rxfnsc/xrange.md). The focused native harness is
-`lib/rxfnsb/tests_functional/ts_xrange.crexx`.
+Each endpoint must be one character in U+0000 through U+00FF or the
+method signals `INVALID_ARGUMENTS`. The range includes both endpoints
+and wraps at U+00FF. Use `sequence` for a non-wrapping Unicode range.
+[Classic Level C XRANGE](../../../lib/rxfnsc/xrange.md) is unchanged.

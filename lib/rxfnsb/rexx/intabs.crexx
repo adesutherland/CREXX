@@ -23,13 +23,14 @@
  */
 
 /**
- * Level B native-integer absolute value.
+ * Typed Level B native-integer and binary64 scalar numeric functions:
+ * intabs, floatabs, intsign, floatsign, intmin, intmax, floatmin, floatmax.
  *
  * @docType runtime-function
  * @see lib/rxfnsb/rexx/intabs.md
  */
 options levelb
-namespace rxfnsb expose intabs
+namespace rxfnsb expose intabs floatabs intsign floatsign intmin intmax floatmin floatmax
 
 /**
  * Return the absolute value of a signed 64-bit integer.
@@ -40,13 +41,99 @@ namespace rxfnsb expose intabs
  */
 intabs: procedure = .int
   arg number = .int
-  minimum = -9223372036854775807 - 1
-  zero = 0
-  result = .int
-  if number = minimum then
-    assembler signal "OVERFLOW_UNDERFLOW","INTABS cannot represent abs(INT64_MIN)"
-  if number < 0 then do
-    assembler isub result,zero,number
-    return result
+  return <abs>(number)
+
+/**
+ * Return the absolute value of a binary64 number.
+ *
+ * @param number binary64 value
+ * @return non-negative binary64 value; NaN propagates
+ */
+floatabs: procedure = .float
+  arg number = .float
+  return <abs>(number)
+
+/**
+ * Return the sign of a native signed integer.
+ *
+ * @param number native signed integer
+ * @return -1, 0 or 1
+ */
+intsign: procedure = .int
+  arg number = .int
+  return <sign>(number)
+
+/**
+ * Return the sign of a binary64 value.
+ *
+ * @param number binary64 value
+ * @return -1, 0 or 1; both signed zeros return 0
+ * @signal INVALID_ARGUMENTS number is NaN
+ */
+floatsign: procedure = .int
+  arg number = .float
+  return <sign>(number)
+
+/**
+ * Return the least of one or more native signed integers.
+ *
+ * @param first first native integer
+ * @param ... additional native integers
+ * @return first occurrence of the least value
+ */
+intmin: procedure = .int
+  arg first = .int, ... = .int
+  i = .int
+  do i = 1 to arg[0]
+    first = <min>(first, arg[i])
   end
-  return number
+  return first
+
+/**
+ * Return the greatest of one or more native signed integers.
+ *
+ * @param first first native integer
+ * @param ... additional native integers
+ * @return first occurrence of the greatest value
+ */
+intmax: procedure = .int
+  arg first = .int, ... = .int
+  i = .int
+  do i = 1 to arg[0]
+    first = <max>(first, arg[i])
+  end
+  return first
+
+/**
+ * Return the least of one or more binary64 values.
+ *
+ * @param first first binary64 value
+ * @param ... additional binary64 values
+ * @return first occurrence of the least value
+ * @signal INVALID_ARGUMENTS any argument is NaN
+ */
+floatmin: procedure = .float
+  arg first = .float, ... = .float
+  i = .int
+  first = <min>(first)
+  do i = 1 to arg[0]
+    first = <min>(first, arg[i])
+  end
+  return first
+
+/**
+ * Return the greatest of one or more binary64 values.
+ *
+ * @param first first binary64 value
+ * @param ... additional binary64 values
+ * @return first occurrence of the greatest value
+ * @signal INVALID_ARGUMENTS any argument is NaN
+ */
+floatmax: procedure = .float
+  arg first = .float, ... = .float
+  i = .int
+  first = <max>(first)
+  do i = 1 to arg[0]
+    first = <max>(first, arg[i])
+  end
+  return first

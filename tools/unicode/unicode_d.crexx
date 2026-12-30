@@ -723,10 +723,10 @@ unicodedtables: class
         previous_second = <at..u32>(previous_offset + 4) _composition_triples
         if previous_first < first |,
            (previous_first = first & previous_second < second) then leave
-        target_offset = j * 12
-        <at..u32>(target_offset) _composition_triples = previous_first
-        <at..u32>(target_offset + 4) _composition_triples = previous_second
-        <at..u32>(target_offset + 8) _composition_triples = <at..u32>(previous_offset + 8) _composition_triples
+        shift_offset = j * 12
+        <at..u32>(shift_offset) _composition_triples = previous_first
+        <at..u32>(shift_offset + 4) _composition_triples = previous_second
+        <at..u32>(shift_offset + 8) _composition_triples = <at..u32>(previous_offset + 8) _composition_triples
         j = j - 1
       end
       target_offset = j * 12

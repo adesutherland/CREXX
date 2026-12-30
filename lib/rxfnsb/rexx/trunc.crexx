@@ -23,13 +23,13 @@
  */
 
 /**
- * Level B TRUNC implementation.
+ * Level B TRUNC and FLOATTRUNC implementations sharing `_trunc_layout`.
  *
  * @docType runtime-function
  * @see lib/rxfnsb/rexx/trunc.md
  */
 options levelb comments_dash numeric_classic
-namespace rxfnsb expose trunc
+namespace rxfnsb expose trunc floattrunc
 
 /**
  * Truncate a decimal value to a fixed number of fractional digits.
@@ -47,18 +47,46 @@ trunc: procedure = .string
   arg number = .decimal, fraction = 0
   number = number + 0
   coefficient = .string
-  formatted = .string
+  exponent = .int
+  if fraction < 0 then
+    assembler signal "INVALID_ARGUMENTS","TRUNC fraction must be non-negative"
+  assembler dextr coefficient,exponent,number
+  return _trunc_layout(coefficient || "",exponent,number < 0,fraction)
+
+/**
+ * Truncate a finite binary64 value to fixed non-exponent text.
+ *
+ * @param number finite binary64 value
+ * @param fraction optional non-negative number of fractional digits
+ * @return fixed, non-exponent numeric text without rounding after extraction
+ * @signal CONVERSION_ERROR a supplied value cannot convert to its typed parameter
+ * @signal INVALID_ARGUMENTS fraction is negative or number is non-finite
+ */
+floattrunc: procedure = .string
+  numeric digits inherited
+  numeric case inherited
+  arg number = .float, fraction = 0
+  coefficient = .string
+  exponent = .int
+  if fraction < 0 then
+    assembler signal "INVALID_ARGUMENTS","FLOATTRUNC fraction must be non-negative"
+  assembler fextr coefficient,exponent,number
+  if coefficient == "NAN" | coefficient == "nan" | ,
+     coefficient == "INF" | coefficient == "inf" | ,
+     coefficient == "-INF" | coefficient == "-inf" then
+    assembler signal "INVALID_ARGUMENTS","FLOATTRUNC requires a finite number"
+  return _trunc_layout(coefficient || "",exponent,number < 0.0,fraction)
+
+_trunc_layout: procedure = .string
+  arg formatted = .string, exponent = .int, negative = .boolean, fraction = .int
   digits = ""
   tail = ""
   whole = ""
-  fractional = ""
   segment = ""
-  padding = ""
   result = ""
-  exponent = .int
   coefficient_length = .int
-  sign_offset = .int
-  point_position = .int
+  sign_offset = 0
+  point_position = -1
   prefix_length = .int
   tail_length = .int
   digit_length = .int
@@ -70,19 +98,10 @@ trunc: procedure = .string
   zero_character = 48
   point_character = 46
   minus_character = 45
-  negative = .boolean
 
-  if fraction < 0 then
-    assembler signal "INVALID_ARGUMENTS","TRUNC fraction must be non-negative"
-
-  assembler dextr coefficient,exponent,number
-  formatted = coefficient || ""
-  negative = number < 0
   assembler strlen coefficient_length,formatted
   if negative then sign_offset = 1
-  else sign_offset = 0
 
-  point_position = -1
   assembler poschar point_position,formatted,point_character
   if point_position < 0 then do
     digit_length = coefficient_length - sign_offset
@@ -116,10 +135,7 @@ trunc: procedure = .string
   else do
     assembler append result,digits
     padding_count = decimal_position - digit_length
-    if padding_count > 0 then do
-      assembler padstr padding,zero_character,padding_count
-      assembler append result,padding
-    end
+    if padding_count > 0 then assembler padstr result,zero_character,padding_count
   end
 
   if fraction = 0 then return result
@@ -129,7 +145,7 @@ trunc: procedure = .string
     padding_count = 0 - decimal_position
     if padding_count > remaining then padding_count = remaining
     if padding_count > 0 then do
-      assembler padstr fractional,zero_character,padding_count
+      assembler padstr result,zero_character,padding_count
       remaining = remaining - padding_count
     end
     start = 0
@@ -140,12 +156,8 @@ trunc: procedure = .string
     copy_length = digit_length - start
     if copy_length > remaining then copy_length = remaining
     assembler substring segment,digits,start,copy_length
-    assembler append fractional,segment
+    assembler append result,segment
     remaining = remaining - copy_length
   end
-  if remaining > 0 then do
-    assembler padstr padding,zero_character,remaining
-    assembler append fractional,padding
-  end
-  assembler append result,fractional
+  if remaining > 0 then assembler padstr result,zero_character,remaining
   return result

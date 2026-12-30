@@ -25,7 +25,8 @@ Use ordinary helper functions for buffer management and mutation:
 
 ```rexx
 call binresize arena, NODE_SIZE * 128
-call binmemmove arena, dst_offset, src_offset, count
+part = binsubstr(arena, src_offset + 1, count)
+call bincopy arena, dst_offset, part, 0, count
 call bincopy target, 0, source, source_offset, length
 ```
 
@@ -175,35 +176,30 @@ or helper calls appear in the lookup path.
 
 ## Insert And Delete Paths
 
-Insertion and deletion usually need memory movement. Keep that as helper-style
-source. It may still be direct-lowered, but it does not need an angle-bracket
-intrinsic unless profiling proves the helper spelling is a problem.
+For an insertion, keep the suffix in a separate buffer while you grow the
+destination. The following routine opens a zero-filled gap at a zero-based
+byte offset. Only the slice operation uses a one-based position.
 
 <!-- rexx-example name="packed-binary-insert-gap" test="pending" -->
 ```rexx
 options levelb
+import rxfnsb
 
 insert_gap: procedure = .void
-  arg expose table = .binary, row = .int, count = .int
-  constant ROW_SIZE = 40
-
-  old_len = <blen>(table)
-  new_len = old_len + ROW_SIZE
-  call binresize table, new_len
-
-  move_from = row
-  move_to = row + ROW_SIZE
-  move_len = old_len - row
-  if move_len > 0 then call binmemmove table, move_to, move_from, move_len
-
-  call binfillat table, row, ROW_SIZE, 0
+  arg expose table = .binary, offset = .int, count = .int
+  size = binlength(table)
+  if offset < 0 | offset > size | count < 0 then
+    assembler signal "OUT_OF_RANGE", "invalid gap"
+  if count = 0 then return
+  tail = binsubstr(table, offset + 1)
+  call binresize table, offset
+  call binresize table, offset + count
+  call binappend table, tail
 ```
 
-`binfillat(table, offset, length, byte)` is the Release 1 span-fill helper. It
-currently uses a small checked helper loop; whole-buffer `binfill(table, byte)`
-is backed by the RXAS `bfill` instruction. `binmemmove` is safe for overlapping
-ranges and currently uses conservative library code; direct lowering remains a
-future optimization if profiling shows helper overhead in hot mutation paths.
+The first resize keeps the prefix. The second zero-fills the new bytes.
+To delete a valid span, take the suffix after that span and skip the second
+resize. To move an overlapping range, take a slice before calling `bincopy`.
 
 ## Text And Decimal Fields
 

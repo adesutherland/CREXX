@@ -25,10 +25,6 @@
 /**
  * Typed Level B DATATYPE classifier.
  *
- * Level B deliberately uses an ASCII character catalog over codepoint-safe
- * string traversal. Option D is the cREXX digits extension; the separate
- * Classic Level C BIF has the standard ABLMNSUWX catalog.
- *
  * @param value string to classify without mutation
  * @param type optional first-character classification option
  * @return NUM/CHAR when type is omitted, otherwise "1" or "0"
@@ -40,15 +36,16 @@ namespace rxfnsb expose datatype
 
 datatype: procedure = .string
   arg value = .string, type = ""
+  type_length = 0
+  option = 0
+  option_index = 0
+  result = .boolean
 
   if \?type then do
     if _datatype_number(value,0) then return "NUM"
     return "CHAR"
   end
 
-  type_length = .int
-  option = .int
-  option_index = 0
   assembler strlen type_length,type
   if type_length = 0 then
     assembler signal "INVALID_ARGUMENTS", "DATATYPE option must not be empty"
@@ -60,25 +57,27 @@ datatype: procedure = .string
     assembler signal "INVALID_ARGUMENTS", "DATATYPE option must be A, B, D, L, M, N, S, U, W, or X"
 
   select
-    when option = 65 then result = _datatype_ascii_class(value,"A")
+    when option = 65 | option = 68 | option = 76 | option = 77 | option = 85 then
+      result = _datatype_ascii_class(value,option)
     when option = 66 then result = _datatype_grouped(value,4,1)
-    when option = 68 then result = _datatype_ascii_class(value,"D")
-    when option = 76 then result = _datatype_ascii_class(value,"L")
-    when option = 77 then result = _datatype_ascii_class(value,"M")
     when option = 78 then result = _datatype_number(value,0)
     when option = 83 then result = _datatype_symbol(value)
-    when option = 85 then result = _datatype_ascii_class(value,"U")
     when option = 87 then result = _datatype_number(value,1)
     otherwise result = _datatype_grouped(value,2,0)
   end
   if result then return "1"
   return "0"
 
-/** Scan an ASCII-only Level B character class without allocating slices. */
+/** Scan an ASCII-only Level B character class using `.int` option code. */
 _datatype_ascii_class: procedure = .boolean
-  arg value = .string, mode = .string
-  value_length = .int
-  codepoint = .int
+  arg value = .string, option_char = .int
+  value_length = 0
+  codepoint = 0
+  index = .int
+  is_digit = .boolean
+  is_upper = .boolean
+  is_lower = .boolean
+  valid = .boolean
   assembler strlen value_length,value
   if value_length = 0 then return 0
 
@@ -88,10 +87,10 @@ _datatype_ascii_class: procedure = .boolean
     is_upper = codepoint >= 65 & codepoint <= 90
     is_lower = codepoint >= 97 & codepoint <= 122
     select
-      when mode = "A" then valid = is_digit | is_upper | is_lower
-      when mode = "D" then valid = is_digit
-      when mode = "L" then valid = is_lower
-      when mode = "M" then valid = is_upper | is_lower
+      when option_char = 65 then valid = is_digit | is_upper | is_lower
+      when option_char = 68 then valid = is_digit
+      when option_char = 76 then valid = is_lower
+      when option_char = 77 then valid = is_upper | is_lower
       otherwise valid = is_upper
     end
     if \valid then return 0
@@ -101,19 +100,21 @@ _datatype_ascii_class: procedure = .boolean
 /** Validate Classic-style right-grouped binary or hexadecimal text. */
 _datatype_grouped: procedure = .boolean
   arg value = .string, group_size = .int, binary_only = .boolean
-  value_length = .int
-  codepoint = .int
-  remainder = .int
+  value_length = 0
+  codepoint = 0
+  remainder = 0
+  first_index = 0
+  last = .int
+  digit_count = 0
+  index = .int
   assembler strlen value_length,value
   if value_length = 0 then return 1
-  first_index = 0
   assembler strchar codepoint,value,first_index
   if codepoint = 32 then return 0
   last = value_length - 1
   assembler strchar codepoint,value,last
   if codepoint = 32 then return 0
 
-  digit_count = 0
   do index = value_length - 1 to 0 by -1
     assembler strchar codepoint,value,index
     if codepoint = 32 then do
@@ -134,11 +135,12 @@ _datatype_grouped: procedure = .boolean
 /** Test the Level B non-numeric symbol spelling used by option S. */
 _datatype_symbol: procedure = .boolean
   arg value = .string
-  value_length = .int
-  codepoint = .int
+  value_length = 0
+  codepoint = 0
+  first_index = 0
+  index = .int
   assembler strlen value_length,value
   if value_length = 0 then return 0
-  first_index = 0
   assembler strchar codepoint,value,first_index
   if \((codepoint >= 65 & codepoint <= 90) |,
        (codepoint >= 97 & codepoint <= 122) |,
@@ -158,35 +160,48 @@ _datatype_symbol: procedure = .boolean
   return 1
 
 /**
- * Parse a number exactly and optionally require an integral mathematical value.
- * No float conversion, tolerance, or exponentiation is used.
+ * Parse a number in place using FNDNBLNK bounds (zero heap allocations).
  */
 _datatype_number: procedure = .boolean
   arg value = .string, whole_required = .boolean
-  text = strip(value)
-  text_length = .int
-  codepoint = .int
-  assembler strlen text_length,text
-  if text_length = 0 then return 0
-
-  index = 0
-  assembler strchar codepoint,text,index
-  if codepoint = 43 | codepoint = 45 then do
-    index = index + 1
-    do while index < text_length
-      assembler strchar codepoint,text,index
-      if codepoint <> 32 then leave
-      index = index + 1
-    end
-    if index >= text_length then return 0
-  end
-
+  value_length = 0
+  first = 0
+  last = 0
+  end_bound = .int
+  index = .int
+  codepoint = 0
   digit_count = 0
   fractional_digits = 0
   last_nonzero_digit = 0
   saw_point = 0
-  do while index < text_length
-    assembler strchar codepoint,text,index
+  exponent = 0
+  exponent_negative = 0
+  exponent_start = .int
+  exponent_cap = .int
+  decimal_position = .int
+
+  assembler strlen value_length,value
+  if value_length = 0 then return 0
+  assembler fndnblnk first,value,first
+  if first < 0 then return 0
+  last = 0 - value_length
+  assembler fndnblnk last,value,last
+  end_bound = last + 1
+
+  index = first
+  assembler strchar codepoint,value,index
+  if codepoint = 43 | codepoint = 45 then do
+    index = index + 1
+    do while index < end_bound
+      assembler strchar codepoint,value,index
+      if codepoint <> 32 then leave
+      index = index + 1
+    end
+    if index >= end_bound then return 0
+  end
+
+  do while index < end_bound
+    assembler strchar codepoint,value,index
     if codepoint >= 48 & codepoint <= 57 then do
       digit_count = digit_count + 1
       if saw_point then fractional_digits = fractional_digits + 1
@@ -203,22 +218,20 @@ _datatype_number: procedure = .boolean
   end
   if digit_count = 0 then return 0
 
-  exponent = 0
-  exponent_negative = 0
-  if index < text_length then do
-    assembler strchar codepoint,text,index
+  if index < end_bound then do
+    assembler strchar codepoint,value,index
     if codepoint <> 69 & codepoint <> 101 then return 0
     index = index + 1
-    if index >= text_length then return 0
-    assembler strchar codepoint,text,index
+    if index >= end_bound then return 0
+    assembler strchar codepoint,value,index
     if codepoint = 43 | codepoint = 45 then do
       exponent_negative = codepoint = 45
       index = index + 1
     end
     exponent_start = index
-    exponent_cap = text_length + 1
-    do while index < text_length
-      assembler strchar codepoint,text,index
+    exponent_cap = (end_bound - first) + 1
+    do while index < end_bound
+      assembler strchar codepoint,value,index
       if codepoint < 48 | codepoint > 57 then return 0
       if exponent <= exponent_cap then exponent = exponent * 10 + codepoint - 48
       if exponent > exponent_cap then exponent = exponent_cap

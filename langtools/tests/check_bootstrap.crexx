@@ -273,7 +273,7 @@ xid_cases: procedure expose root
     bytes = d2c(p) as .binary; n = binlength(bytes)
     kind = 2 - <at..u8>(p) starts
     call record bytes, kind || '|0|' || n
-    bytes = binconcat('a' as .binary, bytes)
+    bytes = ('a' as .binary) || bytes
     if <at..u8>(p) follows then call record bytes, '1|0|' || (n+1)
     else call record bytes, '1|0|1 2|1|' || n
   end

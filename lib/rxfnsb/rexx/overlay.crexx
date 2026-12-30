@@ -38,23 +38,21 @@ namespace rxfnsb expose overlay
  * @param target source text
  * @param start optional positive 1-based overlay position
  * @param overlay_length optional non-negative formatted overlay width
- * @param pad exactly one padding codepoint
+ * @param pad optional single padding codepoint
  * @return target with the formatted overlay applied
  */
 overlay: procedure = .string
   arg new_string = .string, target = .string, start = 1, overlay_length = 0, pad = " "
   length_supplied = ?overlay_length
-  new_length = .int
-  target_length = .int
-  pad_length = .int
-  pad_character = .int
-  pad_index = 0
+  new_length = 0
+  target_length = 0
+  pad_length = 0
+  pad_character = 32
   before = .int
   padding_needed = .int
   tail_start = .int
   tail_length = .int
-  cursor = 0
-  padding = ""
+  zero = 0
   segment = ""
   result = ""
 
@@ -62,9 +60,12 @@ overlay: procedure = .string
     assembler signal "INVALID_ARGUMENTS","OVERLAY start must be positive"
   if length_supplied & overlay_length < 0 then
     assembler signal "INVALID_ARGUMENTS","OVERLAY length must be non-negative"
-  assembler strlen pad_length,pad
-  if pad_length <> 1 then
-    assembler signal "INVALID_ARGUMENTS","OVERLAY pad must contain exactly one character"
+  if ?pad then do
+    assembler strlen pad_length,pad
+    if pad_length <> 1 then
+      assembler signal "INVALID_ARGUMENTS","OVERLAY pad must contain exactly one character"
+    assembler strchar pad_character,pad,zero
+  end
 
   assembler strlen new_length,new_string
   assembler strlen target_length,target
@@ -72,45 +73,37 @@ overlay: procedure = .string
   before = start - 1
   if overlay_length = 0 & before <= target_length then return target
 
-  assembler strchar pad_character,pad,pad_index
-
-  /* LEFT(target, start - 1, pad), without a helper call. */
   if before > 0 then do
     if before >= target_length then do
-      assembler scopy result,target
+      if target_length > 0 then assembler scopy result,target
       if before > target_length then do
         padding_needed = before - target_length
-        padding = ""
-        assembler padstr padding,pad_character,padding_needed
-        assembler append result,padding
+        assembler padstr result,pad_character,padding_needed
       end
     end
     else do
-      assembler substring result,target,cursor,before
+      assembler substring result,target,zero,before
     end
   end
 
-  /* LEFT(new_string, overlay_length, pad), appended directly. */
   if overlay_length > 0 then do
     if overlay_length >= new_length then do
       if new_length > 0 then assembler append result,new_string
       if overlay_length > new_length then do
         padding_needed = overlay_length - new_length
-        padding = ""
-        assembler padstr padding,pad_character,padding_needed
-        assembler append result,padding
+        assembler padstr result,pad_character,padding_needed
       end
     end
     else do
-      assembler substring segment,new_string,cursor,overlay_length
+      assembler substring segment,new_string,zero,overlay_length
       assembler append result,segment
     end
   end
 
-  /* SUBSTR(target, start + overlay_length), when target text remains. */
   tail_start = before + overlay_length
   if tail_start < target_length then do
     tail_length = target_length - tail_start
+    segment = ""
     assembler substring segment,target,tail_start,tail_length
     assembler append result,segment
   end

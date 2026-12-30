@@ -41,8 +41,15 @@ sequence: procedure = .string
   from_codepoint = .int
   to_codepoint = .int
   current = .int
+  count = .int
+  max_bytes = .int
+  out_pos = 0
+  b0 = .int
+  b1 = .int
+  b2 = .int
+  b3 = .int
   index = 0
-  result = ""
+  buf = .binary
 
   assembler strlen from_length,from
   assembler strlen to_length,tos
@@ -53,13 +60,69 @@ sequence: procedure = .string
   assembler strchar to_codepoint,tos,index
   if from_codepoint > to_codepoint then
     assembler signal "INVALID_ARGUMENTS", "SEQUENCE start must not follow its end"
+  if from_codepoint = to_codepoint then return from
+
+  count = to_codepoint - from_codepoint + 1
+  if from_codepoint <= 55295 & to_codepoint >= 57344 then count = count - 2048
+  max_bytes = count * 4
+  assembler bresize buf,max_bytes
 
   current = from_codepoint
   do while current <= to_codepoint
-    assembler appendchar result,current
-    if current = to_codepoint then return result
+    if current < 128 then do
+      assembler setbyte buf,out_pos,current
+      out_pos = out_pos + 1
+    end
+    else if current < 2048 then do
+      assembler ishr b0,current,6
+      b0 = b0 + 192
+      assembler iand b1,current,63
+      b1 = b1 + 128
+      assembler setbyte buf,out_pos,b0
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b1
+      out_pos = out_pos + 1
+    end
+    else if current < 65536 then do
+      assembler ishr b0,current,12
+      b0 = b0 + 224
+      assembler ishr b1,current,6
+      assembler iand b1,b1,63
+      b1 = b1 + 128
+      assembler iand b2,current,63
+      b2 = b2 + 128
+      assembler setbyte buf,out_pos,b0
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b1
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b2
+      out_pos = out_pos + 1
+    end
+    else do
+      assembler ishr b0,current,18
+      b0 = b0 + 240
+      assembler ishr b1,current,12
+      assembler iand b1,b1,63
+      b1 = b1 + 128
+      assembler ishr b2,current,6
+      assembler iand b2,b2,63
+      b2 = b2 + 128
+      assembler iand b3,current,63
+      b3 = b3 + 128
+      assembler setbyte buf,out_pos,b0
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b1
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b2
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b3
+      out_pos = out_pos + 1
+    end
+
+    if current = to_codepoint then leave
     /* Unicode surrogate code points are not scalar values. */
     if current = 55295 then current = 57344
     else assembler inc current
   end
-  return result
+  assembler bresize buf,out_pos
+  return buf as .string

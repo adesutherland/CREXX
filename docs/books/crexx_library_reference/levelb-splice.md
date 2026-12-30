@@ -1,28 +1,21 @@
-## splice
+## Migrating from `splice`
+
+For `splice(replacement, text, at, count)`, join the prefix, replacement
+and suffix. Clamp the insertion point and removal length before slicing.
+This avoids padding when the position is beyond the end.
 
 ```rexx
-splice(replacement = .string,
-       source = .string,
-       at = .int,
-       remove_length = .int) = .string
+text = "abcdef"
+replacement = "X"
+at = 3
+count = 2
+if at < 1 | count < 0 then
+  assembler signal "INVALID_ARGUMENTS", "invalid splice"
+prefix = <min>(at - 1, length(text))
+skip = <min>(count, length(text) - prefix)
+say left(text, prefix) || replacement || substr(text, prefix + skip + 1)
+                             /* abXef */
 ```
 
-`splice` removes up to `remove_length` characters from `source` beginning at
-the positive one-based position `at`, then inserts `replacement` at that
-position. It does not pad. The result may grow, shrink, or keep the same
-length.
-
-```rexx
-splice("X", "abcdef", 3, 2)    /* "abXef" */
-splice("-", "abcdef", 4, 0)    /* "abc-def" */
-splice("", "abcdef", 4, 99)    /* "abc" */
-```
-
-A position beyond `length(source) + 1` clamps to append. An overlong removal
-clamps to the available tail. A position below one or a negative removal
-length raises `INVALID_ARGUMENTS`.
-
-All offsets count Unicode characters rather than UTF-8 bytes. The inputs are
-not mutated. The implementation uses direct bounded cursor slices and does not
-call `length`, `left`, `substr`, or another selector. The focused harness is
-`lib/rxfnsb/tests_functional/ts_splice.crexx`.
+A count of zero inserts without deleting. An empty replacement deletes
+the selected characters. Positions count Unicode characters.

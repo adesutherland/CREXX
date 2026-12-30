@@ -1,6 +1,6 @@
-/* cREXX License (MIT). Shared scalar codecs and checked declaration helpers. */
+/* cREXX License (MIT). Shared scalar codecs, PARSEPLAN descriptors and checked declaration helpers. */
 options levelb
-namespace llscalar expose intadd inttext textcodec floatcodec decimalcodec scalarfold declare is_arith_op promote_binary_arith promote_unary_arith select_arith_code loop_arith_type classify_address_head is_current_address_identity
+namespace llscalar expose intadd inttext textcodec floatcodec decimalcodec scalarfold declare is_arith_op promote_binary_arith promote_unary_arith select_arith_code loop_arith_type classify_address_head is_current_address_identity decode_parse_string valid_parse_pos_int encode_parseplan parse_clause_plan
 import rxfnsb
 import llir
 
@@ -279,10 +279,12 @@ classify_address_head: procedure = .string
   end
   if tok1_kind == 'id' then do
     if tok2_at_end <> 0 then return 'set_env'
-    if (tok2_text == 'input' | tok2_text == 'output' | tok2_text == 'error') & tok3_at_end = 0 then return 'err_cmd_missing'
+    if tok2_text == 'sandbox' & tok3_at_end = 0 then return 'err_sandbox_cmd'
+    if (tok2_text == 'input' | tok2_text == 'output' | tok2_text == 'error' | tok2_text == 'expose') & tok3_at_end = 0 then return 'err_cmd_missing'
     return 'command_env'
   end
-  if (tok1_text == 'input' | tok1_text == 'output' | tok1_text == 'error') & tok2_at_end = 0 then return 'err_cmd_missing'
+  if tok1_text == 'sandbox' & tok2_at_end = 0 then return 'err_sandbox_cmd'
+  if (tok1_text == 'input' | tok1_text == 'output' | tok1_text == 'error' | tok1_text == 'expose') & tok2_at_end = 0 then return 'err_cmd_missing'
   return 'command_current'
 
 /** Recognize the exact `ADDRESS VALUE addressenv().environment_name()` current-environment
@@ -296,3 +298,602 @@ is_current_address_identity: procedure = .int
   if t3 \== '.environment_name' then return 0
   if t4 \== '(' | t5 \== ')' then return 0
   return 1
+
+/** Decode a quoted PARSE string/hex/binary literal delimiter into its UTF-8 text. */
+decode_parse_string: procedure = .string
+  arg tok = .int, spelling = .string, expose errmsg = .string, expose errtok = .int
+  quote = .string; suffix = .string; work = .string; body = .string; raw = .string
+  quote = left(spelling,1)
+  suffix = lower(right(spelling,1))
+  work = spelling
+  if suffix \== quote then work = left(work,length(work)-1)
+  body = changestr(quote || quote,substr(work,2,length(work)-2),quote)
+  if suffix == 'x' | suffix == 'b' then do
+    raw = space(changestr('09'x,body,''),0)
+    if suffix == 'b' then do
+      if length(raw) <mod> 8 <> 0 | verify(raw,'01') > 0 then do
+        if errmsg == '' then do; errtok = tok; errmsg = 'PARSE: #INVALID_ARGUMENTS: invalid binary string delimiter'; end
+        return ''
+      end
+      raw = b2x(raw)
+    end
+    else if length(raw) <mod> 2 <> 0 | verify(raw,'0123456789abcdefABCDEF') > 0 then do
+      if errmsg == '' then do; errtok = tok; errmsg = 'PARSE: #INVALID_ARGUMENTS: invalid hexadecimal string delimiter'; end
+      return ''
+    end
+    do
+      body = x2bin(raw) as .string
+    on signal unicode_error
+      if errmsg == '' then do; errtok = tok; errmsg = 'PARSE: #INVALID_ARGUMENTS: invalid UTF-8 string delimiter'; end
+      return ''
+    end
+  end
+  return body
+
+/** Validate a non-negative decimal integer column/offset in signed 64-bit range. */
+valid_parse_pos_int: procedure = .int
+  arg text = .string, expose val = .int
+  digits = .string
+  val = 0
+  if text == '' | verify(text,'0123456789') > 0 then return 0
+  digits = strip(text,'L','0')
+  if digits == '' then digits = '0'
+  if length(digits) > 19 | (length(digits) = 19 & digits >> '9223372036854775807') then return 0
+  val = digits as .int
+  return 1
+
+/** Pack a little-endian rxparse PARSEPLAN binary descriptor (v1 0x5001 or v2 0x5002). */
+encode_parseplan: procedure = .binary
+  arg expose pkind = .int[], expose ptext = .string[], expose pflag = .int[], expose popidx = .int[], itemcount = .int, rescount = .int, dyncount = .int, dynitems = .int
+  hdr = .int; totalbytes = .int; i = .int; cursor = .int; flags = .int
+  blen = .int; clen = .int; numval = .int; ignored = .int
+  litbytes = .binary; bytes = .binary
+  hdr = 8
+  if dynitems > 0 then hdr = 12
+  totalbytes = hdr
+  do i = 1 to itemcount
+    select pkind[i]
+      when 1 then totalbytes = totalbytes+2
+      when 2 then do
+        litbytes = ptext[i] as .binary
+        totalbytes = totalbytes+10+<blen>(litbytes)
+      end
+      when 3, 4, 5 then totalbytes = totalbytes+10
+      when 6 then totalbytes = totalbytes+2
+      otherwise totalbytes = totalbytes+4
+    end
+  end
+
+  assembler bresize bytes,totalbytes
+  <at..u8>(0) bytes = 80
+  if dynitems = 0 then do
+    <at..u8>(1) bytes = 1
+    <at..u16>(2) bytes = 8
+    <at..u16>(4) bytes = itemcount
+    <at..u16>(6) bytes = rescount
+  end
+  else do
+    <at..u8>(1) bytes = 2
+    <at..u16>(2) bytes = 12
+    <at..u16>(4) bytes = itemcount
+    <at..u16>(6) bytes = rescount
+    <at..u16>(8) bytes = dyncount
+    <at..u8>(10) bytes = 0
+    <at..u8>(11) bytes = 0
+  end
+
+  cursor = hdr
+  do i = 1 to itemcount
+    select pkind[i]
+      when 1 then do
+        flags = 0
+        if ptext[i] \== '.' then flags = 1
+        <at..u8>(cursor) bytes = 1
+        <at..u8>(cursor+1) bytes = flags
+        cursor = cursor+2
+      end
+      when 2 then do
+        litbytes = ptext[i] as .binary
+        blen = <blen>(litbytes)
+        clen = length(ptext[i])
+        <at..u8>(cursor) bytes = 2
+        <at..u8>(cursor+1) bytes = 0
+        <at..u32>(cursor+2) bytes = blen
+        <at..u32>(cursor+6) bytes = clen
+        cursor = cursor+10
+        if blen > 0 then do
+          <at..binary>(cursor) bytes = litbytes
+          cursor = cursor+blen
+        end
+      end
+      when 3, 4, 5 then do
+        flags = 0
+        if pkind[i] = 3 & i >= 3 & i < itemcount then do
+          if pkind[i-2] = 3 & pkind[i-1] = 2 & pkind[i+1] = 1 & ptext[i-2] == ptext[i] then flags = 1
+        end
+        ignored = valid_parse_pos_int(ptext[i],numval)
+        <at..u8>(cursor) bytes = pkind[i]
+        <at..u8>(cursor+1) bytes = flags
+        <at..i64>(cursor+2) bytes = numval
+        cursor = cursor+10
+      end
+      when 6 then do
+        <at..u8>(cursor) bytes = 6
+        <at..u8>(cursor+1) bytes = 0
+        cursor = cursor+2
+      end
+      otherwise do
+        <at..u8>(cursor) bytes = pkind[i]
+        <at..u8>(cursor+1) bytes = pflag[i]
+        <at..u16>(cursor+2) bytes = popidx[i]
+        cursor = cursor+4
+      end
+    end
+  end
+  return bytes
+
+/** Shared Level B (static 0x5001) and Level G (0x5001/0x5002) PARSE clause planner. */
+parse_clause_plan: class
+  _error = .string
+  _errtok = .int
+  _casemode = .string
+  _wanttrim = .int
+  _loglevel = .int
+  _into = .string
+  _intotok = .int
+  _srckind = .string
+  _srcfirst = .int
+  _srclast = .int
+  _itemcount = .int
+  _pkind = .int[]
+  _ptext = .string[]
+  _pfirst = .int[]
+  _plast = .int[]
+  _pflag = .int[]
+  _popidx = .int[]
+  _rescount = .int
+  _tfirst = .int[]
+  _tlast = .int[]
+  _tname = .string[]
+  _dyncount = .int
+  _dkind = .int[]
+  _dfirst = .int[]
+  _dlast = .int[]
+  _bytes = .binary
+  _hex = .string
+
+  *: factory
+    arg expose kinds = .string[], expose texts = .string[], expose raws = .string[], expose glues = .int[], expose pairs = .int[], count = .int, levelb_only = 0
+    _casemode = ''; _wanttrim = 0; _loglevel = 0; _into = ''; _intotok = 0
+    _srckind = ''; _srcfirst = 0; _srclast = 0; _itemcount = 0; _rescount = 0; _dyncount = 0
+    _error = ''; _errtok = 1
+    call compile_slice(kinds,texts,raws,glues,pairs,count,levelb_only)
+    return
+
+  error: method = .string
+    return _error
+  errortoken: method = .int
+    return _errtok
+  casemode: method = .string
+    return _casemode
+  wanttrim: method = .int
+    return _wanttrim
+  loglevel: method = .int
+    return _loglevel
+  intovar: method = .string
+    return _into
+  intotoken: method = .int
+    return _intotok
+  sourcekind: method = .string
+    return _srckind
+  sourcefirst: method = .int
+    return _srcfirst
+  sourcelast: method = .int
+    return _srclast
+  resultcount: method = .int
+    return _rescount
+  targetfirst: method = .int
+    arg i = .int
+    return _tfirst[i]
+  targetlast: method = .int
+    arg i = .int
+    return _tlast[i]
+  targetname: method = .string
+    arg i = .int
+    return _tname[i]
+  dynamiccount: method = .int
+    return _dyncount
+  dynamickind: method = .int
+    arg i = .int
+    return _dkind[i]
+  dynamicfirst: method = .int
+    arg i = .int
+    return _dfirst[i]
+  dynamiclast: method = .int
+    arg i = .int
+    return _dlast[i]
+  descriptor: method = .binary
+    return _bytes
+  descriptorhex: method = .string
+    return _hex
+
+  fail: method = .void
+    arg tok = .int, msg = .string
+    if _error == '' then do
+      _errtok = tok
+      if _errtok < 1 then _errtok = 1
+      _error = msg
+    end
+    return
+
+  add_item: method = .void
+    arg kind = .int, text = .string, first = .int, last = .int
+    _itemcount = _itemcount+1
+    _pkind[_itemcount] = kind
+    _ptext[_itemcount] = text
+    _pfirst[_itemcount] = first
+    _plast[_itemcount] = last
+    _pflag[_itemcount] = 0
+    _popidx[_itemcount] = 0
+    return
+
+  completed_capture: method = .int
+    arg position = .int, name = .string
+    i = .int; t_idx = 0; comp_idx = 0; out_idx = 0; res = 0
+    if name == '' | name == '.' then return 0
+    do i = 1 to position-1
+      if _pkind[i] = 1 then t_idx = t_idx+1
+      else if _pkind[i] >= 2 & _pkind[i] <= 10 then comp_idx = t_idx
+    end
+    t_idx = 0
+    do i = 1 to position-1
+      if _pkind[i] = 1 then do
+        t_idx = t_idx+1
+        if _ptext[i] \== '.' then out_idx = out_idx+1
+        if t_idx <= comp_idx & _ptext[i] == name & _pfirst[i] = _plast[i] then res = out_idx
+      end
+    end
+    return res
+
+  compile_slice: method = .void
+    arg expose kinds = .string[], expose texts = .string[], expose raws = .string[], expose glues = .int[], expose pairs = .int[], count = .int, levelb_only = .int
+    ix = .int; tend = .int; depth = .int; with_ix = .int; k = .int; tpl_ix = .int
+    traceseen = 0; prevkind = 0; withseen = 0; i = .int; tk = .string; tt = .string
+    tstart = .int; tend_tok = .int; tname = .string; ntok = .int; movkind = .int
+    closep = .int; dname = .string; lit = .string; numval = .int
+    dynitems = 0; cap = .int; derr = .string; dtok = .int
+
+    if count < 2 then do
+      call fail(1,'PARSE: #MISSING_ARGUMENTS: PARSE requires arguments')
+      return
+    end
+
+    ix = 2
+    do while ix <= count
+      tk = kinds[ix]; tt = texts[ix]
+      if tk == 'id' then do
+        select tt
+          when 'upper' then do; _casemode = 'upper'; ix = ix+1; iterate; end
+          when 'lower' then do; _casemode = 'lower'; ix = ix+1; iterate; end
+          when 'caseless' then do
+            if levelb_only <> 0 then call fail(ix,'PROFILE: PARSE CASELESS is outside Level B')
+            else call fail(ix,'PARSE: #INVALID_ARGUMENTS: PARSE CASELESS is not supported')
+            return
+          end
+          when 'log' then do
+            if levelb_only <> 0 then do; call fail(ix,'PROFILE: PARSE LOG is outside Level B'); return; end
+            _loglevel = 1; ix = ix+1; iterate
+          end
+          when 'trace' then do
+            if levelb_only <> 0 then do; call fail(ix,'PROFILE: PARSE TRACE is outside Level B'); return; end
+            traceseen = 1; ix = ix+1; iterate
+          end
+          when 'trim' then do
+            if levelb_only <> 0 then do; call fail(ix,'PROFILE: PARSE TRIM is outside Level B'); return; end
+            _wanttrim = 1; ix = ix+1; iterate
+          end
+          when 'into' then do
+            if levelb_only <> 0 then do; call fail(ix,'PROFILE: PARSE INTO is outside Level B'); return; end
+            if ix+1 > count then do
+              call fail(ix,'PARSE: #MISSING_ARGUMENTS: PARSE INTO requires a target variable')
+              return
+            end
+            if kinds[ix+1] \== 'id' then do
+              call fail(ix+1,'PARSE: #INVALID_ARGUMENTS: PARSE INTO target must be an identifier')
+              return
+            end
+            _into = texts[ix+1]; _intotok = ix+1
+            ix = ix+2
+            iterate
+          end
+          when 'linein' then do
+            if levelb_only <> 0 then call fail(ix,'PROFILE: PARSE LINEIN is outside Level B')
+            else call fail(ix,'PARSE: #INVALID_ARGUMENTS: PARSE LINEIN is not supported')
+            return
+          end
+          when 'version' then do
+            if levelb_only <> 0 then do; call fail(ix,'PROFILE: PARSE VERSION is outside Level B'); return; end
+            _srckind = 'version'; ix = ix+1; leave
+          end
+          when 'source' then do
+            if levelb_only <> 0 then do; call fail(ix,'PROFILE: PARSE SOURCE is outside Level B'); return; end
+            _srckind = 'source'; ix = ix+1; leave
+          end
+          when 'arg' then do
+            if levelb_only <> 0 then do; call fail(ix,'PROFILE: PARSE ARG is outside Level B'); return; end
+            _srckind = 'arg'; ix = ix+1; leave
+          end
+          when 'pull' then do
+            if levelb_only <> 0 then do; call fail(ix,'PROFILE: PARSE PULL is outside Level B'); return; end
+            _srckind = 'pull'; ix = ix+1
+            if ix <= count & texts[ix] == '(' then do
+              if ix+1 > count | texts[ix+1] \== ')' then do
+                call fail(ix,'PARSE: #INVALID_ARGUMENTS: PARSE PULL requires () or a template')
+                return
+              end
+              ix = ix+2
+            end
+            leave
+          end
+          when 'var' then do; _srckind = 'var'; ix = ix+1; leave; end
+          when 'value' then do; _srckind = 'value'; ix = ix+1; leave; end
+          otherwise leave
+        end
+      end
+      leave
+    end
+    if traceseen then _loglevel = 9
+
+    if levelb_only <> 0 & _srckind \== 'var' & _srckind \== 'value' then do
+      call fail(ix,'PROFILE: PARSE in Level B requires VAR or VALUE')
+      return
+    end
+
+    if ix > count then do
+      call fail(1,'PARSE: #MISSING_ARGUMENTS: PARSE requires arguments')
+      return
+    end
+
+    /* Strip or reject trailing INTO <id>, TRIM, and CASELESS modifiers after the template. */
+    tend = count
+    do while tend >= ix+1
+      if _into == '' & tend > ix+1 & kinds[tend] == 'id' & kinds[tend-1] == 'id' & texts[tend-1] == 'into' then do
+        if levelb_only <> 0 then do; call fail(tend-1,'PROFILE: PARSE INTO is outside Level B'); return; end
+        _into = texts[tend]; _intotok = tend
+        tend = tend-2
+        iterate
+      end
+      if _wanttrim = 0 & kinds[tend] == 'id' & texts[tend] == 'trim' then do
+        if levelb_only <> 0 then do; call fail(tend,'PROFILE: PARSE TRIM is outside Level B'); return; end
+        _wanttrim = 1
+        tend = tend-1
+        iterate
+      end
+      if levelb_only <> 0 & kinds[tend] == 'id' & texts[tend] == 'caseless' then do
+        call fail(tend,'PROFILE: PARSE CASELESS is outside Level B')
+        return
+      end
+      leave
+    end
+
+    if levelb_only <> 0 then do
+      if _srckind == 'var' then do
+        if kinds[ix] \== 'id' then do
+          call fail(ix,'PARSE: #INVALID_ARGUMENTS: PARSE VAR requires a variable name')
+          return
+        end
+        if ix+1 <= tend & (texts[ix+1] == '[' | (left(texts[ix+1],1) == '.' & glues[ix+1] & texts[ix+1] \== '.')) then do
+          call fail(ix+1,'PARSE: #INVALID_ARGUMENTS: PARSE VAR requires a simple variable symbol')
+          return
+        end
+        _srcfirst = ix; _srclast = ix; tpl_ix = ix+1
+      end
+      else do
+        depth = 0; with_ix = 0
+        do k = ix to tend
+          tt = texts[k]
+          if tt == '(' | tt == '[' then depth = depth+1
+          else if (tt == ')' | tt == ']') & depth > 0 then depth = depth-1
+          else if depth = 0 & kinds[k] == 'id' & tt == 'with' then do
+            with_ix = k; leave
+          end
+        end
+        if with_ix = 0 then do
+          call fail(ix,'PARSE: #MISSING_ARGUMENTS: PARSE VALUE requires WITH')
+          return
+        end
+        if with_ix = ix then do
+          call fail(with_ix,'PARSE: #MISSING_ARGUMENTS: PARSE requires a source expression before WITH')
+          return
+        end
+        _srcfirst = ix; _srclast = with_ix-1; tpl_ix = with_ix+1
+        withseen = 1
+      end
+    end
+    else if _srckind == 'version' | _srckind == 'source' | _srckind == 'pull' | _srckind == 'arg' then do
+      _srcfirst = 0; _srclast = 0; tpl_ix = ix
+    end
+    else do
+      depth = 0; with_ix = 0
+      do k = ix to tend
+        tt = texts[k]
+        if tt == '(' | tt == '[' then depth = depth+1
+        else if (tt == ')' | tt == ']') & depth > 0 then depth = depth-1
+        else if depth = 0 & kinds[k] == 'id' & tt == 'with' then do
+          with_ix = k; leave
+        end
+      end
+      if with_ix > 0 then do
+        if with_ix = ix then do
+          call fail(with_ix,'PARSE: #MISSING_ARGUMENTS: PARSE requires a source expression before WITH')
+          return
+        end
+        _srcfirst = ix; _srclast = with_ix-1; tpl_ix = with_ix+1
+        withseen = 1
+      end
+      else do
+        /* Without WITH, the first complete atom/postfix expression is the source. */
+        k = ix
+        if texts[k] == '(' & pairs[k] > k then k = pairs[k]+1
+        else k = k+1
+        do while k <= tend
+          if texts[k] == '[' & pairs[k] > k then k = pairs[k]+1
+          else if texts[k] == '(' & glues[k] & pairs[k] > k then k = pairs[k]+1
+          else if left(texts[k],1) == '.' & glues[k] & texts[k] \== '.' then k = k+1
+          else leave
+        end
+        if k > tend then do
+          call fail(ix,'PARSE: #MISSING_ARGUMENTS: PARSE requires source expression and template')
+          return
+        end
+        if _srckind == 'var' & kinds[ix] \== 'id' then do
+          call fail(ix,'PARSE: #INVALID_ARGUMENTS: PARSE VAR requires a variable name')
+          return
+        end
+        if _srckind == '' then _srckind = 'value'
+        _srcfirst = ix; _srclast = k-1; tpl_ix = k
+      end
+    end
+
+    if tpl_ix > tend then do
+      call fail(count,'PARSE: #MISSING_ARGUMENTS: PARSE requires template arguments')
+      return
+    end
+
+    i = tpl_ix
+    do while i <= tend
+      tk = kinds[i]; tt = texts[i]
+      if levelb_only = 0 & \withseen & tk == 'id' & tt == 'with' then do
+        withseen = 1; i = i+1; iterate
+      end
+      if tt == '(' then do
+        if levelb_only <> 0 then do
+          call fail(i,'PROFILE: dynamic PARSE delimiter is outside Level B')
+          return
+        end
+        closep = pairs[i]
+        if closep <= i+1 | closep > tend then do
+          call fail(i,'PARSE: #INVALID_ARGUMENTS: invalid dynamic delimiter () in PARSE template')
+          return
+        end
+        dname = ''
+        if closep = i+2 & kinds[i+1] == 'id' then dname = texts[i+1]
+        call add_item(7,dname,i+1,closep-1)
+        prevkind = 7; i = closep+1; iterate
+      end
+      if tk == 'number' then do
+        if \valid_parse_pos_int(tt,numval) then do
+          call fail(i,'PARSE: #INVALID_ARGUMENTS: invalid numeric column position ' || raws[i])
+          return
+        end
+        call add_item(3,tt,i,i)
+        prevkind = 3; i = i+1; iterate
+      end
+      if tt == '+' | tt == '-' | tt == '=' then do
+        if tt == '=' then movkind = 3
+        else if tt == '+' then movkind = 4
+        else movkind = 5
+        if i+1 > tend then do
+          call fail(i,'PARSE: #INVALID_ARGUMENTS: missing operand after ' || tt || ' in PARSE template')
+          return
+        end
+        if kinds[i+1] == 'number' then do
+          if \valid_parse_pos_int(texts[i+1],numval) then do
+            call fail(i+1,'PARSE: #INVALID_ARGUMENTS: invalid numeric movement ' || raws[i+1])
+            return
+          end
+          call add_item(movkind,texts[i+1],i,i+1)
+          prevkind = movkind; i = i+2; iterate
+        end
+        if texts[i+1] == '(' then do
+          if levelb_only <> 0 then do
+            call fail(i+1,'PROFILE: dynamic PARSE position is outside Level B')
+            return
+          end
+          closep = pairs[i+1]
+          if closep <= i+2 | closep > tend then do
+            call fail(i+1,'PARSE: #INVALID_ARGUMENTS: invalid dynamic position in PARSE template')
+            return
+          end
+          if tt == '=' then movkind = 8
+          else if tt == '+' then movkind = 9
+          else movkind = 10
+          dname = ''
+          if closep = i+3 & kinds[i+2] == 'id' then dname = texts[i+2]
+          call add_item(movkind,dname,i+2,closep-1)
+          prevkind = movkind; i = closep+1; iterate
+        end
+        call fail(i,'PARSE: #INVALID_ARGUMENTS: invalid operator usage in PARSE template: ' || tt)
+        return
+      end
+      if tk == 'string' then do
+        derr = ''; dtok = i
+        lit = decode_parse_string(i,raws[i],derr,dtok)
+        if derr \== '' then do; call fail(dtok,derr); return; end
+        call add_item(2,lit,i,i)
+        prevkind = 2; i = i+1; iterate
+      end
+      if tk == 'id' then do
+        tstart = i; tend_tok = i; tname = tt
+        ntok = i+1
+        do while ntok <= tend
+          if texts[ntok] == '[' & pairs[ntok] > ntok & pairs[ntok] <= tend then do
+            tend_tok = pairs[ntok]; tname = ''; ntok = tend_tok+1
+          end
+          else if left(texts[ntok],1) == '.' & glues[ntok] & texts[ntok] \== '.' then do
+            tend_tok = ntok; tname = ''; ntok = ntok+1
+          end
+          else leave
+        end
+        if _itemcount = 0 then do; call add_item(3,'1',tstart,tstart); prevkind = 3; end
+        else if prevkind = 1 then do; call add_item(6,'{implicit}',tstart,tstart); prevkind = 6; end
+        call add_item(1,tname,tstart,tend_tok)
+        _rescount = _rescount+1
+        _tfirst[_rescount] = tstart; _tlast[_rescount] = tend_tok; _tname[_rescount] = tname
+        prevkind = 1; i = tend_tok+1; iterate
+      end
+      if tt == '.' then do
+        if _itemcount = 0 then do; call add_item(3,'1',i,i); prevkind = 3; end
+        else if prevkind = 1 then do; call add_item(6,'{implicit}',i,i); prevkind = 6; end
+        call add_item(1,'.',i,i)
+        prevkind = 1; i = i+1; iterate
+      end
+      if levelb_only <> 0 & tt == ',' then do
+        call fail(i,'PROFILE: multi-template PARSE comma is outside Level B')
+        return
+      end
+      call fail(i,'PARSE: #INVALID_ARGUMENTS: unsupported token in PARSE template: ' || raws[i])
+      return
+    end
+
+    if _itemcount < 1 | _itemcount > 65535 | _rescount > 65535 then do
+      call fail(1,'PARSE: #INVALID_ARGUMENTS: PARSE template item count out of range')
+      return
+    end
+
+    do i = 1 to _itemcount
+      if _pkind[i] >= 7 & _pkind[i] <= 10 then do
+        dynitems = dynitems+1
+        cap = completed_capture(i,_ptext[i])
+        if cap > 0 then do
+          _pflag[i] = 1
+          _popidx[i] = cap-1
+        end
+        else do
+          _dyncount = _dyncount+1
+          if _dyncount > 65535 then do
+            call fail(_pfirst[i],'PARSE: #INVALID_ARGUMENTS: PARSE dynamic operand count out of range')
+            return
+          end
+          _pflag[i] = 0
+          _popidx[i] = _dyncount-1
+          _dkind[_dyncount] = _pkind[i]
+          _dfirst[_dyncount] = _pfirst[i]
+          _dlast[_dyncount] = _plast[i]
+        end
+      end
+    end
+
+    _bytes = encode_parseplan(_pkind,_ptext,_pflag,_popidx,_itemcount,_rescount,_dyncount,dynitems)
+    _hex = upper(bin2x(_bytes))
+    return

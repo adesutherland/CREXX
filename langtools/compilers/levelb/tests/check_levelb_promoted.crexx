@@ -447,20 +447,203 @@ main: procedure = .int expose checks failures
   rc9 = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'d9_sig_deref_at',d9src,reference empty,out,diag)
   call record_check((rc9 = 0 & out == ('1 0 0 42' || nl)), 'd9_sigblock_deref_and_at_cast', out || diag)
 
-  /* 4. CC-AC-01 Negative dialect checks: G-only and invalid constructs fail closed. */
+  /* 4. CC-AC-01 / CC-AC-11 Negative dialect checks: G-only and invalid constructs fail closed. */
   call expect_reject rxcb, bindir, workdir, 'task', 'options levelb' || nl || 'w: task = .int' || nl || '  return 1' || nl, 'level b'
   call expect_reject rxcb, bindir, workdir, 'doparallel', 'options levelb' || nl || 'do parallel i = 1 to 2' || nl || 'end' || nl, 'level b'
   call expect_reject rxcb, bindir, workdir, 'eq_op', 'options levelb' || nl || 'a = 1; b = 1; say (a <eq> b)' || nl, 'level b'
-  call expect_reject rxcb, bindir, workdir, 'parse', 'options levelb' || nl || 's = "a b"; parse var s x y' || nl, 'parse'
+  call expect_reject rxcb, bindir, workdir, 'parse_arg', 'options levelb' || nl || 'parse arg x y' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'parse_pull', 'options levelb' || nl || 'parse pull x y' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'parse_source', 'options levelb' || nl || 'parse source a b c' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'parse_version', 'options levelb' || nl || 'parse version v' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'parse_into_lead', 'options levelb' || nl || 's = "a b"; out = .string[]; parse into out var s x y' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'parse_into_trail', 'options levelb' || nl || 's = "a b"; out = .string[]; parse var s x y into out' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'parse_trim_lead', 'options levelb' || nl || 's = "a b"; parse trim var s x y' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'parse_trim_trail', 'options levelb' || nl || 's = "a b"; parse var s x y trim' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'parse_caseless', 'options levelb' || nl || 's = "a:b"; parse caseless var s x ":" y' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'parse_dyn_delim', 'options levelb' || nl || 's = "a:b"; d = ":"; parse var s x (d) y' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'parse_dyn_pos', 'options levelb' || nl || 's = "abcd"; k = 2; parse var s x +(k) y' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'parse_no_with', 'options levelb' || nl || 'parse value "a b" x y' || nl, 'with'
+  call expect_reject rxcb, bindir, workdir, 'parse_shorthand', 'options levelb' || nl || 's = "a b"; parse s x y' || nl, 'var or value'
+  call expect_reject rxcb, bindir, workdir, 'parse_undecl_var', 'options levelb' || nl || 'parse var missing_src x y' || nl, 'unknown variable'
+  call expect_reject rxcb, bindir, workdir, 'select_case_trap', 'options levelb' || nl || 'x = 1; select case x; when 1 then say "no"; otherwise nop; end' || nl, 'without case'
+  call expect_reject rxcb, bindir, workdir, 'colon_do_label', 'options levelb' || nl || 'outer: do forever; leave; end' || nl, 'unsupported level b declaration'
+  call expect_reject rxcb, bindir, workdir, 'end_label_mismatch', 'options levelb' || nl || 'do label outer while 0; nop; end wrong' || nl, 'mismatched end label'
+  call expect_reject rxcb, bindir, workdir, 'iterate_simple_do', 'options levelb' || nl || 'do label blk; iterate blk; end blk' || nl, 'cannot iterate'
+  call expect_reject rxcb, bindir, workdir, 'clear_scalar', 'options levelb' || nl || 'n = 1; clear n' || nl, 'not_an_array'
+  call expect_reject rxcb, bindir, workdir, 'clear_fixed', 'options levelb' || nl || 'a = .int[3]; clear a' || nl, 'array_dims_mismatch'
   call expect_reject rxcb, bindir, workdir, 'multidim_type', 'options levelb' || nl || 'm = .int[2,3]' || nl || 'say 1' || nl, 'multi-dimensional'
   call expect_reject rxcb, bindir, workdir, 'multidim_idx', 'options levelb' || nl || 'a = .int[]; say a[1,2]' || nl, 'multi-dimensional'
-  call expect_reject rxcb, bindir, workdir, 'append_stmt', 'options levelb' || nl || 'a = .int[]; append a, 1' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'append_stmt', 'options levelb' || nl || 'a = .int[]; append a with 1' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'insert_stmt', 'options levelb' || nl || 'a = .int[]; insert a with 1 at 1' || nl, 'level b'
+  call expect_reject rxcb, bindir, workdir, 'remove_stmt', 'options levelb' || nl || 'a = .int[]; remove a at 1' || nl, 'level b'
   call expect_reject rxcb, bindir, workdir, 'exitcompiler', 'options levelb' || nl || 'exitcompiler x' || nl, 'level b'
   call expect_reject rxcb, bindir, workdir, 'dyn_numeric', 'options levelb' || nl || 'd = 12; numeric digits d' || nl, 'whole number'
   call expect_reject rxcb, bindir, workdir, 'mid_inherited', 'options levelb' || nl || 'x = 1; numeric digits inherited' || nl, 'inherited'
   call expect_reject rxcb, bindir, workdir, 'bare_reg0', 'options levelb' || nl || 'c: class' || nl || '  f = .int with register.0' || nl, 'register'
   call expect_reject rxcb, bindir, workdir, 'multi_reg0', 'options levelb' || nl || 'c: class' || nl || '  iv = .int with register.0.int' || nl || '  sv = .string with register.0.string' || nl, 'register.0'
   call expect_reject rxcb, bindir, workdir, 'ro_flag', 'options levelb' || nl || 'c: class' || nl || '  nf = .int with register.0.flags.vm' || nl || '  *: factory' || nl || '    nf = 1' || nl, 'read-only'
+
+  /* 4B. CC-AC-11 Zero-rxfnsb standalone static PARSEPLAN v1 (0x5001) execution:
+   *     assemble directly and run under rxvm --no-autoload without library.rxbin! */
+  pzero_src = 'options levelb' || nl || ,
+    'kv_box: class' || nl || ,
+    '  _k = .string' || nl || ,
+    '  _v = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    return' || nl || ,
+    '  crack: method = .string' || nl || ,
+    '    arg line = .string' || nl || ,
+    '    parse var line self._k "=" _v' || nl || ,
+    '    return self._k || ":" || (_v + 8)' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  wline = "alpha drop_me 125 omega tail"' || nl || ,
+    '  w1 = ""; wn = .int; wt = ""' || nl || ,
+    '  parse var wline w1 . wn wt' || nl || ,
+    '  u1 = ""; u2 = ""; u3 = ""; l1 = ""; l2 = ""' || nl || ,
+    '  parse upper value "ab;cd:ef" with u1 ''3b''x u2 ''00111010''b u3' || nl || ,
+    '  parse lower value "XY|ZW" with l1 "|" l2' || nl || ,
+    '  cols = "0123456789"; arr = .string[]' || nl || ,
+    '  c1 = ""; c2 = ""; c3 = ""; c4 = ""' || nl || ,
+    '  parse var cols 1 c1 4 c2 +3 c3 -2 c4 =9 arr[2]' || nl || ,
+    '  s = "one;two;three"; h1 = ""; h2 = ""' || nl || ,
+    '  parse var s h1 ";" s' || nl || ,
+    '  parse var s h2 ";" s' || nl || ,
+    '  bx = .kv_box()' || nl || ,
+    '  say w1 || "|" || (wn + 5) || "|" || wt || "|" || u1 || ":" || u2 || ":" || u3 || "|" || l1 || ":" || l2' || nl || ,
+    '  say c1 || ":" || c2 || ":" || c3 || ":" || c4 || ":" || arr[2] || "|" || h1 || ":" || h2 || ":" || s || "|" || bx.crack("count=42")' || nl || ,
+    '  return 0' || nl
+  pz_file = workdir || '/parse_zero_rxfnsb.crexx'
+  pz_stem = workdir || '/parse_zero_rxfnsb'
+  ignored = write_text(pz_file,pzero_src)
+  pz_c = .string[]; pz_c[1] = rxcb; pz_c[2] = '-x'; pz_c[3] = '--no-exe-import'
+  pz_c[4] = '-o'; pz_c[5] = pz_stem; pz_c[6] = pz_file
+  pz_out = ''; pz_err = ''
+  pz_rc = run_cmd(reference pz_c,pz_out,pz_err)
+  pz_a = .string[]; pz_a[1] = rxas; pz_a[2] = '-o'; pz_a[3] = pz_stem; pz_a[4] = pz_stem || '.rxas'
+  if pz_rc = 0 then pz_rc = run_cmd(reference pz_a,pz_out,pz_err)
+  pz_v = .string[]; pz_v[1] = vm; pz_v[2] = '--no-autoload'; pz_v[3] = pz_stem || '.rxbin'
+  if pz_rc = 0 then pz_rc = run_cmd(reference pz_v,pz_out,pz_err)
+  pz_out = changestr('0d0a'x,pz_out,nl)
+  pz_exp = 'alpha|130|omega tail|AB:CD:EF|xy:zw' || nl || ,
+    '012:345:6789:4567:89|one:two:three|count:50' || nl
+  call record_check((pz_rc = 0 & pz_out == pz_exp), 'parse_static_zero_rxfnsb_standalone', pz_out || pz_err)
+
+  /* 4C. CC-AC-11 / CC-AC-12 Level B Lockdown features:
+   *     <has>, <ushr>, SELECT, 1-D CLEAR (incl. self._items), DO LABEL,
+   *     fast-path BIF intrinsics, local BIF shadowing, and OOP RXI1 splicing. */
+  lock_src = 'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'tagger: interface' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg prefix = .string' || nl || ,
+    '  score: method = .int' || nl || ,
+    '    arg needle = .string' || nl || ,
+    'bag: class implements .tagger' || nl || ,
+    '  _prefix = .string' || nl || ,
+    '  _items = .string[]' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg prefix = .string' || nl || ,
+    '    _prefix = strip(prefix)' || nl || ,
+    '    return' || nl || ,
+    '  score: method = .int' || nl || ,
+    '    arg needle = .string' || nl || ,
+    '    return pos(needle,_prefix)' || nl || ,
+    '  exercise_clear: method = .string' || nl || ,
+    '    self._items[1] = "a"; self._items[2] = "b"' || nl || ,
+    '    n1 = self._items[0]' || nl || ,
+    '    clear self._items' || nl || ,
+    '    n2 = self._items[0]' || nl || ,
+    '    _items[1] = "c"' || nl || ,
+    '    n3 = _items[0]' || nl || ,
+    '    clear _items' || nl || ,
+    '    return n1 || ":" || n2 || ":" || n3 || ":" || self._items[0]' || nl || ,
+    'wipe_exposed: procedure = .void' || nl || ,
+    '  arg expose xs = .int[]' || nl || ,
+    '  clear xs' || nl || ,
+    '  return' || nl || ,
+    'shadow_check: procedure = .string' || nl || ,
+    '  return length("abc") || ":" || rxfnsb..length("abc") || ":" || intmin(2,9) || ":" || rxfnsb..intmin(2,9)' || nl || ,
+    'length: procedure = .int' || nl || ,
+    '  arg s = .string' || nl || ,
+    '  return 999' || nl || ,
+    'intmin: procedure = .int' || nl || ,
+    '  arg a = .int, b = .int' || nl || ,
+    '  return 777' || nl || ,
+    'intrinsics_check: procedure = .string' || nl || ,
+    '  s = "AbCd"' || nl || ,
+    '  sa = .string[]; sa[1] = "x"; sa[2] = "y"' || nl || ,
+    '  hi1 = arrayhi(sa); hi_set = arrayhi(sa,"SET",1); dr1 = arraydrop(sa); hi2 = arrayhi(sa)' || nl || ,
+    '  oa = .object[]; oa[1] = .bag(" z ") as .object; odr = objectarraydrop(oa); ohi = oa[0]' || nl || ,
+    '  bb = "4142"x as .binary' || nl || ,
+    '  bl1 = binappend(bb,bb); bl2 = binappend(bb,"43"x as .binary); bcl = binclear(bb); bl3 = <blen>(bb)' || nl || ,
+    '  c_mid = rxfnsb..c2d(rxfnsb..substr(s,2,1))' || nl || ,
+    '  c_pad = c2d(substr(s,9,1))' || nl || ,
+    '  c_bad = 0; abs_bad = 0' || nl || ,
+    '  do' || nl || ,
+    '    c_bad = c2d(substr(s,0,1))' || nl || ,
+    '  on signal invalid_arguments' || nl || ,
+    '    c_bad = -7' || nl || ,
+    '  end' || nl || ,
+    '  min64 = -9223372036854775808' || nl || ,
+    '  do' || nl || ,
+    '    abs_bad = <abs>(min64)' || nl || ,
+    '  on signal overflow_underflow' || nl || ,
+    '    abs_bad = -9' || nl || ,
+    '  end' || nl || ,
+    '  return rxfnsb..length(s) || ":" || upper(s) || ":" || lower(s) || "|" || hi1 || ":" || hi_set || ":" || dr1 || ":" || hi2 || ":" || odr || ":" || ohi || "|" || bl1 || ":" || bl2 || ":" || bcl || ":" || bl3 || "|" || <min>(8,-3,5,1) || ":" || <max>(-8,3,-2,11) || ":" || <abs>(-42) || ":" || <abs>(17) || ":" || abs_bad || ":" || <sign>(-99) || ":" || <sign>(0) || ":" || <sign>(88) || "|" || c_mid || ":" || c_pad || ":" || c_bad' || nl || ,
+    'main: procedure = .int expose g_arr' || nl || ,
+    '  constant C_USHR = -1 <ushr> 60' || nl || ,
+    '  neg1 = -1; sh60 = 60; sh1 = 1; sh63 = 63; sh0 = 0' || nl || ,
+    '  say (6 <has> 2) (4 <has> 6) (5 <has> 2) (5 <has> 0) C_USHR (neg1 <ushr> sh60) (neg1 <ushr> sh1) (neg1 <ushr> sh63) (neg1 <ushr> sh0)' || nl || ,
+    '  sel_v = 2; sel_out = ""' || nl || ,
+    '  select sel_v; when 1 then sel_out = "one"; when 2 then sel_out = "two"; otherwise sel_out = "oth"; end' || nl || ,
+    '  ia = .int[]; ia[1] = 10; ia[2] = 20; call wipe_exposed ia' || nl || ,
+    '  g_arr = .string[]; g_arr[1] = "g"; clear g_arr' || nl || ,
+    '  bg = .bag("  hello-oop  "); tg = .tagger("  world-oop  ")' || nl || ,
+    '  /* Nested DO LABEL across DO WHILE, DO FOREVER, counted DO LABEL, and simple DO LABEL. */' || nl || ,
+    '  acc = 0; i = 0; r_blk = reference .int' || nl || ,
+    '  do label outer while i < 4' || nl || ,
+    '    i = i + 1; j = 0' || nl || ,
+    '    do label inner forever' || nl || ,
+    '      j = j + 1' || nl || ,
+    '      if i = 2 & j = 2 then iterate outer' || nl || ,
+    '      if i = 4 & j = 1 then leave outer' || nl || ,
+    '      acc = acc + i * 10 + j' || nl || ,
+    '      if j >= 2 then leave inner' || nl || ,
+    '    end inner' || nl || ,
+    '  end outer' || nl || ,
+    '  blk_v = 0' || nl || ,
+    '  do label blk' || nl || ,
+    '    loc_n = .int(55); r_blk = reference loc_n; d_n = dereference r_blk' || nl || ,
+    '    blk_v = d_n' || nl || ,
+    '    leave blk' || nl || ,
+    '    blk_v = 999' || nl || ,
+    '  end blk' || nl || ,
+    '  say sel_out || "|" || ia[0] || ":" || g_arr[0] || "|" || bg.exercise_clear() || "|" || bg.score("oop") || ":" || tg.score("oop") || "|" || acc || ":" || blk_v || ":" || <refvalid>(r_blk)' || nl || ,
+    '  say intrinsics_check()' || nl || ,
+    '  say shadow_check()' || nl || ,
+    '  return 0' || nl
+  lock_exp = '1 1 0 0 15 15 9223372036854775807 1 -1' || nl || ,
+    'two|0:0|2:0:1:0|7:7|107:55:0' || nl || ,
+    '4:ABCD:abcd|2:1:0:0:0:0|4:5:0:0|-3:11:42:17:-9:-1:0:1|98:32:-7' || nl || ,
+    '999:3:777:2' || nl
+  lock_rc = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'b1_lockdown_opt',lock_src,reference empty,out,diag)
+  call record_check((lock_rc = 0 & out == lock_exp), 'b1_lockdown_opt', out || diag)
+  lock_rc = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'b1_lockdown_noopt',lock_src,reference noopt_flags,out,diag)
+  call record_check((lock_rc = 0 & out == lock_exp), 'b1_lockdown_noopt', out || diag)
+
+  /* Direct RXAS witness: angle-bracket <min>/<max>/<abs>/<sign>/<blen> lower directly to
+   * inline opcodes, while ordinary BIF names (length, upper, intmin) remain genuine library
+   * calls to §rxfnsb.*() at the compiler boundary (inlined later from library.rxbin RXI1). */
+  iw_src = ('options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  s = "Hi"; b = "41"x as .binary; x = -7; f = -2.5; d = 4.5d' || nl || ,
+    '  n = <min>(x, 3, -9) + <max>(x, 3) + <abs>(x) + <sign>(f) + <sign>(d) + <blen>(b) + length(s) + intmin(4, 2) + length(upper(s))' || nl || ,
+    '  return n - n' || nl) as .binary
+  iw_req = .llbcompiler..request(iw_src,bindir,'iwitness.crexx',268435456,512,67108864,65536,0)
+  iw_txt = iw_req.output().text()
+  call record_check((iw_req.status() = 0 & pos('ilt ',iw_txt) > 0 & pos('igt ',iw_txt) > 0 & pos('flt ',iw_txt) > 0 & pos('dgt ',iw_txt) > 0 & pos('blen ',iw_txt) > 0 & pos(',§rxfnsb.length()',iw_txt) > 0 & pos(',§rxfnsb.upper()',iw_txt) > 0 & pos(',§rxfnsb.intmin()',iw_txt) > 0), 'witness_angle_intrinsics_vs_library_bifs', iw_txt || iw_req.diagnostic())
 
   /* 5. CC-AC-08 Representative RXAS witnesses (llirinline & switchplan .jtable)
    *    and linear work scaling across N = 16, 32, 64, 128 procedures. */
@@ -569,6 +752,133 @@ main: procedure = .int expose checks failures
     end
   end
   call record_check(scale_ok, 'work_scaling_16_128', scale_note)
+
+  /* 7. Level B procedure-local binding metadata (-n complete, opt best-endeavours truthful). */
+  noopt_flags = .string[]; noopt_flags[1] = '-n'
+  meta_src = ,
+    'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int expose g_shared K_SHARED' || nl || ,
+    '  constant K_SHARED = 40 + 2' || nl || ,
+    '  constant K_STR = "const_ok"' || nl || ,
+    '  g_shared = "glob"' || nl || ,
+    '  x = 10' || nl || ,
+    '  unread_const = 777' || nl || ,
+    '  unread_rt = dyn_id(888)' || nl || ,
+    '  zpart = 1.0 - 0.9999999999999999' || nl || ,
+    '  vz = value("zpart")' || nl || ,
+    '  live_y = dyn_id(50); snap_y = live_y; live_y = dyn_id(99); vsnap = value("snap_y")' || nl || ,
+    '  c_re = 10; v_re1 = value("c_re"); c_re = 25; v_re2 = value("c_re")' || nl || ,
+    '  stale_g = 10; v_st1 = value("stale_g"); stale_g = dyn_id(20); v_st2 = value("stale_g")' || nl || ,
+    '  arm_c = 0' || nl || ,
+    '  if dyn_id(0) = 1 then arm_c = 88' || nl || ,
+    '  v_arm = value("arm_c")' || nl || ,
+    '  count = 12; c_b = value("count"); c_i = ""; c_i2 = ""' || nl || ,
+    '  do' || nl || ,
+    '    count = .int(31)' || nl || ,
+    '    c_i = value("count")' || nl || ,
+    '  end' || nl || ,
+    '  c_a1 = value("count")' || nl || ,
+    '  do' || nl || ,
+    '    count = .int(dyn_id(41))' || nl || ,
+    '    c_i2 = value("count")' || nl || ,
+    '  end' || nl || ,
+    '  c_a2 = value("count")' || nl || ,
+    '  pre_self = value("pre_self")' || nl || ,
+    '  post_self = value("pre_self")' || nl || ,
+    '  before_k = value("k_late")' || nl || ,
+    '  constant k_late = 99' || nl || ,
+    '  after_k = value("k_late")' || nl || ,
+    '  in_do = ""' || nl || ,
+    '  do' || nl || ,
+    '    x = .string("inner_x")' || nl || ,
+    '    only_inner = 55' || nl || ,
+    '    in_do = value("x") || ":" || symbol("only_inner")' || nl || ,
+    '    call value "only_inner"' || nl || ,
+    '  end' || nl || ,
+    '  after_do = value("x") || ":" || value("only_inner") || ":" || symbol("only_inner")' || nl || ,
+    '  only_inner = .string("reused_str")' || nl || ,
+    '  reused_s = value("only_inner") || ":" || symbol("only_inner")' || nl || ,
+    '  say value("K_SHARED") || ":" || value("K_STR") || ":" || value("unread_const") || ":" || symbol("g_shared")' || nl || ,
+    '  say v_re1 || ":" || v_re2 || "|" || v_st1 || ":" || (v_st2 == "20" | v_st2 == "STALE_G") || "|" || v_arm || "|" || (vz == "ZPART" | vz = "1.11022302462516e-16") || ":" || (vsnap == "50" | vsnap == "SNAP_Y") || ":" || live_y' || nl || ,
+    '  say c_b || ":" || c_i || ":" || c_a1 || ":" || (c_i2 \== "12") || ":" || c_a2' || nl || ,
+    '  say pre_self || ":" || post_self || "|" || before_k || ":" || after_k' || nl || ,
+    '  say in_do || "|" || after_do || "|" || reused_s' || nl || ,
+    '  say probe_arg(12) || "|" || non_reflective(5) || "|" || shadow_value_proc()' || nl || ,
+    '  say "NOOPT_ONLY:" || value("unread_rt") || ":" || probe_opt_default() || ":" || (vz \== "ZPART") || ":" || vsnap' || nl || ,
+    '  return 0' || nl || ,
+    'dyn_id: procedure = .int' || nl || ,
+    '  arg v = .int' || nl || ,
+    '  if v < -999999 then return dyn_id(v + 1)' || nl || ,
+    '  return v' || nl || ,
+    'probe_arg: procedure = .string' || nl || ,
+    '  arg p = .int' || nl || ,
+    '  s1 = p + 1' || nl || ,
+    '  s2 = s1 + 2' || nl || ,
+    '  vp = value("p"); vs1 = value("s1"); vs2 = value("s2")' || nl || ,
+    '  return (vp == "12" | vp == "P") || ":" || (vs1 == "13" | vs1 == "S1") || ":" || vs2 || ":" || value("K_SHARED") || ":" || symbol("g_shared") || ":" || value("x")' || nl || ,
+    'probe_opt_default: procedure = .string' || nl || ,
+    '  arg ?q = 7' || nl || ,
+    '  return value("q")' || nl || ,
+    'non_reflective: procedure = .int' || nl || ,
+    '  arg a = .int' || nl || ,
+    '  dead_local = 123' || nl || ,
+    '  return a + 1' || nl || ,
+    'shadow_value_proc: procedure = .string' || nl || ,
+    '  return local_val_helper()' || nl || ,
+    'local_val_helper: procedure = .string' || nl || ,
+    '  v_loc = 123' || nl || ,
+    '  return my_custom_value("v_loc")' || nl || ,
+    'my_custom_value: procedure = .string' || nl || ,
+    '  arg s = .string' || nl || ,
+    '  return "CUSTOM:" || s' || nl
+  /* The skipped assignment cannot supply 88. With -n the procedure
+   * binding is still 0. The optimiser can discard its location. */
+  meta_start = '42:const_ok:777:VAR' || nl || '10:25|10:1|'
+  meta_rest = '|1:1:99' || nl || ,
+    '12:31:12:1:12' || nl || ,
+    'PRE_SELF:PRE_SELF|K_LATE:99' || nl || ,
+    'inner_x:VAR|10:ONLY_INNER:LIT|reused_str:VAR' || nl || ,
+    '1:1:15:42:LIT:X|6|CUSTOM:v_loc' || nl
+  meta_exp_noopt = meta_start || '0' || meta_rest || 'NOOPT_ONLY:888:7:1:50' || nl
+  meta_missing = meta_start || 'ARM_C' || meta_rest
+  meta_kept = meta_start || '0' || meta_rest
+  rc_m_opt = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'meta_val_opt',meta_src,reference empty,out,diag)
+  call record_check((rc_m_opt = 0 & (left(out,length(meta_missing)) == meta_missing | left(out,length(meta_kept)) == meta_kept)), 'value_symbol_meta_opt', out || diag)
+  rc_m_noopt = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'meta_val_noopt',meta_src,reference noopt_flags,out,diag)
+  call record_check((rc_m_noopt = 0 & out == meta_exp_noopt), 'value_symbol_meta_noopt', out || diag)
+  rxas_m_opt = (readbinary(workdir || '/meta_val_opt.rxas')) as .string
+  rxas_m_noopt = (readbinary(workdir || '/meta_val_noopt.rxas')) as .string
+  /* In this expression the continuation already has an instruction.
+   * .meta "meta_expr.main.x"="b" ".int" "10"
+   * load r0,"x" / call1 r1,§rxfnsb.value(),r0 / load r2,":" / concat r3,r1,r2
+   * In contrast, pre_self above must not see the following binding. */
+  expr_val_src = ,
+    'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  x = 10' || nl || ,
+    '  say value("x") || ":" || symbol("x")' || nl || ,
+    '  return 0' || nl
+  rc_ev = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'meta_expr',expr_val_src,reference empty,out,diag)
+  rxas_ev = (readbinary(workdir || '/meta_expr.rxas')) as .string
+  call record_check((pos('non_reflective.dead_local',rxas_m_opt) = 0 & pos('local_val_helper.v_loc',rxas_m_opt) = 0 & pos('non_reflective.dead_local',rxas_m_noopt) > 0 & pos('"777"',rxas_m_opt) > 0 & pos(',777',rxas_m_opt) = 0 & rc_ev = 0 & out == ('10:VAR' || nl) & pos(nl || 'cnop' || nl,rxas_ev) = 0), 'value_symbol_meta_rxas_scope_gate', rxas_ev || nl || rxas_m_opt)
+
+  sh_val_src = ,
+    'options levelb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  loc_x = 99' || nl || ,
+    '  say value("loc_x") || ":" || symbol("loc_x")' || nl || ,
+    '  return 0' || nl || ,
+    'value: procedure = .string' || nl || ,
+    '  arg s = .string' || nl || ,
+    '  return "USER_VAL:" || s' || nl || ,
+    'symbol: procedure = .string' || nl || ,
+    '  arg s = .string' || nl || ,
+    '  return "USER_SYM:" || s' || nl
+  rc_sh_val = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'meta_shadow_user_val',sh_val_src,reference empty,out,diag)
+  rxas_sh_val = (readbinary(workdir || '/meta_shadow_user_val.rxas')) as .string
+  call record_check((rc_sh_val = 0 & out == ('USER_VAL:loc_x:USER_SYM:loc_x' || nl) & pos('main.loc_x',rxas_sh_val) = 0), 'value_symbol_user_shadow_no_hijack', out || diag || rxas_sh_val)
 
   if failures > 0 then do
     say 'LEVELB_PROMOTED|FAIL|checks=' || checks || '|failures=' || failures

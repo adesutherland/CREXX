@@ -64,8 +64,8 @@ rexxclassicbif_substr: procedure = .RexxValue
     available = byte_length - start_offset
     if available < 0 then available = 0
     if \length_supplied then do
-      result_bytes = rexxclassic_byte_slice_pad(bytes,start_offset,available,available,pad_byte)
-      return .RexxValue.fromBinary(result_bytes)
+      remaining_bytes = rexxclassic_byte_slice_pad(bytes,start_offset,available,available,pad_byte)
+      return .RexxValue.fromBinary(remaining_bytes)
     end
     if length = 0 then return .RexxValue.fromBinary("" as .binary)
     copy_length = length

@@ -209,7 +209,7 @@ append_step_summary: procedure
     '71 shared fixtures and round trips, ' || contracts_lbl || ', and a fresh source-package consumer passed.' || '0a'x
   existing = '' as .binary
   if rxfs..isfile(summary_path) = 1 then existing = readbinary(summary_path)
-  combined = binconcat(existing, md as .binary)
+  combined = existing || (md as .binary)
   ignored_w = 0
   ignored_w = writebinary(summary_path, combined)
   return

@@ -154,7 +154,7 @@ unit: class
   *: factory
     arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1, noexits = 0
     _index = .llsymbols..names()
-    _module = lower(substr(filename,max(lastpos('/',filename),lastpos('\',filename))+1))
+    _module = lower(substr(filename,<max>(lastpos('/',filename),lastpos('\',filename))+1))
     ext = lastpos('.',_module)
     if ext > 1 then _module = left(_module,ext-1)
     if \llbinmeta..validname(_module) then _module = 'program'
@@ -168,7 +168,7 @@ unit: class
   headeronly: factory
     arg source = .binary, filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864
     _index = .llsymbols..names()
-    _module = lower(substr(filename,max(lastpos('/',filename),lastpos('\',filename))+1))
+    _module = lower(substr(filename,<max>(lastpos('/',filename),lastpos('\',filename))+1))
     ext = lastpos('.',_module)
     if ext > 1 then _module = left(_module,ext-1)
     if \llbinmeta..validname(_module) then _module = 'program'
@@ -1217,7 +1217,7 @@ unit: class
       end
       rc = _exits.preprocess(st,cur_routine,raws,joins,req_imps,err_idx,err_msg)
       if rc < 0 then do
-        call fail(min(last-1,st + max(1,err_idx) - 1),'EXIT: ' || err_msg)
+        call fail(<min>(last-1,st + <max>(1,err_idx) - 1),'EXIT: ' || err_msg)
         return
       end
       do k = 1 to req_imps[0]
@@ -1642,7 +1642,7 @@ unit: class
       if roots \== '' then call imports.read(roots,0,1)
       if imports.error() \== '' then do; call fail(at,imports.error()); return; end
       if _primaryfile \== '' & (imports.pending() > 0 | own > 0) then do
-        pslash = max(lastpos('/',_primaryfile),lastpos('\',_primaryfile))
+        pslash = <max>(lastpos('/',_primaryfile),lastpos('\',_primaryfile))
         if pslash > 0 then do
           pdir = left(_primaryfile,pslash-1)
           if pdir == '' then pdir = '/'
@@ -2235,7 +2235,7 @@ unit: class
           leave
         end
         if _text[j] == 'parse' then do
-          cend = min(_clause[limit],_end[j])
+          cend = <min>(_clause[limit],_end[j])
           m = j+1
           do while m < cend
             if _text[m] == 'upper' | _text[m] == 'lower' | _text[m] == 'trim' | _text[m] == 'log' | _text[m] == 'trace' then m = m+1
@@ -2446,7 +2446,7 @@ unit: class
           end
         end
         when 19 then do
-          call _index.put('task:' || wire,max(at,1))
+          call _index.put('task:' || wire,<max>(at,1))
           _hastasks = 1
         end
         otherwise nop

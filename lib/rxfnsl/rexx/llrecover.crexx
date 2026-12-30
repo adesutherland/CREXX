@@ -41,7 +41,7 @@ request: class
     _limits = limits
     if initialized(_limits) = 0 then _limits = .lllimits..policy()
     if errors = 0 then _limit = _limits.limit('recovery.errors')
-    else if ?limits then _limit = min(errors,_limits.limit('recovery.errors'))
+    else if ?limits then _limit = <min>(errors,_limits.limit('recovery.errors'))
     else _limit = errors
     _tokens = .llcore..stream.tokens(source); _tree = .llcore..tree.from_source(source)
     return
@@ -134,7 +134,7 @@ request: class
     end
     do i = 0 to _tokens.size() - 1
       if _tokens.symbol(i) = opening then depth = depth + 1
-      if _tokens.symbol(i) = closing then depth = max(0,depth - 1)
+      if _tokens.symbol(i) = closing then depth = <max>(0,depth - 1)
       if depth > 0 then iterate
       if _tokens.symbol(i) <> _language.sync() then iterate
       if _tokens.finish(i + 1) <= at then first = _tokens.finish(i + 1)

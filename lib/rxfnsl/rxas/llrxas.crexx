@@ -673,7 +673,7 @@ program: class
       _error = 'LL_RXAS_RECORD: call window outside frame'; return
     end
     /* Reserve the suffix, including intervening work cells, as one group. */
-    _suffix = min(_suffix,base)
+    _suffix = <min>(_suffix,base)
     return
   recordline: method = .void
     arg text = .string, origin = 0
@@ -1065,7 +1065,7 @@ program: class
       end
       highest = 0
       do v = 1 to _virtual
-        highest = max(highest,mapping[v])
+        highest = <max>(highest,mapping[v])
       end
       do v = 1 to _suffix
         if mapping[v] >= 0 then iterate

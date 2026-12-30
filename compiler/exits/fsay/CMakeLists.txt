@@ -11,3 +11,10 @@ crexx_add_compiler_exit_runtime_test(
         test_fsay.crexx
         RUN_SUFFIX ${LIBRPATH}
 )
+
+crexx_add_compiler_exit_runtime_test(
+        ts_fsayfmt
+        ts_fsayfmt.crexx
+        PASS_REGULAR_EXPRESSION "PASS: fsayfmt"
+        RUN_SUFFIX ${CMAKE_BINARY_DIR}/bin/rxcexits ${LIBRPATH}
+)

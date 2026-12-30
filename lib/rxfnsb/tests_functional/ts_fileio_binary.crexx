@@ -2,8 +2,8 @@
 options levelb
 import rxfnsb
 
-errors = 0
 arg test_args = .string[]
+errors = 0
 
 if test_args.0 > 0 then suffix = test_args.1
 else suffix = "default"
@@ -24,11 +24,11 @@ large_length = 65539
 large = .binary
 call binresize large,large_length
 call binfill large,165
-call binfillat large,0,1,17
-call binfillat large,32767,1,34
-call binfillat large,32768,1,51
-call binfillat large,65535,1,68
-call binfillat large,65538,1,85
+<at..u8>(0) large = 17
+<at..u8>(32767) large = 34
+<at..u8>(32768) large = 51
+<at..u8>(65535) large = 68
+<at..u8>(65538) large = 85
 errors = errors + check(writebinary(path,large) = large_length, "multi-chunk write count")
 roundtrip = readbinary(path)
 errors = errors + check(binlength(roundtrip) = large_length, "multi-chunk length")

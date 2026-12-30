@@ -40,32 +40,36 @@ namespace rxfnsb expose lastpos
  * @return last matching character position, or zero
  */
 lastpos: procedure = .int
-  arg needle = .string, haystack = .string, search_end = 0
-  end_supplied = ?search_end
+  arg needle = .string, haystack = .string, ?search_end = .int
   needle_length = .int
-  haystack_length = .int
-  found_position = .int
-  match_end = .int
-  last_found = 0
-
-  if end_supplied & search_end < 1 then
-    assembler signal "INVALID_ARGUMENTS","LASTPOS search end must be positive"
+  first_cp = .int
+  cp = .int
+  zero = 0
+  idx = .int
+  pos1 = .int
+  found = .int
 
   assembler strlen needle_length,needle
-  if needle_length = 0 then return 0
-  assembler strlen haystack_length,haystack
-  if haystack_length = 0 then return 0
-
-  if \end_supplied | search_end > haystack_length then search_end = haystack_length
-  if needle_length > search_end then return 0
-
-  found_position = 1
-  do forever
-    assembler strpos found_position,needle,haystack
-    if found_position = 0 then leave
-    match_end = found_position + needle_length - 1
-    if match_end > search_end then leave
-    last_found = found_position
-    found_position = found_position + 1
+  assembler strlen idx,haystack
+  if ?search_end then do
+    if search_end < 1 then
+      assembler signal "INVALID_ARGUMENTS","LASTPOS search end must be positive"
+    if search_end < idx then idx = search_end
   end
-  return last_found
+  if needle_length = 0 then return 0
+
+  idx = idx - needle_length
+  if idx < 0 then return 0
+
+  assembler strchar first_cp,needle,zero
+  do while idx >= 0
+    assembler strchar cp,haystack,idx
+    if cp = first_cp then do
+      pos1 = idx + 1
+      found = pos1
+      assembler strpos found,needle,haystack
+      if found = pos1 then return pos1
+    end
+    assembler dec idx
+  end
+  return 0

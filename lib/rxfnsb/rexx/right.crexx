@@ -36,25 +36,27 @@ namespace rxfnsb expose right
  *
  * @param string source text
  * @param width non-negative result width
- * @param pad exactly one padding codepoint
+ * @param pad optional single padding codepoint
  * @return rightmost text padded on the left to `width`
  */
 right: procedure = .string
   arg string = .string, width = .int, pad = " "
-  string_length = .int
-  pad_length = .int
+  string_length = 0
+  pad_length = 0
   padding_length = .int
   start = .int
-  pad_character = .int
-  pad_index = 0
-  padding = ""
+  pad_character = 32
+  zero = 0
   result = ""
 
   if width < 0 then
     assembler signal "INVALID_ARGUMENTS","RIGHT width must be non-negative"
-  assembler strlen pad_length,pad
-  if pad_length <> 1 then
-    assembler signal "INVALID_ARGUMENTS","RIGHT pad must contain exactly one character"
+  if ?pad then do
+    assembler strlen pad_length,pad
+    if pad_length <> 1 then
+      assembler signal "INVALID_ARGUMENTS","RIGHT pad must contain exactly one character"
+    assembler strchar pad_character,pad,zero
+  end
 
   if width = 0 then return result
   assembler strlen string_length,string
@@ -67,8 +69,6 @@ right: procedure = .string
   end
 
   padding_length = width - string_length
-  assembler strchar pad_character,pad,pad_index
-  assembler padstr padding,pad_character,padding_length
-  assembler scopy result,padding
-  assembler append result,string
+  assembler padstr result,pad_character,padding_length
+  if string_length > 0 then assembler append result,string
   return result

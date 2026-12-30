@@ -1,0 +1,260 @@
+/*
+ * cREXX License (MIT)
+ *
+ * Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+options levelb
+namespace rxfnsg expose fmtmask
+import rxfnsb
+
+/**
+ * Picture-mask string and numeric formatter used directly as fmtmask() and by
+ * the MSAY compiler exit.
+ *
+ * Supports:
+ *   X...X     -> left-aligned text field
+ *   9...9     -> right-aligned truncated integer field
+ *   9...9.9.. -> right-aligned fixed-decimal field
+ *   currency  -> $, €, £, ¥ (direct Unicode codepoints, no control-byte mangling)
+ *
+ * @param mask picture mask
+ * @param a1..a15 optional positional values consumed left-to-right by mask fields
+ * @return formatted string
+ */
+fmtmask: procedure = .string
+  arg mask = .string, a1 = "", a2 = "", a3 = "", a4 = "", a5 = "", a6 = "", a7 = "", a8 = "", a9 = "", a10 = "", a11 = "", a12 = "", a13 = "", a14 = "", a15 = ""
+
+  vals = .string[]
+  present = .int[]
+  vals[1] = a1;   present[1] = ?a1
+  vals[2] = a2;   present[2] = ?a2
+  vals[3] = a3;   present[3] = ?a3
+  vals[4] = a4;   present[4] = ?a4
+  vals[5] = a5;   present[5] = ?a5
+  vals[6] = a6;   present[6] = ?a6
+  vals[7] = a7;   present[7] = ?a7
+  vals[8] = a8;   present[8] = ?a8
+  vals[9] = a9;   present[9] = ?a9
+  vals[10] = a10; present[10] = ?a10
+  vals[11] = a11; present[11] = ?a11
+  vals[12] = a12; present[12] = ?a12
+  vals[13] = a13; present[13] = ?a13
+  vals[14] = a14; present[14] = ?a14
+  vals[15] = a15; present[15] = ?a15
+
+  out = ""
+  scan_pos = 1
+  argi = 1
+  one = 1
+  ch = ""
+  cp = 0
+  llen = 0
+  jpos = .int
+  indx = .int
+  width = .int
+  seg = ""
+  slen = 0
+
+  assembler strlen llen,mask
+  do while scan_pos <= llen
+    jpos = scan_pos - 1
+    assembler strchar cp,mask,jpos
+    assembler substring ch,mask,jpos,one
+
+    if cp = 88 then do /* 'X' */
+      if argi > 15 then leave
+      if present[argi] = 0 then leave
+      do indx = scan_pos to llen
+        jpos = indx - 1
+        assembler strchar cp,mask,jpos
+        if cp \= 88 then leave
+      end
+      width = indx - scan_pos
+      out = out || left(vals[argi], width)
+      argi = argi + 1
+      scan_pos = scan_pos + width
+      iterate
+    end
+
+    if cp = 57 | cp = 46 | _fmtmask_is_currency(cp) then do /* '9', '.', or currency */
+      if argi > 15 then leave
+      if present[argi] = 0 then leave
+      seg = _fmtmask_read_num_mask(mask, scan_pos, llen)
+      assembler strlen slen,seg
+      if slen = 0 then do
+        out = out || ch
+        scan_pos = scan_pos + 1
+        iterate
+      end
+      out = out || _fmtmask_num(vals[argi], seg)
+      argi = argi + 1
+      scan_pos = scan_pos + slen
+      iterate
+    end
+
+    out = out || ch
+    scan_pos = scan_pos + 1
+  end
+  return out
+
+_fmtmask_is_currency: procedure = .boolean
+  arg cp = .int
+  /* '$' = 36, '£' = 163, '¥' = 165, '€' = 8364 */
+  return cp = 36 | cp = 8364 | cp = 163 | cp = 165
+
+_fmtmask_read_num_mask: procedure = .string
+  arg s = .string, p = .int, llen = .int
+  i = p
+  seenDot = 0
+  cp = 0
+  next_cp = 0
+  jpos = .int
+
+  do while i <= llen
+    jpos = i - 1
+    assembler strchar cp,s,jpos
+    if cp = 57 then i = i + 1
+    else if _fmtmask_is_currency(cp) then i = i + 1
+    else if cp = 44 then i = i + 1 /* ',' */
+    else if cp = 46 then do        /* '.' */
+      if seenDot then leave
+      if i = llen then leave
+      assembler strchar next_cp,s,i
+      if next_cp \= 57 then leave
+      seenDot = 1
+      i = i + 1
+    end
+    else leave
+  end
+  if i = p then return ""
+  return substr(s, p, i - p)
+
+_fmtmask_num: procedure = .string
+  arg value = .string, mask = .string
+  width = 0
+  dot = pos(".", mask)
+  curr = _fmtmask_currency_char(mask)
+  txt = ""
+  slen = 0
+  numStart = 0
+  srch = ""
+  decs = .int
+  intslots = 0
+  decslots = 0
+  seenDot = 0
+  i = .int
+  j = .int
+  jpos = .int
+  cp = 0
+  ipi = .int
+  fracpart = ""
+  intpart = ""
+  outint = ""
+
+  assembler strlen width,mask
+
+  /* Integer-style mask: no decimal point in picture */
+  if dot = 0 then do
+    txt = strip(trunc(value))
+    assembler strlen slen,txt
+    if slen > width then return copies("*", width)
+    txt = right(txt, width)
+    if curr \= "" then do
+      numStart = 1
+      srch = strip(txt)
+      assembler strpos numStart,srch,txt
+      if numStart > 1 then txt = overlay(curr, txt, numStart - 1, 1)
+    end
+    return txt
+  end
+
+  /* Decimal-style mask */
+  decs = width - dot
+  do i = 1 to width
+    jpos = i - 1
+    assembler strchar cp,mask,jpos
+    if cp = 46 then do
+      seenDot = 1
+      iterate
+    end
+    if cp = 57 | _fmtmask_is_currency(cp) then do
+      if seenDot then decslots = decslots + 1
+      else intslots = intslots + 1
+    end
+  end
+
+  txt = strip(format(value, intslots, decs))
+  ipi = pos(".", txt)
+  if ipi > 0 then do
+    intpart = strip(substr(txt, 1, ipi - 1))
+    fracpart = strip(substr(txt, ipi + 1))
+  end
+  else intpart = strip(txt)
+
+  j = length(intpart)
+  do i = dot - 1 to 1 by -1
+    jpos = i - 1
+    assembler strchar cp,mask,jpos
+    if cp = 57 | _fmtmask_is_currency(cp) then do
+      if j > 0 then do
+        outint = substr(intpart, j, 1) || outint
+        j = j - 1
+      end
+      else outint = " " || outint
+    end
+    else if cp = 44 then do
+      if j > 0 then outint = "," || outint
+      else outint = " " || outint
+    end
+  end
+  if j > 0 then return copies("*", width)
+  txt = outint || "." || fracpart
+  assembler strlen slen,txt
+  if slen > width then return copies("*", width)
+
+  txt = right(txt, width)
+  if curr \= "" then do
+    numStart = 1
+    srch = strip(txt)
+    assembler strpos numStart,srch,txt
+    if numStart > 1 then txt = overlay(curr, txt, numStart - 1, 1)
+  end
+  return txt
+
+_fmtmask_currency_char: procedure = .string
+  arg mask = .string
+  llen = 0
+  i = .int
+  jpos = .int
+  cp = 0
+  one = 1
+  ch = ""
+  assembler strlen llen,mask
+  do i = 1 to llen
+    jpos = i - 1
+    assembler strchar cp,mask,jpos
+    if _fmtmask_is_currency(cp) then do
+      assembler substring ch,mask,jpos,one
+      return ch
+    end
+  end
+  return ""

@@ -149,6 +149,8 @@ addr_plan: class
   _b_int = .string[]
   _b_ext = .string[]
   _b_stem_cid = .int[]
+  _has_sbx = .int
+  _sbx_cid = .int
   *: factory
     arg env_s = '', cmd_s = '', has_in = 0, bin_b = .redir_box, has_out = 0, bout_b = .redir_box, has_err = 0, berr_b = .redir_box
     _env = env_s; _cmd = cmd_s
@@ -156,7 +158,16 @@ addr_plan: class
     _has_out = has_out; if has_out then _bout = bout_b
     _has_err = has_err; if has_err then _berr = berr_b
     _nbinds = 0
+    _has_sbx = 0; _sbx_cid = 0
     return
+  setsbx: method = .void
+    arg scid = .int
+    _has_sbx = 1; _sbx_cid = scid
+    return
+  hassbx: method = .int
+    return _has_sbx
+  sbxcid: method = .int
+    return _sbx_cid
   env: method = .string
     return _env
   cmd: method = .string
@@ -1356,7 +1367,7 @@ runtime_state: class
       h_args[1] = encode_obj_cid(c) as .object
       h_pres[1] = 1
       saved_op_id = _cur_op_id
-      sess = .llirexecute..session(plan_v,_max_fuel,max(4,_max_frames - _depth),_max_values,_max_bytes)
+      sess = .llirexecute..session(plan_v,_max_fuel,<max>(4,_max_frames - _depth),_max_values,_max_bytes)
       res = sess.start(found_f,h_args,h_pres)
       _cur_op_id = saved_op_id
       if res.status() == 'done' & res.size() >= 1 & res.present(1) then do
@@ -1649,7 +1660,8 @@ runtime_state: class
         call ans.add(encode_text(env_iface.environment_id()))
         return ans
       end
-      when '_rxsysb._address' then do
+      when '_rxsysb._address', '_rxsysb._address_with_sandbox' then do
+        has_sbx_arg = (target == '_rxsysb._address_with_sandbox')
         c1 = deref_cid(args_c[1]); env_s = _c_sval[c1]
         c2 = deref_cid(args_c[2]); cmd_s = _c_sval[c2]
         c3 = deref_cid(args_c[3]); c4 = deref_cid(args_c[4]); c5 = deref_cid(args_c[5])
@@ -1672,7 +1684,14 @@ runtime_state: class
           else if b_err.kind() == 'out_arr' then r_err = _rxsysb.._redir2array(reference err_a)
         end
         req_obj = _rxsysb.._address_new_request(env_s,cmd_s,r_in,r_out,r_err)
-        k = 6
+        sbx_iface = ._rxsysb..addresssandbox; sbx_cid = 0
+        if has_sbx_arg then do
+          sbx_cid = deref_cid(args_c[6])
+          sbx_iface = _c_host[sbx_cid] as ._rxsysb..addresssandbox
+          call _rxsysb.._address_link_request_sandbox(req_obj,sbx_iface)
+          k = 7
+        end
+        else k = 6
         do while k + 1 <= cnt
           pair_idx = pair_idx + 1
           vnames[pair_idx] = _c_sval[deref_cid(args_c[k])]
@@ -1682,6 +1701,10 @@ runtime_state: class
           k = k + 2
         end
         resp_obj = _rxsysb.._address_dispatch_request(req_obj)
+        if has_sbx_arg then do
+          call _rxsysb.._address_apply_response_sandbox(resp_obj,sbx_iface)
+          _c_host[sbx_cid] = sbx_iface as .object
+        end
         if has_bout then call flush_redir_buf(b_out,out_s,out_a)
         if has_berr then call flush_redir_buf(b_err,err_s,err_a)
         do k = 1 to pair_idx
@@ -1748,6 +1771,23 @@ runtime_state: class
         _addr_plans[plan_id] = aplan as .object
         return ans
       end
+      when '_rxsysb._address_link_request_sandbox' then do
+        c1 = deref_cid(args_c[1]); c2 = deref_cid(args_c[2])
+        plan_id = _c_ival[c1]
+        aplan = _addr_plans[plan_id] as .addr_plan
+        call aplan.setsbx(c2)
+        _addr_plans[plan_id] = aplan as .object
+        return ans
+      end
+      when '_rxsysb._address_apply_response_sandbox' then do
+        sbx_iface = ._rxsysb..addresssandbox
+        c1 = deref_cid(args_c[1]); c2 = deref_cid(args_c[2])
+        resp_obj = _c_host[c1] as ._rxsysb..addressresponse
+        sbx_iface = _c_host[c2] as ._rxsysb..addresssandbox
+        call _rxsysb.._address_apply_response_sandbox(resp_obj,sbx_iface)
+        _c_host[c2] = sbx_iface as .object
+        return ans
+      end
       when '_rxsysb._address_dispatch_request' then do
         c1 = deref_cid(args_c[1])
         plan_id = _c_ival[c1]
@@ -1771,6 +1811,11 @@ runtime_state: class
           else if b_err.kind() == 'out_arr' then r_err = _rxsysb.._redir2array(reference err_a)
         end
         req_obj = _rxsysb.._address_new_request(aplan.env(),aplan.cmd(),r_in,r_out,r_err)
+        sbx_iface = ._rxsysb..addresssandbox
+        if aplan.hassbx() then do
+          sbx_iface = _c_host[deref_cid(aplan.sbxcid())] as ._rxsysb..addresssandbox
+          call _rxsysb.._address_link_request_sandbox(req_obj,sbx_iface)
+        end
         do k = 1 to aplan.nbinds()
           if aplan.isstem(k) then do
             vc = deref_cid(aplan.stemcid(k))
@@ -1781,6 +1826,7 @@ runtime_state: class
           else call req_obj.add_binding_plan(aplan.varbind(k))
         end
         resp_obj = _rxsysb.._address_dispatch_request(req_obj)
+        if aplan.hassbx() then _c_host[deref_cid(aplan.sbxcid())] = sbx_iface as .object
         do k = 1 to aplan.nbinds()
           if aplan.isstem(k) then do
             vc = deref_cid(aplan.stemcid(k))
@@ -1964,6 +2010,15 @@ runtime_state: class
       when 'inot' then do; call ans.add(encode_int(<not> decode_int(request.at(1)))); return ans; end
       when 'ishl' then do; call ans.add(encode_int(decode_int(request.at(1)) <shl> decode_int(request.at(2)))); return ans; end
       when 'ishr' then do; call ans.add(encode_int(decode_int(request.at(1)) <shr> decode_int(request.at(2)))); return ans; end
+      when 'iushr' then do
+        ia = decode_int(request.at(1)); ib = decode_int(request.at(2))
+        if ib < 0 | ib >= 64 then return raise_fail('OUT_OF_RANGE','Shift count out of range',request.origin())
+        if ib > 0 then do
+          if ia >= 0 then ia = ia <shr> ib
+          else ia = ((ia <shr> 1) <and> 9223372036854775807) <shr> (ib - 1)
+        end
+        call ans.add(encode_int(ia)); return ans
+      end
       when 'ieq' then do; call ans.add(encode_int(decode_int(request.at(1)) = decode_int(request.at(2)),request_out_t(out_cat))); return ans; end
       when 'ine' then do; call ans.add(encode_int(decode_int(request.at(1)) <> decode_int(request.at(2)),request_out_t(out_cat))); return ans; end
       when 'ilt' then do; call ans.add(encode_int(decode_int(request.at(1)) < decode_int(request.at(2)),request_out_t(out_cat))); return ans; end

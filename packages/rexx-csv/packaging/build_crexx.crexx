@@ -315,11 +315,11 @@ write_rxpkg: procedure = .int
   gz_bin = readbinary(gz_path)
   if binlength(gz_bin) >= 10 & binbyte(gz_bin, 1) = 31 & binbyte(gz_bin, 2) = 139 then do
     if (binbyte(gz_bin, 4) % 4) < 2 then do
-      gz_bin = binsetbyte(gz_bin, 5, 0)
-      gz_bin = binsetbyte(gz_bin, 6, 0)
-      gz_bin = binsetbyte(gz_bin, 7, 0)
-      gz_bin = binsetbyte(gz_bin, 8, 0)
-      gz_bin = binsetbyte(gz_bin, 10, 255)
+      <at..u8>(4) gz_bin = 0
+      <at..u8>(5) gz_bin = 0
+      <at..u8>(6) gz_bin = 0
+      <at..u8>(7) gz_bin = 0
+      <at..u8>(9) gz_bin = 255
       if writebinary(gz_path, gz_bin) < 0 then do
         ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
         err_msg = 'Failed normalizing gzip header'

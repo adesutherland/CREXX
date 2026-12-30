@@ -1,7 +1,10 @@
 ## Level B quote-aware text contract
 
-The `q*` string functions share one positional Unicode scanner. They are Level B
-library functions, not classic Level C BIFs.
+The `q*` string functions share one positional Unicode scanner.
+Import `rxfnsb` from `library.rxbin` for `qpos`, `qsplit`, `qstripcomment`,
+`qword` and `qwords`. For `qextractall`, `qextractpair`, `qremoveall`,
+`qsplitsafe`, `qsubword`, `qwordindex`, `qwordlength` and `qwordpos`,
+also import `rxfnsg` and supply `rxfnsg.rxbin`.
 
 Single (`'`) and double (`"`) ASCII quotes can begin anywhere in a word. A
 matching doubled quote represents an escaped quote. Quote delimiters remain part

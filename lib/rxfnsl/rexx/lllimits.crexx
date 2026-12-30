@@ -192,7 +192,7 @@ policy: class
     if clauses < 1 | clauses > 2147483646 then do
       _error = 'LL_REPRESENTATION_LIMIT: artifact grammar dimensions'; return
     end
-    _values[7] = max(512,clauses)
+    _values[7] = <max>(512,clauses)
     _values[9] = 2147483647
     return
   ceiling: method = .int

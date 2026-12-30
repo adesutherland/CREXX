@@ -382,7 +382,7 @@ request: class
   work: method = .int
     return _work
   remaining: method = .int
-    return max(0,_budget - _work)
+    return <max>(0,_budget - _work)
   /** The source reference, rather than equal saved bytes, owns the request. */
   change: method = .llirservices..change
     call run()

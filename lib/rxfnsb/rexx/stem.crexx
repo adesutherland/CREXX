@@ -70,10 +70,11 @@ stem: class
     h = 0
     key_length = .int
     codepoint = .int
+    offset = .int
     assembler strlen key_length,key
     do offset = 0 to key_length - 1
       assembler strchar codepoint,key,offset
-      h = (h * 31 + codepoint) % 256
+      h = (h * 31 + codepoint) <mod> 256
     end
     return h + 1
 

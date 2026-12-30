@@ -23,7 +23,7 @@
  */
 
 /**
- * Typed Level B D2B implementation.
+ * Typed Level B D2B implementation using a pre-sized O(N) byte buffer.
  *
  * @docType runtime-function
  * @see lib/rxfnsb/rexx/d2b.md
@@ -45,8 +45,11 @@ d2b: procedure = .string
   if decimal = 0 then return "0"
 
   result = ""
+  buf = .binary
   working = decimal
   bit_count = 0
+  out_pos = 0
+  shift = .int
   bit = .int
   codepoint = .int
   do while working > 0
@@ -54,10 +57,12 @@ d2b: procedure = .string
     assembler ishr working,working,1
   end
 
+  assembler bresize buf,bit_count
   do shift = bit_count - 1 to 0 by -1
     assembler ishr bit,decimal,shift
     assembler iand bit,bit,1
     codepoint = 48 + bit
-    assembler appendchar result,codepoint
+    assembler setbyte buf,out_pos,codepoint
+    out_pos = out_pos + 1
   end
-  return result
+  return buf as .string

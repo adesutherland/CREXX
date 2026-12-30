@@ -261,8 +261,11 @@ Use an expression call when the returned value is required.
 
 ## Array Mutation
 
-Level B supports core statement forms for mutating one-dimensional dynamic raw
-typed arrays:
+Level G supports statement forms for mutating one-dimensional dynamic raw typed
+arrays (`append`, `insert`, `remove`, and `clear`), while Level B supports
+in-place `clear items` (`SETATTRS items, 0`) on one-dimensional dynamic arrays
+and uses `rxfnsb` helpers (`array*` / `objectarray*`) for `.string[]` and
+`.object[]` insertion or deletion:
 
 ```rexx
 append items with value
@@ -321,7 +324,7 @@ binary payload constants are stored through the normal RXBIN constant-pool path.
 
 ## DO/END
 
-DO \[ repetitor \] \[ conditional \] ; \[ clauses \]
+DO \[ LABEL symbol \] \[ repetitor \] \[ conditional \] ; \[ clauses \]
 
 expr ::= DO ; \[ clauses \] END
 
@@ -332,6 +335,12 @@ repetitor : \= symbol \= expri \[ TO exprt \] \[ BY exprb \] \[ FOR exprf \]
 conditional : \= WHILE exprw UNTIL expru
 
 The DO/END statement is the command employed to iterate and group multiple statements into a singular block. This instruction consists of multiple clauses.
+
+An optional `LABEL symbol` clause names a simple, conditional, forever, or counted `DO`/
+`LOOP` construct so `END symbol`, `LEAVE symbol`, and `ITERATE symbol` (for loops) can
+target it explicitly even when there is no counted control variable. Counted loops without
+an explicit `LABEL` continue to match their control-variable `symbol` on `END`, `LEAVE`,
+and `ITERATE`.
 
 When `DO ... END` appears where an expression is expected, it is parsed as a block expression. In that form the body must yield a value using `LEAVE WITH expr`.
 
@@ -359,7 +368,7 @@ This provides the standard conditional statement structure.
 
 ITERATE \[ symbol \] ;
 
-The ITERATE instruction will execute the innermost, active loop in which the ITERATE instruction is situated repeatedly. If a symbol is specified, it will execute the innermost, active loop having the symbol as the control variable repeatedly.
+The ITERATE instruction will execute the innermost, active loop in which the ITERATE instruction is situated repeatedly. If a symbol is specified, it targets the innermost active loop whose explicit `DO LABEL symbol` or counted control variable matches `symbol`.
 
 ## LEAVE
 
@@ -367,7 +376,7 @@ LEAVE \[ symbol \] ;
 
 LEAVE WITH expr ;
 
-This statement terminates the innermost, active loop. If symbol is specified, it terminates the innermost, active loop having symbol as control variable. 
+An unqualified `LEAVE` terminates the innermost active loop. `LEAVE symbol` terminates the innermost active construct whose explicit `DO LABEL symbol` or counted control variable matches `symbol`.
 
 `LEAVE WITH expr` is distinct from loop-control `LEAVE`. It exits the innermost enclosing expression-form `DO ... END` block and returns the value of `expr` to the parent expression.
 
@@ -398,24 +407,29 @@ The OPTIONS instruction is used to set various interpreter-specific options. See
 
 ## PARSE
 
-PARSE \[ option \] \[ CASELESS \] type \[ template \] ;
+PARSE \[ UPPER | LOWER \] \[ CASELESS \] \[ TRIM \] source \[ template \] ;
 
-Current implementation status:
+Dialect support across Release 1:
 
-* `PARSE VALUE ...`, `PARSE VAR ...`, and `PARSE ARG ...` are implemented through the certified `PARSE` exit.
-* `PARSE VERSION template` uses the result of the `version()` built-in function
-  as its source and applies the normal PARSE template rules. For example,
-  `PARSE VERSION one` keeps the complete version string in `one`, while
-  `PARSE VERSION one two` assigns successive words to `one` and `two`.
-* `PARSE SOURCE template` uses the result of the `sourceinfo()` built-in
-  function as its source and applies the normal PARSE template rules. The
-  source string contains the system, invocation mode, and source file name.
-* These forms are supported in both Level G and Level B source. Their internal
-  certified lowering may use Level B instructions; that compiler detail does
-  not permit an authored `ASSEMBLER` statement in Level G source.
-* `PARSE ARG` uses the current procedure's `arg()` compatibility view.
-* In implicit `main`, that means command-line arguments.
-* In other procedures, that means the `...` tail if present, or an empty source string if there is no `...` tail.
+* **Level B (static bootstrap `PARSE`):** supports `PARSE [UPPER|LOWER] VAR symbol template`
+  and `PARSE [UPPER|LOWER] VALUE expr WITH template` directly over the VM's zero-heap
+  `CAP_CORE` `PARSEPLAN` v1 (`0x5001`) descriptor with zero runtime library imports.
+  Level B templates support target places (typed locals, globals, attributes, and 1-D
+  indexed elements, coerced from the extracted `.string` slice), `.` drop placeholders,
+  whitespace word splitting, literal string delimiters, and static integer column
+  positions (`n`, `=n`, `+n`, `-n`).
+* **Level G (full built-in `PARSE`):** compiles the complete `PARSE` instruction
+  natively (`0x5001` static fast path plus `0x5002` dynamic descriptors), adding
+  `CASELESS`, `TRIM`, dynamic `(expr)` delimiters and `=(expr)` / `+(expr)` / `-(expr)`
+  column positions, `PARSE ARG`, `PARSE PULL`, `PARSE SOURCE`, `PARSE VERSION`,
+  `PARSE ... INTO stem`, comma-separated multi-templates, and shorthand
+  `PARSE expr template`.
+* `PARSE VERSION template` uses `version()` as its source and applies the normal
+  template rules (Level G and Level C).
+* `PARSE SOURCE template` uses `sourceinfo()` as its source (system, invocation mode,
+  and source file name; Level G and Level C).
+* `PARSE ARG` uses command-line arguments in implicit `main`, or the procedure's `...`
+  variadic tail in other Level G procedures (or an empty string when absent).
 
 ## PROCEDURE
 
@@ -508,11 +522,11 @@ msay "$$$,$$$,$$$,$$$,$$9.99.",b
 
 <!--splice--crexx msayexamplenep-->
 
-`MSAY` is a convenience syntax that formats values using `fmtmask` and immediately outputs the resulting line. The facility is intended for report-style output where fixed-width text and numeric alignment are desirable. See [MSAY and fmtmask](msay-and-fmtmask) on page \pageref{msay-and-fmtmask} for the complete template syntax.
+`MSAY` is a Level G convenience syntax (implemented via the `msay` compiler exit and `rxfnsg` `fmtmask`) that formats values using `fmtmask` and immediately outputs the resulting line. The facility is intended for report-style output where fixed-width text and numeric alignment are desirable. See [MSAY and fmtmask](msay-and-fmtmask) on page \pageref{msay-and-fmtmask} for the complete template syntax.
 
 ## FSAY
 
-`FSAY` is a convenience syntax that formats the template using `fsayfmt()` and
+`FSAY` is a Level G convenience syntax (implemented via the `fsay` compiler exit and `fsayfmt()`) that formats the template using `fsayfmt()` and
 outputs the resulting line.
 
 Unlike `fmtmask` and `MSAY`, which use COBOL-inspired picture masks,
@@ -555,7 +569,7 @@ There are two styles of the SELECT statement in cRexx:
 
 1. **Classic SELECT:** Does not include an initial `expression` after the `SELECT` keyword. Each `WHEN` expression is evaluated as a standalone boolean condition.
 
-2. **C-Style SELECT (SWITCH):** Includes an initial `expression` after the `SELECT` keyword. The `expression` is evaluated once, and its result is implicitly compared for equality (`=`) against each `WHEN` expression.
+2. **C-Style SELECT (SWITCH):** Includes an initial `expression` after the `SELECT` keyword (`SELECT expr`, *not* `SELECT CASE expr`). The `expression` is evaluated once, and its result is implicitly compared for equality (`=`) against each `WHEN` expression. Writing `SELECT CASE expr` is rejected at compile time so `CASE` is never silently concatenated as an undeclared variable.
 
 If a `WHEN` condition is met, its associated `THEN` instruction is executed, and control exits the `SELECT` block. If no `WHEN` condition is met, the `OTHERWISE` block (if present) is executed. If no `WHEN` condition is met and an `OTHERWISE` block is absent, the `SELECT` statement acts as a `NOP` (null operation) and does nothing.
 
@@ -663,9 +677,10 @@ own policy without changing its caller's policy.
 ## TRACE
 
 `TRACE` enables or disables VM breakpoint-backed tracing for the current call
-frame and procedures called from it.
+frame and procedures called from it (built into Level G and Classic Level C;
+Level B rejects `TRACE` clauses).
 
-For Level B/G, supported forms are:
+For Level G, supported forms are:
 
 ```rexx
 trace off

@@ -100,9 +100,14 @@ function(execute expected directory)
 endfunction()
 
 function(check_expansion expected)
-    # Omit the provider: only an expanded caller can link and execute here.
-    command("${build}" TRUE "${RXLINK}" -o expanded caller.rxbin api.rxbin)
-    expect_output("${expected}" "${build}" "${RXBVM}" expanded.rxbin)
+    # Removing a link input still allows autoload. Check the linked caller.
+    # main() .meta "caller.main"="b" ".void" main() ""
+    # load r0,16 (then 24) / itos r1,r0 / say r1 / ret
+    command("${build}" TRUE "${RXDAS}" -o program.rxas program.rxbin)
+    file(STRINGS "${build}/program.rxas" folded REGEX "^[ \t]+load[ \t]+r[0-9]+,${expected}([ \t]|$)")
+    if(NOT folded)
+        fail("Expected the linked caller to load ${expected}")
+    endif()
 endfunction()
 
 function(fixture_version expected)
@@ -153,6 +158,12 @@ configure("${build}")
 measure("initial" REQUIRED ${product})
 execute(14 "${build}")
 measure("no-op" NO_WORK)
+if(NOT BASELINE)
+    file(TOUCH "${build}/tool-inputs/Debug/rxc-b.stamp")
+    measure("changed dispatched compiler" REQUIRED "compile arith" "compile caller")
+    execute(14 "${build}")
+    measure("unchanged dispatched compiler" NO_WORK)
+endif()
 
 set(sha after)
 configure("${build}")
@@ -175,7 +186,10 @@ execute(16 "${build}")
 check_expansion(16)
 
 edit("${source}/arith.crexx" "x * 2" "x * 3")
-measure("public inline body" REQUIRED "compile arith" "assemble arith" "stage imports" ${dependent})
+# The compiler rechecks the import. The unexpanded caller is byte-identical
+# until the linker consumes the new inline body.
+measure("public inline body" REQUIRED "compile arith" "assemble arith" "stage imports"
+    "compile caller" "link program" EXCLUDED "assemble caller")
 execute(24 "${build}")
 check_expansion(24)
 edit("${api}" "input=.int" "argument=.int")

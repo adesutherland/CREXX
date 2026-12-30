@@ -1,6 +1,7 @@
 ## fsayfmt
 
-`fsayfmt` converts an FSAY template into a cREXX source expression:
+For direct calls, use `import rxcpexits` and supply `rxcexits.rxbin`.
+`fsayfmt` converts an FSAY template into a cREXX source expression.
 
 ```rexx
 fsayfmt(template = .string) = .string
@@ -33,7 +34,7 @@ Malformed braces, placeholders, variable names, widths or decimal counts signal
 literal and scans the resulting template once; it does not invoke the general
 quote-aware library or rescan the growing output.
 
-`lib/rxfnsb/tests_functional/ts_fsayfmt.crexx` covers source-literal decoding,
+`compiler/exits/fsay/ts_fsayfmt.crexx` covers source-literal decoding,
 literal escaping, braces, compound names, all alignment modes, decimal formats,
 Unicode text and each documented validation failure in optimized and
 unoptimized Level B builds. The compiler-exit integration test additionally

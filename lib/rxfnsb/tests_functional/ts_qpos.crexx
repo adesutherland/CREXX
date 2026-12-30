@@ -11,6 +11,32 @@ errors = errors + check(3,qpos(';',';;;;',3),"start")
 errors = errors + check(8,qpos('γ','α"βγ"δεγ'),"codepoint position")
 errors = errors + check(3,qpos('b','a' || d2c(0) || 'b'),"match after embedded U+0000")
 
+parts = qsplit('a,"b,c",,d,',',')
+errors = errors + check(5,parts[0],"qsplit field count")
+errors = errors + check_string('a',parts[1],"qsplit first")
+errors = errors + check_string('"b,c"',parts[2],"qsplit quoted")
+errors = errors + check_string('',parts[3],"qsplit empty")
+errors = errors + check_string('',parts[5],"qsplit trailing")
+parts = qsplit('aaaa','aa')
+errors = errors + check(3,parts[0],"qsplit non-overlapping count")
+errors = errors + check_string('',parts[2],"qsplit adjacent separator")
+parts = qsplit('a' || d2c(0) || 'b' || d2c(0) || 'c',d2c(0))
+errors = errors + check_string('b',parts[2],"qsplit embedded U+0000 separator")
+
+lines = 'a -- one' || '0D0A'x || 'b "-- two" -- three' || '0A'x || 'c -- four' || '0D'x || 'd'
+expected_lines = 'a ' || '0D0A'x || 'b "-- two" ' || '0A'x || 'c ' || '0D'x || 'd'
+errors = errors + check_string(expected_lines,qstripcomment('--','',lines),"qstripcomment line endings")
+errors = errors + check_string('ab',qstripcomment('/*','*/','a/*x/*y*/z*/b'),"qstripcomment nested block")
+errors = errors + check_string('plain text',qstripcomment('/*','*/','plain text'),"qstripcomment zero-copy no comment")
+
+words_source = 'one' || ' ' || 'pre"two three"post' || '　' || "'four''five'"
+errors = errors + check(3,qwords(words_source),"qwords")
+errors = errors + check(0,qwords('   '),"qwords blanks only")
+errors = errors + check_string('one',qword(words_source,1),"qword first")
+errors = errors + check_string('pre"two three"post',qword(words_source,2),"qword embedded quote")
+errors = errors + check_string("'four''five'",qword(words_source,3),"qword trailing word")
+errors = errors + check_string('',qword(words_source,4),"qword past end")
+
 caught = 0
 do
   ignored = qpos('', 'a b')
@@ -37,6 +63,22 @@ on signal invalid_arguments
 end
 errors = errors + check(1,caught,"invalid start signal")
 
+caught = 0
+do
+  ignored_parts = qsplit('a,b','')
+on signal invalid_arguments
+  caught = caught + 1
+end
+errors = errors + check(1,caught,"qsplit empty separator signal")
+
+caught = 0
+do
+  ignored_word = qword("one 'two",1)
+on signal invalid_arguments
+  caught = caught + 1
+end
+errors = errors + check(1,caught,"qword unmatched quote signal")
+
 if errors = 0 then say "PASS: qpos"
 return errors <> 0
 
@@ -44,4 +86,10 @@ check: procedure = .int
   arg expected = .int, actual = .int, label = .string
   if expected = actual then return 0
   say "FAIL: QPOS" label "expected" expected "got" actual
+  return 1
+
+check_string: procedure = .int
+  arg expected = .string, actual = .string, label = .string
+  if expected == actual then return 0
+  say "FAIL: QPOS" label "expected ["expected"] got ["actual"]"
   return 1

@@ -90,6 +90,7 @@ _x2d_unsigned: procedure = .int
   result = 0
   codepoint = .int
   nibble = .int
+  index = .int
   blank_character = 32
   maximum_before_nibble = 576460752303423487
 
@@ -119,12 +120,16 @@ _x2d_signed: procedure = .int
   result = 0
   codepoint = .int
   nibble = .int
+  index = .int
   blank_character = 32
   digit_index = 0
   selected_index = 0
   negative = 0
   extension_nibble = 0
   low_digits_seen = 0
+  index = .int
+  shift_bits = .int
+  sign_power = .int
 
   do index = 0 to hexadecimal_length - 1
     assembler strchar codepoint,hexadecimal,index
@@ -157,10 +162,9 @@ _x2d_signed: procedure = .int
   end
 
   if signed_length < 16 & negative then do
+    shift_bits = signed_length * 4
     sign_power = 1
-    do i = 1 to signed_length
-      sign_power = sign_power * 16
-    end
+    assembler ishl sign_power,sign_power,shift_bits
     result = result - sign_power
   end
   else if signed_length >= 16 then do

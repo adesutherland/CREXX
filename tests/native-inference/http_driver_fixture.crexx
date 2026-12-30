@@ -52,7 +52,7 @@ request: procedure = .string
   do forever
     piece = socketrecvb(socket,4096)
     call require binlength(piece) > 0,'incomplete HTTP request'
-    data = binconcat(data,piece)
+    call binappend data,piece
     if boundary = 0 then do
       boundary = binpos('0d0a0d0a'x as .binary,data)
       if boundary = 0 then iterate

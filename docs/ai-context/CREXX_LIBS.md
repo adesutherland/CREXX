@@ -163,16 +163,11 @@ parity is a separate compiler and metadata qualification obligation; do not
 restore mixed candidate visibility merely to reproduce an old linked-image
 hash.
 
-`lib/rxfnsb/rexx/binary.crexx` provides the Level B binary helper surface. It
-contains the older Classic-style, 1-based, copy-returning helpers such as
-`binlength`, `binbyte`, `binsubstr`, `binoverlay`, `bininsert`, `bindelstr`,
-`binpos`, `bincompare`, `bin2x`, and `x2bin`. It also contains the Release 1
-packed-memory helper surface, which is zero-based and mutates the first binary
-argument through `arg expose`: `binresize`, `binclear`, `binfill`,
-`binfillat`, `bincopy`, `binmemmove`, `binappend`, `binupdate`, `binmakegap`,
-and `bindrop`. These helpers are public fallbacks; compiler or inliner
-recognition for direct RXAS lowering should be added only for measured hot
-paths.
+`lib/rxfnsb/rexx/binary.crexx` contains the Level B binary helpers.
+`binbyte`, `binsubstr` and `binpos` use one-based positions. Use `binlength`,
+`bincompare`, `bin2x` and `x2bin` to inspect or convert values. `binresize`,
+`binclear`, `binfill`, `bincopy` and `binappend` mutate an exposed destination
+using zero-based offsets where applicable. See the [migration examples](../../lib/rxfnsb/rexx/binary.md).
 
 RexxScript is a first-class runtime product under `rexxscript/`, not a Level B
 BIF hidden inside `lib/rxfnsb`. It builds `bin/rexxscript.rxbin`, exposes the
@@ -257,8 +252,8 @@ or indexed JSON handle remains the next product-level performance question.
 For the full API contract, path syntax, examples, limits, and test location, see
 `lib/rxfnsb/rexx/rxjson.md`.
 
-`lib/rxfnsb/rexx/rxsocket.crexx` provides the Level B wrapper for the VM's core
-TCP socket instructions. It ships in `library.rxbin` and exposes a small raw
+`lib/rxfnsg/rexx/rxsocket.crexx` provides the Level B wrapper for the VM's core
+TCP socket instructions. It ships in `rxfnsg.rxbin` and exposes a small raw
 socket API for loopback clients, servers, and future web-service work:
 
 - `socketcreate()`, `socketclose(sock)`
@@ -292,7 +287,7 @@ Security.framework, CoreFoundation.framework, and the system trust store,
 `CREXX_TLS_STATIC_OPENSSL=ON` asks CMake to prefer static OpenSSL libraries when
 the OpenSSL backend is selected. For API details, status codes, and examples,
 see
-`lib/rxfnsb/rexx/rxsocket.md`.
+`lib/rxfnsg/rexx/rxsocket.md`.
 
 The older OpenSSL-backed dynamic socket plugin is deprecated and no longer
 builds by default. Developers who still need it can configure with

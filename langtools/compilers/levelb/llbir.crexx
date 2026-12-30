@@ -50,6 +50,7 @@ unit: class
   _presence = .int[]
   _binding = .int[]
   _retain = .int[]
+  _reflect = .int[]
   _numeric = .int[]
   _cost = .int[]
   _fn = .int
@@ -119,7 +120,7 @@ unit: class
     return found as .int
   setbudget: method = .void
     arg n = .int
-    _maxwork = min(n,_maxwork)
+    _maxwork = <min>(n,_maxwork)
     if _maxwork <= _work then call fail('LL_RESOURCE_LIMIT: B lowering work')
     return
   setmap: method = .void
@@ -229,7 +230,8 @@ unit: class
     if \_live then call mark(label())
     _rows = _rows+1; r = _rows; _form[r] = form; _type[r] = t; _verb[r] = verb
     _where[r] = _block; _first[r] = _start; _last[r] = _end
-    _in[r] = _arg[0]; _inputs[r] = 0; _cost[_fn] = _cost[_fn]+1
+    _in[r] = _arg[0]; _inputs[r] = 0
+    if left(form,4) \== 'meta' then _cost[_fn] = _cost[_fn]+1
     return r
   usevalue: method = .void
     arg r = .int, v = .int
@@ -313,6 +315,71 @@ unit: class
   literal: method = .int
     arg t = .string, text = .string
     return append('literal',t,text)
+  isliteral: method = .int
+    arg v = .int
+    if v < 1 | v > _rows then return 0
+    return _form[v] == 'literal'
+  literaltext: method = .string
+    arg v = .int
+    if v < 1 | v > _rows then return ''
+    if _form[v] \== 'literal' then return ''
+    return _verb[v]
+  markreflective: method = .void
+    arg isvalue = 1
+    lvl = 1; cur = 0
+    if isvalue then lvl = 2
+    if _fn <= _reflect[0] then cur = _reflect[_fn]
+    if cur < lvl then _reflect[_fn] = lvl
+    _retain[_fn] = 1
+    return
+  isreflective: method = .int
+    arg fn = .int
+    if fn < 1 | fn > _reflect[0] then return 0
+    return _reflect[fn]
+  wantsmeta: method = .int
+    arg fn = .int
+    if \_optimise then return 1
+    return isreflective(fn) > 0
+  bindmeta: method = .void
+    arg s = .int, fqn = .string, wiretype = .string
+    r = .int
+    if s < 1 | s > _slot[0] then return
+    r = append('metareg','.void','')
+    if r = 0 then return
+    call _emit.site(r,'metareg','')
+    call _emit.operand(r,'%m' || s)
+    call _emit.operand(r,fqn)
+    call _emit.operand(r,wiretype)
+    call signature(r)
+    return
+  globalmeta: method = .void
+    arg reg = .string, fqn = .string, wiretype = .string
+    r = append('metaglob','.void','')
+    if r = 0 then return
+    call _emit.site(r,'metaglob','')
+    call _emit.operand(r,reg)
+    call _emit.operand(r,fqn)
+    call _emit.operand(r,wiretype)
+    call signature(r)
+    return
+  constmeta: method = .void
+    arg fqn = .string, wiretype = .string, valtext = .string
+    r = append('metaconst','.void','')
+    if r = 0 then return
+    call _emit.site(r,'metaconst','')
+    call _emit.operand(r,fqn)
+    call _emit.operand(r,wiretype)
+    call _emit.operand(r,valtext)
+    call signature(r)
+    return
+  clearmeta: method = .void
+    arg fqn = .string
+    r = append('metaclear','.void','')
+    if r = 0 then return
+    call _emit.site(r,'metaclear','')
+    call _emit.operand(r,fqn)
+    call signature(r)
+    return
   op: method = .int
     arg mnemonic = .string, t = .string, a = 0, b = 0, c = 0
     r = append('op',t,mnemonic)
@@ -346,7 +413,12 @@ unit: class
         otherwise nop
       end
     end
-    if form == 'raw' | form == 'barrier' then state = 'storage'
+    if left(form,4) == 'meta' then do
+      state = 'none'; failure = 'condition'
+    end
+    else if form == 'raw' | form == 'barrier' then do
+      state = 'storage'
+    end
     tag = mode
     if tag == '' & form == 'op' & _verb[r] == 'seq' then tag = 'seq'
     key = form || '.' || tag || '.' || category(_type[r])
@@ -557,13 +629,13 @@ unit: class
     if form \== 'direct' then _retain[_fn] = 1
     call _emit.site(r,form,target)
     if resolver > 0 then do; call usevalue(r,resolver); call _emit.operand(r,'%v'); end
-    _actual[r] = _actualslot[0]; _count[r] = max(values[0],slots[0])
+    _actual[r] = _actualslot[0]; _count[r] = <max>(values[0],slots[0])
     if form == 'direct' then do
       found = _targets.get(target)
       if found \== '' then do
         f = found as .int; _call[r] = f
         call _emit.localcall(r,f)
-        _count[r] = max(_count[r],_arity[f])
+        _count[r] = <max>(_count[r],_arity[f])
         _prior[r] = _incoming[f]; _incoming[f] = r
         _outgoing[_fn] = _outgoing[_fn]+1
       end
@@ -650,6 +722,7 @@ unit: class
       call _emit.binding(s,_borrow[s],_pinned[s])
     end
     do r = 1 to _rows
+      if left(_form[r],4) == 'meta' & \wantsmeta(_parent[_where[r]]) then iterate
       if \_spill[r] then iterate
       fn = fns[_parent[_where[r]]] as .llir..function
       _spill[r] = slots[0]+1
@@ -665,6 +738,7 @@ unit: class
     bits = .binary; call binresize bits,8
     previous = -1; endpos = -1
     do r = 1 to _rows
+      if left(_form[r],4) == 'meta' & \wantsmeta(_parent[_where[r]]) then iterate
       _start = _first[r]; b = _where[r]; block = blocks[b] as .llir..block
       if previous <> _start | endpos <> _last[r] then do
         previous = _start; endpos = _last[r]; origin = file.origin(previous,endpos)
@@ -812,11 +886,15 @@ unit: class
     end
     return _output
   finalise: method = .void
+    f = .int; i = .int; b = .int
     if _error \== '' then return
     call build()
     if _error \== '' then return
     if _optimise then call transform()
     if _error \== '' then return
+    do f = 1 to _result[0]
+      call _emit.setreflect(f,isreflective(f))
+    end
     do i = 1 to _order[0]
       b = _order[i]; call _emit.label(b,_blockid[b])
     end

@@ -7,6 +7,9 @@ errors = 0
 a = 10
 aa = 10.5
 b = "hello"
+enabled = .boolean(1)
+disabled = .boolean(0)
+amount = 42.5d
 blank = " "
 empty = ""
 d = a + 1
@@ -21,6 +24,9 @@ errors = errors + check(value("a") = "10", "integer register")
 errors = errors + check(value("A") = "10", "case-insensitive name")
 errors = errors + check(value("aa") = "10.5", "exact longer name")
 errors = errors + check(value("b") = "hello", "string register")
+errors = errors + check(value("enabled") == "1", "true register")
+errors = errors + check(value("disabled") == "0", "false register")
+errors = errors + check(value("amount") == "42.5", "decimal register")
 errors = errors + check(value("c") = "C", "constant metadata")
 errors = errors + check(value("d") = "11", "calculated integer")
 errors = errors + check(value("dd") = "11.5", "calculated float")

@@ -640,10 +640,10 @@ result: class
     end
     if _error <> '' then return
     _variables = _names[0]
-    if _points > cells / max(1,_variables) then do
-      _error = 'LL_RESOURCE_LIMIT: analysis.cells limit=' || cells || ' required=' || _points || '*' || max(1,_variables); return
+    if _points > cells / <max>(1,_variables) then do
+      _error = 'LL_RESOURCE_LIMIT: analysis.cells limit=' || cells || ' required=' || _points || '*' || <max>(1,_variables); return
     end
-    call binresize _unassigned,_points * max(1,_variables)
+    call binresize _unassigned,_points * <max>(1,_variables)
     first = graph.start(); _reach[first] = 1
     do v = 1 to _variables
       if wordpos(_names[v],assigned) = 0 then <at..u8>((first - 1) * _variables + v - 1) _unassigned = 1

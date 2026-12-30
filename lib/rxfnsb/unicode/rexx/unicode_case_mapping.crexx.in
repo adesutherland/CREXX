@@ -37,10 +37,21 @@ unicode_case_convert: procedure = .string
   if mode \= 1 & mode \= 2 then signal invalid_arguments "rxunicode case mode is invalid"
   result = ""
   source_length = 0
+  source_index = .int
+  zero = 0
+  changed = 0
   preceded_cased = 0
+  codepoint = 0
+  descriptor = 0
+  record_number = 0
+  record_offset = 0
+  count = 0
+  final_count = 0
+  mapping_offset = 0
+  component_index = 0
+  mapped = 0
   assembler strlen source_length,source
   do source_index = 0 to source_length - 1
-    codepoint = 0
     assembler strchar codepoint,source,source_index
     descriptor = <at..u32>(64 + codepoint * 4) UNICODE_CASE_MAPPING_DATA
     record_number = descriptor <and> 0x00FFFFFF
@@ -64,15 +75,32 @@ unicode_case_convert: procedure = .string
       end
     end
 
-    if count = 0 then assembler appendchar result,codepoint
-    else do component_index = 0 to count - 1
-      mapped = <at..u32>(mapping_offset + component_index * 4) UNICODE_CASE_MAPPING_DATA
-      assembler appendchar result,mapped
+    if count = 0 then do
+      if changed then assembler appendchar result,codepoint
+    end
+    else if count = 1 & changed = 0 then do
+      mapped = <at..u32>(mapping_offset) UNICODE_CASE_MAPPING_DATA
+      if mapped \= codepoint then do
+        changed = 1
+        if source_index > 0 then assembler substring result,source,zero,source_index
+        assembler appendchar result,mapped
+      end
+    end
+    else do
+      if changed = 0 then do
+        changed = 1
+        if source_index > 0 then assembler substring result,source,zero,source_index
+      end
+      do component_index = 0 to count - 1
+        mapped = <at..u32>(mapping_offset + component_index * 4) UNICODE_CASE_MAPPING_DATA
+        assembler appendchar result,mapped
+      end
     end
 
     if (descriptor <and> 0x80000000) = 0 then,
       preceded_cased = (descriptor <and> 0x40000000) \= 0
   end
+  if changed = 0 then return source
   return result
 
 _unicode_following_cased: procedure = .int

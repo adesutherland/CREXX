@@ -13,6 +13,12 @@ set(REXXBINS
   ts_llm_ollama
   ts_llm_providers
   ts_llm_common
+  ts_rxsocket
+  ts_socket_tls_live
+  ts_regex
+  ts_fmtmask
+  ts_qlibrary
+  ts_qwordlength
 )
 
 set(LIBRPATH ${CMAKE_BINARY_DIR}/bin/library)
@@ -35,16 +41,17 @@ unset(HTTP_OWNER_IMPLEMENTATION)
 set(_http_owner_program "${CMAKE_CURRENT_BINARY_DIR}/ts_http_owner_lifecycle")
 get_target_property(_http_owner_stage_g_root rxfnsg BINARY_DIR)
 set(_http_owner_stage_g_work "${_http_owner_stage_g_root}/stage-g/work")
+set(_http_owner_rxsocket "${_http_owner_stage_g_work}/members/rxsocket/rxsocket.rxbin")
 set(_http_owner_codec "${_http_owner_stage_g_work}/members/httpcodec/httpcodec.rxbin")
 set(_http_owner_core "${_http_owner_stage_g_work}/members/httpcore/httpcore.rxbin")
 # The Level G builder's scratch imports do not exist when QA restores its
-# products. Stage the fixture's declarations from the same four link inputs.
+# products. Stage the fixture's declarations from the same five link inputs.
 set(_http_owner_import_dir "${CMAKE_CURRENT_BINARY_DIR}/http-owner-imports")
 crexx_add_import_root(ts_http_owner_imports
   DIRECTORY "${_http_owner_import_dir}"
   OUTPUT_VARIABLE _http_owner_imports
   FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
-    "${_http_owner_codec}" "${_http_owner_core}"
+    "${_http_owner_rxsocket}" "${_http_owner_codec}" "${_http_owner_core}"
   DEPENDS library classlib rxfnsg)
 crexx_add_fixture_command(
   OUTPUT "${_http_owner_program}-linked.rxbin"
@@ -54,14 +61,14 @@ crexx_add_fixture_command(
     -o "${_http_owner_program}" ts_http_owner_lifecycle.crexx
   COMMAND $<TARGET_FILE:rxas> -o "${_http_owner_program}" "${_http_owner_program}"
   COMMAND $<TARGET_FILE:rxlink> -o "${_http_owner_program}-linked" "${_http_owner_program}"
-    "${LIBRPATH}" "${CMAKE_BINARY_DIR}/bin/classlib" "${_http_owner_codec}" "${_http_owner_core}"
+    "${LIBRPATH}" "${CMAKE_BINARY_DIR}/bin/classlib" "${_http_owner_rxsocket}" "${_http_owner_codec}" "${_http_owner_core}"
   DEPENDS rxc rxas rxlink compiler_exit_bin library classlib rxfnsg
     ts_http_owner_imports ${_http_owner_imports}
     "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
     "${CMAKE_BINARY_DIR}/bin/library.rxbin"
     "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin"
-    "${_http_owner_codec}" "${_http_owner_core}"
+    "${_http_owner_rxsocket}" "${_http_owner_codec}" "${_http_owner_core}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../rexx/http.crexx"
     "${CMAKE_CURRENT_SOURCE_DIR}/ts_http_owner_lifecycle.crexx.in"
     "${_http_owner_source_dir}/ts_http_owner_lifecycle.crexx"
@@ -507,6 +514,18 @@ set_tests_properties(ts_llm_providers_noopt ts_llm_providers_opt
   PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rxfnsg llm provider helpers")
 set_tests_properties(ts_http_service_contract_noopt ts_http_service_contract_opt
   PROPERTIES PASS_REGULAR_EXPRESSION "PASS: Level G HTTP service interface supplies the canonical dispatch adapter")
+set_tests_properties(ts_rxsocket_noopt ts_rxsocket_opt
+  PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rxsocket loopback")
+set_tests_properties(ts_socket_tls_live_noopt ts_socket_tls_live_opt
+  PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rxsocket TLS live smoke")
+set_tests_properties(ts_regex_noopt ts_regex_opt
+  PROPERTIES PASS_REGULAR_EXPRESSION "ALL TESTS PASSED")
+set_tests_properties(ts_fmtmask_noopt ts_fmtmask_opt
+  PROPERTIES PASS_REGULAR_EXPRESSION "PASS: fmtmask")
+set_tests_properties(ts_qlibrary_noopt ts_qlibrary_opt
+  PROPERTIES PASS_REGULAR_EXPRESSION "PASS: quote-aware library")
+set_tests_properties(ts_qwordlength_noopt ts_qwordlength_opt
+  PROPERTIES PASS_REGULAR_EXPRESSION "PASS: qwordlength")
 crexx_label_concurrency_tests(SP07
   ts_http_service_contract_noopt
   ts_http_service_contract_opt
@@ -517,6 +536,7 @@ crexx_label_concurrency_tests(SP07
 
 crexx_label_smoke_tests(
         ts_llm_providers_noopt
+        ts_rxsocket_noopt
 )
 
 add_custom_target(ts_http_pooled)
@@ -743,17 +763,10 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_policy_${_http_runner}_opt")
 endforeach()
 
-add_test(
-  NAME ts_http_policy_skipped_copy_reassignment_shape
-  COMMAND ${CMAKE_COMMAND}
-          -DRXAS_SOURCE=${CMAKE_CURRENT_BINARY_DIR}/ts_http_policy_rxbvm_opt.rxas
-          -DRXC=$<TARGET_FILE:rxc>
-          -DRXAS=$<TARGET_FILE:rxas>
-          -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
-          -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/ts_http_policy.crexx
-          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ts_http_policy_skipped_copy_reassignment_shape_ws
-          -P ${CMAKE_SOURCE_DIR}/cmake/CheckFlowSkippedCopyReassignment.cmake
-)
+crexx_add_driver_test(ts_http_policy_skipped_copy_reassignment_shape check_http_accept
+    "${CMAKE_CURRENT_BINARY_DIR}/ts_http_policy_rxbvm_opt"
+    "$<TARGET_FILE:rxlink>" "$<TARGET_FILE:rxdas>" "${CMAKE_BINARY_DIR}/bin"
+    "${CMAKE_CURRENT_BINARY_DIR}")
 set_tests_properties(
   ts_http_policy_skipped_copy_reassignment_shape
   PROPERTIES
@@ -791,6 +804,6 @@ endforeach()
 
 crexx_register_test_prep_targets(
     TESTS ts_http_policy_skipped_copy_reassignment_shape
-    TARGETS ts_http_policy rxc rxas)
+    TARGETS ts_http_policy_rxbvm_opt_artifact rxlink rxdas qa-driver-check_http_accept)
 
 crexx_finalize_directory_qa_tiers()

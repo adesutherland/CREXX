@@ -305,7 +305,9 @@ typedef struct RxcUnit {
     const char *module;     /* explicit namespace or sanitized filename stem */
     int numeric_classic;
     int floats_decimal;
+    int float_mode;         /* 0 = default, 1 = floats_decimal, 2 = floats_binary */
     size_t script_clause;   /* 1-based clause index of implicit main, else 0 */
+    size_t script_proc;     /* 1-based proc index of implicit main, else 0 */
 
     /* 1-based dynamic arrays */
     RxcToken *tokens;
@@ -400,6 +402,7 @@ const char *rxc_unit_global_type(RxcUnit *u, size_t proc_id, const char *name);
 void rxc_unit_register_global(RxcUnit *u, const char *name, const char *type,
                               const char *external_fqn, const char *declared_wire);
 int rxc_unit_shared_constant(RxcUnit *u, const char *name);
+int rxc_unit_lookup_proc(RxcUnit *u, const char *name, const char *owner);
 size_t rxc_unit_resolve(RxcUnit *u, const char *name, const char *owner);
 size_t rxc_unit_resolve_arity(RxcUnit *u, const char *name, const char *owner, int call_arity);
 void rxc_unit_meta_line(RxcUnit *u, const char *line);

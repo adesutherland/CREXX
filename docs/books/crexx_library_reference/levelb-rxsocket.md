@@ -1,7 +1,7 @@
 <!-- # `rxsocket` Core TCP Library -->
 # The .rxsocket library
-`rxsocket.rexx` is the Level B wrapper around the VM's core socket
-instructions. It is built into `library.rxbin`.
+`rxsocket.crexx` is the Level B wrapper around the VM's core socket
+instructions. It is built into `rxfnsg.rxbin`.
 <!-- so scripts can `import -->
 <!-- rxsocket` without loading the older dynamic socket plugin. That deprecated -->
 <!-- OpenSSL-backed plugin is now build-time opt-in via -->
@@ -131,8 +131,8 @@ drop_rc = socketclose(accepted)
 drop_rc = socketclose(server)
 ```
 
-The functional coverage lives in `lib/rxfnsb/tests_functional/ts_rxsocket.rexx`.
-`lib/rxfnsb/tests_functional/ts_socket_tls_live.rexx` is a default-skipped live
+The functional coverage lives in `lib/rxfnsg/tests_functional/ts_rxsocket.crexx`.
+`lib/rxfnsg/tests_functional/ts_socket_tls_live.crexx` is a default-skipped live
 TLS handshake smoke test; set `CREXX_TLS_LIVE_SMOKE=1` to enable it on a runner
 with network access. The lower-level RXAS instruction coverage lives in
 `interpreter/tests/tests_socket.rxas`.

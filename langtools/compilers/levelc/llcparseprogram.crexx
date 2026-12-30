@@ -526,9 +526,9 @@ builder: class
         when kind >= 3 & kind <= 5 then call outerwriter.number(_movements[first],8)
         otherwise do
           call outerwriter.number(external,2); external = external + 1
-          name = _texts[first] as .binary
+          input_name = _texts[first] as .binary
           call inputwriter.number(outer,4); call inputwriter.number(_inputorigin[first],4)
-          call inputwriter.number(<blen>(name),4); call inputwriter.blob(name)
+          call inputwriter.number(<blen>(input_name),4); call inputwriter.blob(input_name)
         end
       end
     end

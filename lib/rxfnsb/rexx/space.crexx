@@ -36,30 +36,31 @@ namespace rxfnsb expose space
  *
  * @param string source text
  * @param count optional non-negative number of pad codepoints between words
- * @param pad exactly one separator codepoint
+ * @param pad optional single separator codepoint
  * @return source words joined by the requested separator
  */
 space: procedure = .string
   arg string = .string, count = 1, pad = " "
-  string_length = .int
-  pad_length = .int
-  pad_character = .int
-  pad_index = 0
+  string_length = 0
+  pad_length = 0
+  pad_character = 32
+  zero = 0
   scan = 0
   word_start = .int
   word_end = .int
   word_length = .int
   have_word = 0
-  separator_ready = 0
-  separator = ""
   segment = ""
   result = ""
 
   if count < 0 then
     assembler signal "INVALID_ARGUMENTS","SPACE count must be non-negative"
-  assembler strlen pad_length,pad
-  if pad_length <> 1 then
-    assembler signal "INVALID_ARGUMENTS","SPACE pad must contain exactly one character"
+  if ?pad then do
+    assembler strlen pad_length,pad
+    if pad_length <> 1 then
+      assembler signal "INVALID_ARGUMENTS","SPACE pad must contain exactly one character"
+    assembler strchar pad_character,pad,zero
+  end
   assembler strlen string_length,string
   if string_length = 0 then return result
 
@@ -69,14 +70,8 @@ space: procedure = .string
     assembler fndblnk word_end,string,word_start
     if word_end < 0 then word_end = string_length
 
-    if have_word & count > 0 then do
-      if \separator_ready then do
-        assembler strchar pad_character,pad,pad_index
-        assembler padstr separator,pad_character,count
-        separator_ready = 1
-      end
-      assembler append result,separator
-    end
+    if have_word & count > 0 then
+      assembler padstr result,pad_character,count
 
     word_length = word_end - word_start
     assembler substring segment,string,word_start,word_length

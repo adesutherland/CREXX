@@ -23,41 +23,71 @@
  */
 
 /**
- * Level B CENTER implementation.
+ * Level B CENTER and CENTRE implementations.
  *
  * @docType runtime-function
  * @see lib/rxfnsb/rexx/center.md
  */
 options levelb
 
-namespace rxfnsb expose center
+namespace rxfnsb expose center centre
 
 /**
  * Center or centrally truncate a string to an exact character width.
  *
  * @param string source text
  * @param width non-negative result width
- * @param pad exactly one padding codepoint
+ * @param pad optional single padding codepoint (default blank)
  * @return a string containing exactly `width` codepoints
  */
 center: procedure = .string
   arg string = .string, width = .int, pad = " "
-  string_length = .int
   pad_length = .int
-  difference = .int
-  half = .int
-  start = .int
-  pad_character = .int
-  pad_index = 0
-  padding = ""
-  result = ""
-
+  pad_character = 32
+  zero = 0
   if width < 0 then
     assembler signal "INVALID_ARGUMENTS","CENTER width must be non-negative"
-  assembler strlen pad_length,pad
-  if pad_length <> 1 then
-    assembler signal "INVALID_ARGUMENTS","CENTER pad must contain exactly one character"
+  if ?pad then do
+    assembler strlen pad_length,pad
+    if pad_length <> 1 then
+      assembler signal "INVALID_ARGUMENTS","CENTER pad must contain exactly one character"
+    assembler strchar pad_character,pad,zero
+  end
+  return _center_core(string,width,pad_character)
 
+/**
+ * Centre or centrally truncate a string to an exact character width.
+ *
+ * @param string source text
+ * @param width non-negative result width
+ * @param pad optional single padding codepoint (default blank)
+ * @return a string containing exactly `width` codepoints
+ */
+centre: procedure = .string
+  arg string = .string, width = .int, pad = " "
+  pad_length = .int
+  pad_character = 32
+  zero = 0
+  if width < 0 then
+    assembler signal "INVALID_ARGUMENTS","CENTRE width must be non-negative"
+  if ?pad then do
+    assembler strlen pad_length,pad
+    if pad_length <> 1 then
+      assembler signal "INVALID_ARGUMENTS","CENTRE pad must contain exactly one character"
+    assembler strchar pad_character,pad,zero
+  end
+  return _center_core(string,width,pad_character)
+
+_center_core: procedure = .string
+  arg string = .string, width = .int, pad_character = .int
+  string_length = .int
+  difference = .int
+  half = .int
+  right_pad = .int
+  start = .int
+  result = ""
+
+  if width = 0 then return result
   assembler strlen string_length,string
   if width = string_length then return string
 
@@ -72,10 +102,8 @@ center: procedure = .string
   difference = width - string_length
   half = difference
   assembler idiv half,half,2
-  assembler strchar pad_character,pad,pad_index
-  assembler padstr padding,pad_character,half
-  assembler scopy result,padding
+  right_pad = difference - half
+  if half > 0 then assembler padstr result,pad_character,half
   assembler append result,string
-  assembler append result,padding
-  if difference - half > half then assembler appendchar result,pad_character
+  if right_pad > 0 then assembler padstr result,pad_character,right_pad
   return result

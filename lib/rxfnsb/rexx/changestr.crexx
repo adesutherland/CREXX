@@ -42,8 +42,8 @@ namespace rxfnsb expose changestr
  */
 changestr: procedure = .string
   arg needle = .string, haystack = .string, replacement = .string
-  needle_length = .int
-  haystack_length = .int
+  needle_length = 0
+  haystack_length = 0
   position = 1
   found = .int
   segment_start = .int
@@ -54,11 +54,15 @@ changestr: procedure = .string
   assembler strlen needle_length,needle
   if needle_length = 0 then return haystack
   assembler strlen haystack_length,haystack
+  if needle_length > haystack_length then return haystack
 
   do forever
     found = position
     assembler strpos found,needle,haystack
-    if found = 0 then leave
+    if found = 0 then do
+      if position = 1 then return haystack
+      leave
+    end
 
     segment_length = found - position
     if segment_length > 0 then do

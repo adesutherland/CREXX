@@ -46,7 +46,7 @@ ranges: class
         count = count + 1; lows[count] = _low[i]; highs[count] = _high[i]
       end
       else do
-        low = min(low,_low[i]); high = max(high,_high[i])
+        low = <min>(low,_low[i]); high = <max>(high,_high[i])
       end
     end
     if placed = 0 then do
@@ -110,7 +110,7 @@ lower: procedure = .int
       boundaries[6] = 65536; boundaries[7] = 1114112
       do k = 1 to 6
         if k = 4 then iterate
-        first = max(low,boundaries[k]); last = min(high,boundaries[k + 1] - 1)
+        first = <max>(low,boundaries[k]); last = <min>(high,boundaries[k + 1] - 1)
         if first > last then iterate
         a = encoded(first); b = encoded(last)
         node = box(graph,a,b,1,line)

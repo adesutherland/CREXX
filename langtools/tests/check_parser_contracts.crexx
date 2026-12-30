@@ -435,7 +435,7 @@ recovery: procedure expose examples context probes nl
   base = load(examples || '/04-recovery.levell')
   tail = nl || 'third = 3' || nl
   damaged = ('first = many' || nl || 'second =' || tail) as .binary
-  mixed = binconcat(('first = many' || nl || 'second = ') as .binary, binconcat(x2bin('FF'), tail as .binary))
+  mixed = (('first = many' || nl || 'second = ') as .binary) || x2bin('FF') || (tail as .binary)
   i = .int; route = .int; vm = .int; k = .int; spec = ''; data = ''; bytes = '' as .binary
   do i = 1 to words(backends)
     context = word(backends, i)
@@ -455,7 +455,7 @@ recovery: procedure expose examples context probes nl
         call recover vm, ('third = 3' || nl || 'last =') as .binary, 1, 'end of input'
         call recover vm, damaged, 2, 'LL_RESOURCE_LIMIT: recovery.errors budget 1, required at least 2', '1'
         do k = 1 to 3
-          bytes = binconcat('first = ' as .binary, binconcat(x2bin(word('E282 EDA080 FF', k)), (nl || 'third = 3') as .binary))
+          bytes = ('first = ' as .binary) || x2bin(word('E282 EDA080 FF', k)) || ((nl || 'third = 3') as .binary)
           call recover vm, bytes, 1, 'LL_UTF8'
         end
       end

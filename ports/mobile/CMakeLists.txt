@@ -77,8 +77,9 @@ if(CREXX_MOBILE_DEMO)
     endforeach()
     if(NOT EXISTS "${_host_bin}/library.rxbin" OR
        NOT EXISTS "${_host_bin}/classlib.rxbin" OR
+       NOT EXISTS "${_host_bin}/rxfnsg.rxbin" OR
        NOT EXISTS "${_host_bin}/rxconsole.rxplugin")
-        message(FATAL_ERROR "Host library.rxbin / classlib.rxbin / rxconsole.rxplugin missing; build targets 'library', 'classlib', and 'console'")
+        message(FATAL_ERROR "Host library.rxbin / classlib.rxbin / rxfnsg.rxbin / rxconsole.rxplugin missing; build targets 'library', 'classlib', 'rxfnsg', and 'console'")
     endif()
     set(_showcase "${CMAKE_CURRENT_LIST_DIR}/apps/mobile_showcase.crexx")
     add_custom_command(
@@ -87,8 +88,8 @@ if(CREXX_MOBILE_DEMO)
             COMMAND "${_host_bin}/rxc${_host_exe}" -i "${_host_bin}" -o mobile_showcase "${_showcase}"
             COMMAND "${_host_bin}/rxas${_host_exe}" -o mobile_showcase mobile_showcase
             COMMAND "${_host_bin}/rxlink${_host_exe}" -o crexx_mobile_demo
-                    mobile_showcase.rxbin "${_host_bin}/library.rxbin" "${_host_bin}/classlib.rxbin"
-            DEPENDS "${_showcase}" "${_host_bin}/library.rxbin" "${_host_bin}/classlib.rxbin"
+                    mobile_showcase.rxbin "${_host_bin}/library.rxbin" "${_host_bin}/classlib.rxbin" "${_host_bin}/rxfnsg.rxbin"
+            DEPENDS "${_showcase}" "${_host_bin}/library.rxbin" "${_host_bin}/classlib.rxbin" "${_host_bin}/rxfnsg.rxbin"
             WORKING_DIRECTORY "${_crexx_mobile_demo_dir}"
             COMMENT "Compiling cREXX mobile showcase (rxc -> rxas -> rxlink) ..."
             VERBATIM)

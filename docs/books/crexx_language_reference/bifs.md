@@ -20,13 +20,8 @@ import rxfnsb
 | BIN2X           | BIN2X(binary)                                |
 | BINBYTE         | BINBYTE(binary, position)                    |
 | BINCOMPARE      | BINCOMPARE(left, right)                      |
-| BINCONCAT       | BINCONCAT(left, right)                       |
-| BINDELSTR       | BINDELSTR(binary, start, length)             |
-| BININSERT       | BININSERT(new, target, before)               |
 | BINLENGTH       | BINLENGTH(binary)                            |
-| BINOVERLAY      | BINOVERLAY(new, target, start)               |
 | BINPOS          | BINPOS(needle, haystack, start)              |
-| BINSETBYTE      | BINSETBYTE(binary, position, byte)           |
 | BINSUBSTR       | BINSUBSTR(binary, start, length)             |
 | C2D             | C2D(s)                                       |
 | C2X             | C2X(s)                                       |

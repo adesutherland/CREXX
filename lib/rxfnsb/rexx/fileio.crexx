@@ -118,18 +118,22 @@ charin: procedure = .string
     end
 
     eof = 0
+    i = .int
+    char = ""
     do i = 1 to count while eof = 0
         char = ""
         assembler freadcdpt char,fileid
         assembler feof eof,fileid
         if eof > 0 & length(char) = 0 then leave
-        result = result || char
+        assembler append result,char
     end
     return result
 
 /* Level B UTF text charout BIF. Writes text without appending a newline. */
 charout: procedure = .int
     arg fname = "stdout", text = ""
+    fileid = .int
+    rc = 0
     if fname = "" then fname = "stdout" /* In case of blank argument */
 
     if ?text then do
@@ -140,6 +144,7 @@ charout: procedure = .int
             return 1
         end
         assembler fwrite fileid,text
+        if fname = "stdout" | fname = "stderr" then assembler fflush rc,fileid
     end
     
     else do
@@ -152,23 +157,29 @@ charout: procedure = .int
 _execio: procedure=.int
   arg mmax=.string,mode='R',fname=.string, expose stem=.string[]
   maxrec=0
+  count=0
+  fileid=0
+  eof=0
+  rc=0
+  omode=''
+  line=''
+  nl=''
   mode=upper(strip(mode))
   /* say 'EXECIO Debug mode='mode', file='fname', records='mmax */
-  count=0
   if mode='DISKR'       then omode='r'
   else if mode='READ'   then omode='r'
   else if mode='DISKW'  then omode='w'
   else if mode='WRITE'  then omode='w'
   else if mode='DISKA'  then omode='a'
   else if mode='APPEND' then omode='a'
-  fileid=0
+  else return -20
 
   assembler fopen fileid,fname,omode
 
   if fileid=0 then return -12
   if omode='r' then do
      if mmax='*' then maxrec=9999999
-     else maxrec=mmax
+     else maxrec=mmax as .int
      line=''
      eof=0
      assembler SETATTRS stem,0
@@ -183,7 +194,7 @@ _execio: procedure=.int
   else do
     nl = '0a'x
     if mmax='*' then maxrec=stem.0
-    else maxrec=min(mmax,stem.0)
+    else maxrec=intmin(mmax as .int,stem.0)
     do count=1 to maxrec
        assembler fwrite fileid,stem.count
        if count<maxrec then assembler fwrite fileid,nl  /* do not write nl for last record, as a last empty record appears */
@@ -284,12 +295,15 @@ return lines
 loadtext: procedure = .string
   arg fname=.string, delim='0D0A'x, xError='raise'
 
-  stream=.string
-  eof=.int
+  stream=""
+  line=""
+  eof=0
   fileid=0
   rc=0
+  delim_len=0
   rmode="r"
 
+  assembler strlen delim_len,delim
   assembler fopen fileid,fname,rmode
   if fileid=0 then do
      if upper(xError)='RAISE' then call raise "error", "40.27", "cannot open "fname
@@ -301,7 +315,8 @@ loadtext: procedure = .string
      assembler freadline line, fileid
      assembler feof eof, fileid
      if eof > 0 & length(line) = 0 then leave    /* stop on the final read-at-EOF empty result */
-     stream = stream||line||delim
+     assembler append stream,line
+     if delim_len > 0 then assembler append stream,delim
   end
   assembler fclose rc,fileid
   if rc\=0 then call raise "error", "40.27", "cannot close "fname
@@ -329,7 +344,7 @@ readbinary: procedure = .binary
   read_error = 0
   eof = 0
   chunk_length = 0
-  chunk_size = 32768
+  chunk_size = 262144
   mode = "rb"
 
   assembler fopen fileid,fname,mode

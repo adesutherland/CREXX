@@ -30,7 +30,10 @@ before handing it back.
 ## Who decides what to build?
 
 CMake and Ninja prepare the native tools and the initial Rexx toolchain.
-The C `rxc` remains the user default until the Level G transition is approved.
+The public `rxc` dispatcher selects `rxc-b`, `rxc-g` or `rxc-c`. Products
+built through the dispatcher track the inputs of the available compilers,
+even when the dispatcher itself is unchanged. The C compiler `rxc-legacy`
+is an optional target.
 Once those tools are available, `crexx` builds programs and libraries.
 [rxbuild](../tools/rxbuild/graph/GRAPH_BUILD.md) schedules declared project
 dependencies. GitHub Actions selects hosts and controls publication.

@@ -260,25 +260,25 @@ index: class
 diagnostic: procedure = .string
   arg source = .binary, offset = .int, code = .string, message = .string, display = 'escaped'
   if display <> 'escaped' & display <> 'unicode' then return 'LL_DIAGNOSTIC_POLICY: display must be escaped or unicode'
-  offset = max(0,min(offset,<blen>(source)))
+  offset = <max>(0,<min>(offset,<blen>(source)))
   positions = .llsource..index(source)
   at = positions.position(offset)
   if at.error() <> '' then return code || ' at byte ' || offset || ': ' || message || ' (' || at.error() || ')'
   line = at.line(); column = at.column(); first = at.first(); last = at.last()
   i = .int; start = .int
   header = code || ' at line ' || line || ', column ' || column || ' (byte ' || offset || '): ' || message
-  checked = .prepared(source,'utf8','','',max(1,<blen>(source)))
+  checked = .prepared(source,'utf8','','',<max>(1,<blen>(source)))
   if checked.status() <> 0 then do
     /* Never decode malformed input while reporting its original error. */
-    start = max(0,offset - 8)
+    start = <max>(0,offset - 8)
     return header || '0a'x || '  source bytes: ' || bin2x(binsubstr(source,start + 1,24))
   end
   text = binsubstr(source,first + 1,last - first) as .string
-  start = max(1,column - 20); marker = 0; excerpt = ''; part = .string
+  start = <max>(1,column - 20); marker = 0; excerpt = ''; part = .string
   if start > 1 then do
     excerpt = '...'; marker = 3
   end
-  do i = start to min(length(text),start + 159)
+  do i = start to <min>(length(text),start + 159)
     part = excerptchar(substr(text,i,1),display)
     if i < column then marker = marker + length(part)
     excerpt = excerpt || part
@@ -305,7 +305,7 @@ lexeme: procedure = .string
   checked = .prepared(bytes,'utf8')
   if checked.status() <> 0 then return 'bytes ' || bin2x(bytes)
   value = bytes as .string; out = "'"
-  do i = 1 to min(length(value),80)
+  do i = 1 to <min>(length(value),80)
     c = substr(value,i,1); ordinal = c2d(c)
     select
       when c = "'" then out = out || "''"

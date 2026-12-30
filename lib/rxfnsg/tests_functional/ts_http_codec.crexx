@@ -23,23 +23,23 @@ if bounded.succeeded() | pos("ceiling", bounded.error()) = 0 then do
   failures = failures + 1
 end
 
-corrupt = binsetbyte(gzip, binlength(gzip) - 7, 0)
+corrupt = .binary
+corrupt = gzip
+<at..u8>(binlength(gzip) - 8) corrupt = 0
 checked = http_decode_content(corrupt, "gzip", 4096)
 if checked.succeeded() then do
   say "FAIL: gzip checksum rejection"
   failures = failures + 1
 end
 
-fixed_trailing = binconcat(binsubstr(fixed, 1, binlength(fixed) - 4), '00'x as .binary)
-fixed_trailing = binconcat(fixed_trailing, binsubstr(fixed, binlength(fixed) - 3, 4))
+fixed_trailing = binsubstr(fixed, 1, binlength(fixed) - 4) || ('00'x as .binary) || binsubstr(fixed, binlength(fixed) - 3, 4)
 checked = http_decode_content(fixed_trailing, "deflate", 4096)
 if checked.succeeded() | pos("final DEFLATE block", checked.error()) = 0 then do
   say "FAIL: zlib trailing compressed-byte rejection"
   failures = failures + 1
 end
 
-gzip_trailing = binconcat(binsubstr(gzip, 1, binlength(gzip) - 8), '00'x as .binary)
-gzip_trailing = binconcat(gzip_trailing, binsubstr(gzip, binlength(gzip) - 7, 8))
+gzip_trailing = binsubstr(gzip, 1, binlength(gzip) - 8) || ('00'x as .binary) || binsubstr(gzip, binlength(gzip) - 7, 8)
 checked = http_decode_content(gzip_trailing, "gzip", 4096)
 if checked.succeeded() | pos("final DEFLATE block", checked.error()) = 0 then do
   say "FAIL: gzip trailing compressed-byte rejection"

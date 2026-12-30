@@ -1,0 +1,75 @@
+/* The retry in ts_http_policy.crexx closes the first socket. Check the
+ * replacement all the way to read_request, independent of register numbers.
+ * Handwritten RXAS witness for the successful branch of scenario 2
+ *   .srcstep 1 0 17 "ts_http_policy.crexx" 119 5 29 "    if _scenario = 2 then do"
+ *   call1 r1,§rxsocket.socketaccept(),r0
+ *   icopy r2,r1
+ *   call1 r3,read_request(),r2
+ * RXI1 replaces the first call with sockaccept r1,r0. The local request
+ * parser remains a call. A direct use of r1 needs no copy. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+check_accept: procedure = .int
+  arg file = .string, linked = .int
+  text = qa_common..read_text_file(file)
+  first = pos("if _scenario = 2 then do", text)
+  if first = 0 then return 0
+  last = pos("if _scenario = 3 then do", text, first)
+  if last <= first then return 0
+  body = substr(text, first, last - first)
+  accepted = ""
+  client = ""
+  do while body \== ""
+    parse var body line '0a'x body
+    op = word(line, 1)
+    operands = word(line, 2)
+    parse var operands dst "," src "," parm
+    if (linked = 0 & op == "call1" & src == "§rxsocket.socketaccept()") |,
+       (linked = 1 & op == "sockaccept") then do
+      accepted = dst
+      client = ""
+    end
+    else if op == "call1" & src == "read_request()" then
+      return parm \== "" & (parm == accepted | parm == client)
+    else if accepted \== "" & op == "icopy" & src == accepted then client = dst
+    else do
+      if dst == accepted then accepted = ""
+      if dst == client then client = ""
+    end
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 5 then return 2
+  if check_accept(argv[1] || ".rxas", 0) = 0 then do
+    say "FAIL compiler output lost the second accepted socket"
+    return 1
+  end
+  root = argv[5] || "/accept-" || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    link = .string[]
+    link[1] = "-o"
+    link[2] = "policy"
+    link[3] = argv[1] || ".rxbin"
+    link[4] = argv[4] || "/library.rxbin"
+    link[5] = argv[4] || "/classlib.rxbin"
+    link[6] = argv[4] || "/rxfnsg.rxbin"
+    listing = .string[]
+    listing[1] = "-o"
+    listing[2] = "policy.rxas"
+    listing[3] = "policy.rxbin"
+    if qa_common..run_tool_inherit(argv[2], link, root) = 0 then
+      if qa_common..run_tool_inherit(argv[3], listing, root) = 0 then
+        result = 1 - check_accept(root || "/policy.rxas", 1)
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(argv[5], root) <> 0 then return 1
+  if result <> 0 then say "FAIL linked HTTP retry must pass the inlined sockaccept result to read_request"
+  return result

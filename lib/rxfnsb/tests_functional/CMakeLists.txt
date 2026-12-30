@@ -37,7 +37,6 @@ set(REXXBINS
         ts_fileio_chars.rxbin
         ts_format.rxbin
         ts_fnv.rxbin
-        ts_fsayfmt.rxbin
         ts_insert.rxbin
         ts_left.rxbin
         ts_length.rxbin
@@ -46,10 +45,8 @@ set(REXXBINS
         ts_overlay.rxbin
         ts_pos.rxbin
         ts_qpos.rxbin
-        ts_qlibrary.rxbin
         ts_random.rxbin
         ts_reverse.rxbin
-        ts_regex.rxbin
         ts_right.rxbin
         ts_sign.rxbin
         ts_space.rxbin
@@ -77,15 +74,11 @@ set(REXXBINS
         tsubstr.rxbin
         tsword.rxbin
 	    ts_words.rxbin
-        ts_reradix.rxbin
         ts_sequence.rxbin
-        ts_find.rxbin
-        ts_index.rxbin
         ts_parse.rxbin
 #        ts_parse2.rxbin
         ts_datatype.rxbin
         ts_numeric.rxbin
-        ts_splice.rxbin
         ts_arraydelete.rxbin
         ts_arraydelete_focused.rxbin
         ts_arrayappend.rxbin
@@ -110,9 +103,7 @@ set(REXXBINS
         ts_c2d.rxbin
         ts_centre.rxbin
         ts_d2b.rxbin
-        ts_ftrunc.rxbin
         ts_getenv.rxbin
-        ts_itrunc.rxbin
         ts_loadmodule.rxbin
         ts_max.rxbin
         ts_min.rxbin
@@ -122,25 +113,19 @@ set(REXXBINS
         ts_objectarrayinsert.rxbin
         ts_objectarraymove.rxbin
         ts_objectarrayprepend.rxbin
-        ts_qwordlength.rxbin
         ts_raise.rxbin
         ts_raise_invalid.rxbin
         ts_rxsystem.rxbin
         ts_rxsystem_exit.rxbin
         ts_rxqueue.rxbin
         ts_signal.rxbin
-        ts_substro.rxbin
         ts_subword.rxbin
-        ts_xrange.rxbin
         ts_objectarray.rxbin
         ts_stem.rxbin
         ts_rxjson.rxbin
         ts_rxjson_document.rxbin
         ts_rxjson_numeric_projection.rxbin
         ts_rxjson_noisy_contract.rxbin
-        ts_rxsocket.rxbin
-        ts_socket_tls_live.rxbin
-        ts_afterword.rxbin
 )
 
 set(LIBRPATH ${CMAKE_BINARY_DIR}/bin/library)
@@ -535,7 +520,6 @@ crexx_label_smoke_tests(
         ts_parse_noopt
         ts_stem_noopt
         ts_rxjson_noopt
-        ts_rxsocket_noopt
 )
 # This short smoke opens several child-process/channel providers and mutates
 # the process-local ADDRESS shell configuration. Under a saturated correctness
@@ -544,10 +528,6 @@ crexx_label_smoke_tests(
 # assertions or lowering parallelism for the rest of the suite.
 set_tests_properties(ts_address_noopt ts_address_opt
         PROPERTIES RUN_SERIAL TRUE)
-set_tests_properties(ts_rxsocket_noopt ts_rxsocket_opt
-        PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rxsocket loopback")
-set_tests_properties(ts_socket_tls_live_noopt ts_socket_tls_live_opt
-        PROPERTIES PASS_REGULAR_EXPRESSION "PASS: rxsocket TLS live smoke")
 set_tests_properties(ts_trace_noopt ts_trace_opt
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: trace helpers")
 set_tests_properties(ts_version_noopt ts_version_opt

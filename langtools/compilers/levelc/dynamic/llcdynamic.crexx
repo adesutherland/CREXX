@@ -1930,10 +1930,10 @@ resolve: procedure = .llcdynamic..boundary
         end
       end
       else value = llcdynamicbifs..invoke(name,owner.context(),values,presence)
-      completion = llctarget..present(value)
+      bif_result = llctarget..present(value)
       call owner.conditionline(0)
-      if owner.group() > 0 then return resume(owner_ref,completion)
-      return .boundary('normal','',0,.rexxactivation..RexxActivationArguments(),completion)
+      if owner.group() > 0 then return resume(owner_ref,bif_result)
+      return .boundary('normal','',0,.rexxactivation..RexxActivationArguments(),bif_result)
     end
   end
   selected = owner.findbinding(name)
@@ -1946,18 +1946,18 @@ resolve: procedure = .llcdynamic..boundary
       return .boundary('invoke',route.target(),0,child_arguments)
     end
     retained = selected_record as .bindingrecord
-    completion = invokebinding(retained,arguments,owner_ref,function)
-    if owner.group() > 0 then return resume(owner_ref,completion)
-    return .boundary('normal','',0,.rexxactivation..RexxActivationArguments(),completion)
+    binding_result = invokebinding(retained,arguments,owner_ref,function)
+    if owner.group() > 0 then return resume(owner_ref,binding_result)
+    return .boundary('normal','',0,.rexxactivation..RexxActivationArguments(),binding_result)
   end
   call config.bindHostContext(bundle as .object)
   response = config.externalRoutine(name,function as .boolean,values,presence)
   if response.handled() then do
-    completion = .rexxactivation..RexxActivationArguments()
-    if response.hasValue() then call completion.setReturnValue(response.value())
+    response_result = .rexxactivation..RexxActivationArguments()
+    if response.hasValue() then call response_result.setReturnValue(response.value())
     call owner.conditionline(0)
-    if owner.group() > 0 then return resume(owner_ref,completion)
-    return .boundary('normal','',0,.rexxactivation..RexxActivationArguments(),completion)
+    if owner.group() > 0 then return resume(owner_ref,response_result)
+    return .boundary('normal','',0,.rexxactivation..RexxActivationArguments(),response_result)
   end
   if owner.sourceEnabled() then do
     view = llcsource..resourceview(owner.resourceBase(),owner.sourceRoots(),owner.sourceGeneration())
@@ -1982,9 +1982,9 @@ resolve: procedure = .llcdynamic..boundary
         assembler signal 'FAILURE',message
       end
     on signal failure,error,overflow_underflow,division_by_zero,conversion_error,invalid_arguments,out_of_range,unicode_error,reference_invalid,object_not_initialized,rxbin_corruption,unknown_instruction,function_not_found,not_implemented,invalid_signal_code,notready,quit,term,posix_int,channel_error,task_failure,cancel,classic_syntax,classic_condition,other as problem
-      original = problem as .runtime_signal
+      source_signal = problem as .runtime_signal
       if acquisition > 0 then call budget_owner.release(acquisition)
-      call rxfnsb..signalrelay(original)
+      call rxfnsb..signalrelay(source_signal)
     end
   end
   completion = llctarget..missing(name)

@@ -72,12 +72,12 @@ run: procedure = .binary expose source mock_rxc mock_rxas log count
   rc = invoke(cmd[1], args, input, out, err, cwd)
   count = count + 1
   detail = detail || ' rc=' || rc || '0a'x
-  merged = binconcat(out, err)
+  merged = out || err
   if cmd[1] == mock_rxc | cmd[1] == mock_rxas then do
     view = '0a'x || '[native diagnostic view]' || '0a'x
-    merged = binconcat(merged, view as .binary)
-    merged = binconcat(merged, transform(out, 'decode'))
-    merged = binconcat(merged, transform(err, 'decode'))
+    merged = merged || (view as .binary)
+    merged = merged || transform(out, 'decode')
+    merged = merged || transform(err, 'decode')
   end
   entry = detail as .binary
   assembler bappend log,entry

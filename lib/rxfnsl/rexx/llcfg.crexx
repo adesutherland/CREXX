@@ -83,7 +83,7 @@ productions: class
     /* Scratch high-water: incoming/parent/choice vectors (3N), one pending
      * RHS (N+canonical max), one expanded RHS (at most min(E,lr.rhs)), mask N.
      * Literal productions can be wider than the source-node count. */
-    scratch = nodes * 33 + (base.maxrhs() + min(slots,limits.limit('lr.rhs'))) * 8
+    scratch = nodes * 33 + (base.maxrhs() + <min>(slots,limits.limit('lr.rhs'))) * 8
     if recordtake(nodes * 2 + productions + slots,128 + scratch) = 0 then return
     _g = base.source(); _root = base.root(); _count = 0; _slots = 0; _max = 0
     _prepared = 0; _checking = 0; _frozen = 0; _factsready = 1
@@ -263,7 +263,7 @@ productions: class
           if <at..u8>(symbol - 1) mask <> 1 then return
         end
       end
-      cursor = cursor + width; largest = max(largest,width)
+      cursor = cursor + width; largest = <max>(largest,width)
     end
     if cursor <> slots + 1 | largest <> maximum then return
     if <at..i64>(0) rows <> nodes | <at..u32>(8) rows <> 1 | <at..i64>(0) rhs <> root then return

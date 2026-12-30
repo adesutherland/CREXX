@@ -87,6 +87,14 @@ const char *rxc_unit_actualtype(RxcUnit *u, const char *name_in, const char *pro
         base = rxc_arena_strndup(&u->arena, p, blen);
     }
 
+    if (!provider || provider[0] == '\0') {
+        if (u->float_mode == 1 && strcmp(base, ".float") == 0) {
+            base = ".decimal";
+        } else if (u->float_mode == 2 && strcmp(base, ".decimal") == 0) {
+            base = ".float";
+        }
+    }
+
     if (provider && provider[0] != '\0' && base[0] == '.' && strstr(base, "..") == NULL) {
         id = rxc_map_get(&u->index, rxc_arena_printf(&u->arena, "type:.%s.%s", provider, base));
     }
@@ -434,7 +442,10 @@ static const char *read_type_span(RxcUnit *u, size_t first, size_t last) {
 }
 
 static const char *infer_span(RxcUnit *u, size_t first, size_t last) {
+    if (first >= last) return ".string";
     if (first + 1u < last && strcmp(tok_text(u, last - 2u), "as") == 0) {
+        const char *cast_t = read_type_span(u, last - 1u, last);
+        if (cast_t[0] != '\0') return cast_t;
         return rxc_unit_actualtype(u, tok_text(u, last - 1u), "");
     }
     if (strcmp(tok_text(u, first), "-") == 0 || strcmp(tok_text(u, first), "+") == 0) {
@@ -449,9 +460,37 @@ static const char *infer_span(RxcUnit *u, size_t first, size_t last) {
         const char *val = tok_text(u, first);
         size_t vlen = strlen(val);
         if (strncmp(val, "0x", 2u) == 0) return ".int";
-        if (vlen > 0 && val[vlen - 1u] == 'd') return ".decimal";
-        if (strchr(val, '.') != NULL || strchr(val, 'e') != NULL) return ".float";
+        if (vlen > 0 && val[vlen - 1u] == 'd') return (u->float_mode == 2) ? ".float" : ".decimal";
+        if (strchr(val, '.') != NULL || strchr(val, 'e') != NULL) {
+            return (u->float_mode == 1) ? ".decimal" : ".float";
+        }
         return ".int";
+    }
+    if (tok_kind(u, first) == RXC_TK_ID) {
+        const char *idname = tok_text(u, first);
+        if (first + 2u == last && strcmp(tok_text(u, first + 1u), ".0") == 0 &&
+            u->tokens[first + 1u].first == u->tokens[first].last) {
+            return ".int";
+        }
+        if (first + 1u < last && strcmp(tok_text(u, first + 1u), "(") == 0 &&
+            u->tokens[first + 1u].paired == last - 1u) {
+            int callee = rxc_unit_lookup_proc(u, idname, "");
+            if (callee > 0 && u->procs[callee].result[0] != '\0' &&
+                strcmp(u->procs[callee].result, ".void") != 0) {
+                return u->procs[callee].result;
+            }
+            if (strcmp(idname, "length") == 0 || strcmp(idname, "pos") == 0 ||
+                strcmp(idname, "lastpos") == 0 || strcmp(idname, "words") == 0 ||
+                strcmp(idname, "wordindex") == 0 || strcmp(idname, "wordlength") == 0 ||
+                strcmp(idname, "datatype") == 0 || strcmp(idname, "intmin") == 0 ||
+                strcmp(idname, "intmax") == 0 || strcmp(idname, "intabs") == 0 ||
+                strcmp(idname, "intsign") == 0 || strcmp(idname, "c2d") == 0 ||
+                strcmp(idname, "binclear") == 0 || strcmp(idname, "binappend") == 0 ||
+                strcmp(idname, "arraydrop") == 0 || strcmp(idname, "objectarraydrop") == 0 ||
+                strcmp(idname, "arrayhi") == 0) {
+                return ".int";
+            }
+        }
     }
     return ".string";
 }
@@ -651,11 +690,7 @@ static size_t new_proc(RxcUnit *u, const char *name, RxcRole role, const char *o
     if (prior == 0) {
         rxc_map_put(&u->index, key, (int)p);
     } else if (prior > 0 && u->procs[prior].is_external) {
-        pr->next_overload = prior;
-        rxc_map_put(&u->index, key, -(int)p);
-    } else if (prior < 0 && is_ext) {
-        pr->next_overload = -prior;
-        rxc_map_put(&u->index, key, -(int)p);
+        rxc_map_put(&u->index, key, -1);
     }
 
     if (owner[0] == '\0') {
@@ -804,6 +839,47 @@ static RxcRole parse_role(const char *s) {
     return RXC_ROLE_PROC;
 }
 
+static void collect_shared_constants(RxcUnit *u) {
+    size_t i, j, k, m;
+    for (i = 1u; i <= u->nheaders; i++) {
+        size_t c = u->headers[i];
+        size_t at, last, limit_c, split;
+        if (u->clauses[c].kind != RXC_CL_ROUTINE || c == u->script_clause) continue;
+        at = u->clauses[c].first_tok;
+        last = u->tokens[at].end_clause;
+        limit_c = u->clauses[c].next_hdr;
+        for (split = at + 3u; split < last; split++) {
+            if (strcmp(tok_text(u, split), "expose") == 0) break;
+        }
+        if (split >= last) continue;
+        k = c + 1u;
+        while (k < limit_c &&
+               strcmp(tok_text(u, u->clauses[k].first_tok), "numeric") == 0 &&
+               strcmp(tok_text(u, u->clauses[k].first_tok + 1u), "=") != 0) {
+            k++;
+        }
+        if (k < limit_c && u->clauses[k].kind == RXC_CL_ARGUMENTS) k++;
+        for (j = k; j < limit_c; j++) {
+            size_t item = u->clauses[j].first_tok;
+            if (strcmp(tok_text(u, item), "constant") == 0 &&
+                strcmp(tok_text(u, item + 2u), "=") == 0) {
+                const char *cname = tok_text(u, item + 1u);
+                for (m = split + 1u; m < last; m++) {
+                    if (strcmp(tok_text(u, m), cname) == 0) {
+                        if (rxc_unit_shared_constant(u, cname) > 0) {
+                            rxc_unit_fail(u, m, rxc_arena_printf(&u->arena, "BIND: duplicate constant %s", cname));
+                            return;
+                        }
+                        rxc_map_put(&u->index, rxc_arena_printf(&u->arena, "literal:%s", cname), (int)(item + 3u));
+                        u->shared_constants++;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
 static void bind_routine_header(RxcUnit *u, size_t c, int phase) {
     const char *owner = u->clauses[c].scope_owner;
     size_t at = u->clauses[c].first_tok;
@@ -874,38 +950,17 @@ static void bind_routine_header(RxcUnit *u, size_t c, int phase) {
 
     p = new_proc(u, name, role, owner, type, is_abstract, at, "", "");
     if (p == 0) return;
-
-    if (split < last) {
-        for (j = k; j < limit_c; j++) {
-            size_t item = u->clauses[j].first_tok;
-            if (strcmp(tok_text(u, item), "constant") == 0 &&
-                strcmp(tok_text(u, item + 2u), "=") == 0) {
-                rxc_map_put(&u->index,
-                            rxc_arena_printf(&u->arena, "literal:%u:%s", (unsigned)p, tok_text(u, item + 1u)),
-                            (int)(item + 3u));
-            }
-        }
-    }
+    if (c == u->script_clause) u->script_proc = p;
 
     for (j = split + 1u; j < last; j++) {
         const char *var = tok_text(u, j);
         char *vkey = rxc_arena_printf(&u->arena, "seen_exp:%u:%s", (unsigned)p, var);
-        int lit;
         if (rxc_map_get(&u->index, vkey) > 0) {
             rxc_unit_fail(u, j, rxc_arena_printf(&u->arena, "BIND: duplicate expose %s", var));
             return;
         }
         rxc_map_put(&u->index, vkey, 1);
-        lit = rxc_map_get(&u->index, rxc_arena_printf(&u->arena, "literal:%u:%s", (unsigned)p, var));
-        if (lit > 0) {
-            if (rxc_unit_shared_constant(u, var) > 0) {
-                rxc_unit_fail(u, j, rxc_arena_printf(&u->arena, "BIND: duplicate constant %s", var));
-                return;
-            }
-            rxc_map_put(&u->index, rxc_arena_printf(&u->arena, "literal:%s", var), lit);
-            u->shared_constants++;
-            continue;
-        }
+        if (rxc_unit_shared_constant(u, var) > 0) continue;
         rxc_unit_register_global(u, var, "", "", "");
         rxc_map_put(&u->index, rxc_arena_printf(&u->arena, "visible:%u:%s", (unsigned)p, var), 1);
     }
@@ -1272,7 +1327,8 @@ static void bind_globals(RxcUnit *u) {
         const char *name = u->publics[i];
         if (rxc_map_get(&u->index, rxc_arena_printf(&u->arena, "p::%s", name)) > 0 ||
             rxc_map_get(&u->index, rxc_arena_printf(&u->arena, "p:%s:%s", "", name)) > 0 ||
-            rxc_map_get(&u->index, rxc_arena_printf(&u->arena, "type:.%s", name)) > 0) {
+            rxc_map_get(&u->index, rxc_arena_printf(&u->arena, "type:.%s", name)) > 0 ||
+            rxc_unit_shared_constant(u, name) > 0) {
             continue;
         }
         rxc_unit_register_global(u, name, "", "", "");
@@ -1356,31 +1412,18 @@ static void emit_import_dependency(RxcUnit *u, size_t p) {
     }
 }
 
-size_t rxc_unit_resolve_arity(RxcUnit *u, const char *name, const char *owner, int call_arity) {
+int rxc_unit_lookup_proc(RxcUnit *u, const char *name, const char *owner) {
     const char *ao = (owner && owner[0]) ? rxc_unit_actualtype(u, owner, "") : "";
     int p = rxc_map_get(&u->index, rxc_arena_printf(&u->arena, "p:%s:%s", ao, name));
     if (p == 0 && ao[0] == '\0' && strstr(name, "..") != NULL) {
         p = rxc_map_get(&u->index, rxc_arena_printf(&u->arena, "p::%s", name));
     }
-    if (p < 0 && call_arity >= 0) {
-        int cur = -p;
-        int winner = 0;
-        int matches = 0;
-        while (cur > 0) {
-            const RxcProc *cand = &u->procs[cur];
-            size_t min_req = 0, k;
-            for (k = 1u; k <= cand->argc; k++) {
-                if (!u->params[cand->param_base + k].is_optional) min_req = k;
-            }
-            if ((size_t)call_arity >= min_req &&
-                (cand->is_vararg || (size_t)call_arity <= cand->argc)) {
-                winner = cur;
-                matches++;
-            }
-            cur = cand->next_overload;
-        }
-        if (matches == 1) p = winner;
-    }
+    return p;
+}
+
+size_t rxc_unit_resolve_arity(RxcUnit *u, const char *name, const char *owner, int call_arity) {
+    int p = rxc_unit_lookup_proc(u, name, owner);
+    (void)call_arity;
     if (p < 0) {
         rxc_unit_fail(u, 0, rxc_arena_printf(&u->arena, "BIND: ambiguous callable %s", name));
         return 0;
@@ -1414,6 +1457,22 @@ size_t rxc_unit_resolve(RxcUnit *u, const char *name, const char *owner) {
     return rxc_unit_resolve_arity(u, name, owner, -1);
 }
 
+static int is_stmt_keyword_boot(const char *w) {
+    static const char *const kws[] = {
+        "return", "nop", "say", "call", "assembler", "numeric", "parse",
+        "append", "insert", "remove", "clear", "signal", "address",
+        "if", "then", "else", "select", "when", "otherwise",
+        "do", "loop", "end", "on", "leave", "iterate", "arg", "constant",
+        "exit", "task", "interpret", "exitcompiler", "procedure",
+        "pull", "push", "queue", "drop", "trace"
+    };
+    size_t i;
+    for (i = 0u; i < sizeof(kws) / sizeof(kws[0]); i++) {
+        if (strcmp(w, kws[i]) == 0) return 1;
+    }
+    return 0;
+}
+
 int rxc_boot_bind(RxcUnit *u) {
     RxcImportTable imp;
     size_t *needs = NULL;
@@ -1422,6 +1481,7 @@ int rxc_boot_bind(RxcUnit *u) {
     size_t nmatches = 0, cap_matches = 0;
     size_t implicit_addr = 0;
     int need_rxfnsb = 0;
+    int numeric_mode_seen = 0;
     size_t own_tok = 0;
     size_t previous = 0;
     const char *owner = "";
@@ -1450,17 +1510,40 @@ int rxc_boot_bind(RxcUnit *u) {
             }
             for (i = first + 1u; i < last; i++) {
                 const char *opt = tok_text(u, i);
-                if (strcmp(opt, "levelb") == 0 ||
+                if (strcmp(opt, "levelb") == 0 || strcmp(opt, "srcmap") == 0 ||
                     strcmp(opt, "comments_dash") == 0 || strcmp(opt, "comments_nodash") == 0 ||
                     strcmp(opt, "comments_slash") == 0 || strcmp(opt, "comments_noslash") == 0 ||
                     strcmp(opt, "comments_hash") == 0 || strcmp(opt, "comments_nohash") == 0 ||
-                    strcmp(opt, "floats_binary") == 0) {
+                    strcmp(opt, "comments_classic") == 0 ||
+                    strcmp(opt, "comments_nested") == 0 || strcmp(opt, "comments_nonested") == 0) {
                     /* ok */
+                } else if (strcmp(opt, "floats_binary") == 0) {
+                    if (u->float_mode == 1) {
+                        rxc_unit_fail(u, i, "PROFILE: conflicting float options");
+                        goto cleanup;
+                    }
+                    u->float_mode = 2;
+                    u->floats_decimal = 0;
                 } else if (strcmp(opt, "floats_decimal") == 0) {
+                    if (u->float_mode == 2) {
+                        rxc_unit_fail(u, i, "PROFILE: conflicting float options");
+                        goto cleanup;
+                    }
+                    u->float_mode = 1;
                     u->floats_decimal = 1;
                 } else if (strcmp(opt, "numeric_common") == 0) {
+                    if (numeric_mode_seen == 2) {
+                        rxc_unit_fail(u, i, "PROFILE: conflicting numeric options");
+                        goto cleanup;
+                    }
+                    numeric_mode_seen = 1;
                     u->numeric_classic = 0;
                 } else if (strcmp(opt, "numeric_classic") == 0) {
+                    if (numeric_mode_seen == 1) {
+                        rxc_unit_fail(u, i, "PROFILE: conflicting numeric options");
+                        goto cleanup;
+                    }
+                    numeric_mode_seen = 2;
                     u->numeric_classic = 1;
                 } else {
                     rxc_unit_fail(u, i, rxc_arena_printf(&u->arena,
@@ -1549,19 +1632,67 @@ int rxc_boot_bind(RxcUnit *u) {
         } else {
             if (strcmp(tok_text(u, first + 1u), "=") != 0) {
                 if (strcmp(head, "task") == 0 || strcmp(head, "interpret") == 0 ||
-                    strcmp(head, "exitcompiler") == 0 || strcmp(head, "parse") == 0) {
+                    strcmp(head, "exitcompiler") == 0) {
                     rxc_unit_fail(u, first, rxc_arena_printf(&u->arena, "PROFILE: %s is outside Level B", head));
                     goto cleanup;
-                }
-                if (strcmp(head, "address") == 0 && implicit_addr == 0) {
-                    implicit_addr = first;
-                    rxc_map_put(&u->index, "import:_rxsysb", (int)first);
-                    rxc_imports_want(&imp, "_rxsysb");
                 }
                 for (i = first; i < last; i++) {
                     if (u->tokens[i].kind == RXC_TK_ID && strcmp(tok_text(u, i), "signal") == 0) {
                         need_rxfnsb = 1;
                         break;
+                    }
+                }
+            }
+            if (implicit_addr == 0) {
+                size_t st = first;
+                while (st < last) {
+                    const char *skw = tok_text(u, st);
+                    if (strcmp(skw, "else") == 0 || strcmp(skw, "otherwise") == 0) {
+                        st++;
+                        continue;
+                    }
+                    if (strcmp(skw, "if") == 0 || strcmp(skw, "when") == 0) {
+                        size_t sth = 0, scur = st + 1u;
+                        while (scur < last) {
+                            if (strcmp(tok_text(u, scur), "then") == 0) { sth = scur; break; }
+                            if (u->tokens[scur].paired > scur) scur = u->tokens[scur].paired;
+                            scur++;
+                        }
+                        if (sth == 0) { st = last; break; }
+                        st = sth + 1u;
+                        continue;
+                    }
+                    break;
+                }
+                if (st < last) {
+                    const char *sh = tok_text(u, st);
+                    RxcTokKind sk = tok_kind(u, st);
+                    int need_addr = 0;
+                    if (strcmp(sh, "address") == 0 && strcmp(tok_text(u, st + 1u), "=") != 0) {
+                        need_addr = 1;
+                    } else if (sk == RXC_TK_STRING || sk == RXC_TK_NUMBER || strcmp(sh, "(") == 0) {
+                        need_addr = 1;
+                    } else if (sk == RXC_TK_ID && !is_stmt_keyword_boot(sh)) {
+                        size_t si = st + 1u;
+                        while (si < last) {
+                            if (strcmp(tok_text(u, si), "[") == 0 && u->tokens[si].paired > si) {
+                                si = u->tokens[si].paired + 1u;
+                            } else if (tok_text(u, si)[0] == '.') {
+                                si++;
+                            } else {
+                                break;
+                            }
+                        }
+                        if (strcmp(tok_text(u, si), "=") != 0 &&
+                            strcmp(tok_text(u, si), "(") != 0 &&
+                            !(si > st + 1u && tok_kind(u, si - 1u) == RXC_TK_TYPE && si == last)) {
+                            need_addr = 1;
+                        }
+                    }
+                    if (need_addr) {
+                        implicit_addr = st;
+                        rxc_map_put(&u->index, "import:_rxsysb", (int)st);
+                        rxc_imports_want(&imp, "_rxsysb");
                     }
                 }
             }
@@ -1632,6 +1763,9 @@ int rxc_boot_bind(RxcUnit *u) {
             }
         }
     }
+
+    collect_shared_constants(u);
+    if (u->error) goto cleanup;
 
     for (abstract_phase = 0; abstract_phase <= 1; abstract_phase++) {
         for (i = 1; i <= u->nheaders; i++) {

@@ -501,16 +501,18 @@ jsondocument: class
 
 jsonvalid: procedure = .int
   arg json = .string
-  return _json_validate(json as .binary)
+  source = json as .binary
+  return _json_validate(source)
 
 jsontype: procedure = .string
   arg json = .string, path = .string
+  source = json as .binary
   kind = 0
   value_start = 0
   value_after = 0
   child_count = 0
   names = .string[]
-  status = _json_query(json as .binary, path, 0, kind, value_start, value_after, child_count, names)
+  status = _json_query(source, path, 0, kind, value_start, value_after, child_count, names)
   if status < 0 then return "error"
   if status = 0 then return "missing"
   return _json_kind_name(kind)
@@ -530,23 +532,25 @@ jsonget: procedure = .string
 
 jsoncount: procedure = .int
   arg json = .string, path = .string
+  source = json as .binary
   kind = 0
   value_start = 0
   value_after = 0
   child_count = 0
   names = .string[]
-  status = _json_query(json as .binary, path, 0, kind, value_start, value_after, child_count, names)
+  status = _json_query(source, path, 0, kind, value_start, value_after, child_count, names)
   if status <= 0 then return -1
   return child_count
 
 jsonmembers: procedure = .int
   arg json = .string, path = .string, expose names = .string[]
+  source = json as .binary
   names = .string[]
   kind = 0
   value_start = 0
   value_after = 0
   child_count = 0
-  status = _json_query(json as .binary, path, 1, kind, value_start, value_after, child_count, names)
+  status = _json_query(source, path, 1, kind, value_start, value_after, child_count, names)
   if status <= 0 then return -1
   return child_count
 
@@ -589,21 +593,67 @@ jsonscancontainer: procedure = .int
 
 jsonquote: procedure = .string
   arg text = .string
+  text_len = 0
+  i = .int
+  code = 0
+  seg_start = 0
+  seg_len = .int
+  hi = .int
+  lo = .int
+  qchar = 34
+  bchar = 92
   out = '"'
-  do i = 1 to length(text)
-    c = substr(text, i, 1)
-    code = c2d(c)
-    if c = '"' then out = out || '\"'
-    else if c = '\' then out = out || '\\'
-    else if c = '08'x then out = out || '\b'
-    else if c = '0c'x then out = out || '\f'
-    else if c = '0a'x then out = out || '\n'
-    else if c = '0d'x then out = out || '\r'
-    else if c = '09'x then out = out || '\t'
-    else if code < 32 then out = out || '\u' || right(d2x(code), 4, '0')
-    else out = out || c
+  seg = ""
+  esc_seq = ""
+
+  assembler strlen text_len,text
+  do i = 0 to text_len - 1
+    assembler strchar code,text,i
+    if code >= 32 & code \= 34 & code \= 92 then iterate
+
+    seg_len = i - seg_start
+    if seg_len > 0 then do
+      seg = ""
+      assembler substring seg,text,seg_start,seg_len
+      assembler append out,seg
+    end
+
+    if code = 34 then esc_seq = '\"'
+    else if code = 92 then esc_seq = '\\'
+    else if code = 8 then esc_seq = '\b'
+    else if code = 12 then esc_seq = '\f'
+    else if code = 10 then esc_seq = '\n'
+    else if code = 13 then esc_seq = '\r'
+    else if code = 9 then esc_seq = '\t'
+    else do
+      esc_seq = '\u00'
+      assembler ishr hi,code,4
+      assembler iand lo,code,15
+      if hi < 10 then hi = hi + 48
+      else hi = hi + 55
+      if lo < 10 then lo = lo + 48
+      else lo = lo + 55
+      assembler append out,esc_seq
+      assembler appendchar out,hi
+      assembler appendchar out,lo
+      seg_start = i + 1
+      iterate
+    end
+    assembler append out,esc_seq
+    seg_start = i + 1
   end
-  return out || '"'
+
+  if seg_start = 0 then do
+    if text_len > 0 then assembler append out,text
+  end
+  else if seg_start < text_len then do
+    seg_len = text_len - seg_start
+    seg = ""
+    assembler substring seg,text,seg_start,seg_len
+    assembler append out,seg
+  end
+  assembler appendchar out,qchar
+  return out
 
 jsonunquote: procedure = .string
   arg json = .string
@@ -614,28 +664,45 @@ jsonunquote: procedure = .string
   return document.node_get(root)
 
 jsonarray: procedure = .string
-  arg values = .string[]
+  arg expose values = .string[]
   out = "["
+  comma = ","
+  rbrack = 93
+  i = .int
+  item = .string
   do i = 1 to values.0
-    if jsonvalid(values[i]) = 0 then return ""
-    if i > 1 then out = out || ","
-    out = out || values[i]
+    item = values[i]
+    if jsonvalid(item) = 0 then return ""
+    if i > 1 then assembler append out,comma
+    assembler append out,item
   end
-  return out || "]"
+  assembler appendchar out,rbrack
+  return out
 
 jsonobject: procedure = .string
-  arg keys = .string[], values = .string[]
+  arg expose keys = .string[], expose values = .string[]
   if keys.0 \= values.0 then return ""
   out = "{"
+  comma = ","
+  colon = ":"
+  rbrace = 125
+  i = .int
+  item = .string
+  quoted_key = .string
   do i = 1 to keys.0
-    if jsonvalid(values[i]) = 0 then return ""
-    if i > 1 then out = out || ","
-    out = out || jsonquote(keys[i]) || ":" || values[i]
+    item = values[i]
+    if jsonvalid(item) = 0 then return ""
+    if i > 1 then assembler append out,comma
+    quoted_key = jsonquote(keys[i])
+    assembler append out,quoted_key
+    assembler append out,colon
+    assembler append out,item
   end
-  return out || "}"
+  assembler appendchar out,rbrace
+  return out
 
 _json_parse_document: procedure = .int
-  arg data = .binary, expose nodes = .binary, expose keys = .binary, expose root = .int, expose node_total = .int, expose error_code = .string, expose error_byte = .int, expose error = .string
+  arg expose data = .binary, expose nodes = .binary, expose keys = .binary, expose root = .int, expose node_total = .int, expose error_code = .string, expose error_byte = .int, expose error = .string
   nodes = .binary
   keys = .binary
   root = 0
@@ -657,7 +724,7 @@ _json_parse_document: procedure = .int
   return _json_parse_core(data, p, 1, nodes, keys, root, node_total, capacity, state, segment_kind, segment_bin, segment_index, 0, found_names, error_code, error_byte, error)
 
 _json_query: procedure = .int
-  arg data = .binary, path = .string, capture_names = .int, expose found_kind = .int, expose found_start = .int, expose found_after = .int, expose found_count = .int, expose found_names = .string[]
+  arg expose data = .binary, path = .string, capture_names = .int, expose found_kind = .int, expose found_start = .int, expose found_after = .int, expose found_count = .int, expose found_names = .string[]
   segment_kind = .int[]
   segment_text = .string[]
   segment_index = .int[]
@@ -696,7 +763,7 @@ _json_query: procedure = .int
   return 1
 
 _json_validate: procedure = .int
-  arg data = .binary
+  arg expose data = .binary
   nodes = .binary
   keys = .binary
   root = 0
@@ -718,7 +785,7 @@ _json_validate: procedure = .int
   return _json_parse_core(data, p, 1, nodes, keys, root, node_total, capacity, state, segment_kind, segment_bin, segment_index, -1, found_names, error_code, error_byte, error)
 
 _json_parse_boundary: procedure = .int
-  arg data = .binary, candidate_start = .int, expose candidate_after = .int
+  arg expose data = .binary, candidate_start = .int, expose candidate_after = .int
   nodes = .binary
   keys = .binary
   root = 0
@@ -742,7 +809,7 @@ _json_parse_boundary: procedure = .int
   return 1
 
 _json_parse_core: procedure = .int
-  arg data = .binary, expose p = .int, require_complete = .int, expose nodes = .binary, expose keys = .binary, expose root = .int, expose node_total = .int, expose capacity = .int, expose state = .int[], segment_kind = .int[], segment_bin = .binary[], segment_index = .int[], active = .int, expose found_names = .string[], expose error_code = .string, expose error_byte = .int, expose error = .string
+  arg expose data = .binary, expose p = .int, require_complete = .int, expose nodes = .binary, expose keys = .binary, expose root = .int, expose node_total = .int, expose capacity = .int, expose state = .int[], expose segment_kind = .int[], expose segment_bin = .binary[], expose segment_index = .int[], active = .int, expose found_names = .string[], expose error_code = .string, expose error_byte = .int, expose error = .string
   len = binlength(data)
   mode = state[1]
   if _json_parse_value(data, len, p, 0, 0, 0, nodes, node_total, capacity, keys, root, state, segment_kind, segment_bin, segment_index, active, found_names, error_code, error_byte, error) = 0 then return 0
@@ -760,7 +827,7 @@ _json_parse_core: procedure = .int
   return 1
 
 _json_parse_value: procedure = .int
-  arg data = .binary, len = .int, expose p = .int, parent = .int, key_offset = .int, key_length = .int, expose nodes = .binary, expose node_total = .int, expose capacity = .int, expose keys = .binary, expose node_id = .int, expose state = .int[], segment_kind = .int[], segment_bin = .binary[], segment_index = .int[], active = .int, expose found_names = .string[], expose error_code = .string, expose error_byte = .int, expose error = .string
+  arg expose data = .binary, len = .int, expose p = .int, parent = .int, key_offset = .int, key_length = .int, expose nodes = .binary, expose node_total = .int, expose capacity = .int, expose keys = .binary, expose node_id = .int, expose state = .int[], expose segment_kind = .int[], expose segment_bin = .binary[], expose segment_index = .int[], active = .int, expose found_names = .string[], expose error_code = .string, expose error_byte = .int, expose error = .string
   call _json_skip_ws data, len, p
   mode = state[1]
   if p >= len then do
@@ -857,7 +924,7 @@ _json_parse_value: procedure = .int
   return _json_parse_array(data, len, p, start, node_id, nodes, node_total, capacity, keys, state, segment_kind, segment_bin, segment_index, active, found_names, error_code, error_byte, error)
 
 _json_parse_object: procedure = .int
-  arg data = .binary, len = .int, expose p = .int, start = .int, node = .int, expose nodes = .binary, expose node_total = .int, expose capacity = .int, expose keys = .binary, expose state = .int[], segment_kind = .int[], segment_bin = .binary[], segment_index = .int[], active = .int, expose found_names = .string[], expose error_code = .string, expose error_byte = .int, expose error = .string
+  arg expose data = .binary, len = .int, expose p = .int, start = .int, node = .int, expose nodes = .binary, expose node_total = .int, expose capacity = .int, expose keys = .binary, expose state = .int[], expose segment_kind = .int[], expose segment_bin = .binary[], expose segment_index = .int[], active = .int, expose found_names = .string[], expose error_code = .string, expose error_byte = .int, expose error = .string
   mode = state[1]
   segment_count = state[2]
   capture_names = state[3]
@@ -909,7 +976,7 @@ _json_parse_object: procedure = .int
     child_active = -1
     found = state[4]
     if mode = JSON_MODE_QUERY & active >= 0 & active < segment_count & found = 0 & matched_child = 0 then do
-      if segment_kind[active + 1] = 0 & _json_key_matches(data, key_start, key_after, escaped_string, segment_bin[active + 1]) = 1 then do
+      if segment_kind[active + 1] = 0 & _json_key_matches(data, key_start, key_after, escaped_string, segment_bin, active + 1) = 1 then do
         child_active = active + 1
         matched_child = 1
       end
@@ -950,7 +1017,7 @@ _json_parse_object: procedure = .int
   return 0
 
 _json_parse_array: procedure = .int
-  arg data = .binary, len = .int, expose p = .int, start = .int, node = .int, expose nodes = .binary, expose node_total = .int, expose capacity = .int, expose keys = .binary, expose state = .int[], segment_kind = .int[], segment_bin = .binary[], segment_index = .int[], active = .int, expose found_names = .string[], expose error_code = .string, expose error_byte = .int, expose error = .string
+  arg expose data = .binary, len = .int, expose p = .int, start = .int, node = .int, expose nodes = .binary, expose node_total = .int, expose capacity = .int, expose keys = .binary, expose state = .int[], expose segment_kind = .int[], expose segment_bin = .binary[], expose segment_index = .int[], active = .int, expose found_names = .string[], expose error_code = .string, expose error_byte = .int, expose error = .string
   mode = state[1]
   segment_count = state[2]
   capture_names = state[3]
@@ -1072,7 +1139,7 @@ _json_node_get: procedure = .string
   return (<at..binary>(start, after - start) source) as .string
 
 _json_find_node: procedure = .int
-  arg nodes = .binary, keys = .binary, root = .int, path = .string, expose status = .int
+  arg expose nodes = .binary, expose keys = .binary, root = .int, path = .string, expose status = .int
   segment_kind = .int[]
   segment_text = .string[]
   segment_index = .int[]
@@ -1166,7 +1233,8 @@ _json_member_node: procedure = .int
   return 0
 
 _json_key_matches: procedure = .int
-  arg data = .binary, start = .int, after = .int, escaped = .int, wanted = .binary
+  arg expose data = .binary, start = .int, after = .int, escaped = .int, expose segment_bin = .binary[], slot = .int
+  wanted = segment_bin[slot]
   if escaped = 0 then do
     if after - start - 2 \= binlength(wanted) then return 0
     if <compare..binary>(data, start + 1, wanted) = 0 then return 1
@@ -1189,7 +1257,7 @@ _json_element_node: procedure = .int
   return child
 
 _json_scan_string: procedure = .int
-  arg data = .binary, len = .int, expose p = .int, expose escaped_string = .int, expose error_code = .string, expose error_byte = .int, expose error = .string
+  arg expose data = .binary, len = .int, expose p = .int, expose escaped_string = .int, expose error_code = .string, expose error_byte = .int, expose error = .string
   if p >= len | <at..u8>(p) data \= 34 then do
     error_code = "syntax"
     error_byte = p
@@ -1283,7 +1351,7 @@ _json_scan_string: procedure = .int
   return 0
 
 _json_scan_number: procedure = .int
-  arg data = .binary, len = .int, expose p = .int, expose number_flags = .int
+  arg expose data = .binary, len = .int, expose p = .int, expose number_flags = .int
   number_flags = 0
   nonzero = 0
   digit_count = 0
@@ -1359,7 +1427,7 @@ _json_scan_number: procedure = .int
   return 1
 
 _json_i64_text: procedure = .int
-  arg data = .binary, start = .int, after = .int, expose integer_text = .string
+  arg expose data = .binary, start = .int, after = .int, expose integer_text = .string
   text = (<at..binary>(start, after - start) data) as .string
   negative = 0
   p = 1
@@ -1491,25 +1559,34 @@ _json_number_nonzero: procedure = .int
   return 0
 
 _json_unquote_binary: procedure = .string
-  arg data = .binary, start = .int, after = .int
+  arg expose data = .binary, start = .int, after = .int
   out = ""
+  piece = ""
   p = start + 1
   segment_start = p
   limit = after - 1
+  byte = .int
+  esc = .int
+  code = 0
+  next = .int
+  low = .int
   do while p < limit
     byte = <at..u8>(p) data
     if byte = 92 then do
-      if p > segment_start then out = out || ((<at..binary>(segment_start, p - segment_start) data) as .string)
+      if p > segment_start then do
+        piece = (<at..binary>(segment_start, p - segment_start) data) as .string
+        assembler append out,piece
+      end
       p = p + 1
       esc = <at..u8>(p) data
-      if esc = 34 then out = out || '"'
-      else if esc = 92 then out = out || '\'
-      else if esc = 47 then out = out || "/"
-      else if esc = 98 then out = out || '08'x
-      else if esc = 102 then out = out || '0c'x
-      else if esc = 110 then out = out || '0a'x
-      else if esc = 114 then out = out || '0d'x
-      else if esc = 116 then out = out || '09'x
+      if esc = 34 then code = 34
+      else if esc = 92 then code = 92
+      else if esc = 47 then code = 47
+      else if esc = 98 then code = 8
+      else if esc = 102 then code = 12
+      else if esc = 110 then code = 10
+      else if esc = 114 then code = 13
+      else if esc = 116 then code = 9
       else if esc = 117 then do
         code = _json_hex4_at(data, p + 1)
         if code >= 55296 & code <= 56319 then do
@@ -1519,17 +1596,21 @@ _json_unquote_binary: procedure = .string
           p = next + 5
         end
         else p = p + 4
-        out = out || d2c(code)
       end
+      assembler appendchar out,code
       segment_start = p + 1
     end
     p = p + 1
   end
-  if limit > segment_start then out = out || ((<at..binary>(segment_start, limit - segment_start) data) as .string)
+  if segment_start = start + 1 then return (<at..binary>(segment_start, limit - segment_start) data) as .string
+  if limit > segment_start then do
+    piece = (<at..binary>(segment_start, limit - segment_start) data) as .string
+    assembler append out,piece
+  end
   return out
 
 _json_skip_ws: procedure
-  arg data = .binary, len = .int, expose p = .int
+  arg expose data = .binary, len = .int, expose p = .int
   do while p < len
     byte = <at..u8>(p) data
     if <at..u8>(byte) JSON_ASCII_CLASS = JSON_CLASS_SPACE then p = p + 1
@@ -1538,7 +1619,7 @@ _json_skip_ws: procedure
   return
 
 _json_match_literal: procedure = .int
-  arg data = .binary, len = .int, p = .int, literal = .binary
+  arg expose data = .binary, len = .int, p = .int, expose literal = .binary
   literal_length = binlength(literal)
   if p + literal_length > len then return 0
   if <compare..binary>(data, p, literal) = 0 then return 1
@@ -1555,7 +1636,7 @@ _json_kind_name: procedure = .string
   return "error"
 
 _json_character_position: procedure = .int
-  arg data = .binary, byte_position = .int
+  arg expose data = .binary, byte_position = .int
   bytes = binlength(data)
   if byte_position < 0 then byte_position = 0
   if byte_position > bytes then byte_position = bytes
@@ -1564,7 +1645,7 @@ _json_character_position: procedure = .int
   return length(prefix) + 1
 
 _json_hex4_at: procedure = .int
-  arg data = .binary, p = .int
+  arg expose data = .binary, p = .int
   n1 = _json_hex_nibble(<at..u8>(p) data)
   n2 = _json_hex_nibble(<at..u8>(p + 1) data)
   n3 = _json_hex_nibble(<at..u8>(p + 2) data)

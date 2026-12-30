@@ -1,0 +1,760 @@
+/*
+ * cREXX License (MIT)
+ *
+ * Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+options levelb
+namespace rxregex expose regexmatch regexfind regexsplit regextest regexfindall regexreplace regexreplace_limit regexdetails regexsubstr
+import rxfnsb
+
+_rxregex_boot: initialiser expose rxlite_start rxlite_len rxlite_end rxlite_ci
+  rxlite_start = 0
+  rxlite_len = 0
+  rxlite_end = 0
+  rxlite_ci = 0
+  return
+
+/* ----------------------------------------------------------------------------
+ * REGEXMATCH external  0: s doesn't contain p, 1: p does
+ * ----------------------------------------------------------------------------
+ */
+regexmatch: procedure = .int
+  arg s = .string, p = .string
+  return __regexmatch(s, p)
+
+/* ----------------------------------------------------------------------------
+ * __REGEXMATCH internal  0: s doesn't contain p, 1: p does
+ * ----------------------------------------------------------------------------
+ */
+__regexmatch: procedure = .int expose rxlite_start rxlite_len rxlite_end rxlite_ci
+  arg s = .string, p = .string
+  i = 0
+  a = 0
+  q = ""
+  slen = length(s)
+
+  rxlite_start = 0
+  rxlite_len   = 0
+  rxlite_end   = 0
+  rxlite_ci    = 0
+  if left(p, 4) == '(?i)' then do
+    rxlite_ci = 1
+    p = substr(p, 5)
+  end
+
+  alt = __altSplit(p)
+  if alt.0 > 1 then do
+    do a = 1 to alt.0
+      q = alt.a
+      if left(q, 1) == '^' then do
+        if __matchHere(s, 1, q, 2) then do
+          rxlite_start = 1
+          return 1
+        end
+      end
+      else do
+        do i = 1 to slen + 1
+          if __matchHere(s, i, q, 1) then do
+            rxlite_start = i
+            return 1
+          end
+        end
+      end
+    end
+    return 0
+  end
+
+  if left(p, 1) == '^' then do
+    if __matchHere(s, 1, p, 2) = 0 then return 0
+    rxlite_start = 1
+    return 1
+  end
+
+  do i = 1 to slen + 1
+    if __matchHere(s, i, p, 1) then do
+      rxlite_start = i
+      return 1
+    end
+  end
+  return 0
+
+/* ----------------------------------------------------------------------------
+ * REGEXFIND(s, p[, fromPos]) -> 1/0; sets private match state
+ * ----------------------------------------------------------------------------
+ */
+regexfind: procedure = .int expose rxlite_start rxlite_len rxlite_end rxlite_ci
+  arg s = .string, p = .string, fromPos = 1
+  i = 0
+  a = 0
+  q = ""
+  spec = ""
+  type = ""
+  plen = 0
+  slen = length(s)
+
+  if fromPos < 1 then fromPos = 1
+
+  rxlite_start = 0
+  rxlite_len   = 0
+  rxlite_end   = 0
+  if p \== '' then do
+    rxlite_ci = 0
+    if left(p, 4) == '(?i)' then do
+      rxlite_ci = 1
+      p = substr(p, 5)
+    end
+  end
+
+  alt = __altSplit(p)
+  if alt.0 > 1 then do
+    do i = fromPos to slen + 1
+      do a = 1 to alt.0
+        q = alt.a
+        if left(q, 1) == '^' then do
+          if i \= 1 then iterate
+          if __matchHere(s, 1, q, 2) then do
+            rxlite_start = 1
+            rxlite_len   = rxlite_end - 1
+            if rxlite_len < 0 then rxlite_len = 0
+            return 1
+          end
+        end
+        else do
+          if __matchHere(s, i, q, 1) then do
+            rxlite_start = i
+            rxlite_len   = rxlite_end - i
+            if rxlite_len < 0 then rxlite_len = 0
+            return 1
+          end
+        end
+      end
+    end
+    return 0
+  end
+
+  if left(p, 1) == '^' then do
+    if fromPos \= 1 then return 0
+    if __matchHere(s, 1, p, 2) then do
+      rxlite_start = 1
+      rxlite_len   = rxlite_end - 1
+      if rxlite_len < 0 then rxlite_len = 0
+      return 1
+    end
+    return 0
+  end
+
+  /* Fast-path for a single character class with no anchors/quantifiers */
+  if left(p, 1) == '[' & right(p, 1) == ']' then do
+    if __readClass(p, 1, spec, type, plen) then do
+      if type == 'CLASS' & plen = length(p) then do
+        do i = fromPos to slen
+          if __classHas(spec, substr(s, i, 1)) then do
+            rxlite_start = i
+            rxlite_len   = 1
+            rxlite_end   = i + 1
+            return 1
+          end
+        end
+        return 0
+      end
+    end
+  end
+
+  do i = fromPos to slen + 1
+    if __matchHere(s, i, p, 1) then do
+      rxlite_start = i
+      rxlite_len   = rxlite_end - i
+      if rxlite_len < 0 then rxlite_len = 0
+      return 1
+    end
+  end
+  return 0
+
+/* ----------------------------------------------------------------------------
+ * REGEXSPLIT(s, pat[, opts, limit]) -> .string[]
+ * ----------------------------------------------------------------------------
+ */
+regexsplit: procedure = .string[] expose rxlite_start rxlite_len rxlite_end rxlite_ci
+  arg s = .string, pat = .string, opts = '', limit = 0
+  piece = ""
+  count = 0
+  keepEmpty = 1
+  doTrim    = 0
+  expand    = 0
+  u = ""
+  e = .int
+  scan_pos = 1
+  prev = 1
+  outstem = .string[]
+
+  if opts \== '' then do
+    u = translate(opts)
+    if pos('T', u) > 0 then doTrim = 1
+    if pos('D', u) > 0 then keepEmpty = 0
+    if pos('E', u) > 0 then expand = 1
+  end
+
+  do while regexfind(s, pat, scan_pos)
+    call regexfinalizeLen s
+    if limit > 0 & count = limit - 1 then do
+      piece = substr(s, prev)
+      if doTrim then piece = strip(piece)
+      if keepEmpty | piece \== '' then do
+        count = count + 1
+        outstem.count = piece
+      end
+      return outstem
+    end
+    piece = substr(s, prev, rxlite_start - prev)
+    if doTrim then piece = strip(piece)
+    if keepEmpty | piece \== '' then do
+      count = count + 1
+      outstem.count = piece
+    end
+    if expand & rxlite_len > 1 then do e = 2 to rxlite_len
+      if keepEmpty then do
+        count = count + 1
+        outstem.count = ""
+        if limit > 0 & count >= limit then return outstem
+      end
+    end
+    scan_pos = rxlite_start + max(1, rxlite_len)
+    prev = scan_pos
+  end
+
+  piece = substr(s, prev)
+  if doTrim then piece = strip(piece)
+  if keepEmpty | piece \== '' then do
+    count = count + 1
+    outstem.count = piece
+  end
+  return outstem
+
+/* ----------------------------------------------------------------------------
+ * REGEXREPLACE(s, pat, repl) -> new string
+ * ----------------------------------------------------------------------------
+ */
+regexreplace: procedure = .string expose rxlite_start rxlite_len rxlite_end rxlite_ci
+  arg s = .string, pat = .string, repl = .string
+  out = ''
+  scan_pos = 1
+  prev = 1
+  match_start = .int
+  match_len = .int
+  step = .int
+  rep = ""
+  ok = regexfind(s, pat, scan_pos)
+  do while ok
+    call regexfinalizeLen s
+    match_start = rxlite_start
+    match_len = rxlite_len
+    rep = __expandRepl(repl, s)
+    out = out || substr(s, prev, match_start - prev) || rep
+    step = max(1, match_len)
+    scan_pos = match_start + step
+    prev = match_start + match_len
+    ok = regexfind(s, pat, scan_pos)
+  end
+  out = out || substr(s, prev)
+  return out
+
+/* ----------------------------------------------------------------------------
+ * REGEXREPLACE_LIMIT(s, pat, repl, limit=0) -> new string
+ * ----------------------------------------------------------------------------
+ */
+regexreplace_limit: procedure = .string expose rxlite_start rxlite_len rxlite_end rxlite_ci
+  arg s = .string, pat = .string, repl = .string, limit = 0
+  out = ''
+  scan_pos = 1
+  prev = 1
+  n = 0
+  match_start = .int
+  match_len = .int
+  step = .int
+  rep = ""
+  ok = regexfind(s, pat, scan_pos)
+  do while ok & (limit = 0 | n < limit)
+    call regexfinalizeLen s
+    match_start = rxlite_start
+    match_len = rxlite_len
+    rep = __expandRepl(repl, s)
+    out = out || substr(s, prev, match_start - prev) || rep
+    step = max(1, match_len)
+    scan_pos = match_start + step
+    prev = match_start + match_len
+    n = n + 1
+    ok = regexfind(s, pat, scan_pos)
+  end
+  out = out || substr(s, prev)
+  return out
+
+/* ----------------------------------------------------------------------------
+ * REGEXFINDALL(s, pat[, opts, limit]) -> .string[]
+ * ----------------------------------------------------------------------------
+ */
+regexfindall: procedure = .string[] expose rxlite_start rxlite_len rxlite_end rxlite_ci
+  arg s = .string, pat = .string, opts = '', limit = 0
+  allowOverlap = 0
+  if pos('O', translate(opts)) > 0 then allowOverlap = 1
+  outText = .string[]
+  count = 0
+  scan_pos = 1
+  ok = regexfind(s, pat, scan_pos)
+  do while ok
+    call regexfinalizeLen s
+    count = count + 1
+    outText.count = substr(s, rxlite_start, rxlite_len)
+    if limit > 0 & count >= limit then leave
+    if allowOverlap then scan_pos = rxlite_start + 1
+    else scan_pos = rxlite_start + max(1, rxlite_len)
+    ok = regexfind(s, pat, scan_pos)
+  end
+  return outText
+
+/* ----------------------------------------------------------------------------
+ * REGEXTEST(text, pattern): say a one-line verdict
+ * ----------------------------------------------------------------------------
+ */
+regextest: procedure expose rxlite_start rxlite_len rxlite_end rxlite_ci
+  arg s = .string, p = .string
+  if __regexmatch(s, p) then do
+    call regexfinalizeLen s
+    say 'MATCH at' rxlite_start 'len' rxlite_len '-> "' || substr(s, rxlite_start, rxlite_len) || '"'
+  end
+  else say 'NO MATCH'
+  return
+
+/* ----------------------------------------------------------------------------
+ * REGEXDETAILS() -> .int[] (1=start, 2=len, 3=end)
+ * ----------------------------------------------------------------------------
+ */
+regexdetails: procedure = .int[] expose rxlite_start rxlite_len rxlite_end
+  outStem = .int[]
+  call regexfinalizeLen ''
+  if rxlite_start = 0 then do
+    outStem.1 = 0
+    outStem.2 = 0
+    outStem.3 = 0
+    return outStem
+  end
+  outStem.1 = rxlite_start
+  outStem.2 = rxlite_len
+  outStem.3 = rxlite_start + max(1, rxlite_len)
+  return outStem
+
+/* ----------------------------------------------------------------------------
+ * REGEXSUBSTR(buffer) -> substring of last match in that buffer
+ * ----------------------------------------------------------------------------
+ */
+regexsubstr: procedure = .string expose rxlite_start rxlite_len
+  arg buffer = .string
+  if rxlite_start = 0 | rxlite_len = 0 then return ""
+  return substr(buffer, rxlite_start, rxlite_len)
+
+/* ----------------------------------------------------------------------------
+ * Expand $0 (or $&) to the current match, $$ -> literal $.
+ * ----------------------------------------------------------------------------
+ */
+__expandRepl: procedure = .string expose rxlite_start rxlite_len
+  arg repl = .string, s = .string
+  m = ""
+  out = ""
+  i = 1
+  c = ""
+  d = ""
+  L = .int
+  rlen = length(repl)
+
+  if rxlite_start >= 1 & rxlite_len > 0 then do
+    L = length(s)
+    if rxlite_start <= L then m = substr(s, rxlite_start, rxlite_len)
+  end
+
+  do while i <= rlen
+    c = substr(repl, i, 1)
+    if c == '$' then do
+      d = substr(repl, i + 1, 1)
+      if d == '0' | d == '&' then do
+        out = out || m
+        i = i + 2
+        iterate
+      end
+      if d == '$' then do
+        out = out || '$'
+        i = i + 2
+        iterate
+      end
+    end
+    out = out || c
+    i = i + 1
+  end
+  return out
+
+/* ----------------------------------------------------------------------------
+ * __matchHere: Does pattern p[j..] match s starting at i?
+ * ----------------------------------------------------------------------------
+ */
+__matchHere: procedure = .int
+  arg s = .string, i = .int, p = .string, j = .int
+  atom = ""
+  type = ""
+  atomLen = 0
+  plen = length(p)
+  c = ""
+  q = ""
+  qnext = ""
+
+  if j > plen then do
+    call __set_last_end i
+    return 1
+  end
+  if substr(p, j, 1) == '$' & j = plen then do
+    if i > length(s) then do
+      call __set_last_end i
+      return 1
+    end
+    return 0
+  end
+
+  c = substr(p, j, 1)
+  if c == '\' then do
+    call __readEscape p, j, atom, type, atomLen
+  end
+  else if c == '[' then do
+    if __readClass(p, j, atom, type, atomLen) = 0 then return 0
+  end
+  else do
+    atom = c
+    type = 'ATOM'
+    atomLen = 1
+  end
+
+  q = substr(p, j + atomLen, 1)
+  qnext = substr(p, j + atomLen + 1, 1)
+  if q == '*' then do
+    if qnext == '?' then return __matchStarLazy(s, i, p, j, atomLen)
+    return __matchStar(s, i, p, j, atomLen)
+  end
+  else if q == '+' then do
+    if __matchOne(s, i, atom, type) then do
+      if qnext == '?' then return __matchStarLazy(s, i + 1, p, j, atomLen)
+      return __matchStar(s, i + 1, p, j, atomLen)
+    end
+    return 0
+  end
+  else if q == '?' then do
+    if __matchHere(s, i, p, j + atomLen + 1) then return 1
+    if __matchOne(s, i, atom, type) then do
+      if __matchHere(s, i + 1, p, j + atomLen + 1) then return 1
+    end
+    return 0
+  end
+
+  if __matchOne(s, i, atom, type) then return __matchHere(s, i + 1, p, j + atomLen)
+  return 0
+
+/* ----------------------------------------------------------------------------
+ * __matchStar (greedy)
+ * ----------------------------------------------------------------------------
+ */
+__matchStar: procedure = .int
+  arg s = .string, i = .int, p = .string, j = .int, atomLen = .int
+  atom = ""
+  type = ""
+  dummyLen = 0
+  k = .int
+  m = .int
+  posAfter = .int
+  c = substr(p, j, 1)
+
+  if c == '\' then do
+    call __readEscape p, j, atom, type, dummyLen
+  end
+  else if c == '[' then do
+    if __readClass(p, j, atom, type, dummyLen) = 0 then return 0
+  end
+  else do
+    atom = c
+    type = 'ATOM'
+  end
+
+  k = i
+  do while __matchOne(s, k, atom, type)
+    k = k + 1
+  end
+  posAfter = j + atomLen + 1
+  do m = k to i by -1
+    if __matchHere(s, m, p, posAfter) then return 1
+  end
+  return 0
+
+/* ----------------------------------------------------------------------------
+ * __matchStarLazy
+ * ----------------------------------------------------------------------------
+ */
+__matchStarLazy: procedure = .int
+  arg s = .string, i = .int, p = .string, j = .int, atomLen = .int
+  atom = ""
+  type = ""
+  dummyLen = 0
+  k = .int
+  m = .int
+  posAfter = .int
+  c = substr(p, j, 1)
+
+  if c == '\' then do
+    call __readEscape p, j, atom, type, dummyLen
+  end
+  else if c == '[' then do
+    if __readClass(p, j, atom, type, dummyLen) = 0 then return 0
+  end
+  else do
+    atom = c
+    type = 'ATOM'
+  end
+
+  k = i
+  do while __matchOne(s, k, atom, type)
+    k = k + 1
+  end
+  posAfter = j + atomLen + 2
+  do m = i to k
+    if __matchHere(s, m, p, posAfter) then return 1
+  end
+  return 0
+
+/* ----------------------------------------------------------------------------
+ * __matchOne
+ * ----------------------------------------------------------------------------
+ */
+__matchOne: procedure = .int expose rxlite_ci
+  arg s = .string, i = .int, atom = .string, type = .string
+  ch = ""
+  L = length(s)
+  if i > L then return 0
+  ch = substr(s, i, 1)
+  if type == 'CLASS' then return __classHas(atom, ch)
+  if atom == '.' then return 1
+  if left(atom, 1) == '#' then return __escapePredicate(atom, ch)
+  if rxlite_ci then return (translate(ch) == translate(atom))
+  return (ch == atom)
+
+/* ----------------------------------------------------------------------------
+ * __readEscape (direct out-params, zero parse dependency)
+ * ----------------------------------------------------------------------------
+ */
+__readEscape: procedure = .void
+  arg p = .string, j = .int, expose atom = .string, expose type = .string, expose atomLen = .int
+  e = substr(p, j + 1, 1)
+  type = 'ATOM'
+  atomLen = 2
+  if e == 'd' then atom = '#d'
+  else if e == 'D' then atom = '#D'
+  else if e == 'w' then atom = '#w'
+  else if e == 'W' then atom = '#W'
+  else if e == 's' then atom = '#s'
+  else if e == 'S' then atom = '#S'
+  else atom = e
+  return
+
+/* ----------------------------------------------------------------------------
+ * __escapePredicate
+ * ----------------------------------------------------------------------------
+ */
+__escapePredicate: procedure = .int
+  arg code = .string, ch = .string
+  cp = 0
+  zero = 0
+  assembler strchar cp,ch,zero
+  if code == '#d' then return (cp >= 48 & cp <= 57)
+  if code == '#D' then return \(cp >= 48 & cp <= 57)
+  if code == '#w' then return ((cp >= 65 & cp <= 90) | (cp >= 97 & cp <= 122) | (cp >= 48 & cp <= 57) | cp = 95)
+  if code == '#W' then return \((cp >= 65 & cp <= 90) | (cp >= 97 & cp <= 122) | (cp >= 48 & cp <= 57) | cp = 95)
+  if code == '#s' then return (cp = 32 | cp = 9 | cp = 10 | cp = 13 | cp = 12)
+  if code == '#S' then return \(cp = 32 | cp = 9 | cp = 10 | cp = 13 | cp = 12)
+  return 0
+
+/* ----------------------------------------------------------------------------
+ * __readClass (direct out-params, zero parse dependency)
+ * ----------------------------------------------------------------------------
+ */
+__readClass: procedure = .int
+  arg p = .string, j = .int, expose spec = .string, expose type = .string, expose classLen = .int
+  plen = length(p)
+  k = j + 1
+  neg = 0
+  pairs = ''
+  seen = 0
+  c = ''
+  r2 = ''
+
+  type = 'CLASS'
+  if k <= plen & substr(p, k, 1) == '^' then do
+    neg = 1
+    k = k + 1
+  end
+
+  do while k <= plen
+    c = substr(p, k, 1)
+    if c == ']' & seen = 1 then do
+      classLen = k - j + 1
+      spec = neg || '|' || pairs
+      return 1
+    end
+
+    if c == '\' then do
+      c = __classEsc(substr(p, k + 1, 1))
+      k = k + 2
+    end
+    else k = k + 1
+
+    if k <= plen - 1 & substr(p, k, 1) == '-' & substr(p, k + 1, 1) \== ']' then do
+      r2 = substr(p, k + 1, 1)
+      if r2 == '\' then do
+        r2 = __classEsc(substr(p, k + 2, 1))
+        k = k + 3
+      end
+      else k = k + 2
+      pairs = pairs || c || r2
+      seen = 1
+    end
+    else do
+      pairs = pairs || c || c
+      seen = 1
+    end
+  end
+
+  spec = 'ERROR'
+  classLen = 0
+  return 0
+
+/* ----------------------------------------------------------------------------
+ * __classEsc
+ * ----------------------------------------------------------------------------
+ */
+__classEsc: procedure = .string
+  arg e = .string
+  if e == 'n' then return d2c(10)
+  if e == 'r' then return d2c(13)
+  if e == 't' then return d2c(9)
+  return e
+
+/* ----------------------------------------------------------------------------
+ * __classHas (direct prefix split, zero parse dependency)
+ * ----------------------------------------------------------------------------
+ */
+__classHas: procedure = .int expose rxlite_ci
+  arg spec = .string, ch = .string
+  neg = left(spec, 1)
+  pairs = substr(spec, 3)
+  plen = length(pairs)
+  hit = 0
+  i = .int
+  lo = ""
+  hi = ""
+
+  if rxlite_ci then do
+    ch = translate(ch)
+    do i = 1 to plen by 2
+      lo = translate(substr(pairs, i, 1))
+      hi = translate(substr(pairs, i + 1, 1))
+      if ch >= lo & ch <= hi then do
+        hit = 1
+        leave
+      end
+    end
+  end
+  else do
+    do i = 1 to plen by 2
+      lo = substr(pairs, i, 1)
+      hi = substr(pairs, i + 1, 1)
+      if ch >= lo & ch <= hi then do
+        hit = 1
+        leave
+      end
+    end
+  end
+
+  if neg == '1' then return \hit
+  return hit
+
+/* ----------------------------------------------------------------------------
+ * __set_last_end
+ * ----------------------------------------------------------------------------
+ */
+__set_last_end: procedure expose rxlite_end
+  arg endIdx = .int
+  rxlite_end = endIdx
+  return
+
+/* ----------------------------------------------------------------------------
+ * regexfinalizeLen
+ * ----------------------------------------------------------------------------
+ */
+regexfinalizeLen: procedure = .int expose rxlite_start rxlite_len rxlite_end
+  arg s = .string
+  if rxlite_end > 0 then rxlite_len = rxlite_end - rxlite_start
+  rxlite_end = 0
+  return rxlite_len
+
+/* ----------------------------------------------------------------------------
+ * __altSplit(p) -> .string[]
+ * ----------------------------------------------------------------------------
+ */
+__altSplit: procedure = .string[]
+  arg p = .string
+  altmax = 0
+  L = length(p)
+  i = 1
+  segStart = 1
+  inClass = 0
+  c = ""
+  alts = .string[]
+
+  do while i <= L
+    c = substr(p, i, 1)
+    if c == '\' then do
+      i = i + 2
+      iterate
+    end
+    if c == '[' then do
+      inClass = 1
+      i = i + 1
+      iterate
+    end
+    if c == ']' then do
+      inClass = 0
+      i = i + 1
+      iterate
+    end
+    if c == '|' & inClass = 0 then do
+      altmax = altmax + 1
+      alts[altmax] = substr(p, segStart, i - segStart)
+      segStart = i + 1
+      i = i + 1
+      iterate
+    end
+    i = i + 1
+  end
+  altmax = altmax + 1
+  alts[altmax] = substr(p, segStart)
+  return alts

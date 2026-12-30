@@ -29,7 +29,7 @@
  * @see lib/rxfnsb/rexx/_rxsystem.md
  */
 options levelb
-namespace _rxsysb expose _open _close _exit
+namespace _rxsysb expose _open _close _exit _strip_opt _strip_char
 #import rxfnsb
 
 /** Exit the VM process with an integer return code. */
@@ -148,3 +148,63 @@ _rxsystem_notready: procedure = .void
     arg message = .string
     assembler signal "NOTREADY",message
     return
+
+/** Validate and fold STRIP option first codepoint to uppercase ASCII L/T/B. */
+_strip_opt: procedure = .int
+    arg option = .string
+    option_length = .int
+    option_character = .int
+    zero = 0
+    assembler strlen option_length,option
+    if option_length = 0 then
+        assembler signal "INVALID_ARGUMENTS","STRIP option must start with L, T, or B"
+    assembler strchar option_character,option,zero
+    assembler iand option_character,option_character,-33
+    if option_character <> 76 then do
+        if option_character <> 84 then do
+            if option_character <> 66 then
+                assembler signal "INVALID_ARGUMENTS","STRIP option must start with L, T, or B"
+        end
+    end
+    return option_character
+
+/** Custom single-character STRIP helper shared by rxfnsb.strip. */
+_strip_char: procedure = .string
+    arg string = .string, option = .string, char = .string
+    option_character = _strip_opt(option)
+    char_length = .int
+    trim_character = .int
+    current_character = .int
+    string_length = .int
+    start = 0
+    end_position = .int
+    index = .int
+    slice_length = .int
+    result = ""
+
+    assembler strlen char_length,char
+    if char_length <> 1 then
+        assembler signal "INVALID_ARGUMENTS","STRIP char must contain exactly one character"
+    assembler strchar trim_character,char,start
+
+    assembler strlen string_length,string
+    if string_length = 0 then return result
+    end_position = string_length
+
+    if option_character <> 84 then do while start < end_position
+        assembler strchar current_character,string,start
+        if current_character <> trim_character then leave
+        start = start + 1
+    end
+    if option_character <> 76 then do while end_position > start
+        index = end_position - 1
+        assembler strchar current_character,string,index
+        if current_character <> trim_character then leave
+        end_position = end_position - 1
+    end
+
+    if start = 0 & end_position = string_length then return string
+    slice_length = end_position - start
+    if slice_length <= 0 then return result
+    assembler substring result,string,start,slice_length
+    return result

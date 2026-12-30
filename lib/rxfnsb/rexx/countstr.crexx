@@ -44,8 +44,8 @@ countstr: procedure = .int
   count = 0
   position = 1
   found = .int
-  needle_length = .int
-  haystack_length = .int
+  needle_length = 0
+  haystack_length = 0
   assembler strlen needle_length,needle
   assembler strlen haystack_length,haystack
   if needle_length = 0 | needle_length > haystack_length then return 0
@@ -53,7 +53,7 @@ countstr: procedure = .int
   do forever
     found = position
     assembler strpos found,needle,haystack
-    if found = 0 then leave
+    if found = 0 then return count
     count = count + 1
     position = found + needle_length
   end

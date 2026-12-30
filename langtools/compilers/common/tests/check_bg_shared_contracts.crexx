@@ -988,11 +988,140 @@ main: procedure = .int expose checks failures
   call expect_compile_reject 'g_bare_typeof', rxcg, bindir, run_root, g_typeof_src, '#legacy_typeof_syntax', 'line 4'
   call expect_direct_g_reject 'g_bare_typeof', rxcg, bindir, run_root, g_typeof_src, '#legacy_typeof_syntax', 'line 4'
 
-  call expect_compile_reject 'b_parse', rxcb, bindir, run_root, with_options('levelb', '', 's = "a b"; parse var s a b' || nl), 'parse', ''
+  call expect_compile_reject 'b_parse_arg', rxcb, bindir, run_root, with_options('levelb', '', 'parse arg a b' || nl), 'level b', ''
+  call expect_compile_reject 'b_parse_pull', rxcb, bindir, run_root, with_options('levelb', '', 'parse pull a b' || nl), 'level b', ''
+  call expect_compile_reject 'b_parse_source', rxcb, bindir, run_root, with_options('levelb', '', 'parse source a b' || nl), 'level b', ''
+  call expect_compile_reject 'b_parse_version', rxcb, bindir, run_root, with_options('levelb', '', 'parse version a' || nl), 'level b', ''
+  call expect_compile_reject 'b_parse_into', rxcb, bindir, run_root, with_options('levelb', '', 's = "a b"; out = .string[]; parse var s a b into out' || nl), 'level b', ''
+  call expect_compile_reject 'b_parse_trim', rxcb, bindir, run_root, with_options('levelb', '', 's = "a b"; parse var s a b trim' || nl), 'level b', ''
+  call expect_compile_reject 'b_parse_dyn', rxcb, bindir, run_root, with_options('levelb', '', 's = "a:b"; d = ":"; parse var s a (d) b' || nl), 'level b', ''
+  call expect_compile_reject 'b_parse_nowith', rxcb, bindir, run_root, with_options('levelb', '', 'parse value "a b" a b' || nl), 'with', ''
   call expect_compile_reject 'b_eq', rxcb, bindir, run_root, with_options('levelb', '', 'say (1 <eq> 1)' || nl), 'level b', ''
   call expect_compile_reject 'b_doparallel', rxcb, bindir, run_root, with_options('levelb', '', 'do parallel i = 1 to 2' || nl || 'end' || nl), 'level b', ''
   call expect_compile_reject 'b_multidim', rxcb, bindir, run_root, with_options('levelb', '', 'a = .int[2,2]' || nl || 'say 1' || nl), 'multi-dimensional', ''
   call expect_compile_reject 'b_append', rxcb, bindir, run_root, with_options('levelb', '', 'a = .int[]; append a with 1' || nl), 'level b', ''
+
+  /* -------------------------------------------------------------------------
+   * 6A. Release 1 Level B Lockdown Shared Contracts (CC-AC-11, CC-AC-12):
+   *     Static 0x5001 PARSE, <has> mask, <ushr>, SELECT CASE trap refusal,
+   *     1-D CLEAR (incl. self._items), DO LABEL ... END [label], and
+   *     fast-path BIF intrinsics + local shadowing across all 4 engines.
+   * ------------------------------------------------------------------------- */
+  b1_shared_body = ,
+    'import rxfnsb' || nl || ,
+    'case_fn: procedure = .int' || nl || ,
+    '  arg v = .int' || nl || ,
+    '  return v + 10' || nl || ,
+    'holder_b1: class' || nl || ,
+    '  _items = .string[]' || nl || ,
+    '  _tag = .string' || nl || ,
+    '  _num = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    return' || nl || ,
+    '  check_ops: method = .string' || nl || ,
+    '    arg line = .string' || nl || ,
+    '    _items[1] = "p"; _items[2] = "q"' || nl || ,
+    '    before_n = _items[0]' || nl || ,
+    '    clear _items' || nl || ,
+    '    after_n = _items[0]' || nl || ,
+    '    parse var line _tag "=" _num' || nl || ,
+    '    return before_n || ":" || after_n || ":" || _tag || ":" || (_num + 1)' || nl || ,
+    'shadow_bifs: procedure = .string' || nl || ,
+    '  return length("abcd") || ":" || rxfnsb..length("abcd") || ":" || intmin(9,2) || ":" || rxfnsb..intmin(9,2)' || nl || ,
+    'length: procedure = .int' || nl || ,
+    '  arg s = .string' || nl || ,
+    '  return 888' || nl || ,
+    'intmin: procedure = .int' || nl || ,
+    '  arg a = .int, b = .int' || nl || ,
+    '  return 666' || nl || ,
+    'main: procedure = .int expose g_b1_arr' || nl || ,
+    '  constant C_USHR = -1 <ushr> 60' || nl || ,
+    '  constant C_ANGLE = <max>(<min>(20, 9), <abs>(-15)) + <sign>(-4)' || nl || ,
+    '  neg1 = -1; sh = 60' || nl || ,
+    '  say (6 <has> 2) || ":" || (4 <has> 6) || ":" || (5 <has> 2) || ":" || (5 <has> 0) || "|" || C_USHR || ":" || (neg1 <ushr> sh) || ":" || C_ANGLE' || nl || ,
+    '  /* Static PARSE VAR & PARSE UPPER/LOWER VALUE ... WITH */' || nl || ,
+    '  raw = "first skip 37 rest here"; w1 = ""; wn = .int; wt = ""' || nl || ,
+    '  parse var raw w1 . wn wt' || nl || ,
+    '  u1 = ""; u2 = ""; l1 = ""; l2 = ""' || nl || ,
+    '  parse upper value "aa:bb" with u1 ":" u2' || nl || ,
+    '  parse lower value "CC;DD" with l1 ";" l2' || nl || ,
+    '  cols = "abcdefghij"; ca = .string[]; c1 = ""; c2 = ""; c3 = ""; c4 = ""' || nl || ,
+    '  parse var cols 1 c1 4 c2 +2 c3 -1 c4 =8 ca[1]' || nl || ,
+    '  sa = "x|y|z"; h1 = ""; h2 = ""' || nl || ,
+    '  parse var sa h1 "|" sa; parse var sa h2 "|" sa' || nl || ,
+    '  say w1 || ":" || (wn + 3) || ":" || wt || "|" || u1 || ":" || u2 || ":" || l1 || ":" || l2 || "|" || c1 || ":" || c2 || ":" || c3 || ":" || c4 || ":" || ca[1] || "|" || h1 || ":" || h2 || ":" || sa' || nl || ,
+    '  /* SELECT x, declared case variable, CLEAR, and DO LABEL */' || nl || ,
+    '  sv = 3; sm = ""; case = 13; cm = ""' || nl || ,
+    '  select sv; when 3 then sm = "ok3"; otherwise sm = "no"; end' || nl || ,
+    '  select case; when case_fn(3) then cm = "ok13"; otherwise cm = "no"; end' || nl || ,
+    '  ia = .int[]; ia[1] = 7; clear ia' || nl || ,
+    '  g_b1_arr = .string[]; g_b1_arr[1] = "z"; clear g_b1_arr' || nl || ,
+    '  hb = .holder_b1()' || nl || ,
+    '  acc = 0; oi = 0' || nl || ,
+    '  do label outer while oi < 3' || nl || ,
+    '    oi = oi + 1; ij = 0' || nl || ,
+    '    do label inner forever' || nl || ,
+    '      ij = ij + 1' || nl || ,
+    '      if oi = 2 & ij = 1 then iterate outer' || nl || ,
+    '      if oi = 3 & ij = 2 then leave outer' || nl || ,
+    '      acc = acc + oi * 10 + ij' || nl || ,
+    '      if ij >= 2 then leave inner' || nl || ,
+    '    end inner' || nl || ,
+    '  end outer' || nl || ,
+    '  cnt_sum = 0; k = .int' || nl || ,
+    '  do label cloop k = 1 to 4' || nl || ,
+    '    if k = 3 then leave cloop' || nl || ,
+    '    cnt_sum = cnt_sum + k' || nl || ,
+    '  end cloop' || nl || ,
+    '  say sm || ":" || cm || "|" || ia[0] || ":" || g_b1_arr[0] || "|" || hb.check_ops("key=9") || "|" || acc || ":" || cnt_sum' || nl || ,
+    '  /* Fast-path BIF intrinsics + traps + local shadowing */' || nl || ,
+    '  st = "PqRs"; arr = .string[]; arr[1] = "m"; arr[2] = "n"' || nl || ,
+    '  ah1 = arrayhi(arr); ad1 = arraydrop(arr); ah2 = arrayhi(arr)' || nl || ,
+    '  oa = .object[]; oa[1] = hb as .object; oad = objectarraydrop(oa)' || nl || ,
+    '  bb = "3132"x as .binary; ba1 = binappend(bb,bb); bcl = binclear(bb)' || nl || ,
+    '  ch1 = c2d(substr(st,2,1)); ch2 = c2d(substr(st,8,1)); ch_err = 0; abs_err = 0' || nl || ,
+    '  do' || nl || ,
+    '    ch_err = c2d(substr(st,0,1))' || nl || ,
+    '  on signal invalid_arguments' || nl || ,
+    '    ch_err = -5' || nl || ,
+    '  end' || nl || ,
+    '  min64 = -9223372036854775808' || nl || ,
+    '  do' || nl || ,
+    '    abs_err = <abs>(min64)' || nl || ,
+    '  on signal overflow_underflow' || nl || ,
+    '    abs_err = -6' || nl || ,
+    '  end' || nl || ,
+    '  nan_v = "nan" as .float; nan_err = 0; nan_sign_err = 0' || nl || ,
+    '  do' || nl || ,
+    '    bad_f = <min>(1.5, nan_v)' || nl || ,
+    '  on signal invalid_arguments' || nl || ,
+    '    nan_err = -7' || nl || ,
+    '  end' || nl || ,
+    '  do' || nl || ,
+    '    bad_s = <sign>(nan_v)' || nl || ,
+    '  on signal invalid_arguments' || nl || ,
+    '    nan_sign_err = -8' || nl || ,
+    '  end' || nl || ,
+    '  neg_z = -0.0' || nl || ,
+    '  mix_s = <min>(3, 1.5) || ":" || <max>(2.5, 4.25d) || ":" || <min>("2.5", 1 = 1) || ":" || <max>(-3, -1.25d) || ":" || <abs>(neg_z) || ":" || <sign>(neg_z)' || nl || ,
+    '  poly_s = <min>(2.5, -1.5, 4.0) || ":" || <max>(1.5d, 9.75d, -3.0d) || ":" || <abs>(-3.5) || ":" || <abs>(-5d) || ":" || <sign>(-2.5) || ":" || <sign>(2.5d) || ":" || nan_err || ":" || nan_sign_err' || nl || ,
+    '  say rxfnsb..length(st) || ":" || upper(st) || ":" || lower(st) || "|" || ah1 || ":" || ad1 || ":" || ah2 || ":" || oad || ":" || oa[0] || "|" || ba1 || ":" || bcl || ":" || <blen>(bb) || "|" || <min>(5,-2,9) || ":" || <max>(-5,12,3) || ":" || <abs>(-19) || ":" || abs_err || ":" || <sign>(-4) || ":" || <sign>(0) || ":" || <sign>(4) || "|" || poly_s || "|" || mix_s || "|" || ch1 || ":" || ch2 || ":" || ch_err || "|" || shadow_bifs()' || nl || ,
+    '  return 0' || nl
+  b1_shared_exp = ,
+    '1:1:0:0|15:15:14' || nl || ,
+    'first:40:rest here|AA:BB:cc:dd|abc:de:fghij:efg:hij|x:y:z' || nl || ,
+    'ok3:ok13|0:0|2:0:key:10|54:3' || nl || ,
+    '4:PQRS:pqrs|2:0:0:0:0|4:0:0|-2:12:19:-6:-1:0:1|-1.5:9.75:3.5:5:-1:1:-7:-8|1.5:4.25:1:-1.25:0:0|113:32:-5|888:4:666:2' || nl
+  call verify_four_way_positive 'release1_levelb_lockdown_shared', 1, '', b1_shared_body, b1_shared_exp, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
+
+  call expect_four_way_reject 'select_case_trap_4way', 1, 'main: procedure = .int' || nl || '  x = 1' || nl || '  select case x; when 1 then nop; otherwise nop; end' || nl || '  return 0' || nl, 'without case', '', rxcboot, rxcb, rxcg, bindir, run_root
+  call expect_four_way_reject 'colon_do_label_4way', 1, 'main: procedure = .int' || nl || '  outer: do forever; leave; end' || nl || '  return 0' || nl, 'unsupported', 'declaration', rxcboot, rxcb, rxcg, bindir, run_root
+  call expect_four_way_reject 'end_label_mismatch_4way', 1, 'main: procedure = .int' || nl || '  do label outer while 0; nop; end inner' || nl || '  return 0' || nl, 'end', '', rxcboot, rxcb, rxcg, bindir, run_root
+  call expect_four_way_reject 'angle_min_zero_args_4way', 1, 'main: procedure = .int' || nl || '  say <min>()' || nl || '  return 0' || nl, 'requires at least one argument', '<min>', rxcboot, rxcb, rxcg, bindir, run_root
+  call expect_four_way_reject 'angle_min_omitted_arg_4way', 1, 'main: procedure = .int' || nl || '  say <min>(1, , 2)' || nl || '  return 0' || nl, 'missing argument', '<min>', rxcboot, rxcb, rxcg, bindir, run_root
+  call expect_four_way_reject 'angle_abs_arity_4way', 1, 'main: procedure = .int' || nl || '  say <abs>(1, 2)' || nl || '  return 0' || nl, 'too many arguments', '<abs>', rxcboot, rxcb, rxcg, bindir, run_root
+  call expect_four_way_reject 'angle_sign_arity_4way', 1, 'main: procedure = .int' || nl || '  say <sign>(1, 2)' || nl || '  return 0' || nl, 'too many arguments', '<sign>', rxcboot, rxcb, rxcg, bindir, run_root
+  call expect_four_way_reject 'angle_min_non_numeric_4way', 1, 'main: procedure = .int' || nl || '  b = "41"x as .binary' || nl || '  say <min>(b, 1)' || nl || '  return 0' || nl, 'requires numeric operands', '<min>', rxcboot, rxcb, rxcg, bindir, run_root
 
   /* -------------------------------------------------------------------------
    * 6B. Shared ADDRESS environment selection vs command dispatch across

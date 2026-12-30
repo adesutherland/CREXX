@@ -484,12 +484,13 @@ if(CREXX_NINJA_EXECUTABLE AND TARGET crexx-import-image AND UNIX)
     add_test(NAME incremental_build_graph
         COMMAND "${CMAKE_COMMAND}" "-DNINJA=${CREXX_NINJA_EXECUTABLE}"
             "-DRXC=$<TARGET_FILE:rxc>" "-DRXAS=$<TARGET_FILE:rxas>"
+            "-DRXDAS=$<TARGET_FILE:rxdas>"
             "-DRXLINK=$<TARGET_FILE:rxlink>" "-DRXBVM=$<TARGET_FILE:rxbvm>"
             "-DPROJECTOR=$<TARGET_FILE:crexx-import-image>" "-DRUNTIME=${CMAKE_BINARY_DIR}/bin"
             "-DVERSION_FILE=${CMAKE_BINARY_DIR}/generated/VERSION"
             -P "${CMAKE_SOURCE_DIR}/cmake/tests/incremental/run.cmake")
     set_tests_properties(incremental_build_graph PROPERTIES LABELS "cmake;build-graph;regression"
-        TIMEOUT 0 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;crexx-import-image;library;compiler_exit_bin")
+        TIMEOUT 0 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxdas;rxbvm;crexx-import-image;library;compiler_exit_bin")
 endif()
 add_test(NAME repository_source_hygiene
     COMMAND "${_crexx_repo_qa_boot_exe}" "${CMAKE_SOURCE_DIR}/scripts/check_source_hygiene.crexx")

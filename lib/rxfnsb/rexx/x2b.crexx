@@ -23,7 +23,7 @@
  */
 
 /**
- * Typed Level B X2B implementation.
+ * Typed Level B X2B implementation using a pre-sized O(N) byte buffer.
  *
  * @docType runtime-function
  * @see lib/rxfnsb/rexx/x2b.md
@@ -40,15 +40,19 @@ namespace rxfnsb expose x2b
  */
 x2b: procedure = .string
   arg hexadecimal = .string
-  hexadecimal_length = .int
+  hexadecimal_length = 0
   hexadecimal_digits = 0
-  codepoint = .int
-  remainder = .int
+  out_len = .int
+  out_pos = 0
+  codepoint = 0
+  remainder = 0
   nibble = .int
-  table_offset = .int
-  table_end = .int
+  b0 = .int
+  b1 = .int
+  b2 = .int
+  b3 = .int
   blank_character = 32
-  bit_table = "0000000100100011010001010110011110001001101010111100110111101111"
+  buf = .binary
   result = ""
   index = 0
 
@@ -77,16 +81,33 @@ x2b: procedure = .string
       assembler signal "INVALID_ARGUMENTS", "X2B input contains a non-hexadecimal character"
   end
 
+  if hexadecimal_digits = 0 then return result
+  out_len = hexadecimal_digits * 4
+  assembler bresize buf,out_len
+
   do index = 0 to hexadecimal_length - 1
     assembler strchar codepoint,hexadecimal,index
     if codepoint = blank_character then iterate
     if codepoint <= 57 then nibble = codepoint - 48
     else if codepoint <= 70 then nibble = codepoint - 55
     else nibble = codepoint - 87
-    table_offset = nibble * 4
-    table_end = table_offset + 3
-    do bit_index = table_offset to table_end
-      assembler concchar result,bit_table,bit_index
-    end
+    assembler ishr b0,nibble,3
+    b0 = 48 + b0
+    assembler ishr b1,nibble,2
+    assembler iand b1,b1,1
+    b1 = 48 + b1
+    assembler ishr b2,nibble,1
+    assembler iand b2,b2,1
+    b2 = 48 + b2
+    assembler iand b3,nibble,1
+    b3 = 48 + b3
+    assembler setbyte buf,out_pos,b0
+    out_pos = out_pos + 1
+    assembler setbyte buf,out_pos,b1
+    out_pos = out_pos + 1
+    assembler setbyte buf,out_pos,b2
+    out_pos = out_pos + 1
+    assembler setbyte buf,out_pos,b3
+    out_pos = out_pos + 1
   end
-  return result
+  return buf as .string

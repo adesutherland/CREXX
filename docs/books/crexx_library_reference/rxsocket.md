@@ -1,1 +1,1 @@
-../../../lib/rxfnsb/rexx/rxsocket.md
+../../../lib/rxfnsg/rexx/rxsocket.md

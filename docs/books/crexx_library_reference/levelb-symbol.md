@@ -3,6 +3,11 @@
 `symbol(name)` classifies a candidate against the compiled Level B source scope
 at the call site.
 
+With `-n`, a visible local must be reported as `VAR`. In optimised Level B,
+an eliminated binding can have no record and then gives `LIT`. A record
+must never refer to a shadowed variable or a reused register. This
+example assumes an unoptimised caller.
+
 ```rexx
 count = 3
 say symbol("count")  /* VAR */

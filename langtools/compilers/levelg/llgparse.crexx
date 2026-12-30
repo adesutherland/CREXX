@@ -1,513 +1,66 @@
 /* cREXX License (MIT). Pure-Rexx Level G PARSE clause and binary plan compiler.
- * Produces validated rxparse v1 (0x5001) and v2 (0x5002, classic_numeric=0)
- * little-endian descriptors consumed identically by PARSEPLAN and rxparse.cursor. */
+ * Delegates to the single shared PARSEPLAN descriptor planner in llscalar so
+ * Level B (0x5001 static subset) and Level G (0x5001/0x5002 full surface)
+ * share one authoritative clause parser and binary descriptor encoder. */
 options levelb
 namespace llgparse expose plan
-import rxfnsb
+import llscalar
 
 /** Compiled representation of one Level G PARSE statement slice (tokens 1..count,
  * where token 1 is 'parse'). Token spans returned for the source expression,
  * stored targets and external dynamic pattern expressions are 1-based indices
  * within the supplied slice so callers map them back by adding (clause_start - 1). */
 plan: class
-  _error = .string
-  _errtok = .int
-  _casemode = .string
-  _wanttrim = .int
-  _loglevel = .int
-  _into = .string
-  _intotok = .int
-  _srckind = .string
-  _srcfirst = .int
-  _srclast = .int
-  _itemcount = .int
-  _pkind = .int[]
-  _ptext = .string[]
-  _pfirst = .int[]
-  _plast = .int[]
-  _pflag = .int[]
-  _popidx = .int[]
-  _rescount = .int
-  _tfirst = .int[]
-  _tlast = .int[]
-  _tname = .string[]
-  _dyncount = .int
-  _dkind = .int[]
-  _dfirst = .int[]
-  _dlast = .int[]
-  _bytes = .binary
-  _hex = .string
+  _inner = .llscalar..parse_clause_plan
 
   *: factory
     arg expose kinds = .string[], expose texts = .string[], expose raws = .string[], expose glues = .int[], expose pairs = .int[], count = .int
-    _casemode = ''; _wanttrim = 0; _loglevel = 0; _into = ''; _intotok = 0
-    _srckind = ''; _srcfirst = 0; _srclast = 0; _itemcount = 0; _rescount = 0; _dyncount = 0
-    _error = ''; _errtok = 1
-    call compile_slice(kinds,texts,raws,glues,pairs,count)
+    _inner = .llscalar..parse_clause_plan(kinds,texts,raws,glues,pairs,count,0)
     return
 
   error: method = .string
-    return _error
+    return _inner.error()
   errortoken: method = .int
-    return _errtok
+    return _inner.errortoken()
   casemode: method = .string
-    return _casemode
+    return _inner.casemode()
   wanttrim: method = .int
-    return _wanttrim
+    return _inner.wanttrim()
   loglevel: method = .int
-    return _loglevel
+    return _inner.loglevel()
   intovar: method = .string
-    return _into
+    return _inner.intovar()
   intotoken: method = .int
-    return _intotok
+    return _inner.intotoken()
   sourcekind: method = .string
-    return _srckind
+    return _inner.sourcekind()
   sourcefirst: method = .int
-    return _srcfirst
+    return _inner.sourcefirst()
   sourcelast: method = .int
-    return _srclast
+    return _inner.sourcelast()
   resultcount: method = .int
-    return _rescount
+    return _inner.resultcount()
   targetfirst: method = .int
     arg i = .int
-    return _tfirst[i]
+    return _inner.targetfirst(i)
   targetlast: method = .int
     arg i = .int
-    return _tlast[i]
+    return _inner.targetlast(i)
   targetname: method = .string
     arg i = .int
-    return _tname[i]
+    return _inner.targetname(i)
   dynamiccount: method = .int
-    return _dyncount
+    return _inner.dynamiccount()
   dynamickind: method = .int
     arg i = .int
-    return _dkind[i]
+    return _inner.dynamickind(i)
   dynamicfirst: method = .int
     arg i = .int
-    return _dfirst[i]
+    return _inner.dynamicfirst(i)
   dynamiclast: method = .int
     arg i = .int
-    return _dlast[i]
+    return _inner.dynamiclast(i)
   descriptor: method = .binary
-    return _bytes
+    return _inner.descriptor()
   descriptorhex: method = .string
-    return _hex
-
-  fail: method = .void
-    arg tok = .int, msg = .string
-    if _error == '' then do
-      _errtok = tok
-      if _errtok < 1 then _errtok = 1
-      _error = msg
-    end
-    return
-
-  /* Decode quoted literal spelling into its exact UTF-8 string value. */
-  decode_string: method = .string
-    arg tok = .int, spelling = .string
-    quote = left(spelling,1)
-    suffix = lower(right(spelling,1))
-    work = spelling
-    if suffix \== quote then work = left(work,length(work)-1)
-    body = changestr(quote || quote,substr(work,2,length(work)-2),quote)
-    if suffix == 'x' | suffix == 'b' then do
-      raw = space(changestr('09'x,body,''),0)
-      if suffix == 'b' then do
-        if length(raw) <mod> 8 <> 0 | verify(raw,'01') > 0 then do
-          call fail(tok,'PARSE: #INVALID_ARGUMENTS: invalid binary string delimiter')
-          return ''
-        end
-        raw = b2x(raw)
-      end
-      else if length(raw) <mod> 2 <> 0 | verify(raw,'0123456789abcdefABCDEF') > 0 then do
-        call fail(tok,'PARSE: #INVALID_ARGUMENTS: invalid hexadecimal string delimiter')
-        return ''
-      end
-      do
-        body = x2bin(raw) as .string
-      on signal unicode_error
-        call fail(tok,'PARSE: #INVALID_ARGUMENTS: invalid UTF-8 string delimiter')
-        return ''
-      end
-    end
-    return body
-
-  valid_pos_int: method = .int
-    arg text = .string, expose val = .int
-    val = 0
-    if text == '' | verify(text,'0123456789') > 0 then return 0
-    digits = strip(text,'L','0')
-    if digits == '' then digits = '0'
-    if length(digits) > 19 | (length(digits) = 19 & digits >> '9223372036854775807') then return 0
-    val = digits as .int
-    return 1
-
-  add_item: method = .void
-    arg kind = .int, text = .string, first = .int, last = .int
-    _itemcount = _itemcount+1
-    _pkind[_itemcount] = kind
-    _ptext[_itemcount] = text
-    _pfirst[_itemcount] = first
-    _plast[_itemcount] = last
-    _pflag[_itemcount] = 0
-    _popidx[_itemcount] = 0
-    return
-
-  /* Return 1-based result index of the most recently completed non-drop simple
-   * identifier target matching name before item position, or 0 if external. */
-  completed_capture: method = .int
-    arg position = .int, name = .string
-    i = .int; t_idx = 0; comp_idx = 0; out_idx = 0; res = 0
-    if name == '' | name == '.' then return 0
-    do i = 1 to position-1
-      if _pkind[i] = 1 then t_idx = t_idx+1
-      else if _pkind[i] >= 2 & _pkind[i] <= 10 then comp_idx = t_idx
-    end
-    t_idx = 0
-    do i = 1 to position-1
-      if _pkind[i] = 1 then do
-        t_idx = t_idx+1
-        if _ptext[i] \== '.' then out_idx = out_idx+1
-        if t_idx <= comp_idx & _ptext[i] == name & _pfirst[i] = _plast[i] then res = out_idx
-      end
-    end
-    return res
-
-  compile_slice: method = .void
-    arg expose kinds = .string[], expose texts = .string[], expose raws = .string[], expose glues = .int[], expose pairs = .int[], count = .int
-    ix = .int; tend = .int; depth = .int; with_ix = .int; k = .int; tpl_ix = .int
-    traceseen = 0; prevkind = 0; withseen = 0; i = .int; tk = .string; tt = .string
-    tstart = .int; tend_tok = .int; tname = .string; ntok = .int; movkind = .int
-    closep = .int; dname = .string; lit = .string; numval = .int
-    dynitems = 0; cap = .int; hdr = .int; totalbytes = .int; cursor = .int
-    litbytes = .binary; blen = .int; clen = .int; flags = .int
-
-    if count < 2 then do
-      call fail(1,'PARSE: #MISSING_ARGUMENTS: PARSE requires arguments')
-      return
-    end
-
-    ix = 2
-    do while ix <= count
-      tk = kinds[ix]; tt = texts[ix]
-      if tk == 'id' then do
-        select tt
-          when 'upper' then do; _casemode = 'upper'; ix = ix+1; iterate; end
-          when 'lower' then do; _casemode = 'lower'; ix = ix+1; iterate; end
-          when 'log' then do; _loglevel = 1; ix = ix+1; iterate; end
-          when 'trace' then do; traceseen = 1; ix = ix+1; iterate; end
-          when 'trim' then do; _wanttrim = 1; ix = ix+1; iterate; end
-          when 'into' then do
-            if ix+1 > count then do
-              call fail(ix,'PARSE: #MISSING_ARGUMENTS: PARSE INTO requires a target variable')
-              return
-            end
-            if kinds[ix+1] \== 'id' then do
-              call fail(ix+1,'PARSE: #INVALID_ARGUMENTS: PARSE INTO target must be an identifier')
-              return
-            end
-            _into = texts[ix+1]; _intotok = ix+1
-            ix = ix+2
-            iterate
-          end
-          when 'version' then do; _srckind = 'version'; ix = ix+1; leave; end
-          when 'source' then do; _srckind = 'source'; ix = ix+1; leave; end
-          when 'arg' then do; _srckind = 'arg'; ix = ix+1; leave; end
-          when 'pull' then do
-            _srckind = 'pull'; ix = ix+1
-            if ix <= count & texts[ix] == '(' then do
-              if ix+1 > count | texts[ix+1] \== ')' then do
-                call fail(ix,'PARSE: #INVALID_ARGUMENTS: PARSE PULL requires () or a template')
-                return
-              end
-              ix = ix+2
-            end
-            leave
-          end
-          when 'var' then do; _srckind = 'var'; ix = ix+1; leave; end
-          when 'value' then do; _srckind = 'value'; ix = ix+1; leave; end
-          otherwise leave
-        end
-      end
-      leave
-    end
-    if traceseen then _loglevel = 9
-
-    if ix > count then do
-      call fail(1,'PARSE: #MISSING_ARGUMENTS: PARSE requires arguments')
-      return
-    end
-
-    /* Strip trailing INTO <id> and TRIM modifiers after the template. */
-    tend = count
-    do while tend >= ix+1
-      if _into == '' & tend > ix+1 & kinds[tend] == 'id' & kinds[tend-1] == 'id' & texts[tend-1] == 'into' then do
-        _into = texts[tend]; _intotok = tend
-        tend = tend-2
-        iterate
-      end
-      if _wanttrim = 0 & kinds[tend] == 'id' & texts[tend] == 'trim' then do
-        _wanttrim = 1
-        tend = tend-1
-        iterate
-      end
-      leave
-    end
-
-    if _srckind == 'version' | _srckind == 'source' | _srckind == 'pull' | _srckind == 'arg' then do
-      _srcfirst = 0; _srclast = 0; tpl_ix = ix
-    end
-    else do
-      depth = 0; with_ix = 0
-      do k = ix to tend
-        tt = texts[k]
-        if tt == '(' | tt == '[' then depth = depth+1
-        else if (tt == ')' | tt == ']') & depth > 0 then depth = depth-1
-        else if depth = 0 & kinds[k] == 'id' & tt == 'with' then do
-          with_ix = k; leave
-        end
-      end
-      if with_ix > 0 then do
-        if with_ix = ix then do
-          call fail(with_ix,'PARSE: #MISSING_ARGUMENTS: PARSE requires a source expression before WITH')
-          return
-        end
-        _srcfirst = ix; _srclast = with_ix-1; tpl_ix = with_ix+1
-        withseen = 1
-      end
-      else do
-        /* Without WITH, the first complete atom/postfix expression is the source. */
-        k = ix
-        if texts[k] == '(' & pairs[k] > k then k = pairs[k]+1
-        else k = k+1
-        do while k <= tend
-          if texts[k] == '[' & pairs[k] > k then k = pairs[k]+1
-          else if texts[k] == '(' & glues[k] & pairs[k] > k then k = pairs[k]+1
-          else if left(texts[k],1) == '.' & glues[k] & texts[k] \== '.' then k = k+1
-          else leave
-        end
-        if k > tend then do
-          call fail(ix,'PARSE: #MISSING_ARGUMENTS: PARSE requires source expression and template')
-          return
-        end
-        if _srckind == 'var' & kinds[ix] \== 'id' then do
-          call fail(ix,'PARSE: #INVALID_ARGUMENTS: PARSE VAR requires a variable name')
-          return
-        end
-        if _srckind == '' then _srckind = 'value'
-        _srcfirst = ix; _srclast = k-1; tpl_ix = k
-      end
-    end
-
-    if tpl_ix > tend then do
-      call fail(count,'PARSE: #MISSING_ARGUMENTS: PARSE requires template arguments')
-      return
-    end
-
-    i = tpl_ix
-    do while i <= tend
-      tk = kinds[i]; tt = texts[i]
-      if \withseen & tk == 'id' & tt == 'with' then do
-        withseen = 1; i = i+1; iterate
-      end
-      if tt == '(' then do
-        closep = pairs[i]
-        if closep <= i+1 | closep > tend then do
-          call fail(i,'PARSE: #INVALID_ARGUMENTS: invalid dynamic delimiter () in PARSE template')
-          return
-        end
-        dname = ''
-        if closep = i+2 & kinds[i+1] == 'id' then dname = texts[i+1]
-        call add_item(7,dname,i+1,closep-1)
-        prevkind = 7; i = closep+1; iterate
-      end
-      if tk == 'number' then do
-        if \valid_pos_int(tt,numval) then do
-          call fail(i,'PARSE: #INVALID_ARGUMENTS: invalid numeric column position ' || raws[i])
-          return
-        end
-        call add_item(3,tt,i,i)
-        prevkind = 3; i = i+1; iterate
-      end
-      if tt == '+' | tt == '-' | tt == '=' then do
-        if tt == '=' then movkind = 3
-        else if tt == '+' then movkind = 4
-        else movkind = 5
-        if i+1 > tend then do
-          call fail(i,'PARSE: #INVALID_ARGUMENTS: missing operand after ' || tt || ' in PARSE template')
-          return
-        end
-        if kinds[i+1] == 'number' then do
-          if \valid_pos_int(texts[i+1],numval) then do
-            call fail(i+1,'PARSE: #INVALID_ARGUMENTS: invalid numeric movement ' || raws[i+1])
-            return
-          end
-          call add_item(movkind,texts[i+1],i,i+1)
-          prevkind = movkind; i = i+2; iterate
-        end
-        if texts[i+1] == '(' then do
-          closep = pairs[i+1]
-          if closep <= i+2 | closep > tend then do
-            call fail(i+1,'PARSE: #INVALID_ARGUMENTS: invalid dynamic position in PARSE template')
-            return
-          end
-          if tt == '=' then movkind = 8
-          else if tt == '+' then movkind = 9
-          else movkind = 10
-          dname = ''
-          if closep = i+3 & kinds[i+2] == 'id' then dname = texts[i+2]
-          call add_item(movkind,dname,i+2,closep-1)
-          prevkind = movkind; i = closep+1; iterate
-        end
-        call fail(i,'PARSE: #INVALID_ARGUMENTS: invalid operator usage in PARSE template: ' || tt)
-        return
-      end
-      if tk == 'string' then do
-        lit = decode_string(i,raws[i])
-        if _error \== '' then return
-        call add_item(2,lit,i,i)
-        prevkind = 2; i = i+1; iterate
-      end
-      if tk == 'id' then do
-        tstart = i; tend_tok = i; tname = tt
-        ntok = i+1
-        do while ntok <= tend
-          if texts[ntok] == '[' & pairs[ntok] > ntok & pairs[ntok] <= tend then do
-            tend_tok = pairs[ntok]; tname = ''; ntok = tend_tok+1
-          end
-          else if left(texts[ntok],1) == '.' & glues[ntok] & texts[ntok] \== '.' then do
-            tend_tok = ntok; tname = ''; ntok = ntok+1
-          end
-          else leave
-        end
-        if _itemcount = 0 then do; call add_item(3,'1',tstart,tstart); prevkind = 3; end
-        else if prevkind = 1 then do; call add_item(6,'{implicit}',tstart,tstart); prevkind = 6; end
-        call add_item(1,tname,tstart,tend_tok)
-        _rescount = _rescount+1
-        _tfirst[_rescount] = tstart; _tlast[_rescount] = tend_tok; _tname[_rescount] = tname
-        prevkind = 1; i = tend_tok+1; iterate
-      end
-      if tt == '.' then do
-        if _itemcount = 0 then do; call add_item(3,'1',i,i); prevkind = 3; end
-        else if prevkind = 1 then do; call add_item(6,'{implicit}',i,i); prevkind = 6; end
-        call add_item(1,'.',i,i)
-        prevkind = 1; i = i+1; iterate
-      end
-      call fail(i,'PARSE: #INVALID_ARGUMENTS: unsupported token in PARSE template: ' || raws[i])
-      return
-    end
-
-    if _itemcount < 1 | _itemcount > 65535 | _rescount > 65535 then do
-      call fail(1,'PARSE: #INVALID_ARGUMENTS: PARSE template item count out of range')
-      return
-    end
-
-    /* Classify dynamic items into completed capture backreferences vs external values. */
-    do i = 1 to _itemcount
-      if _pkind[i] >= 7 & _pkind[i] <= 10 then do
-        dynitems = dynitems+1
-        cap = completed_capture(i,_ptext[i])
-        if cap > 0 then do
-          _pflag[i] = 1
-          _popidx[i] = cap-1
-        end
-        else do
-          _dyncount = _dyncount+1
-          if _dyncount > 65535 then do
-            call fail(_pfirst[i],'PARSE: #INVALID_ARGUMENTS: PARSE dynamic operand count out of range')
-            return
-          end
-          _pflag[i] = 0
-          _popidx[i] = _dyncount-1
-          _dkind[_dyncount] = _pkind[i]
-          _dfirst[_dyncount] = _pfirst[i]
-          _dlast[_dyncount] = _plast[i]
-        end
-      end
-    end
-
-    /* Assemble little-endian binary descriptor (v1 0x5001 or v2 0x5002). */
-    hdr = 8
-    if dynitems > 0 then hdr = 12
-    totalbytes = hdr
-    do i = 1 to _itemcount
-      select _pkind[i]
-        when 1 then totalbytes = totalbytes+2
-        when 2 then do
-          litbytes = _ptext[i] as .binary
-          totalbytes = totalbytes+10+<blen>(litbytes)
-        end
-        when 3, 4, 5 then totalbytes = totalbytes+10
-        when 6 then totalbytes = totalbytes+2
-        otherwise totalbytes = totalbytes+4
-      end
-    end
-
-    call binresize _bytes,totalbytes
-    <at..u8>(0) _bytes = 80
-    if dynitems = 0 then do
-      <at..u8>(1) _bytes = 1
-      <at..u16>(2) _bytes = 8
-      <at..u16>(4) _bytes = _itemcount
-      <at..u16>(6) _bytes = _rescount
-    end
-    else do
-      <at..u8>(1) _bytes = 2
-      <at..u16>(2) _bytes = 12
-      <at..u16>(4) _bytes = _itemcount
-      <at..u16>(6) _bytes = _rescount
-      <at..u16>(8) _bytes = _dyncount
-      <at..u8>(10) _bytes = 0
-      <at..u8>(11) _bytes = 0
-    end
-
-    cursor = hdr
-    do i = 1 to _itemcount
-      select _pkind[i]
-        when 1 then do
-          flags = 0
-          if _ptext[i] \== '.' then flags = 1
-          <at..u8>(cursor) _bytes = 1
-          <at..u8>(cursor+1) _bytes = flags
-          cursor = cursor+2
-        end
-        when 2 then do
-          litbytes = _ptext[i] as .binary
-          blen = <blen>(litbytes)
-          clen = length(_ptext[i])
-          <at..u8>(cursor) _bytes = 2
-          <at..u8>(cursor+1) _bytes = 0
-          <at..u32>(cursor+2) _bytes = blen
-          <at..u32>(cursor+6) _bytes = clen
-          cursor = cursor+10
-          if blen > 0 then do
-            <at..binary>(cursor) _bytes = litbytes
-            cursor = cursor+blen
-          end
-        end
-        when 3, 4, 5 then do
-          flags = 0
-          if _pkind[i] = 3 & i >= 3 & i < _itemcount then do
-            if _pkind[i-2] = 3 & _pkind[i-1] = 2 & _pkind[i+1] = 1 & _ptext[i-2] == _ptext[i] then flags = 1
-          end
-          ignored = valid_pos_int(_ptext[i],numval)
-          <at..u8>(cursor) _bytes = _pkind[i]
-          <at..u8>(cursor+1) _bytes = flags
-          <at..i64>(cursor+2) _bytes = numval
-          cursor = cursor+10
-        end
-        when 6 then do
-          <at..u8>(cursor) _bytes = 6
-          <at..u8>(cursor+1) _bytes = 0
-          cursor = cursor+2
-        end
-        otherwise do
-          <at..u8>(cursor) _bytes = _pkind[i]
-          <at..u8>(cursor+1) _bytes = _pflag[i]
-          <at..u16>(cursor+2) _bytes = _popidx[i]
-          cursor = cursor+4
-        end
-      end
-    end
-    _hex = upper(bin2x(_bytes))
-    return
+    return _inner.descriptorhex()

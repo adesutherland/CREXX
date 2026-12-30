@@ -45,9 +45,11 @@ min: procedure = .decimal
   numeric digits inherited
   numeric form inherited
   arg first = .decimal, ... = .decimal
+  v = .decimal
+  i = .int
   first = first + 0
   do i = 1 to arg[0]
-    arg[i] = arg[i] + 0
-    if arg[i] < first then first = arg[i]
+    v = arg[i] + 0
+    if v < first then first = v
   end
   return first

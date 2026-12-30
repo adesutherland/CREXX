@@ -84,6 +84,12 @@ test_text_methods: procedure = .int
   errors = errors + check(.rexx("AB4T").verify("1234567890", "M") = 3, "verify")
   errors = errors + check(.rexx("i").sequence("l").toString() = "ijkl", "sequence")
   errors = errors + check(.rexx("a").xrange("f").toString() = "abcdef", "xrange")
+  errors = errors + check(.rexx("z").xrange("z").toString() = "z", "xrange equal endpoints")
+  xfrom = ""; xto = ""; xcp = 254; assembler appendchar xfrom,xcp; xcp = 1; assembler appendchar xto,xcp
+  xwrap = .rexx(xfrom).xrange(xto).toString()
+  errors = errors + check(.rxfnsb..length(xwrap) = 4 & .rxfnsb..c2d(.rxfnsb..substr(xwrap, 1, 1)) = 254 & .rxfnsb..c2d(.rxfnsb..substr(xwrap, 4, 1)) = 1, "xrange wrapped byte domain")
+  xzero = ""; xhigh = ""; xcp = 0; assembler appendchar xzero,xcp; xcp = 255; assembler appendchar xhigh,xcp
+  errors = errors + check(.rxfnsb..length(.rexx(xzero).xrange(xhigh).toString()) = 256, "xrange full byte domain")
   return errors
 
 test_conversions: procedure = .int
@@ -101,6 +107,12 @@ test_conversions: procedure = .int
   errors = errors + check(.rexx("81").x2d(2) = -127, "x2d signed width")
   errors = errors + check(.rexx("0031").x2d(0) = 0, "x2d explicit zero")
   errors = errors + check(.rexx("A").reradix(16, 10).toString() = "10", "reradix")
+  errors = errors + check(.rexx("f81").reradix(16, 10).toString() = "3969", "reradix lowercase")
+  errors = errors + check(.rexx("00001").reradix(2, 16).toString() = "01", "reradix binary width")
+  errors = errors + check(.rexx("0F").reradix(16, 2).toString() = "00001111", "reradix hex width")
+  errors = errors + check(.rexx("000").reradix(10, 7).toString() = "0", "reradix zero normalization")
+  errors = errors + check(.rexx("102012").reradix(3, 7).reradix(7, 3).toString() = "102012", "reradix round trip")
+  errors = errors + check(.rexx("340282366920938463463374607431768211455").reradix(10, 16).toString() = "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", "reradix beyond 64-bit")
   return errors
 
 test_numeric_methods: procedure = .int
@@ -276,8 +288,39 @@ test_signals: procedure = .int
   on signal invalid_arguments
     caught = caught + 1
   end
+  do
+    ignored_rx = .rexx..rexx
+    ignored_rx = .rexx("1").reradix(1, 10)
+  on signal invalid_arguments
+    caught = caught + 1
+  end
+  do
+    ignored_rx = .rexx..rexx
+    ignored_rx = .rexx("").reradix(10, 2)
+  on signal invalid_arguments
+    caught = caught + 1
+  end
+  do
+    ignored_rx = .rexx..rexx
+    ignored_rx = .rexx("2").reradix(2, 10)
+  on signal invalid_arguments
+    caught = caught + 1
+  end
+  do
+    ignored_rx = .rexx..rexx
+    ignored_rx = .rexx("").xrange("A")
+  on signal invalid_arguments
+    caught = caught + 1
+  end
+  xout = ""; xcp2 = 256; assembler appendchar xout,xcp2
+  do
+    ignored_rx = .rexx..rexx
+    ignored_rx = .rexx(xout).xrange("A")
+  on signal invalid_arguments
+    caught = caught + 1
+  end
 
-  errors = errors + check(caught = 20, "all adapter failures are catchable signals")
+  errors = errors + check(caught = 25, "all adapter failures are catchable signals")
   return errors
 
 check: procedure = .int

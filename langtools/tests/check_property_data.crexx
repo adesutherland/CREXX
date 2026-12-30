@@ -161,7 +161,7 @@ checksum: procedure expose root raw work build bin suffix
     call require qa_common..copy_file_excl(raw || path, damaged || path) = 0, path
   end
   file = damaged || '/PropList.txt'
-  changed = binconcat(readbinary(file), ('0a'x || '# deliberate corruption' || '0a'x) as .binary)
+  changed = readbinary(file) || (('0a'x || '# deliberate corruption' || '0a'x) as .binary)
   call require writebinary(file, changed) = binlength(changed), 'Cannot prepare damaged input'
   output = work || '/preserved.crexx'; before = ('last good artifact' || '0a'x) as .binary
   call require writebinary(output, before) = binlength(before), output

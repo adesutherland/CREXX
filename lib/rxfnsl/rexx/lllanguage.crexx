@@ -1087,7 +1087,7 @@ request: class
     if _lexed | _triviasealed | limit < 0 then do
       _status = 3; _error = 'LL_COMMENT_TRIVIA: select a nonnegative region limit before lexing or parsing'; _lexed = 1; return 0
     end
-    _trivialimit = min(limit,_limits.limit('tree.entries'))
+    _trivialimit = <min>(limit,_limits.limit('tree.entries'))
     if limit > 0 & _trivialimit = 0 then do
       _status = 2; _error = _limits.exhausted('tree.entries',1); _lexed = 1; return 0
     end
@@ -1352,8 +1352,8 @@ request: class
     if parser.take_records(_recordresult) = 0 then _recordresult = parser.records()
     _recordready = 1
     if _status = 0 | parser.recordrejected() = 0 then return _status
-    firstwork = max(0,_recordresult.usedwork()); firstbytes = _recordresult.usedbytes(); firstentries = parser.usedentries()
-    if lllimits..advisory() = 0 then firstwork = min(workcap,firstwork)
+    firstwork = <max>(0,_recordresult.usedwork()); firstbytes = _recordresult.usedbytes(); firstentries = parser.usedentries()
+    if lllimits..advisory() = 0 then firstwork = <min>(workcap,firstwork)
     remainingwork = lllimits..remaining(workcap,firstwork); remainingentries = lllimits..remaining(entrycap,firstentries)
     /* The engine's failed local vectors have ended; release remaining owners
      * before starting the existing canonical throwaway failure path. */

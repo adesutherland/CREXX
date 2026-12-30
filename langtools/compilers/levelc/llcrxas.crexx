@@ -2656,7 +2656,7 @@ compilation: class
       end
       when name = 'core.store' then do
         if entryfacts.packettransport(id) > 0 then return
-        slot = store.get(3,id,12); dest = reg(_slots[slot])
+        store_slot = store.get(3,id,12); dest = reg(_slots[store_slot])
         if dest <> input(op) then call emit('copy',dest || ',' || input(op))
       end
       when name = 'core.protect' then do
@@ -2783,10 +2783,10 @@ compilation: class
         call emit('load',reg(_callbase + 4) || ',' || <at..u8>(0) bytes); call invoke(result(op),symbol,4)
       end
       when name = 'setresult' then do
-        poolref = reg(_workbase + 2); call binding(input(op),'pool',poolref)
+        result_pool = reg(_workbase + 2); call binding(input(op),'pool',result_pool)
         symbol = imported('llctarget','llctarget.setresult','.void','reference@' || p || ' ' || a)
-        call argcopy(1,poolref); call argcopy(2,input(op,2)); call invoke('',symbol,2)
-        call emit('null',poolref)
+        call argcopy(1,result_pool); call argcopy(2,input(op,2)); call invoke('',symbol,2)
+        call emit('null',result_pool)
       end
       when name = 'length' then call adapter(op,'lengthvalue',v,v || ' ' || contexttype)
       when name = 'load' then do

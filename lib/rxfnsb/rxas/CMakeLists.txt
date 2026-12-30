@@ -2,20 +2,6 @@ cmake_minimum_required(VERSION 3.24)
 
 set(RXASBINS
         _elapsed.rxbin
-        # copies.rxbin
-        # lastpos.rxbin
-        # left.rxbin
-        # length.rxbin
-        # pos.rxbin
-        # reverse.rxbin
-        # right.rxbin
-        # substr.rxbin
-        # subword.rxbin
-        # word.rxbin
-        # wordindex.rxbin
-        # wordlen.rxbin
-        # wordlength.rxbin
-        # words.rxbin
 )
 
 set(RXXFNSB_RXAS_SELECTORS)

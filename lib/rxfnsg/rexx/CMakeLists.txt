@@ -4,6 +4,10 @@ set(RXFNSG_REXX_MODULES
   integer
   decimal
   packednumeric
+  rxsocket
+  regex
+  fmtmask
+  qextra
   unicode
   httpcodec
   httpcore

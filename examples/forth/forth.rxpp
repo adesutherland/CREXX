@@ -20,6 +20,7 @@
 
 options levelb
 import rxfnsb
+import rxfnsg
 
 namespace forth expose stack sp wordName wordBody failed forth_trace_enabled forth_trace_depth forth_run forth_set_debug forthRule
 

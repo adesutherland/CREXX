@@ -832,7 +832,15 @@ static void check_value_writer_inventory(void) {
               rxop_value_writer(-1, 0) == RXOP_VALUE_WRITER_UNKNOWN &&
               rxop_value_writer(OP_LOAD_REG_INT, 9) == RXOP_VALUE_WRITER_UNKNOWN &&
               rxop_signal_contract(OP_IAND_REG_REG_INT).state == RXOP_SIGNAL_STATE_NONE &&
-              rxop_signal_contract(OP_POSCHAR_REG_REG_REG).state == RXOP_SIGNAL_STATE_UNKNOWN,
+              rxop_signal_contract(OP_RXVERS_REG).state == RXOP_SIGNAL_STATE_UNKNOWN &&
+              rxop_signal_contract(OP_POSCHAR_REG_REG_REG).state == RXOP_SIGNAL_STATE_KNOWN &&
+              rxop_signal_contract(OP_POSCHAR_REG_REG_REG).phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+              rxop_context_read_mask(OP_POSCHAR_REG_REG_REG) == RXOP_CONTEXT_NONE &&
+              rxop_context_write_mask(OP_POSCHAR_REG_REG_REG) == RXOP_CONTEXT_NONE &&
+              rxop_signal_contract(OP_STRLOWER_REG_REG).phase == RXOP_SIGNAL_PHASE_PARTIAL_WRITES &&
+              rxop_signal_contract(OP_STRUPPER_REG_REG).phase == RXOP_SIGNAL_PHASE_PARTIAL_WRITES &&
+              rxop_context_read_mask(OP_STRLOWER_REG_REG) == RXOP_CONTEXT_NONE &&
+              rxop_context_read_mask(OP_STRUPPER_REG_REG) == RXOP_CONTEXT_NONE,
           "hidden, alias-conditional and unreviewed writers retain uncertainty without changing signal contracts", NULL);
 }
 
@@ -983,12 +991,15 @@ static void check_callback_execution_contracts(void) {
         check(rxop_effects(opcode).callback_inventory_complete &&
                   rxop_callback_obligations(opcode) == RXOP_CALLBACK_NONE,
               "byte append helpers have complete no-callback inventories", &op_table[opcode]);
-        check(intrinsic.state == RXOP_SIGNAL_STATE_UNKNOWN &&
+        check(intrinsic.state == RXOP_SIGNAL_STATE_NONE &&
+                  intrinsic.phase == RXOP_SIGNAL_PHASE_NONE &&
+                  rxop_context_read_mask(opcode) == RXOP_CONTEXT_NONE &&
+                  rxop_context_write_mask(opcode) == RXOP_CONTEXT_NONE &&
                   execution.state == intrinsic.state && execution.phase == intrinsic.phase &&
                   execution.source == intrinsic.source &&
                   execution.continuations == intrinsic.continuations &&
                   execution.policy_effect == intrinsic.policy_effect,
-              "byte append callback completeness preserves unknown intrinsic signals", &op_table[opcode]);
+              "byte append callback completeness preserves context-free non-signaling contract", &op_table[opcode]);
     }
     /* These native bodies only grow/bind attribute storage, parse scalars or
      * write checked packed bytes. Allocation/cleanup is not Rexx execution;

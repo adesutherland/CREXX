@@ -4,22 +4,18 @@ set(BIFS
 		_address
 		_rxsystem
 		_jdn
-		_datei
-		_dateo
-		_ftrunc
-		_itrunc
 		_typedformat
 		abbrev
 		abs
 		intabs
-		floatabs
+		array
+		objectarray
 		b2x
 		b2d
 		binary
 		c2x
 		c2d
 		center
-		centre
 		changestr
 		compare
 		copies
@@ -31,12 +27,8 @@ set(BIFS
 		delstr
 		delword
 		fileio
-		filter
 		format
-		intformat
-		floatformat
 		fnv
-#		global
 		getenv
 		insert
 		length
@@ -44,23 +36,11 @@ set(BIFS
 		loadmodule
 		lower
 		max
-		intmax
-		floatmax
 		min
-		intmin
-		floatmin
 		numeric
 		overlay
 		pos
-		qscan
-		qpos
-		qsplit
-		qsplitsafe
-		qextractall
-		qextractpair
-		qstripcomment
-		qremoveall
-		fsayfmt
+		qtext
 		lastpos
 		left
 		right
@@ -69,17 +49,12 @@ set(BIFS
 		signal
 		trace
 		sign
-		intsign
-		floatsign
 		space
 		strip
 		substr
-		substro
-		symbol
 		time
 		translate
 		trunc
-		floattrunc
 		upper
 		value
 		verify
@@ -91,60 +66,18 @@ set(BIFS
 		subword
 		wordlength
 		wordpos
-		qword
-		qwordlength
-		qwords
-		qwordindex
-		qwordpos
-		qsubword
-		regex
 		x2b
 		x2c
 		x2d
 		random
-		reradix
 		sequence
-		find
-		index
-		xrange
 		parsecompile
 		parsestring
 		parse
 		datatype
-		arrayfind
-		splice
-		arrayinsert
-		arraydelete
-		arrayappend
-		arrayprepend
-		objectarrayinsert
-		objectarraydelete
-		objectarrayappend
-		objectarrayprepend
-		objectarraydrop
-		objectarraymove
-		arraypop
-		arrayshift
-		arrayget
-		arrayset
-		arraycontains
-		arrayindexof
-		arrayreverse
-		arrayjoin
-		arraysort
-		arraycopy
-		arraydrop
-		arrayhi
-		arraymove
-		fmtmask
-		compilemask
-		runmask
 		stem
 		rxjson
-		rxsocket
-		wordrep
 		rxqueue
-		afterword
 )
 
 foreach (BIF ${BIFS})

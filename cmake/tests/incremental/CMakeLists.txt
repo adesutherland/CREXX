@@ -56,6 +56,10 @@ add_custom_command(OUTPUT program.rxbin
     DEPENDS "${RXLINK}" caller.rxbin ${images} COMMENT "link program" VERBATIM)
 add_custom_target(product ALL DEPENDS program.rxbin)
 if(NOT BASELINE)
+    # Model a separate compiler selected by a stable dispatcher.
+    add_executable(rxc-b IMPORTED)
+    set_property(TARGET rxc-b PROPERTY IMPORTED_LOCATION "${REAL_RXC}")
+    crexx_define_tool_stamp(rxc-b)
     crexx_define_tool_stamp(rxc)
 endif()
 

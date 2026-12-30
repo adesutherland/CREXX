@@ -12,10 +12,14 @@
 typedef struct RxcVal {
     int valid;          /* 0 on error / absent, 1 when valid */
     int is_place;       /* 1 = storage location, 0 = immutable evaluated value */
+    int is_prop;        /* 1 = .get/.set property place on prop_owner */
+    int prop_has_key;   /* 1 = key in key/prop_key_type, 0 = default property `s.` */
     const char *type;   /* canonical type e.g. ".int", ".string", ".ns..cls", ".void" */
     const char *reg;    /* "rN" or "aN" when direct register cell, else "" */
-    const char *base;   /* "gN" or container "rN"/"aN" when indirect/global, else "" */
-    const char *key;    /* "1" or "rIdx" when indexed attribute/array element, else "" */
+    const char *base;   /* "gN" or container "rN"/"aN" when indirect/global/prop, else "" */
+    const char *key;    /* "1" or "rIdx" when indexed attribute/array/prop key, else "" */
+    const char *prop_owner;    /* receiver class/interface type when is_prop */
+    const char *prop_key_type; /* evaluated key value type when is_prop && prop_has_key */
     const RxcAttr *attr;/* non-NULL for explicit register view / flag attributes */
     int place_id;       /* >0 index into local_origins/uppers when local array variable */
 } RxcVal;
@@ -36,9 +40,11 @@ typedef struct RxcLocalVar {
 } RxcLocalVar;
 
 typedef struct RxcLoopFrame {
+    const char *label_name;
     const char *control_name;
     const char *control_reg;
     const char *control_base;
+    int is_repetitive;
     int loop_scope;
     int repeat_lbl;
     int after_lbl;
@@ -83,11 +89,15 @@ typedef struct RxcBody {
     RxcMap closed_map;      /* name -> 1-based decl_tok of expired local/taken binding */
     RxcMap formal_ord;      /* name -> 1-based ABI a<ord> */
     RxcMap formal_pres;     /* "ord" -> pre-captured boolean "rN" for optional expose */
-    RxcMap named_const;     /* name -> number literal text or "#" */
+    RxcMap named_const;     /* name -> 1-based const_vals index, or -1 */
+    const char **const_vals;/* 1-based folded constant literal strings */
+    size_t nconst_vals, cap_const_vals;
     RxcMap *bin_const_names;/* shared across unit: "tok_idx" -> "llbbin<tok>" */
     RxcMap *sigtrap_procs;  /* shared across unit: proc symbol -> 1-based proc id */
     const char *assign_lhs;
     size_t assign_lhs_tok;
+    int in_do_header;
+    int in_address;
 
     RxcLocalVar *locals;
     size_t nlocals, cap_locals;
@@ -103,6 +113,8 @@ typedef struct RxcBody {
     /* Lexical dereference links (unlinked on scope/loop/signal/return unwind) */
     const char *derefs[520];
     size_t nderefs;
+    const char *all_derefs[2048];
+    size_t nall_derefs;
 
     /* Active DO ... ON SIGNAL stack */
     const char *sig_masks[2048];
@@ -136,6 +148,8 @@ static RxcVal val_invalid(void) {
     v.reg = "";
     v.base = "";
     v.key = "";
+    v.prop_owner = "";
+    v.prop_key_type = "";
     return v;
 }
 
@@ -501,11 +515,42 @@ static void emit_cleanup(RxcBody *b, size_t deref_base, size_t sig_base) {
     }
 }
 
+static size_t resolve_proc_at(RxcBody *b, const char *name, const char *owner, size_t at_tok) {
+    size_t p = rxc_unit_resolve(b->u, name, owner);
+    if (p == 0 && b->u->error && b->u->error_offset == 0 &&
+        at_tok >= 1u && at_tok <= b->u->ntokens) {
+        b->u->error_offset = b->u->tokens[at_tok].first;
+    }
+    return p;
+}
+
+static void record_named_const_val(RxcBody *b, const char *name, const char *val_text) {
+    int idx;
+    if (!val_text) {
+        rxc_map_put(&b->named_const, name, -1);
+        return;
+    }
+    if (b->nconst_vals + 2u > b->cap_const_vals) {
+        size_t ncap = b->cap_const_vals ? b->cap_const_vals * 2u : 16u;
+        const char **nv = (const char **)realloc((void *)b->const_vals, ncap * sizeof(const char *));
+        if (!nv) RX_PANIC_OOM("record_named_const_val", ncap, "const_vals");
+        b->const_vals = nv;
+        b->cap_const_vals = ncap;
+    }
+    idx = (int)(++b->nconst_vals);
+    b->const_vals[idx] = rxc_arena_strdup(&b->u->arena, val_text);
+    rxc_map_put(&b->named_const, name, idx);
+}
+
 /* Obtain a live register cell addressing storage Place `x` (borrowing via link/attrlink if needed) */
 static const char *address_slot(RxcBody *b, RxcVal x) {
     const char *s;
     if (!x.valid || !x.is_place) {
         body_fail(b, "TYPE: a variable is required for an exposed argument", 0);
+        return "r0";
+    }
+    if (x.is_prop) {
+        body_fail(b, "TYPE: object property cannot be aliased", 0);
         return "r0";
     }
     if (x.attr && x.attr->view_kind == RXC_VIEW_FLAGS) {
@@ -539,12 +584,79 @@ static const char *place_or_val_operand(RxcBody *b, RxcVal x) {
     return address_slot(b, x);
 }
 
+static RxcVal convert_val(RxcBody *b, RxcVal x, const char *target_t, int is_explicit);
+
 /* Materialize any Place or R-value into an immutable fresh value register */
 static RxcVal read_value(RxcBody *b, RxcVal x) {
     const char *dst;
     const char *comp;
     if (!x.valid || b->u->error) return val_invalid();
     if (!x.is_place) return x;
+
+    if (x.is_prop) {
+        size_t pget, pk;
+        const RxcProc *pr;
+        const RxcParam *fp1;
+        RxcVal kv;
+        if (!x.prop_has_key) {
+            body_fail(b, "TYPE: default property assignment cannot be read", 0);
+            return val_invalid();
+        }
+        pget = resolve_proc_at(b, "get", x.prop_owner, b->pos > 1u ? b->pos - 1u : 1u);
+        if (b->u->error) return val_invalid();
+        if (pget == 0 || b->u->procs[pget].argc < 1u) {
+            body_fail(b, rxc_arena_printf(&b->u->arena, "CALL: unknown routine %s.get", x.prop_owner), 0);
+            return val_invalid();
+        }
+        pr = &b->u->procs[pget];
+        fp1 = &b->u->params[pr->param_base + 1u];
+        kv = convert_val(b, val_rvalue(x.prop_key_type, x.key), fp1->type, 0);
+        if (b->u->error || !kv.valid) return val_invalid();
+        for (pk = 2u; pk <= pr->argc; pk++) {
+            const RxcParam *fpk = &b->u->params[pr->param_base + pk];
+            if (!fpk->is_optional) {
+                body_fail(b, rxc_arena_printf(&b->u->arena, "CALL: missing argument %s for get", fpk->name), 0);
+                return val_invalid();
+            }
+        }
+        if (pr->argc == 1u && !pr->is_vararg && !pr->is_abstract) {
+            const char *ktmp;
+            dst = alloc_reg(b);
+            ktmp = alloc_reg(b);
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,256", x.base));
+            emit_inst(b, transport_op(fp1->type), rxc_arena_printf(&b->u->arena, "%s,%s", ktmp, kv.reg));
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,%d", ktmp, fp1->is_exposed ? 256 : 768));
+            emit_inst(b, "call2", rxc_arena_printf(&b->u->arena, "%s,%s(),%s,%s", dst, pr->symbol, x.base, ktmp));
+        } else {
+            size_t total_k = pr->argc + 1u, k;
+            int wbase = b->next_reg;
+            const char *base_reg = rxc_arena_printf(&b->u->arena, "r%d", wbase);
+            b->next_reg += (int)(total_k + 1u);
+            dst = alloc_reg(b);
+            emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%u", base_reg, (unsigned)total_k));
+            emit_inst(b, "link", rxc_arena_printf(&b->u->arena, "r%d,%s", wbase + 1, x.base));
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,256", wbase + 1));
+            emit_inst(b, transport_op(fp1->type), rxc_arena_printf(&b->u->arena, "r%d,%s", wbase + 2, kv.reg));
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,%d", wbase + 2, fp1->is_exposed ? 256 : 768));
+            for (k = 3u; k <= total_k; k++) {
+                emit_inst(b, "null", rxc_arena_printf(&b->u->arena, "r%d", wbase + (int)k));
+                emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,512", wbase + (int)k));
+            }
+            if (pr->is_abstract) {
+                const char *desc = rxc_arena_printf(&b->u->arena, "rxsig1|get|%s|%s", pr->wire_result, pr->wire_args);
+                const char *treg = alloc_reg(b);
+                emit_inst(b, "resolvemethod",
+                          rxc_arena_printf(&b->u->arena, "%s,%s,%s",
+                                           treg, x.base, rxc_quote_arena(&b->u->arena, desc)));
+                emit_inst(b, "dcall", rxc_arena_printf(&b->u->arena, "%s,%s,%s", dst, treg, base_reg));
+            } else {
+                emit_inst(b, "call", rxc_arena_printf(&b->u->arena, "%s,%s(),%s", dst, pr->symbol, base_reg));
+            }
+            emit_inst(b, "unlink", rxc_arena_printf(&b->u->arena, "r%d", wbase + 1));
+        }
+        if (strcmp(pr->result, ".void") == 0) return val_void();
+        return val_rvalue(pr->result, dst);
+    }
 
     dst = alloc_reg(b);
     if (x.attr && x.attr->view_kind == RXC_VIEW_FLAGS) {
@@ -659,6 +771,85 @@ static void assign_place(RxcBody *b, RxcVal dest, RxcVal src) {
     if (b->u->error) return;
     if (!dest.valid || !dest.is_place) {
         body_fail(b, "TYPE: expected assignable storage", 0);
+        return;
+    }
+    if (dest.is_prop) {
+        size_t pset, pk;
+        const RxcProc *pr;
+        const RxcParam *fp1, *fp2;
+        RxcVal val_v, kv = val_invalid();
+        const char *ret_reg;
+        pset = resolve_proc_at(b, "set", dest.prop_owner, b->pos > 1u ? b->pos - 1u : 1u);
+        if (b->u->error) return;
+        if (pset == 0 || b->u->procs[pset].argc < 2u) {
+            body_fail(b, rxc_arena_printf(&b->u->arena, "CALL: unknown routine %s.set", dest.prop_owner), 0);
+            return;
+        }
+        pr = &b->u->procs[pset];
+        fp1 = &b->u->params[pr->param_base + 1u];
+        fp2 = &b->u->params[pr->param_base + 2u];
+        val_v = convert_val(b, src, fp2->type, 0);
+        if (b->u->error || !val_v.valid) return;
+        if (!dest.prop_has_key) {
+            if (!fp1->is_optional) {
+                body_fail(b, "CALL: missing required key argument for set", 0);
+                return;
+            }
+        } else {
+            kv = convert_val(b, val_rvalue(dest.prop_key_type, dest.key), fp1->type, 0);
+            if (b->u->error || !kv.valid) return;
+        }
+        for (pk = 3u; pk <= pr->argc; pk++) {
+            const RxcParam *fpk = &b->u->params[pr->param_base + pk];
+            if (!fpk->is_optional) {
+                body_fail(b, rxc_arena_printf(&b->u->arena, "CALL: missing argument %s for set", fpk->name), 0);
+                return;
+            }
+        }
+        if (dest.prop_has_key && pr->argc == 2u && !pr->is_vararg && !pr->is_abstract) {
+            const char *ktmp = alloc_reg(b);
+            const char *vtmp = alloc_reg(b);
+            ret_reg = alloc_reg(b);
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,256", dest.base));
+            emit_inst(b, transport_op(fp1->type), rxc_arena_printf(&b->u->arena, "%s,%s", ktmp, kv.reg));
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,%d", ktmp, fp1->is_exposed ? 256 : 768));
+            emit_inst(b, transport_op(fp2->type), rxc_arena_printf(&b->u->arena, "%s,%s", vtmp, val_v.reg));
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,%d", vtmp, fp2->is_exposed ? 256 : 768));
+            emit_inst(b, "call3", rxc_arena_printf(&b->u->arena, "%s,%s(),%s,%s,%s", ret_reg, pr->symbol, dest.base, ktmp, vtmp));
+        } else {
+            size_t total_k = pr->argc + 1u, k;
+            int wbase = b->next_reg;
+            const char *base_reg = rxc_arena_printf(&b->u->arena, "r%d", wbase);
+            b->next_reg += (int)(total_k + 1u);
+            ret_reg = alloc_reg(b);
+            emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%u", base_reg, (unsigned)total_k));
+            emit_inst(b, "link", rxc_arena_printf(&b->u->arena, "r%d,%s", wbase + 1, dest.base));
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,256", wbase + 1));
+            if (!dest.prop_has_key) {
+                emit_inst(b, "null", rxc_arena_printf(&b->u->arena, "r%d", wbase + 2));
+                emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,512", wbase + 2));
+            } else {
+                emit_inst(b, transport_op(fp1->type), rxc_arena_printf(&b->u->arena, "r%d,%s", wbase + 2, kv.reg));
+                emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,%d", wbase + 2, fp1->is_exposed ? 256 : 768));
+            }
+            emit_inst(b, transport_op(fp2->type), rxc_arena_printf(&b->u->arena, "r%d,%s", wbase + 3, val_v.reg));
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,%d", wbase + 3, fp2->is_exposed ? 256 : 768));
+            for (k = 4u; k <= total_k; k++) {
+                emit_inst(b, "null", rxc_arena_printf(&b->u->arena, "r%d", wbase + (int)k));
+                emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,512", wbase + (int)k));
+            }
+            if (pr->is_abstract) {
+                const char *desc = rxc_arena_printf(&b->u->arena, "rxsig1|set|%s|%s", pr->wire_result, pr->wire_args);
+                const char *treg = alloc_reg(b);
+                emit_inst(b, "resolvemethod",
+                          rxc_arena_printf(&b->u->arena, "%s,%s,%s",
+                                           treg, dest.base, rxc_quote_arena(&b->u->arena, desc)));
+                emit_inst(b, "dcall", rxc_arena_printf(&b->u->arena, "%s,%s,%s", ret_reg, treg, base_reg));
+            } else {
+                emit_inst(b, "call", rxc_arena_printf(&b->u->arena, "%s,%s(),%s", ret_reg, pr->symbol, base_reg));
+            }
+            emit_inst(b, "unlink", rxc_arena_printf(&b->u->arena, "r%d", wbase + 1));
+        }
         return;
     }
     if (dest.attr && dest.attr->view_kind == RXC_VIEW_FLAGS && !dest.attr->flag_writable) {
@@ -785,13 +976,30 @@ static RxcVal eval_number_lit(RxcBody *b, const char *text, const char *wanted) 
     }
 
     if (len > 0 && text[len - 1u] == 'd') {
+        if (b->u->float_mode == 2) {
+            text = rxc_arena_strndup(&b->u->arena, text, len - 1u);
+            len--;
+            if (text[0] == '.') {
+                emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,0%s", dst, text));
+            } else if (text[0] == '-' && text[1] == '.') {
+                emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,-0%s", dst, text + 1));
+            } else if (strchr(text, '.') == NULL && strchr(text, 'e') == NULL) {
+                emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%s.0", dst, text));
+            } else if (len > 0 && text[len - 1u] == '.') {
+                emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%s0", dst, text));
+            } else {
+                emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%s", dst, text));
+            }
+            return val_rvalue(".float", dst);
+        }
         emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%s", dst, text));
         return val_rvalue(".decimal", dst);
     }
 
     if (strchr(text, '.') != NULL || strchr(text, 'e') != NULL) {
-        if (b->u->floats_decimal || (wanted && strcmp(wanted, ".decimal") == 0) ||
-            (strcmp(cur_tok(b, 0), "as") == 0 && strcmp(cur_tok(b, 1), ".decimal") == 0)) {
+        if (b->u->float_mode != 2 &&
+            (b->u->floats_decimal || (wanted && strcmp(wanted, ".decimal") == 0) ||
+             (strcmp(cur_tok(b, 0), "as") == 0 && strcmp(cur_tok(b, 1), ".decimal") == 0))) {
             emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%sd", dst, text));
             return val_rvalue(".decimal", dst);
         }
@@ -895,9 +1103,12 @@ static RxcVal lower_string_lit(RxcBody *b, const char *spelling, const char *wan
             }
         } else {
             if ((compact.len % 2u) != 0) {
-                rxc_buf_free(&unesc); rxc_buf_free(&compact); rxc_buf_free(&hex_upper);
-                body_fail(b, "TYPE: expected whole hexadecimal bytes", b->pos - 1u);
-                return val_invalid();
+                if (immediate) {
+                    rxc_buf_free(&unesc); rxc_buf_free(&compact); rxc_buf_free(&hex_upper);
+                    body_fail(b, "TYPE: expected whole hexadecimal bytes", b->pos - 1u);
+                    return val_invalid();
+                }
+                rxc_buf_append_ch(&hex_upper, '0');
             }
             for (i = 0; i < compact.len; i++) {
                 unsigned char c = (unsigned char)compact.data[i];
@@ -968,6 +1179,265 @@ static RxcVal eval_string_lit(RxcBody *b, const char *spelling, const char *want
     return lower_string_lit(b, spelling, wanted, shared_tok, NULL);
 }
 
+static const char *format_i64_arena(RxcArena *a, int64_t v) {
+    if (v == INT64_MIN) return rxc_arena_strdup(a, "-9223372036854775808");
+    return rxc_arena_printf(a, "%lld", (long long)v);
+}
+
+static int64_t parse_int64_const_lit(const char *text, int *ok) {
+    const char *t = text;
+    int neg = 0;
+    *ok = 0;
+    if (!t || !*t) return 0;
+    if (*t == '-') { neg = 1; t++; }
+    else if (*t == '+') { t++; }
+    if (strncmp(t, "0x", 2u) == 0 || strncmp(t, "0X", 2u) == 0) {
+        const char *hex = t + 2;
+        size_t hlen = strlen(hex), i;
+        uint64_t uval = 0;
+        if (hlen == 0 || hlen > 16u) return 0;
+        for (i = 0; i < hlen; i++) {
+            int hv = hex_val((unsigned char)hex[i]);
+            if (hv < 0) return 0;
+            uval = (uval << 4) | (uint64_t)hv;
+        }
+        if (hlen < 16u && uval > (uint64_t)INT64_MAX && !(neg && uval == (uint64_t)INT64_MAX + 1ULL)) {
+            return 0;
+        }
+        if (neg) {
+            if (hlen == 16u && (int64_t)uval == INT64_MIN) return 0;
+            *ok = 1;
+            return (uval == (uint64_t)INT64_MAX + 1ULL) ? INT64_MIN : -(int64_t)uval;
+        }
+        *ok = 1;
+        return (int64_t)uval;
+    }
+    {
+        size_t len = strlen(t), i, dlen;
+        const char *digits;
+        const char *bound = neg ? "9223372036854775808" : "9223372036854775807";
+        uint64_t acc = 0;
+        if (len == 0 || t[len - 1u] == 'd' || strchr(t, '.') != NULL || strchr(t, 'e') != NULL) {
+            return 0;
+        }
+        for (i = 0; i < len; i++) {
+            if (!rxc_is_digit((unsigned char)t[i])) return 0;
+        }
+        digits = t;
+        while (*digits == '0' && digits[1] != '\0') digits++;
+        dlen = strlen(digits);
+        if (dlen > 19u || (dlen == 19u && strcmp(digits, bound) > 0)) return 0;
+        for (i = 0; i < dlen; i++) {
+            acc = acc * 10ULL + (uint64_t)(digits[i] - '0');
+        }
+        *ok = 1;
+        if (neg) {
+            if (acc == 0ULL) return 0;
+            if (acc == (uint64_t)INT64_MAX + 1ULL) return INT64_MIN;
+            return -(int64_t)acc;
+        }
+        return (int64_t)acc;
+    }
+}
+
+static int int_const_prec(const char *op) {
+    if (strcmp(op, "<or>") == 0 || strcmp(op, "<set>") == 0) return 1;
+    if (strcmp(op, "<xor>") == 0) return 2;
+    if (strcmp(op, "<and>") == 0 || strcmp(op, "<clear>") == 0) return 3;
+    if (strcmp(op, "<shl>") == 0 || strcmp(op, "<shr>") == 0 || strcmp(op, "<ushr>") == 0) return 4;
+    if (strcmp(op, "+") == 0 || strcmp(op, "-") == 0) return 5;
+    if (strcmp(op, "*") == 0 || strcmp(op, "%") == 0 || strcmp(op, "//") == 0 ||
+        strcmp(op, "<idiv>") == 0 || strcmp(op, "<mod>") == 0 || strcmp(op, "<rem>") == 0) return 6;
+    return 0;
+}
+
+static int64_t eval_int_const(RxcBody *b, size_t first, size_t last, int *ok, int depth);
+static int64_t eval_int_const_bin(RxcBody *b, size_t *cur, size_t last, int min_prec, int *ok, int depth);
+
+static int64_t eval_int_const_atom(RxcBody *b, size_t *cur, size_t last, int *ok, int depth) {
+    RxcUnit *u = b->u;
+    const char *tok;
+    RxcTokKind k;
+    int64_t v;
+
+    if (*cur >= last) { *ok = 0; return 0; }
+    tok = u->tokens[*cur].text;
+    k = u->tokens[*cur].kind;
+
+    if (strcmp(tok, "+") == 0) {
+        (*cur)++;
+        return eval_int_const_atom(b, cur, last, ok, depth);
+    }
+    if (strcmp(tok, "-") == 0) {
+        (*cur)++;
+        if (*cur < last && u->tokens[*cur].kind == RXC_TK_NUMBER &&
+            strcmp(u->tokens[*cur].text, "9223372036854775808") == 0) {
+            (*cur)++;
+            *ok = 1;
+            return INT64_MIN;
+        }
+        v = eval_int_const_atom(b, cur, last, ok, depth);
+        if (!*ok || v == INT64_MIN) { *ok = 0; return 0; }
+        return -v;
+    }
+    if (strcmp(tok, "<not>") == 0) {
+        (*cur)++;
+        v = eval_int_const_atom(b, cur, last, ok, depth);
+        if (!*ok) return 0;
+        return (int64_t)(~(uint64_t)v);
+    }
+    if (strcmp(tok, "<min>") == 0 || strcmp(tok, "<max>") == 0 ||
+        strcmp(tok, "<abs>") == 0 || strcmp(tok, "<sign>") == 0) {
+        const char *iop = tok;
+        size_t openp = *cur + 1u;
+        size_t closep, icur;
+        int64_t acc = 0;
+        size_t argc = 0;
+        if (openp >= last || strcmp(u->tokens[openp].text, "(") != 0) { *ok = 0; return 0; }
+        closep = u->tokens[openp].paired;
+        if (closep <= openp + 1u || closep >= last) { *ok = 0; return 0; }
+        icur = openp + 1u;
+        while (icur < closep) {
+            int64_t av = eval_int_const_bin(b, &icur, closep, 1, ok, depth);
+            if (!*ok) return 0;
+            if (argc == 0u) acc = av;
+            else if (strcmp(iop, "<min>") == 0) { if (av < acc) acc = av; }
+            else if (strcmp(iop, "<max>") == 0) { if (av > acc) acc = av; }
+            argc++;
+            if (icur < closep) {
+                if (strcmp(u->tokens[icur].text, ",") != 0 || icur + 1u >= closep) { *ok = 0; return 0; }
+                icur++;
+            }
+        }
+        if (argc == 0u || ((strcmp(iop, "<abs>") == 0 || strcmp(iop, "<sign>") == 0) && argc != 1u)) {
+            *ok = 0;
+            return 0;
+        }
+        if (strcmp(iop, "<abs>") == 0) {
+            if (acc == INT64_MIN) { *ok = 0; return 0; }
+            if (acc < 0) acc = -acc;
+        } else if (strcmp(iop, "<sign>") == 0) {
+            acc = (acc > 0) ? 1 : ((acc < 0) ? -1 : 0);
+        }
+        *cur = closep + 1u;
+        return acc;
+    }
+    if (strcmp(tok, "(") == 0) {
+        size_t closep = u->tokens[*cur].paired;
+        size_t icur;
+        if (closep <= *cur || closep >= last) { *ok = 0; return 0; }
+        icur = *cur + 1u;
+        v = eval_int_const_bin(b, &icur, closep, 1, ok, depth);
+        if (!*ok || icur != closep) { *ok = 0; return 0; }
+        *cur = closep + 1u;
+        return v;
+    }
+    if (k == RXC_TK_NUMBER) {
+        (*cur)++;
+        return parse_int64_const_lit(tok, ok);
+    }
+    if (k == RXC_TK_ID) {
+        int ncid = rxc_map_get(&b->named_const, tok);
+        int slit;
+        (*cur)++;
+        if (ncid > 0 && (size_t)ncid <= b->nconst_vals) {
+            return parse_int64_const_lit(b->const_vals[ncid], ok);
+        }
+        slit = rxc_unit_shared_constant(u, tok);
+        if (slit > 0) {
+            return eval_int_const(b, (size_t)slit, u->tokens[(size_t)slit].end_clause, ok, depth + 1);
+        }
+    }
+    *ok = 0;
+    return 0;
+}
+
+static int64_t eval_int_const_bin(RxcBody *b, size_t *cur, size_t last, int min_prec, int *ok, int depth) {
+    RxcUnit *u = b->u;
+    int64_t lhs = eval_int_const_atom(b, cur, last, ok, depth);
+    if (!*ok) return 0;
+
+    while (*cur < last) {
+        const char *op = u->tokens[*cur].text;
+        int prec = int_const_prec(op);
+        int64_t rhs;
+        if (prec < min_prec) break;
+        (*cur)++;
+        rhs = eval_int_const_bin(b, cur, last, prec + 1, ok, depth);
+        if (!*ok) return 0;
+
+        if (strcmp(op, "<or>") == 0 || strcmp(op, "<set>") == 0) {
+            lhs = (int64_t)((uint64_t)lhs | (uint64_t)rhs);
+        } else if (strcmp(op, "<xor>") == 0) {
+            lhs = (int64_t)((uint64_t)lhs ^ (uint64_t)rhs);
+        } else if (strcmp(op, "<and>") == 0) {
+            lhs = (int64_t)((uint64_t)lhs & (uint64_t)rhs);
+        } else if (strcmp(op, "<clear>") == 0) {
+            lhs = (int64_t)((uint64_t)lhs & ~(uint64_t)rhs);
+        } else if (strcmp(op, "<shl>") == 0) {
+            if (rhs < 0 || rhs > 63) { *ok = 0; return 0; }
+            lhs = (int64_t)((uint64_t)lhs << (unsigned)rhs);
+        } else if (strcmp(op, "<shr>") == 0) {
+            if (rhs < 0 || rhs > 63) { *ok = 0; return 0; }
+            if (lhs >= 0 || rhs == 0) {
+                lhs = (int64_t)((uint64_t)lhs >> (unsigned)rhs);
+            } else {
+                lhs = (int64_t)(((uint64_t)lhs >> (unsigned)rhs) | (~(uint64_t)0 << (64u - (unsigned)rhs)));
+            }
+        } else if (strcmp(op, "<ushr>") == 0) {
+            if (rhs < 0 || rhs > 63) { *ok = 0; return 0; }
+            lhs = (int64_t)(((uint64_t)lhs) >> (unsigned)rhs);
+        } else if (strcmp(op, "+") == 0) {
+            uint64_t ur = (uint64_t)lhs + (uint64_t)rhs;
+            int64_t r = (int64_t)ur;
+            if (((lhs ^ r) & (rhs ^ r)) < 0) { *ok = 0; return 0; }
+            lhs = r;
+        } else if (strcmp(op, "-") == 0) {
+            uint64_t ur = (uint64_t)lhs - (uint64_t)rhs;
+            int64_t r = (int64_t)ur;
+            if (((lhs ^ rhs) & (lhs ^ r)) < 0) { *ok = 0; return 0; }
+            lhs = r;
+        } else if (strcmp(op, "*") == 0) {
+            if (lhs == 0 || rhs == 0) {
+                lhs = 0;
+            } else if ((lhs == -1 && rhs == INT64_MIN) || (rhs == -1 && lhs == INT64_MIN)) {
+                *ok = 0; return 0;
+            } else {
+                uint64_t mag_a = (lhs < 0) ? (0ULL - (uint64_t)lhs) : (uint64_t)lhs;
+                uint64_t mag_b = (rhs < 0) ? (0ULL - (uint64_t)rhs) : (uint64_t)rhs;
+                int neg = (lhs < 0) != (rhs < 0);
+                uint64_t max_mag = neg ? ((uint64_t)INT64_MAX + 1ULL) : (uint64_t)INT64_MAX;
+                uint64_t prod;
+                if (mag_a > max_mag / mag_b) { *ok = 0; return 0; }
+                prod = mag_a * mag_b;
+                lhs = neg ? (prod == (uint64_t)INT64_MAX + 1ULL ? INT64_MIN : -(int64_t)prod) : (int64_t)prod;
+            }
+        } else if (strcmp(op, "<idiv>") == 0 || (strcmp(op, "%") == 0 && u->numeric_classic)) {
+            if (rhs == 0 || (lhs == INT64_MIN && rhs == -1)) { *ok = 0; return 0; }
+            lhs = lhs / rhs;
+        } else if (strcmp(op, "%") == 0 || strcmp(op, "//") == 0 ||
+                   strcmp(op, "<mod>") == 0 || strcmp(op, "<rem>") == 0) {
+            if (rhs == 0) { *ok = 0; return 0; }
+            if (lhs == INT64_MIN && rhs == -1) lhs = 0;
+            else lhs = lhs % rhs;
+        } else {
+            *ok = 0;
+            return 0;
+        }
+    }
+    return lhs;
+}
+
+static int64_t eval_int_const(RxcBody *b, size_t first, size_t last, int *ok, int depth) {
+    size_t cur = first;
+    int64_t v;
+    *ok = 0;
+    if (depth > 16 || first >= last) return 0;
+    v = eval_int_const_bin(b, &cur, last, 1, ok, depth);
+    if (!*ok || cur != last) { *ok = 0; return 0; }
+    return v;
+}
+
 static RxcVal eval_shared_const(RxcBody *b, size_t first_tok, int declaring) {
     RxcUnit *u = b->u;
     char *key = rxc_arena_printf(&u->arena, "%u", (unsigned)first_tok);
@@ -987,6 +1457,13 @@ static RxcVal eval_shared_const(RxcBody *b, size_t first_tok, int declaring) {
     last = u->tokens[first_tok].end_clause;
     if (u->tokens[first_tok].kind == RXC_TK_NUMBER && first_tok + 1u == last) {
         return eval_number_lit(b, u->tokens[first_tok].text, "");
+    }
+    {
+        int cok = 0;
+        int64_t cval = eval_int_const(b, first_tok, last, &cok, 0);
+        if (cok) {
+            return eval_number_lit(b, format_i64_arena(&u->arena, cval), "");
+        }
     }
     if (last > first_tok + 2u && strcmp(u->tokens[last - 2u].text, "as") == 0) {
         wanted = u->tokens[last - 1u].text;
@@ -1041,6 +1518,207 @@ static RxcVal eval_shared_const(RxcBody *b, size_t first_tok, int declaring) {
     return v;
 }
 
+static int has_prop_boot(RxcUnit *u, const char *t) {
+    size_t tlen;
+    if (!t || !*t) return 0;
+    tlen = strlen(t);
+    if ((tlen >= 2u && strcmp(t + tlen - 2u, "[]") == 0) ||
+        is_simple_type(t) || strcmp(t, ".object") == 0 ||
+        strcmp(t, ".void") == 0 || strncmp(t, "reference ", 10u) == 0) {
+        return 0;
+    }
+    return rxc_unit_lookup_proc(u, "get", t) != 0 || rxc_unit_lookup_proc(u, "set", t) != 0;
+}
+
+static RxcVal make_prop_place(RxcBody *b, RxcVal receiver, RxcVal key_val, int has_key) {
+    const char *t = receiver.type;
+    int pget = rxc_unit_lookup_proc(b->u, "get", t);
+    int pset = rxc_unit_lookup_proc(b->u, "set", t);
+    const char *val_type = ".string";
+    const char *rslot;
+    RxcVal kv = val_invalid();
+    RxcVal p;
+
+    if (pget < 0) {
+        (void)resolve_proc_at(b, "get", t, b->pos > 1u ? b->pos - 1u : 1u);
+        return val_invalid();
+    }
+    if (pset < 0) {
+        (void)resolve_proc_at(b, "set", t, b->pos > 1u ? b->pos - 1u : 1u);
+        return val_invalid();
+    }
+    if (has_key && pget > 0) {
+        val_type = b->u->procs[pget].result;
+    } else if (pset > 0 && b->u->procs[pset].argc >= 2u) {
+        val_type = b->u->params[b->u->procs[pset].param_base + 2u].type;
+    } else {
+        body_fail(b, "TYPE: expected method invocation", b->pos > 1u ? b->pos - 1u : 1u);
+        return val_invalid();
+    }
+
+    if (!receiver.is_place || receiver.is_prop) {
+        RxcVal rv = read_value(b, receiver);
+        if (b->u->error || !rv.valid) return val_invalid();
+        rslot = alloc_reg(b);
+        emit_inst(b, transport_op(t), rxc_arena_printf(&b->u->arena, "%s,%s", rslot, rv.reg));
+    } else {
+        rslot = address_slot(b, receiver);
+        if (b->u->error) return val_invalid();
+    }
+
+    if (has_key) {
+        kv = read_value(b, key_val);
+        if (b->u->error || !kv.valid) return val_invalid();
+    }
+
+    p = val_invalid();
+    p.valid = 1;
+    p.is_place = 1;
+    p.is_prop = 1;
+    p.prop_has_key = has_key;
+    p.type = val_type;
+    p.base = rslot;
+    p.prop_owner = t;
+    p.key = has_key ? kv.reg : "";
+    p.prop_key_type = has_key ? kv.type : "";
+    return p;
+}
+
+static void append_prop_segment(RxcBody *b, size_t *seg_count, int *has_const,
+                                RxcBuf *const_buf, RxcVal *key_val,
+                                int seg_is_const, const char *seg_str, RxcVal seg_val) {
+    (*seg_count)++;
+    if (*seg_count == 1u) {
+        if (seg_is_const) {
+            *has_const = 1;
+            rxc_buf_clear(const_buf);
+            rxc_buf_append_str(const_buf, seg_str);
+        } else {
+            *key_val = seg_val;
+        }
+        return;
+    }
+    if (*has_const && seg_is_const) {
+        rxc_buf_append_ch(const_buf, '.');
+        rxc_buf_append_str(const_buf, seg_str);
+        return;
+    }
+    if (*has_const) {
+        const char *lreg = alloc_reg(b);
+        RxcBuf q;
+        rxc_buf_init(&q);
+        rxc_append_rxas_quoted(&q, (const unsigned char *)(const_buf->data ? const_buf->data : ""), const_buf->len);
+        emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%s", lreg, q.data));
+        rxc_buf_free(&q);
+        *key_val = val_rvalue(".string", lreg);
+        *has_const = 0;
+    }
+    if (seg_is_const) {
+        const char *lreg = alloc_reg(b);
+        const char *dst = alloc_reg(b);
+        char *dot_seg = rxc_arena_printf(&b->u->arena, ".%s", seg_str);
+        emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%s", lreg, rxc_quote_arena(&b->u->arena, dot_seg)));
+        emit_inst(b, "concat", rxc_arena_printf(&b->u->arena, "%s,%s,%s", dst, key_val->reg, lreg));
+        *key_val = val_rvalue(".string", dst);
+    } else {
+        const char *dreg = alloc_reg(b);
+        const char *t1 = alloc_reg(b);
+        const char *dst = alloc_reg(b);
+        emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,\".\"", dreg));
+        emit_inst(b, "concat", rxc_arena_printf(&b->u->arena, "%s,%s,%s", t1, key_val->reg, dreg));
+        emit_inst(b, "concat", rxc_arena_printf(&b->u->arena, "%s,%s,%s", dst, t1, seg_val.reg));
+        *key_val = val_rvalue(".string", dst);
+    }
+}
+
+static RxcVal eval_dotted_prop(RxcBody *b, RxcVal receiver, size_t first_tok) {
+    RxcUnit *u = b->u;
+    const char *raw0 = u->tokens[first_tok].raw;
+    int has_const = 0;
+    RxcBuf const_buf;
+    RxcVal key_val = val_invalid();
+    size_t seg_count = 0;
+    size_t cur = first_tok;
+
+    if (strcmp(raw0, ".") == 0) {
+        if (!(b->pos < b->stop && cur_tok(b, 0)[0] == '.' &&
+              u->tokens[b->pos].first == u->tokens[b->pos - 1u].last)) {
+            return make_prop_place(b, receiver, val_invalid(), 0);
+        }
+    }
+
+    rxc_buf_init(&const_buf);
+    for (;;) {
+        const char *raw = u->tokens[cur].raw;
+        const char *low = u->tokens[cur].text;
+        RxcTokKind k = u->tokens[cur].kind;
+
+        if (strcmp(raw, ".") == 0) {
+            append_prop_segment(b, &seg_count, &has_const, &const_buf, &key_val, 1, "", val_invalid());
+        } else if (k == RXC_TK_NUMBER) {
+            append_prop_segment(b, &seg_count, &has_const, &const_buf, &key_val, 1, raw + 1, val_invalid());
+        } else {
+            const char *rcur = raw + 1;
+            const char *lcur = low + 1;
+            for (;;) {
+                const char *rdot = strchr(rcur, '.');
+                const char *ldot = strchr(lcur, '.');
+                size_t rlen = rdot ? (size_t)(rdot - rcur) : strlen(rcur);
+                size_t llen = ldot ? (size_t)(ldot - lcur) : strlen(lcur);
+                char *segraw = rxc_arena_strndup(&u->arena, rcur, rlen);
+                char *seglow = rxc_arena_strndup(&u->arena, lcur, llen);
+                if (llen == 0) {
+                    append_prop_segment(b, &seg_count, &has_const, &const_buf, &key_val, 1, "", val_invalid());
+                } else {
+                    RxcVal vp = lookup_var(b, seglow);
+                    if (vp.valid) {
+                        RxcVal sv = convert_val(b, vp, ".string", 0);
+                        if (u->error) { rxc_buf_free(&const_buf); return val_invalid(); }
+                        append_prop_segment(b, &seg_count, &has_const, &const_buf, &key_val, 0, "", sv);
+                    } else {
+                        int lit = rxc_unit_shared_constant(u, seglow);
+                        if (lit > 0) {
+                            RxcVal sv = convert_val(b, eval_shared_const(b, (size_t)lit, 0), ".string", 0);
+                            if (u->error) { rxc_buf_free(&const_buf); return val_invalid(); }
+                            append_prop_segment(b, &seg_count, &has_const, &const_buf, &key_val, 0, "", sv);
+                        } else {
+                            if (rxc_map_get(&b->taken_map, seglow) == 0) {
+                                maybe_warn_disjoint_boot(b, seglow, cur);
+                            }
+                            mark_taken_var(b, seglow, cur);
+                            append_prop_segment(b, &seg_count, &has_const, &const_buf, &key_val, 1, segraw, val_invalid());
+                        }
+                    }
+                }
+                if (!rdot || !ldot) break;
+                rcur = rdot + 1;
+                lcur = ldot + 1;
+            }
+        }
+        if (u->error) {
+            rxc_buf_free(&const_buf);
+            return val_invalid();
+        }
+        if (b->pos >= b->stop) break;
+        if (cur_tok(b, 0)[0] != '.' || u->tokens[b->pos].first != u->tokens[b->pos - 1u].last) break;
+        if (cur_kind(b, 0) == RXC_TK_TYPE && strcmp(cur_tok(b, 1), "(") == 0) break;
+        cur = b->pos;
+        b->pos++;
+    }
+
+    if (has_const) {
+        const char *lreg = alloc_reg(b);
+        RxcBuf q;
+        rxc_buf_init(&q);
+        rxc_append_rxas_quoted(&q, (const unsigned char *)(const_buf.data ? const_buf.data : ""), const_buf.len);
+        emit_inst(b, "load", rxc_arena_printf(&u->arena, "%s,%s", lreg, q.data));
+        rxc_buf_free(&q);
+        key_val = val_rvalue(".string", lreg);
+    }
+    rxc_buf_free(&const_buf);
+    return make_prop_place(b, receiver, key_val, 1);
+}
+
 static RxcVal eval_indexed(RxcBody *b, RxcVal base, RxcVal index, int literal_zero) {
     size_t tlen = strlen(base.type);
     long long low = 1, high = 0;
@@ -1048,6 +1726,9 @@ static RxcVal eval_indexed(RxcBody *b, RxcVal base, RxcVal index, int literal_ze
     RxcVal ix;
 
     if (tlen < 2u || strcmp(base.type + tlen - 2u, "[]") != 0) {
+        if (has_prop_boot(b->u, base.type)) {
+            return make_prop_place(b, base, read_value(b, index), 1);
+        }
         body_fail(b, "TYPE: indexing requires an array", 0);
         return val_invalid();
     }
@@ -1086,44 +1767,192 @@ static RxcVal eval_indexed(RxcBody *b, RxcVal base, RxcVal index, int literal_ze
     }
 }
 
-static int peek_call_arity(const RxcBody *b, int parens) {
-    size_t p = b->pos;
-    int depth = 0;
-    int commas = 0;
-    int any_tok = 0;
-    if (parens) {
-        if (p >= b->stop || strcmp(b->u->tokens[p].text, "(") != 0) return -1;
-        p++;
-        if (p < b->stop && strcmp(b->u->tokens[p].text, ")") == 0) return 0;
-        while (p < b->stop) {
-            const char *t = b->u->tokens[p].text;
-            if (strcmp(t, "(") == 0 || strcmp(t, "[") == 0) depth++;
-            else if (strcmp(t, ")") == 0 || strcmp(t, "]") == 0) {
-                if (depth == 0) return commas + 1;
-                depth--;
-            } else if (depth == 0 && strcmp(t, ",") == 0) {
-                commas++;
-            }
-            p++;
-        }
-        return -1;
+static RxcVal eval_span_expr(RxcBody *b, size_t first_tok, size_t stop_tok, const char *wanted) {
+    size_t saved_pos = b->pos;
+    size_t saved_stop = b->stop;
+    int saved_do = b->in_do_header;
+    RxcVal v;
+    b->pos = first_tok;
+    b->stop = stop_tok;
+    b->in_do_header = 0;
+    v = eval_expr(b, 1, wanted);
+    if (!b->u->error && b->pos != stop_tok) {
+        body_fail(b, rxc_arena_printf(&b->u->arena, "SYNTAX: unexpected token %s in expression", cur_tok(b, 0)), b->pos);
+        v = val_invalid();
     }
-    while (p < b->stop) {
-        const char *t = b->u->tokens[p].text;
-        if (depth == 0 && (t[0] == '\0' || strcmp(t, ";") == 0 || strcmp(t, "else") == 0)) break;
-        if (strcmp(t, "(") == 0 || strcmp(t, "[") == 0) depth++;
-        else if ((strcmp(t, ")") == 0 || strcmp(t, "]") == 0) && depth > 0) depth--;
-        else if (depth == 0 && strcmp(t, ",") == 0) commas++;
-        any_tok = 1;
-        p++;
-    }
-    return any_tok ? (commas + 1) : 0;
+    b->pos = saved_pos;
+    b->stop = saved_stop;
+    b->in_do_header = saved_do;
+    return v;
 }
 
-static RxcVal emit_invoke(RxcBody *b, const char *name, const char *owner_in,
-                          RxcVal receiver, int has_recv, int parens) {
+static int is_numeric_intrinsic_type(const char *t) {
+    return strcmp(t, ".int") == 0 || strcmp(t, ".boolean") == 0 ||
+           strcmp(t, ".float") == 0 || strcmp(t, ".decimal") == 0 ||
+           strcmp(t, ".string") == 0;
+}
+
+static RxcVal emit_numeric_angle_intrinsic(RxcBody *b, const char *op, size_t at) {
+    RxcUnit *u = b->u;
+    int saved_do = b->in_do_header;
+    int is_minmax = (strcmp(op, "<min>") == 0 || strcmp(op, "<max>") == 0);
+    int is_max = (strcmp(op, "<max>") == 0);
+    size_t cap = 8u, n = 0, k;
+    RxcVal *args;
+    const char *t = ".int";
+    const char *pre = "i";
+    const char *copy_op = "icopy";
+
+    if (!expect_tok(b, "(")) return val_invalid();
+    if (strcmp(cur_tok(b, 0), ")") == 0) {
+        body_fail(b, rxc_arena_printf(&u->arena, "SYNTAX: %s requires at least one argument", op), at);
+        return val_invalid();
+    }
+    args = (RxcVal *)rxc_arena_alloc(&u->arena, cap * sizeof(RxcVal));
+    b->in_do_header = 0;
+    for (;;) {
+        RxcVal av;
+        if (strcmp(cur_tok(b, 0), ",") == 0 || strcmp(cur_tok(b, 0), ")") == 0 || at_boundary(b)) {
+            b->in_do_header = saved_do;
+            body_fail(b, rxc_arena_printf(&u->arena, "SYNTAX: missing argument for %s", op), at);
+            return val_invalid();
+        }
+        av = eval_expr(b, 1, "");
+        if (u->error || !av.valid) {
+            b->in_do_header = saved_do;
+            return val_invalid();
+        }
+        if (!is_numeric_intrinsic_type(av.type)) {
+            b->in_do_header = saved_do;
+            body_fail(b, rxc_arena_printf(&u->arena, "TYPE: %s requires numeric operands", op), at);
+            return val_invalid();
+        }
+        if (strcmp(av.type, ".decimal") == 0) {
+            t = ".decimal";
+        } else if (strcmp(t, ".decimal") != 0 &&
+                   (strcmp(av.type, ".float") == 0 || strcmp(av.type, ".string") == 0)) {
+            t = ".float";
+        }
+        if (n >= cap) {
+            size_t ncap = cap * 2u;
+            RxcVal *na = (RxcVal *)rxc_arena_alloc(&u->arena, ncap * sizeof(RxcVal));
+            memcpy(na, args, n * sizeof(RxcVal));
+            args = na;
+            cap = ncap;
+        }
+        args[n++] = av;
+        if (!take_tok(b, ",")) break;
+        if (!is_minmax) {
+            b->in_do_header = saved_do;
+            body_fail(b, rxc_arena_printf(&u->arena, "SYNTAX: too many arguments for %s", op), at);
+            return val_invalid();
+        }
+    }
+    b->in_do_header = saved_do;
+    if (!expect_tok(b, ")")) return val_invalid();
+
+    if (strcmp(t, ".decimal") == 0) { pre = "d"; copy_op = "dcopy"; }
+    else if (strcmp(t, ".float") == 0) { pre = "f"; copy_op = "fcopy"; }
+
+    for (k = 0; k < n; k++) {
+        args[k] = convert_val(b, args[k], t, 0);
+        if (u->error || !args[k].valid) return val_invalid();
+    }
+
+    if (is_minmax) {
+        const char *rOut = alloc_reg(b);
+        const char *rCond = (n > 1u || strcmp(t, ".float") == 0) ? alloc_reg(b) : NULL;
+        if (strcmp(t, ".float") == 0) {
+            for (k = 0; k < n; k++) {
+                int ok_lbl = alloc_lbl(b);
+                emit_inst(b, "fne", rxc_arena_printf(&u->arena, "%s,%s,%s", rCond, args[k].reg, args[k].reg));
+                emit_inst(b, "brf", rxc_arena_printf(&u->arena, "lbl%d,%s", ok_lbl, rCond));
+                emit_inst(b, "signal", rxc_arena_printf(&u->arena, "\"INVALID_ARGUMENTS\",\"%s does not accept NaN\"", op));
+                emit_mark(b, ok_lbl);
+            }
+        }
+        emit_inst(b, copy_op, rxc_arena_printf(&u->arena, "%s,%s", rOut, args[0].reg));
+        for (k = 1u; k < n; k++) {
+            int skip_lbl = alloc_lbl(b);
+            emit_inst(b, rxc_arena_printf(&u->arena, "%s%s", pre, is_max ? "gt" : "lt"),
+                      rxc_arena_printf(&u->arena, "%s,%s,%s", rCond, args[k].reg, rOut));
+            emit_inst(b, "brf", rxc_arena_printf(&u->arena, "lbl%d,%s", skip_lbl, rCond));
+            emit_inst(b, copy_op, rxc_arena_printf(&u->arena, "%s,%s", rOut, args[k].reg));
+            emit_mark(b, skip_lbl);
+        }
+        return val_rvalue(t, rOut);
+    }
+
+    if (strcmp(op, "<sign>") == 0) {
+        const char *rOut = alloc_reg(b);
+        const char *rCond = alloc_reg(b);
+        int done_lbl = alloc_lbl(b);
+        RxcVal zlit = (strcmp(t, ".decimal") == 0) ? eval_number_lit(b, "0d", ".decimal")
+                    : (strcmp(t, ".float") == 0) ? eval_number_lit(b, "0.0", ".float")
+                    : eval_number_lit(b, "0", ".int");
+        if (strcmp(t, ".float") == 0) {
+            int ok_lbl = alloc_lbl(b);
+            emit_inst(b, "fne", rxc_arena_printf(&u->arena, "%s,%s,%s", rCond, args[0].reg, args[0].reg));
+            emit_inst(b, "brf", rxc_arena_printf(&u->arena, "lbl%d,%s", ok_lbl, rCond));
+            emit_inst(b, "signal", "\"INVALID_ARGUMENTS\",\"<sign> does not accept NaN\"");
+            emit_mark(b, ok_lbl);
+        }
+        emit_inst(b, "load", rxc_arena_printf(&u->arena, "%s,0", rOut));
+        emit_inst(b, rxc_arena_printf(&u->arena, "%seq", pre),
+                  rxc_arena_printf(&u->arena, "%s,%s,%s", rCond, args[0].reg, zlit.reg));
+        emit_inst(b, "brt", rxc_arena_printf(&u->arena, "lbl%d,%s", done_lbl, rCond));
+        emit_inst(b, rxc_arena_printf(&u->arena, "%slt", pre),
+                  rxc_arena_printf(&u->arena, "%s,%s,%s", rCond, args[0].reg, zlit.reg));
+        emit_inst(b, "load", rxc_arena_printf(&u->arena, "%s,1", rOut));
+        emit_inst(b, "brf", rxc_arena_printf(&u->arena, "lbl%d,%s", done_lbl, rCond));
+        emit_inst(b, "load", rxc_arena_printf(&u->arena, "%s,-1", rOut));
+        emit_mark(b, done_lbl);
+        return val_rvalue(".int", rOut);
+    }
+
+    {
+        const char *rOut = alloc_reg(b);
+        const char *rCond = alloc_reg(b);
+        int pos_lbl = alloc_lbl(b);
+        int done_lbl = alloc_lbl(b);
+        if (strcmp(t, ".int") == 0) {
+            const char *rMin = alloc_reg(b);
+            int ok_lbl = alloc_lbl(b);
+            emit_inst(b, "load", rxc_arena_printf(&u->arena, "%s,-9223372036854775807", rMin));
+            emit_inst(b, "isub", rxc_arena_printf(&u->arena, "%s,%s,1", rMin, rMin));
+            emit_inst(b, "ieq", rxc_arena_printf(&u->arena, "%s,%s,%s", rCond, args[0].reg, rMin));
+            emit_inst(b, "brf", rxc_arena_printf(&u->arena, "lbl%d,%s", ok_lbl, rCond));
+            emit_inst(b, "signal", "\"OVERFLOW_UNDERFLOW\",\"<abs> cannot represent abs(INT64_MIN)\"");
+            emit_mark(b, ok_lbl);
+            emit_inst(b, "ilt", rxc_arena_printf(&u->arena, "%s,%s,0", rCond, args[0].reg));
+            emit_inst(b, "brf", rxc_arena_printf(&u->arena, "lbl%d,%s", pos_lbl, rCond));
+            emit_inst(b, "isub", rxc_arena_printf(&u->arena, "%s,0,%s", rOut, args[0].reg));
+            emit_jump(b, done_lbl);
+            emit_mark(b, pos_lbl);
+            emit_inst(b, "icopy", rxc_arena_printf(&u->arena, "%s,%s", rOut, args[0].reg));
+            emit_mark(b, done_lbl);
+        } else {
+            RxcVal zlit = (strcmp(t, ".decimal") == 0) ? eval_number_lit(b, "0d", ".decimal")
+                                                       : eval_number_lit(b, "0.0", ".float");
+            emit_inst(b, rxc_arena_printf(&u->arena, "%slte", pre),
+                      rxc_arena_printf(&u->arena, "%s,%s,%s", rCond, args[0].reg, zlit.reg));
+            emit_inst(b, "brf", rxc_arena_printf(&u->arena, "lbl%d,%s", pos_lbl, rCond));
+            emit_inst(b, rxc_arena_printf(&u->arena, "%ssub", pre),
+                      rxc_arena_printf(&u->arena, "%s,%s,%s", rOut, zlit.reg, args[0].reg));
+            emit_jump(b, done_lbl);
+            emit_mark(b, pos_lbl);
+            emit_inst(b, copy_op, rxc_arena_printf(&u->arena, "%s,%s", rOut, args[0].reg));
+            emit_mark(b, done_lbl);
+        }
+        return val_rvalue(t, rOut);
+    }
+}
+
+static RxcVal emit_invoke_ex(RxcBody *b, const char *name, const char *owner_in,
+                             RxcVal receiver, int has_recv, int parens, int discard_result) {
     RxcUnit *u = b->u;
     size_t before = b->nborrows;
+    size_t call_tok = b->pos > 1u ? b->pos - 1u : 1u;
     const char *owner = owner_in ? owner_in : "";
     size_t id = 0;
     const RxcProc *pr;
@@ -1135,29 +1964,35 @@ static RxcVal emit_invoke(RxcBody *b, const char *name, const char *owner_in,
     const char **arg_types;
     size_t i = 0, total_k, nfixed, k;
     int variadic, more, has_hole = 0, use_window;
-    int call_arity = peek_call_arity(b, parens);
+    int saved_do = b->in_do_header;
     const char *ret_reg;
+    (void)discard_result;
 
     if (owner[0] == '\0' && b->owner[0] != '\0') {
-        id = rxc_unit_resolve_arity(u, name, b->owner, call_arity);
+        id = resolve_proc_at(b, name, b->owner, call_tok);
         if (id > 0) {
             owner = b->owner;
             receiver = b->receiver;
             has_recv = 1;
+        } else if (u->error) {
+            return val_invalid();
         }
     }
-    if (id == 0) id = rxc_unit_resolve_arity(u, name, owner, call_arity);
+    if (id == 0) id = resolve_proc_at(b, name, owner, call_tok);
     if (u->error) return val_invalid();
     if (id == 0) {
-        body_fail(b, rxc_arena_printf(&u->arena, "CALL: unknown routine %s%s", owner, name), 0);
+        body_fail(b, rxc_arena_printf(&u->arena, "CALL: unknown routine %s%s", owner, name), call_tok);
         return val_invalid();
     }
     pr = &u->procs[id];
     if (pr->role == RXC_ROLE_INIT) {
-        body_fail(b, "CALL: initialiser cannot be called", 0);
+        body_fail(b, "CALL: initialiser cannot be called", call_tok);
         return val_invalid();
     }
-    if (parens && !expect_tok(b, "(")) return val_invalid();
+    if (parens) {
+        if (!expect_tok(b, "(")) return val_invalid();
+        b->in_do_header = 0;
+    }
 
     nfixed = pr->argc;
     variadic = pr->is_vararg;
@@ -1173,9 +2008,11 @@ static RxcVal emit_invoke(RxcBody *b, const char *name, const char *owner_in,
     if (has_recv) {
         const char *rslot;
         shift = 1u;
-        if (!receiver.is_place) {
+        if (!receiver.is_place || receiver.is_prop) {
+            RxcVal rv = read_value(b, receiver);
+            if (u->error || !rv.valid) goto fail_free;
             rslot = alloc_reg(b);
-            emit_inst(b, transport_op(owner), rxc_arena_printf(&u->arena, "%s,%s", rslot, receiver.reg));
+            emit_inst(b, transport_op(owner), rxc_arena_printf(&u->arena, "%s,%s", rslot, rv.reg));
         } else {
             rslot = address_slot(b, receiver);
         }
@@ -1270,6 +2107,7 @@ static RxcVal emit_invoke(RxcBody *b, const char *name, const char *owner_in,
         has_hole = 1;
     }
 
+    b->in_do_header = saved_do;
     if (parens && !expect_tok(b, ")")) goto fail_free;
     if (u->error) goto fail_free;
 
@@ -1367,6 +2205,7 @@ static RxcVal emit_invoke(RxcBody *b, const char *name, const char *owner_in,
     return val_rvalue(pr->result, ret_reg);
 
 fail_free:
+    b->in_do_header = saved_do;
     free((void *)arg_regs);
     free(arg_is_expose);
     free(arg_is_omitted);
@@ -1374,37 +2213,65 @@ fail_free:
     return val_invalid();
 }
 
+static RxcVal emit_invoke(RxcBody *b, const char *name, const char *owner_in,
+                          RxcVal receiver, int has_recv, int parens) {
+    return emit_invoke_ex(b, name, owner_in, receiver, has_recv, parens, 0);
+}
+
 static RxcVal eval_postfix(RxcBody *b, RxcVal x) {
     while (!b->u->error && b->pos < b->stop && x.valid) {
         if (take_tok(b, "[")) {
+            int saved_do = b->in_do_header;
             int zero = (strcmp(cur_tok(b, 0), "0") == 0 && strcmp(cur_tok(b, 1), "]") == 0);
-            RxcVal idx = eval_expr(b, 1, ".int");
+            RxcVal idx;
+            b->in_do_header = 0;
+            idx = eval_expr(b, 1, ".int");
+            b->in_do_header = saved_do;
+            if (take_tok(b, ",")) {
+                body_fail(b, "PROFILE: multi-dimensional arrays are outside Level B", 0);
+                return val_invalid();
+            }
             if (!expect_tok(b, "]")) return val_invalid();
             x = eval_indexed(b, x, idx, zero);
         } else if (cur_tok(b, 0)[0] == '.' &&
                    b->u->tokens[b->pos].first == b->u->tokens[b->pos - 1u].last) {
+            size_t tokat = b->pos;
             const char *sub = cur_tok(b, 0) + 1;
             RxcTokKind kind = cur_kind(b, 0);
+            size_t tlen = strlen(x.type);
             b->pos++;
-            if (kind == RXC_TK_NUMBER) {
-                RxcVal nval = eval_number_lit(b, sub, ".int");
-                x = eval_indexed(b, x, nval, strcmp(sub, "0") == 0);
-            } else if (strcmp(cur_tok(b, 0), "(") == 0) {
-                x = emit_invoke(b, sub, x.type, x, 1, 1);
-            } else {
-                size_t tlen = strlen(x.type);
-                if (tlen >= 2u && strcmp(x.type + tlen - 2u, "[]") == 0) {
-                    RxcVal sv = lookup_var(b, sub);
+            if (tlen >= 2u && strcmp(x.type + tlen - 2u, "[]") == 0) {
+                if (kind == RXC_TK_NUMBER) {
+                    RxcVal nval = eval_number_lit(b, sub, ".int");
+                    x = eval_indexed(b, x, nval, strcmp(sub, "0") == 0);
+                } else if (strcmp(cur_tok(b, 0), "(") == 0) {
+                    if (strcmp(sub, "append") == 0 || strcmp(sub, "insert") == 0 ||
+                        strcmp(sub, "remove") == 0 || strcmp(sub, "clear") == 0) {
+                        body_fail(b, "PROFILE: mutating array methods are outside Level B", tokat);
+                        return val_invalid();
+                    }
+                    x = emit_invoke(b, sub, x.type, x, 1, 1);
+                } else {
+                    RxcVal sv;
+                    if (sub[0] == '\0') {
+                        body_fail(b, "NAME: missing array subscript", tokat);
+                        return val_invalid();
+                    }
+                    sv = lookup_var(b, sub);
                     if (!sv.valid) {
                         body_fail(b, rxc_arena_printf(&b->u->arena, "NAME: unknown array subscript %s", sub),
-                                  b->pos - 1u);
+                                  tokat);
                         return val_invalid();
                     }
                     x = eval_indexed(b, x, sv, 0);
-                } else {
-                    body_fail(b, "TYPE: expected method invocation", b->pos - 1u);
-                    return val_invalid();
                 }
+            } else if (kind != RXC_TK_NUMBER && sub[0] != '\0' && strcmp(cur_tok(b, 0), "(") == 0) {
+                x = emit_invoke(b, sub, x.type, x, 1, 1);
+            } else if (has_prop_boot(b->u, x.type)) {
+                x = eval_dotted_prop(b, x, tokat);
+            } else {
+                body_fail(b, "TYPE: expected method invocation", tokat);
+                return val_invalid();
             }
         } else {
             break;
@@ -1428,12 +2295,21 @@ static RxcVal eval_typename(RxcBody *b, const char *raw_t) {
     }
     if (strcmp(cur_tok(b, 0), "(") == 0) {
         if (is_simple_type(t) || strcmp(t, ".object") == 0) {
+            int saved_do = b->in_do_header;
             RxcVal inner;
             b->pos++;
             if (take_tok(b, ")")) return emit_initial_value(b, t);
+            b->in_do_header = 0;
             inner = eval_expr(b, 1, t);
+            b->in_do_header = saved_do;
             if (!expect_tok(b, ")")) return val_invalid();
             return convert_val(b, inner, t, 1);
+        }
+        if (strcmp(mname, "*") == 0 && !rxc_unit_known_type(b->u, t) &&
+            raw_t[0] == '.' && strstr(raw_t + 1, "..") != NULL) {
+            if (rxc_unit_lookup_proc(b->u, raw_t + 1, "") != 0) {
+                return emit_invoke(b, raw_t + 1, "", val_invalid(), 0, 1);
+            }
         }
         return emit_invoke(b, mname, t, val_invalid(), 0, 1);
     }
@@ -1697,7 +2573,7 @@ static int op_priority(const char *op) {
     if (strcmp(op, "<or>") == 0 || strcmp(op, "<set>") == 0) return 5;
     if (strcmp(op, "<xor>") == 0) return 6;
     if (strcmp(op, "<and>") == 0 || strcmp(op, "<has>") == 0 || strcmp(op, "<clear>") == 0) return 7;
-    if (strcmp(op, "<shl>") == 0 || strcmp(op, "<shr>") == 0) return 8;
+    if (strcmp(op, "<shl>") == 0 || strcmp(op, "<shr>") == 0 || strcmp(op, "<ushr>") == 0) return 8;
     if (strcmp(op, "+") == 0 || strcmp(op, "-") == 0) return 9;
     if (strcmp(op, "*") == 0 || strcmp(op, "/") == 0 || strcmp(op, "%") == 0 ||
         strcmp(op, "//") == 0 || strcmp(op, "<idiv>") == 0 ||
@@ -1839,12 +2715,13 @@ static RxcVal emit_combine(RxcBody *b, const char *op, RxcVal a, RxcVal rhs) {
         const char *bits = alloc_reg(b);
         dst = alloc_reg(b);
         emit_inst(b, "iand", rxc_arena_printf(&b->u->arena, "%s,%s,%s", bits, a.reg, rhs.reg));
-        emit_inst(b, "ieq", rxc_arena_printf(&b->u->arena, "%s,%s,%s", dst, bits, rhs.reg));
+        emit_inst(b, "ine", rxc_arena_printf(&b->u->arena, "%s,%s,0", dst, bits));
         return val_rvalue(".boolean", dst);
     } else if (op[0] == '<' && strlen(op) > 2u) {
         code = rxc_arena_strndup(&b->u->arena, op + 1u, strlen(op) - 2u);
         if (strcmp(code, "and") != 0 && strcmp(code, "or") != 0 &&
-            strcmp(code, "xor") != 0 && strcmp(code, "shl") != 0 && strcmp(code, "shr") != 0) {
+            strcmp(code, "xor") != 0 && strcmp(code, "shl") != 0 &&
+            strcmp(code, "shr") != 0 && strcmp(code, "ushr") != 0) {
             body_fail(b, rxc_arena_printf(&b->u->arena, "SYNTAX: unknown operator %s", op), 0);
             return val_invalid();
         }
@@ -1874,10 +2751,16 @@ static RxcVal eval_primary(RxcBody *b, const char *wanted) {
     b->pos++;
 
     if (strcmp(op, "(") == 0) {
+        int saved_do = b->in_do_header;
+        b->in_do_header = 0;
         x = eval_expr(b, 1, wanted);
+        b->in_do_header = saved_do;
         if (!expect_tok(b, ")")) return val_invalid();
     } else if (strcmp(op, "do") == 0) {
+        int saved_do = b->in_do_header;
+        b->in_do_header = 0;
         x = eval_block_expr(b, wanted);
+        b->in_do_header = saved_do;
     } else if (strcmp(op, "arg") == 0 && (strcmp(cur_tok(b, 0), "(") == 0 || strcmp(cur_tok(b, 0), "[") == 0)) {
         x = eval_variadic_arg(b, 0);
     } else if (strcmp(op, "+") == 0 || strcmp(op, "-") == 0 ||
@@ -1941,7 +2824,7 @@ static RxcVal eval_primary(RxcBody *b, const char *wanted) {
             RxcVal v = eval_expr(b, 13, "");
             const char *dst;
             if (b->u->error || !v.valid) return val_invalid();
-            if (!v.is_place) {
+            if (!v.is_place || v.is_prop) {
                 body_fail(b, "TYPE: reference requires storage", at);
                 return val_invalid();
             }
@@ -1966,6 +2849,9 @@ static RxcVal eval_primary(RxcBody *b, const char *wanted) {
         dst = alloc_reg(b);
         emit_inst(b, "refcopy", rxc_arena_printf(&b->u->arena, "%s,%s", dst, v.reg));
         x = val_rvalue(v.type + 10u, dst);
+    } else if (strcmp(op, "<min>") == 0 || strcmp(op, "<max>") == 0 ||
+               strcmp(op, "<abs>") == 0 || strcmp(op, "<sign>") == 0) {
+        x = emit_numeric_angle_intrinsic(b, op, at);
     } else if (strcmp(op, "<blen>") == 0 || strcmp(op, "<refvalid>") == 0 ||
                strcmp(op, "<typeof>") == 0 || strcmp(op, "initialized") == 0 ||
                strcmp(op, "typeof") == 0) {
@@ -2106,7 +2992,10 @@ static int starts_value(const RxcBody *b, const char *op) {
     if (op[0] == '\0' || strcmp(op, "then") == 0 || strcmp(op, "else") == 0 ||
         strcmp(op, "to") == 0 || strcmp(op, "by") == 0 || strcmp(op, "for") == 0 ||
         strcmp(op, "while") == 0 || strcmp(op, "until") == 0 ||
-        strcmp(op, "output") == 0 || strcmp(op, "error") == 0 || strcmp(op, "input") == 0 ||
+        (b->in_do_header && strcmp(op, "label") == 0) ||
+        (b->in_address && (strcmp(op, "output") == 0 || strcmp(op, "error") == 0 ||
+                           strcmp(op, "input") == 0 || strcmp(op, "expose") == 0 ||
+                           strcmp(op, "sandbox") == 0)) ||
         strcmp(op, "end") == 0 || strcmp(op, "otherwise") == 0 || strcmp(op, "when") == 0) {
         return 0;
     }
@@ -2293,8 +3182,9 @@ static void emit_assembly_one(RxcBody *b) {
             b->pos++;
 
             if (strcmp(cur_tok(b, 0), "(") == 0 && strcmp(cur_tok(b, 1), ")") == 0) {
-                size_t pid = rxc_unit_resolve(b->u, op, "");
+                size_t pid = resolve_proc_at(b, op, "", b->pos - 1u);
                 b->pos += 2u;
+                if (b->u->error) { rxc_buf_free(&ops_buf); return; }
                 if (pid == 0) {
                     rxc_buf_free(&ops_buf);
                     body_fail(b, rxc_arena_printf(&b->u->arena, "ASSEMBLER: unknown procedure %s", op), b->pos - 3u);
@@ -2302,22 +3192,30 @@ static void emit_assembly_one(RxcBody *b) {
                 }
                 part = rxc_arena_printf(&b->u->arena, "%s()", b->u->procs[pid].symbol);
                 otype = OP_FUNC;
-            } else if (nc_id > 0) {
-                part = b->u->tokens[nc_id].text;
+            } else if (nc_id > 0 && (size_t)nc_id <= b->nconst_vals) {
+                part = b->const_vals[nc_id];
                 otype = classify_asm_operand(part);
-            } else if (shared_lit > 0 && b->u->tokens[shared_lit].kind == RXC_TK_NUMBER) {
+            } else if (shared_lit > 0 && b->u->tokens[shared_lit].kind == RXC_TK_NUMBER &&
+                       (size_t)shared_lit + 1u == b->u->tokens[shared_lit].end_clause) {
                 part = b->u->tokens[shared_lit].text;
                 otype = classify_asm_operand(part);
             } else if (shared_lit > 0) {
-                (void)eval_shared_const(b, (size_t)shared_lit, 1);
-                if (rxc_map_get(b->bin_const_names,
-                                rxc_arena_printf(&b->u->arena, "%d", shared_lit)) == 0) {
-                    rxc_buf_free(&ops_buf);
-                    body_fail(b, "ASSEMBLER: expected a binary or integer constant", b->pos - 1u);
-                    return;
+                int cok = 0;
+                int64_t cval = eval_int_const(b, (size_t)shared_lit, b->u->tokens[shared_lit].end_clause, &cok, 0);
+                if (cok) {
+                    part = format_i64_arena(&b->u->arena, cval);
+                    otype = classify_asm_operand(part);
+                } else {
+                    (void)eval_shared_const(b, (size_t)shared_lit, 1);
+                    if (rxc_map_get(b->bin_const_names,
+                                    rxc_arena_printf(&b->u->arena, "%d", shared_lit)) == 0) {
+                        rxc_buf_free(&ops_buf);
+                        body_fail(b, "ASSEMBLER: expected a binary or integer constant", b->pos - 1u);
+                        return;
+                    }
+                    part = rxc_arena_printf(&b->u->arena, "llbbin%d", shared_lit);
+                    otype = OP_BINARY;
                 }
-                part = rxc_arena_printf(&b->u->arena, "llbbin%d", shared_lit);
-                otype = OP_BINARY;
             } else {
                 RxcVal x = lookup_var(b, op);
                 if (!x.valid) {
@@ -2565,6 +3463,7 @@ static void emit_assignment(RxcBody *b, const char *name, int is_const_def) {
         }
         emit_inst(b, "reflink", rxc_arena_printf(&u->arena, "%s,%s", dest.reg, place_or_val_operand(b, ref)));
         if (b->nderefs < 518u) b->derefs[b->nderefs++] = dest.reg;
+        if (b->nall_derefs < 2046u) b->all_derefs[b->nall_derefs++] = dest.reg;
         return;
     }
 
@@ -2622,14 +3521,31 @@ static void emit_assignment(RxcBody *b, const char *name, int is_const_def) {
     }
 
     if (is_const_def) {
+        size_t cend;
+        int cok = 0;
+        int64_t cval;
         if (dest.valid) {
             body_fail(b, rxc_arena_printf(&u->arena, "NAME: duplicate constant %s", name), at);
             return;
         }
+        cend = u->tokens[b->pos].end_clause;
+        if (b->stop < cend) cend = b->stop;
+        cval = eval_int_const(b, b->pos, cend, &cok, 0);
+        if (cok) {
+            const char *cstr = format_i64_arena(&u->arena, cval);
+            RxcVal cv;
+            record_named_const_val(b, name, cstr);
+            b->pos = cend;
+            cv = eval_number_lit(b, cstr, ".int");
+            if (u->error || !cv.valid) return;
+            dest = add_local_var_ex(b, name, ".int", NULL, at, 0);
+            assign_place(b, dest, cv);
+            return;
+        }
         if (cur_kind(b, 0) == RXC_TK_NUMBER && strcmp(cur_tok(b, 1), ";") == 0) {
-            rxc_map_put(&b->named_const, name, (int)b->pos);
+            record_named_const_val(b, name, cur_tok(b, 0));
         } else {
-            rxc_map_put(&b->named_const, name, -1);
+            record_named_const_val(b, name, NULL);
         }
     }
 
@@ -2723,6 +3639,21 @@ static void emit_select(RxcBody *b) {
     int found = 0;
 
     if (!at_boundary(b)) {
+        if (cur_kind(b, 0) == RXC_TK_ID && strcmp(cur_tok(b, 0), "case") == 0) {
+            const char *nxt = cur_tok(b, 1);
+            if (nxt[0] != '\0' && strcmp(nxt, ";") != 0 && strcmp(nxt, "else") != 0 &&
+                !lookup_var(b, "case").valid &&
+                rxc_map_get(&b->named_const, "case") == 0 &&
+                rxc_unit_shared_constant(b->u, "case") == 0 &&
+                strcmp(nxt, "[") != 0 &&
+                !(strcmp(nxt, "(") == 0 && b->pos + 1u < b->stop &&
+                  b->u->tokens[b->pos + 1u].first == b->u->tokens[b->pos].last) &&
+                !(nxt[0] == '.' && b->pos + 1u < b->stop &&
+                  b->u->tokens[b->pos + 1u].first == b->u->tokens[b->pos].last)) {
+                body_fail(b, "SYNTAX: cREXX uses SELECT expr (without CASE)", b->pos);
+                return;
+            }
+        }
         target = read_value(b, eval_expr(b, 1, ""));
         has_target = 1;
     }
@@ -2798,19 +3729,38 @@ static void emit_transfer(RxcBody *b, const char *cmd) {
             b->pos++;
         }
         if (lname[0] != '\0') {
-            RxcVal curp;
-            while (n > 0 && strcmp(b->loops[n].control_name, lname) != 0) n--;
+            int matched_label = 0;
+            while (n > 0) {
+                if (b->loops[n].label_name[0] != '\0' &&
+                    strcmp(b->loops[n].label_name, lname) == 0) {
+                    matched_label = 1;
+                    break;
+                }
+                if (b->loops[n].control_name[0] != '\0' &&
+                    strcmp(b->loops[n].control_name, lname) == 0) {
+                    break;
+                }
+                n--;
+            }
             if (n < 1u) {
                 body_fail(b, rxc_arena_printf(&b->u->arena, "LOOP: #INVALID_CONTROL_VARIABLE: no matching loop for %s %s", cmd, lname), name_tok);
                 return;
             }
-            curp = lookup_var(b, lname);
-            if (!curp.valid || !curp.is_place ||
-                strcmp(curp.reg, b->loops[n].control_reg) != 0 ||
-                strcmp(curp.base, b->loops[n].control_base) != 0) {
-                body_fail(b, rxc_arena_printf(&b->u->arena, "LOOP: #INVALID_CONTROL_VARIABLE: invalid control variable %s", lname), name_tok);
+            if (!b->loops[n].is_repetitive && strcmp(cmd, "iterate") == 0) {
+                body_fail(b, rxc_arena_printf(&b->u->arena, "LOOP: cannot ITERATE non-repetitive DO block %s", lname), name_tok);
                 return;
             }
+            if (!matched_label) {
+                RxcVal curp = lookup_var(b, lname);
+                if (!curp.valid || !curp.is_place ||
+                    strcmp(curp.reg, b->loops[n].control_reg) != 0 ||
+                    strcmp(curp.base, b->loops[n].control_base) != 0) {
+                    body_fail(b, rxc_arena_printf(&b->u->arena, "LOOP: #INVALID_CONTROL_VARIABLE: invalid control variable %s", lname), name_tok);
+                    return;
+                }
+            }
+        } else {
+            while (n > 0 && !b->loops[n].is_repetitive) n--;
         }
         if (n < 1u) {
             body_fail(b, rxc_arena_printf(&b->u->arena, "LOOP: no matching loop for %s %s", cmd, lname), name_tok);
@@ -2882,12 +3832,14 @@ static void save_handler(RxcBody *b, size_t arm_tok, const char *sig_name) {
     emit_inst(b, "sigpush", rxc_quote_arena(&b->u->arena, sig_name));
 }
 
-static void emit_do_group(RxcBody *b, size_t start_tok) {
+static void emit_do_group(RxcBody *b, size_t start_tok, const char *label_name) {
     size_t saved_sigs = b->nsignals;
     size_t base_derefs = b->nderefs;
+    size_t all_start = b->nall_derefs;
     size_t arm = b->h_head[start_tok];
-    int done_lbl = (arm > 0) ? alloc_lbl(b) : 0;
+    int done_lbl = (arm > 0 || label_name[0] != '\0') ? alloc_lbl(b) : 0;
     size_t k, active_sigs;
+    size_t lp = 0;
 
     while (arm > 0 && !b->u->error) {
         size_t stop_arm = b->u->tokens[arm].end_clause;
@@ -2938,10 +3890,29 @@ static void emit_do_group(RxcBody *b, size_t start_tok) {
     enter_scope(b);
     {
         int body_scope = b->active_scope;
-        size_t body_derefs;
+        size_t body_derefs, all_end;
+        if (label_name[0] != '\0') {
+            if (b->nloops + 1u >= 255u) {
+                body_fail(b, "LIMIT: loop nesting exceeded", 0);
+                return;
+            }
+            lp = ++b->nloops;
+            b->loops[lp].label_name = label_name;
+            b->loops[lp].control_name = "";
+            b->loops[lp].control_reg = "";
+            b->loops[lp].control_base = "";
+            b->loops[lp].is_repetitive = 0;
+            b->loops[lp].loop_scope = b->scope_parent[body_scope];
+            b->loops[lp].repeat_lbl = 0;
+            b->loops[lp].after_lbl = done_lbl;
+            b->loops[lp].deref_depth = base_derefs;
+            b->loops[lp].sig_depth = saved_sigs;
+        }
         emit_statements(b);
+        if (lp > 0) b->nloops--;
         if (b->u->error) return;
         body_derefs = b->nderefs;
+        all_end = b->nall_derefs;
         if (b->live) {
             emit_cleanup(b, base_derefs, saved_sigs);
             expire_scope(b, body_scope);
@@ -2953,6 +3924,7 @@ static void emit_do_group(RxcBody *b, size_t start_tok) {
         arm = b->h_head[start_tok];
         while (arm > 0 && !b->u->error) {
             size_t end_arm = b->u->tokens[arm].end_clause;
+            size_t m, j;
             if (b->pos != arm) {
                 body_fail(b, "SIGNAL: malformed handler", 0);
                 return;
@@ -2962,6 +3934,17 @@ static void emit_do_group(RxcBody *b, size_t start_tok) {
             b->nsignals = active_sigs;
             emit_cleanup(b, body_derefs, saved_sigs);
             b->nsignals = saved_sigs;
+            for (m = all_end; m > all_start; m--) {
+                const char *cand = b->all_derefs[m - 1u];
+                int keep = 0;
+                for (j = base_derefs; j < body_derefs; j++) {
+                    if (strcmp(b->derefs[j], cand) == 0) { keep = 1; break; }
+                }
+                for (j = m; j < all_end && !keep; j++) {
+                    if (strcmp(b->all_derefs[j], cand) == 0) { keep = 1; break; }
+                }
+                if (!keep) emit_inst(b, "unlink", cand);
+            }
             enter_scope(b);
             if (b->h_var_reg[arm][0] != '\0') {
                 const char *vname = b->u->tokens[end_arm - 1u].text;
@@ -2983,14 +3966,23 @@ static void emit_do_group(RxcBody *b, size_t start_tok) {
         exit_scope(b);
     }
 
-    expect_tok(b, "end");
+    if (!expect_tok(b, "end")) return;
+    if (!at_boundary(b)) {
+        if (label_name[0] != '\0' && cur_kind(b, 0) == RXC_TK_ID &&
+            strcmp(cur_tok(b, 0), label_name) == 0) {
+            b->pos++;
+        } else {
+            body_fail(b, rxc_arena_printf(&b->u->arena, "DO: END %s does not match DO block", cur_tok(b, 0)), b->pos);
+            return;
+        }
+    }
     if (done_lbl > 0) emit_mark(b, done_lbl);
 }
 
 static int is_do_header_delim_boot(const char *tk) {
     return tk[0] == '\0' || strcmp(tk, ";") == 0 || strcmp(tk, "else") == 0 ||
            strcmp(tk, "to") == 0 || strcmp(tk, "by") == 0 || strcmp(tk, "for") == 0 ||
-           strcmp(tk, "while") == 0 || strcmp(tk, "until") == 0;
+           strcmp(tk, "while") == 0 || strcmp(tk, "until") == 0 || strcmp(tk, "label") == 0;
 }
 
 static int do_explicit_type_init_boot(const RxcBody *b) {
@@ -3017,7 +4009,24 @@ static const char *loop_arith_type_boot(const RxcBody *b, const char *t) {
     return ".int";
 }
 
+static int take_do_label_clause(RxcBody *b, const char **out_label) {
+    if (strcmp(cur_tok(b, 0), "label") != 0) return 0;
+    if ((*out_label)[0] != '\0') {
+        body_fail(b, "DO: duplicate LABEL", b->pos);
+        return 1;
+    }
+    b->pos++;
+    if (at_boundary(b) || cur_kind(b, 0) != RXC_TK_ID) {
+        body_fail(b, "DO: expected identifier after LABEL", b->pos);
+        return 1;
+    }
+    *out_label = cur_tok(b, 0);
+    b->pos++;
+    return 1;
+}
+
 static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
+    const char *label_name = "";
     const char *ctrl_name = "";
     const char *arith_t = ".int";
     RxcVal control = val_invalid();
@@ -3026,19 +4035,24 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
     const char *for_rem_reg = "";
     int has_control = 0, has_bound = 0, has_step = 0, has_for = 0;
     int first_lbl, body_lbl, adv_lbl, done_lbl;
-    size_t until_pos = 0;
+    size_t until_pos = 0, until_end = 0;
     size_t lp;
 
     if (take_tok(b, "parallel")) {
         body_fail(b, "PROFILE: DO PARALLEL is outside Level B", start_tok);
         return;
     }
+    if (strcmp(cur_tok(b, 0), "label") == 0 && strcmp(cur_tok(b, 1), "=") != 0) {
+        take_do_label_clause(b, &label_name);
+        if (b->u->error) return;
+    }
     if (at_boundary(b) && strcmp(cmd, "do") == 0) {
-        emit_do_group(b, start_tok);
+        emit_do_group(b, start_tok, label_name);
         return;
     }
 
     enter_scope(b);
+    b->in_do_header = 1;
 
     if (strcmp(cur_tok(b, 1), "=") == 0) {
         size_t ctrl_tok = b->pos;
@@ -3049,6 +4063,7 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
             size_t type_tok = b->pos;
             const char *ltype = rxc_unit_actualtype(b->u, cur_tok(b, 0), "");
             if (!is_fund_loop_type_boot(ltype)) {
+                b->in_do_header = 0;
                 body_fail(b, "TYPE: #LOOP_CLASSES_NOT_SUPPORTED: Loop classes are not supported here", type_tok);
                 return;
             }
@@ -3057,28 +4072,33 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
             assign_place(b, control, emit_initial_value(b, ltype));
             b->pos += 2u;
             if (!take_tok(b, ")")) {
-                RxcVal initv = eval_expr(b, 1, ltype);
-                if (b->u->error || !initv.valid) return;
-                if (take_tok(b, ",")) {
-                    body_fail(b, "SYNTAX: unexpected argument in loop initializer", b->pos - 1u);
-                    return;
+                b->in_do_header = 0;
+                {
+                    RxcVal initv = eval_expr(b, 1, ltype);
+                    if (b->u->error || !initv.valid) return;
+                    if (take_tok(b, ",")) {
+                        body_fail(b, "SYNTAX: unexpected argument in loop initializer", b->pos - 1u);
+                        return;
+                    }
+                    if (!expect_tok(b, ")")) return;
+                    initv = convert_val(b, initv, ltype, 1);
+                    if (b->u->error || !initv.valid) return;
+                    assign_place(b, control, initv);
                 }
-                if (!expect_tok(b, ")")) return;
-                initv = convert_val(b, initv, ltype, 1);
-                if (b->u->error || !initv.valid) return;
-                assign_place(b, control, initv);
+                b->in_do_header = 1;
             }
         } else {
             const char *want_ctrl = "";
             RxcVal initv;
             control = lookup_var(b, ctrl_name);
             if (!control.valid && rxc_map_get(&b->taken_map, ctrl_name) != 0) {
+                b->in_do_header = 0;
                 body_fail(b, rxc_arena_printf(&b->u->arena, "TYPE: cannot assign to taken constant %s", ctrl_name), ctrl_tok);
                 return;
             }
             if (control.valid && control.is_place) want_ctrl = control.type;
             initv = eval_expr(b, 1, want_ctrl);
-            if (b->u->error || !initv.valid) return;
+            if (b->u->error || !initv.valid) { b->in_do_header = 0; return; }
             if (!control.valid) {
                 const char *lvt = loop_arith_type_boot(b, initv.type);
                 maybe_warn_disjoint_boot(b, ctrl_name, ctrl_tok);
@@ -3091,7 +4111,7 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
             arith_t = loop_arith_type_boot(b, control.type);
             assign_place(b, control, initv);
         }
-        for (;;) {
+        while (!b->u->error) {
             if (!has_bound && take_tok(b, "to")) {
                 bound = convert_val(b, eval_expr(b, 1, arith_t), arith_t, 0);
                 has_bound = 1;
@@ -3105,6 +4125,8 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
                     emit_inst(b, "icopy", rxc_arena_printf(&b->u->arena, "%s,%s", for_rem_reg, fc.reg));
                 }
                 has_for = 1;
+            } else if (take_do_label_clause(b, &label_name)) {
+                /* label handled */
             } else {
                 break;
             }
@@ -3116,7 +4138,8 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
             emit_inst(b, "icopy", rxc_arena_printf(&b->u->arena, "%s,%s", for_rem_reg, fc.reg));
         }
         has_for = 1;
-    } else if (strcmp(cur_tok(b, 0), "while") != 0 &&
+    } else if (!at_boundary(b) &&
+               strcmp(cur_tok(b, 0), "while") != 0 &&
                strcmp(cur_tok(b, 0), "until") != 0 &&
                strcmp(cur_tok(b, 0), "forever") != 0) {
         bound = convert_val(b, eval_expr(b, 1, ".int"), ".int", 0);
@@ -3130,7 +4153,8 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
         take_tok(b, "forever");
     }
 
-    if (b->u->error) return;
+    if (!b->u->error) take_do_label_clause(b, &label_name);
+    if (b->u->error) { b->in_do_header = 0; return; }
 
     first_lbl = alloc_lbl(b);
     body_lbl = alloc_lbl(b);
@@ -3180,14 +4204,35 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
 
     if (take_tok(b, "while")) {
         RxcVal wcond = convert_val(b, eval_expr(b, 1, ".boolean"), ".boolean", 0);
-        if (b->u->error) return;
+        if (b->u->error) { b->in_do_header = 0; return; }
         emit_inst(b, "brf", rxc_arena_printf(&b->u->arena, "lbl%d,%s", done_lbl, wcond.reg));
+    } else if (take_tok(b, "until")) {
+        size_t scan = b->pos;
+        size_t cend = (b->pos < b->stop) ? b->u->tokens[b->pos].end_clause : b->stop;
+        int depth = 0;
+        if (b->stop < cend) cend = b->stop;
+        while (scan < cend) {
+            const char *st = b->u->tokens[scan].text;
+            if (strcmp(st, "(") == 0 || strcmp(st, "[") == 0) depth++;
+            else if ((strcmp(st, ")") == 0 || strcmp(st, "]") == 0) && depth > 0) depth--;
+            else if (depth == 0 && (strcmp(st, ";") == 0 || strcmp(st, "else") == 0 || strcmp(st, "label") == 0)) {
+                break;
+            }
+            scan++;
+        }
+        if (scan == b->pos) {
+            b->in_do_header = 0;
+            body_fail(b, "SYNTAX: expression expected", b->pos);
+            return;
+        }
+        until_pos = b->pos;
+        until_end = scan;
+        b->pos = scan;
     }
 
-    if (take_tok(b, "until")) {
-        until_pos = b->pos;
-        b->pos = b->u->tokens[b->pos].end_clause;
-    }
+    if (!b->u->error) take_do_label_clause(b, &label_name);
+    b->in_do_header = 0;
+    if (b->u->error) return;
 
     if (!at_boundary(b)) {
         body_fail(b, rxc_arena_printf(&b->u->arena, "DO: unexpected loop option %s", cur_tok(b, 0)), 0);
@@ -3199,9 +4244,11 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
         return;
     }
     lp = ++b->nloops;
+    b->loops[lp].label_name = label_name;
     b->loops[lp].control_name = ctrl_name;
     b->loops[lp].control_reg = (has_control && control.is_place) ? control.reg : "";
     b->loops[lp].control_base = (has_control && control.is_place) ? control.base : "";
+    b->loops[lp].is_repetitive = 1;
     b->loops[lp].loop_scope = b->active_scope;
     b->loops[lp].repeat_lbl = adv_lbl;
     b->loops[lp].after_lbl = done_lbl;
@@ -3211,7 +4258,17 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
     emit_mark(b, body_lbl);
     emit_statements(b);
     if (!expect_tok(b, "end")) return;
-    if (ctrl_name[0] != '\0') take_tok(b, ctrl_name);
+    if (!at_boundary(b)) {
+        const char *ename = cur_tok(b, 0);
+        if (cur_kind(b, 0) == RXC_TK_ID &&
+            ((label_name[0] != '\0' && strcmp(ename, label_name) == 0) ||
+             (ctrl_name[0] != '\0' && strcmp(ename, ctrl_name) == 0))) {
+            b->pos++;
+        } else {
+            body_fail(b, rxc_arena_printf(&b->u->arena, "DO: END %s does not match loop", ename), b->pos);
+            return;
+        }
+    }
     if (b->live) {
         emit_cleanup(b, b->loops[lp].deref_depth, b->nsignals);
         emit_jump(b, adv_lbl);
@@ -3221,12 +4278,8 @@ static void emit_repetition(RxcBody *b, size_t start_tok, const char *cmd) {
 
     emit_mark(b, adv_lbl);
     if (until_pos > 0) {
-        size_t saved_pos = b->pos;
-        RxcVal ucond;
-        b->pos = until_pos;
-        ucond = convert_val(b, eval_expr(b, 1, ".boolean"), ".boolean", 0);
-        b->pos = saved_pos;
-        if (b->u->error) return;
+        RxcVal ucond = convert_val(b, eval_span_expr(b, until_pos, until_end, ".boolean"), ".boolean", 0);
+        if (b->u->error || !ucond.valid) return;
         emit_inst(b, "brt", rxc_arena_printf(&b->u->arena, "lbl%d,%s", done_lbl, ucond.reg));
     }
     if (has_for) {
@@ -3290,8 +4343,9 @@ static void emit_signal_stmt(RxcBody *b) {
         last = b->pos;
         if (!expect_tok(b, "call")) return;
         htok = b->pos;
-        pid = rxc_unit_resolve(b->u, cur_tok(b, 0), "");
+        pid = resolve_proc_at(b, cur_tok(b, 0), "", htok);
         b->pos++;
+        if (b->u->error) return;
         if (pid == 0) {
             body_fail(b, rxc_arena_printf(&b->u->arena,
                           "SIGNAL: #SIGNAL_HANDLER_NOT_FOUND: unknown signal handler %s",
@@ -3576,7 +4630,11 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
     AddrAnchor anchors[120];
     size_t nanchors = 0;
     int has_stem_anchor = 0;
+    int has_expose_clause = 0;
+    int has_sandbox_clause = 0;
+    const char *sandbox_slot = NULL;
     const char *cmd_literal = "";
+    size_t cmd_tok_start = 0, cmd_tok_end = 0, cmd_tok_i;
     size_t i;
     const char *ret_reg;
     RxcVal rc_var;
@@ -3631,7 +4689,15 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
 
     if (!implicit && cur_kind(b, 0) == RXC_TK_ID) {
         const char *t0 = cur_tok(b, 0);
-        if (strcmp(t0, "input") == 0 || strcmp(t0, "output") == 0 || strcmp(t0, "error") == 0) {
+        if (strcmp(t0, "sandbox") == 0) {
+            const char *t1 = cur_tok(b, 1);
+            if (t1[0] != '\0' && strcmp(t1, ";") != 0 && strcmp(t1, "else") != 0) {
+                body_fail(b, "ADDRESS: #ADDRESS SANDBOX must be attached to a command", 0);
+                return;
+            }
+        }
+        if (strcmp(t0, "input") == 0 || strcmp(t0, "output") == 0 ||
+            strcmp(t0, "error") == 0 || strcmp(t0, "expose") == 0) {
             const char *t1 = cur_tok(b, 1);
             if (t1[0] != '\0' && strcmp(t1, ";") != 0 && strcmp(t1, "else") != 0) {
                 body_fail(b, "ADDRESS: requires a command expression", 0);
@@ -3660,8 +4726,15 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
                 assign_place(b, rc_var, rc_v);
                 return;
             }
+            if (strcmp(cur_tok(b, 0), "sandbox") == 0) {
+                const char *t2 = cur_tok(b, 2);
+                if (t2[0] == '\0' || strcmp(t2, ";") == 0 || strcmp(t2, "else") == 0) {
+                    body_fail(b, "ADDRESS: #ADDRESS SANDBOX must be attached to a command", 0);
+                    return;
+                }
+            }
             if ((strcmp(cur_tok(b, 0), "input") == 0 || strcmp(cur_tok(b, 0), "output") == 0 ||
-                 strcmp(cur_tok(b, 0), "error") == 0)) {
+                 strcmp(cur_tok(b, 0), "error") == 0 || strcmp(cur_tok(b, 0), "expose") == 0)) {
                 const char *t2 = cur_tok(b, 2);
                 if (t2[0] == '\0' || strcmp(t2, ";") == 0 || strcmp(t2, "else") == 0) {
                     body_fail(b, "ADDRESS: requires a command expression", 0);
@@ -3677,8 +4750,12 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
 
     {
         RxcVal cmd;
-        if (cur_kind(b, 0) == RXC_TK_STRING) cmd_literal = b->u->tokens[b->pos].raw;
+        int prev_addr = b->in_address;
+        cmd_tok_start = b->pos;
+        b->in_address = 1;
         cmd = convert_val(b, eval_expr(b, 1, ".string"), ".string", 0);
+        b->in_address = prev_addr;
+        cmd_tok_end = b->pos;
         if (b->u->error) return;
         arg_regs[2] = cmd.reg;
     }
@@ -3688,6 +4765,121 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
         size_t slot_idx;
         const char *vname, *kind;
         RxcVal xv, redir;
+        if (take_tok(b, "expose")) {
+            if (has_expose_clause) {
+                body_fail(b, "ADDRESS: duplicate EXPOSE", 0);
+                return;
+            }
+            has_expose_clause = 1;
+            if (at_boundary(b) || strcmp(cur_tok(b, 0), "input") == 0 || strcmp(cur_tok(b, 0), "output") == 0 ||
+                strcmp(cur_tok(b, 0), "error") == 0 || strcmp(cur_tok(b, 0), "expose") == 0 ||
+                strcmp(cur_tok(b, 0), "sandbox") == 0) {
+                body_fail(b, "ADDRESS: EXPOSE clause requires an operand", 0);
+                return;
+            }
+            while (!at_boundary(b) && !b->u->error) {
+                const char *ct = cur_tok(b, 0);
+                char *ename;
+                const char *eraw;
+                int is_arr = 0;
+                RxcVal ex;
+                size_t dup;
+                int seen_dup = 0;
+                if (strcmp(ct, "input") == 0 || strcmp(ct, "output") == 0 || strcmp(ct, "error") == 0 ||
+                    strcmp(ct, "expose") == 0 || strcmp(ct, "sandbox") == 0) {
+                    break;
+                }
+                if (take_tok(b, ",")) continue;
+                if (cur_kind(b, 0) != RXC_TK_ID) {
+                    body_fail(b, "ADDRESS: EXPOSE only accepts variable names", 0);
+                    return;
+                }
+                eraw = b->u->tokens[b->pos].raw ? b->u->tokens[b->pos].raw : ct;
+                ename = rxc_arena_strdup(&b->u->arena, ct);
+                b->pos++;
+                if (strlen(eraw) > 1u && eraw[strlen(eraw) - 1u] == '.') {
+                    ename[strlen(ename) - 1u] = '\0';
+                    is_arr = 1;
+                } else if (strcmp(cur_tok(b, 0), "[") == 0 && strcmp(cur_tok(b, 1), "]") == 0) {
+                    b->pos += 2u;
+                    is_arr = 1;
+                } else if (strcmp(cur_tok(b, 0), ".") == 0) {
+                    b->pos += 1u;
+                    is_arr = 1;
+                }
+                ex = lookup_var(b, ename);
+                if (!ex.valid) {
+                    body_fail(b, rxc_arena_printf(&b->u->arena, "ADDRESS: unknown EXPOSE variable %s", ename), 0);
+                    return;
+                }
+                if (strcmp(ex.type, ".string[]") == 0) is_arr = 1;
+                else if (is_arr) {
+                    body_fail(b, "ADDRESS: EXPOSE array bindings must be .string[]", 0);
+                    return;
+                } else if (strcmp(ex.type, ".string") != 0) {
+                    body_fail(b, rxc_arena_printf(&b->u->arena, "ADDRESS: expected string binding for %s", ename), 0);
+                    return;
+                }
+                for (dup = 0; dup < nanchors; dup++) {
+                    if (anchors[dup].is_stem == is_arr && strcmp(anchors[dup].name, ename) == 0) {
+                        seen_dup = 1;
+                        break;
+                    }
+                }
+                if (!seen_dup && nanchors < 118u) {
+                    if (is_arr) has_stem_anchor = 1;
+                    anchors[nanchors].name = ename;
+                    anchors[nanchors].place = ex;
+                    anchors[nanchors].is_stem = is_arr;
+                    nanchors++;
+                }
+            }
+            continue;
+        }
+        if (take_tok(b, "sandbox")) {
+            const char *nt1;
+            if (has_sandbox_clause) {
+                body_fail(b, "ADDRESS: duplicate SANDBOX", 0);
+                return;
+            }
+            has_sandbox_clause = 1;
+            if (at_boundary(b) || strcmp(cur_tok(b, 0), "input") == 0 || strcmp(cur_tok(b, 0), "output") == 0 ||
+                strcmp(cur_tok(b, 0), "error") == 0 || strcmp(cur_tok(b, 0), "expose") == 0 ||
+                strcmp(cur_tok(b, 0), "sandbox") == 0) {
+                body_fail(b, "ADDRESS: SANDBOX clause requires an operand", 0);
+                return;
+            }
+            nt1 = cur_tok(b, 1);
+            if (cur_kind(b, 0) == RXC_TK_ID &&
+                (nt1[0] == '\0' || strcmp(nt1, ";") == 0 || strcmp(nt1, "else") == 0 ||
+                 strcmp(nt1, "input") == 0 || strcmp(nt1, "output") == 0 || strcmp(nt1, "error") == 0 ||
+                 strcmp(nt1, "expose") == 0 || strcmp(nt1, "sandbox") == 0)) {
+                RxcVal sx = lookup_var(b, cur_tok(b, 0));
+                if (!sx.valid) {
+                    body_fail(b, rxc_arena_printf(&b->u->arena, "NAME: unknown variable %s", cur_tok(b, 0)), 0);
+                    return;
+                }
+                b->pos++;
+                if (strcmp(sx.type, "._rxsysb..addresssandbox") != 0 &&
+                    !rxc_unit_implements(b->u, sx.type, "._rxsysb..addresssandbox")) {
+                    body_fail(b, rxc_arena_printf(&b->u->arena, "TYPE: cannot convert %s to ._rxsysb..addresssandbox", sx.type), 0);
+                    return;
+                }
+                sandbox_slot = address_slot(b, sx);
+            } else {
+                int prev_addr = b->in_address;
+                RxcVal sv;
+                const char *stmp;
+                b->in_address = 1;
+                sv = convert_val(b, eval_expr(b, 1, "._rxsysb..addresssandbox"), "._rxsysb..addresssandbox", 0);
+                b->in_address = prev_addr;
+                if (b->u->error) return;
+                stmp = alloc_reg(b);
+                emit_inst(b, "copy", rxc_arena_printf(&b->u->arena, "%s,%s", stmp, sv.reg));
+                sandbox_slot = stmp;
+            }
+            continue;
+        }
         if (take_tok(b, "input")) slot_idx = 3u;
         else if (take_tok(b, "output")) slot_idx = 4u;
         else if (take_tok(b, "error")) slot_idx = 5u;
@@ -3731,10 +4923,13 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
         }
     }
 
-    /* Auto-expose :name, :name[], ${name}, and ${name[]} anchors from literal command strings */
-    if (cmd_literal[0] != '\0') {
-        size_t clen = strlen(cmd_literal);
-        size_t ci = 0;
+    /* Auto-expose :name, :name[], :name., ${name}, and ${name[]} anchors from literal command strings */
+    (void)cmd_literal;
+    for (cmd_tok_i = cmd_tok_start; cmd_tok_i < cmd_tok_end; cmd_tok_i++) {
+        size_t clen, ci = 0;
+        if (b->u->tokens[cmd_tok_i].kind != RXC_TK_STRING || !b->u->tokens[cmd_tok_i].raw) continue;
+        cmd_literal = b->u->tokens[cmd_tok_i].raw;
+        clen = strlen(cmd_literal);
         while (ci + 1u < clen) {
             int braced = (cmd_literal[ci] == '$' && cmd_literal[ci + 1u] == '{');
             int is_stem = 0;
@@ -3813,12 +5008,18 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
     if (b->u->error) return;
 
     if (!has_stem_anchor) {
-        size_t pid = rxc_unit_resolve(b->u, "_rxsysb.._address", "");
+        size_t pid = rxc_unit_resolve(b->u, has_sandbox_clause ? "_rxsysb.._address_with_sandbox" : "_rxsysb.._address", "");
         size_t nargs = 5u;
         int wbase;
         if (pid == 0) {
             body_fail(b, "ADDRESS: missing runtime procedure", 0);
             return;
+        }
+        if (has_sandbox_clause) {
+            nargs++;
+            arg_regs[nargs] = sandbox_slot;
+            arg_expose[nargs] = 1;
+            arg_types[nargs] = "._rxsysb..addresssandbox";
         }
         for (i = 0; i < nanchors; i++) {
             RxcVal nl = eval_string_lit(b, rxc_arena_printf(&b->u->arena, "'%s'", anchors[i].name), ".string", 0);
@@ -3864,13 +5065,16 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
         size_t p_apply_stem = rxc_unit_resolve(b->u, "_rxsysb.._address_apply_response_request_stem", "");
         size_t p_get_sval = rxc_unit_resolve(b->u, "get_binding_stem_value", "._rxsysb..addressrequest");
         size_t p_get_rc = rxc_unit_resolve(b->u, "get_rc", "._rxsysb..addressresponse");
+        size_t p_link_sbx = has_sandbox_clause ? rxc_unit_resolve(b->u, "_rxsysb.._address_link_request_sandbox", "") : 0u;
+        size_t p_apply_sbx = has_sandbox_clause ? rxc_unit_resolve(b->u, "_rxsysb.._address_apply_response_sandbox", "") : 0u;
         RxcVal req_v, resp_v, rc_v, empty_s, zero_s;
         const char *req_slot, *resp_slot;
         const char *c_regs[6], *c_types[6];
         int c_exp[6] = { 0, 0, 0, 0, 0, 0 };
 
         if (!p_new_req || !p_stem_new || !p_stem_set || !p_bind_new || !p_set_sref ||
-            !p_add_plan || !p_dispatch || !p_apply_var || !p_apply_stem || !p_get_sval || !p_get_rc) {
+            !p_add_plan || !p_dispatch || !p_apply_var || !p_apply_stem || !p_get_sval || !p_get_rc ||
+            (has_sandbox_clause && (!p_link_sbx || !p_apply_sbx))) {
             body_fail(b, "ADDRESS: missing _rxsysb stem runtime procedures", 0);
             return;
         }
@@ -3881,6 +5085,12 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
         req_v = emit_fixed_runtime_call(b, p_new_req, c_regs, c_types, c_exp, 5u);
         req_slot = alloc_reg(b);
         emit_inst(b, "copy", rxc_arena_printf(&b->u->arena, "%s,%s", req_slot, req_v.reg));
+        if (has_sandbox_clause) {
+            const char *lr[2] = { req_slot, sandbox_slot };
+            const char *lt[2] = { "._rxsysb..addressrequest", "._rxsysb..addresssandbox" };
+            int le[2] = { 1, 1 };
+            (void)emit_fixed_runtime_call(b, p_link_sbx, lr, lt, le, 2u);
+        }
         empty_s = eval_string_lit(b, "''", ".string", 0);
         zero_s = eval_string_lit(b, "'0'", ".string", 0);
 
@@ -3961,6 +5171,12 @@ static void emit_address_stmt(RxcBody *b, int implicit) {
             resp_v = emit_fixed_runtime_call(b, p_dispatch, dr, dt, de, 1u);
             resp_slot = alloc_reg(b);
             emit_inst(b, "copy", rxc_arena_printf(&b->u->arena, "%s,%s", resp_slot, resp_v.reg));
+            if (has_sandbox_clause) {
+                const char *sr[2] = { resp_slot, sandbox_slot };
+                const char *st[2] = { "._rxsysb..addressresponse", "._rxsysb..addresssandbox" };
+                int se[2] = { 0, 1 };
+                (void)emit_fixed_runtime_call(b, p_apply_sbx, sr, st, se, 2u);
+            }
         }
 
         for (i = 0; i < nanchors; i++) {
@@ -4097,22 +5313,758 @@ static void parse_leading_numeric(RxcBody *b) {
     }
 }
 
+static void emit_mid_numeric(RxcBody *b, size_t at) {
+    if (at_boundary(b)) {
+        body_fail(b, "NUMERIC: missing setting", at);
+        return;
+    }
+    while (!at_boundary(b) && !b->u->error) {
+        const char *name = cur_tok(b, 0);
+        const char *item;
+        long long val = 0;
+        b->pos++;
+        item = cur_tok(b, 0);
+        if (strcmp(item, "inherited") == 0) {
+            body_fail(b, "NUMERIC: inherited is only valid in leading procedure declarations", at);
+            return;
+        }
+        if (strcmp(name, "digits") == 0 || strcmp(name, "fuzz") == 0) {
+            size_t k, ilen = strlen(item);
+            if (ilen == 0 || ilen > 18u) {
+                body_fail(b, rxc_arena_printf(&b->u->arena, "NUMERIC: expected whole number for %s", name), at);
+                return;
+            }
+            for (k = 0; k < ilen; k++) {
+                if (!rxc_is_digit((unsigned char)item[k])) {
+                    body_fail(b, rxc_arena_printf(&b->u->arena, "NUMERIC: expected whole number for %s", name), at);
+                    return;
+                }
+                val = val * 10 + (item[k] - '0');
+            }
+            if (strcmp(name, "digits") == 0 && val <= 0) {
+                body_fail(b, "NUMERIC: DIGITS must be positive", at);
+                return;
+            }
+            emit_inst(b, strcmp(name, "digits") == 0 ? "setnumdgts" : "setnumfuz",
+                      rxc_arena_printf(&b->u->arena, "%lld", val));
+            b->pos++;
+        } else if (strcmp(name, "form") == 0) {
+            if (strcmp(item, "scientific") == 0) val = 1;
+            else if (strcmp(item, "engineering") == 0) val = 2;
+            else { body_fail(b, "NUMERIC: invalid value for form", at); return; }
+            emit_inst(b, "setnumfrm", rxc_arena_printf(&b->u->arena, "%lld", val));
+            b->pos++;
+        } else if (strcmp(name, "case") == 0) {
+            if (strcmp(item, "lower") == 0) val = 1;
+            else if (strcmp(item, "upper") == 0) val = 2;
+            else { body_fail(b, "NUMERIC: invalid value for case", at); return; }
+            emit_inst(b, "setnumcas", rxc_arena_printf(&b->u->arena, "%lld", val));
+            b->pos++;
+        } else if (strcmp(name, "standard") == 0) {
+            if (strcmp(item, "common") == 0) val = 1;
+            else if (strcmp(item, "classic") == 0) val = 2;
+            else { body_fail(b, "NUMERIC: invalid value for standard", at); return; }
+            emit_inst(b, "setnumstd", rxc_arena_printf(&b->u->arena, "%lld", val));
+            b->pos++;
+        } else {
+            body_fail(b, rxc_arena_printf(&b->u->arena, "NUMERIC: unknown setting %s", name), at);
+            return;
+        }
+    }
+}
+
+static void emit_clear_stmt(RxcBody *b, size_t stmt_tok) {
+    size_t ttok;
+    const char *tname;
+    RxcVal dest;
+    size_t tlen, before;
+    const char *arr_reg;
+
+    if (at_boundary(b) || cur_kind(b, 0) != RXC_TK_ID) {
+        body_fail(b, "SYNTAX: expected array variable name", stmt_tok);
+        return;
+    }
+    ttok = b->pos;
+    tname = cur_tok(b, 0);
+    b->pos++;
+
+    if (rxc_unit_shared_constant(b->u, tname) > 0 || rxc_map_get(&b->named_const, tname) != 0) {
+        body_fail(b, rxc_arena_printf(&b->u->arena, "TYPE: cannot clear constant %s", tname), ttok);
+        return;
+    }
+    dest = lookup_var(b, tname);
+    if (!dest.valid) {
+        body_fail(b, rxc_arena_printf(&b->u->arena, "TYPE: #UNKNOWN_TYPE: unknown variable %s", tname), stmt_tok);
+        return;
+    }
+
+    before = b->nborrows;
+    while (!b->u->error && b->pos < b->stop && cur_tok(b, 0)[0] == '.' &&
+           b->u->tokens[b->pos].first == b->u->tokens[b->pos - 1u].last) {
+        size_t dtlen = strlen(dest.type);
+        const RxcAttr *attr = NULL;
+        if (dtlen < 2u || strcmp(dest.type + dtlen - 2u, "[]") != 0) {
+            if (cur_kind(b, 0) == RXC_TK_TYPE && cur_tok(b, 0)[1] != '\0') {
+                attr = rxc_unit_find_attr(b->u, dest.type, cur_tok(b, 0) + 1u);
+            }
+        }
+        if (!attr) {
+            retire_borrows(b, before);
+            body_fail(b, "TYPE: #INVALID_LHS_ARRAY: subscripted target not permitted in array mutation", b->pos);
+            return;
+        }
+        {
+            const char *obj_reg = place_or_val_operand(b, dest);
+            const char *kstr = (attr->slot > 0)
+                ? rxc_arena_printf(&b->u->arena, "%d", attr->slot)
+                : "";
+            if (b->u->error) return;
+            dest = val_indirect_place(attr->type, obj_reg, kstr,
+                                      attr->view_kind != RXC_VIEW_NONE ? attr : NULL);
+            b->pos++;
+        }
+    }
+    if (strcmp(cur_tok(b, 0), "[") == 0) {
+        retire_borrows(b, before);
+        body_fail(b, "TYPE: #INVALID_LHS_ARRAY: subscripted target not permitted in array mutation", b->pos);
+        return;
+    }
+    if (!at_boundary(b)) {
+        retire_borrows(b, before);
+        body_fail(b, rxc_arena_printf(&b->u->arena, "SYNTAX: unexpected token %s", cur_tok(b, 0)), b->pos);
+        return;
+    }
+    if (!dest.is_place || dest.is_prop || dest.type[0] == '\0' || strcmp(dest.type, ".unknown") == 0) {
+        retire_borrows(b, before);
+        body_fail(b, rxc_arena_printf(&b->u->arena, "TYPE: #NOT_AN_ARRAY: %s is not an array", tname), ttok);
+        return;
+    }
+    tlen = strlen(dest.type);
+    if (tlen <= 2u || strcmp(dest.type + tlen - 2u, "[]") != 0) {
+        retire_borrows(b, before);
+        body_fail(b, rxc_arena_printf(&b->u->arena, "TYPE: #NOT_AN_ARRAY: %s is not an array", tname), ttok);
+        return;
+    }
+    if ((tlen > 4u && strcmp(dest.type + tlen - 4u, "[][]") == 0) ||
+        (dest.place_id > 0 && (b->locals[dest.place_id].origin != 1 || b->locals[dest.place_id].upper != 0))) {
+        retire_borrows(b, before);
+        body_fail(b, "TYPE: #ARRAY_DIMS_MISMATCH: mutating array statement requires a 1-based dynamic 1-D array", stmt_tok);
+        return;
+    }
+
+    arr_reg = place_or_val_operand(b, dest);
+    if (!b->u->error) {
+        emit_inst(b, "setattrs", rxc_arena_printf(&b->u->arena, "%s,0", arr_reg));
+    }
+    retire_borrows(b, before);
+}
+
+typedef struct RxcParseItem {
+    int kind;
+    int is_drop;
+    int64_t numval;
+    const unsigned char *lit_bytes;
+    size_t lit_blen;
+    size_t lit_clen;
+} RxcParseItem;
+
+typedef struct RxcParseTarget {
+    size_t first_tok;
+    size_t last_tok;
+    const char *simple_name;
+} RxcParseTarget;
+
+static int parse_plan_nonneg_i64(const char *text, int64_t *out_val) {
+    size_t len, i, dlen;
+    const char *digits;
+    uint64_t acc = 0;
+    *out_val = 0;
+    if (!text || !*text) return 0;
+    len = strlen(text);
+    for (i = 0; i < len; i++) {
+        if (!rxc_is_digit((unsigned char)text[i])) return 0;
+    }
+    digits = text;
+    while (*digits == '0' && digits[1] != '\0') digits++;
+    dlen = strlen(digits);
+    if (dlen > 19u || (dlen == 19u && strcmp(digits, "9223372036854775807") > 0)) return 0;
+    for (i = 0; i < dlen; i++) {
+        acc = acc * 10ULL + (uint64_t)(digits[i] - '0');
+    }
+    *out_val = (int64_t)acc;
+    return 1;
+}
+
+static int decode_parse_delimiter(RxcBody *b, size_t tok_idx, const char *spelling,
+                                  const unsigned char **out_bytes, size_t *out_blen, size_t *out_clen) {
+    size_t slen = strlen(spelling);
+    char quote = spelling[0];
+    char sfx = (char)rxc_ascii_lower((unsigned char)spelling[slen - 1u]);
+    size_t body_end = (sfx != quote) ? (slen - 1u) : slen;
+    RxcBuf unesc;
+    size_t i, clen = 0;
+    unsigned char *copy;
+
+    rxc_buf_init(&unesc);
+    for (i = 1u; i + 1u < body_end; i++) {
+        if (spelling[i] == quote && i + 2u < body_end && spelling[i + 1u] == quote) {
+            rxc_buf_append_ch(&unesc, quote);
+            i++;
+        } else {
+            rxc_buf_append_ch(&unesc, spelling[i]);
+        }
+    }
+
+    if (sfx == 'x' || sfx == 'b') {
+        RxcBuf compact, decoded;
+        rxc_buf_init(&compact);
+        for (i = 0; i < unesc.len; i++) {
+            char c = unesc.data[i];
+            if (c != ' ' && c != '\t') rxc_buf_append_ch(&compact, c);
+        }
+        rxc_buf_init(&decoded);
+        if (sfx == 'b') {
+            if ((compact.len % 8u) != 0) {
+                rxc_buf_free(&unesc); rxc_buf_free(&compact); rxc_buf_free(&decoded);
+                return body_fail(b, "PARSE: #INVALID_ARGUMENTS: invalid binary string delimiter", tok_idx);
+            }
+            for (i = 0; i < compact.len; i += 8u) {
+                unsigned val = 0, k;
+                for (k = 0; k < 8u; k++) {
+                    char bit = compact.data[i + k];
+                    if (bit != '0' && bit != '1') {
+                        rxc_buf_free(&unesc); rxc_buf_free(&compact); rxc_buf_free(&decoded);
+                        return body_fail(b, "PARSE: #INVALID_ARGUMENTS: invalid binary string delimiter", tok_idx);
+                    }
+                    val = (val << 1) | (unsigned)(bit - '0');
+                }
+                rxc_buf_append_ch(&decoded, (char)val);
+            }
+        } else {
+            if ((compact.len % 2u) != 0) {
+                rxc_buf_free(&unesc); rxc_buf_free(&compact); rxc_buf_free(&decoded);
+                return body_fail(b, "PARSE: #INVALID_ARGUMENTS: invalid hexadecimal string delimiter", tok_idx);
+            }
+            for (i = 0; i < compact.len; i += 2u) {
+                int hi = hex_val((unsigned char)compact.data[i]);
+                int lo = hex_val((unsigned char)compact.data[i + 1u]);
+                if (hi < 0 || lo < 0) {
+                    rxc_buf_free(&unesc); rxc_buf_free(&compact); rxc_buf_free(&decoded);
+                    return body_fail(b, "PARSE: #INVALID_ARGUMENTS: invalid hexadecimal string delimiter", tok_idx);
+                }
+                rxc_buf_append_ch(&decoded, (char)((hi << 4) | lo));
+            }
+        }
+        rxc_buf_free(&compact);
+        rxc_buf_free(&unesc);
+        unesc = decoded;
+        if (!rxc_utf8_valid((const unsigned char *)(unesc.data ? unesc.data : ""), unesc.len, NULL)) {
+            rxc_buf_free(&unesc);
+            return body_fail(b, "PARSE: #INVALID_ARGUMENTS: invalid UTF-8 string delimiter", tok_idx);
+        }
+    }
+
+    copy = (unsigned char *)rxc_arena_alloc(&b->u->arena, unesc.len + 1u);
+    if (unesc.len > 0) memcpy(copy, unesc.data, unesc.len);
+    copy[unesc.len] = '\0';
+    for (i = 0; i < unesc.len; i++) {
+        if ((copy[i] & 0xC0u) != 0x80u) clen++;
+    }
+    *out_bytes = copy;
+    *out_blen = unesc.len;
+    *out_clen = clen;
+    rxc_buf_free(&unesc);
+    return 1;
+}
+
+static void buf_append_u16_le(RxcBuf *b, uint16_t v) {
+    unsigned char raw[2];
+    raw[0] = (unsigned char)(v & 0xFFu);
+    raw[1] = (unsigned char)((v >> 8) & 0xFFu);
+    rxc_buf_append_mem(b, raw, 2u);
+}
+
+static void buf_append_u32_le(RxcBuf *b, uint32_t v) {
+    unsigned char raw[4];
+    raw[0] = (unsigned char)(v & 0xFFu);
+    raw[1] = (unsigned char)((v >> 8) & 0xFFu);
+    raw[2] = (unsigned char)((v >> 16) & 0xFFu);
+    raw[3] = (unsigned char)((v >> 24) & 0xFFu);
+    rxc_buf_append_mem(b, raw, 4u);
+}
+
+static void buf_append_i64_le(RxcBuf *b, int64_t v) {
+    uint64_t u = (uint64_t)v;
+    unsigned char raw[8];
+    size_t i;
+    for (i = 0; i < 8u; i++) {
+        raw[i] = (unsigned char)((u >> (i * 8u)) & 0xFFu);
+    }
+    rxc_buf_append_mem(b, raw, 8u);
+}
+
+static void add_parse_item(RxcParseItem **items, size_t *nitems, size_t *cap,
+                           int kind, int is_drop, int64_t numval,
+                           const unsigned char *lbytes, size_t lblen, size_t lclen) {
+    size_t idx;
+    if (*nitems + 2u > *cap) {
+        size_t ncap = *cap ? (*cap * 2u) : 32u;
+        RxcParseItem *ni = (RxcParseItem *)realloc(*items, ncap * sizeof(RxcParseItem));
+        if (!ni) RX_PANIC_OOM("add_parse_item", ncap, "parse items");
+        *items = ni;
+        *cap = ncap;
+    }
+    idx = ++(*nitems);
+    (*items)[idx].kind = kind;
+    (*items)[idx].is_drop = is_drop;
+    (*items)[idx].numval = numval;
+    (*items)[idx].lit_bytes = lbytes;
+    (*items)[idx].lit_blen = lblen;
+    (*items)[idx].lit_clen = lclen;
+}
+
+static void add_parse_target(RxcParseTarget **targets, size_t *ntargets, size_t *cap,
+                             size_t ftok, size_t ltok, const char *sname) {
+    size_t idx;
+    if (*ntargets + 2u > *cap) {
+        size_t ncap = *cap ? (*cap * 2u) : 16u;
+        RxcParseTarget *nt = (RxcParseTarget *)realloc(*targets, ncap * sizeof(RxcParseTarget));
+        if (!nt) RX_PANIC_OOM("add_parse_target", ncap, "parse targets");
+        *targets = nt;
+        *cap = ncap;
+    }
+    idx = ++(*ntargets);
+    (*targets)[idx].first_tok = ftok;
+    (*targets)[idx].last_tok = ltok;
+    (*targets)[idx].simple_name = sname;
+}
+
+static void emit_parse_stmt(RxcBody *b, size_t at) {
+    RxcUnit *u = b->u;
+    size_t cl_end = u->tokens[at].end_clause;
+    size_t tend, ix, tpl_ix = 0, i;
+    int depth = 0, case_mode = 0, src_kind = 0, prevkind = 0;
+    const char *rSrc = "";
+    const char *rVec;
+    RxcParseItem *items = NULL;
+    size_t nitems = 0, cap_items = 0;
+    RxcParseTarget *targets = NULL;
+    size_t ntargets = 0, cap_targets = 0;
+    RxcBuf plan, qplan;
+
+    if (b->stop < cl_end) cl_end = b->stop;
+    tend = at + 1u;
+    while (tend < cl_end) {
+        const char *tt = u->tokens[tend].text;
+        if (strcmp(tt, "(") == 0 || strcmp(tt, "[") == 0) depth++;
+        else if ((strcmp(tt, ")") == 0 || strcmp(tt, "]") == 0) && depth > 0) depth--;
+        else if (depth == 0 && (strcmp(tt, ";") == 0 || strcmp(tt, "else") == 0)) break;
+        tend++;
+    }
+    b->pos = tend;
+
+    ix = at + 1u;
+    if (ix >= tend) {
+        body_fail(b, "PARSE: #MISSING_ARGUMENTS: PARSE requires arguments", at);
+        return;
+    }
+
+    while (ix < tend && u->tokens[ix].kind == RXC_TK_ID) {
+        const char *kw = u->tokens[ix].text;
+        if (strcmp(kw, "upper") == 0 || strcmp(kw, "lower") == 0) {
+            if (case_mode != 0) {
+                body_fail(b, "PARSE: duplicate case modifier", ix);
+                return;
+            }
+            case_mode = (strcmp(kw, "upper") == 0) ? 1 : 2;
+            ix++;
+            continue;
+        }
+        if (strcmp(kw, "arg") == 0 || strcmp(kw, "pull") == 0 ||
+            strcmp(kw, "source") == 0 || strcmp(kw, "version") == 0 ||
+            strcmp(kw, "linein") == 0 || strcmp(kw, "numeric") == 0 ||
+            strcmp(kw, "external") == 0 || strcmp(kw, "caseless") == 0 ||
+            strcmp(kw, "trim") == 0 || strcmp(kw, "into") == 0 ||
+            strcmp(kw, "log") == 0 || strcmp(kw, "trace") == 0) {
+            body_fail(b, rxc_arena_printf(&u->arena, "PROFILE: PARSE %s is outside Level B", kw), ix);
+            return;
+        }
+        if (strcmp(kw, "var") == 0) { src_kind = 1; ix++; break; }
+        if (strcmp(kw, "value") == 0) { src_kind = 2; ix++; break; }
+        break;
+    }
+
+    if (src_kind == 0) {
+        if (ix >= tend) {
+            body_fail(b, "PARSE: #MISSING_ARGUMENTS: PARSE requires VAR or VALUE", at);
+        } else {
+            body_fail(b, "PROFILE: shorthand PARSE without VAR or VALUE is outside Level B", ix);
+        }
+        return;
+    }
+
+    if (src_kind == 1) {
+        const char *sym_name;
+        size_t sym_tok = ix;
+        RxcVal sv, cv;
+        if (ix >= tend || u->tokens[ix].kind != RXC_TK_ID) {
+            body_fail(b, "PARSE: #INVALID_ARGUMENTS: PARSE VAR requires a variable name", ix < tend ? ix : at);
+            return;
+        }
+        sym_name = u->tokens[ix].text;
+        tpl_ix = ix + 1u;
+        if (tpl_ix < tend && (strcmp(u->tokens[tpl_ix].text, "[") == 0 ||
+            (u->tokens[tpl_ix].text[0] == '.' && strcmp(u->tokens[tpl_ix].text, ".") != 0 &&
+             u->tokens[tpl_ix].first == u->tokens[ix].last) ||
+            (strcmp(u->tokens[tpl_ix].text, "(") == 0 && u->tokens[tpl_ix].first == u->tokens[ix].last))) {
+            body_fail(b, "PARSE: #INVALID_ARGUMENTS: PARSE VAR requires a plain symbol; use PARSE VALUE ... WITH", tpl_ix);
+            return;
+        }
+        sv = lookup_var(b, sym_name);
+        if (!sv.valid) {
+            int slit = rxc_unit_shared_constant(u, sym_name);
+            if (slit > 0) {
+                sv = eval_shared_const(b, (size_t)slit, 0);
+            } else {
+                body_fail(b, rxc_arena_printf(&u->arena, "NAME: unknown variable %s", sym_name), sym_tok);
+                return;
+            }
+        }
+        if (u->error || !sv.valid) return;
+        if (strcmp(sv.type, ".binary") == 0) {
+            body_fail(b, "TYPE: cannot implicitly convert .binary in PARSE VAR", sym_tok);
+            return;
+        }
+        cv = convert_val(b, sv, ".string", 0);
+        if (u->error || !cv.valid) return;
+        /* Always snapshot into a dedicated fresh register so self-aliasing templates remain safe */
+        {
+            const char *snap = alloc_reg(b);
+            emit_inst(b, "scopy", rxc_arena_printf(&u->arena, "%s,%s", snap, cv.reg));
+            rSrc = snap;
+        }
+    } else {
+        size_t with_ix = 0, k;
+        RxcVal ev, cv;
+        depth = 0;
+        for (k = ix; k < tend; k++) {
+            const char *tt = u->tokens[k].text;
+            if (strcmp(tt, "(") == 0 || strcmp(tt, "[") == 0) depth++;
+            else if ((strcmp(tt, ")") == 0 || strcmp(tt, "]") == 0) && depth > 0) depth--;
+            else if (depth == 0 && u->tokens[k].kind == RXC_TK_ID && strcmp(tt, "with") == 0) {
+                with_ix = k;
+                break;
+            }
+        }
+        if (with_ix == 0) {
+            body_fail(b, "PARSE: #MISSING_ARGUMENTS: PARSE VALUE requires WITH", at);
+            return;
+        }
+        if (with_ix == ix) {
+            body_fail(b, "PARSE: #MISSING_ARGUMENTS: PARSE requires a source expression before WITH", with_ix);
+            return;
+        }
+        tpl_ix = with_ix + 1u;
+        ev = eval_span_expr(b, ix, with_ix, ".string");
+        if (u->error || !ev.valid) return;
+        if (strcmp(ev.type, ".binary") == 0) {
+            body_fail(b, "TYPE: cannot implicitly convert .binary in PARSE VALUE", ix);
+            return;
+        }
+        cv = convert_val(b, ev, ".string", 0);
+        if (u->error || !cv.valid) return;
+        {
+            const char *snap = alloc_reg(b);
+            emit_inst(b, "scopy", rxc_arena_printf(&u->arena, "%s,%s", snap, cv.reg));
+            rSrc = snap;
+        }
+    }
+
+    if (tpl_ix < tend && u->tokens[tend - 1u].kind == RXC_TK_ID &&
+        strcmp(u->tokens[tend - 1u].text, "trim") == 0) {
+        body_fail(b, "PROFILE: PARSE TRIM is outside Level B", tend - 1u);
+        return;
+    }
+    if (tpl_ix + 1u < tend && u->tokens[tend - 1u].kind == RXC_TK_ID &&
+        u->tokens[tend - 2u].kind == RXC_TK_ID &&
+        strcmp(u->tokens[tend - 2u].text, "into") == 0) {
+        body_fail(b, "PROFILE: PARSE INTO is outside Level B", tend - 2u);
+        return;
+    }
+    if (tpl_ix >= tend) {
+        body_fail(b, "PARSE: #MISSING_ARGUMENTS: PARSE requires template arguments", at);
+        return;
+    }
+
+    if (case_mode == 1) {
+        emit_inst(b, "strupper", rxc_arena_printf(&u->arena, "%s,%s", rSrc, rSrc));
+    } else if (case_mode == 2) {
+        emit_inst(b, "strlower", rxc_arena_printf(&u->arena, "%s,%s", rSrc, rSrc));
+    }
+
+    i = tpl_ix;
+    while (i < tend) {
+        RxcTokKind tk = u->tokens[i].kind;
+        const char *tt = u->tokens[i].text;
+        int64_t numval = 0;
+
+        if (strcmp(tt, "(") == 0) {
+            body_fail(b, "PROFILE: dynamic PARSE template pattern is outside Level B", i);
+            goto cleanup;
+        }
+        if (tk == RXC_TK_NUMBER) {
+            if (!parse_plan_nonneg_i64(tt, &numval)) {
+                body_fail(b, rxc_arena_printf(&u->arena, "PARSE: #INVALID_ARGUMENTS: invalid numeric column position %s", u->tokens[i].raw), i);
+                goto cleanup;
+            }
+            add_parse_item(&items, &nitems, &cap_items, 3, 0, numval, NULL, 0, 0);
+            prevkind = 3;
+            i++;
+            continue;
+        }
+        if (strcmp(tt, "+") == 0 || strcmp(tt, "-") == 0 || strcmp(tt, "=") == 0) {
+            int movkind = (tt[0] == '=') ? 3 : (tt[0] == '+') ? 4 : 5;
+            if (i + 1u >= tend) {
+                body_fail(b, rxc_arena_printf(&u->arena, "PARSE: #INVALID_ARGUMENTS: missing operand after %s in PARSE template", tt), i);
+                goto cleanup;
+            }
+            if (strcmp(u->tokens[i + 1u].text, "(") == 0) {
+                body_fail(b, "PROFILE: dynamic PARSE template position is outside Level B", i);
+                goto cleanup;
+            }
+            if (u->tokens[i + 1u].kind == RXC_TK_NUMBER) {
+                if (!parse_plan_nonneg_i64(u->tokens[i + 1u].text, &numval)) {
+                    body_fail(b, rxc_arena_printf(&u->arena, "PARSE: #INVALID_ARGUMENTS: invalid numeric movement %s", u->tokens[i + 1u].raw), i + 1u);
+                    goto cleanup;
+                }
+                add_parse_item(&items, &nitems, &cap_items, movkind, 0, numval, NULL, 0, 0);
+                prevkind = movkind;
+                i += 2u;
+                continue;
+            }
+            body_fail(b, rxc_arena_printf(&u->arena, "PARSE: #INVALID_ARGUMENTS: invalid operator usage in PARSE template: %s", tt), i);
+            goto cleanup;
+        }
+        if (tk == RXC_TK_STRING) {
+            const unsigned char *lbytes = NULL;
+            size_t lblen = 0, lclen = 0;
+            if (!decode_parse_delimiter(b, i, u->tokens[i].raw, &lbytes, &lblen, &lclen)) {
+                goto cleanup;
+            }
+            add_parse_item(&items, &nitems, &cap_items, 2, 0, 0, lbytes, lblen, lclen);
+            prevkind = 2;
+            i++;
+            continue;
+        }
+        if (tk == RXC_TK_ID) {
+            size_t tstart = i, tend_tok = i, ntok = i + 1u;
+            const char *tname = tt;
+            while (ntok < tend) {
+                const char *nt = u->tokens[ntok].text;
+                if (strcmp(nt, "[") == 0 && u->tokens[ntok].paired > ntok && u->tokens[ntok].paired < tend) {
+                    tend_tok = u->tokens[ntok].paired;
+                    tname = "";
+                    ntok = tend_tok + 1u;
+                } else if (nt[0] == '.' && strcmp(nt, ".") != 0 &&
+                           u->tokens[ntok].first == u->tokens[ntok - 1u].last) {
+                    tend_tok = ntok;
+                    tname = "";
+                    ntok++;
+                } else {
+                    break;
+                }
+            }
+            if (nitems == 0) {
+                add_parse_item(&items, &nitems, &cap_items, 3, 0, 1, NULL, 0, 0);
+                prevkind = 3;
+            } else if (prevkind == 1) {
+                add_parse_item(&items, &nitems, &cap_items, 6, 0, 0, NULL, 0, 0);
+                prevkind = 6;
+            }
+            add_parse_item(&items, &nitems, &cap_items, 1, 0, 0, NULL, 0, 0);
+            add_parse_target(&targets, &ntargets, &cap_targets, tstart, tend_tok, tname);
+            prevkind = 1;
+            i = tend_tok + 1u;
+            continue;
+        }
+        if (strcmp(tt, ".") == 0) {
+            if (nitems == 0) {
+                add_parse_item(&items, &nitems, &cap_items, 3, 0, 1, NULL, 0, 0);
+                prevkind = 3;
+            } else if (prevkind == 1) {
+                add_parse_item(&items, &nitems, &cap_items, 6, 0, 0, NULL, 0, 0);
+                prevkind = 6;
+            }
+            add_parse_item(&items, &nitems, &cap_items, 1, 1, 0, NULL, 0, 0);
+            prevkind = 1;
+            i++;
+            continue;
+        }
+        body_fail(b, rxc_arena_printf(&u->arena, "PARSE: #INVALID_ARGUMENTS: unsupported token in PARSE template: %s", u->tokens[i].raw), i);
+        goto cleanup;
+    }
+
+    if (nitems < 1u || nitems > 65535u || ntargets > 65535u) {
+        body_fail(b, "PARSE: #INVALID_ARGUMENTS: PARSE template item count out of range", at);
+        goto cleanup;
+    }
+
+    /* Assemble 0x5001 little-endian binary descriptor (v1 static PARSEPLAN) */
+    rxc_buf_init(&plan);
+    rxc_buf_append_ch(&plan, (char)0x50);
+    rxc_buf_append_ch(&plan, (char)0x01);
+    buf_append_u16_le(&plan, 8u);
+    buf_append_u16_le(&plan, (uint16_t)nitems);
+    buf_append_u16_le(&plan, (uint16_t)ntargets);
+
+    for (i = 1u; i <= nitems; i++) {
+        int ikind = items[i].kind;
+        if (ikind == 1) {
+            rxc_buf_append_ch(&plan, (char)1);
+            rxc_buf_append_ch(&plan, (char)(items[i].is_drop ? 0 : 1));
+        } else if (ikind == 2) {
+            rxc_buf_append_ch(&plan, (char)2);
+            rxc_buf_append_ch(&plan, (char)0);
+            buf_append_u32_le(&plan, (uint32_t)items[i].lit_blen);
+            buf_append_u32_le(&plan, (uint32_t)items[i].lit_clen);
+            if (items[i].lit_blen > 0) {
+                rxc_buf_append_mem(&plan, items[i].lit_bytes, items[i].lit_blen);
+            }
+        } else if (ikind == 3 || ikind == 4 || ikind == 5) {
+            unsigned char flags = 0;
+            if (ikind == 3 && i >= 3u && i < nitems &&
+                items[i - 2u].kind == 3 && items[i - 1u].kind == 2 &&
+                items[i + 1u].kind == 1 && items[i - 2u].numval == items[i].numval) {
+                flags = 1u;
+            }
+            rxc_buf_append_ch(&plan, (char)ikind);
+            rxc_buf_append_ch(&plan, (char)flags);
+            buf_append_i64_le(&plan, items[i].numval);
+        } else {
+            rxc_buf_append_ch(&plan, (char)6);
+            rxc_buf_append_ch(&plan, (char)0);
+        }
+    }
+
+    rVec = alloc_reg(b);
+    emit_inst(b, "null", rVec);
+    rxc_buf_init(&qplan);
+    rxc_append_rxas_quoted(&qplan, (const unsigned char *)plan.data, plan.len);
+    emit_inst(b, "parseplan", rxc_arena_printf(&u->arena, "%s,%s,%s", rVec, rSrc, qplan.data));
+    rxc_buf_free(&qplan);
+    rxc_buf_free(&plan);
+
+    for (i = 1u; i <= ntargets && !u->error; i++) {
+        const char *rSlice = alloc_reg(b);
+        size_t tf = targets[i].first_tok;
+        size_t tl = targets[i].last_tok;
+        const char *tname = targets[i].simple_name;
+        emit_inst(b, "attrgets", rxc_arena_printf(&u->arena, "%s,%u,%s", rSlice, (unsigned)i, rVec));
+        if (tf == tl && tname[0] != '\0') {
+            RxcVal dest;
+            if (rxc_unit_shared_constant(u, tname) > 0 || rxc_map_get(&b->named_const, tname) != 0) {
+                body_fail(b, rxc_arena_printf(&u->arena, "TYPE: cannot assign to constant %s", tname), tf);
+                goto cleanup;
+            }
+            dest = lookup_var(b, tname);
+            if (!dest.valid) {
+                if (rxc_map_get(&b->taken_map, tname) != 0) {
+                    body_fail(b, rxc_arena_printf(&u->arena, "TYPE: cannot assign to taken constant %s", tname), tf);
+                    goto cleanup;
+                }
+                maybe_warn_disjoint_boot(b, tname, tf);
+                dest = add_local_var_ex(b, tname, ".string", NULL, tf, 0);
+            } else if (dest.type[0] == '\0') {
+                rxc_unit_register_global(u, tname, ".string", "", "");
+                dest.type = ".string";
+            }
+            if (strcmp(dest.type, ".binary") == 0) {
+                body_fail(b, rxc_arena_printf(&u->arena, "TYPE: cannot convert .string to %s in PARSE", dest.type), tf);
+                goto cleanup;
+            }
+            assign_place(b, dest, val_rvalue(".string", rSlice));
+        } else {
+            size_t saved_pos = b->pos, saved_stop = b->stop;
+            int saved_do = b->in_do_header;
+            RxcVal dest;
+            b->pos = tf;
+            b->stop = tl + 1u;
+            b->in_do_header = 0;
+            dest = lookup_var(b, u->tokens[tf].text);
+            if (!dest.valid) {
+                b->pos = saved_pos; b->stop = saved_stop; b->in_do_header = saved_do;
+                body_fail(b, rxc_arena_printf(&u->arena, "NAME: unknown variable %s", u->tokens[tf].text), tf);
+                goto cleanup;
+            }
+            b->pos++;
+            while (!u->error && b->pos < b->stop && dest.valid) {
+                if (cur_tok(b, 0)[0] == '.' &&
+                    u->tokens[b->pos].first == u->tokens[b->pos - 1u].last &&
+                    cur_kind(b, 0) == RXC_TK_TYPE && cur_tok(b, 0)[1] != '\0') {
+                    size_t dtlen = strlen(dest.type);
+                    if (dtlen < 2u || strcmp(dest.type + dtlen - 2u, "[]") != 0) {
+                        const RxcAttr *attr = rxc_unit_find_attr(u, dest.type, cur_tok(b, 0) + 1u);
+                        if (attr) {
+                            const char *obj_reg = place_or_val_operand(b, dest);
+                            const char *kstr = (attr->slot > 0)
+                                ? rxc_arena_printf(&u->arena, "%d", attr->slot)
+                                : "";
+                            dest = val_indirect_place(attr->type, obj_reg, kstr,
+                                                      attr->view_kind != RXC_VIEW_NONE ? attr : NULL);
+                            b->pos++;
+                            continue;
+                        }
+                    }
+                }
+                {
+                    size_t before_pf = b->pos;
+                    dest = eval_postfix(b, dest);
+                    if (b->pos == before_pf) break;
+                }
+            }
+            b->in_do_header = saved_do;
+            if (!u->error && (b->pos != tl + 1u || !dest.valid || !dest.is_place)) {
+                b->pos = saved_pos; b->stop = saved_stop;
+                body_fail(b, "PARSE: #INVALID_ARGUMENTS: invalid PARSE target", tf);
+                goto cleanup;
+            }
+            b->pos = saved_pos;
+            b->stop = saved_stop;
+            if (u->error) goto cleanup;
+            if (strcmp(dest.type, ".binary") == 0) {
+                body_fail(b, rxc_arena_printf(&u->arena, "TYPE: cannot convert .string to %s in PARSE", dest.type), tf);
+                goto cleanup;
+            }
+            assign_place(b, dest, val_rvalue(".string", rSlice));
+        }
+    }
+
+cleanup:
+    b->pos = tend;
+    free(items);
+    free(targets);
+}
+
 static void emit_return_stmt(RxcBody *b) {
     RxcVal v = val_void();
     if (b->role == RXC_ROLE_FACTORY) {
-        if (!at_boundary(b)) {
-            body_fail(b, "RETURN: factory returns its receiver", 0);
-            return;
+        if (at_boundary(b)) {
+            v = read_value(b, b->receiver);
+        } else {
+            v = convert_val(b, eval_expr(b, 1, b->result_type), b->result_type, 0);
         }
-        v = read_value(b, b->receiver);
     } else if (strcmp(b->result_type, ".void") == 0) {
         if (!at_boundary(b)) {
             body_fail(b, "RETURN: void routine cannot return a value", 0);
             return;
         }
     } else if (at_boundary(b)) {
-        body_fail(b, rxc_arena_printf(&b->u->arena, "RETURN: value required for %s", b->result_type), 0);
-        return;
+        if (b->proc_id == b->u->script_proc) {
+            v = eval_number_lit(b, "0", ".int");
+        } else {
+            body_fail(b, rxc_arena_printf(&b->u->arena, "RETURN: value required for %s", b->result_type), 0);
+            return;
+        }
     } else {
         v = convert_val(b, eval_expr(b, 1, b->result_type), b->result_type, 0);
     }
@@ -4129,9 +6081,19 @@ static void emit_return_stmt(RxcBody *b) {
 }
 
 static void emit_command_call(RxcBody *b, const char *name) {
+    if (name[0] == '.' && strstr(name + 1, "..") != NULL &&
+        !rxc_unit_known_type(b->u, rxc_unit_actualtype(b->u, name, "")) &&
+        rxc_unit_lookup_proc(b->u, name + 1, "") != 0) {
+        name = name + 1;
+    }
     if (strcmp(cur_tok(b, 0), "(") == 0) {
-        RxcVal x = emit_invoke(b, name, "", val_invalid(), 0, 1);
-        if (!b->u->error && x.valid && strcmp(x.type, ".void") != 0) {
+        size_t closep = b->u->tokens[b->pos].paired;
+        int has_post = (closep > b->pos && closep + 1u < b->stop &&
+                        (strcmp(b->u->tokens[closep + 1u].text, "[") == 0 ||
+                         (b->u->tokens[closep + 1u].text[0] == '.' &&
+                          b->u->tokens[closep + 1u].first == b->u->tokens[closep].last)));
+        RxcVal x = emit_invoke_ex(b, name, "", val_invalid(), 0, 1, !has_post);
+        if (!b->u->error && x.valid && strcmp(x.type, ".void") != 0 && has_post) {
             (void)eval_postfix(b, x);
         }
         return;
@@ -4156,13 +6118,13 @@ static void emit_command_call(RxcBody *b, const char *name) {
         }
         mname = cur_tok(b, 0) + 1;
         b->pos++;
-        x = emit_invoke(b, mname, x.type, x, 1, strcmp(cur_tok(b, 0), "(") == 0);
+        x = emit_invoke_ex(b, mname, x.type, x, 1, strcmp(cur_tok(b, 0), "(") == 0, 0);
         if (!b->u->error && x.valid && strcmp(x.type, ".void") != 0) {
             (void)eval_postfix(b, x);
         }
         return;
     }
-    (void)emit_invoke(b, name, "", val_invalid(), 0, 0);
+    (void)emit_invoke_ex(b, name, "", val_invalid(), 0, 0, 1);
 }
 
 static void emit_statement(RxcBody *b) {
@@ -4203,7 +6165,11 @@ static void emit_statement(RxcBody *b) {
     } else if (strcmp(op, "assembler") == 0) {
         emit_assembly(b);
     } else if (strcmp(op, "numeric") == 0) {
-        body_fail(b, "NUMERIC: expected a leading procedure declaration", at);
+        emit_mid_numeric(b, at);
+    } else if (strcmp(op, "parse") == 0) {
+        emit_parse_stmt(b, at);
+    } else if (strcmp(op, "clear") == 0) {
+        emit_clear_stmt(b, at);
     } else if (strcmp(op, "signal") == 0) {
         emit_signal_stmt(b);
     } else if (strcmp(op, "address") == 0) {
@@ -4242,23 +6208,42 @@ static void emit_statement(RxcBody *b) {
     } else if (strncmp(op, "<at..", 5u) == 0 || strncmp(op, "<packed..", 9u) == 0) {
         (void)eval_binary_access(b, op, 1);
     } else if (b->u->tokens[at].kind == RXC_TK_ID &&
-               (strcmp(cur_tok(b, 0), "[") == 0 || cur_tok(b, 0)[0] == '.')) {
+               (strcmp(cur_tok(b, 0), "[") == 0 ||
+                (cur_tok(b, 0)[0] == '.' && b->pos < b->stop &&
+                 b->u->tokens[b->pos].first == b->u->tokens[at].last))) {
         size_t i = b->pos;
         while (i < b->stop) {
-            if (strcmp(b->u->tokens[i].text, "[") == 0) i = b->u->tokens[i].paired + 1u;
-            else if (b->u->tokens[i].text[0] == '.') i++;
-            else break;
+            if (strcmp(b->u->tokens[i].text, "[") == 0 && b->u->tokens[i].paired > i) {
+                i = b->u->tokens[i].paired + 1u;
+            } else if (b->u->tokens[i].text[0] == '.' &&
+                       b->u->tokens[i].first == b->u->tokens[i - 1u].last) {
+                i++;
+            } else {
+                break;
+            }
         }
         if (i < b->stop && strcmp(b->u->tokens[i].text, "=") == 0) {
             b->pos = at;
             emit_assignment(b, op, 0);
-        } else {
+        } else if (b->u->tokens[i - 1u].text[0] == '.' &&
+                   b->u->tokens[i - 1u].kind == RXC_TK_TYPE &&
+                   (i >= b->stop || strcmp(b->u->tokens[i].text, "(") == 0 ||
+                    strcmp(b->u->tokens[i].text, ";") == 0 ||
+                    strcmp(b->u->tokens[i].text, "else") == 0)) {
             emit_command_call(b, op);
+        } else {
+            b->pos = at;
+            emit_address_stmt(b, 1);
         }
     } else if (b->u->tokens[at].kind == RXC_TK_ID && strcmp(cur_tok(b, 0), "(") == 0) {
         emit_command_call(b, op);
-    } else if (strcmp(op, "parse") == 0 || strcmp(op, "append") == 0 || strcmp(op, "insert") == 0 ||
-               strcmp(op, "remove") == 0 || strcmp(op, "clear") == 0 || strcmp(op, "task") == 0 ||
+    } else if (b->u->tokens[at].kind == RXC_TK_TYPE && strcmp(cur_tok(b, 0), "(") == 0 &&
+               op[0] == '.' && strstr(op + 1, "..") != NULL &&
+               !rxc_unit_known_type(b->u, rxc_unit_actualtype(b->u, op, "")) &&
+               rxc_unit_lookup_proc(b->u, op + 1, "") != 0) {
+        emit_command_call(b, op + 1);
+    } else if (strcmp(op, "append") == 0 || strcmp(op, "insert") == 0 ||
+               strcmp(op, "remove") == 0 || strcmp(op, "task") == 0 ||
                strcmp(op, "interpret") == 0 || strcmp(op, "pull") == 0 || strcmp(op, "push") == 0 ||
                strcmp(op, "queue") == 0 || strcmp(op, "drop") == 0 || strcmp(op, "trace") == 0 ||
                strcmp(op, "procedure") == 0 || strcmp(op, "exitcompiler") == 0) {
@@ -4491,6 +6476,7 @@ static void emit_one_procedure(RxcUnit *u, size_t fn, int *next_lbl_ptr, RxcMap 
     }
 
 done:
+    free((void *)b.const_vals);
     free(b.locals);
     free(b.h_head);
     free(b.h_next);

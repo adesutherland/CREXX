@@ -42,13 +42,71 @@ reverse: procedure = .string
   string_length = .int
   index = .int
   codepoint = .int
-  result = ""
+  max_bytes = .int
+  out_pos = 0
+  b0 = .int
+  b1 = .int
+  b2 = .int
+  b3 = .int
+  buf = .binary
 
   assembler strlen string_length,string
-  index = string_length - 1
-  do while index >= 0
+  if string_length <= 1 then return string
+
+  max_bytes = string_length * 4
+  assembler bresize buf,max_bytes
+
+  do index = string_length - 1 to 0 by -1
     assembler strchar codepoint,string,index
-    assembler appendchar result,codepoint
-    index = index - 1
+    if codepoint < 128 then do
+      assembler setbyte buf,out_pos,codepoint
+      out_pos = out_pos + 1
+    end
+    else if codepoint < 2048 then do
+      assembler ishr b0,codepoint,6
+      b0 = b0 + 192
+      assembler iand b1,codepoint,63
+      b1 = b1 + 128
+      assembler setbyte buf,out_pos,b0
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b1
+      out_pos = out_pos + 1
+    end
+    else if codepoint < 65536 then do
+      assembler ishr b0,codepoint,12
+      b0 = b0 + 224
+      assembler ishr b1,codepoint,6
+      assembler iand b1,b1,63
+      b1 = b1 + 128
+      assembler iand b2,codepoint,63
+      b2 = b2 + 128
+      assembler setbyte buf,out_pos,b0
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b1
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b2
+      out_pos = out_pos + 1
+    end
+    else do
+      assembler ishr b0,codepoint,18
+      b0 = b0 + 240
+      assembler ishr b1,codepoint,12
+      assembler iand b1,b1,63
+      b1 = b1 + 128
+      assembler ishr b2,codepoint,6
+      assembler iand b2,b2,63
+      b2 = b2 + 128
+      assembler iand b3,codepoint,63
+      b3 = b3 + 128
+      assembler setbyte buf,out_pos,b0
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b1
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b2
+      out_pos = out_pos + 1
+      assembler setbyte buf,out_pos,b3
+      out_pos = out_pos + 1
+    end
   end
-  return result
+  assembler bresize buf,out_pos
+  return buf as .string

@@ -62,7 +62,6 @@ import rxfnsb
 | SPACE           | SPACE(string [,count [,pad]])                |
 | STRIP           | STRIP(string [,option [,char]])              |
 | SUBSTR          | SUBSTR(string, start [,length [,pad]])       |
-| SUBSTRO         | SUBSTRO(string, start [,length [,pad]])      |
 | SUBWORD         | SUBWORD(s, start, n)                         |
 | TRANSLATE       | TRANSLATE(s, new, old)                       |
 | UPPER           | UPPER(string)                                |
@@ -122,24 +121,14 @@ Table: Non-SAA Functions. {#tbl:id}
 | BIN2X           | BIN2X(binary)                                |
 | BINBYTE         | BINBYTE(binary, position)                    |
 | BINCOMPARE      | BINCOMPARE(left, right)                      |
-| BINCONCAT       | BINCONCAT(left, right)                       |
-| BINDELSTR       | BINDELSTR(binary, start, length)             |
-| BININSERT       | BININSERT(new, target, before)               |
 | BINLENGTH       | BINLENGTH(binary)                            |
-| BINOVERLAY      | BINOVERLAY(new, target, start)               |
 | BINPOS          | BINPOS(needle, haystack, start)              |
-| BINSETBYTE      | BINSETBYTE(binary, position, byte)           |
 | BINSUBSTR       | BINSUBSTR(binary, start, length)             |
 | BINAPPEND       | BINAPPEND(dst, src)                          |
 | BINCLEAR        | BINCLEAR(binary)                             |
 | BINCOPY         | BINCOPY(dst, dst_offset, src, src_offset, length) |
-| BINDROP         | BINDROP(binary, offset, length)              |
 | BINFILL         | BINFILL(binary, byte)                        |
-| BINFILLAT       | BINFILLAT(binary, offset, length, byte)      |
-| BINMAKEGAP      | BINMAKEGAP(binary, offset, length)           |
-| BINMEMMOVE      | BINMEMMOVE(binary, dst_offset, src_offset, length) |
 | BINRESIZE       | BINRESIZE(binary, length)                    |
-| BINUPDATE       | BINUPDATE(binary, offset, src)               |
 | QEXTRACTALL | QEXTRACTALL(open, close, text [, start [, mode]]) |
 | QEXTRACTPAIR | QEXTRACTPAIR(open, close, text [, start [, mode]]) |
 | QPOS | QPOS(needle, text [, start]) |
@@ -153,9 +142,7 @@ Table: Non-SAA Functions. {#tbl:id}
 | QWORDLENGTH | QWORDLENGTH(string,wordnum) |
 | QWORDPOS | QWORDPOS(search, string [,start])  |
 | QWORDS | QWORDS(string) |
-| RERADIX | RERADIX(subject, fromradix, toradix) |
 | SEQUENCE | SEQUENCE(from, to) |
-| SPLICE | SPLICE(replacement, source, at, remove_length) |
 | VERSION | VERSION() |
 
 
@@ -197,12 +184,7 @@ in the range `0..255`. Invalid text is never routed through these functions.
 |----------|--------|-------|
 | `BINLENGTH(data)` | `.int` | Byte length. |
 | `BINBYTE(data, position)` | `.int` | Byte at position, or `-1` if out of range. |
-| `BINSETBYTE(data, position, byte)` | `.binary` | Copy with one byte replaced; invalid byte/position raises `OUT_OF_RANGE`. |
 | `BINSUBSTR(data, start, length)` | `.binary` | Byte slice; omitted/negative length means to the end. |
-| `BINCONCAT(left, right)` | `.binary` | Byte concatenation. The `||` operator does the same when either operand is `.binary`. |
-| `BINOVERLAY(new, target, start)` | `.binary` | Fixed-size byte overlay; writes past target raise `OUT_OF_RANGE`. |
-| `BININSERT(new, target, before)` | `.binary` | Insert before the 1-based byte position; past the end appends. |
-| `BINDELSTR(target, start, length)` | `.binary` | Delete a byte range; length `0` deletes to the end. |
 | `BINPOS(needle, haystack, start)` | `.int` | 1-based byte search, `0` when not found. |
 | `BINCOMPARE(left, right)` | `.int` | `0` if equal, otherwise first differing byte position. |
 | `BIN2X(data)` | `.string` | Uppercase hexadecimal text for the bytes. |
@@ -234,27 +216,22 @@ compiler or inliner later.
 | `BINRESIZE(data, length)` | `.int` | Resize `data` to `length` bytes. Existing bytes are preserved and growth is zero-filled. |
 | `BINCLEAR(data)` | `.int` | Clear `data` to length `0`; returns `0`. |
 | `BINFILL(data, byte)` | `.int` | Fill the whole current logical byte range with `byte`; returns the byte length. |
-| `BINFILLAT(data, offset, length, byte)` | `.int` | Fill a zero-based byte span with `byte`; returns the byte length. |
-| `BINCOPY(dst, dst_offset, src, src_offset, length)` | `.int` | Copy `length` bytes from `src` to `dst`. Use `BINMEMMOVE` for overlapping ranges in the same binary value. |
-| `BINMEMMOVE(data, dst_offset, src_offset, length)` | `.int` | Move `length` bytes within one binary value. Overlapping ranges are safe. |
+| `BINCOPY(dst, dst_offset, src, src_offset, length)` | `.int` | Copy between two buffers. Take a slice first for overlapping ranges. |
 | `BINAPPEND(dst, src)` | `.int` | Append all bytes from `src` to `dst`; returns the new byte length. |
-| `BINUPDATE(dst, offset, src)` | `.int` | Overlay all bytes from `src` into `dst` at zero-based `offset`; the write must fit. |
-| `BINMAKEGAP(data, offset, length)` | `.int` | Open a zero-filled gap of `length` bytes at `offset`; returns the new byte length. |
-| `BINDROP(data, offset, length)` | `.int` | Delete `length` bytes at `offset`; returns the new byte length. |
 
 Examples:
 
 ```rexx
 call binresize page, 4096
 call binfill page, 0
-call binmemmove page, dst_offset, src_offset, span_len
+part = binsubstr(page, src_offset + 1, span_len)
+call bincopy page, dst_offset, part, 0, span_len
 call bincopy target, 0, source, source_offset, span_len
 ```
 
 Packed-memory helper offsets are intentionally zero-based so they match
-`<at..type>` and the RXAS binary-memory instructions. The older
-`BINBYTE`/`BINSUBSTR`/`BINOVERLAY` compatibility helpers remain 1-based and
-copy-returning.
+`<at..type>` and the RXAS binary-memory instructions. `BINBYTE` and
+`BINSUBSTR` take one-based positions.
 
 Invalid packed-memory spans, negative lengths, and byte values outside
 `0..255` raise `OUT_OF_RANGE`. Zero-length spans accept offsets from zero
@@ -308,8 +285,9 @@ Rexx strings and keep the usual copy and lifetime rules.
 
 ## Quote-aware helpers
 
-The `q*` helpers share one positional Unicode scanner. They are ordinary Level B
-`rxfnsb` functions, not Classic Level C BIFs. Single and double ASCII quotes can
+For `QPOS`, `QSPLIT`, `QSTRIPCOMMENT`, `QWORD` and `QWORDS`, import
+`rxfnsb` from `library.rxbin`. Import `rxfnsg` from `rxfnsg.rxbin` for
+the remaining quote-aware helpers. Single and double ASCII quotes can
 occur anywhere in a word, matching doubled quotes are escapes, quote delimiters
 remain in returned values, and malformed quote or pair grammar signals
 `INVALID_ARGUMENTS`. Positions and lengths are Unicode codepoints; word
@@ -597,19 +575,6 @@ BINBYTE("ff0041"x as .binary, 4) == -1
 ```
 
 
-## BINSETBYTE(data, position, byte)
-
-Binary byte replacement.
-Returns a copy of `.binary` value *data* with the byte at 1-based byte
-*position* replaced by *byte*. *byte* must be in the range `0..255`; invalid
-positions or byte values raise `OUT_OF_RANGE`.
-
-**Examples:**
-```rexx
-BIN2X(BINSETBYTE("001122"x as .binary, 2, 255)) == "00FF22"
-```
-
-
 ## BINSUBSTR(data, start, length)
 
 Binary substring.
@@ -624,63 +589,6 @@ result is truncated at the end of *data*. A nonpositive *start* raises
 BIN2X(BINSUBSTR("001122ff"x as .binary, 2, 2)) == "1122"
 BIN2X(BINSUBSTR("001122ff"x as .binary, 3))    == "22FF"
 BIN2X(BINSUBSTR("001122ff"x as .binary, 9))    == ""
-```
-
-
-## BINCONCAT(left, right)
-
-Binary concatenation.
-Returns the byte concatenation of `.binary` values *left* and *right*. The
-source-level `||` operator performs the same byte concatenation when either
-operand is `.binary`.
-
-**Examples:**
-```rexx
-BIN2X(BINCONCAT("0011"x as .binary, "22ff"x as .binary)) == "001122FF"
-BIN2X(("ff"x as .binary) || "A")                         == "FF41"
-```
-
-
-## BINOVERLAY(new, target, start)
-
-Binary overlay.
-Returns a copy of `.binary` value *target* with the bytes from `.binary` value
-*new* overlaid starting at 1-based byte position *start*. The overlay is
-fixed-size: it must fit inside *target*, or `OUT_OF_RANGE` is raised.
-
-**Examples:**
-```rexx
-BIN2X(BINOVERLAY("abcd"x as .binary, "001122ff"x as .binary, 2)) == "00ABCDFF"
-```
-
-
-## BININSERT(new, target, before)
-
-Binary insert.
-Returns a copy of `.binary` value *target* with `.binary` value *new* inserted
-before 1-based byte position *before*. If *before* is less than or equal to 1,
-*new* is prepended. If *before* is beyond the end of *target*, *new* is
-appended.
-
-**Examples:**
-```rexx
-BIN2X(BININSERT("abcd"x as .binary, "001122ff"x as .binary, 3))  == "0011ABCD22FF"
-BIN2X(BININSERT("abcd"x as .binary, "001122ff"x as .binary, 99)) == "001122FFABCD"
-```
-
-
-## BINDELSTR(target, start, length)
-
-Binary delete substring.
-Returns a copy of `.binary` value *target* with a byte range removed. Deletion
-starts at 1-based byte position *start*. If *length* is omitted or `0`, bytes
-from *start* to the end are removed. A nonpositive *start* or negative *length*
-raises `INVALID_ARGUMENTS`.
-
-**Examples:**
-```rexx
-BIN2X(BINDELSTR("001122ff"x as .binary, 2, 2)) == "00FF"
-BIN2X(BINDELSTR("001122ff"x as .binary, 3))    == "0011"
 ```
 
 
@@ -1534,13 +1442,8 @@ templates are more convenient for selecting sub-strings, especially if
 more than one sub-string is to be extracted from a string.
 
 
-### SUBSTRO
-
-`SUBSTRO` is a cREXX-specific Level B alternate name with the same typed,
-signal-based slicing behavior as `SUBSTR`. It has a standalone direct VM
-implementation because it remains a bootstrap-library export, but it is not a
-Level C BIF. See [Level B SUBSTRO](../../../lib/rxfnsb/rexx/substro.md).
-
+Level B callers of the former `SUBSTRO` alias can use `SUBSTR` with
+the same arguments.
 
 
 ## SUBWORD(s, start, n)
@@ -1916,18 +1819,15 @@ because they are not Unicode scalar values. See the stable
 
 ## XRANGE(start, end)
 
-The typed Level B helper returns the inclusive U+0000 through U+00FF
-byte-domain character range and wraps at U+00FF. Both endpoints are required,
-must contain exactly one character, and invalid endpoints signal
-`INVALID_ARGUMENTS`. It is retained for legacy byte-range use; `SEQUENCE` is
-the non-wrapping Unicode range API.
+For typed programs use the `Rexx.xrange` method for a wrapping byte
+range, or `SEQUENCE` for a non-wrapping Unicode range. The former standalone
+Level B `XRANGE` helper has been retired.
 
 Classic Level C `XRANGE([start [,end]])` defaults to the inclusive ordinal
 range `U+0000` through `U+00FF` and wraps after `U+00FF`. Endpoints above
 `U+00FF` raise `23.1`. This is a byte-domain range with text scalars as its
 representation, not a general Unicode scalar or grapheme range.
-See the separate [Level B API](../../../lib/rxfnsb/rexx/xrange.md) and
-[Level C contract](../../../lib/rxfnsc/xrange.md).
+See the [Level C contract](../../../lib/rxfnsc/xrange.md).
 
 
 <!-- ## SOURCELINE(n) -->
@@ -1974,7 +1874,9 @@ bulk Level C lowering change. Its library contract is documented in
 
 There are two intentionally different library contracts.
 
-The Level B helper is read-only:
+Level B reads the immediate caller’s metadata. Use `-n` for complete scalar
+bindings. An optimised caller may have lost a binding, in which case `value`
+returns the uppercase name. This example assumes an unoptimised caller.
 
 ```rexx
 import rxfnsb

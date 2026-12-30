@@ -280,9 +280,9 @@ hex/binary literals use this mapping. Direct BIF consumers may still select
 the BYTE path; remaining character operations and host boundaries are under
 review. See [Unicode](unicode.md).
 
-The `rxfnsb` library provides byte-oriented helpers for common binary work:
-`binlength`, `binbyte`, `binsetbyte`, `binsubstr`, `binconcat`, `binoverlay`,
-`bininsert`, `bindelstr`, `binpos`, `bincompare`, `bin2x`, and `x2bin`.
+The `rxfnsb` library provides `binlength`, `binbyte`, `binsubstr`, `binpos`,
+`bincompare`, `bin2x` and `x2bin` for inspecting and converting bytes.
+Use `||` to join binary values.
 For packed binary layouts, use the binary-memory intrinsics and helpers in
 [Binary Memory](binary_memory.md); those use zero-based byte offsets and can
 operate directly on binary constants.

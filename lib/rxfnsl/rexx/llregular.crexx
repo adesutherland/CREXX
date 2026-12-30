@@ -49,8 +49,8 @@ canonicalpending: procedure = .binary
   do while width < size
     first = 0
     do while first < size
-      middle = first + min(width,size - first)
-      last = middle + min(width,size - middle)
+      middle = first + <min>(width,size - first)
+      last = middle + <min>(width,size - middle)
       a = first; b = middle
       do out = first to last - 1
         if a < middle then do
@@ -162,7 +162,7 @@ membershipkeys: class
     do block = 0 to _blocks - 1
       if <at..u8>(block) _marked = 0 then iterate
       <at..u8>(block) _marked = 0
-      first = block * 32; last = min(_count,first + 32)
+      first = block * 32; last = <min>(_count,first + 32)
       do at = first to last - 1
         bit = <at..u8>(at) active
         if bit <> 0 & bit <> 1 then do
@@ -644,7 +644,7 @@ builder: class
     end
     sets = .binary[]; kinds = .int[]; edges = .int[]; heads = .int[]; chain = .int[]
     bucketcount = 16381
-    if _limits.limit('dfa.states') < 8190 then bucketcount = max(31,_limits.limit('dfa.states') * 2 + 1)
+    if _limits.limit('dfa.states') < 8190 then bucketcount = <max>(31,_limits.limit('dfa.states') * 2 + 1)
     heads[bucketcount] = 0
     initial = .binary; call binresize initial,_count
     <at..u8>(_root - 1) initial = 1
@@ -653,7 +653,7 @@ builder: class
     heads[subsetbucket(sets[1],bucketcount)] = 1; chain[1] = 0
     channels = .int[]; tickets = .int[]; requests = .binary[]
     kernel = .frontier; reply = .binary; nfasnapshot = .binary; initrequest = .binary
-    sequence = 0; shards = max(1,_workers); phase = 'snapshot'
+    sequence = 0; shards = <max>(1,_workers); phase = 'snapshot'
     do
       if _workers = 0 then kernel = .frontier(_nfa,_count,representatives,0)
       else do
@@ -684,7 +684,7 @@ builder: class
         call binclear nfasnapshot; call binclear initrequest
       end
       do while next <= total & _error = ''
-        firststate = next; laststate = min(total,next + max(1,4096 <idiv> classes) - 1)
+        firststate = next; laststate = <min>(total,next + <max>(1,4096 <idiv> classes) - 1)
         consumingrows = emptybinaries; requestbytes = 16; acceptedlast = next - 1
         do current = firststate to laststate
           active = sets[current]; consuming = ''x as .binary; call binresize consuming,<blen>(active)
@@ -719,14 +719,14 @@ builder: class
         width = classes; statecount = laststate - firststate + 1
         if _workers > 0 then do
           if safepairs < 1 then assembler signal "ERROR","LL_RESOURCE_LIMIT: lexer worker key"
-          perstate = max(1,(4 * _workers + statecount - 1) <idiv> statecount)
-          width = min(classes,safepairs,max(1,(classes + perstate - 1) <idiv> perstate))
+          perstate = <max>(1,(4 * _workers + statecount - 1) <idiv> statecount)
+          width = <min>(classes,safepairs,<max>(1,(classes + perstate - 1) <idiv> perstate))
         end
         tilestates = emptyints; tilefirst = emptyints; tilelast = emptyints; tiles = 0
         do current = firststate to laststate
           firstclass = 1
           do while firstclass <= classes
-            lastclass = min(classes,firstclass + width - 1); tiles = tiles + 1
+            lastclass = <min>(classes,firstclass + width - 1); tiles = tiles + 1
             tilestates[tiles] = current; tilefirst[tiles] = firstclass; tilelast[tiles] = lastclass
             firstclass = lastclass + 1
           end

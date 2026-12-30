@@ -38,7 +38,7 @@ msayexit: class
     describe: method = .exitdescriptor
         desc = .exitdescriptor
         desc = .exitdescriptor("msay")
-        call desc.add_import("rxfnsb", "descriptor", "")
+        call desc.add_import("rxfnsg", "descriptor", "")
         return desc
 
     pre_process: method = .exitplan

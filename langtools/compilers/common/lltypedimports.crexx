@@ -16,7 +16,7 @@ sourcename: procedure = .string
   absolute = left(name,1) = '/' | left(name,1) = '\'
   if length(name) >= 3 then absolute = absolute | (substr(name,2,1) = ':' & (substr(name,3,1) = '/' | substr(name,3,1) = '\'))
   if physical | absolute then do
-    split = max(lastpos('/',name),lastpos('\',name))
+    split = <max>(lastpos('/',name),lastpos('\',name))
     if split > 0 then return substr(name,split + 1)
   end
   return name
@@ -675,7 +675,7 @@ contract_candidates: procedure = .string[]
     candidates[1] = artifact_spec
   end
   else if lower(right(artifact_spec,9)) == '.rxplugin' | lower(right(artifact_spec,3)) == '.so' | lower(right(artifact_spec,6)) == '.dylib' | lower(right(artifact_spec,4)) == '.dll' then do
-    split = max(lastpos('/',artifact_spec),lastpos('\',artifact_spec))
+    split = <max>(lastpos('/',artifact_spec),lastpos('\',artifact_spec))
     dir = '.'
     fname = artifact_spec
     if split > 0 then do

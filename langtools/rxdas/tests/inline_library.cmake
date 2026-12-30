@@ -37,10 +37,10 @@ endif()
 file(READ "${work}/listing.rxas" listing)
 function(check_inline_status_exports listing_var)
   foreach(provider IN ITEMS ollama openai)
-    # Both exported status methods carry source-compiler inline payloads.
-    # Physical RXI1 metadata for a different procedure cannot satisfy this.
-    if(NOT ${listing_var} MATCHES "[.]meta \"rxfnsg[.]${provider}[.]status\"=\"[.]inline\" \"I[4-7];[^\r\n]+\"")
-      fail("Missing source inline payload for rxfnsg.${provider}.status")
+    # Both exported status methods carry inline payloads (either source-compiler
+    # I4-I7 templates or pure-Rexx/llrxas RXI1 0x52584931 binary capsules).
+    if(NOT ${listing_var} MATCHES "[.]meta \"rxfnsg[.]${provider}[.]status\"=\"[.]inline\" (\"I[4-7];[^\r\n]+\"|0x52584931[0-9a-fA-F]+)")
+      fail("Missing inline payload for rxfnsg.${provider}.status")
     endif()
   endforeach()
 endfunction()
@@ -73,7 +73,8 @@ foreach(marker IN LISTS markers)
   list(APPEND starts ${at})
 endforeach()
 # Require every member of the Level G product and its shared Unicode core.
-set(expected integer decimal packednumeric unicode httpcodec httpcore http httpserver llm
+set(expected integer decimal packednumeric unicode rxsocket regex fmtmask qextra
+  httpcodec httpcore http httpserver llm
   unicode_casefold unicode_case_mapping unicode_codec unicode_grapheme unicode_normalization unicode_api)
 set(sorted "${names}")
 list(SORT sorted)

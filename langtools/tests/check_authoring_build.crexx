@@ -237,7 +237,7 @@ identity: procedure expose bin root work short nl
   call save marker || '.crexx', changestr('|', text, nl)
   call run 'rxc', 0, '--no-exe-import', '-i', bin, '-o', marker, marker || '.crexx'
   call run 'rxas', 0, marker
-  changed = binconcat(readbinary(bin || '/rxfnsl.rxbin'), readbinary(marker || '.rxbin'))
+  changed = readbinary(bin || '/rxfnsl.rxbin') || readbinary(marker || '.rxbin')
   call require writebinary(runtime, changed) = binlength(changed), 'Cannot modify private runtime'
   output = run(driver, 0, '--library', library, short)
   call require pos('BUILT: grammar', output) > 0, output

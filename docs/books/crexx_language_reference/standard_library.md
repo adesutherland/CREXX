@@ -71,13 +71,11 @@ named `ts_*_noopt` and `ts_*_opt`. The system plugin smoke test is named
 
 ## JSON, Sockets, and HTTP
 
-The Level B library includes small, stable building blocks for integration
-work:
-
-- `rxjson`: string-oriented JSON validation, path lookup, quoting, arrays, and
-  objects
-- `rxsocket`: VM-backed TCP sockets with optional TLS depending on build
-  configuration
+`library.rxbin` provides `rxjson` for string-oriented JSON validation, path
+lookup, quoting, arrays and objects. To use VM-backed TCP sockets, add
+`rxfnsg.rxbin` and keep `import rxsocket`. TLS support depends on the build.
+See [library migration](../crexx_library_reference/bifs-levelb.md) for
+the other modules that moved.
 
 The private Level B `_rxhttpcore` module provides binary HTTP framing, parsing
 and codecs for higher layers; it is not a user client. User-facing HTTP belongs

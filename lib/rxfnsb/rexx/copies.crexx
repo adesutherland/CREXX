@@ -41,7 +41,9 @@ namespace rxfnsb expose copies
  */
 copies: procedure = .string
   arg string = .string, count = .int
-  string_length = .int
+  string_length = 0
+  single_cp = 0
+  zero = 0
   remaining = .int
   bit = .int
   chunk = ""
@@ -53,6 +55,11 @@ copies: procedure = .string
   if count = 1 then return string
   assembler strlen string_length,string
   if string_length = 0 then return result
+  if string_length = 1 then do
+    assembler strchar single_cp,string,zero
+    assembler padstr result,single_cp,count
+    return result
+  end
 
   remaining = count
   assembler scopy chunk,string

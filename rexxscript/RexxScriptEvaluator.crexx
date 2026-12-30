@@ -659,12 +659,12 @@ rexxscriptcoreevaluator: class
 
         if section == "" then return _set_error("missing_section_name", "missing .SECTION name", stmtno, 1)
 
-        /* AFTERWORD(text, 2) returns the original source text following the section name and preserves all whitespace.
+        /* _afterword(text, 2) returns the original source text following the section name and preserves all whitespace.
          * Remove exactly one separator character between the section name  and the generated payload.
          * Any additional whitespace belongs to the generated line and must be preserved.
          */
         expr = .string
-        expr = afterword(text, 2)
+        expr = _afterword(text, 2)
         if left(expr, 1) = " " then expr = substr(expr, 2)
 
         /* Use a stripped copy only to determine whether an expression exists.
@@ -2044,3 +2044,19 @@ _is_identifier_part: procedure = .boolean
   arg ch = .string
   IDCHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
 return pos(ch, IDCHARS) > 0
+
+_afterword: procedure = .string
+  arg string = .string, wordnum = .int
+  if wordnum < 1 then assembler signal "INVALID_ARGUMENTS", "AFTERWORD word number must be positive"
+  word_start = wordindex(string, wordnum)
+  if word_start = 0 then return ""
+  word_start = word_start - 1
+  word_end = .int
+  assembler fndblnk word_end,string,word_start
+  if word_end < 0 then return ""
+  string_length = .int
+  assembler strlen string_length,string
+  result = ""
+  result_length = string_length - word_end
+  assembler substring result,string,word_end,result_length
+return result

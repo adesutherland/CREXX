@@ -20,22 +20,41 @@ Level B is cREXX's static, closed infrastructure and bootstrap dialect:
 - **Seeded in Stage 1** from raw source by `rxc-boot`, `rxas-boot`, `rxlink`
   and `rxlang`, and verified by three-generation byte-exact convergence
   (`G0 -> G1 == G2`).
-- **Supported Level B surface:** typed scalars, 1-D arrays and bounds,
-  procedures, classes, interfaces, factories, methods, `match` constructors,
-  automatic attribute slots plus optional explicit `with register.N[.view]`
-  and `register.N.flags.<partition>` views (including `register.0` views),
-  references (`reference`/`dereference`), optional/exposed/variadic formals,
-  structured `DO` (including `DO ... FOR`) / `SELECT` / `ON SIGNAL`, mid-body
-  constant `NUMERIC`, `ADDRESS` (including `:name[]` stem/array request
-  bindings), `options ... srcmap` RXPP line projection, Unicode 17.0.0
-  `XID_Start`/`XID_Continue` identifiers, sibling `.crexx` / `-s` source roots
-  / `--import` / `--import-rxas` / `contracts/*.rxbin` import discovery, and
+- **Supported Level B surface:** typed scalars, 1-D arrays, bounds and in-place
+  1-D `CLEAR <place>`, procedures, classes, interfaces, factories, methods,
+  `match` constructors, automatic attribute slots plus optional explicit
+  `with register.N[.view]` and `register.N.flags.<partition>` views (including
+  `register.0` views), references (`reference`/`dereference`), named integer bit
+  operators (`<and>`, `<or>`, `<xor>`, `<not>`, `<shl>`, `<shr>`, `<ushr>`,
+  `<has>`, `<set>`, `<clear>`, `<idiv>`, `<mod>`, `<rem>`), polymorphic
+  angle-bracket expression intrinsics (`<min>`, `<max>`, `<abs>`, `<sign>`,
+  `<blen>`, `<typeof>`, `<initialized>`, `<refvalid>`, `<sizeof..*>`,
+  `<at..*>`, `<packed..*>`, `<compare..binary>`), optional/exposed/variadic
+  formals, structured `DO` (including `DO ... FOR` and
+  `DO LABEL <name> ... END [<name>]`) / `SELECT` (with dedicated `SELECT CASE`
+  trap refusal) / `ON SIGNAL`, static bootstrap `PARSE [UPPER|LOWER] VAR` and
+  `PARSE [UPPER|LOWER] VALUE ... WITH` (`0x5001` `PARSEPLAN` v1: target places,
+  `.` drop, whitespace word split, literal delimiters, integer column positions
+  `n`/`=n`/`+n`/`-n`), mid-body constant `NUMERIC`, `ADDRESS` (including
+  `:name[]` / `:name.` stem/array request bindings and `EXPOSE`/`SANDBOX`),
+  `options ... srcmap` RXPP line projection, Unicode 17.0.0
+  `XID_Start`/`XID_Continue` identifiers, sibling `.crexx` / `-s` source roots /
+  `--import` / `--import-rxas` / `contracts/*.rxbin` import discovery, and
   catalogue-validated inline `ASSEMBLER` (including `ASSEMBLER DO ... END` and
   `func()` procedure symbol operands).
-- **Excluded constructs (owned by Level G or Level C):** `PARSE`, `<eq>`,
-  multi-dimensional and mutating arrays (`APPEND`, `INSERT`, `REMOVE`,
-  `CLEAR`), `TASK`, `DO PARALLEL`, `INTERPRET`, and user compiler exits fail
-  closed with located diagnostics.
+- **Clear intrinsic vs library boundary:** `<xxx>(...)` tokens are explicit
+  zero-import compiler intrinsics, whereas ordinary `foo(...)` calls (`length`,
+  `upper`, `substr`, `intmin`, `arrayhi`, `binclear`, etc.) always resolve to
+  real `library.rxbin` (or user) procedures so edits to `lib/rxfnsb/` always
+  take effect and `rxlink` splices their sealed `RXI1` `.inline` capsules from
+  `library.rxbin` (including into OOP callers using `dcall` / `resolvefactory`).
+- **Excluded constructs (owned by Level G or Level C):** dynamic or ambient
+  `PARSE` (`PARSE ARG`, `PARSE PULL`, `PARSE SOURCE`, `PARSE VERSION`,
+  `PARSE ... INTO`, `PARSE ... TRIM`, `CASELESS`, dynamic `(expr)` patterns,
+  comma multi-templates, shorthand `PARSE expr tpl`), `<eq>`, multi-dimensional
+  and non-`CLEAR` mutating arrays (`APPEND`, `INSERT`, `REMOVE`), `TASK`,
+  `DO PARALLEL`, `TRACE`, `INTERPRET`, and user compiler exits (`FSAY`, `MSAY`,
+  etc.) fail closed with located diagnostics.
 
 ## Modules and delivered products
 

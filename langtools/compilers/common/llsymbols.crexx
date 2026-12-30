@@ -151,14 +151,14 @@ imports: class
     i = .int; ns = .string
     do i = 1 to _ns[0]
       ns = _ns[i]
-      if \complete(ns) & (ns == 'rxfnsg' | ns == 'rxint' | ns == 'rxinteger' | ns == 'rxdecimal' | ns == 'rxunicode' | left(ns,7) == '_rxhttp') then return 1
+      if \complete(ns) & (ns == 'rxfnsg' | ns == 'rxint' | ns == 'rxinteger' | ns == 'rxdecimal' | ns == 'rxsocket' | ns == 'rxregex' | ns == 'rxunicode' | left(ns,7) == '_rxhttp') then return 1
     end
     return 0
   wantsclasslib: method = .int
     i = .int; ns = .string
     do i = 1 to _ns[0]
       ns = _ns[i]
-      if \complete(ns) & (ns == 'concurrency' | ns == 'data' | ns == 'rxjson') then return 1
+      if \complete(ns) & (ns == 'concurrency' | ns == 'data' | ns == 'data_keydb' | ns == 'data_qfind' | ns == 'id_id' | ns == 'rexx' | ns == 'scanlex' | ns == 'system' | ns == 'time') then return 1
     end
     return 0
   anyunfound: method = .int
@@ -232,7 +232,7 @@ imports: class
   rxbin_stem: method = .string
     arg path = .string
     k = .int; bk = .int
-    slash = max(lastpos('/',path),lastpos('\',path))
+    slash = <max>(lastpos('/',path),lastpos('\',path))
     bn = substr(path,slash+1)
     if length(bn) <= 6 | lower(right(bn,6)) \== '.rxbin' then return ''
     stem = left(bn,length(bn)-6)
@@ -304,7 +304,7 @@ imports: class
     lowline = .string; epos = .int; tail = .string; cur = .int; ok = .int
     dpos = .int; ns = .string; opt = .string; rett = .string; symstart = .int
     sym = .string; argstr = .string; cstart = .int; cend = .int
-    slash = max(lastpos('/',path),lastpos('\',path))
+    slash = <max>(lastpos('/',path),lastpos('\',path))
     bn = substr(path,slash+1)
     dot = lastpos('.',bn)
     stem = bn
@@ -391,10 +391,10 @@ imports: class
     arg ns = .string, expose pref1 = .string, expose pref2 = .string
     pref1 = ns; pref2 = ''
     select
-      when ns == 'rxfnsb' | ns == '_rxsysb' then pref1 = 'library'
-      when ns == 'concurrency' | ns == 'data' | ns == 'rxjson' then pref1 = 'classlib'
+      when ns == 'rxfnsb' | ns == '_rxsysb' | ns == 'rxjson' then pref1 = 'library'
+      when ns == 'concurrency' | ns == 'data' | ns == 'data_keydb' | ns == 'data_qfind' | ns == 'id_id' | ns == 'rexx' | ns == 'scanlex' | ns == 'system' | ns == 'time' then pref1 = 'classlib'
       when ns == 'rexxvalue' | ns == 'rexxstem' | ns == 'rexxpool' | ns == 'rexxactivation' | ns == 'rexxdostate' | left(ns,11) == 'rexxclassic' then pref1 = 'rxfnsc'
-      when ns == 'rxfnsg' | ns == 'rxint' | ns == 'rxinteger' | ns == 'rxdecimal' | left(ns,7) == '_rxhttp' then pref1 = 'rxfnsg'
+      when ns == 'rxfnsg' | ns == 'rxint' | ns == 'rxinteger' | ns == 'rxdecimal' | ns == 'rxsocket' | ns == 'rxregex' | left(ns,7) == '_rxhttp' then pref1 = 'rxfnsg'
       when ns == 'rxunicode' then do
         pref1 = 'rxunicode-core'
         pref2 = 'rxfnsg'
@@ -499,7 +499,7 @@ imports: class
         if \has_active_deferred(fpath) then do
           if lowent == 'llbcompiler.rxbin' | lowent == 'llgcompiler.rxbin' | lowent == 'llccompiler.rxbin' | lowent == 'llgdynamic.rxbin' | lowent == 'llcdynamic.rxbin' | lowent == 'llcbrowser.rxbin' | lowent == 'llrexx.rxbin' | lowent == 'rxexpand.rxbin' | lowent == 'rxnano-pack.rxbin' then iterate
           if (left(lowent,2) == 'll' | left(lowent,6) == 'rxfnsl' | lowent == 'rxlanglib.rxbin') & \wantsll() then iterate
-          if lowent == 'library.rxbin' & \wanted('rxfnsb') & \wanted('_rxsysb') then iterate
+          if lowent == 'library.rxbin' & \wanted('rxfnsb') & \wanted('_rxsysb') & \wanted('rxjson') then iterate
           if lowent == 'classlib.rxbin' & \wantsclasslib() then iterate
           if lowent == 'rxfnsc.rxbin' & \wantsrxfnsc() then iterate
           if (lowent == 'rxfnsg.rxbin' | lowent == 'rxunicode-core.rxbin') & \wantsrxfnsg() & \wanted('_rxunicode') then iterate

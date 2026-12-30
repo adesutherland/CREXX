@@ -227,6 +227,15 @@ function(crexx_define_tool_stamp tool)
         string(APPEND _configuration "${_part} ${_links} $<TARGET_PROPERTY:${_part},LINK_OPTIONS>\n")
     endwhile()
     get_property(_image TARGET "${tool}" PROPERTY CREXX_PACK_INPUT)
+    # The public rxc dispatcher can stay byte-identical when a compiler
+    # changes. Its callers depend on every dialect it can select at runtime.
+    if(tool STREQUAL "rxc")
+        foreach(_compiler IN ITEMS rxc-b rxc-g rxc-c)
+            if(TARGET "${_compiler}")
+                list(APPEND _inputs "${_crexx_stamp_dir}/${_compiler}.stamp")
+            endif()
+        endforeach()
+    endif()
     set(_stem "${_crexx_stamp_dir}/${tool}")
     file(GENERATE OUTPUT "${_stem}.config" CONTENT "${_configuration}")
     add_custom_command(OUTPUT "${_stem}.stamp"

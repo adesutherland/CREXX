@@ -545,11 +545,12 @@ bytes with `stobin`, while binary bytes are never routed through `.string` or
 `bintos`. Blank concatenation (`OP_SCONCAT`) remains a text-only operation for
 now and binary use is a type mismatch.
 
-The public byte-helper BIFs live in `lib/rxfnsb/rexx/binary.crexx`: `binlength`,
-`binbyte`, `binsetbyte`, `binsubstr`, `binconcat`, `binoverlay`, `bininsert`,
-`bindelstr`, `binpos`, `bincompare`, `bin2x`, and `x2bin`. They are thin Level B
-wrappers over the RXAS byte-buffer instructions plus small loops for search and
-hex conversion.
+The public helpers in `lib/rxfnsb/rexx/binary.crexx` use one-based positions for
+`binbyte`, `binsubstr`, `binpos` and `bincompare`. The remaining value helpers
+are `binlength`, `bin2x` and `x2bin`. Exposed buffers use `binresize`, `binclear`,
+`binfill`, `bincopy` and `binappend`. Copy offsets are zero-based, as are
+individual writes through `<at..u8>`. See the
+[binary migration guide](../books/crexx_library_reference/levelb-binary.md).
 
 At the RXAS level, `BINARY_CONST` and `OP_BINARY` support exist and `0x...`
 operands are constant-pool binary records. `load rN,0x...` lowers to

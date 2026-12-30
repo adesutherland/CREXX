@@ -26,7 +26,7 @@ endpoint_read_exact: procedure = .binary
     completion = endpoint.start_read(expected - binlength(result), -1).wait(-1)
     if completion.succeeded() = 0 then return ''x as .binary
     chunk = completion.value().as_binary()
-    if binlength(chunk) > 0 then result = binconcat(result, chunk)
+    if binlength(chunk) > 0 then call binappend result, chunk
     if completion.details().field("eof").as_boolean() then leave
   end
   return result

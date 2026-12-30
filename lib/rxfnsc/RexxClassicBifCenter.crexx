@@ -66,8 +66,8 @@ rexxclassicbif_center: procedure = .RexxValue
       difference = byte_length - width
       start = difference
       assembler idiv start,start,2
-      result_bytes = rexxclassic_byte_slice(bytes,start,width)
-      return .RexxValue.fromBinary(result_bytes)
+      centred_bytes = rexxclassic_byte_slice(bytes,start,width)
+      return .RexxValue.fromBinary(centred_bytes)
     end
     difference = width - byte_length
     half = difference

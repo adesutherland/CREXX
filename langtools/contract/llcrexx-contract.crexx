@@ -612,7 +612,7 @@ compatibility: class
       if new[i] > old[i] then leave
       if new[i] < old[i] then return 'contract version' version 'is older than previous' prior
     end
-    change = intmax(previous.changed(current),current.added(previous))
+    change = <max>(previous.changed(current),current.added(previous))
     if change = 2 & new[1] <= old[1] then return 'breaking contract change requires a major version increase from' prior
     if change = 1 & new[1] = old[1] & new[2] <= old[2] then return 'additive contract change requires a minor version increase from' prior
     return ''
@@ -626,7 +626,7 @@ read_previous: procedure = .string
   if handle = 0 then return "cannot open previous contract '" || path || "'"
   chunk = .binary; eof = 0
   do while <blen>(data) < limit
-    size = intmin(32768,limit-<blen>(data))
+    size = <min>(32768,limit-<blen>(data))
     assembler freadb chunk,handle,size
     assembler bappend data,chunk
     assembler ferror status,handle

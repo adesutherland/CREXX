@@ -218,10 +218,8 @@ variable-size span writes:
 ```
 
 These span-write forms raise `BINARY_MEMORY_SPAN_WRITE_UNSUPPORTED`.
-Programmers should use `binupdate`, `bincopy`, `binfillat`, `binmakegap`, and
-`bindrop` for Release 1 byte-span mutation. If span writes are added later, the
-complete destination span must already fit inside the current binary length.
-Binary-memory writes do not resize the binary buffer.
+Use `bincopy` to replace a span or write individual bytes with
+`<at..u8>`. Resize the buffer first if the new data needs more room.
 
 ## Zero-Terminated UTF-8 Fields
 
@@ -388,13 +386,8 @@ The Release 1 packed-memory helper surface is:
 | `BINRESIZE(data, length)` | Set `data`'s logical length to `length` bytes; growth zero-fills. |
 | `BINCLEAR(data)` | Set `data` to the empty binary value. |
 | `BINFILL(data, byte)` | Fill the whole current logical byte range. |
-| `BINFILLAT(data, offset, length, byte)` | Fill a zero-based byte span. |
 | `BINCOPY(dst, dst_offset, src, src_offset, length)` | Copy `length` bytes between different binary values. |
-| `BINMEMMOVE(data, dst_offset, src_offset, length)` | Move `length` bytes within one binary value; overlapping ranges are safe. |
 | `BINAPPEND(dst, src)` | Append all bytes from `src` to `dst`. |
-| `BINUPDATE(dst, offset, src)` | Overlay all bytes from `src` into `dst` at `offset`. |
-| `BINMAKEGAP(data, offset, length)` | Insert a zero-filled gap. |
-| `BINDROP(data, offset, length)` | Delete a byte range. |
 
 Mutating helpers update the first binary argument through `arg expose` and
 return the new logical byte length unless the specific helper documentation says

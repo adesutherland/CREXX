@@ -376,9 +376,13 @@ call arrayappend items, "beta"
 say items[0]
 ```
 
-To clear an existing array object, use the standard in-place helpers:
+To clear an existing 1-D dynamic array object in place, use either the native
+`clear` statement or the standard in-place helpers (all of which lower directly
+to `SETATTRS array, 0`):
 
 ```rexx
+clear items
+clear objects
 call arraydrop items
 call objectarraydrop objects
 ```
@@ -572,10 +576,30 @@ the RXAS shows avoidable call or block-expression structure.
 
 For array-backed data structures, expect ordinary indexed attribute access to
 lower through `linkattr1`, `minattrs`, typed copy, and `unlink` instructions.
-That is the current cost model. It is fine to use small inline assembler assists
-such as `SETATTRS array,0` for array clearing until the language has a typed
-array-clear surface, but record broader array-access needs as language/runtime
-backlog items instead of baking large hand-written RXAS into classlib code.
+That is the current cost model. Use `clear array` (or `arraydrop` /
+`objectarraydrop`) for in-place 1-D array clearing (`SETATTRS array, 0`), and
+record broader array-access needs as language/runtime backlog items instead of
+baking large hand-written RXAS into classlib code.
+
+### Static Level B `PARSE`, `DO LABEL`, and Bit Operators
+
+Release 1 Level B includes a static, zero-import bootstrap subset of `PARSE`
+plus systems control/bit primitives supported identically by `rxc-boot` and
+`rxc-b`:
+
+- **Static `PARSE` (`0x5001` `PARSEPLAN` v1):** `parse [upper|lower] var sym template`
+  and `parse [upper|lower] value expr with template` with target variables/slots,
+  `.` drop placeholders, whitespace word splits, literal string delimiters, and
+  integer column positions (`n`, `=n`, `+n`, `-n`). Dynamic `(expr)` delimiters,
+  `PARSE ARG/PULL/SOURCE/VERSION`, `INTO`, `TRIM`, `CASELESS`, and comma
+  multi-templates belong to Level G only.
+- **Labeled loops and blocks:** `do label outer while ... end outer` supports
+  `leave outer` and `iterate outer` without dummy control variables (`select expr`
+  is the switch header; `select case expr` is rejected at compile time).
+- **Bitwise and integer primitives:** `<ushr>` performs logical zero-fill right
+  shift (`IUSHR`), `<has>` tests `(left <and> right) \= 0`, and `.int` min/max
+  code in bootstrap/toolchain modules should call `intmin(a, b)` / `intmax(a, b)`
+  (direct integer intrinsics) rather than variadic `.decimal` `min()` / `max()`.
 
 ### Review BIF calls in hot system code
 
@@ -730,7 +754,7 @@ References:
 
 - `lib/rxfnsb/rexx/abs.crexx`
 - `lib/rxfnsb/rexx/fileio.crexx`
-- `lib/rxfnsb/rexx/regex.crexx`
+- `lib/rxfnsg/rexx/regex.crexx`
 
 ### Writing a top-level command/script
 
@@ -763,6 +787,36 @@ References:
 - `docs/books/crexx_language_reference/arguments.md`
 - `debugger/rxdb.crexx`
 - `examples/basic/countlines.crexx`
+
+## Angle-Bracket Compiler Intrinsics vs `rxfnsb` Library BIFs
+
+Both Level B (`rxc-boot`, `rxc-b`) and Level G (`rxc-g`) keep **compiler
+intrinsics** syntactically distinct from **library procedures**:
+
+- **Use `<xxx>(...)` when you want a zero-import compiler intrinsic:**
+  - `<min>(a, b, ...)`, `<max>(a, b, ...)`, `<abs>(x)`, `<sign>(x)` — statically
+    type-directed across `.int`, `.float`, and `.decimal` (with compile-time
+    constant folding for `.int`, `OVERFLOW_UNDERFLOW` on `<abs>(INT64_MIN)`, and
+    `INVALID_ARGUMENTS` on `.float` `NaN` in `<min>`/`<max>`/`<sign>`). Prefer
+    `<min>` / `<max>` over `.decimal` `min()` / `max()` or vararg `intmin()` /
+    `intmax()` in hot integer loops.
+  - `<blen>(buf)` for `.binary` byte length, `arr[0]` for 1-D array length,
+    `clear arr` for in-place 1-D array reset (`setattrs arr, 0`), and static
+    `parse [upper|lower] var s ...` / `parse [upper|lower] value expr with ...`
+    for zero-import `0x5001` `PARSEPLAN` splitting.
+  - `<refvalid>(ref)`, `<typeof>(x)`, `<initialized>(x)`, `<sizeof..i64>`, plus
+    Level B `.binary` layout views `<at..u8>(off) buf` and `<packed..int>(idx) buf`.
+- **Ordinary `foo(...)` calls (`length`, `upper`, `lower`, `substr`, `pos`,
+  `c2d`, `intmin`, `arrayhi`, `binclear`, `binappend`, etc.) are NEVER secretly
+  overridden by the compiler:**
+  - They always resolve to `library.rxbin` (`import rxfnsb`), `rxfnsg.rxbin`
+    (`import rxfnsg`), or a local/imported user procedure, so editing any
+    `.crexx` file in `lib/rxfnsb/` or `lib/rxfnsg/` always takes effect.
+  - During `rxlink`, sealed `RXI1` `.inline` capsules inside `library.rxbin`
+    inline eligible BIF bodies (`length`, `upper`, `lower`, `c2d`, `pos`,
+    `substr`, `left`, `right`, `lastpos`, `verify`, `arrayhi`, `arraydrop`,
+    `binclear`, `binappend`, `intabs`, `intsign`, etc.) directly into callers —
+    including OOP methods and callers containing `dcall` / `resolvefactory`.
 
 ## Agent Guidance
 

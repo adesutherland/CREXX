@@ -24,7 +24,7 @@ layout: class
     do i = 1 to words(names)
       name = word(names,i); id = plan.kindid(name)
       if id < 1 then do; _error = 'LL_RXAS_PROJECTION: missing semantic kind ' || name; return; end
-      ids[i] = id; maximum = max(maximum,id)
+      ids[i] = id; maximum = <max>(maximum,id)
     end
     do i = 1 to maximum
       _kinds[i] = ''; _counts[i] = 0

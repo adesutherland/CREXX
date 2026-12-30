@@ -303,7 +303,10 @@ casemappingtables: class
     _record_count = _record_count + 1
     call binresize _records,_record_count * 44
     offset = record * 44
-    call binfillat _records,offset,44,0
+    z = .int
+    do z = 0 to 43
+      <at..u8>(offset + z) _records = 0
+    end
     <at..u32>(offset) _records = source
     <at..u32>(descriptor_offset) _descriptor = (descriptor <and> 0xFF000000) <or> (record + 1)
     return record

@@ -37,54 +37,39 @@ namespace rxfnsb expose substr
  * @param string source text
  * @param start positive 1-based start position
  * @param length optional non-negative result length
- * @param pad exactly one padding codepoint
+ * @param pad optional single padding codepoint
  * @return selected text, padded on the right when length is supplied
  */
 substr: procedure = .string
-  arg string = .string, start = .int, length = 0, pad = " "
-  length_supplied = ?length
+  arg string = .string, start = .int, ?length = .int, ?pad = .string
   string_length = .int
-  pad_length = .int
-  pad_character = .int
-  pad_index = 0
-  start_offset = .int
-  available = .int
-  copy_length = .int
-  padding_length = .int
+  pad_character = 32
+  padding_length = 0
   result = ""
 
   if start < 1 then
     assembler signal "INVALID_ARGUMENTS","SUBSTR start must be positive"
-  if length_supplied & length < 0 then
-    assembler signal "INVALID_ARGUMENTS","SUBSTR length must be non-negative"
-  assembler strlen pad_length,pad
-  if pad_length <> 1 then
-    assembler signal "INVALID_ARGUMENTS","SUBSTR pad must contain exactly one character"
+  if ?pad then do
+    assembler strlen pad_character,pad
+    if pad_character <> 1 then
+      assembler signal "INVALID_ARGUMENTS","SUBSTR pad must contain exactly one character"
+    assembler strchar pad_character,pad,padding_length
+  end
 
   assembler strlen string_length,string
   start_offset = start - 1
-  available = string_length - start_offset
-  if available < 0 then available = 0
+  copy_length = string_length - start_offset
+  if copy_length < 0 then copy_length = 0
 
-  if \length_supplied then do
-    if available = 0 then return result
-    if start_offset = 0 then return string
-    assembler substring result,string,start_offset,available
-    return result
+  if ?length then do
+    if length < 0 then
+      assembler signal "INVALID_ARGUMENTS","SUBSTR length must be non-negative"
+    if length < copy_length then copy_length = length
+    padding_length = length - copy_length
   end
 
-  if length = 0 then return result
-  copy_length = length
-  if available < copy_length then copy_length = available
-  if copy_length > 0 then do
-    if start_offset = 0 & copy_length = string_length & length = string_length then
-      return string
+  if copy_length > 0 then
     assembler substring result,string,start_offset,copy_length
-  end
-
-  padding_length = length - copy_length
-  if padding_length > 0 then do
-    assembler strchar pad_character,pad,pad_index
+  if padding_length > 0 then
     assembler padstr result,pad_character,padding_length
-  end
   return result

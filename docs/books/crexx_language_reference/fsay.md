@@ -434,6 +434,5 @@ formatting within prose-like messages. Use `MSAY` or `fmtmask` for
 picture-driven layouts and repeated report lines whose fields are naturally
 positional.
 
-See the selector-level
-[Level B contract](../../../lib/rxfnsb/rexx/fsayfmt.md) for direct-call and
-test details.
+For direct calls to `fmtmask`, import `rxfnsg` from `rxfnsg.rxbin`.
+For `fsayfmt`, see the [FSAY exit contract](../../../compiler/exits/fsay/fsayfmt.md).
