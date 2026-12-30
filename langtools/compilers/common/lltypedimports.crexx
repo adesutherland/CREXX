@@ -3,7 +3,7 @@
  * zero RXAS/execute closure dependencies.
  */
 options levelb
-namespace lltypedimports expose catalog signature validtype sourcename project acquire acquirecore
+namespace lltypedimports expose catalog signature validtype sourcename project acquire acquirecore contract_candidates
 import rxfnsb
 import llir
 import llbinmeta
@@ -666,6 +666,8 @@ acquirecore: procedure = .string[]
   out[10] = core_row[5]; out[11] = core_row[6]; out[12] = core_row[7]; out[13] = core_row[8]
   return out
 
+/** Ordered declaration-only RXBIN contract candidates for an explicit
+ * .rxbin or native plugin artifact path. */
 contract_candidates: procedure = .string[]
   arg artifact_spec = .string
   candidates = .string[]
