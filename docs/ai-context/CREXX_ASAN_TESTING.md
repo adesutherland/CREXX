@@ -73,6 +73,11 @@ take the sealed bytecode and run it with their own instrumented VMs and
 native providers. The dispatch tree enables instruction counts and omits
 LLVM. The runtime tree uses the donor's LLVM configuration. The fixture
 check still compares source, dependencies and other build settings.
+For a component build without an installed bootstrap, CMake takes the
+validator's `bin/library.rxbin` from the ordinary build and checks it
+against `qa-fixtures.json` before use. The validator needs that library
+to check the receiver's own bootstrap inputs. The instrumented VM and
+native providers still come from the receiver.
 In a dedicated owner build, installed Rexx tools can prepare inputs.
 Native provider exporters and Forge stay instrumented.
 For hosted VM qualification, use the verified Stage 1 artifact from the
