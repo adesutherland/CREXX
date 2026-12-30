@@ -48,5 +48,5 @@ jobs:
         env:
           FLAGS: -O1 -fsanitize=address -fno-omit-frame-pointer
         run: |
-          cmake -S . -B "$RUNNER_TEMP/debugasan" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCREXX_ENABLE_JIT=ON -DENABLE_PARSER_MODE=OFF -DCREXX_BUILD_TIMESTAMP="$STAMP" -DCREXX_BUILD_COMMIT="$GITHUB_SHA" -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" -DCMAKE_OBJC_FLAGS="$FLAGS" -DCREXX_QA_FIXTURE_TREE="$RUNNER_TEMP/ordinary"
+          cmake -S . -B "$RUNNER_TEMP/debugasan" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCREXX_ENABLE_JIT=ON -DENABLE_PARSER_MODE=OFF -DCREXX_BUILD_TIMESTAMP="$STAMP" -DCREXX_BUILD_COMMIT="$GITHUB_SHA" -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" -DCMAKE_OBJC_FLAGS="$FLAGS" -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address -DCREXX_QA_FIXTURE_TREE="$RUNNER_TEMP/ordinary"
           tools/asan-run.sh --build-dir "$RUNNER_TEMP/debugasan" --profile components --phase full --build-jobs 4 --test-jobs 8 --build-leaks "$LEAKS" --leaks "$LEAKS"

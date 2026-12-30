@@ -57,7 +57,7 @@ function(_llcomp_compile_common NAME SOURCE MODE DIRECTORY)
   if(MODE STREQUAL "noopt")
     set(_flags -n)
   endif()
-  crexx_add_tool_command(OUTPUT "${DIRECTORY}/${NAME}.rxbin" "${DIRECTORY}/${NAME}.rxas"
+  crexx_add_fixture_command(OUTPUT "${DIRECTORY}/${NAME}.rxbin" "${DIRECTORY}/${NAME}.rxas"
     COMMAND $<TARGET_FILE:rxc-b> ${_flags} -x --no-exe-import -i "${DIRECTORY}/imports-${NAME}"
       -o "${DIRECTORY}/${NAME}" "${SOURCE}"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${DIRECTORY}/${NAME}"

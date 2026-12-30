@@ -33,8 +33,11 @@ if(_effective_ll_vm STREQUAL "crexx-host-${_ll_vm}")
   set(_canonical_ll_vm "${_ll_vm}")
 endif()
 file(RELATIVE_PATH _rel_grammar_spec "${CMAKE_SOURCE_DIR}" "${_grammar_spec}")
+# The ASan consumer copies this file by its ordinary build-relative path.
+# Preserve the ordinary key (empty fixture field) in both trees. The fixture
+# validator checks the donor's identity separately before copying.
 string(SHA256 _grammar_contract_hash
-  "vm=${_canonical_ll_vm};bytecode=langtools/bootstrap/L2/rxlang-linked.rxbin;spec=${_rel_grammar_spec};format=rxas;records=compact;limits=dfa.states=16384;reuse_lexer=ON;workers=${CREXX_LEVEL_L_LEXER_WORKERS};fixture=${CREXX_QA_FIXTURE_TREE}")
+  "vm=${_canonical_ll_vm};bytecode=langtools/bootstrap/L2/rxlang-linked.rxbin;spec=${_rel_grammar_spec};format=rxas;records=compact;limits=dfa.states=16384;reuse_lexer=ON;workers=${CREXX_LEVEL_L_LEXER_WORKERS};fixture=")
 string(SUBSTRING "${_grammar_contract_hash}" 0 16 _grammar_contract_id)
 get_property(_recorded_ll_vm GLOBAL PROPERTY "CREXX_RXAS_GRAMMAR_VM_${_grammar_contract_id}")
 if(_recorded_ll_vm AND NOT _recorded_ll_vm STREQUAL "${_effective_ll_vm}")

@@ -25,7 +25,7 @@ set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
   "${_llc_front}/llcgrammar.rxas.lexer"
   "${_llc_front}/llcgrammar.rxas.lexer.manifest"
   "${_llc_front}/llcgrammar.rxas.lexer.lock")
-crexx_add_tool_command(OUTPUT "${_llc_front}/llcgrammar.rxbin"
+crexx_add_fixture_command(OUTPUT "${_llc_front}/llcgrammar.rxbin"
   COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang> -DSPEC=${_llc_spec}
     -DOUTPUT=${_llc_front}/llcgrammar.rxas -DFORMAT=rxas
     -DLEXER_WORKERS=${CREXX_LEVEL_L_LEXER_WORKERS}
@@ -87,7 +87,7 @@ function(_llc_compile NAME SOURCE MODE DIRECTORY)
   if(MODE STREQUAL "noopt")
     set(_flags -n)
   endif()
-  crexx_add_tool_command(OUTPUT "${DIRECTORY}/${NAME}.rxbin" "${DIRECTORY}/${NAME}.rxas"
+  crexx_add_fixture_command(OUTPUT "${DIRECTORY}/${NAME}.rxbin" "${DIRECTORY}/${NAME}.rxas"
     COMMAND $<TARGET_FILE:rxc-b> ${_flags} -x --no-exe-import -i "${DIRECTORY}/imports-${NAME}"
       -o "${DIRECTORY}/${NAME}" "${SOURCE}"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${DIRECTORY}/${NAME}"

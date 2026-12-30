@@ -17,6 +17,10 @@ release/broad gate or a concrete finding whose native failure mechanism cannot
 be reproduced or qualified faithfully with focused checks.
 
 An ordinary host may prepare the donor and assemble sealed VM inputs.
+Use the ordinary build's generated RXAS grammar, Level C and G grammar
+bytecode, and pure Rexx compiler modules (including shared modules) in
+the component run. The relative paths must agree between the two builds,
+regardless of the donor location.
 Commands in the instrumented component build use their local native
 producers. In particular, the compiler can load an instrumented plugin
 during a Unicode worker build, and the instrumented Forge owns native
@@ -26,6 +30,9 @@ See [SAN-QA-034](../SANITIZER-WORKLIST.md#san-qa-034--component-preparation-cros
 The hosted workflow checks the component inventory before preparing VM
 inputs. Its paired Debug builds use native `-O1` with assertions and debug
 symbols so the ordinary VM can run the self-hosted toolchain efficiently.
+Set `-fsanitize=address` in the component build's `CMAKE_EXE_LINKER_FLAGS`
+as well as the compiler flags. The `crexx` driver reads separate compile
+and link options when it builds a native child program.
 The optional C compiler tests, including the SAN-010 through SAN-012
 regressions, belong to builds with `CREXX_BUILD_LEGACY_RXC` enabled. The
 editor adapter tests require `ENABLE_PARSER_MODE`. Only an explicit `OFF`
