@@ -5,7 +5,8 @@
  * separate from that published score: they preserve the nominal clause-mix
  * provenance label, but their rates are never RexxCPS clauses/second.
  */
-options levelb comments_dash numeric_classic
+/* The trace-address control needs the TRACE instruction, which Level B excludes. */
+options levelg comments_dash numeric_classic
 import rxfnsb
 
 numeric digits 9

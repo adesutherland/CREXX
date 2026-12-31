@@ -208,7 +208,7 @@ testrexx: class
     v=.rexx('abcdef'); c=.rexx('c')
     flag=flag & (v.copies(0).toString() ='')
     flag=flag & (c.copies(1).toString() =c.toString())
-    flag=flag & (v.copies(1).toString() ==v)
+    flag=flag & (v.copies(1).toString() == 'abcdef')
     flag=flag & (v.copies(2).toString() ==v.toString()||v.toString())
     flag=flag & (v.copies(2).toString() =='abcdefabcdef')
     flag=flag & (c.copies(5).toString() =="ccccc")
