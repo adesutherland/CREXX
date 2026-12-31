@@ -5,6 +5,7 @@ import rxfnsb
 import rxfs
 import qa_common
 import qa_workspace
+import publish_snapshot
 
 require: procedure
   arg ok = .int, message = .string
@@ -19,6 +20,40 @@ check: procedure expose folder incoming
   out = ''; err = ''
   rc = qa_common..run_tool_capture('bash',args,out,err)
   call require rc = expected, name || ' returned ' || rc || ' ' || err
+  return
+
+check_qa: procedure
+  jobs = .string[]; direct = .string[]
+  i = .int
+  do i = 1 to 5
+    host = word('linux-x64 macos-arm64 windows-msvc windows-mingw macos-x86_64',i)
+    prefix = 'qa / ' || host || ' / '
+    direct[i] = prefix || 'optimizer-parity'
+    jobs[jobs[0]+1] = prefix || 'Prepare all functional tests'
+    jobs[jobs[0]+1] = prefix || 'Additional compiler and runtime modes'
+    if host == 'macos-x86_64' then do
+      jobs[jobs[0]+1] = prefix || 'Compiler tests'
+      jobs[jobs[0]+1] = prefix || 'Other standard tests'
+    end
+    else jobs[jobs[0]+1] = prefix || 'Standard functional tests'
+  end
+  call require publish_snapshot..has_qa_jobs(direct,'optimizer-parity'), 'Dedicated parity'
+  call require publish_snapshot..has_qa_jobs(jobs,'comprehensive'), 'Complete functional QA'
+  call require publish_snapshot..has_qa_jobs(jobs,'smoke') = 0, 'Smoke remains independent'
+  do i = 1 to jobs[0]
+    saved = jobs[i]
+    jobs[i] = 'qa / linux-x64 / Installed package checks'
+    call require publish_snapshot..has_qa_jobs(jobs,'comprehensive') = 0, 'Missing ' || saved
+    jobs[i] = saved
+  end
+  direct[5] = 'qa / macos-x86_64 / Standard functional tests'
+  call require publish_snapshot..has_qa_jobs(direct,'optimizer-parity') = 0, 'Partial parity'
+  do i = 1 to 5
+    direct[i] = changestr('optimizer-parity',direct[i],'smoke')
+  end
+  call require publish_snapshot..has_qa_jobs(direct,'smoke') = 0, 'Missing smoke host'
+  direct[5] = 'qa / macos-x86_64 / smoke'
+  call require publish_snapshot..has_qa_jobs(direct,'smoke'), 'Complete smoke'
   return
 
 cases: procedure expose folder incoming
@@ -63,6 +98,7 @@ main: procedure = .int expose folder incoming
   end
   incoming = folder || '/incoming'
   do
+    call check_qa
     call cases
     rc = 0
   on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
@@ -72,5 +108,5 @@ main: procedure = .int expose folder incoming
     call qa_common..write_stderr err
     return 1
   end
-  if rc = 0 then say 'Delivery checks passed for 11 files and four refusal cases'
+  if rc = 0 then say 'Delivery checks passed for QA selection, 11 files and four refusal cases'
   return rc

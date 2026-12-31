@@ -33,24 +33,18 @@ query: procedure = .string expose repo
 qualification: procedure expose sha
   runs = .string[]; names = .string[]
   call qa_common..split_lines query('actions/workflows/build.yml/runs?head_sha=' || sha || '&status=success&per_page=100', '.workflow_runs[].id'), runs
-  smoke = 0; parity = 0; i = .int; j = .int
+  smoke = 0; parity = 0; i = .int
   do i = 1 to runs[0]
     if runs[i] == '' then iterate
     jobs = query('actions/runs/' || runs[i] || '/jobs?per_page=100', '.jobs[] | select(.conclusion == "success") | .name')
     call qa_common..split_lines jobs, names
-    s = 1; p = 1
-    do j = 1 to 5
-      host = word('macos-arm64 macos-x86_64 linux-x64 windows-msvc windows-mingw',j)
-      prefix = 'qa / ' || host || ' / '
-      if qa_common..array_contains(names,prefix || 'smoke') = 0 then s = 0
-      if qa_common..array_contains(names,prefix || 'optimizer-parity') = 0 then p = 0
-    end
-    if s then smoke = 1
-    if p then parity = 1
+    if publish_snapshot..has_qa_jobs(names,'smoke') then smoke = 1
+    if publish_snapshot..has_qa_jobs(names,'optimizer-parity') then parity = 1
+    if publish_snapshot..has_qa_jobs(names,'comprehensive') then parity = 1
     if smoke & parity then return
   end
   call require smoke, 'Missing successful smoke build for ' || sha
-  call require parity, 'Missing successful optimizer-parity build for ' || sha
+  call require parity, 'Missing optimizer parity or complete functional QA for ' || sha
   return
 
 authorize: procedure expose mode sha tag repo

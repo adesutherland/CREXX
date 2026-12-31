@@ -9,13 +9,35 @@
  * readback before retrying or rolling back.
  */
 options levelb
-namespace publish_snapshot expose is_owned_asset is_superseded_asset is_superseded_for_update format_retained_assets_md collect_release_assets check_codeql recover_snapshot publish_snapshot_dir
+namespace publish_snapshot expose is_owned_asset is_superseded_asset is_superseded_for_update format_retained_assets_md collect_release_assets check_codeql recover_snapshot publish_snapshot_dir has_qa_jobs
 import rxfnsb
 import rxjson
 import rxfs
 import rxhash
 import qa_common
 import qa_plan
+
+/* Check one successful build.yml run at a time. The full functional suite
+ * covers parity only when every standard and additional shard passed.
+ * Keep these names aligned with functional-qa-platform.yml. */
+has_qa_jobs: procedure = .int
+  arg expose names = .string[], suite = .string
+  i = .int
+  do i = 1 to 5
+    host = word('macos-arm64 macos-x86_64 linux-x64 windows-msvc windows-mingw',i)
+    prefix = 'qa / ' || host || ' / '
+    if suite == 'comprehensive' then do
+      if qa_common..array_contains(names,prefix || 'Prepare all functional tests') = 0 then return 0
+      if qa_common..array_contains(names,prefix || 'Additional compiler and runtime modes') = 0 then return 0
+      if host == 'macos-x86_64' then do
+        if qa_common..array_contains(names,prefix || 'Compiler tests') = 0 then return 0
+        if qa_common..array_contains(names,prefix || 'Other standard tests') = 0 then return 0
+      end
+      else if qa_common..array_contains(names,prefix || 'Standard functional tests') = 0 then return 0
+    end
+    else if qa_common..array_contains(names,prefix || suite) = 0 then return 0
+  end
+  return 1
 
 is_hex_len: procedure = .int
   arg s = .string, expected_len = .int

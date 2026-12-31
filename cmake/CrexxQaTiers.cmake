@@ -173,6 +173,12 @@ function(crexx_finalize_directory_qa_tiers)
             set_property(TEST "${_crexx_test}" APPEND PROPERTY LABELS "${_crexx_tier}")
         endif()
 
+        # Delivery can credit a complete functional run for optimizer parity.
+        # Keep its selection a superset of qa-optimizer-parity.
+        if("optimizer-parity" IN_LIST _crexx_labels AND
+           NOT _crexx_tier MATCHES "^(essential|smoke|comprehensive|performance-measurement)$")
+            message(FATAL_ERROR "Parity test ${_crexx_test} is outside functional QA")
+        endif()
         if(_crexx_tier STREQUAL "performance-measurement")
             get_property(_crexx_run_serial TEST "${_crexx_test}" PROPERTY RUN_SERIAL)
             if(NOT _crexx_run_serial)
