@@ -6,13 +6,18 @@ This example is a cREXX port of Mike Beer's `CRON.rexx` for Regina REXX. The two
 
 ## Build and test with RXBUILD
 
-From the cREXX project root, run:
+Use the `crexx` driver and `rxbuild` from a current development kit or
+source build. The numbered Beta 3 driver reads a graph plan as ordinary
+source and can report `UNEXPECTED_END` at `END RULE` or `END BUILD`.
+Put the matching tools on `PATH` and run this command from the repository root.
 
 ```text
 crexx examples/cron/cron.graph.build
 ```
 
-This assumes the graph definition is named `cron.graph.build`; use its actual filename if different. RXBUILD compiles `examples/cron/cron.crexx` to `.crexx-build/cron/cron.rxbin` and runs the built-in `selftest` in `.crexx-build/cron`. The self-test is the default target and returns a nonzero exit status if any check fails. This build tests CRON; it does not start the scheduler.
+RXBUILD compiles `examples/cron/cron.crexx` to `.crexx-build/cron/cron.rxbin`
+and runs the built-in `selftest` in that directory. Look for `SELFTEST 0 failed`.
+A failed check returns a nonzero exit status. The scheduler stays stopped.
 
 ## Run CRON
 

@@ -2,30 +2,26 @@
 
 Status: extracted implementation reference for Level C syntax, evaluation,
 execution, configuration, and diagnostics
-Last updated: 2026-10-08
+Last updated: 2026-12-31
 
 Source: publicly available Classic REXX language specification, with BIF details
 separated into
 `compiler/docs/levelc_classic_bifs.md`.
 
-This is an implementation guide for cREXX Level C. Current implementation
-status, exceptions and evidence are in the
-[compatibility worklist](../../docs/planning/release-1/levelc-compatibility-worklist.md).
-The [detailed compatibility-layer review](levelc_compatibility_layer.md)
-maps the current source AST, lowering, library and tests for each instruction
-and BIF.
-The configuration/API names in this reference are Classic conceptual
-obligations, not declarations that cREXX has shipped every corresponding host
-ABI. The admitted 24 instruction reviews and independent 62-entry BIF baseline
-do not close the full host/source/expression contract; INTERPRET and eight
-stream BIFs remain pending. This guide is intentionally not a
-verbatim copy of the language-specification source. The goal is to capture the
-rules that compiler, lowering, runtime, and library code must respect while
-Level C is implemented in Level B.
+This guide describes Classic obligations and the cREXX implementation.
+The [compatibility worklist](../../docs/planning/release-1/levelc-compatibility-worklist.md)
+and [compatibility-layer review](levelc_compatibility_layer.md) include dated
+reviews of the earlier C frontend. For the implemented eight stream functions
+and their limits, use the [Unicode and stream contract](levelc_unicode_and_streams.md#streams-and-external-codepages).
+
+The 24 instruction reviews and 62-entry BIF baseline cover only part of the
+language. Wider host, source and expression compatibility and full Release 1
+qualification remain open. Configuration names describe the required services.
+They do not guarantee that every host exports a corresponding ABI.
 
 ## Fixed Direction
 
-Level C will be implemented in Level B.
+The production Level C compiler is written in Level B.
 
 The Level C front end should parse and validate Classic REXX source, then lower
 execution to Level B helpers and runtime libraries. The shared runtime layer is
@@ -175,8 +171,11 @@ dispatch:
 
 The full Classic target requires character input/output, positioning, commands,
 state, qualification, temporary names, queries, close and count/availability.
-Adrian has deferred the eight Classic stream BIFs and new I/O infrastructure
-pending assessment; the RXPA Classic-stream proposal is unapproved.
+The eight stream BIFs listed above are implemented. The Classic runtime uses
+the `rxcstream` provider for native stream operations. See the
+[stream contract](levelc_unicode_and_streams.md#streams-and-external-codepages)
+for positioning, raw ordinals, encoded streams and supported commands.
+The broader host configuration and redirection requirements remain separate.
 QUEUED is implemented over the same execution-local selected queue as
 PULL/PUSH/QUEUE and does not consume input. The existing RXQUEUE host API can
 select named queues; a broader C/Level C configuration selector remains open.
@@ -600,11 +599,14 @@ the stem default and its old explicit tails.
 - falling off the end of the program is equivalent to `EXIT` without an
   expression.
 
-`INTERPRET` target (parked and unimplemented in current cREXX):
+`INTERPRET` in the pure-Rexx Level C toolchain
 
-The parser recognizes this instruction, but execution lowering rejects it.
-The following Classic obligations remain pending and do not describe an
-available runtime facility:
+The [dynamic runtime](../../langtools/compilers/levelc/dynamic/llcdynamic.crexx)
+can execute interpreted source. For example, a `.rexx` file containing
+`interpret "say 17"` prints `17` when run with the matching `crexx` kit.
+The earlier C frontend's rejection applies to that historical implementation.
+Full Classic conformance still requires independent verification of the
+following behaviour.
 
 - evaluates an expression to source text;
 - checks `HALT` before recognition;

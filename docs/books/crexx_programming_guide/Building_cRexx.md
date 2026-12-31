@@ -8,7 +8,7 @@ When working inside a `develop` checkout, pick the build route that matches what
 
 | What you want to do | Recommended route |
 | --- | --- |
-| Write or package your own Rexx applications | Install the core package for `crexx program.crexx`, `--program`, `--library` or `-native`. For `--forge`, use a development snapshot containing `rxforge`. |
+| Write or package your own Rexx applications | Install the core package for `crexx program.crexx`, `--program`, `--library` or `-native`. For `--forge`, use a build with the LLVM backend (`-DCREXX_ENABLE_JIT=ON`). The unsigned SDK can include the launcher without the backend. |
 | Run declarative build plans | With a current development snapshot or source build, use `crexx project.graph.build` for `rxbuild` or `crexx project.build` for the legacy runner. See [Rexx build plans](../../../tools/rxbuild/README.md). |
 | Edit book snippets, repository examples, or Level B / Level G standard libraries | Import verified host tools once into `cmake-build-host-cache/` and run scoped offline rebuilds; see [Developer builds](../../qa-bootstrap.md#developer-builds). |
 | Typeset the four cREXX book PDFs | Follow [Building and maintaining the documentation](../../BUILDING-DOCS.md). |
@@ -23,7 +23,17 @@ With verified host tools imported (see [Developer builds](../../qa-bootstrap.md#
 
 Append `--plan` to preview cache state (`VERIFIED_HIT`), targets, and tests before going offline, and keep build directories between edits.
 
-Until the pure-Rexx Level G compiler enters default production, the C compiler remains the default `rxc` for direct calls and `crexx` builds; self-hosted `rxc-b` and `rxc-c` are available explicitly, and `rxc-boot` seeds Stage 0. Under the [repository scripting rule](../../../AGENTS.md#scripting-language), project, build, packaging, and QA automation runs in pure Level B Rexx via the single-file ISO C99 Stage-0 bootstrap (`scripts/crexx-qa.sh` / `tools/bootstrap/crexx_dev_boot.c`) with no Python required.
+On `develop`, both direct compilation and ordinary `crexx` builds use the
+pure-Rexx `rxc` dispatcher. It selects the adjacent `rxc-b`, `rxc-g` or
+`rxc-c` for the source language. Check `rxc -v` when diagnosing an older
+kit. Kits built before the dispatcher was introduced can still have the C
+compiler installed as `rxc`.
+
+A clean build starts with the C bootstrap tools `rxc-boot` and `rxas-boot`.
+The old C compiler is optional. To build it explicitly, configure with
+`-DCREXX_BUILD_LEGACY_RXC=ON` and build the `rxc-legacy` target. This leaves
+the dispatcher in place. See the [repository scripting rule](../../../AGENTS.md#scripting-language)
+for the separate bootstrap used by Rexx automation.
 
 ## Requirements
 
@@ -165,7 +175,7 @@ If you prefer CLion's structured Test Runner UI, separate preparation from execu
 | Comprehensive | `qa-prep-comprehensive` | `--parallel 30 --output-on-failure --label-regex ^(essential\|smoke\|comprehensive)$` |
 | Qualification | `qa-prep-qualification` | `--parallel 30 --output-on-failure --label-regex ^qualification$` |
 | Focused optimizer | `qa-prep-optimizer-focused` | `--parallel 4 --output-on-failure -L ^optimizer-focused$` |
-| Legacy C compiler | `qa-prep-legacy-rxc` | `--parallel 30 --output-on-failure -L ^legacy-rxc$` |
+| Historical compiler tests | `qa-prep-legacy-rxc` | `--parallel 30 --output-on-failure -L ^legacy-rxc$` |
 | Optimizer parity | `qa-prep-optimizer-parity` | `--parallel 30 --output-on-failure --label-regex ^optimizer-parity$ --label-exclude ^performance-measurement$` |
 | Stress | `qa-prep-stress` | `--parallel 30 --output-on-failure --label-regex ^stress$` |
 | Measurement | `qa-prep-measurement` | `--parallel 1 --output-on-failure --label-regex ^performance-measurement$` |
@@ -192,7 +202,11 @@ Match local verification to the scope of your change:
 | Core contributor | Reuse verified host tools (`docs/qa-bootstrap.md`) for leaf Rexx edits, or use a local Debug source tree with focused tests, `qa-smoke`, or `qa-optimizer-focused` for C/C++ and toolchain changes. |
 | Release / Build Steward | Qualify a clean Release build across packaging, comprehensive, sanitizer, book-PDF, CodeQL, and five-host CI gates on the exact commit SHA. |
 
-`CMAKE_BUILD_TYPE` controls native C/C++ compiler optimisation. Separately, transitional C `rxc` supports its default mode and `-n`, while the pure-Rexx assembler `rxas` supports `-O0` (skips physical optimisation and automatic inline sealing), `-O1` (default), and `-O2` (extra refinement round).
+`CMAKE_BUILD_TYPE` controls native C/C++ optimisation. For Rexx source,
+`rxc` passes `-n` to the selected compiler to disable compiler optimisation.
+Assembly is a separate step. Use `rxas -O0` (or `-n`) to skip physical
+optimisation and automatic inline sealing, `-O1` for the default pass, or
+`-O2` for an extra refinement round.
 
 | QA target | Scope |
 | --- | --- |
@@ -204,9 +218,9 @@ Match local verification to the scope of your change:
 | `qa-qualification` | Installation, packaging, relocation, reproducibility, and external SDK consumer checks |
 | `qa-stress` | High-load and concurrency stress workloads |
 | `qa-measurement` | Serial performance benchmarks (`--parallel 1` on a quiet host) |
-| `qa-optimizer-focused` | Handwritten RXAS expectations across `-O0`, `-O1`, and `-O2` on built VM engines plus C `rxc` control |
+| `qa-optimizer-focused` | Handwritten RXAS expectations across `-O0`, `-O1` and `-O2` on built VM engines, plus a compiler control |
 | `qa-optimizer-parity` | Focused optimiser panel plus broad optimised/unoptimised runtime matrices |
-| `qa-legacy-rxc` | C frontend golden files, lowered ASTs, register checks, and alternate modes |
+| `qa-legacy-rxc` | Historical test selection covering compiler fixtures and alternate modes. The label alone does not select the optional C executable. |
 | `qa-level-l` / `qa-level-l-deep` | Production Level L convergence, service checks, and expanded parser/library regressions |
 
 ### Checking focused edits and recovering from stale state
@@ -241,11 +255,17 @@ ctest --test-dir cmake-build-debug \
 
 ### How GitHub builds and qualifies changes
 
-Integration builds run on Linux x64, Apple Silicon and Windows MSVC. The changed paths determine when Intel Mac, MinGW, plugin packages, the four books and optimiser checks also run. Version tags and the full matrix cover all five hosts.
+The [build workflow](../../../.github/workflows/build.yml) runs on selected
+`develop` pushes, including package version updates. It reuses versioned
+packages when available. Apple Silicon produces the shared bytecode. Linux
+x64, both Mac architectures and Windows MSVC and MinGW build their native
+components and check the installed tools and examples. CodeQL and package
+checks precede the unsigned downloads.
 
-Apple Silicon builds the portable bytecode once. Each host checks the manifest, builds the native engines and plugins and tests the resulting packages. The rolling snapshot carries forward the assets for any skipped platforms. Scheduled jobs cover deeper regression, installation, build dependencies and sanitizer checks.
-
-Full gate definitions, package boundaries, and no-timeout rules live in [Qualification during the compiler transition](../../QA.md#hosted-builds), and release/snapshot operator commands live in the [Build Steward operating notes](../../../agents/build-steward/NOTES.md).
+Use [Functional QA](../../../.github/workflows/functional-qa.yml) to request
+a source test suite. [VM and component memory checks](../../../.github/workflows/sanitizers.yml)
+use ordinary bytecode producers and instrumented native code on Linux and
+macOS. Signing and publication require an explicit delivery selection.
 
 ## Build version and timestamp
 
@@ -261,7 +281,7 @@ cmake -DCREXX_BUILD_TIMESTAMP=20260527T120000Z -S . -B crexx-build
 
 On a machine with no existing cREXX installation, a native build brings itself up in stages:
 
-1. **`stage-0-boot`** compiles the C bootstrap tools (`rxc` / `rxc-boot` with exits disabled and C99 `rxas-boot`) and assembles the unlinked Stage-0 BIFs, linker modules, and bootstrap driver.
+1. **`stage-0-boot`** builds the C bootstrap compiler `rxc-boot` and assembler `rxas-boot` and prepares the unlinked Stage-0 library, linker modules and bootstrap driver.
 2. **`stage-1-toolchain`** runs that driver on `rxbvm --no-autoload` with an explicit module list and filesystem provider (`rxfs`) to link `rxlink`, which then brings up `rxlang`, optimising `rxas`, `rxdas`, and `crexx-contract` from private bootstrap packages.
 3. **Product staging (`stage-product`)** assembles the public Level B, Level G, Level C, and Level L libraries with the newly built `rxas` and links them with `rxlink` into `bin/` without leaking private bootstrap inputs.
 
@@ -289,6 +309,32 @@ Completed `.rxbin` files are published atomically and left untouched when byte-i
 
 The `stage-l-tools` target builds the pure-Rexx disassembler [`rxdas`](../../../langtools/doc/user-guide.md#inspecting-rxbin-008-images) and contract exporter [`crexx-contract`](operation_contracts.md#command-line).
 
+### Using rxas in external build rules
+
+If an edit leaves the bytecode unchanged, `rxas` keeps the original output
+timestamp. A build rule that compares only file times can then schedule
+the same assembly on every invocation.
+
+With Ninja, use `restat` so it records a successful build even when the
+output time stays the same. This also avoids rebuilding downstream targets.
+
+```ninja
+rule assemble
+  command = rxas -o $out $in
+  restat = 1
+build demo.rxbin: assemble demo.rxas
+```
+
+For a simple Make rule, update the target time only after successful
+assembly. This can rebuild downstream targets once. Keep the recipe lines
+tab-indented.
+
+```makefile
+%.rxbin: %.rxas
+	rxas -o "$@" "$<"
+	touch -c "$@"
+```
+
 ### Bootstrap assembler
 
 Every normal build stages the minimal non-optimising C99 bootstrap assembler `rxas-boot` alongside the optimising pure-Rexx `rxas`. Because `rxas-boot` uses neither Lemon nor `re2c`, you can build it directly in any configured tree:
@@ -313,7 +359,9 @@ A completed `stage-product` build (or `cmake --install`) places all executables,
 | Name | Function |
 |---------|-------------------------------------------------|
 | `crexx` | Compiler, build-plan, and native-packaging driver |
-| `rxc` | Default cREXX compiler (`rxc-b`, `rxc-c`, and `rxc-boot` accompany it on `develop`) |
+| `rxc` | Pure-Rexx dispatcher for ordinary source compilation |
+| `rxc-b`, `rxc-g`, `rxc-c` | Level B, Level G and Classic Level C compilers |
+| `rxc-boot` | C compiler for the Level B bootstrap subset in a source build |
 | `rxas` | Optimising cREXX assembler |
 | `rxas-boot` | Non-optimising C99 bootstrap assembler |
 | `rxlink` | Bytecode linker |

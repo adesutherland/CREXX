@@ -108,13 +108,14 @@ runtime or source-compatibility commitments.
 
 ## Defaults
 
-The compiler can be given a default level with `rxc --level levelb`. The source
-file wins if it contains an explicit `options` instruction.
+For an ordinary build, `crexx` uses the same language selection as `rxc`.
+An explicit `rxc --level` selects the compiler. A conflicting source header
+can produce an error. Without that flag, a leading `options levelb`,
+`options levelg` or `options levelc` selects the language.
 
-The `crexx` driver gives headerless top-level scripts a practical default by
-compiling them as Level B and importing `rxfnsb`. This convenience does not
-change the recommendation for reusable source: write the `options` and
-`import` lines explicitly.
+With no language selection, `.crexx` and `.crx` files use Level G and
+`.rexx` files use Classic Level C. For reusable Level B source, write
+`options levelb` and declare the imports you need, such as `import rxfnsb`.
 
 ## Compatibility
 
