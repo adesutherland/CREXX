@@ -36,14 +36,14 @@ cmake --build cmake-build-debug --target stage-product --parallel 10
 cmake --build cmake-build-debug --target qa-smoke --parallel 10
 ```
 
-## Publish and check the snapshot
+## Publish to develop and check the downloads
 
 Only push an authorised, qualified commit. Confirm the live branch rules
-allow a direct update. Otherwise use the required review path. A normal
-[develop push](../../.github/workflows/build.yml) runs Stage-1 `portable-build`
-on `macos-arm64`, builds the risk-selected host matrix (`legacy_full_matrix=true`
-for all five hosts), and updates `dev-snapshot` incrementally with every newly
-built asset while preserving untouched snapshot assets.
+allow a direct update. Otherwise use the required review path. Check the
+[build triggers](../../.github/workflows/build.yml) for the changed paths.
+A package build checks the installed SDK on five hosts, runs CodeQL and
+verifies unsigned downloads. Signing and snapshot publication need a separate
+manual delivery request.
 
 ```sh
 test "$(git branch --show-current)" = develop && test "$(git rev-parse HEAD)" = "$sha" &&
@@ -52,14 +52,35 @@ gh run list --branch develop --event push --commit "$sha" \
   --json workflowName,databaseId,headSha,status,conclusion,url
 ```
 
-Check the matching CodeQL push separately. Follow the **Build CREXX** push
-to completion. Missing evidence leaves the check open.
+Follow **cREXX build** to completion and check the jobs for the exact commit.
+A green package run alone gives no source-suite result.
 
 ```sh
 push_id=$(gh run list --workflow build.yml --branch develop --event push --commit "$sha" \
   --json databaseId --jq '.[0].databaseId // empty')
 gh run watch "${push_id:?Wait for the push to appear}" --exit-status
-bash scripts/crexx-qa.sh tools/steward/steward.crexx verify-run "$push_id"
+```
+
+For delivery, require successful smoke jobs on all five hosts. For optimiser
+parity, use either the dedicated run or a complete `comprehensive` run on the
+same SHA. The latter must include standard and additional tests on every host,
+including both Intel Mac standard groups. A partial or nightly run does not
+qualify. CMake checks the parity selection when registering tests.
+
+Use `BOTH_VMS` with the required modes for tests of both VM implementations.
+Each image runs once per available VM. The default executable has its own
+`rxvm_product_entry_point` check.
+
+The SDK runs both Classic provider modes. Standalone packaging runs them on
+the Core ZIP. Reuse requires a byte comparison of each extracted `bin` tree
+with a checked installation. Keep relocation, launch, driver and example
+checks on every package.
+
+## Check a published snapshot
+
+After a requested snapshot delivery, verify the remote tag and assets.
+
+```sh
 git ls-remote origin refs/heads/develop refs/tags/dev-snapshot 'refs/tags/dev-snapshot^{}'
 gh release view dev-snapshot --json url,body,assets --jq '.url,.body,(.assets[].name)'
 bash scripts/crexx-qa.sh tools/steward/steward.crexx verify-books dev-snapshot

@@ -5,6 +5,7 @@ on:
     branches: [develop]
     paths:
       - .github/workflows/build.yml
+      - .github/workflows/packaging.yml
       - .github/workflows/bootstrap.yml
       - .github/versions/bootstrap.env
       - .github/versions/distribution.env
@@ -81,6 +82,8 @@ jobs:
     if: github.event_name == 'push' || inputs.downloads || inputs.delivery != 'unsigned'
     needs: [qa, codeql]
     uses: ./.github/workflows/packaging.yml
+    with:
+      sdk_checked: true
   delivery:
     if: github.event_name == 'workflow_dispatch' && inputs.delivery != 'unsigned'
     needs: downloads

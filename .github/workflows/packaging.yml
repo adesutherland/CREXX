@@ -3,9 +3,14 @@ name: Build and verify downloads
 on:
   push:
     branches: [develop]
-    paths: [.github/workflows/packaging.yml, packaging/windows/crexx.nsi]
+    paths: [packaging/windows/crexx.nsi]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      sdk_checked:
+        description: Installed SDK checks succeeded for this build
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,7 +48,7 @@ jobs:
           oras manifest fetch "$PACKAGE:$DISTRIBUTION_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
             grep -F ': not found' lookup.log
       - uses: ./.github/actions/load-sdk
-        if: steps.lookup.outputs.found != 'true'
+        if: inputs.sdk_checked || steps.lookup.outputs.found != 'true'
         with:
           platform: ${{ matrix.platform }}
       - name: Restore the POSIX VM link after checking the default engine
@@ -82,14 +87,16 @@ jobs:
         run: |
           cmake -E make_directory "unzipped core"
           cmake -E chdir "unzipped core" cmake -E tar xf "../downloads/$BASE.zip"
-          cmake -S cmake/tests/platform-tools -B checks -G Ninja -DROOT="$PWD/unzipped core/CREXX" -DCORE_ONLY=ON -DCHECK_EXAMPLES=ON -DEXPECTED_VM="$VM"
+          cmake -S cmake/tests/platform-tools -B checks -G Ninja -DROOT="$PWD/unzipped core/CREXX" -DCORE_ONLY=ON -DCHECK_EXAMPLES=ON -DEXPECTED_VM="$VM" \
+            ${{ inputs.sdk_checked && '-DCLASSIC_PROVIDER_REFERENCE="$PWD/sdk"' || '' }}
           ctest --test-dir checks --output-on-failure --no-tests=error
       - name: Test the extracted SDK
         if: runner.os != 'Linux'
         run: |
           cmake -E make_directory relocated
           cmake -E chdir relocated cmake -E tar xf "../downloads/CREXX-sdk-$DISTRIBUTION_VERSION-$ASSET.zip"
-          cmake -S cmake/tests/platform-tools -B sdk-checks -G Ninja -DROOT="$PWD/relocated/CREXX" -DCHECK_EXAMPLES=ON -DEXPECTED_VM="$VM"
+          cmake -S cmake/tests/platform-tools -B sdk-checks -G Ninja -DROOT="$PWD/relocated/CREXX" -DCHECK_EXAMPLES=ON -DEXPECTED_VM="$VM" \
+            -DCLASSIC_PROVIDER_REFERENCE="$PWD/unzipped core/CREXX"
           ctest --test-dir sdk-checks --output-on-failure --no-tests=error
       - name: Expand the Mac installer
         if: runner.os == 'macOS'
@@ -102,7 +109,8 @@ jobs:
         run: 7z x "downloads/$BASE-unsigned-setup.exe" -oinstaller -y
       - name: Verify the installer contents without installing on the host
         run: |
-          cmake -S cmake/tests/platform-tools -B installer-checks -G Ninja -DROOT="$PWD/${{ matrix.installed }}" -DCORE_ONLY=ON -DCHECK_EXAMPLES=ON -DEXPECTED_VM="$VM"
+          cmake -S cmake/tests/platform-tools -B installer-checks -G Ninja -DROOT="$PWD/${{ matrix.installed }}" -DCORE_ONLY=ON -DCHECK_EXAMPLES=ON -DEXPECTED_VM="$VM" \
+            -DCLASSIC_PROVIDER_REFERENCE="$PWD/unzipped core/CREXX"
           ctest --test-dir installer-checks --output-on-failure --no-tests=error
       - name: Store verified downloads in GitHub Packages
         if: steps.lookup.outputs.found != 'true'
