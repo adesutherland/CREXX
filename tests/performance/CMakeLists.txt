@@ -245,12 +245,8 @@ foreach(_decimal_standard IN ITEMS common18 classic9)
         )
     endforeach()
 
-    foreach(_decimal_runner IN ITEMS rxvm rxbvm)
-        if(_decimal_runner STREQUAL "rxvm")
-            set(_decimal_runner_executable ${CREXX_RXVM_EXECUTABLE})
-        else()
-            set(_decimal_runner_executable $<TARGET_FILE:${_decimal_runner}>)
-        endif()
+    foreach(_decimal_runner IN LISTS CREXX_CONCRETE_VM_TARGETS)
+        set(_decimal_runner_executable $<TARGET_FILE:${_decimal_runner}>)
         foreach(_decimal_provider IN ITEMS default mc db)
             if(_decimal_provider STREQUAL "default")
                 set(_decimal_plugin_args)
@@ -282,6 +278,7 @@ endforeach()
 
 # The shared CTest setup target must also make every optimizer qualification
 # image and dynamic provider available for an isolated DECIMAL-01 selection.
+add_dependencies(performance_decimal_gate1 ${CREXX_CONCRETE_VM_TARGETS})
 add_dependencies(linked_opt_runtime_artifacts performance_decimal_gate1)
 
 crexx_add_rexx_opt_matrix(
@@ -297,12 +294,8 @@ crexx_add_rexx_opt_matrix(
         FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:"
 )
 
-foreach(_decimal_runner IN ITEMS rxvm rxbvm)
-    if(_decimal_runner STREQUAL "rxvm")
-        set(_decimal_runner_executable ${CREXX_RXVM_EXECUTABLE})
-    else()
-        set(_decimal_runner_executable $<TARGET_FILE:${_decimal_runner}>)
-    endif()
+foreach(_decimal_runner IN LISTS CREXX_CONCRETE_VM_TARGETS)
+    set(_decimal_runner_executable $<TARGET_FILE:${_decimal_runner}>)
     foreach(_decimal_provider IN ITEMS default mc db)
         if(_decimal_provider STREQUAL "default")
             set(_decimal_plugin_args)
@@ -438,86 +431,32 @@ crexx_add_rexx_opt_matrix(
         NAME rxjson_numeric_materialization_compare
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/rxjson_numeric_materialization_compare.crexx
         TARGET_GROUP performance_rxjson_numeric
-        RUNNER rxvm
+        BOTH_VMS noopt opt
+        TESTS_OUT _compare_tests
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
         DEPENDS library compiler_exit_bin
         RUNTIME_ARGS ${LIBRPATH} -a 256 2
         TEST_LABELS "performance;json;binary;cap01_j02"
 )
-foreach(_crexx_mode IN ITEMS noopt opt)
-    set_tests_properties(rxjson_numeric_materialization_compare_${_crexx_mode} PROPERTIES
-            PASS_REGULAR_EXPRESSION "PASS: CRI-13 JSON numeric materialization compare"
-            FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    )
-endforeach()
-_crexx_register_runtime_test(
-        NAME rxjson_numeric_materialization_compare_rxbvm_noopt
-        RUNNER rxbvm
-        PROGRAM rxjson_numeric_materialization_compare_noopt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH} -a 256 2
-        PREP_TARGETS rxjson_numeric_materialization_compare_noopt_artifact rxbvm
-        TEST_LABELS "performance;json;binary;cap01_j02"
-)
-_crexx_register_runtime_test(
-        NAME rxjson_numeric_materialization_compare_rxbvm_opt
-        RUNNER rxbvm
-        PROGRAM rxjson_numeric_materialization_compare_opt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH} -a 256 2
-        PREP_TARGETS rxjson_numeric_materialization_compare_opt_artifact rxbvm rxlink
-        TEST_LABELS "performance;json;binary;cap01_j02"
-)
-set_tests_properties(
-        rxjson_numeric_materialization_compare_rxbvm_noopt
-        rxjson_numeric_materialization_compare_rxbvm_opt
-        PROPERTIES
+set_tests_properties(${_compare_tests} PROPERTIES
         PASS_REGULAR_EXPRESSION "PASS: CRI-13 JSON numeric materialization compare"
-        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-)
+        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
 
 add_custom_target(performance_postperf04_scalar_access)
 crexx_add_rexx_opt_matrix(
         NAME postperf04_scalar_access_compare
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/postperf04_scalar_access_compare.crexx
         TARGET_GROUP performance_postperf04_scalar_access
-        RUNNER rxvm
+        BOTH_VMS noopt opt
+        TESTS_OUT _compare_tests
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
         DEPENDS library compiler_exit_bin
         RUNTIME_ARGS ${LIBRPATH} -a 256 2
         TEST_LABELS "performance;scalar-access;postperf04"
 )
-foreach(_crexx_mode IN ITEMS noopt opt)
-    set_tests_properties(postperf04_scalar_access_compare_${_crexx_mode} PROPERTIES
-            PASS_REGULAR_EXPRESSION "PASS: POSTPERF-04 scalar access compare"
-            FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    )
-endforeach()
-_crexx_register_runtime_test(
-        NAME postperf04_scalar_access_compare_rxbvm_noopt
-        RUNNER rxbvm
-        PROGRAM postperf04_scalar_access_compare_noopt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH} -a 256 2
-        PREP_TARGETS postperf04_scalar_access_compare_noopt_artifact rxbvm
-        TEST_LABELS "performance;scalar-access;postperf04"
-)
-_crexx_register_runtime_test(
-        NAME postperf04_scalar_access_compare_rxbvm_opt
-        RUNNER rxbvm
-        PROGRAM postperf04_scalar_access_compare_opt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH} -a 256 2
-        PREP_TARGETS postperf04_scalar_access_compare_opt_artifact rxbvm rxlink
-        TEST_LABELS "performance;scalar-access;postperf04"
-)
-set_tests_properties(
-        postperf04_scalar_access_compare_rxbvm_noopt
-        postperf04_scalar_access_compare_rxbvm_opt
-        PROPERTIES
+set_tests_properties(${_compare_tests} PROPERTIES
         PASS_REGULAR_EXPRESSION "PASS: POSTPERF-04 scalar access compare"
-        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-)
+        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
 add_test(
         NAME postperf04_scalar_access_codegen
         COMMAND ${CMAKE_COMMAND}
@@ -540,38 +479,24 @@ crexx_add_rexx_opt_matrix(
         NAME binary_packed_float_compare
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/binary_packed_float_compare.crexx
         TARGET_GROUP performance_binary_packed_float
-        RUNNER rxvm
+        BOTH_VMS opt
+        TESTS_OUT _compare_tests
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
         DEPENDS library compiler_exit_bin
         RUNTIME_ARGS ${LIBRPATH} -a 1000 2 packed-read
         TEST_LABELS "performance;binary;packed;binary01"
 )
-foreach(_crexx_mode IN ITEMS noopt opt)
-    set_tests_properties(binary_packed_float_compare_${_crexx_mode} PROPERTIES
-            PASS_REGULAR_EXPRESSION "PASS: BINARY-01 packed float compare"
-            FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    )
-endforeach()
-_crexx_register_runtime_test(
-        NAME binary_packed_float_compare_rxbvm_opt
-        RUNNER rxbvm
-        PROGRAM binary_packed_float_compare_opt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH} -a 1000 2 packed-read
-        PREP_TARGETS binary_packed_float_compare_opt_artifact rxbvm rxlink
-        TEST_LABELS "performance;binary;packed;binary01"
-)
-set_tests_properties(binary_packed_float_compare_rxbvm_opt PROPERTIES
+set_tests_properties(${_compare_tests} PROPERTIES
         PASS_REGULAR_EXPRESSION "PASS: BINARY-01 packed float compare"
-        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-)
+        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
 
 add_custom_target(performance_packed_numeric_class)
 crexx_add_rexx_opt_matrix(
         NAME packed_numeric_class_compare
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/packed_numeric_class_compare.crexx
         TARGET_GROUP performance_packed_numeric_class
-        RUNNER rxvm
+        BOTH_VMS opt
+        TESTS_OUT _compare_tests
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
         RXC_FLAGS -x
         DEPENDS library classlib rxfnsg compiler_exit_bin
@@ -579,26 +504,9 @@ crexx_add_rexx_opt_matrix(
                      -a 1000 2 wrapper-int-read
         TEST_LABELS "performance;binary;packed;binary01;levelg"
 )
-foreach(_crexx_mode IN ITEMS noopt opt)
-    set_tests_properties(packed_numeric_class_compare_${_crexx_mode} PROPERTIES
-            PASS_REGULAR_EXPRESSION "PASS: BINARY-01 packed numeric class compare"
-            FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    )
-endforeach()
-_crexx_register_runtime_test(
-        NAME packed_numeric_class_compare_rxbvm_opt
-        RUNNER rxbvm
-        PROGRAM packed_numeric_class_compare_opt
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        RUNTIME_ARGS ${LIBRPATH} ${CLASSLIBRPATH} ${CMAKE_BINARY_DIR}/bin/rxfnsg
-                     -a 1000 2 wrapper-int-read
-        PREP_TARGETS packed_numeric_class_compare_opt_artifact rxbvm rxlink
-        TEST_LABELS "performance;binary;packed;binary01;levelg"
-)
-set_tests_properties(packed_numeric_class_compare_rxbvm_opt PROPERTIES
+set_tests_properties(${_compare_tests} PROPERTIES
         PASS_REGULAR_EXPRESSION "PASS: BINARY-01 packed numeric class compare"
-        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-)
+        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
 
 # RCC-5F keeps the former boxed surface as a test-only numerical/performance
 # oracle and compiles a one-call native control from the exact production

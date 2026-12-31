@@ -390,7 +390,6 @@ target_link_libraries(rxbvm rxvmplugin mc_decimal_manual avl_tree rxpa rxpashim)
 target_include_directories(rxbvm PRIVATE . ./rxvmplugin
         ../assembler ../binutils/include ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree ../third_party/utf8 ../interpreter/rxvml)
 target_compile_definitions(rxbvm PRIVATE NTHREADED=1)
-set(CREXX_CONCRETE_VM_TARGETS rxbvm)
 
 # Direct-threaded version.  MSVC and unknown compilers deliberately do not
 # compile this GNU/Clang extension.
@@ -403,7 +402,6 @@ if(CREXX_THREADED_VM_SUPPORTED)
     target_link_libraries(rxtvm rxvmplugin mc_decimal_manual avl_tree rxpa rxpashim)
     target_include_directories(rxtvm PRIVATE . ./rxvmplugin
             ../assembler ../binutils/include ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree ../third_party/utf8 ../interpreter/rxvml)
-    list(APPEND CREXX_CONCRETE_VM_TARGETS rxtvm)
 endif()
 
 # Keep rxvm as the stable build and executable product path.  Model the
@@ -467,10 +465,8 @@ if(BUILD_TESTING)
 
     if(CREXX_DEFAULT_VM_TARGET STREQUAL "rxtvm")
         add_executable(rxvm_instrumented ALIAS rxtvm_instrumented)
-        set(_crexx_default_instrumented_vm_target rxtvm_instrumented)
     else()
         add_executable(rxvm_instrumented ALIAS rxbvm_instrumented)
-        set(_crexx_default_instrumented_vm_target rxbvm_instrumented)
     endif()
 endif()
 
@@ -1912,28 +1908,19 @@ if(BUILD_TESTING)
     set(_instrumented_signal_required_output
             "PANIC: Test 7 message \\(SIGNAL OTHER\\)"
             "VM instrumentation: PASS .*branches=[1-9][0-9]* calls=[1-9][0-9]* returns=[1-9][0-9]* interrupts=[1-9][0-9]*/[1-9][0-9]*/[1-9][0-9]*/[1-9][0-9]*")
-    crexx_add_vm_expected_failure_test(
-            NAME rxvminstrumentedsignaltests
-            RUNNER $<TARGET_FILE:rxvm_instrumented>
-            RXVM_ARGS tests_signals
-            EXPECTED_EXIT_CODE 30
-            EXPECTED_FAILURE_DESCRIPTION "instrumented VM uncaught SIGNAL OTHER"
-            REQUIRED_OUTPUT_REGEX ${_instrumented_signal_required_output}
-            TEST_LABELS interpreter instrumentation signal)
-    crexx_add_vm_expected_failure_test(
-            NAME rxbvminstrumentedsignaltests
-            RUNNER $<TARGET_FILE:rxbvm_instrumented>
-            RXVM_ARGS tests_signals
-            EXPECTED_EXIT_CODE 30
-            EXPECTED_FAILURE_DESCRIPTION "instrumented threaded VM uncaught SIGNAL OTHER"
-            REQUIRED_OUTPUT_REGEX ${_instrumented_signal_required_output}
-            TEST_LABELS interpreter instrumentation signal)
-    crexx_register_test_prep_targets(
-            TESTS rxvminstrumentedsignaltests
-            TARGETS ${_crexx_default_instrumented_vm_target} run_tests_signals)
-    crexx_register_test_prep_targets(
-            TESTS rxbvminstrumentedsignaltests
-            TARGETS rxbvm_instrumented run_tests_signals)
+    foreach(_vm IN LISTS CREXX_CONCRETE_VM_TARGETS)
+        crexx_add_vm_expected_failure_test(
+                NAME ${_vm}instrumentedsignaltests
+                RUNNER $<TARGET_FILE:${_vm}_instrumented>
+                RXVM_ARGS tests_signals
+                EXPECTED_EXIT_CODE 30
+                EXPECTED_FAILURE_DESCRIPTION "instrumented ${_vm} uncaught SIGNAL OTHER"
+                REQUIRED_OUTPUT_REGEX ${_instrumented_signal_required_output}
+                TEST_LABELS interpreter instrumentation signal)
+        crexx_register_test_prep_targets(
+                TESTS ${_vm}instrumentedsignaltests
+                TARGETS ${_vm}_instrumented run_tests_signals)
+    endforeach()
 endif()
 
 # Instruction Sanity Tests - fallback panic location and source reporting
@@ -1988,21 +1975,17 @@ add_test(NAME rxasbreakpointtraceeventtests COMMAND ${CMAKE_COMMAND}
 crexx_register_test_prep_targets(TESTS rxasbreakpointaddresstests rxasbreakpointtraceeventtests
         TARGETS rxvm run_tests_breakpoint_address)
 if(BUILD_TESTING)
-    add_test(NAME rxvminstrumentedbreakpointtests
-            COMMAND $<TARGET_FILE:rxvm_instrumented> tests_breakpoint_address
-            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-    add_test(NAME rxbvminstrumentedbreakpointtests
-            COMMAND $<TARGET_FILE:rxbvm_instrumented> tests_breakpoint_address
-            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-    set_tests_properties(rxvminstrumentedbreakpointtests rxbvminstrumentedbreakpointtests PROPERTIES
-            PASS_REGULAR_EXPRESSION "VM instrumentation: PASS .*returns=[1-9][0-9]* interrupts=[1-9][0-9]*/[1-9][0-9]*/[1-9][0-9]*/0"
-            LABELS "interpreter;instrumentation;breakpoint")
-    crexx_register_test_prep_targets(
-            TESTS rxvminstrumentedbreakpointtests
-            TARGETS ${_crexx_default_instrumented_vm_target} run_tests_breakpoint_address)
-    crexx_register_test_prep_targets(
-            TESTS rxbvminstrumentedbreakpointtests
-            TARGETS rxbvm_instrumented run_tests_breakpoint_address)
+    foreach(_vm IN LISTS CREXX_CONCRETE_VM_TARGETS)
+        add_test(NAME ${_vm}instrumentedbreakpointtests
+                COMMAND $<TARGET_FILE:${_vm}_instrumented> tests_breakpoint_address
+                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+        set_tests_properties(${_vm}instrumentedbreakpointtests PROPERTIES
+                PASS_REGULAR_EXPRESSION "VM instrumentation: PASS .*returns=[1-9][0-9]* interrupts=[1-9][0-9]*/[1-9][0-9]*/[1-9][0-9]*/0"
+                LABELS "interpreter;instrumentation;breakpoint")
+        crexx_register_test_prep_targets(
+                TESTS ${_vm}instrumentedbreakpointtests
+                TARGETS ${_vm}_instrumented run_tests_breakpoint_address)
+    endforeach()
 endif()
 
 # Instruction Sanity Tests - register flag partitioning

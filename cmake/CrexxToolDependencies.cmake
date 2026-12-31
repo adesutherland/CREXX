@@ -2,9 +2,11 @@ include_guard(GLOBAL)
 
 # Both the product and the laptop bootstrap inventory need the same VM
 # targets. Git Bash can launch MSVC, so the shell cannot identify the kit.
+set(CREXX_CONCRETE_VM_TARGETS rxbvm)
 set(CREXX_THREADED_VM_SUPPORTED OFF)
 if(CMAKE_C_COMPILER_ID MATCHES "^(AppleClang|Clang|GNU)$")
     set(CREXX_THREADED_VM_SUPPORTED ON)
+    list(APPEND CREXX_CONCRETE_VM_TARGETS rxtvm)
 endif()
 
 # SUBDIRECTORIES lists source paths. Looking one up after configuring it

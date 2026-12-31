@@ -112,9 +112,9 @@ endfunction()
 function(crexx_add_rexx_opt_matrix)
     set(options PASS_TEST_NAME_ARGUMENT LINKED_ALL_MODES LIMIT_LINK_CONCURRENCY HOST_LINKER)
     set(oneValueArgs NAME SOURCE WORKING_DIRECTORY TARGET_GROUP RUNNER COMPILER_TARGET ASSEMBLER_TARGET
-            EXPECTED_EXIT_CODE EXPECTED_FAILURE_DESCRIPTION)
+            EXPECTED_EXIT_CODE EXPECTED_FAILURE_DESCRIPTION TESTS_OUT)
     set(multiValueArgs DEPENDS IMPORT_PATHS RXC_ENV RXC_FLAGS RXAS_FLAGS RUNTIME_ARGS TEST_LABELS
-            REQUIRED_OUTPUT_REGEX FORBIDDEN_OUTPUT_REGEX)
+            REQUIRED_OUTPUT_REGEX FORBIDDEN_OUTPUT_REGEX BOTH_VMS)
     cmake_parse_arguments(CREXX "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
     if(NOT CREXX_NAME OR NOT CREXX_SOURCE)
@@ -127,7 +127,12 @@ function(crexx_add_rexx_opt_matrix)
     if(NOT CREXX_WORKING_DIRECTORY)
         set(CREXX_WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     endif()
-    if(NOT CREXX_RUNNER)
+    set(_matrix_tests)
+    if(CREXX_BOTH_VMS)
+        # rxvm is an alias. Keep the usual name for the selected VM, and
+        # run the same image once on each other supported implementation.
+        set(CREXX_RUNNER ${CREXX_DEFAULT_VM_TARGET})
+    elseif(NOT CREXX_RUNNER)
         set(CREXX_RUNNER ${CREXX_RXVM_EXECUTABLE})
     endif()
     if(NOT CREXX_COMPILER_TARGET)
@@ -212,7 +217,11 @@ function(crexx_add_rexx_opt_matrix)
             list(APPEND _crexx_runtime_test_args LINKED)
         endif()
         set(_crexx_prep_targets ${_crexx_artifact_target})
-        if(CREXX_RUNNER STREQUAL "rxvm")
+        set(_runners ${CREXX_RUNNER})
+        if(_crexx_mode IN_LIST CREXX_BOTH_VMS)
+            set(_runners ${CREXX_CONCRETE_VM_TARGETS})
+            list(APPEND _crexx_prep_targets ${_runners})
+        elseif(CREXX_RUNNER STREQUAL "rxvm")
             list(APPEND _crexx_prep_targets ${CREXX_TEST_VM_TARGET})
         elseif(NOT "${CREXX_RUNNER}" MATCHES "^\\$<" AND TARGET ${CREXX_RUNNER})
             list(APPEND _crexx_prep_targets ${CREXX_RUNNER})
@@ -227,21 +236,42 @@ function(crexx_add_rexx_opt_matrix)
         if(CREXX_TARGET_GROUP)
             add_dependencies(${CREXX_TARGET_GROUP} ${_crexx_prep_targets})
         endif()
-        _crexx_register_runtime_test(
-                NAME ${CREXX_NAME}_${_crexx_mode}
-                RUNNER ${CREXX_RUNNER}
-                PROGRAM ${_crexx_output_base}
-                WORKING_DIRECTORY ${CREXX_WORKING_DIRECTORY}
-                EXPECTED_EXIT_CODE "${CREXX_EXPECTED_EXIT_CODE}"
-                EXPECTED_FAILURE_DESCRIPTION "${CREXX_EXPECTED_FAILURE_DESCRIPTION}"
-                RUNTIME_ARGS ${CREXX_RUNTIME_ARGS}
-                TEST_LABELS ${_crexx_matrix_test_labels}
-                PREP_TARGETS ${_crexx_prep_targets}
-                REQUIRED_OUTPUT_REGEX ${CREXX_REQUIRED_OUTPUT_REGEX}
-                FORBIDDEN_OUTPUT_REGEX ${CREXX_FORBIDDEN_OUTPUT_REGEX}
-                ${_crexx_runtime_test_args}
-        )
+        foreach(_runner IN LISTS _runners)
+            if(_runner STREQUAL CREXX_RUNNER)
+                set(_test_name ${_crexx_output_base})
+                set(_test_labels ${_crexx_matrix_test_labels})
+            else()
+                set(_test_name ${CREXX_NAME}_${_runner}_${_crexx_mode})
+                set(_test_labels ${CREXX_TEST_LABELS})
+            endif()
+            if(_crexx_mode IN_LIST CREXX_BOTH_VMS)
+                list(APPEND _test_labels ${_runner})
+            endif()
+            _crexx_register_runtime_test(
+                    NAME ${_test_name}
+                    RUNNER ${_runner}
+                    PROGRAM ${_crexx_output_base}
+                    WORKING_DIRECTORY ${CREXX_WORKING_DIRECTORY}
+                    EXPECTED_EXIT_CODE "${CREXX_EXPECTED_EXIT_CODE}"
+                    EXPECTED_FAILURE_DESCRIPTION "${CREXX_EXPECTED_FAILURE_DESCRIPTION}"
+                    RUNTIME_ARGS ${CREXX_RUNTIME_ARGS}
+                    TEST_LABELS ${_test_labels}
+                    PREP_TARGETS ${_crexx_prep_targets}
+                    REQUIRED_OUTPUT_REGEX ${CREXX_REQUIRED_OUTPUT_REGEX}
+                    FORBIDDEN_OUTPUT_REGEX ${CREXX_FORBIDDEN_OUTPUT_REGEX}
+                    ${_crexx_runtime_test_args}
+            )
+            if(_crexx_mode IN_LIST CREXX_BOTH_VMS)
+                # A concrete VM case belongs to the standard suite even when
+                # it also supplies the default runner's noopt parity result.
+                set_property(TEST ${_test_name} PROPERTY CREXX_EXTENDED_QA "")
+            endif()
+            list(APPEND _matrix_tests ${_test_name})
+        endforeach()
     endforeach()
+    if(CREXX_TESTS_OUT)
+        set(${CREXX_TESTS_OUT} "${_matrix_tests}" PARENT_SCOPE)
+    endif()
 endfunction()
 
 function(crexx_add_rxas_opt_matrix)
