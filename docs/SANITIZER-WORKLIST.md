@@ -66,6 +66,29 @@ but stopped when `rxbuild_graph` reached its 180-second CTest limit, with no
 ASan/LSan report in the retained diagnostic artifact. Codex owns an isolated
 unchanged replay and scheduling review if that broad QA gate is resumed.
 
+## SAN-018 — optimised provider code retains three live objects
+
+**Repair implemented.** On `3a07734c5` the Linux VM memory panel failed
+`sustained_vm_providers_rxbvm`. The same fixture failed on both ordinary
+Mac ARM VMs. Both expected signals were caught, but the native provider
+still counted three live objects after the explicit resets. This is an
+ownership assertion. The failure alone does not establish an ASan or
+LSan diagnostic.
+
+Build `sustained_vm_providers_bin`, `sustained_vm_rxbvm` and
+`sustained_vm_rxtvm`. Run `^sustained_vm_providers_(rxbvm|rxtvm)$`.
+Assembling the same RXAS with `rxas -n` restores the expected lifetime.
+The [handwritten case](../interpreter/tests/rxas/provider_lifetime.rxas)
+isolates one factory and two live-count observations without a dynamic
+call or signal handler. The expected counts are one, then zero.
+
+The RXAS optimiser now uses its existing register and control-flow
+analysis to retain payload acquisitions and releases before a reachable
+call. It keeps separate owners when a copy can carry a native payload.
+Closure requires both ordinary Debug harnesses, then the maintained
+Mac and Linux VM and component memory panels with Linux leak detection
+on. Keep the live count, plateau and teardown checks.
+
 ## SAN-QA-034 — component preparation crosses the ASan provider boundary
 
 **Closed for component preparation.** On `a36208416`, hosted daily component

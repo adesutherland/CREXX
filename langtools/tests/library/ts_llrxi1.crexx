@@ -257,6 +257,20 @@ rxbin_mod: class
     return _q8_words
 
   finish: method = .binary
+    facts = .binary; indexes = .binary; k = .int
+    facts = 'RXG8' as .binary; indexes = 'RXI8' as .binary
+    k = 49; assembler bresize facts,k
+    k = 40; assembler bresize indexes,k
+    <at..u32>(4) facts = 1; <at..u32>(8) facts = 1
+    <at..u32>(4) indexes = 1
+    return finish_sections(facts, indexes)
+
+  finish_graph: method = .binary
+    arg g = .llrxbin..graph
+    return finish_sections(g.facts(), g.indexes())
+
+  finish_sections: method = .binary
+    arg facts = .binary, indexes = .binary
     rxm8 = .binary; m_raw = .binary; m_nlen = .int; rxm8_len = .int
     rxd8 = .binary; img = .binary; total = .int; cur = .int; k = .int
     sec_offs = .int[]; sec_lens = .int[]; row = .int; tag = .binary
@@ -300,12 +314,6 @@ rxbin_mod: class
     <at..u32>(4) rxd8 = 1
     <at..u32>(8) rxd8 = 1
     <at..u32>(12) rxd8 = 0
-
-    facts = 'RXG8' as .binary; indexes = 'RXI8' as .binary
-    k = 49; assembler bresize facts,k
-    k = 40; assembler bresize indexes,k
-    <at..u32>(4) facts = 1; <at..u32>(8) facts = 1
-    <at..u32>(4) indexes = 1
 
     sec_lens[1] = rxm8_len
     sec_lens[2] = _q8_len
@@ -950,6 +958,7 @@ main: procedure = .int
   failures = failures + cyclic_worklist_checks(cat)
   failures = failures + call_expose_copy_checks(cat)
   failures = failures + callee_capture_lifetime_checks(cat)
+  failures = failures + provider_payload_lifetime_checks(cat)
 
   say 'failures=' || failures
   return failures
@@ -2200,8 +2209,20 @@ call_expose_copy_checks: procedure = .int
   imp_mk = b_w11.add_import_proc('demo.mk', 'demo.mk')
   imp_init = b_w11.add_import_proc('demo.init_obj', 'demo.init_obj')
   imp_sum = b_w11.add_import_proc('demo.sum_obj', 'demo.sum_obj')
+  /* drv_w11: opaque call result `r0` is NOT nulled before `call1 init_obj(expose r1)` + `call1 sum_obj(r1)`,
+   * so `r0` may hold an independent native-payload reference across `expose` reassignment of `r1` (`copy r3,r0` retained),
+   * while `opt_ebb_walk` still never forwards `r1 -> r0` into `call1`.
+   * drv_w11_pure: non-payload `setattrs r0,0` (`(pure_comp_mask & 128) = 0`) preserves single-receiver identity AND
+   * move-coalesces `copy r1,r0` away via `move_hint_src` (`c_cls = 0 <- reg_class = 21`). */
   pid = b_w11.add_local_proc('drv_w11', '', 4)
   call b_w11.emit2(op_call_rp, 0, imp_mk)
+  call b_w11.emit2(op_copy, 1, 0)
+  call b_w11.emit3(op_call1, 2, imp_init, 1)
+  call b_w11.emit3(op_call1, 3, imp_sum, 1)
+  call b_w11.emit1(op_retr, 3)
+
+  pid = b_w11.add_local_proc('drv_w11_pure', '', 4)
+  call b_w11.emit2(op_setattrs, 0, zigzag(0))
   call b_w11.emit2(op_copy, 1, 0)
   call b_w11.emit3(op_call1, 2, imp_init, 1)
   call b_w11.emit3(op_call1, 3, imp_sum, 1)
@@ -2211,8 +2232,14 @@ call_expose_copy_checks: procedure = .int
   failures = failures + check(opt_w11.error() == '', 'W11 optimize_rxbin succeeds cleanly')
   txt_w11 = render_plain_rxas(opt_w11.rxbin())
   exp_w11 = '.globals=0' || nl || nl
-  exp_w11 = exp_w11 || 'drv_w11() .locals=3' || nl
+  exp_w11 = exp_w11 || 'drv_w11() .locals=4' || nl
   exp_w11 = exp_w11 || '   call r0,demo.mk()' || nl
+  exp_w11 = exp_w11 || '   copy r3,r0' || nl
+  exp_w11 = exp_w11 || '   call1 r1,demo.init_obj(),r3' || nl
+  exp_w11 = exp_w11 || '   call1 r2,demo.sum_obj(),r3' || nl
+  exp_w11 = exp_w11 || '   ret r2' || nl || nl
+  exp_w11 = exp_w11 || 'drv_w11_pure() .locals=3' || nl
+  exp_w11 = exp_w11 || '   setattrs r0,0' || nl
   exp_w11 = exp_w11 || '   call1 r1,demo.init_obj(),r0' || nl
   exp_w11 = exp_w11 || '   call1 r2,demo.sum_obj(),r0' || nl
   exp_w11 = exp_w11 || '   ret r2' || nl || nl
@@ -2223,7 +2250,7 @@ call_expose_copy_checks: procedure = .int
     say '--- ACTUAL W11 ---'; say txt_w11
     say '--- EXPECT W11 ---'; say exp_w11
   end
-  failures = failures + check(txt_w11 == exp_w11, 'W11 preserves single mutable receiver across call1 expose mutation and move-coalesces copy')
+  failures = failures + check(txt_w11 == exp_w11, 'W11 preserves single mutable receiver, retains un-nulled opaque-call copy, and move-coalesces non-payload copy')
 
   tmp_dir = getenv('TMPDIR')
   if tmp_dir == '' then tmp_dir = getenv('TEMP')
@@ -2240,7 +2267,7 @@ call_expose_copy_checks: procedure = .int
   m_w11 = loadmodule(p_w11)
   failures = failures + check(m_cal > 0 & m_w11 > 0, 'W11 loadmodule links callee and optimized W11 caller into live rxbvm')
   res_w11 = exec_loaded_proc0(m_w11, 'drv_w11')
-  failures = failures + check(res_w11 = 42, 'W11 expose-mutated receiver executes accurately without splitting identity (42, got ' || res_w11 || ')')
+  failures = failures + check(res_w11 = 42 & exec_loaded_proc0(m_w11, 'drv_w11_pure') = 42, 'W11 opaque and non-payload expose-mutated receivers execute 42 (got ' || res_w11 || ')')
 
   /* W11b: Counted-window call (`link rWin, rObj; call rRet, init_obj, rCnt; unlink rWin; ret rObj`)
    * after `copy rObj, rTmp` must invalidate active_owner[rWin] = rObj so `ret rObj` is not rewritten to `ret rTmp`. */
@@ -2885,4 +2912,151 @@ callee_capture_lifetime_checks: procedure = .int
   res_e5 = exec_loaded_proc0(m_16e2, 'drv_wrapone'); res_e6 = exec_loaded_proc0(m_16e2, 'drv_wraptwo')
   res_e7 = exec_loaded_proc0(m_16e2, 'drv_capnorm'); res_e8 = exec_loaded_proc0(m_16e2, 'drv_noncap')
   failures = failures + check(res_e1 = 42 & res_e2 = 42 & res_e3 = 42 & res_e4 = 42 & res_e5 = 42 & res_e6 = 42 & res_e7 = 42 & res_e8 = 42, 'W16e O2 same-PC aliases (both names/orders), wrappers, normal capture, and non-capture execute 42')
+  return failures
+
+/** Regression W17 (MB-AC6, RXI1-AC02/03, R1OPT-AC03): Minimal independent optimizer shape checks for
+ * pre-call native/provider payload acquisition & retirement retention (real multi-owner/signal/dynamic runtime
+ * execution lives in sustained_vm_providers and interpreter/tests/rxas/provider_lifetime.rxas):
+ *   - W17a: Straight-line factory acquisition + temp null + pre-call objuninit copy reset vs handwritten RXAS target
+ *           at O1 and O2 (verifying dead scalar, objuninit-temp null, and post-final-call null still elide).
+ *   - W17b: Minimal mechanism witnesses at O2 for (1) attrgeti-only read on factory output (rd_id = 7),
+ *           (2) dynamic dcall target register r1 == imp_cnt (pool ID 1) with dead scalar DCE (no wholesale pinning),
+ *           and (3) un-nulled move_hint_src owner separation across a subsequent reset.
+ */
+provider_payload_lifetime_checks: procedure = .int
+  arg cat = .llrxascatalog..catalog
+  failures = .int; nl = .string; sp = .llrxi1splice..service
+  gb = .llrxgraph..builder; g = .llrxbin..graph
+  op_null = .int; op_loadi = .int; op_loads = .int; op_copy = .int; op_icopy = .int
+  op_objuninit = .int; op_dcall = .int; op_call1 = .int
+  op_bne_lri = .int; op_attrgeti_rir = .int; op_iadd_rrr = .int; op_retr = .int; op_reti = .int
+  box_ty = .int; sid_live = .int; imp_cnt = .int; imp_fac = .int; pid = .int
+  b_w17a = .rxbin_mod; raw_w17a = .binary
+  opt_w17a_l1 = .llrxi1splice..opt_result; opt_w17a_l2 = .llrxi1splice..opt_result
+  txt_w17a_l1 = .string; txt_w17a_l2 = .string; exp_w17a_l2 = .string
+  b_w17b = .rxbin_mod; opt_w17b = .llrxi1splice..opt_result; txt_w17b = .string
+
+  failures = 0
+  nl = d2c(10)
+  sp = .llrxi1splice..service()
+
+  op_null = cat.find('null', 'R')
+  op_loadi = cat.find('load', 'RI')
+  op_loads = cat.find('load', 'RS')
+  op_copy = cat.find('copy', 'RR')
+  op_icopy = cat.find('icopy', 'RR')
+  op_objuninit = cat.find('objuninit', 'RS')
+  op_dcall = cat.find('dcall', 'RRR')
+  op_call1 = cat.find('call1', 'RPR')
+  op_bne_lri = cat.find('bne', 'LRI')
+  op_attrgeti_rir = cat.find('attrgeti', 'RIR')
+  op_iadd_rrr = cat.find('iadd', 'RRR')
+  op_retr = cat.find('ret', 'R')
+  op_reti = cat.find('ret', 'I')
+
+  gb = .llrxgraph..builder(); g = .llrxbin..graph()
+  failures = failures + check(gb.start(), 'W17 start graph builder')
+  box_ty = gb.add_type('rxpa_objects.box', 2, 0)
+  failures = failures + check(box_ty = 9 & gb.finish(g), 'W17 build RXG8 box class type')
+
+  /* W17a: Straight-line no-dcall factory + local copy + temp null + counts + objuninit overwrite + counts. */
+  b_w17a = .rxbin_mod('optw17a')
+  sid_live = b_w17a.add_string('live')
+  imp_cnt = b_w17a.add_import_proc('rxpa_objects.counts', 'rxpa_objects.counts')
+  imp_fac = b_w17a.add_import_proc('rxpa_objects.box.§factory', 'rxpa_objects.box.§factory')
+  pid = b_w17a.add_local_proc('cycle_w17a', 'demo.w17a', 8)
+  call b_w17a.emit2(op_loads, 0, sid_live)             /* 0..2 */
+  call b_w17a.emit2(op_loadi, 1, zigzag(17))           /* 3..5 */
+  call b_w17a.emit3(op_call1, 2, imp_fac, 1)           /* 6..9 */
+  call b_w17a.emit2(op_copy, 3, 2)                     /* 10..12: payload acquisition -> survives */
+  call b_w17a.emit1(op_null, 2)                        /* 13..14: temp payload release -> survives */
+  call b_w17a.emit2(op_loadi, 7, zigzag(9999))         /* 15..17: dead scalar -> elides */
+  call b_w17a.emit3(op_call1, 4, imp_cnt, 0)           /* 18..21 */
+  call b_w17a.emit3(op_bne_lri, 42, 4, zigzag(1))      /* 22..25 */
+  call b_w17a.emit2(op_objuninit, 5, box_ty)           /* 26..28: survives for copy r3,r5 */
+  call b_w17a.emit2(op_copy, 3, 5)                     /* 29..31: pre-call payload release -> survives */
+  call b_w17a.emit1(op_null, 5)                        /* 32..33: objuninit-only temp clear -> elides */
+  call b_w17a.emit3(op_call1, 6, imp_cnt, 0)           /* 34..37 */
+  call b_w17a.emit1(op_null, 3)                        /* 38..39: post-final-call clear -> elides */
+  call b_w17a.emit1(op_retr, 6)                        /* 40..41 */
+  failures = failures + check(b_w17a.cur_word() = 42, 'W17a fail label word offset matches 42')
+  call b_w17a.emit1(op_reti, zigzag(9))                /* 42..43 */
+
+  raw_w17a = b_w17a.finish_graph(g)
+  opt_w17a_l1 = sp.optimize_rxbin(raw_w17a, 1, 0, 1000000, 1000000, 0)
+  opt_w17a_l2 = sp.optimize_rxbin(raw_w17a, 2, 0, 1000000, 1000000, 0)
+  failures = failures + check(opt_w17a_l1.error() == '' & opt_w17a_l2.error() == '', 'W17a optimize_rxbin succeeds at O1 and O2')
+  txt_w17a_l1 = render_plain_rxas(opt_w17a_l1.rxbin())
+  txt_w17a_l2 = render_plain_rxas(opt_w17a_l2.rxbin())
+  exp_w17a_l2 = '.globals=0' || nl || nl
+  exp_w17a_l2 = exp_w17a_l2 || 'cycle_w17a() .locals=7 .expose=demo.w17a' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   load r0,"live"' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   load r1,17' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   call1 r2,rxpa_objects.box.§factory(),r1' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   copy r6,r2' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   null r2' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   call1 r3,rxpa_objects.counts(),r0' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   bne l11,r3,1' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   objuninit r4,"rxpa_objects.box"' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   copy r6,r4' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   call1 r5,rxpa_objects.counts(),r0' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   ret r5' || nl
+  exp_w17a_l2 = exp_w17a_l2 || 'l11:' || nl
+  exp_w17a_l2 = exp_w17a_l2 || '   ret 9' || nl || nl
+  exp_w17a_l2 = exp_w17a_l2 || 'rxpa_objects.counts() .expose=rxpa_objects.counts' || nl || nl
+  exp_w17a_l2 = exp_w17a_l2 || 'rxpa_objects.box.§factory() .expose=rxpa_objects.box.§factory' || nl || nl
+  if txt_w17a_l1 \== exp_w17a_l2 | txt_w17a_l2 \== exp_w17a_l2 then do
+    say '--- EXPECT W17a ---'; say exp_w17a_l2
+    say '--- ACTUAL W17a O1 ---'; say txt_w17a_l1
+    say '--- ACTUAL W17a O2 ---'; say txt_w17a_l2
+  end
+  failures = failures + check(txt_w17a_l1 == exp_w17a_l2 & txt_w17a_l2 == exp_w17a_l2, 'W17a no-dcall witness matches handwritten RXAS target at O1 and O2')
+
+  /* W17b: Minimal mechanism witnesses (attrgeti-only rd_id=7, dcall r1==imp_cnt+scalar DCE, un-nulled move_hint_src). */
+  b_w17b = .rxbin_mod('optw17b')
+  sid_live = b_w17b.add_string('live')
+  imp_cnt = b_w17b.add_import_proc('rxpa_objects.counts', 'rxpa_objects.counts')
+  imp_fac = b_w17b.add_import_proc('rxpa_objects.box.§factory', 'rxpa_objects.box.§factory')
+  failures = failures + check(imp_cnt = 1, 'W17b scalar counts import has pool ID 1')
+
+  pid = b_w17b.add_local_proc('p_attr_only', 'demo.w17b_attr', 8)
+  call b_w17b.emit2(op_loads, 0, sid_live)
+  call b_w17b.emit2(op_loadi, 1, zigzag(17))
+  call b_w17b.emit3(op_call1, 2, imp_fac, 1)
+  call b_w17b.emit3(op_attrgeti_rir, 6, zigzag(1), 2)
+  call b_w17b.emit1(op_null, 2)
+  call b_w17b.emit2(op_loadi, 7, zigzag(8888))
+  call b_w17b.emit3(op_call1, 4, imp_cnt, 0)
+  call b_w17b.emit3(op_iadd_rrr, 4, 4, 6)
+  call b_w17b.emit1(op_retr, 4)
+
+  pid = b_w17b.add_local_proc('p_dcall_reg', 'demo.w17b_dcall', 8)
+  /* locals=8 (r0..r7), a0=8, a1=9 (fn_ptr copied into r1 == 1 == imp_cnt; r5 < window_base r7 elides!) */
+  call b_w17b.emit2(op_loads, 0, sid_live)
+  call b_w17b.emit2(op_icopy, 1, 9)
+  call b_w17b.emit2(op_loadi, 7, zigzag(0))
+  call b_w17b.emit3(op_dcall, 2, 1, 7)
+  call b_w17b.emit2(op_copy, 3, 2)
+  call b_w17b.emit1(op_null, 2)
+  call b_w17b.emit2(op_loadi, 5, zigzag(7777))
+  call b_w17b.emit3(op_call1, 4, imp_cnt, 0)
+  call b_w17b.emit1(op_retr, 4)
+
+  pid = b_w17b.add_local_proc('p_un_nulled', 'demo.w17b_move', 6)
+  call b_w17b.emit2(op_loads, 0, sid_live)
+  call b_w17b.emit2(op_loadi, 1, zigzag(17))
+  call b_w17b.emit3(op_call1, 2, imp_fac, 1)
+  call b_w17b.emit2(op_copy, 3, 2)
+  call b_w17b.emit2(op_objuninit, 5, box_ty)
+  call b_w17b.emit2(op_copy, 3, 5)
+  call b_w17b.emit3(op_call1, 4, imp_cnt, 0)
+  call b_w17b.emit1(op_retr, 4)
+
+  opt_w17b = sp.optimize_rxbin(b_w17b.finish_graph(g), 2, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w17b.error() == '', 'W17b optimize_rxbin succeeds at O2')
+  txt_w17b = render_plain_rxas(opt_w17b.rxbin())
+  if count_sub(' null ', txt_w17b) <> 2 | count_sub(' copy ', txt_w17b) <> 3 | count_sub('8888', txt_w17b) <> 0 | count_sub('7777', txt_w17b) <> 0 then do
+    say '--- ACTUAL W17b O2 ---'; say txt_w17b
+  end
+  failures = failures + check(count_sub(' null ', txt_w17b) = 2 & count_sub(' copy ', txt_w17b) = 3 & count_sub('8888', txt_w17b) = 0 & count_sub('7777', txt_w17b) = 0, 'W17b retains attrgeti-only null, dcall copy+null with scalar DCE, and un-nulled move_hint_src separation')
   return failures

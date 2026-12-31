@@ -947,7 +947,7 @@ service: class
     op = .int; fbase = .int; ar = .int; imp = .int; sem = .int; rmask = .int; wmask = .int
     spack = .int; otype = .int; tok = .int; rm_m = .int; eff_m = .int
     ce_cnt = .int; e = .int; u = .int; v = .int; q_head = .int; q_tail = .int
-    new_m = .int; dom_v = .int
+    new_m = .int; dom_v = .int; rd_id = .int
 
     s_cells = dereference s_cells_ref
     s_iwords = dereference s_iwords_ref
@@ -1072,6 +1072,7 @@ service: class
                     if j = 0 then do
                       if op = _op_objuninit | (op >= _op_attrins_lo & op <= _op_attrdel_hi) then eff_m = 256
                       else if op >= _op_attrgeti_lo & op <= _op_attrsets_hi & (<packed..int>(op * 6 + 1) _comp_fx) = 2047 then eff_m = 256
+                      else if op = _op_bcopy then eff_m = 16
                       else eff_m = (<packed..int>(op * 6 + 1) _comp_fx) <and> 1023
                     end
                     else eff_m = 1023
@@ -1132,7 +1133,8 @@ service: class
     do sx = 0 to state_cap - 1
       dom_v = (<packed..int>(sx) write_dom) <or> (<packed..int>(sx) read_dom)
       if (<packed..int>(sx) call_w_cnt) > 0 then do
-        if (<packed..int>(sx) call_w_cnt) = 1 & (<packed..int>(sx) other_w_cnt) = 0 & single_domain_id(<packed..int>(sx) read_dom) > 0 then do
+        rd_id = single_domain_id(<packed..int>(sx) read_dom)
+        if (<packed..int>(sx) call_w_cnt) = 1 & (<packed..int>(sx) other_w_cnt) = 0 & ((rd_id >= 1 & rd_id <= 4) | rd_id = 6) then do
           dom_v = <packed..int>(sx) read_dom
         end
         else dom_v = 1023
@@ -5665,8 +5667,8 @@ service: class
             total_edges = total_edges + 1
           end
         end
-
-        /* Compute exact 11-bit per-register (blk_gen, blk_kill) and 5-bit (ctx_gen, ctx_kill) for block b! */
+        /* Alongside the five numeric context bits, bit 64 records a reachable call.
+         * Such a call can observe a native payload (bit 128) being acquired or released even when the register is dead. */
         cgen_b = 0; ckill_b = 0; b_du_cnt = 0
         do i = (<packed..int>(b) blk_end) to (<packed..int>(b) blk_start) by -1
           if (<packed..int>(i) tombstone) <> 0 then iterate
@@ -5679,7 +5681,7 @@ service: class
           kmask = <packed..int>(fbase + 17) _opfacts
 
           if flw = 3 then do
-            cgen_b = 0; ckill_b = 31
+            cgen_b = 0; ckill_b = 95
           end
           else do
             imm_num_safe = 0
@@ -5698,8 +5700,9 @@ service: class
               cgen_b = cgen_b <clear> (ctx_w <and> 31)
               ckill_b = ckill_b <or> (ctx_w <and> 31)
             end
-            if (ctx_r <and> 512) <> 0 then cgen_b = 31
+            if (ctx_r <and> 512) <> 0 then cgen_b = cgen_b <or> 31
             else if (ctx_r <and> 31) <> 0 then cgen_b = cgen_b <or> (ctx_r <and> 31)
+            if (sem <and> 6) <> 0 | op = 41 | (<at..u8>(op) _window_operand) > 0 then cgen_b = cgen_b <or> 64
           end
 
           kill_m = <packed..int>(op * 6) _comp_fx
@@ -5870,7 +5873,7 @@ service: class
     sig_blk_cnt = _oc_sig_blk_cnt
     act_w_cnt = _oc_act_w_cnt
 
-    /* Backward worklist fixed-point using 32-word (128-reg) supermask blk_in_sup & 5-bit ctx_live. */
+    /* Propagate register liveness, numeric context and reachable calls through the same backward worklist. */
     call buf_ensure_cap b_q, (num_blocks * 4 + 16) * 8
     q_head = 0; q_tail = 0; handler_ctx_u = 0; any_hu = 0
     do b = 0 to num_blocks - 1
@@ -6351,6 +6354,9 @@ service: class
                   if ((<packed..int>(r_dst) live_reg) <and> eff_m) = 0 then do
                     removable = .int
                     removable = is_pure_dead_write_op(op, fbase, _op_setflags_r, _op_setflags_i, _op_bcopy, _op_dcopy, reference _opfacts)
+                    if removable & (ctx_live <and> 64) <> 0 then do
+                      if ((<packed..int>(r_dst) pure_comp_mask) <and> 128) <> 0 & ((<packed..int>(op * 6) _comp_fx) <and> 128) <> 0 then removable = 0
+                    end
                     if removable & (spack <and> (1 <shl> 29)) <> 0 then do
                       removable = 0
                       if ((<packed..int>(fbase+18) _opfacts) <and> 15) = 1 & ((spack <shr> 4) <and> 15) = 4 then do
@@ -6410,8 +6416,9 @@ service: class
           if flw = 3 then ctx_live = 0
           else do
             if imm_num_safe & (sem <and> 6) = 0 then ctx_live = ctx_live <clear> (ctx_w <and> 31)
-            if (ctx_r <and> 512) <> 0 then ctx_live = 31
+            if (ctx_r <and> 512) <> 0 then ctx_live = ctx_live <or> 31
             else ctx_live = ctx_live <or> (ctx_r <and> 31)
+            if (sem <and> 6) <> 0 | op = 41 | (<at..u8>(op) _window_operand) > 0 then ctx_live = ctx_live <or> 64
             if maysig <> 0 then ctx_live = ctx_live <or> handler_ctx_u
           end
 
@@ -7247,7 +7254,7 @@ service: class
         <packed..int>(l_u) end_head = t
       end
 
-      /* Record O(I) move-biased linear-scan handoffs across dying->born same-class single-domain copies. */
+      /* Coalesce same-class copies only when overwriting the destination cannot release a separate native owner. */
       do i = 0 to s_insns - 1
         if (<packed..int>(i) tombstone) <> 0 then iterate
         pos = <packed..int>(i) insn_emit_pos
@@ -7256,7 +7263,7 @@ service: class
           r_dst = <at..i64>((w + 1) * 8) s_cells
           r_src = <at..i64>((w + 2) * 8) s_cells
           if r_dst >= 0 & r_dst < cur_locals & r_src >= 0 & r_src < cur_locals & r_dst <> r_src then do
-            if (<packed..int>(r_dst) is_pinned_slot) = 0 & (<packed..int>(r_src) is_pinned_slot) = 0 then do
+            if (<packed..int>(r_dst) is_pinned_slot) = 0 & (<packed..int>(r_src) is_pinned_slot) = 0 & ((<packed..int>(r_src) pure_comp_mask) <and> 128) = 0 then do
               c_cls = <packed..int>(r_dst) reg_class
               if ((c_cls = 0 | (c_cls >= 10 & c_cls <= 21)) & c_cls = (<packed..int>(r_src) reg_class)) | (op = 5 & c_cls = 0 & (<packed..int>(r_dst) is_link_target) = 0 & ((<packed..int>(r_src) reg_class) = 20 | (<packed..int>(r_src) reg_class) = 21) & (<packed..int>(pos) loop_id_at) < 0) then do
                 copy_ok = 0

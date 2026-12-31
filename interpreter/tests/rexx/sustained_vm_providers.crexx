@@ -29,7 +29,10 @@ cycle: procedure = .int
   recovered = .counter(41)
   if recovered.doubled() <> 82 then return 6
   first = .box; alias = .box; afterfailure = .box; recovered = .counter
-  if caught <> 2 | counts('live') <> before then return 7
+  if caught <> 2 then return 7
+  /* All owning copies, including factory temporaries, must be released
+   * before this provider call observes the count, not just on return. */
+  if counts('live') <> before then return 8
   return 0
 
 live: procedure = .int
