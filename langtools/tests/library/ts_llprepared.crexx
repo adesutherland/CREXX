@@ -2,6 +2,7 @@
 options levelb
 import rxfnsb
 import llcore
+import llcfg
 import llmunch
 import lllr
 import lllanguage

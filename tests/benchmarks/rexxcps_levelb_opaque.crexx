@@ -84,6 +84,18 @@ rexxcps = "2.2d-opaque" /* diagnostic, not a canonical score */
 count = 100       /* Repetition count */
 averaging = 100   /* Averaging-over count */
 
+/* Both variants supply values used after SELECT. */
+opaque_zero = .int
+opaque_one = .int
+opaque_marker = .string
+opaque_key = .string
+opaque_digits = .string
+opaque_failure = .string
+opaque_nine = .string
+opaque_question = .string
+opaque_foo_bar = .string
+opaque_with = .string
+opaque_args = .string
 variant = "A"
 if argv[0] >= 1 then variant = upper(argv[1])
 select
@@ -131,6 +143,7 @@ version_info = version()
 system = word(version_info, 1)
 
 say "----- REXXCPS" rexxcps "-- Measuring cREXX clauses/second -----"
+say "REXXCPS-WORKLOAD levelb trace-library fixed-delimiter-b"
 say " cREXX version is:" version_info
 say "       System is:" system
 
@@ -168,7 +181,7 @@ do trial = 1 to 2
   full = 0.0
   do i = .int(1) to averaging
     if tracevar <> "Off" then say "TRACE_KERNEL_BEGIN"
-    trace value tracevar
+    call _trace_set(tracevar)
     call time("R")
     do count
       /* -----  This is first of the 1000 clauses ----- */
@@ -206,19 +219,19 @@ do trial = 1 to 2
           when flag == "0" then flag = "1"
         end
         parse value opaque_foo_bar with v1 +5 v2 .
-        trace value _trace_current_mode()
+        call _trace_set(_trace_current_mode())
         address value addressenv().environment_name()
         call cps_subroutine(upper(opaque_with), upper("2"), upper(opaque_args), ,
             upper("(This is the second)" || opaque_one || "" || opaque_one))
-        text = "This is an awfully boring program"; parse var text p1 (p0) p5
-        text = "is an awfully boring program This"; parse var text p2 (p0) p6
-        text = "an awfully boring program This is"; parse var text p3 (p0) p7
-        text = "awfully boring program This is an"; parse var text p4 (p0) p8
+        text = "This is an awfully boring program"; parse var text p1 'b' p5
+        text = "is an awfully boring program This"; parse var text p2 'b' p6
+        text = "an awfully boring program This is"; parse var text p3 'b' p7
+        text = "awfully boring program This is an"; parse var text p4 'b' p8
       end
       /* -----  This is last of the 1000 clauses ----- */
     end
     full = (time("R") as .float) + full
-    trace off
+    call _trace_set_off()
     if tracevar <> "Off" then say "TRACE_KERNEL_END"
   end
   total = full /* total time */

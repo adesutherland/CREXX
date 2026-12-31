@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Source-coordinate services independent of compilers. */
 options levelb
 import rxfnsb
+import llcore
 import llsource
 import llcomments
 import lllanguage

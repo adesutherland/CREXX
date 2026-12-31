@@ -383,6 +383,8 @@ builder: class
         if field > 0 then fkey = field as .string
         p = place(u.attrtypebyid(aid),0,'%s' || _cell[-_receiver],fkey)
         _attrid[-p] = aid
+        _origin[-p] = u.attroriginbyid(aid)
+        _upper[-p] = u.attrupperbyid(aid)
         _rootplace[-p] = _rootplace[-_receiver]
         return p
       end
@@ -557,6 +559,7 @@ builder: class
     if _error \== '' then return
     if _cell[id] > 0 then do
       call ir.store(_cell[id],v)
+      if right(t,2) == '[]' & _upper[id] > 0 then call ir.raw('minattrs','%s' || _cell[id] || ',' || _upper[id])
       call publishplace(dest)
     end
     else do
@@ -564,7 +567,9 @@ builder: class
       if _key[id] \== '' & suffix \== '' then call ir.raw('attrset' || suffix,_base[id] || ',' || _key[id] || ',%v' || v)
       else do
         before = _borrowed
-        call ir.raw(transport(t),operand(dest) || ',%v' || v)
+        tgt = operand(dest)
+        call ir.raw(transport(t),tgt || ',%v' || v)
+        if right(t,2) == '[]' & _upper[id] > 0 then call ir.raw('minattrs',tgt || ',' || _upper[id])
         call retire(before)
       end
     end
@@ -1370,10 +1375,10 @@ builder: class
             keyval = ir.literal('.string',conststr)
             hasconst = 0
           end
-          if segconst then keyval = ir.op('sconcat','.string',keyval,ir.literal('.string','.' || segstr))
+          if segconst then keyval = ir.op('concat','.string',keyval,ir.literal('.string','.' || segstr))
           else do
-            keyval = ir.op('sconcat','.string',keyval,ir.literal('.string','.'))
-            keyval = ir.op('sconcat','.string',keyval,segval)
+            keyval = ir.op('concat','.string',keyval,ir.literal('.string','.'))
+            keyval = ir.op('concat','.string',keyval,segval)
           end
         end
       end
@@ -1451,6 +1456,8 @@ builder: class
           if field > 0 then fkey = field as .string
           p = place(u.attrtypebyid(aid),0,baseop,fkey)
           _attrid[-p] = aid
+          _origin[-p] = u.attroriginbyid(aid)
+          _upper[-p] = u.attrupperbyid(aid)
           if x < 0 then _rootplace[-p] = _rootplace[-x]
           x = p
         end
@@ -1989,6 +1996,12 @@ builder: class
         call publishplace(dest)
       end
       if t \== dtype(dest) then do; call fail('TYPE: incompatible array declaration',at); return; end
+      if _attrid[-dest] > 0 then do
+        if (u.attroriginbyid(_attrid[-dest]) <> 1 | u.attrupperbyid(_attrid[-dest]) > 0) & (low <> u.attroriginbyid(_attrid[-dest]) | high <> u.attrupperbyid(_attrid[-dest])) then do
+          call fail('TYPE: incompatible array bounds for attribute ' || name,at); return
+        end
+        call ir.raw('null',operand(dest))
+      end
       _origin[-dest] = low; _upper[-dest] = high
       if high > 0 then call ir.raw('minattrs',operand(dest) || ',' || high)
       return
@@ -2922,6 +2935,8 @@ builder: class
         if field > 0 then fkey = field as .string
         p = place(u.attrtypebyid(aid),0,baseop,fkey)
         _attrid[-p] = aid
+        _origin[-p] = u.attroriginbyid(aid)
+        _upper[-p] = u.attrupperbyid(aid)
         if dest < 0 then _rootplace[-p] = _rootplace[-dest]
         dest = p
         iterate
@@ -3282,7 +3297,7 @@ builder: class
 
   routine: method = .void
     u = dereference _unit; ir = dereference _draft
-    last = .int; defval = .int
+    last = .int; defval = .int; fi = .int; faid = .int; fslot = .int
     _locals = .stem(); _taken = .stem(); _closed = .stem(); _formal = .stem(); _named = .stem()
     _assignlhs = ''; _assignlhstok = 0; _numvars = 0
     _receiver = 0; _role = u.role(_proc); _owner = u.owner(_proc)
@@ -3311,6 +3326,15 @@ builder: class
       call ir.raw('null',operand(_receiver))
       if u.attrs(_owner) > 0 then call ir.raw('setattrs',operand(_receiver) || ',' || u.attrs(_owner))
       call ir.raw('objtype',operand(_receiver) || ',"' || u.classid(_owner) || '"')
+      do fi = 1 to u.attrs(_owner)
+        faid = u.attridbyslot(_owner,fi)
+        if faid > 0 then if u.attrviewbyid(faid) = 0 & u.attrupperbyid(faid) > 0 then do
+          fslot = temp(u.attrtypebyid(faid))
+          call ir.raw('attrlink','%s' || fslot || ',' || operand(_receiver) || ',' || fi)
+          call ir.raw('minattrs','%s' || fslot || ',' || u.attrupperbyid(faid))
+          call ir.raw('unlink','%s' || fslot)
+        end
+      end
     end
     do i = 1 to u.argc(_proc)
       t = u.ptype(_proc,i)

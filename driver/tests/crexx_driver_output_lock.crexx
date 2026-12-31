@@ -214,6 +214,7 @@ main: procedure = .int expose work crexx rxvme nl scope target
   nl = '0a'x
   pool = .taskpool.local(8, 16)
   scope = .taskscope.collectall(pool, -1)
+  target = .tasktarget
   target = task .process_worker()
   result = 1
   do

@@ -880,6 +880,122 @@ main: procedure = .int expose checks failures
   rxas_sh_val = (readbinary(workdir || '/meta_shadow_user_val.rxas')) as .string
   call record_check((rc_sh_val = 0 & out == ('USER_VAL:loc_x:USER_SYM:loc_x' || nl) & pos('main.loc_x',rxas_sh_val) = 0), 'value_symbol_user_shadow_no_hijack', out || diag || rxas_sh_val)
 
+  /* Bounded 1-D stored Level B class attributes (14f43c51):
+   * - factory minattrs pre-sizing (reading index 0 and upper bound before writes)
+   * - [0 to 5], .boolean[0 to 5], [4], [-2 to 1], [0 to *]
+   * - self.attr[idx] postfix, matching re-init, whole-array assignment minattrs
+   * - runtime ichkrng OUT_OF_RANGE enforcement in both opt and -n modes
+   * - separate-compilation RXBIN class attribute bound import
+   * - negative rejections for invalid bounds, multi-D, register mapping, CLEAR, and mismatched re-declarations. */
+  bfield_src = ,
+    'options levelb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  b = .BoundedHolder()' || nl || ,
+    '  say b.exercise()' || nl || ,
+    '  return 0' || nl || ,
+    'BoundedHolder: class' || nl || ,
+    '  z = .int[0 to 5]' || nl || ,
+    '  flags = .boolean[0 to 5]' || nl || ,
+    '  one = .int[4]' || nl || ,
+    '  neg = .int[-2 to 1]' || nl || ,
+    '  grow = .int[0 to *]' || nl || ,
+    '  *: factory' || nl || ,
+    '    return' || nl || ,
+    '  exercise: method = .string' || nl || ,
+    '    init_ok = (z[0] = 0 & z[5] = 0 & \flags[0] & \flags[5] & one[1] = 0 & one[4] = 0 & neg[-2] = 0 & neg[1] = 0)' || nl || ,
+    '    z[0] = 11; self.z[5] = 31; flags[0] = 1; flags[5] = 1' || nl || ,
+    '    one[1] = 7; one[4] = 9; neg[-2] = -5; neg[1] = 8' || nl || ,
+    '    grow[0] = 19; grow[6] = 23' || nl || ,
+    '    sum1 = z[0] + z[5] + one[1] + one[4] + neg[-2] + neg[1] + grow[0] + grow[6]' || nl || ,
+    '    fok = (flags[0] & \flags[3] & flags[5] & one[0] = 4)' || nl || ,
+    '    short = .int[]; short[1] = 99' || nl || ,
+    '    z = short' || nl || ,
+    '    after_assign = z[0] || ":" || z[5]' || nl || ,
+    '    z = .int[0 to 5]' || nl || ,
+    '    after_reinit = z[0] || ":" || z[5]' || nl || ,
+    '    oor = 0; i_lo = -1; i_hi = 6; i_z = 0; i_5 = 5; i_nlo = -3; i_nhi = 2' || nl || ,
+    '    do; x = z[i_lo]; on signal out_of_range; oor = oor + 1; end' || nl || ,
+    '    do; z[i_hi] = 1; on signal out_of_range; oor = oor + 1; end' || nl || ,
+    '    do; one[i_z] = 1; on signal out_of_range; oor = oor + 1; end' || nl || ,
+    '    do; x = one[i_5]; on signal out_of_range; oor = oor + 1; end' || nl || ,
+    '    do; x = neg[i_nlo]; on signal out_of_range; oor = oor + 1; end' || nl || ,
+    '    do; neg[i_nhi] = 1; on signal out_of_range; oor = oor + 1; end' || nl || ,
+    '    return init_ok || "|" || sum1 || "|" || fok || "|" || after_assign || "|" || after_reinit || "|" || oor' || nl
+  bfield_exp = '1|103|1|99:0|0:0|6' || nl
+  rc_bf_opt = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'bfield_opt',bfield_src,reference empty,out,diag)
+  rxas_bf_opt = (readbinary(workdir || '/bfield_opt.rxas')) as .string
+  call record_check((rc_bf_opt = 0 & out == bfield_exp & pos('minattrs ',rxas_bf_opt) > 0 & pos('ichkrng ',rxas_bf_opt) > 0 & pos('".int[0 to 5]" .attr',rxas_bf_opt) > 0), 'bounded_class_fields_opt_and_rxas', out || diag)
+  rc_bf_noopt = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'bfield_noopt',bfield_src,reference noopt_flags,out,diag)
+  call record_check((rc_bf_noopt = 0 & out == bfield_exp), 'bounded_class_fields_noopt', out || diag)
+
+  /* Separate-module RXBIN import of a Level B class with bounded field. */
+  bpkg_dir = workdir || '/bndpkg'
+  ignored = ensure_dir(bpkg_dir)
+  bpkg_lib = ,
+    'options levelb' || nl || ,
+    'namespace bndpkg expose BndVec' || nl || ,
+    'BndVec: class' || nl || ,
+    '  items = .int[0 to 3]' || nl || ,
+    '  *: factory' || nl || ,
+    '    items[0] = 19; items[3] = 23' || nl || ,
+    '    return' || nl || ,
+    '  at: method = .int' || nl || ,
+    '    arg idx = .int' || nl || ,
+    '    return items[idx]' || nl
+  ignored = write_text(bpkg_dir || '/bndpkg.crexx', bpkg_lib)
+  bpkg_c = .string[]; bpkg_c[1] = rxcb; bpkg_c[2] = '-x'; bpkg_c[3] = '--no-exe-import'
+  bpkg_c[4] = '-i'; bpkg_c[5] = bindir; bpkg_c[6] = '-o'; bpkg_c[7] = bpkg_dir || '/bndpkg'; bpkg_c[8] = bpkg_dir || '/bndpkg.crexx'
+  rc_bp = run_cmd(reference bpkg_c, out, diag)
+  bpkg_a = .string[]; bpkg_a[1] = rxas; bpkg_a[2] = '-o'; bpkg_a[3] = bpkg_dir || '/bndpkg'; bpkg_a[4] = bpkg_dir || '/bndpkg.rxas'
+  if rc_bp = 0 then rc_bp = run_cmd(reference bpkg_a, out, diag)
+  bpkg_use = 'options levelb' || nl || 'import bndpkg' || nl || 'v = .BndVec()' || nl || 'say v.at(0) + v.at(3)' || nl
+  bpkg_extra = .string[]; bpkg_extra[1] = '-i'; bpkg_extra[2] = bpkg_dir
+  bpkg_libs = .string[]; bpkg_libs[1] = bpkg_dir || '/bndpkg.rxbin'
+  rc_bpu = -1
+  if rc_bp = 0 then rc_bpu = bg_test_harness..compile_link_run_ext(rxcb,rxas,rxlink,vm,bindir,bpkg_dir,'bpkg_use','.crexx',bpkg_use,reference bpkg_extra,reference bpkg_libs,reference empty,out,diag)
+  call record_check((rc_bp = 0 & rc_bpu = 0 & out == ('42' || nl)), 'bounded_class_field_separate_rxbin_import', out || diag)
+
+  call expect_reject rxcb, bindir, workdir, 'bfield_inv_range', ,
+    'options levelb' || nl || 'C: class' || nl || '  a = .int[5 to 2]' || nl || 'main: procedure = .int; return 0' || nl, 'invalid array bounds'
+  call expect_reject rxcb, bindir, workdir, 'bfield_zero_ext', ,
+    'options levelb' || nl || 'C: class' || nl || '  a = .int[0]' || nl || 'main: procedure = .int; return 0' || nl, 'positive array extent'
+  call expect_reject rxcb, bindir, workdir, 'bfield_neg_ext', ,
+    'options levelb' || nl || 'C: class' || nl || '  a = .int[-3]' || nl || 'main: procedure = .int; return 0' || nl, 'positive array extent'
+  call expect_reject rxcb, bindir, workdir, 'bfield_multid', ,
+    'options levelb' || nl || 'C: class' || nl || '  a = .int[0 to 5, 1 to 2]' || nl || 'main: procedure = .int; return 0' || nl, 'multi-dimensional arrays are outside level b'
+  call expect_reject rxcb, bindir, workdir, 'bfield_reg_map', ,
+    'options levelb' || nl || 'C: class' || nl || '  a = .int[0 to 5] with register.1' || nl || 'main: procedure = .int; return 0' || nl, 'bounded array attribute cannot use explicit register mapping'
+  call expect_reject rxcb, bindir, workdir, 'bfield_clear_direct', ,
+    'options levelb' || nl || 'C: class' || nl || '  a = .int[0 to 5]' || nl || '  m: method = .void; clear a; return' || nl || 'main: procedure = .int; return 0' || nl, '#array_dims_mismatch'
+  call expect_reject rxcb, bindir, workdir, 'bfield_clear_self', ,
+    'options levelb' || nl || 'C: class' || nl || '  a = .int[0 to 5]' || nl || '  m: method = .void; clear self.a; return' || nl || 'main: procedure = .int; return 0' || nl, '#array_dims_mismatch'
+  call expect_reject rxcb, bindir, workdir, 'bfield_mismatch_redecl', ,
+    'options levelb' || nl || 'C: class' || nl || '  a = .int[0 to 5]' || nl || '  m: method = .void; a = .int[1 to 3]; return' || nl || 'main: procedure = .int; return 0' || nl, 'incompatible array bounds'
+
+  /* Compound stem key concatenation (7eaf0e14):
+   * Dynamic and literal tail segments concatenate directly with '.' (concat,
+   * never blank-inserting sconcat), while general blank concatenation stays intact. */
+  stem_key_src = ,
+    'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  s = .stem()' || nl || ,
+    '  k = "Key Bee"' || nl || ,
+    '  i = 14' || nl || ,
+    '  s.k.i = "69"' || nl || ,
+    '  t = .stem()' || nl || ,
+    '  t.Head.k.i.Tail = "mix1"' || nl || ,
+    '  t.14.k = "mix2"' || nl || ,
+    '  t.k.i. = "mix3"' || nl || ,
+    '  say s.key(1) || "|" || s.k.14 || "|" || s.k.i' || nl || ,
+    '  say t["Head.Key Bee.14.Tail"] || "|" || t["14.Key Bee"] || "|" || t["Key Bee.14."] || "|" || (k i)' || nl || ,
+    '  return 0' || nl
+  stem_key_exp = 'Key Bee.14|69|69' || nl || 'mix1|mix2|mix3|Key Bee 14' || nl
+  rc_sk_opt = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'stem_key_opt',stem_key_src,reference empty,out,diag)
+  call record_check((rc_sk_opt = 0 & out == stem_key_exp), 'stem_compound_key_concat_opt', out || diag)
+  rc_sk_noopt = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'stem_key_noopt',stem_key_src,reference noopt_flags,out,diag)
+  call record_check((rc_sk_noopt = 0 & out == stem_key_exp), 'stem_compound_key_concat_noopt', out || diag)
+
   if failures > 0 then do
     say 'LEVELB_PROMOTED|FAIL|checks=' || checks || '|failures=' || failures
     return 1

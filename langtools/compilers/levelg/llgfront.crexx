@@ -1689,6 +1689,7 @@ unit: class
           iname = lower(imports.name(i))
           ins = left(iname,pos('.',iname)-1)
           idirect = (_index.get('import:' || ins) > 0 | ins == _ns)
+          if imports.ismirror(i) then idirect = 0
           call registerclass(classref(iname),tag = 13,0,idirect)
         end
       end
@@ -2012,7 +2013,8 @@ unit: class
     return
 
   newproc: method = .int
-    arg name = .string, role = .string, owner = .string, type = .string, abstract = .int, at = .int, wire = '', declared = '', istask = 0
+    arg name = .string, role = .string, owner = .string, type = .string, abstract = .int, at = .int, wire = '', declared = '', istask = 0, mirror = 0
+    mkey = .string
     key = 'p:' || owner || ':' || name
     if role == 'match' then key = 'match:' || owner || ':' || name
     prior = _index.get(key)
@@ -2043,8 +2045,19 @@ unit: class
       _identity[p] = wire; _symbol[p] = '§' || wire
     end
     else if _index.get('public:' || public) > 0 & role \== 'initialiser' then _export[p] = _identity[p]
-    if prior = 0 then call _index.put(key,p)
-    else if prior > 0 then if _external[prior] then call _index.put(key,-1)
+    mkey = 'mirror_p:' || key
+    if prior = 0 then do
+      call _index.put(key,p)
+      if external & mirror then call _index.put(mkey,1)
+    end
+    else if prior > 0 then if _external[prior] then do
+      if \mirror & _index.get(mkey) > 0 then do
+        call _index.put(key,p)
+        call _index.put(mkey,0)
+      end
+      else if mirror & _index.get(mkey) = 0 then nop
+      else call _index.put(key,-1)
+    end
     if _index.get('sym:' || lower(_symbol[p])) = 0 then call _index.put('sym:' || lower(_symbol[p]),p)
     if _index.get('sym:' || lower(_identity[p])) = 0 then call _index.put('sym:' || lower(_identity[p]),p)
     if owner == '' then call _index.put('p::' || changestr('.',lower(_identity[p]),'..'),p)
@@ -2350,6 +2363,7 @@ unit: class
     i = .int; t = .string; declared = .string; globalkeys = 0; dot = .int; from_source = .int
     tag = .int; sep = .int; at = .int; direct = .int; leaf = .string; local = .int; req = .int
     token = .int; gdecl = .string; gt = .string; j = .int; prior_g = .int; link = .string
+    is_mir = .int; gmkey = .string
     do i = 1 to table.count()
       tag = table.kind(i)
       wire = table.name(i); name = lower(wire); sep = pos('.',name)
@@ -2392,7 +2406,7 @@ unit: class
           declared = table.third(i)
           t = actualtype(declared,ns)
           if from_source then declared = wiretype_of(t)
-          p = newproc(name,role,owner,t,0,0,wire,declared)
+          p = newproc(name,role,owner,t,0,0,wire,declared,0,table.ismirror(i))
           req = table.slot(i)
           if from_source then req = 0
           _native[p] = table.fourth(i); _required[p] = req
@@ -2417,14 +2431,21 @@ unit: class
           call registerglobal(ns || '..' || name,gt,wire,gdecl)
           j = _index.get('g:' || ns || '..' || name)
           call _index.put('public:' || ns || '..' || name,1)
+          is_mir = table.ismirror(i); gmkey = 'mirror_g:' || name
           prior_g = _index.get('g:' || name)
           if prior_g = 0 then do
             call _index.put('g:' || name,j)
             call _index.put('public:' || name,1)
+            if is_mir then call _index.put(gmkey,1)
           end
           else if prior_g > 0 then do
             if _globalwire[prior_g] \== '' & _gname[prior_g] \== wire then do
-              call _index.put('g:' || name,-1)
+              if \is_mir & _index.get(gmkey) > 0 then do
+                call _index.put('g:' || name,j)
+                call _index.put(gmkey,0)
+              end
+              else if is_mir & _index.get(gmkey) = 0 then nop
+              else call _index.put('g:' || name,-1)
             end
           end
         end

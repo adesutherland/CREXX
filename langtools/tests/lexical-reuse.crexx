@@ -2,6 +2,7 @@
 options levelb
 import rxfnsb
 import llgenerate
+import llir
 import lllimits
 
 main: procedure = .int expose checks failures base capsule

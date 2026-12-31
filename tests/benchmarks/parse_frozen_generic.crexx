@@ -8,6 +8,7 @@
  * the functional smoke and combined end-to-end lane.
  */
 options levelb comments_dash
+import rxfnsb
 arg argv = .string[]
 
 repetitions = 1

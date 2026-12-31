@@ -198,7 +198,18 @@ also avoids an accidental runtime metadata-scan cost in type/ADDRESS paths.
 Published timing must state whether metadata was retained or stripped and must
 not mix samples from the two modes.
 
-### RexxCPS 2.2 timed-kernel equivalence audit
+### RexxCPS workload and historical comparisons
+
+Both Level B programs print `REXXCPS-WORKLOAD levelb trace-library fixed-delimiter-b`.
+Report this marker with the result. Start a new timing series for this
+workload. Earlier builds used the TRACE instruction and looked up a variable
+delimiter on each parse. The Level B programs now call the trace library
+directly and use a literal delimiter. The opaque variant still chooses its
+inputs at runtime. Both variants use the same delimiter.
+
+The separate frozen PARSE workload keeps its static kernel in Level B.
+The Level G [compiled pattern test](../../compiler/exits/parse/test_parse_compiled_patterns.crexx)
+checks the additional `TRIM` and `INTO` forms.
 
 The execution counts below are for one outer iteration labelled “1,000
 clauses” by RexxCPS. Counts come from the unchanged loop/select paths, not from
@@ -212,7 +223,8 @@ value effect are the same; it does not claim identical VM instructions.
 | Implicit conversions in comparisons and arithmetic | Decimal `j` under digits 9 plus local `as .decimal` / `as .string` conversions in the same clauses | 28 inner-loop bodies; 27 stem multiplications | Clause counts and value effects preserved; the explicit conversions retain the Classic string/decimal exercise. |
 | `avar.=1.0''loop` | `avar. = "1.0" \|\| lvar` | 14 | Preserved, including the Classic operation that replaces existing tail values and establishes the new default. `.stem` implements this reset in constant time using generations. |
 | `when flag` | `when flag <> "0"` | 28 predicate checks / 27 true paths | Preserved truth test; Level B requires a Boolean expression. |
-| `trace value trace()` | `trace value _trace_current_mode()` | 14 | Preserved query/set clause; uses the Level B trace-state surface. |
+| `trace value trace()` | `call _trace_set(_trace_current_mode())` | 14 | Queries and sets the mode through the Level B library. |
+| `parse var text ... (p0) ...` | `parse var text ... 'b' ...` | 56 | The literal matches the value assigned to `p0`. The assignment remains in the clause count. |
 | `address value address()` | `address value addressenv().environment_name()` | 14 | Preserved query/set clause; uses the Level B ADDRESS environment object. |
 | Two-argument call plus `parse upper arg a1 a2 a3 ., a4` | Four typed call arguments plus one typed `arg` clause | 14 calls / 14 argument clauses | Clause count and resulting argument values preserved. Argument splitting and uppercasing are expressed at the typed call boundary, so internal work is not instruction-identical. |
 | Four assignments to `rc` | Four assignments to `text` | 56 | Preserved; Level B reserves typed `RC` for host-command status. |

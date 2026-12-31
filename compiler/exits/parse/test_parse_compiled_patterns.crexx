@@ -85,6 +85,13 @@ delimiter = "/"
 parse into parsed var source left (delimiter) middle ";" tail
 failures = failures + check("dynamic into", parsed[0] = 3 & parsed[1] = "left" & parsed[2] = "right" & parsed[3] = "tail")
 
+/* TRIM and INTO belong to Level G. Keep the static PARSE workload in B. */
+parse trim value " left , right " with left ',' right
+failures = failures + check("trim literal fields", left == "left" & right == "right")
+parse into parsed value "red green blue" with x1 x2 x3
+failures = failures + check("into value targets", parsed[0] = 3 & x1 == "red" & x2 == "green" & x3 == "blue")
+failures = failures + check("into value array", parsed[1] == x1 & parsed[2] == x2 & parsed[3] == x3)
+
 source = "left,right"
 parse log var source left "," right
 failures = failures + check("compiled log", left = "left" & right = "right")

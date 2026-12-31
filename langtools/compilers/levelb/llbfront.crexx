@@ -95,6 +95,8 @@ unit: class
   _atrans = .string[]
   _amask = .int[]
   _awrite = .int[]
+  _aorigin = .int[]
+  _aupper = .int[]
   _provider = .string[]
   _contract = .string[]
   _decl = .int[]
@@ -710,6 +712,26 @@ unit: class
     arg aid = .int
     if aid < 1 | aid > _awrite[0] then return 0
     return _awrite[aid]
+  attroriginbyid: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _aorigin[0] then return 1
+    return _aorigin[aid]
+  attrupperbyid: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _aupper[0] then return 0
+    return _aupper[aid]
+  attridbyslot: method = .int
+    arg owner = .string, slot = .int
+    return _index.get('slot:' || actualtype(owner) || ':' || slot)
+  attrwire_of: method = .string
+    arg t = .string, low = 1, high = 0
+    wbase = .string
+    if right(t,2) \== '[]' then return wiretype_of(t)
+    wbase = wiretype_of(left(t,length(t)-2))
+    if low = 1 & high = 0 then return wbase || '[*]'
+    if low = 1 then return wbase || '[' || high || ']'
+    if high = 0 then return wbase || '[' || low || ' to *]'
+    return wbase || '[' || low || ' to ' || (low + high - 1) || ']'
   slot: method = .int
     arg owner = .string, name = .string
     key = _index.get('a:' || actualtype(owner) || ':' || name)
@@ -767,7 +789,7 @@ unit: class
     return
 
   registerfield: method = .void
-    arg owner = .string, name = .string, type = .string, slot = .int, at = .int, view = 0, vtrans = '', mask = 0, writable = 1
+    arg owner = .string, name = .string, type = .string, slot = .int, at = .int, view = 0, vtrans = '', mask = 0, writable = 1, low = 1, high = 0
     r0key = .string
     id = _index.get('type:' || owner)
     if id <= 0 then do; call fail(at,'BIND: missing attribute owner ' || owner); return; end
@@ -787,6 +809,7 @@ unit: class
     end
     j = _attributes[0]+1; _attributes[j] = name; _aslot[j] = slot; _atypes[j] = type
     _aview[j] = view; _atrans[j] = vtrans; _amask[j] = mask; _awrite[j] = writable
+    _aorigin[j] = low; _aupper[j] = high
     call _index.put(key,j)
     if slot > 0 then do
       call _index.put('slot:' || owner || ':' || slot,j)
@@ -1041,6 +1064,7 @@ unit: class
     if \_headeronly & own > 0 then do
       call _index.put('import:' || _ns,own)
       call imports.want(_ns,0)
+      call imports.marksplit(_ns)
     end
     if \_headeronly & need_rxfnsb & _ns \== 'rxfnsb' & (roots \== '' | _sourceroots \== '') & _index.get('import:rxfnsb') = 0 then do
       call _index.put('import:rxfnsb',1)
@@ -1089,6 +1113,7 @@ unit: class
           iname = lower(imports.name(i))
           ins = left(iname,pos('.',iname)-1)
           idirect = (_index.get('import:' || ins) > 0 | ins == _ns)
+          if imports.ismirror(i) then idirect = 0
           call registerclass(classref(iname),tag = 13,0,idirect)
         end
       end
@@ -1145,6 +1170,121 @@ unit: class
     if first+3 = last & text(first) == '[' & text(first+1) == '*' & text(first+2) == ']' then return ref || t || '[]'
     if first <> last then return ''
     return ref || t
+
+  parsefieldbound: method = .int
+    arg expose cur = .int, limit = .int, expose ok = .int
+    sign = 1; digits = .string
+    ok = 0
+    if cur < limit & (text(cur) == '-' | text(cur) == '+') then do
+      if text(cur) == '-' then sign = -1
+      cur = cur+1
+    end
+    if cur >= limit | kind(cur) \== 'number' then return 0
+    digits = text(cur)
+    if digits == '' | verify(digits,'0123456789') > 0 | length(digits) > 18 then return 0
+    cur = cur+1; ok = 1
+    return sign * (digits as .int)
+
+  readfieldtype: method = .string
+    arg first = .int, last = .int, expose low = .int, expose high = .int, expose failat = .int, expose failmsg = .string
+    plain = .string; ref = .string; base = .string
+    cur = .int; m = .int; bcur = .int; blast = .int
+    bok = .int; bok2 = .int; n1 = .int; n2 = .int
+    low = 1; high = 0; failat = 0; failmsg = ''
+    plain = readtype(first,last)
+    if plain \== '' then return plain
+    cur = first; ref = ''
+    if text(cur) == 'reference' then do; ref = 'reference '; cur = cur+1; end
+    if cur >= last | kind(cur) \== 'type' then return ''
+    base = actualtype(_text[cur]); cur = cur+1
+    if cur >= last | text(cur) \== '[' | _paired[cur] <> last-1 then return ''
+    do m = cur+1 to last-2
+      if text(m) == ',' then do
+        failat = m; failmsg = 'PROFILE: multi-dimensional arrays are outside Level B'
+        return ''
+      end
+    end
+    if ref \== '' then do
+      failat = first; failmsg = 'TYPE: reference attribute cannot declare fixed array bounds'
+      return ''
+    end
+    bcur = cur+1; blast = last-1
+    n1 = parsefieldbound(bcur,blast,bok)
+    if \bok then do
+      failat = cur+1; failmsg = 'TYPE: expected integral array bound'
+      return ''
+    end
+    if bcur = blast then do
+      if n1 < 1 then do
+        failat = cur+1; failmsg = 'TYPE: expected a positive array extent'
+        return ''
+      end
+      low = 1; high = n1
+      return base || '[]'
+    end
+    if bcur < blast & text(bcur) == 'to' then do
+      bcur = bcur+1; low = n1
+      if bcur+1 = blast & text(bcur) == '*' then do
+        high = 0
+        return base || '[]'
+      end
+      n2 = parsefieldbound(bcur,blast,bok2)
+      if \bok2 | bcur <> blast then do
+        failat = <min>(bcur,blast); failmsg = 'TYPE: expected integral array bound'
+        return ''
+      end
+      if n2 < low then do
+        failat = cur+1; failmsg = 'TYPE: invalid array bounds'
+        return ''
+      end
+      if n2 - low >= 2147483647 then do
+        failat = cur+1; failmsg = 'TYPE: array extent exceeds maximum size'
+        return ''
+      end
+      high = n2 - low + 1
+      return base || '[]'
+    end
+    failat = bcur; failmsg = 'TYPE: invalid array bounds'
+    return ''
+
+  parsewireint: method = .int
+    arg raw = .string, expose ok = .int
+    s = strip(raw); sign = 1
+    ok = 0
+    if left(s,1) == '-' then do; sign = -1; s = substr(s,2); end
+    else if left(s,1) == '+' then s = substr(s,2)
+    if s == '' | verify(s,'0123456789') > 0 | length(s) > 18 then return 0
+    ok = 1
+    return sign * (s as .int)
+
+  parsewirefield: method = .string
+    arg raw = .string, provider = .string, expose low = .int, expose high = .int
+    s = strip(lower(raw)); bpos = .int; inside = .string; baset = .string
+    topos = .int; ls = .string; hs = .string; ok1 = .int; ok2 = .int; hv = .int; cnt = .int
+    low = 1; high = 0
+    bpos = pos('[',s)
+    if bpos = 0 | right(s,1) \== ']' then return actualtype(s,provider)
+    if pos(',',substr(s,bpos+1)) > 0 then return actualtype(s,provider)
+    inside = strip(substr(s,bpos+1,length(s)-bpos-1))
+    baset = actualtype(strip(left(s,bpos-1)),provider) || '[]'
+    if inside == '' | inside == '*' then return baset
+    topos = pos(' to ',inside)
+    if topos > 0 then do
+      ls = strip(left(inside,topos-1)); hs = strip(substr(inside,topos+4))
+      low = parsewireint(ls,ok1)
+      if \ok1 then do; low = 1; return actualtype(s,provider); end
+      if hs == '*' then high = 0
+      else do
+        hv = parsewireint(hs,ok2)
+        if \ok2 | hv < low then do; low = 1; return actualtype(s,provider); end
+        high = hv - low + 1
+      end
+      return baset
+    end
+    cnt = parsewireint(inside,ok1)
+    if \ok1 | cnt < 1 then return actualtype(s,provider)
+    high = cnt
+    return baset
 
   is_explicit_type_rhs: method = .int
     arg first = .int, last = .int
@@ -1226,6 +1366,7 @@ unit: class
 
   class_header: method = .void
     arg c = .int
+    f_low = .int; f_high = .int; f_at = .int; f_msg = .string
     owner = _scope[c]; first = _clause[c]; last = _end[first]
     lhs = quoted(classid(owner))
     call line('.meta ' || lhs || '="b" ".unknown" .' || _node[c])
@@ -1249,11 +1390,15 @@ unit: class
         if _text[j] == 'with' then leave
         j = j+1
       end
-      type = readtype(first+2,j)
+      type = readfieldtype(first+2,j,f_low,f_high,f_at,f_msg)
+      if f_msg \== '' then do; call fail(f_at,f_msg); return; end
       if type == '' | type == '.void' | \known(type) then do
         if type \== '' & ambiguous_type(type) then call fail(first,'BIND: ambiguous type ' || type)
         else call fail(first,'TYPE: stored Level B attribute requires an explicit type for ' || name)
         return
+      end
+      if j < last & (f_low <> 1 | f_high > 0) then do
+        call fail(j,'TYPE: bounded array attribute cannot use explicit register mapping'); return
       end
       slot = attrs(owner)+1; view = 0; vtrans = ''; mask = 0; writable = 1
       if j < last then do
@@ -1295,16 +1440,17 @@ unit: class
           end
         end
       end
-      call registerfield(owner,name,type,slot,first,view,vtrans,mask,writable)
+      call registerfield(owner,name,type,slot,first,view,vtrans,mask,writable,f_low,f_high)
       if _error \== '' then return
-      if slot > 0 then call line('.meta ' || quoted(classid(owner) || '.' || name) || '="b" ' || quoted(wiretype_of(type)) || ' .attr ' || slot)
+      if slot > 0 then call line('.meta ' || quoted(classid(owner) || '.' || name) || '="b" ' || quoted(attrwire_of(type,f_low,f_high)) || ' .attr ' || slot)
     end
     return
 
   /* Factory entry identities follow the same qualified naming convention
    * as linked class metadata. A method's receiver is not an explicit arg. */
   newproc: method = .int
-    arg name = .string, role = .string, owner = .string, type = .string, abstract = .int, at = .int, wire = '', declared = ''
+    arg name = .string, role = .string, owner = .string, type = .string, abstract = .int, at = .int, wire = '', declared = '', mirror = 0
+    mkey = .string
     key = 'p:' || owner || ':' || name
     if role == 'match' then key = 'match:' || owner || ':' || name
     prior = _index.get(key)
@@ -1335,8 +1481,19 @@ unit: class
       _identity[p] = wire; _symbol[p] = '§' || wire
     end
     else if _index.get('public:' || public) > 0 & role \== 'initialiser' then _export[p] = _identity[p]
-    if prior = 0 then call _index.put(key,p)
-    else if prior > 0 then if _external[prior] then call _index.put(key,-1)
+    mkey = 'mirror_p:' || key
+    if prior = 0 then do
+      call _index.put(key,p)
+      if external & mirror then call _index.put(mkey,1)
+    end
+    else if prior > 0 then if _external[prior] then do
+      if \mirror & _index.get(mkey) > 0 then do
+        call _index.put(key,p)
+        call _index.put(mkey,0)
+      end
+      else if mirror & _index.get(mkey) = 0 then nop
+      else call _index.put(key,-1)
+    end
     if owner == '' then call _index.put('p::' || changestr('.',lower(_identity[p]),'..'),p)
     if isinterface(owner) then do
       key = 'members:' || owner
@@ -1588,6 +1745,7 @@ unit: class
     arg expose table = .llsymbols..imports
     name = .string; wire = .string; owner = .string; role = .string; p = .int; ns = .string
     i = .int; t = .string; declared = .string; from_source = .int; dot = .int; globalkeys = 0; prior_g = .int
+    w_low = .int; w_high = .int; ftype = .string; is_mir = .int; gmkey = .string
     do i = 1 to table.count()
       tag = table.kind(i)
       wire = table.name(i); name = lower(wire); sep = pos('.',name)
@@ -1632,7 +1790,7 @@ unit: class
           declared = table.third(i)
           t = actualtype(declared,ns)
           if from_source then declared = wiretype_of(t)
-          p = newproc(name,role,owner,t,0,0,wire,declared)
+          p = newproc(name,role,owner,t,0,0,wire,declared,table.ismirror(i))
           req = table.slot(i)
           if from_source then req = 0
           _native[p] = table.fourth(i); _required[p] = req
@@ -1657,21 +1815,29 @@ unit: class
           call registerglobal(ns || '..' || name,gt,wire,gdecl)
           j = _index.get('g:' || ns || '..' || name)
           call _index.put('public:' || ns || '..' || name,1)
+          is_mir = table.ismirror(i); gmkey = 'mirror_g:' || name
           prior_g = _index.get('g:' || name)
           if prior_g = 0 then do
             call _index.put('g:' || name,j)
             call _index.put('public:' || name,1)
+            if is_mir then call _index.put(gmkey,1)
           end
           else if prior_g > 0 then do
             if _globalwire[prior_g] \== '' & _gname[prior_g] \== wire then do
-              call _index.put('g:' || name,-1)
+              if \is_mir & _index.get(gmkey) > 0 then do
+                call _index.put('g:' || name,j)
+                call _index.put(gmkey,0)
+              end
+              else if is_mir & _index.get(gmkey) = 0 then nop
+              else call _index.put('g:' || name,-1)
             end
           end
         end
         when 12 then do
           dot = lastpos('.',name); owner = classref(left(name,dot-1))
           if \known(owner) then iterate
-          call registerfield(owner,substr(name,dot+1),actualtype(table.third(i),ns),table.slot(i),0)
+          ftype = parsewirefield(table.third(i),ns,w_low,w_high)
+          call registerfield(owner,substr(name,dot+1),ftype,table.slot(i),0,0,'',0,1,w_low,w_high)
         end
         when 14 then do
           link = lower(table.second(i))
@@ -2036,7 +2202,7 @@ unit: class
       do s = 1 to _maxslot[i]
         akey = _index.get('slot:' || owner || ':' || s)
         if akey > 0 then do
-          call imp.addrow(12,_ns,cid || '.' || _attributes[akey],'b',wiretype_of(_atypes[akey]),'','',_aslot[akey])
+          call imp.addrow(12,_ns,cid || '.' || _attributes[akey],'b',attrwire_of(_atypes[akey],_aorigin[akey],_aupper[akey]),'','',_aslot[akey])
         end
       end
     end

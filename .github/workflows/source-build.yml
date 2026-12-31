@@ -1,0 +1,35 @@
+name: Default source build and compiler checks
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/source-build.yml
+      - CMakeLists.txt
+      - cmake/**
+      - binutils/**
+      - compiler/**
+      - driver/**
+      - langtools/**
+      - lib/**
+      - rexxscript/**
+      - tests/benchmarks/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    name: Default Ninja build on Mac ARM
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Configure from source
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+      - name: Build the default targets and prepare smoke and optimiser checks together
+        run: cmake --build build --parallel 4 --target all qa-prep-smoke qa-prep-optimizer-parity -- -k 0
+      - name: Run the combined selection once
+        run: ctest --test-dir build --parallel 5 --output-on-failure --no-tests=error -L '^(essential|smoke|qa-level-l|optimizer-parity)$'

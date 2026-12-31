@@ -12,6 +12,7 @@ import llcomments
 import llast
 import llir
 import llprepared
+import llproject
 
 main: procedure = .int expose checks failures
   checks = 0; failures = 0

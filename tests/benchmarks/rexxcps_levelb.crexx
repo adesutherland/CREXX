@@ -107,6 +107,7 @@ version_info = version()
 system = word(version_info, 1)
 
 say "----- REXXCPS" rexxcps "-- Measuring cREXX clauses/second -----"
+say "REXXCPS-WORKLOAD levelb trace-library fixed-delimiter-b"
 say " cREXX version is:" version_info
 say "       System is:" system
 say "REXXCPS-PROVENANCE contract=" || contract ,
@@ -148,7 +149,7 @@ do trial = 1 to 2
   /* Now the true timer loop; average timing again. */
   full = 0.0
   do i = .int(1) to averaging
-    trace value tracevar
+    call _trace_set(tracevar)
     call time("R")
     do count
       /* -----  This is first of the 1000 clauses ----- */
@@ -186,18 +187,18 @@ do trial = 1 to 2
           when flag == "0" then flag = "1"
         end
         parse value "Foo Bar" with v1 +5 v2 .
-        trace value _trace_current_mode()
+        call _trace_set(_trace_current_mode())
         address value addressenv().environment_name()
         call cps_subroutine(upper("with"), upper("2"), upper("args"), upper("(This is the second)" || 1 || "" || 1))
-        text = "This is an awfully boring program"; parse var text p1 (p0) p5
-        text = "is an awfully boring program This"; parse var text p2 (p0) p6
-        text = "an awfully boring program This is"; parse var text p3 (p0) p7
-        text = "awfully boring program This is an"; parse var text p4 (p0) p8
+        text = "This is an awfully boring program"; parse var text p1 'b' p5
+        text = "is an awfully boring program This"; parse var text p2 'b' p6
+        text = "an awfully boring program This is"; parse var text p3 'b' p7
+        text = "awfully boring program This is an"; parse var text p4 'b' p8
       end
       /* -----  This is last of the 1000 clauses ----- */
     end
     full = (time("R") as .float) + full
-    trace off
+    call _trace_set_off()
   end
   total = full /* total time */
 

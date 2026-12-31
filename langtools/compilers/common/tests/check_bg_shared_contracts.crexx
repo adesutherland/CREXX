@@ -1814,6 +1814,81 @@ verify_order_independent_imports_and_ambiguity: procedure = .void expose checks 
     rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'rs_b_rev', bindir, 1, f_rs, reference rs_libs, out, diag)
     call record_check((rc1 = 0 & out == ('OK:42:ok:7' || nl)), 'b_real_rexxscript_before_rxfnsb', diag)
 
+    /* Split rxfnsb resolution (14f43c51):
+     * (a) import rxfnsb ALONE with BOTH library.rxbin and rexxscript.rxbin present
+     *     (single root and split roots in both orders, -n and opt) resolves both
+     *     library.rxbin BIFs (substr) and rexxscript.rxbin rxfnsb facade exports
+     *     (evaluate, evaluate_exposed, rexxscript_output, rexxscript_value, .rexxscriptevaluator);
+     * (b) import rxfnsb + import rexxscript in BOTH orders keeps rexxscript.* primary
+     *     for the 3 compatibility aliases while keeping evaluate/evaluate_exposed and rxfnsb..* usable;
+     * (c) omitting import rxfnsb under -x or calling rexxscript_evaluate with only import rxfnsb fails closed. */
+    f_rs_compat = qa_common..join_path(ord_src, 'rs_rxfnsb_only_b.crexx')
+    ignored = qa_common..write_text_file(f_rs_compat, ,
+      'options levelb' || nl || ,
+      'import rxfnsb' || nl || ,
+      'r1 = evaluate("a = 19 + 23; say ''hi''", 0)' || nl || ,
+      'o1 = rexxscript_output()' || nl || ,
+      'v1 = rexxscript_value("a")' || nl || ,
+      'ev = .rexxscriptevaluator()' || nl || ,
+      'r2 = ev.evaluate("b = 9", 0)' || nl || ,
+      'r3 = rxfnsb..evaluate("c = 5", 0)' || nl || ,
+      'say substr(r1[1], 1, 2) || ":" || v1 || ":" || o1[1] || ":" || r2[3] || ":" || r3[3]' || nl)
+    rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'rs_only_rxfnsb_opt', bindir, 1, f_rs_compat, reference rs_libs, out, diag)
+    nargs = .string[]; nargs[1] = '-n'; nargs[2] = '-x'; nargs[3] = '--no-exe-import'
+    nargs[4] = '-i'; nargs[5] = bindir; nargs[6] = '-o'; nargs[7] = qa_common..join_path(ord_src, 'rs_only_rxfnsb_noopt'); nargs[8] = f_rs_compat
+    rc2 = qa_common..run_tool_capture(rxcb, nargs, cout, cerr)
+    call record_check((rc1 = 0 & out == ('OK:42:hi:9:5' || nl) & rc2 = 0), 'b_split_rxfnsb_only_with_library_and_rexxscript_both_modes', diag || ' | ' || cout || cerr)
+
+    dir_split_lib = qa_common..join_path(ord_src, 'split_lib_only')
+    dir_split_rs = qa_common..join_path(ord_src, 'split_rs_only')
+    ignored = qa_common..mkdir_p(dir_split_lib)
+    ignored = qa_common..mkdir_p(dir_split_rs)
+    ignored = writebinary(qa_common..join_path(dir_split_lib, 'library.rxbin'), readbinary(qa_common..join_path(bindir, 'library.rxbin')))
+    ignored = writebinary(qa_common..join_path(dir_split_rs, 'rexxscript.rxbin'), readbinary(qa_common..join_path(bindir, 'rexxscript.rxbin')))
+    rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'rs_multiroot_lr', dir_split_lib || ';' || dir_split_rs, 1, f_rs_compat, reference rs_libs, out, diag)
+    rc2 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'rs_multiroot_rl', dir_split_rs || ';' || dir_split_lib, 1, f_rs_compat, reference rs_libs, d1, d2)
+    call record_check((rc1 = 0 & out == ('OK:42:hi:9:5' || nl) & rc2 = 0 & d1 == ('OK:42:hi:9:5' || nl)), 'b_split_rxfnsb_multiroot_both_root_orders', diag || ' | ' || d2)
+
+    f_rs_both1 = qa_common..join_path(ord_src, 'rs_b_rxfnsb_then_rs.crexx')
+    ignored = qa_common..write_text_file(f_rs_both1, ,
+      'options levelb' || nl || ,
+      'import rxfnsb' || nl || ,
+      'import rexxscript' || nl || ,
+      'r1 = evaluate("a = 40 + 2", 0)' || nl || ,
+      'va1 = rexxscript_value("a")' || nl || ,
+      'va2 = rxfnsb..rexxscript_value("a")' || nl || ,
+      'ev = .rexxscriptevaluator()' || nl || ,
+      'r2 = ev.evaluate("b = 7; say ''yo''", 0)' || nl || ,
+      'eo = ev.output()' || nl || ,
+      'say substr(r1[1], 1, 2) || ":" || va1 || ":" || va2 || ":" || ev.value("b") || ":" || eo[1]' || nl)
+    rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'rs_b_both_fwd', bindir, 1, f_rs_both1, reference rs_libs, out, diag)
+    call record_check((rc1 = 0 & out == ('OK:42:42:7:yo' || nl)), 'b_real_rxfnsb_before_rexxscript_both_active', diag)
+
+    f_rs_neg1 = qa_common..join_path(ord_src, 'rs_neg_no_import.crexx')
+    f_rs_neg2 = qa_common..join_path(ord_src, 'rs_neg_no_rexxscript.crexx')
+    ignored = qa_common..write_text_file(f_rs_neg1, 'options levelb' || nl || 'r = evaluate("a = 1", 0)' || nl || 'say r[1]' || nl)
+    ignored = qa_common..write_text_file(f_rs_neg2, 'options levelb' || nl || 'import rxfnsb' || nl || 'r = rexxscript_evaluate("a = 1", 0)' || nl || 'say r[1]' || nl)
+    pargs[1] = '-dp'; pargs[2] = '-x'; pargs[3] = '--no-exe-import'; pargs[4] = '-i'; pargs[5] = bindir
+    pargs[6] = f_rs_neg1; rc1 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); d1 = lower(cout || cerr)
+    pargs[6] = f_rs_neg2; rc2 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); d2 = lower(cout || cerr)
+    call record_check((rc1 <> 0 & pos('unknown routine', d1) > 0 & rc2 <> 0 & pos('unknown routine', d2) > 0), 'b_split_rxfnsb_explicit_import_isolation_negatives', d1 || ' | ' || d2)
+
+    /* Stem compound key cross-check across Level B and Level G (7eaf0e14). */
+    f_stem_g = qa_common..join_path(ord_src, 'stem_compound_g.crexx')
+    ignored = qa_common..write_text_file(f_stem_g, ,
+      'options levelg' || nl || ,
+      'import rxfnsb' || nl || ,
+      's = .stem()' || nl || ,
+      'k = "Key Bee"' || nl || ,
+      'i = 14' || nl || ,
+      's.k.i = "69"' || nl || ,
+      'say s.key(1) || "|" || s.k.14' || nl)
+    assembler setattrs libs,0
+    rc1 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'stem_compound_g', bindir, 0, f_stem_g, reference libs, out, diag)
+    rargs[1] = '--run'; rargs[2] = '--'; rargs[3] = f_stem_g
+    rc2 = qa_common..run_tool_capture(rxcg, rargs, cout, cerr)
+    call record_check((rc1 = 0 & out == ('Key Bee.14|69' || nl) & rc2 = 0 & cout == ('Key Bee.14|69' || nl)), 'g_aot_and_run_stem_compound_key_concat', diag || ' | ' || cout || cerr)
+
     f_rs = qa_common..join_path(ord_src, 'rs_b_only.crexx')
     ignored = qa_common..write_text_file(f_rs, ,
       'options levelb' || nl || ,

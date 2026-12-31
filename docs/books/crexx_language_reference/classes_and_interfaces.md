@@ -137,7 +137,15 @@ Class attributes are declared in the class block:
 box: class implements .shape
   _label = .string
   _count = .int
+  _slots = .int[0 to 5]
 ```
+
+Stored Level B array attributes may be open one-dimensional arrays (`.T[]` or
+`.T[*]`) or declare one-dimensional bounds (`.T[N]`, `.T[L to H]`, or
+`.T[L to *]`). Attributes with a fixed upper bound are pre-sized to their
+declared element count when a factory constructs an instance, and subscripted
+reads and writes translate the declared lower bound and enforce runtime
+`OUT_OF_RANGE` checks. Multi-dimensional array bounds belong to Level G.
 
 For ordinary classes, let the compiler allocate storage automatically and keep
 external callers on factories and methods.

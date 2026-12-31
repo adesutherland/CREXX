@@ -15,6 +15,43 @@ static int require(int condition, const char *message) {
     return 0;
 }
 
+/* Build the synthetic module with ordinary C functions so this fixture also
+ * runs on MSVC. All constant offsets use the module's eight-byte alignment. */
+static size_t align8(size_t n) {
+    return (n + 7u) & ~(size_t)7u;
+}
+
+static size_t add_string(unsigned char *pool, size_t *used, const char *text) {
+    const size_t offset = *used;
+    const size_t length = strlen(text);
+    string_constant *s = (string_constant *)(pool + offset);
+    s->base.size_in_pool = align8(offsetof(string_constant, string) + length + 1u);
+    s->base.type = STRING_CONST;
+    s->string_len = length;
+    memcpy(s->string, text, length + 1u);
+    *used += s->base.size_in_pool;
+    return offset;
+}
+
+static size_t add_proc(unsigned char *pool, size_t *used, int *head, int *tail,
+                       const char *name, size_t start_pc) {
+    const size_t offset = *used;
+    const size_t length = strlen(name);
+    proc_constant *p = (proc_constant *)(pool + offset);
+    p->base.size_in_pool = align8(offsetof(proc_constant, name) + length + 1u);
+    p->base.type = PROC_CONST;
+    p->locals = 2;
+    p->start = start_pc;
+    p->exposed = -1;
+    p->next = -1;
+    if (*tail < 0) *head = (int)offset;
+    else ((proc_constant *)(pool + *tail))->next = (int)offset;
+    *tail = (int)offset;
+    memcpy(p->name, name, length + 1u);
+    *used += p->base.size_in_pool;
+    return offset;
+}
+
 int main(void) {
     RxGraphBuilder *builder;
     RxGraph *graph;
@@ -846,27 +883,8 @@ int main(void) {
         if (pool) {
             size_t used = 0u;
             int mhead = -1, mtail = -1, phead = -1, ptail = -1;
-            #define ALIGN8(n) (((n) + 7u) & ~(size_t)7u)
-            #define ADD_STR(txt) ({ \
-                size_t len__ = strlen(txt); \
-                size_t sz__ = ALIGN8(offsetof(string_constant, string) + len__ + 1u); \
-                size_t off__ = used; \
-                string_constant *s__ = (string_constant *)(pool + off__); \
-                s__->base.size_in_pool = sz__; s__->base.type = STRING_CONST; \
-                s__->string_len = len__; memcpy(s__->string, (txt), len__ + 1u); \
-                used += sz__; off__; })
-            #define ADD_PROC(nm, start_pc) ({ \
-                size_t len__ = strlen(nm); \
-                size_t sz__ = ALIGN8(offsetof(proc_constant, name) + len__ + 1u); \
-                size_t off__ = used; \
-                proc_constant *p__ = (proc_constant *)(pool + off__); \
-                p__->base.size_in_pool = sz__; p__->base.type = PROC_CONST; \
-                p__->locals = 2; p__->start = (start_pc); p__->exposed = -1; p__->next = -1; \
-                if (ptail < 0) phead = (int)off__; \
-                else ((proc_constant *)(pool + ptail))->next = (int)off__; \
-                ptail = (int)off__; \
-                memcpy(p__->name, (nm), len__ + 1u); \
-                used += sz__; off__; })
+            #define ADD_STR(txt) add_string(pool, &used, (txt))
+            #define ADD_PROC(nm, start_pc) add_proc(pool, &used, &phead, &ptail, (nm), (start_pc))
             #define LINK_META(rec_ptr, off_val, kind_val, sz_val) do { \
                 (rec_ptr)->base.base.size_in_pool = (sz_val); \
                 (rec_ptr)->base.base.type = (kind_val); \
@@ -902,27 +920,27 @@ int main(void) {
 
             #define EMIT_IFACE(sym_off) do { \
                 size_t o__ = used; meta_interface_constant *r__ = (meta_interface_constant *)(pool + o__); \
-                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_INTERFACE, ALIGN8(sizeof(*r__))); \
+                used += align8(sizeof(*r__)); LINK_META(r__, o__, META_INTERFACE, align8(sizeof(*r__))); \
                 r__->symbol = (sym_off); r__->option = s_opt; r__->type = s_unk; } while (0)
             #define EMIT_CLASS(sym_off) do { \
                 size_t o__ = used; meta_class_constant *r__ = (meta_class_constant *)(pool + o__); \
-                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_CLASS, ALIGN8(sizeof(*r__))); \
+                used += align8(sizeof(*r__)); LINK_META(r__, o__, META_CLASS, align8(sizeof(*r__))); \
                 r__->symbol = (sym_off); r__->option = s_opt; r__->type = s_unk; } while (0)
             #define EMIT_EXTENDS(sub_off, par_off) do { \
                 size_t o__ = used; meta_extends_constant *r__ = (meta_extends_constant *)(pool + o__); \
-                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_EXTENDS, ALIGN8(sizeof(*r__))); \
+                used += align8(sizeof(*r__)); LINK_META(r__, o__, META_EXTENDS, align8(sizeof(*r__))); \
                 r__->symbol = (sub_off); r__->parent_symbol = (par_off); } while (0)
             #define EMIT_IMPL(cls_off, if_off) do { \
                 size_t o__ = used; meta_implements_constant *r__ = (meta_implements_constant *)(pool + o__); \
-                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_IMPLEMENTS, ALIGN8(sizeof(*r__))); \
+                used += align8(sizeof(*r__)); LINK_META(r__, o__, META_IMPLEMENTS, align8(sizeof(*r__))); \
                 r__->symbol = (cls_off); r__->interface_symbol = (if_off); } while (0)
             #define EMIT_MEMBER(own_off, k_off, m_off) do { \
                 size_t o__ = used; meta_member_constant *r__ = (meta_member_constant *)(pool + o__); \
-                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_MEMBER, ALIGN8(sizeof(*r__))); \
+                used += align8(sizeof(*r__)); LINK_META(r__, o__, META_MEMBER, align8(sizeof(*r__))); \
                 r__->owner = (own_off); r__->kind = (k_off); r__->member = (m_off); r__->type = s_int; r__->args = s_empty; } while (0)
             #define EMIT_FUNC(sym_off, p_off) do { \
                 size_t o__ = used; meta_func_constant *r__ = (meta_func_constant *)(pool + o__); \
-                used += ALIGN8(sizeof(*r__)); LINK_META(r__, o__, META_FUNC, ALIGN8(sizeof(*r__))); \
+                used += align8(sizeof(*r__)); LINK_META(r__, o__, META_FUNC, align8(sizeof(*r__))); \
                 r__->symbol = (sym_off); r__->option = s_opt; r__->type = s_int; r__->func = (p_off); r__->args = s_empty; } while (0)
 
             EMIT_IFACE(s_base_if);
@@ -1010,7 +1028,6 @@ int main(void) {
             #undef LINK_META
             #undef ADD_PROC
             #undef ADD_STR
-            #undef ALIGN8
             free(pool);
         }
     }

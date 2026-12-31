@@ -1,4 +1,5 @@
 options levelb comments_dash numeric_classic
+import rxfnsb
 import rexxclassicbifs
 import rexxclassicbifcondition
 import rexxactivation

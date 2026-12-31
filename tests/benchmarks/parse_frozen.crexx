@@ -4,10 +4,11 @@
  * The repeated kernel mirrors RexxCPS's two dominant immutable shapes: three
  * blank-delimited targets and a fixed relative-position split. The checks
  * outside the loop keep adjacent literal, unmatched, repeated-target,
- * source/target-alias, TRIM, INTO and Unicode behavior visible without making
+ * source/target-alias and Unicode behavior visible without making
  * those fallback cases dominate the timing result.
  */
 options levelb comments_dash
+import rxfnsb
 arg argv = .string[]
 
 repetitions = 1
@@ -86,15 +87,6 @@ aliased = "one two three"
 parse var aliased aliased alias2 alias3
 if aliased <> "one" | alias2 <> "two" | alias3 <> "three" then
   return fail("source/target alias mismatch")
-
-parse trim value " left , right " with trimmed1 ',' trimmed2
-if trimmed1 <> "left" | trimmed2 <> "right" then
-  return fail("TRIM mismatch")
-
-into_result = .string[]
-parse into into_result value "red green blue" with into1 into2 into3
-if into_result[0] <> 3 | into1 <> "red" | into2 <> "green" | into3 <> "blue" then
-  return fail("INTO mismatch")
 
 parse value "elan 東京 omega" with unicode1 unicode2 unicode3
 if unicode1 <> "elan" | unicode2 <> "東京" | unicode3 <> "omega" then

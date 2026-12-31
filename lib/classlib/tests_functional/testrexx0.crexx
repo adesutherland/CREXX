@@ -83,8 +83,7 @@ say 'rc format=' rc
 say 'errors' errors
 
 
--- return errors<>0
-return 0
+return errors <> 0
 
 testrexx: class
 

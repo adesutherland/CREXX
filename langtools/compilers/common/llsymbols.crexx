@@ -91,6 +91,7 @@ imports: class
   _autoload = .string[]
   _slot = .int[]
   _owner = .int[]
+  _mirror = .int[]
   *: factory
     arg bytes = .int, budget = 268435456
     _index = .names(); _remaining = bytes; _budget = budget
@@ -167,6 +168,16 @@ imports: class
       if \found(_ns[i]) then return 1
     end
     return 0
+  anyexactopen: method = .int
+    i = .int; ns = .string; p1 = .string; p2 = .string
+    do i = 1 to _ns[0]
+      ns = _ns[i]
+      if complete(ns) then iterate
+      if \found(ns) then return 1
+      call preferred_packages(ns,p1,p2)
+      if p2 \== '' then return 1
+    end
+    return 0
   found: method = .int
     arg ns = .string
     return _index.get('found:' || ns) > 0
@@ -224,7 +235,7 @@ imports: class
     _rows = _rows+1; r = _rows
     _kind[r] = kind; _name[r] = name; _owner[r] = owner
     _second[r] = second; _third[r] = third; _fourth[r] = fourth
-    _fifth[r] = fifth; _slot[r] = slot; _autoload[r] = auto
+    _fifth[r] = fifth; _slot[r] = slot; _autoload[r] = auto; _mirror[r] = 0
     return
 
   /* Extract validated packaged RXBIN stem (<stem>.rxbin) for runtime .autoload
@@ -391,7 +402,11 @@ imports: class
     arg ns = .string, expose pref1 = .string, expose pref2 = .string
     pref1 = ns; pref2 = ''
     select
-      when ns == 'rxfnsb' | ns == '_rxsysb' | ns == 'rxjson' then pref1 = 'library'
+      when ns == 'rxfnsb' then do
+        pref1 = 'library'
+        pref2 = 'rexxscript'
+      end
+      when ns == '_rxsysb' | ns == 'rxjson' then pref1 = 'library'
       when ns == 'concurrency' | ns == 'data' | ns == 'data_keydb' | ns == 'data_qfind' | ns == 'id_id' | ns == 'rexx' | ns == 'scanlex' | ns == 'system' | ns == 'time' then pref1 = 'classlib'
       when ns == 'rexxvalue' | ns == 'rexxstem' | ns == 'rexxpool' | ns == 'rexxactivation' | ns == 'rexxdostate' | left(ns,11) == 'rexxclassic' then pref1 = 'rxfnsc'
       when ns == 'rxfnsg' | ns == 'rxint' | ns == 'rxinteger' | ns == 'rxdecimal' | ns == 'rxsocket' | ns == 'rxregex' | left(ns,7) == '_rxhttp' then pref1 = 'rxfnsg'
@@ -451,7 +466,7 @@ imports: class
     entries = .string[]; cpath = .string; ns = .string; preferred = .string
     preferred2 = .string; candidate = .string; lowent = .string; stem = .string; fpath = .string
     if dir == '' then return
-    if exactonly then do; if \anyunfound() then return; end
+    if exactonly then do; if \anyexactopen() then return; end
     else if _incomplete = 0 & \allowrxas then return
     if rxfs..listdir(dir,entries) < 0 then return
     _work = _work+entries[0]
@@ -471,22 +486,34 @@ imports: class
         candidate = ns
         if choice = 2 then candidate = preferred
         else if choice = 3 then candidate = preferred2
+        if choice > 1 & candidate == ns then iterate
+        if _index.get('pref_hit:' || ns || ':' || candidate) > 0 then iterate
         at = _index.get('path:' || dir || '/' || candidate || '.rxbin')
-        if at > 0 then do; hit = 1; call inspect(dir || '/' || entries[at],1,1); end
-        else if rxfs..isfile(dir || '/contracts/' || candidate || '.rxbin') then do; hit = 1; call inspect(dir || '/contracts/' || candidate || '.rxbin',1,1); end
+        if at > 0 then do
+          hit = 1; call _index.put('pref_hit:' || ns || ':' || candidate,1)
+          call inspect(dir || '/' || entries[at],1,1)
+        end
+        else if rxfs..isfile(dir || '/contracts/' || candidate || '.rxbin') then do
+          hit = 1; call _index.put('pref_hit:' || ns || ':' || candidate,1)
+          call inspect(dir || '/contracts/' || candidate || '.rxbin',1,1)
+        end
         else if _index.get('path:' || dir || '/' || candidate || '.rxplugin') > 0 then do
           cpath = plugincontract(dir,candidate)
-          if cpath \== '' then do; hit = 1; call inspect(cpath,0,1); end
+          if cpath \== '' then do
+            hit = 1; call _index.put('pref_hit:' || ns || ':' || candidate,1)
+            call inspect(cpath,0,1)
+          end
         end
         if _error \== '' then return
-        /* Split rxunicode spans both rxunicode-core.rxbin and rxfnsg.rxbin;
+        /* Split SDK namespaces (rxunicode across rxunicode-core + rxfnsg, rxfnsb
+         * across library + rexxscript) stay open until all preferred bundles hit;
          * own/split namespaces being built across multiple -i roots stay open. */
         if preferred2 == '' & \issplit(ns) & hit & found(ns) then do
           call markcomplete(ns)
           leave
         end
       end
-      if preferred2 \== '' & hit & found(ns) & _index.get('path:' || dir || '/rxunicode-core.rxbin') > 0 & _index.get('path:' || dir || '/rxfnsg.rxbin') > 0 then do
+      if preferred2 \== '' & \issplit(ns) & found(ns) & _index.get('pref_hit:' || ns || ':' || preferred) > 0 & _index.get('pref_hit:' || ns || ':' || preferred2) > 0 then do
         call markcomplete(ns)
       end
     end
@@ -617,7 +644,7 @@ imports: class
   read: method = .void
     arg roots = .string, allowrxas = 0, exactonly = 0
     first = 1; last = .int; dir = .string
-    do while ((exactonly & anyunfound()) | (\exactonly & (_incomplete > 0 | allowrxas))) & first <= length(roots)
+    do while ((exactonly & anyexactopen()) | (\exactonly & (_incomplete > 0 | allowrxas))) & first <= length(roots)
       last = pos(';',roots,first)
       if last = 0 then last = length(roots)+1
       dir = substr(roots,first,last-first); first = last+1
@@ -628,6 +655,12 @@ imports: class
         call scandir(dir || '/contracts',0,0)
         if _error \== '' then return
       end
+    end
+    /* rxfnsb spans only the canonical SDK bundles (rxfnsb/library/rexxscript)
+     * unless the unit itself is building/splitting rxfnsb or scanning .rxas;
+     * close it after targeted root probing to avoid broad Pass-2 scanning. */
+    if exactonly & \allowrxas & wanted('rxfnsb') & found('rxfnsb') & \issplit('rxfnsb') then do
+      call markcomplete('rxfnsb')
     end
     return
 
@@ -663,8 +696,8 @@ imports: class
   inspect: method = .void
     arg path = .string, required = .int, targeted = 0
     arch = .llbinmeta..archive; cat = .llbinmeta..catalog
-    autostem = .string; lowstem = .string; row_ns = .string
-    c = .int; m = .int; i = .int; work_rem = .int
+    autostem = .string; lowstem = .string; row_ns = .string; rtail = .string
+    c = .int; m = .int; i = .int; work_rem = .int; rtag = .int
     if _index.get('seen_full:' || _ns[0] || ':' || path) > 0 then return
     if _index.get('seen_targeted:' || _ns[0] || ':' || path) > 0 then do
       if targeted then return
@@ -714,6 +747,18 @@ imports: class
       do m = 0 to cat.modulecount() - 1
         call member(cat,m,autostem,path,lowstem,targeted)
         if _error \== '' then return
+      end
+    end
+    /* Constrain mirror deferral strictly to the 3 documented RexxScriptEvaluateCompat
+     * rxfnsb compatibility aliases in rexxscript.rxbin when rexxscript is also active,
+     * never suppressing genuine conflicts by general package filename. */
+    if lowstem == 'rexxscript' & wanted('rexxscript') & wanted('rxfnsb') then do
+      do i = first to _rows
+        if _ns[_owner[i]] == 'rxfnsb' then do
+          rtag = _kind[i]; rtail = lower(substr(_name[i],pos('.',_name[i])+1))
+          if (rtag = 11 | rtag = 13) & rtail == 'rexxscriptevaluator' then _mirror[i] = 1
+          else if rtag = 7 & (rtail == 'rexxscript_output' | rtail == 'rexxscript_value') then _mirror[i] = 1
+        end
       end
     end
     do i = first to _rows
@@ -809,7 +854,7 @@ imports: class
       end
       if tag = 8 then if exports.get('g:' || name) = 0 then iterate
       _rows = _rows + 1; r = _rows
-      _kind[r] = tag; _name[r] = name; _owner[r] = owner; _autoload[r] = ''
+      _kind[r] = tag; _name[r] = name; _owner[r] = owner; _autoload[r] = ''; _mirror[r] = 0
       if tag = 19 then iterate
       if mlen < 24 then do; _error = 'IMPORT: invalid metadata'; return; end
       _second[r] = cat.poolstring(pool,cat.metau32(midx,20),ok1)
@@ -843,7 +888,7 @@ imports: class
         if claim = 0 | provider \== module then iterate
       end
       _rows = _rows + 1; r = _rows
-      _kind[r] = 7; _name[r] = name; _owner[r] = owners[i]
+      _kind[r] = 7; _name[r] = name; _owner[r] = owners[i]; _mirror[r] = 0
       _second[r] = cat.poolstring(pool,cat.metau32(midx,20),ok1)
       _third[r] = cat.poolstring(pool,cat.metau32(midx,24),ok2)
       _fourth[r] = provider; _slot[r] = flags
@@ -884,3 +929,7 @@ imports: class
   autoload: method = .string
     arg i = .int
     return _autoload[i]
+  ismirror: method = .int
+    arg i = .int
+    if i < 1 | i > _mirror[0] then return 0
+    return _mirror[i]

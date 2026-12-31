@@ -6,6 +6,7 @@ import llmunch
 import lllr
 import lllanguage
 import llrecords
+import llproject
 import lllimits
 import llast
 

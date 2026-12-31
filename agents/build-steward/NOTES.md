@@ -76,6 +76,15 @@ the Core ZIP. Reuse requires a byte comparison of each extracted `bin` tree
 with a checked installation. Keep relocation, launch, driver and example
 checks on every package.
 
+## Verify the default source build
+
+[Default source build and compiler checks](../../.github/workflows/source-build.yml)
+runs once on Mac ARM for compiler, library and build changes on `develop`.
+It starts without a packaged compiler, builds Ninja's `all` target and
+prepares the smoke and optimiser checks in the same tree. CTest runs the
+union once. Check this result separately from the installed SDK jobs.
+For delivery, the full platform requirements above still apply.
+
 ## Reproduce a full Windows build
 
 Select `windows-build` in **Functional QA** to build the default Ninja
