@@ -7,7 +7,11 @@ on:
         description: Installed packages or an explicit source QA target
         type: choice
         default: packages
-        options: [packages, essential, smoke, nightly, comprehensive, qualification, stress, measurement, optimizer-parity]
+        options: [packages, essential, smoke, nightly, comprehensive, qualification, stress, measurement, optimizer-parity, windows-build]
+      windows_revision:
+        description: Optional source commit for windows-build (defaults to the selected ref)
+        type: string
+        required: false
   workflow_call:
     inputs:
       tier:
@@ -19,7 +23,46 @@ permissions:
   packages: read
 
 jobs:
+  windows-build:
+    if: github.event_name == 'workflow_dispatch' && inputs.tier == 'windows-build'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-mingw
+            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+          - platform: windows-msvc
+            cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+    name: Full Debug build on ${{ matrix.platform }}
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.windows_revision || github.sha }}
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.platform == 'windows-msvc'
+        with:
+          arch: x64
+          toolset: '14.44'
+      - name: Configure a clean Ninja tree
+        id: configure
+        run: |
+          git rev-parse HEAD
+          cmake -S . -B cmake-build-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON ${{ matrix.cmake }}
+      - name: Build all default targets and continue independent work after failures
+        run: cmake --build cmake-build-debug --target all --parallel 4 -- -k 0
+      - name: Exercise the class library in both compiler modes
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: ctest --test-dir cmake-build-debug --verbose --no-tests=error -R '^testrexx0_(noopt|opt)$'
+
   verify:
+    if: inputs.tier != 'windows-build'
     strategy:
       fail-fast: false
       matrix:

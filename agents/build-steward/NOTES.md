@@ -76,6 +76,22 @@ the Core ZIP. Reuse requires a byte comparison of each extracted `bin` tree
 with a checked installation. Keep relocation, launch, driver and example
 checks on every package.
 
+## Reproduce a full Windows build
+
+Select `windows-build` in **Functional QA** to build the default Ninja
+`all` target from a fresh checkout on MSVC and MinGW. This manual Debug
+check uses no downloaded SDK and publishes no packages.
+
+```sh
+gh workflow run functional-qa.yml --ref develop -f tier=windows-build
+```
+
+To reproduce an earlier revision, add `-f windows_revision="$sha"` with
+the full commit ID. Check the source SHA printed at configuration. Ninja
+continues independent work after errors, so inspect every failed target.
+Check the printed error counts in both `testrexx0` cases as well as the
+exit status. The full functional test suite is a separate selection.
+
 ## Check a published snapshot
 
 After a requested snapshot delivery, verify the remote tag and assets.
