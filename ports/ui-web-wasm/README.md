@@ -39,10 +39,10 @@ wasmtime app.wasm
 Workers or Node. The older `rxforge --target=wasm32 -o app.wasm` invocation
 still selects standalone WASI.
 
-If an imported bytecode package has no autoload hint, name it explicitly.
-For example, the Classic `say time()` check uses
-`crexx --forge --target=wasi -l library.rxbin -l classlib.rxbin clock.rexx`.
-These are bytecode dependencies. Forge selects the native providers from
+For a Classic file containing `say time()`, run
+`crexx --forge --target=wasi clock.rexx`. Forge uses the compiler's
+autoload hint for `llctarget.rxbin`. Use `-l` for additional bytecode
+packages without an autoload hint. Forge selects native providers from
 the loaded modules' metadata.
 
 ## Clocks and providers
@@ -75,22 +75,21 @@ Other toolchains use the configured C compiler. To override the launcher,
 pass `-DCREXX_WASM_LINK_COMPILER=/path/to/emcc` when configuring the port.
 
 ```sh
-# 1. Build host SDK (rxas, rxforge, crexx, librxstdlib_forge_wasm.a)
+# 1. Use a host build configured with -DCREXX_ENABLE_JIT=ON and LLVM.
 cmake --build cmake-build-release --target rxas rxforge crexx rxc rxc-c fs fs_static cstream rxstdlib_forge_wasm -j8
 
-# 2. Stage the launcher configuration, runtime, providers and dynamic VM
-#    in the selected host build. Rebuild to restore missing Forge inputs.
+# 2. Stage the Forge runtime and providers in that build.
 emcmake cmake -S ports/ui-web-wasm -B cmake-build-wasm -G Ninja \
   -DCMAKE_BUILD_TYPE=MinSizeRel \
-  -DCREXX_WASM_REQUIRE_FORGE=ON \
   -DCREXX_HOST_BUILD_DIR="$PWD/cmake-build-release"
-cmake --build cmake-build-wasm -j8
+cmake --build cmake-build-wasm --target rxlean_forge_wasm -j8
 
-# 3. Run automated Node.js / Worker / pure-WASI CTest qualification
-ctest --test-dir cmake-build-wasm --output-on-failure
+# 3. Build and run a Classic program through the public driver and Wasmtime.
+ctest --test-dir cmake-build-wasm --no-tests=error --output-on-failure -R wasi_classic_clock
 ```
 
-The full check fails if any Forge or driver prerequisite is missing. For a
-dynamic VM build or a separate CLOCK=OFF check, leave
-`CREXX_WASM_REQUIRE_FORGE` at its default of OFF. Use a separate staging
-directory for that build so its archive cannot replace the default runtime.
+The clock check requires Wasmtime on the host PATH at configure time or
+`-DCREXX_WASMTIME=/path/to/wasmtime`. CTest builds the program before
+running it. This checks standalone WASI only. To test a clock-disabled
+runtime, use a separate staging directory with `-DCREXX_VM_CAP_CLOCK=OFF`
+so its archive cannot replace the default runtime.

@@ -127,3 +127,18 @@ if(CREXX_HOST_BUILD_DIR)
             VERBATIM)
 endif()
 add_custom_target(rxlean_forge_wasm ALL DEPENDS ${_forge_outputs})
+
+# The host driver and Wasmtime run on the build machine, outside the Wasm sysroot.
+if(CREXX_HOST_BUILD_DIR AND CREXX_VM_CAP_CLOCK)
+    find_program(CREXX_WASMTIME wasmtime NO_CMAKE_FIND_ROOT_PATH)
+    if(CREXX_WASMTIME)
+        enable_testing()
+        configure_file(tests/clock.rexx clock.rexx COPYONLY)
+        add_test(NAME forge_classic_clock
+                 COMMAND "${_host_bin}/crexx" --forge --target=wasi clock.rexx)
+        set_tests_properties(forge_classic_clock PROPERTIES FIXTURES_SETUP classic_clock)
+        add_test(NAME wasi_classic_clock
+                 COMMAND "${CREXX_WASMTIME}" --env TZ=UTC0 clock.wasm)
+        set_tests_properties(wasi_classic_clock PROPERTIES FIXTURES_REQUIRED classic_clock)
+    endif()
+endif()

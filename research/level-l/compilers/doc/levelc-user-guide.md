@@ -193,7 +193,7 @@ Set the installation directory, then run the four stages:
 
 ```sh
 crexx_bin='/tmp/crexx review/bin'
-"$crexx_bin/llrxc-c" -i "$crexx_bin" -o hello.rxas hello.rexx
+"$crexx_bin/rxc-c" -i "$crexx_bin" -o hello.rxas hello.rexx
 "$crexx_bin/rxas" hello.rxas
 "$crexx_bin/rxlink" -o hello-linked hello.rxbin \
   "$crexx_bin/library.rxbin" "$crexx_bin/llctarget.rxbin" \
@@ -218,6 +218,12 @@ metadata selection alone does not link a body. `--no-autoload` makes the explici
 bytecode inputs sufficient rather than relying on automatic bytecode loading.
 Required native providers still follow their installed contracts. Keep source
 metadata for useful diagnostics; `rxlink -s` deliberately strips it.
+
+For a single program, you can also run the assembled image directly with
+`"$crexx_bin/rxvm" -l "$crexx_bin" hello.rxbin`. The compiler records
+`llctarget` as the bytecode package for the Classic entry call
+`llctarget.mainargs`. The VM and Forge use this hint when the call is still
+unresolved. With autoload disabled, supply the runtime explicitly as above.
 
 Pass arguments after the VM's `-a` separator:
 

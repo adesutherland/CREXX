@@ -92,6 +92,9 @@ add_test(NAME dispatch-classic COMMAND "${bin}/rxc${exe}" --no-exe-import -i "${
     -o classic "${sources}/compiler/tests/rexx_src/levelc_labels_literals.rexx")
 add_test(NAME assemble-classic COMMAND "${bin}/rxas${exe}" classic)
 set_tests_properties(assemble-classic PROPERTIES DEPENDS dispatch-classic)
+add_test(NAME run-classic-unlinked COMMAND "${bin}/rxvm${exe}" -l "${bin}" classic.rxbin)
+set_tests_properties(run-classic-unlinked PROPERTIES DEPENDS assemble-classic
+    PASS_REGULAR_EXPRESSION "start[\r\n]+double" FAIL_REGULAR_EXPRESSION "PANIC:|ERROR:")
 add_test(NAME dispatch-explicit COMMAND "${bin}/rxc${exe}" --level levelg --no-exe-import
     -i "${bin}" -o dispatch-explicit "${CMAKE_CURRENT_LIST_DIR}/branch-g.crexx")
 add_test(NAME dispatch-invalid COMMAND "${bin}/rxc${exe}" --level unknown

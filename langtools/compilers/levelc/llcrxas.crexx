@@ -2074,6 +2074,9 @@ compilation: class
           else args = args || signature.type(j)
         end
         call _writer.line('  .meta ' || llrxastext..quote(_names[i] as .binary) || '=' || llrxastext..quote(signature.flags_text() as .binary) || ' ' || llrxastext..quote(signature.result() as .binary) || ' ' || _names[i] || '() ' || llrxastext..quote(args as .binary))
+        /* Every standalone Classic entry calls mainargs. One package hint
+         * supplies the target helpers when the VM or Forge loads an unlinked image. */
+        if _names[i] == 'llctarget.mainargs' then call _writer.line('  .meta "llctarget.mainargs"=".autoload" "llctarget"')
         if i <= _nativeids[0] then do
           if _nativeids[i] <> '' then call _writer.line('  .meta ' || llrxastext..quote(_names[i] as .binary) || '=".provider" ' || llrxastext..quote(_nativeids[i] as .binary))
         end

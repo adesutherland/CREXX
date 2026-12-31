@@ -106,6 +106,21 @@ Native plugin builds emit declaration-only RXBIN 008 contracts in `bin/contracts
 
 Promoted `langtools/compilers/levelc/` preserves the bounded Classic C acceptance baseline (`CFC-AC01..06`, `CFC-AC09`, `CFC-AC11`, `CHL-AC01..03` parser observation for DSLSH, and `RBROW-AC01..04` `llcbrowser.rxbin` `LLB1` wire entry); enduring contracts live in `research/level-l/compilers/doc/levelc-{user-guide,architecture,conformance}.md`.
 
+### CC-STEP-09a — Classic program entry dependency (CC-AC-05, CC-AC-09)
+
+Use the existing RXBIN 008 autoload hint on the program entry import
+`llctarget.mainargs` to name the installed `llctarget` image. The Level C
+emitter already resolves this signature. Keep the source dispatcher, VM,
+native provider rules and explicit link path unchanged. Emit no dynamic
+compiler dependency for a static program.
+
+Verify the existing installed Classic fixture after assembly on each SDK,
+including MSVC. Check both concrete VMs where available, explicit linking
+with autoload disabled and a missing runtime. On a Forge host with the WASI
+port, build and run a Classic clock through the public driver. A Level B
+program with the same suffix must remain independent of the Classic runtime.
+Package the Level C images with their launchers before publication.
+
 ## Emission simplifications and conformance choices
 
 Shared Tier-1 IR simplifications (`llirinline`, `llireffects.formalborrow`, `llireffects.callabi`, `llireffects.switchplan`) and Tier-2 `rxas` `RXI1` sealing preserve published ABI, numeric, lifetime, signal-unwind, source-location and executable `TRACE` contracts against independent handwritten RXAS witnesses.
