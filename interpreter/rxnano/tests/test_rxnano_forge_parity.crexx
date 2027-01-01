@@ -208,6 +208,15 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc inc
   core_bin = assemble_rxas_file('nfg_rfam_core', rfam_dir || '/rfam_core_ops.rxas')
   call assert_forge_parity 'nfg_rfam_core', core_bin, 0, 0
 
+  /* An extension-only input has no stem. The object must still export a named package. */
+  call require qa_common..copy_file_excl(core_bin, root || '/.rxbin') = 0, 'stage unnamed RXBIN'
+  pkg_args = .string[]
+  pkg_args[1] = '--runtime=rxnano'; pkg_args[2] = '--target=c90'; pkg_args[3] = '--emit-obj'
+  pkg_args[4] = '--no-stdlib'; pkg_args[5] = '-o'
+  pkg_args[6] = root || '/unnamed.c'; pkg_args[7] = root || '/.rxbin'
+  call vm_command rxforge, pkg_args, root, 0
+  call require pos('rxnano_forge_pkg rxforge_pkg_pkg =', qa_common..read_text_file(pkg_args[6])) > 0, 'missing default package symbol'
+
   /* 4. .extends RXG8 Single Class Inheritance & Interface DAGs */
   ext_bin = assemble_rxas_file('nfg_rfam_ext', rfam_dir || '/rfam_extends_graph.rxas')
   call assert_forge_parity 'nfg_rfam_ext', ext_bin, 0, 0

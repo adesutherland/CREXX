@@ -130,6 +130,8 @@ an 8-byte-aligned `const unsigned char[]` `cReXx009` image ready for
 For [Nano-Forge](../../INSTALL-RUN.md#nano-forge-on-develop), both Core and
 the SDK ship `include/rxnano_forge_rt.h` alongside the `bin/` tree. Generated
 C90 includes that header and links against the matching RXNano archive.
+For an input named `.rxbin` with no filename stem, `rxforge --emit-obj`
+uses `rxforge_pkg_pkg` unless the caller sets `--package-symbol`.
 The C90 and CMS370 emitters work without LLVM. Native LLVM emission requires
 the JIT backend, and WebAssembly object emission also requires its wasm32 target.
 

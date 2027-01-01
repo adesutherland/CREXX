@@ -236,12 +236,11 @@ static char *extract_stem(const char *path) {
 static char *sanitize_ident(const char *s) {
     size_t n = s ? strlen(s) : 0u;
     size_t i;
-    char *out = (char *)malloc(n + 2u);
+    char *out;
+    /* A basename consisting only of an extension uses the default identifier. */
+    if (!n) return xstrdup("pkg");
+    out = (char *)malloc(n + 2u);
     if (!out) RX_PANIC_OOM("rxforge sanitize_ident", n + 2u, NULL);
-    if (n == 0u) {
-        strcpy(out, "pkg");
-        return out;
-    }
     for (i = 0u; i < n; ++i) {
         unsigned char c = (unsigned char)s[i];
         out[i] = (isalnum(c) || c == '_') ? (char)c : '_';
