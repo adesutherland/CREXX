@@ -64,13 +64,18 @@ set(CREXX_RESOLVED_NATIVE_LINK_POOL_DEPTH "${_crexx_native_link_depth}"
 
 set(CREXX_VM_COMPILE_JOB_POOL "")
 set(CREXX_NATIVE_LINK_JOB_POOL "")
+set(CREXX_GRAMMAR_POOL_ARGS "")
 set(CREXX_BUILD_RESOURCE_POOLS_ACTIVE OFF)
 if(CMAKE_GENERATOR MATCHES "^Ninja")
     set(CREXX_VM_COMPILE_JOB_POOL crexx_vm_compile)
     set(CREXX_NATIVE_LINK_JOB_POOL crexx_native_link)
+    # A single cold Level C or G grammar can occupy most of a hosted Mac.
+    # Keep unrelated jobs parallel and avoid a dependency between compilers.
+    set(CREXX_GRAMMAR_POOL_ARGS JOB_POOL crexx_grammar)
     set_property(GLOBAL APPEND PROPERTY JOB_POOLS
             "${CREXX_VM_COMPILE_JOB_POOL}=${_crexx_vm_compile_depth}"
-            "${CREXX_NATIVE_LINK_JOB_POOL}=${_crexx_native_link_depth}")
+            "${CREXX_NATIVE_LINK_JOB_POOL}=${_crexx_native_link_depth}"
+            "crexx_grammar=1")
     set(CMAKE_JOB_POOL_LINK "${CREXX_NATIVE_LINK_JOB_POOL}")
     set(CREXX_BUILD_RESOURCE_POOLS_ACTIVE ON)
     set(_crexx_resource_backend "Ninja pools")

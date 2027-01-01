@@ -26,6 +26,7 @@ set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
   "${_llc_front}/llcgrammar.rxas.lexer.manifest"
   "${_llc_front}/llcgrammar.rxas.lexer.lock")
 crexx_add_fixture_command(OUTPUT "${_llc_front}/llcgrammar.rxbin"
+  ${CREXX_GRAMMAR_POOL_ARGS}
   COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang> -DSPEC=${_llc_spec}
     -DOUTPUT=${_llc_front}/llcgrammar.rxas -DFORMAT=rxas
     -DLEXER_WORKERS=${CREXX_LEVEL_L_LEXER_WORKERS}
