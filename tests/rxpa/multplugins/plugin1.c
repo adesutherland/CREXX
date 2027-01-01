@@ -16,6 +16,7 @@ PROCEDURE(echo)
 
 // Functions to be provided to rexx - these are loaded either when the plugin is loaded (dynamic) or
 // before main() is called (static)
+RXPA_PLUGIN_SERIAL
 LOADFUNCS
 //      C Function__, REXX namespace & name, Option_, Return Type_, Arguments
 ADDPROC(echo, "multplugin1.plugin1_echo", "b", ".string", "s=.string");

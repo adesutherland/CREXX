@@ -10,8 +10,6 @@ operationcontract: interface
     arg ... = .string
   fixedinput: method = .resultcontract
     arg values = .string[4]
-  multidiminput: method = .resultcontract
-    arg values = .string[2, 3]
   objectinput: method = .resultcontract
     arg value = .object
   badmemberresult: method = .badmembercontract

@@ -81,8 +81,15 @@ checks on every package.
 [Default source build and compiler checks](../../.github/workflows/source-build.yml)
 runs once on Mac ARM for compiler, library and build changes on `develop`.
 It starts without a packaged compiler, builds Ninja's `all` target and
-prepares the smoke and optimiser checks in the same tree. CTest runs the
-union once. Check this result separately from the installed SDK jobs.
+prepares the smoke and optimiser checks in the same tree. Release mode
+keeps the native VM fast during self-hosted compilation. The Rexx tests
+select their own optimisation modes. On push, CTest runs
+the `source-regression` selection defined in
+[`CrexxQaTiers.cmake`](../../cmake/CrexxQaTiers.cmake). This covers the
+promoted B/G and shared compiler suites on one VM, the focused optimiser
+checks and affected consumers in both compiler modes where available.
+Manual dispatch runs the full smoke and optimiser parity selection once.
+Check these results separately from the installed SDK jobs.
 For delivery, the full platform requirements above still apply.
 
 ## Reproduce a full Windows build

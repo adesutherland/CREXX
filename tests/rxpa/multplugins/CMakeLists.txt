@@ -35,7 +35,7 @@ crexx_add_rexx_opt_matrix(
         TARGET_GROUP rxpa_mult_test
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin ${CMAKE_CURRENT_BINARY_DIR}
         DEPENDS library _plugin1 _plugin2
-        RUNTIME_ARGS rx_plugin1 rx_plugin2 ${CMAKE_BINARY_DIR}/bin/library
+        RUNTIME_ARGS ${CMAKE_BINARY_DIR}/bin/library
 )
 
 # Enable testing functionality
@@ -43,6 +43,7 @@ enable_testing()
 
 # Set the property to check for expected output
 set_tests_properties(rxpa_mult_test_noopt rxpa_mult_test_opt PROPERTIES
+        ENVIRONMENT "CREXX_PROVIDER_PATH=$<TARGET_FILE_DIR:_plugin1>"
         PASS_REGULAR_EXPRESSION "plugin1[^\\1]*plugin2"
 )
 crexx_label_smoke_tests(rxpa_mult_test_noopt)

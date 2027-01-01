@@ -2180,4 +2180,149 @@ verify_order_independent_imports_and_ambiguity: procedure = .void expose checks 
   rc1 = compile_link_run_custom(rxcb, rxas, rxlink, vm, bindir, ord_src, 'llst_b1', bindir || ';' || dir_bund, 1, f_st_b1, reference libs, out, diag)
   rc2 = compile_link_run_custom(rxcg, rxas, rxlink, vm, bindir, ord_src, 'llst_g1', bindir || ';' || dir_bund, 0, f_st_g1, reference libs, d1, d2)
   call record_check((rc4 = 0 & rc1 = 0 & out == ('42' || nl) & rc2 = 0 & d1 == ('42' || nl)), 'll_prefixed_bundle_deferred_non_ll_ns_b_and_g', cout || cerr || ' | ' || diag || ' | ' || d2)
+
+  /* Bare-filename CWD sibling source discovery, logical source name retention,
+   * primary self-skip, root precedence, in-memory synthetic isolation, and
+   * exact callee diagnostic spans with and without parentheses (b235a149). */
+  abs_root = qa_common..physical_dir_path(imp_root)
+  abs_bin = qa_common..physical_dir_path(bindir)
+  abs_ord = qa_common..physical_dir_path(ord_src)
+  abs_rxcb = qa_common..norm_path(rxfs..abspath(rxcb))
+  abs_rxcg = qa_common..norm_path(rxfs..abspath(rxcg))
+  abs_vm = qa_common..norm_path(rxfs..abspath(vm))
+  cwd_ws = qa_common..join_path(abs_root, 'bare_cwd_ws')
+  cwd_soverride = qa_common..join_path(abs_root, 'bare_s_override')
+  cwd_binoverride = qa_common..join_path(abs_root, 'bare_bin_override')
+  ignored = qa_common..mkdir_p(cwd_ws)
+  ignored = qa_common..mkdir_p(cwd_soverride)
+  ignored = qa_common..mkdir_p(cwd_binoverride)
+  ignored = qa_common..write_text_file(qa_common..join_path(cwd_ws, 'mymath.crexx'), ,
+    'options levelb' || nl || 'namespace mymath expose myfunc' || nl || 'myfunc: procedure = .int' || nl || '  arg x = .int' || nl || '  return x * x' || nl)
+  ignored = qa_common..write_text_file(qa_common..join_path(cwd_ws, '15_imports.crexx'), ,
+    'options levelb' || nl || 'namespace app_b expose self_fn' || nl || 'import mymath' || nl || 'self_fn: procedure = .int; return 1' || nl || 'main: procedure = .int' || nl || '  say myfunc(10)' || nl || '  return 0' || nl)
+  ignored = qa_common..write_text_file(qa_common..join_path(cwd_ws, '15_imports_g.crexx'), ,
+    'options levelg' || nl || 'namespace app_g expose self_g' || nl || 'import mymath' || nl || 'self_g: procedure = .int; return 1' || nl || 'main: procedure = .int' || nl || '  say myfunc(10)' || nl || '  return 0' || nl)
+  ignored = qa_common..write_text_file(qa_common..join_path(cwd_soverride, 'mymath.crexx'), ,
+    'options levelb' || nl || 'namespace mymath expose myfunc' || nl || 'myfunc: procedure = .int' || nl || '  arg x = .int, tag = 7' || nl || '  return x + tag' || nl)
+  ignored = qa_common..write_text_file(qa_common..join_path(cwd_binoverride, 'mymath_bin.crexx'), ,
+    'options levelb' || nl || 'namespace mymath expose myfunc' || nl || 'myfunc: procedure = .int' || nl || '  arg x = .int' || nl || '  return x + 900' || nl)
+  cargs[1] = '-x'; cargs[2] = '--no-exe-import'; cargs[3] = '-i'; cargs[4] = abs_bin
+  cargs[5] = '-o'; cargs[6] = qa_common..join_path(cwd_binoverride, 'mymath'); cargs[7] = qa_common..join_path(cwd_binoverride, 'mymath_bin.crexx')
+  rc_pb = qa_common..run_tool_capture(abs_rxcb, cargs, cout, cerr)
+  aargs[1] = '-o'; aargs[2] = qa_common..join_path(cwd_binoverride, 'mymath'); aargs[3] = qa_common..join_path(cwd_binoverride, 'mymath.rxas')
+  if rc_pb = 0 then rc_pb = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+
+  bargs = .string[]
+  bargs[1] = '-x'; bargs[2] = '--no-exe-import'; bargs[3] = '-i'; bargs[4] = abs_bin; bargs[5] = '-o'; bargs[6] = 'out_b_stem'; bargs[7] = '15_imports'
+  rc_b_stem = qa_common..run_tool_capture(abs_rxcb, bargs, cout, cerr, cwd_ws)
+  bargs[6] = 'out_b_ext'; bargs[7] = '15_imports.crexx'
+  rc_b_ext = qa_common..run_tool_capture(abs_rxcb, bargs, d1, d2, cwd_ws)
+  rxas_bare_b = ''
+  p_bare_b = qa_common..join_path(cwd_ws, 'out_b_ext.rxas')
+  if rxfs..isfile(p_bare_b) = 1 then rxas_bare_b = qa_common..read_text_file(p_bare_b)
+
+  bargs[6] = 'out_g_stem'; bargs[7] = '15_imports_g'
+  rc_g_stem = qa_common..run_tool_capture(abs_rxcg, bargs, d3, d4, cwd_ws)
+  bargs[6] = 'out_g_ext'; bargs[7] = '15_imports_g.crexx'
+  rc_g_ext = qa_common..run_tool_capture(abs_rxcg, bargs, d5, d6, cwd_ws)
+  rxas_bare_g = ''
+  p_bare_g = qa_common..join_path(cwd_ws, 'out_g_ext.rxas')
+  if rxfs..isfile(p_bare_g) = 1 then rxas_bare_g = qa_common..read_text_file(p_bare_g)
+
+  /* Pass-1 -i mymath.rxbin and explicit -s directory must both take precedence over CWD mymath.crexx. */
+  bargs[4] = abs_bin || ';' || cwd_binoverride; bargs[6] = 'out_b_iprec'; bargs[7] = '15_imports.crexx'
+  rc_b_iprec = qa_common..run_tool_capture(abs_rxcb, bargs, d1, d2, cwd_ws)
+  sargs_p = .string[]
+  sargs_p[1] = '-x'; sargs_p[2] = '--no-exe-import'; sargs_p[3] = '-i'; sargs_p[4] = abs_bin
+  sargs_p[5] = '-s'; sargs_p[6] = cwd_soverride; sargs_p[7] = '-o'; sargs_p[8] = 'out_b_sprec'; sargs_p[9] = '15_imports.crexx'
+  rc_b_sprec = qa_common..run_tool_capture(abs_rxcb, sargs_p, d3, d4, cwd_ws)
+
+  rxas_iprec = ''; rxas_sprec = ''
+  p_iprec = qa_common..join_path(cwd_ws, 'out_b_iprec.rxas')
+  p_sprec = qa_common..join_path(cwd_ws, 'out_b_sprec.rxas')
+  if rxfs..isfile(p_iprec) = 1 then rxas_iprec = qa_common..read_text_file(p_iprec)
+  if rxfs..isfile(p_sprec) = 1 then rxas_sprec = qa_common..read_text_file(p_sprec)
+
+  /* In-memory synthetic compilations (llbcompiler..request / llgcompiler..request /
+   * llgdynamic..runsource with primaryfile == '') must never implicitly scan CWD
+   * even when logical filename '15_imports.crexx' matches a file in CWD. */
+  f_synth_drv = qa_common..join_path(abs_ord, 'synth_isolation_drv.crexx')
+  ignored = qa_common..write_text_file(f_synth_drv, ,
+    'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import llbcompiler' || nl || ,
+    'import llgcompiler' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  bdir = "' || abs_bin || '"' || nl || ,
+    '  nl = "0a"x' || nl || ,
+    '  bsrc = ("options levelb" || nl || "import mymath" || nl || "say myfunc(10)" || nl) as .binary' || nl || ,
+    '  gsrc = ("options levelg" || nl || "import mymath" || nl || "say myfunc(10)" || nl) as .binary' || nl || ,
+    '  rb = .llbcompiler..request(bsrc, bdir, "15_imports.crexx")' || nl || ,
+    '  rg = .llgcompiler..request(gsrc, bdir, "15_imports_g.crexx")' || nl || ,
+    '  say rb.status() || "|" || rg.status() || "|" || lower(rb.error()) || "|" || lower(rg.error())' || nl || ,
+    '  return 0' || nl)
+  cargs[1] = '-x'; cargs[2] = '--no-exe-import'; cargs[3] = '-i'; cargs[4] = abs_bin
+  cargs[5] = '-o'; cargs[6] = qa_common..join_path(abs_ord, 'synth_isolation_drv'); cargs[7] = f_synth_drv
+  rc_sd = qa_common..run_tool_capture(abs_rxcb, cargs, cout, cerr)
+  aargs[1] = '-o'; aargs[2] = qa_common..join_path(abs_ord, 'synth_isolation_drv'); aargs[3] = qa_common..join_path(abs_ord, 'synth_isolation_drv.rxas')
+  if rc_sd = 0 then rc_sd = qa_common..run_tool_capture(rxas, aargs, cout, cerr)
+  rc_sd_run = -1; synth_out = ''
+  if rc_sd = 0 then do
+    vargs_s = .string[]
+    vargs_s[1] = '-l'
+    vargs_s[2] = abs_bin
+    vargs_s[3] = qa_common..join_path(abs_ord, 'synth_isolation_drv.rxbin')
+    vargs_s[4] = qa_common..join_path(abs_bin, 'llbcompiler.rxbin')
+    vargs_s[5] = qa_common..join_path(abs_bin, 'llgcompiler.rxbin')
+    vargs_s[6] = qa_common..join_path(abs_bin, 'library.rxbin')
+    rc_sd_run = qa_common..run_tool_capture(abs_vm, vargs_s, synth_out, cerr, cwd_ws)
+  end
+  call record_check((rc_sd = 0 & rc_sd_run = 0 & pos('1|1|', synth_out) = 1 & pos('missing namespace mymath', synth_out) > 0), 'in_memory_synthetic_request_avoids_implicit_cwd_scan', synth_out || ' | ' || cout || cerr)
+
+  /* Assemble mymath + bare-filename outputs after source-only discovery checks
+   * and verify end-to-end execution across rxc-b, rxc-g, and rxc-g --run. */
+  abs_rxas = qa_common..norm_path(rxfs..abspath(rxas))
+  bargs[4] = abs_bin; bargs[6] = 'mymath'; bargs[7] = 'mymath.crexx'
+  rc_mm = qa_common..run_tool_capture(abs_rxcb, bargs, d1, d2, cwd_ws)
+  aargs[1] = '-o'; aargs[2] = 'mymath'; aargs[3] = 'mymath.rxas'
+  if rc_mm = 0 then rc_mm = qa_common..run_tool_capture(abs_rxas, aargs, d1, d2, cwd_ws)
+  aargs[2] = 'out_b_ext'; aargs[3] = 'out_b_ext.rxas'
+  if rc_mm = 0 & rc_b_ext = 0 then rc_mm = qa_common..run_tool_capture(abs_rxas, aargs, d1, d2, cwd_ws)
+  aargs[2] = 'out_g_ext'; aargs[3] = 'out_g_ext.rxas'
+  if rc_mm = 0 & rc_g_ext = 0 then rc_mm = qa_common..run_tool_capture(abs_rxas, aargs, d1, d2, cwd_ws)
+  vargs_b = .string[]; out_b_bare = ''; out_g_bare = ''; rc_vb_bare = -1; rc_vg_bare = -1; rc_g_run = -1; out = ''
+  if rc_mm = 0 then do
+    vargs_b[1] = '-l'; vargs_b[2] = abs_bin; vargs_b[3] = 'out_b_ext.rxbin'; vargs_b[4] = 'mymath.rxbin'; vargs_b[5] = qa_common..join_path(abs_bin, 'library.rxbin')
+    rc_vb_bare = qa_common..run_tool_capture(abs_vm, vargs_b, out_b_bare, d1, cwd_ws)
+    vargs_b[3] = 'out_g_ext.rxbin'
+    rc_vg_bare = qa_common..run_tool_capture(abs_vm, vargs_b, out_g_bare, d3, cwd_ws)
+    rargs[1] = '--run'; rargs[2] = '--'; rargs[3] = '15_imports_g.crexx'
+    rc_g_run = qa_common..run_tool_capture(abs_rxcg, rargs, out, cerr, cwd_ws)
+  end
+  call record_check((rc_pb = 0 & rc_b_stem = 0 & rc_b_ext = 0 & rc_g_stem = 0 & rc_g_ext = 0 & rc_mm = 0 & rc_vb_bare = 0 & out_b_bare == ('100' || nl) & rc_vg_bare = 0 & out_g_bare == ('100' || nl) & rc_g_run = 0 & out == ('100' || nl) & pos('"15_imports.crexx"', rxas_bare_b) > 0 & pos(cwd_ws, rxas_bare_b) = 0 & pos('"15_imports_g.crexx"', rxas_bare_g) > 0 & pos(cwd_ws, rxas_bare_g) = 0 & rc_b_iprec = 0 & pos('.autoload', rxas_iprec) > 0 & rc_b_sprec = 0 & pos('?tag=.int', rxas_sprec) > 0), 'bare_filename_cwd_source_import_logical_name_and_precedence', cout || cerr || ' | ' || d1 || d2 || ' | ' || d3 || d4 || ' | ' || d6 || ' | ' || rxas_bare_b || ' | ' || rxas_bare_g || ' | ' || out_b_bare || ' | ' || out_g_bare || ' | ' || out)
+
+  /* Unresolved callee diagnostic locations (nested call, method call, and parenless CALL) across B and G. */
+  f_span_b1 = qa_common..join_path(cwd_ws, 'diag_nested_b.crexx')
+  f_span_g1 = qa_common..join_path(cwd_ws, 'diag_nested_g.crexx')
+  f_span_b2 = qa_common..join_path(cwd_ws, 'diag_noparen_b.crexx')
+  f_span_g2 = qa_common..join_path(cwd_ws, 'diag_noparen_g.crexx')
+  f_span_b3 = qa_common..join_path(cwd_ws, 'diag_mcall_b.crexx')
+  f_span_g3 = qa_common..join_path(cwd_ws, 'diag_mcall_g.crexx')
+  nested_body = 'main: procedure = .int' || nl || '  box = .MethodBox()' || nl || '  if length(box.current()) <> 1 then return 1' || nl || '  return 0' || nl || 'MethodBox: class' || nl || '  *: factory' || nl || '    return' || nl || '  current: method = .string' || nl || '    return "x"' || nl
+  noparen_body = 'main: procedure = .int' || nl || '  box = .MethodBox()' || nl || '  call missing_sub box.current()' || nl || '  return 0' || nl || 'MethodBox: class' || nl || '  *: factory' || nl || '    return' || nl || '  current: method = .string' || nl || '    return "x"' || nl
+  mcall_body = 'main: procedure = .int' || nl || '  box = .MethodBox()' || nl || '  call box.missing_m 1' || nl || '  return 0' || nl || 'MethodBox: class' || nl || '  *: factory' || nl || '    return' || nl
+  ignored = qa_common..write_text_file(f_span_b1, 'options levelb' || nl || nl || nested_body)
+  ignored = qa_common..write_text_file(f_span_g1, 'options levelg' || nl || nl || nested_body)
+  ignored = qa_common..write_text_file(f_span_b2, 'options levelb' || nl || nl || noparen_body)
+  ignored = qa_common..write_text_file(f_span_g2, 'options levelg' || nl || nl || noparen_body)
+  ignored = qa_common..write_text_file(f_span_b3, 'options levelb' || nl || nl || mcall_body)
+  ignored = qa_common..write_text_file(f_span_g3, 'options levelg' || nl || nl || mcall_body)
+  pargs[1] = '-dp'; pargs[2] = '-x'; pargs[3] = '--no-exe-import'; pargs[4] = '-i'; pargs[5] = bindir
+  pargs[6] = f_span_b1; rc1 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); d1 = lower(cout || cerr)
+  pargs[6] = f_span_g1; rc2 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); d2 = lower(cout || cerr)
+  pargs[6] = f_span_b2; rc3 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); d3 = lower(cout || cerr)
+  pargs[6] = f_span_g2; rc4 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); d4 = lower(cout || cerr)
+  pargs[6] = f_span_b3; rc5 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); d5 = lower(cout || cerr)
+  pargs[6] = f_span_g3; rc6 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); d6 = lower(cout || cerr)
+  call record_check((rc1 <> 0 & pos('line 5, column 6', d1) > 0 & rc2 <> 0 & pos('line 5, column 6', d2) > 0 & rc3 <> 0 & pos('line 5, column 8', d3) > 0 & rc4 <> 0 & pos('line 5, column 8', d4) > 0 & rc5 <> 0 & pos('line 5, column 11', d5) > 0 & rc6 <> 0 & pos('line 5, column 11', d6) > 0), 'unresolved_callee_span_nested_and_parenless_b_and_g', d1 || ' | ' || d2 || ' | ' || d3 || ' | ' || d4 || ' | ' || d5 || ' | ' || d6)
   return

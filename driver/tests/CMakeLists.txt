@@ -132,7 +132,8 @@ set(CREXX_REXXSCRIPT_SMOKE_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_crexx_rexxscr
 set(CREXX_REXXSCRIPT_SMOKE_CONTENT "set(work \"${CMAKE_CURRENT_BINARY_DIR}/rexxscript_smoke_ws\")\n")
 string(APPEND CREXX_REXXSCRIPT_SMOKE_CONTENT "file(REMOVE_RECURSE \"\${work}\")\n")
 string(APPEND CREXX_REXXSCRIPT_SMOKE_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
-string(APPEND CREXX_REXXSCRIPT_SMOKE_CONTENT "file(WRITE \"\${work}/rexxscript_smoke.crexx\" \"options levelb\\nimport rexxscript\\nrule = \\\"say 'inside'; a = a + 2\\\"\\na = \\\"3\\\"\\nout = .string[]\\nraw = .string[]\\nREXXSCRIPT rule EXPOSE a OUTPUT out RESULT raw\\nsay raw[1] || \\\"-\\\" || a || \\\"-\\\" || out[1]\\n\")\n")
+# The REXXSCRIPT instruction uses a user exit, which belongs to Level G.
+string(APPEND CREXX_REXXSCRIPT_SMOKE_CONTENT "file(WRITE \"\${work}/rexxscript_smoke.crexx\" \"options levelg\\nimport rexxscript\\nrule = \\\"say 'inside'; a = a + 2\\\"\\na = \\\"3\\\"\\nout = .string[]\\nraw = .string[]\\nREXXSCRIPT rule EXPOSE a OUTPUT out RESULT raw\\nsay raw[1] || \\\"-\\\" || a || \\\"-\\\" || out[1]\\n\")\n")
 string(APPEND CREXX_REXXSCRIPT_SMOKE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:crexx>\" \"rexxscript_smoke.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND CREXX_REXXSCRIPT_SMOKE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"crexx RexxScript smoke failed: \\n\${out}\")\nendif()\n")
 string(APPEND CREXX_REXXSCRIPT_SMOKE_CONTENT "if(NOT out STREQUAL \"OK-5-inside\\n\")\n  message(FATAL_ERROR \"Unexpected RexxScript smoke output. Got: \\n\${out}\")\nendif()\n")

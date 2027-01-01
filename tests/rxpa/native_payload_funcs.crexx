@@ -121,7 +121,9 @@ overwrite_payload: procedure = .int
 retire_private_payload: procedure = .int
     /* Keep one owned payload: a by-value ID query would create another owner.
      * Factory and copied-value integrity are checked independently above. */
-    private_payload = native_payload_make(101)
+    /* Discard the result directly. Assignment would add a second owner
+     * when the compiler retains the return slot and a separate local. */
+    call native_payload_make 101
     return 7
 
 return_private_payload: procedure = .binary
@@ -133,6 +135,6 @@ return_borrowed_payload: procedure = .binary
     return borrowed_payload
 
 unwind_private_payload: procedure = .void
-    private_payload = native_payload_make(107)
+    call native_payload_make 107
     call throw_signal
     return

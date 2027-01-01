@@ -1642,10 +1642,8 @@ unit: class
       if roots \== '' then call imports.read(roots,0,1)
       if imports.error() \== '' then do; call fail(at,imports.error()); return; end
       if _primaryfile \== '' & (imports.pending() > 0 | own > 0) then do
-        pslash = <max>(lastpos('/',_primaryfile),lastpos('\',_primaryfile))
-        if pslash > 0 then do
-          pdir = left(_primaryfile,pslash-1)
-          if pdir == '' then pdir = '/'
+        pdir = llsymbols..primary_source_dir(_primaryfile)
+        if pdir \== '' then do
           call scan_sources(pdir,_primaryfile,reference imports)
           if _error \== '' then return
           call imports.readcore()

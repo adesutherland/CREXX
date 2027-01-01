@@ -101,8 +101,11 @@ items.2	 = "beta"
 ```
 
 Simple growable arrays are often used with one-based element indexes, but Level
-B arrays are not inherently limited to one-based indexing; explicit bounds such
-as `.int[0 to 10]` and `.int[-2 to *]` are part of the current source surface.
+B arrays can have an explicit lower bound, as in `.int[0 to 10]` and
+`.int[-2 to *]`. Level B procedure and interface signatures preserve these
+one-dimensional bounds. For example, `arg values = .string[4]` declares a
+required parameter with four elements. Use `arg ?values = .string[4]` to make
+it optional. An implementation must match its interface's array bounds.
 For classic Rexx compound-variable style keyed string data, use the Level B
 `.stem` class from `rxfnsb`.
 

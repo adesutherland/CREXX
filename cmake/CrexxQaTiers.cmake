@@ -173,6 +173,21 @@ function(crexx_finalize_directory_qa_tiers)
             set_property(TEST "${_crexx_test}" APPEND PROPERTY LABELS "${_crexx_tier}")
         endif()
 
+        # The Mac source build exercises the promoted compilers and representative
+        # consumers. Keep both optimisation modes, and use one concrete VM for
+        # the nested compiler suites. The wider QA tiers retain their own labels.
+        if(_crexx_test MATCHES "^(bg_shared_contracts|level[bg]_promoted_smoke)_rxtvm$" OR
+           _crexx_test MATCHES "^(rxc_function_lookup_diagnostic|(ll)?crexx_contract_generation|rxgraph_unit)$" OR
+           _crexx_test MATCHES "^optimizer_focused_(O[012]|compiler)$" OR
+           _crexx_test MATCHES "^(testrexx0|testObject(Collections|Equality)|test_parse_compiled_patterns)_(noopt|opt)$" OR
+           _crexx_test MATCHES "^(testRexxClassicBifCondition|testRexxScript(Compat|Runtime|ArrayExpose)|rexxclassic_parse_relays)_(noopt|opt)$" OR
+           _crexx_test MATCHES "^(rxpa_native_payload_funcs_(static|dynamic)|rxpa_mult_test)_(noopt|opt)$" OR
+           _crexx_test MATCHES "^(ts_stem|ts_http_server_failures|ts_ll(source|records|prepared|borrowed)|levell_lexical_reuse)_" OR
+           _crexx_test MATCHES "^(crexx_driver_output_lock|crexx_rexxscript_smoke|rxlang_lexical_reuse_cli|langtools_perf_toolkit)$" OR
+           _crexx_test MATCHES "^benchmark_(awfy_(permute|richards)|rexxcps_levelb|parse_frozen|rexxcps_decimal_register_integrity)")
+            set_property(TEST "${_crexx_test}" APPEND PROPERTY LABELS source-regression)
+        endif()
+
         # Delivery can credit a complete functional run for optimizer parity.
         # Keep its selection a superset of qa-optimizer-parity.
         if("optimizer-parity" IN_LIST _crexx_labels AND

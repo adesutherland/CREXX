@@ -800,7 +800,7 @@ builder: class
     return ir.read(rslot)
 
   invoke: method = .int
-    arg name = .string, owner = '', receiver = 0, parens = 1
+    arg name = .string, owner = '', receiver = 0, parens = 1, calleetok = 0
     ir = dereference _draft; u = dereference _unit
     before = _borrowed
     id = 0; s = .int; i = .int; n = .int; variadic = .int; more = .int
@@ -809,17 +809,18 @@ builder: class
     values = .int[]; slots = .int[]; opts = .int[]; shift = 0
     is_task_call = 0; save_cap = .int; arg_pres = .int[]; arg_vals = .int[]
     tdiag = ''; scope_slot = .int; own_scope = 0; hslot = .int
+    if calleetok < 1 then calleetok = _pos-1
     if owner == '' & _owner \== '' then do
       id = u.resolve(name,_owner)
       if id > 0 then do; owner = _owner; receiver = _receiver; end
-      else if u.error() \== '' then return fail(u.error(),_pos-1)
+      else if u.error() \== '' then return fail(u.error(),calleetok)
     end
     if id = 0 then id = u.resolve(name,owner)
     if id = 0 then do
-      if u.error() \== '' then return fail(u.error(),_pos-1)
-      return fail('CALL: unknown routine ' || owner || name)
+      if u.error() \== '' then return fail(u.error(),calleetok)
+      return fail('CALL: unknown routine ' || owner || name,calleetok)
     end
-    if u.role(id) == 'initialiser' then return fail('CALL: initialiser cannot be called')
+    if u.role(id) == 'initialiser' then return fail('CALL: initialiser cannot be called',calleetok)
     if u.istask(id) & u.role(id) \== 'factory' & \(id = _proc & u.istask(_proc)) then do
       if u.abstract(id) then return fail('TASK: #TASK_DYNAMIC_TARGET: cannot invoke task method through an interface')
       if u.istask(_proc) then return fail('TASK: #TASK_NESTED_WAIT: task callable cannot synchronously wait on another task')
@@ -946,41 +947,73 @@ builder: class
     end
     return 0
 
+  equivalence_expr: method = .int
+    arg a = .int, nextlevel = .int, eqtok = .int
+    ir = dereference _draft; u = dereference _unit
+    before = _borrowed
+    l = .string; r = .string; lhs_obj = .int; rslot = 0; av = 0; b = .int; bv = .int
+    peq = .int; rhs = .int; eqk = .int; desc = .string; tgt = .int; eqres = .int
+    vals = .int[]; slots = .int[]; opts = .int[]
+    l = u.actualtype(dtype(a))
+    lhs_obj = (\simple(l) & \u.isarray(l) & left(l,10) \== 'reference ' & l \== '.void')
+    /* Bind addressable receiver storage or evaluate computed/property LHS once
+     * strictly before parsing/evaluating RHS so side-effecting RHS expressions
+     * preserve left-to-right evaluation and receiver mutations persist in place. */
+    if lhs_obj & a < 0 & _propowner[-a] == '' then do
+      rslot = addressslot(a)
+    end
+    else if a <> 0 then do
+      av = readvalue(a)
+      if _error == '' & lhs_obj then do
+        rslot = temp(l); call ir.store(rslot,av)
+      end
+    end
+    if _error \== '' then do; call retire(before); return 0; end
+    b = expression(nextlevel)
+    if _error \== '' then do; call retire(before); return 0; end
+    r = u.actualtype(dtype(b))
+    if \lhs_obj | simple(r) | u.isarray(r) | left(r,10) == 'reference ' | r == '.void' then do
+      call retire(before)
+      return fail('TYPE: #EQ_REQUIRES_OBJECT_EQUATABLE: <eq> requires object operands with ObjectEquatable left operand',eqtok)
+    end
+    if l \== '.data..objectequatable' & \u.implements(l,'.data..objectequatable') then do
+      call retire(before)
+      return fail('TYPE: #EQ_REQUIRES_OBJECT_EQUATABLE: ' || l || ' does not implement data.ObjectEquatable',eqtok)
+    end
+    peq = u.resolve('equivalent',l)
+    if peq = 0 then peq = u.resolve('equivalent','.data..objectequatable')
+    if peq = 0 | u.argc(peq) < 1 then do
+      call retire(before)
+      return fail('CALL: missing data.ObjectEquatable.equivalent contract',eqtok)
+    end
+    bv = readvalue(b)
+    if _error \== '' then do; call retire(before); return 0; end
+    rhs = convert(bv,'.object',1)
+    if _error \== '' then do; call retire(before); return 0; end
+    slots[1] = rslot; vals[1] = 0; opts[1] = 0
+    slots[2] = 0; vals[2] = rhs; opts[2] = u.optional(peq,1)
+    do eqk = 2 to u.argc(peq)
+      if \u.optional(peq,eqk) then do
+        call retire(before)
+        return fail('CALL: missing required argument for equivalent',eqtok)
+      end
+      slots[eqk+1] = 0; vals[eqk+1] = 0; opts[eqk+1] = 1
+    end
+    if u.abstract(peq) then do
+      desc = 'rxsig1|equivalent|' || u.wireresult(peq) || '|' || u.arguments(peq)
+      tgt = ir.emit('resolvemethod','.int','%out,%s' || rslot || ',"' || desc || '"')
+      eqres = ir.indirect(tgt,u.result(peq),vals,slots,opts)
+    end
+    else if u.vararg(peq) then eqres = ir.variadic(u.symbol(peq),u.result(peq),vals,slots,opts)
+    else eqres = ir.invoke(u.symbol(peq),u.result(peq),vals,slots,opts)
+    call retire(before)
+    return convert(eqres,'.boolean')
+
   comparison: method = .int
     arg op = .string, a = .int, b = .int
     pre = .string; want = .string; rel = .string; strict = .int
-    peq = .int; rslot = .int; rhs = .int; eqk = .int; desc = .string; tgt = .int; eqres = .int
-    vals = .int[]; slots = .int[]; opts = .int[]
     ir = dereference _draft; u = dereference _unit
     l = u.actualtype(dtype(a)); r = u.actualtype(dtype(b))
-    if op == '<eq>' then do
-      if simple(l) | simple(r) | u.isarray(l) | u.isarray(r) | left(l,10) == 'reference ' | left(r,10) == 'reference ' | l == '.void' | r == '.void' then do
-        return fail('TYPE: #EQ_REQUIRES_OBJECT_EQUATABLE: <eq> requires object operands with ObjectEquatable left operand')
-      end
-      if l \== '.data..objectequatable' & \u.implements(l,'.data..objectequatable') then do
-        return fail('TYPE: #EQ_REQUIRES_OBJECT_EQUATABLE: ' || l || ' does not implement data.ObjectEquatable')
-      end
-      peq = u.resolve('equivalent',l)
-      if peq = 0 then peq = u.resolve('equivalent','.data..objectequatable')
-      if peq = 0 | u.argc(peq) < 1 then return fail('CALL: missing data.ObjectEquatable.equivalent contract')
-      rslot = temp(l); call ir.store(rslot,readvalue(a))
-      rhs = convert(b,'.object',1)
-      if _error \== '' then return 0
-      slots[1] = rslot; vals[1] = 0; opts[1] = 0
-      slots[2] = 0; vals[2] = rhs; opts[2] = u.optional(peq,1)
-      do eqk = 2 to u.argc(peq)
-        if \u.optional(peq,eqk) then return fail('CALL: missing required argument for equivalent')
-        slots[eqk+1] = 0; vals[eqk+1] = 0; opts[eqk+1] = 1
-      end
-      if u.abstract(peq) then do
-        desc = 'rxsig1|equivalent|' || u.wireresult(peq) || '|' || u.arguments(peq)
-        tgt = ir.emit('resolvemethod','.int','%out,%s' || rslot || ',"' || desc || '"')
-        eqres = ir.indirect(tgt,u.result(peq),vals,slots,opts)
-      end
-      else if u.vararg(peq) then eqres = ir.variadic(u.symbol(peq),u.result(peq),vals,slots,opts)
-      else eqres = ir.invoke(u.symbol(peq),u.result(peq),vals,slots,opts)
-      return convert(eqres,'.boolean')
-    end
     if op == '<refsame>' then do
       if left(l,10) \== 'reference ' | left(r,10) \== 'reference ' then return fail('TYPE: #REFSAME_REQUIRES_REFERENCES: <refsame> requires reference operands')
       if l \== r then return fail('TYPE: #REFERENCE_TYPE_MISMATCH: <refsame> requires matching reference types')
@@ -1579,6 +1612,7 @@ builder: class
   expression: method = .int
     arg level = 1, wanted = ''
     op = .string; rank = .int; implicit = .int; t = .string; nextlevel = .int; b = .int; estop = .int
+    optok = .int; lt = .string; lhs_obj = .int; is_match = .int; ignored_is = .int
     if \account() then return 0
     if level = 1 & \_in_wave_plan & _hastasks then do
       estop = find_expr_end(_pos)
@@ -1591,7 +1625,7 @@ builder: class
     u = dereference _unit; ir = dereference _draft
     a = primary(wanted)
     do while _error == '' & _pos < _stop
-      op = token(); rank = priority(op); implicit = 0
+      op = token(); rank = priority(op); implicit = 0; optok = _pos
       if rank = 0 then do
         if \startsvalue(op) then leave
         rank = 4; implicit = 1; op = '||'
@@ -1608,12 +1642,29 @@ builder: class
           else call fail('TYPE: invalid type ' || t,_pos-1)
           leave
         end
+        if a = 0 | dtype(a) == '.void' then do; call fail('TYPE: #RETURNS_VOID: expression does not produce a value',_pos-1); leave; end
         if left(dtype(a),10) == 'reference ' then do; call fail('TYPE: references cannot be cast or tested',_pos-1); leave; end
         if op == 'as' then a = convert(a,t,1)
         else do
-          if u.isarray(t) | simple(t) | t == '.object' then do; call fail('TYPE: #TYPE_MISMATCH: invalid runtime type target ' || t,_pos-1); leave; end
-          a = ir.emit('istype','.boolean','%out,' || operand(a) || ',"' || u.classid(t) || '"')
+          if u.isarray(t) | left(t,10) == 'reference ' then do; call fail('TYPE: #TYPE_MISMATCH: invalid runtime type target ' || t,_pos-1); leave; end
+          lt = u.actualtype(dtype(a))
+          lhs_obj = (\simple(lt) & \u.isarray(lt) & left(lt,10) \== 'reference ' & lt \== '.void')
+          if \simple(t) & t \== '.object' & lhs_obj then do
+            a = ir.emit('istype','.boolean','%out,' || operand(a) || ',"' || u.classid(t) || '"')
+          end
+          else do
+            ignored_is = readvalue(a)
+            if _error \== '' then leave
+            if t == '.object' then is_match = lhs_obj
+            else if simple(t) then is_match = (lt == t & \u.isarray(lt))
+            else is_match = 0
+            a = ir.literal('.boolean',is_match as .string)
+          end
         end
+        iterate
+      end
+      if op == '<eq>' then do
+        a = equivalence_expr(a,rank+1,optok)
         iterate
       end
       a = readvalue(a)
@@ -2086,7 +2137,7 @@ builder: class
         tokat = _pos; name = substr(token(),2); kind = u.kind(_pos); _pos = _pos+1
         if u.isarray(dtype(x)) then do
           if kind == 'number' then x = indexed_step(x,numbervalue(name),0,name == '0',1)
-          else if token() == '(' then x = invoke(name,dtype(x),x,1)
+          else if token() == '(' then x = invoke(name,dtype(x),x,1,tokat)
           else do
             if name == '' then return fail('NAME: missing array subscript',tokat)
             subscript = lookup(name)
@@ -2095,7 +2146,7 @@ builder: class
           end
         end
         else if kind \== 'number' & name \== '' & token() == '(' then do
-          x = invoke(name,dtype(x),x,1)
+          x = invoke(name,dtype(x),x,1,tokat)
         end
         else if _owner \== '' & kind \== 'number' & name \== '' & u.actualtype(dtype(x)) == _owner & u.attrid(_owner,name) > 0 then do
           aid = u.attrid(_owner,name)
@@ -2125,9 +2176,10 @@ builder: class
     return x
 
   typename: method = .int
-    arg t = .string
+    arg t = .string, typetok = 0
     u = dereference _unit
-    dok = 0; cdims = .string; closeb = .int
+    dok = 0; cdims = .string; closeb = .int; ftok = typetok
+    if ftok < 1 then ftok = _pos-1
     rawt = t
     t = u.actualtype(t)
     if token() == '[' then do
@@ -2139,16 +2191,16 @@ builder: class
       return initial(t || '[' || cdims || ']')
     end
     name = '*'
-    if left(token(),1) == '.' & token(1) == '(' then do; name = substr(token(),2); _pos = _pos+1; end
+    if left(token(),1) == '.' & token(1) == '(' then do; ftok = _pos; name = substr(token(),2); _pos = _pos+1; end
     if token() == '(' then do
       if simple(t) | t == '.object' then do
-        return fail('TYPE: #CLASS_NOT_FOUND: ' || t || ' is not a class factory',_pos-1)
+        return fail('TYPE: #CLASS_NOT_FOUND: ' || t || ' is not a class factory',ftok)
       end
       if name == '*' & \u.known(t) & pos('..',substr(rawt,2)) > 0 then do
-        if u.resolve(substr(rawt,2)) > 0 then return invoke(substr(rawt,2),'',0,1)
+        if u.resolve(substr(rawt,2)) > 0 then return invoke(substr(rawt,2),'',0,1,ftok)
       end
-      if u.ambiguous_type(t) then return fail('LL_COMPILER_BIND: ambiguous type ' || t,_pos-1)
-      return invoke(name,t,0,1)
+      if u.ambiguous_type(t) then return fail('LL_COMPILER_BIND: ambiguous type ' || t,ftok)
+      return invoke(name,t,0,1,ftok)
     end
     return initial(t)
 
@@ -2348,14 +2400,14 @@ builder: class
       when left(op,5) == '<at..' | left(op,9) == '<packed..' then x = binaryaccess(op,0)
       when kind == 'string' then x = stringvalue(u.raw(at),wanted)
       when kind == 'number' then x = numbervalue(op,wanted)
-      when kind == 'type' then x = typename(op)
+      when kind == 'type' then x = typename(op,at)
       when kind == 'presence' then do
         ordinal = _formal.get(substr(op,2))
         if ordinal == '' then return fail('ARG: unknown presence query ' || op,at)
         x = ir.present(ordinal as .int)
       end
       when kind == 'id' then do
-        if token() == '(' & u.abuts(_pos) then x = invoke(op)
+        if token() == '(' & u.abuts(_pos) then x = invoke(op,'',0,1,at)
         else do
           if _par_depth > 0 then do
             pi = find_pending_var(op)
@@ -4373,20 +4425,21 @@ builder: class
     return
 
   command: method = .void
-    arg name = .string
+    arg name = .string, calleetok = 0
     u = dereference _unit
-    x = .int; more = .int; bquery = .int; zero = .int; index = .int; islast = .int; methodname = .string
+    x = .int; more = .int; bquery = .int; zero = .int; index = .int; islast = .int; methodname = .string; mtok = .int
+    if calleetok < 1 then calleetok = _pos-1
     if left(name,1) == '.' & pos('..',substr(name,2)) > 0 & \u.known(u.actualtype(name)) then do
       if u.resolve(substr(name,2)) > 0 then name = substr(name,2)
     end
     if token() == '(' then do
-      x = invoke(name)
+      x = invoke(name,'',0,1,calleetok)
       call postfix(x)
       return
     end
     if token() == '[' | left(token(),1) == '.' then do
       x = lookup(name)
-      if x = 0 then do; call fail('CALL: unknown receiver ' || name); return; end
+      if x = 0 then do; call fail('CALL: unknown receiver ' || name,calleetok); return; end
       do while token() == '['
         _pos = _pos+1
         if take(']') then x = indexed_step(x,0,1,0,1)
@@ -4406,12 +4459,12 @@ builder: class
         end
       end
       if left(token(),1) \== '.' then do; call fail('CALL: missing method'); return; end
-      methodname = substr(token(),2); _pos = _pos+1
-      x = invoke(methodname,dtype(x),x,token() == '(')
+      mtok = _pos; methodname = substr(token(),2); _pos = _pos+1
+      x = invoke(methodname,dtype(x),x,token() == '(',mtok)
       call postfix(x)
       return
     end
-    call invoke(name,'',0,0)
+    call invoke(name,'',0,0,calleetok)
     return
 
   /* Execute Stage B exit process() at statement head at; returns 1 when handled
@@ -4541,7 +4594,7 @@ builder: class
         else v = convert(expression(),'.string')
         if _error == '' then call ir.raw('say','%v' || v)
       end
-      when op == 'call' then do; name = token(); _pos = _pos+1; call command(name); end
+      when op == 'call' then do; name = token(); _pos = _pos+1; call command(name,_pos-1); end
       when op == 'assembler' then call fail('PROFILE: #ASSEMBLER_ONLY_LEVELB: ASSEMBLER is only permitted in Level B',at)
       when op == 'numeric' then call midnumeric(at)
       when op == 'append' | op == 'insert' | op == 'remove' | op == 'clear' then call array_mutation(op,at)
@@ -4590,10 +4643,10 @@ builder: class
           else leave
         end
         if u.text(i) == '=' then do; _pos = at; call assignment(op); end
-        else if left(u.text(i-1),1) == '.' & u.kind(i-1) == 'type' & (u.text(i) == '(' | u.text(i) == ';') then call command(op)
+        else if left(u.text(i-1),1) == '.' & u.kind(i-1) == 'type' & (u.text(i) == '(' | u.text(i) == ';') then call command(op,at)
         else do; _pos = at; call environment(1); end
       end
-      when u.kind(at) == 'id' & token() == '(' then call command(op)
+      when u.kind(at) == 'id' & token() == '(' then call command(op,at)
       when op == 'when' | op == 'otherwise' | op == 'else' | op == 'then' | op == 'end' | op == 'on' then do
         call fail('SYNTAX: unsupported Level G statement ' || op,at)
       end

@@ -1,0 +1,3 @@
+.meta "multidim_contract.operationcontract"="b" ".unknown" .interface
+.meta "multidim_contract.operationcontract"="method" "multidiminput" ".string" "values=.string[2,3]" .member
+.globals=0

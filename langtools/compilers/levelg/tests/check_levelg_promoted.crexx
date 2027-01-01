@@ -1161,4 +1161,83 @@ verify_trace_passive_optimisation: procedure = .void expose checks failures
   cspan_a = canonicalize_rxas_after_marker(creq_a.output().text(),'"  n = random(7, 7)"')
   cspan_b = canonicalize_rxas_after_marker(creq_b.output().text(),'"  n = random(7, 7)"')
   call record_check((creq_a.status() = 0 & creq_b.status() = 0 & cspan_a \== '' & cspan_a == cspan_b & pos('step()',cspan_b) = 0),'trace_containing_proc_identical_compiler_rxas',cspan_a || nl || '---VS---' || nl || cspan_b)
+
+  /* Level G `<eq>` in-place receiver dispatch, single left-before-right evaluation,
+   * and `expr is .object` / `.Class` contracts across -n, opt, and --run (a1c1ac58). */
+  eq_mut_src = ,
+    'options levelg' || nl || ,
+    'import data' || nl || ,
+    'EqKey: class implements .ObjectEquatable' || nl || ,
+    '  v_ = .string' || nl || ,
+    '  calls_ = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg v = .string' || nl || ,
+    '    v_ = v; calls_ = 0; return' || nl || ,
+    '  equivalent: method = .boolean' || nl || ,
+    '    arg other = .object' || nl || ,
+    '    o = other as .EqKey' || nl || ,
+    '    calls_ = calls_ + 1' || nl || ,
+    '    return v_ == o.val()' || nl || ,
+    '  val: method = .string' || nl || ,
+    '    return v_' || nl || ,
+    '  calls: method = .int' || nl || ,
+    '    return calls_' || nl || ,
+    'KeyHolder: class' || nl || ,
+    '  k_ = .EqKey' || nl || ,
+    '  log_ = .string' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg k = .EqKey' || nl || ,
+    '    k_ = k; log_ = ""; return' || nl || ,
+    '  get: method = .EqKey' || nl || ,
+    '    arg key = .string' || nl || ,
+    '    log_ = log_ || "G:" || key || ","' || nl || ,
+    '    return k_' || nl || ,
+    '  log: method = .string' || nl || ,
+    '    return log_' || nl || ,
+    'idx_once: procedure = .int' || nl || ,
+    '  arg expose trace_s = .string' || nl || ,
+    '  trace_s = trace_s || "I,"' || nl || ,
+    '  return 1' || nl || ,
+    'rhs_once: procedure = .EqKey' || nl || ,
+    '  arg expose trace_s = .string, k = .EqKey' || nl || ,
+    '  trace_s = trace_s || "R,"' || nl || ,
+    '  return k' || nl || ,
+    'rhs_holder: procedure = .EqKey' || nl || ,
+    '  arg h = .KeyHolder, k = .EqKey' || nl || ,
+    '  ignored = h.get("rhs")' || nl || ,
+    '  return k' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  left = .EqKey("same")' || nl || ,
+    '  same = .EqKey("same")' || nl || ,
+    '  diff = .EqKey("diff")' || nl || ,
+    '  e1 = (left <eq> same)' || nl || ,
+    '  c1 = left.calls()' || nl || ,
+    '  e2 = (left <EQ> diff)' || nl || ,
+    '  c2 = left.calls()' || nl || ,
+    '  e3 = (left <eq> left)' || nl || ,
+    '  c3 = left.calls()' || nl || ,
+    '  contract = .ObjectEquatable' || nl || ,
+    '  contract = left' || nl || ,
+    '  e4 = (contract <eq> same)' || nl || ,
+    '  c4 = (contract as .EqKey).calls()' || nl || ,
+    '  arr = .EqKey[1]' || nl || ,
+    '  arr[1] = .EqKey("same")' || nl || ,
+    '  ord = ""' || nl || ,
+    '  e5 = (arr[idx_once(ord)] <eq> rhs_once(ord, same))' || nl || ,
+    '  c5 = arr[1].calls()' || nl || ,
+    '  holder = .KeyHolder(.EqKey("same"))' || nl || ,
+    '  e6 = (holder.lhs <eq> rhs_holder(holder, same))' || nl || ,
+    '  bare = .EqKey' || nl || ,
+    '  t_is = (bare is .object) || "," || (bare is .EqKey) || "," || (bare is .ObjectEquatable) || "," || (42 is .object) || "," || (42 is .int)' || nl || ,
+    '  say e1 || ":" || c1 || "|" || e2 || ":" || c2 || "|" || e3 || ":" || c3 || "|" || e4 || ":" || c4 || "|" || e5 || ":" || c5 || ":" || ord || "|" || e6 || ":" || holder.log() || "|" || t_is' || nl || ,
+    '  return 0' || nl
+  eq_mut_exp = '1:1|0:2|1:3|1:4|1:1:I,R,|1:G:lhs,G:rhs,|1,1,1,0,1' || nl
+  eq_libs = .string[]; eq_libs[1] = bindir || '/classlib.rxbin'
+  rc_eq_opt = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_eq_mut_opt','.crexx',eq_mut_src,reference empty,reference eq_libs,reference empty,out_opt,diag_opt,1,0)
+  rc_eq_noopt = compile_link_run(rxcg,rxas,rxlink,vm,bindir,workdir,'g_eq_mut_noopt','.crexx',eq_mut_src,reference noopt,reference eq_libs,reference empty,out_noopt,diag_noopt,1,1)
+  eq_run_args = .string[]
+  eq_run_args[1] = rxcg; eq_run_args[2] = '--run'; eq_run_args[3] = '--'; eq_run_args[4] = workdir || '/g_eq_mut_opt.crexx'
+  rc_eq_run = run_cmd(reference eq_run_args,out_err,diag_err)
+  call record_check((rc_eq_opt = 0 & out_opt == eq_mut_exp & rc_eq_noopt = 0 & out_noopt == eq_mut_exp & rc_eq_run = 0 & out_err == eq_mut_exp),'eq_receiver_mutation_order_and_is_object_all_modes',out_opt || diag_opt || ' | ' || out_noopt || diag_noopt || ' | ' || out_err || diag_err)
+  call expect_reject rxcg,bindir,workdir,'g_is_array_target','options levelg' || nl || 'a = .int[]; say (a is .int[])' || nl,'#type_mismatch'
   return

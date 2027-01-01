@@ -71,6 +71,7 @@ consumer: procedure = .string expose names nl
   text = text || "  pool = .rexxpool..RexxVariablePool(1)" || nl
   text = text || "  config = .rexxclassicconfig..RexxClassicConfig('UTF8')" || nl
   text = text || "  context = .rexxclassiccontext..RexxClassicContext(reference activation,reference pool,reference config)" || nl
+  text = text || "  active_context = reference .rexxclassiccontext..RexxClassicContext" || nl
   text = text || "  active_context = reference context" || nl
   i = .int
   do i = 1 to words(names)

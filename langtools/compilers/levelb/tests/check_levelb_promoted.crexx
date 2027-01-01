@@ -996,6 +996,194 @@ main: procedure = .int expose checks failures
   rc_sk_noopt = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'stem_key_noopt',stem_key_src,reference noopt_flags,out,diag)
   call record_check((rc_sk_noopt = 0 & out == stem_key_exp), 'stem_compound_key_concat_noopt', out || diag)
 
+  /* Level B `expr is .type` type-test contracts (a1c1ac58):
+   * - `.object` / `.Object` matches any object-typed expression (including bare
+   *   uninitialized class/object defaults) and returns 0 on scalars/arrays,
+   *   evaluating the LHS once without emitting bogus `<module>.object` istype.
+   * - Scalar targets (`.int`, `.string`) evaluate LHS once and resolve statically.
+   * - Concrete class/interface targets emit `istype` with `u.classid(target)`.
+   * - Array, `.void`, and `reference` targets fail closed at compile time. */
+  is_obj_src = ,
+    'options levelb' || nl || ,
+    'IThing: interface' || nl || ,
+    '  label: method = .string' || nl || ,
+    'BoxThing: class implements .IThing' || nl || ,
+    '  s = .string' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg v = .string' || nl || ,
+    '    s = v; return' || nl || ,
+    '  label: method = .string' || nl || ,
+    '    return s' || nl || ,
+    'OtherThing: class' || nl || ,
+    '  *: factory' || nl || ,
+    '    return' || nl || ,
+    'bump_int: procedure = .int' || nl || ,
+    '  arg expose cnt = .int' || nl || ,
+    '  cnt = cnt + 1' || nl || ,
+    '  return 42' || nl || ,
+    'bump_box: procedure = .BoxThing' || nl || ,
+    '  arg expose cnt = .int' || nl || ,
+    '  cnt = cnt + 1' || nl || ,
+    '  return .BoxThing("live")' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  bare = .BoxThing' || nl || ,
+    '  gen = .object' || nl || ,
+    '  live = .BoxThing("ok")' || nl || ,
+    '  arr = .object[]' || nl || ,
+    '  c = 0' || nl || ,
+    '  r1 = (bare is .object) || "," || (bare is .Object) || "," || initialized(bare) || "," || (bare is .BoxThing) || "," || (bare is .IThing) || "," || (bare is .OtherThing)' || nl || ,
+    '  r2 = (gen is .object) || "," || (live is .object) || "," || (42 is .object) || "," || (arr is .object)' || nl || ,
+    '  r3 = (bump_int(c) is .int) || "," || (bump_int(c) is .string) || "," || (bump_int(c) is .BoxThing) || "," || (bump_box(c) is .object) || "," || c' || nl || ,
+    '  sig = 0' || nl || ,
+    '  do' || nl || ,
+    '    s = bare.label()' || nl || ,
+    '  on signal object_not_initialized' || nl || ,
+    '    sig = 1' || nl || ,
+    '  end' || nl || ,
+    '  say r1 || "|" || r2 || "|" || r3 || "|" || sig' || nl || ,
+    '  return 0' || nl
+  is_obj_exp = '1,1,0,1,1,0|1,1,0,0|1,0,0,1,4|1' || nl
+  rc_is_opt = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'is_obj_opt',is_obj_src,reference empty,out,diag)
+  is_rxas = read_text(workdir || '/is_obj_opt.rxas')
+  call record_check((rc_is_opt = 0 & out == is_obj_exp & pos('istype ',lower(is_rxas)) > 0 & pos('is_obj_opt.object"',lower(is_rxas)) = 0 & pos('is_obj_opt.int"',lower(is_rxas)) = 0), 'levelb_is_object_and_scalar_opt', out || diag || is_rxas)
+  rc_is_noopt = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'is_obj_noopt',is_obj_src,reference noopt_flags,out,diag)
+  call record_check((rc_is_noopt = 0 & out == is_obj_exp), 'levelb_is_object_and_scalar_noopt', out || diag)
+  call expect_reject rxcb, bindir, workdir, 'is_arr_target', ,
+    'options levelb' || nl || 'a = .int[]; say (a is .int[])' || nl, '#type_mismatch'
+  call expect_reject rxcb, bindir, workdir, 'is_void_target', ,
+    'options levelb' || nl || 'say (1 is .void)' || nl, 'invalid type'
+  call expect_reject rxcb, bindir, workdir, 'is_ref_lhs', ,
+    'options levelb' || nl || 'x = 1; r = reference x; say (r is .int)' || nl, 'references cannot be cast or tested'
+
+  /* Level B 1-D bounded interface/routine formals, results, real defaults,
+   * cross-package imports, and multi-D formal rejection (4d2bdf2c). */
+  bformal_src = ,
+    'options levelb' || nl || ,
+    'TagBox: class' || nl || ,
+    '  v = .string' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg s = .string' || nl || ,
+    '    v = s; return' || nl || ,
+    '  get: method = .string' || nl || ,
+    '    return v' || nl || ,
+    'FixedContract: interface' || nl || ,
+    '  fixedinput: method = .string' || nl || ,
+    '    arg values = .string[4]' || nl || ,
+    '  optfixed: method = .string' || nl || ,
+    '    arg ?values = .string[4]' || nl || ,
+    '  rangeinput: method = .int' || nl || ,
+    '    arg values = .int[0 to 5]' || nl || ,
+    '  openzero: method = .int' || nl || ,
+    '    arg values = .int[0 to *]' || nl || ,
+    '  dyninput: method = .int' || nl || ,
+    '    arg a = .string[], b = .string[*]' || nl || ,
+    '  fixedres: method = .string[3]' || nl || ,
+    'FixedImpl: class implements .FixedContract' || nl || ,
+    '  *: factory' || nl || ,
+    '    return' || nl || ,
+    '  fixedinput: method = .string' || nl || ,
+    '    arg values = .string[4]' || nl || ,
+    '    return values[1] || ":" || values[4]' || nl || ,
+    '  optfixed: method = .string' || nl || ,
+    '    arg ?values = .string[4]' || nl || ,
+    '    values[4] = "ok4"' || nl || ,
+    '    return values[1] || ":" || values[4]' || nl || ,
+    '  rangeinput: method = .int' || nl || ,
+    '    arg values = .int[0 to 5]' || nl || ,
+    '    return values[0] + values[5]' || nl || ,
+    '  openzero: method = .int' || nl || ,
+    '    arg values = .int[0 to *]' || nl || ,
+    '    return values[0] + values[2]' || nl || ,
+    '  dyninput: method = .int' || nl || ,
+    '    arg a = .string[], b = .string[*]' || nl || ,
+    '    return a[0] + b[0]' || nl || ,
+    '  fixedres: method = .string[3]' || nl || ,
+    '    out = .string[3]' || nl || ,
+    '    out[1] = "r1"; out[3] = "r3"' || nl || ,
+    '    return out' || nl || ,
+    'with_defaults: procedure = .string' || nl || ,
+    '  arg n = 42, s = "abc", box = .TagBox("def")' || nl || ,
+    '  return n || ":" || s || ":" || box.get()' || nl || ,
+    'bad_formal_idx: procedure = .string' || nl || ,
+    '  arg values = .string[4], ix = .int' || nl || ,
+    '  return values[ix]' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  impl = .FixedImpl()' || nl || ,
+    '  ifc = impl as .FixedContract' || nl || ,
+    '  s4 = .string[4]; s4[1] = "a"; s4[4] = "d"' || nl || ,
+    '  z5 = .int[0 to 5]; z5[0] = 10; z5[5] = 32' || nl || ,
+    '  zopen = .int[0 to *]; zopen[0] = 3; zopen[2] = 4' || nl || ,
+    '  da = .string[]; da[1] = "x"; db = .string[]; db[1] = "y"; db[2] = "z"' || nl || ,
+    '  fr = ifc.fixedres()' || nl || ,
+    '  oob = 0' || nl || ,
+    '  do' || nl || ,
+    '    ignored = bad_formal_idx(s4, 5)' || nl || ,
+    '  on signal out_of_range' || nl || ,
+    '    oob = 1' || nl || ,
+    '  end' || nl || ,
+    '  say ifc.fixedinput(s4) || "|" || ifc.optfixed() || "|" || ifc.rangeinput(z5) || "|" || ifc.openzero(zopen) || "|" || ifc.dyninput(da, db) || "|" || fr[1] || ":" || fr[3] || "|" || with_defaults() || "|" || oob' || nl || ,
+    '  return 0' || nl
+  bformal_exp = 'a:d|:ok4|42|7|3|r1:r3|42:abc:def|1' || nl
+  rc_bf_opt = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'bformal_opt',bformal_src,reference empty,out,diag)
+  bf_rxas = read_text(workdir || '/bformal_opt.rxas')
+  bf_meta_ok = (pos('"fixedinput" ".string" "values=.string[4]" .member', lower(bf_rxas)) > 0 & ,
+                pos('"optfixed" ".string" "?values=.string[4]" .member', lower(bf_rxas)) > 0 & ,
+                pos('"rangeinput" ".int" "values=.int[0 to 5]" .member', lower(bf_rxas)) > 0 & ,
+                pos('"openzero" ".int" "values=.int[0 to *]" .member', lower(bf_rxas)) > 0 & ,
+                pos('"dyninput" ".int" "a=.string[*],b=.string[*]" .member', lower(bf_rxas)) > 0 & ,
+                pos('"fixedres" ".string[3]" "" .member', lower(bf_rxas)) > 0 & ,
+                pos('"?n=.int,?s=.string,?box=.bformal_opt..tagbox"', lower(bf_rxas)) > 0)
+  call record_check((rc_bf_opt = 0 & out == bformal_exp & bf_meta_ok), 'levelb_bounded_formal_and_result_metadata_opt', out || diag || bf_rxas)
+  rc_bf_noopt = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'bformal_noopt',bformal_src,reference noopt_flags,out,diag)
+  call record_check((rc_bf_noopt = 0 & out == bformal_exp), 'levelb_bounded_formal_and_result_metadata_noopt', out || diag)
+
+  /* Separate .rxbin import of an interface and procedure declaring fixed 1-D formals. */
+  bfpkg_dir = workdir || '/bfpkg_ws'
+  ignored = rxfs..mkdir(bfpkg_dir)
+  bfpkg_src = ,
+    'options levelb' || nl || ,
+    'namespace bfpkg expose IBound sum_quad QuadBox' || nl || ,
+    'IBound: interface' || nl || ,
+    '  take4: method = .string' || nl || ,
+    '    arg values = .string[4]' || nl || ,
+    'QuadBox: class implements .IBound' || nl || ,
+    '  *: factory' || nl || ,
+    '    return' || nl || ,
+    '  take4: method = .string' || nl || ,
+    '    arg values = .string[4]' || nl || ,
+    '    return values[1] || values[4]' || nl || ,
+    'sum_quad: procedure = .int' || nl || ,
+    '  arg v = .int[0 to 3]' || nl || ,
+    '  return v[0] + v[3]' || nl
+  ignored = write_text(bfpkg_dir || '/bfpkg.crexx', bfpkg_src)
+  bfpkg_c = .string[]; bfpkg_c[1] = rxcb; bfpkg_c[2] = '-i'; bfpkg_c[3] = bindir; bfpkg_c[4] = '-o'; bfpkg_c[5] = bfpkg_dir || '/bfpkg'; bfpkg_c[6] = bfpkg_dir || '/bfpkg.crexx'
+  rc_bfp = run_cmd(reference bfpkg_c, out, diag)
+  bfpkg_a = .string[]; bfpkg_a[1] = rxas; bfpkg_a[2] = '-o'; bfpkg_a[3] = bfpkg_dir || '/bfpkg'; bfpkg_a[4] = bfpkg_dir || '/bfpkg.rxas'
+  if rc_bfp = 0 then rc_bfp = run_cmd(reference bfpkg_a, out, diag)
+  bfpkg_use = ,
+    'options levelb' || nl || ,
+    'import bfpkg' || nl || ,
+    's = .string[4]; s[1] = "Q"; s[4] = "4"' || nl || ,
+    'z = .int[0 to 3]; z[0] = 19; z[3] = 23' || nl || ,
+    'qb = .QuadBox() as .IBound' || nl || ,
+    'say qb.take4(s) || ":" || sum_quad(z)' || nl
+  bfpkg_extra = .string[]; bfpkg_extra[1] = '-i'; bfpkg_extra[2] = bfpkg_dir
+  bfpkg_libs = .string[]; bfpkg_libs[1] = bfpkg_dir || '/bfpkg.rxbin'
+  rc_bfpu = -1
+  if rc_bfp = 0 then rc_bfpu = bg_test_harness..compile_link_run_ext(rxcb,rxas,rxlink,vm,bindir,bfpkg_dir,'bfpkg_use','.crexx',bfpkg_use,reference bfpkg_extra,reference bfpkg_libs,reference empty,out,diag)
+  call record_check((rc_bfp = 0 & rc_bfpu = 0 & out == ('Q4:42' || nl)), 'levelb_bounded_formal_separate_rxbin_import', out || diag)
+
+  call expect_reject rxcb, bindir, workdir, 'bformal_multid_iface', ,
+    'options levelb' || nl || 'I: interface' || nl || '  m: method = .int' || nl || '    arg values = .string[2, 3]' || nl || 'main: procedure = .int; return 0' || nl, 'multi-dimensional arrays are outside level b'
+  call expect_reject rxcb, bindir, workdir, 'bformal_multid_proc', ,
+    'options levelb' || nl || 'p: procedure = .int' || nl || '  arg values = .int[2, 3]' || nl || '  return 0' || nl || 'main: procedure = .int; return 0' || nl, 'multi-dimensional arrays are outside level b'
+  call expect_reject rxcb, bindir, workdir, 'bres_multid_proc', ,
+    'options levelb' || nl || 'p: procedure = .string[2, 3]' || nl || '  return .string[]' || nl || 'main: procedure = .int; return 0' || nl, 'multi-dimensional arrays are outside level b'
+  call expect_reject rxcb, bindir, workdir, 'bformal_iface_mismatch', ,
+    'options levelb' || nl || 'I: interface' || nl || '  m: method = .int' || nl || '    arg v = .string[4]' || nl || 'C: class implements .I' || nl || '  m: method = .int' || nl || '    arg v = .string[]' || nl || '    return 0' || nl || 'main: procedure = .int; return 0' || nl, 'incompatible implementation'
+  call expect_reject rxcb, bindir, workdir, 'bformal_ref_fixed', ,
+    'options levelb' || nl || 'p: procedure = .int' || nl || '  arg v = reference .string[4]' || nl || '  return 0' || nl || 'main: procedure = .int; return 0' || nl, 'cannot declare fixed array bounds'
+
   if failures > 0 then do
     say 'LEVELB_PROMOTED|FAIL|checks=' || checks || '|failures=' || failures
     return 1

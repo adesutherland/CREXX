@@ -702,11 +702,8 @@ string(APPEND RXC_FUNCTION_LOOKUP_DIAG_CONTENT
        "if(rxc_res EQUAL 0)\n"
        "  message(FATAL_ERROR \"Expected rxc to reject the unresolved length function.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
        "endif()\n"
-       "if(NOT full_out MATCHES [=[#FUNCTION_NOT_FOUND, \"length\"]=])\n"
+       "if(NOT full_out MATCHES \"CALL at line 5, column 6 [^\\n]*: unknown routine length(\\n|$)\")\n"
        "  message(FATAL_ERROR \"Expected unresolved function diagnostic to point at the callee token.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
-       "endif()\n"
-       "if(full_out MATCHES [=[#FUNCTION_NOT_FOUND, \"length[(]box[.]current]=])\n"
-       "  message(FATAL_ERROR \"Unresolved function diagnostic still includes a truncated nested call span.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
        "endif()\n")
 file(GENERATE OUTPUT "${RXC_FUNCTION_LOOKUP_DIAG_SCRIPT}" CONTENT "${RXC_FUNCTION_LOOKUP_DIAG_CONTENT}")
 

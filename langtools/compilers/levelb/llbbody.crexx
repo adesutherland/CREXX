@@ -254,7 +254,7 @@ builder: class
     pname = _placename[id]
     if pname == '' | left(pname,1) == '$' then return
     _metaemitted[id] = 1
-    call ir.bindmeta(_cell[id],u.identity(_proc) || '.' || pname,u.wiretype_of(_type[id]))
+    call ir.bindmeta(_cell[id],u.identity(_proc) || '.' || pname,u.attrwire_of(_type[id],_origin[id],_upper[id]))
     return
 
   restore_or_clear_var: method = .void
@@ -275,7 +275,7 @@ builder: class
         previd = -prevx
         if _metaemitted[previd] then do
           if _isconstplace[previd] then call ir.constmeta(fqn,_constwire[previd],_constval[previd])
-          else call ir.bindmeta(_cell[previd],fqn,u.wiretype_of(_type[previd]))
+          else call ir.bindmeta(_cell[previd],fqn,u.attrwire_of(_type[previd],_origin[previd],_upper[previd]))
           return
         end
       end
@@ -744,21 +744,22 @@ builder: class
    * become immutable IR inputs, whereas exposed actuals carry only a slot.
    * A method adds the receiver before its source-level formal positions. */
   invoke: method = .int
-    arg name = .string, owner = '', receiver = 0, parens = 1
+    arg name = .string, owner = '', receiver = 0, parens = 1, calleetok = 0
     ir = dereference _draft; u = dereference _unit
     before = _borrowed
     id = .int
+    if calleetok < 1 then calleetok = _pos-1
     if owner == '' & _owner \== '' then do
       id = u.resolve(name,_owner)
       if id > 0 then do; owner = _owner; receiver = _receiver; end
-      else if u.error() \== '' then return fail(u.error(),_pos-1)
+      else if u.error() \== '' then return fail(u.error(),calleetok)
     end
     if id = 0 then id = u.resolve(name,owner)
     if id = 0 then do
-      if u.error() \== '' then return fail(u.error(),_pos-1)
-      return fail('CALL: unknown routine' owner || name)
+      if u.error() \== '' then return fail(u.error(),calleetok)
+      return fail('CALL: unknown routine' owner || name,calleetok)
     end
-    if u.role(id) == 'initialiser' then return fail('CALL: initialiser cannot be called')
+    if u.role(id) == 'initialiser' then return fail('CALL: initialiser cannot be called',calleetok)
     if parens then if \expect('(') then return 0
     values = .int[]; slots = .int[]; opts = .int[]; shift = 0
     if receiver <> 0 then do
@@ -959,6 +960,7 @@ builder: class
    * token interval. A comma, bracket or control keyword belongs to its owner. */
   expression: method = .int
     arg level = 1, wanted = ''
+    tt = .string; lt = .string; lhs_obj = .int; is_match = .int; ignored_is = .int
     if \account() then return 0
     if _depth >= _nesting then return fail('LL_RESOURCE_LIMIT: Level B expression nesting')
     _depth = _depth+1
@@ -984,9 +986,29 @@ builder: class
           else call fail('TYPE: invalid type' t,_pos-1)
           leave
         end
+        tt = u.actualtype(t)
+        if a = 0 | dtype(a) == '.void' then do; call fail('TYPE: expression does not produce a value',_pos-1); leave; end
         if left(dtype(a),10) == 'reference ' then do; call fail('TYPE: references cannot be cast or tested',_pos-1); leave; end
-        if op == 'as' then a = convert(a,t,1)
-        else a = ir.emit('istype','.boolean','%out,' || operand(a) || ',"' || u.classid(t) || '"')
+        if op == 'as' then a = convert(a,tt,1)
+        else do
+          if right(tt,2) == '[]' | left(tt,10) == 'reference ' then do
+            call fail('TYPE: #TYPE_MISMATCH: invalid runtime type target ' || t,_pos-1)
+            leave
+          end
+          lt = u.actualtype(dtype(a))
+          lhs_obj = (\simple(lt) & right(lt,2) \== '[]' & left(lt,10) \== 'reference ' & lt \== '.void')
+          if \simple(tt) & tt \== '.object' & lhs_obj then do
+            a = ir.emit('istype','.boolean','%out,' || operand(a) || ',"' || u.classid(tt) || '"')
+          end
+          else do
+            ignored_is = readvalue(a)
+            if _error \== '' then leave
+            if tt == '.object' then is_match = lhs_obj
+            else if simple(tt) then is_match = (lt == tt & right(lt,2) \== '[]')
+            else is_match = 0
+            a = ir.literal('.boolean',is_match as .string)
+          end
+        end
         iterate
       end
       a = readvalue(a)
@@ -1432,7 +1454,7 @@ builder: class
             if name == 'append' | name == 'insert' | name == 'remove' | name == 'clear' then do
               return fail('PROFILE: mutating array methods are outside Level B',tokat)
             end
-            x = invoke(name,dtype(x),x,1)
+            x = invoke(name,dtype(x),x,1,tokat)
           end
           else do
             if name == '' then return fail('NAME: missing array subscript',tokat)
@@ -1442,7 +1464,7 @@ builder: class
           end
         end
         else if kind \== 'number' & name \== '' & token() == '(' then do
-          x = invoke(name,dtype(x),x,1)
+          x = invoke(name,dtype(x),x,1,tokat)
         end
         else if _owner \== '' & kind \== 'number' & name \== '' & u.actualtype(dtype(x)) == _owner & u.attrid(_owner,name) > 0 then do
           aid = u.attrid(_owner,name)
@@ -1471,8 +1493,10 @@ builder: class
     return x
 
   typename: method = .int
-    arg t = .string
+    arg t = .string, typetok = 0
     u = dereference _unit
+    ftok = typetok
+    if ftok < 1 then ftok = _pos-1
     rawt = t
     t = u.actualtype(t)
     if token() == '[' then do
@@ -1481,7 +1505,7 @@ builder: class
       return initial(t || '[]')
     end
     name = '*'
-    if left(token(),1) == '.' & token(1) == '(' then do; name = substr(token(),2); _pos = _pos+1; end
+    if left(token(),1) == '.' & token(1) == '(' then do; ftok = _pos; name = substr(token(),2); _pos = _pos+1; end
     if token() == '(' then do
       if simple(t) | t == '.object' then do
         _pos = _pos+1
@@ -1491,10 +1515,10 @@ builder: class
         return convert(x,t,1)
       end
       if name == '*' & \u.known(t) & pos('..',substr(rawt,2)) > 0 then do
-        if u.resolve(substr(rawt,2)) > 0 then return invoke(substr(rawt,2),'',0,1)
+        if u.resolve(substr(rawt,2)) > 0 then return invoke(substr(rawt,2),'',0,1,ftok)
       end
-      if u.ambiguous_type(t) then return fail('LL_COMPILER_BIND: ambiguous type ' || t,_pos-1)
-      return invoke(name,t,0,1)
+      if u.ambiguous_type(t) then return fail('LL_COMPILER_BIND: ambiguous type ' || t,ftok)
+      return invoke(name,t,0,1,ftok)
     end
     return initial(t)
 
@@ -1636,14 +1660,14 @@ builder: class
       when left(op,5) == '<at..' | left(op,9) == '<packed..' then x = binaryaccess(op,0)
       when kind == 'string' then x = stringvalue(u.raw(at),wanted)
       when kind == 'number' then x = numbervalue(op,wanted)
-      when kind == 'type' then x = typename(op)
+      when kind == 'type' then x = typename(op,at)
       when kind == 'presence' then do
         ordinal = _formal.get(substr(op,2))
         if ordinal == '' then return fail('ARG: unknown presence query' op,at)
         x = ir.present(ordinal as .int)
       end
       when kind == 'id' then do
-        if token() == '(' & u.start(_pos) = u.finish(at) then x = invoke(op)
+        if token() == '(' & u.start(_pos) = u.finish(at) then x = invoke(op,'',0,1,at)
         else do
           x = lookup(op)
           if x = 0 then do
@@ -2874,32 +2898,33 @@ builder: class
     return
 
   command: method = .void
-    arg name = .string
+    arg name = .string, calleetok = 0
     u = dereference _unit
-    x = .int
+    x = .int; mtok = .int
+    if calleetok < 1 then calleetok = _pos-1
     if left(name,1) == '.' & pos('..',substr(name,2)) > 0 & \u.known(u.actualtype(name)) then do
       if u.resolve(substr(name,2)) > 0 then name = substr(name,2)
     end
     if token() == '(' then do
-      x = invoke(name)
+      x = invoke(name,'',0,1,calleetok)
       call postfix(x)
       return
     end
     if token() == '[' | left(token(),1) == '.' then do
       x = lookup(name)
-      if x = 0 then do; call fail('CALL: unknown receiver' name); return; end
+      if x = 0 then do; call fail('CALL: unknown receiver' name,calleetok); return; end
       do while token() == '['
         _pos = _pos+1; index = expression()
         if \expect(']') then return
         x = indexed(x,index)
       end
       if left(token(),1) \== '.' then do; call fail('CALL: missing method'); return; end
-      methodname = substr(token(),2); _pos = _pos+1
-      x = invoke(methodname,dtype(x),x,token() == '(')
+      mtok = _pos; methodname = substr(token(),2); _pos = _pos+1
+      x = invoke(methodname,dtype(x),x,token() == '(',mtok)
       call postfix(x)
       return
     end
-    call invoke(name,'',0,0)
+    call invoke(name,'',0,0,calleetok)
     return
 
   clear_statement: method = .void
@@ -3105,7 +3130,7 @@ builder: class
         else v = convert(expression(),'.string')
         if _error == '' then call ir.raw('say','%v' || v)
       end
-      when op == 'call' then do; name = token(); _pos = _pos+1; call command(name); end
+      when op == 'call' then do; name = token(); _pos = _pos+1; call command(name,_pos-1); end
       when op == 'assembler' then call assembly()
       when op == 'numeric' then call midnumeric(at)
       when op == 'parse' then call parse_statement(at)
@@ -3139,10 +3164,10 @@ builder: class
           else leave
         end
         if u.text(i) == '=' then do; _pos = at; call assignment(op); end
-        else if left(u.text(i-1),1) == '.' & u.kind(i-1) == 'type' & (u.text(i) == '(' | u.text(i) == ';') then call command(op)
+        else if left(u.text(i-1),1) == '.' & u.kind(i-1) == 'type' & (u.text(i) == '(' | u.text(i) == ';') then call command(op,at)
         else do; _pos = at; call environment(1); end
       end
-      when u.kind(at) == 'id' & token() == '(' then call command(op)
+      when u.kind(at) == 'id' & token() == '(' then call command(op,at)
       when op == 'when' | op == 'otherwise' | op == 'else' | op == 'then' | op == 'end' | op == 'on' then do
         call fail('SYNTAX: unsupported Level B statement' op,at)
       end
@@ -3352,6 +3377,8 @@ builder: class
         if _error \== '' | ir.error() \== '' then return
       end
       x = localcell(u.param(_proc,i),t,i+shift,defval)
+      _origin[-x] = u.porigin(_proc,i); _upper[-x] = u.pupper(_proc,i)
+      if _upper[-x] > 0 then call ir.raw('minattrs',operand(x) || ',' || _upper[-x])
       if first > 0 & defval = 0 then do
         resume = _pos; _pos = first
         yes = ir.label(); no = ir.label()

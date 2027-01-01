@@ -119,12 +119,16 @@ unit: class
   _stop = .int[]
   _result = .string[]
   _wireresult = .string[]
+  _rorigin = .int[]
+  _rupper = .int[]
   _args = .string[]
   _base = .int[]
   _argc = .int[]
   _vararg = .int[]
   _param = .string[]
   _ptype = .string[]
+  _porigin = .int[]
+  _pupper = .int[]
   _optional = .int[]
   _exposed = .int[]
   _dstart = .int[]
@@ -545,6 +549,12 @@ unit: class
   ptype: method = .string
     arg p = .int, j = .int
     return _ptype[_base[p]+j]
+  porigin: method = .int
+    arg p = .int, j = .int
+    return _porigin[_base[p]+j]
+  pupper: method = .int
+    arg p = .int, j = .int
+    return _pupper[_base[p]+j]
   optional: method = .int
     arg p = .int, j = .int
     return _optional[_base[p]+j]
@@ -911,7 +921,7 @@ unit: class
     arg roots = .string
     imports = .llsymbols..imports(_bytes,lllimits..remaining(_cap,_work))
     needs = .int[]; matches = .int[]; implicit = 0; owner = ''; previous = 0; own = 0
-    need_rxfnsb = 0; tk = .int
+    need_rxfnsb = 0; tk = .int; pdir = .string
     n = _node[0]; c = .int; i = .int; first = .int; role = .string
     if _node[1] \== 'options' | text(2) \== 'levelb' then do
       call fail(1,'PROFILE: expected OPTIONS LEVELB')
@@ -1082,10 +1092,8 @@ unit: class
       if roots \== '' then call imports.read(roots,0,1)
       if imports.error() \== '' then do; call fail(at,imports.error()); return; end
       if _primaryfile \== '' & (imports.pending() > 0 | own > 0) then do
-        pslash = <max>(lastpos('/',_primaryfile),lastpos('\',_primaryfile))
-        if pslash > 0 then do
-          pdir = left(_primaryfile,pslash-1)
-          if pdir == '' then pdir = '/'
+        pdir = llsymbols..primary_source_dir(_primaryfile)
+        if pdir \== '' then do
           call scan_sources(pdir,_primaryfile,reference imports)
           if _error \== '' then return
           call imports.readcore()
@@ -1449,7 +1457,7 @@ unit: class
   /* Factory entry identities follow the same qualified naming convention
    * as linked class metadata. A method's receiver is not an explicit arg. */
   newproc: method = .int
-    arg name = .string, role = .string, owner = .string, type = .string, abstract = .int, at = .int, wire = '', declared = '', mirror = 0
+    arg name = .string, role = .string, owner = .string, type = .string, abstract = .int, at = .int, wire = '', declared = '', mirror = 0, rlow = 1, rhigh = 0
     mkey = .string
     key = 'p:' || owner || ':' || name
     if role == 'match' then key = 'match:' || owner || ':' || name
@@ -1458,8 +1466,9 @@ unit: class
     if prior <> 0 & \external then do; call fail(at,'BIND: duplicate routine ' || name); return 0; end
     _procs = _procs+1; p = _procs
     _name[p] = name; _role[p] = role; _owner[p] = owner; _result[p] = type
+    _rorigin[p] = rlow; _rupper[p] = rhigh
     if external then _wireresult[p] = declared
-    else _wireresult[p] = wiretype_of(type)
+    else _wireresult[p] = attrwire_of(type,rlow,rhigh)
     _abstract[p] = abstract; _external[p] = external
     _base[p] = _param[0]; _argc[p] = 0; _vararg[p] = 0; _args[p] = ''
     _body[p] = 0; _stop[p] = 0; _export[p] = ''; _native[p] = ''; _required[p] = 0; _autoload[p] = ''; public = .string
@@ -1612,6 +1621,7 @@ unit: class
       end
       type = owner
     end
+    r_low = 1; r_high = 0; r_at = .int; r_msg = .string
     if role == 'match' then type = '.int'
     split = last
     if c <> _script then do
@@ -1619,7 +1629,8 @@ unit: class
         if _text[split] == 'expose' then leave
       end
       if split > at+3 then do
-        type = readtype(at+4,split)
+        type = readfieldtype(at+4,split,r_low,r_high,r_at,r_msg)
+        if r_msg \== '' then do; call fail(r_at,r_msg); return; end
         if \known(type) | role == 'factory' | role == 'match' then do
           if type \== '' & ambiguous_type(type) then call fail(at+4,'BIND: ambiguous type ' || type)
           else call fail(at+4,'TYPE: invalid result declaration for ' || name)
@@ -1632,7 +1643,7 @@ unit: class
         call fail(at,'TYPE: initialiser must be private and take no arguments'); return
       end
     end
-    p = newproc(name,role,owner,type,abstract,at)
+    p = newproc(name,role,owner,type,abstract,at,'','',0,r_low,r_high)
     if p = 0 then return
     if c = _script then _scriptproc = p
     /* EXPOSE makes constants available without a call to their declaring
@@ -1657,8 +1668,9 @@ unit: class
     return
 
   addformal: method = .void
-    arg p = .int, name = .string, type = .string, ref = .int, optional = .int, first = 0, last = 0
+    arg p = .int, name = .string, type = .string, ref = .int, optional = .int, first = 0, last = 0, plow = 1, phigh = 0
     j = _param[0]+1; _param[j] = name; _ptype[j] = type
+    _porigin[j] = plow; _pupper[j] = phigh
     _optional[j] = optional; _exposed[j] = ref
     _dstart[j] = first; _dend[j] = last
     if name == '...' then _vararg[p] = 1
@@ -1671,6 +1683,7 @@ unit: class
     arg p = .int, at = .int
     endat = _end[at]; i = at+1; parts = .string[]
     first = .int; last = .int; j = .int; type = .string
+    f_low = .int; f_high = .int; f_at = .int; f_msg = .string
     do while i < endat
       start = i
       ref = _text[i] == 'expose'
@@ -1683,7 +1696,7 @@ unit: class
       key = 'arg:' || p || ':' || name
       if _index.get(key) > 0 then do; call fail(i,'ARG: duplicate formal ' || name); return; end
       call _index.put(key,i)
-      i = i+1; first = 0; last = 0; type = '.string'
+      i = i+1; first = 0; last = 0; type = '.string'; f_low = 1; f_high = 0
       if i < endat & text(i) == '=' then do
         i = i+1; j = i
         do while j < endat
@@ -1692,9 +1705,11 @@ unit: class
           j = j+1
         end
         if i = j then do; call fail(i,'ARG: missing argument type or default'); return; end
-        type = readtype(i,j)
+        type = readfieldtype(i,j,f_low,f_high,f_at,f_msg)
+        if f_msg \== '' then do; call fail(f_at,f_msg); return; end
         if type == '' then do
           first = i; last = j; optional = 1; type = infer(i,j)
+          f_low = 1; f_high = 0
         end
         if \known(type) | type == '.void' then do
           if type \== '' & ambiguous_type(type) then call fail(i,'BIND: ambiguous type ' || type)
@@ -1706,8 +1721,8 @@ unit: class
       if name == '...' & (i < endat | optional) then do
         call fail(start,'ARG: variadic tail must be last and cannot be optional'); return
       end
-      call addformal(p,name,type,ref,optional,first,last)
-      part = name || '=' || wiretype_of(type)
+      call addformal(p,name,type,ref,optional,first,last,f_low,f_high)
+      part = name || '=' || attrwire_of(type,f_low,f_high)
       if optional then part = '?' || part
       if ref then part = 'expose ' || part
       if parts[0] > 0 then part = ',' || part
@@ -1788,9 +1803,9 @@ unit: class
           call _index.put('wire:' || wire,1)
           from_source = (table.slot(i) < 0)
           declared = table.third(i)
-          t = actualtype(declared,ns)
-          if from_source then declared = wiretype_of(t)
-          p = newproc(name,role,owner,t,0,0,wire,declared,table.ismirror(i))
+          t = parsewirefield(declared,ns,w_low,w_high)
+          if from_source then declared = attrwire_of(t,w_low,w_high)
+          p = newproc(name,role,owner,t,0,0,wire,declared,table.ismirror(i),w_low,w_high)
           req = table.slot(i)
           if from_source then req = 0
           _native[p] = table.fourth(i); _required[p] = req
@@ -1868,9 +1883,9 @@ unit: class
       ns = lower(left(wire,pos('.',wire)-1))
       from_source = (table.slot(i) < 0)
       declared = table.fourth(i)
-      t = actualtype(declared,ns)
-      if from_source then declared = wiretype_of(t)
-      p = newproc(name,role,owner,t,1,0,wire,declared)
+      t = parsewirefield(declared,ns,w_low,w_high)
+      if from_source then declared = attrwire_of(t,w_low,w_high)
+      p = newproc(name,role,owner,t,1,0,wire,declared,0,w_low,w_high)
       call signature(p,table.fifth(i),_index.get('import:' || ns),from_source)
       if _error \== '' then return
     end
@@ -1932,9 +1947,10 @@ unit: class
     _args[p] = args
     if _native[p] \== '' then _args[p] = clean_sig_args(args)
     first = 1
+    s_low = .int; s_high = .int; raw_t = .string; type = .string
     ns = lower(left(_identity[p],pos('.',_identity[p])-1))
     do i = 1 to types[0]
-      type = actualtype(types[i],ns)
+      raw_t = strip(types[i]); s_low = 1; s_high = 0
       optional = (flags[i] <and> 2) <> 0; ref = flags[i] <and> 1
       eq = pos('=',args,first)
       if eq <= first then do; call fail(at,'IMPORT: missing argument name for ' || _identity[p]); return; end
@@ -1956,7 +1972,8 @@ unit: class
       end
       /* Older RXAS providers use literal defaults. The provider evaluates
        * the default and the client needs only its solved optional type. */
-      if left(type,1) \== '.' & left(type,10) \== 'reference ' then do
+      if left(raw_t,1) \== '.' & lower(left(raw_t,10)) \== 'reference ' then do
+        type = lower(raw_t)
         optional = 1
         select
           when datatype(type,'W') & pos('.',type) = 0 & pos('e',type) = 0 then type = '.int'
@@ -1965,10 +1982,11 @@ unit: class
           otherwise do; call fail(at,'IMPORT: invalid argument type for ' || _identity[p]); return; end
         end
       end
+      else type = parsewirefield(raw_t,ns,s_low,s_high)
       if \wiretype(type) then do; call fail(at,'IMPORT: invalid argument type for ' || _identity[p]); return; end
-      call addformal(p,formal,type,ref,optional)
+      call addformal(p,formal,type,ref,optional,0,0,s_low,s_high)
       if from_source then do
-        part = formal || '=' || wiretype_of(type)
+        part = formal || '=' || attrwire_of(type,s_low,s_high)
         if optional then part = '?' || part
         if ref then part = 'expose ' || part
         if parts[0] > 0 then part = ',' || part
@@ -1984,7 +2002,7 @@ unit: class
     arg p = .int, q = .int
     if _argc[p] <> _argc[q] | _vararg[p] <> _vararg[q] then return 0
     do j = 1 to _argc[p]+_vararg[p]
-      if ptype(p,j) \== ptype(q,j) | optional(p,j) <> optional(q,j) | exposed(p,j) <> exposed(q,j) then return 0
+      if ptype(p,j) \== ptype(q,j) | porigin(p,j) <> porigin(q,j) | pupper(p,j) <> pupper(q,j) | optional(p,j) <> optional(q,j) | exposed(p,j) <> exposed(q,j) then return 0
     end
     return 1
 
@@ -2001,7 +2019,7 @@ unit: class
         end
         else do
           if q <= 0 then do; call fail(at,'TYPE: missing implementation ' || _name[p]); return; end
-          bad = _role[p] \== _role[q] | \sameformals(p,q)
+          bad = _role[p] \== _role[q] | \sameformals(p,q) | _rorigin[p] <> _rorigin[q] | _rupper[p] <> _rupper[q]
           if _role[p] \== 'factory' & _result[p] \== _result[q] then do
             if _index.get('impl:' || actualtype(_result[q]) || ':' || actualtype(_result[p])) <= 0 then bad = 1
           end

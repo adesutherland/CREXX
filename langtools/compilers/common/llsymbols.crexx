@@ -4,12 +4,25 @@
  * standalone c/g packages, and llgdynamic (rxc-g --run) share one implementation
  * with zero rxfnsl-rxas dependency and zero native plugin loading. */
 options levelb
-namespace llsymbols expose names imports
+namespace llsymbols expose names imports primary_source_dir
 import rxfnsb
 import rxfs
 import lllimits
 import llbinmeta
 import llcoredecl
+
+/** Return the sibling source scan directory for a disk primaryfile, or ''
+ * when primaryfile is empty (in-memory synthetic compilation, which must
+ * never perform an implicit CWD directory scan). */
+primary_source_dir: procedure = .string
+  arg primaryfile = .string
+  pslash = .int; pdir = .string
+  if primaryfile == '' then return ''
+  pslash = <max>(lastpos('/',primaryfile),lastpos('\',primaryfile))
+  if pslash = 0 then return '.'
+  pdir = left(primaryfile,pslash-1)
+  if pdir == '' then return '/'
+  return pdir
 
 /** Exact text keys map to dense IDs. Zero means absent. Cached FNV-1a hashes
  * keep rehash work independent of spelling lengths. Growth occurs at half load. */

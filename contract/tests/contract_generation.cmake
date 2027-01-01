@@ -163,7 +163,16 @@ run_invalid_operation(classinput "is a concrete class")
 run_invalid_operation(refinput "uses a reference or vararg")
 run_invalid_operation(vararginput "uses a reference or vararg")
 run_invalid_operation(fixedinput "not a one-dimensional dynamic array")
-run_invalid_operation(multidiminput "not a one-dimensional dynamic array")
+# Level B declarations are one-dimensional. Exercise the contract reader's
+# rejection of a multidimensional signature directly at its RXBIN boundary.
+run_checked(assemble-multidim-fixture
+        "${RXAS}" -n -o "${WORK}/multidim-contract" "${CMAKE_CURRENT_LIST_DIR}/multidim_contract.rxas")
+run_expected_failure(invalid-multidiminput "not a one-dimensional dynamic array"
+        "${CONTRACT_TOOL}"
+        --rxbin "${WORK}/multidim-contract.rxbin"
+        --operation multidim_contract.operationcontract.multidiminput
+        --contract-version 1.0.0
+        --output "${WORK}/invalid-multidiminput.rxcontract.json")
 run_invalid_operation(objectinput "outside the fail-closed format-1 contract slice")
 run_invalid_operation(badmemberresult "fields must be zero-argument methods")
 run_invalid_operation(defaultresult "is not an abstract field method")

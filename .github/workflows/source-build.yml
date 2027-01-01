@@ -10,10 +10,12 @@ on:
       - binutils/**
       - compiler/**
       - driver/**
+      - contract/**
       - langtools/**
       - lib/**
       - rexxscript/**
       - tests/benchmarks/**
+      - tests/rxpa/**
   workflow_dispatch:
 
 permissions:
@@ -28,8 +30,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Configure from source
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
       - name: Build the default targets and prepare smoke and optimiser checks together
-        run: cmake --build build --parallel 4 --target all qa-prep-smoke qa-prep-optimizer-parity -- -k 0
-      - name: Run the combined selection once
+        run: cmake --build build --parallel 3 --target all qa-prep-smoke qa-prep-optimizer-parity -- -k 0
+      - name: Check the compilers, optimiser and source consumers
+        if: github.event_name == 'push'
+        run: ctest --test-dir build --parallel 3 --output-on-failure --no-tests=error -L '^source-regression$'
+      - name: Run all smoke and optimiser parity checks on manual dispatch
+        if: github.event_name == 'workflow_dispatch'
         run: ctest --test-dir build --parallel 5 --output-on-failure --no-tests=error -L '^(essential|smoke|qa-level-l|optimizer-parity)$'

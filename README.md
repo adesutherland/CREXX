@@ -106,8 +106,9 @@ downloads and runs CodeQL. Signing and publication require manual selection.
 
 Compiler, library and build changes on `develop` also run the
 [default source build](.github/workflows/source-build.yml) on Apple Silicon.
-It builds all default Ninja targets from a clean checkout and runs the smoke
-and optimiser parity tests together. For a full Windows source build, select
+It builds all default Ninja targets in Release mode from a clean checkout, then runs focused
+compiler, optimiser and consumer tests. Dispatch the same workflow manually
+for the full smoke and optimiser parity selection. For a full Windows build, select
 `windows-build` in [Functional QA](.github/workflows/functional-qa.yml).
 
 [Pull requests to master](.github/workflows/promotion.yml) build the core

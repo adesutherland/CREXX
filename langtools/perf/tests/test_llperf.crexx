@@ -244,14 +244,16 @@ run_suite: procedure = .int
   call arraydrop cmd
   call arraydrop out
   call arraydrop err
+  /* Profiling a named subtree requires a real helper call in the image. */
   cmd[1] = rxc_bin
   cmd[2] = '-x'
   cmd[3] = '--no-exe-import'
   cmd[4] = '-i'
   cmd[5] = lib_dir
-  cmd[6] = '-o'
-  cmd[7] = probe_stem
-  cmd[8] = probe_src
+  cmd[6] = '-n'
+  cmd[7] = '-o'
+  cmd[8] = probe_stem
+  cmd[9] = probe_src
   address crexx 'run :cmd[]' output out error err
   if rc \= 0 then return fail_with_lines('rxc probe compile failed rc=' || rc, out, err)
 
@@ -259,7 +261,8 @@ run_suite: procedure = .int
   call arraydrop out
   call arraydrop err
   cmd[1] = rxas_bin
-  cmd[2] = probe_stem
+  cmd[2] = '-n'
+  cmd[3] = probe_stem
   address crexx 'run :cmd[]' output out error err
   if rc \= 0 then return fail_with_lines('rxas probe assemble failed rc=' || rc, out, err)
 

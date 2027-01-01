@@ -2303,7 +2303,7 @@ runtime_state: class
         if t2 == '%v' | t2 == '%o' then do; in_idx = in_idx + 1; c1 = decode_obj_cid(request.at(in_idx)); end
         else c1 = deref_cid(resolve_term_cid(t2))
         sv1 = read_raw_str(t3,in_idx,request)
-        if c1 <= 0 | _c_uninit[c1] then iv1 = 0
+        if c1 <= 0 | (_c_uninit[c1] & (_c_type[c1] == '' | _c_type[c1] == 'object')) then iv1 = 0
         else if sv1 == 'object' | sv1 == '.object' then iv1 = 1
         else do
           cls_actual = norm_class_type(_c_type[c1])
