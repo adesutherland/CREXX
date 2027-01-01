@@ -1,0 +1,727 @@
+/* cREXX License (MIT). Level O UTF-8 internal / 1-based UTF-32 codepoint surface,
+ * fixed U+0000..U+00FF byte-ordinal bridge (SYNTAX 23.1 above U+00FF), Level C
+ * 1-to-1 Latin-1-closed simple case mapping, and rxunicode-core 17.0.0 adapters. */
+options levelb
+namespace llounicode expose llo_cp_len llo_cp_at llo_cp_from_int llo_is_latin1 llo_text_to_latin1 llo_latin1_to_text llo_clean_hex llo_clean_bin llo_c2x llo_x2c llo_b2x llo_x2b llo_c2d llo_d2c llo_d2x llo_x2d llo_xrange llo_bitop llo_simple_upper llo_simple_lower llo_is_unicode_letter llo_unicode_version llo_full_upper llo_full_lower llo_casefold llo_simple_casefold llo_turkic_casefold llo_turkic_simple_casefold llo_caseless_equals llo_normalize llo_is_normalized llo_grapheme_count llo_grapheme_substr llo_grapheme_pos llo_grapheme_reverse llo_grapheme_clusters llo_codec_supported llo_supported_codecs llo_codec_encode llo_codec_decode llo_codec_is_decodable
+import rxfnsb
+import rxunicode
+import rexxclassicencoding
+import rexxclassicunicodeproperties
+import lloref
+
+llo_cp_len: procedure = .int
+  arg s = .string
+  n = .int
+  assembler strlen n, s
+  return n
+
+llo_cp_at: procedure = .int
+  arg s = .string, idx1 = .int
+  n = .int
+  cp = .int
+  idx0 = .int
+  assembler strlen n, s
+  if idx1 < 1 | idx1 > n then return -1
+  idx0 = idx1 - 1
+  assembler strchar cp, s, idx0
+  return cp
+
+llo_cp_from_int: procedure = .string
+  arg cp = .int, expose ok = .int
+  out = .string
+  ok = 0
+  if cp < 0 | cp > 1114111 then return ''
+  if cp >= 55296 & cp <= 57343 then return ''
+  out = ''
+  assembler appendchar out, cp
+  ok = 1
+  return out
+
+llo_is_latin1: procedure = .int
+  arg s = .string
+  return rexxclassicencoding..rexxclassic_text_is_latin1(s)
+
+llo_text_to_latin1: procedure = .binary
+  arg s = .string, expose err = .string
+  empty = .binary
+  err = ''
+  if rexxclassicencoding..rexxclassic_text_is_latin1(s) = 0 then do
+    err = '23.1'
+    return empty
+  end
+  return rexxclassicencoding..rexxclassic_text_to_latin1(s)
+
+llo_latin1_to_text: procedure = .string
+  arg b = .binary
+  return rexxclassicencoding..rexxclassic_latin1_to_text(b)
+
+/** Validate Rexx hex literal / X2C / X2D / X2B grouped string and return clean uppercase hex digits. */
+llo_clean_hex: procedure = .string
+  arg raw = .string, err_code = '40.23', expose err = .string
+  n = .int
+  i = .int
+  cp = .int
+  clean = .string
+  run_len = .int
+  saw_blank = .int
+  err = ''
+  assembler strlen n, raw
+  if n = 0 then return ''
+  /* Leading or trailing whitespace is invalid in Rexx hex strings */
+  i = 0
+  assembler strchar cp, raw, i
+  if cp = 32 | cp = 9 then do; err = err_code; return ''; end
+  i = n - 1
+  assembler strchar cp, raw, i
+  if cp = 32 | cp = 9 then do; err = err_code; return ''; end
+
+  clean = ''
+  run_len = 0
+  saw_blank = 0
+  do i = 0 to n - 1
+    assembler strchar cp, raw, i
+    if cp = 32 | cp = 9 then do
+      if saw_blank & run_len > 0 & (run_len // 2) <> 0 then do
+        err = err_code
+        return ''
+      end
+      if run_len > 0 then do
+        saw_blank = 1
+        run_len = 0
+      end
+      iterate
+    end
+    if cp >= 48 & cp <= 57 then nop
+    else if cp >= 65 & cp <= 70 then nop
+    else if cp >= 97 & cp <= 102 then cp = cp - 32
+    else do
+      err = err_code
+      return ''
+    end
+    assembler appendchar clean, cp
+    run_len = run_len + 1
+  end
+  if saw_blank & (run_len // 2) <> 0 then do
+    err = err_code
+    return ''
+  end
+  return clean
+
+/** Validate Rexx binary digit string (groups of 4 after optional first group). */
+llo_clean_bin: procedure = .string
+  arg raw = .string, err_code = '40.23', expose err = .string
+  n = .int
+  i = .int
+  cp = .int
+  clean = .string
+  run_len = .int
+  saw_blank = .int
+  err = ''
+  assembler strlen n, raw
+  if n = 0 then return ''
+  i = 0
+  assembler strchar cp, raw, i
+  if cp = 32 | cp = 9 then do; err = err_code; return ''; end
+  i = n - 1
+  assembler strchar cp, raw, i
+  if cp = 32 | cp = 9 then do; err = err_code; return ''; end
+
+  clean = ''
+  run_len = 0
+  saw_blank = 0
+  do i = 0 to n - 1
+    assembler strchar cp, raw, i
+    if cp = 32 | cp = 9 then do
+      if saw_blank & run_len > 0 & (run_len // 4) <> 0 then do
+        err = err_code
+        return ''
+      end
+      if run_len > 0 then do
+        saw_blank = 1
+        run_len = 0
+      end
+      iterate
+    end
+    if cp <> 48 & cp <> 49 then do
+      err = err_code
+      return ''
+    end
+    assembler appendchar clean, cp
+    run_len = run_len + 1
+  end
+  if saw_blank & (run_len // 4) <> 0 then do
+    err = err_code
+    return ''
+  end
+  return clean
+
+llo_c2x: procedure = .string
+  arg s = .string, expose err = .string
+  b = .binary
+  err = ''
+  b = llo_text_to_latin1(s, err)
+  if err \== '' then return ''
+  return rexxclassicencoding..rexxclassic_bytes_to_hex(b)
+
+llo_x2c: procedure = .string
+  arg hex_in = .string, literal_mode = 0, expose err = .string
+  ecode = .string
+  clean = .string
+  b = .binary
+  ecode = '40.23'
+  if literal_mode then ecode = '15.1'
+  clean = llo_clean_hex(hex_in, ecode, err)
+  if err \== '' then return ''
+  if clean == '' then return ''
+  b = rexxclassicencoding..rexxclassic_hex_to_bytes(clean)
+  return rexxclassicencoding..rexxclassic_latin1_to_text(b)
+
+llo_b2x: procedure = .string
+  arg bin_in = .string, literal_mode = 0, expose err = .string
+  ecode = .string
+  clean = .string
+  rem = .int
+  out = .string
+  i = .int
+  v = .int
+  hex_tbl = .string
+  ecode = '40.23'
+  if literal_mode then ecode = '15.2'
+  clean = llo_clean_bin(bin_in, ecode, err)
+  if err \== '' then return ''
+  if clean == '' then return ''
+  rem = length(clean) // 4
+  if rem = 1 then clean = '000' || clean
+  else if rem = 2 then clean = '00' || clean
+  else if rem = 3 then clean = '0' || clean
+  hex_tbl = '0123456789ABCDEF'
+  out = ''
+  do i = 1 to length(clean) by 4
+    v = 0
+    if substr(clean, i, 1) == '1' then v = v + 8
+    if substr(clean, i + 1, 1) == '1' then v = v + 4
+    if substr(clean, i + 2, 1) == '1' then v = v + 2
+    if substr(clean, i + 3, 1) == '1' then v = v + 1
+    out = out || substr(hex_tbl, v + 1, 1)
+  end
+  return out
+
+llo_x2b: procedure = .string
+  arg hex_in = .string, expose err = .string
+  clean = .string
+  out = .string
+  i = .int
+  ch = .string
+  nib = .int
+  clean = llo_clean_hex(hex_in, '40.23', err)
+  if err \== '' then return ''
+  if clean == '' then return ''
+  out = ''
+  do i = 1 to length(clean)
+    ch = substr(clean, i, 1)
+    nib = pos(ch, '0123456789ABCDEF') - 1
+    select
+      when nib = 0 then out = out || '0000'
+      when nib = 1 then out = out || '0001'
+      when nib = 2 then out = out || '0010'
+      when nib = 3 then out = out || '0011'
+      when nib = 4 then out = out || '0100'
+      when nib = 5 then out = out || '0101'
+      when nib = 6 then out = out || '0110'
+      when nib = 7 then out = out || '0111'
+      when nib = 8 then out = out || '1000'
+      when nib = 9 then out = out || '1001'
+      when nib = 10 then out = out || '1010'
+      when nib = 11 then out = out || '1011'
+      when nib = 12 then out = out || '1100'
+      when nib = 13 then out = out || '1101'
+      when nib = 14 then out = out || '1110'
+      otherwise out = out || '1111'
+    end
+  end
+  return out
+
+/** Arbitrary-precision hex-to-decimal under active NUMERIC DIGITS. */
+llo_x2d: procedure = .string
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg hex_in = .string, has_n = .int, n_nibbles = .int, digits = .int, expose err = .string
+  clean = .string
+  neg = .int
+  i = .int
+  nib = .int
+  acc = .decimal
+  p2 = .decimal
+  d16 = .decimal
+  res = .string
+  rlen = .int
+  work_digits = .int
+  err = ''
+  clean = llo_clean_hex(hex_in, '40.23', err)
+  if err \== '' then return ''
+  if has_n & n_nibbles < 0 then do; err = '40.26'; return ''; end
+  if clean == '' | (has_n & n_nibbles = 0) then return '0'
+  neg = 0
+  if has_n then do
+    if n_nibbles < length(clean) then clean = right(clean, n_nibbles)
+    else if n_nibbles > length(clean) then clean = copies('0', n_nibbles - length(clean)) || clean
+    nib = pos(left(clean, 1), '0123456789ABCDEF') - 1
+    if nib >= 8 then neg = 1
+  end
+  work_digits = digits + 8
+  if length(clean) * 2 > work_digits then work_digits = length(clean) * 2 + 8
+  call lloref..llo_apply_numeric(work_digits, 0, 1)
+  acc = 0 as .decimal
+  d16 = 16 as .decimal
+  do i = 1 to length(clean)
+    nib = pos(substr(clean, i, 1), '0123456789ABCDEF') - 1
+    acc = acc * d16 + (nib as .decimal)
+  end
+  if neg then do
+    p2 = 1 as .decimal
+    do i = 1 to length(clean)
+      p2 = p2 * d16
+    end
+    acc = acc - p2
+  end
+  res = acc as .string
+  rlen = length(res)
+  if left(res, 1) == '-' then rlen = rlen - 1
+  if rlen > digits | pos('E', upper(res)) > 0 then do
+    err = '40.35'
+    return ''
+  end
+  call lloref..llo_apply_numeric(digits, 0, 1)
+  return res
+
+/** Arbitrary-precision decimal-to-hex under active NUMERIC DIGITS. */
+llo_d2x: procedure = .string
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg dec_in = .string, has_n = .int, n_nibbles = .int, digits = .int, fuzz = .int, form = .int, expose err = .string
+  s = .string
+  neg = .int
+  acc = .decimal
+  d16 = .decimal
+  rem = .decimal
+  nib = .int
+  hex_tbl = .string
+  out = .string
+  work_digits = .int
+  carry = .int
+  inv = .string
+  i = .int
+  err = ''
+  if has_n & n_nibbles < 0 then do; err = '40.26'; return ''; end
+  if lloref..llo_scalar_is_number(dec_in) = 0 then do; err = '40.12'; return ''; end
+  call lloref..llo_apply_numeric(digits, fuzz, form)
+  acc = (strip(dec_in) as .decimal)
+  /* Check whole number under active digits */
+  if (acc <idiv> (1 as .decimal)) <> acc then do; err = '40.12'; return ''; end
+  s = (acc <idiv> (1 as .decimal)) as .string
+  if pos('E', upper(s)) > 0 then do; err = '40.12'; return ''; end
+  neg = (acc < 0)
+  if neg & has_n = 0 then do; err = '40.26'; return ''; end
+  if has_n & n_nibbles = 0 then return ''
+
+  work_digits = digits + 8
+  call lloref..llo_apply_numeric(work_digits, 0, 1)
+  if neg then acc = -acc
+  d16 = 16 as .decimal
+  hex_tbl = '0123456789ABCDEF'
+  out = ''
+  if acc = 0 then out = '0'
+  else do
+    do while acc > 0
+      rem = acc // d16
+      nib = rem as .int
+      out = substr(hex_tbl, nib + 1, 1) || out
+      acc = acc <idiv> d16
+    end
+  end
+
+  if neg then do
+    /* Two's complement over max(length(out) + 1, n_nibbles) nibbles */
+    if n_nibbles > length(out) then out = copies('0', n_nibbles - length(out)) || out
+    else out = '0' || out
+    inv = ''
+    carry = 1
+    do i = length(out) to 1 by -1
+      nib = 15 - (pos(substr(out, i, 1), hex_tbl) - 1) + carry
+      if nib >= 16 then do
+        nib = nib - 16
+        carry = 1
+      end
+      else carry = 0
+      inv = substr(hex_tbl, nib + 1, 1) || inv
+    end
+    out = inv
+    if n_nibbles < length(out) then out = right(out, n_nibbles)
+    else if n_nibbles > length(out) then out = copies('F', n_nibbles - length(out)) || out
+  end
+  else if has_n then do
+    if n_nibbles < length(out) then out = right(out, n_nibbles)
+    else if n_nibbles > length(out) then out = copies('0', n_nibbles - length(out)) || out
+  end
+  call lloref..llo_apply_numeric(digits, fuzz, form)
+  return out
+
+llo_c2d: procedure = .string
+  arg s = .string, has_n = .int, n_bytes = .int, digits = .int, expose err = .string
+  hx = .string
+  slen = .int
+  cp = .int
+  z0 = .int
+  err = ''
+  if has_n & n_bytes < 0 then do; err = '40.26'; return ''; end
+  if has_n = 0 then do
+    assembler strlen slen, s
+    if slen = 0 then return '0'
+    if slen = 1 then do
+      z0 = 0
+      assembler strchar cp, s, z0
+      if cp > 255 then do; err = '23.1'; return ''; end
+      return cp as .string
+    end
+  end
+  hx = llo_c2x(s, err)
+  if err \== '' then return ''
+  if s == '' | (has_n & n_bytes = 0) then return '0'
+  return llo_x2d(hx, has_n, n_bytes * 2, digits, err)
+
+llo_d2c: procedure = .string
+  arg dec_in = .string, has_n = .int, n_bytes = .int, digits = .int, fuzz = .int, form = .int, expose err = .string
+  hx = .string
+  trimmed = .string
+  iv = .int
+  out1 = .string
+  err = ''
+  if has_n & n_bytes < 0 then do; err = '40.26'; return ''; end
+  if has_n = 0 then do
+    trimmed = strip(dec_in)
+    if length(trimmed) >= 1 & length(trimmed) <= 3 & verify(trimmed, '0123456789') = 0 then do
+      iv = trimmed as .int
+      if iv >= 0 & iv <= 255 then do
+        out1 = ''
+        assembler appendchar out1, iv
+        return out1
+      end
+    end
+  end
+  hx = llo_d2x(dec_in, has_n, n_bytes * 2, digits, fuzz, form, err)
+  if err \== '' then return ''
+  if has_n & n_bytes = 0 then return ''
+  if (length(hx) // 2) <> 0 then hx = '0' || hx
+  return llo_x2c(hx, 0, err)
+
+llo_xrange: procedure = .string
+  arg has_start = .int, start_s = .string, has_end = .int, end_s = .string, expose err = .string
+  c1 = .int
+  c2 = .int
+  n = .int
+  out = .string
+  i = .int
+  err = ''
+  c1 = 0
+  c2 = 255
+  if has_start then do
+    assembler strlen n, start_s
+    if n <> 1 then do; err = '40.23'; return ''; end
+    i = 0
+    assembler strchar c1, start_s, i
+    if c1 > 255 then do; err = '23.1'; return ''; end
+  end
+  if has_end then do
+    assembler strlen n, end_s
+    if n <> 1 then do; err = '40.23'; return ''; end
+    i = 0
+    assembler strchar c2, end_s, i
+    if c2 > 255 then do; err = '23.1'; return ''; end
+  end
+  out = ''
+  if c1 <= c2 then do
+    do i = c1 to c2
+      assembler appendchar out, i
+    end
+  end
+  else do
+    do i = c1 to 255
+      assembler appendchar out, i
+    end
+    do i = 0 to c2
+      assembler appendchar out, i
+    end
+  end
+  return out
+
+/** Exact U+0000..U+00FF byte-ordinal BITAND / BITOR / BITXOR (SYNTAX 23.1 above U+00FF). */
+llo_bitop: procedure = .string
+  arg op = .string, left_s = .string, has_right = .int, right_s = .string, has_pad = .int, pad_s = .string, expose err = .string
+  llen = .int
+  rlen = .int
+  plen = .int
+  pad_byte = .int
+  res_len = .int
+  common_len = .int
+  i = .int
+  lb = .int
+  rb = .int
+  ob = .int
+  out = .string
+  rs = .string
+  err = ''
+  if rexxclassicencoding..rexxclassic_text_is_latin1(left_s) = 0 then do
+    err = '23.1'
+    return ''
+  end
+  rs = ''
+  if has_right then rs = right_s
+  if rexxclassicencoding..rexxclassic_text_is_latin1(rs) = 0 then do
+    err = '23.1'
+    return ''
+  end
+  pad_byte = -1
+  if has_pad then do
+    assembler strlen plen, pad_s
+    if plen <> 1 then do; err = '40.23'; return ''; end
+    i = 0
+    assembler strchar pad_byte, pad_s, i
+    if pad_byte > 255 then do; err = '23.1'; return ''; end
+  end
+  else if has_right = 0 then do
+    /* Default pad when right is omitted: 'FF'x for BITAND, '00'x for BITOR/BITXOR */
+    if op == 'AND' then pad_byte = 255
+    else pad_byte = 0
+    has_pad = 1
+  end
+
+  assembler strlen llen, left_s
+  assembler strlen rlen, rs
+  res_len = llen
+  if rlen > res_len then res_len = rlen
+  common_len = llen
+  if rlen < common_len then common_len = rlen
+
+  out = ''
+  do i = 0 to res_len - 1
+    if i < common_len | has_pad then do
+      if i < llen then assembler strchar lb, left_s, i
+      else lb = pad_byte
+      if i < rlen then assembler strchar rb, rs, i
+      else rb = pad_byte
+      if op == 'AND' then ob = lb <and> rb
+      else if op == 'OR' then ob = lb <or> rb
+      else ob = lb <xor> rb
+    end
+    else if i < llen then assembler strchar ob, left_s, i
+    else assembler strchar ob, rs, i
+    assembler appendchar out, ob
+  end
+  return out
+
+/* ---- Level C 1-to-1 Latin-1-Closed Simple Case & Letter Classification ---- */
+llo_simple_upper: procedure = .string
+  arg s = .string
+  cplen = .int
+  b = .binary
+  assembler strlen cplen, s
+  if cplen = 0 then return ''
+  b = s as .binary
+  if cplen = <blen>(b) then return upper(s)
+  return rexxclassicunicodeproperties..rexxclassic_unicode_upper(s)
+
+llo_simple_lower: procedure = .string
+  arg s = .string
+  cplen = .int
+  b = .binary
+  assembler strlen cplen, s
+  if cplen = 0 then return ''
+  b = s as .binary
+  if cplen = <blen>(b) then return lower(s)
+  return rexxclassicunicodeproperties..rexxclassic_unicode_lower(s)
+
+llo_is_unicode_letter: procedure = .int
+  arg cp = .int
+  return rexxclassicunicodeproperties..rexxclassic_unicode_letter(cp)
+
+/* ---- Explicit Full Unicode 17.0.0 Services (rxunicode-core) ---- */
+llo_unicode_version: procedure = .string
+  return rxunicode..version()
+
+llo_full_upper: procedure = .string
+  arg s = .string
+  return rxunicode..toUppercase(s)
+
+llo_full_lower: procedure = .string
+  arg s = .string
+  return rxunicode..toLowercase(s)
+
+llo_casefold: procedure = .string
+  arg s = .string
+  return rxunicode..toCasefold(s)
+
+llo_simple_casefold: procedure = .string
+  arg s = .string
+  return rxunicode..toSimpleCasefold(s)
+
+llo_turkic_casefold: procedure = .string
+  arg s = .string
+  return rxunicode..toTurkicCasefold(s)
+
+llo_turkic_simple_casefold: procedure = .string
+  arg s = .string
+  return rxunicode..toTurkicSimpleCasefold(s)
+
+llo_caseless_equals: procedure = .int
+  arg a = .string, b = .string
+  if a == b then return 1
+  return rxunicode..toCasefold(a) == rxunicode..toCasefold(b)
+
+llo_normalize: procedure = .string
+  arg s = .string, form_upper = .string, expose err = .string
+  t = .string
+  err = ''
+  t = s
+  select
+    when form_upper == 'NFC' then return rxunicode..toNFC(t)
+    when form_upper == 'NFD' then return rxunicode..toNFD(t)
+    when form_upper == 'NFKC' then return rxunicode..toNFKC(t)
+    when form_upper == 'NFKD' then return rxunicode..toNFKD(t)
+    otherwise do
+      err = '40.904'
+      return ''
+    end
+  end
+  return ''
+
+llo_is_normalized: procedure = .int
+  arg s = .string, form_upper = .string, expose err = .string
+  t = .string
+  err = ''
+  t = s
+  select
+    when form_upper == 'NFC' then return rxunicode..isNFC(t)
+    when form_upper == 'NFD' then return rxunicode..isNFD(t)
+    when form_upper == 'NFKC' then return rxunicode..isNFKC(t)
+    when form_upper == 'NFKD' then return rxunicode..isNFKD(t)
+    otherwise do
+      err = '40.904'
+      return 0
+    end
+  end
+  return 0
+
+llo_grapheme_count: procedure = .int
+  arg s = .string
+  return rxunicode..graphemeCount(s)
+
+llo_grapheme_substr: procedure = .string
+  arg s = .string, start_pos = .int, has_len = .int, len = .int, pad = ' ', expose err = .string
+  err = ''
+  do
+    if has_len then return rxunicode..graphemeSubstr(s, start_pos, len, pad)
+    return rxunicode..graphemeSubstr(s, start_pos)
+  on signal
+    err = '40.26'
+    return ''
+  end
+  return ''
+
+llo_grapheme_pos: procedure = .int
+  arg needle = .string, haystack = .string, start_pos = 1, expose err = .string
+  err = ''
+  do
+    return rxunicode..graphemePos(needle, haystack, start_pos)
+  on signal
+    err = '40.26'
+    return 0
+  end
+  return 0
+
+llo_grapheme_reverse: procedure = .string
+  arg s = .string
+  return rxunicode..graphemeReverse(s)
+
+llo_grapheme_clusters: procedure = .string[]
+  arg s = .string
+  res = .string[]
+  cnt = .int
+  i = .int
+  cnt = rxunicode..graphemeCount(s)
+  do i = 1 to cnt
+    res[i] = rxunicode..graphemeSubstr(s, i, 1)
+  end
+  return res
+
+/* ---- 11-Codec Encoding Surface ---- */
+llo_codec_supported: procedure = .int
+  arg codec = .string
+  return rxunicode..isEncodingSupported(codec)
+
+llo_supported_codecs: procedure = .string[]
+  res = .string[]
+  res[1] = 'UTF-8'
+  res[2] = 'UTF-16LE'
+  res[3] = 'UTF-16BE'
+  res[4] = 'UTF-32LE'
+  res[5] = 'UTF-32BE'
+  res[6] = 'US-ASCII'
+  res[7] = 'ISO-8859-1'
+  res[8] = 'Windows-1252'
+  res[9] = 'IBM437'
+  res[10] = 'IBM850'
+  res[11] = 'IBM1047'
+  return res
+
+llo_codec_encode: procedure = .binary
+  arg text = .string, codec = 'UTF-8', has_repl = 0, repl = ''x as .binary, expose err = .string
+  empty = .binary
+  err = ''
+  do
+    if has_repl then return rxunicode..encode(text, codec, repl)
+    return rxunicode..encode(text, codec)
+  on signal unicode_error
+    err = '23.1'
+    return empty
+  on signal invalid_arguments
+    err = '40.904'
+    return empty
+  on signal
+    err = '23.1'
+    return empty
+  end
+  return empty
+
+llo_codec_decode: procedure = .string
+  arg data = .binary, codec = 'UTF-8', has_repl = 0, repl = '', expose err = .string
+  err = ''
+  do
+    if has_repl then return rxunicode..decode(data, codec, repl)
+    return rxunicode..decode(data, codec)
+  on signal unicode_error
+    err = '23.1'
+    return ''
+  on signal invalid_arguments
+    err = '40.904'
+    return ''
+  on signal
+    err = '23.1'
+    return ''
+  end
+  return ''
+
+llo_codec_is_decodable: procedure = .int
+  arg data = .binary, codec = 'UTF-8', expose err = .string
+  err = ''
+  do
+    return rxunicode..isDecodable(data, codec)
+  on signal invalid_arguments
+    err = '40.904'
+    return 0
+  on signal
+    err = '40.904'
+    return 0
+  end
+  return 0

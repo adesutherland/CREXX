@@ -1,0 +1,5 @@
+array=2|3|0|third|Alpha,beta,gamma|2|77
+seq=x,y,z|top|a|2|2|2,3
+maps=localhost|localhost|2|2
+rel_set_bag=2|4|2|2|3|2
+props=8080|1

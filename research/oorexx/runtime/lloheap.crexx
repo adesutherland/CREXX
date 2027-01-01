@@ -1,0 +1,1462 @@
+/* cREXX License (MIT). Level O OoHeap object arena, per-defining-class OVP &
+ * frame variable pools, first-class Stem & Collection backing buckets, and
+ * iterative worklist mark-sweep GC with UNINIT checkpoint queue. */
+options levelb
+namespace lloheap expose OoOvpWakeHook OoBucket OoPoolMeta OoHeap _heap llo_reset_heap llo_set_ovp_hook llo_pay_constants
+import rxfnsb
+import _rxroots
+import lloref
+
+OoOvpWakeHook: interface
+  onOvpMutated: method = .void
+    arg ovp_pid = .int
+
+init_module_heap: initialiser expose _heap _ovp_hook _has_ovp_hook
+  _heap = .OoHeap()
+  _ovp_hook = .OoOvpWakeHook
+  _has_ovp_hook = 0
+  return
+
+llo_reset_heap: procedure = .void
+  _heap = .OoHeap()
+  return
+
+llo_set_ovp_hook: procedure = .void expose _ovp_hook _has_ovp_hook
+  arg h = .OoOvpWakeHook
+  _ovp_hook = h
+  _has_ovp_hook = 1
+  return
+
+llo_fire_ovp_hook: procedure = .void expose _ovp_hook _has_ovp_hook
+  arg ovp_pid = .int
+  if _has_ovp_hook then call _ovp_hook.onOvpMutated(ovp_pid)
+  return
+
+llo_pay_constants: procedure = .int
+  return 0
+
+/** Per-object dynamic backing store for Arrays, Lists, Queues, Tables,
+ * Directories, Relations, Sets, Bags, Stems, Suppliers, Messages, Monitors,
+ * Packages, Classes, and OVPs. */
+OoBucket: class
+  _items = .lloref..OoRef[]
+  _keys = .lloref..OoRef[]
+  _skeys = .string[]
+  _flags = .int[]
+  _nexts = .int[]
+  _prevs = .int[]
+  _dims = .int[]
+  _map = .lloref..OoHashTable
+  _def_val = .lloref..OoRef
+  _has_def = .int
+  _head = .int
+  _tail = .int
+  _live_count = .int
+  _cap_limit = .int
+
+  *: factory
+    _map = .lloref..OoHashTable(16)
+    _def_val = .lloref..OoRef()
+    _has_def = 0
+    _head = 0
+    _tail = 0
+    _live_count = 0
+    _cap_limit = 0
+    return
+
+  clearAll: method = .void
+    absent = .lloref..OoRef
+    absent = .lloref..OoRef()
+    assembler setattrs _items, 0
+    assembler setattrs _keys, 0
+    assembler setattrs _skeys, 0
+    assembler setattrs _flags, 0
+    assembler setattrs _nexts, 0
+    assembler setattrs _prevs, 0
+    assembler setattrs _dims, 0
+    call _map.clear()
+    _def_val = absent
+    _has_def = 0
+    _head = 0
+    _tail = 0
+    _live_count = 0
+    _cap_limit = 0
+    return
+
+  rawSize: method = .int
+    return _items[0]
+
+  liveCount: method = .int
+    return _live_count
+
+  setLiveCount: method = .void
+    arg c = .int
+    _live_count = c
+    return
+
+  capLimit: method = .int
+    return _cap_limit
+
+  setCapLimit: method = .void
+    arg c = .int
+    _cap_limit = c
+    return
+
+  headIdx: method = .int
+    return _head
+
+  setHeadIdx: method = .void
+    arg h = .int
+    _head = h
+    return
+
+  tailIdx: method = .int
+    return _tail
+
+  setTailIdx: method = .void
+    arg t = .int
+    _tail = t
+    return
+
+  hasDef: method = .int
+    return _has_def
+
+  defVal: method = .lloref..OoRef
+    return lloref..llo_retag_ref(_def_val)
+
+  setDef: method = .void
+    arg v = .lloref..OoRef
+    _def_val = lloref..llo_untag_ref(v)
+    _has_def = 1
+    return
+
+  clearDef: method = .void
+    _def_val = .lloref..OoRef()
+    _has_def = 0
+    return
+
+  dimCount: method = .int
+    return _dims[0]
+
+  dimAt: method = .int
+    arg i = .int
+    if i < 1 | i > _dims[0] then return 0
+    return _dims[i]
+
+  setDim: method = .void
+    arg i = .int, ext = .int
+    _dims[i] = ext
+    return
+
+  itemAt: method = .lloref..OoRef
+    arg i = .int
+    if i < 1 | i > _items[0] then return .lloref..OoRef()
+    return lloref..llo_retag_ref(_items[i])
+
+  setItemAt: method = .void
+    arg i = .int, v = .lloref..OoRef
+    j = .int
+    absent = .lloref..OoRef
+    absent = .lloref..OoRef()
+    do j = _items[0] + 1 to i - 1
+      _items[j] = absent
+      _flags[j] = 0
+    end
+    _items[i] = lloref..llo_untag_ref(v)
+    if v.isPresent() then _flags[i] = 1
+    else _flags[i] = 0
+    return
+
+  keyAt: method = .lloref..OoRef
+    arg i = .int
+    if i < 1 | i > _keys[0] then return .lloref..OoRef()
+    return lloref..llo_retag_ref(_keys[i])
+
+  setKeyAt: method = .void
+    arg i = .int, k = .lloref..OoRef
+    j = .int
+    absent = .lloref..OoRef
+    absent = .lloref..OoRef()
+    do j = _keys[0] + 1 to i - 1
+      _keys[j] = absent
+    end
+    _keys[i] = lloref..llo_untag_ref(k)
+    return
+
+  skeyAt: method = .string
+    arg i = .int
+    if i < 1 | i > _skeys[0] then return ''
+    return _skeys[i]
+
+  setSkeyAt: method = .void
+    arg i = .int, k = .string
+    j = .int
+    do j = _skeys[0] + 1 to i - 1
+      _skeys[j] = ''
+    end
+    _skeys[i] = k
+    return
+
+  flagAt: method = .int
+    arg i = .int
+    if i < 1 | i > _flags[0] then return 0
+    return _flags[i]
+
+  setFlagAt: method = .void
+    arg i = .int, f = .int
+    j = .int
+    do j = _flags[0] + 1 to i - 1
+      _flags[j] = 0
+    end
+    _flags[i] = f
+    return
+
+  nextAt: method = .int
+    arg i = .int
+    if i < 1 | i > _nexts[0] then return 0
+    return _nexts[i]
+
+  setNextAt: method = .void
+    arg i = .int, nx = .int
+    j = .int
+    do j = _nexts[0] + 1 to i - 1
+      _nexts[j] = 0
+    end
+    _nexts[i] = nx
+    return
+
+  prevAt: method = .int
+    arg i = .int
+    if i < 1 | i > _prevs[0] then return 0
+    return _prevs[i]
+
+  setPrevAt: method = .void
+    arg i = .int, pv = .int
+    j = .int
+    do j = _prevs[0] + 1 to i - 1
+      _prevs[j] = 0
+    end
+    _prevs[i] = pv
+    return
+
+  mapHas: method = .int
+    arg k = .string
+    return _map.has(k)
+
+  mapGet: method = .int
+    arg k = .string
+    return _map.get(k)
+
+  mapPut: method = .void
+    arg k = .string, v = .int
+    call _map.put(k, v)
+    return
+
+  mapRemove: method = .int
+    arg k = .string
+    return _map.remove(k)
+
+  mapKeys: method = .string[]
+    return _map.keys()
+
+  mapCount: method = .int
+    return _map.count()
+
+  /** String-keyed map put (used by Directory, StringTable, Properties, Stem tails). */
+  putStringEntry: method = .void
+    arg key = .string, val = .lloref..OoRef
+    idx = .int
+    idx = _map.get(key)
+    if idx > 0 then do
+      if _flags[idx] <> 1 then _live_count = _live_count + 1
+      _items[idx] = lloref..llo_untag_ref(val)
+      _skeys[idx] = key
+      _flags[idx] = 1
+      return
+    end
+    idx = _items[0] + 1
+    _items[idx] = lloref..llo_untag_ref(val)
+    _skeys[idx] = key
+    _flags[idx] = 1
+    _live_count = _live_count + 1
+    call _map.put(key, idx)
+    return
+
+  getStringEntry: method = .lloref..OoRef
+    arg key = .string
+    idx = .int
+    idx = _map.get(key)
+    if idx < 1 then return .lloref..OoRef()
+    if _flags[idx] <> 1 then return .lloref..OoRef()
+    return lloref..llo_retag_ref(_items[idx])
+
+  removeStringEntry: method = .lloref..OoRef
+    arg key = .string, mark_dropped = 0
+    idx = .int
+    old = .lloref..OoRef
+    idx = _map.get(key)
+    if idx < 1 then do
+      if mark_dropped then do
+        idx = _items[0] + 1
+        _items[idx] = .lloref..OoRef()
+        _skeys[idx] = key
+        _flags[idx] = 2
+        call _map.put(key, idx)
+      end
+      return .lloref..OoRef()
+    end
+    old = lloref..llo_retag_ref(_items[idx])
+    if _flags[idx] = 1 then _live_count = _live_count - 1
+    _items[idx] = .lloref..OoRef()
+    if mark_dropped then _flags[idx] = 2
+    else do
+      _flags[idx] = 0
+      ignored = _map.remove(key)
+    end
+    return old
+
+  isDroppedStringEntry: method = .int
+    arg key = .string
+    idx = .int
+    idx = _map.get(key)
+    if idx < 1 then return 0
+    return _flags[idx] = 2
+
+/** Metadata for one variable pool (either an activation frame pool or an OVP). */
+OoPoolMeta: class
+  _cells = .lloref..OoHashTable
+  _local_only = .lloref..OoHashTable
+  _use_local_ovp = .int
+  _owner_slot = .int
+  _defining_class = .int
+  _active = .int
+
+  *: factory
+    arg owner_slot = 0, def_cls = 0
+    _cells = .lloref..OoHashTable(16)
+    _local_only = .lloref..OoHashTable(16)
+    _use_local_ovp = 0
+    _owner_slot = owner_slot
+    _defining_class = def_cls
+    _active = 1
+    return
+
+  resetFrame: method = .void
+    call _cells.clear()
+    call _local_only.clear()
+    _use_local_ovp = 0
+    _owner_slot = 0
+    _defining_class = 0
+    _active = 1
+    return
+
+  setActive: method = .void
+    arg a = .int
+    _active = a
+    return
+
+  isActive: method = .int
+    return _active
+
+  ownerSlot: method = .int
+    return _owner_slot
+
+  definingClass: method = .int
+    return _defining_class
+
+  setUseLocalOvp: method = .void
+    arg ovp_pool = .int
+    _use_local_ovp = ovp_pool
+    return
+
+  useLocalOvp: method = .int
+    return _use_local_ovp
+
+  addLocalOnly: method = .void
+    arg vname = .string
+    call _local_only.put(vname, 1)
+    return
+
+  isLocalOnly: method = .int
+    arg vname = .string
+    return _local_only.has(vname)
+
+  hasCell: method = .int
+    arg vname = .string
+    return _cells.has(vname)
+
+  getCell: method = .int
+    arg vname = .string
+    return _cells.get(vname)
+
+  putCell: method = .void
+    arg vname = .string, cid = .int
+    call _cells.put(vname, cid)
+    return
+
+  cellNames: method = .string[]
+    return _cells.keys()
+
+  cellValues: method = .int[]
+    return _cells.values()
+
+/** OoHeap object arena + variable cell arena + iterative worklist mark-sweep GC. */
+OoHeap: class
+  /* Object slot columns (1-based) */
+  _alive = .int[]
+  _mark = .int[]
+  _class_slot = .int[]
+  _behav_id = .int[]
+  _pay_kind = .int[]
+  _id_hash = .int[]
+  _has_uninit = .int[]
+  _bucket_id = .int[]
+  _obj_name = .string[]
+  _obj_str = .string[]
+  _obj_str2 = .string[]
+  _obj_bin = .binary[]
+  _obj_int1 = .int[]
+  _obj_int2 = .int[]
+  _obj_int3 = .int[]
+  _free_slots = .int[]
+  _free_top = .int
+  _max_slot = .int
+  _live_objects = .int
+  _gc_collections = .int
+  _gc_reclaimed = .int
+
+  /* Pending UNINIT queue */
+  _uninit_q = .int[]
+  _uninit_head = .int
+  _uninit_tail = .int
+
+  /* Dynamic OoBucket store */
+  _buckets = .OoBucket[]
+  _free_buckets = .int[]
+  _free_btop = .int
+
+  /* Per-object OVP index: (slot || ':' || class_slot) -> pool_id */
+  _ovp_index = .lloref..OoHashTable
+  /* Per-object list of owned OVP pool_ids stored in an OoBucket per object if >0 */
+  _ovp_list_bucket = .int[]
+
+  /* Variable pools & cells */
+  _pools = .OoPoolMeta[]
+  _free_frame_pools = .int[]
+  _free_ptop = .int
+  _cell_state = .int[]
+  _cell_val = .lloref..OoRef[]
+  _cell_target = .int[]
+  _cell_escaped = .int[]
+  _cell_owner_pool = .int[]
+  _free_cells = .int[]
+  _free_ctop = .int
+
+  /* Per-OVP GUARD WHEN waiter counts & mutation epochs */
+  _ovp_waiters = .int[]
+  _ovp_mut_epoch = .int[]
+
+  /* Active frame pool tracking & Stem prototype */
+  _active_frame_pools = .int[]
+  _active_fp_top = .int
+  _stem_class_slot = .int
+  _stem_behav_id = .int
+
+  *: factory
+    _ovp_index = .lloref..OoHashTable(64)
+    _free_top = 0
+    _max_slot = 0
+    _live_objects = 0
+    _gc_collections = 0
+    _gc_reclaimed = 0
+    _uninit_head = 1
+    _uninit_tail = 0
+    _free_btop = 0
+    _free_ptop = 0
+    _free_ctop = 0
+    _active_fp_top = 0
+    _stem_class_slot = 0
+    _stem_behav_id = 0
+    return
+
+  configureStemPrototype: method = .void
+    arg cls_slot = .int, behav_id = .int
+    _stem_class_slot = cls_slot
+    _stem_behav_id = behav_id
+    return
+
+  liveObjects: method = .int
+    return _live_objects
+
+  gcCollections: method = .int
+    return _gc_collections
+
+  gcReclaimed: method = .int
+    return _gc_reclaimed
+
+  maxSlot: method = .int
+    return _max_slot
+
+  allocBucket: method = .int
+    bid = .int
+    b = .OoBucket
+    b = .OoBucket()
+    if _free_btop > 0 then do
+      bid = _free_buckets[_free_btop]
+      _free_btop = _free_btop - 1
+      _buckets[bid] = b
+      return bid
+    end
+    bid = _buckets[0] + 1
+    _buckets[bid] = b
+    return bid
+
+  bktClearAll: method = .void
+    arg bid = .int
+    if bid < 1 then return
+    call _buckets[bid].clearAll()
+    return
+
+  bktRawSize: method = .int
+    arg bid = .int
+    if bid < 1 then return 0
+    return _buckets[bid].rawSize()
+
+  bktLiveCount: method = .int
+    arg bid = .int
+    if bid < 1 then return 0
+    return _buckets[bid].liveCount()
+
+  bktSetLiveCount: method = .void
+    arg bid = .int, c = .int
+    if bid < 1 then return
+    call _buckets[bid].setLiveCount(c)
+    return
+
+  bktCapLimit: method = .int
+    arg bid = .int
+    if bid < 1 then return 0
+    return _buckets[bid].capLimit()
+
+  bktSetCapLimit: method = .void
+    arg bid = .int, c = .int
+    if bid < 1 then return
+    call _buckets[bid].setCapLimit(c)
+    return
+
+  bktDimCount: method = .int
+    arg bid = .int
+    if bid < 1 then return 0
+    return _buckets[bid].dimCount()
+
+  bktDimAt: method = .int
+    arg bid = .int, idx = .int
+    if bid < 1 then return 0
+    return _buckets[bid].dimAt(idx)
+
+  bktSetDim: method = .void
+    arg bid = .int, idx = .int, ext = .int
+    if bid < 1 then return
+    call _buckets[bid].setDim(idx, ext)
+    return
+
+  bktGetStr: method = .lloref..OoRef
+    arg bid = .int, key = .string
+    if bid < 1 then return .lloref..OoRef()
+    return _buckets[bid].getStringEntry(key)
+
+  bktPutStr: method = .void
+    arg bid = .int, key = .string, val = .lloref..OoRef
+    if bid < 1 then return
+    call _buckets[bid].putStringEntry(key, val)
+    return
+
+  bktRemoveStr: method = .lloref..OoRef
+    arg bid = .int, key = .string, mark_dropped = 0
+    if bid < 1 then return .lloref..OoRef()
+    return _buckets[bid].removeStringEntry(key, mark_dropped)
+
+  bktItemAt: method = .lloref..OoRef
+    arg bid = .int, idx = .int
+    if bid < 1 then return .lloref..OoRef()
+    return _buckets[bid].itemAt(idx)
+
+  bktSetItemAt: method = .void
+    arg bid = .int, idx = .int, val = .lloref..OoRef
+    if bid < 1 then return
+    call _buckets[bid].setItemAt(idx, val)
+    return
+
+  bktKeyAt: method = .lloref..OoRef
+    arg bid = .int, idx = .int
+    if bid < 1 then return .lloref..OoRef()
+    return _buckets[bid].keyAt(idx)
+
+  bktSetKeyAt: method = .void
+    arg bid = .int, idx = .int, k = .lloref..OoRef
+    if bid < 1 then return
+    call _buckets[bid].setKeyAt(idx, k)
+    return
+
+  bktFlagAt: method = .int
+    arg bid = .int, idx = .int
+    if bid < 1 then return 0
+    return _buckets[bid].flagAt(idx)
+
+  bktSetFlagAt: method = .void
+    arg bid = .int, idx = .int, f = .int
+    if bid < 1 then return
+    call _buckets[bid].setFlagAt(idx, f)
+    return
+
+  bktNextAt: method = .int
+    arg bid = .int, idx = .int
+    if bid < 1 then return 0
+    return _buckets[bid].nextAt(idx)
+
+  bktSetNextAt: method = .void
+    arg bid = .int, idx = .int, nx = .int
+    if bid < 1 then return
+    call _buckets[bid].setNextAt(idx, nx)
+    return
+
+  bktMapGet: method = .int
+    arg bid = .int, k = .string
+    if bid < 1 then return 0
+    return _buckets[bid].mapGet(k)
+
+  bktMapPut: method = .void
+    arg bid = .int, k = .string, v = .int
+    if bid < 1 then return
+    call _buckets[bid].mapPut(k, v)
+    return
+
+  getBucket: method = .OoBucket
+    arg bid = .int
+    return _buckets[bid]
+
+  putBucket: method = .void
+    arg bid = .int, b = .OoBucket
+    _buckets[bid] = b
+    return
+
+  ensureObjBucket: method = .int
+    arg s = .int
+    bid = .int
+    bid = _bucket_id[s]
+    if bid > 0 then return bid
+    bid = allocBucket()
+    _bucket_id[s] = bid
+    return bid
+
+  objBucketId: method = .int
+    arg s = .int
+    if s < 1 | s > _max_slot then return 0
+    return _bucket_id[s]
+
+  /** Allocate a new OoHeap object slot.
+   * pinned = 1 marks the object permanent (alive = 3); ordinary objects use alive = 1. */
+  allocObject: method = .lloref..OoRef
+    arg cls_slot = .int, behav_id = .int, pay_kind = 0, pinned = 0, has_uninit = 0, need_bucket = 0
+    s = .int
+    idh = .int
+    empty_bin = .binary
+    if _free_top > 0 then do
+      s = _free_slots[_free_top]
+      _free_top = _free_top - 1
+    end
+    else do
+      _max_slot = _max_slot + 1
+      s = _max_slot
+    end
+    idh = lloref..llo_next_id_hash()
+    if pinned then _alive[s] = 3
+    else _alive[s] = 1
+    _mark[s] = 0
+    _class_slot[s] = cls_slot
+    _behav_id[s] = behav_id
+    _pay_kind[s] = pay_kind
+    _id_hash[s] = idh
+    _has_uninit[s] = has_uninit
+    if need_bucket then _bucket_id[s] = allocBucket()
+    else _bucket_id[s] = 0
+    _ovp_list_bucket[s] = 0
+    _obj_name[s] = ''
+    _obj_str[s] = ''
+    _obj_str2[s] = ''
+    _obj_bin[s] = empty_bin
+    _obj_int1[s] = 0
+    _obj_int2[s] = 0
+    _obj_int3[s] = 0
+    _live_objects = _live_objects + 1
+    return lloref..llo_ref_heap(s, idh)
+
+  refForSlot: method = .lloref..OoRef
+    arg s = .int
+    if s < 1 | s > _max_slot then return .lloref..OoRef()
+    if _alive[s] = 0 then return .lloref..OoRef()
+    return lloref..llo_ref_heap(s, _id_hash[s])
+
+  isAlive: method = .int
+    arg s = .int
+    if s < 1 | s > _max_slot then return 0
+    return _alive[s] > 0
+
+  isPinned: method = .int
+    arg s = .int
+    if s < 1 | s > _max_slot then return 0
+    return _alive[s] = 3
+
+  pinSlot: method = .void
+    arg s = .int
+    if s >= 1 & s <= _max_slot & _alive[s] > 0 then _alive[s] = 3
+    return
+
+  classSlot: method = .int
+    arg s = .int
+    return _class_slot[s]
+
+  setClassSlot: method = .void
+    arg s = .int, cs = .int
+    _class_slot[s] = cs
+    return
+
+  behavId: method = .int
+    arg s = .int
+    return _behav_id[s]
+
+  setBehavId: method = .void
+    arg s = .int, bid = .int
+    _behav_id[s] = bid
+    return
+
+  payKind: method = .int
+    arg s = .int
+    return _pay_kind[s]
+
+  setPayKind: method = .void
+    arg s = .int, pk = .int
+    _pay_kind[s] = pk
+    return
+
+  idHash: method = .int
+    arg s = .int
+    return _id_hash[s]
+
+  hasUninit: method = .int
+    arg s = .int
+    return _has_uninit[s]
+
+  setHasUninit: method = .void
+    arg s = .int, flag = .int
+    _has_uninit[s] = flag
+    return
+
+  objectName: method = .string
+    arg s = .int
+    return _obj_name[s]
+
+  setObjectName: method = .void
+    arg s = .int, nm = .string
+    _obj_name[s] = nm
+    return
+
+  objStr: method = .string
+    arg s = .int
+    return _obj_str[s]
+
+  setObjStr: method = .void
+    arg s = .int, v = .string
+    _obj_str[s] = v
+    return
+
+  objStr2: method = .string
+    arg s = .int
+    return _obj_str2[s]
+
+  setObjStr2: method = .void
+    arg s = .int, v = .string
+    _obj_str2[s] = v
+    return
+
+  objBin: method = .binary
+    arg s = .int
+    return _obj_bin[s]
+
+  setObjBin: method = .void
+    arg s = .int, b = .binary
+    _obj_bin[s] = b
+    return
+
+  objInt1: method = .int
+    arg s = .int
+    return _obj_int1[s]
+
+  setObjInt1: method = .void
+    arg s = .int, v = .int
+    _obj_int1[s] = v
+    return
+
+  objInt2: method = .int
+    arg s = .int
+    return _obj_int2[s]
+
+  setObjInt2: method = .void
+    arg s = .int, v = .int
+    _obj_int2[s] = v
+    return
+
+  objInt3: method = .int
+    arg s = .int
+    return _obj_int3[s]
+
+  setObjInt3: method = .void
+    arg s = .int, v = .int
+    _obj_int3[s] = v
+    return
+
+  /* ---- Per-OVP GUARD WHEN Waiter & Mutation Tracking ---- */
+  setOvpWaiters: method = .void
+    arg ovp_pid = .int, cnt = .int
+    if ovp_pid < 1 then return
+    _ovp_waiters[ovp_pid] = cnt
+    return
+
+  ovpMutationEpoch: method = .int
+    arg ovp_pid = .int
+    if ovp_pid < 1 | ovp_pid > _ovp_mut_epoch[0] then return 0
+    return _ovp_mut_epoch[ovp_pid]
+
+  notifyPoolIfWatched: method = .void
+    arg ovp_pid = .int
+    if ovp_pid < 1 then return
+    if ovp_pid <= _ovp_mut_epoch[0] then _ovp_mut_epoch[ovp_pid] = _ovp_mut_epoch[ovp_pid] + 1
+    else _ovp_mut_epoch[ovp_pid] = 1
+    if ovp_pid <= _ovp_waiters[0] then do
+      if _ovp_waiters[ovp_pid] > 0 then call llo_fire_ovp_hook(ovp_pid)
+    end
+    return
+
+  /* ---- Variable Cells & Pools (Frames + Per-Defining-Class OVPs) ---- */
+  allocCell: method = .int
+    cid = .int
+    if _free_ctop > 0 then do
+      cid = _free_cells[_free_ctop]
+      _free_ctop = _free_ctop - 1
+    end
+    else do
+      cid = _cell_state[0] + 1
+    end
+    _cell_state[cid] = 0
+    _cell_val[cid] = .lloref..OoRef()
+    _cell_target[cid] = 0
+    _cell_escaped[cid] = 0
+    _cell_owner_pool[cid] = 0
+    return cid
+
+  markCellEscaped: method = .void
+    arg cid = .int
+    tc = .int
+    hops = .int
+    if cid < 1 then return
+    tc = cid
+    hops = 0
+    do while _cell_state[tc] = 2 & hops < 64
+      tc = _cell_target[tc]
+      hops = hops + 1
+    end
+    _cell_escaped[tc] = 1
+    return
+
+  freeCell: method = .void
+    arg cid = .int
+    if cid < 1 then return
+    _cell_state[cid] = 0
+    _cell_val[cid] = .lloref..OoRef()
+    _cell_target[cid] = 0
+    _cell_owner_pool[cid] = 0
+    _free_ctop = _free_ctop + 1
+    _free_cells[_free_ctop] = cid
+    return
+
+  allocFramePool: method = .int
+    pid = .int
+    pm_new = .OoPoolMeta
+    if _free_ptop > 0 then do
+      pid = _free_frame_pools[_free_ptop]
+      _free_ptop = _free_ptop - 1
+      call _pools[pid].resetFrame()
+    end
+    else do
+      pm_new = .OoPoolMeta(0, 0)
+      pid = _pools[0] + 1
+      _pools[pid] = pm_new
+    end
+    _active_fp_top = _active_fp_top + 1
+    _active_frame_pools[_active_fp_top] = pid
+    return pid
+
+  releaseFramePool: method = .void
+    arg pid = .int
+    cids = .int[]
+    i = .int
+    cid = .int
+    if pid < 1 | pid > _pools[0] then return
+    cids = _pools[pid].cellValues()
+    do i = 1 to cids[0]
+      cid = cids[i]
+      if cid >= 1 & _cell_escaped[cid] = 0 then call freeCell(cid)
+    end
+    call _pools[pid].setActive(0)
+    do i = _active_fp_top to 1 by -1
+      if _active_frame_pools[i] = pid then do
+        _active_frame_pools[i] = _active_frame_pools[_active_fp_top]
+        _active_frame_pools[_active_fp_top] = 0
+        _active_fp_top = _active_fp_top - 1
+        leave
+      end
+    end
+    _free_ptop = _free_ptop + 1
+    _free_frame_pools[_free_ptop] = pid
+    return
+
+  ensureOvpPool: method = .int
+    arg obj_slot = .int, def_class_slot = .int
+    key = .string
+    pid = .int
+    pm_new = .OoPoolMeta
+    lbid = .int
+    n = .int
+    key = obj_slot || ':' || def_class_slot
+    pid = _ovp_index.get(key)
+    if pid > 0 then return pid
+    pm_new = .OoPoolMeta(obj_slot, def_class_slot)
+    pid = _pools[0] + 1
+    _pools[pid] = pm_new
+    call _ovp_index.put(key, pid)
+    lbid = _ovp_list_bucket[obj_slot]
+    if lbid = 0 then do
+      lbid = allocBucket()
+      _ovp_list_bucket[obj_slot] = lbid
+    end
+    n = _buckets[lbid].dimCount() + 1
+    call _buckets[lbid].setDim(n, pid)
+    return pid
+
+  poolOwnerSlot: method = .int
+    arg pid = .int
+    if pid < 1 | pid > _pools[0] then return 0
+    return _pools[pid].ownerSlot()
+
+  getPoolMeta: method = .OoPoolMeta
+    arg pid = .int
+    return _pools[pid]
+
+  putPoolMeta: method = .void
+    arg pid = .int, pm = .OoPoolMeta
+    _pools[pid] = pm
+    return
+
+  /** Configure USE LOCAL on a method frame pool: unlisted variables route to ovp_pid. */
+  enableUseLocal: method = .void
+    arg frame_pid = .int, ovp_pid = .int, locals = .string[]
+    i = .int
+    call _pools[frame_pid].setUseLocalOvp(ovp_pid)
+    call _pools[frame_pid].addLocalOnly('SELF')
+    call _pools[frame_pid].addLocalOnly('SUPER')
+    call _pools[frame_pid].addLocalOnly('RC')
+    call _pools[frame_pid].addLocalOnly('RESULT')
+    call _pools[frame_pid].addLocalOnly('SIGL')
+    do i = 1 to locals[0]
+      call _pools[frame_pid].addLocalOnly(locals[i])
+    end
+    return
+
+  /** Select effective pool (handles USE LOCAL redirection automatically). */
+  effectivePool: method = .int
+    arg pid = .int, vname = .string
+    ovp = .int
+    if _pools[pid].hasCell(vname) then return pid
+    ovp = _pools[pid].useLocalOvp()
+    if ovp > 0 & _pools[pid].isLocalOnly(vname) = 0 then return ovp
+    return pid
+
+  /** Ensure a variable cell exists in pid (or its USE LOCAL target) and follow aliases. */
+  resolveCell: method = .int
+    arg pid = .int, vname = .string, create_if_missing = 1
+    epid = .int
+    cid = .int
+    hops = .int
+    epid = effectivePool(pid, vname)
+    cid = _pools[epid].getCell(vname)
+    if cid = 0 then do
+      if create_if_missing = 0 then return 0
+      cid = allocCell()
+      if _pools[epid].ownerSlot() > 0 then _cell_owner_pool[cid] = epid
+      call _pools[epid].putCell(vname, cid)
+      return cid
+    end
+    hops = 0
+    do while _cell_state[cid] = 2 & hops < 64
+      cid = _cell_target[cid]
+      hops = hops + 1
+    end
+    return cid
+
+  /** Alias vname in child_pid to the exact storage cell of target_name in target_pid. */
+  aliasVar: method = .void
+    arg child_pid = .int, vname = .string, target_pid = .int, target_name = .string
+    tcid = .int
+    lcid = .int
+    tcid = resolveCell(target_pid, target_name, 1)
+    lcid = _pools[child_pid].getCell(vname)
+    if lcid = 0 then do
+      lcid = allocCell()
+      call _pools[child_pid].putCell(vname, lcid)
+    end
+    if lcid = tcid then return
+    _cell_state[lcid] = 2
+    _cell_target[lcid] = tcid
+    _cell_val[lcid] = .lloref..OoRef()
+    return
+
+  /** Alias vname in child_pid directly to an existing cell id (for USE ARG >var). */
+  aliasVarToCell: method = .void
+    arg child_pid = .int, vname = .string, target_cid = .int
+    lcid = .int
+    hops = .int
+    tcid = .int
+    tcid = target_cid
+    hops = 0
+    do while _cell_state[tcid] = 2 & hops < 64
+      tcid = _cell_target[tcid]
+      hops = hops + 1
+    end
+    lcid = _pools[child_pid].getCell(vname)
+    if lcid = 0 then do
+      lcid = allocCell()
+      call _pools[child_pid].putCell(vname, lcid)
+    end
+    if lcid = tcid then return
+    _cell_state[lcid] = 2
+    _cell_target[lcid] = tcid
+    _cell_val[lcid] = .lloref..OoRef()
+    return
+
+  cellHasValue: method = .int
+    arg cid = .int
+    tc = .int
+    hops = .int
+    if cid < 1 then return 0
+    tc = cid
+    hops = 0
+    do while _cell_state[tc] = 2 & hops < 64
+      tc = _cell_target[tc]
+      hops = hops + 1
+    end
+    return _cell_state[tc] = 1
+
+  cellRead: method = .lloref..OoRef
+    arg cid = .int
+    tc = .int
+    hops = .int
+    if cid < 1 then return .lloref..OoRef()
+    tc = cid
+    hops = 0
+    do while _cell_state[tc] = 2 & hops < 64
+      tc = _cell_target[tc]
+      hops = hops + 1
+    end
+    if _cell_state[tc] = 1 then return lloref..llo_retag_ref(_cell_val[tc])
+    return .lloref..OoRef()
+
+  cellWrite: method = .void
+    arg cid = .int, val = .lloref..OoRef
+    tc = .int
+    hops = .int
+    ovp = .int
+    if cid < 1 then return
+    tc = cid
+    hops = 0
+    do while _cell_state[tc] = 2 & hops < 64
+      tc = _cell_target[tc]
+      hops = hops + 1
+    end
+    ovp = _cell_owner_pool[tc]
+    if val.isPresent() then do
+      _cell_state[tc] = 1
+      _cell_val[tc] = lloref..llo_untag_ref(val)
+      if ovp > 0 & val.isHeap() then do
+        if _pay_kind[val.slot()] = 7 & _obj_int1[val.slot()] = 0 then _obj_int1[val.slot()] = ovp
+      end
+    end
+    else do
+      _cell_state[tc] = 0
+      _cell_val[tc] = .lloref..OoRef()
+    end
+    if ovp > 0 then call notifyPoolIfWatched(ovp)
+    return
+
+  /** Simple variable read/write/drop/exists in pool pid. */
+  hasSimpleVar: method = .int
+    arg pid = .int, vname = .string
+    cid = .int
+    cid = resolveCell(pid, vname, 0)
+    if cid = 0 then return 0
+    return _cell_state[cid] = 1
+
+  getSimpleVar: method = .lloref..OoRef
+    arg pid = .int, vname = .string
+    cid = .int
+    cid = resolveCell(pid, vname, 0)
+    if cid = 0 then return .lloref..OoRef()
+    if _cell_state[cid] = 1 then return lloref..llo_retag_ref(_cell_val[cid])
+    return .lloref..OoRef()
+
+  setSimpleVar: method = .void
+    arg pid = .int, vname = .string, val = .lloref..OoRef
+    cid = .int
+    cid = resolveCell(pid, vname, 1)
+    call cellWrite(cid, val)
+    return
+
+  dropSimpleVar: method = .void
+    arg pid = .int, vname = .string
+    cid = .int
+    ovp = .int
+    cid = resolveCell(pid, vname, 0)
+    if cid = 0 then return
+    ovp = _cell_owner_pool[cid]
+    _cell_state[cid] = 0
+    _cell_val[cid] = .lloref..OoRef()
+    if ovp > 0 then call notifyPoolIfWatched(ovp)
+    return
+
+  /* ---- First-Class Stem Object Helpers (pay_kind == 7 : OOPAY_STEM) ---- */
+  allocStemObject: method = .lloref..OoRef
+    arg stem_label = .string
+    r = .lloref..OoRef
+    s = .int
+    r = allocObject(_stem_class_slot, _stem_behav_id, 7, 0, 0, 1)
+    s = r.slot()
+    _obj_str[s] = stem_label
+    return r
+
+  ensureStemVar: method = .lloref..OoRef
+    arg pid = .int, stem_root = .string
+    cur = .lloref..OoRef
+    cid = .int
+    ovp = .int
+    cid = resolveCell(pid, stem_root, 1)
+    ovp = _cell_owner_pool[cid]
+    if _cell_state[cid] = 1 then do
+      cur = lloref..llo_retag_ref(_cell_val[cid])
+      if cur.isHeap() then do
+        if _pay_kind[cur.slot()] = 7 then do
+          if ovp > 0 & _obj_int1[cur.slot()] = 0 then _obj_int1[cur.slot()] = ovp
+          return cur
+        end
+      end
+    end
+    cur = allocStemObject(stem_root)
+    if ovp > 0 then _obj_int1[cur.slot()] = ovp
+    _cell_state[cid] = 1
+    _cell_val[cid] = lloref..llo_untag_ref(cur)
+    if ovp > 0 then call notifyPoolIfWatched(ovp)
+    return cur
+
+  setStemDefault: method = .void
+    arg stem_slot = .int, def_val = .lloref..OoRef
+    bid = .int
+    bid = ensureObjBucket(stem_slot)
+    call _buckets[bid].clearAll()
+    if def_val.isPresent() then call _buckets[bid].setDef(def_val)
+    if _obj_int1[stem_slot] > 0 then call notifyPoolIfWatched(_obj_int1[stem_slot])
+    return
+
+  resetStemNoDefault: method = .void
+    arg stem_slot = .int
+    bid = .int
+    bid = ensureObjBucket(stem_slot)
+    call _buckets[bid].clearAll()
+    if _obj_int1[stem_slot] > 0 then call notifyPoolIfWatched(_obj_int1[stem_slot])
+    return
+
+  getStemTail: method = .lloref..OoRef
+    arg stem_slot = .int, tail = .string, expose found = .int
+    bid = .int
+    v = .lloref..OoRef
+    found = 0
+    bid = _bucket_id[stem_slot]
+    if bid = 0 then return .lloref..OoRef()
+    if _buckets[bid].isDroppedStringEntry(tail) then return .lloref..OoRef()
+    v = _buckets[bid].getStringEntry(tail)
+    if v.isPresent() then do
+      found = 1
+      return v
+    end
+    if _buckets[bid].hasDef() then do
+      found = 1
+      return _buckets[bid].defVal()
+    end
+    return .lloref..OoRef()
+
+  setStemTail: method = .void
+    arg stem_slot = .int, tail = .string, val = .lloref..OoRef
+    bid = .int
+    bid = ensureObjBucket(stem_slot)
+    call _buckets[bid].putStringEntry(tail, val)
+    if _obj_int1[stem_slot] > 0 then call notifyPoolIfWatched(_obj_int1[stem_slot])
+    return
+
+  dropStemTail: method = .void
+    arg stem_slot = .int, tail = .string
+    bid = .int
+    ignored = .lloref..OoRef
+    bid = ensureObjBucket(stem_slot)
+    ignored = _buckets[bid].removeStringEntry(tail, 1)
+    if _obj_int1[stem_slot] > 0 then call notifyPoolIfWatched(_obj_int1[stem_slot])
+    return
+
+  /* ---- UNINIT Checkpoint Queue ---- */
+  hasPendingUninit: method = .int
+    return _uninit_head <= _uninit_tail
+
+  popPendingUninit: method = .lloref..OoRef
+    s = .int
+    do while _uninit_head <= _uninit_tail
+      s = _uninit_q[_uninit_head]
+      _uninit_head = _uninit_head + 1
+      if s >= 1 & s <= _max_slot & _alive[s] = 2 then do
+        _has_uninit[s] = 0
+        _alive[s] = 1
+        return lloref..llo_ref_heap(s, _id_hash[s])
+      end
+    end
+    return .lloref..OoRef()
+
+  /* ---- Iterative Worklist Mark-Sweep Garbage Collector ---- */
+  markSlotWorklist: method = .void
+    arg expose worklist = .int[], expose wtop = .int, s = .int
+    if s < 1 | s > _max_slot then return
+    if _alive[s] = 0 then return
+    if _mark[s] = 1 then return
+    _mark[s] = 1
+    wtop = wtop + 1
+    worklist[wtop] = s
+    return
+
+  markPoolCells: method = .void
+    arg expose worklist = .int[], expose wtop = .int, pid = .int
+    cids = .int[]
+    i = .int
+    cid = .int
+    hops = .int
+    ul_ovp = .int
+    r = .lloref..OoRef
+    if pid < 1 | pid > _pools[0] then return
+    if _pools[pid].ownerSlot() > 0 then call markSlotWorklist(worklist, wtop, _pools[pid].ownerSlot())
+    ul_ovp = _pools[pid].useLocalOvp()
+    if ul_ovp >= 1 & ul_ovp <= _pools[0] then do
+      if _pools[ul_ovp].ownerSlot() > 0 then call markSlotWorklist(worklist, wtop, _pools[ul_ovp].ownerSlot())
+    end
+    cids = _pools[pid].cellValues()
+    do i = 1 to cids[0]
+      cid = cids[i]
+      hops = 0
+      do while _cell_state[cid] = 2 & hops < 64
+        cid = _cell_target[cid]
+        hops = hops + 1
+      end
+      if _cell_owner_pool[cid] >= 1 & _cell_owner_pool[cid] <= _pools[0] then do
+        if _pools[_cell_owner_pool[cid]].ownerSlot() > 0 then call markSlotWorklist(worklist, wtop, _pools[_cell_owner_pool[cid]].ownerSlot())
+      end
+      if _cell_state[cid] = 1 then do
+        r = _cell_val[cid]
+        if r.isHeap() then call markSlotWorklist(worklist, wtop, r.slot())
+      end
+    end
+    return
+
+  traceSlotChildren: method = .void
+    arg expose worklist = .int[], expose wtop = .int, s = .int
+    cs = .int
+    bid = .int
+    i = .int
+    r = .lloref..OoRef
+    lbid = .int
+    pid = .int
+    pk = .int
+    tcid = .int
+    hops = .int
+    cs = _class_slot[s]
+    if cs > 0 then call markSlotWorklist(worklist, wtop, cs)
+    /* Trace any heap slot stored in _obj_int1 for VariableReference or wrappers */
+    pk = _pay_kind[s]
+    if pk = 9 then do
+      /* OOPAY_VARREF: _obj_int1[s] is target cell_id! */
+      tcid = _obj_int1[s]
+      hops = 0
+      do while tcid >= 1 & _cell_state[tcid] = 2 & hops < 64
+        tcid = _cell_target[tcid]
+        hops = hops + 1
+      end
+      if tcid >= 1 then do
+        if _cell_owner_pool[tcid] >= 1 & _cell_owner_pool[tcid] <= _pools[0] then do
+          if _pools[_cell_owner_pool[tcid]].ownerSlot() > 0 then call markSlotWorklist(worklist, wtop, _pools[_cell_owner_pool[tcid]].ownerSlot())
+        end
+        r = cellRead(tcid)
+        if r.isHeap() then call markSlotWorklist(worklist, wtop, r.slot())
+      end
+    end
+    /* Trace backing bucket items & keys & default */
+    bid = _bucket_id[s]
+    if bid > 0 then do
+      if _buckets[bid].hasDef() then do
+        r = _buckets[bid].defVal()
+        if r.isHeap() then call markSlotWorklist(worklist, wtop, r.slot())
+      end
+      do i = 1 to _buckets[bid].rawSize()
+        r = _buckets[bid].itemAt(i)
+        if r.isHeap() then call markSlotWorklist(worklist, wtop, r.slot())
+        r = _buckets[bid].keyAt(i)
+        if r.isHeap() then call markSlotWorklist(worklist, wtop, r.slot())
+      end
+    end
+    /* Trace all per-defining-class OVP pools attached to this instance */
+    lbid = _ovp_list_bucket[s]
+    if lbid > 0 then do
+      do i = 1 to _buckets[lbid].dimCount()
+        pid = _buckets[lbid].dimAt(i)
+        call markPoolCells(worklist, wtop, pid)
+      end
+    end
+    return
+
+  /** Run one iterative worklist mark-sweep GC cycle using _rxroots.collect_handles
+   * plus raw integer slot roots from OoEnv. Returns reclaimed object count. */
+  collect: method = .int
+    arg raw_slot_roots = .int[]
+    worklist = .int[]
+    wtop = .int
+    s = .int
+    i = .int
+    pid = .int
+    reclaimed = .int
+    empty_bin = .binary
+    hbuf = .binary
+    nh = .int
+    off = .int
+    htag = .int
+    hs = .int
+    hgen = .int
+    bid = .int
+    lbid = .int
+    j = .int
+    ovp_key = .string
+    ignored = .int
+    wtop = 0
+    reclaimed = 0
+    _gc_collections = _gc_collections + 1
+
+    /* 1. Clear marks and seed pinned objects (alive == 3) + pending UNINIT queue (alive == 2) */
+    do s = 1 to _max_slot
+      _mark[s] = 0
+    end
+    do s = 1 to _max_slot
+      if _alive[s] = 3 | _alive[s] = 2 then call markSlotWorklist(worklist, wtop, s)
+    end
+
+    /* 2. Seed exact RXFLAG_HEAP_HANDLE registers across active, forged, and parked fiber frames */
+    nh = _rxroots..collect_handles(hbuf)
+    do i = 1 to nh
+      off = (i - 1) * 8
+      htag = 0
+      assembler bgeti64 htag, hbuf, off
+      if htag > 0 then do
+        hs = htag // 1073741824
+        hgen = htag <idiv> 1073741824
+        if hs >= 1 & hs <= _max_slot then do
+          if _id_hash[hs] = hgen then call markSlotWorklist(worklist, wtop, hs)
+        end
+      end
+    end
+
+    /* 3. Seed raw integer slot roots (OoEnv packages, activities, classes) & active frame pools */
+    do i = 1 to raw_slot_roots[0]
+      s = raw_slot_roots[i]
+      if s >= 1 & s <= _max_slot then call markSlotWorklist(worklist, wtop, s)
+    end
+    do i = 1 to _active_fp_top
+      pid = _active_frame_pools[i]
+      if pid > 0 then call markPoolCells(worklist, wtop, pid)
+    end
+
+    /* 4. Drain iterative worklist */
+    do while wtop > 0
+      s = worklist[wtop]
+      wtop = wtop - 1
+      call traceSlotChildren(worklist, wtop, s)
+    end
+
+    /* 5. Rescue objects needing UNINIT so their subgraph remains intact for finalization */
+    do s = 1 to _max_slot
+      if _alive[s] = 1 & _mark[s] = 0 & _has_uninit[s] = 1 then do
+        _alive[s] = 2
+        _uninit_tail = _uninit_tail + 1
+        _uninit_q[_uninit_tail] = s
+        call markSlotWorklist(worklist, wtop, s)
+      end
+    end
+    do while wtop > 0
+      s = worklist[wtop]
+      wtop = wtop - 1
+      call traceSlotChildren(worklist, wtop, s)
+    end
+
+    /* 6. Sweep remaining unreachable objects */
+    do s = 1 to _max_slot
+      if _alive[s] = 1 & _mark[s] = 0 then do
+        bid = _bucket_id[s]
+        if bid > 0 then do
+          call _buckets[bid].clearAll()
+          _free_btop = _free_btop + 1
+          _free_buckets[_free_btop] = bid
+          _bucket_id[s] = 0
+        end
+        lbid = _ovp_list_bucket[s]
+        if lbid > 0 then do
+          do j = 1 to _buckets[lbid].dimCount()
+            pid = _buckets[lbid].dimAt(j)
+            ovp_key = s || ':' || _pools[pid].definingClass()
+            ignored = _ovp_index.remove(ovp_key)
+            if pid <= _ovp_waiters[0] then _ovp_waiters[pid] = 0
+            if pid <= _ovp_mut_epoch[0] then _ovp_mut_epoch[pid] = 0
+            call _pools[pid].resetFrame()
+            call _pools[pid].setActive(0)
+          end
+          call _buckets[lbid].clearAll()
+          _free_btop = _free_btop + 1
+          _free_buckets[_free_btop] = lbid
+          _ovp_list_bucket[s] = 0
+        end
+        _alive[s] = 0
+        _class_slot[s] = 0
+        _behav_id[s] = 0
+        _pay_kind[s] = 0
+        _has_uninit[s] = 0
+        _obj_name[s] = ''
+        _obj_str[s] = ''
+        _obj_str2[s] = ''
+        _obj_bin[s] = empty_bin
+        _obj_int1[s] = 0
+        _obj_int2[s] = 0
+        _obj_int3[s] = 0
+        _free_top = _free_top + 1
+        _free_slots[_free_top] = s
+        _live_objects = _live_objects - 1
+        reclaimed = reclaimed + 1
+      end
+    end
+    _gc_reclaimed = _gc_reclaimed + reclaimed
+    return reclaimed

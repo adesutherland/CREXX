@@ -1,0 +1,360 @@
+/* cREXX License (MIT). Level O Language Grammar (_abut[], ',' & '-' continuations,
+ * #! shebang, nested comments, all 9 directives, cycle-safe ::REQUIRES + NAMESPACE,
+ * all 25+ instructions, negative located diagnostics, Stage 1 fail-closed gates,
+ * and 5-way llorexx vs rxc-o AOT parity across rxbvm, rxtvm, and rxforge). */
+options levelb
+namespace test_language_and_parity expose run_language_and_parity_suite
+import rxfnsb
+import rxfs
+import llodynamic
+
+join_lines: procedure = .string
+  arg lines = .string[]
+  res = .string
+  i = .int
+  res = ''
+  do i = 1 to lines[0]
+    if i > 1 then res = res || '0a'x
+    res = res || lines[i]
+  end
+  return res
+
+run_cmd: procedure = .int
+  arg argv = .string[], expose out_txt = .string, expose err_txt = .string
+  out = .string[]
+  err = .string[]
+  address crexx 'run :argv[]' output out error err
+  out_txt = join_lines(out)
+  err_txt = join_lines(err)
+  return rc
+
+write_file_str: procedure = .void
+  arg p = .string, s = .string
+  b = .binary
+  ignored = .int
+  b = s as .binary
+  ignored = writebinary(p, b)
+  return
+
+assert_eq: procedure = .int
+  arg label = .string, src = .string, expected = .string, expose fails = .int
+  cli = .string[]
+  dirs = .string[]
+  out = .string
+  diag = .string
+  rc_r = .int
+  got = .string
+
+  rc_r = llodynamic..llo_run_source(src as .binary, '<test:' || label || '>', cli, dirs, 1, out, diag)
+  got = strip(out, 'T', '0a'x)
+  if rc_r <> 0 | got \== expected then do
+    say '  [FAIL] ' || label
+    say '    rc       = ' || rc_r || ' diag = ' || diag
+    say '    expected = [' || expected || ']'
+    say '    got      = [' || got || ']'
+    fails = fails + 1
+    return 0
+  end
+  say '  [PASS] ' || label
+  return 1
+
+assert_err: procedure = .int
+  arg label = .string, src = .string, expected_code = .string, expose fails = .int
+  cli = .string[]
+  dirs = .string[]
+  out = .string
+  diag = .string
+  rc_r = .int
+
+  rc_r = llodynamic..llo_run_source(src as .binary, '<neg:' || label || '>', cli, dirs, 1, out, diag)
+  if rc_r = 0 | pos(expected_code, diag) = 0 then do
+    say '  [FAIL] ' || label || ' (expected Error ' || expected_code || ')'
+    say '    rc=' || rc_r || ' diag=' || diag
+    fails = fails + 1
+    return 0
+  end
+  say '  [PASS] ' || label || ' -> ' || expected_code
+  return 1
+
+run_language_and_parity_suite: procedure = .int
+  arg tc_build = .string, lo_build = .string, scratch_dir = .string
+  fails = .int
+  nl = .string
+  src = .string
+  ignored = .int
+  ignored_del = .int
+  pkg_a_path = .string
+  pkg_b_path = .string
+  main_req_path = .string
+  parity_rex = .string
+  parity_stem = .string
+  cli = .string[]
+  dirs = .string[]
+  out_dyn = .string
+  diag_dyn = .string
+  tc_bin = .string
+  lo_bin = .string
+  plugins = .string[]
+  cmd = .string[]
+  o1 = .string; e1 = .string; rc1 = .int
+  o2 = .string; e2 = .string; rc2 = .int
+  o3 = .string; e3 = .string; rc3 = .int
+  o4 = .string; e4 = .string; rc4 = .int
+  o5 = .string; e5 = .string; rc5 = .int
+  expected_parity = .string
+  smiley = .string
+
+  fails = 0
+  nl = '0a'x
+  smiley = 'F09F9982'x
+
+  say '=== Suite 3: All 9 Directives, All 25+ Instructions, Fail-Closed Gates & 5-Way Parity ==='
+
+  /* 1. Raw _abut[] (distinguishing '||' abuttal vs ' ' blank concat!), ',' & '-' continuations, #! shebang, nested comments */
+  src = '#!/usr/bin/env rexx' || nl || ,
+        '/* outer /* nested -- comment */ still outer */' || nl || ,
+        't1 = .Tag~new("A")' || nl || ,
+        's_abut = t1"B"' || nl || ,
+        's_blank = t1 "B"' || nl || ,
+        'sum = 10 + ,' || nl || ,
+        '      20 + -' || nl || ,
+        '      12 -- line comment' || nl || ,
+        'say s_abut s_blank sum' || nl || ,
+        '::class Tag' || nl || ,
+        '::method init; expose v; use strict arg v' || nl || ,
+        '::method "||"; expose v; use strict arg r; return v || "<ABUT>" || r' || nl || ,
+        '::method " ";  expose v; use strict arg r; return v || "<BLANK>" || r'
+  ignored = assert_eq('lex_abut_vs_blank_continuations_shebang_comments', src, 'A<ABUT>B A<BLANK>B 42', fails)
+
+  /* 2. All 9 Directives: ::OPTIONS, ::RESOURCE..::END (with raw quotes!), ::CONSTANT, ::ROUTINE, topological ::CLASS, ::METHOD, ::ATTRIBUTE, ::ANNOTATE */
+  src = '::options digits 12' || nl || ,
+        '::resource sqlQuery' || nl || ,
+        'SELECT * FROM t WHERE name = ''O''Brien'' /* rawunclosed' || nl || ,
+        'LINE2' || nl || ,
+        '::end' || nl || ,
+        '::class Child subclass Parent' || nl || ,
+        '::attribute label' || nl || ,
+        '::constant VERSION 500' || nl || ,
+        '::annotate attribute label (role "primary" weight -7)' || nl || ,
+        '::method describe' || nl || ,
+        '  return self~baseTag || ":" || self~label || ":" || .Child~VERSION || ":" || digits()' || nl || ,
+        '::class Parent' || nl || ,
+        '::method baseTag; return "PARENT"' || nl || ,
+        '::routine runCheck' || nl || ,
+        '  c = .Child~new' || nl || ,
+        '  c~label = "ok"' || nl || ,
+        '  m = .Child~method("LABEL")' || nl || ,
+        '  res = .resources["SQLQUERY"]' || nl || ,
+        '  return c~describe || ":" || m~annotation("ROLE") || ":" || m~annotation("WEIGHT") || ":" || res~items || ":" || res[2]'
+  /* Note: ::OPTIONS NOPROLOG not set, but here directives start immediately; let's invoke via Package~new or put prolog at top! */
+  src = 'c = .Child~new' || nl || ,
+        'c~label = "ok"' || nl || ,
+        'm = .Child~method("LABEL")' || nl || ,
+        'res = .resources["SQLQUERY"]' || nl || ,
+        'say c~describe m~annotation("ROLE") m~annotation("WEIGHT") res~items res[2]' || nl || ,
+        '::options digits 12' || nl || ,
+        '::resource sqlQuery' || nl || ,
+        'SELECT * FROM t WHERE name = ''O''Brien'' /* rawunclosed' || nl || ,
+        'LINE2' || nl || ,
+        '::end' || nl || ,
+        '::class Child subclass Parent' || nl || ,
+        '::attribute label' || nl || ,
+        '::constant VERSION 500' || nl || ,
+        '::annotate method label (role "primary" weight -7)' || nl || ,
+        '::method describe' || nl || ,
+        '  return self~baseTag || ":" || self~label || ":" || .Child~VERSION || ":" || digits()' || nl || ,
+        '::class Parent' || nl || ,
+        '::method baseTag; return "PARENT"'
+  ignored = assert_eq('all_directives_topological_class_resource_annotate', src, 'PARENT:ok:500:12 primary -7 2 LINE2', fails)
+
+  /* 3. Cycle-Safe ::REQUIRES (A <-> B mutual require!) + NAMESPACE Qualified Class & Routine */
+  pkg_a_path = scratch_dir || '/cyc_a.cls'
+  pkg_b_path = scratch_dir || '/cyc_b.cls'
+  main_req_path = scratch_dir || '/cyc_main.rex'
+  call write_file_str(pkg_a_path, '::requires "cyc_b.cls"' || nl || '::class Alpha public' || nl || '::method ping; return "ALPHA"' || nl || '::routine alphaFn public; return "AFN"')
+  call write_file_str(pkg_b_path, '::requires "cyc_a.cls"' || nl || '::class Beta public' || nl || '::method pong; return "BETA"')
+  call write_file_str(main_req_path, 'say nsa:Alpha~new~ping .Beta~new~pong nsa:alphaFn()' || nl || '::requires "cyc_a.cls" namespace nsa' || nl || '::requires "cyc_b.cls"')
+  dirs[1] = scratch_dir
+  if llodynamic..llo_run_file(main_req_path, cli, dirs, 1, out_dyn, diag_dyn) <> 0 | strip(out_dyn, 'T', nl) \== 'ALPHA BETA AFN' then do
+    say '  [FAIL] cycle_safe_requires_and_namespace: ' || diag_dyn || ' out=' || out_dyn
+    fails = fails + 1
+  end
+  else say '  [PASS] cycle_safe_requires_and_namespace'
+  ignored_del = rxfs..delete(pkg_a_path)
+  ignored_del = rxfs..delete(pkg_b_path)
+  ignored_del = rxfs..delete(main_req_path)
+
+  /* 4. Instructions: Compound Assignments (+=..||=), OO Lvalues, Short-Circuit IF/WHEN, SELECT CASE, DO COUNTER/LABEL/WITH OVER, FORWARD, RAISE PROPAGATE, SIGNAL/CALL ON */
+  src = 'b = .Box~new(10)' || nl || ,
+        'b~val += 5' || nl || ,
+        'arr = .Array~of(100, 200)' || nl || ,
+        'arr[2] *= 3' || nl || ,
+        'tag = "x"; tag ||= "y"' || nl || ,
+        'sc_ok = 0' || nl || ,
+        'if 0, (1/0 = 0) then sc_ok = -1; else sc_ok = 1' || nl || ,
+        'matched = ""' || nl || ,
+        'select case "B"' || nl || ,
+        '  when "A", "X" then matched = "wrong"' || nl || ,
+        '  when "Z", "B" then matched = "hitB"' || nl || ,
+        '  otherwise matched = "other"' || nl || ,
+        'end' || nl || ,
+        'st = .StringTable~new; st["k1"] = 7' || nl || ,
+        'kv = ""' || nl || ,
+        'loop label outer counter cnt with index k item v over st' || nl || ,
+        '  kv = k || "=" || v || "#" || cnt' || nl || ,
+        '  leave outer' || nl || ,
+        'end outer' || nl || ,
+        'fwd = .Forwarder~new(b)~addMore(3)' || nl || ,
+        'call on user myalert name onAlert' || nl || ,
+        'alert_seen = ""' || nl || ,
+        'call triggerAlert' || nl || ,
+        'signal on syntax name caughtSyntax' || nl || ,
+        'call badDiv' || nl || ,
+        'exit 1' || nl || ,
+        'caughtSyntax:' || nl || ,
+        '  co = condition("O")' || nl || ,
+        '  say b~val arr[2] tag sc_ok matched kv fwd alert_seen co["CONDITION"] (co["RC"] == 42)' || nl || ,
+        '  exit 0' || nl || ,
+        'onAlert:' || nl || ,
+        '  alert_seen = condition("C") || ":" || condition("D")' || nl || ,
+        '  return' || nl || ,
+        '::routine triggerAlert' || nl || ,
+        '  raise user myalert description "ping7"' || nl || ,
+        '::routine badDiv' || nl || ,
+        '  signal on syntax name relaySyntax' || nl || ,
+        '  x = 1 / 0' || nl || ,
+        '  return' || nl || ,
+        'relaySyntax:' || nl || ,
+        '  raise propagate' || nl || ,
+        '::class Box' || nl || ,
+        '::attribute val' || nl || ,
+        '::method init; expose val; use strict arg val' || nl || ,
+        '::method addMore; expose val; use strict arg d; return val + d' || nl || ,
+        '::class Forwarder' || nl || ,
+        '::method init; expose target; use strict arg target' || nl || ,
+        '::method addMore; expose target; forward to (target)'
+  ignored = assert_eq('all_instructions_lvalues_selectcase_forward_raise_traps', src, '15 600 xy 1 hitB k1=7#1 18 USER MYALERT:ping7 SYNTAX 1', fails)
+
+  /* 5. Negative Located Diagnostics, Concurrency Context Validation & Fail-Closed Checks */
+  ignored = assert_err('neg_top_level_reply_compile_time', 'reply 1', '99.900', fails)
+  ignored = assert_err('neg_routine_reply_compile_time', '::routine r; reply 1', '99.900', fails)
+  ignored = assert_err('failclosed_custom_metaclass_compile_time', '::class Meta subclass Class' || nl || '::class C metaclass Meta', '98.900', fails)
+  ignored = assert_err('single_fiber_false_guard_when_deadlock_98_900', 'c = .G~new; c~waitFalse' || nl || '::class G' || nl || '::method waitFalse; guard on when 0', '98.900', fails)
+  ignored = assert_eq('rxfiber_reply_guard_when_and_object_start', 'g = .MiniGate~new; r = g~kick; m = g~start("readDone"); say r m~result' || nl || '::class MiniGate' || nl || '::method init; expose ok v; ok = 0; v = 0' || nl || '::method kick; expose ok v; reply "ACK"; v = 77; ok = 1' || nl || '::method readDone; expose ok v; guard on when ok = 1; return v', 'ACK 77', fails)
+  ignored = assert_err('failclosed_directory_setmethod_runtime', 'd = .Directory~new; d~setMethod("X", "return 1")', '98.900', fails)
+  ignored = assert_err('neg_circular_class_99_904', '::class A subclass B' || nl || '::class B subclass A', '99.904', fails)
+  ignored = assert_err('neg_comment_inside_composite_op_35_1', 'if 1 =/*c*/= 1 then say "bad"', '35.1', fails)
+  ignored = assert_err('neg_mismatched_end_10_2', 'do i = 1 to 3; nop; end j', '10.2', fails)
+
+  /* 6. 5-Way Cross-Engine Parity + Dynamic INTERPRET / Method~new / Routine~new / Package~new Inside AOT!
+   *    Engines: (1) llorexx on rxbvm, (2) llorexx on rxtvm, (3) rxc-o AOT on rxbvm,
+   *             (4) rxc-o AOT on rxtvm, (5) rxc-o --forge native binary (rxforge)! */
+  parity_rex = scratch_dir || '/parity_full.rex'
+  parity_stem = scratch_dir || '/parity_full_aot'
+  src = 'parse arg cli_in' || nl || ,
+        'acc = .Accumulator~new(10)' || nl || ,
+        'acc~addByRef(>extra, 7)' || nl || ,
+        'dynM = .Method~new("TRIPLE", "return self~base * 3")' || nl || ,
+        'acc~setMethod("TRIPLE", dynM)' || nl || ,
+        'dynR = .Routine~new("DYNADD", "use strict arg a, b; return a + b")' || nl || ,
+        'dynP = .Package~new("mem_pkg", "::class DynGreeter public" || "0a"x || "::method hi; return ''DYN-PKG''")' || nl || ,
+        'dg = dynP~findClass("DYNGREETER")~new' || nl || ,
+        'emoji = "' || smiley || '"' || nl || ,
+        'say cli_in acc~evalDynamic(5) extra acc~triple dynR~call(8, 9) dg~hi emoji~length' || nl || ,
+        'exit 0' || nl || ,
+        '::class BaseAcc' || nl || ,
+        '::attribute base' || nl || ,
+        '::method init; expose base; use strict arg base' || nl || ,
+        '::class Accumulator subclass BaseAcc' || nl || ,
+        '::method init; use strict arg b; self~init:super(b)' || nl || ,
+        '::method addByRef; use strict arg >outv, d; outv = self~base + d' || nl || ,
+        '::method evalDynamic; use strict arg k; b0 = self~base; interpret "res = b0 + k * 2"; return res'
+  call write_file_str(parity_rex, src)
+  expected_parity = 'ARG42 20 17 30 17 DYN-PKG 1'
+
+  tc_bin = tc_build || '/bin'
+  lo_bin = lo_build || '/bin'
+  plugins[1] = tc_bin || '/rxfs.rxplugin'
+  plugins[2] = tc_bin || '/rxcstream.rxplugin'
+
+  /* (a) llorexx on rxbvm */
+  call arraydrop cmd
+  cmd[1] = tc_bin || '/rxbvm'
+  cmd[2] = lo_bin || '/llorexx.rxbin'
+  cmd[3] = plugins[1]
+  cmd[4] = plugins[2]
+  cmd[5] = '-a'
+  cmd[6] = parity_rex
+  cmd[7] = 'ARG42'
+  rc1 = run_cmd(cmd, o1, e1)
+
+  /* (b) llorexx on rxtvm */
+  cmd[1] = tc_bin || '/rxtvm'
+  rc2 = run_cmd(cmd, o2, e2)
+
+  /* (c) Compile via rxc-o --forge -> produces parity_full_aot.rxbin + parity_full_aot.native */
+  call arraydrop cmd
+  cmd[1] = tc_bin || '/rxbvm'
+  cmd[2] = lo_bin || '/rxc-o.rxbin'
+  cmd[3] = plugins[1]
+  cmd[4] = plugins[2]
+  cmd[5] = '-a'
+  cmd[6] = '--toolchain-build'
+  cmd[7] = tc_build
+  cmd[8] = '--build-dir'
+  cmd[9] = lo_build
+  cmd[10] = '--forge'
+  cmd[11] = '-o'
+  cmd[12] = parity_stem
+  cmd[13] = parity_rex
+  rc3 = run_cmd(cmd, o3, e3)
+  if rc3 <> 0 then do
+    say '  [FAIL] rxc-o AOT + rxforge compile failed: ' || o3 || ' ' || e3
+    fails = fails + 1
+  end
+  else do
+    /* (d) AOT .rxbin on rxbvm */
+    call arraydrop cmd
+    cmd[1] = tc_bin || '/rxbvm'
+    cmd[2] = parity_stem || '.rxbin'
+    cmd[3] = plugins[1]
+    cmd[4] = plugins[2]
+    cmd[5] = '-a'
+    cmd[6] = 'ARG42'
+    rc3 = run_cmd(cmd, o3, e3)
+
+    /* (e) AOT .rxbin on rxtvm */
+    cmd[1] = tc_bin || '/rxtvm'
+    rc4 = run_cmd(cmd, o4, e4)
+
+    /* (f) Standalone native rxforge binary! */
+    call arraydrop cmd
+    cmd[1] = parity_stem || '.native'
+    cmd[2] = 'ARG42'
+    rc5 = run_cmd(cmd, o5, e5)
+
+    o1 = strip(o1, 'T', nl); o2 = strip(o2, 'T', nl)
+    o3 = strip(o3, 'T', nl); o4 = strip(o4, 'T', nl); o5 = strip(o5, 'T', nl)
+
+    if rc1 <> 0 | rc2 <> 0 | rc3 <> 0 | rc4 <> 0 | rc5 <> 0 | o1 \== expected_parity | o2 \== expected_parity | o3 \== expected_parity | o4 \== expected_parity | o5 \== expected_parity then do
+      say '  [FAIL] five_way_engine_parity_and_dynamic_aot_interop'
+      say '    expected        = [' || expected_parity || ']'
+      say '    llorexx (rxbvm) = rc=' || rc1 || ' [' || o1 || '] ' || e1
+      say '    llorexx (rxtvm) = rc=' || rc2 || ' [' || o2 || '] ' || e2
+      say '    rxc-o   (rxbvm) = rc=' || rc3 || ' [' || o3 || '] ' || e3
+      say '    rxc-o   (rxtvm) = rc=' || rc4 || ' [' || o4 || '] ' || e4
+      say '    rxforge (native)= rc=' || rc5 || ' [' || o5 || '] ' || e5
+      fails = fails + 1
+    end
+    else do
+      say '  [PASS] five_way_engine_parity_and_dynamic_aot_interop (llorexx rxbvm/rxtvm == rxc-o rxbvm/rxtvm == rxforge native)'
+    end
+  end
+
+  if rxfs..isfile(parity_rex) then ignored_del = rxfs..delete(parity_rex)
+  if rxfs..isfile(parity_stem || '.aot.rxas') then ignored_del = rxfs..delete(parity_stem || '.aot.rxas')
+  if rxfs..isfile(parity_stem || '.aot.obj.rxbin') then ignored_del = rxfs..delete(parity_stem || '.aot.obj.rxbin')
+  if rxfs..isfile(parity_stem || '.rxbin') then ignored_del = rxfs..delete(parity_stem || '.rxbin')
+  if rxfs..isfile(parity_stem || '.native') then ignored_del = rxfs..delete(parity_stem || '.native')
+
+  return fails

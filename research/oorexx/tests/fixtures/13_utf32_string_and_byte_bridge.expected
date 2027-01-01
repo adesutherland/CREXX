@@ -1,0 +1,5 @@
+utf32_idx=4|A|🙂|é|東|東é🙂A|3
+mutbuf=3|a🚀c
+casing=CAFÉ|µÿß|3|ÿω
+ordinals=4|007F80FF|0|128|255|FFFF|FCFDFEFF|4
+high_errors=SYNTAX/23.1|SYNTAX/23.1|SYNTAX/23.1

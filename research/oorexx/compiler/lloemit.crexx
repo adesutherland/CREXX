@@ -1,0 +1,977 @@
+/* cREXX License (MIT). Level O (ooRexx) Catalogue-Checked Semantic-IR to RXAS 1.0
+ * AOT Emitter (lloemit). Walks verified llograph (llir..module) + static ::REQUIRES
+ * closure, validates every procedure and jump table through llrxas..program, and
+ * emits clean RXAS 1.0 text ready for rxas -> rxlink -> rxbvm / rxtvm / rxforge. */
+options levelb
+namespace lloemit expose OoAotEmission llo_emit_rxas
+import rxfnsb
+import rxfs
+import llir
+import llirgraph
+import llrxas
+import llrxastext
+import lloref
+import llounicode
+import llograph
+
+/** Immutable AOT emission result owning validated RXAS 1.0 text or diagnostic. */
+OoAotEmission: class
+  _status = .int
+  _error = .string
+  _rxas = .string
+  _fn_count = .int
+
+  *: factory
+    arg st = .int, err = .string, rxas_txt = '', fn_cnt = 0
+    _status = st
+    _error = err
+    _rxas = rxas_txt
+    _fn_count = fn_cnt
+    return
+
+  status: method = .int; return _status
+  error: method = .string; return _error
+  rxas: method = .string; return _rxas
+  fnCount: method = .int; return _fn_count
+
+/* ---- External Runtime Import Table (emitted on demand when referenced) ---- */
+
+OoImportCatalog: class
+  _key_map = .lloref..OoHashTable
+  _sym = .string[]
+  _fqn = .string[]
+  _mod = .string[]
+  _ret = .string[]
+  _sig = .string[]
+  _used = .int[]
+
+  *: factory
+    _key_map = .lloref..OoHashTable(128)
+    call reg('const.str',          'lloexec',     'llo_const_str',           '.lloref..ooref',    's=.string')
+    call reg('const.nil',          'lloexec',     'llo_const_nil',           '.lloref..ooref',    '')
+    call reg('const.absent',       'lloexec',     'llo_const_absent',        '.lloref..ooref',    '')
+    call reg('args.empty',         'lloexec',     'llo_args_empty',          '.lloref..ooref[*]', '')
+    call reg('args.append',        'lloexec',     'llo_args_append',         '.lloref..ooref[*]', 'arr=.lloref..ooref[*],item=.lloref..ooref')
+    call reg('env.lookup',         'lloexec',     'llo_exec_env_lookup',     '.lloref..ooref',    'sym=.string,ns=.string')
+    call reg('line',               'lloexec',     'llo_exec_line',           '.void',             'ln=.int')
+    call reg('unwinding',          'lloexec',     'llo_exec_unwinding',      '.int',              '')
+    call reg('has.pending.call',   'lloexec',     'llo_exec_has_pending_call','.int',             '')
+    call reg('fire.pending.call',  'lloexec',     'llo_exec_fire_pending_call','.void',           'unit_id=.int,fn_id=.int')
+    call reg('entry.test',         'lloexec',     'llo_exec_entry_test',     '.int',              'label_id=.int')
+    call reg('signal.matches',     'lloexec',     'llo_exec_signal_matches', '.int',              'label_upper=.string')
+    call reg('signal.unhandled',   'lloexec',     'llo_exec_signal_unhandled','.void',            '')
+    call reg('truth',              'lloexec',     'llo_exec_truth',          '.int',              'val=.lloref..ooref,err_code=.string')
+    call reg('select.missing',     'lloexec',     'llo_exec_select_missing', '.void',             '')
+    call reg('var.read',           'llodispatch', 'llo_var_read',            '.lloref..ooref',    'raw_name=.string')
+    call reg('var.write',          'llodispatch', 'llo_var_write',           '.void',             'raw_name=.string,val=.lloref..ooref')
+    call reg('var.drop',           'lloexec',     'llo_exec_var_drop',       '.void',             'name=.string,indirect=.int')
+    call reg('var.ref',            'llodispatch', 'llo_var_ref',             '.lloref..ooref',    'raw_name=.string')
+    call reg('op.binary',          'llodispatch', 'llo_operator_eval',       '.lloref..ooref',    'site_id=.int,op=.string,lhs=.lloref..ooref,rhs=.lloref..ooref')
+    call reg('op.unary',           'llodispatch', 'llo_unary_eval',          '.lloref..ooref',    'site_id=.int,op=.string,operand=.lloref..ooref')
+    call reg('send',               'lloexec',     'llo_exec_send_super',     '.lloref..ooref',    'site_id=.int,recv=.lloref..ooref,msg_upper=.string,args=.lloref..ooref[*],use_frame_super=.int')
+    call reg('send.supersym',      'lloexec',     'llo_exec_send_supersym',  '.lloref..ooref',    'site_id=.int,recv=.lloref..ooref,super_obj=.lloref..ooref,msg_upper=.string,args=.lloref..ooref[*]')
+    call reg('send.dyn',           'lloexec',     'llo_exec_send_dyn',       '.lloref..ooref',    'site_id=.int,recv=.lloref..ooref,msg_val=.lloref..ooref,super_obj=.lloref..ooref,args=.lloref..ooref[*],sup_mode=.int,is_assign=.int')
+    call reg('require.value',      'lloexec',     'llo_exec_require_value',  '.lloref..ooref',    'val=.lloref..ooref,what=.string')
+    call reg('set.result',         'lloexec',     'llo_exec_set_result',     '.void',             'val=.lloref..ooref')
+    call reg('call.internal',      'lloexec',     'llo_exec_call_internal',  '.lloref..ooref',    'unit_id=.int,fn_id=.int,label_id=.int,label_name=.string,args=.lloref..ooref[*],is_func=.int')
+    call reg('call.target',        'lloexec',     'llo_exec_call_target',    '.lloref..ooref',    'raw_name=.string,ns_prefix=.string,args=.lloref..ooref[*],is_func=.int,bif_only=.int')
+    call reg('expose.ovp',         'lloexec',     'llo_exec_expose_ovp',     '.void',             'names_spec=.string')
+    call reg('use.local',          'lloexec',     'llo_exec_use_local',      '.void',             'names_spec=.string')
+    call reg('proc.enter',         'lloexec',     'llo_exec_proc_enter',     '.void',             '')
+    call reg('proc.expose',        'lloexec',     'llo_exec_proc_expose',    '.void',             'name=.string,indirect=.int')
+    call reg('use.arg.check',      'lloexec',     'llo_exec_use_arg_check',  '.void',             'min_args=.int,max_args=.int,is_strict=.int')
+    call reg('use.arg.present',    'lloexec',     'llo_exec_use_arg_present','.int',              'idx=.int')
+    call reg('use.arg.fetch',      'lloexec',     'llo_exec_use_arg_fetch',  '.lloref..ooref',    'idx=.int,is_strict=.int,is_req=.int,by_ref=.int,var_name=.string')
+    call reg('use.arg.bind',       'lloexec',     'llo_exec_use_arg_bind',   '.void',             'val=.lloref..ooref,var_name=.string,by_ref=.int')
+    call reg('say',                'lloexec',     'llo_exec_say',            '.void',             'val=.lloref..ooref')
+    call reg('push.queue',         'lloexec',     'llo_exec_push_queue',     '.void',             'val=.lloref..ooref,is_lifo=.int')
+    call reg('parse.source',       'lloexec',     'llo_exec_parse_source',   '.lloref..ooref',    'expr_val=.lloref..ooref,kind=.string,idx=.int')
+    call reg('parse.exec',         'lloexec',     'llo_exec_parse_exec',     '.void',             'src_val=.lloref..ooref,casemode=.int,tpl_spec=.string')
+    call reg('numeric.set',        'lloexec',     'llo_exec_numeric_set',    '.void',             'val=.lloref..ooref,what=.string')
+    call reg('trace.set',          'lloexec',     'llo_exec_trace_set',      '.void',             'val=.lloref..ooref')
+    call reg('address.set',        'lloexec',     'llo_exec_address_set',    '.void',             'env_val=.lloref..ooref,is_swap=.int')
+    call reg('command.exec',       'lloexec',     'llo_exec_command',        '.void',             'cmd_val=.lloref..ooref,env_val=.lloref..ooref')
+    call reg('trap.set',           'lloexec',     'llo_exec_trap_set',       '.void',             'cond_upper=.string,mode=.int,handler_label=.string')
+    call reg('signal.jump',        'lloexec',     'llo_exec_signal_jump',    '.void',             'target_val=.lloref..ooref')
+    call reg('return.stmt',        'lloexec',     'llo_exec_return_stmt',    '.void',             'val=.lloref..ooref,has_val=.int')
+    call reg('reply.stmt',         'lloexec',     'llo_exec_reply_stmt',     '.void',             'val=.lloref..ooref,has_val=.int')
+    call reg('exit.stmt',          'lloexec',     'llo_exec_exit_stmt',      '.void',             'val=.lloref..ooref,has_val=.int')
+    call reg('raise.stmt',         'lloexec',     'llo_exec_raise_stmt',     '.void',             'cond_upper=.string,code_val=.lloref..ooref,desc_val=.lloref..ooref,add_val=.lloref..ooref,ret_val=.lloref..ooref,has_add=.int,is_array=.int,has_ret=.int,exit_mode=.int')
+    call reg('forward.stmt',       'lloexec',     'llo_exec_forward_stmt',   '.lloref..ooref',    'to_val=.lloref..ooref,msg_val=.lloref..ooref,sup_val=.lloref..ooref,arr_args=.lloref..ooref[*],has_to=.int,has_msg=.int,has_sup=.int,has_args=.int,is_array=.int,is_cont=.int')
+    call reg('guard.stmt',         'lloexec',     'llo_exec_guard_stmt',     '.void',             'mode=.int,phase=.int')
+    call reg('interpret.stmt',     'lloexec',     'llo_exec_interpret_stmt', '.void',             'code_val=.lloref..ooref')
+    call reg('loop.num',           'lloexec',     'llo_exec_loop_num',       '.lloref..ooref',    'val=.lloref..ooref,role=.string')
+    call reg('loop.for',           'lloexec',     'llo_exec_loop_for',       '.int',              'val=.lloref..ooref')
+    call reg('loop.stepneg',       'lloexec',     'llo_exec_loop_stepneg',   '.int',              'step_val=.lloref..ooref')
+    call reg('loop.cmp',           'lloexec',     'llo_exec_loop_cmp',       '.int',              'cur_val=.lloref..ooref,lim_val=.lloref..ooref,is_neg=.int')
+    call reg('over.make',          'lloexec',     'llo_exec_over_make',      '.lloref..ooref',    'coll=.lloref..ooref,is_sup=.int')
+    call reg('over.avail',         'lloexec',     'llo_exec_over_avail',     '.int',              'iter_obj=.lloref..ooref,idx=.int,is_sup=.int')
+    call reg('over.item',          'lloexec',     'llo_exec_over_item',      '.lloref..ooref',    'iter_obj=.lloref..ooref,idx=.int,is_sup=.int,want_index=.int')
+    call reg('over.next',          'lloexec',     'llo_exec_over_next',      '.void',             'iter_obj=.lloref..ooref')
+    call reg('pkg.options',        'lloexec',     'llo_exec_pkg_options',    '.void',             'digits=.int,fuzz=.int,form=.int,trace_opt=.string')
+    call reg('pkg.requires',       'lloexec',     'llo_exec_pkg_requires',   '.void',             'target=.string,ns_name=.string')
+    call reg('pkg.resource',       'lloexec',     'llo_exec_pkg_resource',   '.void',             'res_name=.string,res_data=.string')
+    call reg('pkg.class.decl',     'lloexec',     'llo_exec_pkg_class_decl', '.void',             'cls_id=.string,is_public=.int,is_mixin=.int,is_abstract=.int')
+    call reg('pkg.class.wire',     'lloexec',     'llo_exec_pkg_class_wire', '.void',             'cls_id=.string,super_name=.string,super_ns=.string,inherits_spec=.string')
+    call reg('pkg.method',         'lloexec',     'llo_exec_pkg_method',     '.void',             'cls_name=.string,mname=.string,is_cls_m=.int,vis=.int,guarded=.int,prot=.int,is_abs=.int,attr_kind=.int,del_target=.string,unit_id=.int,fn_id=.int,is_aot=.int,src_txt=.string,may_reply=.int')
+    call reg('pkg.routine',        'lloexec',     'llo_exec_pkg_routine',    '.void',             'rname=.string,is_public=.int,ext_spec=.string,unit_id=.int,fn_id=.int,is_aot=.int,src_txt=.string')
+    call reg('pkg.annotate',       'lloexec',     'llo_exec_pkg_annotate',   '.void',             'kind=.int,owner_cls=.string,target_name=.string,is_cls_m=.int,pairs_spec=.string')
+    call reg('pkg.activate',       'lloexec',     'llo_exec_pkg_activate',   '.void',             'cls_name=.string')
+    call reg('aot.entry',          'llodynamic',  'llo_aot_entry_packed',    '.int',              'prog_path=.string,cli_args=.string[*],req_spec=.string,main_fn_id=.int')
+    return
+
+  reg: method = .void
+    arg op_key = .string, mod_nm = .string, proc_nm = .string, ret_t = .string, sig_t = .string
+    n = .int
+    n = _sym[0] + 1
+    _sym[n] = 'imp_' || proc_nm
+    _fqn[n] = mod_nm || '.' || proc_nm
+    _mod[n] = mod_nm
+    _ret[n] = ret_t
+    _sig[n] = sig_t
+    _used[n] = 0
+    call _key_map.put(op_key, n)
+    return
+
+  useOp: method = .string
+    arg op_key = .string
+    idx = .int
+    idx = _key_map.get(op_key)
+    if idx < 1 then return ''
+    _used[idx] = 1
+    return _sym[idx]
+
+  renderHeader: method = .string
+    out = .string
+    i = .int
+    out = '/* RXAS 1.0 - Level O (ooRexx) Catalogue-Checked AOT Output */' || '0a'x
+    out = out || '.globals=0' || '0a'x
+    do i = 1 to _sym[0]
+      if _used[i] = 0 then iterate
+      out = out || _sym[i] || '() .expose=' || _fqn[i] || '0a'x
+      out = out || '.meta "' || _fqn[i] || '"="b" "' || _ret[i] || '" ' || _sym[i] || '() "' || _sig[i] || '"' || '0a'x
+      out = out || '.meta "' || _fqn[i] || '"=".autoload" "' || _mod[i] || '"' || '0a'x
+    end
+    return out
+
+/* ---- Helpers for Decoding Attributes & Formatting RXAS String Literals ---- */
+
+rxas_str: procedure = .string
+  arg s = .string
+  b = .binary
+  b = s as .binary
+  return llrxastext..quote(b)
+
+attr_int: procedure = .int
+  arg op = .llir..opview, nm = .string
+  b = .binary
+  b = op.attribute(nm)
+  return <at..i64>(0) b
+
+attr_bool: procedure = .int
+  arg op = .llir..opview, nm = .string
+  b = .binary
+  b = op.attribute(nm)
+  if (<at..u8>(0) b) <> 0 then return 1
+  return 0
+
+attr_txt: procedure = .string
+  arg op = .llir..opview, nm = .string
+  return op.attributetext(nm)
+
+is_scalar_type: procedure = .int
+  arg tname = .string
+  return tname == 'core.boolean' | tname == 'crexx.o.int64'
+
+copy_mnem: procedure = .string
+  arg tname = .string
+  if is_scalar_type(tname) then return 'icopy'
+  if tname == 'crexx.o.text' then return 'scopy'
+  return 'copy'
+
+/* ---- Call Instruction Emitter (handles 0..4 direct and >=5 window calls) ---- */
+
+emit_rxas_call: procedure = .void
+  arg expose prog = .llrxas..program, dest_reg = .string, proc_sym = .string, arg_regs = .string[], wbase = .int
+  cnt = .int
+  i = .int
+  operands = .string
+  wreg = .string
+  cell = .string
+
+  cnt = arg_regs[0]
+  if cnt = 0 then do
+    call prog.record('call', dest_reg || ',' || proc_sym || '()', 0)
+    return
+  end
+  if cnt <= 4 then do
+    operands = dest_reg || ',' || proc_sym || '()'
+    do i = 1 to cnt
+      operands = operands || ',' || arg_regs[i]
+    end
+    call prog.record('call' || cnt, operands, 0)
+    return
+  end
+
+  /* Arity >= 5: contiguous call window r(wbase)..r(wbase + cnt) */
+  wreg = 'r' || wbase
+  call prog.record('load', wreg || ',' || cnt, 0)
+  do i = 1 to cnt
+    cell = 'r' || (wbase + i)
+    call prog.record('link', cell || ',' || arg_regs[i], 0)
+    call prog.record('setflags', cell || ',256', 0)
+  end
+  call prog.record('call', dest_reg || ',' || proc_sym || '(),' || wreg, 0)
+  do i = 1 to cnt
+    cell = 'r' || (wbase + i)
+    call prog.record('unlink', cell, 0)
+  end
+  return
+
+render_allocation: procedure = .string
+  arg alloc = .llrxas..allocation
+  out = .string
+  i = .int
+  ln = .string
+  out = ''
+  do i = 1 to alloc.records()
+    ln = alloc.text(i)
+    if i = 1 | right(ln, 1) == ':' | left(ln, 1) == '.' then out = out || ln || '0a'x
+    else out = out || '  ' || ln || '0a'x
+  end
+  return out
+
+/* ---- Emit One Compiled Level O IR Function into Validated RXAS ---- */
+
+emit_one_ir_function: procedure = .string
+  arg graph_ref = reference .llir..module, index_ref = reference .llirgraph..index, local_f = .int, global_fid = .int, expose imports = .OoImportCatalog, expose out_err = .string
+  graph = .llir..module
+  index = .llirgraph..index
+  store = .llir..arena
+  contract = .llir..contract
+  schema = .llir..schema_data
+  n_slots = .int
+  n_ops = .int
+  i = .int
+  j = .int
+  s_id = .int
+  op_id = .int
+  op = .llir..opview
+  res_h = .llir..valuehandle
+  in_h = .llir..valuehandle
+  slot_reg = .int[]
+  slot_tname = .string[]
+  val_reg = .int[]
+  val_tname = .string[]
+  cur_v = .int
+  iattr_base = .int
+  sattr_base = .int
+  needs_win = .int
+  wbase = .int
+  total_virtual = .int
+  prog = .llrxas..program
+  fn_blocks = .int[]
+  b_id = .int
+  next_b = .int
+  cur_op = .int
+  opc = .int
+  op_nm = .string
+  dest_r = .string
+  tname = .string
+  c_i64 = .int
+  c_bits = .binary
+  yes_b = .int
+  no_b = .int
+  ia_seq = .int
+  sa_seq = .int
+  aregs = .string[]
+  psym = .string
+  alloc = .llrxas..allocation
+
+  out_err = ''
+  graph = dereference graph_ref
+  index = dereference index_ref
+  store = dereference graph.storage()
+  contract = dereference store.contract()
+  schema = dereference contract.data()
+
+  /* 1. Assign virtual registers:
+   *   r0 = void/scratch fixed register
+   *   r1..r(n_slots) = function slots
+   *   next = SSA result values
+   *   next = 10 integer attribute regs + 8 string attribute regs
+   *   optional suffix = 14-cell call window (when any op has >= 5 call operands) */
+  cur_v = 0
+  n_slots = index.functionslots(local_f)
+  do i = 1 to n_slots
+    s_id = index.functionslot(local_f, i)
+    cur_v = cur_v + 1
+    slot_reg[s_id] = cur_v
+    slot_tname[s_id] = schema.typename(store.get(5, s_id, 2))
+  end
+
+  needs_win = 0
+  n_ops = index.functionoperations(local_f)
+  do i = 1 to n_ops
+    op_id = index.functionoperation(local_f, i)
+    op = graph.operation(op_id)
+    do j = 1 to op.results()
+      res_h = op.result(j)
+      cur_v = cur_v + 1
+      val_reg[res_h.id()] = cur_v
+      val_tname[res_h.id()] = schema.typename(res_h.type().id())
+    end
+    op_nm = op.name()
+    if op_nm == 'crexx.o.send' | op_nm == 'crexx.o.send.supersym' | op_nm == 'crexx.o.call.internal' | op_nm == 'crexx.o.call.target' | op_nm == 'crexx.o.use.arg.fetch' | op_nm == 'crexx.o.raise.stmt' | op_nm == 'crexx.o.forward.stmt' | op_nm == 'crexx.o.pkg.method' | op_nm == 'crexx.o.pkg.routine' | op_nm == 'crexx.o.pkg.annotate' then do
+      needs_win = 1
+    end
+  end
+
+  iattr_base = cur_v + 1
+  cur_v = cur_v + 10
+  sattr_base = cur_v + 1
+  cur_v = cur_v + 8
+  wbase = 0
+  if needs_win then do
+    wbase = cur_v + 1
+    cur_v = cur_v + 16
+  end
+  total_virtual = cur_v + 1
+
+  prog = .llrxas..program(total_virtual, 65536, 4000000)
+  call prog.fixed(0)
+  do i = 1 to n_slots
+    s_id = index.functionslot(local_f, i)
+    call prog.pin(slot_reg[s_id])
+  end
+  do i = 1 to n_ops
+    op_id = index.functionoperation(local_f, i)
+    op = graph.operation(op_id)
+    do j = 1 to op.results()
+      res_h = op.result(j)
+      if is_scalar_type(val_tname[res_h.id()]) then call prog.candidate(val_reg[res_h.id()], 'integer')
+      else call prog.pin(val_reg[res_h.id()])
+    end
+  end
+  do i = 0 to 9; call prog.pin(iattr_base + i); end
+  do i = 0 to 7; call prog.pin(sattr_base + i); end
+  if needs_win then call prog.window(wbase, 16)
+
+  /* 2. Emit procedure header & slot initialization */
+  call prog.record('aot_fn_' || global_fid || '()', '.locals=' || total_virtual, 0)
+  call prog.record('.meta', '"levelo_aot.aot_fn_' || global_fid || '"="b" ".void" aot_fn_' || global_fid || '() ""', 0)
+  call prog.record('numsci', '18,1,1', 0)
+
+  do i = 1 to n_slots
+    s_id = index.functionslot(local_f, i)
+    if is_scalar_type(slot_tname[s_id]) then call prog.record('load', 'r' || slot_reg[s_id] || ',0', 0)
+    else call prog.record('null', 'r' || slot_reg[s_id], 0)
+  end
+
+  /* Collect blocks belonging to local_f in order */
+  do b_id = 1 to index.blocks()
+    if store.get(2, b_id, 1) = local_f then fn_blocks[fn_blocks[0] + 1] = b_id
+  end
+
+  /* 3. Lower every block & operation */
+  do i = 1 to fn_blocks[0]
+    b_id = fn_blocks[i]
+    next_b = 0
+    if i < fn_blocks[0] then next_b = fn_blocks[i + 1]
+    call prog.record('f' || global_fid || '_blk_' || b_id || ':', '', 0)
+
+    cur_op = index.firstop(b_id)
+    do while cur_op > 0
+      op = graph.operation(cur_op)
+      opc = index.opcode(cur_op)
+      dest_r = 'r0'
+      if op.results() > 0 then dest_r = 'r' || val_reg[op.result(1).id()]
+
+      if opc = 1 then do
+        /* core.constant (core.boolean or crexx.o.int64) */
+        res_h = op.result(1)
+        tname = val_tname[res_h.id()]
+        c_bits = res_h.bytes()
+        if tname == 'core.boolean' then c_i64 = <at..u8>(0) c_bits
+        else c_i64 = <at..i64>(0) c_bits
+        call prog.record('load', dest_r || ',' || c_i64, 0)
+      end
+      else if opc = 3 then do
+        /* core.load */
+        s_id = store.get(3, cur_op, 12)
+        call prog.record(copy_mnem(slot_tname[s_id]), dest_r || ',r' || slot_reg[s_id], 0)
+      end
+      else if opc = 4 then do
+        /* core.store */
+        s_id = store.get(3, cur_op, 12)
+        in_h = op.input(1)
+        call prog.record(copy_mnem(slot_tname[s_id]), 'r' || slot_reg[s_id] || ',r' || val_reg[in_h.id()], 0)
+      end
+      else if opc = 5 then do
+        /* core.jump */
+        yes_b = op.successor(1)
+        if yes_b <> next_b then call prog.record('br', 'f' || global_fid || '_blk_' || yes_b, 0)
+      end
+      else if opc = 6 then do
+        /* core.branch */
+        in_h = op.input(1)
+        yes_b = op.successor(1)
+        no_b = op.successor(2)
+        if yes_b = next_b then do
+          call prog.record('brf', 'f' || global_fid || '_blk_' || no_b || ',r' || val_reg[in_h.id()], 0)
+        end
+        else do
+          call prog.record('brt', 'f' || global_fid || '_blk_' || yes_b || ',r' || val_reg[in_h.id()], 0)
+          if no_b <> next_b then call prog.record('br', 'f' || global_fid || '_blk_' || no_b, 0)
+        end
+      end
+      else if opc = 7 then do
+        /* core.return */
+        call prog.record('ret', '', 0)
+      end
+      else do
+        /* Extension operation crexx.o.<nm> */
+        op_nm = substr(op.name(), 9)
+        if op_nm == 'int.add' then do
+          call prog.record('iadd', dest_r || ',r' || val_reg[op.input(1).id()] || ',r' || val_reg[op.input(2).id()], 0)
+        end
+        else if op_nm == 'int.lt' then do
+          call prog.record('ilt', dest_r || ',r' || val_reg[op.input(1).id()] || ',r' || val_reg[op.input(2).id()], 0)
+        end
+        else do
+          psym = imports.useOp(op_nm)
+          if psym == '' then do
+            out_err = 'LL_AOT_EMIT: unmapped Level O operation ' || op_nm
+            return ''
+          end
+          ia_seq = 0
+          sa_seq = 0
+          assembler setattrs aregs, 0
+          call stage_op_call_args(prog, op, op_nm, val_reg, iattr_base, sattr_base, ia_seq, sa_seq, aregs)
+          call emit_rxas_call(prog, dest_r, psym, aregs, wbase)
+        end
+      end
+
+      if prog.error() \== '' then do
+        out_err = prog.error()
+        return ''
+      end
+      cur_op = index.nextop(cur_op)
+    end
+  end
+
+  alloc = prog.finish(1)
+  if alloc.valid() = 0 then do
+    out_err = alloc.error()
+    return ''
+  end
+  return render_allocation(alloc)
+
+/* ---- Exact Per-Operation Call Argument Staging ---- */
+
+load_int_attr: procedure = .string
+  arg expose prog = .llrxas..program, v = .int, base = .int, expose seq = .int
+  r = .string
+  r = 'r' || (base + seq)
+  seq = seq + 1
+  call prog.record('load', r || ',' || v, 0)
+  return r
+
+load_str_attr: procedure = .string
+  arg expose prog = .llrxas..program, s = .string, base = .int, expose seq = .int
+  r = .string
+  r = 'r' || (base + seq)
+  seq = seq + 1
+  call prog.record('load', r || ',' || rxas_str(s), 0)
+  return r
+
+stage_op_call_args: procedure = .void
+  arg expose prog = .llrxas..program, op = .llir..opview, nm = .string, val_reg = .int[], ib = .int, sb = .int, expose iseq = .int, expose sseq = .int, expose aregs = .string[]
+
+  select
+    when nm == 'const.str' then aregs[1] = load_str_attr(prog, attr_txt(op, 'value'), sb, sseq)
+    when nm == 'const.nil' | nm == 'const.absent' | nm == 'args.empty' | nm == 'unwinding' | nm == 'has.pending.call' | nm == 'signal.unhandled' | nm == 'select.missing' | nm == 'proc.enter' then nop
+    when nm == 'args.append' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = 'r' || val_reg[op.input(2).id()]
+    end
+    when nm == 'line' then aregs[1] = load_int_attr(prog, attr_int(op, 'line'), ib, iseq)
+    when nm == 'fire.pending.call' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'unit'), ib, iseq)
+      aregs[2] = load_int_attr(prog, attr_int(op, 'fn'), ib, iseq)
+    end
+    when nm == 'entry.test' then aregs[1] = load_int_attr(prog, attr_int(op, 'labelid'), ib, iseq)
+    when nm == 'signal.matches' then aregs[1] = load_str_attr(prog, attr_txt(op, 'label'), sb, sseq)
+    when nm == 'truth' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'code'), sb, sseq)
+    end
+    when nm == 'env.lookup' then do
+      aregs[1] = load_str_attr(prog, attr_txt(op, 'sym'), sb, sseq)
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'ns'), sb, sseq)
+    end
+    when nm == 'var.read' | nm == 'var.ref' then aregs[1] = load_str_attr(prog, attr_txt(op, 'name'), sb, sseq)
+    when nm == 'var.write' then do
+      aregs[1] = load_str_attr(prog, attr_txt(op, 'name'), sb, sseq)
+      aregs[2] = 'r' || val_reg[op.input(1).id()]
+    end
+    when nm == 'var.drop' | nm == 'proc.expose' then do
+      aregs[1] = load_str_attr(prog, attr_txt(op, 'name'), sb, sseq)
+      aregs[2] = load_int_attr(prog, attr_bool(op, 'indirect'), ib, iseq)
+    end
+    when nm == 'op.binary' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'site'), ib, iseq)
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'op'), sb, sseq)
+      aregs[3] = 'r' || val_reg[op.input(1).id()]
+      aregs[4] = 'r' || val_reg[op.input(2).id()]
+    end
+    when nm == 'op.unary' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'site'), ib, iseq)
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'op'), sb, sseq)
+      aregs[3] = 'r' || val_reg[op.input(1).id()]
+    end
+    when nm == 'send' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'site'), ib, iseq)
+      aregs[2] = 'r' || val_reg[op.input(1).id()]
+      aregs[3] = load_str_attr(prog, attr_txt(op, 'msg'), sb, sseq)
+      aregs[4] = 'r' || val_reg[op.input(2).id()]
+      aregs[5] = load_int_attr(prog, attr_bool(op, 'super'), ib, iseq)
+    end
+    when nm == 'send.supersym' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'site'), ib, iseq)
+      aregs[2] = 'r' || val_reg[op.input(1).id()]
+      aregs[3] = 'r' || val_reg[op.input(2).id()]
+      aregs[4] = load_str_attr(prog, attr_txt(op, 'msg'), sb, sseq)
+      aregs[5] = 'r' || val_reg[op.input(3).id()]
+    end
+    when nm == 'send.dyn' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'site'), ib, iseq)
+      aregs[2] = 'r' || val_reg[op.input(1).id()]
+      aregs[3] = 'r' || val_reg[op.input(2).id()]
+      aregs[4] = 'r' || val_reg[op.input(3).id()]
+      aregs[5] = 'r' || val_reg[op.input(4).id()]
+      aregs[6] = load_int_attr(prog, attr_int(op, 'supmode'), ib, iseq)
+      aregs[7] = load_int_attr(prog, attr_bool(op, 'isassign'), ib, iseq)
+    end
+    when nm == 'require.value' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'what'), sb, sseq)
+    end
+    when nm == 'set.result' | nm == 'say' | nm == 'trace.set' | nm == 'signal.jump' | nm == 'interpret.stmt' | nm == 'loop.for' | nm == 'loop.stepneg' | nm == 'over.next' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+    end
+    when nm == 'call.internal' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'unit'), ib, iseq)
+      aregs[2] = load_int_attr(prog, attr_int(op, 'fn'), ib, iseq)
+      aregs[3] = load_int_attr(prog, attr_int(op, 'labelid'), ib, iseq)
+      aregs[4] = load_str_attr(prog, attr_txt(op, 'name'), sb, sseq)
+      aregs[5] = 'r' || val_reg[op.input(1).id()]
+      aregs[6] = load_int_attr(prog, attr_bool(op, 'isfunc'), ib, iseq)
+    end
+    when nm == 'call.target' then do
+      aregs[1] = load_str_attr(prog, attr_txt(op, 'name'), sb, sseq)
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'ns'), sb, sseq)
+      aregs[3] = 'r' || val_reg[op.input(1).id()]
+      aregs[4] = load_int_attr(prog, attr_bool(op, 'isfunc'), ib, iseq)
+      aregs[5] = load_int_attr(prog, attr_bool(op, 'bifonly'), ib, iseq)
+    end
+    when nm == 'expose.ovp' | nm == 'use.local' then aregs[1] = load_str_attr(prog, attr_txt(op, 'names'), sb, sseq)
+    when nm == 'use.arg.check' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'min'), ib, iseq)
+      aregs[2] = load_int_attr(prog, attr_int(op, 'max'), ib, iseq)
+      aregs[3] = load_int_attr(prog, attr_bool(op, 'strict'), ib, iseq)
+    end
+    when nm == 'use.arg.present' then aregs[1] = load_int_attr(prog, attr_int(op, 'index'), ib, iseq)
+    when nm == 'use.arg.fetch' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'index'), ib, iseq)
+      aregs[2] = load_int_attr(prog, attr_bool(op, 'strict'), ib, iseq)
+      aregs[3] = load_int_attr(prog, attr_bool(op, 'req'), ib, iseq)
+      aregs[4] = load_int_attr(prog, attr_bool(op, 'byref'), ib, iseq)
+      aregs[5] = load_str_attr(prog, attr_txt(op, 'varname'), sb, sseq)
+    end
+    when nm == 'use.arg.bind' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'varname'), sb, sseq)
+      aregs[3] = load_int_attr(prog, attr_bool(op, 'byref'), ib, iseq)
+    end
+    when nm == 'push.queue' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = load_int_attr(prog, attr_bool(op, 'lifo'), ib, iseq)
+    end
+    when nm == 'parse.source' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'kind'), sb, sseq)
+      aregs[3] = load_int_attr(prog, attr_int(op, 'index'), ib, iseq)
+    end
+    when nm == 'parse.exec' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = load_int_attr(prog, attr_int(op, 'casemode'), ib, iseq)
+      aregs[3] = load_str_attr(prog, attr_txt(op, 'template'), sb, sseq)
+    end
+    when nm == 'numeric.set' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'what'), sb, sseq)
+    end
+    when nm == 'address.set' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = load_int_attr(prog, attr_bool(op, 'swap'), ib, iseq)
+    end
+    when nm == 'command.exec' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = 'r' || val_reg[op.input(2).id()]
+    end
+    when nm == 'trap.set' then do
+      aregs[1] = load_str_attr(prog, attr_txt(op, 'cond'), sb, sseq)
+      aregs[2] = load_int_attr(prog, attr_int(op, 'mode'), ib, iseq)
+      aregs[3] = load_str_attr(prog, attr_txt(op, 'handler'), sb, sseq)
+    end
+    when nm == 'return.stmt' | nm == 'reply.stmt' | nm == 'exit.stmt' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = load_int_attr(prog, attr_bool(op, 'hasval'), ib, iseq)
+    end
+    when nm == 'raise.stmt' then do
+      aregs[1] = load_str_attr(prog, attr_txt(op, 'cond'), sb, sseq)
+      aregs[2] = 'r' || val_reg[op.input(1).id()]
+      aregs[3] = 'r' || val_reg[op.input(2).id()]
+      aregs[4] = 'r' || val_reg[op.input(3).id()]
+      aregs[5] = 'r' || val_reg[op.input(4).id()]
+      aregs[6] = load_int_attr(prog, attr_bool(op, 'hasadd'), ib, iseq)
+      aregs[7] = load_int_attr(prog, attr_bool(op, 'isarray'), ib, iseq)
+      aregs[8] = load_int_attr(prog, attr_bool(op, 'hasret'), ib, iseq)
+      aregs[9] = load_int_attr(prog, attr_bool(op, 'exitmode'), ib, iseq)
+    end
+    when nm == 'forward.stmt' then do
+      aregs[1]  = 'r' || val_reg[op.input(1).id()]
+      aregs[2]  = 'r' || val_reg[op.input(2).id()]
+      aregs[3]  = 'r' || val_reg[op.input(3).id()]
+      aregs[4]  = 'r' || val_reg[op.input(4).id()]
+      aregs[5]  = load_int_attr(prog, attr_bool(op, 'hasto'), ib, iseq)
+      aregs[6]  = load_int_attr(prog, attr_bool(op, 'hasmsg'), ib, iseq)
+      aregs[7]  = load_int_attr(prog, attr_bool(op, 'hassuper'), ib, iseq)
+      aregs[8]  = load_int_attr(prog, attr_bool(op, 'hasargs'), ib, iseq)
+      aregs[9]  = load_int_attr(prog, attr_bool(op, 'isarray'), ib, iseq)
+      aregs[10] = load_int_attr(prog, attr_bool(op, 'cont'), ib, iseq)
+    end
+    when nm == 'guard.stmt' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'mode'), ib, iseq)
+      aregs[2] = load_int_attr(prog, attr_int(op, 'phase'), ib, iseq)
+    end
+    when nm == 'loop.num' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'role'), sb, sseq)
+    end
+    when nm == 'loop.cmp' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = 'r' || val_reg[op.input(2).id()]
+      aregs[3] = load_int_attr(prog, attr_bool(op, 'neg'), ib, iseq)
+    end
+    when nm == 'over.make' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = load_int_attr(prog, attr_bool(op, 'issupplier'), ib, iseq)
+    end
+    when nm == 'over.avail' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = 'r' || val_reg[op.input(2).id()]
+      aregs[3] = load_int_attr(prog, attr_bool(op, 'issupplier'), ib, iseq)
+    end
+    when nm == 'over.item' then do
+      aregs[1] = 'r' || val_reg[op.input(1).id()]
+      aregs[2] = 'r' || val_reg[op.input(2).id()]
+      aregs[3] = load_int_attr(prog, attr_bool(op, 'issupplier'), ib, iseq)
+      aregs[4] = load_int_attr(prog, attr_bool(op, 'wantindex'), ib, iseq)
+    end
+    when nm == 'pkg.options' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'digits'), ib, iseq)
+      aregs[2] = load_int_attr(prog, attr_int(op, 'fuzz'), ib, iseq)
+      aregs[3] = load_int_attr(prog, attr_int(op, 'form'), ib, iseq)
+      aregs[4] = load_str_attr(prog, attr_txt(op, 'trace'), sb, sseq)
+    end
+    when nm == 'pkg.requires' then do
+      aregs[1] = load_str_attr(prog, attr_txt(op, 'target'), sb, sseq)
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'ns'), sb, sseq)
+    end
+    when nm == 'pkg.resource' then do
+      aregs[1] = load_str_attr(prog, attr_txt(op, 'name'), sb, sseq)
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'data'), sb, sseq)
+    end
+    when nm == 'pkg.class.decl' then do
+      aregs[1] = load_str_attr(prog, attr_txt(op, 'name'), sb, sseq)
+      aregs[2] = load_int_attr(prog, attr_bool(op, 'ispublic'), ib, iseq)
+      aregs[3] = load_int_attr(prog, attr_bool(op, 'ismixin'), ib, iseq)
+      aregs[4] = load_int_attr(prog, attr_bool(op, 'isabstract'), ib, iseq)
+    end
+    when nm == 'pkg.class.wire' then do
+      aregs[1] = load_str_attr(prog, attr_txt(op, 'name'), sb, sseq)
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'supername'), sb, sseq)
+      aregs[3] = load_str_attr(prog, attr_txt(op, 'superns'), sb, sseq)
+      aregs[4] = load_str_attr(prog, attr_txt(op, 'inherits'), sb, sseq)
+    end
+    when nm == 'pkg.method' then do
+      aregs[1]  = load_str_attr(prog, attr_txt(op, 'clsname'), sb, sseq)
+      aregs[2]  = load_str_attr(prog, attr_txt(op, 'mname'), sb, sseq)
+      aregs[3]  = load_int_attr(prog, attr_bool(op, 'iscls'), ib, iseq)
+      aregs[4]  = load_int_attr(prog, attr_int(op, 'vis'), ib, iseq)
+      aregs[5]  = load_int_attr(prog, attr_bool(op, 'guarded'), ib, iseq)
+      aregs[6]  = load_int_attr(prog, attr_bool(op, 'prot'), ib, iseq)
+      aregs[7]  = load_int_attr(prog, attr_bool(op, 'abstract'), ib, iseq)
+      aregs[8]  = load_int_attr(prog, attr_int(op, 'attrkind'), ib, iseq)
+      aregs[9]  = load_str_attr(prog, attr_txt(op, 'attrvar'), sb, sseq)
+      aregs[10] = load_int_attr(prog, attr_int(op, 'unit'), ib, iseq)
+      aregs[11] = load_int_attr(prog, attr_int(op, 'fn'), ib, iseq)
+      aregs[12] = load_int_attr(prog, attr_bool(op, 'isaot'), ib, iseq)
+      aregs[13] = load_str_attr(prog, attr_txt(op, 'src'), sb, sseq)
+      aregs[14] = load_int_attr(prog, attr_bool(op, 'mayreply'), ib, iseq)
+    end
+    when nm == 'pkg.routine' then do
+      aregs[1] = load_str_attr(prog, attr_txt(op, 'rname'), sb, sseq)
+      aregs[2] = load_int_attr(prog, attr_bool(op, 'ispublic'), ib, iseq)
+      aregs[3] = load_str_attr(prog, attr_txt(op, 'extspec'), sb, sseq)
+      aregs[4] = load_int_attr(prog, attr_int(op, 'unit'), ib, iseq)
+      aregs[5] = load_int_attr(prog, attr_int(op, 'fn'), ib, iseq)
+      aregs[6] = load_int_attr(prog, attr_bool(op, 'isaot'), ib, iseq)
+      aregs[7] = load_str_attr(prog, attr_txt(op, 'src'), sb, sseq)
+    end
+    when nm == 'pkg.annotate' then do
+      aregs[1] = load_int_attr(prog, attr_int(op, 'kind'), ib, iseq)
+      aregs[2] = load_str_attr(prog, attr_txt(op, 'ownercls'), sb, sseq)
+      aregs[3] = load_str_attr(prog, attr_txt(op, 'target'), sb, sseq)
+      aregs[4] = load_int_attr(prog, attr_bool(op, 'iscls'), ib, iseq)
+      aregs[5] = load_str_attr(prog, attr_txt(op, 'pairs'), sb, sseq)
+    end
+    when nm == 'pkg.activate' then aregs[1] = load_str_attr(prog, attr_txt(op, 'clsname'), sb, sseq)
+    otherwise nop
+  end
+  return
+
+/* ---- Emit O(1) .jtable + jumpi lloaot.aot_invoke Dispatcher & main() ---- */
+
+emit_aot_invoke_dispatcher: procedure = .string
+  arg total_fns = .int, expose out_err = .string
+  prog = .llrxas..program
+  f = .int
+  alloc = .llrxas..allocation
+
+  prog = .llrxas..program(3, 64, 1000000)
+  call prog.fixed(0)
+  call prog.pin(1)
+  call prog.pin(2)
+
+  call prog.record('aot_invoke()', '.locals=3 .expose=lloaot.aot_invoke', 0)
+  call prog.record('.meta', '"lloaot.aot_invoke"="b" ".int" aot_invoke() "fn_id=.int,frame_id=.int"', 0)
+  call prog.record('numsci', '18,1,1', 0)
+  call prog.jumptable('aot_jtbl', 'auto', 0)
+  call prog.record('icopy', 'r1,a1', 0)
+  call prog.record('jumpi', 'r1,aot_jtbl', 0)
+  call prog.record('ret', '-1', 0)
+
+  do f = 1 to total_fns
+    call prog.jumpintcase('jcase_' || f, 'aot_jtbl', f as .string, 0)
+    call prog.record('call', 'r2,aot_fn_' || f || '()', 0)
+    call prog.record('ret', '0', 0)
+  end
+
+  if prog.error() \== '' then do
+    out_err = prog.error()
+    return ''
+  end
+  alloc = prog.finish(1)
+  if alloc.valid() = 0 then do
+    out_err = alloc.error()
+    return ''
+  end
+  return render_allocation(alloc)
+
+emit_aot_main_procedure: procedure = .string
+  arg prog_path = .string, req_spec = .string, expose imports = .OoImportCatalog, expose out_err = .string
+  prog = .llrxas..program
+  entry_sym = .string
+  alloc = .llrxas..allocation
+
+  entry_sym = imports.useOp('aot.entry')
+  prog = .llrxas..program(6, 64, 100000)
+  call prog.fixed(0)
+  call prog.pin(1); call prog.pin(2); call prog.pin(3); call prog.pin(4); call prog.pin(5)
+
+  call prog.record('main()', '.locals=6', 0)
+  call prog.record('.meta', '"levelo_aot.main"="b" ".int" main() "argv=.string[*]"', 0)
+  call prog.record('numsci', '18,1,1', 0)
+  call prog.record('copy', 'r1,a1', 0)
+  call prog.record('load', 'r2,' || rxas_str(prog_path), 0)
+  call prog.record('load', 'r3,' || rxas_str(req_spec), 0)
+  call prog.record('load', 'r4,1', 0)
+  call prog.record('call4', 'r5,' || entry_sym || '(),r2,r1,r3,r4', 0)
+  call prog.record('ret', 'r5', 0)
+
+  if prog.error() \== '' then do
+    out_err = prog.error()
+    return ''
+  end
+  alloc = prog.finish(1)
+  if alloc.valid() = 0 then do
+    out_err = alloc.error()
+    return ''
+  end
+  return render_allocation(alloc)
+
+/* ---- Static ::REQUIRES Path Resolver for Pre-Bundling ---- */
+
+parent_dir_of: procedure = .string
+  arg p = .string
+  i = .int
+  ch = .string
+  do i = length(p) to 1 by -1
+    ch = substr(p, i, 1)
+    if ch == '/' | ch == '\' then do
+      if i = 1 then return '/'
+      return left(p, i - 1)
+    end
+  end
+  return '.'
+
+resolve_static_requires: procedure = .string
+  arg spec = .string, base_dir = .string, extra_dirs = .string[]
+  dirs = .string[]
+  cwd = .string
+  i = .int
+  cand = .string
+  low = .string
+
+  if rxfs..isfile(spec) then return spec
+  dirs[1] = base_dir
+  do i = 1 to extra_dirs[0]
+    dirs[dirs[0] + 1] = extra_dirs[i]
+  end
+  cwd = rxfs..cwd()
+  dirs[dirs[0] + 1] = cwd
+  dirs[dirs[0] + 1] = cwd || '/research/oorexx/stdlib'
+  dirs[dirs[0] + 1] = base_dir || '/../stdlib'
+  dirs[dirs[0] + 1] = base_dir || '/../../research/oorexx/stdlib'
+
+  low = lower(spec)
+  do i = 1 to dirs[0]
+    cand = dirs[i] || '/' || spec
+    if rxfs..isfile(cand) then return cand
+    cand = dirs[i] || '/' || low
+    if rxfs..isfile(cand) then return cand
+    if pos('.', spec) = 0 then do
+      cand = dirs[i] || '/' || spec || '.cls'
+      if rxfs..isfile(cand) then return cand
+      cand = dirs[i] || '/' || spec || '.rex'
+      if rxfs..isfile(cand) then return cand
+    end
+  end
+  return ''
+
+/* ---- Public AOT Emission Entry Point ---- */
+
+llo_emit_rxas: procedure = .OoAotEmission
+  arg src_bytes = .binary, prog_path = '<source>', extra_req_dirs = .string[]
+  imports = .OoImportCatalog
+  seen_reqs = .lloref..OoHashTable
+  pending_specs = .string[]
+  pending_paths = .string[]
+  p_head = .int
+  fn_total = .int
+  body_chunks = .string
+  req_spec_lines = .string
+  main_req = .llograph..request
+  g = .llir..module
+  idx = .llirgraph..index
+  f = .int
+  err = .string
+  chunk = .string
+  i = .int
+  rspec = .string
+  rpath = .string
+  ukey = .string
+  sub_req = .llograph..request
+  sub_base = .int
+  disp_txt = .string
+  main_txt = .string
+  full_rxas = .string
+
+  imports = .OoImportCatalog()
+  seen_reqs = .lloref..OoHashTable(16)
+
+  /* 1. Compile root package (fn_base = 0 -> fn 1 is root __pkg_init) */
+  main_req = .llograph..request(src_bytes, prog_path, 'package', 0, 0, 1)
+  if main_req.status() <> 0 then do
+    return .OoAotEmission(main_req.status(), main_req.error(), '', 0)
+  end
+
+  fn_total = main_req.fnCount()
+  g = main_req.graph()
+  idx = .llirgraph..index(reference g, 5000000, 134217728)
+  if idx.valid() = 0 then do
+    return .OoAotEmission(3, 'LL_AOT_INDEX: ' || idx.message(), '', 0)
+  end
+
+  body_chunks = ''
+  do f = 1 to g.functions()
+    chunk = emit_one_ir_function(reference g, reference idx, f, f, imports, err)
+    if err \== '' then return .OoAotEmission(3, err, '', 0)
+    body_chunks = body_chunks || chunk
+  end
+
+  /* Queue statically discoverable ::REQUIRES files for AOT pre-bundling */
+  do i = 1 to main_req.reqCount()
+    rspec = main_req.reqTarget(i)
+    ukey = upper(strip(rspec))
+    if seen_reqs.has(ukey) = 0 then do
+      rpath = resolve_static_requires(rspec, parent_dir_of(prog_path), extra_req_dirs)
+      if rpath \== '' then do
+        call seen_reqs.put(ukey, 1)
+        pending_specs[pending_specs[0] + 1] = ukey
+        pending_paths[pending_paths[0] + 1] = rpath
+      end
+    end
+  end
+
+  req_spec_lines = ''
+  p_head = 1
+  do while p_head <= pending_specs[0]
+    ukey = pending_specs[p_head]
+    rpath = pending_paths[p_head]
+    p_head = p_head + 1
+
+    sub_base = fn_total
+    sub_req = .llograph..request(readbinary(rpath), rpath, 'package', 0, sub_base, 1)
+    if sub_req.status() <> 0 then do
+      return .OoAotEmission(sub_req.status(), sub_req.error(), '', 0)
+    end
+    g = sub_req.graph()
+    idx = .llirgraph..index(reference g, 5000000, 134217728)
+    if idx.valid() = 0 then do
+      return .OoAotEmission(3, 'LL_AOT_INDEX: ' || idx.message(), '', 0)
+    end
+    do f = 1 to g.functions()
+      chunk = emit_one_ir_function(reference g, reference idx, f, sub_base + f, imports, err)
+      if err \== '' then return .OoAotEmission(3, err, '', 0)
+      body_chunks = body_chunks || chunk
+    end
+    fn_total = fn_total + sub_req.fnCount()
+    if req_spec_lines == '' then req_spec_lines = ukey || '=' || (sub_base + 1)
+    else req_spec_lines = req_spec_lines || '0a'x || ukey || '=' || (sub_base + 1)
+
+    do i = 1 to sub_req.reqCount()
+      rspec = sub_req.reqTarget(i)
+      ukey = upper(strip(rspec))
+      if seen_reqs.has(ukey) = 0 then do
+        rpath = resolve_static_requires(rspec, parent_dir_of(rpath), extra_req_dirs)
+        if rpath \== '' then do
+          call seen_reqs.put(ukey, 1)
+          pending_specs[pending_specs[0] + 1] = ukey
+          pending_paths[pending_paths[0] + 1] = rpath
+        end
+      end
+    end
+  end
+
+  disp_txt = emit_aot_invoke_dispatcher(fn_total, err)
+  if err \== '' then return .OoAotEmission(3, err, '', 0)
+
+  main_txt = emit_aot_main_procedure(prog_path, req_spec_lines, imports, err)
+  if err \== '' then return .OoAotEmission(3, err, '', 0)
+
+  full_rxas = imports.renderHeader() || '0a'x || body_chunks || disp_txt || main_txt
+  return .OoAotEmission(0, '', full_rxas, fn_total)

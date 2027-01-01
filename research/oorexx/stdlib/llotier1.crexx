@@ -1,0 +1,2724 @@
+/* cREXX License (MIT). Clean-room Level O Tier 1 built-in classes (Object,
+ * Class, Method, Routine, Package, RexxContext, String, MutableBuffer, Stem,
+ * Supplier, NilObject, VariableReference) and LC-UNICODE / Byte classes
+ * (Unicode, Graphemes, GraphemeSupplier, Bytes, MutableBytes, Encoding). */
+options levelb
+namespace llotier1 expose llo_make_array_1d llo_make_string_array llo_make_supplier llo_make_bytes llo_make_method_obj llo_make_routine_obj llo_make_package_obj llo_make_context_obj llo_make_varref_obj llo_extract_array_refs llo_arg_str llo_arg_int llo_ref_eq llo_tier1_dispatch
+import rxfnsb
+import rxfs
+import lloref
+import lloheap
+import llobehav
+import llounicode
+import llobifs
+import lloenv
+
+/* ---- Shared Object Builders & Argument Validators ---- */
+
+llo_make_array_1d: procedure = .lloref..OoRef
+  arg items = .lloref..OoRef[], fixed_cap = 0
+  arr_ref = .lloref..OoRef
+  s = .int
+  bid = .int
+  i = .int
+  live = .int
+  mx = .int
+  arr_ref = _env.newInstanceOf(_env.classSlotByTag('ARRAY'), 10, 0, 1)
+  s = arr_ref.slot()
+  bid = _heap.objBucketId(s)
+  call _heap.bktSetDim(bid, 1, 0) /* 1-D open array */
+  live = 0
+  mx = items[0]
+  if fixed_cap > mx then mx = fixed_cap
+  do i = 1 to items[0]
+    if items[i].isPresent() then do
+      call _heap.bktSetItemAt(bid, i, items[i])
+      live = live + 1
+    end
+  end
+  call _heap.bktSetLiveCount(bid, live)
+  call _heap.bktSetCapLimit(bid, mx)
+  return arr_ref
+
+llo_make_string_array: procedure = .lloref..OoRef
+  arg strs = .string[]
+  refs = .lloref..OoRef[]
+  i = .int
+  do i = 1 to strs[0]
+    refs[i] = .lloref..OoRef.ofString(strs[i])
+  end
+  return llo_make_array_1d(refs, strs[0])
+
+llo_extract_array_refs: procedure = .lloref..OoRef[]
+  arg arr_ref = .lloref..OoRef, expose max_idx = .int, expose ok = .int
+  res = .lloref..OoRef[]
+  s = .int
+  pk = .int
+  bid = .int
+  raw_sz = .int
+  i = .int
+  marr = .lloref..OoRef
+  no_args = .lloref..OoRef[]
+  ok = 0
+  max_idx = 0
+  if arr_ref.isHeap() = 0 then return res
+  s = arr_ref.slot()
+  pk = _heap.payKind(s)
+  if pk <> 10 then do
+    marr = lloenv..llo_send_msg(0, arr_ref, 'MAKEARRAY', no_args, 0)
+    if _env.unwindKind() <> 0 then return res
+    if marr.isHeap() = 0 then return res
+    s = marr.slot()
+    if _heap.payKind(s) <> 10 then return res
+  end
+  bid = _heap.objBucketId(s)
+  max_idx = _heap.bktCapLimit(bid)
+  raw_sz = _heap.bktRawSize(bid)
+  if raw_sz > max_idx then max_idx = raw_sz
+  do i = 1 to max_idx
+    if _heap.bktFlagAt(bid, i) = 1 then res[i] = _heap.bktItemAt(bid, i)
+    else res[i] = .lloref..OoRef()
+  end
+  ok = 1
+  return res
+
+llo_make_supplier: procedure = .lloref..OoRef
+  arg items = .lloref..OoRef[], indexes = .lloref..OoRef[], is_grapheme = 0
+  cls_tag = .string
+  pk = .int
+  sup_ref = .lloref..OoRef
+  s = .int
+  bid = .int
+  b = .lloheap..OoBucket
+  i = .int
+  cnt = .int
+  cls_tag = 'SUPPLIER'
+  pk = 8
+  if is_grapheme then do
+    cls_tag = 'GRAPHEMESUPPLIER'
+    pk = 33
+  end
+  sup_ref = _env.newInstanceOf(_env.classSlotByTag(cls_tag), pk, 0, 1)
+  s = sup_ref.slot()
+  bid = _heap.objBucketId(s)
+  b = _heap.getBucket(bid)
+  cnt = items[0]
+  if indexes[0] < cnt then cnt = indexes[0]
+  do i = 1 to cnt
+    call b.setItemAt(i, items[i])
+    call b.setKeyAt(i, indexes[i])
+  end
+  call b.setLiveCount(cnt)
+  call b.setHeadIdx(1) /* 1-based cursor */
+  call _heap.putBucket(bid, b)
+  return sup_ref
+
+llo_make_bytes: procedure = .lloref..OoRef
+  arg data = .binary, mutable = 0
+  r = .lloref..OoRef
+  if mutable then r = _env.newInstanceOf(_env.classSlotByTag('MUTABLEBYTES'), 35, 0, 0)
+  else r = _env.newInstanceOf(_env.classSlotByTag('BYTES'), 34, 0, 0)
+  call _heap.setObjBin(r.slot(), data)
+  return r
+
+llo_make_method_obj: procedure = .lloref..OoRef
+  arg mid = .int
+  existing = .int
+  r = .lloref..OoRef
+  if mid < 1 then return .lloref..OoRef.ofNil()
+  existing = _behav.methodObjSlot(mid)
+  if existing > 0 & _heap.isAlive(existing) then return _heap.refForSlot(existing)
+  r = _env.newInstanceOf(_env.classSlotByTag('METHOD'), 2, 0, 1)
+  call _heap.setObjInt1(r.slot(), mid)
+  call _behav.setMethodObjSlot(mid, r.slot())
+  return r
+
+llo_make_routine_obj: procedure = .lloref..OoRef
+  arg pkg_slot = .int, rname = .string, kind = .int, code_id = .int, unit_id = .int, src = ''
+  r = .lloref..OoRef
+  s = .int
+  r = _env.newInstanceOf(_env.classSlotByTag('ROUTINE'), 3, 0, 1)
+  s = r.slot()
+  call _heap.setObjStr(s, rname)
+  call _heap.setObjStr2(s, src)
+  call _heap.setObjInt1(s, kind)
+  call _heap.setObjInt2(s, code_id)
+  call _heap.setObjInt3(s, unit_id)
+  call _heap.setObjectName(s, pkg_slot as .string)
+  return r
+
+/** Package bucket layout:
+ * Bucket of Package slot stores:
+ *   putStringEntry('CLS:' || NAME, cls_slot_ref)
+ *   putStringEntry('PUBCLS:' || NAME, cls_slot_ref)
+ *   putStringEntry('RTN:' || NAME, rtn_ref)
+ *   putStringEntry('PUBRTN:' || NAME, rtn_ref)
+ *   putStringEntry('NS:' || NSNAME, pkg_ref)
+ *   putStringEntry('IMP:' || idx, pkg_ref)
+ *   putStringEntry('RES:' || NAME, array_of_lines_ref)
+ *   putStringEntry('ANN:' || KEY, val_ref)
+ *   putStringEntry('SRC', array_of_source_lines_ref)
+ */
+llo_make_package_obj: procedure = .lloref..OoRef
+  arg pname = .string, src_lines = .string[], pinned = 1
+  r = .lloref..OoRef
+  s = .int
+  bid = .int
+  src_arr = .lloref..OoRef
+  r = _env.newInstanceOf(_env.classSlotByTag('PACKAGE'), 4, pinned, 1)
+  s = r.slot()
+  call _heap.setObjStr(s, pname)
+  call _heap.setObjInt1(s, 9)  /* digits */
+  call _heap.setObjInt2(s, 0)  /* fuzz */
+  call _heap.setObjInt3(s, 1)  /* form: 1=SCIENTIFIC */
+  src_arr = llo_make_string_array(src_lines)
+  bid = _heap.objBucketId(s)
+  call _heap.bktPutStr(bid, 'SRC', src_arr)
+  return r
+
+llo_make_context_obj: procedure = .lloref..OoRef
+  arg frame_depth = .int
+  r = .lloref..OoRef
+  r = _env.newInstanceOf(_env.classSlotByTag('REXXCONTEXT'), 5, 0, 0)
+  call _heap.setObjInt1(r.slot(), frame_depth)
+  call _heap.setObjInt2(r.slot(), _env.activeActivityId())
+  return r
+
+llo_make_varref_obj: procedure = .lloref..OoRef
+  arg cell_id = .int, vname = .string
+  r = .lloref..OoRef
+  r = _env.newInstanceOf(_env.classSlotByTag('VARIABLEREFERENCE'), 9, 0, 0)
+  call _heap.setObjInt1(r.slot(), cell_id)
+  call _heap.setObjStr(r.slot(), vname)
+  return r
+
+llo_arg_present: procedure = .int
+  arg args = .lloref..OoRef[], idx = .int
+  if idx < 1 | idx > args[0] then return 0
+  return args[idx].isPresent()
+
+llo_arg_str: procedure = .string
+  arg args = .lloref..OoRef[], idx = .int, def_val = .string, req = .int, expose ok = .int
+  s = .string
+  ignored = .lloref..OoRef
+  ok = 1
+  if llo_arg_present(args, idx) = 0 then do
+    if req then do
+      ok = 0
+      ignored = lloenv..llo_raise_syntax('93.903', 'Missing required argument ' || idx)
+      return ''
+    end
+    return def_val
+  end
+  if args[idx].isNil() then do
+    ok = 0
+    ignored = lloenv..llo_raise_syntax('88.909', 'Argument ' || idx || ' must have a string value')
+    return ''
+  end
+  s = lloenv..llo_coerce_string(args[idx])
+  if _env.unwindKind() <> 0 then ok = 0
+  return s
+
+llo_arg_int: procedure = .int
+  arg args = .lloref..OoRef[], idx = .int, def_val = .int, req = .int, expose ok = .int
+  s = .string
+  wok = .int
+  v = .int
+  ignored = .lloref..OoRef
+  ok = 1
+  if llo_arg_present(args, idx) = 0 then do
+    if req then do
+      ok = 0
+      ignored = lloenv..llo_raise_syntax('93.903', 'Missing required argument ' || idx)
+      return 0
+    end
+    return def_val
+  end
+  s = llo_arg_str(args, idx, '', 1, ok)
+  if ok = 0 then return 0
+  wok = 0
+  v = lloref..llo_scalar_to_int(s, _env.frameDigits(0), _env.frameFuzz(0), _env.frameForm(0), wok)
+  if wok = 0 then do
+    ok = 0
+    ignored = lloenv..llo_raise_syntax('93.905', 'Argument ' || idx || ' must be a whole number; found ' || s)
+    return 0
+  end
+  return v
+
+llo_ref_eq: procedure = .int
+  arg a = .lloref..OoRef, b = .lloref..OoRef, strict = 1
+  pka = .int
+  pkb = .int
+  ba = .binary
+  bb = .binary
+  args = .lloref..OoRef[]
+  ans = .lloref..OoRef
+  if a.sameIdentity(b) then return 1
+  if a.isString() & b.isString() then do
+    if strict then return a.scalar() == b.scalar()
+    return lloref..llo_scalar_cmp(a.scalar(), b.scalar(), _env.frameDigits(0), _env.frameFuzz(0), _env.frameForm(0)) = 0
+  end
+  if a.isHeap() & b.isHeap() then do
+    pka = _heap.payKind(a.slot())
+    pkb = _heap.payKind(b.slot())
+    if (pka = 34 | pka = 35) & (pkb = 34 | pkb = 35) then do
+      ba = _heap.objBin(a.slot())
+      bb = _heap.objBin(b.slot())
+      return bincompare(ba, bb) = 0
+    end
+    if (pka = 22 & pkb = 22) | (pka = 23 & pkb = 23) then do
+      return _heap.objInt1(a.slot()) = _heap.objInt1(b.slot())
+    end
+  end
+  if strict = 0 then do
+    args[1] = b
+    ans = lloenv..llo_send_msg(0, a, '=', args, 0)
+    if ans.isString() then return ans.scalar() == '1'
+  end
+  return 0
+
+llo_source_arg_to_text: procedure = .string
+  arg src_ref = .lloref..OoRef, expose lines_out = .string[], expose ok = .int
+  arr_items = .lloref..OoRef[]
+  mx = .int
+  aok = .int
+  i = .int
+  txt = .string
+  s = .string
+  ignored = .lloref..OoRef
+  ok = 1
+  lines_out = .string[]
+  if src_ref.isString() then do
+    txt = src_ref.scalar()
+    lines_out = llobifs..llo_cp_makearray(txt, 0, '')
+    return txt
+  end
+  arr_items = llo_extract_array_refs(src_ref, mx, aok)
+  if aok = 0 then do
+    ok = 0
+    ignored = lloenv..llo_raise_syntax('88.900', 'Source must be a String or Array of strings')
+    return ''
+  end
+  txt = ''
+  do i = 1 to mx
+    if arr_items[i].isPresent() then s = lloenv..llo_coerce_string(arr_items[i])
+    else s = ''
+    lines_out[i] = s
+    if i > 1 then txt = txt || '0a'x
+    txt = txt || s
+  end
+  return txt
+
+llo_default_article: procedure = .string
+  arg id_name = .string
+  ch = .string
+  ch = upper(left(id_name, 1))
+  if ch == 'A' | ch == 'E' | ch == 'I' | ch == 'O' | ch == 'U' then return 'an ' || id_name
+  return 'a ' || id_name
+
+/* ---- Tier 1 & Unicode/Byte Built-in Method Executor (code_id 101..299) ---- */
+
+llo_tier1_run_init: procedure = .void
+  arg inst_slot = .int, expose args = .lloref..OoRef[]
+  ignored_init = .lloref..OoRef
+  ignored_init = lloenv..llo_send_msg(0, _heap.refForSlot(inst_slot), 'INIT', args, 0)
+  return
+
+llo_tier1_object_new: procedure = .lloref..OoRef
+  arg expose recv = .lloref..OoRef, expose args = .lloref..OoRef[]
+  s = .int
+  inst = .lloref..OoRef
+  init_mid = .int
+  s = recv.slot()
+  if _behav.classIsAbstract(s) then return lloenv..llo_raise_syntax('93.965', 'Cannot instantiate abstract class ' || _behav.classId(s))
+  if _behav.classIsMixin(s) & s = _env.classSlotByTag('COLLECTION') then return lloenv..llo_raise_syntax('93.965', 'Cannot instantiate abstract class Collection')
+  inst = _env.newInstanceOf(s, 0, 0, 0)
+  init_mid = _behav.resolveMethod(_behav.classInstanceBehav(s), 'INIT', 0, 0)
+  if init_mid > 0 then do
+    call llo_tier1_run_init(inst.slot(), args)
+    if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  end
+  return inst
+
+llo_tier1_object_send_dyn: procedure = .lloref..OoRef
+  arg code_id = .int, expose recv = .lloref..OoRef, expose args = .lloref..OoRef[]
+  ok = .int
+  mname5 = .string
+  fargs = .lloref..OoRef[]
+  i = .int
+  mname6 = .string
+  fargs2 = .lloref..OoRef[]
+  mx2 = .int
+  aok2 = .int
+  mverb_sw = .string
+  mnew_sw = .lloref..OoRef[]
+  st_no_a = .lloref..OoRef[]
+  msg_obj_sw = .lloref..OoRef
+  ignored_st_sw = .lloref..OoRef
+  chk_arr_sw = .lloref..OoRef[]
+  mx_sw = .int
+  aok_sw = .int
+  i_sw = .int
+  cname = .string
+  mk_msg = .string
+  no_a = .lloref..OoRef[]
+  has_m = .lloref..OoRef
+  m_a = .lloref..OoRef[]
+
+  if code_id = 115 then do
+    mname5 = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+    if ok = 0 then return .lloref..OoRef()
+    do i = 2 to args[0]
+      fargs[i - 1] = args[i]
+    end
+    return lloenv..llo_send_msg(0, recv, mname5, fargs, 0)
+  end
+  if code_id = 116 then do
+    mname6 = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+    if ok = 0 then return .lloref..OoRef()
+    if llo_arg_present(args, 2) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing arguments array')
+    fargs2 = llo_extract_array_refs(args[2], mx2, aok2)
+    if aok2 = 0 then return lloenv..llo_raise_syntax('88.913', 'Argument 2 must be an Array')
+    return lloenv..llo_send_msg(0, recv, mname6, fargs2, 0)
+  end
+  if code_id = 117 then do
+    mverb_sw = _env.frameMessageName(0)
+    if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing message name')
+    if mverb_sw == 'STARTWITH' then do
+      if llo_arg_present(args, 2) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing arguments array')
+      chk_arr_sw = llo_extract_array_refs(args[2], mx_sw, aok_sw)
+      if aok_sw = 0 then return lloenv..llo_raise_syntax('88.913', 'Argument 2 must be an Array')
+      mnew_sw[1] = recv
+      mnew_sw[2] = args[1]
+      mnew_sw[3] = .lloref..OoRef.ofString('ARRAY')
+      mnew_sw[4] = args[2]
+    end
+    else do
+      mnew_sw[1] = recv
+      mnew_sw[2] = args[1]
+      mnew_sw[3] = .lloref..OoRef.ofString('INDIVIDUAL')
+      do i_sw = 2 to args[0]
+        mnew_sw[i_sw + 2] = args[i_sw]
+      end
+    end
+    msg_obj_sw = lloenv..llo_send_msg(0, _heap.refForSlot(_env.classSlotByTag('MESSAGE')), 'NEW', mnew_sw, 0)
+    if _env.unwindKind() <> 0 | msg_obj_sw.isHeap() = 0 then return .lloref..OoRef()
+    ignored_st_sw = lloenv..llo_send_msg(0, msg_obj_sw, 'START', st_no_a, 0)
+    if _env.unwindKind() <> 0 then return .lloref..OoRef()
+    return msg_obj_sw
+  end
+  cname = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+  if ok = 0 then return .lloref..OoRef()
+  if recv.isString() & cname == 'STRING' then return recv
+  mk_msg = 'MAKE' || cname
+  m_a[1] = .lloref..OoRef.ofString(mk_msg)
+  has_m = llo_tier1_dispatch(110, recv, m_a)
+  if has_m.scalar() == '1' then return lloenv..llo_send_msg(0, recv, mk_msg, no_a, 0)
+  return .lloref..OoRef.ofNil()
+
+llo_tier1_class_enhanced: procedure = .lloref..OoRef
+  arg expose recv = .lloref..OoRef, expose args = .lloref..OoRef[]
+  s = .int
+  inst2 = .lloref..OoRef
+  mdir = .lloref..OoRef
+  db = .lloheap..OoBucket
+  ks3 = .string[]
+  i = .int
+  k3 = .string
+  sm_args = .lloref..OoRef[]
+  in_args = .lloref..OoRef[]
+  ignored_sm = .lloref..OoRef
+  if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing enhanced methods collection')
+  mdir = args[1]
+  if mdir.isHeap() = 0 then return lloenv..llo_raise_syntax('88.900', 'Argument 1 must be a MapCollection of methods')
+  s = recv.slot()
+  if _behav.classIsAbstract(s) then return lloenv..llo_raise_syntax('93.965', 'Cannot instantiate abstract class')
+  inst2 = _env.newInstanceOf(s, 0, 0, 0)
+  db = _heap.getBucket(_heap.objBucketId(mdir.slot()))
+  ks3 = db.mapKeys()
+  do i = 1 to ks3[0]
+    k3 = ks3[i]
+    sm_args[1] = .lloref..OoRef.ofString(k3)
+    sm_args[2] = db.getStringEntry(k3)
+    ignored_sm = llo_tier1_dispatch(113, inst2, sm_args)
+    if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  end
+  do i = 2 to args[0]
+    in_args[i - 1] = args[i]
+  end
+  if _behav.resolveMethod(_heap.behavId(inst2.slot()), 'INIT', 0, 0) > 0 then do
+    call llo_tier1_run_init(inst2.slot(), in_args)
+    if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  end
+  return inst2
+
+llo_tier1_exec_meta_dyn: procedure = .lloref..OoRef
+  arg code_id = .int, expose recv = .lloref..OoRef, expose args = .lloref..OoRef[]
+  ok = .int
+  mname = .string
+  rname = .string
+  pname = .string
+  src_lines = .string[]
+  src_txt = .string
+  pslot = .int
+  mid = .int
+  rslot = .int
+  has_s = .int
+  fpath = .string
+  fbytes = .binary
+  na = .lloref..OoRef[]
+  fargs = .lloref..OoRef[]
+  mx = .int
+  aok = .int
+
+  if code_id = 151 then do
+    mname = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+    if ok = 0 then return .lloref..OoRef()
+    if llo_arg_present(args, 2) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing method source')
+    src_txt = llo_source_arg_to_text(args[2], src_lines, ok)
+    if ok = 0 then return .lloref..OoRef()
+    pslot = _env.currentPackage()
+    if llo_arg_present(args, 3) & args[3].isHeap() then pslot = args[3].slot()
+    mid = lloenv..llo_dyn_method(pslot, mname, src_txt)
+    if _env.unwindKind() <> 0 | mid < 1 then return .lloref..OoRef()
+    return llo_make_method_obj(mid)
+  end
+  if code_id = 152 then do
+    fpath = llo_arg_str(args, 1, '', 1, ok)
+    if ok = 0 then return .lloref..OoRef()
+    if rxfs..isfile(fpath) = 0 then return lloenv..llo_raise_syntax('98.902', 'Cannot find method file ' || fpath)
+    fbytes = readbinary(fpath)
+    na[1] = .lloref..OoRef.ofString(fpath)
+    na[2] = .lloref..OoRef.ofString(fbytes as .string)
+    return llo_tier1_exec_meta_dyn(151, recv, na)
+  end
+  if code_id = 166 then do
+    rname = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+    if ok = 0 then return .lloref..OoRef()
+    if llo_arg_present(args, 2) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing routine source')
+    src_txt = llo_source_arg_to_text(args[2], src_lines, ok)
+    if ok = 0 then return .lloref..OoRef()
+    pslot = _env.currentPackage()
+    if llo_arg_present(args, 3) & args[3].isHeap() then pslot = args[3].slot()
+    rslot = lloenv..llo_dyn_routine(pslot, rname, src_txt)
+    if _env.unwindKind() <> 0 | rslot < 1 then return .lloref..OoRef()
+    return _heap.refForSlot(rslot)
+  end
+  if code_id = 167 then do
+    fpath = llo_arg_str(args, 1, '', 1, ok)
+    if ok = 0 then return .lloref..OoRef()
+    if rxfs..isfile(fpath) = 0 then return lloenv..llo_raise_syntax('98.902', 'Cannot find routine file ' || fpath)
+    fbytes = readbinary(fpath)
+    na[1] = .lloref..OoRef.ofString(fpath)
+    na[2] = .lloref..OoRef.ofString(fbytes as .string)
+    return llo_tier1_exec_meta_dyn(166, recv, na)
+  end
+  if code_id = 168 then do
+    return lloenv..llo_call_routine_slot(recv.slot(), args, 0)
+  end
+  if code_id = 169 then do
+    if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing arguments array')
+    fargs = llo_extract_array_refs(args[1], mx, aok)
+    if aok = 0 then return lloenv..llo_raise_syntax('88.913', 'Argument 1 must be an Array')
+    return lloenv..llo_call_routine_slot(recv.slot(), fargs, 0)
+  end
+  pname = llo_arg_str(args, 1, '', 1, ok)
+  if ok = 0 then return .lloref..OoRef()
+  has_s = llo_arg_present(args, 2)
+  src_txt = ''
+  if has_s then do
+    src_txt = llo_source_arg_to_text(args[2], src_lines, ok)
+    if ok = 0 then return .lloref..OoRef()
+  end
+  pslot = lloenv..llo_dyn_package(pname, src_txt, has_s)
+  if _env.unwindKind() <> 0 | pslot < 1 then return .lloref..OoRef()
+  return _heap.refForSlot(pslot)
+
+llo_tier1_dispatch: procedure = .lloref..OoRef
+  arg code_id = .int, recv = .lloref..OoRef, args = .lloref..OoRef[]
+  ok = .int
+  err = .string
+  s = .int
+  cls_slot = .int
+  behav_id = .int
+  is_cls = .int
+
+  /* ==== OBJECT (101..125) ==== */
+  if code_id <= 125 then do
+    select
+      when code_id = 101 then return llo_tier1_object_new(recv, args)
+      when code_id = 102 then do
+        /* Object~init */
+        return .lloref..OoRef()
+      end
+      when code_id = 103 then do
+        /* Object~class */
+        call _env.classifyRef(recv, cls_slot, behav_id, is_cls)
+        return _heap.refForSlot(cls_slot)
+      end
+      when code_id = 104 | code_id = 105 then do
+        /* Object~string / Object~defaultName */
+        nm = .string
+        if recv.isString() then return recv
+        if recv.isNil() then return .lloref..OoRef.ofString('The NIL object')
+        s = recv.slot()
+        if _heap.payKind(s) = 1 then return .lloref..OoRef.ofString('The ' || _behav.classId(s) || ' class')
+        nm = _heap.objectName(s)
+        if nm \== '' & code_id = 104 then return .lloref..OoRef.ofString(nm)
+        return .lloref..OoRef.ofString(llo_default_article(_behav.classId(_heap.classSlot(s))))
+      end
+      when code_id = 106 then do
+        /* Object~objectName */
+        if recv.isHeap() = 0 then return recv
+        nm2 = .string
+        nm2 = _heap.objectName(recv.slot())
+        if nm2 == '' then return .lloref..OoRef.ofString(llo_default_article(_behav.classId(_heap.classSlot(recv.slot()))))
+        return .lloref..OoRef.ofString(nm2)
+      end
+      when code_id = 107 then do
+        /* Object~objectName= */
+        nm3 = .string
+        nm3 = llo_arg_str(args, 1, '', 1, ok)
+        if ok = 0 then return .lloref..OoRef()
+        if recv.isHeap() then call _heap.setObjectName(recv.slot(), nm3)
+        return .lloref..OoRef()
+      end
+      when code_id = 108 then do
+        /* Object~identityHash / hashCode */
+        if recv.isHeap() then return .lloref..OoRef.ofString(_heap.idHash(recv.slot()) as .string)
+        return .lloref..OoRef.ofString(recv.idHash() as .string)
+      end
+      when code_id = 109 then do
+        /* Object~isA / isInstanceOf */
+        if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing Class argument')
+        if args[1].isHeap() = 0 then return lloenv..llo_raise_syntax('88.914', 'Argument 1 must be a Class object')
+        if _heap.payKind(args[1].slot()) <> 1 then return lloenv..llo_raise_syntax('88.914', 'Argument 1 must be a Class object')
+        call _env.classifyRef(recv, cls_slot, behav_id, is_cls)
+        if is_cls then do
+          /* A class object is an instance of .Class and .Object */
+          return lloref..llo_ref_bool(args[1].slot() = _env.classSlotByTag('CLASS') | args[1].slot() = _env.classSlotByTag('OBJECT'))
+        end
+        return lloref..llo_ref_bool(_behav.behavIsA(behav_id, args[1].slot()))
+      end
+      when code_id = 110 then do
+        /* Object~hasMethod(name) */
+        mname = .string
+        mid = .int
+        vis = .int
+        mname = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+        if ok = 0 then return .lloref..OoRef()
+        call _env.classifyRef(recv, cls_slot, behav_id, is_cls)
+        if is_cls then behav_id = _behav.classClassBehav(recv.slot())
+        mid = _behav.resolveMethod(behav_id, mname, is_cls, 0)
+        if mid < 1 then return lloref..llo_ref_bool(0)
+        vis = _behav.methodVisibility(mid)
+        if vis = 3 then do
+          if _env.frameSelf(0).sameIdentity(recv) = 0 & _env.frameDefiningClass(0) <> _behav.methodDefiningClass(mid) then return lloref..llo_ref_bool(0)
+        end
+        else if vis = 2 then do
+          if _env.framePackage(0) <> _behav.methodPackageId(mid) then return lloref..llo_ref_bool(0)
+        end
+        return lloref..llo_ref_bool(1)
+      end
+      when code_id = 111 then do
+        /* Object~instanceMethod(name) */
+        mname2 = .string
+        mid2 = .int
+        mname2 = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+        if ok = 0 then return .lloref..OoRef()
+        call _env.classifyRef(recv, cls_slot, behav_id, is_cls)
+        if is_cls then behav_id = _behav.classClassBehav(recv.slot())
+        mid2 = _behav.resolveMethod(behav_id, mname2, is_cls, 0)
+        if mid2 < 1 then return .lloref..OoRef.ofNil()
+        return llo_make_method_obj(mid2)
+      end
+      when code_id = 112 then do
+        /* Object~instanceMethods(?cls) */
+        be = .llobehav..OoBehaviourEntry
+        mitems = .lloref..OoRef[]
+        midxs = .lloref..OoRef[]
+        seen = .lloref..OoHashTable
+        i = .int
+        j = .int
+        c = .int
+        ks = .string[]
+        k = .string
+        mid3 = .int
+        seen = .lloref..OoHashTable(32)
+        call _env.classifyRef(recv, cls_slot, behav_id, is_cls)
+        if is_cls then behav_id = _behav.classClassBehav(recv.slot())
+        be = _behav.getBehaviour(behav_id)
+        ks = be.overrideNames()
+        do i = 1 to ks[0]
+          k = ks[i]
+          mid3 = be.getOverride(k)
+          call seen.put(k, 1)
+          if mid3 > 0 then do
+            mitems[mitems[0] + 1] = llo_make_method_obj(mid3)
+            midxs[midxs[0] + 1] = .lloref..OoRef.ofString(k)
+          end
+        end
+        do i = 1 to be.mroCount()
+          c = be.mroAt(i)
+          if llo_arg_present(args, 1) then do
+            if args[1].isHeap() = 0 then return lloenv..llo_raise_syntax('88.914', 'Scope must be a Class')
+            if args[1].slot() <> c then iterate
+          end
+          ks = _behav.classOwnMethodNames(c, is_cls)
+          do j = 1 to ks[0]
+            k = ks[j]
+            if seen.has(k) = 0 then do
+              call seen.put(k, 1)
+              mid3 = _behav.classOwnMethod(c, k, is_cls)
+              if mid3 > 0 then do
+                mitems[mitems[0] + 1] = llo_make_method_obj(mid3)
+                midxs[midxs[0] + 1] = .lloref..OoRef.ofString(k)
+              end
+            end
+          end
+        end
+        return llo_make_supplier(mitems, midxs, 0)
+      end
+      when code_id = 113 then do
+        /* Object~setMethod(name, method_or_src, ?scope) - COW! */
+        mname3 = .string
+        mid4 = .int
+        src_lines = .string[]
+        src_txt = .string
+        nbid = .int
+        be2 = .llobehav..OoBehaviourEntry
+        if recv.isHeap() = 0 then return lloenv..llo_raise_syntax('93.900', 'setMethod requires a heap object instance')
+        if _heap.payKind(recv.slot()) = 14 then return lloenv..llo_raise_syntax('98.900', 'Stage 1 non-conformance: Directory~setMethod computed hooks are deferred to Stage 2')
+        mname3 = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+        if ok = 0 then return .lloref..OoRef()
+        if llo_arg_present(args, 2) = 0 | args[2].isNil() then mid4 = -1
+        else if args[2].isHeap() & _heap.payKind(args[2].slot()) = 2 then do
+          mid4 = _heap.objInt1(args[2].slot())
+        end
+        else do
+          src_txt = llo_source_arg_to_text(args[2], src_lines, ok)
+          if ok = 0 then return .lloref..OoRef()
+          mid4 = lloenv..llo_dyn_method(_env.currentPackage(), mname3, src_txt)
+          if _env.unwindKind() <> 0 | mid4 < 1 then return .lloref..OoRef()
+        end
+        if mid4 > 0 & _behav.methodDefiningClass(mid4) = 0 then do
+          call _behav.setMethodDefiningClass(mid4, _heap.classSlot(recv.slot()))
+        end
+        nbid = _behav.cowSetInstanceMethod(_heap.behavId(recv.slot()), mname3, mid4)
+        call _heap.setBehavId(recv.slot(), nbid)
+        be2 = _behav.getBehaviour(nbid)
+        if be2.hasUninit() then call _heap.setHasUninit(recv.slot(), 1)
+        return .lloref..OoRef()
+      end
+      when code_id = 114 then do
+        /* Object~unsetMethod(name) */
+        mname4 = .string
+        nbid2 = .int
+        if recv.isHeap() = 0 then return .lloref..OoRef()
+        mname4 = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+        if ok = 0 then return .lloref..OoRef()
+        nbid2 = _behav.cowUnsetInstanceMethod(_heap.behavId(recv.slot()), mname4)
+        call _heap.setBehavId(recv.slot(), nbid2)
+        return .lloref..OoRef()
+      end
+      when code_id >= 115 & code_id <= 118 then return llo_tier1_object_send_dyn(code_id, recv, args)
+      when code_id = 119 then do
+        /* Object~copy */
+        cp = .lloref..OoRef
+        cs2 = .int
+        bid1 = .int
+        bid2 = .int
+        b1 = .lloheap..OoBucket
+        b2 = .lloheap..OoBucket
+        i = .int
+        ks2 = .string[]
+        if recv.isHeap() = 0 then return recv
+        s = recv.slot()
+        cs2 = _heap.classSlot(s)
+        cp = _heap.allocObject(cs2, _heap.behavId(s), _heap.payKind(s), 0, _heap.hasUninit(s), _heap.objBucketId(s) > 0)
+        call _heap.setObjectName(cp.slot(), _heap.objectName(s))
+        call _heap.setObjStr(cp.slot(), _heap.objStr(s))
+        call _heap.setObjStr2(cp.slot(), _heap.objStr2(s))
+        call _heap.setObjBin(cp.slot(), _heap.objBin(s))
+        call _heap.setObjInt1(cp.slot(), _heap.objInt1(s))
+        call _heap.setObjInt2(cp.slot(), _heap.objInt2(s))
+        call _heap.setObjInt3(cp.slot(), _heap.objInt3(s))
+        bid1 = _heap.objBucketId(s)
+        if bid1 > 0 then do
+          bid2 = _heap.ensureObjBucket(cp.slot())
+          b1 = _heap.getBucket(bid1)
+          b2 = _heap.getBucket(bid2)
+          call b2.setLiveCount(b1.liveCount())
+          call b2.setCapLimit(b1.capLimit())
+          call b2.setHeadIdx(b1.headIdx())
+          call b2.setTailIdx(b1.tailIdx())
+          if b1.hasDef() then call b2.setDef(b1.defVal())
+          do i = 1 to b1.dimCount()
+            call b2.setDim(i, b1.dimAt(i))
+          end
+          do i = 1 to b1.rawSize()
+            call b2.setItemAt(i, b1.itemAt(i))
+            call b2.setKeyAt(i, b1.keyAt(i))
+            call b2.setSkeyAt(i, b1.skeyAt(i))
+            call b2.setFlagAt(i, b1.flagAt(i))
+            call b2.setNextAt(i, b1.nextAt(i))
+            call b2.setPrevAt(i, b1.prevAt(i))
+          end
+          ks2 = b1.mapKeys()
+          do i = 1 to ks2[0]
+            call b2.mapPut(ks2[i], b1.mapGet(ks2[i]))
+          end
+          call _heap.putBucket(bid2, b2)
+        end
+        return cp
+      end
+      when code_id = 120 then do
+        /* Object = / == */
+        if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing comparison operand')
+        return lloref..llo_ref_bool(recv.sameIdentity(args[1]))
+      end
+      when code_id = 121 then do
+        /* Object \= / <> / \== */
+        if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing comparison operand')
+        return lloref..llo_ref_bool(recv.sameIdentity(args[1]) = 0)
+      end
+      when code_id = 122 then return llo_tier1_class_enhanced(recv, args)
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  /* ==== CLASS (126..150) ==== */
+  if code_id <= 150 then do
+    s = recv.slot()
+    select
+      when code_id = 126 then return .lloref..OoRef.ofString(_behav.classId(s)) /* id */
+      when code_id = 127 then return _heap.refForSlot(_env.classSlotByTag('CLASS')) /* metaclass */
+      when code_id = 128 then return _heap.refForSlot(_behav.classBase(s)) /* baseClass */
+      when code_id = 129 then do
+        /* superclass */
+        sup = .int
+        sup = _behav.classSuper(s)
+        if sup < 1 then return .lloref..OoRef.ofNil()
+        return _heap.refForSlot(sup)
+      end
+      when code_id = 130 then do
+        /* superclasses */
+        sups = .int[]
+        srefs = .lloref..OoRef[]
+        i = .int
+        sups = _behav.classDirectSuperclasses(s)
+        do i = 1 to sups[0]
+          srefs[i] = _heap.refForSlot(sups[i])
+        end
+        return llo_make_array_1d(srefs, sups[0])
+      end
+      when code_id = 131 then do
+        /* subclasses */
+        subs = .int[]
+        subrefs = .lloref..OoRef[]
+        i = .int
+        subs = _behav.classSubclasses(s)
+        do i = 1 to subs[0]
+          subrefs[i] = _heap.refForSlot(subs[i])
+        end
+        return llo_make_array_1d(subrefs, subs[0])
+      end
+      when code_id = 132 then do
+        /* isSubclassOf(cls) */
+        if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing Class argument')
+        if args[1].isHeap() = 0 | _heap.payKind(args[1].slot()) <> 1 then return lloenv..llo_raise_syntax('88.914', 'Argument 1 must be a Class')
+        return lloref..llo_ref_bool(_behav.isSubclassOf(s, args[1].slot()))
+      end
+      when code_id = 133 then return lloref..llo_ref_bool(_behav.classIsMeta(s)) /* isMetaclass */
+      when code_id = 134 then return lloref..llo_ref_bool(_behav.classIsAbstract(s)) /* isAbstract */
+      when code_id = 135 then do
+        /* package */
+        pslot = .int
+        pslot = _behav.classPackage(s)
+        if pslot < 1 then pslot = _env.currentPackage()
+        if pslot < 1 then return .lloref..OoRef.ofNil()
+        return _heap.refForSlot(pslot)
+      end
+      when code_id = 136 | code_id = 137 then do
+        /* subclass(id, ?metaclass, ?methods) / mixinClass(id, ?metaclass, ?methods) */
+        cid = .string
+        is_mix = .int
+        new_cls = .lloref..OoRef
+        ns = .int
+        merr = .string
+        cid = llo_arg_str(args, 1, '', 1, ok)
+        if ok = 0 then return .lloref..OoRef()
+        if llo_arg_present(args, 2) then do
+          if args[2].isHeap() = 0 | args[2].slot() <> _env.classSlotByTag('CLASS') then do
+            return lloenv..llo_raise_syntax('98.900', 'Stage 1 non-conformance: custom user METACLASS subclasses are deferred to Stage 2')
+          end
+        end
+        is_mix = (code_id = 137)
+        new_cls = _heap.allocObject(_env.classSlotByTag('CLASS'), _behav.classClassBehav(_env.classSlotByTag('CLASS')), 1, 0, 0, 1)
+        ns = new_cls.slot()
+        call _behav.initClassMeta(ns, cid, _env.currentPackage(), s, is_mix, s, 0, 0)
+        call _heap.setBehavId(ns, _behav.classClassBehav(ns))
+        merr = _behav.rebuildClassMro(ns)
+        if merr \== '' then return lloenv..llo_raise_syntax(merr, 'MRO linearization error for ' || cid)
+        if llo_arg_present(args, 3) then do
+          dm_args = .lloref..OoRef[]
+          dm_args[1] = args[3]
+          ignored_dm = llo_tier1_dispatch(140, new_cls, dm_args)
+        end
+        return new_cls
+      end
+      when code_id = 138 then do
+        /* inherit(mixinCls, ?beforeCls) */
+        bef_s = .int
+        ierr = .string
+        if llo_arg_present(args, 1) = 0 | args[1].isHeap() = 0 | _heap.payKind(args[1].slot()) <> 1 then do
+          return lloenv..llo_raise_syntax('88.914', 'Argument 1 must be a mixin Class')
+        end
+        bef_s = 0
+        if llo_arg_present(args, 2) then do
+          if args[2].isHeap() = 0 | _heap.payKind(args[2].slot()) <> 1 then return lloenv..llo_raise_syntax('88.914', 'Argument 2 must be a Class')
+          bef_s = args[2].slot()
+        end
+        ierr = _behav.inheritMixin(s, args[1].slot(), bef_s)
+        if ierr \== '' then return lloenv..llo_raise_syntax(ierr, 'Cannot inherit ' || _behav.classId(args[1].slot()) || ' into ' || _behav.classId(s))
+        return .lloref..OoRef()
+      end
+      when code_id = 139 then do
+        /* define(name, ?method_or_src) */
+        mname = .string
+        mid = .int
+        src_lines = .string[]
+        src_txt = .string
+        mname = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+        if ok = 0 then return .lloref..OoRef()
+        if llo_arg_present(args, 2) = 0 | args[2].isNil() then mid = -1
+        else if args[2].isHeap() & _heap.payKind(args[2].slot()) = 2 then do
+          mid = _heap.objInt1(args[2].slot())
+        end
+        else do
+          src_txt = llo_source_arg_to_text(args[2], src_lines, ok)
+          if ok = 0 then return .lloref..OoRef()
+          mid = lloenv..llo_dyn_method(_env.currentPackage(), mname, src_txt)
+          if _env.unwindKind() <> 0 | mid < 1 then return .lloref..OoRef()
+        end
+        if mid > 0 then call _behav.setMethodDefiningClass(mid, s)
+        call _behav.defineClassEntry(s, mname, mid, 0)
+        return .lloref..OoRef()
+      end
+      when code_id = 140 then do
+        /* defineMethods(dir) */
+        db = .lloheap..OoBucket
+        ks = .string[]
+        i = .int
+        da = .lloref..OoRef[]
+        if llo_arg_present(args, 1) = 0 | args[1].isHeap() = 0 then return lloenv..llo_raise_syntax('88.900', 'Expected MapCollection')
+        db = _heap.getBucket(_heap.objBucketId(args[1].slot()))
+        ks = db.mapKeys()
+        do i = 1 to ks[0]
+          da[1] = .lloref..OoRef.ofString(ks[i])
+          da[2] = db.getStringEntry(ks[i])
+          ignored_d = llo_tier1_dispatch(139, recv, da)
+          if _env.unwindKind() <> 0 then return .lloref..OoRef()
+        end
+        return .lloref..OoRef()
+      end
+      when code_id = 141 then do
+        /* delete(name) */
+        mname2 = .string
+        mname2 = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+        if ok = 0 then return .lloref..OoRef()
+        call _behav.deleteClassEntry(s, mname2, 0)
+        return .lloref..OoRef()
+      end
+      when code_id = 142 then do
+        /* method(name) */
+        mname3 = .string
+        mid2 = .int
+        mname3 = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+        if ok = 0 then return .lloref..OoRef()
+        mid2 = _behav.resolveMethod(_behav.classInstanceBehav(s), mname3, 0, 0)
+        if mid2 < 1 then return lloenv..llo_raise_syntax('97.1', 'Method ' || mname3 || ' does not exist on class ' || _behav.classId(s))
+        return llo_make_method_obj(mid2)
+      end
+      when code_id = 143 then do
+        /* methods(?cls) */
+        be = .llobehav..OoBehaviourEntry
+        mitems = .lloref..OoRef[]
+        midxs = .lloref..OoRef[]
+        seen = .lloref..OoHashTable
+        i = .int
+        j = .int
+        c = .int
+        ks = .string[]
+        k = .string
+        mid3 = .int
+        only_own = .int
+        seen = .lloref..OoHashTable(32)
+        only_own = (llo_arg_present(args, 1) & args[1].isNil())
+        be = _behav.getBehaviour(_behav.classInstanceBehav(s))
+        do i = 1 to be.mroCount()
+          c = be.mroAt(i)
+          if only_own & c <> s then iterate
+          if llo_arg_present(args, 1) & args[1].isNil() = 0 then do
+            if args[1].isHeap() = 0 then return lloenv..llo_raise_syntax('88.914', 'Scope must be a Class or .nil')
+            if args[1].slot() <> c then iterate
+          end
+          ks = _behav.classOwnMethodNames(c, 0)
+          do j = 1 to ks[0]
+            k = ks[j]
+            if seen.has(k) = 0 then do
+              call seen.put(k, 1)
+              mid3 = _behav.classOwnMethod(c, k, 0)
+              if mid3 > 0 then do
+                mitems[mitems[0] + 1] = llo_make_method_obj(mid3)
+                midxs[midxs[0] + 1] = .lloref..OoRef.ofString(k)
+              end
+            end
+          end
+        end
+        return llo_make_supplier(mitems, midxs, 0)
+      end
+      when code_id = 144 | code_id = 145 then do
+        /* annotations / annotation(name) on Class, Method, Routine, Package */
+        bid = .int
+        b = .lloheap..OoBucket
+        st = .lloref..OoRef
+        stb = .lloheap..OoBucket
+        ks = .string[]
+        i = .int
+        k = .string
+        aname = .string
+        bid = _heap.ensureObjBucket(s)
+        b = _heap.getBucket(bid)
+        if code_id = 145 then do
+          aname = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+          if ok = 0 then return .lloref..OoRef()
+          st = b.getStringEntry('ANN:' || aname)
+          if st.isAbsent() then return .lloref..OoRef.ofNil()
+          return st
+        end
+        st = _env.newInstanceOf(_env.classSlotByTag('STRINGTABLE'), 15, 0, 1)
+        stb = _heap.getBucket(_heap.objBucketId(st.slot()))
+        ks = b.mapKeys()
+        do i = 1 to ks[0]
+          k = ks[i]
+          if left(k, 4) == 'ANN:' then call stb.putStringEntry(substr(k, 5), b.getStringEntry(k))
+        end
+        call _heap.putBucket(_heap.objBucketId(st.slot()), stb)
+        return st
+      end
+      when code_id = 146 then return lloref..llo_ref_bool(_behav.classIsMixin(s)) /* queryMixinClass */
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  /* ==== METHOD, ROUTINE, PACKAGE, REXXCONTEXT (151..185) ==== */
+  if code_id <= 185 then do
+    select
+      when code_id = 151 | code_id = 152 then return llo_tier1_exec_meta_dyn(code_id, recv, args)
+      when code_id >= 153 & code_id <= 162 then do
+        /* Method instance methods */
+        mid = .int
+        slines = .string[]
+        sc = .int
+        ps = .int
+        mid = _heap.objInt1(recv.slot())
+        select
+          when code_id = 153 then return lloref..llo_ref_bool(_behav.methodIsGuarded(mid))
+          when code_id = 154 then return lloref..llo_ref_bool(_behav.methodVisibility(mid) = 3) /* isPrivate */
+          when code_id = 155 then return lloref..llo_ref_bool(_behav.methodIsProtected(mid))
+          when code_id = 156 then return lloref..llo_ref_bool(_behav.methodVisibility(mid) = 2) /* isPackage */
+          when code_id = 157 then return lloref..llo_ref_bool(_behav.methodIsAbstract(mid))
+          when code_id = 158 then return lloref..llo_ref_bool(_behav.methodIsAttribute(mid) > 0)
+          when code_id = 159 then do; call _behav.setMethodGuarded(mid, 0); return .lloref..OoRef(); end
+          when code_id = 160 then do; call _behav.setMethodGuarded(mid, 1); return .lloref..OoRef(); end
+          when code_id = 161 then do; call _behav.setMethodVisibility(mid, 3); return .lloref..OoRef(); end
+          when code_id = 162 then do; call _behav.setMethodProtected(mid, 1); return .lloref..OoRef(); end
+          otherwise nop
+        end
+        return .lloref..OoRef()
+      end
+      when code_id = 163 then do
+        /* Method~scope */
+        sc2 = .int
+        sc2 = _behav.methodDefiningClass(_heap.objInt1(recv.slot()))
+        if sc2 < 1 then return .lloref..OoRef.ofNil()
+        return _heap.refForSlot(sc2)
+      end
+      when code_id = 164 then do
+        /* Method~source */
+        sl2 = .string[]
+        sl2 = llobifs..llo_cp_makearray(_behav.methodSourceText(_heap.objInt1(recv.slot())), 0, '')
+        return llo_make_string_array(sl2)
+      end
+      when code_id = 165 then do
+        /* Method~package */
+        ps2 = .int
+        ps2 = _behav.methodPackageId(_heap.objInt1(recv.slot()))
+        if ps2 < 1 then ps2 = _env.currentPackage()
+        if ps2 < 1 then return .lloref..OoRef.ofNil()
+        return _heap.refForSlot(ps2)
+      end
+      when code_id >= 166 & code_id <= 169 then return llo_tier1_exec_meta_dyn(code_id, recv, args)
+      when code_id = 170 then do
+        /* Routine~source */
+        sl3 = .string[]
+        sl3 = llobifs..llo_cp_makearray(_heap.objStr2(recv.slot()), 0, '')
+        return llo_make_string_array(sl3)
+      end
+      when code_id = 171 then do
+        /* Routine~package */
+        pstr = .string
+        ps3 = .int
+        pstr = _heap.objectName(recv.slot())
+        if datatype(pstr, 'W') then ps3 = pstr as .int
+        else ps3 = _env.currentPackage()
+        if ps3 < 1 then return .lloref..OoRef.ofNil()
+        return _heap.refForSlot(ps3)
+      end
+      when code_id = 172 then return llo_tier1_exec_meta_dyn(code_id, recv, args)
+      when code_id >= 173 & code_id <= 181 then do
+        /* Package inspection & mutation methods */
+        s = recv.slot()
+        b = .lloheap..OoBucket
+        b = _heap.getBucket(_heap.objBucketId(s))
+        select
+          when code_id = 173 then return .lloref..OoRef.ofString(_heap.objStr(s)) /* name */
+          when code_id = 174 then return b.getStringEntry('SRC') /* source */
+          when code_id = 175 then do
+            /* sourceLine(n) */
+            ln = .int
+            sarr = .lloref..OoRef
+            sb = .lloheap..OoBucket
+            ln = llo_arg_int(args, 1, 1, 1, ok)
+            if ok = 0 then return .lloref..OoRef()
+            sarr = b.getStringEntry('SRC')
+            sb = _heap.getBucket(_heap.objBucketId(sarr.slot()))
+            if ln < 1 | ln > sb.capLimit() then return .lloref..OoRef.ofString('')
+            return sb.itemAt(ln)
+          end
+          when code_id = 176 then do
+            /* sourceSize */
+            sarr2 = .lloref..OoRef
+            sb2 = .lloheap..OoBucket
+            sarr2 = b.getStringEntry('SRC')
+            sb2 = _heap.getBucket(_heap.objBucketId(sarr2.slot()))
+            return .lloref..OoRef.ofString(sb2.capLimit() as .string)
+          end
+          when code_id = 177 then do
+            /* findClass(name) */
+            cn = .string
+            cr = .lloref..OoRef
+            cn = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+            if ok = 0 then return .lloref..OoRef()
+            cr = b.getStringEntry('CLS:' || cn)
+            if cr.isPresent() then return cr
+            cr = b.getStringEntry('PUBCLS:' || cn)
+            if cr.isPresent() then return cr
+            return .lloref..OoRef.ofNil()
+          end
+          when code_id = 178 then do
+            /* findRoutine(name) */
+            rn = .string
+            rr = .lloref..OoRef
+            rn = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+            if ok = 0 then return .lloref..OoRef()
+            rr = b.getStringEntry('RTN:' || rn)
+            if rr.isPresent() then return rr
+            rr = b.getStringEntry('PUBRTN:' || rn)
+            if rr.isPresent() then return rr
+            return .lloref..OoRef.ofNil()
+          end
+          when code_id = 179 then do
+            /* resource(name) */
+            resn = .string
+            resr = .lloref..OoRef
+            resn = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+            if ok = 0 then return .lloref..OoRef()
+            resr = b.getStringEntry('RES:' || resn)
+            if resr.isPresent() then return resr
+            return .lloref..OoRef.ofNil()
+          end
+          when code_id = 180 then do
+            /* classes / publicClasses / routines / publicRoutines / resources / namespaces -> StringTable */
+            mode_p = .string
+            st = .lloref..OoRef
+            stb = .lloheap..OoBucket
+            ks = .string[]
+            i = .int
+            k = .string
+            plen = .int
+            mode_p = llo_arg_str(args, 1, 'CLS:', 0, ok)
+            plen = length(mode_p)
+            st = _env.newInstanceOf(_env.classSlotByTag('STRINGTABLE'), 15, 0, 1)
+            stb = _heap.getBucket(_heap.objBucketId(st.slot()))
+            ks = b.mapKeys()
+            do i = 1 to ks[0]
+              k = ks[i]
+              if left(k, plen) == mode_p then call stb.putStringEntry(substr(k, plen + 1), b.getStringEntry(k))
+            end
+            call _heap.putBucket(_heap.objBucketId(st.slot()), stb)
+            return st
+          end
+          when code_id = 181 then do
+            /* addClass / addPublicClass / addRoutine / addPublicRoutine / addPackage */
+            nm = .string
+            nm = llounicode..llo_simple_upper(llo_arg_str(args, 1, '', 1, ok))
+            if ok = 0 | llo_arg_present(args, 2) = 0 then return .lloref..OoRef()
+            if _heap.payKind(args[2].slot()) = 1 then do
+              call b.putStringEntry('CLS:' || nm, args[2])
+              call b.putStringEntry('PUBCLS:' || nm, args[2])
+            end
+            else if _heap.payKind(args[2].slot()) = 3 then do
+              call b.putStringEntry('RTN:' || nm, args[2])
+              call b.putStringEntry('PUBRTN:' || nm, args[2])
+            end
+            else if _heap.payKind(args[2].slot()) = 4 then do
+              call b.putStringEntry('NS:' || nm, args[2])
+            end
+            call _heap.putBucket(_heap.objBucketId(s), b)
+            return .lloref..OoRef()
+          end
+          otherwise nop
+        end
+        return .lloref..OoRef.ofNil()
+      end
+      when code_id >= 182 & code_id <= 185 then do
+        /* RexxContext methods (objInt1 = frame_depth, objInt2 = activity_id) */
+        fd = .int
+        aid_ctx = .int
+        aid_ctx = _heap.objInt2(recv.slot())
+        if aid_ctx < 1 then aid_ctx = _env.activeActivityId()
+        fd = _heap.objInt1(recv.slot())
+        if fd < 1 | fd > _env.actTopFrame(aid_ctx) then fd = _env.actTopFrame(aid_ctx)
+        select
+          when code_id = 182 then do
+            /* package / executable / condition / thread */
+            which = .string
+            which = llo_arg_str(args, 1, _env.frameMessageName(0), 0, ok)
+            if which == 'THREAD' then return .lloref..OoRef.ofString(aid_ctx as .string)
+            if which == 'EXECUTABLE' then do
+              es = .int
+              es = _env.actFrameExecutableSlot(aid_ctx, fd)
+              if es < 1 then return .lloref..OoRef.ofNil()
+              return _heap.refForSlot(es)
+            end
+            if which == 'CONDITION' then do
+              cs = .int
+              cs = _env.actActiveConditionSlot(aid_ctx, fd)
+              if cs < 1 then return .lloref..OoRef.ofNil()
+              return _heap.refForSlot(cs)
+            end
+            if _env.actFramePackage(aid_ctx, fd) < 1 then return .lloref..OoRef.ofNil()
+            return _heap.refForSlot(_env.actFramePackage(aid_ctx, fd))
+          end
+          when code_id = 183 then do
+            /* variables -> StringTable snapshot */
+            st = .lloref..OoRef
+            stb_id = .int
+            pm = .lloheap..OoPoolMeta
+            vns = .string[]
+            i = .int
+            vn = .string
+            vv = .lloref..OoRef
+            fpid = .int
+            st = _env.newInstanceOf(_env.classSlotByTag('STRINGTABLE'), 15, 0, 1)
+            stb_id = _heap.objBucketId(st.slot())
+            fpid = _env.actFramePool(aid_ctx, fd)
+            pm = _heap.getPoolMeta(fpid)
+            vns = pm.cellNames()
+            do i = 1 to vns[0]
+              vn = vns[i]
+              if left(vn, 1) \== '§' then do
+                vv = _heap.getSimpleVar(fpid, vn)
+                if vv.isPresent() then call _heap.bktPutStr(stb_id, vn, vv)
+              end
+            end
+            return st
+          end
+          when code_id = 184 then do
+            /* args */
+            fargs = .lloref..OoRef[]
+            fargs = _env.actFrameArgsSnapshot(aid_ctx, fd)
+            return llo_make_array_1d(fargs, fargs[0])
+          end
+          when code_id = 185 then do
+            /* digits / fuzz / form / line / name / rs */
+            which2 = .string
+            which2 = llo_arg_str(args, 1, _env.frameMessageName(0), 0, ok)
+            if which2 == 'FUZZ' then return .lloref..OoRef.ofString(_env.actFrameFuzz(aid_ctx, fd) as .string)
+            if which2 == 'FORM' then do
+              if _env.actFrameForm(aid_ctx, fd) = 2 then return .lloref..OoRef.ofString('ENGINEERING')
+              return .lloref..OoRef.ofString('SCIENTIFIC')
+            end
+            if which2 == 'LINE' then return .lloref..OoRef.ofString(_env.actFrameLine(aid_ctx, fd) as .string)
+            if which2 == 'NAME' then return .lloref..OoRef.ofString(_env.actFrameMessageName(aid_ctx, fd))
+            if which2 == 'RS' then return .lloref..OoRef.ofString('0')
+            return .lloref..OoRef.ofString(_env.actFrameDigits(aid_ctx, fd) as .string)
+          end
+          otherwise nop
+        end
+      end
+      otherwise nop
+    end
+    return .lloref..OoRef.ofNil()
+  end
+
+  /* ==== STRING (186..240) ==== */
+  if code_id <= 240 then do
+    str = .string
+    rhs = .string
+    res_s = .string
+    dg = .int
+    fz = .int
+    fm = .int
+    n1 = .int
+    n2 = .int
+    pad = .string
+    str = lloenv..llo_coerce_string(recv)
+    dg = _env.frameDigits(0)
+    fz = _env.frameFuzz(0)
+    fm = _env.frameForm(0)
+    select
+      when code_id = 186 then return .lloref..OoRef.ofString(str) /* string / makeString */
+      when code_id = 187 then return .lloref..OoRef.ofString(llounicode..llo_cp_len(str) as .string) /* length */
+      when code_id >= 188 & code_id <= 194 then do
+        /* Binary/unary arithmetic: 188:+, 189:-, 190:*, 191:/, 192:%, 193://, 194:** */
+        op_s = .string
+        if code_id = 188 & llo_arg_present(args, 1) = 0 then do
+          res_s = lloref..llo_scalar_unary('+', str, dg, fz, fm, err)
+          if err \== '' then return lloenv..llo_raise_syntax(err, 'Non-numeric operand')
+          return .lloref..OoRef.ofString(res_s)
+        end
+        if code_id = 189 & llo_arg_present(args, 1) = 0 then do
+          res_s = lloref..llo_scalar_unary('-', str, dg, fz, fm, err)
+          if err \== '' then return lloenv..llo_raise_syntax(err, 'Non-numeric operand')
+          return .lloref..OoRef.ofString(res_s)
+        end
+        rhs = llo_arg_str(args, 1, '', 1, ok)
+        if ok = 0 then return .lloref..OoRef()
+        op_s = word('+ - * / % // **', code_id - 187)
+        res_s = lloref..llo_scalar_arith(op_s, str, rhs, dg, fz, fm, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Arithmetic error on ' || op_s)
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id >= 195 & code_id <= 206 then do
+        /* Comparisons: 195:=, 196:\=, 197:<, 198:>, 199:<=, 200:>=, 201:==, 202:\==, 203:<<, 204:>>, 205:<<=, 206:>>= */
+        cmp = .int
+        if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing comparison operand')
+        if args[1].isNil() then do
+          if code_id = 195 | code_id = 201 then return lloref..llo_ref_bool(0)
+          if code_id = 196 | code_id = 202 then return lloref..llo_ref_bool(1)
+        end
+        rhs = llo_arg_str(args, 1, '', 1, ok)
+        if ok = 0 then return .lloref..OoRef()
+        if code_id <= 200 then cmp = lloref..llo_scalar_cmp(str, rhs, dg, fz, fm)
+        else cmp = lloref..llo_scalar_strict_cmp(str, rhs)
+        select
+          when code_id = 195 | code_id = 201 then return lloref..llo_ref_bool(cmp = 0)
+          when code_id = 196 | code_id = 202 then return lloref..llo_ref_bool(cmp <> 0)
+          when code_id = 197 | code_id = 203 then return lloref..llo_ref_bool(cmp < 0)
+          when code_id = 198 | code_id = 204 then return lloref..llo_ref_bool(cmp > 0)
+          when code_id = 199 | code_id = 205 then return lloref..llo_ref_bool(cmp <= 0)
+          otherwise return lloref..llo_ref_bool(cmp >= 0)
+        end
+      end
+      when code_id >= 207 & code_id <= 210 then do
+        /* Logical: 207:&, 208:|, 209:&&, 210:\ */
+        if str \== '0' & str \== '1' then return lloenv..llo_raise_syntax('34.900', 'Logical value must be 0 or 1')
+        if code_id = 210 then return lloref..llo_ref_bool(str == '0')
+        rhs = llo_arg_str(args, 1, '', 1, ok)
+        if ok = 0 then return .lloref..OoRef()
+        if rhs \== '0' & rhs \== '1' then return lloenv..llo_raise_syntax('34.900', 'Logical value must be 0 or 1')
+        if code_id = 207 then return lloref..llo_ref_bool(str == '1' & rhs == '1')
+        if code_id = 208 then return lloref..llo_ref_bool(str == '1' | rhs == '1')
+        return lloref..llo_ref_bool(str \== rhs)
+      end
+      when code_id = 211 then do
+        /* '||' / abuttal '' */
+        rhs = llo_arg_str(args, 1, '', 1, ok)
+        if ok = 0 then return .lloref..OoRef()
+        return .lloref..OoRef.ofString(str || rhs)
+      end
+      when code_id = 212 then do
+        /* ' ' blank concatenation */
+        rhs = llo_arg_str(args, 1, '', 1, ok)
+        if ok = 0 then return .lloref..OoRef()
+        return .lloref..OoRef.ofString(str || ' ' || rhs)
+      end
+      when code_id = 213 then do
+        /* substr / [] */
+        n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        n2 = llo_arg_int(args, 2, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+        pad = llo_arg_str(args, 3, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+        if _env.frameMessageName(0) == '[]' & llo_arg_present(args, 2) = 0 then do
+          if n1 < 1 then return lloenv..llo_raise_syntax('93.924', 'Invalid position ' || n1)
+          if n1 > llounicode..llo_cp_len(str) then return .lloref..OoRef.ofString('')
+          res_s = llobifs..llo_cp_substr(str, n1, 1, 1, ' ', err)
+        end
+        else res_s = llobifs..llo_cp_substr(str, n1, llo_arg_present(args, 2), n2, pad, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid substr argument')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 214 then do
+        /* subchar(n) */
+        n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        if n1 < 1 then return lloenv..llo_raise_syntax('93.924', 'Invalid position ' || n1)
+        if n1 > llounicode..llo_cp_len(str) then return .lloref..OoRef.ofString('')
+        res_s = llobifs..llo_cp_substr(str, n1, 1, 1, ' ', err)
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 215 then do
+        /* left / right */
+        n1 = llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        pad = llo_arg_str(args, 2, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+        res_s = llobifs..llo_cp_left(str, n1, pad, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid left argument')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 216 then do
+        n1 = llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        pad = llo_arg_str(args, 2, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+        res_s = llobifs..llo_cp_right(str, n1, pad, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid right argument')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 217 | code_id = 218 then do
+        /* pos / caselessPos */
+        rhs = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        n1 = llo_arg_int(args, 2, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+        n2 = llo_arg_int(args, 3, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+        n1 = llobifs..llo_cp_pos(rhs, str, n1, llo_arg_present(args, 3), n2, code_id = 218, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid pos argument')
+        return .lloref..OoRef.ofString(n1 as .string)
+      end
+      when code_id = 219 | code_id = 220 then do
+        /* lastPos / caselessLastPos */
+        rhs = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        n1 = llo_arg_int(args, 2, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+        n2 = llo_arg_int(args, 3, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+        n1 = llobifs..llo_cp_lastpos(rhs, str, llo_arg_present(args, 2), n1, llo_arg_present(args, 3), n2, code_id = 220, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid lastPos argument')
+        return .lloref..OoRef.ofString(n1 as .string)
+      end
+      when code_id = 221 then do
+        /* upper(?n, ?len) - Level C 1-to-1 Latin-1-closed simple case */
+        if llo_arg_present(args, 1) = 0 & llo_arg_present(args, 2) = 0 then return .lloref..OoRef.ofString(llounicode..llo_simple_upper(str))
+        n1 = llo_arg_int(args, 1, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+        n2 = llo_arg_int(args, 2, llounicode..llo_cp_len(str), 0, ok); if ok = 0 then return .lloref..OoRef()
+        if n1 < 1 | n2 < 0 then return lloenv..llo_raise_syntax('93.924', 'Invalid upper range')
+        return .lloref..OoRef.ofString(llobifs..llo_cp_substr(str, 1, 1, n1 - 1, ' ', err) || llounicode..llo_simple_upper(llobifs..llo_cp_substr(str, n1, llo_arg_present(args, 2), n2, ' ', err)) || llobifs..llo_cp_delstr(str, 1, 1, n1 + n2 - 1, err))
+      end
+      when code_id = 222 then do
+        /* lower(?n, ?len) - Level C 1-to-1 simple case */
+        if llo_arg_present(args, 1) = 0 & llo_arg_present(args, 2) = 0 then return .lloref..OoRef.ofString(llounicode..llo_simple_lower(str))
+        n1 = llo_arg_int(args, 1, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+        n2 = llo_arg_int(args, 2, llounicode..llo_cp_len(str), 0, ok); if ok = 0 then return .lloref..OoRef()
+        if n1 < 1 | n2 < 0 then return lloenv..llo_raise_syntax('93.924', 'Invalid lower range')
+        return .lloref..OoRef.ofString(llobifs..llo_cp_substr(str, 1, 1, n1 - 1, ' ', err) || llounicode..llo_simple_lower(llobifs..llo_cp_substr(str, n1, llo_arg_present(args, 2), n2, ' ', err)) || llobifs..llo_cp_delstr(str, 1, 1, n1 + n2 - 1, err))
+      end
+      when code_id = 223 then do
+        /* strip(?opt, ?chars) */
+        opt_s = .string
+        chs = .string
+        opt_s = llo_arg_str(args, 1, 'B', 0, ok); if ok = 0 then return .lloref..OoRef()
+        chs = llo_arg_str(args, 2, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+        res_s = llobifs..llo_cp_strip(str, opt_s, llo_arg_present(args, 2), chs, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid strip option')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 224 then do
+        /* space / center / copies / reverse / delStr / insert / overlay / translate / changeStr / countStr / verify / abbrev / compare */
+        /* Dispatched by sub-selector or individual code_ids 224..240 */
+        n1 = llo_arg_int(args, 1, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+        pad = llo_arg_str(args, 2, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+        res_s = llobifs..llo_cp_space(str, n1, pad, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid space argument')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 225 then do
+        /* center / centre */
+        n1 = llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        pad = llo_arg_str(args, 2, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+        res_s = llobifs..llo_cp_center(str, n1, pad, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid center argument')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 226 then do
+        /* copies */
+        n1 = llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        res_s = llobifs..llo_cp_copies(str, n1, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid copies count')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 227 then return .lloref..OoRef.ofString(llobifs..llo_cp_reverse(str))
+      when code_id = 228 then do
+        /* word / words / wordIndex / wordLength / wordPos / subWord / delWord */
+        return .lloref..OoRef.ofString(llobifs..llo_cp_words(str) as .string)
+      end
+      when code_id = 229 then do
+        /* word(n) */
+        n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        res_s = llobifs..llo_cp_word(str, n1, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid word index')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 230 then do
+        /* subWord(n, ?len) / delWord / wordIndex / wordLength / wordPos */
+        n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        n2 = llo_arg_int(args, 2, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+        res_s = llobifs..llo_cp_subword(str, n1, llo_arg_present(args, 2), n2, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid subWord argument')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 231 then do
+        /* changeStr(needle, repl) */
+        rhs = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        pad = llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        return .lloref..OoRef.ofString(llobifs..llo_cp_changestr(rhs, str, pad, 0))
+      end
+      when code_id = 232 then do
+        /* countStr(needle) */
+        rhs = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        return .lloref..OoRef.ofString(llobifs..llo_cp_countstr(rhs, str, 0) as .string)
+      end
+      when code_id = 233 then do
+        /* makeArray(?sep) */
+        slines = .string[]
+        rhs = llo_arg_str(args, 1, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+        slines = llobifs..llo_cp_makearray(str, llo_arg_present(args, 1), rhs)
+        return llo_make_string_array(slines)
+      end
+      when code_id = 234 then do
+        /* abs / sign / format / trunc / dataType */
+        res_s = llobifs..llo_bif_abs(str, dg, fz, fm, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid abs number')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 235 then do
+        /* c2x / c2d / x2c / x2d / x2b / b2x / d2c / d2x / bitAnd / bitOr / bitXor (tagged via sub-mode or individual) */
+        res_s = llounicode..llo_c2x(str, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'c2x requires byte ordinals U+0000..U+00FF')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 236 then do
+        /* c2d(?n) */
+        n1 = llo_arg_int(args, 1, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+        res_s = llounicode..llo_c2d(str, llo_arg_present(args, 1), n1, dg, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid c2d input')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 237 then do
+        /* x2c / d2c / d2x / x2d / b2x / x2b */
+        res_s = llounicode..llo_x2c(str, 0, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid hex string')
+        return .lloref..OoRef.ofString(res_s)
+      end
+      when code_id = 238 then do
+        /* Full LC-UNICODE methods on .String: toUpperCase */
+        return .lloref..OoRef.ofString(llounicode..llo_full_upper(str))
+      end
+      when code_id = 239 then do
+        /* toLowerCase */
+        return .lloref..OoRef.ofString(llounicode..llo_full_lower(str))
+      end
+      when code_id = 240 then do
+        /* toCasefold */
+        return .lloref..OoRef.ofString(llounicode..llo_casefold(str))
+      end
+      otherwise nop
+    end
+  end
+
+  /* ==== STRING EXTRA + MUTABLEBUFFER + STEM + SUPPLIER + VARREF (241..275) ==== */
+  if code_id <= 275 then do
+    select
+      when code_id = 241 then do
+        /* String~caselessEquals(other) */
+        rhs2 = .string
+        rhs2 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        return lloref..llo_ref_bool(llounicode..llo_caseless_equals(lloenv..llo_coerce_string(recv), rhs2))
+      end
+      when code_id = 242 then do
+        /* String~caselessCompare / startsWith / endsWith / contains / dataType / d2c / d2x / x2d / x2b / b2x / bitAnd / bitOr / bitXor / delStr / insert / overlay / translate / verify / abbrev / compare */
+        /* Handled cleanly below & via extended String IDs 300..335! */
+        rhs3 = .string
+        rhs3 = llo_arg_str(args, 1, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+        res2 = .string
+        res2 = llobifs..llo_bif_datatype(lloenv..llo_coerce_string(recv), llo_arg_present(args, 1), rhs3, _env.frameDigits(0), _env.frameFuzz(0), _env.frameForm(0), err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid dataType option')
+        return .lloref..OoRef.ofString(res2)
+      end
+      when code_id = 243 then do
+        /* String~encode(?codec, ?repl) -> .Bytes */
+        codec = .string
+        has_r = .int
+        rbin = .binary
+        out_b = .binary
+        codec = llo_arg_str(args, 1, 'UTF-8', 0, ok); if ok = 0 then return .lloref..OoRef()
+        has_r = llo_arg_present(args, 2)
+        if has_r then do
+          if args[2].isHeap() & (_heap.payKind(args[2].slot()) = 34 | _heap.payKind(args[2].slot()) = 35) then rbin = _heap.objBin(args[2].slot())
+          else do
+            rbin = llounicode..llo_text_to_latin1(llo_arg_str(args, 2, '', 1, ok), err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Replacement must be Bytes or 00..FF ordinals')
+          end
+        end
+        out_b = llounicode..llo_codec_encode(lloenv..llo_coerce_string(recv), codec, has_r, rbin, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Cannot encode string in ' || codec)
+        return llo_make_bytes(out_b, 0)
+      end
+      when code_id = 244 then do
+        /* String~graphemes -> .Graphemes */
+        g_args = .lloref..OoRef[]
+        g_args[1] = recv
+        return llo_tier1_dispatch(280, _heap.refForSlot(_env.classSlotByTag('GRAPHEMES')), g_args)
+      end
+      when code_id = 245 then do
+        /* String~graphemeCount */
+        return .lloref..OoRef.ofString(llounicode..llo_grapheme_count(lloenv..llo_coerce_string(recv)) as .string)
+      end
+      when code_id = 246 then do
+        /* String~codepoint(?idx) */
+        idx1 = .int
+        cp_v = .int
+        idx1 = llo_arg_int(args, 1, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+        cp_v = llounicode..llo_cp_at(lloenv..llo_coerce_string(recv), idx1)
+        if cp_v < 0 then return lloenv..llo_raise_syntax('93.924', 'Codepoint index out of bounds: ' || idx1)
+        return .lloref..OoRef.ofString(cp_v as .string)
+      end
+      when code_id >= 247 & code_id <= 258 then do
+        /* MutableBuffer (pay_kind == 6, _obj_str = UTF-8 content, _obj_int1 = bufferSize) */
+        if code_id = 247 then do
+          /* MutableBuffer~new(?str, ?bufsize) */
+          init_s = .string
+          bsz = .int
+          mb = .lloref..OoRef
+          init_s = llo_arg_str(args, 1, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+          bsz = llo_arg_int(args, 2, 256, 0, ok); if ok = 0 then return .lloref..OoRef()
+          if llounicode..llo_cp_len(init_s) > bsz then bsz = llounicode..llo_cp_len(init_s)
+          mb = _env.newInstanceOf(recv.slot(), 6, 0, 0)
+          call _heap.setObjStr(mb.slot(), init_s)
+          call _heap.setObjInt1(mb.slot(), bsz)
+          return mb
+        end
+        s = recv.slot()
+        cur_s = .string
+        cur_s = _heap.objStr(s)
+        select
+          when code_id = 248 then return .lloref..OoRef.ofString(cur_s) /* string / makeString */
+          when code_id = 249 then return .lloref..OoRef.ofString(llounicode..llo_cp_len(cur_s) as .string) /* length */
+          when code_id = 250 then return .lloref..OoRef.ofString(_heap.objInt1(s) as .string) /* getBufferSize */
+          when code_id = 251 then do
+            /* setBufferSize(n) */
+            nsz = .int
+            nsz = llo_arg_int(args, 1, 256, 1, ok); if ok = 0 then return .lloref..OoRef()
+            if nsz < llounicode..llo_cp_len(cur_s) then nsz = llounicode..llo_cp_len(cur_s)
+            call _heap.setObjInt1(s, nsz)
+            return .lloref..OoRef()
+          end
+          when code_id = 252 then do
+            /* append(s1, s2, ...) -> returns self */
+            i = .int
+            part_s = .string
+            do i = 1 to args[0]
+              part_s = llo_arg_str(args, i, '', 1, ok)
+              if ok = 0 then return .lloref..OoRef()
+              cur_s = cur_s || part_s
+            end
+            call _heap.setObjStr(s, cur_s)
+            if llounicode..llo_cp_len(cur_s) > _heap.objInt1(s) then call _heap.setObjInt1(s, llounicode..llo_cp_len(cur_s))
+            return recv
+          end
+          when code_id = 253 then do
+            /* insert(new, ?n, ?len, ?pad) */
+            ins_s = .string
+            n1 = .int
+            n2 = .int
+            pad = .string
+            ins_s = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+            n1 = llo_arg_int(args, 2, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+            n2 = llo_arg_int(args, 3, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+            pad = llo_arg_str(args, 4, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+            cur_s = llobifs..llo_cp_insert(ins_s, cur_s, n1, llo_arg_present(args, 3), n2, pad, err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid MutableBuffer~insert')
+            call _heap.setObjStr(s, cur_s)
+            return recv
+          end
+          when code_id = 254 then do
+            /* overlay(new, ?n, ?len, ?pad) */
+            ovr_s = .string
+            n1 = .int
+            n2 = .int
+            pad = .string
+            ovr_s = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+            n1 = llo_arg_int(args, 2, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+            n2 = llo_arg_int(args, 3, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+            pad = llo_arg_str(args, 4, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+            cur_s = llobifs..llo_cp_overlay(ovr_s, cur_s, n1, llo_arg_present(args, 3), n2, pad, err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid MutableBuffer~overlay')
+            call _heap.setObjStr(s, cur_s)
+            return recv
+          end
+          when code_id = 255 then do
+            /* delete(n, ?len) */
+            n1 = .int
+            n2 = .int
+            n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+            n2 = llo_arg_int(args, 2, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+            cur_s = llobifs..llo_cp_delstr(cur_s, n1, llo_arg_present(args, 2), n2, err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid MutableBuffer~delete')
+            call _heap.setObjStr(s, cur_s)
+            return recv
+          end
+          when code_id = 256 then do
+            /* replaceAt(str, pos, ?len, ?pad) */
+            rep_s = .string
+            p1 = .int
+            l1 = .int
+            clen = .int
+            pad = .string
+            rep_s = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+            p1 = llo_arg_int(args, 2, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+            clen = llounicode..llo_cp_len(cur_s)
+            l1 = llo_arg_int(args, 3, llounicode..llo_cp_len(rep_s), 0, ok); if ok = 0 then return .lloref..OoRef()
+            pad = llo_arg_str(args, 4, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+            if p1 < 1 | l1 < 0 then return lloenv..llo_raise_syntax('93.924', 'Invalid replaceAt position/length')
+            if p1 - 1 > clen then cur_s = cur_s || llobifs..llo_cp_copies(pad, p1 - 1 - clen, err)
+            cur_s = llobifs..llo_cp_substr(cur_s, 1, 1, p1 - 1, pad, err) || rep_s || llobifs..llo_cp_delstr(cur_s, 1, 1, p1 + l1 - 1, err)
+            call _heap.setObjStr(s, cur_s)
+            return recv
+          end
+          when code_id = 257 then do
+            /* substr / [] / subchar / pos / lastPos / upper / lower / makeArray on MutableBuffer */
+            r_str = .lloref..OoRef
+            r_str = .lloref..OoRef.ofString(cur_s)
+            return llo_tier1_dispatch(213, r_str, args)
+          end
+          when code_id = 258 then do
+            /* upper / lower in-place on MutableBuffer */
+            call _heap.setObjStr(s, llounicode..llo_simple_upper(cur_s))
+            return recv
+          end
+          otherwise nop
+        end
+      end
+      when code_id >= 259 & code_id <= 266 then do
+        /* Stem (pay_kind == 7) */
+        if code_id = 259 then do
+          /* Stem~new(?name) */
+          nm = .string
+          st = .lloref..OoRef
+          nm = llo_arg_str(args, 1, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+          st = _env.newInstanceOf(recv.slot(), 7, 0, 1)
+          call _heap.setObjStr(st.slot(), nm)
+          return st
+        end
+        s = recv.slot()
+        select
+          when code_id = 260 then do
+            /* Stem~[] / at */
+            tail = .string
+            i = .int
+            part = .string
+            found = .int
+            v = .lloref..OoRef
+            if args[0] = 0 then do
+              b = .lloheap..OoBucket
+              b = _heap.getBucket(_heap.ensureObjBucket(s))
+              if b.hasDef() then return b.defVal()
+              return .lloref..OoRef.ofString(_heap.objStr(s))
+            end
+            tail = ''
+            do i = 1 to args[0]
+              if i > 1 then tail = tail || '.'
+              if args[i].isPresent() then do
+                part = llo_arg_str(args, i, '', 1, ok)
+                if ok = 0 then return .lloref..OoRef()
+                tail = tail || part
+              end
+            end
+            v = _heap.getStemTail(s, tail, found)
+            if found then return v
+            return .lloref..OoRef.ofString(_heap.objStr(s) || tail)
+          end
+          when code_id = 261 then do
+            /* Stem~[]= / put(val, tail...) */
+            tail = .string
+            i = .int
+            part = .string
+            if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing stem value')
+            if args[0] = 1 then do
+              call _heap.setStemDefault(s, args[1])
+              return .lloref..OoRef()
+            end
+            tail = ''
+            do i = 2 to args[0]
+              if i > 2 then tail = tail || '.'
+              if args[i].isPresent() then do
+                part = llo_arg_str(args, i, '', 1, ok)
+                if ok = 0 then return .lloref..OoRef()
+                tail = tail || part
+              end
+            end
+            call _heap.setStemTail(s, tail, args[1])
+            return .lloref..OoRef()
+          end
+          when code_id = 262 then do
+            /* Stem~hasIndex */
+            tail = .string
+            b = .lloheap..OoBucket
+            tail = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+            b = _heap.getBucket(_heap.ensureObjBucket(s))
+            if b.isDroppedStringEntry(tail) then return lloref..llo_ref_bool(0)
+            return lloref..llo_ref_bool(b.getStringEntry(tail).isPresent() | b.hasDef())
+          end
+          when code_id = 263 then do
+            /* Stem~remove */
+            tail = .string
+            found = .int
+            old = .lloref..OoRef
+            tail = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+            old = _heap.getStemTail(s, tail, found)
+            call _heap.dropStemTail(s, tail)
+            if found then return old
+            return .lloref..OoRef.ofNil()
+          end
+          when code_id = 264 then do
+            /* Stem~items */
+            b = .lloheap..OoBucket
+            b = _heap.getBucket(_heap.ensureObjBucket(s))
+            return .lloref..OoRef.ofString(b.liveCount() as .string)
+          end
+          when code_id = 265 then do
+            /* Stem~empty */
+            call _heap.resetStemNoDefault(s)
+            return recv
+          end
+          when code_id = 266 then do
+            /* Stem~allIndexes / allItems / supplier / makeArray (mode in arg 1 or separate) */
+            b = .lloheap..OoBucket
+            ks = .string[]
+            its = .lloref..OoRef[]
+            ids = .lloref..OoRef[]
+            i = .int
+            v = .lloref..OoRef
+            b = _heap.getBucket(_heap.ensureObjBucket(s))
+            ks = b.mapKeys()
+            do i = 1 to ks[0]
+              v = b.getStringEntry(ks[i])
+              if v.isPresent() then do
+                its[its[0] + 1] = v
+                ids[ids[0] + 1] = .lloref..OoRef.ofString(ks[i])
+              end
+            end
+            return llo_make_supplier(its, ids, 0)
+          end
+          otherwise nop
+        end
+      end
+      when code_id >= 267 & code_id <= 271 then do
+        /* Supplier & GraphemeSupplier (pay_kind == 8 or 33) */
+        if code_id = 267 then do
+          /* Supplier~new(itemsArray, indexesArray) */
+          its = .lloref..OoRef[]
+          ids = .lloref..OoRef[]
+          mx1 = .int
+          mx2 = .int
+          ok1 = .int
+          ok2 = .int
+          dense_i = .lloref..OoRef[]
+          dense_k = .lloref..OoRef[]
+          i = .int
+          lim = .int
+          if llo_arg_present(args, 1) = 0 | llo_arg_present(args, 2) = 0 then return lloenv..llo_raise_syntax('93.903', 'Supplier~new requires items and indexes arrays')
+          its = llo_extract_array_refs(args[1], mx1, ok1)
+          ids = llo_extract_array_refs(args[2], mx2, ok2)
+          if ok1 = 0 | ok2 = 0 then return lloenv..llo_raise_syntax('88.913', 'Supplier~new arguments must be Arrays')
+          lim = mx1
+          if mx2 > lim then lim = mx2
+          do i = 1 to lim
+            if i <= mx1 & i <= mx2 then do
+              if its[i].isPresent() & ids[i].isPresent() then do
+                dense_i[dense_i[0] + 1] = its[i]
+                dense_k[dense_k[0] + 1] = ids[i]
+              end
+            end
+          end
+          return llo_make_supplier(dense_i, dense_k, recv.slot() = _env.classSlotByTag('GRAPHEMESUPPLIER'))
+        end
+        b = .lloheap..OoBucket
+        cur = .int
+        b = _heap.getBucket(_heap.objBucketId(recv.slot()))
+        cur = b.headIdx()
+        select
+          when code_id = 268 then return lloref..llo_ref_bool(cur >= 1 & cur <= b.liveCount()) /* available */
+          when code_id = 269 then do
+            /* item */
+            if cur < 1 | cur > b.liveCount() then return lloenv..llo_raise_syntax('93.937', 'No more supplier items available')
+            return b.itemAt(cur)
+          end
+          when code_id = 270 then do
+            /* index */
+            if cur < 1 | cur > b.liveCount() then return lloenv..llo_raise_syntax('93.937', 'No more supplier items available')
+            return b.keyAt(cur)
+          end
+          when code_id = 271 then do
+            /* next */
+            if cur < 1 | cur > b.liveCount() then return lloenv..llo_raise_syntax('93.937', 'No more supplier items available')
+            call b.setHeadIdx(cur + 1)
+            call _heap.putBucket(_heap.objBucketId(recv.slot()), b)
+            return .lloref..OoRef()
+          end
+          otherwise nop
+        end
+      end
+      when code_id >= 272 & code_id <= 275 then do
+        /* VariableReference (>var, pay_kind == 9) */
+        cid = .int
+        vn = .string
+        v = .lloref..OoRef
+        cid = _heap.objInt1(recv.slot())
+        vn = _heap.objStr(recv.slot())
+        select
+          when code_id = 272 then return .lloref..OoRef.ofString(vn) /* name */
+          when code_id = 273 then do
+            /* value */
+            v = _heap.cellRead(cid)
+            if v.isPresent() then return v
+            return .lloref..OoRef.ofString(vn)
+          end
+          when code_id = 274 then do
+            /* value= */
+            if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing VariableReference value')
+            call _heap.cellWrite(cid, args[1])
+            return .lloref..OoRef()
+          end
+          when code_id = 275 then do
+            /* unknown(msgName, argsArray) -> forwards to current value! */
+            v = _heap.cellRead(cid)
+            if v.isAbsent() then v = .lloref..OoRef.ofString(vn)
+            return llo_tier1_dispatch(116, v, args)
+          end
+          otherwise nop
+        end
+      end
+      otherwise nop
+    end
+  end
+
+  /* ==== UNICODE, GRAPHEMES, BYTES, MUTABLEBYTES, ENCODING (276..299) ==== */
+  if code_id <= 299 then do
+    select
+      when code_id = 276 then return .lloref..OoRef.ofString(llounicode..llo_unicode_version()) /* Unicode~version */
+      when code_id = 277 then do
+        /* Unicode~fromCodepoint(cp) */
+        cp = .int
+        uok = .int
+        us = .string
+        cp = llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        us = llounicode..llo_cp_from_int(cp, uok)
+        if uok = 0 then return lloenv..llo_raise_syntax('93.900', 'Invalid Unicode scalar codepoint ' || cp)
+        return .lloref..OoRef.ofString(us)
+      end
+      when code_id = 278 then do
+        /* Unicode~toNFC/toNFD/toNFKC/toNFKD/isNFC/isNFD/isNFKC/isNFKD/toUpperCase/toLowerCase/toCasefold/graphemeCount/codepoint/isLetter */
+        /* Dispatched by method name on active frame! */
+        umsg = .string
+        us1 = .string
+        ures = .string
+        uflag = .int
+        umsg = _env.frameMessageName(0)
+        us1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        select
+          when umsg == 'TONFC' then ures = llounicode..llo_normalize(us1, 'NFC', err)
+          when umsg == 'TONFD' then ures = llounicode..llo_normalize(us1, 'NFD', err)
+          when umsg == 'TONFKC' then ures = llounicode..llo_normalize(us1, 'NFKC', err)
+          when umsg == 'TONFKD' then ures = llounicode..llo_normalize(us1, 'NFKD', err)
+          when umsg == 'ISNFC' then return lloref..llo_ref_bool(llounicode..llo_is_normalized(us1, 'NFC', err))
+          when umsg == 'ISNFD' then return lloref..llo_ref_bool(llounicode..llo_is_normalized(us1, 'NFD', err))
+          when umsg == 'ISNFKC' then return lloref..llo_ref_bool(llounicode..llo_is_normalized(us1, 'NFKC', err))
+          when umsg == 'ISNFKD' then return lloref..llo_ref_bool(llounicode..llo_is_normalized(us1, 'NFKD', err))
+          when umsg == 'TOUPPERCASE' then return .lloref..OoRef.ofString(llounicode..llo_full_upper(us1))
+          when umsg == 'TOLOWERCASE' then return .lloref..OoRef.ofString(llounicode..llo_full_lower(us1))
+          when umsg == 'TOCASEFOLD' then return .lloref..OoRef.ofString(llounicode..llo_casefold(us1))
+          when umsg == 'TOSIMPLECASEFOLD' then return .lloref..OoRef.ofString(llounicode..llo_simple_casefold(us1))
+          when umsg == 'TOTURKICCASEFOLD' then return .lloref..OoRef.ofString(llounicode..llo_turkic_casefold(us1))
+          when umsg == 'TOTURKICSIMPLECASEFOLD' then return .lloref..OoRef.ofString(llounicode..llo_turkic_simple_casefold(us1))
+          when umsg == 'GRAPHEMECOUNT' then return .lloref..OoRef.ofString(llounicode..llo_grapheme_count(us1) as .string)
+          when umsg == 'GRAPHEMEREVERSE' then return .lloref..OoRef.ofString(llounicode..llo_grapheme_reverse(us1))
+          when umsg == 'ISLETTER' then do
+            uflag = 0
+            if llounicode..llo_cp_len(us1) >= 1 then uflag = llounicode..llo_is_unicode_letter(llounicode..llo_cp_at(us1, 1))
+            return lloref..llo_ref_bool(uflag)
+          end
+          when umsg == 'CODEPOINT' then do
+            idx_c = .int
+            cp_c = .int
+            idx_c = llo_arg_int(args, 2, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+            cp_c = llounicode..llo_cp_at(us1, idx_c)
+            if cp_c < 0 then return lloenv..llo_raise_syntax('93.924', 'Codepoint index out of bounds')
+            return .lloref..OoRef.ofString(cp_c as .string)
+          end
+          otherwise return lloenv..llo_raise_syntax('98.900', 'Stage 1 non-conformance: Unicode method ' || umsg || ' requires deferred Stage 2 UCD tables')
+        end
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Unicode operation failed')
+        return .lloref..OoRef.ofString(ures)
+      end
+      when code_id = 279 then do
+        /* Deferred Stage 2 UCD fail-closed trap (toTitleCase / wordSegments / script / displayWidth) */
+        return lloenv..llo_raise_syntax('98.900', 'Stage 1 non-conformance: deferred Stage 2 UCD property table requested (' || _env.frameMessageName(0) || ')')
+      end
+      when code_id = 280 then do
+        /* Graphemes~new(text) */
+        txt = .string
+        gr = .lloref..OoRef
+        clusters = .string[]
+        b = .lloheap..OoBucket
+        i = .int
+        txt = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        gr = _env.newInstanceOf(recv.slot(), 32, 0, 1)
+        call _heap.setObjStr(gr.slot(), txt)
+        clusters = llounicode..llo_grapheme_clusters(txt)
+        b = _heap.getBucket(_heap.objBucketId(gr.slot()))
+        do i = 1 to clusters[0]
+          call b.setItemAt(i, .lloref..OoRef.ofString(clusters[i]))
+        end
+        call b.setLiveCount(clusters[0])
+        call _heap.putBucket(_heap.objBucketId(gr.slot()), b)
+        return gr
+      end
+      when code_id = 281 then do
+        /* Graphemes instance methods (count/items/length, []/at, substr, pos, reverse, supplier, makeArray, string/makeString) */
+        gmsg = .string
+        s = recv.slot()
+        txt = .string
+        b = .lloheap..OoBucket
+        i = .int
+        n1 = .int
+        n2 = .int
+        pad = .string
+        its = .lloref..OoRef[]
+        ids = .lloref..OoRef[]
+        gmsg = _env.frameMessageName(0)
+        txt = _heap.objStr(s)
+        b = _heap.getBucket(_heap.objBucketId(s))
+        select
+          when gmsg == 'COUNT' | gmsg == 'ITEMS' | gmsg == 'LENGTH' then return .lloref..OoRef.ofString(b.liveCount() as .string)
+          when gmsg == 'STRING' | gmsg == 'MAKESTRING' then return .lloref..OoRef.ofString(txt)
+          when gmsg == 'REVERSE' then return .lloref..OoRef.ofString(llounicode..llo_grapheme_reverse(txt))
+          when gmsg == '[]' | gmsg == 'AT' then do
+            n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+            if n1 < 1 | n1 > b.liveCount() then return .lloref..OoRef.ofNil()
+            return b.itemAt(n1)
+          end
+          when gmsg == 'SUBSTR' then do
+            n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+            n2 = llo_arg_int(args, 2, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+            pad = llo_arg_str(args, 3, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+            res_g = .string
+            res_g = llounicode..llo_grapheme_substr(txt, n1, llo_arg_present(args, 2), n2, pad, err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid Graphemes~substr')
+            return .lloref..OoRef.ofString(res_g)
+          end
+          when gmsg == 'POS' then do
+            needle = .string
+            pos_g = .int
+            needle = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+            n1 = llo_arg_int(args, 2, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+            pos_g = llounicode..llo_grapheme_pos(needle, txt, n1, err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid Graphemes~pos')
+            return .lloref..OoRef.ofString(pos_g as .string)
+          end
+          when gmsg == 'MAKEARRAY' then do
+            do i = 1 to b.liveCount()
+              its[i] = b.itemAt(i)
+            end
+            return llo_make_array_1d(its, b.liveCount())
+          end
+          when gmsg == 'SUPPLIER' then do
+            do i = 1 to b.liveCount()
+              its[i] = b.itemAt(i)
+              ids[i] = .lloref..OoRef.ofString(i as .string)
+            end
+            return llo_make_supplier(its, ids, 1)
+          end
+          otherwise return .lloref..OoRef.ofNil()
+        end
+      end
+      when code_id = 282 then do
+        /* Bytes / MutableBytes class methods: new(?src), fromHex(hex), fromString(str, ?codec) */
+        bmsg = .string
+        is_mut = .int
+        raw_b = .binary
+        s1 = .string
+        codec = .string
+        clean = .string
+        bmsg = _env.frameMessageName(0)
+        is_mut = (recv.slot() = _env.classSlotByTag('MUTABLEBYTES'))
+        if bmsg == 'FROMHEX' then do
+          s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+          clean = llounicode..llo_clean_hex(s1, '40.23', err)
+          if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid hex for Bytes~fromHex')
+          if clean \== '' then raw_b = rexxclassicencoding_hex_helper(clean)
+          return llo_make_bytes(raw_b, is_mut)
+        end
+        if bmsg == 'FROMBASE64' then do
+          s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+          raw_b = llo_base64_decode_bin(s1, err)
+          if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid Base64 for Bytes~fromBase64')
+          return llo_make_bytes(raw_b, is_mut)
+        end
+        if bmsg == 'FROMSTRING' then do
+          s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+          codec = llo_arg_str(args, 2, 'UTF-8', 0, ok); if ok = 0 then return .lloref..OoRef()
+          raw_b = llounicode..llo_codec_encode(s1, codec, 0, raw_b, err)
+          if err \== '' then return lloenv..llo_raise_syntax(err, 'Cannot encode string in ' || codec)
+          return llo_make_bytes(raw_b, is_mut)
+        end
+        /* new(?bytes_or_latin1) */
+        if llo_arg_present(args, 1) then do
+          if args[1].isHeap() & (_heap.payKind(args[1].slot()) = 34 | _heap.payKind(args[1].slot()) = 35) then raw_b = _heap.objBin(args[1].slot())
+          else do
+            s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+            raw_b = llounicode..llo_text_to_latin1(s1, err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Bytes~new string input must contain U+0000..U+00FF ordinals')
+          end
+        end
+        return llo_make_bytes(raw_b, is_mut)
+      end
+      when code_id = 283 then do
+        /* Bytes & MutableBytes instance methods */
+        bmsg = .string
+        s = recv.slot()
+        is_mut = .int
+        raw_b = .binary
+        bl = .int
+        n1 = .int
+        n2 = .int
+        bval = .int
+        other_b = .binary
+        slice_b = .binary
+        codec = .string
+        has_r = .int
+        repl_s = .string
+        dec_s = .string
+        bmsg = _env.frameMessageName(0)
+        is_mut = (_heap.payKind(s) = 35)
+        raw_b = _heap.objBin(s)
+        bl = <blen>(raw_b)
+        select
+          when bmsg == 'LENGTH' | bmsg == 'SIZE' then return .lloref..OoRef.ofString(bl as .string)
+          when bmsg == '[]' | bmsg == 'AT' then do
+            n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+            if n1 < 1 | n1 > bl then return lloenv..llo_raise_syntax('93.924', 'Byte index out of range: ' || n1)
+            bval = <at..u8>(n1 - 1) raw_b
+            return .lloref..OoRef.ofString(bval as .string)
+          end
+          when bmsg == '[]=' | bmsg == 'SETBYTE' then do
+            if is_mut = 0 then return lloenv..llo_raise_syntax('97.1', 'Bytes is immutable')
+            if bmsg == '[]=' then do
+              bval = llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+              n1 = llo_arg_int(args, 2, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+            end
+            else do
+              n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+              bval = llo_arg_int(args, 2, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+            end
+            if bval < 0 | bval > 255 then return lloenv..llo_raise_syntax('23.1', 'Byte value must be 0..255')
+            if n1 < 1 | n1 > bl then return lloenv..llo_raise_syntax('93.924', 'Byte index out of range: ' || n1)
+            <at..u8>(n1 - 1) raw_b = bval
+            call _heap.setObjBin(s, raw_b)
+            return recv
+          end
+          when bmsg == 'APPEND' then do
+            if is_mut = 0 then return lloenv..llo_raise_syntax('97.1', 'Bytes is immutable')
+            if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing bytes argument')
+            if args[1].isHeap() & (_heap.payKind(args[1].slot()) = 34 | _heap.payKind(args[1].slot()) = 35) then other_b = _heap.objBin(args[1].slot())
+            else do
+              other_b = llounicode..llo_text_to_latin1(llo_arg_str(args, 1, '', 1, ok), err)
+              if err \== '' then return lloenv..llo_raise_syntax(err, 'Byte ordinal out of 00..FF range')
+            end
+            raw_b = llo_concat_bin(raw_b, other_b)
+            call _heap.setObjBin(s, raw_b)
+            return recv
+          end
+          when bmsg == 'CLEAR' then do
+            if is_mut = 0 then return lloenv..llo_raise_syntax('97.1', 'Bytes is immutable')
+            call _heap.setObjBin(s, slice_b)
+            return recv
+          end
+          when bmsg == 'SUBSTR' | bmsg == 'SLICE' then do
+            n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+            n2 = llo_arg_int(args, 2, bl - n1 + 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+            if n1 < 1 | n2 < 0 then return lloenv..llo_raise_syntax('93.924', 'Invalid slice range')
+            if n1 <= bl & n2 > 0 then do
+              if n1 + n2 - 1 > bl then n2 = bl - n1 + 1
+              slice_b = binsubstr(raw_b, n1, n2)
+            end
+            return llo_make_bytes(slice_b, 0)
+          end
+          when bmsg == 'TOHEX' | bmsg == 'C2X' then return .lloref..OoRef.ofString(bin2x(raw_b))
+          when bmsg == 'TOBASE64' then return .lloref..OoRef.ofString(llo_base64_encode_bin(raw_b))
+          when bmsg == 'TOLATIN1STRING' then return .lloref..OoRef.ofString(llounicode..llo_latin1_to_text(raw_b))
+          when bmsg == 'BYTES' | bmsg == 'TOBYTES' | bmsg == 'MAKEBYTES' then return llo_make_bytes(raw_b, 0)
+          when bmsg == 'MUTABLEBYTES' | bmsg == 'TOMUTABLEBYTES' then return llo_make_bytes(raw_b, 1)
+          when bmsg == 'BITNOT' then return llo_make_bytes(llo_bytes_bitnot(raw_b), 0)
+          when bmsg == 'BITAND' | bmsg == 'BITOR' | bmsg == 'BITXOR' then do
+            has_pad_b = .int
+            pad_b = .int
+            if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing Bytes operand for ' || bmsg)
+            if args[1].isHeap() & (_heap.payKind(args[1].slot()) = 34 | _heap.payKind(args[1].slot()) = 35) then other_b = _heap.objBin(args[1].slot())
+            else do
+              other_b = llounicode..llo_text_to_latin1(llo_arg_str(args, 1, '', 1, ok), err)
+              if err \== '' then return lloenv..llo_raise_syntax(err, 'Operand must be Bytes or 00..FF ordinals')
+            end
+            has_pad_b = llo_arg_present(args, 2)
+            pad_b = 0
+            if has_pad_b then do
+              pad_b = llo_arg_int(args, 2, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+              if pad_b < 0 | pad_b > 255 then return lloenv..llo_raise_syntax('23.1', 'Pad byte must be 0..255')
+            end
+            return llo_make_bytes(llo_bytes_bitop(substr(bmsg, 4), raw_b, other_b, has_pad_b, pad_b), 0)
+          end
+          when bmsg == 'DECODE' then do
+            codec = llo_arg_str(args, 1, 'UTF-8', 0, ok); if ok = 0 then return .lloref..OoRef()
+            has_r = llo_arg_present(args, 2)
+            repl_s = ''
+            if has_r then do; repl_s = llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef(); end
+            dec_s = llounicode..llo_codec_decode(raw_b, codec, has_r, repl_s, err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Cannot decode bytes as ' || codec)
+            return .lloref..OoRef.ofString(dec_s)
+          end
+          when bmsg == 'ISDECODABLE' then do
+            codec = llo_arg_str(args, 1, 'UTF-8', 0, ok); if ok = 0 then return .lloref..OoRef()
+            n1 = llounicode..llo_codec_is_decodable(raw_b, codec, err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Unsupported encoding ' || codec)
+            return lloref..llo_ref_bool(n1)
+          end
+          when bmsg == '||' | bmsg == 'CONCAT' then do
+            if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing bytes operand')
+            if args[1].isHeap() & (_heap.payKind(args[1].slot()) = 34 | _heap.payKind(args[1].slot()) = 35) then other_b = _heap.objBin(args[1].slot())
+            else do
+              other_b = llounicode..llo_text_to_latin1(llo_arg_str(args, 1, '', 1, ok), err)
+              if err \== '' then return lloenv..llo_raise_syntax(err, 'Operand must be Bytes or 00..FF ordinals')
+            end
+            return llo_make_bytes(llo_concat_bin(raw_b, other_b), 0)
+          end
+          when bmsg == '=' | bmsg == '==' then do
+            if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing comparison operand')
+            return lloref..llo_ref_bool(llo_ref_eq(recv, args[1], 1))
+          end
+          when bmsg == '\=' | bmsg == '<>' | bmsg == '\==' then do
+            if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing comparison operand')
+            return lloref..llo_ref_bool(llo_ref_eq(recv, args[1], 1) = 0)
+          end
+          otherwise return .lloref..OoRef.ofNil()
+        end
+      end
+      when code_id = 284 then do
+        /* Encoding class methods: new/forName(name), isSupported(name), supportedEncodings, encode(str, codec), decode(bytes, codec) */
+        emsg = .string
+        cname = .string
+        enc_r = .lloref..OoRef
+        clist = .string[]
+        txt_e = .string
+        has_re = .int
+        rbin_e = .binary
+        out_be = .binary
+        repl_se = .string
+        emsg = _env.frameMessageName(0)
+        if emsg == 'SUPPORTEDENCODINGS' then do
+          clist = llounicode..llo_supported_codecs()
+          return llo_make_string_array(clist)
+        end
+        if emsg == 'ENCODE' then do
+          txt_e = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+          cname = llo_arg_str(args, 2, 'UTF-8', 0, ok); if ok = 0 then return .lloref..OoRef()
+          has_re = llo_arg_present(args, 3)
+          if has_re then do
+            if args[3].isHeap() & (_heap.payKind(args[3].slot()) = 34 | _heap.payKind(args[3].slot()) = 35) then rbin_e = _heap.objBin(args[3].slot())
+            else do
+              rbin_e = llounicode..llo_text_to_latin1(llo_arg_str(args, 3, '', 1, ok), err)
+              if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid replacement bytes')
+            end
+          end
+          out_be = llounicode..llo_codec_encode(txt_e, cname, has_re, rbin_e, err)
+          if err \== '' then return lloenv..llo_raise_syntax(err, 'Encode failed for ' || cname)
+          return llo_make_bytes(out_be, 0)
+        end
+        if emsg == 'DECODE' then do
+          if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing encoded input')
+          if args[1].isHeap() & (_heap.payKind(args[1].slot()) = 34 | _heap.payKind(args[1].slot()) = 35) then out_be = _heap.objBin(args[1].slot())
+          else do
+            out_be = llounicode..llo_text_to_latin1(llo_arg_str(args, 1, '', 1, ok), err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Input string must be U+0000..U+00FF byte ordinals')
+          end
+          cname = llo_arg_str(args, 2, 'UTF-8', 0, ok); if ok = 0 then return .lloref..OoRef()
+          has_re = llo_arg_present(args, 3)
+          repl_se = ''
+          if has_re then do; repl_se = llo_arg_str(args, 3, '', 1, ok); if ok = 0 then return .lloref..OoRef(); end
+          txt_e = llounicode..llo_codec_decode(out_be, cname, has_re, repl_se, err)
+          if err \== '' then return lloenv..llo_raise_syntax(err, 'Decode failed for ' || cname)
+          return .lloref..OoRef.ofString(txt_e)
+        end
+        cname = llo_arg_str(args, 1, 'UTF-8', 1, ok); if ok = 0 then return .lloref..OoRef()
+        if emsg == 'ISSUPPORTED' then return lloref..llo_ref_bool(llounicode..llo_codec_supported(cname))
+        if llounicode..llo_codec_supported(cname) = 0 then return lloenv..llo_raise_syntax('40.904', 'Unsupported encoding ' || cname)
+        enc_r = _env.newInstanceOf(_env.classSlotByTag('ENCODING'), 36, 0, 0)
+        call _heap.setObjStr(enc_r.slot(), cname)
+        return enc_r
+      end
+      when code_id = 285 then do
+        /* Encoding instance methods: name, encode, encodeToString, decode, isDecodable */
+        emsg = .string
+        cname = .string
+        txt = .string
+        has_r = .int
+        rbin = .binary
+        out_b = .binary
+        repl_s = .string
+        emsg = _env.frameMessageName(0)
+        cname = _heap.objStr(recv.slot())
+        select
+          when emsg == 'NAME' | emsg == 'STRING' then return .lloref..OoRef.ofString(cname)
+          when emsg == 'ENCODE' | emsg == 'ENCODETOSTRING' then do
+            txt = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+            has_r = llo_arg_present(args, 2)
+            if has_r then do
+              if args[2].isHeap() & (_heap.payKind(args[2].slot()) = 34 | _heap.payKind(args[2].slot()) = 35) then rbin = _heap.objBin(args[2].slot())
+              else do
+                rbin = llounicode..llo_text_to_latin1(llo_arg_str(args, 2, '', 1, ok), err)
+                if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid replacement bytes')
+              end
+            end
+            out_b = llounicode..llo_codec_encode(txt, cname, has_r, rbin, err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Encode failed for ' || cname)
+            if emsg == 'ENCODETOSTRING' then return .lloref..OoRef.ofString(llounicode..llo_latin1_to_text(out_b))
+            return llo_make_bytes(out_b, 0)
+          end
+          when emsg == 'DECODE' then do
+            if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing encoded input')
+            if args[1].isHeap() & (_heap.payKind(args[1].slot()) = 34 | _heap.payKind(args[1].slot()) = 35) then out_b = _heap.objBin(args[1].slot())
+            else do
+              out_b = llounicode..llo_text_to_latin1(llo_arg_str(args, 1, '', 1, ok), err)
+              if err \== '' then return lloenv..llo_raise_syntax(err, 'Input string must be U+0000..U+00FF byte ordinals')
+            end
+            has_r = llo_arg_present(args, 2)
+            repl_s = ''
+            if has_r then do; repl_s = llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef(); end
+            txt = llounicode..llo_codec_decode(out_b, cname, has_r, repl_s, err)
+            if err \== '' then return lloenv..llo_raise_syntax(err, 'Decode failed for ' || cname)
+            return .lloref..OoRef.ofString(txt)
+          end
+          when emsg == 'ISDECODABLE' then do
+            if llo_arg_present(args, 1) = 0 then return lloenv..llo_raise_syntax('93.903', 'Missing encoded input')
+            if args[1].isHeap() & (_heap.payKind(args[1].slot()) = 34 | _heap.payKind(args[1].slot()) = 35) then out_b = _heap.objBin(args[1].slot())
+            else do
+              out_b = llounicode..llo_text_to_latin1(llo_arg_str(args, 1, '', 1, ok), err)
+              if err \== '' then return lloref..llo_ref_bool(0)
+            end
+            return lloref..llo_ref_bool(llounicode..llo_codec_is_decodable(out_b, cname, err))
+          end
+          otherwise return .lloref..OoRef.ofNil()
+        end
+      end
+      when code_id = 286 then do
+        /* Remaining named .String methods routed cleanly by frameMessageName(0)! */
+        return llo_string_extra_dispatch(lloenv..llo_coerce_string(recv), _env.frameMessageName(0), args)
+      end
+      otherwise nop
+    end
+  end
+
+  return .lloref..OoRef.ofNil()
+
+llo_concat_bin: procedure = .binary
+  arg a = .binary, b = .binary
+  la = .int
+  lb = .int
+  out = .binary
+  i = .int
+  la = <blen>(a)
+  lb = <blen>(b)
+  call binresize out, la + lb
+  do i = 0 to la - 1
+    <at..u8>(i) out = <at..u8>(i) a
+  end
+  do i = 0 to lb - 1
+    <at..u8>(la + i) out = <at..u8>(i) b
+  end
+  return out
+
+llo_bytes_bitnot: procedure = .binary
+  arg a = .binary
+  la = .int
+  out = .binary
+  i = .int
+  v = .int
+  la = <blen>(a)
+  call binresize out, la
+  do i = 0 to la - 1
+    v = <at..u8>(i) a
+    <at..u8>(i) out = (v <xor> 255)
+  end
+  return out
+
+llo_bytes_bitop: procedure = .binary
+  arg op = .string, a = .binary, b = .binary, has_pad = .int, pad_b = .int
+  la = .int
+  lb = .int
+  mx = .int
+  out = .binary
+  i = .int
+  va = .int
+  vb = .int
+  vo = .int
+  la = <blen>(a)
+  lb = <blen>(b)
+  mx = la
+  if lb > mx then mx = lb
+  call binresize out, mx
+  do i = 0 to mx - 1
+    if i < la then va = <at..u8>(i) a
+    else if has_pad then va = pad_b
+    else do; vo = <at..u8>(i) b; <at..u8>(i) out = vo; iterate; end
+    if i < lb then vb = <at..u8>(i) b
+    else if has_pad then vb = pad_b
+    else do; <at..u8>(i) out = va; iterate; end
+    if op == 'AND' then vo = (va <and> vb)
+    else if op == 'OR' then vo = (va <or> vb)
+    else vo = (va <xor> vb)
+    <at..u8>(i) out = vo
+  end
+  return out
+
+llo_base64_encode_bin: procedure = .string
+  arg raw = .binary
+  alph = .string
+  n = .int
+  out = .string
+  i = .int
+  rem = .int
+  b1 = .int; b2 = .int; b3 = .int
+  d1 = .int; d2 = .int; d3 = .int; d4 = .int
+  alph = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  n = <blen>(raw)
+  out = ''
+  i = 0
+  do while i < n
+    rem = n - i
+    b1 = <at..u8>(i) raw
+    b2 = 0; b3 = 0
+    if rem > 1 then b2 = <at..u8>(i + 1) raw
+    if rem > 2 then b3 = <at..u8>(i + 2) raw
+    d1 = b1 <idiv> 4
+    d2 = (b1 // 4) * 16 + (b2 <idiv> 16)
+    d3 = (b2 // 16) * 4 + (b3 <idiv> 64)
+    d4 = b3 // 64
+    out = out || substr(alph, d1 + 1, 1) || substr(alph, d2 + 1, 1)
+    if rem > 1 then out = out || substr(alph, d3 + 1, 1)
+    else out = out || '='
+    if rem > 2 then out = out || substr(alph, d4 + 1, 1)
+    else out = out || '='
+    i = i + 3
+  end
+  return out
+
+llo_base64_decode_bin: procedure = .binary
+  arg enc = .string, expose err = .string
+  alph = .string
+  clean = .string
+  out = .binary
+  i = .int
+  ch = .string
+  n = .int
+  out_len = .int
+  w = .int
+  d1 = .int; d2 = .int; d3 = .int; d4 = .int
+  c3 = .string; c4 = .string
+  err = ''
+  alph = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  clean = ''
+  do i = 1 to length(enc)
+    ch = substr(enc, i, 1)
+    if ch == ' ' | ch == '09'x | ch == '0a'x | ch == '0d'x then iterate
+    clean = clean || ch
+  end
+  n = length(clean)
+  if n = 0 then return out
+  if (n // 4) <> 0 then do; err = '40.23'; return out; end
+  out_len = (n <idiv> 4) * 3
+  if right(clean, 1) == '=' then out_len = out_len - 1
+  if right(clean, 2) == '==' then out_len = out_len - 1
+  call binresize out, out_len
+  w = 0
+  i = 1
+  do while i <= n
+    d1 = pos(substr(clean, i, 1), alph) - 1
+    d2 = pos(substr(clean, i + 1, 1), alph) - 1
+    c3 = substr(clean, i + 2, 1)
+    c4 = substr(clean, i + 3, 1)
+    if d1 < 0 | d2 < 0 then do; err = '40.23'; return out; end
+    d3 = 0; d4 = 0
+    if c3 \== '=' then do
+      d3 = pos(c3, alph) - 1
+      if d3 < 0 then do; err = '40.23'; return out; end
+    end
+    else if i + 3 < n | c4 \== '=' then do; err = '40.23'; return out; end
+    if c4 \== '=' then do
+      d4 = pos(c4, alph) - 1
+      if d4 < 0 then do; err = '40.23'; return out; end
+    end
+    else if i + 3 < n then do; err = '40.23'; return out; end
+    <at..u8>(w) out = d1 * 4 + (d2 <idiv> 16)
+    w = w + 1
+    if c3 \== '=' & w < out_len then do
+      <at..u8>(w) out = (d2 // 16) * 16 + (d3 <idiv> 4)
+      w = w + 1
+    end
+    if c4 \== '=' & w < out_len then do
+      <at..u8>(w) out = (d3 // 4) * 64 + d4
+      w = w + 1
+    end
+    i = i + 4
+  end
+  return out
+
+rexxclassicencoding_hex_helper: procedure = .binary
+  arg clean_hex = .string
+  err = .string
+  s = .string
+  s = llounicode..llo_x2c(clean_hex, 0, err)
+  return llounicode..llo_text_to_latin1(s, err)
+
+/** Complete .String secondary method dispatcher (all remaining ANSI/ooRexx methods). */
+llo_string_extra_dispatch: procedure = .lloref..OoRef
+  arg str = .string, msg = .string, args = .lloref..OoRef[]
+  ok = .int
+  err = .string
+  dg = .int
+  fz = .int
+  fm = .int
+  n1 = .int
+  n2 = .int
+  s1 = .string
+  s2 = .string
+  pad = .string
+  res = .string
+  i = .int
+  dg = _env.frameDigits(0)
+  fz = _env.frameFuzz(0)
+  fm = _env.frameForm(0)
+
+  select
+    when msg == 'SIGN' then do
+      res = llobifs..llo_bif_sign(str, dg, fz, fm, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid number')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'TRUNC' then do
+      n1 = llo_arg_int(args, 1, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llobifs..llo_bif_trunc(str, n1, dg, fz, fm, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid trunc')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'FORMAT' then do
+      b_v = .int; a_v = .int; ep_v = .int; et_v = .int
+      b_v = llo_arg_int(args, 1, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      a_v = llo_arg_int(args, 2, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      ep_v = llo_arg_int(args, 3, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      et_v = llo_arg_int(args, 4, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llobifs..llo_bif_format(str, llo_arg_present(args, 1), b_v, llo_arg_present(args, 2), a_v, llo_arg_present(args, 3), ep_v, llo_arg_present(args, 4), et_v, dg, fz, fm, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid format')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'MAX' | msg == 'MIN' then do
+      best = .string
+      best = lloref..llo_scalar_unary('+', str, dg, fz, fm, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Non-numeric operand')
+      do i = 1 to args[0]
+        s1 = llo_arg_str(args, i, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        s1 = lloref..llo_scalar_unary('+', s1, dg, fz, fm, err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Non-numeric operand')
+        if msg == 'MAX' then do
+          if lloref..llo_scalar_cmp(s1, best, dg, fz, fm) > 0 then best = s1
+        end
+        else do
+          if lloref..llo_scalar_cmp(s1, best, dg, fz, fm) < 0 then best = s1
+        end
+      end
+      return .lloref..OoRef.ofString(best)
+    end
+    when msg == 'DELSTR' then do
+      n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+      n2 = llo_arg_int(args, 2, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llobifs..llo_cp_delstr(str, n1, llo_arg_present(args, 2), n2, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid delStr')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'INSERT' then do
+      s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      n1 = llo_arg_int(args, 2, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      n2 = llo_arg_int(args, 3, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      pad = llo_arg_str(args, 4, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llobifs..llo_cp_insert(s1, str, n1, llo_arg_present(args, 3), n2, pad, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid insert')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'OVERLAY' then do
+      s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      n1 = llo_arg_int(args, 2, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+      n2 = llo_arg_int(args, 3, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      pad = llo_arg_str(args, 4, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llobifs..llo_cp_overlay(s1, str, n1, llo_arg_present(args, 3), n2, pad, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid overlay')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'TRANSLATE' then do
+      s1 = llo_arg_str(args, 1, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+      s2 = llo_arg_str(args, 2, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+      pad = llo_arg_str(args, 3, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+      n1 = llo_arg_int(args, 4, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+      n2 = llo_arg_int(args, 5, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llobifs..llo_cp_translate(str, llo_arg_present(args, 1), s1, llo_arg_present(args, 2), s2, pad, llo_arg_present(args, 4), n1, llo_arg_present(args, 5), n2, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid translate')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'VERIFY' then do
+      s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      s2 = llo_arg_str(args, 2, 'N', 0, ok); if ok = 0 then return .lloref..OoRef()
+      n1 = llo_arg_int(args, 3, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+      n2 = llo_arg_int(args, 4, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llobifs..llo_cp_verify(str, s1, s2, n1, llo_arg_present(args, 4), n2, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid verify')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'ABBREV' | msg == 'CASELESSABBREV' then do
+      s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      n1 = llo_arg_int(args, 2, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      i = llobifs..llo_cp_abbrev(str, s1, llo_arg_present(args, 2), n1, msg == 'CASELESSABBREV', err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid abbrev')
+      return lloref..llo_ref_bool(i)
+    end
+    when msg == 'COMPARE' | msg == 'CASELESSCOMPARE' then do
+      s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      pad = llo_arg_str(args, 2, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+      i = llobifs..llo_cp_compare(str, s1, pad, msg == 'CASELESSCOMPARE', err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid compare')
+      return .lloref..OoRef.ofString(i as .string)
+    end
+    when msg == 'COMPARE' || 'TO' | msg == 'CASELESSCOMPARETO' then do
+      s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      if msg == 'CASELESSCOMPARETO' then i = lloref..llo_scalar_strict_cmp(llounicode..llo_casefold(str), llounicode..llo_casefold(s1))
+      else i = lloref..llo_scalar_strict_cmp(str, s1)
+      return .lloref..OoRef.ofString(i as .string)
+    end
+    when msg == 'WORDINDEX' then do
+      n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+      i = llobifs..llo_cp_wordindex(str, n1, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid wordIndex')
+      return .lloref..OoRef.ofString(i as .string)
+    end
+    when msg == 'WORDLENGTH' then do
+      n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+      i = llobifs..llo_cp_wordlength(str, n1, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid wordLength')
+      return .lloref..OoRef.ofString(i as .string)
+    end
+    when msg == 'WORDPOS' | msg == 'CASELESSWORDPOS' then do
+      s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      n1 = llo_arg_int(args, 2, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+      i = llobifs..llo_cp_wordpos(s1, str, n1, msg == 'CASELESSWORDPOS', err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid wordPos')
+      return .lloref..OoRef.ofString(i as .string)
+    end
+    when msg == 'DELWORD' then do
+      n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+      n2 = llo_arg_int(args, 2, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llobifs..llo_cp_delword(str, n1, llo_arg_present(args, 2), n2, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid delWord')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'STARTSWITH' then do
+      s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      if llounicode..llo_cp_len(s1) = 0 | llounicode..llo_cp_len(s1) > llounicode..llo_cp_len(str) then return lloref..llo_ref_bool(0)
+      return lloref..llo_ref_bool(llobifs..llo_cp_substr(str, 1, 1, llounicode..llo_cp_len(s1), ' ', err) == s1)
+    end
+    when msg == 'ENDSWITH' then do
+      s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      if llounicode..llo_cp_len(s1) = 0 | llounicode..llo_cp_len(s1) > llounicode..llo_cp_len(str) then return lloref..llo_ref_bool(0)
+      return lloref..llo_ref_bool(llobifs..llo_cp_right(str, llounicode..llo_cp_len(s1), ' ', err) == s1)
+    end
+    when msg == 'CONTAINS' then do
+      s1 = llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      n1 = llo_arg_int(args, 2, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+      return lloref..llo_ref_bool(llobifs..llo_cp_pos(s1, str, n1, 0, 0, 0, err) > 0)
+    end
+    when msg == 'MATCH' | msg == 'CASELESSMATCH' then do
+      n1 = llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+      s1 = llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      n2 = llounicode..llo_cp_len(s1)
+      if n1 < 1 then return lloenv..llo_raise_syntax('93.924', 'Invalid match position')
+      if n1 + n2 - 1 > llounicode..llo_cp_len(str) then return lloref..llo_ref_bool(0)
+      s2 = llobifs..llo_cp_substr(str, n1, 1, n2, ' ', err)
+      if msg == 'CASELESSMATCH' then return lloref..llo_ref_bool(llounicode..llo_caseless_equals(s2, s1))
+      return lloref..llo_ref_bool(s2 == s1)
+    end
+    when msg == 'D2C' then do
+      n1 = llo_arg_int(args, 1, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llounicode..llo_d2c(str, llo_arg_present(args, 1), n1, dg, fz, fm, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid d2c')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'D2X' then do
+      n1 = llo_arg_int(args, 1, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llounicode..llo_d2x(str, llo_arg_present(args, 1), n1, dg, fz, fm, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid d2x')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'X2D' then do
+      n1 = llo_arg_int(args, 1, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llounicode..llo_x2d(str, llo_arg_present(args, 1), n1, dg, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid x2d')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'X2B' then do
+      res = llounicode..llo_x2b(str, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid x2b')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'B2X' then do
+      res = llounicode..llo_b2x(str, 0, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid b2x')
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'BITAND' | msg == 'BITOR' | msg == 'BITXOR' then do
+      s1 = llo_arg_str(args, 1, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+      pad = llo_arg_str(args, 2, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+      res = llounicode..llo_bitop(substr(msg, 4), str, llo_arg_present(args, 1), s1, llo_arg_present(args, 2), pad, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid ' || msg)
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'TONFC' | msg == 'TONFD' | msg == 'TONFKC' | msg == 'TONFKD' then do
+      res = llounicode..llo_normalize(str, substr(msg, 3), err)
+      return .lloref..OoRef.ofString(res)
+    end
+    when msg == 'ISNFC' | msg == 'ISNFD' | msg == 'ISNFKC' | msg == 'ISNFKD' then do
+      return lloref..llo_ref_bool(llounicode..llo_is_normalized(str, substr(msg, 3), err))
+    end
+    when msg == 'TOSIMPLECASEFOLD' then return .lloref..OoRef.ofString(llounicode..llo_simple_casefold(str))
+    when msg == 'TOTURKICCASEFOLD' then return .lloref..OoRef.ofString(llounicode..llo_turkic_casefold(str))
+    when msg == 'TOTURKICSIMPLECASEFOLD' then return .lloref..OoRef.ofString(llounicode..llo_turkic_simple_casefold(str))
+    when msg == 'CODEPOINTS' then do
+      cps = .lloref..OoRef[]
+      cl = .int
+      cl = llounicode..llo_cp_len(str)
+      do i = 1 to cl
+        cps[i] = .lloref..OoRef.ofString(llounicode..llo_cp_at(str, i) as .string)
+      end
+      return llo_make_array_1d(cps, cl)
+    end
+    otherwise return lloenv..llo_raise_syntax('97.1', 'String does not understand ' || msg)
+  end
+  return .lloref..OoRef.ofNil()

@@ -1,0 +1,5 @@
+a_cls=NodeA:fromA
+b_cls=NodeB:fromB
+cross_ab=A->B-leaf(9)
+cross_ba=B->A-leaf(5)
+sub_ns=LocalNode:mixB:NodeA:core

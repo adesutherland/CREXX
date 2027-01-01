@@ -1,0 +1,6 @@
+mixin_flags=0|1|1|0
+base_cls=StreamBase|StreamBase
+isa=1|1|1|1
+mro_chain=Secure>Buffered>Compress>Encrypt>Base
+skip_enc=Encrypt>Base
+skip_base=Base

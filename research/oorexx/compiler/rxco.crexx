@@ -1,0 +1,372 @@
+/* cREXX License (MIT). Level O (ooRexx) AOT Compiler & Direct Runner CLI (rxc-o).
+ * Supports:
+ *   rxc-o --emit-rxas -o <out.rxas> <input.rex>
+ *   rxc-o -o <out-stem> [--toolchain-build <dir>] [--build-dir <dir>] [--forge] <input.rex>
+ *   rxc-o --run [--requires-path <dir>] <input.rex> [args...] */
+options levelb
+import rxfnsb
+import rxfs
+import llodynamic
+import lloemit
+
+join_lines: procedure = .string
+  arg lines = .string[]
+  res = .string
+  i = .int
+  res = ''
+  do i = 1 to lines[0]
+    if i > 1 then res = res || '0a'x
+    res = res || lines[i]
+  end
+  return res
+
+run_tool: procedure = .int
+  arg argv = .string[], expose combined = .string
+  out = .string[]
+  err = .string[]
+  address crexx 'run :argv[]' output out error err
+  combined = join_lines(out)
+  if err[0] > 0 then do
+    if combined \== '' then combined = combined || '0a'x
+    combined = combined || join_lines(err)
+  end
+  return rc
+
+write_text_file: procedure = .int
+  arg path = .string, text = .string
+  b = .binary
+  b = text as .binary
+  return writebinary(path, b) = binlength(b)
+
+rxfslean_stub_rxas: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return '.globals=0' || nl || ,
+    'cwd() .locals=1 .expose=rxfs.cwd' || nl || '.meta "rxfs.cwd"="b" ".string" cwd() ""' || nl || 'load r0,"."' || nl || 'ret r0' || nl || ,
+    'contextcwd() .locals=1 .expose=rxfs.contextcwd' || nl || '.meta "rxfs.contextcwd"="b" ".string" contextcwd() ""' || nl || 'load r0,"."' || nl || 'ret r0' || nl || ,
+    'loadpath() .locals=1 .expose=rxfs.loadpath' || nl || '.meta "rxfs.loadpath"="b" ".string" loadpath() ""' || nl || 'load r0,"."' || nl || 'ret r0' || nl || ,
+    'abspath() .locals=1 .expose=rxfs.abspath' || nl || '.meta "rxfs.abspath"="b" ".string" abspath() "path=.string"' || nl || 'ret a1' || nl || ,
+    'locatorequal() .locals=1 .expose=rxfs.locatorequal' || nl || '.meta "rxfs.locatorequal"="b" ".int" locatorequal() "left=.string,right=.string"' || nl || 'seq r0,a1,a2' || nl || 'btoi r0,r0' || nl || 'ret r0' || nl || ,
+    'windows() .locals=1 .expose=rxfs.windows' || nl || '.meta "rxfs.windows"="b" ".int" windows() ""' || nl || 'ret 0' || nl || ,
+    'pathkind() .locals=1 .expose=rxfs.pathkind' || nl || '.meta "rxfs.pathkind"="b" ".int" pathkind() "path=.string"' || nl || 'ret 0' || nl || ,
+    'isfile() .locals=1 .expose=rxfs.isfile' || nl || '.meta "rxfs.isfile"="b" ".int" isfile() "path=.string"' || nl || 'ret 0' || nl || ,
+    'isdir() .locals=1 .expose=rxfs.isdir' || nl || '.meta "rxfs.isdir"="b" ".int" isdir() "path=.string"' || nl || 'ret 0' || nl || ,
+    'chdir() .locals=1 .expose=rxfs.chdir' || nl || '.meta "rxfs.chdir"="b" ".int" chdir() "path=.string"' || nl || 'ret -1' || nl || ,
+    'mkdir() .locals=1 .expose=rxfs.mkdir' || nl || '.meta "rxfs.mkdir"="b" ".int" mkdir() "path=.string"' || nl || 'ret -1' || nl || ,
+    'rmdir() .locals=1 .expose=rxfs.rmdir' || nl || '.meta "rxfs.rmdir"="b" ".int" rmdir() "path=.string"' || nl || 'ret -1' || nl || ,
+    'delete() .locals=1 .expose=rxfs.delete' || nl || '.meta "rxfs.delete"="b" ".int" delete() "path=.string"' || nl || 'ret -1' || nl || ,
+    'rename() .locals=1 .expose=rxfs.rename' || nl || '.meta "rxfs.rename"="b" ".int" rename() "source=.string,target=.string"' || nl || 'ret -1' || nl || ,
+    'copy() .locals=1 .expose=rxfs.copy' || nl || '.meta "rxfs.copy"="b" ".int" copy() "source=.string,target=.string"' || nl || 'ret -8' || nl || ,
+    'hardlink() .locals=1 .expose=rxfs.hardlink' || nl || '.meta "rxfs.hardlink"="b" ".int" hardlink() "source=.string,target=.string"' || nl || 'ret -8' || nl || ,
+    'move() .locals=1 .expose=rxfs.move' || nl || '.meta "rxfs.move"="b" ".int" move() "source=.string,target=.string"' || nl || 'ret -8' || nl || ,
+    'append() .locals=1 .expose=rxfs.append' || nl || '.meta "rxfs.append"="b" ".int" append() "source=.string,target=.string"' || nl || 'ret -16' || nl || ,
+    'listdir() .locals=1 .expose=rxfs.listdir' || nl || '.meta "rxfs.listdir"="b" ".int" listdir() "path=.string,expose entries=.string[]"' || nl || 'ret -1' || nl
+
+main: procedure = .int
+  arg argv = .string[]
+  run_mode = .int
+  emit_rxas_only = .int
+  do_forge = .int
+  do_lean = .int
+  no_opt = .int
+  forge_opt = .string
+  out_spec = .string
+  tc_build = .string
+  lo_build = .string
+  req_dirs = .string[]
+  run_args = .string[]
+  input_path = .string
+  i = .int
+  opt = .string
+  cwd = .string
+  exe_sfx = .string
+  out_txt = .string
+  err_txt = .string
+  src_bytes = .binary
+  em = .lloemit..OoAotEmission
+  rxas_path = .string
+  obj_rxbin = .string
+  tc_bin = .string
+  obj_dir = .string
+  imp_core = .string
+  cmd = .string[]
+  tool_out = .string
+  rc_t = .int
+  link_stem = .string
+  lean_rxas = .string
+  lean_obj = .string
+  ignored_del = .int
+
+  run_mode = 0
+  emit_rxas_only = 0
+  do_forge = 0
+  do_lean = 0
+  no_opt = 0
+  forge_opt = ''
+  out_spec = ''
+  cwd = rxfs..cwd()
+  tc_build = cwd || '/cmake-build-compilers-debug'
+  lo_build = ''
+  input_path = ''
+
+  i = 1
+  do while i <= argv[0]
+    opt = argv[i]
+    if run_mode & input_path \== '' then do
+      if opt == '--' & run_args[0] = 0 then do
+        i = i + 1
+        iterate
+      end
+      run_args[run_args[0] + 1] = opt
+      i = i + 1
+      iterate
+    end
+    if opt == '-h' | opt == '--help' then do
+      say 'Usage:'
+      say '  rxc-o [-o <out-stem>] [--emit-rxas] [--lean] [--forge] [--forge-opt -O0|-O1|-O2|-O3] [--no-opt] [--requires-path <dir>] [--toolchain-build <dir>] [--build-dir <dir>] <input.rex>'
+      say '  rxc-o --run [--requires-path <dir>] <input.rex> [args...]'
+      return 0
+    end
+    if opt == '--run' then do
+      run_mode = 1; i = i + 1; iterate
+    end
+    if opt == '--emit-rxas' | opt == '-S' then do
+      emit_rxas_only = 1; i = i + 1; iterate
+    end
+    if opt == '--lean' then do
+      do_lean = 1; i = i + 1; iterate
+    end
+    if opt == '--forge' then do
+      do_forge = 1; i = i + 1; iterate
+    end
+    if opt == '--no-opt' then do
+      no_opt = 1; i = i + 1; iterate
+    end
+    if opt == '--forge-opt' then do
+      i = i + 1
+      if i > argv[0] then do; say 'rxc-o: missing level after --forge-opt'; return 2; end
+      if argv[i] \== '-O0' & argv[i] \== '-O1' & argv[i] \== '-O2' & argv[i] \== '-O3' then do
+        say 'rxc-o: unsupported --forge-opt level "' || argv[i] || '" (expected -O0, -O1, -O2, or -O3)'
+        return 2
+      end
+      forge_opt = argv[i]; i = i + 1; iterate
+    end
+    if opt == '-o' then do
+      i = i + 1
+      if i > argv[0] then do; say 'rxc-o: missing path after -o'; return 2; end
+      out_spec = argv[i]; i = i + 1; iterate
+    end
+    if opt == '--requires-path' | opt == '-I' then do
+      i = i + 1
+      if i > argv[0] then do; say 'rxc-o: missing path after ' || opt; return 2; end
+      req_dirs[req_dirs[0] + 1] = argv[i]; i = i + 1; iterate
+    end
+    if opt == '--toolchain-build' then do
+      i = i + 1
+      if i > argv[0] then do; say 'rxc-o: missing path after --toolchain-build'; return 2; end
+      tc_build = argv[i]; i = i + 1; iterate
+    end
+    if opt == '--build-dir' then do
+      i = i + 1
+      if i > argv[0] then do; say 'rxc-o: missing path after --build-dir'; return 2; end
+      lo_build = argv[i]; i = i + 1; iterate
+    end
+    if input_path == '' then do
+      input_path = opt; i = i + 1; iterate
+    end
+    say 'rxc-o: unexpected argument "' || opt || '"'
+    return 2
+  end
+
+  if input_path == '' then do
+    say 'rxc-o: missing input .rex file'
+    return 2
+  end
+
+  if run_mode then do
+    rc_t = llodynamic..llo_run_file(input_path, run_args, req_dirs, 0, out_txt, err_txt)
+    if err_txt \== '' then say err_txt
+    return rc_t
+  end
+
+  if rxfs..isfile(input_path) = 0 then do
+    say 'Error 3.1: Cannot open input file "' || input_path || '"'
+    return 1
+  end
+
+  src_bytes = readbinary(input_path)
+  em = lloemit..llo_emit_rxas(src_bytes, input_path, req_dirs)
+  if em.status() <> 0 then do
+    say em.error()
+    return 1
+  end
+
+  if lo_build == '' then lo_build = tc_build || '/research-oorexx'
+  if out_spec == '' then out_spec = lo_build || '/out_aot'
+
+  if emit_rxas_only then do
+    rxas_path = out_spec
+    if right(lower(rxas_path), 5) \== '.rxas' then rxas_path = rxas_path || '.rxas'
+    if write_text_file(rxas_path, em.rxas()) = 0 then do
+      say 'rxc-o: failed writing ' || rxas_path
+      return 1
+    end
+    return 0
+  end
+
+  link_stem = out_spec
+  if right(lower(link_stem), 6) == '.rxbin' then link_stem = left(link_stem, length(link_stem) - 6)
+  rxas_path = link_stem || '.aot.rxas'
+  obj_rxbin = link_stem || '.aot.obj.rxbin'
+
+  if write_text_file(rxas_path, em.rxas()) = 0 then do
+    say 'rxc-o: failed writing ' || rxas_path
+    return 1
+  end
+
+  tc_bin = tc_build || '/bin'
+  exe_sfx = ''
+  if rxfs..isfile(tc_bin || '/rxas.exe') then exe_sfx = '.exe'
+  obj_dir = lo_build || '/obj'
+  imp_core = lo_build || '/imports-core'
+
+  /* 1. Assemble RXAS 1.0 -> obj_rxbin */
+  call arraydrop cmd
+  cmd[1] = tc_bin || '/rxas' || exe_sfx
+  if no_opt then do
+    cmd[2] = '-n'
+    cmd[3] = '-o'
+    cmd[4] = obj_rxbin
+    cmd[5] = rxas_path
+  end
+  else do
+    cmd[2] = '-o'
+    cmd[3] = obj_rxbin
+    cmd[4] = rxas_path
+  end
+  rc_t = run_tool(cmd, tool_out)
+  if rc_t <> 0 then do
+    say 'rxc-o: rxas assembly failed (rc=' || rc_t || '):'
+    say tool_out
+    return 1
+  end
+
+  /* 2. Link standalone RXBIN 009 executable against pre-linked levelo-rt.rxbin
+   *    (obj_rxbin exposes lloaot.aot_invoke; levelo-rt provides runtime + dynamic frontend!) */
+  lean_rxas = ''
+  lean_obj = ''
+  if do_lean then do
+    lean_rxas = link_stem || '.rxfslean.rxas'
+    lean_obj = link_stem || '.rxfslean.obj.rxbin'
+    if write_text_file(lean_rxas, rxfslean_stub_rxas()) = 0 then do
+      say 'rxc-o: failed writing ' || lean_rxas
+      return 1
+    end
+    call arraydrop cmd
+    cmd[1] = tc_bin || '/rxas' || exe_sfx
+    cmd[2] = '-o'
+    cmd[3] = lean_obj
+    cmd[4] = lean_rxas
+    rc_t = run_tool(cmd, tool_out)
+    if rc_t <> 0 then do
+      say 'rxc-o: rxfslean assembly failed (rc=' || rc_t || '):'
+      say tool_out
+      return 1
+    end
+  end
+
+  call arraydrop cmd
+  cmd[1] = tc_bin || '/rxlink' || exe_sfx
+  cmd[2] = '-s'
+  if do_lean then do
+    cmd[3] = '--gc-procs'
+    cmd[4] = '-o'
+    cmd[5] = link_stem
+    cmd[6] = obj_rxbin
+  end
+  else do
+    cmd[3] = '-o'
+    cmd[4] = link_stem
+    cmd[5] = obj_rxbin
+  end
+  if rxfs..isfile(lo_build || '/bin/levelo-rt.rxbin') then do
+    cmd[cmd[0] + 1] = lo_build || '/bin/levelo-rt.rxbin'
+  end
+  else do
+    cmd[cmd[0] + 1] = obj_dir || '/llodynamic.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/llograph.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/llofrontend.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/lloparse.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/lloir.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/llogrammar.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/lloexec.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/llodispatch.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/llotier3.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/llotier2.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/llotier1.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/lloenv.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/llobifs.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/llounicode.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/llobehav.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/lloheap.rxbin'
+    cmd[cmd[0] + 1] = obj_dir || '/lloref.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/llrxastext.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/llbinmeta.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/lldynamicbudget.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/lldynamicobserve.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/lltypedimports.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/llscalar.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/llsrcmap.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/RexxClassicUnicodeProperties.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/RexxValue.rxbin'
+  end
+  if do_lean then do
+    cmd[cmd[0] + 1] = lean_obj
+    cmd[cmd[0] + 1] = imp_core || '/library.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/classlib.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/classlib_native.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/rxunicode-core.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/rxfnsl.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/rxfnsl-analysis.rxbin'
+    cmd[cmd[0] + 1] = imp_core || '/rxfnsl-execute.rxbin'
+  end
+  rc_t = run_tool(cmd, tool_out)
+  if do_lean then do
+    if rxfs..isfile(lean_rxas) then ignored_del = rxfs..delete(lean_rxas)
+    if rxfs..isfile(lean_obj) then ignored_del = rxfs..delete(lean_obj)
+  end
+  if rc_t <> 0 then do
+    say 'rxc-o: rxlink failed (rc=' || rc_t || '):'
+    say tool_out
+    return 1
+  end
+
+  /* 3. Optional rxforge standalone native AOT binary (defaults to -O2, or -O0 under --no-opt) */
+  if do_forge then do
+    if forge_opt == '' then do
+      if no_opt then forge_opt = '-O0'
+      else forge_opt = '-O2'
+    end
+    call arraydrop cmd
+    cmd[1]  = tc_bin || '/rxforge' || exe_sfx
+    cmd[2]  = forge_opt
+    cmd[3]  = '-l'
+    cmd[4]  = tc_bin || ';' || imp_core
+    cmd[5]  = '-o'
+    cmd[6]  = link_stem || '.native' || exe_sfx
+    cmd[7]  = '--provider-path'
+    cmd[8]  = tc_bin
+    cmd[9]  = '-p'
+    cmd[10] = 'rxfs'
+    cmd[11] = '-p'
+    cmd[12] = 'rxcstream'
+    cmd[13] = link_stem || '.rxbin'
+    rc_t = run_tool(cmd, tool_out)
+    if rc_t <> 0 then do
+      say 'rxc-o: rxforge failed (rc=' || rc_t || '):'
+      say tool_out
+      return 1
+    end
+  end
+
+  return 0

@@ -1,0 +1,91 @@
+/* cREXX License (MIT). Level O (ooRexx) UTF-8 lexical grammar & clause skeleton.
+ * Contextual keyword recognition, expression precedence, message sends (~, ~~,
+ * :super, [...]), and directive bodies are owned by lloparse over original byte
+ * spans and raw adjacency (_abut[]). */
+options levell
+namespace llogrammar
+
+identifier: token = 1
+number: token = 2
+string: token = 3
+separator: token = 4
+envsymbol: token = 5
+constantname: token = 6
+directive: token = 7
+tilde: token = 8
+twiddle: token = 9
+open: token = 10
+close: token = 11
+lbrack: token = 12
+rbrack: token = 13
+comma: token = 14
+colon: token = 15
+assign: token = 16
+compassign: token = 17
+operator: token = 18
+dot: token = 19
+
+comment: comments nested "/*" "*/"
+scan: lexer input utf8
+  digit: charset = U+0030 to U+0039
+  letter: charset = unicode.gc.L | '!' | '?' | '_' | '@' | '#' | '$'
+  hspace: charset = U+0009 | U+000B | U+000C | U+0020
+  opblank: charset = U+0009 | U+0020
+  sq: charset = scalar except (U+000A | U+000D | "'")
+  dq: charset = scalar except (U+000A | U+000D | '"')
+  numeric: pattern = (digit+ ("." digit*)? | "." digit+) (("e" | "E") ("+" | "-")? digit+)?
+  name: pattern = letter (letter | digit | ".")*
+  envname: pattern = "." letter (letter | digit | ".")*
+  constsym: pattern = (digit (letter | digit | ".")* | "." (letter | digit | ".")+)
+
+  whitespace: rule = hspace+ then skip
+  numeric.literal: rule = numeric then emit number
+  name.literal: rule = name then emit identifier
+  env.literal: rule = envname then emit envsymbol
+  const.literal: rule = constsym then emit constantname
+  single.literal: rule = "'" (sq | "''")* "'" then emit string
+  double.literal: rule = '"' (dq | '""')* '"' then emit string
+  terminator: rule = U+000D U+000A | U+000D | U+000A | ";" then emit separator
+  dir.mark: rule = "::" then emit directive
+  cascade.mark: rule = "~~" then emit twiddle
+  send.mark: rule = "~" then emit tilde
+  lparen: rule = "(" then emit open
+  rparen: rule = ")" then emit close
+  lbracket: rule = "[" then emit lbrack
+  rbracket: rule = "]" then emit rbrack
+  sepcomma: rule = "," then emit comma
+  labelcolon: rule = ":" then emit colon
+  eqassign: rule = "=" then emit assign
+  compound.assign: rule = ("+=" | "-=" | "*=" | "/=" | "%=" | "//=" | "**=" | "&=" | "|=" | "&&=" | "||=") then emit compassign
+  op.strictne: rule = ("\" | U+00AC) opblank* "=" opblank* "=" then emit operator
+  op.strictle: rule = "<" opblank* "<" opblank* "=" | ("\" | U+00AC) opblank* ">" opblank* ">" then emit operator
+  op.strictge: rule = ">" opblank* ">" opblank* "=" | ("\" | U+00AC) opblank* "<" opblank* "<" then emit operator
+  op.strictlt: rule = "<" opblank* "<" then emit operator
+  op.strictgt: rule = ">" opblank* ">" then emit operator
+  op.strict: rule = "=" opblank* "=" then emit operator
+  op.le: rule = "<" opblank* "=" | ("\" | U+00AC) opblank* ">" then emit operator
+  op.ge: rule = ">" opblank* "=" | ("\" | U+00AC) opblank* "<" then emit operator
+  op.ne: rule = "<" opblank* ">" | ">" opblank* "<" | ("\" | U+00AC) opblank* "=" then emit operator
+  op.lt: rule = "<" then emit operator
+  op.gt: rule = ">" then emit operator
+  op.concat: rule = "|" opblank* "|" then emit operator
+  op.xor: rule = "&" opblank* "&" then emit operator
+  op.power: rule = "*" opblank* "*" then emit operator
+  op.rem: rule = "/" opblank* "/" then emit operator
+  op.plus: rule = "+" then emit operator
+  op.minus: rule = "-" then emit operator
+  op.times: rule = "*" then emit operator
+  op.divide: rule = "/" then emit operator
+  op.idiv: rule = "%" then emit operator
+  op.and: rule = "&" then emit operator
+  op.or: rule = "|" then emit operator
+  op.not: rule = ("\" | U+00AC) then emit operator
+  op.dot: rule = "." then emit dot
+
+parse: parser semantics contextfree input tokens start program backend lr1
+  program: rule = (clause as item)* then tree Program(clauses = item*)
+  clause: rule = empty | dirclause | execclause
+  empty: rule = separator then tree Empty()
+  dirclause: rule = directive atom* separator then tree Directive()
+  execclause: rule = atom+ separator then tree Clause()
+  atom: rule = identifier | number | string | envsymbol | constantname | tilde | twiddle | open | close | lbrack | rbrack | comma | colon | assign | compassign | operator | dot

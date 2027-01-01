@@ -1,0 +1,2132 @@
+/* cREXX License (MIT). Level O Metamodel Bootstrap (.Class METACLASS Class,
+ * Tier 1-3 + Concurrency + Unicode/Byte class hierarchy), 2-Way PIC Message
+ * Dispatcher, Cooperative rxfiber Multi-Activity Scheduler (REPLY, Message~start,
+ * Alarm, Ticker, Per-OVP GUARDED locks & GUARD WHEN wakes), Unshadowed .String
+ * Operator Fast Path, Visibility (PUBLIC/PACKAGE/PRIVATE), :super Scoped
+ * Dispatch, UNKNOWN, NOSTRING/MAKESTRING Coercion, _rxcheckpoint UNINIT Drain,
+ * and Built-In Function (BIF) Executor. Zero MKREF (reference) instructions. */
+options levelb
+namespace llodispatch expose OoRuntimeSender llo_ensure_bootstrapped llo_on_checkpoint llo_drain_pending_uninit llo_checkpoint_gc llo_fiber_entry llo_fiber_park llo_fiber_yield llo_ovp_acquire llo_ovp_release llo_materialize_active_guards llo_spawn_message_fiber llo_wait_message_done llo_spawn_timer_fiber llo_wait_all_extra_fibers llo_exec_slow_poll llo_send llo_operator_eval llo_unary_eval llo_env_lookup llo_var_read llo_var_write llo_var_drop llo_var_ref llo_call_bif_or_routine
+import rxfnsb
+import _rxcheckpoint
+import rxfs
+import lloref
+import lloheap
+import llobehav
+import llounicode
+import llobifs
+import lloenv
+import llotier1
+import llotier2
+import llotier3
+import lloaot
+
+/** Concrete OoMessageSender registered onto lloenv during bootstrap. */
+OoRuntimeSender: class implements .lloenv..OoMessageSender
+  *: factory
+    return
+
+  sendMsg: method = .lloref..OoRef
+    arg site_id = .int, recv = .lloref..OoRef, msg_upper = .string, args = .lloref..OoRef[], super_cls = .int
+    return llo_send(site_id, recv, msg_upper, args, super_cls)
+
+  coerceString: method = .string
+    arg val = .lloref..OoRef
+    return llo_object_to_string(val)
+
+  invokeRoutineSlot: method = .lloref..OoRef
+    arg rtn_slot = .int, args = .lloref..OoRef[], is_func = .int
+    return llo_invoke_routine_obj(rtn_slot, args, is_func)
+
+  spawnMessage: method = .void
+    arg msg_slot = .int
+    call llo_spawn_message_fiber(msg_slot)
+    return
+
+  waitMessage: method = .void
+    arg msg_slot = .int
+    call llo_wait_message_done(msg_slot)
+    return
+
+  spawnTimer: method = .void
+    arg timer_slot = .int, is_ticker = .int, delay_us = .int, interval_us = .int
+    call llo_spawn_timer_fiber(timer_slot, is_ticker, delay_us, interval_us)
+    return
+
+  wakeTag: method = .void
+    arg wake_tag = .int
+    if wake_tag > 0 & _env.liveExtraFibers() > 0 & _env.cPinDepth() = 0 then do
+      call llo_fiber_yield(wake_tag)
+    end
+    return
+
+/* ---- Bootstrap Helpers ---- */
+
+reg_builtin: procedure = .void
+  arg cls_slot = .int, names_list = .string, code_id = .int, is_cls_m = 0
+  cnt = .int
+  i = .int
+  nm = .string
+  mid = .int
+  cnt = words(names_list)
+  do i = 1 to cnt
+    nm = word(names_list, i)
+    mid = _behav.addMethodDesc(nm, cls_slot, 0, 1, 1, 0, 0, is_cls_m, 1, code_id, 0, '')
+    call _behav.defineClassEntry(cls_slot, nm, mid, is_cls_m)
+  end
+  return
+
+reg_builtin_op: procedure = .void
+  arg cls_slot = .int, exact_op = .string, code_id = .int
+  mid = .int
+  mid = _behav.addMethodDesc(exact_op, cls_slot, 0, 1, 1, 0, 0, 0, 1, code_id, 0, '')
+  call _behav.defineClassEntry(cls_slot, exact_op, mid, 0)
+  return
+
+alloc_boot_class: procedure = .int
+  arg tag = .string, id_name = .string, super_s = .int, is_mixin = 0, base_s = 0, is_meta = 0
+  r = .lloref..OoRef
+  s = .int
+  cls_cls = .int
+  cls_cls = _env.classSlotByTag('CLASS')
+  r = _heap.allocObject(cls_cls, 0, 1, 1, 0, 1)
+  s = r.slot()
+  if tag == 'CLASS' then do
+    /* METACLASS Class self-cycle: .Class~class == .Class! */
+    call _heap.setClassSlot(s, s)
+  end
+  call _env.setClassSlotByTag(tag, s)
+  call _behav.initClassMeta(s, id_name, 0, super_s, is_mixin, base_s, 0, is_meta)
+  call _heap.setBehavId(s, _behav.classClassBehav(s))
+  return s
+
+/** Idempotently bootstrap the entire Level O metamodel and Tier 1-3 + Concurrency + Unicode stdlib. */
+llo_ensure_bootstrapped: procedure = .void
+  sender = .OoRuntimeSender
+  c_obj = .int; c_cls = .int; c_str = .int; c_mth = .int; c_rtn = .int; c_pkg = .int; c_ctx = .int
+  c_mb = .int; c_stm = .int; c_sup = .int; c_nil = .int; c_vr = .int
+  c_coll = .int; c_ocoll = .int; c_mcoll = .int; c_scoll = .int
+  c_arr = .int; c_lst = .int; c_que = .int; c_cque = .int
+  c_dir = .int; c_stbl = .int; c_prp = .int; c_tbl = .int; c_idtbl = .int; c_rel = .int; c_set = .int; c_bag = .int
+  c_cmpb = .int; c_ordb = .int; c_cmp = .int; c_ccmp = .int; c_dcmp = .int; c_icmp = .int; c_colc = .int; c_ccolc = .int; c_ncmp = .int
+  c_dt = .int; c_ts = .int; c_strm = .int; c_fil = .int; c_mon = .int; c_msg = .int; c_alm = .int; c_tkr = .int
+  c_info = .int; c_rxq = .int; c_val = .int
+  c_uni = .int; c_grp = .int; c_gsup = .int; c_byt = .int; c_mbyt = .int; c_enc = .int
+  env_dir = .lloref..OoRef; loc_dir = .lloref..OoRef; rinfo = .lloref..OoRef
+  sin_s = .lloref..OoRef; sout_s = .lloref..OoRef; serr_s = .lloref..OoRef
+  in_m = .lloref..OoRef; out_m = .lloref..OoRef; err_m = .lloref..OoRef
+  eb_id = .int; lb_id = .int; mb_id = .int
+  all_c = .int[]; all_n = .string[]; i = .int; ignored_err = .string
+  empty_args = .lloref..OoRef[]
+
+  /* Runtime-guarded reachability anchor so rxlink --gc-procs and rxforge retain llo_on_checkpoint */
+  if _env.cPinDepth() < 0 then call llo_on_checkpoint()
+
+  if _env.isBooted() then return
+  call _env.setBooted(1)
+  sender = .OoRuntimeSender()
+  call lloenv..llo_set_sender(sender as .lloenv..OoMessageSender)
+
+  call _behav.setBootstrapMode(1)
+
+  /* 1. Bootstrap .Object, .Class (METACLASS Class!), and .String */
+  c_obj = alloc_boot_class('OBJECT', 'Object', 0, 0, 0, 0)
+  c_cls = alloc_boot_class('CLASS', 'Class', c_obj, 0, 0, 1)
+  call _heap.setClassSlot(c_obj, c_cls)
+  c_str = alloc_boot_class('STRING', 'String', c_obj, 0, 0, 0)
+  call _behav.setCoreClasses(c_obj, c_cls, c_str)
+
+  /* 2. Allocate remaining Tier 1, Mixins, Tier 2, Tier 3, Concurrency, and Unicode/Byte classes */
+  c_cmpb  = alloc_boot_class('COMPARABLE', 'Comparable', c_obj, 1, c_obj, 0)
+  c_ordb  = alloc_boot_class('ORDERABLE', 'Orderable', c_cmpb, 1, c_cmpb, 0)
+  c_coll  = alloc_boot_class('COLLECTION', 'Collection', c_obj, 1, c_obj, 0)
+  call _behav.setClassAbstract(c_coll, 1)
+  c_ocoll = alloc_boot_class('ORDEREDCOLLECTION', 'OrderedCollection', c_coll, 1, c_coll, 0)
+  c_mcoll = alloc_boot_class('MAPCOLLECTION', 'MapCollection', c_coll, 1, c_coll, 0)
+  c_scoll = alloc_boot_class('SETCOLLECTION', 'SetCollection', c_coll, 1, c_coll, 0)
+
+  c_mth  = alloc_boot_class('METHOD', 'Method', c_obj, 0, 0, 0)
+  c_rtn  = alloc_boot_class('ROUTINE', 'Routine', c_obj, 0, 0, 0)
+  c_pkg  = alloc_boot_class('PACKAGE', 'Package', c_obj, 0, 0, 0)
+  c_ctx  = alloc_boot_class('REXXCONTEXT', 'RexxContext', c_obj, 0, 0, 0)
+  c_mb   = alloc_boot_class('MUTABLEBUFFER', 'MutableBuffer', c_obj, 0, 0, 0)
+  c_stm  = alloc_boot_class('STEM', 'Stem', c_obj, 0, 0, 0)
+  c_sup  = alloc_boot_class('SUPPLIER', 'Supplier', c_obj, 0, 0, 0)
+  c_nil  = alloc_boot_class('NILOBJECT', 'NilObject', c_obj, 0, 0, 0)
+  c_vr   = alloc_boot_class('VARIABLEREFERENCE', 'VariableReference', c_obj, 0, 0, 0)
+
+  c_arr   = alloc_boot_class('ARRAY', 'Array', c_obj, 0, 0, 0)
+  c_lst   = alloc_boot_class('LIST', 'List', c_obj, 0, 0, 0)
+  c_que   = alloc_boot_class('QUEUE', 'Queue', c_obj, 0, 0, 0)
+  c_cque  = alloc_boot_class('CIRCULARQUEUE', 'CircularQueue', c_obj, 0, 0, 0)
+  c_dir   = alloc_boot_class('DIRECTORY', 'Directory', c_obj, 0, 0, 0)
+  c_stbl  = alloc_boot_class('STRINGTABLE', 'StringTable', c_obj, 0, 0, 0)
+  c_prp   = alloc_boot_class('PROPERTIES', 'Properties', c_dir, 0, 0, 0)
+  c_tbl   = alloc_boot_class('TABLE', 'Table', c_obj, 0, 0, 0)
+  c_idtbl = alloc_boot_class('IDENTITYTABLE', 'IdentityTable', c_obj, 0, 0, 0)
+  c_rel   = alloc_boot_class('RELATION', 'Relation', c_obj, 0, 0, 0)
+  c_set   = alloc_boot_class('SET', 'Set', c_obj, 0, 0, 0)
+  c_bag   = alloc_boot_class('BAG', 'Bag', c_obj, 0, 0, 0)
+
+  c_cmp   = alloc_boot_class('COMPARATOR', 'Comparator', c_obj, 0, 0, 0)
+  c_ccmp  = alloc_boot_class('CASELESSCOMPARATOR', 'CaselessComparator', c_cmp, 0, 0, 0)
+  c_dcmp  = alloc_boot_class('DESCENDINGCOMPARATOR', 'DescendingComparator', c_cmp, 0, 0, 0)
+  c_icmp  = alloc_boot_class('INVERTINGCOMPARATOR', 'InvertingComparator', c_cmp, 0, 0, 0)
+  c_colc  = alloc_boot_class('COLUMNCOMPARATOR', 'ColumnComparator', c_cmp, 0, 0, 0)
+  c_ccolc = alloc_boot_class('CASELESSCOLUMNCOMPARATOR', 'CaselessColumnComparator', c_cmp, 0, 0, 0)
+  c_ncmp  = alloc_boot_class('NUMERICCOMPARATOR', 'NumericComparator', c_cmp, 0, 0, 0)
+
+  c_dt   = alloc_boot_class('DATETIME', 'DateTime', c_obj, 0, 0, 0)
+  c_ts   = alloc_boot_class('TIMESPAN', 'TimeSpan', c_obj, 0, 0, 0)
+  c_strm = alloc_boot_class('STREAM', 'Stream', c_obj, 0, 0, 0)
+  c_fil  = alloc_boot_class('FILE', 'File', c_obj, 0, 0, 0)
+  c_mon  = alloc_boot_class('MONITOR', 'Monitor', c_obj, 0, 0, 0)
+  c_msg  = alloc_boot_class('MESSAGE', 'Message', c_obj, 0, 0, 0)
+  c_alm  = alloc_boot_class('ALARM', 'Alarm', c_obj, 0, 0, 0)
+  c_tkr  = alloc_boot_class('TICKER', 'Ticker', c_obj, 0, 0, 0)
+  c_info = alloc_boot_class('REXXINFO', 'RexxInfo', c_obj, 0, 0, 0)
+  c_rxq  = alloc_boot_class('REXXQUEUE', 'RexxQueue', c_obj, 0, 0, 0)
+  c_val  = alloc_boot_class('VALIDATE', 'Validate', c_obj, 0, 0, 0)
+
+  c_uni  = alloc_boot_class('UNICODE', 'Unicode', c_obj, 0, 0, 0)
+  c_grp  = alloc_boot_class('GRAPHEMES', 'Graphemes', c_obj, 0, 0, 0)
+  c_gsup = alloc_boot_class('GRAPHEMESUPPLIER', 'GraphemeSupplier', c_sup, 0, 0, 0)
+  c_byt  = alloc_boot_class('BYTES', 'Bytes', c_obj, 0, 0, 0)
+  c_mbyt = alloc_boot_class('MUTABLEBYTES', 'MutableBytes', c_obj, 0, 0, 0)
+  c_enc  = alloc_boot_class('ENCODING', 'Encoding', c_obj, 0, 0, 0)
+
+  /* 3. Rebuild base MROs and wire standard ooRexx INHERIT mixins */
+  ignored_err = _behav.rebuildClassMro(c_obj)
+  ignored_err = _behav.inheritMixin(c_str, c_cmpb, 0)
+  ignored_err = _behav.inheritMixin(c_arr, c_ocoll, 0)
+  ignored_err = _behav.inheritMixin(c_lst, c_ocoll, 0)
+  ignored_err = _behav.inheritMixin(c_que, c_ocoll, 0)
+  ignored_err = _behav.inheritMixin(c_cque, c_ocoll, 0)
+  ignored_err = _behav.inheritMixin(c_stm, c_mcoll, 0)
+  ignored_err = _behav.inheritMixin(c_dir, c_mcoll, 0)
+  ignored_err = _behav.inheritMixin(c_stbl, c_mcoll, 0)
+  ignored_err = _behav.inheritMixin(c_tbl, c_mcoll, 0)
+  ignored_err = _behav.inheritMixin(c_idtbl, c_mcoll, 0)
+  ignored_err = _behav.inheritMixin(c_rel, c_mcoll, 0)
+  ignored_err = _behav.inheritMixin(c_set, c_mcoll, 0)
+  ignored_err = _behav.inheritMixin(c_set, c_scoll, 0)
+  ignored_err = _behav.inheritMixin(c_bag, c_mcoll, 0)
+  ignored_err = _behav.inheritMixin(c_bag, c_scoll, 0)
+  ignored_err = _behav.inheritMixin(c_dt, c_ordb, 0)
+  ignored_err = _behav.inheritMixin(c_ts, c_ordb, 0)
+  ignored_err = _behav.inheritMixin(c_fil, c_ordb, 0)
+
+  call _heap.configureStemPrototype(c_stm, _behav.classInstanceBehav(c_stm))
+
+  /* 4. Register Built-in Methods on Classes */
+  /* Object */
+  call reg_builtin(c_obj, 'NEW', 101, 1)
+  call reg_builtin(c_obj, 'ENHANCED', 122, 1)
+  call reg_builtin(c_obj, 'INIT', 102, 0)
+  call reg_builtin(c_obj, 'CLASS', 103, 0)
+  call reg_builtin(c_obj, 'STRING', 104, 0)
+  call reg_builtin(c_obj, 'DEFAULTNAME', 105, 0)
+  call reg_builtin(c_obj, 'OBJECTNAME', 106, 0)
+  call reg_builtin(c_obj, 'OBJECTNAME=', 107, 0)
+  call reg_builtin(c_obj, 'IDENTITYHASH HASHCODE', 108, 0)
+  call reg_builtin(c_obj, 'ISA ISINSTANCEOF', 109, 0)
+  call reg_builtin(c_obj, 'HASMETHOD', 110, 0)
+  call reg_builtin(c_obj, 'INSTANCEMETHOD', 111, 0)
+  call reg_builtin(c_obj, 'INSTANCEMETHODS', 112, 0)
+  call reg_builtin(c_obj, 'SETMETHOD', 113, 0)
+  call reg_builtin(c_obj, 'UNSETMETHOD', 114, 0)
+  call reg_builtin(c_obj, 'SEND', 115, 0)
+  call reg_builtin(c_obj, 'SENDWITH', 116, 0)
+  call reg_builtin(c_obj, 'START STARTWITH', 117, 0)
+  call reg_builtin(c_obj, 'REQUEST', 118, 0)
+  call reg_builtin(c_obj, 'COPY', 119, 0)
+  call reg_builtin(c_obj, '= ==', 120, 0)
+  call reg_builtin(c_obj, '\= ¬= <> >< \== ¬==', 121, 0)
+
+  /* Class */
+  call reg_builtin(c_cls, 'ID', 126, 0)
+  call reg_builtin(c_cls, 'METACLASS', 127, 0)
+  call reg_builtin(c_cls, 'BASECLASS', 128, 0)
+  call reg_builtin(c_cls, 'SUPERCLASS', 129, 0)
+  call reg_builtin(c_cls, 'SUPERCLASSES', 130, 0)
+  call reg_builtin(c_cls, 'SUBCLASSES', 131, 0)
+  call reg_builtin(c_cls, 'ISSUBCLASSOF SUBCLASSOF', 132, 0)
+  call reg_builtin(c_cls, 'ISMETACLASS', 133, 0)
+  call reg_builtin(c_cls, 'ISABSTRACT', 134, 0)
+  call reg_builtin(c_cls, 'QUERYMIXINCLASS ISMIXINCLASS', 146, 0)
+  call reg_builtin(c_cls, 'PACKAGE', 135, 0)
+  call reg_builtin(c_cls, 'SUBCLASS', 136, 0)
+  call reg_builtin(c_cls, 'MIXINCLASS', 137, 0)
+  call reg_builtin(c_cls, 'INHERIT', 138, 0)
+  call reg_builtin(c_cls, 'DEFINE', 139, 0)
+  call reg_builtin(c_cls, 'DEFINEMETHODS', 140, 0)
+  call reg_builtin(c_cls, 'DELETE', 141, 0)
+  call reg_builtin(c_cls, 'METHOD', 142, 0)
+  call reg_builtin(c_cls, 'METHODS', 143, 0)
+  call reg_builtin(c_cls, 'ANNOTATIONS', 144, 0)
+  call reg_builtin(c_cls, 'ANNOTATION', 145, 0)
+  call reg_builtin(c_cls, 'ENHANCED', 122, 0)
+
+  /* Method, Routine, Package, RexxContext */
+  call reg_builtin(c_mth, 'NEW', 151, 1)
+  call reg_builtin(c_mth, 'NEWFILE', 152, 1)
+  call reg_builtin(c_mth, 'ISGUARDED', 153, 0)
+  call reg_builtin(c_mth, 'ISPRIVATE', 154, 0)
+  call reg_builtin(c_mth, 'ISPROTECTED', 155, 0)
+  call reg_builtin(c_mth, 'ISPACKAGE', 156, 0)
+  call reg_builtin(c_mth, 'ISABSTRACT', 157, 0)
+  call reg_builtin(c_mth, 'ISATTRIBUTE', 158, 0)
+  call reg_builtin(c_mth, 'SETUNGUARDED', 159, 0)
+  call reg_builtin(c_mth, 'SETGUARDED', 160, 0)
+  call reg_builtin(c_mth, 'SETPRIVATE', 161, 0)
+  call reg_builtin(c_mth, 'SETPROTECTED', 162, 0)
+  call reg_builtin(c_mth, 'SCOPE', 163, 0)
+  call reg_builtin(c_mth, 'SOURCE', 164, 0)
+  call reg_builtin(c_mth, 'PACKAGE', 165, 0)
+  call reg_builtin(c_mth, 'ANNOTATIONS', 144, 0)
+  call reg_builtin(c_mth, 'ANNOTATION', 145, 0)
+
+  call reg_builtin(c_rtn, 'NEW', 166, 1)
+  call reg_builtin(c_rtn, 'NEWFILE', 167, 1)
+  call reg_builtin(c_rtn, 'CALL []', 168, 0)
+  call reg_builtin(c_rtn, 'CALLWITH', 169, 0)
+  call reg_builtin(c_rtn, 'SOURCE', 170, 0)
+  call reg_builtin(c_rtn, 'PACKAGE', 171, 0)
+  call reg_builtin(c_rtn, 'ANNOTATIONS', 144, 0)
+  call reg_builtin(c_rtn, 'ANNOTATION', 145, 0)
+
+  call reg_builtin(c_pkg, 'NEW', 172, 1)
+  call reg_builtin(c_pkg, 'NAME', 173, 0)
+  call reg_builtin(c_pkg, 'SOURCE', 174, 0)
+  call reg_builtin(c_pkg, 'SOURCELINE', 175, 0)
+  call reg_builtin(c_pkg, 'SOURCESIZE', 176, 0)
+  call reg_builtin(c_pkg, 'FINDCLASS', 177, 0)
+  call reg_builtin(c_pkg, 'FINDROUTINE', 178, 0)
+  call reg_builtin(c_pkg, 'RESOURCE', 179, 0)
+  call reg_builtin(c_pkg, 'CLASSES PUBLICCLASSES ROUTINES PUBLICROUTINES RESOURCES NAMESPACES', 180, 0)
+  call reg_builtin(c_pkg, 'ADDCLASS ADDPUBLICCLASS ADDROUTINE ADDPUBLICROUTINE ADDPACKAGE', 181, 0)
+  call reg_builtin(c_pkg, 'ANNOTATIONS', 144, 0)
+  call reg_builtin(c_pkg, 'ANNOTATION', 145, 0)
+
+  call reg_builtin(c_ctx, 'PACKAGE EXECUTABLE CONDITION THREAD', 182, 0)
+  call reg_builtin(c_ctx, 'VARIABLES', 183, 0)
+  call reg_builtin(c_ctx, 'ARGS', 184, 0)
+  call reg_builtin(c_ctx, 'DIGITS FUZZ FORM LINE NAME RS', 185, 0)
+
+  /* String */
+  call reg_builtin(c_str, 'NEW', 186, 1)
+  call reg_builtin(c_str, 'STRING MAKESTRING', 186, 0)
+  call reg_builtin(c_str, 'LENGTH', 187, 0)
+  call reg_builtin(c_str, '+', 188, 0)
+  call reg_builtin(c_str, '-', 189, 0)
+  call reg_builtin(c_str, '*', 190, 0)
+  call reg_builtin(c_str, '/', 191, 0)
+  call reg_builtin(c_str, '%', 192, 0)
+  call reg_builtin(c_str, '//', 193, 0)
+  call reg_builtin(c_str, '**', 194, 0)
+  call reg_builtin(c_str, '=', 195, 0)
+  call reg_builtin(c_str, '\= ¬= <> ><', 196, 0)
+  call reg_builtin(c_str, '<', 197, 0)
+  call reg_builtin(c_str, '>', 198, 0)
+  call reg_builtin(c_str, '<= \> ¬>', 199, 0)
+  call reg_builtin(c_str, '>= \< ¬<', 200, 0)
+  call reg_builtin(c_str, '==', 201, 0)
+  call reg_builtin(c_str, '\== ¬==', 202, 0)
+  call reg_builtin(c_str, '<<', 203, 0)
+  call reg_builtin(c_str, '>>', 204, 0)
+  call reg_builtin(c_str, '<<= \>> ¬>>', 205, 0)
+  call reg_builtin(c_str, '>>= \<< ¬<<', 206, 0)
+  call reg_builtin(c_str, '&', 207, 0)
+  call reg_builtin(c_str, '|', 208, 0)
+  call reg_builtin(c_str, '&&', 209, 0)
+  call reg_builtin(c_str, '\ ¬', 210, 0)
+  call reg_builtin(c_str, '|| CONCAT ABUT', 211, 0)
+  call reg_builtin_op(c_str, '', 211)
+  call reg_builtin_op(c_str, ' ', 212)
+  call reg_builtin(c_str, 'SUBSTR []', 213, 0)
+  call reg_builtin(c_str, 'SUBCHAR', 214, 0)
+  call reg_builtin(c_str, 'LEFT', 215, 0)
+  call reg_builtin(c_str, 'RIGHT', 216, 0)
+  call reg_builtin(c_str, 'POS INDEX', 217, 0)
+  call reg_builtin(c_str, 'CASELESSPOS', 218, 0)
+  call reg_builtin(c_str, 'LASTPOS', 219, 0)
+  call reg_builtin(c_str, 'CASELESSLASTPOS', 220, 0)
+  call reg_builtin(c_str, 'UPPER', 221, 0)
+  call reg_builtin(c_str, 'LOWER', 222, 0)
+  call reg_builtin(c_str, 'STRIP', 223, 0)
+  call reg_builtin(c_str, 'SPACE', 224, 0)
+  call reg_builtin(c_str, 'CENTER CENTRE', 225, 0)
+  call reg_builtin(c_str, 'COPIES', 226, 0)
+  call reg_builtin(c_str, 'REVERSE', 227, 0)
+  call reg_builtin(c_str, 'WORDS', 228, 0)
+  call reg_builtin(c_str, 'WORD', 229, 0)
+  call reg_builtin(c_str, 'SUBWORD', 230, 0)
+  call reg_builtin(c_str, 'CHANGESTR', 231, 0)
+  call reg_builtin(c_str, 'COUNTSTR', 232, 0)
+  call reg_builtin(c_str, 'MAKEARRAY', 233, 0)
+  call reg_builtin(c_str, 'ABS', 234, 0)
+  call reg_builtin(c_str, 'C2X', 235, 0)
+  call reg_builtin(c_str, 'C2D', 236, 0)
+  call reg_builtin(c_str, 'X2C', 237, 0)
+  call reg_builtin(c_str, 'TOUPPERCASE TOFULLUPPER', 238, 0)
+  call reg_builtin(c_str, 'TOLOWERCASE TOFULLLOWER', 239, 0)
+  call reg_builtin(c_str, 'TOCASEFOLD', 240, 0)
+  call reg_builtin(c_str, 'CASELESSEQUALS', 241, 0)
+  call reg_builtin(c_str, 'DATATYPE', 242, 0)
+  call reg_builtin(c_str, 'ENCODE', 243, 0)
+  call reg_builtin(c_str, 'GRAPHEMES', 244, 0)
+  call reg_builtin(c_str, 'GRAPHEMECOUNT', 245, 0)
+  call reg_builtin(c_str, 'CODEPOINT', 246, 0)
+  call reg_builtin(c_str, 'SIGN TRUNC FORMAT MAX MIN DELSTR INSERT OVERLAY TRANSLATE VERIFY ABBREV CASELESSABBREV COMPARE CASELESSCOMPARE COMPARETO CASELESSCOMPARETO WORDINDEX WORDLENGTH WORDPOS CASELESSWORDPOS DELWORD STARTSWITH ENDSWITH CONTAINS MATCH CASELESSMATCH D2C D2X X2D X2B B2X BITAND BITOR BITXOR TONFC TONFD TONFKC TONFKD ISNFC ISNFD ISNFKC ISNFKD TOSIMPLECASEFOLD TOTURKICCASEFOLD TOTURKICSIMPLECASEFOLD CODEPOINTS', 286, 0)
+
+  /* MutableBuffer, Stem, Supplier, VariableReference */
+  call reg_builtin(c_mb, 'NEW', 247, 1)
+  call reg_builtin(c_mb, 'STRING MAKESTRING', 248, 0)
+  call reg_builtin(c_mb, 'LENGTH', 249, 0)
+  call reg_builtin(c_mb, 'GETBUFFERSIZE', 250, 0)
+  call reg_builtin(c_mb, 'SETBUFFERSIZE', 251, 0)
+  call reg_builtin(c_mb, 'APPEND', 252, 0)
+  call reg_builtin(c_mb, 'INSERT', 253, 0)
+  call reg_builtin(c_mb, 'OVERLAY', 254, 0)
+  call reg_builtin(c_mb, 'DELETE DELSTR', 255, 0)
+  call reg_builtin(c_mb, 'REPLACEAT', 256, 0)
+  call reg_builtin(c_mb, 'SUBSTR []', 257, 0)
+  call reg_builtin(c_mb, 'UPPER', 258, 0)
+
+  call reg_builtin(c_stm, 'NEW', 259, 1)
+  call reg_builtin(c_stm, '[] AT', 260, 0)
+  call reg_builtin(c_stm, '[]= PUT', 261, 0)
+  call reg_builtin(c_stm, 'HASINDEX', 262, 0)
+  call reg_builtin(c_stm, 'REMOVE DELETE', 263, 0)
+  call reg_builtin(c_stm, 'ITEMS', 264, 0)
+  call reg_builtin(c_stm, 'EMPTY', 265, 0)
+  call reg_builtin(c_stm, 'SUPPLIER', 266, 0)
+
+  call reg_builtin(c_sup, 'NEW', 267, 1)
+  call reg_builtin(c_sup, 'AVAILABLE', 268, 0)
+  call reg_builtin(c_sup, 'ITEM', 269, 0)
+  call reg_builtin(c_sup, 'INDEX', 270, 0)
+  call reg_builtin(c_sup, 'NEXT', 271, 0)
+  call reg_builtin(c_gsup, 'NEW', 267, 1)
+
+  call reg_builtin(c_vr, 'NAME', 272, 0)
+  call reg_builtin(c_vr, 'VALUE', 273, 0)
+  call reg_builtin(c_vr, 'VALUE=', 274, 0)
+  call reg_builtin(c_vr, 'UNKNOWN', 275, 0)
+
+  /* Unicode, Graphemes, Bytes, MutableBytes, Encoding */
+  call reg_builtin(c_uni, 'VERSION', 276, 1)
+  call reg_builtin(c_uni, 'FROMCODEPOINT', 277, 1)
+  call reg_builtin(c_uni, 'TONFC TONFD TONFKC TONFKD ISNFC ISNFD ISNFKC ISNFKD TOUPPERCASE TOLOWERCASE TOCASEFOLD TOSIMPLECASEFOLD TOTURKICCASEFOLD TOTURKICSIMPLECASEFOLD GRAPHEMECOUNT GRAPHEMEREVERSE ISLETTER CODEPOINT', 278, 1)
+  call reg_builtin(c_uni, 'TOTITLECASE TITLECASE WORDSEGMENTS SCRIPT SCRIPTS DISPLAYWIDTH GENERALCATEGORY', 279, 1)
+
+  call reg_builtin(c_grp, 'NEW', 280, 1)
+  call reg_builtin(c_grp, 'COUNT ITEMS LENGTH STRING MAKESTRING REVERSE [] AT SUBSTR POS MAKEARRAY SUPPLIER', 281, 0)
+
+  call reg_builtin(c_byt, 'NEW FROMHEX FROMBASE64 FROMSTRING', 282, 1)
+  call reg_builtin(c_byt, 'LENGTH SIZE [] AT SUBSTR SLICE TOHEX C2X TOBASE64 TOLATIN1STRING BYTES TOBYTES MAKEBYTES MUTABLEBYTES TOMUTABLEBYTES BITAND BITOR BITXOR BITNOT DECODE ISDECODABLE || CONCAT = == \= <> \==', 283, 0)
+  call reg_builtin(c_mbyt, 'NEW FROMHEX FROMBASE64 FROMSTRING', 282, 1)
+  call reg_builtin(c_mbyt, 'LENGTH SIZE [] AT []= SETBYTE APPEND CLEAR SUBSTR SLICE TOHEX C2X TOBASE64 TOLATIN1STRING BYTES TOBYTES MAKEBYTES MUTABLEBYTES TOMUTABLEBYTES BITAND BITOR BITXOR BITNOT DECODE ISDECODABLE || CONCAT = == \= <> \==', 283, 0)
+
+  call reg_builtin(c_enc, 'NEW FORNAME ISSUPPORTED SUPPORTEDENCODINGS ENCODE DECODE', 284, 1)
+  call reg_builtin(c_enc, 'NAME STRING ENCODE ENCODETOSTRING DECODE ISDECODABLE', 285, 0)
+
+  /* Tier 2 Collections */
+  call reg_builtin(c_arr, 'NEW OF', 401, 1)
+  call reg_builtin(c_arr, 'ITEMS ISEMPTY SIZE DIMENSION DIMENSIONS [] AT []= PUT HASINDEX REMOVE APPEND APPENDALL INSERT DELETE FIRST FIRSTITEM LAST LASTITEM NEXT PREVIOUS SECTION FILL EMPTY HASITEM INDEX REMOVEITEM MAKEARRAY ALLITEMS ALLINDEXES SUPPLIER TOSTRING MAKESTRING SORT STABLESORT SORTWITH STABLESORTWITH', 402, 0)
+
+  call reg_builtin(c_lst, 'NEW OF', 403, 1)
+  call reg_builtin(c_lst, 'ITEMS ISEMPTY EMPTY FIRST LAST FIRSTITEM LASTITEM NEXT PREVIOUS [] AT HASINDEX []= PUT APPEND INSERT REMOVE DELETE MAKEARRAY ALLITEMS ALLINDEXES SUPPLIER HASITEM INDEX REMOVEITEM', 404, 0)
+
+  call reg_builtin(c_que, 'NEW OF', 403, 1)
+  call reg_builtin(c_que, 'ITEMS SIZE ISEMPTY EMPTY PEEK PULL QUEUE APPEND PUSH [] AT []= PUT HASINDEX REMOVE DELETE MAKEARRAY ALLITEMS ALLINDEXES SUPPLIER', 405, 0)
+  call reg_builtin(c_cque, 'NEW OF', 403, 1)
+  call reg_builtin(c_cque, 'ITEMS SIZE ISEMPTY EMPTY PEEK PULL QUEUE APPEND PUSH RESIZE [] AT []= PUT HASINDEX REMOVE DELETE MAKEARRAY ALLITEMS ALLINDEXES SUPPLIER', 405, 0)
+
+  call reg_builtin(c_dir, 'NEW OF', 406, 1)
+  call reg_builtin(c_dir, 'ITEMS ISEMPTY EMPTY [] AT ENTRY []= PUT SETENTRY HASINDEX HASENTRY REMOVE DELETE HASITEM INDEX REMOVEITEM ALLINDEXES MAKEARRAY ALLITEMS SUPPLIER PUTALL UNKNOWN UNION + INTERSECTION DIFFERENCE - XOR SUBSET', 406, 0)
+  call reg_builtin(c_stbl, 'NEW OF', 406, 1)
+  call reg_builtin(c_stbl, 'ITEMS ISEMPTY EMPTY [] AT ENTRY []= PUT SETENTRY HASINDEX HASENTRY REMOVE DELETE HASITEM INDEX REMOVEITEM ALLINDEXES MAKEARRAY ALLITEMS SUPPLIER PUTALL UNION + INTERSECTION DIFFERENCE - XOR SUBSET', 406, 0)
+  call reg_builtin(c_prp, 'NEW LOAD', 406, 1)
+  call reg_builtin(c_prp, 'SETPROPERTY SETWHOLE SETLOGICAL GETPROPERTY GETWHOLE GETLOGICAL SAVE LOAD', 406, 0)
+
+  call reg_builtin(c_tbl, 'NEW OF', 407, 1)
+  call reg_builtin(c_tbl, 'ITEMS ISEMPTY EMPTY [] AT []= PUT HASINDEX REMOVE HASITEM INDEX REMOVEITEM ALLINDEXES MAKEARRAY ALLITEMS SUPPLIER PUTALL UNION + INTERSECTION DIFFERENCE - XOR SUBSET', 407, 0)
+  call reg_builtin(c_idtbl, 'NEW OF', 407, 1)
+  call reg_builtin(c_idtbl, 'ITEMS ISEMPTY EMPTY [] AT []= PUT HASINDEX REMOVE HASITEM INDEX REMOVEITEM ALLINDEXES MAKEARRAY ALLITEMS SUPPLIER PUTALL UNION + INTERSECTION DIFFERENCE - XOR SUBSET', 407, 0)
+  call reg_builtin(c_rel, 'NEW OF', 407, 1)
+  call reg_builtin(c_rel, 'ITEMS ISEMPTY EMPTY [] AT ALLAT []= PUT HASINDEX REMOVE REMOVEALL HASITEM INDEX REMOVEITEM ALLINDEXES MAKEARRAY ALLITEMS SUPPLIER PUTALL UNION + INTERSECTION DIFFERENCE - XOR SUBSET', 407, 0)
+  call reg_builtin(c_set, 'NEW OF', 407, 1)
+  call reg_builtin(c_set, 'ITEMS ISEMPTY EMPTY [] AT []= PUT HASINDEX REMOVE HASITEM INDEX REMOVEITEM ALLINDEXES MAKEARRAY ALLITEMS SUPPLIER PUTALL UNION + INTERSECTION DIFFERENCE - XOR SUBSET', 407, 0)
+  call reg_builtin(c_bag, 'NEW OF', 407, 1)
+  call reg_builtin(c_bag, 'ITEMS ISEMPTY EMPTY [] AT ALLAT []= PUT HASINDEX REMOVE REMOVEALL HASITEM INDEX REMOVEITEM ALLINDEXES MAKEARRAY ALLITEMS SUPPLIER PUTALL UNION + INTERSECTION DIFFERENCE - XOR SUBSET', 407, 0)
+
+  /* Tier 3 + Concurrency */
+  call reg_builtin(c_ordb, '< << <= \> ¬> <<= > >> >= \< ¬< >>= = <> \= ¬=', 501, 0)
+  call reg_builtin(c_cmp, 'NEW', 502, 1)
+  call reg_builtin(c_cmp, 'COMPARE', 502, 0)
+  call reg_builtin(c_ccmp, 'NEW', 502, 1)
+  call reg_builtin(c_dcmp, 'NEW', 502, 1)
+  call reg_builtin(c_icmp, 'NEW', 502, 1)
+  call reg_builtin(c_colc, 'NEW', 502, 1)
+  call reg_builtin(c_ccolc, 'NEW', 502, 1)
+  call reg_builtin(c_ncmp, 'NEW', 502, 1)
+
+  call reg_builtin(c_dt, 'NEW TODAY MINDATE MAXDATE FROMISODATE FROMSTANDARDDATE FROMTICKS', 503, 1)
+  call reg_builtin(c_dt, 'YEAR MONTH DAY HOURS MINUTES SECONDS MICROSECONDS DAYOFYEAR DAYOFWEEK WEEKDAY FULLDATE TICKS ISODATE STRING STANDARDDATE NORMALDATE NORMALTIME DATE TIMEOFDAY ELAPSED ADDYEARS ADDDAYS ADDHOURS ADDMINUTES ADDSECONDS ADDMICROSECONDS + - COMPARETO', 504, 0)
+
+  call reg_builtin(c_ts, 'NEW FROMDAYS FROMHOURS FROMMINUTES FROMSECONDS FROMMICROSECONDS', 505, 1)
+  call reg_builtin(c_ts, 'DAYS HOURS MINUTES SECONDS MICROSECONDS TOTALMICROSECONDS TOTALSECONDS TOTALMINUTES TOTALHOURS TOTALDAYS SIGN STRING + - * / COMPARETO', 505, 0)
+
+  call reg_builtin(c_strm, 'NEW', 506, 1)
+  call reg_builtin(c_strm, 'STRING QUALIFY OPEN CLOSE FLUSH COMMAND QUERY SEEK POSITION STATE DESCRIPTION CHARS LINES CHARIN LINEIN CHAROUT LINEOUT SAY ARRAYIN MAKEARRAY ARRAYOUT', 506, 0)
+
+  call reg_builtin(c_fil, 'NEW SEPARATOR PATHSEPARATOR ISCASESENSITIVE TEMPORARYPATH', 507, 1)
+  call reg_builtin(c_fil, 'PATH STRING MAKESTRING ABSOLUTEPATH ABSOLUTEFILE NAME PARENT PARENTFILE EXISTS ISFILE ISDIRECTORY CANREAD CANWRITE LENGTH MAKEDIR MAKEDIRS DELETE DELETEDIR RENAMETO LIST LISTFILES', 507, 0)
+
+  call reg_builtin(c_mon, 'NEW', 508, 1)
+  call reg_builtin(c_mon, 'CURRENT DESTINATION UNKNOWN', 508, 0)
+
+  call reg_builtin(c_msg, 'NEW', 509, 1)
+  call reg_builtin(c_msg, 'START STARTWITH WAIT TARGET MESSAGENAME ARGUMENTS COMPLETED HASRESULT HASERROR ERRORCONDITION RESULT SEND SENDWITH', 509, 0)
+
+  call reg_builtin(c_alm, 'INIT CANCEL CANCELLED ISCANCELLED TRIGGERED ISTRIGGERED ATTACHMENT', 513, 0)
+  call reg_builtin(c_tkr, 'INIT CANCEL CANCELLED ISCANCELLED TRIGGERCOUNT ATTACHMENT', 514, 0)
+
+  call reg_builtin(c_info, 'ARCHITECTURE DIGITS INTERNALDIGITS FORM FUZZ LANGUAGELEVEL MAJORVERSION MINORVERSION MODIFICATION NAME PLATFORM DIRECTORYSEPARATOR PATHSEPARATOR ENDOFLINE CASESENSITIVEFILES PACKAGE', 510, 0)
+
+  call reg_builtin(c_rxq, 'NEW CREATE EXISTS DELETE OPEN', 511, 1)
+  call reg_builtin(c_rxq, 'GET STRING SET QUEUED ITEMS EMPTY DELETE PUSH QUEUE LINEOUT SAY PULL LINEIN PEEK MAKEARRAY SUPPLIER', 511, 0)
+
+  call reg_builtin(c_val, 'CLASSTYPE LOGICAL NUMBER NUMBERRANGE WHOLENUMBER WHOLENUMBERRANGE NONNEGATIVEWHOLENUMBER POSITIVEWHOLENUMBER', 512, 1)
+
+  call _behav.setBootstrapMode(0)
+
+  /* 5. Construct Pinned Global Directories (.environment, .local, .rexxinfo, .input, .output, .error) */
+  env_dir = _env.newInstanceOf(c_dir, 14, 1, 1)
+  loc_dir = _env.newInstanceOf(c_dir, 14, 1, 1)
+  rinfo = _env.newInstanceOf(c_info, 28, 1, 0)
+  sin_s = _env.newInstanceOf(c_strm, 24, 1, 0); call _heap.setObjStr(sin_s.slot(), 'stdin'); call _heap.setObjInt2(sin_s.slot(), 1)
+  sout_s = _env.newInstanceOf(c_strm, 24, 1, 0); call _heap.setObjStr(sout_s.slot(), 'stdout'); call _heap.setObjInt2(sout_s.slot(), 2)
+  serr_s = _env.newInstanceOf(c_strm, 24, 1, 0); call _heap.setObjStr(serr_s.slot(), 'stderr'); call _heap.setObjInt2(serr_s.slot(), 3)
+  in_m = _env.newInstanceOf(c_mon, 26, 1, 1); mb_id = _heap.objBucketId(in_m.slot()); call _heap.bktSetItemAt(mb_id, 1, sin_s); call _heap.bktSetLiveCount(mb_id, 1)
+  out_m = _env.newInstanceOf(c_mon, 26, 1, 1); mb_id = _heap.objBucketId(out_m.slot()); call _heap.bktSetItemAt(mb_id, 1, sout_s); call _heap.bktSetLiveCount(mb_id, 1)
+  err_m = _env.newInstanceOf(c_mon, 26, 1, 1); mb_id = _heap.objBucketId(err_m.slot()); call _heap.bktSetItemAt(mb_id, 1, serr_s); call _heap.bktSetLiveCount(mb_id, 1)
+
+  call _env.setGlobalSlots(env_dir.slot(), loc_dir.slot(), rinfo.slot(), in_m.slot(), out_m.slot(), err_m.slot(), sin_s.slot(), sout_s.slot(), serr_s.slot())
+
+  eb_id = _heap.objBucketId(env_dir.slot())
+  all_n[1] = 'OBJECT'; all_c[1] = c_obj
+  all_n[2] = 'CLASS'; all_c[2] = c_cls
+  all_n[3] = 'METHOD'; all_c[3] = c_mth
+  all_n[4] = 'ROUTINE'; all_c[4] = c_rtn
+  all_n[5] = 'PACKAGE'; all_c[5] = c_pkg
+  all_n[6] = 'REXXCONTEXT'; all_c[6] = c_ctx
+  all_n[7] = 'STRING'; all_c[7] = c_str
+  all_n[8] = 'MUTABLEBUFFER'; all_c[8] = c_mb
+  all_n[9] = 'STEM'; all_c[9] = c_stm
+  all_n[10] = 'SUPPLIER'; all_c[10] = c_sup
+  all_n[11] = 'NILOBJECT'; all_c[11] = c_nil
+  all_n[12] = 'VARIABLEREFERENCE'; all_c[12] = c_vr
+  all_n[13] = 'COLLECTION'; all_c[13] = c_coll
+  all_n[14] = 'ORDEREDCOLLECTION'; all_c[14] = c_ocoll
+  all_n[15] = 'MAPCOLLECTION'; all_c[15] = c_mcoll
+  all_n[16] = 'SETCOLLECTION'; all_c[16] = c_scoll
+  all_n[17] = 'ARRAY'; all_c[17] = c_arr
+  all_n[18] = 'LIST'; all_c[18] = c_lst
+  all_n[19] = 'QUEUE'; all_c[19] = c_que
+  all_n[20] = 'CIRCULARQUEUE'; all_c[20] = c_cque
+  all_n[21] = 'DIRECTORY'; all_c[21] = c_dir
+  all_n[22] = 'STRINGTABLE'; all_c[22] = c_stbl
+  all_n[23] = 'PROPERTIES'; all_c[23] = c_prp
+  all_n[24] = 'TABLE'; all_c[24] = c_tbl
+  all_n[25] = 'IDENTITYTABLE'; all_c[25] = c_idtbl
+  all_n[26] = 'RELATION'; all_c[26] = c_rel
+  all_n[27] = 'SET'; all_c[27] = c_set
+  all_n[28] = 'BAG'; all_c[28] = c_bag
+  all_n[29] = 'COMPARABLE'; all_c[29] = c_cmpb
+  all_n[30] = 'ORDERABLE'; all_c[30] = c_ordb
+  all_n[31] = 'COMPARATOR'; all_c[31] = c_cmp
+  all_n[32] = 'CASELESSCOMPARATOR'; all_c[32] = c_ccmp
+  all_n[33] = 'DESCENDINGCOMPARATOR'; all_c[33] = c_dcmp
+  all_n[34] = 'INVERTINGCOMPARATOR'; all_c[34] = c_icmp
+  all_n[35] = 'COLUMNCOMPARATOR'; all_c[35] = c_colc
+  all_n[36] = 'CASELESSCOLUMNCOMPARATOR'; all_c[36] = c_ccolc
+  all_n[37] = 'NUMERICCOMPARATOR'; all_c[37] = c_ncmp
+  all_n[38] = 'DATETIME'; all_c[38] = c_dt
+  all_n[39] = 'TIMESPAN'; all_c[39] = c_ts
+  all_n[40] = 'STREAM'; all_c[40] = c_strm
+  all_n[41] = 'FILE'; all_c[41] = c_fil
+  all_n[42] = 'MONITOR'; all_c[42] = c_mon
+  all_n[43] = 'MESSAGE'; all_c[43] = c_msg
+  all_n[44] = 'REXXINFO'; all_c[44] = c_info
+  all_n[45] = 'REXXQUEUE'; all_c[45] = c_rxq
+  all_n[46] = 'VALIDATE'; all_c[46] = c_val
+  all_n[47] = 'UNICODE'; all_c[47] = c_uni
+  all_n[48] = 'GRAPHEMES'; all_c[48] = c_grp
+  all_n[49] = 'GRAPHEMESUPPLIER'; all_c[49] = c_gsup
+  all_n[50] = 'BYTES'; all_c[50] = c_byt
+  all_n[51] = 'MUTABLEBYTES'; all_c[51] = c_mbyt
+  all_n[52] = 'ENCODING'; all_c[52] = c_enc
+  all_n[53] = 'ALARM'; all_c[53] = c_alm
+  all_n[54] = 'TICKER'; all_c[54] = c_tkr
+
+  do i = 1 to all_n[0]
+    call _heap.bktPutStr(eb_id, all_n[i], _heap.refForSlot(all_c[i]))
+  end
+  call _heap.bktPutStr(eb_id, 'NIL', .lloref..OoRef.ofNil())
+  call _heap.bktPutStr(eb_id, 'TRUE', .lloref..OoRef.ofString('1'))
+  call _heap.bktPutStr(eb_id, 'FALSE', .lloref..OoRef.ofString('0'))
+  call _heap.bktPutStr(eb_id, 'REXXINFO', rinfo)
+  call _heap.bktPutStr(eb_id, 'ENDFLINE', .lloref..OoRef.ofString('0a'x))
+  call _heap.bktPutStr(eb_id, 'ENDOFLINE', .lloref..OoRef.ofString('0a'x))
+
+  lb_id = _heap.objBucketId(loc_dir.slot())
+  call _heap.bktPutStr(lb_id, 'INPUT', in_m)
+  call _heap.bktPutStr(lb_id, 'OUTPUT', out_m)
+  call _heap.bktPutStr(lb_id, 'ERROR', err_m)
+  call _heap.bktPutStr(lb_id, 'DEBUGINPUT', in_m)
+  call _heap.bktPutStr(lb_id, 'TRACEOUTPUT', err_m)
+  call _heap.bktPutStr(lb_id, 'STDIN', sin_s)
+  call _heap.bktPutStr(lb_id, 'STDOUT', sout_s)
+  call _heap.bktPutStr(lb_id, 'STDERR', serr_s)
+  call _heap.bktPutStr(lb_id, 'STDQUE', llotier3..llo_tier3_dispatch(511, _heap.refForSlot(c_rxq), empty_args))
+  return
+
+/* ---- _rxcheckpoint UNINIT Drain & Explicit Safe-Point GC ---- */
+
+/** Callback invoked by RXVM rxvm_checkpoint_poll at execution_depth == 2.
+ * Bracketed by _c_pin_depth so no FIBER* op or recursive collect_handles runs. */
+llo_on_checkpoint: procedure = .void
+  call _env.enterCPin()
+  if _env.liveExtraFibers() = 0 & _env.inUninit() = 0 then do
+    call llo_drain_pending_uninit()
+  end
+  else if _heap.hasPendingUninit() then do
+    call _env.setUninitPending(1)
+  end
+  call _env.leaveCPin()
+  return
+
+llo_drain_pending_uninit: procedure = .void
+  no_a = .lloref..OoRef[]
+  u_obj = .lloref..OoRef
+  saved_uw = .int
+  ignored_u = .lloref..OoRef
+  if _env.inUninit() then return
+  call _env.setUninitPending(0)
+  if _heap.hasPendingUninit() = 0 then return
+  call _env.setInUninit(1)
+  saved_uw = _env.unwindKind()
+  do while _heap.hasPendingUninit()
+    u_obj = _heap.popPendingUninit()
+    if u_obj.isHeap() then do
+      ignored_u = llo_send(0, u_obj, 'UNINIT', no_a, 0)
+      if saved_uw = 0 then call _env.clearUnwind()
+    end
+  end
+  call _env.setInUninit(0)
+  return
+
+llo_checkpoint_gc: procedure = .int
+  arg force = 0
+  reclaimed = .int
+  if _env.inUninit() then return 0
+  if force = 0 & _env.allocsSinceGc() < 2048 then return 0
+  reclaimed = _env.collectGarbageOnly(0)
+  if _env.cPinDepth() = 0 & _heap.hasPendingUninit() then do
+    call llo_drain_pending_uninit()
+    if force then reclaimed = reclaimed + _env.collectGarbageOnly(0)
+  end
+  return reclaimed
+
+/* ---- Cooperative rxfiber Primitives & Multi-Activity Runners ---- */
+
+llo_fiber_yield: procedure = .void
+  arg wake_tag = .int
+  me = .int
+  st = .int
+  if _env.cPinDepth() > 0 then return
+  me = _env.activeActivityId()
+  st = 0
+  assembler fiberyield st, wake_tag
+  call _env.setActiveActivityId(me)
+  return
+
+llo_fiber_park: procedure = .int
+  arg wake_tag = .int, timeout_us = .int
+  me = .int
+  st = .int
+  trap_kind = .int
+  sname = .string
+  ignored_s = .lloref..OoRef
+  me = _env.activeActivityId()
+  st = 0
+  trap_kind = 0
+  do
+    assembler fiberpark st, wake_tag, timeout_us
+  on signal failure, not_implemented as sig
+    sname = upper(sig.name())
+    if sname == 'NOT_IMPLEMENTED' then trap_kind = 1
+    else trap_kind = 2
+  end
+  call _env.setActiveActivityId(me)
+  if trap_kind = 1 then do
+    /* CLOCK-less rxlean fallback: yield once cooperatively and report timeout */
+    call llo_fiber_yield(0)
+    return 1
+  end
+  if trap_kind = 2 then do
+    ignored_s = lloenv..llo_raise_syntax('98.900', 'Deadlock detected: all activities are blocked')
+    return -1
+  end
+  return st
+
+/** Lazily materialize OVP locks for inline guarded frames when the first extra
+ * fiber is about to spawn or a GUARD instruction executes. */
+llo_materialize_active_guards: procedure = .void
+  aid = .int
+  top_d = .int
+  d = .int
+  sr = .lloref..OoRef
+  dc = .int
+  ovp = .int
+  aid = _env.activeActivityId()
+  top_d = _env.actTopFrame(aid)
+  do d = 1 to top_d
+    if _env.actFrameIsGuarded(aid, d) = 1 & _env.actFrameOvpPool(aid, d) = 0 then do
+      sr = _env.actFrameSelf(aid, d)
+      dc = _env.actFrameDefiningClass(aid, d)
+      if sr.isHeap() & dc > 0 then do
+        ovp = _heap.ensureOvpPool(sr.slot(), dc)
+        call _env.setActFrameOvpPool(aid, d, ovp)
+        call _env.setOvpOwnerAct(ovp, aid)
+        call _env.setOvpLockDepth(ovp, _env.ovpLockDepth(ovp) + 1)
+      end
+    end
+  end
+  return
+
+llo_ovp_acquire: procedure = .void
+  arg ovp_pid = .int, levels = .int, expose out_borrowed = .int
+  me = .int
+  holder = .int
+  wtag = .int
+  ignored_p = .int
+  out_borrowed = 0
+  if ovp_pid < 1 | levels < 1 then return
+  me = _env.activeActivityId()
+  do forever
+    holder = _env.ovpOwnerAct(ovp_pid)
+    if holder = 0 | holder = me then do
+      call _env.setOvpOwnerAct(ovp_pid, me)
+      call _env.setOvpLockDepth(ovp_pid, _env.ovpLockDepth(ovp_pid) + levels)
+      return
+    end
+    if _env.isBorrowingFrom(holder, me) then do
+      out_borrowed = 1
+      call _env.setOvpLockDepth(ovp_pid, _env.ovpLockDepth(ovp_pid) + levels)
+      return
+    end
+    wtag = _env.ovpWakeTag(ovp_pid)
+    call _env.addOvpLockWaiters(ovp_pid, 1)
+    ignored_p = llo_fiber_park(wtag, 0)
+    call _env.addOvpLockWaiters(ovp_pid, -1)
+    if _env.unwindKind() <> 0 then return
+  end
+  return
+
+llo_ovp_release: procedure = .void
+  arg ovp_pid = .int, levels = .int, is_borrowed = 0
+  call _env.releaseOvpLevels(ovp_pid, levels, is_borrowed)
+  return
+
+/** Slow-path clause poll invoked by lloexec.llo_exec_line ONLY when
+ * _env.hasSlowWork() == 1 (deferred UNINIT drain or multi-fiber 64-clause quantum). */
+llo_exec_slow_poll: procedure = .void
+  if _env.uninitPending() = 1 & _env.cPinDepth() = 0 & _env.inUninit() = 0 then do
+    call llo_drain_pending_uninit()
+  end
+  if _env.liveExtraFibers() > 0 & _env.cPinDepth() = 0 then do
+    if _env.tickClauseQuantum() then call llo_fiber_yield(0)
+  end
+  return
+
+llo_spawn_message_fiber: procedure = .void
+  arg msg_slot = .int
+  child_act = .int
+  st_f = .int
+  fid_f = .int
+  if _env.liveExtraFibers() = 0 then call llo_materialize_active_guards()
+  child_act = _env.allocChildActivity(0)
+  call _env.configureMessageTask(child_act, msg_slot)
+  st_f = 0
+  fid_f = 0
+  assembler fiberfork st_f, fid_f, llo_fiber_entry(), child_act
+  return
+
+llo_wait_message_done: procedure = .void
+  arg msg_slot = .int
+  wtag = .int
+  ignored_p = .int
+  if msg_slot < 1 | _heap.isAlive(msg_slot) = 0 then return
+  wtag = _heap.objInt3(msg_slot)
+  if wtag < 1 then do
+    wtag = _env.nextWakeTag()
+    call _heap.setObjInt3(msg_slot, wtag)
+  end
+  do while _heap.objInt1(msg_slot) <> 1
+    ignored_p = llo_fiber_park(wtag, 0)
+    if _env.unwindKind() <> 0 then return
+  end
+  return
+
+llo_spawn_timer_fiber: procedure = .void
+  arg timer_slot = .int, is_ticker = .int, delay_us = .int, interval_us = .int
+  child_act = .int
+  st_f = .int
+  fid_f = .int
+  if _env.liveExtraFibers() = 0 then call llo_materialize_active_guards()
+  child_act = _env.allocChildActivity(0)
+  call _env.configureTimerTask(child_act, timer_slot, is_ticker, delay_us, interval_us)
+  st_f = 0
+  fid_f = 0
+  assembler fiberfork st_f, fid_f, llo_fiber_entry(), child_act
+  return
+
+/** Drain all live extra child activities before program/test completion. */
+llo_wait_all_extra_fibers: procedure = .void
+  arg abort_timers = 0
+  ignored_p = .int
+  if abort_timers then do
+    call _env.setShuttingDown(1)
+    call _env.cancelAllActiveTimers()
+  end
+  do while _env.liveExtraFibers() > 0
+    call _env.setWaitingAllDone(1)
+    ignored_p = llo_fiber_park(1, 0)
+    if _env.unwindKind() <> 0 then do
+      call _env.setWaitingAllDone(0)
+      call _env.setShuttingDown(1)
+      call _env.cancelAllActiveTimers()
+      if _env.liveExtraFibers() > 0 then call llo_fiber_yield(0)
+      return
+    end
+  end
+  call _env.setWaitingAllDone(0)
+  if _env.uninitPending() = 1 & _env.cPinDepth() = 0 & _env.inUninit() = 0 then do
+    call llo_drain_pending_uninit()
+  end
+  return
+
+/** Root entry point for every FIBERFORK RRPR child activity. */
+llo_fiber_entry: procedure = .void
+  arg my_act_id = .int
+  tk = .int
+  recv = .lloref..OoRef
+  mid = .int
+  def_cls = .int
+  sup_scope = .int
+  msg_upper = .string
+  args = .lloref..OoRef[]
+  box_id = .int
+  mpkg = .int
+  mobj_s = .int
+  muid = .int
+  pkg_dg = .int
+  pkg_fz = .int
+  pkg_fm = .int
+  fd = .int
+  ovp_m = .int
+  bor_m = .int
+  mkind = .int
+  cid = .int
+  ans = .lloref..OoRef
+  has_ret = .int
+  aot_rc = .int
+  was_replied = .int
+  uw = .int
+  wtag = .int
+  u_cond = .string
+  u_code = .string
+  u_msg = .string
+  u_desc = .string
+  u_add = .int
+  u_obj = .int
+  u_ret = .lloref..OoRef
+  u_has_ret = .int
+  u_ec = .int
+  mslot = .int
+  bid_m = .int
+  tgt = .lloref..OoRef
+  a_ref = .lloref..OoRef
+  sup_ref = .lloref..OoRef
+  sup_s = .int
+  mx = .int
+  aok = .int
+  cslot_m = .int
+  tslot = .int
+  is_tkr = .int
+  dur_us = .int
+  ctag = .int
+  bid_t = .int
+  tcnt = .int
+  empty_a = .lloref..OoRef[]
+  tr_a = .lloref..OoRef[]
+  ignored_pk = .int
+  ignored_tr = .lloref..OoRef
+
+  call _env.setActiveActivityId(my_act_id)
+  tk = _env.actTaskKind(my_act_id)
+
+  if tk = 1 then do
+    /* TASK_REPLY_METHOD: _may_reply == 1 user method */
+    recv = _env.actTaskRecv(my_act_id)
+    mid = _env.actTaskMid(my_act_id)
+    def_cls = _env.actTaskDefCls(my_act_id)
+    sup_scope = _env.actTaskSupScope(my_act_id)
+    msg_upper = _env.actTaskMsg(my_act_id)
+    args = _env.actTaskArgs(my_act_id)
+    box_id = _env.actTaskBoxId(my_act_id)
+
+    mpkg = _behav.methodPackageId(mid)
+    pkg_dg = 9; pkg_fz = 0; pkg_fm = 1
+    if mpkg > 0 then do
+      if _heap.objInt1(mpkg) > 0 then pkg_dg = _heap.objInt1(mpkg)
+      if _heap.objInt2(mpkg) >= 0 then pkg_fz = _heap.objInt2(mpkg)
+      if _heap.objInt3(mpkg) > 0 then pkg_fm = _heap.objInt3(mpkg)
+    end
+    mobj_s = _behav.methodObjSlot(mid)
+    fd = _env.pushFrame(mpkg, recv, def_cls, sup_scope, msg_upper, mobj_s, args, pkg_dg, pkg_fz, pkg_fm, 0, 0)
+    call _env.setFrameReplyBox(box_id, fd)
+    if _behav.methodIsGuarded(mid) & recv.isHeap() & def_cls > 0 then do
+      ovp_m = _heap.ensureOvpPool(recv.slot(), def_cls)
+      bor_m = 0
+      call llo_ovp_acquire(ovp_m, 1, bor_m)
+      if _env.unwindKind() = 0 then do
+        call _env.setFrameIsGuarded(1, fd)
+        call _env.setFrameOvpPool(ovp_m, fd)
+        call _env.setFrameBorrowedOvp(bor_m, fd)
+      end
+    end
+
+    ans = .lloref..OoRef()
+    if _env.unwindKind() = 0 then do
+      mkind = _behav.methodKind(mid)
+      cid = _behav.methodCodeId(mid)
+      if mkind = 2 then do
+        has_ret = 0
+        muid = _behav.methodUnitId(mid)
+        ans = lloenv..llo_dyn_invoke_ir(muid, cid, fd, has_ret)
+        if has_ret = 0 & _env.unwindKind() = 4 & _env.unwindHasReturn() then ans = _env.unwindReturnVal()
+      end
+      else if mkind = 3 then do
+        aot_rc = lloaot..aot_invoke(cid, fd)
+        if aot_rc >= 0 & _env.unwindKind() = 4 then do
+          if _env.unwindHasReturn() then ans = _env.unwindReturnVal()
+          else ans = .lloref..OoRef()
+        end
+      end
+    end
+
+    was_replied = _env.frameReplied(fd)
+    uw = _env.unwindKind()
+    call _env.setActParentBorrowing(my_act_id, 0)
+    if uw = 2 then do
+      u_cond = _env.unwindCond(); u_code = _env.unwindCode(); u_msg = _env.unwindMsg(); u_desc = _env.unwindDesc(); u_add = _env.unwindAddSlot(); u_obj = _env.unwindObjSlot()
+    end
+    else if uw = 3 then do
+      u_ret = _env.unwindReturnVal(); u_has_ret = _env.unwindHasReturn(); u_ec = _env.exitCode()
+    end
+    call _env.popFrame(1)
+
+    if was_replied = 0 then do
+      wtag = _env.replyBoxWakeTag(box_id)
+      if uw = 2 | uw = 3 then call _env.replyBoxCaptureActiveUnwind(box_id)
+      else call _env.replyBoxSetResult(box_id, ans, ans.isPresent())
+      call _env.clearUnwind()
+      call llo_fiber_yield(wtag)
+    end
+    else do
+      /* Detached post-REPLY tail finished; propagate unhandled SYNTAX/EXIT to primary if idle */
+      call _env.clearUnwind()
+      if uw = 2 then do
+        call _env.setActiveActivityId(1)
+        if _env.unwindKind() = 0 then call _env.deliverPropagatedCondition(u_cond, u_code, u_msg, u_desc, u_add, u_obj)
+        call _env.setActiveActivityId(my_act_id)
+      end
+      else if uw = 3 then do
+        call _env.setActiveActivityId(1)
+        if _env.unwindKind() = 0 then call _env.triggerExit(u_ret, u_has_ret, u_ec)
+        call _env.setActiveActivityId(my_act_id)
+      end
+    end
+  end
+  else if tk = 2 then do
+    /* TASK_ASYNC_MESSAGE: Message~start / Object~start */
+    mslot = _env.actTaskSlot(my_act_id)
+    if mslot >= 1 & _heap.isAlive(mslot) then do
+      bid_m = _heap.objBucketId(mslot)
+      tgt = _heap.bktItemAt(bid_m, 1)
+      a_ref = _heap.bktItemAt(bid_m, 2)
+      sup_ref = _heap.bktItemAt(bid_m, 5)
+      sup_s = 0
+      if sup_ref.isHeap() then sup_s = sup_ref.slot()
+      margs_m = .lloref..OoRef[]
+      margs_m = llotier1..llo_extract_array_refs(a_ref, mx, aok)
+      ans = llo_send(0, tgt, _heap.objStr(mslot), margs_m, sup_s)
+      if _env.unwindKind() <> 0 then do
+        cslot_m = _env.unwindObjSlot()
+        if cslot_m < 1 then cslot_m = _env.buildConditionObject(_env.unwindCond(), _env.unwindCode(), _env.unwindMsg(), _env.unwindDesc(), 'SIGNAL', _env.unwindAddSlot(), 0)
+        call _heap.setObjInt2(mslot, 2)
+        if cslot_m > 0 then call _heap.bktSetItemAt(bid_m, 4, _heap.refForSlot(cslot_m))
+        call _env.clearUnwind()
+      end
+      else do
+        if ans.isPresent() then do
+          call _heap.setObjInt2(mslot, 1)
+          call _heap.bktSetItemAt(bid_m, 3, ans)
+        end
+        else call _heap.setObjInt2(mslot, 0)
+      end
+      call _heap.setObjInt1(mslot, 1)
+      wtag = _heap.objInt3(mslot)
+      if wtag > 0 then call llo_fiber_yield(wtag)
+    end
+  end
+  else if tk = 3 then do
+    /* TASK_TIMER: .Alarm / .Ticker */
+    tslot = _env.actTaskSlot(my_act_id)
+    is_tkr = _env.actTaskIsTicker(my_act_id)
+    dur_us = _env.actTaskDelayUs(my_act_id)
+    if tslot >= 1 & _heap.isAlive(tslot) then do
+      ctag = _heap.objInt3(tslot)
+      bid_t = _heap.objBucketId(tslot)
+      if is_tkr = 0 then do
+        if _heap.isAlive(tslot) & _heap.objInt1(tslot) = 0 & _env.shuttingDown() = 0 then do
+          ignored_pk = llo_fiber_park(ctag, dur_us)
+        end
+        call _env.unregisterActiveTimer(tslot)
+        if _heap.isAlive(tslot) & _heap.objInt1(tslot) = 0 & _env.shuttingDown() = 0 then do
+          call _heap.setObjInt2(tslot, 1)
+          tgt = _heap.bktItemAt(bid_t, 1)
+          if tgt.isHeap() & _heap.payKind(tgt.slot()) = 27 then do
+            ignored_tr = llo_send(0, tgt, 'SEND', empty_a, 0)
+          end
+          else do
+            tr_a[1] = _heap.refForSlot(tslot)
+            ignored_tr = llo_send(0, tgt, 'TRIGGERED', tr_a, 0)
+          end
+          call _env.clearUnwind()
+        end
+      end
+      else do
+        do while _heap.isAlive(tslot) & _heap.objInt1(tslot) = 0 & _env.shuttingDown() = 0
+          ignored_pk = llo_fiber_park(ctag, dur_us)
+          if _heap.isAlive(tslot) = 0 | _heap.objInt1(tslot) <> 0 | _env.shuttingDown() <> 0 then leave
+          tcnt = _heap.objInt2(tslot) + 1
+          call _heap.setObjInt2(tslot, tcnt)
+          tgt = _heap.bktItemAt(bid_t, 1)
+          if tgt.isHeap() & _heap.payKind(tgt.slot()) = 27 then do
+            ignored_tr = llo_send(0, tgt, 'SEND', empty_a, 0)
+          end
+          else do
+            tr_a[1] = _heap.refForSlot(tslot)
+            ignored_tr = llo_send(0, tgt, 'TRIGGERED', tr_a, 0)
+          end
+          call _env.clearUnwind()
+        end
+        call _env.unregisterActiveTimer(tslot)
+      end
+    end
+  end
+
+  call _env.finishChildActivity(my_act_id)
+  if _env.liveExtraFibers() = 0 & _env.waitingAllDone() = 1 then do
+    call llo_fiber_yield(1)
+  end
+  return
+
+/* ---- NOSTRING & String Coercion ---- */
+
+llo_object_to_string: procedure = .string
+  arg val = .lloref..OoRef
+  cls_s = .int
+  bid = .int
+  is_cls = .int
+  no_a = .lloref..OoRef[]
+  ans = .lloref..OoRef
+  def_s = .string
+  if val.isString() then return val.scalar()
+  if val.isNil() then do
+    call lloenv..llo_raise_condition('NOSTRING', 'The NIL object', 0)
+    return 'The NIL object'
+  end
+  if val.isAbsent() then return ''
+  call _env.classifyRef(val, cls_s, bid, is_cls)
+  if is_cls then bid = _behav.classClassBehav(val.slot())
+  if _behav.resolveMethod(bid, 'MAKESTRING', is_cls, 0) > 0 then do
+    ans = llo_send(0, val, 'MAKESTRING', no_a, 0)
+    if ans.isString() then return ans.scalar()
+  end
+  ans = llo_send(0, val, 'STRING', no_a, 0)
+  if ans.isString() then def_s = ans.scalar()
+  else def_s = ''
+  call lloenv..llo_raise_condition('NOSTRING', def_s, 0)
+  return def_s
+
+/* ---- Core 2-Way PIC Message Send + Visibility + :super + UNKNOWN + REPLY ---- */
+
+llo_send_unknown: procedure = .lloref..OoRef
+  arg behav_id = .int, is_cls = .int, super_cls = .int, expose recv = .lloref..OoRef, msg_upper = .string, expose args = .lloref..OoRef[]
+  mid = .int
+  unk_args = .lloref..OoRef[]
+  if msg_upper \== 'UNKNOWN' then do
+    mid = _behav.resolveMethod(behav_id, 'UNKNOWN', is_cls, super_cls)
+    if mid > 0 then do
+      unk_args[1] = .lloref..OoRef.ofString(msg_upper)
+      unk_args[2] = llotier1..llo_make_array_1d(args, args[0])
+      return llo_send(0, recv, 'UNKNOWN', unk_args, super_cls)
+    end
+  end
+  call lloenv..llo_raise_condition('NOMETHOD', msg_upper, 0)
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  return lloenv..llo_raise_syntax('97.1', 'Object does not understand message ' || msg_upper)
+
+llo_private_allowed: procedure = .int
+  arg def_cls = .int, expose recv = .lloref..OoRef
+  self_r = .lloref..OoRef
+  if _env.frameDefiningClass(0) = def_cls then return 1
+  self_r = _env.frameSelf(0)
+  return self_r.sameIdentity(recv)
+
+llo_send_delegate: procedure = .lloref..OoRef
+  arg mid = .int, def_cls = .int, expose recv = .lloref..OoRef, msg_upper = .string, expose args = .lloref..OoRef[]
+  ovp_p = .int
+  dtgt = .string
+  del_t = .lloref..OoRef
+  ovp_p = _heap.ensureOvpPool(recv.slot(), def_cls)
+  dtgt = _behav.methodDelegateTarget(mid)
+  del_t = _heap.getSimpleVar(ovp_p, dtgt)
+  if del_t.isAbsent() then return lloenv..llo_raise_syntax('97.1', 'Uninitialized delegate target ' || dtgt)
+  return llo_send(0, del_t, msg_upper, args, 0)
+
+llo_send_builtin_t1: procedure = .lloref..OoRef
+  arg mid = .int, cid = .int, def_cls = .int, msg_upper = .string, expose recv = .lloref..OoRef, expose args = .lloref..OoRef[]
+  mpkg = .int
+  fdg = .int
+  ffz = .int
+  ffm = .int
+  fd = .int
+  ans = .lloref..OoRef
+  uw = .int
+  u_cond = .string
+  u_code = .string
+  u_msg = .string
+  u_desc = .string
+  u_add = .int
+  u_obj = .int
+  mpkg = _behav.methodPackageId(mid)
+  fdg = _env.frameDigits(0)
+  ffz = _env.frameFuzz(0)
+  ffm = _env.frameForm(0)
+  fd = _env.pushFrame(mpkg, recv, def_cls, 0, msg_upper, 0, args, fdg, ffz, ffm, 0, 0)
+  ans = llotier1..llo_tier1_dispatch(cid, recv, args)
+  uw = _env.unwindKind()
+  if uw = 2 then do
+    u_cond = _env.unwindCond(); u_code = _env.unwindCode(); u_msg = _env.unwindMsg(); u_desc = _env.unwindDesc(); u_add = _env.unwindAddSlot(); u_obj = _env.unwindObjSlot()
+  end
+  call _env.popFrame(1)
+  if uw = 2 then call _env.deliverPropagatedCondition(u_cond, u_code, u_msg, u_desc, u_add, u_obj)
+  return ans
+
+llo_send_builtin_t2: procedure = .lloref..OoRef
+  arg mid = .int, cid = .int, def_cls = .int, msg_upper = .string, expose recv = .lloref..OoRef, expose args = .lloref..OoRef[]
+  mpkg = .int
+  fdg = .int
+  ffz = .int
+  ffm = .int
+  fd = .int
+  ans = .lloref..OoRef
+  uw = .int
+  u_cond = .string
+  u_code = .string
+  u_msg = .string
+  u_desc = .string
+  u_add = .int
+  u_obj = .int
+  mpkg = _behav.methodPackageId(mid)
+  fdg = _env.frameDigits(0)
+  ffz = _env.frameFuzz(0)
+  ffm = _env.frameForm(0)
+  fd = _env.pushFrame(mpkg, recv, def_cls, 0, msg_upper, 0, args, fdg, ffz, ffm, 0, 0)
+  ans = llotier2..llo_tier2_dispatch(cid, recv, args)
+  uw = _env.unwindKind()
+  if uw = 2 then do
+    u_cond = _env.unwindCond(); u_code = _env.unwindCode(); u_msg = _env.unwindMsg(); u_desc = _env.unwindDesc(); u_add = _env.unwindAddSlot(); u_obj = _env.unwindObjSlot()
+  end
+  call _env.popFrame(1)
+  if uw = 2 then call _env.deliverPropagatedCondition(u_cond, u_code, u_msg, u_desc, u_add, u_obj)
+  return ans
+
+llo_send_builtin_t3: procedure = .lloref..OoRef
+  arg mid = .int, cid = .int, def_cls = .int, msg_upper = .string, expose recv = .lloref..OoRef, expose args = .lloref..OoRef[]
+  mpkg = .int
+  fdg = .int
+  ffz = .int
+  ffm = .int
+  fd = .int
+  ans = .lloref..OoRef
+  uw = .int
+  u_cond = .string
+  u_code = .string
+  u_msg = .string
+  u_desc = .string
+  u_add = .int
+  u_obj = .int
+  mpkg = _behav.methodPackageId(mid)
+  fdg = _env.frameDigits(0)
+  ffz = _env.frameFuzz(0)
+  ffm = _env.frameForm(0)
+  fd = _env.pushFrame(mpkg, recv, def_cls, 0, msg_upper, 0, args, fdg, ffz, ffm, 0, 0)
+  ans = llotier3..llo_tier3_dispatch(cid, recv, args)
+  uw = _env.unwindKind()
+  if uw = 2 then do
+    u_cond = _env.unwindCond(); u_code = _env.unwindCode(); u_msg = _env.unwindMsg(); u_desc = _env.unwindDesc(); u_add = _env.unwindAddSlot(); u_obj = _env.unwindObjSlot()
+  end
+  call _env.popFrame(1)
+  if uw = 2 then call _env.deliverPropagatedCondition(u_cond, u_code, u_msg, u_desc, u_add, u_obj)
+  return ans
+
+llo_send_user_reply: procedure = .lloref..OoRef
+  arg mid = .int, def_cls = .int, sup_scope = .int, msg_upper = .string, expose recv = .lloref..OoRef, expose args = .lloref..OoRef[]
+  caller_act = .int
+  wtag_r = .int
+  box_id = .int
+  child_act = .int
+  st_f = .int
+  fid_f = .int
+  ignored_pk = .int
+  out_k = .int
+  ans = .lloref..OoRef
+  u_cond = .string
+  u_code = .string
+  u_msg = .string
+  u_desc = .string
+  u_add = .int
+  u_obj = .int
+  u_ret = .lloref..OoRef
+  u_has_ret = .int
+  u_exit_m = .int
+  u_ec = .int
+  u_ok = .int
+
+  if _env.liveExtraFibers() = 0 then call llo_materialize_active_guards()
+  caller_act = _env.activeActivityId()
+  wtag_r = _env.nextWakeTag()
+  box_id = _env.allocReplyBox(wtag_r)
+  child_act = _env.allocChildActivity(caller_act)
+  call _env.configureReplyTask(child_act, recv, mid, def_cls, sup_scope, msg_upper, args, box_id)
+  st_f = 0
+  fid_f = 0
+  assembler fiberfork st_f, fid_f, llo_fiber_entry(), child_act
+  do while _env.replyBoxDone(box_id) = 0
+    ignored_pk = llo_fiber_park(wtag_r, 0)
+    if _env.unwindKind() <> 0 then do
+      call _env.freeReplyBox(box_id)
+      return .lloref..OoRef()
+    end
+  end
+  out_k = _env.replyBoxOutcome(box_id)
+  if out_k = 1 then do
+    if _env.replyBoxHasVal(box_id) then ans = _env.replyBoxVal(box_id)
+    else ans = .lloref..OoRef()
+    call _env.freeReplyBox(box_id)
+    return ans
+  end
+  if out_k = 2 then do
+    u_cond = _env.replyBoxOutcomeCond(box_id)
+    u_code = _env.replyBoxOutcomeCode(box_id)
+    u_msg = _env.replyBoxOutcomeMsg(box_id)
+    u_desc = _env.replyBoxOutcomeDesc(box_id)
+    u_add = _env.replyBoxOutcomeAddSlot(box_id)
+    u_obj = _env.replyBoxOutcomeObjSlot(box_id)
+    u_ret = _env.replyBoxOutcomeRet(box_id)
+    u_has_ret = _env.replyBoxOutcomeHasRet(box_id)
+    u_exit_m = _env.replyBoxOutcomeExitMode(box_id)
+    call _env.freeReplyBox(box_id)
+    call _env.deliverPropagatedCondition(u_cond, u_code, u_msg, u_desc, u_add, u_obj)
+    if _env.unwindKind() = 0 then do
+      if u_exit_m then do
+        u_ec = 0
+        if u_has_ret & u_ret.isPresent() then u_ec = lloref..llo_scalar_to_int(llo_object_to_string(u_ret), 9, 0, 1, u_ok)
+        call _env.triggerExit(u_ret, u_has_ret, u_ec)
+      end
+      else if u_has_ret then return u_ret
+    end
+    return .lloref..OoRef()
+  end
+  if out_k = 3 then do
+    u_ret = _env.replyBoxOutcomeRet(box_id)
+    u_has_ret = _env.replyBoxOutcomeHasRet(box_id)
+    u_ec = _env.replyBoxOutcomeExitCode(box_id)
+    call _env.freeReplyBox(box_id)
+    call _env.triggerExit(u_ret, u_has_ret, u_ec)
+    return .lloref..OoRef()
+  end
+  call _env.freeReplyBox(box_id)
+  return .lloref..OoRef()
+
+llo_send_user_inline: procedure = .lloref..OoRef
+  arg mid = .int, mkind = .int, cid = .int, def_cls = .int, sup_scope = .int, msg_upper = .string, expose recv = .lloref..OoRef, expose args = .lloref..OoRef[]
+  mpkg = .int
+  mobj_s = .int
+  muid = .int
+  pkg_dg = .int
+  pkg_fz = .int
+  pkg_fm = .int
+  fd = .int
+  ovp_m = .int
+  bor_m = .int
+  ans = .lloref..OoRef
+  has_ret = .int
+  aot_rc = .int
+  uw = .int
+  u_cond = .string
+  u_code = .string
+  u_msg = .string
+  u_desc = .string
+  u_add = .int
+  u_obj = .int
+  u_ret = .lloref..OoRef
+  u_has_ret = .int
+  u_exit_m = .int
+  u_ec = .int
+  u_ok = .int
+
+  mpkg = _behav.methodPackageId(mid)
+  pkg_dg = 9; pkg_fz = 0; pkg_fm = 1
+  if mpkg > 0 then do
+    if _heap.objInt1(mpkg) > 0 then pkg_dg = _heap.objInt1(mpkg)
+    if _heap.objInt2(mpkg) >= 0 then pkg_fz = _heap.objInt2(mpkg)
+    if _heap.objInt3(mpkg) > 0 then pkg_fm = _heap.objInt3(mpkg)
+  end
+  mobj_s = _behav.methodObjSlot(mid)
+  fd = _env.pushFrame(mpkg, recv, def_cls, sup_scope, msg_upper, mobj_s, args, pkg_dg, pkg_fz, pkg_fm, 0, 0)
+  if _behav.methodIsGuarded(mid) & recv.isHeap() & def_cls > 0 then do
+    call _env.setFrameIsGuarded(1, fd)
+    if _env.liveExtraFibers() > 0 then do
+      ovp_m = _heap.ensureOvpPool(recv.slot(), def_cls)
+      bor_m = 0
+      call llo_ovp_acquire(ovp_m, 1, bor_m)
+      if _env.unwindKind() <> 0 then do
+        call _env.setFrameIsGuarded(0, fd)
+        uw = _env.unwindKind()
+        u_cond = _env.unwindCond(); u_code = _env.unwindCode(); u_msg = _env.unwindMsg(); u_desc = _env.unwindDesc(); u_add = _env.unwindAddSlot(); u_obj = _env.unwindObjSlot()
+        call _env.popFrame(1)
+        if uw = 2 then call _env.deliverPropagatedCondition(u_cond, u_code, u_msg, u_desc, u_add, u_obj)
+        return .lloref..OoRef()
+      end
+      call _env.setFrameOvpPool(ovp_m, fd)
+      call _env.setFrameBorrowedOvp(bor_m, fd)
+    end
+  end
+  ans = .lloref..OoRef()
+  if mkind = 2 then do
+    has_ret = 0
+    muid = _behav.methodUnitId(mid)
+    ans = lloenv..llo_dyn_invoke_ir(muid, cid, fd, has_ret)
+    if has_ret = 0 & _env.unwindKind() = 4 & _env.unwindHasReturn() then ans = _env.unwindReturnVal()
+  end
+  else if mkind = 3 then do
+    aot_rc = lloaot..aot_invoke(cid, fd)
+    if aot_rc >= 0 & _env.unwindKind() = 4 then do
+      if _env.unwindHasReturn() then ans = _env.unwindReturnVal()
+      else ans = .lloref..OoRef()
+    end
+  end
+  uw = _env.unwindKind()
+  u_has_ret = 0; u_exit_m = 0
+  if uw = 4 then call _env.clearUnwind()
+  else if uw = 2 then do
+    u_cond = _env.unwindCond(); u_code = _env.unwindCode(); u_msg = _env.unwindMsg(); u_desc = _env.unwindDesc(); u_add = _env.unwindAddSlot(); u_obj = _env.unwindObjSlot()
+    u_ret = _env.unwindReturnVal(); u_has_ret = _env.unwindHasReturn(); u_exit_m = _env.unwindExitMode()
+  end
+  call _env.popFrame(1)
+  if uw = 2 then do
+    call _env.deliverPropagatedCondition(u_cond, u_code, u_msg, u_desc, u_add, u_obj)
+    if _env.unwindKind() = 0 then do
+      if u_exit_m then do
+        u_ec = 0
+        if u_has_ret & u_ret.isPresent() then u_ec = lloref..llo_scalar_to_int(llo_object_to_string(u_ret), 9, 0, 1, u_ok)
+        call _env.triggerExit(u_ret, u_has_ret, u_ec)
+      end
+      else if u_has_ret then ans = u_ret
+    end
+  end
+  return ans
+
+llo_send: procedure = .lloref..OoRef
+  arg site_id = .int, recv = .lloref..OoRef, msg_upper = .string, args = .lloref..OoRef[], super_cls = .int
+  cls_slot = .int
+  behav_id = .int
+  is_cls = .int
+  mid = .int
+  vis = .int
+  def_cls = .int
+  mkind = .int
+  cid = .int
+  sup_scope = .int
+
+  call llo_ensure_bootstrapped()
+  if _env.uninitPending() = 1 & _env.cPinDepth() = 0 & _env.inUninit() = 0 then do
+    call llo_drain_pending_uninit()
+  end
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  if recv.isAbsent() then return lloenv..llo_raise_syntax('97.1', 'Receiver object is missing for message ' || msg_upper)
+
+  call _env.classifyRef(recv, cls_slot, behav_id, is_cls)
+  if is_cls then behav_id = _behav.classClassBehav(recv.slot())
+
+  if super_cls > 0 then do
+    mid = _behav.resolveMethod(behav_id, msg_upper, is_cls, super_cls)
+  end
+  else do
+    mid = _behav.resolveWithPic(site_id, behav_id, msg_upper, is_cls)
+  end
+
+  if mid < 1 then do
+    return llo_send_unknown(behav_id, is_cls, super_cls, recv, msg_upper, args)
+  end
+
+  /* Check visibility (PUBLIC=1, PACKAGE=2, PRIVATE=3) */
+  vis = _behav.methodVisibility(mid)
+  def_cls = _behav.methodDefiningClass(mid)
+  if vis = 3 then do
+    if llo_private_allowed(def_cls, recv) = 0 then do
+      return lloenv..llo_raise_syntax('97.2', 'Object cannot accept private message ' || msg_upper)
+    end
+  end
+  else if vis = 2 then do
+    if _env.framePackage(0) <> _behav.methodPackageId(mid) then do
+      return lloenv..llo_raise_syntax('97.3', 'Object cannot accept package-private message ' || msg_upper)
+    end
+  end
+
+  if _behav.methodIsAbstract(mid) then do
+    return lloenv..llo_raise_syntax('93.965', 'Method ' || msg_upper || ' is abstract and cannot be directly invoked')
+  end
+
+  mkind = _behav.methodKind(mid)
+  cid = _behav.methodCodeId(mid)
+
+  /* DELEGATE method forwarding */
+  if mkind = 4 then do
+    return llo_send_delegate(mid, def_cls, recv, msg_upper, args)
+  end
+
+  /* Fast built-in kernel/stdlib method dispatch (isolated per-tier frames via expose link) */
+  if mkind = 1 then do
+    if cid <= 299 then return llo_send_builtin_t1(mid, cid, def_cls, msg_upper, recv, args)
+    if cid <= 499 then return llo_send_builtin_t2(mid, cid, def_cls, msg_upper, recv, args)
+    return llo_send_builtin_t3(mid, cid, def_cls, msg_upper, recv, args)
+  end
+
+  sup_scope = _behav.superForScope(behav_id, def_cls)
+
+  /* Cooperative fiber path for user methods tagged _may_reply == 1 */
+  if (mkind = 2 | mkind = 3) & _behav.methodMayReply(mid) = 1 & _env.cPinDepth() = 0 then do
+    return llo_send_user_reply(mid, def_cls, sup_scope, msg_upper, recv, args)
+  end
+
+  /* Zero-fiber inline path for ordinary user ooRexx methods (_may_reply == 0) */
+  return llo_send_user_inline(mid, mkind, cid, def_cls, sup_scope, msg_upper, recv, args)
+
+/* ---- Unshadowed .String Arithmetic / Comparison Fast Path ---- */
+
+llo_operator_eval: procedure = .lloref..OoRef
+  arg site_id = .int, op = .string, lhs = .lloref..OoRef, rhs = .lloref..OoRef
+  dg = .int; fz = .int; fm = .int; err = .string; cmp = .int
+  op_args = .lloref..OoRef[]
+  ls = .string; rs = .string; ld = .string
+  lref = .lloref..OoRef; rref = .lloref..OoRef; ans_ref = .lloref..OoRef
+
+  call llo_ensure_bootstrapped()
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+
+  /* Fast zero-heap path when receiver is unboxed .String and .String ops are unshadowed */
+  if lhs.isString() & _behav.stringOpsUnshadowed() then do
+    if rhs.isNil() then do
+      if op == '=' | op == '==' then return lloref..llo_ref_bool(0)
+      if op == '\=' | op == '¬=' | op == '<>' | op == '><' | op == '\==' | op == '¬==' then return lloref..llo_ref_bool(1)
+    end
+    lref = lhs
+    if rhs.isString() then rref = rhs
+    else do
+      rs = llo_object_to_string(rhs)
+      if _env.unwindKind() <> 0 then return .lloref..OoRef()
+      rref = .lloref..OoRef.ofString(rs)
+    end
+
+    dg = _env.frameDigits(0); fz = _env.frameFuzz(0); fm = _env.frameForm(0)
+    if op == '+' | op == '-' | op == '*' | op == '/' | op == '%' | op == '//' | op == '**' then do
+      ld = lloref..llo_ref_lostdigits(lref, dg)
+      if ld == '' then ld = lloref..llo_ref_lostdigits(rref, dg)
+      if ld \== '' then do
+        call lloenv..llo_raise_condition('LOSTDIGITS', ld, 0)
+        if _env.unwindKind() <> 0 then return .lloref..OoRef()
+      end
+      ans_ref = lloref..llo_ref_arith(op, lref, rref, dg, fz, fm, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Arithmetic error on ' || op)
+      return ans_ref
+    end
+    if op == '=' | op == '\=' | op == '¬=' | op == '<>' | op == '><' | op == '<' | op == '>' | op == '<=' | op == '>=' | op == '\<' | op == '\>' | op == '¬<' | op == '¬>' then do
+      cmp = lloref..llo_ref_cmp(lref, rref, dg, fz, fm)
+      if op == '=' then return lloref..llo_ref_bool(cmp = 0)
+      if op == '\=' | op == '¬=' | op == '<>' | op == '><' then return lloref..llo_ref_bool(cmp <> 0)
+      if op == '<' then return lloref..llo_ref_bool(cmp < 0)
+      if op == '>' then return lloref..llo_ref_bool(cmp > 0)
+      if op == '<=' | op == '\>' | op == '¬>' then return lloref..llo_ref_bool(cmp <= 0)
+      return lloref..llo_ref_bool(cmp >= 0)
+    end
+
+    ls = lref.scalar()
+    rs = rref.scalar()
+    if op == '||' | op == '' then return .lloref..OoRef.ofString(ls || rs)
+    if op == ' ' then return .lloref..OoRef.ofString(ls || ' ' || rs)
+    if op == '==' then return lloref..llo_ref_bool(ls == rs)
+    if op == '\==' | op == '¬==' then return lloref..llo_ref_bool(ls \== rs)
+    if op == '<<' | op == '>>' | op == '<<=' | op == '>>=' then do
+      cmp = lloref..llo_scalar_strict_cmp(ls, rs)
+      if op == '<<' then return lloref..llo_ref_bool(cmp < 0)
+      if op == '>>' then return lloref..llo_ref_bool(cmp > 0)
+      if op == '<<=' then return lloref..llo_ref_bool(cmp <= 0)
+      return lloref..llo_ref_bool(cmp >= 0)
+    end
+    if op == '&' | op == '|' | op == '&&' then do
+      if (ls \== '0' & ls \== '1') | (rs \== '0' & rs \== '1') then return lloenv..llo_raise_syntax('34.900', 'Logical operand must be 0 or 1')
+      if op == '&' then return lloref..llo_ref_bool(ls == '1' & rs == '1')
+      if op == '|' then return lloref..llo_ref_bool(ls == '1' | rs == '1')
+      return lloref..llo_ref_bool(ls \== rs)
+    end
+  end
+
+  /* Full dynamic operator message send (lhs ~ op(rhs))! */
+  op_args[1] = rhs
+  return llo_send(site_id, lhs, op, op_args, 0)
+
+llo_unary_eval: procedure = .lloref..OoRef
+  arg site_id = .int, op = .string, operand = .lloref..OoRef
+  err = .string
+  oref = .lloref..OoRef
+  ans_ref = .lloref..OoRef
+  no_a = .lloref..OoRef[]
+  call llo_ensure_bootstrapped()
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  if operand.isString() & _behav.stringOpsUnshadowed() then do
+    oref = operand
+    ans_ref = lloref..llo_ref_unary(op, oref, _env.frameDigits(0), _env.frameFuzz(0), _env.frameForm(0), err)
+    if err \== '' then return lloenv..llo_raise_syntax(err, 'Unary operator error')
+    return ans_ref
+  end
+  return llo_send(site_id, operand, op, no_a, 0)
+
+/* ---- Environment Symbols (.nil, .true, .local, .context, .Array, pkg classes) ---- */
+
+llo_env_lookup: procedure = .lloref..OoRef
+  arg raw_sym = .string, ns_prefix = ''
+  sym = .string
+  nsp = .string
+  pslot = .int
+  pbid = .int
+  found = .lloref..OoRef
+  ns_pkg = .lloref..OoRef
+  a1 = .lloref..OoRef[]
+  a2 = .lloref..OoRef[]
+  a3 = .lloref..OoRef[]
+
+  call llo_ensure_bootstrapped()
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  sym = raw_sym
+  if left(sym, 1) == '.' then sym = substr(sym, 2)
+  sym = llounicode..llo_simple_upper(sym)
+
+  if ns_prefix \== '' then do
+    nsp = llounicode..llo_simple_upper(ns_prefix)
+    pslot = _env.currentPackage()
+    if pslot > 0 then do
+      ns_pkg = _heap.bktGetStr(_heap.objBucketId(pslot), 'NS:' || nsp)
+      if ns_pkg.isHeap() then do
+        found = _heap.bktGetStr(_heap.objBucketId(ns_pkg.slot()), 'PUBCLS:' || sym)
+        if found.isPresent() then return found
+      end
+    end
+    return lloenv..llo_raise_syntax('98.987', 'Class ' || sym || ' not found in namespace ' || nsp)
+  end
+
+  if sym == 'NIL' then return .lloref..OoRef.ofNil()
+  if sym == 'TRUE' then return .lloref..OoRef.ofString('1')
+  if sym == 'FALSE' then return .lloref..OoRef.ofString('0')
+  if sym == 'LOCAL' then return _heap.refForSlot(_env.localDirSlot())
+  if sym == 'ENVIRONMENT' then return _heap.refForSlot(_env.envDirSlot())
+  if sym == 'CONTEXT' then return llotier1..llo_make_context_obj(_env.topFrame())
+  if sym == 'LINE' then return .lloref..OoRef.ofString(_env.frameLine(0) as .string)
+  if sym == 'RS' then return .lloref..OoRef.ofString('0')
+
+  /* 1. Current package's own & imported public classes / resources / methods / routines */
+  pslot = _env.currentPackage()
+  if pslot > 0 then do
+    if sym == 'RESOURCES' then do
+      a1[1] = .lloref..OoRef.ofString('RES:')
+      return llotier1..llo_tier1_dispatch(180, _heap.refForSlot(pslot), a1)
+    end
+    if sym == 'METHODS' then do
+      a2[1] = .lloref..OoRef.ofString('MTH:')
+      return llotier1..llo_tier1_dispatch(180, _heap.refForSlot(pslot), a2)
+    end
+    if sym == 'ROUTINES' then do
+      a3[1] = .lloref..OoRef.ofString('RTN:')
+      return llotier1..llo_tier1_dispatch(180, _heap.refForSlot(pslot), a3)
+    end
+    pbid = _heap.objBucketId(pslot)
+    found = _heap.bktGetStr(pbid, 'CLS:' || sym)
+    if found.isPresent() then return found
+    found = _heap.bktGetStr(pbid, 'PUBCLS:' || sym)
+    if found.isPresent() then return found
+  end
+
+  /* 2. .local directory */
+  found = _heap.bktGetStr(_heap.objBucketId(_env.localDirSlot()), sym)
+  if found.isPresent() then return found
+
+  /* 3. .environment directory */
+  found = _heap.bktGetStr(_heap.objBucketId(_env.envDirSlot()), sym)
+  if found.isPresent() then return found
+
+  /* Fallback: Classic environment symbol literal '.FOO' */
+  return .lloref..OoRef.ofString('.' || sym)
+
+/* ---- Variable & Compound Stem Read / Write / Drop / >var ---- */
+
+llo_resolve_compound_tail: procedure = .string
+  arg pid = .int, raw_tail = .string
+  out = .string
+  cur = .int
+  tlen = .int
+  dot_at = .int
+  seg = .string
+  canon = .string
+  v = .lloref..OoRef
+  tlen = length(raw_tail)
+  if tlen = 0 then return ''
+  out = ''
+  cur = 1
+  do forever
+    dot_at = pos('.', raw_tail, cur)
+    if dot_at = 0 then seg = substr(raw_tail, cur)
+    else seg = substr(raw_tail, cur, dot_at - cur)
+    if seg \== '' then do
+      if left(seg, 1) >= '0' & left(seg, 1) <= '9' then out = out || seg
+      else do
+        canon = llounicode..llo_simple_upper(seg)
+        v = _heap.getSimpleVar(pid, canon)
+        if v.isPresent() then out = out || llo_object_to_string(v)
+        else out = out || canon
+      end
+    end
+    if dot_at = 0 then leave
+    out = out || '.'
+    cur = dot_at + 1
+    if cur > tlen then leave
+  end
+  return out
+
+llo_var_read: procedure = .lloref..OoRef
+  arg raw_name = .string
+  pid = .int
+  dot_at = .int
+  stem_root = .string
+  raw_tail = .string
+  tail = .string
+  st_ref = .lloref..OoRef
+  found = .int
+  v = .lloref..OoRef
+  canon = .string
+
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  pid = _env.framePool(0)
+  dot_at = pos('.', raw_name)
+  if dot_at = 0 then do
+    canon = llounicode..llo_simple_upper(raw_name)
+    v = _heap.getSimpleVar(pid, canon)
+    if v.isPresent() then return v
+    call lloenv..llo_raise_condition('NOVALUE', canon, 0)
+    return .lloref..OoRef.ofString(canon)
+  end
+
+  stem_root = llounicode..llo_simple_upper(left(raw_name, dot_at))
+  raw_tail = substr(raw_name, dot_at + 1)
+  if raw_tail == '' then do
+    return _heap.ensureStemVar(pid, stem_root)
+  end
+  st_ref = _heap.ensureStemVar(pid, stem_root)
+  tail = llo_resolve_compound_tail(pid, raw_tail)
+  v = _heap.getStemTail(st_ref.slot(), tail, found)
+  if found then return v
+  call lloenv..llo_raise_condition('NOVALUE', stem_root || tail, 0)
+  return .lloref..OoRef.ofString(stem_root || tail)
+
+llo_var_write: procedure = .void
+  arg raw_name = .string, val = .lloref..OoRef
+  pid = .int
+  dot_at = .int
+  stem_root = .string
+  raw_tail = .string
+  tail = .string
+  st_ref = .lloref..OoRef
+  canon = .string
+
+  if _env.unwindKind() <> 0 then return
+  pid = _env.framePool(0)
+  dot_at = pos('.', raw_name)
+  if dot_at = 0 then do
+    canon = llounicode..llo_simple_upper(raw_name)
+    call _heap.setSimpleVar(pid, canon, val)
+    return
+  end
+  stem_root = llounicode..llo_simple_upper(left(raw_name, dot_at))
+  raw_tail = substr(raw_name, dot_at + 1)
+  if raw_tail == '' then do
+    if val.isHeap() & _heap.payKind(val.slot()) = 7 then do
+      call _heap.setSimpleVar(pid, stem_root, val)
+    end
+    else do
+      st_ref = _heap.ensureStemVar(pid, stem_root)
+      call _heap.setStemDefault(st_ref.slot(), val)
+    end
+    return
+  end
+  st_ref = _heap.ensureStemVar(pid, stem_root)
+  tail = llo_resolve_compound_tail(pid, raw_tail)
+  call _heap.setStemTail(st_ref.slot(), tail, val)
+  return
+
+llo_var_drop: procedure = .void
+  arg raw_name = .string
+  pid = .int
+  dot_at = .int
+  stem_root = .string
+  raw_tail = .string
+  tail = .string
+  st_ref = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+  pid = _env.framePool(0)
+  dot_at = pos('.', raw_name)
+  if dot_at = 0 then do
+    call _heap.dropSimpleVar(pid, llounicode..llo_simple_upper(raw_name))
+    return
+  end
+  stem_root = llounicode..llo_simple_upper(left(raw_name, dot_at))
+  raw_tail = substr(raw_name, dot_at + 1)
+  st_ref = _heap.ensureStemVar(pid, stem_root)
+  if raw_tail == '' then call _heap.resetStemNoDefault(st_ref.slot())
+  else do
+    tail = llo_resolve_compound_tail(pid, raw_tail)
+    call _heap.dropStemTail(st_ref.slot(), tail)
+  end
+  return
+
+llo_var_ref: procedure = .lloref..OoRef
+  arg raw_name = .string
+  pid = .int
+  canon = .string
+  cid = .int
+  ignored_st = .lloref..OoRef
+
+  call llo_ensure_bootstrapped()
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  pid = _env.framePool(0)
+  canon = llounicode..llo_simple_upper(raw_name)
+  if right(canon, 1) == '.' then ignored_st = _heap.ensureStemVar(pid, canon)
+  cid = _heap.resolveCell(pid, canon, 1)
+  call _heap.markCellEscaped(cid)
+  return llotier1..llo_make_varref_obj(cid, canon)
+
+/* ---- Routine & Built-In Function (BIF) Resolution & Execution ---- */
+
+llo_invoke_routine_obj: procedure = .lloref..OoRef
+  arg rtn_slot = .int, args = .lloref..OoRef[], is_func = .int
+  rkind = .int
+  cid = .int
+  uid = .int
+  pslot = .int
+  pkg_dg = .int
+  pkg_fz = .int
+  pkg_fm = .int
+  pstr = .string
+  rname = .string
+  fd = .int
+  ans = .lloref..OoRef
+  has_ret = .int
+  aot_rc = .int
+  err = .string
+  a1 = .string; a2 = .string; ok = .int
+  uw = .int; u_cond = .string; u_code = .string; u_msg = .string; u_desc = .string; u_add = .int; u_obj = .int
+  u_ret = .lloref..OoRef; u_has_ret = .int; u_exit_m = .int; u_ec = .int; u_ok = .int
+
+  rname = _heap.objStr(rtn_slot)
+  rkind = _heap.objInt1(rtn_slot)
+  cid = _heap.objInt2(rtn_slot)
+  uid = _heap.objInt3(rtn_slot)
+  pstr = _heap.objectName(rtn_slot)
+  if datatype(pstr, 'W') then pslot = pstr as .int
+  else pslot = _env.currentPackage()
+
+  /* External library routine (e.g. EXTERNAL "library rxmath RxCalcSqrt") */
+  if rkind = 5 then do
+    a1 = llotier1..llo_arg_str(args, 1, '0', 0, ok); if ok = 0 then return .lloref..OoRef()
+    a2 = llotier1..llo_arg_str(args, 2, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+    a1 = llobifs..llo_rxmath_call(_heap.objStr2(rtn_slot), a1, args[0] >= 2 & args[2].isPresent(), a2, _env.frameDigits(0), err)
+    if err \== '' then return lloenv..llo_raise_syntax(err, 'External routine ' || rname || ' failed')
+    return .lloref..OoRef.ofString(a1)
+  end
+
+  pkg_dg = 9; pkg_fz = 0; pkg_fm = 1
+  if pslot > 0 then do
+    if _heap.objInt1(pslot) > 0 then pkg_dg = _heap.objInt1(pslot)
+    if _heap.objInt2(pslot) >= 0 then pkg_fz = _heap.objInt2(pslot)
+    if _heap.objInt3(pslot) > 0 then pkg_fm = _heap.objInt3(pslot)
+  end
+  fd = _env.pushFrame(pslot, .lloref..OoRef(), 0, 0, rname, rtn_slot, args, pkg_dg, pkg_fz, pkg_fm, 0, 0)
+  ans = .lloref..OoRef()
+  if rkind = 2 then do
+    has_ret = 0
+    ans = lloenv..llo_dyn_invoke_ir(uid, cid, fd, has_ret)
+    if has_ret = 0 & _env.unwindKind() = 4 & _env.unwindHasReturn() then ans = _env.unwindReturnVal()
+  end
+  else if rkind = 3 then do
+    aot_rc = lloaot..aot_invoke(cid, fd)
+    if aot_rc >= 0 & _env.unwindKind() = 4 & _env.unwindHasReturn() then ans = _env.unwindReturnVal()
+  end
+  uw = _env.unwindKind()
+  u_has_ret = 0; u_exit_m = 0
+  if uw = 4 then call _env.clearUnwind()
+  else if uw = 2 then do
+    u_cond = _env.unwindCond(); u_code = _env.unwindCode(); u_msg = _env.unwindMsg(); u_desc = _env.unwindDesc(); u_add = _env.unwindAddSlot(); u_obj = _env.unwindObjSlot()
+    u_ret = _env.unwindReturnVal(); u_has_ret = _env.unwindHasReturn(); u_exit_m = _env.unwindExitMode()
+  end
+  call _env.popFrame(1)
+  if uw = 2 then do
+    call _env.deliverPropagatedCondition(u_cond, u_code, u_msg, u_desc, u_add, u_obj)
+    if _env.unwindKind() = 0 then do
+      if u_exit_m then do
+        u_ec = 0
+        if u_has_ret & u_ret.isPresent() then u_ec = lloref..llo_scalar_to_int(llo_object_to_string(u_ret), 9, 0, 1, u_ok)
+        call _env.triggerExit(u_ret, u_has_ret, u_ec)
+      end
+      else if u_has_ret then ans = u_ret
+    end
+  end
+  if is_func & ans.isAbsent() & _env.unwindKind() = 0 then do
+    return lloenv..llo_raise_syntax('44.1', 'Routine ' || rname || ' did not return data')
+  end
+  return ans
+
+/** Call package ::ROUTINE (including NAMESPACE:rtn), or standard Classic/ooRexx BIF. */
+llo_call_bif_or_routine: procedure = .lloref..OoRef
+  arg raw_name = .string, ns_prefix = .string, args = .lloref..OoRef[], is_func = .int
+  fname = .string
+  nsp = .string
+  pslot = .int
+  pbid = .int
+  rtn_r = .lloref..OoRef
+  ns_pkg = .lloref..OoRef
+  ok = .int
+  err = .string
+  s1 = .string; s2 = .string; s3 = .string
+  n1 = .int; n2 = .int; n3 = .int
+  r_str = .lloref..OoRef
+  tail_args = .lloref..OoRef[]
+  i = .int
+  cbid = .int
+  t_anc = .int
+  is_var_res = .int
+  ignored_v = .lloref..OoRef
+  ev_v = .string
+  rb = .binary
+  ob = .binary
+  ib = .binary
+  ib2 = .binary
+  has_r = .int
+
+  call llo_ensure_bootstrapped()
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  fname = llounicode..llo_simple_upper(raw_name)
+
+  /* 1. Explicit namespace:routine call */
+  if ns_prefix \== '' then do
+    nsp = llounicode..llo_simple_upper(ns_prefix)
+    pslot = _env.currentPackage()
+    if pslot > 0 then do
+      ns_pkg = _heap.bktGetStr(_heap.objBucketId(pslot), 'NS:' || nsp)
+      if ns_pkg.isHeap() then do
+        rtn_r = _heap.bktGetStr(_heap.objBucketId(ns_pkg.slot()), 'PUBRTN:' || fname)
+        if rtn_r.isHeap() then return llo_invoke_routine_obj(rtn_r.slot(), args, is_func)
+      end
+    end
+    return lloenv..llo_raise_syntax('43.1', 'Routine ' || nsp || ':' || fname || ' not found')
+  end
+
+  /* 2. Package ::ROUTINE (own or imported ::REQUIRES public routine) takes precedence over BIF unless quoted BIF */
+  pslot = _env.currentPackage()
+  if pslot > 0 then do
+    pbid = _heap.objBucketId(pslot)
+    rtn_r = _heap.bktGetStr(pbid, 'RTN:' || fname)
+    if rtn_r.isAbsent() then rtn_r = _heap.bktGetStr(pbid, 'PUBRTN:' || fname)
+    if rtn_r.isHeap() then return llo_invoke_routine_obj(rtn_r.slot(), args, is_func)
+  end
+
+  /* 3. Standard Classic & ooRexx Built-In Functions (BIFs) */
+  select
+    when fname == 'ARG' then do
+      if args[0] = 0 then return .lloref..OoRef.ofString(_env.frameArgCount(0) as .string)
+      n1 = llotier1..llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+      if n1 < 1 then return lloenv..llo_raise_syntax('40.26', 'ARG index must be positive')
+      if args[0] >= 2 & args[2].isPresent() then do
+        s2 = upper(left(strip(llotier1..llo_arg_str(args, 2, '', 1, ok)), 1))
+        if s2 == 'E' then return lloref..llo_ref_bool(_env.frameArgAt(n1, 0).isPresent())
+        if s2 == 'O' then return lloref..llo_ref_bool(_env.frameArgAt(n1, 0).isAbsent())
+        return lloenv..llo_raise_syntax('40.904', 'Invalid ARG option ' || s2)
+      end
+      rtn_r = _env.frameArgAt(n1, 0)
+      if rtn_r.isAbsent() then return .lloref..OoRef.ofString('')
+      return rtn_r
+    end
+    when fname == 'DIGITS' then return .lloref..OoRef.ofString(_env.frameDigits(0) as .string)
+    when fname == 'FUZZ' then return .lloref..OoRef.ofString(_env.frameFuzz(0) as .string)
+    when fname == 'FORM' then do
+      if _env.frameForm(0) = 2 then return .lloref..OoRef.ofString('ENGINEERING')
+      return .lloref..OoRef.ofString('SCIENTIFIC')
+    end
+    when fname == 'ADDRESS' then return .lloref..OoRef.ofString(_env.frameAddress(0))
+    when fname == 'TRACE' then do
+      s1 = _env.frameTrace(0)
+      if args[0] >= 1 & args[1].isPresent() then do
+        s2 = upper(strip(llotier1..llo_arg_str(args, 1, 'N', 1, ok)))
+        if s2 == '' then s2 = 'N'
+        call _env.setFrameTrace(s2, 0)
+      end
+      return .lloref..OoRef.ofString(s1)
+    end
+    when fname == 'CONDITION' then do
+      s1 = upper(left(strip(llotier1..llo_arg_str(args, 1, 'I', 0, ok)), 1))
+      if ok = 0 then return .lloref..OoRef()
+      n1 = _env.activeConditionSlot(0)
+      if n1 = 0 then do
+        if s1 == 'O' then return .lloref..OoRef.ofNil()
+        return .lloref..OoRef.ofString('')
+      end
+      if s1 == 'O' then return _heap.refForSlot(n1)
+      cbid = _heap.objBucketId(n1)
+      if s1 == 'C' then return _heap.bktGetStr(cbid, 'CONDITION')
+      if s1 == 'D' then return _heap.bktGetStr(cbid, 'DESCRIPTION')
+      if s1 == 'I' then return _heap.bktGetStr(cbid, 'INSTRUCTION')
+      if s1 == 'S' then return .lloref..OoRef.ofString(_env.activeConditionState(0))
+      if s1 == 'E' then do
+        rtn_r = _heap.bktGetStr(cbid, 'CODE')
+        if rtn_r.isPresent() then return rtn_r
+        return .lloref..OoRef.ofString('')
+      end
+      if s1 == 'A' then do
+        rtn_r = _heap.bktGetStr(cbid, 'ADDITIONAL')
+        if rtn_r.isPresent() then return rtn_r
+        return .lloref..OoRef.ofNil()
+      end
+      return lloenv..llo_raise_syntax('40.904', 'Invalid CONDITION option')
+    end
+    when fname == 'QUEUED' then return .lloref..OoRef.ofString(_env.queueCount(_env.activeQueueName()) as .string)
+    when fname == 'DATE' then do
+      s1 = llotier1..llo_arg_str(args, 1, 'N', 0, ok); if ok = 0 then return .lloref..OoRef()
+      s2 = llobifs..llo_bif_date(s1, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid DATE option')
+      return .lloref..OoRef.ofString(s2)
+    end
+    when fname == 'TIME' then do
+      s1 = llotier1..llo_arg_str(args, 1, 'N', 0, ok); if ok = 0 then return .lloref..OoRef()
+      t_anc = _env.timerAnchorUs()
+      s2 = llobifs..llo_bif_time(s1, t_anc, err)
+      call _env.setTimerAnchorUs(t_anc)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid TIME option')
+      return .lloref..OoRef.ofString(s2)
+    end
+    when fname == 'RANDOM' then do
+      n1 = llotier1..llo_arg_int(args, 1, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      n2 = llotier1..llo_arg_int(args, 2, 999, 0, ok); if ok = 0 then return .lloref..OoRef()
+      n3 = llotier1..llo_arg_int(args, 3, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      s1 = llobifs..llo_bif_random(args[0] >= 1 & args[1].isPresent(), n1, args[0] >= 2 & args[2].isPresent(), n2, args[0] >= 3 & args[3].isPresent(), n3, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid RANDOM bounds')
+      return .lloref..OoRef.ofString(s1)
+    end
+    when fname == 'XRANGE' then do
+      s1 = llotier1..llo_arg_str(args, 1, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+      s2 = llotier1..llo_arg_str(args, 2, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+      s3 = llounicode..llo_xrange(args[0] >= 1 & args[1].isPresent(), s1, args[0] >= 2 & args[2].isPresent(), s2, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid XRANGE bound')
+      return .lloref..OoRef.ofString(s3)
+    end
+    when fname == 'ERRORTEXT' then do
+      n1 = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+      return .lloref..OoRef.ofString(llobifs..llo_bif_errortext(n1))
+    end
+    when fname == 'FILESPEC' then do
+      s1 = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      s2 = llotier1..llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      s3 = llobifs..llo_bif_filespec(s1, s2, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid FILESPEC option')
+      return .lloref..OoRef.ofString(s3)
+    end
+    when fname == 'SOURCELINE' then do
+      pslot = _env.currentPackage()
+      if pslot < 1 then return .lloref..OoRef.ofString('0')
+      if args[0] = 0 then return llotier1..llo_tier1_dispatch(176, _heap.refForSlot(pslot), args)
+      return llotier1..llo_tier1_dispatch(175, _heap.refForSlot(pslot), args)
+    end
+    when fname == 'SYMBOL' | fname == 'VAR' then do
+      s1 = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      if llobifs..llo_bif_datatype(s1, 1, 'S', 9, 0, 1, err) == '0' then do
+        if fname == 'VAR' then return lloref..llo_ref_bool(0)
+        return .lloref..OoRef.ofString('BAD')
+      end
+      if (left(s1, 1) >= '0' & left(s1, 1) <= '9') | left(s1, 1) == '.' then do
+        if fname == 'VAR' then return lloref..llo_ref_bool(0)
+        return .lloref..OoRef.ofString('LIT')
+      end
+      is_var_res = 0
+      if pos('.', s1) = 0 then do
+        is_var_res = _heap.hasSimpleVar(_env.framePool(0), llounicode..llo_simple_upper(s1))
+      end
+      else do
+        n1 = pos('.', s1)
+        s2 = llounicode..llo_simple_upper(left(s1, n1))
+        if _heap.hasSimpleVar(_env.framePool(0), s2) then do
+          rtn_r = _heap.getSimpleVar(_env.framePool(0), s2)
+          if rtn_r.isHeap() & _heap.payKind(rtn_r.slot()) = 7 then do
+            s3 = llo_resolve_compound_tail(_env.framePool(0), substr(s1, n1 + 1))
+            ignored_v = _heap.getStemTail(rtn_r.slot(), s3, n2)
+            if n2 then is_var_res = 1
+          end
+        end
+      end
+      if fname == 'VAR' then return lloref..llo_ref_bool(is_var_res)
+      if is_var_res then return .lloref..OoRef.ofString('VAR')
+      return .lloref..OoRef.ofString('LIT')
+    end
+    when fname == 'VALUE' then do
+      s1 = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      if args[0] >= 3 & args[3].isPresent() then do
+        s3 = upper(strip(llotier1..llo_arg_str(args, 3, '', 1, ok))); if ok = 0 then return .lloref..OoRef()
+        if s3 == 'ENVIRONMENT' | s3 == 'SYSTEM' then do
+          /* Zero-MKREF host OS environment variable lookup via rxfnsb getenv */
+          ev_v = getenv(s1)
+          if args[0] >= 2 & args[2].isPresent() then do
+            s2 = llotier1..llo_arg_str(args, 2, '', 1, ok)
+            if ok = 0 then return .lloref..OoRef()
+            address crexx 'setenv :s1 :s2'
+          end
+          return .lloref..OoRef.ofString(ev_v)
+        end
+      end
+      rtn_r = llo_var_read(s1)
+      if args[0] >= 2 & args[2].isPresent() then call llo_var_write(s1, args[2])
+      return rtn_r
+    end
+    when fname == 'SETLOCAL' | fname == 'ENDLOCAL' then return lloref..llo_ref_bool(1)
+    when fname == 'CHARIN' | fname == 'CHAROUT' | fname == 'CHARS' | fname == 'LINEIN' | fname == 'LINEOUT' | fname == 'LINES' | fname == 'QUALIFY' | fname == 'STREAM' then do
+      return llotier3..llo_stream_bif_dispatch(fname, args)
+    end
+    when fname == 'POS' | fname == 'LASTPOS' | fname == 'WORDPOS' | fname == 'CHANGESTR' | fname == 'COUNTSTR' | fname == 'INSERT' | fname == 'OVERLAY' then do
+      if args[0] < 2 | args[1].isAbsent() | args[2].isAbsent() then return lloenv..llo_raise_syntax('40.3', 'Not enough arguments to ' || fname)
+      r_str = .lloref..OoRef.ofString(llotier1..llo_arg_str(args, 2, '', 1, ok)); if ok = 0 then return .lloref..OoRef()
+      tail_args[1] = args[1]
+      do i = 3 to args[0]
+        tail_args[i - 1] = args[i]
+      end
+      return llo_send(0, r_str, fname, tail_args, 0)
+    end
+    when fname == 'ABBREV' | fname == 'ABS' | fname == 'B2X' | fname == 'BITAND' | fname == 'BITOR' | fname == 'BITXOR' | fname == 'C2D' | fname == 'C2X' | fname == 'CENTER' | fname == 'CENTRE' | fname == 'COMPARE' | fname == 'COPIES' | fname == 'D2C' | fname == 'D2X' | fname == 'DATATYPE' | fname == 'DELSTR' | fname == 'DELWORD' | fname == 'FORMAT' | fname == 'LEFT' | fname == 'LENGTH' | fname == 'LOWER' | fname == 'MAX' | fname == 'MIN' | fname == 'REVERSE' | fname == 'RIGHT' | fname == 'SIGN' | fname == 'SPACE' | fname == 'STRIP' | fname == 'SUBSTR' | fname == 'SUBWORD' | fname == 'TRANSLATE' | fname == 'TRUNC' | fname == 'UPPER' | fname == 'VERIFY' | fname == 'WORD' | fname == 'WORDINDEX' | fname == 'WORDLENGTH' | fname == 'WORDS' | fname == 'X2B' | fname == 'X2C' | fname == 'X2D' then do
+      if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('40.3', 'Missing argument 1 to ' || fname)
+      r_str = .lloref..OoRef.ofString(llotier1..llo_arg_str(args, 1, '', 1, ok)); if ok = 0 then return .lloref..OoRef()
+      do i = 2 to args[0]
+        tail_args[i - 1] = args[i]
+      end
+      return llo_send(0, r_str, fname, tail_args, 0)
+    end
+    when fname == 'UNICODEVERSION' then return .lloref..OoRef.ofString(llounicode..llo_unicode_version())
+    when fname == 'TONFC' | fname == 'TONFD' | fname == 'TONFKC' | fname == 'TONFKD' | fname == 'ISNFC' | fname == 'ISNFD' | fname == 'ISNFKC' | fname == 'ISNFKD' | fname == 'TOUPPERCASE' | fname == 'TOLOWERCASE' | fname == 'TOCASEFOLD' | fname == 'TOSIMPLECASEFOLD' | fname == 'TOTURKICCASEFOLD' | fname == 'TOTURKICSIMPLECASEFOLD' | fname == 'GRAPHEMECOUNT' | fname == 'GRAPHEMEREVERSE' then do
+      return llotier1..llo_tier1_dispatch(278, _heap.refForSlot(_env.classSlotByTag('UNICODE')), args)
+    end
+    when fname == 'GRAPHEMESUBSTR' then do
+      s1 = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      n1 = llotier1..llo_arg_int(args, 2, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+      n2 = llotier1..llo_arg_int(args, 3, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+      s2 = llotier1..llo_arg_str(args, 4, ' ', 0, ok); if ok = 0 then return .lloref..OoRef()
+      s3 = llounicode..llo_grapheme_substr(s1, n1, args[0] >= 3 & args[3].isPresent(), n2, s2, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid GRAPHEMESUBSTR')
+      return .lloref..OoRef.ofString(s3)
+    end
+    when fname == 'GRAPHEMEPOS' then do
+      s1 = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      s2 = llotier1..llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      n1 = llotier1..llo_arg_int(args, 3, 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+      n2 = llounicode..llo_grapheme_pos(s1, s2, n1, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid GRAPHEMEPOS')
+      return .lloref..OoRef.ofString(n2 as .string)
+    end
+    when fname == 'ENCODE' then do
+      s1 = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      s2 = llotier1..llo_arg_str(args, 2, 'UTF-8', 0, ok); if ok = 0 then return .lloref..OoRef()
+      has_r = (args[0] >= 3 & args[3].isPresent())
+      if has_r then do
+        rb = llounicode..llo_text_to_latin1(llotier1..llo_arg_str(args, 3, '', 1, ok), err)
+        if err \== '' then return lloenv..llo_raise_syntax(err, 'Invalid ENCODE replacement')
+      end
+      ob = llounicode..llo_codec_encode(s1, s2, has_r, rb, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'ENCODE failed')
+      return .lloref..OoRef.ofString(llounicode..llo_latin1_to_text(ob))
+    end
+    when fname == 'DECODE' then do
+      s1 = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      s2 = llotier1..llo_arg_str(args, 2, 'UTF-8', 0, ok); if ok = 0 then return .lloref..OoRef()
+      ib = llounicode..llo_text_to_latin1(s1, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'DECODE requires 00..FF byte ordinals')
+      has_r = (args[0] >= 3 & args[3].isPresent())
+      s3 = ''
+      if has_r then do; s3 = llotier1..llo_arg_str(args, 3, '', 1, ok); if ok = 0 then return .lloref..OoRef(); end
+      s3 = llounicode..llo_codec_decode(ib, s2, has_r, s3, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'DECODE failed')
+      return .lloref..OoRef.ofString(s3)
+    end
+    when fname == 'ISDECODABLE' then do
+      s1 = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      s2 = llotier1..llo_arg_str(args, 2, 'UTF-8', 0, ok); if ok = 0 then return .lloref..OoRef()
+      ib2 = llounicode..llo_text_to_latin1(s1, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'ISDECODABLE requires 00..FF byte ordinals')
+      n1 = llounicode..llo_codec_is_decodable(ib2, s2, err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'Unsupported encoding')
+      return lloref..llo_ref_bool(n1)
+    end
+    when fname == 'ISENCODINGSUPPORTED' then do
+      s1 = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      return lloref..llo_ref_bool(llounicode..llo_codec_supported(s1))
+    end
+    when fname == 'RXCALCSQRT' then do
+      s1 = llotier1..llo_arg_str(args, 1, '0', 1, ok); if ok = 0 then return .lloref..OoRef()
+      s2 = llotier1..llo_arg_str(args, 2, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+      s3 = llobifs..llo_rxmath_call('RXCALCSQRT', s1, args[0] >= 2 & args[2].isPresent(), s2, _env.frameDigits(0), err)
+      if err \== '' then return lloenv..llo_raise_syntax(err, 'RxCalcSqrt error')
+      return .lloref..OoRef.ofString(s3)
+    end
+    otherwise return lloenv..llo_raise_syntax('43.1', 'Could not find routine ' || fname)
+  end
+  return .lloref..OoRef.ofNil()

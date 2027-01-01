@@ -1,0 +1,2958 @@
+/* cREXX License (MIT). Level O (ooRexx) Semantic Lowering Frontend:
+ * Topological ::CLASS ordering, default ::ATTRIBUTE / ::CONSTANT synthesis,
+ * internal subroutine / SIGNAL / trap control-flow lowering, and verified
+ * frozen llir..module construction. Zero rxfnsl-rxas imports. */
+options levelb
+namespace llofrontend expose OoCompiledUnit llo_compile_unit
+import rxfnsb
+import llir
+import lloref
+import llounicode
+import lloir
+import lloparse
+
+/** Immutable compiled Level O unit owning its verified llir..module and metadata. */
+OoCompiledUnit: class
+  _status = .int
+  _error = .string
+  _offset = .int
+  _line = .int
+  _graph = .llir..module
+  _fn_count = .int
+  _req_targets = .string[]
+  _sub_graphs = .llir..module[]
+  _p_sub_first = .int
+  _p_sub_last = .int
+  _may_reply = .int
+
+  *: factory
+    arg status = .int, err = .string, off = .int, ln = .int, graph = .llir..module, fn_cnt = 0, reqs = .string[], subs = .llir..module[], p_first = 0, p_last = 0, may_rep = 0
+    _status = status
+    _error = err
+    _offset = off
+    _line = ln
+    _graph = graph
+    _fn_count = fn_cnt
+    _req_targets = reqs
+    _sub_graphs = subs
+    _p_sub_first = p_first
+    _p_sub_last = p_last
+    _may_reply = may_rep
+    return
+
+  status: method = .int; return _status
+  error: method = .string; return _error
+  offset: method = .int; return _offset
+  line: method = .int; return _line
+  graph: method = .llir..module; return _graph
+  graphRef: method = reference .llir..module; return reference _graph
+  fnCount: method = .int; return _fn_count
+  reqCount: method = .int; return _req_targets[0]
+  reqTarget: method = .string; arg i = .int; return _req_targets[i]
+  subGraphCount: method = .int; return _sub_graphs[0]
+  subGraph: method = .llir..module; arg i = .int; return _sub_graphs[i]
+  prologSubFirst: method = .int; return _p_sub_first
+  prologSubLast: method = .int; return _p_sub_last
+  mayReply: method = .int; return _may_reply
+
+/* ---- Codec Encoding Helpers for llir Extension Attributes ---- */
+
+enc_i64: procedure = .binary
+  arg v = .int
+  b = .binary
+  call binresize b, 8
+  <at..i64>(0) b = v
+  return b
+
+enc_bool: procedure = .binary
+  arg v = .int
+  b = .binary
+  b = '00'x as .binary
+  if v <> 0 then <at..u8>(0) b = 1
+  return b
+
+enc_txt: procedure = .binary
+  arg s = .string
+  return s as .binary
+
+/* ---- Topological ::CLASS Sorter (3-color DFS) ---- */
+
+visit_class_topo: procedure = .void
+  arg idx = .int, expose ast = .lloparse..OoAst, expose cls_map = .lloref..OoHashTable, expose state = .int[], expose order = .int[]
+  sup_u = .string
+  dep = .int
+  inh = .string
+  cnt = .int
+  i = .int
+  tok = .string
+  if ast.status() <> 0 then return
+  if state[idx] = 2 then return
+  if state[idx] = 1 then do
+    call ast.failAt(0, '99.904', 'Circular ::CLASS inheritance dependency involving "' || ast.clsName(idx) || '"')
+    return
+  end
+  state[idx] = 1
+
+  if ast.clsSuperNs(idx) == '' & ast.clsSuper(idx) \== '' then do
+    sup_u = llounicode..llo_simple_upper(ast.clsSuper(idx))
+    if left(sup_u, 1) == '.' then sup_u = substr(sup_u, 2)
+    dep = cls_map.get(sup_u)
+    if dep > 0 then call visit_class_topo(dep, ast, cls_map, state, order)
+    if ast.status() <> 0 then return
+  end
+
+  inh = ast.clsInherits(idx)
+  cnt = words(inh)
+  do i = 1 to cnt
+    tok = word(inh, i)
+    if pos(':', tok) = 0 then do
+      sup_u = llounicode..llo_simple_upper(tok)
+      if left(sup_u, 1) == '.' then sup_u = substr(sup_u, 2)
+      dep = cls_map.get(sup_u)
+      if dep > 0 then call visit_class_topo(dep, ast, cls_map, state, order)
+      if ast.status() <> 0 then return
+    end
+  end
+
+  state[idx] = 2
+  order[order[0] + 1] = idx
+  return
+
+/* ---- Per-Function IR Lowering State ---- */
+
+OoFnLowerer: class
+  _contract = .llir..contract
+  _src_file = .llir..sourcefile
+  _syn_orig = .llir..origin
+  _fn = .llir..function
+  _t_void = .llir..typeid
+  _t_bool = .llir..typeid
+  _t_int = .llir..typeid
+  _t_txt = .llir..typeid
+  _t_ref = .llir..typeid
+  _t_args = .llir..typeid
+
+  _unit_id = .int
+  _fn_global_id = .int
+  _is_aot = .int
+  _is_interp = .int
+  _site_seq = .int
+  _blk_seq = .int
+  _slot_seq = .int
+
+  _b_entry = .llir..block
+  _b_dispatch = .llir..block
+  _b_unwind_hub = .llir..block
+  _cur_blk = .llir..block
+  _cur_term = .int
+  _has_call_on = .int
+  _uw_ops_since_chk = .int
+  _entry_absent = .llir..valuehandle
+  _entry_empty_args = .llir..valuehandle
+  _entry_false = .llir..valuehandle
+
+  /* Reusable temporary slot pools (keeps function slot count O(expr_depth)) */
+  _free_ref = .object[]
+  _free_ref_top = .int
+  _free_args = .object[]
+  _free_args_top = .int
+  _free_bool = .object[]
+  _free_bool_top = .int
+
+  /* Internal label registry for this function */
+  _lbl_map = .lloref..OoHashTable
+  _lbl_names = .string[]
+  _lbl_blocks = .object[]
+  _lbl_emitted = .int[]
+
+  /* Active DO/LOOP/SELECT stack for LEAVE and ITERATE */
+  _loop_depth = .int
+  _loop_lbl = .string[]
+  _loop_var = .string[]
+  _loop_can_iter = .int[]
+  _loop_leave_blk = .object[]
+  _loop_iter_blk = .object[]
+
+  *: factory
+    arg contract = .llir..contract, src_file = .llir..sourcefile, syn_orig = .llir..origin, fn = .llir..function, unit_id = .int, fn_gid = .int, is_aot = .int, is_interp = .int, site_start = .int
+    ed = .llir..opdraft
+    eov = .llir..opview
+    _contract = contract
+    _src_file = src_file
+    _syn_orig = syn_orig
+    _fn = fn
+    _t_void = contract.voidtype()
+    _t_bool = contract.boolean()
+    _t_int  = contract.type('crexx.o.int64')
+    _t_txt  = contract.type('crexx.o.text')
+    _t_ref  = contract.type('crexx.o.ref')
+    _t_args = contract.type('crexx.o.args')
+    _unit_id = unit_id
+    _fn_global_id = fn_gid
+    _is_aot = is_aot
+    _is_interp = is_interp
+    _site_seq = site_start
+    _blk_seq = 0
+    _slot_seq = 0
+    _free_ref_top = 0
+    _free_args_top = 0
+    _free_bool_top = 0
+    _lbl_map = .lloref..OoHashTable(16)
+    _loop_depth = 0
+    _has_call_on = is_interp
+    _uw_ops_since_chk = 0
+    _b_entry = newBlock('entry')
+    ed = _b_entry.operation(_contract.operation('crexx.o.const.absent'), _syn_orig)
+    eov = ed.finish()
+    _entry_absent = eov.result(1)
+    ed = _b_entry.operation(_contract.operation('crexx.o.args.empty'), _syn_orig)
+    eov = ed.finish()
+    _entry_empty_args = eov.result(1)
+    _entry_false = _b_entry.constant(_t_bool, 'false', _syn_orig)
+    _b_dispatch = newBlock('dispatch')
+    _b_unwind_hub = newBlock('unwind_hub')
+    _cur_blk = _b_dispatch
+    _cur_term = 0
+    return
+
+  siteCounter: method = .int; return _site_seq
+
+  nextSite: method = .int
+    _site_seq = _site_seq + 1
+    return _site_seq
+
+  newBlock: method = .llir..block
+    arg tag = 'b'
+    _blk_seq = _blk_seq + 1
+    return _fn.block(tag || '_' || _blk_seq)
+
+  setBlock: method = .void
+    arg b = .llir..block
+    _cur_blk = b
+    _cur_term = 0
+    _uw_ops_since_chk = 0
+    return
+
+  isTerminated: method = .int
+    return _cur_term
+
+  origAt: method = .llir..origin
+    arg expose ast = .lloparse..OoAst, nid = .int
+    off = .int
+    sz = .int
+    if _is_aot = 0 | nid < 1 then return _syn_orig
+    off = ast.nodeOffset(nid)
+    sz = <blen>(ast.source())
+    if sz = 0 then return _syn_orig
+    if off < 0 then off = 0
+    if off > sz then off = sz
+    return _src_file.origin(off, off, 'exact')
+
+  /* Dominated entry-initialized slot allocators with temporary slot pooling */
+  allocRefSlot: method = .llir..slot
+    s = .llir..slot
+    if _free_ref_top > 0 then do
+      s = _free_ref[_free_ref_top] as .llir..slot
+      _free_ref_top = _free_ref_top - 1
+      return s
+    end
+    _slot_seq = _slot_seq + 1
+    s = _fn.slot('r_' || _slot_seq, _t_ref)
+    call _b_entry.store(s, _entry_absent, _syn_orig)
+    return s
+
+  releaseRefSlot: method = .void
+    arg s = .llir..slot
+    _free_ref_top = _free_ref_top + 1
+    _free_ref[_free_ref_top] = s as .object
+    return
+
+  allocArgsSlot: method = .llir..slot
+    s = .llir..slot
+    if _free_args_top > 0 then do
+      s = _free_args[_free_args_top] as .llir..slot
+      _free_args_top = _free_args_top - 1
+      return s
+    end
+    _slot_seq = _slot_seq + 1
+    s = _fn.slot('a_' || _slot_seq, _t_args)
+    call _b_entry.store(s, _entry_empty_args, _syn_orig)
+    return s
+
+  releaseArgsSlot: method = .void
+    arg s = .llir..slot
+    _free_args_top = _free_args_top + 1
+    _free_args[_free_args_top] = s as .object
+    return
+
+  allocIntSlot: method = .llir..slot
+    arg init_v = 0
+    s = .llir..slot
+    iv = .llir..valuehandle
+    _slot_seq = _slot_seq + 1
+    s = _fn.slot('i_' || _slot_seq, _t_int)
+    iv = _b_entry.constant(_t_int, init_v as .string, _syn_orig)
+    call _b_entry.store(s, iv, _syn_orig)
+    return s
+
+  allocBoolSlot: method = .llir..slot
+    arg init_b = 0
+    s = .llir..slot
+    bv = .llir..valuehandle
+    lit = .string
+    lit = 'false'
+    if init_b then lit = 'true'
+    if _free_bool_top > 0 then do
+      s = _free_bool[_free_bool_top] as .llir..slot
+      _free_bool_top = _free_bool_top - 1
+      if _cur_term = 0 then do
+        bv = _cur_blk.constant(_t_bool, lit, _syn_orig)
+        call _cur_blk.store(s, bv, _syn_orig)
+      end
+      return s
+    end
+    _slot_seq = _slot_seq + 1
+    s = _fn.slot('b_' || _slot_seq, _t_bool)
+    if init_b then do
+      bv = _b_entry.constant(_t_bool, lit, _syn_orig)
+      call _b_entry.store(s, bv, _syn_orig)
+    end
+    else call _b_entry.store(s, _entry_false, _syn_orig)
+    return s
+
+  releaseBoolSlot: method = .void
+    arg s = .llir..slot
+    _free_bool_top = _free_bool_top + 1
+    _free_bool[_free_bool_top] = s as .object
+    return
+
+  emitJump: method = .void
+    arg target = .llir..block, orig = .llir..origin
+    if _cur_term then return
+    call _cur_blk.jump(target, orig)
+    _cur_term = 1
+    return
+
+  emitBranch: method = .void
+    arg cond_v = .llir..valuehandle, yes_b = .llir..block, no_b = .llir..block, orig = .llir..origin
+    if _cur_term then return
+    call _cur_blk.branch(cond_v, yes_b, no_b, orig)
+    _cur_term = 1
+    return
+
+  emitReturnVoid: method = .void
+    arg orig = .llir..origin
+    if _cur_term then return
+    call _cur_blk.returnvoid(orig)
+    _cur_term = 1
+    return
+
+  /* Force an unconditional unwind check (used at loop back-edges and directive barriers) */
+  emitForceUnwindCheck: method = .void
+    arg orig = .llir..origin
+    d = .llir..opdraft
+    ov = .llir..opview
+    b_call = .llir..block
+    b_after_call = .llir..block
+    b_cont = .llir..block
+    if _cur_term then return
+    _uw_ops_since_chk = 0
+
+    if _has_call_on then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.has.pending.call'), orig)
+      ov = d.finish()
+      b_call = newBlock('pend_call')
+      b_after_call = newBlock('after_pcall')
+      call emitBranch(ov.result(1), b_call, b_after_call, orig)
+
+      call setBlock(b_call)
+      d = _cur_blk.operation(_contract.operation('crexx.o.fire.pending.call'), orig)
+      call d.attribute('unit', enc_i64(_unit_id))
+      call d.attribute('fn', enc_i64(_fn_global_id))
+      ov = d.finish()
+      call emitJump(b_after_call, orig)
+
+      call setBlock(b_after_call)
+    end
+
+    d = _cur_blk.operation(_contract.operation('crexx.o.unwinding'), orig)
+    ov = d.finish()
+    b_cont = newBlock('cont')
+    call emitBranch(ov.result(1), _b_unwind_hub, b_cont, orig)
+    call setBlock(b_cont)
+    return
+
+  straightLineExprs: method = .int
+    return _has_call_on = 0 & _lbl_names[0] = 0
+
+  /* Check pending CALL ON trap and unwinding at statement boundaries. When the
+   * function has no local labels and no CALL ON / INTERPRET, runtime helpers
+   * already short-circuit while unwinding, so straight-line checks coalesce
+   * every 32 statements to keep CFG block count small and expressions 100% SSA. */
+  emitUnwindCheck: method = .void
+    arg orig = .llir..origin
+    if _cur_term then return
+    if _has_call_on = 0 & _lbl_names[0] = 0 then do
+      _uw_ops_since_chk = _uw_ops_since_chk + 1
+      if _uw_ops_since_chk < 32 then return
+    end
+    call emitForceUnwindCheck(orig)
+    return
+
+  emitLineMark: method = .void
+    arg ln = .int, orig = .llir..origin
+    d = .llir..opdraft
+    ov = .llir..opview
+    if _cur_term | ln < 1 then return
+    d = _cur_blk.operation(_contract.operation('crexx.o.line'), orig)
+    call d.attribute('line', enc_i64(ln))
+    ov = d.finish()
+    return
+
+  emitConstStr: method = .llir..valuehandle
+    arg s = .string, orig = .llir..origin
+    d = .llir..opdraft
+    ov = .llir..opview
+    d = _cur_blk.operation(_contract.operation('crexx.o.const.str'), orig)
+    call d.attribute('value', enc_txt(s))
+    ov = d.finish()
+    return ov.result(1)
+
+  emitConstNil: method = .llir..valuehandle
+    arg orig = .llir..origin
+    d = .llir..opdraft
+    ov = .llir..opview
+    d = _cur_blk.operation(_contract.operation('crexx.o.const.nil'), orig)
+    ov = d.finish()
+    return ov.result(1)
+
+  emitConstAbsent: method = .llir..valuehandle
+    arg orig = .llir..origin
+    d = .llir..opdraft
+    ov = .llir..opview
+    d = _cur_blk.operation(_contract.operation('crexx.o.const.absent'), orig)
+    ov = d.finish()
+    return ov.result(1)
+
+  emitTruth: method = .llir..valuehandle
+    arg val = .llir..valuehandle, code = .string, orig = .llir..origin
+    d = .llir..opdraft
+    ov = .llir..opview
+    b_ok = .llir..block
+    bslot = .llir..slot
+    uw = .llir..opview
+    res_b = .llir..valuehandle
+    bslot = allocBoolSlot(0)
+    d = _cur_blk.operation(_contract.operation('crexx.o.truth'), orig)
+    call d.input('value', val)
+    call d.attribute('code', enc_txt(code))
+    ov = d.finish()
+    call _cur_blk.store(bslot, ov.result(1), orig)
+    d = _cur_blk.operation(_contract.operation('crexx.o.unwinding'), orig)
+    uw = d.finish()
+    b_ok = newBlock('truth_ok')
+    call emitBranch(uw.result(1), _b_unwind_hub, b_ok, orig)
+    call setBlock(b_ok)
+    res_b = _cur_blk.load(bslot, orig)
+    call releaseBoolSlot(bslot)
+    return res_b
+
+  /* Pre-scan AST subtree for STMT_LABEL (kind 31) */
+  collectLabels: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int
+    k = .int
+    nm = .string
+    lid = .int
+    i = .int
+    cnt = .int
+    if nid < 1 then return
+    k = ast.nodeKind(nid)
+    if k = 65 | (k = 60 & ast.nodeI1(nid) = 2) then _has_call_on = 1
+    if k = 31 then do
+      nm = ast.nodeS1(nid)
+      if _lbl_map.has(nm) = 0 then do
+        lid = _lbl_names[0] + 1
+        _lbl_names[lid] = nm
+        _lbl_blocks[lid] = newBlock('lbl_' || lid) as .object
+        _lbl_emitted[lid] = 0
+        call _lbl_map.put(nm, lid)
+      end
+      return
+    end
+    cnt = ast.nodeChildCount(nid)
+    do i = 1 to cnt
+      call collectLabels(ast, ast.nodeChild(nid, i))
+    end
+    return
+
+  beginFunctionBody: method = .void
+    /* Emit internal entry dispatch table if function has internal labels */
+    b_body = .llir..block
+    b_next = .llir..block
+    i = .int
+    d = .llir..opdraft
+    ov = .llir..opview
+    lbl_b = .llir..block
+
+    b_body = newBlock('body')
+    call setBlock(_b_dispatch)
+    do i = 1 to _lbl_names[0]
+      d = _cur_blk.operation(_contract.operation('crexx.o.entry.test'), _syn_orig)
+      call d.attribute('labelid', enc_i64(i))
+      ov = d.finish()
+      lbl_b = _lbl_blocks[i] as .llir..block
+      b_next = newBlock('edisp')
+      call emitBranch(ov.result(1), lbl_b, b_next, _syn_orig)
+      call setBlock(b_next)
+    end
+    call emitJump(b_body, _syn_orig)
+    call setBlock(b_body)
+    return
+
+  sealFunction: method = .void
+    b_next = .llir..block
+    i = .int
+    d = .llir..opdraft
+    ov = .llir..opview
+    lbl_b = .llir..block
+
+    if _cur_term = 0 then do
+      if _is_interp = 0 then do
+        d = _cur_blk.operation(_contract.operation('crexx.o.signal.unhandled'), _syn_orig)
+        ov = d.finish()
+      end
+      call emitReturnVoid(_syn_orig)
+    end
+
+    /* Close b_entry -> b_dispatch (after all alloc*Slot stores in b_entry!) */
+    call _b_entry.jump(_b_dispatch, _syn_orig)
+
+    /* Build b_unwind_hub: match SIGNAL labels 1..L, else unhandled + returnvoid */
+    call setBlock(_b_unwind_hub)
+    do i = 1 to _lbl_names[0]
+      d = _cur_blk.operation(_contract.operation('crexx.o.signal.matches'), _syn_orig)
+      call d.attribute('label', enc_txt(_lbl_names[i]))
+      ov = d.finish()
+      lbl_b = _lbl_blocks[i] as .llir..block
+      b_next = newBlock('sigchk')
+      call emitBranch(ov.result(1), lbl_b, b_next, _syn_orig)
+      call setBlock(b_next)
+    end
+    if _is_interp = 0 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.signal.unhandled'), _syn_orig)
+      ov = d.finish()
+    end
+    call emitReturnVoid(_syn_orig)
+    return
+
+  /* ---- Expression Lowering (always returns a valid crexx.o.ref value in _cur_blk) ---- */
+
+  buildArgVector: method = .llir..valuehandle
+    arg expose ast = .lloparse..OoAst, item_nodes = .int[], orig = .llir..origin
+    aslot = .llir..slot
+    d = .llir..opdraft
+    ov = .llir..opview
+    i = .int
+    iv = .llir..valuehandle
+    cur_a = .llir..valuehandle
+
+    if item_nodes[0] = 0 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.args.empty'), orig)
+      ov = d.finish()
+      return ov.result(1)
+    end
+
+    if straightLineExprs() then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.args.empty'), orig)
+      ov = d.finish()
+      cur_a = ov.result(1)
+      do i = 1 to item_nodes[0]
+        if ast.nodeKind(item_nodes[i]) = 3 then iv = emitConstAbsent(orig)
+        else iv = lowerExpr(ast, item_nodes[i], 1)
+        d = _cur_blk.operation(_contract.operation('crexx.o.args.append'), orig)
+        call d.input('args', cur_a)
+        call d.input('item', iv)
+        ov = d.finish()
+        cur_a = ov.result(1)
+      end
+      return cur_a
+    end
+
+    aslot = allocArgsSlot()
+    d = _cur_blk.operation(_contract.operation('crexx.o.args.empty'), orig)
+    ov = d.finish()
+    call _cur_blk.store(aslot, ov.result(1), orig)
+
+    do i = 1 to item_nodes[0]
+      if ast.nodeKind(item_nodes[i]) = 3 then do
+        iv = emitConstAbsent(orig)
+      end
+      else do
+        iv = lowerExpr(ast, item_nodes[i], 1)
+      end
+      cur_a = _cur_blk.load(aslot, orig)
+      d = _cur_blk.operation(_contract.operation('crexx.o.args.append'), orig)
+      call d.input('args', cur_a)
+      call d.input('item', iv)
+      ov = d.finish()
+      call _cur_blk.store(aslot, ov.result(1), orig)
+    end
+    cur_a = _cur_blk.load(aslot, orig)
+    call releaseArgsSlot(aslot)
+    return cur_a
+
+  lowerCondBool: method = .llir..valuehandle
+    arg expose ast = .lloparse..OoAst, nid = .int, err_code = .string
+    orig = .llir..origin
+    cnt = .int
+    i = .int
+    res_slot = .llir..slot
+    b_done = .llir..block
+    b_next = .llir..block
+    cv = .llir..valuehandle
+    tb = .llir..valuehandle
+
+    orig = origAt(ast, nid)
+    if ast.nodeKind(nid) <> 12 then do
+      cv = lowerExpr(ast, nid, 1)
+      return emitTruth(cv, err_code, orig)
+    end
+
+    /* Short-circuit comma AND list: c1, c2, ... */
+    res_slot = allocBoolSlot(0)
+    b_done = newBlock('and_done')
+    cnt = ast.nodeChildCount(nid)
+    do i = 1 to cnt
+      cv = lowerExpr(ast, ast.nodeChild(nid, i), 1)
+      tb = emitTruth(cv, err_code, origAt(ast, ast.nodeChild(nid, i)))
+      call _cur_blk.store(res_slot, tb, orig)
+      if i < cnt then do
+        b_next = newBlock('and_next')
+        call emitBranch(tb, b_next, b_done, orig)
+        call setBlock(b_next)
+      end
+    end
+    call emitJump(b_done, orig)
+    call setBlock(b_done)
+    tb = _cur_blk.load(res_slot, orig)
+    call releaseBoolSlot(res_slot)
+    return tb
+
+  lowerExpr: method = .llir..valuehandle
+    arg expose ast = .lloparse..OoAst, nid = .int, require_val = 1
+    k = .int
+    orig = .llir..origin
+    d = .llir..opdraft
+    ov = .llir..opview
+    rslot = .llir..slot
+    lhs_s = .llir..slot
+    sup_s = .llir..slot
+    lv = .llir..valuehandle
+    rv = .llir..valuehandle
+    mv = .llir..valuehandle
+    sv = .llir..valuehandle
+    av = .llir..valuehandle
+    anodes = .int[]
+    i = .int
+    ccnt = .int
+    is_casc = .int
+    sup_mode = .int
+    mname = .string
+    tname = .string
+    tns = .string
+    is_q = .int
+    lid = .int
+
+    orig = origAt(ast, nid)
+    k = ast.nodeKind(nid)
+
+    if k = 1 then return emitConstStr(ast.nodeS1(nid), orig)
+    if k = 2 then return emitConstNil(orig)
+    if k = 3 then return emitConstAbsent(orig)
+
+    if k = 4 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.read'), orig)
+      call d.attribute('name', enc_txt(ast.nodeS1(nid)))
+      ov = d.finish()
+      if straightLineExprs() then return ov.result(1)
+      rslot = allocRefSlot()
+      call _cur_blk.store(rslot, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+      rv = _cur_blk.load(rslot, orig)
+      call releaseRefSlot(rslot)
+      return rv
+    end
+
+    if k = 5 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.env.lookup'), orig)
+      call d.attribute('sym', enc_txt(ast.nodeS1(nid)))
+      call d.attribute('ns', enc_txt(ast.nodeS2(nid)))
+      ov = d.finish()
+      if straightLineExprs() then return ov.result(1)
+      rslot = allocRefSlot()
+      call _cur_blk.store(rslot, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+      rv = _cur_blk.load(rslot, orig)
+      call releaseRefSlot(rslot)
+      return rv
+    end
+
+    if k = 6 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.ref'), orig)
+      call d.attribute('name', enc_txt(ast.nodeS1(nid)))
+      ov = d.finish()
+      return ov.result(1)
+    end
+
+    if k = 7 then do
+      lv = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+      d = _cur_blk.operation(_contract.operation('crexx.o.op.unary'), orig)
+      call d.input('value', lv)
+      call d.attribute('site', enc_i64(nextSite()))
+      call d.attribute('op', enc_txt(ast.nodeS1(nid)))
+      ov = d.finish()
+      if straightLineExprs() then do
+        rv = ov.result(1)
+        if require_val then return emitRequireVal(rv, ast.nodeS1(nid), orig)
+        return rv
+      end
+      rslot = allocRefSlot()
+      call _cur_blk.store(rslot, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+      rv = _cur_blk.load(rslot, orig)
+      call releaseRefSlot(rslot)
+      if require_val then return emitRequireVal(rv, ast.nodeS1(nid), orig)
+      return rv
+    end
+
+    if k = 8 then do
+      if straightLineExprs() then do
+        lv = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+        rv = lowerExpr(ast, ast.nodeChild(nid, 2), 1)
+        d = _cur_blk.operation(_contract.operation('crexx.o.op.binary'), orig)
+        call d.input('left', lv)
+        call d.input('right', rv)
+        call d.attribute('site', enc_i64(nextSite()))
+        call d.attribute('op', enc_txt(ast.nodeS1(nid)))
+        ov = d.finish()
+        rv = ov.result(1)
+        if require_val then return emitRequireVal(rv, ast.nodeS1(nid), orig)
+        return rv
+      end
+      lhs_s = allocRefSlot()
+      lv = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+      call _cur_blk.store(lhs_s, lv, orig)
+      rv = lowerExpr(ast, ast.nodeChild(nid, 2), 1)
+      lv = _cur_blk.load(lhs_s, orig)
+      call releaseRefSlot(lhs_s)
+      rslot = allocRefSlot()
+      d = _cur_blk.operation(_contract.operation('crexx.o.op.binary'), orig)
+      call d.input('left', lv)
+      call d.input('right', rv)
+      call d.attribute('site', enc_i64(nextSite()))
+      call d.attribute('op', enc_txt(ast.nodeS1(nid)))
+      ov = d.finish()
+      call _cur_blk.store(rslot, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+      rv = _cur_blk.load(rslot, orig)
+      call releaseRefSlot(rslot)
+      if require_val then return emitRequireVal(rv, ast.nodeS1(nid), orig)
+      return rv
+    end
+
+    if k = 9 then do
+      /* EXPR_SEND: recv, [super_expr], args... */
+      mname = ast.nodeS1(nid)
+      is_casc = ast.nodeI1(nid)
+      sup_mode = ast.nodeI2(nid)
+      ccnt = ast.nodeChildCount(nid)
+
+      if straightLineExprs() then do
+        lv = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+        if sup_mode >= 10 then do
+          mv = lowerExpr(ast, ast.nodeChild(nid, 2), 1)
+          if sup_mode = 12 then do
+            sv = lowerExpr(ast, ast.nodeChild(nid, 3), 1)
+            do i = 4 to ccnt
+              anodes[i - 3] = ast.nodeChild(nid, i)
+            end
+          end
+          else do
+            sv = emitConstAbsent(orig)
+            do i = 3 to ccnt
+              anodes[i - 2] = ast.nodeChild(nid, i)
+            end
+          end
+          av = buildArgVector(ast, anodes, orig)
+          d = _cur_blk.operation(_contract.operation('crexx.o.send.dyn'), orig)
+          call d.input('recv', lv)
+          call d.input('msgval', mv)
+          call d.input('superobj', sv)
+          call d.input('args', av)
+          call d.attribute('site', enc_i64(nextSite()))
+          call d.attribute('supmode', enc_i64(sup_mode - 10))
+          call d.attribute('isassign', enc_bool(0))
+          ov = d.finish()
+        end
+        else if sup_mode = 2 then do
+          sv = lowerExpr(ast, ast.nodeChild(nid, 2), 1)
+          do i = 3 to ccnt
+            anodes[i - 2] = ast.nodeChild(nid, i)
+          end
+          av = buildArgVector(ast, anodes, orig)
+          d = _cur_blk.operation(_contract.operation('crexx.o.send.supersym'), orig)
+          call d.input('recv', lv)
+          call d.input('superobj', sv)
+          call d.input('args', av)
+          call d.attribute('site', enc_i64(nextSite()))
+          call d.attribute('msg', enc_txt(mname))
+          ov = d.finish()
+        end
+        else do
+          do i = 2 to ccnt
+            anodes[i - 1] = ast.nodeChild(nid, i)
+          end
+          av = buildArgVector(ast, anodes, orig)
+          d = _cur_blk.operation(_contract.operation('crexx.o.send'), orig)
+          call d.input('recv', lv)
+          call d.input('args', av)
+          call d.attribute('site', enc_i64(nextSite()))
+          call d.attribute('msg', enc_txt(mname))
+          call d.attribute('super', enc_bool(sup_mode = 1))
+          ov = d.finish()
+        end
+        if is_casc then return lv
+        rv = ov.result(1)
+        if require_val then return emitRequireVal(rv, mname, orig)
+        return rv
+      end
+
+      lhs_s = allocRefSlot()
+      lv = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+      call _cur_blk.store(lhs_s, lv, orig)
+
+      if sup_mode >= 10 then do
+        msg_s = .llir..slot
+        msg_s = allocRefSlot()
+        rv = lowerExpr(ast, ast.nodeChild(nid, 2), 1)
+        call _cur_blk.store(msg_s, rv, orig)
+        sup_s = allocRefSlot()
+        if sup_mode = 12 then do
+          rv = lowerExpr(ast, ast.nodeChild(nid, 3), 1)
+          call _cur_blk.store(sup_s, rv, orig)
+          do i = 4 to ccnt
+            anodes[i - 3] = ast.nodeChild(nid, i)
+          end
+        end
+        else do
+          do i = 3 to ccnt
+            anodes[i - 2] = ast.nodeChild(nid, i)
+          end
+        end
+        av = buildArgVector(ast, anodes, orig)
+        rslot = allocRefSlot()
+        d = _cur_blk.operation(_contract.operation('crexx.o.send.dyn'), orig)
+        call d.input('recv', _cur_blk.load(lhs_s, orig))
+        call d.input('msgval', _cur_blk.load(msg_s, orig))
+        call d.input('superobj', _cur_blk.load(sup_s, orig))
+        call d.input('args', av)
+        call d.attribute('site', enc_i64(nextSite()))
+        call d.attribute('supmode', enc_i64(sup_mode - 10))
+        call d.attribute('isassign', enc_bool(0))
+        ov = d.finish()
+        call releaseRefSlot(msg_s)
+        call releaseRefSlot(sup_s)
+      end
+      else if sup_mode = 2 then do
+        sup_s = allocRefSlot()
+        rv = lowerExpr(ast, ast.nodeChild(nid, 2), 1)
+        call _cur_blk.store(sup_s, rv, orig)
+        do i = 3 to ccnt
+          anodes[i - 2] = ast.nodeChild(nid, i)
+        end
+        av = buildArgVector(ast, anodes, orig)
+        rslot = allocRefSlot()
+        d = _cur_blk.operation(_contract.operation('crexx.o.send.supersym'), orig)
+        call d.input('recv', _cur_blk.load(lhs_s, orig))
+        call d.input('superobj', _cur_blk.load(sup_s, orig))
+        call d.input('args', av)
+        call d.attribute('site', enc_i64(nextSite()))
+        call d.attribute('msg', enc_txt(mname))
+        ov = d.finish()
+        call releaseRefSlot(sup_s)
+      end
+      else do
+        do i = 2 to ccnt
+          anodes[i - 1] = ast.nodeChild(nid, i)
+        end
+        av = buildArgVector(ast, anodes, orig)
+        rslot = allocRefSlot()
+        d = _cur_blk.operation(_contract.operation('crexx.o.send'), orig)
+        call d.input('recv', _cur_blk.load(lhs_s, orig))
+        call d.input('args', av)
+        call d.attribute('site', enc_i64(nextSite()))
+        call d.attribute('msg', enc_txt(mname))
+        call d.attribute('super', enc_bool(sup_mode = 1))
+        ov = d.finish()
+      end
+
+      call _cur_blk.store(rslot, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+      if is_casc then do
+        rv = _cur_blk.load(lhs_s, orig)
+        call releaseRefSlot(lhs_s)
+        call releaseRefSlot(rslot)
+        return rv
+      end
+      call releaseRefSlot(lhs_s)
+      rv = _cur_blk.load(rslot, orig)
+      call releaseRefSlot(rslot)
+      if require_val then return emitRequireVal(rv, mname, orig)
+      return rv
+    end
+
+    if k = 10 then do
+      /* EXPR_CALL (function call -> isfunc = true) */
+      tname = ast.nodeS1(nid)
+      tns = ast.nodeS2(nid)
+      is_q = ast.nodeI1(nid)
+      ccnt = ast.nodeChildCount(nid)
+      do i = 1 to ccnt
+        anodes[i] = ast.nodeChild(nid, i)
+      end
+      av = buildArgVector(ast, anodes, orig)
+      lid = 0
+      if is_q = 0 & tns == '' then lid = _lbl_map.get(llounicode..llo_simple_upper(tname))
+      if lid > 0 then do
+        d = _cur_blk.operation(_contract.operation('crexx.o.call.internal'), orig)
+        call d.input('args', av)
+        call d.attribute('unit', enc_i64(_unit_id))
+        call d.attribute('fn', enc_i64(_fn_global_id))
+        call d.attribute('labelid', enc_i64(lid))
+        call d.attribute('name', enc_txt(tname))
+        call d.attribute('isfunc', enc_bool(1))
+        ov = d.finish()
+      end
+      else do
+        d = _cur_blk.operation(_contract.operation('crexx.o.call.target'), orig)
+        call d.input('args', av)
+        call d.attribute('name', enc_txt(tname))
+        call d.attribute('ns', enc_txt(tns))
+        call d.attribute('isfunc', enc_bool(1))
+        call d.attribute('bifonly', enc_bool(is_q))
+        ov = d.finish()
+      end
+      if straightLineExprs() then return ov.result(1)
+      rslot = allocRefSlot()
+      call _cur_blk.store(rslot, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+      rv = _cur_blk.load(rslot, orig)
+      call releaseRefSlot(rslot)
+      return rv
+    end
+
+    if k = 11 then do
+      /* EXPR_ARRAY `(e1, e2, ...)` -> `.Array~of(e1, e2, ...)` */
+      ccnt = ast.nodeChildCount(nid)
+      do i = 1 to ccnt
+        anodes[i] = ast.nodeChild(nid, i)
+      end
+      av = buildArgVector(ast, anodes, orig)
+      d = _cur_blk.operation(_contract.operation('crexx.o.env.lookup'), orig)
+      call d.attribute('sym', enc_txt('ARRAY'))
+      call d.attribute('ns', enc_txt(''))
+      ov = d.finish()
+      lv = ov.result(1)
+      d = _cur_blk.operation(_contract.operation('crexx.o.send'), orig)
+      call d.input('recv', lv)
+      call d.input('args', av)
+      call d.attribute('site', enc_i64(nextSite()))
+      call d.attribute('msg', enc_txt('OF'))
+      call d.attribute('super', enc_bool(0))
+      ov = d.finish()
+      if straightLineExprs() then return ov.result(1)
+      rslot = allocRefSlot()
+      call _cur_blk.store(rslot, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+      rv = _cur_blk.load(rslot, orig)
+      call releaseRefSlot(rslot)
+      return rv
+    end
+
+    return emitConstNil(orig)
+
+  emitRequireVal: method = .llir..valuehandle
+    arg val = .llir..valuehandle, what = .string, orig = .llir..origin
+    rslot = .llir..slot
+    d = .llir..opdraft
+    ov = .llir..opview
+    rv = .llir..valuehandle
+    d = _cur_blk.operation(_contract.operation('crexx.o.require.value'), orig)
+    call d.input('value', val)
+    call d.attribute('what', enc_txt(what))
+    ov = d.finish()
+    if straightLineExprs() then return ov.result(1)
+    rslot = allocRefSlot()
+    call _cur_blk.store(rslot, ov.result(1), orig)
+    call emitUnwindCheck(orig)
+    rv = _cur_blk.load(rslot, orig)
+    call releaseRefSlot(rslot)
+    return rv
+
+  /* ---- Statement Lowering ---- */
+
+  lowerStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int
+    k = .int
+    i = .int
+    cnt = .int
+    orig = .llir..origin
+    ln = .int
+    lid = .int
+    lbl_b = .llir..block
+    d = .llir..opdraft
+    ov = .llir..opview
+    v = .llir..valuehandle
+    v2 = .llir..valuehandle
+    rslot = .llir..slot
+    hlbl = .string
+    lid2 = .int
+
+    if nid < 1 | ast.status() <> 0 then return
+    k = ast.nodeKind(nid)
+    orig = origAt(ast, nid)
+    ln = ast.nodeLine(nid)
+
+    if k = 30 then do
+      cnt = ast.nodeChildCount(nid)
+      do i = 1 to cnt
+        call lowerStmt(ast, ast.nodeChild(nid, i))
+        if ast.status() <> 0 then return
+      end
+      return
+    end
+
+    if k = 31 then do
+      /* STMT_LABEL: jump from current open block into label's dedicated block (or fresh fallthrough block on duplicate label)! */
+      lid = _lbl_map.get(ast.nodeS1(nid))
+      if lid > 0 then do
+        if _lbl_emitted[lid] = 0 then do
+          _lbl_emitted[lid] = 1
+          lbl_b = _lbl_blocks[lid] as .llir..block
+        end
+        else do
+          lbl_b = newBlock('dup_lbl_' || lid)
+        end
+        if _cur_term = 0 then call emitJump(lbl_b, orig)
+        call setBlock(lbl_b)
+      end
+      return
+    end
+
+    if _cur_term then return
+    if k <> 32 then call emitLineMark(ln, orig)
+
+    select
+      when k = 32 then nop /* NOP */
+
+      when k = 33 then do
+        /* STMT_ASSIGN_VAR */
+        call lowerAssignVar(ast, nid, orig)
+      end
+
+      when k = 34 then do
+        /* STMT_ASSIGN_MSG */
+        call lowerAssignMsg(ast, nid, orig)
+      end
+
+      when k = 35 then do
+        /* STMT_ASSIGN_BRK */
+        call lowerAssignBrk(ast, nid, orig)
+      end
+
+      when k = 36 then do
+        /* STMT_MSG_INST: evaluate message send (allowing void result!) and update RESULT */
+        v = lowerExpr(ast, ast.nodeChild(nid, 1), 0)
+        d = _cur_blk.operation(_contract.operation('crexx.o.set.result'), orig)
+        call d.input('value', v)
+        ov = d.finish()
+      end
+
+      when k = 37 then do
+        /* STMT_CALL_INST */
+        call lowerCallStmt(ast, nid, orig)
+      end
+
+      when k = 38 then do
+        /* STMT_COMMAND */
+        rslot = allocRefSlot()
+        v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+        call _cur_blk.store(rslot, v, orig)
+        if ast.nodeChildCount(nid) >= 2 then v2 = lowerExpr(ast, ast.nodeChild(nid, 2), 1)
+        else v2 = emitConstAbsent(orig)
+        d = _cur_blk.operation(_contract.operation('crexx.o.command.exec'), orig)
+        call d.input('cmd', _cur_blk.load(rslot, orig))
+        call d.input('envval', v2)
+        ov = d.finish()
+        call releaseRefSlot(rslot)
+        call emitUnwindCheck(orig)
+      end
+
+      when k = 39 then do
+        /* STMT_SAY */
+        if ast.nodeChildCount(nid) >= 1 then v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+        else v = emitConstAbsent(orig)
+        d = _cur_blk.operation(_contract.operation('crexx.o.say'), orig)
+        call d.input('value', v)
+        ov = d.finish()
+        call emitUnwindCheck(orig)
+      end
+
+      when k = 40 then do
+        /* STMT_RETURN */
+        if ast.nodeChildCount(nid) >= 1 then do
+          v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+          d = _cur_blk.operation(_contract.operation('crexx.o.return.stmt'), orig)
+          call d.input('value', v)
+          call d.attribute('hasval', enc_bool(1))
+        end
+        else do
+          v = emitConstAbsent(orig)
+          d = _cur_blk.operation(_contract.operation('crexx.o.return.stmt'), orig)
+          call d.input('value', v)
+          call d.attribute('hasval', enc_bool(0))
+        end
+        ov = d.finish()
+        call emitJump(_b_unwind_hub, orig)
+      end
+
+      when k = 41 then do
+        /* STMT_EXIT */
+        if ast.nodeChildCount(nid) >= 1 then do
+          v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+          d = _cur_blk.operation(_contract.operation('crexx.o.exit.stmt'), orig)
+          call d.input('value', v)
+          call d.attribute('hasval', enc_bool(1))
+        end
+        else do
+          v = emitConstAbsent(orig)
+          d = _cur_blk.operation(_contract.operation('crexx.o.exit.stmt'), orig)
+          call d.input('value', v)
+          call d.attribute('hasval', enc_bool(0))
+        end
+        ov = d.finish()
+        call emitJump(_b_unwind_hub, orig)
+      end
+
+      when k = 42 then call lowerIfStmt(ast, nid, orig)
+      when k = 43 then call lowerSelectStmt(ast, nid, orig)
+      when k = 45 then call lowerDoStmt(ast, nid, orig)
+      when k = 46 then call lowerLeaveOrIter(ast, nid, orig, 0)
+      when k = 47 then call lowerLeaveOrIter(ast, nid, orig, 1)
+
+      when k = 48 then do
+        /* STMT_EXPOSE */
+        d = _cur_blk.operation(_contract.operation('crexx.o.expose.ovp'), orig)
+        call d.attribute('names', enc_txt(ast.nodeS1(nid)))
+        ov = d.finish()
+        call emitUnwindCheck(orig)
+      end
+
+      when k = 49 then do
+        /* STMT_USE_LOCAL */
+        d = _cur_blk.operation(_contract.operation('crexx.o.use.local'), orig)
+        call d.attribute('names', enc_txt(ast.nodeS1(nid)))
+        ov = d.finish()
+        call emitUnwindCheck(orig)
+      end
+
+      when k = 50 then call lowerProcedureStmt(ast, nid, orig)
+      when k = 51 then call lowerUseArgStmt(ast, nid, orig)
+      when k = 53 then call lowerDropStmt(ast, nid, orig)
+      when k = 54 then call lowerParseStmt(ast, nid, orig)
+
+      when k = 56 then do
+        /* STMT_PUSH_QUEUE */
+        if ast.nodeChildCount(nid) >= 1 then v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+        else v = emitConstAbsent(orig)
+        d = _cur_blk.operation(_contract.operation('crexx.o.push.queue'), orig)
+        call d.input('value', v)
+        call d.attribute('lifo', enc_bool(ast.nodeI1(nid)))
+        ov = d.finish()
+        call emitUnwindCheck(orig)
+      end
+
+      when k = 57 then do
+        /* STMT_NUMERIC */
+        if ast.nodeChildCount(nid) >= 1 then v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+        else v = emitConstAbsent(orig)
+        d = _cur_blk.operation(_contract.operation('crexx.o.numeric.set'), orig)
+        call d.input('value', v)
+        call d.attribute('what', enc_txt(ast.nodeS1(nid)))
+        ov = d.finish()
+        call emitUnwindCheck(orig)
+      end
+
+      when k = 58 then do
+        /* STMT_TRACE */
+        if ast.nodeChildCount(nid) >= 1 then v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+        else v = emitConstAbsent(orig)
+        d = _cur_blk.operation(_contract.operation('crexx.o.trace.set'), orig)
+        call d.input('value', v)
+        ov = d.finish()
+        call emitUnwindCheck(orig)
+      end
+
+      when k = 59 then do
+        /* STMT_ADDRESS */
+        if ast.nodeChildCount(nid) >= 1 then v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+        else v = emitConstAbsent(orig)
+        d = _cur_blk.operation(_contract.operation('crexx.o.address.set'), orig)
+        call d.input('envval', v)
+        call d.attribute('swap', enc_bool(ast.nodeI1(nid)))
+        ov = d.finish()
+        call emitUnwindCheck(orig)
+      end
+
+      when k = 60 then do
+        /* STMT_TRAP */
+        hlbl = llounicode..llo_simple_upper(ast.nodeS2(nid))
+        if ast.nodeI1(nid) = 2 then do
+          lid2 = _lbl_map.get(hlbl)
+          if lid2 > 0 then hlbl = 'L:' || lid2 || ':' || hlbl
+        end
+        d = _cur_blk.operation(_contract.operation('crexx.o.trap.set'), orig)
+        call d.attribute('cond', enc_txt(ast.nodeS1(nid)))
+        call d.attribute('mode', enc_i64(ast.nodeI1(nid)))
+        call d.attribute('handler', enc_txt(hlbl))
+        ov = d.finish()
+      end
+
+      when k = 61 then do
+        /* STMT_SIGNAL_JUMP */
+        v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+        d = _cur_blk.operation(_contract.operation('crexx.o.signal.jump'), orig)
+        call d.input('target', v)
+        ov = d.finish()
+        call emitJump(_b_unwind_hub, orig)
+      end
+
+      when k = 62 then call lowerRaiseStmt(ast, nid, orig)
+      when k = 63 then call lowerForwardStmt(ast, nid, orig)
+      when k = 64 then call lowerGuardStmt(ast, nid, orig)
+
+      when k = 65 then do
+        /* STMT_INTERPRET */
+        v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+        d = _cur_blk.operation(_contract.operation('crexx.o.interpret.stmt'), orig)
+        call d.input('code', v)
+        ov = d.finish()
+        call emitUnwindCheck(orig)
+      end
+
+      when k = 66 then call lowerReplyStmt(ast, nid, orig)
+
+      otherwise nop
+    end
+    return
+
+  lowerAssignVar: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    vname = .string; cop = .string; old_s = .llir..slot; rhs_v = .llir..valuehandle
+    d = .llir..opdraft; ov = .llir..opview; res_s = .llir..slot
+
+    vname = ast.nodeS1(nid)
+    cop = ast.nodeS2(nid)
+    if cop == '' then do
+      rhs_v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.write'), orig)
+      call d.input('value', rhs_v)
+      call d.attribute('name', enc_txt(vname))
+      ov = d.finish()
+      call emitUnwindCheck(orig)
+      return
+    end
+
+    old_s = allocRefSlot()
+    d = _cur_blk.operation(_contract.operation('crexx.o.var.read'), orig)
+    call d.attribute('name', enc_txt(vname))
+    ov = d.finish()
+    call _cur_blk.store(old_s, ov.result(1), orig)
+    call emitUnwindCheck(orig)
+
+    rhs_v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+    res_s = allocRefSlot()
+    d = _cur_blk.operation(_contract.operation('crexx.o.op.binary'), orig)
+    call d.input('left', _cur_blk.load(old_s, orig))
+    call d.input('right', rhs_v)
+    call d.attribute('site', enc_i64(nextSite()))
+    call d.attribute('op', enc_txt(cop))
+    ov = d.finish()
+    call _cur_blk.store(res_s, ov.result(1), orig)
+    call emitUnwindCheck(orig)
+
+    d = _cur_blk.operation(_contract.operation('crexx.o.var.write'), orig)
+    call d.input('value', _cur_blk.load(res_s, orig))
+    call d.attribute('name', enc_txt(vname))
+    ov = d.finish()
+    call releaseRefSlot(old_s)
+    call releaseRefSlot(res_s)
+    call emitUnwindCheck(orig)
+    return
+
+  lowerAssignMsg: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    prop = .string; cop = .string; sup_mode = .int
+    recv_s = .llir..slot; msg_s = .llir..slot; sup_s = .llir..slot; old_s = .llir..slot; rhs_s = .llir..slot
+    v = .llir..valuehandle; empty_a = .int[]; av = .llir..valuehandle; eav = .llir..valuehandle
+    d = .llir..opdraft; ov = .llir..opview; rhs_idx = .int
+
+    prop = ast.nodeS1(nid)
+    cop = ast.nodeS2(nid)
+    sup_mode = ast.nodeI1(nid)
+
+    recv_s = allocRefSlot()
+    v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+    call _cur_blk.store(recv_s, v, orig)
+
+    rhs_idx = 2
+    if sup_mode >= 10 then do
+      msg_s = allocRefSlot()
+      v = lowerExpr(ast, ast.nodeChild(nid, 2), 1)
+      call _cur_blk.store(msg_s, v, orig)
+      sup_s = allocRefSlot()
+      rhs_idx = 3
+      if sup_mode = 12 then do
+        v = lowerExpr(ast, ast.nodeChild(nid, 3), 1)
+        call _cur_blk.store(sup_s, v, orig)
+        rhs_idx = 4
+      end
+    end
+    else if sup_mode = 2 then do
+      sup_s = allocRefSlot()
+      v = lowerExpr(ast, ast.nodeChild(nid, 2), 1)
+      call _cur_blk.store(sup_s, v, orig)
+      rhs_idx = 3
+    end
+
+    if cop \== '' then do
+      old_s = allocRefSlot()
+      av = buildArgVector(ast, empty_a, orig)
+      if sup_mode >= 10 then do
+        d = _cur_blk.operation(_contract.operation('crexx.o.send.dyn'), orig)
+        call d.input('recv', _cur_blk.load(recv_s, orig))
+        call d.input('msgval', _cur_blk.load(msg_s, orig))
+        call d.input('superobj', _cur_blk.load(sup_s, orig))
+        call d.input('args', av)
+        call d.attribute('site', enc_i64(nextSite()))
+        call d.attribute('supmode', enc_i64(sup_mode - 10))
+        call d.attribute('isassign', enc_bool(0))
+      end
+      else if sup_mode = 2 then do
+        d = _cur_blk.operation(_contract.operation('crexx.o.send.supersym'), orig)
+        call d.input('recv', _cur_blk.load(recv_s, orig))
+        call d.input('superobj', _cur_blk.load(sup_s, orig))
+        call d.input('args', av)
+        call d.attribute('site', enc_i64(nextSite()))
+        call d.attribute('msg', enc_txt(prop))
+      end
+      else do
+        d = _cur_blk.operation(_contract.operation('crexx.o.send'), orig)
+        call d.input('recv', _cur_blk.load(recv_s, orig))
+        call d.input('args', av)
+        call d.attribute('site', enc_i64(nextSite()))
+        call d.attribute('msg', enc_txt(prop))
+        call d.attribute('super', enc_bool(sup_mode = 1))
+      end
+      ov = d.finish()
+      call _cur_blk.store(old_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+      v = emitRequireVal(_cur_blk.load(old_s, orig), prop, orig)
+      call _cur_blk.store(old_s, v, orig)
+    end
+
+    rhs_s = allocRefSlot()
+    v = lowerExpr(ast, ast.nodeChild(nid, rhs_idx), 1)
+    if cop \== '' then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.op.binary'), orig)
+      call d.input('left', _cur_blk.load(old_s, orig))
+      call d.input('right', v)
+      call d.attribute('site', enc_i64(nextSite()))
+      call d.attribute('op', enc_txt(cop))
+      ov = d.finish()
+      call _cur_blk.store(rhs_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+    end
+    else do
+      call _cur_blk.store(rhs_s, v, orig)
+    end
+
+    /* Build 1-arg vector (assigned value) and invoke `PROP=` */
+    d = _cur_blk.operation(_contract.operation('crexx.o.args.empty'), orig)
+    ov = d.finish()
+    eav = ov.result(1)
+    d = _cur_blk.operation(_contract.operation('crexx.o.args.append'), orig)
+    call d.input('args', eav)
+    call d.input('item', _cur_blk.load(rhs_s, orig))
+    ov = d.finish()
+    av = ov.result(1)
+
+    if sup_mode >= 10 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.send.dyn'), orig)
+      call d.input('recv', _cur_blk.load(recv_s, orig))
+      call d.input('msgval', _cur_blk.load(msg_s, orig))
+      call d.input('superobj', _cur_blk.load(sup_s, orig))
+      call d.input('args', av)
+      call d.attribute('site', enc_i64(nextSite()))
+      call d.attribute('supmode', enc_i64(sup_mode - 10))
+      call d.attribute('isassign', enc_bool(1))
+    end
+    else if sup_mode = 2 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.send.supersym'), orig)
+      call d.input('recv', _cur_blk.load(recv_s, orig))
+      call d.input('superobj', _cur_blk.load(sup_s, orig))
+      call d.input('args', av)
+      call d.attribute('site', enc_i64(nextSite()))
+      call d.attribute('msg', enc_txt(prop || '='))
+    end
+    else do
+      d = _cur_blk.operation(_contract.operation('crexx.o.send'), orig)
+      call d.input('recv', _cur_blk.load(recv_s, orig))
+      call d.input('args', av)
+      call d.attribute('site', enc_i64(nextSite()))
+      call d.attribute('msg', enc_txt(prop || '='))
+      call d.attribute('super', enc_bool(sup_mode = 1))
+    end
+    ov = d.finish()
+    call releaseRefSlot(recv_s)
+    call releaseRefSlot(rhs_s)
+    if sup_mode >= 10 then do; call releaseRefSlot(msg_s); call releaseRefSlot(sup_s); end
+    else if sup_mode = 2 then call releaseRefSlot(sup_s)
+    if cop \== '' then call releaseRefSlot(old_s)
+    call emitUnwindCheck(orig)
+    return
+
+  lowerAssignBrk: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    /* STMT_ASSIGN_BRK: children = recv, rhs, sub1, sub2, ... -> invokes recv~'[]='(val, sub1, sub2, ...) */
+    cop = .string; recv_s = .llir..slot; sub_slots = .object[]; scnt = .int; i = .int
+    snid = .int; ss = .llir..slot; v = .llir..valuehandle; old_s = .llir..slot; rhs_s = .llir..slot
+    aslot = .llir..slot; d = .llir..opdraft; ov = .llir..opview
+
+    cop = ast.nodeS2(nid)
+    recv_s = allocRefSlot()
+    v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+    call _cur_blk.store(recv_s, v, orig)
+
+    scnt = ast.nodeChildCount(nid) - 2
+    do i = 1 to scnt
+      snid = ast.nodeChild(nid, i + 2)
+      ss = allocRefSlot()
+      if ast.nodeKind(snid) = 3 then v = emitConstAbsent(orig)
+      else v = lowerExpr(ast, snid, 1)
+      call _cur_blk.store(ss, v, orig)
+      sub_slots[i] = ss as .object
+    end
+
+    if cop \== '' then do
+      aslot = allocArgsSlot()
+      d = _cur_blk.operation(_contract.operation('crexx.o.args.empty'), orig)
+      ov = d.finish()
+      call _cur_blk.store(aslot, ov.result(1), orig)
+      do i = 1 to scnt
+        ss = sub_slots[i] as .llir..slot
+        d = _cur_blk.operation(_contract.operation('crexx.o.args.append'), orig)
+        call d.input('args', _cur_blk.load(aslot, orig))
+        call d.input('item', _cur_blk.load(ss, orig))
+        ov = d.finish()
+        call _cur_blk.store(aslot, ov.result(1), orig)
+      end
+      old_s = allocRefSlot()
+      d = _cur_blk.operation(_contract.operation('crexx.o.send'), orig)
+      call d.input('recv', _cur_blk.load(recv_s, orig))
+      call d.input('args', _cur_blk.load(aslot, orig))
+      call d.attribute('site', enc_i64(nextSite()))
+      call d.attribute('msg', enc_txt('[]'))
+      call d.attribute('super', enc_bool(0))
+      ov = d.finish()
+      call releaseArgsSlot(aslot)
+      call _cur_blk.store(old_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+      v = emitRequireVal(_cur_blk.load(old_s, orig), '[]', orig)
+      call _cur_blk.store(old_s, v, orig)
+    end
+
+    rhs_s = allocRefSlot()
+    v = lowerExpr(ast, ast.nodeChild(nid, 2), 1)
+    if cop \== '' then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.op.binary'), orig)
+      call d.input('left', _cur_blk.load(old_s, orig))
+      call d.input('right', v)
+      call d.attribute('site', enc_i64(nextSite()))
+      call d.attribute('op', enc_txt(cop))
+      ov = d.finish()
+      call releaseRefSlot(old_s)
+      call _cur_blk.store(rhs_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+    end
+    else call _cur_blk.store(rhs_s, v, orig)
+
+    /* Build (rhs_s, sub1, sub2, ...) for '[]='! */
+    aslot = allocArgsSlot()
+    d = _cur_blk.operation(_contract.operation('crexx.o.args.empty'), orig)
+    ov = d.finish()
+    v = ov.result(1)
+    d = _cur_blk.operation(_contract.operation('crexx.o.args.append'), orig)
+    call d.input('args', v)
+    call d.input('item', _cur_blk.load(rhs_s, orig))
+    ov = d.finish()
+    call releaseRefSlot(rhs_s)
+    call _cur_blk.store(aslot, ov.result(1), orig)
+    do i = 1 to scnt
+      ss = sub_slots[i] as .llir..slot
+      d = _cur_blk.operation(_contract.operation('crexx.o.args.append'), orig)
+      call d.input('args', _cur_blk.load(aslot, orig))
+      call d.input('item', _cur_blk.load(ss, orig))
+      ov = d.finish()
+      call releaseRefSlot(ss)
+      call _cur_blk.store(aslot, ov.result(1), orig)
+    end
+
+    d = _cur_blk.operation(_contract.operation('crexx.o.send'), orig)
+    call d.input('recv', _cur_blk.load(recv_s, orig))
+    call d.input('args', _cur_blk.load(aslot, orig))
+    call d.attribute('site', enc_i64(nextSite()))
+    call d.attribute('msg', enc_txt('[]='))
+    call d.attribute('super', enc_bool(0))
+    ov = d.finish()
+    call releaseRefSlot(recv_s)
+    call releaseArgsSlot(aslot)
+    call emitUnwindCheck(orig)
+    return
+
+  lowerCallStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    tname = .string; tns = .string; is_q = .int; ccnt = .int; i = .int
+    anodes = .int[]; av = .llir..valuehandle; lid = .int; d = .llir..opdraft; ov = .llir..opview
+
+    tname = ast.nodeS1(nid)
+    tns = ast.nodeS2(nid)
+    is_q = ast.nodeI1(nid)
+    ccnt = ast.nodeChildCount(nid)
+    do i = 1 to ccnt
+      anodes[i] = ast.nodeChild(nid, i)
+    end
+    av = buildArgVector(ast, anodes, orig)
+    lid = 0
+    if is_q = 0 & tns == '' then lid = _lbl_map.get(llounicode..llo_simple_upper(tname))
+    if lid > 0 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.call.internal'), orig)
+      call d.input('args', av)
+      call d.attribute('unit', enc_i64(_unit_id))
+      call d.attribute('fn', enc_i64(_fn_global_id))
+      call d.attribute('labelid', enc_i64(lid))
+      call d.attribute('name', enc_txt(tname))
+      call d.attribute('isfunc', enc_bool(0))
+      ov = d.finish()
+    end
+    else do
+      d = _cur_blk.operation(_contract.operation('crexx.o.call.target'), orig)
+      call d.input('args', av)
+      call d.attribute('name', enc_txt(tname))
+      call d.attribute('ns', enc_txt(tns))
+      call d.attribute('isfunc', enc_bool(0))
+      call d.attribute('bifonly', enc_bool(is_q))
+      ov = d.finish()
+    end
+    call emitUnwindCheck(orig)
+    return
+
+  lowerIfStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    cb = .llir..valuehandle
+    b_then = .llir..block; b_else = .llir..block; b_end = .llir..block
+    has_else = .int
+
+    cb = lowerCondBool(ast, ast.nodeChild(nid, 1), '34.900')
+    has_else = (ast.nodeChildCount(nid) >= 3)
+    b_then = newBlock('if_then')
+    b_end = newBlock('if_end')
+    if has_else then b_else = newBlock('if_else')
+    else b_else = b_end
+
+    call emitBranch(cb, b_then, b_else, orig)
+    call setBlock(b_then)
+    call lowerStmt(ast, ast.nodeChild(nid, 2))
+    call emitJump(b_end, orig)
+
+    if has_else then do
+      call setBlock(b_else)
+      call lowerStmt(ast, ast.nodeChild(nid, 3))
+      call emitJump(b_end, orig)
+    end
+    call setBlock(b_end)
+    return
+
+  lowerSelectStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    lbl = .string; has_case = .int; has_oth = .int; ccnt = .int
+    case_slot = .llir..slot; b_end = .llir..block; idx = .int; last_when_limit = .int
+    wnid = .int; wbody = .int; wc_cnt = .int; j = .int; worig = .llir..origin
+    b_wbody = .llir..block; b_next_when = .llir..block; b_next_sub = .llir..block
+    cv = .llir..valuehandle; tb = .llir..valuehandle; d = .llir..opdraft; ov = .llir..opview
+
+    lbl = ast.nodeS1(nid)
+    has_case = ast.nodeI1(nid)
+    has_oth = ast.nodeI2(nid)
+    ccnt = ast.nodeChildCount(nid)
+    b_end = newBlock('sel_end')
+
+    if lbl \== '' then call pushLoopScope(lbl, '', 0, b_end, b_end)
+
+    idx = 1
+    if has_case then do
+      case_slot = allocRefSlot()
+      cv = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+      call _cur_blk.store(case_slot, cv, orig)
+      idx = 2
+    end
+
+    last_when_limit = ccnt
+    if has_oth then last_when_limit = ccnt - 1
+
+    do while idx < last_when_limit
+      wnid = ast.nodeChild(nid, idx)
+      wbody = ast.nodeChild(nid, idx + 1)
+      worig = origAt(ast, wnid)
+      wc_cnt = ast.nodeChildCount(wnid)
+      b_wbody = newBlock('when_then')
+      b_next_when = newBlock('when_next')
+
+      if has_case then do
+        /* SELECT CASE: comma-separated WHEN items are short-circuit OR (`case_val = item`)! */
+        do j = 1 to wc_cnt
+          cv = lowerExpr(ast, ast.nodeChild(wnid, j), 1)
+          d = _cur_blk.operation(_contract.operation('crexx.o.op.binary'), worig)
+          call d.input('left', _cur_blk.load(case_slot, worig))
+          call d.input('right', cv)
+          call d.attribute('site', enc_i64(nextSite()))
+          call d.attribute('op', enc_txt('='))
+          ov = d.finish()
+          tb = emitTruth(ov.result(1), '34.900', worig)
+          if j < wc_cnt then do
+            b_next_sub = newBlock('case_or')
+            call emitBranch(tb, b_wbody, b_next_sub, worig)
+            call setBlock(b_next_sub)
+          end
+          else do
+            call emitBranch(tb, b_wbody, b_next_when, worig)
+          end
+        end
+      end
+      else do
+        /* Plain SELECT: comma-separated WHEN items are short-circuit AND! */
+        do j = 1 to wc_cnt
+          cv = lowerExpr(ast, ast.nodeChild(wnid, j), 1)
+          tb = emitTruth(cv, '34.900', worig)
+          if j < wc_cnt then do
+            b_next_sub = newBlock('when_and')
+            call emitBranch(tb, b_next_sub, b_next_when, worig)
+            call setBlock(b_next_sub)
+          end
+          else do
+            call emitBranch(tb, b_wbody, b_next_when, worig)
+          end
+        end
+      end
+
+      call setBlock(b_wbody)
+      call lowerStmt(ast, wbody)
+      call emitJump(b_end, worig)
+
+      call setBlock(b_next_when)
+      idx = idx + 2
+    end
+
+    if has_oth then do
+      call lowerStmt(ast, ast.nodeChild(nid, ccnt))
+      call emitJump(b_end, orig)
+    end
+    else do
+      d = _cur_blk.operation(_contract.operation('crexx.o.select.missing'), orig)
+      ov = d.finish()
+      call emitJump(_b_unwind_hub, orig)
+    end
+
+    if lbl \== '' then call popLoopScope()
+    if has_case then call releaseRefSlot(case_slot)
+    call setBlock(b_end)
+    return
+
+  pushLoopScope: method = .void
+    arg lbl = .string, cvar = .string, can_iter = .int, leave_b = .llir..block, iter_b = .llir..block
+    d = .int
+    d = _loop_depth + 1
+    _loop_depth = d
+    _loop_lbl[d] = lbl
+    _loop_var[d] = cvar
+    _loop_can_iter[d] = can_iter
+    _loop_leave_blk[d] = leave_b as .object
+    _loop_iter_blk[d] = iter_b as .object
+    return
+
+  popLoopScope: method = .void
+    if _loop_depth > 0 then _loop_depth = _loop_depth - 1
+    return
+
+  lowerLeaveOrIter: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin, is_iter = .int
+    tgt = .string; d = .int; found = .int; tb = .llir..block
+    tgt = ast.nodeS1(nid)
+    found = 0
+    do d = _loop_depth to 1 by -1
+      if tgt == '' then do
+        if _loop_can_iter[d] then do; found = d; leave; end
+      end
+      else do
+        if _loop_lbl[d] == tgt | (_loop_var[d] \== '' & _loop_var[d] == tgt) then do
+          if is_iter & _loop_can_iter[d] = 0 then do
+            call ast.failAt(ast.nodeOffset(nid), '28.1', 'ITERATE cannot target non-repetitive block "' || tgt || '"')
+            return
+          end
+          found = d
+          leave
+        end
+      end
+    end
+    if found = 0 then do
+      if is_iter then call ast.failAt(ast.nodeOffset(nid), '28.2', 'Invalid ITERATE target "' || tgt || '"')
+      else call ast.failAt(ast.nodeOffset(nid), '28.1', 'Invalid LEAVE target "' || tgt || '"')
+      return
+    end
+    if is_iter then tb = _loop_iter_blk[found] as .llir..block
+    else tb = _loop_leave_blk[found] as .llir..block
+    call emitJump(tb, orig)
+    return
+
+  lowerDoStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    /* children: 1=cnt_node, 2=init/over/count, 3=to, 4=by, 5=for, 6=cond, 7=body */
+    lbl = .string; ctrl_raw = .string; ctrl_u = .string; cnt_var = .string
+    lkind = .int; cmode = .int
+    cnt_nid = .int; init_nid = .int; to_nid = .int; by_nid = .int; for_nid = .int; cond_nid = .int; body_nid = .int
+    has_to = .int; has_by = .int; has_for = .int
+    b_head = .llir..block; b_while = .llir..block; b_body = .llir..block; b_iter = .llir..block; b_step = .llir..block; b_exit = .llir..block
+    b_for_ok = .llir..block; b_neg = .llir..block; b_pos = .llir..block; b_ov_bind = .llir..block
+    for_rem_s = .llir..slot; idx_s = .llir..slot; cnt_s = .llir..slot
+    lim_s = .llir..slot; step_s = .llir..slot; neg_s = .llir..slot; iter_s = .llir..slot
+    v = .llir..valuehandle; iv = .llir..valuehandle; one_i = .llir..valuehandle; zero_i = .llir..valuehandle
+    cb = .llir..valuehandle; d = .llir..opdraft; ov = .llir..opview
+    cpos = .int; idx_vnm = .string; item_vnm = .string
+
+    lbl = ast.nodeS1(nid)
+    ctrl_raw = ast.nodeS2(nid)
+    lkind = ast.nodeI1(nid)
+    cmode = ast.nodeI2(nid)
+
+    cnt_nid  = ast.nodeChild(nid, 1)
+    init_nid = ast.nodeChild(nid, 2)
+    to_nid   = ast.nodeChild(nid, 3)
+    by_nid   = ast.nodeChild(nid, 4)
+    for_nid  = ast.nodeChild(nid, 5)
+    cond_nid = ast.nodeChild(nid, 6)
+    body_nid = ast.nodeChild(nid, 7)
+
+    cnt_var = ast.nodeS1(cnt_nid)
+    has_to  = (ast.nodeKind(to_nid) <> 3)
+    has_by  = (ast.nodeKind(by_nid) <> 3)
+    has_for = (ast.nodeKind(for_nid) <> 3)
+
+    /* Simple non-repetitive DO [LABEL L] ... END */
+    if lkind = 0 & cmode = 0 then do
+      b_exit = newBlock('do_end')
+      if lbl \== '' then call pushLoopScope(lbl, '', 0, b_exit, b_exit)
+      call lowerStmt(ast, body_nid)
+      if lbl \== '' then call popLoopScope()
+      call emitJump(b_exit, orig)
+      call setBlock(b_exit)
+      return
+    end
+
+    /* Repetitive DO / LOOP */
+    ctrl_u = ''
+    if lkind = 3 | lkind = 4 then ctrl_u = llounicode..llo_simple_upper(ctrl_raw)
+    idx_vnm = ''; item_vnm = ''
+    if lkind = 5 then do
+      cpos = pos(':', ctrl_raw)
+      idx_vnm = left(ctrl_raw, cpos - 1)
+      item_vnm = substr(ctrl_raw, cpos + 1)
+    end
+
+    if cnt_var \== '' then do
+      cnt_s = allocIntSlot(0)
+      v = emitConstStr('0', orig)
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.write'), orig)
+      call d.input('value', v)
+      call d.attribute('name', enc_txt(cnt_var))
+      ov = d.finish()
+      call emitUnwindCheck(orig)
+    end
+
+    /* Header initialization before loop head */
+    if lkind = 2 then do
+      /* Counted `DO count_expr` */
+      for_rem_s = allocIntSlot(0)
+      v = lowerExpr(ast, init_nid, 1)
+      d = _cur_blk.operation(_contract.operation('crexx.o.loop.for'), orig)
+      call d.input('value', v)
+      ov = d.finish()
+      call _cur_blk.store(for_rem_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+      has_for = 1
+    end
+    else if lkind = 3 then do
+      /* Controlled `DO var = init [TO lim] [BY step] [FOR count]`
+       * ANSI Rexx order of evaluation: init, then TO/BY/FOR in source order (here init -> to -> by -> for, then assign var = init)! */
+      v = lowerExpr(ast, init_nid, 1)
+      d = _cur_blk.operation(_contract.operation('crexx.o.loop.num'), orig)
+      call d.input('value', v)
+      call d.attribute('role', enc_txt('initial'))
+      ov = d.finish()
+      iter_s = allocRefSlot()
+      call _cur_blk.store(iter_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+
+      if has_to then do
+        lim_s = allocRefSlot()
+        v = lowerExpr(ast, to_nid, 1)
+        d = _cur_blk.operation(_contract.operation('crexx.o.loop.num'), orig)
+        call d.input('value', v)
+        call d.attribute('role', enc_txt('TO'))
+        ov = d.finish()
+        call _cur_blk.store(lim_s, ov.result(1), orig)
+        call emitUnwindCheck(orig)
+      end
+
+      step_s = allocRefSlot()
+      if has_by then do
+        v = lowerExpr(ast, by_nid, 1)
+        d = _cur_blk.operation(_contract.operation('crexx.o.loop.num'), orig)
+        call d.input('value', v)
+        call d.attribute('role', enc_txt('BY'))
+        ov = d.finish()
+        call _cur_blk.store(step_s, ov.result(1), orig)
+        call emitUnwindCheck(orig)
+      end
+      else do
+        call _cur_blk.store(step_s, emitConstStr('1', orig), orig)
+      end
+
+      neg_s = allocBoolSlot(0)
+      d = _cur_blk.operation(_contract.operation('crexx.o.loop.stepneg'), orig)
+      call d.input('step', _cur_blk.load(step_s, orig))
+      ov = d.finish()
+      call _cur_blk.store(neg_s, ov.result(1), orig)
+
+      if has_for then do
+        for_rem_s = allocIntSlot(0)
+        v = lowerExpr(ast, for_nid, 1)
+        d = _cur_blk.operation(_contract.operation('crexx.o.loop.for'), orig)
+        call d.input('value', v)
+        ov = d.finish()
+        call _cur_blk.store(for_rem_s, ov.result(1), orig)
+        call emitUnwindCheck(orig)
+      end
+
+      /* Assign initial value to control variable */
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.write'), orig)
+      call d.input('value', _cur_blk.load(iter_s, orig))
+      call d.attribute('name', enc_txt(ctrl_raw))
+      ov = d.finish()
+      call emitUnwindCheck(orig)
+    end
+    else if lkind = 4 | lkind = 5 then do
+      iter_s = allocRefSlot()
+      idx_s = allocIntSlot(1)
+      call _cur_blk.store(idx_s, _cur_blk.constant(_t_int, '1', orig), orig)
+      v = lowerExpr(ast, init_nid, 1)
+      d = _cur_blk.operation(_contract.operation('crexx.o.over.make'), orig)
+      call d.input('coll', v)
+      call d.attribute('issupplier', enc_bool(lkind = 5))
+      ov = d.finish()
+      call _cur_blk.store(iter_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+
+      if has_for then do
+        for_rem_s = allocIntSlot(0)
+        v = lowerExpr(ast, for_nid, 1)
+        d = _cur_blk.operation(_contract.operation('crexx.o.loop.for'), orig)
+        call d.input('value', v)
+        ov = d.finish()
+        call _cur_blk.store(for_rem_s, ov.result(1), orig)
+        call emitUnwindCheck(orig)
+      end
+    end
+    else if has_for then do
+      for_rem_s = allocIntSlot(0)
+      v = lowerExpr(ast, for_nid, 1)
+      d = _cur_blk.operation(_contract.operation('crexx.o.loop.for'), orig)
+      call d.input('value', v)
+      ov = d.finish()
+      call _cur_blk.store(for_rem_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+    end
+
+    b_head  = newBlock('loop_head')
+    b_while = newBlock('loop_while')
+    b_body  = newBlock('loop_body')
+    b_iter  = newBlock('loop_iter')
+    b_step  = newBlock('loop_step')
+    b_exit  = newBlock('loop_exit')
+
+    call emitJump(b_head, orig)
+
+    /* 1. b_head: check FOR remaining, TO bound, OVER availability */
+    call setBlock(b_head)
+    if has_for then do
+      zero_i = _cur_blk.constant(_t_int, '0', orig)
+      d = _cur_blk.operation(_contract.operation('crexx.o.int.lt'), orig)
+      call d.input('a', zero_i)
+      call d.input('b', _cur_blk.load(for_rem_s, orig))
+      ov = d.finish()
+      b_for_ok = newBlock('for_ok')
+      call emitBranch(ov.result(1), b_for_ok, b_exit, orig)
+      call setBlock(b_for_ok)
+
+      one_i = _cur_blk.constant(_t_int, '-1', orig)
+      d = _cur_blk.operation(_contract.operation('crexx.o.int.add'), orig)
+      call d.input('a', _cur_blk.load(for_rem_s, orig))
+      call d.input('b', one_i)
+      ov = d.finish()
+      call _cur_blk.store(for_rem_s, ov.result(1), orig)
+    end
+
+    if lkind = 3 & has_to then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.read'), orig)
+      call d.attribute('name', enc_txt(ctrl_raw))
+      ov = d.finish()
+      call _cur_blk.store(iter_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+
+      b_neg = newBlock('to_neg'); b_pos = newBlock('to_pos')
+      call emitBranch(_cur_blk.load(neg_s, orig), b_neg, b_pos, orig)
+
+      call setBlock(b_neg)
+      d = _cur_blk.operation(_contract.operation('crexx.o.loop.cmp'), orig)
+      call d.input('cur', _cur_blk.load(iter_s, orig))
+      call d.input('lim', _cur_blk.load(lim_s, orig))
+      call d.attribute('neg', enc_bool(1))
+      ov = d.finish()
+      call emitBranch(ov.result(1), b_while, b_exit, orig)
+
+      call setBlock(b_pos)
+      d = _cur_blk.operation(_contract.operation('crexx.o.loop.cmp'), orig)
+      call d.input('cur', _cur_blk.load(iter_s, orig))
+      call d.input('lim', _cur_blk.load(lim_s, orig))
+      call d.attribute('neg', enc_bool(0))
+      ov = d.finish()
+      call emitBranch(ov.result(1), b_while, b_exit, orig)
+    end
+    else if lkind = 4 | lkind = 5 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.over.avail'), orig)
+      call d.input('iter', _cur_blk.load(iter_s, orig))
+      call d.input('idx', _cur_blk.load(idx_s, orig))
+      call d.attribute('issupplier', enc_bool(lkind = 5))
+      ov = d.finish()
+      b_ov_bind = newBlock('over_bind')
+      call emitBranch(ov.result(1), b_ov_bind, b_exit, orig)
+      call setBlock(b_ov_bind)
+      call emitUnwindCheck(orig)
+
+      if lkind = 4 then do
+        d = _cur_blk.operation(_contract.operation('crexx.o.over.item'), orig)
+        call d.input('iter', _cur_blk.load(iter_s, orig))
+        call d.input('idx', _cur_blk.load(idx_s, orig))
+        call d.attribute('issupplier', enc_bool(0))
+        call d.attribute('wantindex', enc_bool(0))
+        ov = d.finish()
+        v = ov.result(1)
+        d = _cur_blk.operation(_contract.operation('crexx.o.var.write'), orig)
+        call d.input('value', v)
+        call d.attribute('name', enc_txt(ctrl_raw))
+        ov = d.finish()
+        call emitUnwindCheck(orig)
+      end
+      else do
+        if idx_vnm \== '' then do
+          d = _cur_blk.operation(_contract.operation('crexx.o.over.item'), orig)
+          call d.input('iter', _cur_blk.load(iter_s, orig))
+          call d.input('idx', _cur_blk.load(idx_s, orig))
+          call d.attribute('issupplier', enc_bool(1))
+          call d.attribute('wantindex', enc_bool(1))
+          ov = d.finish()
+          v = ov.result(1)
+          d = _cur_blk.operation(_contract.operation('crexx.o.var.write'), orig)
+          call d.input('value', v)
+          call d.attribute('name', enc_txt(idx_vnm))
+          ov = d.finish()
+          call emitUnwindCheck(orig)
+        end
+        if item_vnm \== '' then do
+          d = _cur_blk.operation(_contract.operation('crexx.o.over.item'), orig)
+          call d.input('iter', _cur_blk.load(iter_s, orig))
+          call d.input('idx', _cur_blk.load(idx_s, orig))
+          call d.attribute('issupplier', enc_bool(1))
+          call d.attribute('wantindex', enc_bool(0))
+          ov = d.finish()
+          v = ov.result(1)
+          d = _cur_blk.operation(_contract.operation('crexx.o.var.write'), orig)
+          call d.input('value', v)
+          call d.attribute('name', enc_txt(item_vnm))
+          ov = d.finish()
+          call emitUnwindCheck(orig)
+        end
+      end
+      call emitJump(b_while, orig)
+    end
+    else do
+      call emitJump(b_while, orig)
+    end
+
+    /* 2. b_while: check WHILE condition (before body & COUNTER increment) */
+    call setBlock(b_while)
+    if cmode = 1 then do
+      cb = lowerCondBool(ast, cond_nid, '34.900')
+      call emitBranch(cb, b_body, b_exit, orig)
+    end
+    else call emitJump(b_body, orig)
+
+    /* 3. b_body: increment COUNTER variable if present, then run loop body */
+    call setBlock(b_body)
+    if cnt_var \== '' then do
+      cnt_cur_s = .llir..slot
+      cnt_one_v = .llir..valuehandle
+      cnt_cur_s = allocRefSlot()
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.read'), orig)
+      call d.attribute('name', enc_txt(cnt_var))
+      ov = d.finish()
+      call _cur_blk.store(cnt_cur_s, ov.result(1), orig)
+      cnt_one_v = emitConstStr('1', orig)
+      d = _cur_blk.operation(_contract.operation('crexx.o.op.binary'), orig)
+      call d.input('left', _cur_blk.load(cnt_cur_s, orig))
+      call d.input('right', cnt_one_v)
+      call d.attribute('site', enc_i64(nextSite()))
+      call d.attribute('op', enc_txt('+'))
+      ov = d.finish()
+      call releaseRefSlot(cnt_cur_s)
+      v = ov.result(1)
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.write'), orig)
+      call d.input('value', v)
+      call d.attribute('name', enc_txt(cnt_var))
+      ov = d.finish()
+      call emitUnwindCheck(orig)
+    end
+
+    call pushLoopScope(lbl, ctrl_u, 1, b_exit, b_iter)
+    call lowerStmt(ast, body_nid)
+    call popLoopScope()
+    call emitJump(b_iter, orig)
+
+    /* 4. b_iter: check UNTIL condition (evaluated BEFORE step advance in Rexx!) */
+    call setBlock(b_iter)
+    if cmode = 2 then do
+      cb = lowerCondBool(ast, cond_nid, '34.900')
+      call emitBranch(cb, b_exit, b_step, orig)
+    end
+    else call emitJump(b_step, orig)
+
+    /* 5. b_step: advance control variable / supplier / array index -> jump b_head */
+    call setBlock(b_step)
+    if lkind = 3 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.read'), orig)
+      call d.attribute('name', enc_txt(ctrl_raw))
+      ov = d.finish()
+      call _cur_blk.store(iter_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+
+      d = _cur_blk.operation(_contract.operation('crexx.o.op.binary'), orig)
+      call d.input('left', _cur_blk.load(iter_s, orig))
+      call d.input('right', _cur_blk.load(step_s, orig))
+      call d.attribute('site', enc_i64(nextSite()))
+      call d.attribute('op', enc_txt('+'))
+      ov = d.finish()
+      call _cur_blk.store(iter_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.write'), orig)
+      call d.input('value', _cur_blk.load(iter_s, orig))
+      call d.attribute('name', enc_txt(ctrl_raw))
+      ov = d.finish()
+      call emitUnwindCheck(orig)
+    end
+    else if lkind = 4 then do
+      iv = _cur_blk.constant(_t_int, '1', orig)
+      d = _cur_blk.operation(_contract.operation('crexx.o.int.add'), orig)
+      call d.input('a', _cur_blk.load(idx_s, orig))
+      call d.input('b', iv)
+      ov = d.finish()
+      call _cur_blk.store(idx_s, ov.result(1), orig)
+    end
+    else if lkind = 5 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.over.next'), orig)
+      call d.input('iter', _cur_blk.load(iter_s, orig))
+      ov = d.finish()
+      call emitUnwindCheck(orig)
+    end
+    call emitForceUnwindCheck(orig)
+    call emitJump(b_head, orig)
+
+    call setBlock(b_exit)
+    if lkind = 3 then do
+      call releaseRefSlot(iter_s)
+      if has_to then call releaseRefSlot(lim_s)
+      call releaseRefSlot(step_s)
+      call releaseBoolSlot(neg_s)
+    end
+    else if lkind = 4 | lkind = 5 then do
+      call releaseRefSlot(iter_s)
+    end
+    return
+
+  lowerProcedureStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    d = .llir..opdraft; ov = .llir..opview; spec = .string; cnt = .int; i = .int; tok = .string
+    d = _cur_blk.operation(_contract.operation('crexx.o.proc.enter'), orig)
+    ov = d.finish()
+    call emitUnwindCheck(orig)
+    if ast.nodeI1(nid) then do
+      spec = ast.nodeS1(nid)
+      cnt = words(spec)
+      do i = 1 to cnt
+        tok = word(spec, i)
+        d = _cur_blk.operation(_contract.operation('crexx.o.proc.expose'), orig)
+        if left(tok, 1) == '*' then do
+          call d.attribute('name', enc_txt(substr(tok, 2)))
+          call d.attribute('indirect', enc_bool(1))
+        end
+        else do
+          call d.attribute('name', enc_txt(tok))
+          call d.attribute('indirect', enc_bool(0))
+        end
+        ov = d.finish()
+        call emitUnwindCheck(orig)
+      end
+    end
+    return
+
+  lowerDropStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    spec = .string; cnt = .int; i = .int; tok = .string; d = .llir..opdraft; ov = .llir..opview
+    spec = ast.nodeS1(nid)
+    cnt = words(spec)
+    do i = 1 to cnt
+      tok = word(spec, i)
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.drop'), orig)
+      if left(tok, 1) == '*' then do
+        call d.attribute('name', enc_txt(substr(tok, 2)))
+        call d.attribute('indirect', enc_bool(1))
+      end
+      else do
+        call d.attribute('name', enc_txt(tok))
+        call d.attribute('indirect', enc_bool(0))
+      end
+      ov = d.finish()
+      call emitUnwindCheck(orig)
+    end
+    return
+
+  lowerUseArgStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    is_strict = .int; max_a = .int; scnt = .int; i = .int; snid = .int
+    vnm = .string; by_ref = .int; has_def = .int; is_req = .int
+    d = .llir..opdraft; ov = .llir..opview; val_s = .llir..slot
+    b_def = .llir..block; b_bind = .llir..block; dv = .llir..valuehandle
+
+    is_strict = ast.nodeI1(nid)
+    max_a = ast.nodeI2(nid)
+    scnt = ast.nodeChildCount(nid)
+
+    d = _cur_blk.operation(_contract.operation('crexx.o.use.arg.check'), orig)
+    call d.attribute('min', enc_i64(0))
+    call d.attribute('max', enc_i64(max_a))
+    call d.attribute('strict', enc_bool(is_strict))
+    ov = d.finish()
+    call emitUnwindCheck(orig)
+
+    do i = 1 to scnt
+      snid = ast.nodeChild(nid, i)
+      vnm = ast.nodeS1(snid)
+      by_ref = ast.nodeI1(snid)
+      has_def = ast.nodeI2(snid)
+      if vnm == '' then iterate /* omitted slot `,` */
+
+      is_req = (is_strict & has_def = 0 & vnm \== '.')
+      val_s = allocRefSlot()
+      d = _cur_blk.operation(_contract.operation('crexx.o.use.arg.fetch'), orig)
+      call d.attribute('index', enc_i64(i))
+      call d.attribute('strict', enc_bool(is_strict))
+      call d.attribute('req', enc_bool(is_req))
+      call d.attribute('byref', enc_bool(by_ref))
+      call d.attribute('varname', enc_txt(vnm))
+      ov = d.finish()
+      call _cur_blk.store(val_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+
+      if has_def & by_ref = 0 then do
+        d = _cur_blk.operation(_contract.operation('crexx.o.use.arg.present'), orig)
+        call d.attribute('index', enc_i64(i))
+        ov = d.finish()
+        b_def = newBlock('arg_def')
+        b_bind = newBlock('arg_bind')
+        call emitBranch(ov.result(1), b_bind, b_def, orig)
+
+        call setBlock(b_def)
+        dv = lowerExpr(ast, ast.nodeChild(snid, 1), 1)
+        call _cur_blk.store(val_s, dv, orig)
+        call emitJump(b_bind, orig)
+
+        call setBlock(b_bind)
+      end
+
+      if by_ref = 0 & vnm \== '.' then do
+        d = _cur_blk.operation(_contract.operation('crexx.o.use.arg.bind'), orig)
+        call d.input('value', _cur_blk.load(val_s, orig))
+        call d.attribute('varname', enc_txt(vnm))
+        call d.attribute('byref', enc_bool(0))
+        ov = d.finish()
+        call emitUnwindCheck(orig)
+      end
+      call releaseRefSlot(val_s)
+    end
+    return
+
+  lowerParseStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    pkind = .string; pvar = .string; cm = .int; ccnt = .int; tpl_start = .int; i = .int; arg_idx = .int
+    src_s = .llir..slot; v = .llir..valuehandle; d = .llir..opdraft; ov = .llir..opview; tnid = .int
+
+    pkind = ast.nodeS1(nid)
+    pvar = ast.nodeS2(nid)
+    cm = ast.nodeI1(nid)
+    ccnt = ast.nodeChildCount(nid)
+
+    src_s = allocRefSlot()
+    tpl_start = 1
+    if pkind == 'VALUE' then do
+      v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+      call _cur_blk.store(src_s, v, orig)
+      tpl_start = 2
+    end
+    else if pkind == 'VAR' then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.var.read'), orig)
+      call d.attribute('name', enc_txt(pvar))
+      ov = d.finish()
+      call _cur_blk.store(src_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+    end
+    else if pkind \== 'ARG' then do
+      v = emitConstAbsent(orig)
+      d = _cur_blk.operation(_contract.operation('crexx.o.parse.source'), orig)
+      call d.input('expr', v)
+      call d.attribute('kind', enc_txt(pkind))
+      call d.attribute('index', enc_i64(1))
+      ov = d.finish()
+      call _cur_blk.store(src_s, ov.result(1), orig)
+      call emitUnwindCheck(orig)
+    end
+
+    arg_idx = 0
+    do i = tpl_start to ccnt
+      arg_idx = arg_idx + 1
+      tnid = ast.nodeChild(nid, i)
+      if pkind == 'ARG' then do
+        v = emitConstAbsent(orig)
+        d = _cur_blk.operation(_contract.operation('crexx.o.parse.source'), orig)
+        call d.input('expr', v)
+        call d.attribute('kind', enc_txt('ARG'))
+        call d.attribute('index', enc_i64(arg_idx))
+        ov = d.finish()
+        call _cur_blk.store(src_s, ov.result(1), orig)
+        call emitUnwindCheck(orig)
+      end
+      d = _cur_blk.operation(_contract.operation('crexx.o.parse.exec'), orig)
+      call d.input('source', _cur_blk.load(src_s, orig))
+      call d.attribute('casemode', enc_i64(cm))
+      call d.attribute('template', enc_txt(ast.nodeS1(tnid)))
+      ov = d.finish()
+      call emitUnwindCheck(orig)
+    end
+    call releaseRefSlot(src_s)
+    return
+
+  lowerRaiseStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    flags = .int; s1 = .llir..slot; s2 = .llir..slot; s3 = .llir..slot; s4 = .llir..slot
+    v = .llir..valuehandle; d = .llir..opdraft; ov = .llir..opview
+
+    flags = ast.nodeI1(nid)
+    s1 = allocRefSlot(); s2 = allocRefSlot(); s3 = allocRefSlot(); s4 = allocRefSlot()
+    v = lowerExpr(ast, ast.nodeChild(nid, 1), 0); call _cur_blk.store(s1, v, orig)
+    v = lowerExpr(ast, ast.nodeChild(nid, 2), 0); call _cur_blk.store(s2, v, orig)
+    v = lowerExpr(ast, ast.nodeChild(nid, 3), 0); call _cur_blk.store(s3, v, orig)
+    v = lowerExpr(ast, ast.nodeChild(nid, 4), 0); call _cur_blk.store(s4, v, orig)
+
+    d = _cur_blk.operation(_contract.operation('crexx.o.raise.stmt'), orig)
+    call d.input('code', _cur_blk.load(s1, orig))
+    call d.input('desc', _cur_blk.load(s2, orig))
+    call d.input('add',  _cur_blk.load(s3, orig))
+    call d.input('ret',  _cur_blk.load(s4, orig))
+    call d.attribute('cond', enc_txt(ast.nodeS1(nid)))
+    call d.attribute('hasadd',   enc_bool((flags <and> 1) <> 0))
+    call d.attribute('isarray',  enc_bool((flags <and> 2) <> 0))
+    call d.attribute('hasret',   enc_bool((flags <and> 4) <> 0))
+    call d.attribute('exitmode', enc_bool((flags <and> 8) <> 0))
+    ov = d.finish()
+    call releaseRefSlot(s1); call releaseRefSlot(s2); call releaseRefSlot(s3); call releaseRefSlot(s4)
+    call emitJump(_b_unwind_hub, orig)
+    return
+
+  lowerForwardStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    flags = .int; s_to = .llir..slot; s_msg = .llir..slot; s_sup = .llir..slot
+    v = .llir..valuehandle; anodes = .int[]; i = .int; ccnt = .int; av = .llir..valuehandle
+    d = .llir..opdraft; ov = .llir..opview
+
+    flags = ast.nodeI1(nid)
+    s_to = allocRefSlot(); s_msg = allocRefSlot(); s_sup = allocRefSlot()
+    v = lowerExpr(ast, ast.nodeChild(nid, 1), 0); call _cur_blk.store(s_to, v, orig)
+    v = lowerExpr(ast, ast.nodeChild(nid, 2), 0); call _cur_blk.store(s_msg, v, orig)
+    v = lowerExpr(ast, ast.nodeChild(nid, 3), 0); call _cur_blk.store(s_sup, v, orig)
+
+    ccnt = ast.nodeChildCount(nid)
+    do i = 4 to ccnt
+      anodes[i - 3] = ast.nodeChild(nid, i)
+    end
+    av = buildArgVector(ast, anodes, orig)
+
+    d = _cur_blk.operation(_contract.operation('crexx.o.forward.stmt'), orig)
+    call d.input('to',    _cur_blk.load(s_to, orig))
+    call d.input('msg',   _cur_blk.load(s_msg, orig))
+    call d.input('super', _cur_blk.load(s_sup, orig))
+    call d.input('args',  av)
+    call d.attribute('hasto',    enc_bool((flags <and> 1) <> 0))
+    call d.attribute('hasmsg',   enc_bool((flags <and> 2) <> 0))
+    call d.attribute('hassuper', enc_bool((flags <and> 4) <> 0))
+    call d.attribute('hasargs',  enc_bool((flags <and> 8) <> 0))
+    call d.attribute('isarray',  enc_bool((flags <and> 16) <> 0))
+    call d.attribute('cont',     enc_bool((flags <and> 32) <> 0))
+    ov = d.finish()
+    call releaseRefSlot(s_to); call releaseRefSlot(s_msg); call releaseRefSlot(s_sup)
+    call emitUnwindCheck(orig)
+    return
+
+  lowerGuardStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    gmode = .int; ghas_w = .int
+    d = .llir..opdraft; ov = .llir..opview
+    b_ghead = .llir..block; b_gwait = .llir..block; b_gdone = .llir..block
+    gcb = .llir..valuehandle
+
+    gmode = ast.nodeI1(nid)
+    ghas_w = ast.nodeI2(nid)
+    if ghas_w = 0 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.guard.stmt'), orig)
+      call d.attribute('mode', enc_i64(gmode))
+      call d.attribute('phase', enc_i64(0))
+      ov = d.finish()
+      call emitForceUnwindCheck(orig)
+      return
+    end
+
+    /* GUARD ON/OFF WHEN expr:
+     *   1. Acquire active OVP guard before evaluating WHEN (mode=1, phase=0)
+     *   2. Loop head: evaluate WHEN boolean condition; branch true -> done, false -> wait
+     *   3. Wait block: release full re-entrant depth, park on OVP wake_tag, re-acquire depth (mode=1, phase=1)
+     *   4. Done block: if GUARD OFF WHEN, release OVP guard (mode=0, phase=0) */
+    d = _cur_blk.operation(_contract.operation('crexx.o.guard.stmt'), orig)
+    call d.attribute('mode', enc_i64(1))
+    call d.attribute('phase', enc_i64(0))
+    ov = d.finish()
+    call emitForceUnwindCheck(orig)
+
+    b_ghead = newBlock('guard_head')
+    b_gwait = newBlock('guard_wait')
+    b_gdone = newBlock('guard_done')
+    call emitJump(b_ghead, orig)
+
+    call setBlock(b_ghead)
+    gcb = lowerCondBool(ast, ast.nodeChild(nid, 1), '34.900')
+    call emitBranch(gcb, b_gdone, b_gwait, orig)
+
+    call setBlock(b_gwait)
+    d = _cur_blk.operation(_contract.operation('crexx.o.guard.stmt'), orig)
+    call d.attribute('mode', enc_i64(1))
+    call d.attribute('phase', enc_i64(1))
+    ov = d.finish()
+    call emitForceUnwindCheck(orig)
+    call emitJump(b_ghead, orig)
+
+    call setBlock(b_gdone)
+    if gmode = 0 then do
+      d = _cur_blk.operation(_contract.operation('crexx.o.guard.stmt'), orig)
+      call d.attribute('mode', enc_i64(0))
+      call d.attribute('phase', enc_i64(0))
+      ov = d.finish()
+      call emitForceUnwindCheck(orig)
+    end
+    return
+
+  lowerReplyStmt: method = .void
+    arg expose ast = .lloparse..OoAst, nid = .int, orig = .llir..origin
+    v = .llir..valuehandle; hval = .int; d = .llir..opdraft; ov = .llir..opview
+    if ast.nodeChildCount(nid) >= 1 then do
+      v = lowerExpr(ast, ast.nodeChild(nid, 1), 1)
+      hval = 1
+    end
+    else do
+      v = emitConstAbsent(orig)
+      hval = 0
+    end
+    d = _cur_blk.operation(_contract.operation('crexx.o.reply.stmt'), orig)
+    call d.input('value', v)
+    call d.attribute('hasval', enc_bool(hval))
+    ov = d.finish()
+    call emitForceUnwindCheck(orig)
+    return
+
+  /* Emit package directive materialization instructions at start of __pkg_init */
+  emitPackageDirectives: method = .void
+    arg expose ast = .lloparse..OoAst, topo_order = .int[], mth_unit_ids = .int[], mth_fn_ids = .int[], mth_may_reply = .int[], rtn_unit_ids = .int[], rtn_fn_ids = .int[]
+    d = .llir..opdraft; ov = .llir..opview; i = .int; ci = .int
+
+    /* 1. ::OPTIONS */
+    d = _cur_blk.operation(_contract.operation('crexx.o.pkg.options'), _syn_orig)
+    call d.attribute('digits', enc_i64(ast.optDigits()))
+    call d.attribute('fuzz',   enc_i64(ast.optFuzz()))
+    call d.attribute('form',   enc_i64(ast.optForm()))
+    call d.attribute('trace',  enc_txt(ast.optTrace()))
+    ov = d.finish()
+
+    /* 2. ::REQUIRES */
+    do i = 1 to ast.reqCount()
+      if ast.reqIsLib(i) & upper(ast.reqTarget(i)) == 'RXMATH' then iterate
+      d = _cur_blk.operation(_contract.operation('crexx.o.pkg.requires'), _syn_orig)
+      call d.attribute('target', enc_txt(ast.reqTarget(i)))
+      call d.attribute('ns',     enc_txt(ast.reqNs(i)))
+      ov = d.finish()
+      call emitUnwindCheck(_syn_orig)
+    end
+
+    /* 3. ::RESOURCE */
+    do i = 1 to ast.resCount()
+      d = _cur_blk.operation(_contract.operation('crexx.o.pkg.resource'), _syn_orig)
+      call d.attribute('name', enc_txt(ast.resName(i)))
+      call d.attribute('data', enc_txt(ast.resData(i)))
+      ov = d.finish()
+    end
+
+    /* 4. ::CLASS declarations (all classes allocated in package namespace first) */
+    do i = 1 to topo_order[0]
+      ci = topo_order[i]
+      d = _cur_blk.operation(_contract.operation('crexx.o.pkg.class.decl'), _syn_orig)
+      call d.attribute('name',       enc_txt(ast.clsName(ci)))
+      call d.attribute('ispublic',   enc_bool(ast.clsPublic(ci)))
+      call d.attribute('ismixin',    enc_bool(ast.clsMixin(ci)))
+      call d.attribute('isabstract', enc_bool(ast.clsAbstract(ci)))
+      ov = d.finish()
+    end
+
+    /* 5. ::CLASS MRO & INHERIT wiring in topological base-first order */
+    do i = 1 to topo_order[0]
+      ci = topo_order[i]
+      d = _cur_blk.operation(_contract.operation('crexx.o.pkg.class.wire'), _syn_orig)
+      call d.attribute('name',      enc_txt(ast.clsName(ci)))
+      call d.attribute('supername', enc_txt(ast.clsSuper(ci)))
+      call d.attribute('superns',   enc_txt(ast.clsSuperNs(ci)))
+      call d.attribute('inherits',  enc_txt(ast.clsInherits(ci)))
+      ov = d.finish()
+    end
+
+    /* 6. ::METHOD / ::ATTRIBUTE / ::CONSTANT */
+    do i = 1 to ast.mthCount()
+      d = _cur_blk.operation(_contract.operation('crexx.o.pkg.method'), _syn_orig)
+      call d.attribute('clsname',  enc_txt(ast.mthCls(i)))
+      call d.attribute('mname',    enc_txt(ast.mthName(i)))
+      call d.attribute('iscls',    enc_bool(ast.mthIsCls(i)))
+      call d.attribute('vis',      enc_i64(ast.mthVis(i)))
+      call d.attribute('guarded',  enc_bool(ast.mthGuarded(i)))
+      call d.attribute('prot',     enc_bool(ast.mthProt(i)))
+      call d.attribute('abstract', enc_bool(ast.mthAbstract(i)))
+      call d.attribute('attrkind', enc_i64(ast.mthAttrKind(i)))
+      call d.attribute('attrvar',  enc_txt(ast.mthDelegate(i)))
+      call d.attribute('unit',     enc_i64(mth_unit_ids[i]))
+      call d.attribute('fn',       enc_i64(mth_fn_ids[i]))
+      call d.attribute('isaot',    enc_bool(_is_aot))
+      call d.attribute('src',      enc_txt(ast.mthSrc(i)))
+      call d.attribute('mayreply', enc_bool(mth_may_reply[i]))
+      ov = d.finish()
+    end
+
+    /* 7. ::ROUTINE */
+    do i = 1 to ast.rtnCount()
+      d = _cur_blk.operation(_contract.operation('crexx.o.pkg.routine'), _syn_orig)
+      call d.attribute('rname',    enc_txt(ast.rtnName(i)))
+      call d.attribute('ispublic', enc_bool(ast.rtnPublic(i)))
+      call d.attribute('extspec',  enc_txt(ast.rtnExt(i)))
+      call d.attribute('unit',     enc_i64(rtn_unit_ids[i]))
+      call d.attribute('fn',       enc_i64(rtn_fn_ids[i]))
+      call d.attribute('isaot',    enc_bool(_is_aot))
+      call d.attribute('src',      enc_txt(ast.rtnSrc(i)))
+      ov = d.finish()
+    end
+
+    /* 8. ::ANNOTATE */
+    do i = 1 to ast.annCount()
+      d = _cur_blk.operation(_contract.operation('crexx.o.pkg.annotate'), _syn_orig)
+      call d.attribute('kind',     enc_i64(ast.annKind(i)))
+      call d.attribute('ownercls', enc_txt(ast.annOwnerCls(i)))
+      call d.attribute('target',   enc_txt(ast.annTarget(i)))
+      call d.attribute('iscls',    enc_bool(ast.annIsCls(i)))
+      call d.attribute('pairs',    enc_txt(ast.annPairs(i)))
+      ov = d.finish()
+    end
+
+    /* 9. Class ACTIVATE hooks in topological order */
+    do i = 1 to topo_order[0]
+      ci = topo_order[i]
+      d = _cur_blk.operation(_contract.operation('crexx.o.pkg.activate'), _syn_orig)
+      call d.attribute('clsname', enc_txt(ast.clsName(ci)))
+      ov = d.finish()
+    end
+    call emitForceUnwindCheck(_syn_orig)
+    return
+
+/* ---- Synthetic AST Builders for Default ::ATTRIBUTE & ::CONSTANT Bodies ---- */
+
+synth_default_attribute_body: procedure = .int
+  arg expose ast = .lloparse..OoAst, mname = .string, attr_kind = .int
+  attr_var = .string
+  e_exp = .int; e_var = .int; e_ret = .int; blk = .int
+  s_arg = .int; u_arg = .int; rhs_v = .int; a_st = .int; kids = .int[]
+
+  attr_var = mname
+  if attr_kind = 2 & right(attr_var, 1) == '=' then attr_var = left(attr_var, length(attr_var) - 1)
+
+  if attr_kind = 1 then do
+    /* Default Getter: EXPOSE <attr_var>; RETURN <attr_var> */
+    e_exp = ast.addNode(48, 0, attr_var)
+    e_var = ast.addNode(4, 0, attr_var)
+    e_ret = ast.addNode(40, 0)
+    call ast.setChildren1(e_ret, e_var)
+    blk = ast.addNode(30, 0)
+    call ast.setChildren2(blk, e_exp, e_ret)
+    return blk
+  end
+
+  /* Default Setter: EXPOSE <attr_var>; USE STRICT ARG __val; <attr_var> = __val */
+  e_exp = ast.addNode(48, 0, attr_var)
+  s_arg = ast.addNode(52, 0, '__ATTR_VAL__', '', 0, 0)
+  u_arg = ast.addNode(51, 0, '', '', 1, 1)
+  call ast.setChildren1(u_arg, s_arg)
+  rhs_v = ast.addNode(4, 0, '__ATTR_VAL__')
+  a_st  = ast.addNode(33, 0, attr_var, '')
+  call ast.setChildren1(a_st, rhs_v)
+  kids[1] = e_exp; kids[2] = u_arg; kids[3] = a_st
+  blk = ast.addNode(30, 0)
+  call ast.setChildren(blk, kids)
+  return blk
+
+synth_constant_method_body: procedure = .int
+  arg expose ast = .lloparse..OoAst, cexpr = .int
+  e_ret = .int; blk = .int
+  e_ret = ast.addNode(40, 0)
+  call ast.setChildren1(e_ret, cexpr)
+  blk = ast.addNode(30, 0)
+  call ast.setChildren1(blk, e_ret)
+  return blk
+
+/* ---- Public Compilation Entry Point ---- */
+
+llo_compile_unit: procedure = .OoCompiledUnit
+  arg source = .binary, filename = '<source>', mode = 'package', unit_id = 1, fn_base = 0, is_aot = 0, byte_limit = 8388608
+  ast = .lloparse..OoAst
+  empty_mod = .llir..module
+  reqs = .string[]
+  contract = .llir..contract
+  b = .llir..builder
+  src_f = .llir..sourcefile
+  syn_o = .llir..origin
+  t_void = .llir..typeid
+  cls_map = .lloref..OoHashTable
+  topo_state = .int[]
+  topo_order = .int[]
+  i = .int
+  uname = .string
+  local_fn_cnt = .int
+  sub_cnt = .int
+  chunk_no = .int
+  fn_in_chunk = .int
+  cur_chunk = .int
+  mth_bodies = .int[]
+  mth_unit_ids = .int[]
+  mth_fn_ids = .int[]
+  mth_may_reply = .int[]
+  rtn_unit_ids = .int[]
+  rtn_fn_ids = .int[]
+  rep_off = .int
+  may_rep = .int
+  sub_mods = .llir..module[]
+  sb = .llir..builder
+  ssrc = .llir..sourcefile
+  ssyn = .llir..origin
+  sfn = .llir..function
+  slow = .OoFnLowerer
+  sfrozen = .llir..module
+  site_seq = .int
+  fn_h = .llir..function
+  low = .OoFnLowerer
+  body_nid = .int
+  frozen = .llir..module
+  p_nid = .int
+  p_cnt = .int
+  p_chunked = .int
+  p_sub_first = .int
+  p_sub_last = .int
+  p_start = .int
+  p_end = .int
+  pj = .int
+  p_uid = .int
+  p_fn = .int
+
+  ast = lloparse..llo_parse_source(source, filename, byte_limit)
+  if ast.status() <> 0 then do
+    return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+  end
+
+  if mode \== 'package' then do
+    if ast.clsCount() > 0 | ast.mthCount() > 0 | ast.rtnCount() > 0 | ast.reqCount() > 0 | ast.resCount() > 0 then do
+      call ast.failAt(0, '99.900', 'Directives ("::") are not permitted inside ' || upper(mode) || ' dynamic source')
+      return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+    end
+  end
+
+  do i = 1 to ast.reqCount()
+    if ast.reqIsLib(i) = 0 then reqs[reqs[0] + 1] = ast.reqTarget(i)
+  end
+
+  /* Topological sort of ::CLASS declarations */
+  cls_map = .lloref..OoHashTable(32)
+  do i = 1 to ast.clsCount()
+    uname = llounicode..llo_simple_upper(ast.clsName(i))
+    if cls_map.has(uname) then do
+      call ast.failAt(0, '99.901', 'Duplicate ::CLASS definition "' || ast.clsName(i) || '"')
+      return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+    end
+    call cls_map.put(uname, i)
+  end
+  do i = 1 to ast.clsCount()
+    call visit_class_topo(i, ast, cls_map, topo_state, topo_order)
+    if ast.status() <> 0 then do
+      return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+    end
+  end
+
+  contract = lloir..contract()
+  b = .llir..builder.deferrednames(contract, 2000000, 134217728)
+  if is_aot then src_f = b.source(filename, source)
+  else src_f = b.source(filename, ''x as .binary)
+  syn_o = b.synthetic('levelo_generated')
+  t_void = contract.voidtype()
+  site_seq = unit_id * 100000 + fn_base * 1000
+
+  /* Single-function dynamic compilation modes: interpret / method / routine */
+  if mode \== 'package' then do
+    if mode == 'routine' then do
+      rep_off = ast.findStmtKindOffset(ast.prologBody(), 66)
+      if rep_off >= 0 then do
+        call ast.failAt(rep_off, '99.900', 'REPLY instruction is valid only inside a method')
+        return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+      end
+    end
+    may_rep = 0
+    if mode == 'method' then may_rep = ast.subtreeMayReply(ast.prologBody())
+    fn_h = b.function('fn_' || (fn_base + 1), t_void)
+    low = .OoFnLowerer(contract, src_f, syn_o, fn_h, unit_id, fn_base + 1, is_aot, mode == 'interpret', site_seq)
+    call low.collectLabels(ast, ast.prologBody())
+    call low.beginFunctionBody()
+    call low.lowerStmt(ast, ast.prologBody())
+    if ast.status() <> 0 then do
+      return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+    end
+    call low.sealFunction()
+    frozen = b.finish()
+    if frozen.error() \== '' then do
+      return .OoCompiledUnit(3, 'LL_IR_VERIFY: ' || frozen.error(), 0, 1, empty_mod, 0, reqs, sub_mods)
+    end
+    return .OoCompiledUnit(0, '', 0, 1, frozen, 1, reqs, sub_mods, 0, 0, may_rep)
+  end
+
+  /* Static context check: REPLY is invalid in package prolog or ::ROUTINE bodies */
+  rep_off = ast.findStmtKindOffset(ast.prologBody(), 66)
+  if rep_off >= 0 then do
+    call ast.failAt(rep_off, '99.900', 'REPLY instruction is valid only inside a method')
+    return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+  end
+  do i = 1 to ast.rtnCount()
+    if ast.rtnBody(i) > 0 then do
+      rep_off = ast.findStmtKindOffset(ast.rtnBody(i), 66)
+      if rep_off >= 0 then do
+        call ast.failAt(rep_off, '99.900', 'REPLY instruction is valid only inside a method')
+        return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+      end
+    end
+  end
+
+  /* Package mode:
+   *   In AOT mode (is_aot = 1): all functions fn_(fn_base+1)..fn_(fn_base+K) live in one llir..module for .jtable.
+   *   In dynamic mode (is_aot = 0): __pkg_init lives in _graph (unit_id, fn 1) and each method/routine
+   *   lives in its own O(1) 1-function llir..module _sub_graphs[k] (unit_id + k, fn 1) so llirservices..analyse
+   *   and llirexecute..session scale strictly O(N) across hundreds of classes and methods! */
+  local_fn_cnt = 1
+  sub_cnt = 0
+  do i = 1 to ast.mthCount()
+    body_nid = ast.mthBody(i)
+    if ast.mthAbstract(i) | ast.mthDelegate(i) \== '' then do
+      mth_bodies[i] = 0
+      mth_unit_ids[i] = 0
+      mth_fn_ids[i] = 0
+      mth_may_reply[i] = 0
+      iterate
+    end
+    if body_nid = 0 then do
+      if ast.mthAttrKind(i) = 1 | ast.mthAttrKind(i) = 2 then do
+        body_nid = synth_default_attribute_body(ast, ast.mthName(i), ast.mthAttrKind(i))
+      end
+      else if ast.mthAttrKind(i) = 3 then do
+        body_nid = synth_constant_method_body(ast, ast.mthConstExpr(i))
+      end
+      else do
+        body_nid = ast.addNode(30, 0)
+      end
+    end
+    mth_bodies[i] = body_nid
+    mth_may_reply[i] = ast.subtreeMayReply(body_nid)
+    if is_aot then do
+      local_fn_cnt = local_fn_cnt + 1
+      mth_unit_ids[i] = unit_id
+      mth_fn_ids[i] = fn_base + local_fn_cnt
+    end
+    else do
+      sub_cnt = sub_cnt + 1
+      chunk_no = ((sub_cnt - 1) <idiv> 8) + 1
+      fn_in_chunk = ((sub_cnt - 1) // 8) + 1
+      mth_unit_ids[i] = unit_id + chunk_no
+      mth_fn_ids[i] = fn_in_chunk
+    end
+  end
+
+  do i = 1 to ast.rtnCount()
+    if ast.rtnExt(i) \== '' then do
+      rtn_unit_ids[i] = 0
+      rtn_fn_ids[i] = 0
+      iterate
+    end
+    if is_aot then do
+      local_fn_cnt = local_fn_cnt + 1
+      rtn_unit_ids[i] = unit_id
+      rtn_fn_ids[i] = fn_base + local_fn_cnt
+    end
+    else do
+      sub_cnt = sub_cnt + 1
+      chunk_no = ((sub_cnt - 1) <idiv> 8) + 1
+      fn_in_chunk = ((sub_cnt - 1) // 8) + 1
+      rtn_unit_ids[i] = unit_id + chunk_no
+      rtn_fn_ids[i] = fn_in_chunk
+    end
+  end
+
+  /* Emit fn 1: __pkg_init (plus bounded 8-statement prolog chunks in dynamic mode) */
+  fn_h = b.function('fn_' || (fn_base + 1), t_void)
+  low = .OoFnLowerer(contract, src_f, syn_o, fn_h, unit_id, fn_base + 1, is_aot, 0, site_seq)
+  p_nid = ast.prologBody()
+  p_cnt = 0
+  p_chunked = 0
+  p_sub_first = 0
+  p_sub_last = 0
+  if ast.optProlog() then call low.collectLabels(ast, p_nid)
+  if is_aot = 0 & ast.optProlog() & p_nid > 0 then do
+    if ast.nodeKind(p_nid) = 30 & low.straightLineExprs() then do
+      p_cnt = ast.nodeChildCount(p_nid)
+      if p_cnt > 8 then p_chunked = 1
+    end
+  end
+  call low.beginFunctionBody()
+  call low.emitPackageDirectives(ast, topo_order, mth_unit_ids, mth_fn_ids, mth_may_reply, rtn_unit_ids, rtn_fn_ids)
+  if ast.optProlog() then do
+    if p_chunked then do
+      do pj = 1 to 8
+        call low.lowerStmt(ast, ast.nodeChild(p_nid, pj))
+        if ast.status() <> 0 then leave
+      end
+    end
+    else do
+      call low.lowerStmt(ast, p_nid)
+    end
+  end
+  if ast.status() <> 0 then do
+    return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+  end
+  call low.sealFunction()
+  site_seq = low.siteCounter()
+
+  if is_aot then do
+    /* Emit method functions into shared AOT module */
+    do i = 1 to ast.mthCount()
+      if mth_fn_ids[i] = 0 then iterate
+      fn_h = b.function('fn_' || mth_fn_ids[i], t_void)
+      low = .OoFnLowerer(contract, src_f, syn_o, fn_h, unit_id, mth_fn_ids[i], 1, 0, site_seq)
+      call low.collectLabels(ast, mth_bodies[i])
+      call low.beginFunctionBody()
+      call low.lowerStmt(ast, mth_bodies[i])
+      if ast.status() <> 0 then do
+        return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+      end
+      call low.sealFunction()
+      site_seq = low.siteCounter()
+    end
+
+    /* Emit routine functions into shared AOT module */
+    do i = 1 to ast.rtnCount()
+      if rtn_fn_ids[i] = 0 then iterate
+      fn_h = b.function('fn_' || rtn_fn_ids[i], t_void)
+      low = .OoFnLowerer(contract, src_f, syn_o, fn_h, unit_id, rtn_fn_ids[i], 1, 0, site_seq)
+      call low.collectLabels(ast, ast.rtnBody(i))
+      call low.beginFunctionBody()
+      call low.lowerStmt(ast, ast.rtnBody(i))
+      if ast.status() <> 0 then do
+        return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+      end
+      call low.sealFunction()
+      site_seq = low.siteCounter()
+    end
+
+    frozen = b.finish()
+    if frozen.error() \== '' then do
+      return .OoCompiledUnit(3, 'LL_IR_VERIFY: ' || frozen.error(), 0, 1, empty_mod, 0, reqs, sub_mods)
+    end
+    return .OoCompiledUnit(0, '', 0, 1, frozen, local_fn_cnt, reqs, sub_mods)
+  end
+
+  /* Dynamic mode: finish __pkg_init module first, then emit methods/routines in bounded 8-fn chunk modules */
+  frozen = b.finish()
+  if frozen.error() \== '' then do
+    return .OoCompiledUnit(3, 'LL_IR_VERIFY: ' || frozen.error(), 0, 1, empty_mod, 0, reqs, sub_mods)
+  end
+
+  cur_chunk = 0
+  do i = 1 to ast.mthCount()
+    if mth_fn_ids[i] = 0 then iterate
+    chunk_no = mth_unit_ids[i] - unit_id
+    if chunk_no <> cur_chunk then do
+      if cur_chunk > 0 then do
+        sfrozen = sb.finish()
+        if sfrozen.error() \== '' then do
+          return .OoCompiledUnit(3, 'LL_IR_VERIFY: ' || sfrozen.error(), 0, 1, empty_mod, 0, reqs, sub_mods)
+        end
+        sub_mods[cur_chunk] = sfrozen
+      end
+      sb = .llir..builder.deferrednames(contract, 200000, 16777216)
+      ssrc = sb.source(filename, ''x as .binary)
+      ssyn = sb.synthetic('levelo_sub')
+      cur_chunk = chunk_no
+    end
+    sfn = sb.function('fn_' || mth_fn_ids[i], t_void)
+    slow = .OoFnLowerer(contract, ssrc, ssyn, sfn, mth_unit_ids[i], mth_fn_ids[i], 0, 0, site_seq)
+    call slow.collectLabels(ast, mth_bodies[i])
+    call slow.beginFunctionBody()
+    call slow.lowerStmt(ast, mth_bodies[i])
+    if ast.status() <> 0 then do
+      return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+    end
+    call slow.sealFunction()
+    site_seq = slow.siteCounter()
+  end
+
+  do i = 1 to ast.rtnCount()
+    if rtn_fn_ids[i] = 0 then iterate
+    chunk_no = rtn_unit_ids[i] - unit_id
+    if chunk_no <> cur_chunk then do
+      if cur_chunk > 0 then do
+        sfrozen = sb.finish()
+        if sfrozen.error() \== '' then do
+          return .OoCompiledUnit(3, 'LL_IR_VERIFY: ' || sfrozen.error(), 0, 1, empty_mod, 0, reqs, sub_mods)
+        end
+        sub_mods[cur_chunk] = sfrozen
+      end
+      sb = .llir..builder.deferrednames(contract, 200000, 16777216)
+      ssrc = sb.source(filename, ''x as .binary)
+      ssyn = sb.synthetic('levelo_sub')
+      cur_chunk = chunk_no
+    end
+    sfn = sb.function('fn_' || rtn_fn_ids[i], t_void)
+    slow = .OoFnLowerer(contract, ssrc, ssyn, sfn, rtn_unit_ids[i], rtn_fn_ids[i], 0, 0, site_seq)
+    call slow.collectLabels(ast, ast.rtnBody(i))
+    call slow.beginFunctionBody()
+    call slow.lowerStmt(ast, ast.rtnBody(i))
+    if ast.status() <> 0 then do
+      return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+    end
+    call slow.sealFunction()
+    site_seq = slow.siteCounter()
+  end
+
+  if p_chunked then do
+    do p_start = 9 to p_cnt by 8
+      sub_cnt = sub_cnt + 1
+      if p_sub_first = 0 then p_sub_first = sub_cnt
+      p_sub_last = sub_cnt
+      chunk_no = ((sub_cnt - 1) <idiv> 8) + 1
+      p_fn = ((sub_cnt - 1) // 8) + 1
+      p_uid = unit_id + chunk_no
+      if chunk_no <> cur_chunk then do
+        if cur_chunk > 0 then do
+          sfrozen = sb.finish()
+          if sfrozen.error() \== '' then do
+            return .OoCompiledUnit(3, 'LL_IR_VERIFY: ' || sfrozen.error(), 0, 1, empty_mod, 0, reqs, sub_mods)
+          end
+          sub_mods[cur_chunk] = sfrozen
+        end
+        sb = .llir..builder.deferrednames(contract, 200000, 16777216)
+        ssrc = sb.source(filename, ''x as .binary)
+        ssyn = sb.synthetic('levelo_sub')
+        cur_chunk = chunk_no
+      end
+      p_end = p_start + 7
+      if p_end > p_cnt then p_end = p_cnt
+      sfn = sb.function('fn_' || p_fn, t_void)
+      slow = .OoFnLowerer(contract, ssrc, ssyn, sfn, p_uid, p_fn, 0, 0, site_seq)
+      call slow.beginFunctionBody()
+      do pj = p_start to p_end
+        call slow.lowerStmt(ast, ast.nodeChild(p_nid, pj))
+        if ast.status() <> 0 then do
+          return .OoCompiledUnit(ast.status(), ast.error(), ast.offset(), ast.line(), empty_mod, 0, reqs, sub_mods)
+        end
+      end
+      call slow.sealFunction()
+      site_seq = slow.siteCounter()
+    end
+  end
+
+  if cur_chunk > 0 then do
+    sfrozen = sb.finish()
+    if sfrozen.error() \== '' then do
+      return .OoCompiledUnit(3, 'LL_IR_VERIFY: ' || sfrozen.error(), 0, 1, empty_mod, 0, reqs, sub_mods)
+    end
+    sub_mods[cur_chunk] = sfrozen
+  end
+
+  return .OoCompiledUnit(0, '', 0, 1, frozen, 1 + sub_cnt, reqs, sub_mods, p_sub_first, p_sub_last)

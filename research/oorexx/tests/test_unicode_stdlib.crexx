@@ -1,0 +1,191 @@
+/* cREXX License (MIT). Level O LC-UNICODE UTF-32 Codepoint Surface, U+0000..U+00FF
+ * Byte-Ordinal Bridge, Simple vs Full Unicode 17.0.0 Case, 11 Codecs, Tier 1-3
+ * Stdlib Classes, Stream BYTE Default vs ENCODING, and json.cls Verification. */
+options levelb
+namespace test_unicode_stdlib expose run_unicode_stdlib_suite
+import rxfnsb
+import rxfs
+import llodynamic
+
+assert_eq: procedure = .int
+  arg label = .string, src = .string, expected = .string, expose fails = .int
+  cli = .string[]
+  dirs = .string[]
+  out = .string
+  diag = .string
+  rc_r = .int
+  got = .string
+
+  rc_r = llodynamic..llo_run_source(src as .binary, '<test:' || label || '>', cli, dirs, 1, out, diag)
+  got = strip(out, 'T', '0a'x)
+  if rc_r <> 0 | got \== expected then do
+    say '  [FAIL] ' || label
+    say '    rc       = ' || rc_r || ' diag = ' || diag
+    say '    expected = [' || expected || ']'
+    say '    got      = [' || got || ']'
+    fails = fails + 1
+    return 0
+  end
+  say '  [PASS] ' || label
+  return 1
+
+assert_err: procedure = .int
+  arg label = .string, src = .string, expected_code = .string, expose fails = .int
+  cli = .string[]
+  dirs = .string[]
+  out = .string
+  diag = .string
+  rc_r = .int
+
+  rc_r = llodynamic..llo_run_source(src as .binary, '<neg:' || label || '>', cli, dirs, 1, out, diag)
+  if rc_r = 0 | pos(expected_code, diag) = 0 then do
+    say '  [FAIL] ' || label || ' (expected Error ' || expected_code || ')'
+    say '    rc=' || rc_r || ' diag=' || diag
+    fails = fails + 1
+    return 0
+  end
+  say '  [PASS] ' || label || ' -> ' || expected_code
+  return 1
+
+run_unicode_stdlib_suite: procedure = .int
+  arg scratch_dir = .string
+  fails = .int
+  nl = .string
+  src = .string
+  smiley = .string
+  sharp_s = .string
+  micro = .string
+  y_dia = .string
+  cap_y_dia = .string
+  a_macron = .string
+  comb_e = .string
+  tmp_byte_f = .string
+  tmp_utf8_f = .string
+  ignored = .int
+  ignored_del = .int
+
+  fails = 0
+  nl = '0a'x
+  smiley = 'F09F9982'x      /* 🙂 U+1F642 */
+  sharp_s = 'C39F'x         /* ß U+00DF */
+  micro = 'C2B5'x           /* µ U+00B5 */
+  y_dia = 'C3BF'x           /* ÿ U+00FF */
+  cap_y_dia = 'C5B8'x       /* Ÿ U+0178 */
+  a_macron = 'C480'x        /* Ā U+0100 */
+  comb_e = '65CC81'x        /* e + U+0301 combining acute */
+
+  say '=== Suite 2: LC-UNICODE UTF-32 Surface, 00..FF Byte Bridge & Tier 1-3 Stdlib ==='
+
+  /* 1. 1-Based UTF-32 Codepoint Indexing on .String & .MutableBuffer */
+  src = 's = "' || smiley || '"' || nl || ,
+        't = "A' || smiley || 'Z"' || nl || ,
+        'mb = .MutableBuffer~new("A")~~append(s)~~append("Z")' || nl || ,
+        'say s~length t~length (t~substr(2, 1)==s) t~pos(s) (t~reverse == "Z' || smiley || 'A") s~codepoint(1) mb~length (mb~substr(2,1)==s)'
+  ignored = assert_eq('utf32_codepoint_string_and_mutablebuffer', src, '1 3 1 2 1 128578 3 1', fails)
+
+  /* 2. Fixed U+0000..U+00FF Byte-Ordinal Bridge + SYNTAX 23.1 Above U+00FF */
+  src = 'b0 = d2c(0); b255 = d2c(255)' || nl || ,
+        'say length(b0) c2d(b0) c2d(b255) c2x(b0 || b255) (x2c("00FF") == (b0 || b255)) length(xrange("00"x, "FF"x)) c2x(bitxor("F0"x, "0F"x))'
+  ignored = assert_eq('byte_ordinal_bridge_00_to_ff', src, '1 0 255 00FF 1 256 FF', fails)
+
+  ignored = assert_err('c2x_above_u00ff_23_1', 'say c2x("' || a_macron || '")', '23.1', fails)
+  ignored = assert_err('c2d_smiley_23_1', 'say c2d("' || smiley || '")', '23.1', fails)
+  ignored = assert_err('bitand_above_u00ff_23_1', 'say bitand("' || smiley || '", "01"x)', '23.1', fails)
+  ignored = assert_err('xrange_above_u00ff_23_1', 'say xrange("A", "' || a_macron || '")', '23.1', fails)
+
+  /* 3. Level C 1-to-1 Simple Case (~upper/~lower/PARSE UPPER) vs Full Unicode 17.0.0 Case */
+  src = 'u1 = "' || micro || '"~upper == "' || micro || '"' || nl || ,
+        'u2 = "' || y_dia || '"~upper == "' || y_dia || '"' || nl || ,
+        'u3 = "' || cap_y_dia || '"~lower == "' || y_dia || '"' || nl || ,
+        'u4 = "' || sharp_s || '"~upper == "' || sharp_s || '"' || nl || ,
+        'f1 = "' || sharp_s || '"~toUpperCase == "SS"' || nl || ,
+        'f2 = "' || sharp_s || '"~toCasefold == "ss"' || nl || ,
+        'f3 = "Stra' || sharp_s || 'e"~caselessEquals("STRASSE")' || nl || ,
+        'parse upper value "ab' || sharp_s || '" with pu' || nl || ,
+        'say u1 u2 u3 u4 f1 f2 f3 (pu == "AB' || sharp_s || '")'
+  ignored = assert_eq('simple_1to1_vs_full_unicode_case', src, '1 1 1 1 1 1 1 1', fails)
+
+  /* 4. .Unicode, .Graphemes / .GraphemeSupplier, .Bytes / .MutableBytes & .Encoding (All 11 Codecs!) */
+  src = 'cluster = "' || comb_e || '"' || nl || ,
+        'g = cluster~graphemes' || nl || ,
+        'nfc = cluster~toNFC' || nl || ,
+        'codecs = .Array~of("UTF-8","UTF-16LE","UTF-16BE","UTF-32LE","UTF-32BE","ASCII","ISO-8859-1","WINDOWS-1252","CP437","CP850","IBM1047")' || nl || ,
+        'ok_all = 1' || nl || ,
+        'do c over codecs' || nl || ,
+        '  b = .Encoding~encode("Hello_42", c)' || nl || ,
+        '  back = .Encoding~decode(b, c)' || nl || ,
+        '  if \b~isA(.Bytes) | back \== "Hello_42" then ok_all = 0' || nl || ,
+        'end' || nl || ,
+        'u_bytes = .Encoding~encode("A' || smiley || '", "UTF-16LE")' || nl || ,
+        'u_back = .Encoding~decode(u_bytes, "UTF-16LE")' || nl || ,
+        'mb = .MutableBytes~new("4142"x)~~append("43"x)' || nl || ,
+        'say cluster~length cluster~graphemeCount g~count nfc~length nfc~isNFC ok_all (u_back == "A' || smiley || '") (mb~toBytes~toHex == "414243")'
+  ignored = assert_eq('unicode_graphemes_bytes_and_11_codecs', src, '2 1 1 1 1 1 1 1', fails)
+
+  /* Stage 2 deferred .Unicode UCD table fail-closed check */
+  ignored = assert_err('unicode_stage2_generalcategory_failclosed', 'say .Unicode~generalCategory(65)', '98.900', fails)
+
+  /* 5. Tier 2 Collections (1-D & Multi-D Array, List, Queue, CircularQueue, Directory, StringTable, Table, IdentityTable, Relation, Set, Bag, Properties) */
+  src = 'm = .Array~new(2, 3)' || nl || ,
+        'm[2, 3] = "cell23"' || nl || ,
+        'a = .Array~of("pear", "apple", "fig")~~sort' || nl || ,
+        'q = .Queue~of("first", "second")' || nl || ,
+        'cq = .CircularQueue~new(2)~~queue("x")~~queue("y")~~queue("z")' || nl || ,
+        'lst = .List~of(10, 20, 30)' || nl || ,
+        'dir = .Directory~new; dir~alpha = "one"' || nl || ,
+        'st = .StringTable~new; st["k"] = "v"' || nl || ,
+        'prp = .Properties~new; prp~setProperty("port", "8080")' || nl || ,
+        'o1 = .Object~new; o2 = .Object~new' || nl || ,
+        'idt = .IdentityTable~new; idt[o1] = "obj1"; idt[o2] = "obj2"' || nl || ,
+        'rel = .Relation~new; rel["tag"] = "v1"; rel["tag"] = "v2"' || nl || ,
+        's1 = .Set~of("a", "b", "c"); s2 = .Set~of("b", "c", "d")' || nl || ,
+        'bg = .Bag~of("x", "x", "y")' || nl || ,
+        'say m~dimensions~items m[2, 3] a[1] q~pull cq~items lst~items dir["ALPHA"] st["k"] prp~getProperty("port") idt~items rel~allAt("tag")~items s1~intersection(s2)~items bg~items'
+  ignored = assert_eq('tier2_all_collections', src, '2 cell23 apple first 2 3 one v 8080 2 2 2 3', fails)
+
+  /* 6. Tier 3 Classes (Comparators, DateTime/TimeSpan, Stream BYTE default vs ENCODING UTF-8, File, Message, RexxInfo, RexxQueue, Validate) */
+  tmp_byte_f = scratch_dir || '/stream_byte_test.dat'
+  tmp_utf8_f = scratch_dir || '/stream_utf8_test.txt'
+  if rxfs..isfile(tmp_byte_f) then ignored_del = rxfs..delete(tmp_byte_f)
+  if rxfs..isfile(tmp_utf8_f) then ignored_del = rxfs..delete(tmp_utf8_f)
+
+  src = 'nums = .Array~of("10", "2", "30")~~sortWith(.NumericComparator~new)' || nl || ,
+        'dt1 = .DateTime~fromIsoDate("2026-12-26T10:00:00.000000")' || nl || ,
+        'ts  = .TimeSpan~fromHours(2)' || nl || ,
+        'dt2 = dt1 + ts' || nl || ,
+        's_b = .Stream~new("' || tmp_byte_f || '")' || nl || ,
+        's_b~open("WRITE REPLACE")' || nl || ,
+        'q_enc1 = s_b~command("QUERY ENCODING")' || nl || ,
+        's_b~charout("' || y_dia || '")' || nl || ,
+        's_b~close' || nl || ,
+        's_b2 = .Stream~new("' || tmp_byte_f || '")' || nl || ,
+        'b_ch = s_b2~charin(1, 1)' || nl || ,
+        's_b2~close' || nl || ,
+        's_u = .Stream~new("' || tmp_utf8_f || '")' || nl || ,
+        's_u~open("WRITE REPLACE ENCODING UTF-8")' || nl || ,
+        'q_enc2 = s_u~command("QUERY ENCODING")' || nl || ,
+        's_u~lineout("Hi ' || smiley || '")' || nl || ,
+        's_u~close' || nl || ,
+        's_u2 = .Stream~new("' || tmp_utf8_f || '")' || nl || ,
+        's_u2~open("READ ENCODING UTF-8")' || nl || ,
+        'u_ln = s_u2~linein' || nl || ,
+        's_u2~close' || nl || ,
+        'fobj = .File~new("' || tmp_utf8_f || '")' || nl || ,
+        'msg = .Message~new("hello", "UPPER")' || nl || ,
+        'rq = .RexxQueue~new("TESTQ")~~empty~~push("qitem")' || nl || ,
+        'say nums[1] nums[2] dt2~hours q_enc1 c2d(b_ch) q_enc2 u_ln~length fobj~exists msg~send rq~pull (.rexxinfo~digits)'
+  /* Note: in BYTE mode, U+00FF writes single byte 0xFF (c2d == 255); in UTF-8 mode, "Hi 🙂" has UTF-32 codepoint length 4! */
+  ignored = assert_eq('tier3_datetime_comparators_stream_byte_and_utf8', src, '2 10 12 BYTE 255 UTF-8 4 1 HELLO qitem 9', fails)
+
+  if rxfs..isfile(tmp_byte_f) then ignored_del = rxfs..delete(tmp_byte_f)
+  if rxfs..isfile(tmp_utf8_f) then ignored_del = rxfs..delete(tmp_utf8_f)
+
+  /* 7. Self-hosted stdlib/json.cls RFC 8259 Round-Trip (including UTF-16 surrogate pair \uD83D\uDE42 -> 🙂!) */
+  src = 'doc = .Json~fromJson(''{"ok":true,"n":42,"nil":null,"emoji":"\uD83D\uDE42","arr":[10,20]}'')' || nl || ,
+        'enc = .Json~toJson(doc)' || nl || ,
+        'doc2 = .Json~fromJson(enc)' || nl || ,
+        'say doc["ok"] doc["n"] (doc["nil"] == .nil) (doc["emoji"] == "' || smiley || '") doc["emoji"]~length doc2["arr"][2]' || nl || ,
+        '::requires "json.cls"'
+  ignored = assert_eq('self_hosted_json_cls_rfc8259', src, '1 42 1 1 1 20', fails)
+
+  return fails

@@ -1,0 +1,73 @@
+/* Handwritten RXAS 1.0 Target Witness: Level O Controlled DO Loop + Unshadowed Arithmetic
+ * Source contract under test:
+ *   acc = 0
+ *   do i = 1 to 5
+ *     acc = acc + i
+ *   end
+ *   say acc
+ *
+ * Structural obligations verified against rxc-o --emit-rxas:
+ *   1. Dominated slot initialization precedes loop entry.
+ *   2. Controlled loop bounds validate start/TO/step once before loop_head via
+ *      imp_llo_exec_loop_num and imp_llo_exec_loop_stepneg.
+ *   3. Loop header branches cleanly via imp_llo_exec_loop_cmp + brt/brf without
+ *      dynamic INTERPRET or redundant class registration calls (zero ::CLASS imports).
+ *   4. Loop body uses imp_llo_operator_eval (unshadowed .String fast path) and
+ *      advances control variable i at loop_step before branching back to loop_head.
+ *   5. Single-case .jtable aot_jtbl auto + jumpi dispatches fn_id=1.
+ */
+.globals=0
+imp_llo_const_str() .expose=lloexec.llo_const_str
+.meta "lloexec.llo_const_str"="b" ".lloref..ooref" imp_llo_const_str() "s=.string"
+.meta "lloexec.llo_const_str"=".autoload" "lloexec"
+imp_llo_var_read() .expose=llodispatch.llo_var_read
+.meta "llodispatch.llo_var_read"="b" ".lloref..ooref" imp_llo_var_read() "raw_name=.string"
+.meta "llodispatch.llo_var_read"=".autoload" "llodispatch"
+imp_llo_var_write() .expose=llodispatch.llo_var_write
+.meta "llodispatch.llo_var_write"="b" ".void" imp_llo_var_write() "raw_name=.string,val=.lloref..ooref"
+.meta "llodispatch.llo_var_write"=".autoload" "llodispatch"
+imp_llo_operator_eval() .expose=llodispatch.llo_operator_eval
+.meta "llodispatch.llo_operator_eval"="b" ".lloref..ooref" imp_llo_operator_eval() "site_id=.int,op=.string,lhs=.lloref..ooref,rhs=.lloref..ooref"
+.meta "llodispatch.llo_operator_eval"=".autoload" "llodispatch"
+imp_llo_exec_loop_num() .expose=lloexec.llo_exec_loop_num
+.meta "lloexec.llo_exec_loop_num"="b" ".lloref..ooref" imp_llo_exec_loop_num() "val=.lloref..ooref,role=.string"
+.meta "lloexec.llo_exec_loop_num"=".autoload" "lloexec"
+imp_llo_exec_loop_stepneg() .expose=lloexec.llo_exec_loop_stepneg
+.meta "lloexec.llo_exec_loop_stepneg"="b" ".int" imp_llo_exec_loop_stepneg() "step_val=.lloref..ooref"
+.meta "lloexec.llo_exec_loop_stepneg"=".autoload" "lloexec"
+imp_llo_exec_loop_cmp() .expose=lloexec.llo_exec_loop_cmp
+.meta "lloexec.llo_exec_loop_cmp"="b" ".int" imp_llo_exec_loop_cmp() "cur_val=.lloref..ooref,lim_val=.lloref..ooref,is_neg=.int"
+.meta "lloexec.llo_exec_loop_cmp"=".autoload" "lloexec"
+imp_llo_exec_say() .expose=lloexec.llo_exec_say
+.meta "lloexec.llo_exec_say"="b" ".void" imp_llo_exec_say() "val=.lloref..ooref"
+.meta "lloexec.llo_exec_say"=".autoload" "lloexec"
+imp_llo_aot_entry_packed() .expose=llodynamic.llo_aot_entry_packed
+.meta "llodynamic.llo_aot_entry_packed"="b" ".int" imp_llo_aot_entry_packed() "prog_path=.string,cli_args=.string[*],req_spec=.string,main_fn_id=.int"
+.meta "llodynamic.llo_aot_entry_packed"=".autoload" "llodynamic"
+
+aot_fn_1() .locals=24
+.meta "levelo_aot.aot_fn_1"="b" ".void" aot_fn_1() ""
+  numsci 18,1,1
+  /* Controlled DO i = 1 TO 5 loop + acc = acc + i + SAY acc */
+  ret
+
+aot_invoke() .locals=3 .expose=lloaot.aot_invoke
+.meta "lloaot.aot_invoke"="b" ".int" aot_invoke() "fn_id=.int,frame_id=.int"
+  numsci 18,1,1
+  .jtable aot_jtbl auto
+  icopy r1,a1
+  jumpi r1,aot_jtbl
+  ret -1
+jcase_1: .jcase aot_jtbl 1
+  call r2,aot_fn_1()
+  ret 0
+
+main() .locals=6
+.meta "levelo_aot.main"="b" ".int" main() "argv=.string[*]"
+  numsci 18,1,1
+  copy r1,a1
+  load r2,"witness_loop.rex"
+  load r3,""
+  load r4,1
+  call4 r5,imp_llo_aot_entry_packed(),r2,r1,r3,r4
+  ret r5

@@ -1,0 +1,8 @@
+digits=11
+magic=42|42
+title=Alpha
+chain=Leaf>Mid>Stamp>Root:Alpha
+sup=sup-ok:7
+res=2|Pure Rexx|Level O
+ann=stage1|widget-core|fast|entry
+helper=22

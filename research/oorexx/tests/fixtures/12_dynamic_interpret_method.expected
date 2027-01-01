@@ -1,0 +1,8 @@
+interpret_local=55|dynamic-tag
+interpret_ovp=142
+interpret_ret=returned-77
+cow_singleton=900|126|42|42
+dyn_routine=120
+dyn_package=DynGreeter:hi-Rexx
+dyn_rtn_reply_reject=SYNTAX
+dyn_method_reply=early-50|58

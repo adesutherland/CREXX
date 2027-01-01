@@ -1,0 +1,264 @@
+/* cREXX License (MIT). Level O Metamodel, Hybrid OoRef, Mark-Sweep GC + UNINIT,
+ * COW OoBehaviour, C3/ooRexx Mixin MRO, 2-Way PIC, Visibility, :super, UNKNOWN,
+ * NOSTRING/MAKESTRING, Encapsulated OVPs (EXPOSE / USE LOCAL), and >var Tests. */
+options levelb
+namespace test_metamodel expose run_metamodel_suite
+import rxfnsb
+import lloref
+import lloheap
+import llobehav
+import lloenv
+import llodispatch
+import llodynamic
+
+assert_run_eq: procedure = .int
+  arg label = .string, src = .string, expected_out = .string, expose fails = .int
+  cli = .string[]
+  dirs = .string[]
+  out = .string
+  diag = .string
+  rc_r = .int
+  got = .string
+
+  rc_r = llodynamic..llo_run_source(src as .binary, '<test:' || label || '>', cli, dirs, 1, out, diag)
+  got = strip(out, 'T', '0a'x)
+  if rc_r <> 0 | got \== expected_out then do
+    say '  [FAIL] ' || label
+    say '    rc       = ' || rc_r || ' diag = ' || diag
+    say '    expected = [' || expected_out || ']'
+    say '    got      = [' || got || ']'
+    fails = fails + 1
+    return 0
+  end
+  say '  [PASS] ' || label
+  return 1
+
+assert_run_err: procedure = .int
+  arg label = .string, src = .string, expected_code = .string, expose fails = .int
+  cli = .string[]
+  dirs = .string[]
+  out = .string
+  diag = .string
+  rc_r = .int
+
+  rc_r = llodynamic..llo_run_source(src as .binary, '<neg:' || label || '>', cli, dirs, 1, out, diag)
+  if rc_r = 0 | pos(expected_code, diag) = 0 then do
+    say '  [FAIL] ' || label || ' (expected Error ' || expected_code || ')'
+    say '    rc   = ' || rc_r
+    say '    diag = ' || diag
+    fails = fails + 1
+    return 0
+  end
+  say '  [PASS] ' || label || ' -> ' || expected_code
+  return 1
+
+run_metamodel_suite: procedure = .int
+  fails = .int
+  r_str1 = .lloref..OoRef
+  r_str2 = .lloref..OoRef
+  r_nil = .lloref..OoRef
+  r_abs = .lloref..OoRef
+  live_before = .int
+  live_after = .int
+  i = .int
+  src = .string
+  nl = .string
+  ignored = .int
+  m_hit1 = .int
+
+  fails = 0
+  nl = '0a'x
+  say '=== Suite 1: Metamodel, OoRef, GC/UNINIT, MRO, PIC, Visibility & OVPs ==='
+
+  /* 1. Direct Hybrid OoRef Zero-Heap Fast-Path Verification */
+  call lloenv..llo_reset_env()
+  call llodispatch..llo_ensure_bootstrapped()
+
+  live_before = _heap.liveObjects()
+  do i = 1 to 500
+    r_str1 = .lloref..OoRef.ofString('num_' || i)
+    r_str2 = .lloref..OoRef.ofString((i * 3) as .string)
+    r_nil  = .lloref..OoRef.ofNil()
+    r_abs  = .lloref..OoRef()
+  end
+  live_after = _heap.liveObjects()
+  if live_after <> live_before | r_str1.slot() <> 0 | r_nil.slot() <> 0 | r_abs.slot() <> -1 | r_str1.idHash() <= 0 then do
+    say '  [FAIL] hybrid_ooref_zero_heap_fast_path (live_before=' || live_before || ', live_after=' || live_after || ')'
+    fails = fails + 1
+  end
+  else say '  [PASS] hybrid_ooref_zero_heap_fast_path (0 heap slots allocated across 1500 unboxed values)'
+
+  /* 2. .Class (METACLASS Class) self-cycle & root hierarchy */
+  src = 'say (.Class~class == .Class) (.Class~isMetaclass) (.Object~class == .Class) (.String~superclass == .Object) (.Object~superclass == .nil) ("hi"~class == .String)'
+  ignored = assert_run_eq('metaclass_class_self_cycle', src, '1 1 1 1 1 1', fails)
+
+  /* 3. Copy-On-Write (COW) OoBehaviour isolation on Object~setMethod / unsetMethod / Class~enhanced */
+  src = 'a = .Widget~new' || nl || ,
+        'b = .Widget~new' || nl || ,
+        'a~setMethod("TAG", "return ''custom-A''")' || nl || ,
+        'c = .Widget~enhanced(.Directory~new~~put("return ''enh-C''", "TAG"))' || nl || ,
+        's1 = a~tag || "/" || b~tag || "/" || c~tag' || nl || ,
+        'a~unsetMethod("TAG")' || nl || ,
+        'say s1 || "/" || a~tag' || nl || ,
+        '::class Widget' || nl || ,
+        '::method tag' || nl || ,
+        '  return "base"'
+  ignored = assert_run_eq('cow_behaviour_isolation', src, 'custom-A/base/enh-C/base', fails)
+
+  /* 4. C3/ooRexx MIXINCLASS + INHERIT MRO & :super Scoped Dispatch */
+  src = 'd = .Doc~new' || nl || ,
+        'say d~traceMro' || nl || ,
+        'say d~isA(.Printable) d~isA(.Timestamped) d~isA(.BaseItem) (.Doc~isSubclassOf(.Printable))' || nl || ,
+        '::class BaseItem' || nl || ,
+        '::method traceMro' || nl || ,
+        '  return "Base"' || nl || ,
+        '::class Printable mixinclass BaseItem' || nl || ,
+        '::method traceMro' || nl || ,
+        '  return "Print>" || self~traceMro:super' || nl || ,
+        '::class Timestamped mixinclass BaseItem' || nl || ,
+        '::method traceMro' || nl || ,
+        '  return "Time>" || self~traceMro:super' || nl || ,
+        '::class Doc subclass BaseItem inherit Printable Timestamped' || nl || ,
+        '::method traceMro' || nl || ,
+        '  return "Doc>" || self~traceMro:super'
+  ignored = assert_run_eq('mixin_inherit_mro_and_super', src, 'Doc>Print>Time>Base' || nl || '1 1 1 1', fails)
+
+  /* 5. 2-Way Call-Site PIC Hit & Epoch Invalidation Check */
+  src = 'a = .Array~of(10, 20); q = .Queue~of(30); tot = 0' || nl || ,
+        'do i = 1 to 25' || nl || ,
+        '  if (i // 2) = 1 then x = a; else x = q' || nl || ,
+        '  tot += x~items' || nl || ,
+        'end' || nl || ,
+        'say tot'
+  ignored = assert_run_eq('two_way_pic_polymorphic_loop', src, '38', fails)
+  m_hit1 = _behav.picHits()
+  if m_hit1 < 23 then do
+    say '  [FAIL] two_way_pic_resolution (hits=' || m_hit1 || ')'
+    fails = fails + 1
+  end
+  else say '  [PASS] two_way_pic_resolution (hits=' || m_hit1 || ')'
+
+  /* 6. Encapsulated Per-Defining-Class OVPs (EXPOSE & USE LOCAL never collide between Base and Sub!) */
+  src = 'o = .SubBox~new' || nl || ,
+        'say o~baseSecret o~subSecret o~localDemo' || nl || ,
+        '::class BaseBox' || nl || ,
+        '::method init' || nl || ,
+        '  expose secret' || nl || ,
+        '  secret = "BASE-42"' || nl || ,
+        '::method baseSecret' || nl || ,
+        '  expose secret' || nl || ,
+        '  return secret' || nl || ,
+        '::class SubBox subclass BaseBox' || nl || ,
+        '::method init' || nl || ,
+        '  expose secret' || nl || ,
+        '  self~init:super' || nl || ,
+        '  secret = "SUB-99"' || nl || ,
+        '::method subSecret' || nl || ,
+        '  expose secret' || nl || ,
+        '  return secret' || nl || ,
+        '::method localDemo' || nl || ,
+        '  use local tmp' || nl || ,
+        '  tmp = "localOnly"' || nl || ,
+        '  return secret || ":" || tmp'
+  ignored = assert_run_eq('encapsulated_per_class_ovp_and_uselocal', src, 'BASE-42 SUB-99 SUB-99:localOnly', fails)
+
+  /* 7. VariableReference (>var) Aliasing Across Methods & Routines */
+  src = 'total = 10' || nl || ,
+        'call addInPlace >total, 25' || nl || ,
+        'vr = >total' || nl || ,
+        'vr~value = vr~value + 5' || nl || ,
+        'say vr~name total' || nl || ,
+        '::routine addInPlace' || nl || ,
+        '  use strict arg >acc, delta' || nl || ,
+        '  acc = acc + delta'
+  ignored = assert_run_eq('variable_reference_byref', src, 'TOTAL 40', fails)
+
+  /* 8. Visibility (PUBLIC, PACKAGE, PRIVATE) & ABSTRACT & DELEGATE */
+  src = 'w = .Wrapper~new(.Worker~new)' || nl || ,
+        'say w~doWork w~callOwnPrivate' || nl || ,
+        '::class Worker' || nl || ,
+        '::method doWork' || nl || ,
+        '  return "DELEGATED-OK"' || nl || ,
+        '::class Wrapper' || nl || ,
+        '::method init' || nl || ,
+        '  expose inner' || nl || ,
+        '  use strict arg inner' || nl || ,
+        '::method doWork delegate inner' || nl || ,
+        '::method secret private' || nl || ,
+        '  return "PRIV-OK"' || nl || ,
+        '::method callOwnPrivate' || nl || ,
+        '  return self~secret'
+  ignored = assert_run_eq('visibility_self_private_and_delegate', src, 'DELEGATED-OK PRIV-OK', fails)
+
+  src = 'w = .PrivBox~new; say w~hidden' || nl || ,
+        '::class PrivBox' || nl || ,
+        '::method hidden private; return 1'
+  ignored = assert_run_err('visibility_external_private_97_2', src, '97.2', fails)
+
+  src = 'a = .AbsBase~new' || nl || ,
+        '::class AbsBase abstract'
+  ignored = assert_run_err('abstract_class_instantiation_93_965', src, '93.965', fails)
+
+  /* 9. UNKNOWN(msgName, sparseArgsArray) & NOSTRING / MAKESTRING Coercion */
+  src = 'p = .Proxy~new' || nl || ,
+        'say p~hello("x", , "z")' || nl || ,
+        't = .Token~new("TOK7")' || nl || ,
+        'say "val=" || t' || nl || ,
+        '::class Proxy' || nl || ,
+        '::method unknown' || nl || ,
+        '  use strict arg name, args' || nl || ,
+        '  return name || ":" || args~size || ":" || args~hasIndex(1) || args~hasIndex(2) || args~hasIndex(3) || ":" || args[1] || args[3]' || nl || ,
+        '::class Token' || nl || ,
+        '::method init; expose v; use strict arg v' || nl || ,
+        '::method makestring; expose v; return "<" || v || ">"'
+  ignored = assert_run_eq('unknown_sparse_args_and_makestring', src, 'HELLO:3:101:xz' || nl || 'val=<TOK7>', fails)
+
+  /* 10. Iterative Mark-Sweep GC Cycle Reclamation + UNINIT Checkpoint Queue */
+  src = '.local["UNINIT_LOG"] = ""' || nl || ,
+        'call makeCycle' || nl || ,
+        'do i = 1 to 450' || nl || ,
+        '  tmp = .Array~of(.Object~new, .Object~new, .Object~new, .Object~new)' || nl || ,
+        'end' || nl || ,
+        'say .local["UNINIT_LOG"]' || nl || ,
+        'exit 0' || nl || ,
+        'makeCycle: procedure' || nl || ,
+        '  n1 = .FinalNode~new("A")' || nl || ,
+        '  n2 = .FinalNode~new("B")' || nl || ,
+        '  n1~peer = n2' || nl || ,
+        '  n2~peer = n1' || nl || ,
+        '  return' || nl || ,
+        '::class FinalNode' || nl || ,
+        '::attribute peer' || nl || ,
+        '::method init; expose tag; use strict arg tag; peer = .nil' || nl || ,
+        '::method uninit; expose tag; .local["UNINIT_LOG"] = .local["UNINIT_LOG"] || tag'
+  /* Both A and B in the 2-node cycle must be finalized by UNINIT! */
+  ignored = assert_run_eq('gc_cycle_collection_and_uninit', src, 'AB', fails)
+
+  /* 11. Parked-Fiber RXFLAG_HEAP_HANDLE Survival + _rxcheckpoint UNINIT Drain */
+  src = '.local["FGC_LOG"] = ""' || nl || ,
+        'box = .HoldBox~new' || nl || ,
+        'm = box~start("parkWithLocal", "ROOT-OK-42")' || nl || ,
+        'box~waitReady' || nl || ,
+        'call dropCycle' || nl || ,
+        'do i = 1 to 650' || nl || ,
+        '  tmp = .Array~of(.Object~new, .Object~new, .Object~new, .Object~new)' || nl || ,
+        'end' || nl || ,
+        'box~go' || nl || ,
+        'say m~result || ":" || .local["FGC_LOG"]' || nl || ,
+        'return' || nl || ,
+        'dropCycle: procedure' || nl || ,
+        '  c1 = .CycNode~new; c2 = .CycNode~new; c1~p = c2; c2~p = c1; return' || nl || ,
+        '::class LeafVal' || nl || ,
+        '::attribute v' || nl || ,
+        '::method init; expose v; use strict arg v' || nl || ,
+        '::class CycNode' || nl || ,
+        '::attribute p' || nl || ,
+        '::method uninit; .local["FGC_LOG"] = .local["FGC_LOG"] || "X"' || nl || ,
+        '::class HoldBox' || nl || ,
+        '::method init; expose rdy rel; rdy = 0; rel = 0' || nl || ,
+        '::method parkWithLocal; expose rdy rel; use strict arg s; loc = .LeafVal~new(s); rdy = 1; guard on when rel = 1; return loc~v' || nl || ,
+        '::method waitReady; expose rdy; guard on when rdy = 1' || nl || ,
+        '::method go; expose rel; rel = 1'
+  ignored = assert_run_eq('parked_fiber_heap_handle_roots_and_uninit', src, 'ROOT-OK-42:XX', fails)
+
+  return fails

@@ -1,0 +1,1006 @@
+/* cREXX License (MIT). Level O (ooRexx) Dynamic Semantic-IR Execution Coordinator
+ * over llirexecute + lldynamicbudget. Owns direct source execution (llorexx /
+ * rxc-o --run), cycle-safe ::REQUIRES package loading, and runtime INTERPRET,
+ * Method~new, Routine~new, and Package~new (seamlessly usable inside AOT binaries).
+ * Zero rxfnsl-rxas imports. */
+options levelb
+namespace llodynamic expose llo_install_dynamic_hooks llo_run_source llo_run_file llo_aot_main_entry llo_aot_entry_packed
+import rxfnsb
+import rxfs
+import llir
+import llscalar
+import llireffects
+import llirexecute
+import lldynamicbudget
+import lloref
+import lloheap
+import llobehav
+import llounicode
+import llobifs
+import lloenv
+import llotier1
+import llodispatch
+import lloexec
+import lloaot
+import lloir
+import llograph
+
+/* ---- Runtime Value Carriers for crexx.o.ref and crexx.o.args ---- */
+
+OoRefCarrier: class
+  _ref = .lloref..OoRef
+  *: factory
+    arg r = .lloref..OoRef
+    _ref = r
+    return
+  get: method = .lloref..OoRef
+    return _ref
+
+OoArgsCarrier: class
+  _args = .lloref..OoRef[]
+  *: factory
+    arg a = .lloref..OoRef[]
+    _args = a
+    return
+  get: method = .lloref..OoRef[]
+    return _args
+  count: method = .int
+    return _args[0]
+
+OoCarrierTypeHandler: class implements .llirexecute..typehandler
+  *: factory
+    return
+  materialize: method = .llirexecute..value
+    arg type = .string, bits = .binary
+    empty_a = .lloref..OoRef[]
+    if type == 'crexx.o.ref' then do
+      return .llirexecute..value(type, bits, .OoRefCarrier(.lloref..OoRef()) as .object)
+    end
+    return .llirexecute..value(type, bits, .OoArgsCarrier(empty_a) as .object)
+  check: method = .string
+    arg item = .llirexecute..value
+    p = .object
+    if item.haspayload() = 0 then return 'Level O runtime carrier lacks payload'
+    p = item.payload()
+    if item.type() == 'crexx.o.ref' then do
+      if p is .OoRefCarrier then return ''
+      return 'Expected OoRefCarrier payload'
+    end
+    if item.type() == 'crexx.o.args' then do
+      if p is .OoArgsCarrier then return ''
+      return 'Expected OoArgsCarrier payload'
+    end
+    return 'Unknown Level O carrier type ' || item.type()
+  bytes: method = .int
+    arg item = .llirexecute..value
+    ac = .OoArgsCarrier
+    if item.type() == 'crexx.o.args' & item.haspayload() then do
+      ac = item.payload() as .OoArgsCarrier
+      return 64 + ac.count() * 32
+    end
+    return 64
+
+box_ref: procedure = .llirexecute..value
+  arg r = .lloref..OoRef
+  if r.isHeap() then call _env.pushDynRoot(r.slot())
+  return .llirexecute..value('crexx.o.ref', ''x as .binary, .OoRefCarrier(lloref..llo_untag_ref(r)) as .object)
+
+unbox_ref: procedure = .lloref..OoRef
+  arg v = .llirexecute..value
+  c = .OoRefCarrier
+  c = v.payload() as .OoRefCarrier
+  return lloref..llo_retag_ref(c.get())
+
+box_args: procedure = .llirexecute..value
+  arg a = .lloref..OoRef[]
+  ua = .lloref..OoRef[]
+  i = .int
+  do i = 1 to a[0]
+    if a[i].isHeap() then call _env.pushDynRoot(a[i].slot())
+    ua[i] = lloref..llo_untag_ref(a[i])
+  end
+  return .llirexecute..value('crexx.o.args', ''x as .binary, .OoArgsCarrier(ua) as .object)
+
+unbox_args: procedure = .lloref..OoRef[]
+  arg v = .llirexecute..value
+  c = .OoArgsCarrier
+  ua = .lloref..OoRef[]
+  ra = .lloref..OoRef[]
+  i = .int
+  c = v.payload() as .OoArgsCarrier
+  ua = c.get()
+  do i = 1 to ua[0]
+    ra[i] = lloref..llo_retag_ref(ua[i])
+  end
+  return ra
+
+box_bool: procedure = .llirexecute..value
+  arg b = .int
+  bits = .binary
+  bits = '00'x as .binary
+  if b <> 0 then <at..u8>(0) bits = 1
+  return .llirexecute..value('core.boolean', bits)
+
+box_int: procedure = .llirexecute..value
+  arg n = .int
+  bits = .binary
+  call binresize bits, 8
+  <at..i64>(0) bits = n
+  return .llirexecute..value('crexx.o.int64', bits)
+
+unbox_int: procedure = .int
+  arg v = .llirexecute..value
+  bits = .binary
+  bits = v.bits()
+  return <at..i64>(0) bits
+
+attr_int: procedure = .int
+  arg op = .llir..opview, nm = .string
+  bits = .binary
+  bits = op.attribute(nm)
+  return <at..i64>(0) bits
+
+attr_bool: procedure = .int
+  arg op = .llir..opview, nm = .string
+  bits = .binary
+  bits = op.attribute(nm)
+  return (<at..u8>(0) bits) <> 0
+
+attr_txt: procedure = .string
+  arg op = .llir..opview, nm = .string
+  return op.attributetext(nm)
+
+/* ---- Stateless Operation Handler for crexx.o.* over llirexecute ---- */
+
+exec_ir_op_binary: procedure = .void
+  arg op = .llir..opview, req = .llirexecute..request, expose out = .llirexecute..outcome
+  r1 = .lloref..OoRef
+  r1 = llodispatch..llo_operator_eval(attr_int(op, 'site'), attr_txt(op, 'op'), unbox_ref(req.at(1)), unbox_ref(req.at(2)))
+  call out.add(box_ref(r1))
+  return
+
+exec_ir_op_unary: procedure = .void
+  arg op = .llir..opview, req = .llirexecute..request, expose out = .llirexecute..outcome
+  r1 = .lloref..OoRef
+  r1 = llodispatch..llo_unary_eval(attr_int(op, 'site'), attr_txt(op, 'op'), unbox_ref(req.at(1)))
+  call out.add(box_ref(r1))
+  return
+
+exec_ir_send: procedure = .void
+  arg op = .llir..opview, req = .llirexecute..request, expose out = .llirexecute..outcome
+  r1 = .lloref..OoRef
+  r1 = lloexec..llo_exec_send_super(attr_int(op, 'site'), unbox_ref(req.at(1)), attr_txt(op, 'msg'), unbox_args(req.at(2)), attr_bool(op, 'super'))
+  call out.add(box_ref(r1))
+  return
+
+exec_ir_send_supersym: procedure = .void
+  arg op = .llir..opview, req = .llirexecute..request, expose out = .llirexecute..outcome
+  r1 = .lloref..OoRef
+  r1 = lloexec..llo_exec_send_supersym(attr_int(op, 'site'), unbox_ref(req.at(1)), unbox_ref(req.at(2)), attr_txt(op, 'msg'), unbox_args(req.at(3)))
+  call out.add(box_ref(r1))
+  return
+
+exec_ir_send_dyn: procedure = .void
+  arg op = .llir..opview, req = .llirexecute..request, expose out = .llirexecute..outcome
+  r1 = .lloref..OoRef
+  r1 = lloexec..llo_exec_send_dyn(attr_int(op, 'site'), unbox_ref(req.at(1)), unbox_ref(req.at(2)), unbox_ref(req.at(3)), unbox_args(req.at(4)), attr_int(op, 'supmode'), attr_bool(op, 'isassign'))
+  call out.add(box_ref(r1))
+  return
+
+exec_ir_call_internal: procedure = .void
+  arg op = .llir..opview, req = .llirexecute..request, expose out = .llirexecute..outcome
+  r1 = .lloref..OoRef
+  r1 = lloexec..llo_exec_call_internal(attr_int(op, 'unit'), attr_int(op, 'fn'), attr_int(op, 'labelid'), attr_txt(op, 'name'), unbox_args(req.at(1)), attr_bool(op, 'isfunc'))
+  call out.add(box_ref(r1))
+  return
+
+exec_ir_call_target: procedure = .void
+  arg op = .llir..opview, req = .llirexecute..request, expose out = .llirexecute..outcome
+  r1 = .lloref..OoRef
+  r1 = lloexec..llo_exec_call_target(attr_txt(op, 'name'), attr_txt(op, 'ns'), unbox_args(req.at(1)), attr_bool(op, 'isfunc'), attr_bool(op, 'bifonly'))
+  call out.add(box_ref(r1))
+  return
+
+exec_ir_forward: procedure = .void
+  arg op = .llir..opview, req = .llirexecute..request, expose out = .llirexecute..outcome
+  r1 = .lloref..OoRef
+  r1 = lloexec..llo_exec_forward_stmt(unbox_ref(req.at(1)), unbox_ref(req.at(2)), unbox_ref(req.at(3)), unbox_args(req.at(4)), attr_bool(op, 'hasto'), attr_bool(op, 'hasmsg'), attr_bool(op, 'hassuper'), attr_bool(op, 'hasargs'), attr_bool(op, 'isarray'), attr_bool(op, 'cont'))
+  call out.add(box_ref(r1))
+  return
+
+exec_ir_interpret: procedure = .void
+  arg req = .llirexecute..request
+  call lloexec..llo_exec_interpret_stmt(unbox_ref(req.at(1)))
+  return
+
+OoIrHandler: class implements .llirexecute..handler
+  *: factory
+    return
+
+  cleanup: method = .void
+    arg reason = .string
+    return
+
+  execute: method = .llirexecute..outcome
+    arg req = .llirexecute..request
+    op = .llir..opview
+    nm = .string
+    out = .llirexecute..outcome
+    arr = .lloref..OoRef[]
+    r1 = .lloref..OoRef
+
+    op = req.operation()
+    nm = substr(op.name(), 9) /* strip 'crexx.o.' */
+    out = .llirexecute..outcome()
+
+    select
+      when nm == 'const.str' then call out.add(box_ref(.lloref..OoRef.ofString(attr_txt(op, 'value'))))
+      when nm == 'const.nil' then call out.add(box_ref(.lloref..OoRef.ofNil()))
+      when nm == 'const.absent' then call out.add(box_ref(.lloref..OoRef()))
+      when nm == 'args.empty' then call out.add(box_args(arr))
+      when nm == 'args.append' then do
+        arr = unbox_args(req.at(1))
+        arr[arr[0] + 1] = unbox_ref(req.at(2))
+        call out.add(box_args(arr))
+      end
+
+      when nm == 'line' then call lloexec..llo_exec_line(attr_int(op, 'line'))
+      when nm == 'unwinding' then call out.add(box_bool(lloexec..llo_exec_unwinding()))
+      when nm == 'has.pending.call' then call out.add(box_bool(lloexec..llo_exec_has_pending_call()))
+      when nm == 'fire.pending.call' then call lloexec..llo_exec_fire_pending_call(attr_int(op, 'unit'), attr_int(op, 'fn'))
+      when nm == 'entry.test' then call out.add(box_bool(lloexec..llo_exec_entry_test(attr_int(op, 'labelid'))))
+      when nm == 'signal.matches' then call out.add(box_bool(lloexec..llo_exec_signal_matches(attr_txt(op, 'label'))))
+      when nm == 'signal.unhandled' then call lloexec..llo_exec_signal_unhandled()
+      when nm == 'truth' then call out.add(box_bool(lloexec..llo_exec_truth(unbox_ref(req.at(1)), attr_txt(op, 'code'))))
+      when nm == 'select.missing' then call lloexec..llo_exec_select_missing()
+
+      when nm == 'env.lookup' then call out.add(box_ref(llodispatch..llo_env_lookup(attr_txt(op, 'sym'), attr_txt(op, 'ns'))))
+      when nm == 'var.read' then call out.add(box_ref(llodispatch..llo_var_read(attr_txt(op, 'name'))))
+      when nm == 'var.write' then call llodispatch..llo_var_write(attr_txt(op, 'name'), unbox_ref(req.at(1)))
+      when nm == 'var.drop' then call lloexec..llo_exec_var_drop(attr_txt(op, 'name'), attr_bool(op, 'indirect'))
+      when nm == 'var.ref' then call out.add(box_ref(llodispatch..llo_var_ref(attr_txt(op, 'name'))))
+
+      when nm == 'op.binary' then call exec_ir_op_binary(op, req, out)
+      when nm == 'op.unary' then call exec_ir_op_unary(op, req, out)
+      when nm == 'send' then call exec_ir_send(op, req, out)
+      when nm == 'send.supersym' then call exec_ir_send_supersym(op, req, out)
+      when nm == 'send.dyn' then call exec_ir_send_dyn(op, req, out)
+      when nm == 'require.value' then call out.add(box_ref(lloexec..llo_exec_require_value(unbox_ref(req.at(1)), attr_txt(op, 'what'))))
+      when nm == 'set.result' then call lloexec..llo_exec_set_result(unbox_ref(req.at(1)))
+
+      when nm == 'call.internal' then call exec_ir_call_internal(op, req, out)
+      when nm == 'call.target' then call exec_ir_call_target(op, req, out)
+
+      when nm == 'expose.ovp' then call lloexec..llo_exec_expose_ovp(attr_txt(op, 'names'))
+      when nm == 'use.local' then call lloexec..llo_exec_use_local(attr_txt(op, 'names'))
+      when nm == 'proc.enter' then call lloexec..llo_exec_proc_enter()
+      when nm == 'proc.expose' then call lloexec..llo_exec_proc_expose(attr_txt(op, 'name'), attr_bool(op, 'indirect'))
+      when nm == 'use.arg.check' then call lloexec..llo_exec_use_arg_check(attr_int(op, 'min'), attr_int(op, 'max'), attr_bool(op, 'strict'))
+      when nm == 'use.arg.present' then call out.add(box_bool(lloexec..llo_exec_use_arg_present(attr_int(op, 'index'))))
+      when nm == 'use.arg.fetch' then do
+        r1 = lloexec..llo_exec_use_arg_fetch(attr_int(op, 'index'), attr_bool(op, 'strict'), attr_bool(op, 'req'), attr_bool(op, 'byref'), attr_txt(op, 'varname'))
+        call out.add(box_ref(r1))
+      end
+      when nm == 'use.arg.bind' then call lloexec..llo_exec_use_arg_bind(unbox_ref(req.at(1)), attr_txt(op, 'varname'), attr_bool(op, 'byref'))
+
+      when nm == 'say' then call lloexec..llo_exec_say(unbox_ref(req.at(1)))
+      when nm == 'push.queue' then call lloexec..llo_exec_push_queue(unbox_ref(req.at(1)), attr_bool(op, 'lifo'))
+      when nm == 'parse.source' then call out.add(box_ref(lloexec..llo_exec_parse_source(unbox_ref(req.at(1)), attr_txt(op, 'kind'), attr_int(op, 'index'))))
+      when nm == 'parse.exec' then call lloexec..llo_exec_parse_exec(unbox_ref(req.at(1)), attr_int(op, 'casemode'), attr_txt(op, 'template'))
+      when nm == 'numeric.set' then call lloexec..llo_exec_numeric_set(unbox_ref(req.at(1)), attr_txt(op, 'what'))
+      when nm == 'trace.set' then call lloexec..llo_exec_trace_set(unbox_ref(req.at(1)))
+      when nm == 'address.set' then call lloexec..llo_exec_address_set(unbox_ref(req.at(1)), attr_bool(op, 'swap'))
+      when nm == 'command.exec' then call lloexec..llo_exec_command(unbox_ref(req.at(1)), unbox_ref(req.at(2)))
+      when nm == 'trap.set' then call lloexec..llo_exec_trap_set(attr_txt(op, 'cond'), attr_int(op, 'mode'), attr_txt(op, 'handler'))
+      when nm == 'signal.jump' then call lloexec..llo_exec_signal_jump(unbox_ref(req.at(1)))
+      when nm == 'return.stmt' then call lloexec..llo_exec_return_stmt(unbox_ref(req.at(1)), attr_bool(op, 'hasval'))
+      when nm == 'reply.stmt' then call lloexec..llo_exec_reply_stmt(unbox_ref(req.at(1)), attr_bool(op, 'hasval'))
+      when nm == 'exit.stmt' then call lloexec..llo_exec_exit_stmt(unbox_ref(req.at(1)), attr_bool(op, 'hasval'))
+      when nm == 'raise.stmt' then do
+        call lloexec..llo_exec_raise_stmt(attr_txt(op, 'cond'), unbox_ref(req.at(1)), unbox_ref(req.at(2)), unbox_ref(req.at(3)), unbox_ref(req.at(4)), attr_bool(op, 'hasadd'), attr_bool(op, 'isarray'), attr_bool(op, 'hasret'), attr_bool(op, 'exitmode'))
+      end
+      when nm == 'forward.stmt' then call exec_ir_forward(op, req, out)
+      when nm == 'guard.stmt' then call lloexec..llo_exec_guard_stmt(attr_int(op, 'mode'), attr_int(op, 'phase'))
+      when nm == 'interpret.stmt' then call exec_ir_interpret(req)
+
+      when nm == 'loop.num' then call out.add(box_ref(lloexec..llo_exec_loop_num(unbox_ref(req.at(1)), attr_txt(op, 'role'))))
+      when nm == 'loop.for' then call out.add(box_int(lloexec..llo_exec_loop_for(unbox_ref(req.at(1)))))
+      when nm == 'loop.stepneg' then call out.add(box_bool(lloexec..llo_exec_loop_stepneg(unbox_ref(req.at(1)))))
+      when nm == 'loop.cmp' then call out.add(box_bool(lloexec..llo_exec_loop_cmp(unbox_ref(req.at(1)), unbox_ref(req.at(2)), attr_bool(op, 'neg'))))
+      when nm == 'over.make' then call out.add(box_ref(lloexec..llo_exec_over_make(unbox_ref(req.at(1)), attr_bool(op, 'issupplier'))))
+      when nm == 'over.avail' then call out.add(box_bool(lloexec..llo_exec_over_avail(unbox_ref(req.at(1)), unbox_int(req.at(2)), attr_bool(op, 'issupplier'))))
+      when nm == 'over.item' then call out.add(box_ref(lloexec..llo_exec_over_item(unbox_ref(req.at(1)), unbox_int(req.at(2)), attr_bool(op, 'issupplier'), attr_bool(op, 'wantindex'))))
+      when nm == 'over.next' then call lloexec..llo_exec_over_next(unbox_ref(req.at(1)))
+      when nm == 'int.add' then call out.add(box_int(unbox_int(req.at(1)) + unbox_int(req.at(2))))
+      when nm == 'int.lt' then call out.add(box_bool(unbox_int(req.at(1)) < unbox_int(req.at(2))))
+
+      when nm == 'pkg.options' then call lloexec..llo_exec_pkg_options(attr_int(op, 'digits'), attr_int(op, 'fuzz'), attr_int(op, 'form'), attr_txt(op, 'trace'))
+      when nm == 'pkg.requires' then call lloexec..llo_exec_pkg_requires(attr_txt(op, 'target'), attr_txt(op, 'ns'))
+      when nm == 'pkg.resource' then call lloexec..llo_exec_pkg_resource(attr_txt(op, 'name'), attr_txt(op, 'data'))
+      when nm == 'pkg.class.decl' then call lloexec..llo_exec_pkg_class_decl(attr_txt(op, 'name'), attr_bool(op, 'ispublic'), attr_bool(op, 'ismixin'), attr_bool(op, 'isabstract'))
+      when nm == 'pkg.class.wire' then call lloexec..llo_exec_pkg_class_wire(attr_txt(op, 'name'), attr_txt(op, 'supername'), attr_txt(op, 'superns'), attr_txt(op, 'inherits'))
+      when nm == 'pkg.method' then do
+        call lloexec..llo_exec_pkg_method(attr_txt(op, 'clsname'), attr_txt(op, 'mname'), attr_bool(op, 'iscls'), attr_int(op, 'vis'), attr_bool(op, 'guarded'), attr_bool(op, 'prot'), attr_bool(op, 'abstract'), attr_int(op, 'attrkind'), attr_txt(op, 'attrvar'), attr_int(op, 'unit'), attr_int(op, 'fn'), attr_bool(op, 'isaot'), attr_txt(op, 'src'), attr_bool(op, 'mayreply'))
+      end
+      when nm == 'pkg.routine' then do
+        call lloexec..llo_exec_pkg_routine(attr_txt(op, 'rname'), attr_bool(op, 'ispublic'), attr_txt(op, 'extspec'), attr_int(op, 'unit'), attr_int(op, 'fn'), attr_bool(op, 'isaot'), attr_txt(op, 'src'))
+      end
+      when nm == 'pkg.annotate' then do
+        call lloexec..llo_exec_pkg_annotate(attr_int(op, 'kind'), attr_txt(op, 'ownercls'), attr_txt(op, 'target'), attr_bool(op, 'iscls'), attr_txt(op, 'pairs'))
+      end
+      when nm == 'pkg.activate' then call lloexec..llo_exec_pkg_activate(attr_txt(op, 'clsname'))
+
+      otherwise do
+        return .llirexecute..outcome('failure', 'LL_LEVELO_OP', 'Unknown Level O IR operation ' || nm, ''x as .binary, req.origin())
+      end
+    end
+    return out
+
+/* ---- Registry & Prepared Plan Builder ---- */
+
+build_op_summary: procedure = .llireffects..summary
+  arg nin = .int, nout = .int
+  s = .llireffects..summary
+  i = .int
+  ignored = .int
+  s = .llireffects..summary(nin, nout)
+  do i = 1 to nin
+    call s.operand(i, 'value')
+  end
+  do i = 1 to nout
+    call s.result(i, 'normal')
+  end
+  call s.read('crexx.o.env')
+  call s.write('crexx.o.env')
+  call s.observe('crexx.o.io')
+  call s.allocate('crexx.o.heap')
+  call s.control('possible', 'none', 'none')
+  ignored = s.seal()
+  return s
+
+get_shared_registry: procedure = .llirexecute..registry expose _shared_reg _shared_reg_ready
+  contract = .llir..contract
+  reg = .llirexecute..registry
+  handler = .OoIrHandler
+  carrier_th = .OoCarrierTypeHandler
+  i = .int
+  ignored = .int
+
+  if _shared_reg_ready then return _shared_reg
+
+  contract = lloir..contract()
+
+  reg = .llirexecute..registry(contract)
+  handler = .OoIrHandler()
+  carrier_th = .OoCarrierTypeHandler()
+  call reg.handler('levelo', handler as .object)
+
+  call reg.type('crexx.o.int64', .llirexecute..encodedtype(.llir..intcodec() as .llir..typecodec) as .object)
+  call reg.type('crexx.o.text',  .llirexecute..encodedtype(.llscalar..textcodec() as .llir..typecodec) as .object)
+  call reg.type('crexx.o.ref',   carrier_th as .object)
+  call reg.type('crexx.o.args',  carrier_th as .object)
+
+  do i = 1 to lloir..opcount()
+    call reg.operation(lloir..opname(i), 'levelo', build_op_summary(lloir..opnin(i), lloir..opnout(i)), 4194304)
+  end
+
+  ignored = reg.seal()
+  _shared_reg = reg
+  _shared_reg_ready = 1
+  return _shared_reg
+
+/* ---- Module-Owned Dynamic Compilation Cache & Unit Store ---- */
+
+OoCachedUnitId: class
+  _unit_id = .int
+  *: factory
+    arg uid = .int
+    _unit_id = uid
+    return
+  unitId: method = .int
+    return _unit_id
+
+init_dyn_store: initialiser expose _units_graph _units_plan _units_plan_ready _units_pfirst _units_plast _units_may_reply _unit_cnt _ledger _cache _dyn_ready _shared_reg _shared_reg_ready
+  _units_graph = .llir..module[]
+  _units_plan = .llirexecute..plan[]
+  _units_plan_ready = .int[]
+  _units_pfirst = .int[]
+  _units_plast = .int[]
+  _units_may_reply = .int[]
+  _unit_cnt = 0
+  _ledger = .lldynamicbudget..ledger(536870912)
+  _cache = .lldynamicbudget..cache(reference _ledger, 268435456)
+  _shared_reg = .llirexecute..registry
+  _shared_reg_ready = 0
+  _dyn_ready = 1
+  return
+
+unit_may_reply: procedure = .int expose _units_may_reply
+  arg uid = .int
+  return _units_may_reply[uid]
+
+extract_error_code: procedure = .string
+  arg diag = .string
+  w2 = .string
+  if word(diag, 1) == 'Error' then do
+    w2 = word(diag, 2)
+    if datatype(w2, 'N') then return w2
+  end
+  return '49.1'
+
+compile_and_register_unit: procedure = .int expose _units_graph _units_plan _units_plan_ready _units_pfirst _units_plast _units_may_reply _unit_cnt _ledger _cache
+  arg src_bytes = .binary, fname = .string, mode = .string, expose out_err = .string
+  cache_key = .string
+  ticket = .int
+  boxed = .OoCachedUnitId
+  uid = .int
+  sub_n = .int
+  k = .int
+  resv = .lldynamicbudget..reservation
+  front = .llograph..request
+  g = .llir..module
+  reg = .llirexecute..registry
+  pl = .llirexecute..plan
+
+  out_err = ''
+  cache_key = 'LLO1:' || mode || ':' || fname
+  ticket = _cache.find(cache_key, src_bytes)
+  if ticket > 0 then do
+    boxed = _cache.pin(ticket) as .OoCachedUnitId
+    call _cache.unpin(ticket)
+    return boxed.unitId()
+  end
+
+  resv = .lldynamicbudget..reservation(reference _ledger, <blen>(src_bytes) * 4 + 4096, 'levelo.compile')
+  if resv.valid() = 0 then do
+    out_err = 'Error 5.1: Dynamic compilation budget exhausted'
+    return 0
+  end
+
+  uid = _unit_cnt + 1
+  front = .llograph..request(src_bytes, fname, mode, uid, 0, 0)
+  if front.status() <> 0 then do
+    call resv.close()
+    out_err = front.error()
+    return 0
+  end
+
+  g = front.graph()
+  sub_n = front.subGraphCount()
+  _units_graph[uid] = g
+  _units_plan_ready[uid] = 0
+  _units_pfirst[uid] = front.prologSubFirst()
+  _units_plast[uid] = front.prologSubLast()
+  _units_may_reply[uid] = front.mayReply()
+  do k = 1 to sub_n
+    _units_graph[uid + k] = front.subGraph(k)
+    _units_plan_ready[uid + k] = 0
+    _units_pfirst[uid + k] = 0
+    _units_plast[uid + k] = 0
+    _units_may_reply[uid + k] = 0
+  end
+  _unit_cnt = uid + sub_n
+
+  reg = get_shared_registry()
+  if reg.error() \== '' then do
+    call resv.close()
+    out_err = 'Error 49.1: ' || reg.error()
+    return 0
+  end
+
+  pl = .llirexecute..plan(reference _units_graph[uid], reg, 200000000, 536870912)
+  call resv.close()
+  if pl.valid() = 0 then do
+    out_err = 'Error 49.1: ' || pl.message()
+    return 0
+  end
+  _units_plan[uid] = pl
+  _units_plan_ready[uid] = 1
+
+  ticket = _cache.put(cache_key, src_bytes, .OoCachedUnitId(uid) as .object, pl.usedbytes())
+  return uid
+
+execute_unit_fn: procedure = .int expose _units_graph _units_plan _units_plan_ready _unit_cnt
+  arg uid = .int, fn_id = .int, expose out_err = .string
+  sess = .llirexecute..session
+  reg = .llirexecute..registry
+  pl = .llirexecute..plan
+  empty_v = .object[]
+  empty_p = .int[]
+  ans = .llirexecute..result
+  saved_dtop = .int
+
+  out_err = ''
+  if uid < 1 | uid > _unit_cnt then do
+    out_err = 'Invalid Level O dynamic unit ' || uid
+    return 0
+  end
+  if _units_plan_ready[uid] = 0 then do
+    reg = get_shared_registry()
+    pl = .llirexecute..plan(reference _units_graph[uid], reg, 200000000, 536870912)
+    if pl.valid() = 0 then do
+      out_err = pl.message()
+      return 0
+    end
+    _units_plan[uid] = pl
+    _units_plan_ready[uid] = 1
+  end
+  saved_dtop = _env.dynRootTop()
+  sess = .llirexecute..session(_units_plan[uid], 1000000000, 256, 8000000, 536870912)
+  ans = sess.start(fn_id, empty_v, empty_p)
+  call _env.restoreDynRootTop(saved_dtop)
+  if ans.status() \== 'done' then do
+    out_err = ans.code() || ': ' || ans.message()
+    return 0
+  end
+  return 1
+
+execute_package_init: procedure = .int expose _units_graph _units_plan _units_plan_ready _units_pfirst _units_plast _unit_cnt
+  arg uid = .int, expose out_err = .string
+  ok = .int
+  ps = .int
+  pfirst = .int
+  plast = .int
+  p_uid = .int
+  p_fn = .int
+  ok = execute_unit_fn(uid, 1, out_err)
+  if ok = 0 then return 0
+  pfirst = _units_pfirst[uid]
+  plast = _units_plast[uid]
+  if pfirst > 0 & plast >= pfirst then do
+    do ps = pfirst to plast
+      if _env.unwindKind() <> 0 then leave
+      p_uid = uid + ((ps - 1) <idiv> 8) + 1
+      p_fn = ((ps - 1) // 8) + 1
+      ok = execute_unit_fn(p_uid, p_fn, out_err)
+      if ok = 0 then return 0
+    end
+  end
+  return 1
+
+/* ---- Concrete OoDynamicHooks Implementation ---- */
+
+OoDynamicRuntimeHooks: class implements .lloenv..OoDynamicHooks
+  *: factory
+    return
+
+  evalInterpret: method = .int
+    arg code_str = .string
+    err = .string
+    uid = .int
+    caller_d = .int
+    caller_args = .lloref..OoRef[]
+    fd = .int
+    ok = .int
+    ignored = .lloref..OoRef
+
+    if _env.unwindKind() <> 0 then return 0
+
+    uid = compile_and_register_unit(code_str as .binary, '<INTERPRET>', 'interpret', err)
+    if uid = 0 then do
+      ignored = lloenv..llo_raise_syntax(extract_error_code(err), err)
+      return 0
+    end
+
+    caller_d = _env.topFrame()
+    caller_args = _env.frameArgsSnapshot(caller_d)
+    fd = _env.pushFrame(_env.framePackage(caller_d), _env.frameSelf(caller_d), _env.frameDefiningClass(caller_d), _env.frameSuper(caller_d), _env.frameMessageName(caller_d), _env.frameExecutableSlot(caller_d), caller_args, _env.frameDigits(caller_d), _env.frameFuzz(caller_d), _env.frameForm(caller_d), 1, _env.framePool(caller_d))
+    ok = execute_unit_fn(uid, 1, err)
+    /* Sync NUMERIC/TRACE/ADDRESS mutations back to caller frame if INTERPRET changed them */
+    if caller_d >= 1 then do
+      call _env.setFrameDigits(_env.frameDigits(fd), caller_d)
+      call _env.setFrameFuzz(_env.frameFuzz(fd), caller_d)
+      call _env.setFrameForm(_env.frameForm(fd), caller_d)
+      call _env.setFrameTrace(_env.frameTrace(fd), caller_d)
+    end
+    call _env.popFrame(0)
+    if ok = 0 & _env.unwindKind() = 0 then do
+      ignored = lloenv..llo_raise_syntax('49.1', err)
+      return 0
+    end
+    return 1
+
+  compileMethod: method = .int
+    arg pkg_slot = .int, mname = .string, src_str = .string
+    err = .string
+    uid = .int
+    mid = .int
+    uname = .string
+    ignored = .lloref..OoRef
+
+    uname = llounicode..llo_simple_upper(mname)
+
+    uid = compile_and_register_unit(src_str as .binary, '<Method:' || uname || '>', 'method', err)
+    if uid = 0 then do
+      ignored = lloenv..llo_raise_syntax(extract_error_code(err), err)
+      return 0
+    end
+    mid = _behav.addMethodDesc(uname, 0, pkg_slot, 1, 1, 0, 0, 0, 2, 1, uid, src_str)
+    if unit_may_reply(uid) then call _behav.setMethodMayReply(mid, 1)
+    return mid
+
+  compileRoutine: method = .int
+    arg pkg_slot = .int, rname = .string, src_str = .string
+    err = .string
+    uid = .int
+    uname = .string
+    robj = .lloref..OoRef
+    ignored = .lloref..OoRef
+
+    uname = llounicode..llo_simple_upper(rname)
+    uid = compile_and_register_unit(src_str as .binary, '<Routine:' || uname || '>', 'routine', err)
+    if uid = 0 then do
+      ignored = lloenv..llo_raise_syntax(extract_error_code(err), err)
+      return 0
+    end
+    robj = llotier1..llo_make_routine_obj(pkg_slot, uname, 2, 1, uid, src_str)
+    return robj.slot()
+
+  loadPackage: method = .int
+    arg name_or_path = .string, src_str = .string, has_src = .int
+    resolved = .string
+    key = .string
+    src_bytes = .binary
+    src_lines = .string[]
+    pkg_r = .lloref..OoRef
+    pslot = .int
+    aot_fn = .int
+    uid = .int
+    err = .string
+    no_a = .lloref..OoRef[]
+    saved_pkg = .int
+    fd = .int
+    aot_rc = .int
+    ok = .int
+    uw = .int
+    u_cond = .string; u_code = .string; u_msg = .string; u_desc = .string; u_add = .int; u_obj = .int
+    ignored = .lloref..OoRef
+
+    call llodispatch..llo_ensure_bootstrapped()
+
+    if has_src = 0 then do
+      /* Check pre-bundled AOT ::REQUIRES key first, then filesystem search paths */
+      key = upper(strip(name_or_path))
+      if _env.hasLoadedPackage(key) then return _env.getLoadedPackage(key)
+      aot_fn = _env.aotPackageFn(key)
+      if aot_fn > 0 then do
+        pkg_r = llotier1..llo_make_package_obj(name_or_path, src_lines, 1)
+        pslot = pkg_r.slot()
+        call _env.putLoadedPackage(key, pslot)
+        call _env.setPackageLoading(key, 1)
+        saved_pkg = _env.currentPackage()
+        call _env.setCurrentPackage(pslot)
+        fd = _env.pushFrame(pslot, .lloref..OoRef(), 0, 0, '__PKG_INIT__', pslot, no_a, 9, 0, 1, 0, 0)
+        aot_rc = lloaot..aot_invoke(aot_fn, fd)
+        if _env.unwindKind() = 4 | _env.unwindKind() = 3 then call _env.clearUnwind()
+        else if _env.unwindKind() = 2 then do
+          u_cond = _env.unwindCond(); u_code = _env.unwindCode(); u_msg = _env.unwindMsg(); u_desc = _env.unwindDesc(); u_add = _env.unwindAddSlot(); u_obj = _env.unwindObjSlot()
+        end
+        uw = _env.unwindKind()
+        call _env.popFrame(1)
+        call _env.setCurrentPackage(saved_pkg)
+        call _env.setPackageLoading(key, 0)
+        if uw = 2 then call _env.deliverPropagatedCondition(u_cond, u_code, u_msg, u_desc, u_add, u_obj)
+        return pslot
+      end
+
+      resolved = _env.resolveRequiresPath(name_or_path)
+      if resolved == '' then do
+        ignored = lloenv..llo_raise_syntax('43.901', 'Could not find file "' || name_or_path || '" for ::REQUIRES')
+        return 0
+      end
+      key = resolved
+      if _env.hasLoadedPackage(key) then return _env.getLoadedPackage(key)
+      if _env.isPackageLoading(key) then return _env.getLoadedPackage(key)
+      src_bytes = readbinary(resolved)
+    end
+    else do
+      resolved = name_or_path
+      key = ''
+      src_bytes = src_str as .binary
+    end
+
+    uid = compile_and_register_unit(src_bytes, resolved, 'package', err)
+    if uid = 0 then do
+      ignored = lloenv..llo_raise_syntax(extract_error_code(err), err)
+      return 0
+    end
+
+    src_lines = llobifs..llo_cp_makearray(src_bytes as .string, 0, '')
+    pkg_r = llotier1..llo_make_package_obj(resolved, src_lines, 1)
+    pslot = pkg_r.slot()
+    if key \== '' then do
+      call _env.putLoadedPackage(key, pslot)
+      call _env.setPackageLoading(key, 1)
+    end
+
+    saved_pkg = _env.currentPackage()
+    call _env.setCurrentPackage(pslot)
+    fd = _env.pushFrame(pslot, .lloref..OoRef(), 0, 0, '__PKG_INIT__', pslot, no_a, 9, 0, 1, 0, 0)
+    ok = execute_package_init(uid, err)
+    uw = _env.unwindKind()
+    if uw = 4 | uw = 3 then call _env.clearUnwind()
+    else if uw = 2 then do
+      u_cond = _env.unwindCond(); u_code = _env.unwindCode(); u_msg = _env.unwindMsg(); u_desc = _env.unwindDesc(); u_add = _env.unwindAddSlot(); u_obj = _env.unwindObjSlot()
+    end
+    call _env.popFrame(1)
+    call _env.setCurrentPackage(saved_pkg)
+    if key \== '' then call _env.setPackageLoading(key, 0)
+
+    if uw = 2 then do
+      call _env.deliverPropagatedCondition(u_cond, u_code, u_msg, u_desc, u_add, u_obj)
+      return 0
+    end
+    if ok = 0 then do
+      ignored = lloenv..llo_raise_syntax('49.1', err)
+      return 0
+    end
+    return pslot
+
+  invokeIr: method = .lloref..OoRef
+    arg unit_id = .int, fn_id = .int, frame_id = .int, expose has_ret = .int
+    err = .string
+    ok = .int
+    ignored = .lloref..OoRef
+
+    has_ret = 0
+    ok = execute_unit_fn(unit_id, fn_id, err)
+    if ok = 0 & _env.unwindKind() = 0 then do
+      ignored = lloenv..llo_raise_syntax('49.1', err)
+      return .lloref..OoRef()
+    end
+    if _env.unwindKind() = 4 then do
+      has_ret = _env.unwindHasReturn()
+      if has_ret then return _env.unwindReturnVal()
+    end
+    return .lloref..OoRef()
+
+/* ---- Public Bootstrap & Runner Entry Points ---- */
+
+llo_install_dynamic_hooks: procedure = .void
+  hooks = .OoDynamicRuntimeHooks
+  call llodispatch..llo_ensure_bootstrapped()
+  hooks = .OoDynamicRuntimeHooks()
+  call lloenv..llo_set_dynamic_hooks(hooks as .lloenv..OoDynamicHooks)
+  return
+
+parent_dir_of: procedure = .string
+  arg path = .string
+  i = .int
+  ch = .string
+  do i = length(path) to 1 by -1
+    ch = substr(path, i, 1)
+    if ch == '/' | ch == '\' then do
+      if i = 1 then return '/'
+      return left(path, i - 1)
+    end
+  end
+  return '.'
+
+add_default_stdlib_paths: procedure = .void
+  arg expose env = .lloenv..OoEnv, script_path = .string
+  cwd = .string
+  pdir = .string
+  pdir = parent_dir_of(script_path)
+  call env.addSearchPath(pdir)
+  cwd = rxfs..cwd()
+  call env.addSearchPath(cwd)
+  if rxfs..isdir(cwd || '/research/oorexx/stdlib') then call env.addSearchPath(cwd || '/research/oorexx/stdlib')
+  if rxfs..isdir(cwd || '/stdlib') then call env.addSearchPath(cwd || '/stdlib')
+  if rxfs..isdir(pdir || '/../stdlib') then call env.addSearchPath(pdir || '/../stdlib')
+  if rxfs..isdir(pdir || '/../../research/oorexx/stdlib') then call env.addSearchPath(pdir || '/../../research/oorexx/stdlib')
+  if rxfs..isdir(pdir || '/../../../../research/oorexx/stdlib') then call env.addSearchPath(pdir || '/../../../../research/oorexx/stdlib')
+  return
+
+/** Execute Level O source bytes directly over llirexecute.
+ * Returns 0 on normal completion (or integer EXIT code), non-zero on syntax/unhandled error. */
+llo_run_source: procedure = .int
+  arg src_bytes = .binary, prog_path = '<source>', cli_args = .string[], extra_dirs = .string[], capture_out = 0, expose out_text = .string, expose err_diag = .string
+  i = .int
+  arg_line = .string
+  top_args = .lloref..OoRef[]
+  uid = .int
+  src_lines = .string[]
+  pkg_r = .lloref..OoRef
+  pslot = .int
+  fd = .int
+  ok = .int
+  exit_rc = .int
+  did_exit = .int
+  ret_s = .string
+  wok = .int
+  ignored_gc = .int
+
+  out_text = ''
+  err_diag = ''
+
+  call lloenv..llo_reset_env()
+  call llo_install_dynamic_hooks()
+
+  call add_default_stdlib_paths(_env, prog_path)
+  do i = 1 to extra_dirs[0]
+    call _env.addSearchPath(extra_dirs[i])
+  end
+  if capture_out then call _env.setCaptureOutput(1)
+
+  arg_line = ''
+  if cli_args[0] > 0 then do
+    do i = 1 to cli_args[0]
+      if i > 1 then arg_line = arg_line || ' '
+      arg_line = arg_line || cli_args[i]
+    end
+    top_args[1] = .lloref..OoRef.ofString(arg_line)
+  end
+  call _env.configureProgram(prog_path, arg_line, cli_args[0] > 0)
+
+  uid = compile_and_register_unit(src_bytes, prog_path, 'package', err_diag)
+  if uid = 0 then return 1
+
+  src_lines = llobifs..llo_cp_makearray(src_bytes as .string, 0, '')
+  pkg_r = llotier1..llo_make_package_obj(prog_path, src_lines, 1)
+  pslot = pkg_r.slot()
+  call _env.setCurrentPackage(pslot)
+
+  fd = _env.pushFrame(pslot, .lloref..OoRef(), 0, 0, 'MAIN', pslot, top_args, 9, 0, 1, 0, 0)
+  ok = execute_package_init(uid, err_diag)
+
+  exit_rc = 0
+  did_exit = 0
+  if _env.unwindKind() = 2 then do
+    err_diag = _env.formatUnhandledDiagnostic()
+    exit_rc = 1
+    call _env.clearUnwind()
+  end
+  else if _env.unwindKind() = 3 then do
+    exit_rc = _env.exitCode()
+    did_exit = 1
+    call _env.clearUnwind()
+  end
+  else if _env.unwindKind() = 4 then do
+    if _env.unwindHasReturn() then do
+      ret_s = lloenv..llo_coerce_string(_env.unwindReturnVal())
+      exit_rc = lloref..llo_scalar_to_int(ret_s, 9, 0, 1, wok)
+      if wok = 0 then exit_rc = 0
+    end
+    call _env.clearUnwind()
+  end
+  else if ok = 0 then do
+    exit_rc = 1
+  end
+
+  call _env.popFrame(1)
+  call llodispatch..llo_wait_all_extra_fibers(exit_rc <> 0 | did_exit)
+  if _env.unwindKind() = 2 then do
+    if exit_rc = 0 then do
+      err_diag = _env.formatUnhandledDiagnostic()
+      exit_rc = 1
+    end
+    call _env.clearUnwind()
+  end
+  else if _env.unwindKind() = 3 then do
+    if exit_rc = 0 then exit_rc = _env.exitCode()
+    call _env.clearUnwind()
+  end
+  ignored_gc = llodispatch..llo_checkpoint_gc(1)
+  if capture_out then out_text = _env.capturedOutput()
+  return exit_rc
+
+llo_run_file: procedure = .int
+  arg script_path = .string, cli_args = .string[], extra_dirs = .string[], capture_out = 0, expose out_text = .string, expose err_diag = .string
+  src_bytes = .binary
+  out_text = ''
+  err_diag = ''
+  if rxfs..isfile(script_path) = 0 then do
+    err_diag = 'Error 3.1: Cannot open program file "' || script_path || '"'
+    return 1
+  end
+  src_bytes = readbinary(script_path)
+  return llo_run_source(src_bytes, script_path, cli_args, extra_dirs, capture_out, out_text, err_diag)
+
+/** Shared AOT runtime entry point called by rxc-o generated main(). */
+llo_aot_main_entry: procedure = .int
+  arg prog_path = .string, cli_args = .string[], req_keys = .string[], req_fns = .int[], main_fn_id = .int
+  i = .int
+  arg_line = .string
+  top_args = .lloref..OoRef[]
+  src_lines = .string[]
+  pkg_r = .lloref..OoRef
+  pslot = .int
+  fd = .int
+  aot_rc = .int
+  exit_rc = .int
+  did_exit = .int
+  ret_s = .string
+  wok = .int
+  ignored_gc = .int
+
+  call lloenv..llo_reset_env()
+  call llo_install_dynamic_hooks()
+
+  call add_default_stdlib_paths(_env, prog_path)
+  do i = 1 to req_keys[0]
+    call _env.registerAotPackageFn(req_keys[i], req_fns[i])
+  end
+
+  arg_line = ''
+  if cli_args[0] > 0 then do
+    do i = 1 to cli_args[0]
+      if i > 1 then arg_line = arg_line || ' '
+      arg_line = arg_line || cli_args[i]
+    end
+    top_args[1] = .lloref..OoRef.ofString(arg_line)
+  end
+  call _env.configureProgram(prog_path, arg_line, cli_args[0] > 0)
+
+  if rxfs..isfile(prog_path) then do
+    src_lines = llobifs..llo_cp_makearray((readbinary(prog_path)) as .string, 0, '')
+  end
+  pkg_r = llotier1..llo_make_package_obj(prog_path, src_lines, 1)
+  pslot = pkg_r.slot()
+  call _env.setCurrentPackage(pslot)
+
+  fd = _env.pushFrame(pslot, .lloref..OoRef(), 0, 0, 'MAIN', pslot, top_args, 9, 0, 1, 0, 0)
+  aot_rc = lloaot..aot_invoke(main_fn_id, fd)
+
+  exit_rc = 0
+  did_exit = 0
+  if _env.unwindKind() = 2 then do
+    say _env.formatUnhandledDiagnostic()
+    exit_rc = 1
+    call _env.clearUnwind()
+  end
+  else if _env.unwindKind() = 3 then do
+    exit_rc = _env.exitCode()
+    did_exit = 1
+    call _env.clearUnwind()
+  end
+  else if _env.unwindKind() = 4 then do
+    if _env.unwindHasReturn() then do
+      ret_s = lloenv..llo_coerce_string(_env.unwindReturnVal())
+      exit_rc = lloref..llo_scalar_to_int(ret_s, 9, 0, 1, wok)
+      if wok = 0 then exit_rc = 0
+    end
+    call _env.clearUnwind()
+  end
+  else if aot_rc < 0 then exit_rc = 1
+
+  call _env.popFrame(1)
+  call llodispatch..llo_wait_all_extra_fibers(exit_rc <> 0 | did_exit)
+  if _env.unwindKind() = 2 then do
+    if exit_rc = 0 then do
+      say _env.formatUnhandledDiagnostic()
+      exit_rc = 1
+    end
+    call _env.clearUnwind()
+  end
+  else if _env.unwindKind() = 3 then do
+    if exit_rc = 0 then exit_rc = _env.exitCode()
+    call _env.clearUnwind()
+  end
+  ignored_gc = llodispatch..llo_checkpoint_gc(1)
+  return exit_rc
+
+/** Packed AOT entry helper: req_spec is newline-separated `KEY=FN_ID` lines. */
+llo_aot_entry_packed: procedure = .int
+  arg prog_path = .string, cli_args = .string[], req_spec = .string, main_fn_id = .int
+  keys = .string[]
+  fns = .int[]
+  lines = .string[]
+  i = .int
+  ln = .string
+  eqp = .int
+  n = .int
+  if req_spec \== '' then do
+    lines = llobifs..llo_cp_makearray(req_spec, 1, '0a'x)
+    n = 0
+    do i = 1 to lines[0]
+      ln = lines[i]
+      eqp = pos('=', ln)
+      if eqp > 1 then do
+        n = n + 1
+        keys[n] = left(ln, eqp - 1)
+        fns[n] = (substr(ln, eqp + 1)) as .int
+      end
+    end
+  end
+  return llo_aot_main_entry(prog_path, cli_args, keys, fns, main_fn_id)

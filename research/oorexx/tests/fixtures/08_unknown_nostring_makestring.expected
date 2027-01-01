@@ -1,0 +1,5 @@
+unknown=hello|3|CALL:PING(10,20)
+makestring=slug=clean-room|10|clean-room
+opaque_fallback=val=Opaque#1|1
+nostring_opaque=NOSTRING
+nostring_nil=NOSTRING|The NIL object

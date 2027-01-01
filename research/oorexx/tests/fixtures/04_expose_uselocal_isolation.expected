@@ -1,0 +1,6 @@
+ovp_states=base-init|mix-init|child-init
+ovp_stems=B1|M1|C1
+uselocal=15|outer-ok
+stem_share=shared-val|0|0
+priv_peer=secret-77
+priv_reject=SYNTAX/97

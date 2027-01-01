@@ -1,0 +1,5 @@
+fwd_tail=target:ALPHA+BETA
+fwd_continue=wrapped:[target:X+Y]
+fwd_super=BaseWork(99)
+raise_syntax=SYNTAX|93.900|93|bad-input|2|arg1|arg2|1
+raise_user_call=USER QUOTA|soft-limit|fallback-ok

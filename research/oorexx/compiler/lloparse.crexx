@@ -1,0 +1,3150 @@
+/* cREXX License (MIT). Level O (ooRexx) UTF-8 Lexical Preparation, Raw Adjacency
+ * (_abut[]), Continuation (',' and '-'), ::RESOURCE Shielding, and Recursive-Descent
+ * / Pratt Parser over the generated Level L grammar (llogrammar).
+ * Zero rxfnsl-rxas imports. */
+options levelb
+namespace lloparse expose OoAst llo_parse_source
+import rxfnsb
+import llcore
+import llast
+import lllanguage
+import llmunch
+import lllr
+import lllimits
+import llcomments
+import llsource
+import llogrammar
+import lloref
+import llounicode
+import llobifs
+
+/* ---- Worker-Local Borrowed Level L Grammar Owner ---- */
+
+init_lang_owner: initialiser expose _lang_def _lang_state _lang_fail
+  _lang_def = .lllanguage..definition
+  _lang_fail = .runtime_signal
+  _lang_state = 0
+  return
+
+prepared_language: procedure = reference .lllanguage..definition expose _lang_def _lang_state _lang_fail
+  absent = reference .lllanguage..definition
+  candidate = .lllanguage..definition
+  scanner = .llmunch..scanner
+  parser = .lllr..parser
+  st = .int
+  detail = .string
+  if _lang_state = 2 then return reference _lang_def
+  if _lang_state = 3 then do
+    if initialized(_lang_fail) then call rxfnsb..signalrelay(_lang_fail)
+    return absent
+  end
+  if _lang_state = 1 then do
+    detail = 'LL_BORROW_OWNER: recursive Level O language preparation'
+    assembler signal 'ERROR', detail
+    return absent
+  end
+  _lang_state = 1
+  do
+    candidate = llogrammar..language()
+    if initialized(candidate) = 0 then do; _lang_state = 3; return absent; end
+    if candidate.backend() \== 'lr1' | candidate.hasparser() = 0 then do; _lang_state = 3; return absent; end
+    scanner = candidate.borrowedscanner('' as .binary, 'munch')
+    if scanner.run() <> 0 then do; _lang_state = 3; return absent; end
+    parser = candidate.borrowedparser(.llcore..stream.tokens('' as .binary))
+    st = parser.run()
+    if st <> 0 & st <> 1 then do; _lang_state = 3; return absent; end
+    _lang_def = candidate
+    _lang_state = 2
+  on signal as problem
+    _lang_fail = problem as .runtime_signal
+    _lang_state = 3
+    call rxfnsb..signalrelay(_lang_fail)
+    return absent
+  end
+  return reference _lang_def
+
+/* ---- AST Node Kind Constants (Scalar .int tags) ----
+ * Expressions (1..29):
+ *   1 = EXPR_STR      (s1 = decoded string value)
+ *   2 = EXPR_NIL
+ *   3 = EXPR_ABSENT   (omitted argument in call/array)
+ *   4 = EXPR_VAR      (s1 = raw symbol/stem/compound name)
+ *   5 = EXPR_ENV      (s1 = .env symbol, s2 = optional ns)
+ *   6 = EXPR_VARREF   (s1 = >var symbol)
+ *   7 = EXPR_UNARY    (s1 = op '+', '-', '\', child[1] = operand)
+ *   8 = EXPR_BINARY   (s1 = op '+', '||', '', ' ', etc., child[1]=lhs, child[2]=rhs)
+ *   9 = EXPR_SEND     (s1 = UPPER msg, i1 = cascade(0/1), i2 = super_mode(0=none,1=:super,2=:expr), children = recv, [super_expr], args...)
+ *  10 = EXPR_CALL     (s1 = target name, s2 = ns, i1 = quoted_bif_only(0/1), children = args...)
+ *  11 = EXPR_ARRAY    (parenthesized comma array literal (e1, e2, ...), children = items...)
+ *  12 = EXPR_AND_LIST (short-circuit comma AND list in IF/WHEN/WHILE/UNTIL, children = conds...)
+ *
+ * Statements (30..79):
+ *  30 = STMT_BLOCK       (children = statements...)
+ *  31 = STMT_LABEL       (s1 = UPPER label name)
+ *  32 = STMT_NOP
+ *  33 = STMT_ASSIGN_VAR  (s1 = var/compound name, s2 = '' or compound op '+', etc., child[1] = rhs)
+ *  34 = STMT_ASSIGN_MSG  (s1 = UPPER base prop name, s2 = '' or compound op, i1 = super_mode(0/1/2), children = recv, [super_expr], rhs)
+ *  35 = STMT_ASSIGN_BRK  (s2 = '' or compound op, children = recv, rhs, sub1, sub2, ...)
+ *  36 = STMT_MSG_INST    (child[1] = EXPR_SEND)
+ *  37 = STMT_CALL_INST   (s1 = target, s2 = ns, i1 = quoted(0/1), children = args...)
+ *  38 = STMT_COMMAND     (s1 = static env or '', children = cmd_expr, [env_expr])
+ *  39 = STMT_SAY         (children = [expr])
+ *  40 = STMT_RETURN      (children = [expr])
+ *  41 = STMT_EXIT        (children = [expr])
+ *  42 = STMT_IF          (child[1] = cond, child[2] = then_stmt, [child[3] = else_stmt])
+ *  43 = STMT_SELECT      (s1 = label or '', i1 = has_case(0/1), i2 = has_otherwise(0/1), children = [case_expr], when1_conds, when1_body, ..., [otherwise_block])
+ *  44 = STMT_WHEN_CONDS  (children = cond1, cond2, ...)
+ *  45 = STMT_DO          (s1 = label, s2 = ctrl_var, i1 = loop_kind(0..5), i2 = cond_mode(0..2), i3 = is_loop_kw,
+ *                         children = [counter_name_node, init/over/count, to, by, for, cond, body])
+ *  46 = STMT_LEAVE       (s1 = UPPER target name or '')
+ *  47 = STMT_ITERATE     (s1 = UPPER target name or '')
+ *  48 = STMT_EXPOSE      (s1 = space-separated names, '*var' for indirect (var))
+ *  49 = STMT_USE_LOCAL   (s1 = space-separated local variable names)
+ *  50 = STMT_PROCEDURE   (s1 = space-separated expose names, '*var' for indirect, i1 = has_expose)
+ *  51 = STMT_USE_ARG     (i1 = is_strict(0/1), i2 = max_args(-1 if unstrict), children = STMT_ARG_SLOT...)
+ *  52 = STMT_ARG_SLOT    (s1 = varname or '' if omitted, i1 = by_ref(0/1), i2 = has_default(0/1), children = [default_expr])
+ *  53 = STMT_DROP        (s1 = space-separated names, '*var' for indirect)
+ *  54 = STMT_PARSE       (s1 = kind, s2 = varname_if_VAR, i1 = casemode(0..2 + 4*caseless), children = [value_expr], tpl1, ...)
+ *  55 = STMT_PARSE_TPL   (s1 = encoded newline-separated template specification)
+ *  56 = STMT_PUSH_QUEUE  (i1 = is_lifo(1=PUSH,0=QUEUE), children = [expr])
+ *  57 = STMT_NUMERIC     (s1 = 'DIGITS'/'FUZZ'/'FORM'/'FORM_SCIENTIFIC'/'FORM_ENGINEERING', children = [expr])
+ *  58 = STMT_TRACE       (children = [expr])
+ *  59 = STMT_ADDRESS     (i1 = is_swap(0/1), children = [env_expr])
+ *  60 = STMT_TRAP        (s1 = UPPER condition, s2 = handler label, i1 = mode(0=OFF,1=SIGNAL_ON,2=CALL_ON))
+ *  61 = STMT_SIGNAL_JUMP (children = [target_expr])
+ *  62 = STMT_RAISE       (s1 = UPPER cond, i1 = flags, children = code_e, desc_e, add_e, ret_e)
+ *  63 = STMT_FORWARD     (i1 = flags, children = to_e, msg_e, super_e, arg1, ...)
+ *  64 = STMT_GUARD       (i1 = mode(1=ON,0=OFF), i2 = has_when(0/1), children = [when_expr])
+ *  65 = STMT_INTERPRET   (children = [expr])
+ *  66 = STMT_REPLY       (children = [expr])
+ */
+
+/** Flat arena-backed Level O Abstract Syntax Tree & Directive Table. */
+OoAst: class
+  _status = .int
+  _error = .string
+  _offset = .int
+  _line = .int
+  _filename = .string
+  _source = .binary
+  _src_index = .llsource..index
+
+  /* ::OPTIONS */
+  _opt_digits = .int
+  _opt_fuzz = .int
+  _opt_form = .int
+  _opt_trace = .string
+  _opt_prolog = .int
+
+  /* ::REQUIRES */
+  _req_targets = .string[]
+  _req_is_lib = .int[]
+  _req_ns = .string[]
+  _req_lines = .int[]
+
+  /* ::RESOURCE */
+  _res_names = .string[]
+  _res_data = .string[]
+  _res_lines = .int[]
+
+  /* ::CLASS */
+  _cls_names = .string[]
+  _cls_public = .int[]
+  _cls_mixin = .int[]
+  _cls_abstract = .int[]
+  _cls_super = .string[]
+  _cls_super_ns = .string[]
+  _cls_inherits = .string[]
+  _cls_lines = .int[]
+
+  /* ::ROUTINE */
+  _rtn_names = .string[]
+  _rtn_public = .int[]
+  _rtn_ext = .string[]
+  _rtn_body = .int[]
+  _rtn_src = .string[]
+  _rtn_lines = .int[]
+
+  /* ::METHOD / ::ATTRIBUTE / ::CONSTANT */
+  _mth_cls = .string[]
+  _mth_names = .string[]
+  _mth_is_cls = .int[]
+  _mth_vis = .int[]
+  _mth_guarded = .int[]
+  _mth_prot = .int[]
+  _mth_abstract = .int[]
+  _mth_attr_kind = .int[]
+  _mth_delegate = .string[]
+  _mth_const_expr = .int[]
+  _mth_body = .int[]
+  _mth_src = .string[]
+  _mth_lines = .int[]
+
+  /* ::ANNOTATE */
+  _ann_kind = .int[]
+  _ann_owner_cls = .string[]
+  _ann_target = .string[]
+  _ann_is_cls = .int[]
+  _ann_pairs = .string[]
+  _ann_lines = .int[]
+
+  /* Prolog root block node id */
+  _prolog_body = .int
+
+  /* Flat AST node arena */
+  _n_count = .int
+  _n_kind = .int[]
+  _n_i1 = .int[]
+  _n_i2 = .int[]
+  _n_i3 = .int[]
+  _n_s1 = .string[]
+  _n_s2 = .string[]
+  _n_line = .int[]
+  _n_off = .int[]
+  _n_cfirst = .int[]
+  _n_ccount = .int[]
+  _children = .int[]
+
+  *: factory
+    arg filename = '<source>', source = ''x as .binary
+    _status = 0
+    _error = ''
+    _offset = 0
+    _line = 1
+    _filename = filename
+    _source = source
+    _src_index = .llsource..index(source)
+    _opt_digits = 9
+    _opt_fuzz = 0
+    _opt_form = 1
+    _opt_trace = ''
+    _opt_prolog = 1
+    _prolog_body = 0
+    _n_count = 0
+    return
+
+  failAt: method = .void
+    arg off = .int, code = .string, msg = .string
+    at = .llsource..position
+    ln = .int
+    col = .int
+    safe_off = .int
+    if _status <> 0 then return
+    _status = 1
+    safe_off = off
+    if safe_off < 0 then safe_off = 0
+    if safe_off > <blen>(_source) then safe_off = <blen>(_source)
+    _offset = safe_off
+    at = _src_index.position(safe_off)
+    ln = at.line()
+    col = at.column()
+    _line = ln
+    _error = 'Error ' || code || ' at ' || _filename || ':' || ln || ':' || col || ': ' || msg
+    return
+
+  lineForOffset: method = .int
+    arg off = .int
+    at = .llsource..position
+    safe_off = .int
+    safe_off = off
+    if safe_off < 0 then safe_off = 0
+    if safe_off > <blen>(_source) then safe_off = <blen>(_source)
+    at = _src_index.position(safe_off)
+    return at.line()
+
+  status: method = .int; return _status
+  error: method = .string; return _error
+  offset: method = .int; return _offset
+  line: method = .int; return _line
+  filename: method = .string; return _filename
+  source: method = .binary; return _source
+
+  optDigits: method = .int; return _opt_digits
+  optFuzz: method = .int; return _opt_fuzz
+  optForm: method = .int; return _opt_form
+  optTrace: method = .string; return _opt_trace
+  optProlog: method = .int; return _opt_prolog
+
+  setOptions: method = .void
+    arg dg = .int, fz = .int, fm = .int, tr = .string, pr = .int
+    _opt_digits = dg; _opt_fuzz = fz; _opt_form = fm; _opt_trace = tr; _opt_prolog = pr
+    return
+
+  addRequires: method = .void
+    arg target = .string, is_lib = .int, ns = .string, ln = .int
+    n = .int
+    n = _req_targets[0] + 1
+    _req_targets[n] = target; _req_is_lib[n] = is_lib; _req_ns[n] = ns; _req_lines[n] = ln
+    return
+
+  reqCount: method = .int; return _req_targets[0]
+  reqTarget: method = .string; arg i = .int; return _req_targets[i]
+  reqIsLib: method = .int; arg i = .int; return _req_is_lib[i]
+  reqNs: method = .string; arg i = .int; return _req_ns[i]
+  reqLine: method = .int; arg i = .int; return _req_lines[i]
+
+  addResource: method = .void
+    arg nm = .string, data = .string, ln = .int
+    n = .int
+    n = _res_names[0] + 1
+    _res_names[n] = nm; _res_data[n] = data; _res_lines[n] = ln
+    return
+
+  resCount: method = .int; return _res_names[0]
+  resName: method = .string; arg i = .int; return _res_names[i]
+  resData: method = .string; arg i = .int; return _res_data[i]
+  resLine: method = .int; arg i = .int; return _res_lines[i]
+
+  addClass: method = .int
+    arg nm = .string, is_pub = .int, is_mix = .int, is_abs = .int, sup = .string, sup_ns = .string, inh = .string, ln = .int
+    n = .int
+    n = _cls_names[0] + 1
+    _cls_names[n] = nm; _cls_public[n] = is_pub; _cls_mixin[n] = is_mix; _cls_abstract[n] = is_abs
+    _cls_super[n] = sup; _cls_super_ns[n] = sup_ns; _cls_inherits[n] = inh; _cls_lines[n] = ln
+    return n
+
+  clsCount: method = .int; return _cls_names[0]
+  clsName: method = .string; arg i = .int; return _cls_names[i]
+  clsPublic: method = .int; arg i = .int; return _cls_public[i]
+  clsMixin: method = .int; arg i = .int; return _cls_mixin[i]
+  clsAbstract: method = .int; arg i = .int; return _cls_abstract[i]
+  clsSuper: method = .string; arg i = .int; return _cls_super[i]
+  clsSuperNs: method = .string; arg i = .int; return _cls_super_ns[i]
+  clsInherits: method = .string; arg i = .int; return _cls_inherits[i]
+  clsLine: method = .int; arg i = .int; return _cls_lines[i]
+
+  addRoutine: method = .int
+    arg nm = .string, is_pub = .int, ext = .string, body_id = .int, src = .string, ln = .int
+    n = .int
+    n = _rtn_names[0] + 1
+    _rtn_names[n] = nm; _rtn_public[n] = is_pub; _rtn_ext[n] = ext; _rtn_body[n] = body_id; _rtn_src[n] = src; _rtn_lines[n] = ln
+    return n
+
+  rtnCount: method = .int; return _rtn_names[0]
+  rtnName: method = .string; arg i = .int; return _rtn_names[i]
+  rtnPublic: method = .int; arg i = .int; return _rtn_public[i]
+  rtnExt: method = .string; arg i = .int; return _rtn_ext[i]
+  rtnBody: method = .int; arg i = .int; return _rtn_body[i]
+  rtnSrc: method = .string; arg i = .int; return _rtn_src[i]
+  rtnLine: method = .int; arg i = .int; return _rtn_lines[i]
+
+  addMethod: method = .int
+    arg cls = .string, nm = .string, is_cls = .int, vis = .int, grd = .int, prt = .int, abs = .int, ak = .int, del = .string, cexpr = .int, body = .int, src = .string, ln = .int
+    n = .int
+    n = _mth_names[0] + 1
+    _mth_cls[n] = cls; _mth_names[n] = nm; _mth_is_cls[n] = is_cls; _mth_vis[n] = vis
+    _mth_guarded[n] = grd; _mth_prot[n] = prt; _mth_abstract[n] = abs; _mth_attr_kind[n] = ak
+    _mth_delegate[n] = del; _mth_const_expr[n] = cexpr; _mth_body[n] = body; _mth_src[n] = src; _mth_lines[n] = ln
+    return n
+
+  mthCount: method = .int; return _mth_names[0]
+  mthCls: method = .string; arg i = .int; return _mth_cls[i]
+  mthName: method = .string; arg i = .int; return _mth_names[i]
+  mthIsCls: method = .int; arg i = .int; return _mth_is_cls[i]
+  mthVis: method = .int; arg i = .int; return _mth_vis[i]
+  mthGuarded: method = .int; arg i = .int; return _mth_guarded[i]
+  mthProt: method = .int; arg i = .int; return _mth_prot[i]
+  mthAbstract: method = .int; arg i = .int; return _mth_abstract[i]
+  mthAttrKind: method = .int; arg i = .int; return _mth_attr_kind[i]
+  mthDelegate: method = .string; arg i = .int; return _mth_delegate[i]
+  mthConstExpr: method = .int; arg i = .int; return _mth_const_expr[i]
+  mthBody: method = .int; arg i = .int; return _mth_body[i]
+  mthSrc: method = .string; arg i = .int; return _mth_src[i]
+  mthLine: method = .int; arg i = .int; return _mth_lines[i]
+
+  addAnnotate: method = .void
+    arg kind = .int, ocls = .string, tgt = .string, is_cls = .int, pairs = .string, ln = .int
+    n = .int
+    n = _ann_kind[0] + 1
+    _ann_kind[n] = kind; _ann_owner_cls[n] = ocls; _ann_target[n] = tgt
+    _ann_is_cls[n] = is_cls; _ann_pairs[n] = pairs; _ann_lines[n] = ln
+    return
+
+  annCount: method = .int; return _ann_kind[0]
+  annKind: method = .int; arg i = .int; return _ann_kind[i]
+  annOwnerCls: method = .string; arg i = .int; return _ann_owner_cls[i]
+  annTarget: method = .string; arg i = .int; return _ann_target[i]
+  annIsCls: method = .int; arg i = .int; return _ann_is_cls[i]
+  annPairs: method = .string; arg i = .int; return _ann_pairs[i]
+  annLine: method = .int; arg i = .int; return _ann_lines[i]
+
+  setPrologBody: method = .void
+    arg nid = .int
+    _prolog_body = nid
+    return
+
+  prologBody: method = .int
+    return _prolog_body
+
+  addNode: method = .int
+    arg kind = .int, off = .int, s1 = '', s2 = '', i1 = 0, i2 = 0, i3 = 0
+    id = .int
+    id = _n_count + 1
+    _n_count = id
+    _n_kind[id] = kind
+    _n_off[id] = off
+    _n_line[id] = lineForOffset(off)
+    _n_s1[id] = s1
+    _n_s2[id] = s2
+    _n_i1[id] = i1
+    _n_i2[id] = i2
+    _n_i3[id] = i3
+    _n_cfirst[id] = 0
+    _n_ccount[id] = 0
+    return id
+
+  setChildren: method = .void
+    arg nid = .int, kids = .int[]
+    base = .int
+    i = .int
+    if kids[0] = 0 then do
+      _n_cfirst[nid] = 0
+      _n_ccount[nid] = 0
+      return
+    end
+    base = _children[0] + 1
+    _n_cfirst[nid] = base
+    _n_ccount[nid] = kids[0]
+    do i = 1 to kids[0]
+      _children[base + i - 1] = kids[i]
+    end
+    return
+
+  setChildren1: method = .void
+    arg nid = .int, c1 = .int
+    kids = .int[]
+    kids[1] = c1
+    call setChildren(nid, kids)
+    return
+
+  setChildren2: method = .void
+    arg nid = .int, c1 = .int, c2 = .int
+    kids = .int[]
+    kids[1] = c1; kids[2] = c2
+    call setChildren(nid, kids)
+    return
+
+  nodeCount: method = .int; return _n_count
+  nodeKind: method = .int; arg id = .int; return _n_kind[id]
+  nodeI1: method = .int; arg id = .int; return _n_i1[id]
+  nodeI2: method = .int; arg id = .int; return _n_i2[id]
+  nodeI3: method = .int; arg id = .int; return _n_i3[id]
+  nodeS1: method = .string; arg id = .int; return _n_s1[id]
+  nodeS2: method = .string; arg id = .int; return _n_s2[id]
+  nodeLine: method = .int; arg id = .int; return _n_line[id]
+  nodeOffset: method = .int; arg id = .int; return _n_off[id]
+  nodeChildCount: method = .int; arg id = .int; return _n_ccount[id]
+  nodeChild: method = .int
+    arg id = .int, idx = .int
+    return _children[_n_cfirst[id] + idx - 1]
+
+  findStmtKindOffset: method = .int
+    arg nid = .int, target_kind = .int
+    cc = .int
+    i = .int
+    sub_off = .int
+    if nid < 1 | nid > _n_count then return -1
+    if _n_kind[nid] = target_kind then return _n_off[nid]
+    cc = _n_ccount[nid]
+    do i = 1 to cc
+      sub_off = findStmtKindOffset(_children[_n_cfirst[nid] + i - 1], target_kind)
+      if sub_off >= 0 then return sub_off
+    end
+    return -1
+
+  subtreeMayReply: method = .int
+    arg nid = .int
+    k = .int
+    cc = .int
+    i = .int
+    if nid < 1 | nid > _n_count then return 0
+    k = _n_kind[nid]
+    if k = 66 | k = 65 then return 1
+    cc = _n_ccount[nid]
+    do i = 1 to cc
+      if subtreeMayReply(_children[_n_cfirst[nid] + i - 1]) then return 1
+    end
+    return 0
+
+/* ---- Pre-Lex Shielding (#! Shebang + ::RESOURCE..::END Bodies) ---- */
+
+unquote_literal: procedure = .string
+  arg raw = .string
+  q = .string
+  inner = .string
+  out = .string
+  i = .int
+  n = .int
+  ch = .string
+  if length(raw) < 2 then return raw
+  q = left(raw, 1)
+  if q \== "'" & q \== '"' then return raw
+  inner = substr(raw, 2, length(raw) - 2)
+  out = ''
+  i = 1
+  n = length(inner)
+  do while i <= n
+    ch = substr(inner, i, 1)
+    if ch == q & i < n & substr(inner, i + 1, 1) == q then do
+      out = out || q
+      i = i + 2
+    end
+    else do
+      out = out || ch
+      i = i + 1
+    end
+  end
+  return out
+
+shield_shebang_and_resources: procedure = .binary
+  arg src = .binary, expose ast = .OoAst, expose res_by_off = .lloref..OoHashTable, expose res_bodies = .string[]
+  out = .binary
+  n = .int
+  pos = .int
+  b = .int
+  b2 = .int
+  in_block = .int
+  line_start = .int
+  line_end = .int
+  next_pos = .int
+  line_str = .string
+  trimmed = .string
+  up_trim = .string
+  w3 = .string
+  w4 = .string
+  delim = .string
+  rname = .string
+  body_acc = .string
+  body_first = .int
+  found_end = .int
+  rline_s = .int
+  rline_e = .int
+  rline_txt = .string
+  k = .int
+  idx = .int
+
+  out = src
+  n = <blen>(out)
+  if n = 0 then return out
+
+  /* 1. Leading UTF-8 BOM (EF BB BF) and leading #! shebang line */
+  pos = 0
+  if n >= 3 then do
+    if <at..u8>(0) out = 239 & <at..u8>(1) out = 187 & <at..u8>(2) out = 191 then do
+      <at..u8>(0) out = 32; <at..u8>(1) out = 32; <at..u8>(2) out = 32
+      pos = 3
+    end
+  end
+  if pos + 1 < n & <at..u8>(pos) out = 35 & <at..u8>(pos + 1) out = 33 then do
+    do while pos < n
+      b = <at..u8>(pos) out
+      if b = 10 | b = 13 then leave
+      <at..u8>(pos) out = 32
+      pos = pos + 1
+    end
+  end
+
+  /* 2. Scan lines outside nested /* ... */ comments for ::RESOURCE headers */
+  in_block = 0
+  pos = 0
+  do while pos < n
+    line_start = pos
+    do while pos < n
+      b = <at..u8>(pos) out
+      if b = 10 | b = 13 then leave
+      pos = pos + 1
+    end
+    line_end = pos
+    next_pos = pos
+    if next_pos < n & <at..u8>(next_pos) out = 13 then next_pos = next_pos + 1
+    if next_pos < n & <at..u8>(next_pos) out = 10 then next_pos = next_pos + 1
+
+    if in_block = 0 then do
+      line_str = (binsubstr(out, line_start + 1, line_end - line_start)) as .string
+      trimmed = strip(line_str, 'L')
+      up_trim = upper(trimmed)
+      if left(up_trim, 2) == '::' then do
+        if upper(word(substr(trimmed, 3), 1)) == 'RESOURCE' then do
+          rname = word(substr(trimmed, 3), 2)
+          if left(rname, 1) == "'" | left(rname, 1) == '"' then rname = unquote_literal(rname)
+          delim = '::END'
+          w3 = upper(word(substr(trimmed, 3), 3))
+          if w3 == 'END' then do
+            w4 = word(substr(trimmed, 3), 4)
+            if left(w4, 1) == "'" | left(w4, 1) == '"' then delim = upper(unquote_literal(w4))
+            else if w4 \== '' then delim = upper(w4)
+          end
+          body_acc = ''
+          body_first = 1
+          found_end = 0
+          pos = next_pos
+          do while pos < n
+            rline_s = pos
+            do while pos < n
+              b = <at..u8>(pos) out
+              if b = 10 | b = 13 then leave
+              pos = pos + 1
+            end
+            rline_e = pos
+            next_pos = pos
+            if next_pos < n & <at..u8>(next_pos) out = 13 then next_pos = next_pos + 1
+            if next_pos < n & <at..u8>(next_pos) out = 10 then next_pos = next_pos + 1
+
+            rline_txt = (binsubstr(out, rline_s + 1, rline_e - rline_s)) as .string
+            do k = rline_s to rline_e - 1
+              <at..u8>(k) out = 32
+            end
+            if upper(strip(rline_txt)) == delim | upper(word(rline_txt, 1)) == delim then do
+              found_end = 1
+              leave
+            end
+            if body_first then do
+              body_acc = rline_txt
+              body_first = 0
+            end
+            else body_acc = body_acc || '0a'x || rline_txt
+            pos = next_pos
+          end
+          if found_end = 0 then do
+            call ast.failAt(line_start, '99.930', 'Missing ' || delim || ' delimiter for ::RESOURCE ' || rname)
+            return out
+          end
+          idx = res_bodies[0] + 1
+          res_bodies[idx] = body_acc
+          call res_by_off.put((ast.lineForOffset(line_start)) as .string, idx)
+          pos = next_pos
+          iterate
+        end
+      end
+    end
+
+    k = line_start
+    do while k < line_end
+      b = <at..u8>(k) out
+      b2 = 0
+      if k + 1 < line_end then b2 = <at..u8>(k + 1) out
+      if in_block > 0 then do
+        if b = 47 & b2 = 42 then do; in_block = in_block + 1; k = k + 2; iterate; end
+        if b = 42 & b2 = 47 then do; in_block = in_block - 1; k = k + 2; iterate; end
+        k = k + 1
+      end
+      else do
+        if b = 39 | b = 34 then do
+          k = k + 1
+          do while k < line_end
+            if <at..u8>(k) out = b then do
+              if k + 1 < line_end & <at..u8>(k + 1) out = b then k = k + 2
+              else do; k = k + 1; leave; end
+            end
+            else k = k + 1
+          end
+          iterate
+        end
+        if b = 45 & b2 = 45 then leave
+        if b = 47 & b2 = 42 then do; in_block = 1; k = k + 2; iterate; end
+        k = k + 1
+      end
+    end
+    pos = next_pos
+  end
+  return out
+
+/* ---- Token Stream & Recursive-Descent / Pratt Parser State ---- */
+
+OoParser: class
+  _src = .binary
+  _tok_kind = .int[]
+  _tok_first = .int[]
+  _tok_last = .int[]
+  _tok_abut = .int[]
+  _tok_is_nl = .int[]
+  _tok_text = .string[]
+  _tok_upper = .string[]
+  _ntoks = .int
+  _pos = .int
+  _res_by_line = .lloref..OoHashTable
+  _res_bodies = .string[]
+  _cur_cls = .string
+  _last_ann_kind = .int
+  _last_ann_cls = .string
+  _last_ann_tgt = .string
+  _last_ann_is_cls = .int
+
+  *: factory
+    arg src = .binary, kinds = .int[], firsts = .int[], lasts = .int[], abuts = .int[], nls = .int[], texts = .string[], uppers = .string[], res_map = .lloref..OoHashTable, res_b = .string[]
+    _src = src
+    _tok_kind = kinds
+    _tok_first = firsts
+    _tok_last = lasts
+    _tok_abut = abuts
+    _tok_is_nl = nls
+    _tok_text = texts
+    _tok_upper = uppers
+    _ntoks = kinds[0]
+    _pos = 1
+    _res_by_line = res_map
+    _res_bodies = res_b
+    _cur_cls = ''
+    _last_ann_kind = 1
+    _last_ann_cls = ''
+    _last_ann_tgt = ''
+    _last_ann_is_cls = 0
+    return
+
+  eof: method = .int
+    return _pos > _ntoks
+
+  peekKind: method = .int
+    arg delta = 0
+    idx = .int
+    idx = _pos + delta
+    if idx < 1 | idx > _ntoks then return 0
+    return _tok_kind[idx]
+
+  peekText: method = .string
+    arg delta = 0
+    idx = .int
+    idx = _pos + delta
+    if idx < 1 | idx > _ntoks then return ''
+    return _tok_text[idx]
+
+  peekUpper: method = .string
+    arg delta = 0
+    idx = .int
+    idx = _pos + delta
+    if idx < 1 | idx > _ntoks then return ''
+    return _tok_upper[idx]
+
+  peekAbut: method = .int
+    arg delta = 0
+    idx = .int
+    idx = _pos + delta
+    if idx < 1 | idx > _ntoks then return 0
+    return _tok_abut[idx]
+
+  peekIsNl: method = .int
+    arg delta = 0
+    idx = .int
+    idx = _pos + delta
+    if idx < 1 | idx > _ntoks then return 0
+    return _tok_is_nl[idx]
+
+  peekOffset: method = .int
+    arg delta = 0
+    idx = .int
+    idx = _pos + delta
+    if idx < 1 then return 0
+    if idx > _ntoks then return <blen>(_src)
+    return _tok_first[idx]
+
+  advance: method = .void
+    if _pos <= _ntoks then _pos = _pos + 1
+    return
+
+  skipSeparators: method = .void
+    do while _pos <= _ntoks & _tok_kind[_pos] = 4
+      _pos = _pos + 1
+    end
+    return
+
+  skipPhysicalNewlines: method = .void
+    do while _pos <= _ntoks & _tok_kind[_pos] = 4 & _tok_is_nl[_pos] = 1
+      _pos = _pos + 1
+    end
+    return
+
+  consumeClauseEnd: method = .void
+    arg expose ast = .OoAst
+    if _pos > _ntoks then return
+    if _tok_kind[_pos] = 4 then _pos = _pos + 1
+    return
+
+  atClauseEnd: method = .int
+    if _pos > _ntoks then return 1
+    return _tok_kind[_pos] = 4
+
+  decodeStringToken: method = .string
+    arg idx = .int, expose ast = .OoAst
+    raw = .string
+    last_ch = .string
+    inner = .string
+    hex_s = .string
+    dec_s = .string
+    err = .string
+    raw = _tok_text[idx]
+    last_ch = upper(right(raw, 1))
+    if last_ch == 'X' then do
+      inner = unquote_literal(left(raw, length(raw) - 1))
+      err = ''
+      dec_s = llounicode..llo_x2c(inner, 1, err)
+      if err \== '' then do
+        call ast.failAt(_tok_first[idx], '15.1', 'Invalid hexadecimal string literal ' || raw)
+        return ''
+      end
+      return dec_s
+    end
+    if last_ch == 'B' then do
+      inner = unquote_literal(left(raw, length(raw) - 1))
+      err = ''
+      hex_s = llounicode..llo_b2x(inner, 1, err)
+      if err \== '' then do
+        call ast.failAt(_tok_first[idx], '15.2', 'Invalid binary string literal ' || raw)
+        return ''
+      end
+      dec_s = llounicode..llo_x2c(hex_s, 1, err)
+      if err \== '' then do
+        call ast.failAt(_tok_first[idx], '15.2', 'Invalid binary string literal ' || raw)
+        return ''
+      end
+      return dec_s
+    end
+    return unquote_literal(raw)
+
+  canonicalOp: method = .string
+    arg raw_op = .string
+    s = .string
+    i = .int
+    ch = .string
+    s = ''
+    do i = 1 to length(raw_op)
+      ch = substr(raw_op, i, 1)
+      if ch \== ' ' & ch \== '09'x then s = s || ch
+    end
+    if left(s, 2) == '¬' then s = '\' || substr(s, 3)
+    if s == '<>' | s == '><' | s == '¬=' then return '\='
+    if s == '¬==' then return '\=='
+    if s == '\>' | s == '¬>' then return '<='
+    if s == '\<' | s == '¬<' then return '>='
+    if s == '\>>' | s == '¬>>' then return '<<='
+    if s == '\<<' | s == '¬<<' then return '>>='
+    if s == '¬' then return '\'
+    return s
+
+  parseNameOrString: method = .string
+    arg expose ast = .OoAst, what = .string
+    k = .int
+    res = .string
+    k = peekKind(0)
+    if k = 1 | k = 2 | k = 5 | k = 6 | k = 18 | k = 19 then do
+      res = peekText(0)
+      call advance()
+      return res
+    end
+    if k = 3 then do
+      res = decodeStringToken(_pos, ast)
+      call advance()
+      return res
+    end
+    if k = 12 & peekKind(1) = 13 then do
+      call advance(); call advance()
+      if peekKind(0) = 16 & peekAbut(0) = 1 then do
+        call advance()
+        return '[]='
+      end
+      return '[]'
+    end
+    call ast.failAt(peekOffset(0), '19.1', 'Expected ' || what)
+    return ''
+
+  parseQualifiedClassName: method = .string
+    arg expose ast = .OoAst, expose out_ns = .string, what = .string
+    nm = .string
+    out_ns = ''
+    if (peekKind(0) = 1 | peekKind(0) = 5) & peekKind(1) = 15 then do
+      out_ns = peekText(0)
+      if left(out_ns, 1) == '.' then out_ns = substr(out_ns, 2)
+      call advance(); call advance()
+    end
+    nm = parseNameOrString(ast, what)
+    return nm
+
+  /* ---- Top-Level Package Parse (Prolog + All 9 Directives) ---- */
+  parseProgram: method = .void
+    arg expose ast = .OoAst
+    prolog_nid = .int
+    prolog_nid = parseBodyBlock(ast, 1)
+    call ast.setPrologBody(prolog_nid)
+    do while eof() = 0 & ast.status() = 0
+      call skipSeparators()
+      if eof() then leave
+      if peekKind(0) <> 7 then do
+        call ast.failAt(peekOffset(0), '99.900', 'Expected directive starting with "::"')
+        return
+      end
+      call parseDirective(ast)
+    end
+    return
+
+  parseDirective: method = .void
+    arg expose ast = .OoAst
+    dir_off = .int
+    dir_ln = .int
+    dkw = .string
+    dir_off = peekOffset(0)
+    dir_ln = ast.lineForOffset(dir_off)
+    call advance()
+    if peekKind(0) <> 1 then do
+      call ast.failAt(peekOffset(0), '99.900', 'Expected directive keyword after "::"')
+      return
+    end
+    dkw = peekUpper(0)
+    call advance()
+    select
+      when dkw == 'OPTIONS' then call parseDirOptions(ast, dir_off)
+      when dkw == 'REQUIRES' then call parseDirRequires(ast, dir_off, dir_ln)
+      when dkw == 'RESOURCE' then call parseDirResource(ast, dir_off, dir_ln)
+      when dkw == 'CLASS' then call parseDirClass(ast, dir_off, dir_ln)
+      when dkw == 'METHOD' then call parseDirMethod(ast, dir_off, dir_ln)
+      when dkw == 'ATTRIBUTE' then call parseDirAttribute(ast, dir_off, dir_ln)
+      when dkw == 'CONSTANT' then call parseDirConstant(ast, dir_off, dir_ln)
+      when dkw == 'ROUTINE' then call parseDirRoutine(ast, dir_off, dir_ln)
+      when dkw == 'ANNOTATE' then call parseDirAnnotate(ast, dir_off, dir_ln)
+      otherwise call ast.failAt(dir_off, '99.900', 'Unknown directive "::' || dkw || '"')
+    end
+    return
+
+  parseDirOptions: method = .void
+    arg expose ast = .OoAst, dir_off = .int
+    dg = .int; fz = .int; fm = .int; tr = .string; pr = .int
+    kw = .string; val = .string
+    dg = ast.optDigits(); fz = ast.optFuzz(); fm = ast.optForm()
+    tr = ast.optTrace(); pr = ast.optProlog()
+    do while atClauseEnd() = 0 & ast.status() = 0
+      kw = peekUpper(0)
+      call advance()
+      if kw == 'DIGITS' then do
+        val = parseNameOrString(ast, 'DIGITS count')
+        if datatype(val, 'W') = 0 | (val as .int) < 1 then do
+          call ast.failAt(dir_off, '26.5', 'Invalid ::OPTIONS DIGITS value'); return
+        end
+        dg = val as .int
+      end
+      else if kw == 'FUZZ' then do
+        val = parseNameOrString(ast, 'FUZZ count')
+        if datatype(val, 'W') = 0 | (val as .int) < 0 then do
+          call ast.failAt(dir_off, '26.6', 'Invalid ::OPTIONS FUZZ value'); return
+        end
+        fz = val as .int
+      end
+      else if kw == 'FORM' then do
+        val = upper(parseNameOrString(ast, 'FORM option'))
+        if val == 'SCIENTIFIC' then fm = 1
+        else if val == 'ENGINEERING' then fm = 2
+        else do; call ast.failAt(dir_off, '33.2', 'Invalid ::OPTIONS FORM ' || val); return; end
+      end
+      else if kw == 'TRACE' then do
+        tr = upper(parseNameOrString(ast, 'TRACE option'))
+      end
+      else if kw == 'PROLOG' then pr = 1
+      else if kw == 'NOPROLOG' then pr = 0
+      else if kw == 'NOVALUE' | kw == 'ALL' | kw == 'ERROR' | kw == 'FAILURE' | kw == 'LOSTDIGITS' | kw == 'NOSTRING' | kw == 'NOTREADY' then do
+        val = upper(parseNameOrString(ast, kw || ' option'))
+      end
+      else do
+        call ast.failAt(dir_off, '99.900', 'Unknown ::OPTIONS subkeyword "' || kw || '"')
+        return
+      end
+    end
+    if fz >= dg then do
+      call ast.failAt(dir_off, '33.1', '::OPTIONS DIGITS must exceed FUZZ'); return
+    end
+    call ast.setOptions(dg, fz, fm, tr, pr)
+    call consumeClauseEnd(ast)
+    return
+
+  parseDirRequires: method = .void
+    arg expose ast = .OoAst, dir_off = .int, dir_ln = .int
+    target = .string; is_lib = .int; ns = .string; kw = .string
+    target = parseNameOrString(ast, '::REQUIRES program or library name')
+    is_lib = 0; ns = ''
+    do while atClauseEnd() = 0 & ast.status() = 0
+      kw = peekUpper(0)
+      call advance()
+      if kw == 'LIBRARY' then is_lib = 1
+      else if kw == 'NAMESPACE' then ns = parseNameOrString(ast, 'NAMESPACE identifier')
+      else do
+        call ast.failAt(dir_off, '99.900', 'Unknown ::REQUIRES option "' || kw || '"')
+        return
+      end
+    end
+    call consumeClauseEnd(ast)
+    call ast.addRequires(target, is_lib, ns, dir_ln)
+    return
+
+  parseDirResource: method = .void
+    arg expose ast = .OoAst, dir_off = .int, dir_ln = .int
+    rname = .string; kw = .string; ignored = .string; ridx = .int; rdata = .string
+    rname = parseNameOrString(ast, '::RESOURCE name')
+    do while atClauseEnd() = 0 & ast.status() = 0
+      kw = peekUpper(0)
+      call advance()
+      if kw == 'END' then ignored = parseNameOrString(ast, 'END delimiter')
+      else do
+        call ast.failAt(dir_off, '99.900', 'Unknown ::RESOURCE option "' || kw || '"')
+        return
+      end
+    end
+    call consumeClauseEnd(ast)
+    ridx = _res_by_line.get(dir_ln as .string)
+    if ridx > 0 then rdata = _res_bodies[ridx]
+    else rdata = ''
+    call ast.addResource(rname, rdata, dir_ln)
+    return
+
+  parseDirClass: method = .void
+    arg expose ast = .OoAst, dir_off = .int, dir_ln = .int
+    cname = .string; is_pub = .int; is_mix = .int; is_abs = .int
+    sup = .string; sup_ns = .string; meta = .string; meta_ns = .string
+    inh = .string; inm = .string; ins = .string; kw = .string; ignored_i = .int
+    cname = parseNameOrString(ast, 'class name')
+    is_pub = 0; is_mix = 0; is_abs = 0; sup = ''; sup_ns = ''; inh = ''
+    do while atClauseEnd() = 0 & ast.status() = 0
+      kw = peekUpper(0)
+      call advance()
+      if kw == 'PUBLIC' then is_pub = 1
+      else if kw == 'PRIVATE' then is_pub = 0
+      else if kw == 'ABSTRACT' then is_abs = 1
+      else if kw == 'SUBCLASS' then do
+        sup = parseQualifiedClassName(ast, sup_ns, 'SUBCLASS class name')
+      end
+      else if kw == 'MIXINCLASS' then do
+        is_mix = 1
+        sup = parseQualifiedClassName(ast, sup_ns, 'MIXINCLASS base class name')
+      end
+      else if kw == 'METACLASS' then do
+        meta = parseQualifiedClassName(ast, meta_ns, 'METACLASS class name')
+        if upper(meta) \== 'CLASS' & upper(meta) \== '.CLASS' then do
+          call ast.failAt(dir_off, '98.900', 'Stage 1 non-conformance: custom METACLASS "' || meta || '" is deferred to Stage 2')
+          return
+        end
+      end
+      else if kw == 'INHERIT' then do
+        do while atClauseEnd() = 0 & ast.status() = 0
+          kw = peekUpper(0)
+          if kw == 'PUBLIC' | kw == 'PRIVATE' | kw == 'ABSTRACT' | kw == 'SUBCLASS' | kw == 'MIXINCLASS' | kw == 'METACLASS' then leave
+          inm = parseQualifiedClassName(ast, ins, 'INHERIT mixin class name')
+          if ins \== '' then inm = ins || ':' || inm
+          if inh == '' then inh = inm
+          else inh = inh || ' ' || inm
+        end
+      end
+      else do
+        call ast.failAt(dir_off, '99.900', 'Unknown ::CLASS option "' || kw || '"')
+        return
+      end
+    end
+    call consumeClauseEnd(ast)
+    ignored_i = ast.addClass(cname, is_pub, is_mix, is_abs, sup, sup_ns, inh, dir_ln)
+    _cur_cls = cname
+    _last_ann_kind = 2; _last_ann_cls = ''; _last_ann_tgt = cname; _last_ann_is_cls = 0
+    return
+
+  extractBodySource: method = .string
+    arg start_off = .int, end_off = .int
+    if end_off <= start_off | start_off < 0 | end_off > <blen>(_src) then return ''
+    return strip((binsubstr(_src, start_off + 1, end_off - start_off)) as .string, 'T')
+
+  parseDirMethod: method = .void
+    arg expose ast = .OoAst, dir_off = .int, dir_ln = .int
+    mname = .string; is_cls = .int; vis = .int; grd = .int; prt = .int
+    is_abs = .int; is_attr = .int; del_t = .string; kw = .string
+    body_start = .int; body_end = .int; body_nid = .int; src_txt = .string; ignored_i = .int
+
+    mname = parseNameOrString(ast, 'method name')
+    is_cls = 0; vis = 1; grd = 1; prt = 0; is_abs = 0; is_attr = 0; del_t = ''
+    do while atClauseEnd() = 0 & ast.status() = 0
+      kw = peekUpper(0)
+      call advance()
+      if kw == 'CLASS' then is_cls = 1
+      else if kw == 'PUBLIC' then vis = 1
+      else if kw == 'PACKAGE' then vis = 2
+      else if kw == 'PRIVATE' then vis = 3
+      else if kw == 'GUARDED' then grd = 1
+      else if kw == 'UNGUARDED' then grd = 0
+      else if kw == 'PROTECTED' then prt = 1
+      else if kw == 'UNPROTECTED' then prt = 0
+      else if kw == 'ABSTRACT' then is_abs = 1
+      else if kw == 'ATTRIBUTE' then is_attr = 1
+      else if kw == 'DELEGATE' then del_t = parseNameOrString(ast, 'DELEGATE target variable')
+      else do
+        call ast.failAt(dir_off, '99.900', 'Unknown ::METHOD option "' || kw || '"')
+        return
+      end
+    end
+    call consumeClauseEnd(ast)
+    _last_ann_kind = 3; _last_ann_cls = _cur_cls; _last_ann_tgt = mname; _last_ann_is_cls = is_cls
+
+    if is_attr then do
+      call skipSeparators()
+      if eof() = 0 & peekKind(0) <> 7 then do
+        call ast.failAt(peekOffset(0), '99.927', '::METHOD ATTRIBUTE cannot have a method body')
+        return
+      end
+      ignored_i = ast.addMethod(_cur_cls, mname, is_cls, vis, grd, prt, is_abs, 1, del_t, 0, 0, '', dir_ln)
+      ignored_i = ast.addMethod(_cur_cls, mname || '=', is_cls, vis, grd, prt, is_abs, 2, del_t, 0, 0, '', dir_ln)
+      return
+    end
+
+    if is_abs | del_t \== '' then do
+      call skipSeparators()
+      if eof() = 0 & peekKind(0) <> 7 then do
+        call ast.failAt(peekOffset(0), '99.927', 'ABSTRACT or DELEGATE ::METHOD cannot have a method body')
+        return
+      end
+      ignored_i = ast.addMethod(_cur_cls, mname, is_cls, vis, grd, prt, is_abs, 0, del_t, 0, 0, '', dir_ln)
+      return
+    end
+
+    call skipSeparators()
+    body_start = peekOffset(0)
+    body_nid = parseBodyBlock(ast, 1)
+    body_end = peekOffset(0)
+    src_txt = extractBodySource(body_start, body_end)
+    ignored_i = ast.addMethod(_cur_cls, mname, is_cls, vis, grd, prt, 0, 0, '', 0, body_nid, src_txt, dir_ln)
+    return
+
+  parseDirAttribute: method = .void
+    arg expose ast = .OoAst, dir_off = .int, dir_ln = .int
+    aname = .string; mode = .int; is_cls = .int; vis = .int; grd = .int; prt = .int; is_abs = .int
+    del_t = .string; kw = .string; body_start = .int; body_end = .int; body_nid = .int; src_txt = .string; ignored_i = .int
+
+    aname = parseNameOrString(ast, 'attribute name')
+    mode = 0
+    is_cls = 0; vis = 1; grd = 1; prt = 0; is_abs = 0; del_t = ''
+    do while atClauseEnd() = 0 & ast.status() = 0
+      kw = peekUpper(0)
+      call advance()
+      if kw == 'GET' then mode = 1
+      else if kw == 'SET' then mode = 2
+      else if kw == 'CLASS' then is_cls = 1
+      else if kw == 'PUBLIC' then vis = 1
+      else if kw == 'PACKAGE' then vis = 2
+      else if kw == 'PRIVATE' then vis = 3
+      else if kw == 'GUARDED' then grd = 1
+      else if kw == 'UNGUARDED' then grd = 0
+      else if kw == 'PROTECTED' then prt = 1
+      else if kw == 'UNPROTECTED' then prt = 0
+      else if kw == 'ABSTRACT' then is_abs = 1
+      else if kw == 'DELEGATE' then del_t = parseNameOrString(ast, 'DELEGATE target')
+      else do
+        call ast.failAt(dir_off, '99.900', 'Unknown ::ATTRIBUTE option "' || kw || '"')
+        return
+      end
+    end
+    call consumeClauseEnd(ast)
+
+    if mode = 0 then do
+      call skipSeparators()
+      if eof() = 0 & peekKind(0) <> 7 then do
+        call ast.failAt(peekOffset(0), '99.927', '::ATTRIBUTE without GET or SET cannot have an explicit body')
+        return
+      end
+      ignored_i = ast.addMethod(_cur_cls, aname, is_cls, vis, grd, prt, is_abs, 1, del_t, 0, 0, '', dir_ln)
+      ignored_i = ast.addMethod(_cur_cls, aname || '=', is_cls, vis, grd, prt, is_abs, 2, del_t, 0, 0, '', dir_ln)
+      _last_ann_kind = 3; _last_ann_cls = _cur_cls; _last_ann_tgt = aname; _last_ann_is_cls = is_cls
+      return
+    end
+
+    call skipSeparators()
+    if is_abs | del_t \== '' | eof() | peekKind(0) = 7 then do
+      if (is_abs | del_t \== '') & eof() = 0 & peekKind(0) <> 7 then do
+        call ast.failAt(peekOffset(0), '99.927', 'ABSTRACT or DELEGATE ::ATTRIBUTE cannot have an explicit body')
+        return
+      end
+      if mode = 1 then ignored_i = ast.addMethod(_cur_cls, aname, is_cls, vis, grd, prt, is_abs, 1, del_t, 0, 0, '', dir_ln)
+      else ignored_i = ast.addMethod(_cur_cls, aname || '=', is_cls, vis, grd, prt, is_abs, 2, del_t, 0, 0, '', dir_ln)
+    end
+    else do
+      body_start = peekOffset(0)
+      body_nid = parseBodyBlock(ast, 1)
+      body_end = peekOffset(0)
+      src_txt = extractBodySource(body_start, body_end)
+      if mode = 1 then ignored_i = ast.addMethod(_cur_cls, aname, is_cls, vis, grd, prt, 0, 1, '', 0, body_nid, src_txt, dir_ln)
+      else ignored_i = ast.addMethod(_cur_cls, aname || '=', is_cls, vis, grd, prt, 0, 2, '', 0, body_nid, src_txt, dir_ln)
+    end
+    _last_ann_kind = 3; _last_ann_cls = _cur_cls
+    if mode = 2 then _last_ann_tgt = aname || '='
+    else _last_ann_tgt = aname
+    _last_ann_is_cls = is_cls
+    return
+
+  parseDirConstant: method = .void
+    arg expose ast = .OoAst, dir_off = .int, dir_ln = .int
+    cname = .string; cexpr = .int; b_ret = .int; b_blk = .int; ignored_i = .int
+    cname = parseNameOrString(ast, 'constant name')
+    if atClauseEnd() then do
+      cexpr = ast.addNode(1, dir_off, llounicode..llo_simple_upper(cname))
+    end
+    else do
+      cexpr = parseExpression(ast, '')
+    end
+    call consumeClauseEnd(ast)
+    if _cur_cls \== '' then do
+      ignored_i = ast.addMethod(_cur_cls, cname, 1, 1, 0, 0, 0, 3, '', cexpr, 0, '', dir_ln)
+      ignored_i = ast.addMethod(_cur_cls, cname, 0, 1, 0, 0, 0, 3, '', cexpr, 0, '', dir_ln)
+      _last_ann_kind = 3; _last_ann_cls = _cur_cls; _last_ann_tgt = cname; _last_ann_is_cls = 0
+    end
+    else do
+      b_ret = ast.addNode(40, dir_off)
+      call ast.setChildren1(b_ret, cexpr)
+      b_blk = ast.addNode(30, dir_off)
+      call ast.setChildren1(b_blk, b_ret)
+      ignored_i = ast.addRoutine(cname, 1, '', b_blk, '', dir_ln)
+      _last_ann_kind = 4; _last_ann_cls = ''; _last_ann_tgt = cname; _last_ann_is_cls = 0
+    end
+    return
+
+  parseDirRoutine: method = .void
+    arg expose ast = .OoAst, dir_off = .int, dir_ln = .int
+    rname = .string; is_pub = .int; ext_s = .string; kw = .string
+    body_start = .int; body_end = .int; body_nid = .int; src_txt = .string; ignored_i = .int
+
+    rname = parseNameOrString(ast, 'routine name')
+    is_pub = 0; ext_s = ''
+    do while atClauseEnd() = 0 & ast.status() = 0
+      kw = peekUpper(0)
+      call advance()
+      if kw == 'PUBLIC' then is_pub = 1
+      else if kw == 'PRIVATE' then is_pub = 0
+      else if kw == 'EXTERNAL' then ext_s = parseNameOrString(ast, 'EXTERNAL specification')
+      else do
+        call ast.failAt(dir_off, '99.900', 'Unknown ::ROUTINE option "' || kw || '"')
+        return
+      end
+    end
+    call consumeClauseEnd(ast)
+    _cur_cls = ''
+    _last_ann_kind = 4; _last_ann_cls = ''; _last_ann_tgt = rname; _last_ann_is_cls = 0
+
+    if ext_s \== '' then do
+      ignored_i = ast.addRoutine(rname, is_pub, ext_s, 0, '', dir_ln)
+      return
+    end
+    call skipSeparators()
+    body_start = peekOffset(0)
+    body_nid = parseBodyBlock(ast, 1)
+    body_end = peekOffset(0)
+    src_txt = extractBodySource(body_start, body_end)
+    ignored_i = ast.addRoutine(rname, is_pub, '', body_nid, src_txt, dir_ln)
+    return
+
+  parseDirAnnotate: method = .void
+    arg expose ast = .OoAst, dir_off = .int, dir_ln = .int
+    tkw = .string; akind = .int; ocls = .string; tgt = .string; is_cls = .int
+    pairs = .string; k = .string; v = .string; sign_s = .string
+
+    akind = _last_ann_kind; ocls = _last_ann_cls; tgt = _last_ann_tgt; is_cls = _last_ann_is_cls
+    if atClauseEnd() = 0 then do
+      tkw = peekUpper(0)
+      if tkw == 'PACKAGE' then do
+        call advance(); akind = 1; ocls = ''; tgt = ''; is_cls = 0
+      end
+      else if tkw == 'CLASS' then do
+        call advance(); akind = 2; ocls = ''; tgt = parseNameOrString(ast, 'annotated CLASS name'); is_cls = 0
+      end
+      else if tkw == 'METHOD' | tkw == 'ATTRIBUTE' then do
+        call advance(); akind = 3; ocls = _cur_cls; tgt = parseNameOrString(ast, 'annotated METHOD/ATTRIBUTE name'); is_cls = 0
+        if peekUpper(0) == 'CLASS' & peekKind(1) <> 3 & peekKind(1) <> 2 & peekKind(1) <> 18 then do
+          call advance(); is_cls = 1
+        end
+      end
+      else if tkw == 'ROUTINE' then do
+        call advance(); akind = 4; ocls = ''; tgt = parseNameOrString(ast, 'annotated ROUTINE name'); is_cls = 0
+      end
+    end
+
+    pairs = ''
+    do while atClauseEnd() = 0 & ast.status() = 0
+      if peekKind(0) = 10 | peekKind(0) = 11 then do; call advance(); iterate; end
+      k = parseNameOrString(ast, 'annotation attribute name')
+      if ast.status() <> 0 then return
+      sign_s = ''
+      if peekKind(0) = 18 & (peekText(0) == '+' | peekText(0) == '-') then do
+        sign_s = peekText(0); call advance()
+      end
+      v = sign_s || parseNameOrString(ast, 'annotation attribute value')
+      if pairs == '' then pairs = k || '=' || v
+      else pairs = pairs || '0a'x || k || '=' || v
+    end
+    call consumeClauseEnd(ast)
+    call ast.addAnnotate(akind, ocls, tgt, is_cls, pairs, dir_ln)
+    return
+
+  /* ---- Statement Block & Executable Instructions ---- */
+
+  isBlockCloser: method = .int
+    kw = .string
+    k1 = .int
+    if eof() then return 1
+    if peekKind(0) = 7 then return 1
+    if peekKind(0) <> 1 then return 0
+    kw = peekUpper(0)
+    k1 = peekKind(1)
+    if k1 = 15 | k1 = 16 | k1 = 17 | k1 = 8 | k1 = 9 | k1 = 12 then return 0
+    if kw == 'END' | kw == 'ELSE' | kw == 'WHEN' | kw == 'OTHERWISE' then return 1
+    return 0
+
+  parseBodyBlock: method = .int
+    arg expose ast = .OoAst, top_level = 0
+    blk_off = .int
+    stmts = .int[]
+    sid = .int
+    lbl_off = .int
+    lbl_name = .string
+    nid = .int
+
+    blk_off = peekOffset(0)
+    do while eof() = 0 & ast.status() = 0
+      call skipSeparators()
+      if eof() then leave
+      if peekKind(0) = 7 then leave
+      if (peekKind(0) = 1 | peekKind(0) = 2 | peekKind(0) = 6) & peekKind(1) = 15 then do
+        lbl_off = peekOffset(0)
+        lbl_name = llounicode..llo_simple_upper(peekText(0))
+        call advance(); call advance()
+        sid = ast.addNode(31, lbl_off, lbl_name)
+        stmts[stmts[0] + 1] = sid
+        iterate
+      end
+      if top_level = 0 & isBlockCloser() then leave
+      if top_level = 1 & peekKind(0) = 1 & peekUpper(0) == 'END' then do
+        if peekKind(1) <> 16 & peekKind(1) <> 17 & peekKind(1) <> 8 & peekKind(1) <> 9 & peekKind(1) <> 12 then do
+          call ast.failAt(peekOffset(0), '10.1', 'Unexpected unmatched END instruction')
+          return 0
+        end
+      end
+      sid = parseStatement(ast)
+      if ast.status() <> 0 then return 0
+      if sid > 0 then stmts[stmts[0] + 1] = sid
+    end
+    nid = ast.addNode(30, blk_off)
+    call ast.setChildren(nid, stmts)
+    return nid
+
+  classifyClauseHead: method = .int
+    k0 = .int; k1 = .int
+    i = .int; depth = .int; k = .int; saw_oo = .int
+    k0 = peekKind(0)
+    k1 = peekKind(1)
+
+    if k0 = 1 & (k1 = 16 | k1 = 17) then return 1
+    if k0 = 1 & k1 <> 8 & k1 <> 9 & k1 <> 12 then return 0
+    if k0 <> 1 & k0 <> 2 & k0 <> 3 & k0 <> 5 & k0 <> 6 & k0 <> 10 then return 0
+
+    i = _pos
+    depth = 0
+    saw_oo = 0
+    do while i <= _ntoks
+      k = _tok_kind[i]
+      if depth = 0 & k = 4 then leave
+      if k = 10 | k = 12 then do
+        if depth = 0 & k = 12 & i > _pos then saw_oo = 1
+        depth = depth + 1
+      end
+      else if k = 11 | k = 13 then do
+        depth = depth - 1
+        if depth < 0 then return 0
+      end
+      else if depth = 0 then do
+        if k = 8 | k = 9 then saw_oo = 1
+        else if k = 16 | k = 17 then do
+          if saw_oo then return 2
+          return 0
+        end
+        else if k = 18 | k = 14 then do
+          return 0
+        end
+        else if k <> 15 & i > _pos & saw_oo = 0 & _tok_kind[i - 1] <> 15 then do
+          return 0
+        end
+      end
+      i = i + 1
+    end
+    if depth = 0 & saw_oo then return 3
+    return 0
+
+  parseStatement: method = .int
+    arg expose ast = .OoAst
+    off = .int
+    head_kind = .int
+    kw = .string
+    nid = .int
+    lbl = .string
+    blk = .int
+    s2 = .int
+    ignored_e = .int
+
+    call skipSeparators()
+    if eof() | peekKind(0) = 7 then return 0
+    off = peekOffset(0)
+
+    if (peekKind(0) = 1 | peekKind(0) = 2 | peekKind(0) = 6) & peekKind(1) = 15 then do
+      lbl = llounicode..llo_simple_upper(peekText(0))
+      call advance(); call advance()
+      nid = ast.addNode(31, off, lbl)
+      if atClauseEnd() then do
+        call consumeClauseEnd(ast)
+        return nid
+      end
+      s2 = parseStatement(ast)
+      blk = ast.addNode(30, off)
+      if s2 > 0 then call ast.setChildren2(blk, nid, s2)
+      else call ast.setChildren1(blk, nid)
+      return blk
+    end
+
+    head_kind = classifyClauseHead()
+    if head_kind = 1 then return parseVarAssignment(ast)
+    if head_kind = 2 | head_kind = 3 then return parseOoLvalueOrMsgInst(ast, head_kind)
+
+    if peekKind(0) = 1 then do
+      kw = peekUpper(0)
+      select
+        when kw == 'NOP' then do; call advance(); call consumeClauseEnd(ast); return ast.addNode(32, off); end
+        when kw == 'SAY' then return parseSay(ast, off)
+        when kw == 'RETURN' then return parseReturnOrExit(ast, off, 40)
+        when kw == 'EXIT' then return parseReturnOrExit(ast, off, 41)
+        when kw == 'IF' then return parseIf(ast, off)
+        when kw == 'SELECT' then return parseSelect(ast, off)
+        when kw == 'DO' then return parseDoOrLoop(ast, off, 0)
+        when kw == 'LOOP' then return parseDoOrLoop(ast, off, 1)
+        when kw == 'LEAVE' then return parseLeaveOrIterate(ast, off, 46)
+        when kw == 'ITERATE' then return parseLeaveOrIterate(ast, off, 47)
+        when kw == 'CALL' then return parseCallOrCallTrap(ast, off)
+        when kw == 'SIGNAL' then return parseSignal(ast, off)
+        when kw == 'EXPOSE' then return parseExpose(ast, off)
+        when kw == 'USE' then return parseUse(ast, off)
+        when kw == 'PROCEDURE' then return parseProcedure(ast, off)
+        when kw == 'DROP' then return parseDrop(ast, off)
+        when kw == 'PARSE' then return parseParse(ast, off, 0, '')
+        when kw == 'ARG' then return parseParse(ast, off, 1, 'ARG')
+        when kw == 'PULL' then return parseParse(ast, off, 1, 'PULL')
+        when kw == 'PUSH' then return parsePushOrQueue(ast, off, 1)
+        when kw == 'QUEUE' then return parsePushOrQueue(ast, off, 0)
+        when kw == 'NUMERIC' then return parseNumeric(ast, off)
+        when kw == 'TRACE' then return parseTrace(ast, off)
+        when kw == 'ADDRESS' then return parseAddress(ast, off)
+        when kw == 'RAISE' then return parseRaise(ast, off)
+        when kw == 'FORWARD' then return parseForward(ast, off)
+        when kw == 'GUARD' then return parseGuard(ast, off)
+        when kw == 'INTERPRET' then return parseInterpret(ast, off)
+        when kw == 'OPTIONS' then do
+          call advance()
+          if atClauseEnd() = 0 then ignored_e = parseExpression(ast, '')
+          call consumeClauseEnd(ast)
+          return ast.addNode(32, off)
+        end
+        when kw == 'REPLY' then return parseReturnOrExit(ast, off, 66)
+        when kw == 'ELSE' | kw == 'THEN' | kw == 'WHEN' | kw == 'OTHERWISE' | kw == 'END' then do
+          call ast.failAt(off, '14.1', 'Unexpected "' || kw || '" keyword')
+          return 0
+        end
+        otherwise nop
+      end
+    end
+
+    return parseCommandStmt(ast, off)
+
+  stripCompOp: method = .string
+    arg op_tok = .string
+    if op_tok == '=' then return ''
+    return left(op_tok, length(op_tok) - 1)
+
+  parseVarAssignment: method = .int
+    arg expose ast = .OoAst
+    off = .int; vname = .string; op_s = .string; rhs = .int; nid = .int
+    off = peekOffset(0)
+    vname = peekText(0)
+    call advance()
+    op_s = stripCompOp(peekText(0))
+    call advance()
+    if atClauseEnd() then rhs = ast.addNode(1, off, '')
+    else rhs = parseExpression(ast, '')
+    call consumeClauseEnd(ast)
+    nid = ast.addNode(33, off, vname, op_s)
+    call ast.setChildren1(nid, rhs)
+    return nid
+
+  parseOoLvalueOrMsgInst: method = .int
+    arg expose ast = .OoAst, head_kind = .int
+    off = .int
+    lhs = .int
+    op_s = .string
+    rhs = .int
+    nid = .int
+    lk = .int
+    mname = .string
+    sup_mode = .int
+    ccnt = .int
+    kids = .int[]
+    i = .int
+
+    off = peekOffset(0)
+    lhs = parsePostfixTerm(ast)
+    if ast.status() <> 0 then return 0
+
+    if head_kind = 3 | (peekKind(0) <> 16 & peekKind(0) <> 17) then do
+      call consumeClauseEnd(ast)
+      nid = ast.addNode(36, off)
+      call ast.setChildren1(nid, lhs)
+      return nid
+    end
+
+    op_s = stripCompOp(peekText(0))
+    call advance()
+    rhs = parseExpression(ast, '')
+    call consumeClauseEnd(ast)
+
+    lk = ast.nodeKind(lhs)
+    if lk <> 9 then do
+      call ast.failAt(off, '35.1', 'Invalid assignment target before "="')
+      return 0
+    end
+    mname = ast.nodeS1(lhs)
+    sup_mode = ast.nodeI2(lhs)
+    ccnt = ast.nodeChildCount(lhs)
+
+    if mname == '[]' & sup_mode = 0 then do
+      kids[1] = ast.nodeChild(lhs, 1)
+      kids[2] = rhs
+      do i = 2 to ccnt
+        kids[i + 1] = ast.nodeChild(lhs, i)
+      end
+      nid = ast.addNode(35, off, '', op_s)
+      call ast.setChildren(nid, kids)
+      return nid
+    end
+
+    if sup_mode >= 10 then do
+      if (sup_mode = 12 & ccnt > 3) | (sup_mode <> 12 & ccnt > 2) then do
+        call ast.failAt(off, '35.1', 'Message assignment target cannot take parenthesized arguments')
+        return 0
+      end
+      kids[1] = ast.nodeChild(lhs, 1)
+      kids[2] = ast.nodeChild(lhs, 2)
+      if sup_mode = 12 then do
+        kids[3] = ast.nodeChild(lhs, 3)
+        kids[4] = rhs
+      end
+      else kids[3] = rhs
+      nid = ast.addNode(34, off, '', op_s, sup_mode)
+      call ast.setChildren(nid, kids)
+      return nid
+    end
+
+    if (sup_mode = 2 & ccnt > 2) | (sup_mode <> 2 & ccnt > 1) then do
+      call ast.failAt(off, '35.1', 'Message assignment target cannot take parenthesized arguments')
+      return 0
+    end
+    kids[1] = ast.nodeChild(lhs, 1)
+    if sup_mode = 2 then do
+      kids[2] = ast.nodeChild(lhs, 2)
+      kids[3] = rhs
+    end
+    else kids[2] = rhs
+    nid = ast.addNode(34, off, mname, op_s, sup_mode)
+    call ast.setChildren(nid, kids)
+    return nid
+
+  parseCommandStmt: method = .int
+    arg expose ast = .OoAst, off = .int
+    cmd_e = .int; nid = .int
+    cmd_e = parseExpression(ast, '')
+    call consumeClauseEnd(ast)
+    nid = ast.addNode(38, off, '')
+    call ast.setChildren1(nid, cmd_e)
+    return nid
+
+  parseSay: method = .int
+    arg expose ast = .OoAst, off = .int
+    nid = .int; expr = .int
+    call advance()
+    nid = ast.addNode(39, off)
+    if atClauseEnd() = 0 then do
+      expr = parseExpression(ast, '')
+      call ast.setChildren1(nid, expr)
+    end
+    call consumeClauseEnd(ast)
+    return nid
+
+  parseReturnOrExit: method = .int
+    arg expose ast = .OoAst, off = .int, kind = .int
+    nid = .int; expr = .int
+    call advance()
+    nid = ast.addNode(kind, off)
+    if atClauseEnd() = 0 then do
+      expr = parseExpression(ast, '')
+      call ast.setChildren1(nid, expr)
+    end
+    call consumeClauseEnd(ast)
+    return nid
+
+  parseShortCircuitCondList: method = .int
+    arg expose ast = .OoAst, stop_words = .string
+    off = .int
+    items = .int[]
+    c = .int
+    nid = .int
+    off = peekOffset(0)
+    c = parseExpression(ast, stop_words)
+    items[1] = c
+    do while peekKind(0) = 14 & ast.status() = 0
+      call advance()
+      call skipPhysicalNewlines()
+      c = parseExpression(ast, stop_words)
+      items[items[0] + 1] = c
+    end
+    if items[0] = 1 then return items[1]
+    nid = ast.addNode(12, off)
+    call ast.setChildren(nid, items)
+    return nid
+
+  parseIf: method = .int
+    arg expose ast = .OoAst, off = .int
+    cond_id = .int; then_id = .int; else_id = .int; nid = .int; kids = .int[]; saved_pos = .int
+    call advance()
+    cond_id = parseShortCircuitCondList(ast, 'THEN')
+    if ast.status() <> 0 then return 0
+    call skipPhysicalNewlines()
+    if peekKind(0) <> 1 | peekUpper(0) \== 'THEN' then do
+      call ast.failAt(peekOffset(0), '18.1', 'IF instruction requires THEN keyword')
+      return 0
+    end
+    call advance()
+    call skipPhysicalNewlines()
+    if atClauseEnd() then do
+      call ast.failAt(peekOffset(0), '14.3', 'THEN requires an instruction')
+      return 0
+    end
+    then_id = parseStatement(ast)
+    if ast.status() <> 0 then return 0
+
+    saved_pos = _pos
+    call skipSeparators()
+    else_id = 0
+    if peekKind(0) = 1 & peekUpper(0) == 'ELSE' & peekKind(1) <> 16 & peekKind(1) <> 17 & peekKind(1) <> 8 & peekKind(1) <> 9 & peekKind(1) <> 12 then do
+      call advance()
+      call skipPhysicalNewlines()
+      if atClauseEnd() then do
+        call ast.failAt(peekOffset(0), '14.4', 'ELSE requires an instruction')
+        return 0
+      end
+      else_id = parseStatement(ast)
+    end
+    else _pos = saved_pos
+
+    kids[1] = cond_id
+    kids[2] = then_id
+    if else_id > 0 then kids[3] = else_id
+    nid = ast.addNode(42, off)
+    call ast.setChildren(nid, kids)
+    return nid
+
+  parseSelect: method = .int
+    arg expose ast = .OoAst, off = .int
+    lbl = .string; has_case = .int; case_expr = .int; has_oth = .int
+    kids = .int[]; woff = .int; witems = .int[]; wnid = .int; wbody = .int; obody = .int; end_nm = .string; nid = .int
+
+    call advance()
+    lbl = ''; has_case = 0; case_expr = 0; has_oth = 0
+    if peekKind(0) = 1 & peekUpper(0) == 'LABEL' then do
+      call advance()
+      lbl = llounicode..llo_simple_upper(parseNameOrString(ast, 'SELECT LABEL name'))
+    end
+    if peekKind(0) = 1 & peekUpper(0) == 'CASE' then do
+      call advance()
+      has_case = 1
+      case_expr = parseExpression(ast, '')
+      kids[kids[0] + 1] = case_expr
+    end
+    call consumeClauseEnd(ast)
+
+    do while eof() = 0 & ast.status() = 0
+      call skipSeparators()
+      if eof() then leave
+      if peekKind(0) = 1 & peekUpper(0) == 'WHEN' then do
+        woff = peekOffset(0)
+        call advance()
+        assembler setattrs witems, 0
+        witems[1] = parseExpression(ast, 'THEN')
+        do while peekKind(0) = 14 & ast.status() = 0
+          call advance()
+          call skipPhysicalNewlines()
+          witems[witems[0] + 1] = parseExpression(ast, 'THEN')
+        end
+        call skipPhysicalNewlines()
+        if peekKind(0) <> 1 | peekUpper(0) \== 'THEN' then do
+          call ast.failAt(peekOffset(0), '18.2', 'WHEN clause requires THEN keyword')
+          return 0
+        end
+        call advance()
+        call skipPhysicalNewlines()
+        if atClauseEnd() then do
+          call ast.failAt(peekOffset(0), '14.3', 'WHEN THEN requires an instruction')
+          return 0
+        end
+        wnid = ast.addNode(44, woff)
+        call ast.setChildren(wnid, witems)
+        wbody = parseStatement(ast)
+        kids[kids[0] + 1] = wnid
+        kids[kids[0] + 1] = wbody
+      end
+      else if peekKind(0) = 1 & peekUpper(0) == 'OTHERWISE' then do
+        call advance()
+        if atClauseEnd() then call consumeClauseEnd(ast)
+        has_oth = 1
+        obody = parseBodyBlock(ast, 0)
+        kids[kids[0] + 1] = obody
+        leave
+      end
+      else leave
+    end
+
+    call skipSeparators()
+    if peekKind(0) <> 1 | peekUpper(0) \== 'END' then do
+      call ast.failAt(peekOffset(0), '14.2', 'SELECT requires matching END')
+      return 0
+    end
+    call advance()
+    if atClauseEnd() = 0 then do
+      end_nm = llounicode..llo_simple_upper(parseNameOrString(ast, 'END label'))
+      if lbl == '' | end_nm \== lbl then do
+        call ast.failAt(off, '10.2', 'END label "' || end_nm || '" does not match SELECT')
+        return 0
+      end
+    end
+    call consumeClauseEnd(ast)
+    nid = ast.addNode(43, off, lbl, '', has_case, has_oth)
+    call ast.setChildren(nid, kids)
+    return nid
+
+  parseDoOrLoop: method = .int
+    arg expose ast = .OoAst, off = .int, is_loop_kw = .int
+    lbl = .string; cnt_var = .string; ctrl_var = .string; idx_var = .string; item_var = .string
+    lkind = .int; cmode = .int; init_e = .int; to_e = .int; by_e = .int; for_e = .int; cond_e = .int
+    body_id = .int; end_nm = .string; kw = .string; nid = .int; kids = .int[]; absent_n = .int; cnt_n = .int
+
+    call advance()
+    lbl = ''; cnt_var = ''; ctrl_var = ''; idx_var = ''; item_var = ''
+    lkind = is_loop_kw
+    cmode = 0; init_e = 0; to_e = 0; by_e = 0; for_e = 0; cond_e = 0
+
+    do while atClauseEnd() = 0 & peekKind(0) = 1 & peekKind(1) <> 16
+      kw = peekUpper(0)
+      if kw == 'LABEL' then do
+        call advance()
+        lbl = llounicode..llo_simple_upper(parseNameOrString(ast, 'LABEL name'))
+      end
+      else if kw == 'COUNTER' then do
+        call advance()
+        cnt_var = parseNameOrString(ast, 'COUNTER variable')
+      end
+      else leave
+    end
+
+    if atClauseEnd() = 0 then do
+      kw = peekUpper(0)
+      if peekKind(0) = 1 & kw == 'FOREVER' & peekKind(1) <> 16 & peekKind(1) <> 8 & peekKind(1) <> 9 & peekKind(1) <> 12 then do
+        lkind = 1
+        call advance()
+      end
+      else if peekKind(0) = 1 & kw == 'WITH' & peekKind(1) <> 16 then do
+        lkind = 5
+        call advance()
+        do while atClauseEnd() = 0 & ast.status() = 0
+          kw = peekUpper(0)
+          if kw == 'INDEX' then do; call advance(); idx_var = parseNameOrString(ast, 'INDEX variable'); end
+          else if kw == 'ITEM' then do; call advance(); item_var = parseNameOrString(ast, 'ITEM variable'); end
+          else if kw == 'OVER' then do; call advance(); leave; end
+          else do
+            call ast.failAt(peekOffset(0), '27.1', 'Expected INDEX, ITEM, or OVER in DO WITH')
+            return 0
+          end
+        end
+        ctrl_var = idx_var || ':' || item_var
+        init_e = parseExpression(ast, 'FOR COUNTER WHILE UNTIL')
+      end
+      else if peekKind(0) = 1 & (kw == 'WHILE' | kw == 'UNTIL') & peekKind(1) <> 16 & peekKind(1) <> 8 & peekKind(1) <> 9 & peekKind(1) <> 12 then do
+        lkind = 1
+      end
+      else if peekKind(0) = 1 & peekKind(1) = 16 then do
+        lkind = 3
+        ctrl_var = peekText(0)
+        call advance(); call advance()
+        init_e = parseExpression(ast, 'TO BY FOR COUNTER WHILE UNTIL')
+        do while atClauseEnd() = 0 & peekKind(0) = 1 & ast.status() = 0
+          kw = peekUpper(0)
+          if kw == 'TO' then do; call advance(); to_e = parseExpression(ast, 'TO BY FOR COUNTER WHILE UNTIL'); end
+          else if kw == 'BY' then do; call advance(); by_e = parseExpression(ast, 'TO BY FOR COUNTER WHILE UNTIL'); end
+          else if kw == 'FOR' then do; call advance(); for_e = parseExpression(ast, 'TO BY FOR COUNTER WHILE UNTIL'); end
+          else if kw == 'COUNTER' then do; call advance(); cnt_var = parseNameOrString(ast, 'COUNTER variable'); end
+          else leave
+        end
+      end
+      else if peekKind(0) = 1 & peekKind(1) = 1 & peekUpper(1) == 'OVER' then do
+        lkind = 4
+        ctrl_var = peekText(0)
+        call advance(); call advance()
+        init_e = parseExpression(ast, 'FOR COUNTER WHILE UNTIL')
+      end
+      else do
+        lkind = 2
+        init_e = parseExpression(ast, 'COUNTER WHILE UNTIL')
+      end
+    end
+
+    do while atClauseEnd() = 0 & peekKind(0) = 1 & ast.status() = 0
+      kw = peekUpper(0)
+      if kw == 'FOR' & (lkind = 1 | lkind = 4 | lkind = 5) then do
+        call advance()
+        for_e = parseExpression(ast, 'COUNTER WHILE UNTIL')
+      end
+      else if kw == 'COUNTER' then do
+        call advance()
+        cnt_var = parseNameOrString(ast, 'COUNTER variable')
+      end
+      else if kw == 'WHILE' then do
+        call advance()
+        cmode = 1
+        cond_e = parseShortCircuitCondList(ast, '')
+        leave
+      end
+      else if kw == 'UNTIL' then do
+        call advance()
+        cmode = 2
+        cond_e = parseShortCircuitCondList(ast, '')
+        leave
+      end
+      else leave
+    end
+
+    if atClauseEnd() = 0 & ast.status() = 0 then do
+      call ast.failAt(peekOffset(0), '27.1', 'Unexpected token "' || peekText(0) || '" in DO/LOOP header')
+      return 0
+    end
+    call consumeClauseEnd(ast)
+
+    body_id = parseBodyBlock(ast, 0)
+    if ast.status() <> 0 then return 0
+
+    call skipSeparators()
+    if peekKind(0) <> 1 | peekUpper(0) \== 'END' then do
+      call ast.failAt(peekOffset(0), '14.1', 'DO/LOOP requires matching END')
+      return 0
+    end
+    call advance()
+    if atClauseEnd() = 0 then do
+      end_nm = llounicode..llo_simple_upper(parseNameOrString(ast, 'END name'))
+      if lbl \== '' & end_nm == lbl then nop
+      else if lkind = 3 | lkind = 4 then do
+        if end_nm \== llounicode..llo_simple_upper(ctrl_var) then do
+          call ast.failAt(off, '10.2', 'END symbol "' || end_nm || '" does not match DO/LOOP control variable "' || ctrl_var || '"')
+          return 0
+        end
+      end
+      else do
+        call ast.failAt(off, '10.2', 'END symbol "' || end_nm || '" is invalid on unlabelled non-controlled DO/LOOP')
+        return 0
+      end
+    end
+    call consumeClauseEnd(ast)
+
+    absent_n = ast.addNode(3, off)
+    cnt_n = ast.addNode(1, off, cnt_var)
+    if init_e = 0 then init_e = absent_n
+    if to_e = 0 then to_e = absent_n
+    if by_e = 0 then by_e = absent_n
+    if for_e = 0 then for_e = absent_n
+    if cond_e = 0 then cond_e = absent_n
+    kids[1] = cnt_n; kids[2] = init_e; kids[3] = to_e; kids[4] = by_e; kids[5] = for_e; kids[6] = cond_e; kids[7] = body_id
+    nid = ast.addNode(45, off, lbl, ctrl_var, lkind, cmode, is_loop_kw)
+    call ast.setChildren(nid, kids)
+    return nid
+
+  parseLeaveOrIterate: method = .int
+    arg expose ast = .OoAst, off = .int, kind = .int
+    nm = .string
+    call advance()
+    nm = ''
+    if atClauseEnd() = 0 then nm = llounicode..llo_simple_upper(parseNameOrString(ast, 'loop label or control variable'))
+    call consumeClauseEnd(ast)
+    return ast.addNode(kind, off, nm)
+
+  parseCallOrCallTrap: method = .int
+    arg expose ast = .OoAst, off = .int
+    mode = .int; cond_nm = .string; hlbl = .string
+    tgt = .string; ns = .string; is_q = .int; args = .int[]; nid = .int
+
+    call advance()
+    if peekKind(0) = 1 & (peekUpper(0) == 'ON' | peekUpper(0) == 'OFF') then do
+      if peekUpper(0) == 'ON' then mode = 2
+      else mode = 0
+      call advance()
+      cond_nm = upper(parseNameOrString(ast, 'CALL condition name'))
+      if cond_nm == 'SYNTAX' | cond_nm == 'NOVALUE' | cond_nm == 'NOSTRING' | cond_nm == 'LOSTDIGITS' then do
+        call ast.failAt(off, '25.1', 'Condition "' || cond_nm || '" cannot be trapped with CALL ON/OFF')
+        return 0
+      end
+      if cond_nm == 'USER' then do
+        cond_nm = 'USER ' || upper(parseNameOrString(ast, 'USER condition name'))
+      end
+      hlbl = cond_nm
+      if word(cond_nm, 1) == 'USER' then hlbl = word(cond_nm, 2)
+      if mode = 2 & atClauseEnd() = 0 then do
+        if peekUpper(0) == 'NAME' then call advance()
+        hlbl = parseNameOrString(ast, 'trap handler name')
+      end
+      call consumeClauseEnd(ast)
+      return ast.addNode(60, off, cond_nm, hlbl, mode)
+    end
+
+    ns = ''
+    is_q = (peekKind(0) = 3)
+    if peekKind(0) = 1 & peekKind(1) = 15 then do
+      ns = peekText(0)
+      call advance(); call advance()
+    end
+    tgt = parseNameOrString(ast, 'CALL routine or label name')
+    if atClauseEnd() = 0 then args = parseCallArgList(ast, 0)
+    call consumeClauseEnd(ast)
+    nid = ast.addNode(37, off, tgt, ns, is_q)
+    call ast.setChildren(nid, args)
+    return nid
+
+  parseCallArgList: method = .int[]
+    arg expose ast = .OoAst, stop_on_close = .int
+    args = .int[]
+    absent_n = .int
+    do forever
+      if stop_on_close then do
+        if eof() | peekKind(0) = 11 | peekKind(0) = 13 then leave
+      end
+      else do
+        if atClauseEnd() then leave
+      end
+      if peekKind(0) = 14 then do
+        absent_n = ast.addNode(3, peekOffset(0))
+        args[args[0] + 1] = absent_n
+        call advance()
+        if (stop_on_close & (peekKind(0) = 11 | peekKind(0) = 13)) | (stop_on_close = 0 & atClauseEnd()) then do
+          args[args[0] + 1] = ast.addNode(3, peekOffset(0))
+          leave
+        end
+        iterate
+      end
+      args[args[0] + 1] = parseExpression(ast, '')
+      if ast.status() <> 0 then leave
+      if peekKind(0) = 14 then do
+        call advance()
+        if (stop_on_close & (peekKind(0) = 11 | peekKind(0) = 13)) | (stop_on_close = 0 & atClauseEnd()) then do
+          args[args[0] + 1] = ast.addNode(3, peekOffset(0))
+          leave
+        end
+      end
+      else leave
+    end
+    return args
+
+  parseSignal: method = .int
+    arg expose ast = .OoAst, off = .int
+    mode = .int; cond_nm = .string; hlbl = .string; expr = .int; nid = .int; lbl_s = .string
+    call advance()
+    if peekKind(0) = 1 & (peekUpper(0) == 'ON' | peekUpper(0) == 'OFF') then do
+      if peekUpper(0) == 'ON' then mode = 1
+      else mode = 0
+      call advance()
+      cond_nm = upper(parseNameOrString(ast, 'SIGNAL condition name'))
+      if cond_nm == 'USER' then do
+        cond_nm = 'USER ' || upper(parseNameOrString(ast, 'USER condition name'))
+      end
+      hlbl = cond_nm
+      if word(cond_nm, 1) == 'USER' then hlbl = word(cond_nm, 2)
+      if mode = 1 & atClauseEnd() = 0 then do
+        if peekUpper(0) == 'NAME' then call advance()
+        hlbl = parseNameOrString(ast, 'SIGNAL handler label')
+      end
+      call consumeClauseEnd(ast)
+      return ast.addNode(60, off, cond_nm, hlbl, mode)
+    end
+
+    if peekKind(0) = 1 & peekUpper(0) == 'VALUE' & atClauseEnd() = 0 & peekKind(1) <> 4 then do
+      call advance()
+      expr = parseExpression(ast, '')
+    end
+    else if peekKind(0) = 10 then do
+      expr = parseExpression(ast, '')
+    end
+    else do
+      lbl_s = parseNameOrString(ast, 'SIGNAL target label')
+      expr = ast.addNode(1, off, lbl_s)
+    end
+    call consumeClauseEnd(ast)
+    nid = ast.addNode(61, off)
+    call ast.setChildren1(nid, expr)
+    return nid
+
+  parseSymbolListSpec: method = .string
+    arg expose ast = .OoAst, allow_indirect = .int, what = .string
+    spec = .string; nm = .string
+    spec = ''
+    do while atClauseEnd() = 0 & ast.status() = 0
+      if allow_indirect & peekKind(0) = 10 then do
+        call advance()
+        nm = '*' || parseNameOrString(ast, 'indirect ' || what || ' variable')
+        if peekKind(0) <> 11 then do
+          call ast.failAt(peekOffset(0), '36.1', 'Missing ")" after indirect variable')
+          return ''
+        end
+        call advance()
+      end
+      else do
+        if peekKind(0) <> 1 then do
+          call ast.failAt(peekOffset(0), '20.1', 'Expected variable symbol in ' || what)
+          return ''
+        end
+        nm = peekText(0)
+        call advance()
+      end
+      if spec == '' then spec = nm
+      else spec = spec || ' ' || nm
+    end
+    return spec
+
+  parseExpose: method = .int
+    arg expose ast = .OoAst, off = .int
+    spec = .string
+    call advance()
+    spec = parseSymbolListSpec(ast, 1, 'EXPOSE')
+    if spec == '' & ast.status() = 0 then do
+      call ast.failAt(off, '20.1', 'EXPOSE requires at least one variable')
+      return 0
+    end
+    call consumeClauseEnd(ast)
+    return ast.addNode(48, off, spec)
+
+  parseProcedure: method = .int
+    arg expose ast = .OoAst, off = .int
+    spec = .string; has_exp = .int
+    call advance()
+    spec = ''; has_exp = 0
+    if atClauseEnd() = 0 then do
+      if peekKind(0) <> 1 | peekUpper(0) \== 'EXPOSE' then do
+        call ast.failAt(peekOffset(0), '25.1', 'Expected EXPOSE or end of clause after PROCEDURE')
+        return 0
+      end
+      call advance()
+      has_exp = 1
+      spec = parseSymbolListSpec(ast, 1, 'PROCEDURE EXPOSE')
+    end
+    call consumeClauseEnd(ast)
+    return ast.addNode(50, off, spec, '', has_exp)
+
+  parseDrop: method = .int
+    arg expose ast = .OoAst, off = .int
+    spec = .string
+    call advance()
+    spec = parseSymbolListSpec(ast, 1, 'DROP')
+    if spec == '' & ast.status() = 0 then do
+      call ast.failAt(off, '20.1', 'DROP requires at least one variable')
+      return 0
+    end
+    call consumeClauseEnd(ast)
+    return ast.addNode(53, off, spec)
+
+  parseUse: method = .int
+    arg expose ast = .OoAst, off = .int
+    is_strict = .int; spec = .string; slots = .int[]; max_a = .int; unlimited = .int
+    by_ref = .int; vname = .string; has_def = .int; def_e = .int; snid = .int; nid = .int
+
+    call advance()
+    if peekKind(0) = 1 & peekUpper(0) == 'LOCAL' then do
+      call advance()
+      spec = parseSymbolListSpec(ast, 0, 'USE LOCAL')
+      call consumeClauseEnd(ast)
+      return ast.addNode(49, off, spec)
+    end
+
+    is_strict = 0
+    if peekKind(0) = 1 & peekUpper(0) == 'STRICT' then do
+      is_strict = 1
+      call advance()
+    end
+    if peekKind(0) <> 1 | peekUpper(0) \== 'ARG' then do
+      call ast.failAt(peekOffset(0), '25.1', 'Expected ARG or LOCAL after USE')
+      return 0
+    end
+    call advance()
+
+    unlimited = 0
+    do while atClauseEnd() = 0 & ast.status() = 0
+      if peekKind(0) = 14 then do
+        slots[slots[0] + 1] = ast.addNode(52, peekOffset(0), '', '', 0, 0)
+        call advance()
+        if atClauseEnd() then slots[slots[0] + 1] = ast.addNode(52, peekOffset(0), '', '', 0, 0)
+        iterate
+      end
+      if peekKind(0) = 19 & peekKind(1) = 19 & peekKind(2) = 19 then do
+        call advance(); call advance(); call advance()
+        unlimited = 1
+        leave
+      end
+      if peekKind(0) = 6 & peekText(0) == '...' then do
+        call advance()
+        unlimited = 1
+        leave
+      end
+      by_ref = 0
+      if peekKind(0) = 18 & peekText(0) == '>' then do
+        by_ref = 1
+        call advance()
+      end
+      if peekKind(0) = 19 then do
+        vname = '.'
+        call advance()
+      end
+      else do
+        vname = parseNameOrString(ast, 'USE ARG parameter variable')
+      end
+      has_def = 0; def_e = 0
+      if peekKind(0) = 16 then do
+        if by_ref then do
+          call ast.failAt(peekOffset(0), '99.910', 'VariableReference parameter ">' || vname || '" cannot have a default value')
+          return 0
+        end
+        call advance()
+        has_def = 1
+        def_e = parseExpression(ast, '')
+      end
+      snid = ast.addNode(52, off, vname, '', by_ref, has_def)
+      if has_def then call ast.setChildren1(snid, def_e)
+      slots[slots[0] + 1] = snid
+
+      if peekKind(0) = 14 then do
+        call advance()
+        if atClauseEnd() then slots[slots[0] + 1] = ast.addNode(52, peekOffset(0), '', '', 0, 0)
+      end
+      else leave
+    end
+
+    call consumeClauseEnd(ast)
+    if is_strict = 0 | unlimited then max_a = -1
+    else max_a = slots[0]
+    nid = ast.addNode(51, off, '', '', is_strict, max_a)
+    call ast.setChildren(nid, slots)
+    return nid
+
+  parseParse: method = .int
+    arg expose ast = .OoAst, off = .int, shorthand_upper = .int, shorthand_kind = .string
+    cm = .int; is_cl = .int; kw = .string; pkind = .string; pvar = .string; val_e = .int
+    kids = .int[]; tpl_spec = .string; tnid = .int; nid = .int
+
+    call advance()
+    cm = shorthand_upper
+    is_cl = 0
+    pkind = shorthand_kind
+    pvar = ''
+    val_e = 0
+
+    if pkind == '' then do
+      do while atClauseEnd() = 0
+        kw = peekUpper(0)
+        if kw == 'UPPER' then do; cm = 1; call advance(); end
+        else if kw == 'LOWER' then do; cm = 2; call advance(); end
+        else if kw == 'CASELESS' then do; is_cl = 1; call advance(); end
+        else leave
+      end
+      kw = peekUpper(0)
+      call advance()
+      if kw == 'ARG' | kw == 'PULL' | kw == 'SOURCE' | kw == 'VERSION' | kw == 'LINEIN' | kw == 'EXTERNAL' | kw == 'LINECOUNT' then do
+        pkind = kw
+      end
+      else if kw == 'VAR' then do
+        pkind = 'VAR'
+        pvar = parseNameOrString(ast, 'PARSE VAR variable name')
+      end
+      else if kw == 'VALUE' then do
+        pkind = 'VALUE'
+        if peekKind(0) = 1 & peekUpper(0) == 'WITH' then do
+          val_e = ast.addNode(1, off, '')
+        end
+        else do
+          val_e = parseExpression(ast, 'WITH')
+        end
+        if peekKind(0) <> 1 | peekUpper(0) \== 'WITH' then do
+          call ast.failAt(peekOffset(0), '38.1', 'PARSE VALUE requires WITH keyword')
+          return 0
+        end
+        call advance()
+      end
+      else do
+        call ast.failAt(off, '25.12', 'Invalid PARSE source keyword "' || kw || '"')
+        return 0
+      end
+    end
+
+    if val_e > 0 then kids[kids[0] + 1] = val_e
+
+    do forever
+      tpl_spec = parseOneTemplate(ast)
+      tnid = ast.addNode(55, off, tpl_spec)
+      kids[kids[0] + 1] = tnid
+      if peekKind(0) = 14 then call advance()
+      else leave
+    end
+    call consumeClauseEnd(ast)
+    nid = ast.addNode(54, off, pkind, pvar, cm + is_cl * 4)
+    call ast.setChildren(nid, kids)
+    return nid
+
+  appendTplItem: method = .string
+    arg cur = .string, item = .string
+    if cur == '' then return item
+    return cur || '0a'x || item
+
+  parseOneTemplate: method = .string
+    arg expose ast = .OoAst
+    spec = .string; k = .int; sign_s = .string; vnm = .string; lit = .string
+    spec = ''
+    do while atClauseEnd() = 0 & peekKind(0) <> 14 & ast.status() = 0
+      k = peekKind(0)
+      if k = 19 then do
+        spec = appendTplItem(spec, 'D:.')
+        call advance()
+      end
+      else if k = 3 then do
+        lit = decodeStringToken(_pos, ast)
+        call advance()
+        spec = appendTplItem(spec, 'L:' || lit)
+      end
+      else if k = 2 then do
+        spec = appendTplItem(spec, 'P:=:' || peekText(0))
+        call advance()
+      end
+      else if (k = 18 & (peekText(0) == '+' | peekText(0) == '-')) | k = 16 then do
+        if k = 16 then sign_s = '='
+        else sign_s = peekText(0)
+        call advance()
+        if peekKind(0) = 10 then do
+          call advance()
+          vnm = parseNameOrString(ast, 'PARSE indirect positional variable')
+          if peekKind(0) <> 11 then do
+            call ast.failAt(peekOffset(0), '36.1', 'Missing ")" in PARSE positional pattern')
+            return spec
+          end
+          call advance()
+          spec = appendTplItem(spec, 'P:' || sign_s || ':*' || vnm)
+        end
+        else if peekKind(0) = 2 then do
+          spec = appendTplItem(spec, 'P:' || sign_s || ':' || peekText(0))
+          call advance()
+        end
+        else do
+          call ast.failAt(peekOffset(0), '38.1', 'Expected number or (var) after "' || sign_s || '" in PARSE template')
+          return spec
+        end
+      end
+      else if k = 10 then do
+        call advance()
+        sign_s = ''
+        if peekKind(0) = 16 | (peekKind(0) = 18 & (peekText(0) == '+' | peekText(0) == '-')) then do
+          sign_s = peekText(0); call advance()
+        end
+        vnm = parseNameOrString(ast, 'PARSE pattern variable')
+        if peekKind(0) <> 11 then do
+          call ast.failAt(peekOffset(0), '36.1', 'Missing ")" in PARSE variable pattern')
+          return spec
+        end
+        call advance()
+        if sign_s == '' then spec = appendTplItem(spec, 'I:' || vnm)
+        else spec = appendTplItem(spec, 'P:' || sign_s || ':*' || vnm)
+      end
+      else if k = 1 then do
+        spec = appendTplItem(spec, 'V:' || peekText(0))
+        call advance()
+      end
+      else do
+        call ast.failAt(peekOffset(0), '38.1', 'Invalid token "' || peekText(0) || '" in PARSE template')
+        return spec
+      end
+    end
+    return spec
+
+  parsePushOrQueue: method = .int
+    arg expose ast = .OoAst, off = .int, is_lifo = .int
+    nid = .int; expr = .int
+    call advance()
+    nid = ast.addNode(56, off, '', '', is_lifo)
+    if atClauseEnd() = 0 then do
+      expr = parseExpression(ast, '')
+      call ast.setChildren1(nid, expr)
+    end
+    call consumeClauseEnd(ast)
+    return nid
+
+  parseNumeric: method = .int
+    arg expose ast = .OoAst, off = .int
+    kw = .string; fkw = .string; expr = .int; nid = .int
+    call advance()
+    kw = peekUpper(0)
+    call advance()
+    if kw == 'DIGITS' | kw == 'FUZZ' then do
+      nid = ast.addNode(57, off, kw)
+      if atClauseEnd() = 0 then do
+        expr = parseExpression(ast, '')
+        call ast.setChildren1(nid, expr)
+      end
+      call consumeClauseEnd(ast)
+      return nid
+    end
+    if kw == 'FORM' then do
+      if atClauseEnd() then do
+        call consumeClauseEnd(ast)
+        return ast.addNode(57, off, 'FORM_SCIENTIFIC')
+      end
+      fkw = peekUpper(0)
+      if fkw == 'SCIENTIFIC' & peekKind(1) = 4 then do
+        call advance(); call consumeClauseEnd(ast)
+        return ast.addNode(57, off, 'FORM_SCIENTIFIC')
+      end
+      if fkw == 'ENGINEERING' & peekKind(1) = 4 then do
+        call advance(); call consumeClauseEnd(ast)
+        return ast.addNode(57, off, 'FORM_ENGINEERING')
+      end
+      if fkw == 'VALUE' then call advance()
+      expr = parseExpression(ast, '')
+      call consumeClauseEnd(ast)
+      nid = ast.addNode(57, off, 'FORM')
+      call ast.setChildren1(nid, expr)
+      return nid
+    end
+    call ast.failAt(off, '25.15', 'Invalid NUMERIC subkeyword "' || kw || '"')
+    return 0
+
+  parseTrace: method = .int
+    arg expose ast = .OoAst, off = .int
+    nid = .int; expr = .int; raw = .string
+    call advance()
+    nid = ast.addNode(58, off)
+    if atClauseEnd() then do
+      call consumeClauseEnd(ast)
+      return nid
+    end
+    if peekKind(0) = 1 & peekUpper(0) == 'VALUE' & peekKind(1) <> 4 then do
+      call advance()
+      expr = parseExpression(ast, '')
+    end
+    else if peekKind(0) = 10 then do
+      expr = parseExpression(ast, '')
+    end
+    else do
+      raw = ''
+      do while atClauseEnd() = 0
+        raw = raw || peekText(0)
+        call advance()
+      end
+      expr = ast.addNode(1, off, raw)
+    end
+    call ast.setChildren1(nid, expr)
+    call consumeClauseEnd(ast)
+    return nid
+
+  parseAddress: method = .int
+    arg expose ast = .OoAst, off = .int
+    env_s = .string; env_e = .int; cmd_e = .int; nid = .int
+    call advance()
+    if atClauseEnd() then do
+      call consumeClauseEnd(ast)
+      return ast.addNode(59, off, '', '', 1)
+    end
+    if peekKind(0) = 1 & peekUpper(0) == 'VALUE' & peekKind(1) <> 4 then do
+      call advance()
+      env_e = parseExpression(ast, '')
+      call consumeClauseEnd(ast)
+      nid = ast.addNode(59, off, '', '', 0)
+      call ast.setChildren1(nid, env_e)
+      return nid
+    end
+    if peekKind(0) = 10 then do
+      env_e = parseExpression(ast, '')
+      call consumeClauseEnd(ast)
+      nid = ast.addNode(59, off, '', '', 0)
+      call ast.setChildren1(nid, env_e)
+      return nid
+    end
+    env_s = parseNameOrString(ast, 'ADDRESS environment name')
+    env_e = ast.addNode(1, off, env_s)
+    if atClauseEnd() then do
+      call consumeClauseEnd(ast)
+      nid = ast.addNode(59, off, '', '', 0)
+      call ast.setChildren1(nid, env_e)
+      return nid
+    end
+    cmd_e = parseExpression(ast, '')
+    call consumeClauseEnd(ast)
+    nid = ast.addNode(38, off, env_s)
+    call ast.setChildren2(nid, cmd_e, env_e)
+    return nid
+
+  parseRaise: method = .int
+    arg expose ast = .OoAst, off = .int
+    cond_nm = .string; absent_n = .int; code_e = .int; desc_e = .int; add_e = .int; ret_e = .int
+    has_add = .int; is_arr = .int; has_ret = .int; exit_m = .int; kw = .string
+    arr_items = .int[]; flags = .int; kids = .int[]; nid = .int
+
+    call advance()
+    cond_nm = upper(parseNameOrString(ast, 'RAISE condition name'))
+    absent_n = ast.addNode(3, off)
+    code_e = absent_n; desc_e = absent_n; add_e = absent_n; ret_e = absent_n
+    has_add = 0; is_arr = 0; has_ret = 0; exit_m = 0
+
+    if cond_nm == 'USER' then do
+      cond_nm = 'USER ' || upper(parseNameOrString(ast, 'RAISE USER name'))
+    end
+    else if cond_nm == 'SYNTAX' | cond_nm == 'ERROR' | cond_nm == 'FAILURE' then do
+      code_e = parseExpression(ast, 'DESCRIPTION ADDITIONAL ARRAY RETURN EXIT')
+    end
+
+    do while atClauseEnd() = 0 & ast.status() = 0
+      kw = peekUpper(0)
+      call advance()
+      if kw == 'DESCRIPTION' then do
+        desc_e = parseExpression(ast, 'DESCRIPTION ADDITIONAL ARRAY RETURN EXIT')
+      end
+      else if kw == 'ADDITIONAL' then do
+        has_add = 1; is_arr = 0
+        add_e = parseExpression(ast, 'DESCRIPTION ADDITIONAL ARRAY RETURN EXIT')
+      end
+      else if kw == 'ARRAY' then do
+        has_add = 1; is_arr = 1
+        if peekKind(0) <> 10 then do
+          call ast.failAt(peekOffset(0), '25.915', 'RAISE ARRAY requires "("')
+          return 0
+        end
+        call advance()
+        arr_items = parseCallArgList(ast, 1)
+        if peekKind(0) <> 11 then do
+          call ast.failAt(peekOffset(0), '36.1', 'Missing ")" after RAISE ARRAY arguments')
+          return 0
+        end
+        call advance()
+        add_e = ast.addNode(11, off)
+        call ast.setChildren(add_e, arr_items)
+      end
+      else if kw == 'RETURN' then do
+        has_ret = 1; exit_m = 0
+        if atClauseEnd() = 0 then ret_e = parseExpression(ast, 'DESCRIPTION ADDITIONAL ARRAY RETURN EXIT')
+      end
+      else if kw == 'EXIT' then do
+        has_ret = 1; exit_m = 1
+        if atClauseEnd() = 0 then ret_e = parseExpression(ast, 'DESCRIPTION ADDITIONAL ARRAY RETURN EXIT')
+      end
+      else do
+        call ast.failAt(off, '25.906', 'Unknown RAISE option "' || kw || '"')
+        return 0
+      end
+    end
+    call consumeClauseEnd(ast)
+    flags = has_add + is_arr * 2 + has_ret * 4 + exit_m * 8
+    kids[1] = code_e; kids[2] = desc_e; kids[3] = add_e; kids[4] = ret_e
+    nid = ast.addNode(62, off, cond_nm, '', flags)
+    call ast.setChildren(nid, kids)
+    return nid
+
+  parseForward: method = .int
+    arg expose ast = .OoAst, off = .int
+    absent_n = .int; to_e = .int; msg_e = .int; sup_e = .int; fargs = .int[]
+    has_to = .int; has_msg = .int; has_sup = .int; has_args = .int; is_arr = .int; is_cont = .int
+    kw = .string; flags = .int; kids = .int[]; i = .int; nid = .int
+
+    call advance()
+    absent_n = ast.addNode(3, off)
+    to_e = absent_n; msg_e = absent_n; sup_e = absent_n
+    has_to = 0; has_msg = 0; has_sup = 0; has_args = 0; is_arr = 0; is_cont = 0
+
+    do while atClauseEnd() = 0 & ast.status() = 0
+      kw = peekUpper(0)
+      call advance()
+      if kw == 'TO' then do; has_to = 1; to_e = parseExpression(ast, 'TO MESSAGE CLASS ARGUMENTS ARRAY CONTINUE'); end
+      else if kw == 'MESSAGE' then do; has_msg = 1; msg_e = parseExpression(ast, 'TO MESSAGE CLASS ARGUMENTS ARRAY CONTINUE'); end
+      else if kw == 'CLASS' then do; has_sup = 1; sup_e = parseExpression(ast, 'TO MESSAGE CLASS ARGUMENTS ARRAY CONTINUE'); end
+      else if kw == 'ARGUMENTS' then do
+        has_args = 1; is_arr = 0
+        assembler setattrs fargs, 0
+        fargs[1] = parseExpression(ast, 'TO MESSAGE CLASS ARGUMENTS ARRAY CONTINUE')
+      end
+      else if kw == 'ARRAY' then do
+        has_args = 1; is_arr = 1
+        if peekKind(0) <> 10 then do
+          call ast.failAt(peekOffset(0), '25.914', 'FORWARD ARRAY requires "("')
+          return 0
+        end
+        call advance()
+        fargs = parseCallArgList(ast, 1)
+        if peekKind(0) <> 11 then do
+          call ast.failAt(peekOffset(0), '36.1', 'Missing ")" after FORWARD ARRAY arguments')
+          return 0
+        end
+        call advance()
+      end
+      else if kw == 'CONTINUE' then is_cont = 1
+      else do
+        call ast.failAt(off, '25.905', 'Unknown FORWARD option "' || kw || '"')
+        return 0
+      end
+    end
+    call consumeClauseEnd(ast)
+    flags = has_to + has_msg * 2 + has_sup * 4 + has_args * 8 + is_arr * 16 + is_cont * 32
+    kids[1] = to_e; kids[2] = msg_e; kids[3] = sup_e
+    do i = 1 to fargs[0]
+      kids[3 + i] = fargs[i]
+    end
+    nid = ast.addNode(63, off, '', '', flags)
+    call ast.setChildren(nid, kids)
+    return nid
+
+  parseGuard: method = .int
+    arg expose ast = .OoAst, off = .int
+    mode = .int; has_w = .int; we = .int; kw = .string; nid = .int
+    call advance()
+    kw = peekUpper(0)
+    if kw == 'ON' then do; mode = 1; call advance(); end
+    else if kw == 'OFF' then do; mode = 0; call advance(); end
+    else do
+      call ast.failAt(off, '25.912', 'Expected ON or OFF after GUARD')
+      return 0
+    end
+    has_w = 0; we = 0
+    if atClauseEnd() = 0 then do
+      if peekUpper(0) \== 'WHEN' then do
+        call ast.failAt(peekOffset(0), '25.913', 'Expected WHEN or end of clause in GUARD')
+        return 0
+      end
+      call advance()
+      has_w = 1
+      we = parseShortCircuitCondList(ast, '')
+    end
+    call consumeClauseEnd(ast)
+    nid = ast.addNode(64, off, '', '', mode, has_w)
+    if has_w then call ast.setChildren1(nid, we)
+    return nid
+
+  parseInterpret: method = .int
+    arg expose ast = .OoAst, off = .int
+    expr = .int; nid = .int
+    call advance()
+    expr = parseExpression(ast, '')
+    call consumeClauseEnd(ast)
+    nid = ast.addNode(65, off)
+    call ast.setChildren1(nid, expr)
+    return nid
+
+  /* ---- Pratt / Precedence-Climbing Expression Parser ---- */
+
+  isStopKeyword: method = .int
+    arg stop_words = .string
+    u = .string
+    i = .int
+    cnt = .int
+    if stop_words == '' | peekKind(0) <> 1 then return 0
+    if (peekKind(1) = 10 & peekAbut(1) = 1) | peekKind(1) = 15 then return 0
+    u = peekUpper(0)
+    cnt = words(stop_words)
+    do i = 1 to cnt
+      if u == word(stop_words, i) then return 1
+    end
+    return 0
+
+  canStartConcatTerm: method = .int
+    arg stop_words = .string
+    k = .int
+    op = .string
+    if eof() then return 0
+    k = peekKind(0)
+    if k = 1 then return isStopKeyword(stop_words) = 0
+    if k = 2 | k = 3 | k = 5 | k = 6 | k = 10 then return 1
+    if k = 18 then do
+      op = canonicalOp(peekText(0))
+      return op == '\'
+    end
+    return 0
+
+  binaryPrecedence: method = .int
+    arg op = .string
+    if op == '|' | op == '&&' then return 20
+    if op == '&' then return 30
+    if op == '=' | op == '\=' | op == '==' | op == '\==' | op == '<' | op == '>' | op == '<=' | op == '>=' | op == '<<' | op == '>>' | op == '<<=' | op == '>>=' then return 40
+    if op == '||' then return 50
+    if op == '+' | op == '-' then return 60
+    if op == '*' | op == '/' | op == '%' | op == '//' then return 70
+    if op == '**' then return 80
+    return 0
+
+  parseExpression: method = .int
+    arg expose ast = .OoAst, stop_words = .string
+    return parseBinary(ast, 10, stop_words)
+
+  parseBinary: method = .int
+    arg expose ast = .OoAst, min_prec = .int, stop_words = .string
+    lhs = .int
+    off = .int
+    k = .int
+    op = .string
+    prec = .int
+    rhs = .int
+    nid = .int
+
+    lhs = parsePrefixTerm(ast)
+    if ast.status() <> 0 then return 0
+
+    do while eof() = 0 & ast.status() = 0
+      if isStopKeyword(stop_words) then leave
+      k = peekKind(0)
+      op = ''
+      prec = 0
+      off = peekOffset(0)
+      if k = 16 then do
+        op = '='
+        prec = 40
+      end
+      else if k = 18 then do
+        op = canonicalOp(peekText(0))
+        prec = binaryPrecedence(op)
+      end
+
+      if prec > 0 then do
+        if prec < min_prec then leave
+        call advance()
+        rhs = parseBinary(ast, prec + 1, stop_words)
+        nid = ast.addNode(8, off, op)
+        call ast.setChildren2(nid, lhs, rhs)
+        lhs = nid
+        iterate
+      end
+
+      if 50 >= min_prec & canStartConcatTerm(stop_words) then do
+        if peekAbut(0) = 1 then op = '||'
+        else op = ' '
+        rhs = parseBinary(ast, 51, stop_words)
+        nid = ast.addNode(8, off, op)
+        call ast.setChildren2(nid, lhs, rhs)
+        lhs = nid
+        iterate
+      end
+
+      leave
+    end
+    return lhs
+
+  parsePrefixTerm: method = .int
+    arg expose ast = .OoAst
+    off = .int
+    k = .int
+    op = .string
+    sub = .int
+    nid = .int
+    vnm = .string
+
+    off = peekOffset(0)
+    k = peekKind(0)
+    if k = 18 then do
+      op = canonicalOp(peekText(0))
+      if op == '+' | op == '-' | op == '\' then do
+        call advance()
+        sub = parsePrefixTerm(ast)
+        nid = ast.addNode(7, off, op)
+        call ast.setChildren1(nid, sub)
+        return nid
+      end
+      if op == '>' & peekKind(1) = 1 then do
+        call advance()
+        vnm = peekText(0)
+        call advance()
+        return ast.addNode(6, off, vnm)
+      end
+    end
+    return parsePostfixTerm(ast)
+
+  parsePostfixTerm: method = .int
+    arg expose ast = .OoAst
+    term = .int
+    k = .int
+    off = .int
+    is_casc = .int
+    is_dyn_sel = .int
+    msg_expr = .int
+    mname = .string
+    sup_mode = .int
+    sup_expr = .int
+    sup_ns = .string
+    sup_nm = .string
+    margs = .int[]
+    kids = .int[]
+    i = .int
+    nid = .int
+
+    term = parsePrimary(ast)
+    if ast.status() <> 0 then return 0
+
+    do while eof() = 0 & ast.status() = 0
+      k = peekKind(0)
+      off = peekOffset(0)
+      if k = 8 | k = 9 then do
+        is_casc = (k = 9)
+        call advance()
+        is_dyn_sel = 0
+        msg_expr = 0
+        if peekKind(0) = 10 then do
+          is_dyn_sel = 1
+          mname = ''
+          call advance()
+          msg_expr = parseExpression(ast, '')
+          if peekKind(0) <> 11 then do
+            call ast.failAt(peekOffset(0), '36.1', 'Missing ")" after dynamic message selector expression')
+            return 0
+          end
+          call advance()
+        end
+        else do
+          mname = llounicode..llo_simple_upper(parseNameOrString(ast, 'message name after "~"'))
+        end
+        if ast.status() <> 0 then return 0
+        sup_mode = 0
+        sup_expr = 0
+        if peekKind(0) = 15 then do
+          call advance()
+          if peekKind(0) = 1 & peekUpper(0) == 'SUPER' & peekKind(1) <> 15 then do
+            sup_mode = 1
+            call advance()
+          end
+          else if (peekKind(0) = 1 | peekKind(0) = 5) & peekKind(1) = 15 then do
+            sup_mode = 2
+            sup_ns = peekText(0)
+            if left(sup_ns, 1) == '.' then sup_ns = substr(sup_ns, 2)
+            call advance(); call advance()
+            sup_nm = parseNameOrString(ast, 'superclass name')
+            sup_expr = ast.addNode(5, off, sup_nm, sup_ns)
+          end
+          else if peekKind(0) = 5 then do
+            sup_mode = 2
+            sup_expr = ast.addNode(5, peekOffset(0), peekText(0), '')
+            call advance()
+          end
+          else if peekKind(0) = 1 then do
+            sup_mode = 2
+            sup_expr = ast.addNode(4, peekOffset(0), peekText(0))
+            call advance()
+          end
+          else if peekKind(0) = 10 then do
+            sup_mode = 2
+            call advance()
+            sup_expr = parseExpression(ast, '')
+            if peekKind(0) <> 11 then do
+              call ast.failAt(peekOffset(0), '36.1', 'Missing ")" after superclass override expression')
+              return 0
+            end
+            call advance()
+          end
+          else do
+            call ast.failAt(peekOffset(0), '19.1', 'Expected superclass scope after ":"')
+            return 0
+          end
+        end
+
+        assembler setattrs margs, 0
+        if peekKind(0) = 10 & peekAbut(0) = 1 then do
+          call advance()
+          if peekKind(0) <> 11 then margs = parseCallArgList(ast, 1)
+          if peekKind(0) <> 11 then do
+            call ast.failAt(peekOffset(0), '36.1', 'Missing ")" in message argument list for ' || mname)
+            return 0
+          end
+          call advance()
+        end
+
+        assembler setattrs kids, 0
+        kids[1] = term
+        if is_dyn_sel then do
+          kids[2] = msg_expr
+          if sup_mode = 2 then do
+            kids[3] = sup_expr
+            do i = 1 to margs[0]; kids[3 + i] = margs[i]; end
+          end
+          else do
+            do i = 1 to margs[0]; kids[2 + i] = margs[i]; end
+          end
+          nid = ast.addNode(9, off, '', '', is_casc, sup_mode + 10)
+        end
+        else do
+          if sup_mode = 2 then do
+            kids[2] = sup_expr
+            do i = 1 to margs[0]; kids[2 + i] = margs[i]; end
+          end
+          else do
+            do i = 1 to margs[0]; kids[1 + i] = margs[i]; end
+          end
+          nid = ast.addNode(9, off, mname, '', is_casc, sup_mode)
+        end
+        call ast.setChildren(nid, kids)
+        term = nid
+        iterate
+      end
+
+      if k = 12 then do
+        call advance()
+        assembler setattrs margs, 0
+        if peekKind(0) <> 13 then margs = parseCallArgList(ast, 1)
+        if peekKind(0) <> 13 then do
+          call ast.failAt(peekOffset(0), '36.2', 'Missing "]" in bracket expression')
+          return 0
+        end
+        call advance()
+        assembler setattrs kids, 0
+        kids[1] = term
+        do i = 1 to margs[0]; kids[1 + i] = margs[i]; end
+        nid = ast.addNode(9, off, '[]', '', 0, 0)
+        call ast.setChildren(nid, kids)
+        term = nid
+        iterate
+      end
+
+      leave
+    end
+    return term
+
+  parsePrimary: method = .int
+    arg expose ast = .OoAst
+    off = .int; k = .int; txt = .string; ns = .string; fnm = .string
+    fargs = .int[]; nid = .int; inner = .int; items = .int[]; rest_items = .int[]; i = .int
+
+    if eof() then do
+      call ast.failAt(peekOffset(0), '35.1', 'Unexpected end of input in expression')
+      return 0
+    end
+    off = peekOffset(0)
+    k = peekKind(0)
+
+    if k = 10 then do
+      call advance()
+      if peekKind(0) = 14 then do
+        items = parseCallArgList(ast, 1)
+        if peekKind(0) <> 11 then do
+          call ast.failAt(peekOffset(0), '36.1', 'Missing ")" in array expression')
+          return 0
+        end
+        call advance()
+        nid = ast.addNode(11, off)
+        call ast.setChildren(nid, items)
+        return nid
+      end
+      inner = parseExpression(ast, '')
+      if peekKind(0) = 14 then do
+        items[1] = inner
+        call advance()
+        if peekKind(0) = 11 then do
+          items[2] = ast.addNode(3, peekOffset(0))
+        end
+        else do
+          rest_items = parseCallArgList(ast, 1)
+          do i = 1 to rest_items[0]
+            items[items[0] + 1] = rest_items[i]
+          end
+        end
+        if peekKind(0) <> 11 then do
+          call ast.failAt(peekOffset(0), '36.1', 'Missing ")" in array expression')
+          return 0
+        end
+        call advance()
+        nid = ast.addNode(11, off)
+        call ast.setChildren(nid, items)
+        return nid
+      end
+      if peekKind(0) <> 11 then do
+        call ast.failAt(peekOffset(0), '36.1', 'Missing ")" in expression')
+        return 0
+      end
+      call advance()
+      return inner
+    end
+
+    if k = 2 then do
+      txt = peekText(0)
+      call advance()
+      return ast.addNode(1, off, txt)
+    end
+
+    if k = 6 then do
+      txt = llounicode..llo_simple_upper(peekText(0))
+      call advance()
+      return ast.addNode(1, off, txt)
+    end
+
+    if k = 19 then do
+      call advance()
+      return ast.addNode(1, off, '.')
+    end
+
+    if k = 3 then do
+      txt = decodeStringToken(_pos, ast)
+      call advance()
+      if peekKind(0) = 10 & peekAbut(0) = 1 then do
+        call advance()
+        if peekKind(0) <> 11 then fargs = parseCallArgList(ast, 1)
+        if peekKind(0) <> 11 then do
+          call ast.failAt(peekOffset(0), '36.1', 'Missing ")" in function call')
+          return 0
+        end
+        call advance()
+        nid = ast.addNode(10, off, txt, '', 1)
+        call ast.setChildren(nid, fargs)
+        return nid
+      end
+      return ast.addNode(1, off, txt)
+    end
+
+    if k = 5 then do
+      if peekKind(1) = 15 & (peekKind(2) = 1 | peekKind(2) = 5) then do
+        ns = substr(peekText(0), 2)
+        call advance(); call advance()
+        fnm = peekText(0)
+        call advance()
+        return ast.addNode(5, off, fnm, ns)
+      end
+      txt = peekText(0)
+      call advance()
+      if txt == '.nil' | upper(txt) == '.NIL' then return ast.addNode(2, off)
+      return ast.addNode(5, off, txt, '')
+    end
+
+    if k = 1 then do
+      if peekKind(1) = 15 & (peekKind(2) = 1 | peekKind(2) = 5) then do
+        ns = peekText(0)
+        call advance(); call advance()
+        fnm = peekText(0)
+        call advance()
+        if peekKind(0) = 10 & peekAbut(0) = 1 then do
+          call advance()
+          if peekKind(0) <> 11 then fargs = parseCallArgList(ast, 1)
+          if peekKind(0) <> 11 then do
+            call ast.failAt(peekOffset(0), '36.1', 'Missing ")" in namespace function call')
+            return 0
+          end
+          call advance()
+          nid = ast.addNode(10, off, fnm, ns, 0)
+          call ast.setChildren(nid, fargs)
+          return nid
+        end
+        return ast.addNode(5, off, fnm, ns)
+      end
+
+      txt = peekText(0)
+      call advance()
+      if peekKind(0) = 10 & peekAbut(0) = 1 then do
+        call advance()
+        if peekKind(0) <> 11 then fargs = parseCallArgList(ast, 1)
+        if peekKind(0) <> 11 then do
+          call ast.failAt(peekOffset(0), '36.1', 'Missing ")" in function call ' || txt)
+          return 0
+        end
+        call advance()
+        nid = ast.addNode(10, off, txt, '', 0)
+        call ast.setChildren(nid, fargs)
+        return nid
+      end
+      return ast.addNode(4, off, txt)
+    end
+
+    call ast.failAt(off, '35.1', 'Unexpected token "' || peekText(0) || '" in expression')
+    return 0
+
+/* ---- Public Parse Entry Point ---- */
+
+llo_parse_source: procedure = .OoAst
+  arg source = .binary, filename = '<source>', byte_limit = 8388608
+  ast = .OoAst
+  res_map = .lloref..OoHashTable
+  res_bodies = .string[]
+  shielded = .binary
+  lang_ref = reference .lllanguage..definition
+  lang = .lllanguage..definition
+  policy = .lllimits..policy
+  comments = .llcomments..rules
+  ok = .int
+  req = .lllanguage..request
+  lex_st = .int
+  raw = .llcore..stream
+  raw_n = .int
+  i = .int
+  rk = .int; rf = .int; rl = .int
+  raw_slice = .binary
+  bad_byte = .binary
+  t_id = .int; t_num = .int; t_str = .int; t_sep = .int; t_env = .int; t_const = .int
+  t_dir = .int; t_tilde = .int; t_twid = .int; t_open = .int; t_close = .int
+  t_lbr = .int; t_rbr = .int; t_comma = .int; t_colon = .int; t_ass = .int; t_cass = .int; t_op = .int; t_dot = .int
+  role_by_sym = .int[]
+  f_kind = .int[]; f_first = .int[]; f_last = .int[]; f_abut = .int[]; f_nl = .int[]
+  f_text = .string[]; f_upper = .string[]
+  fn = .int; prev_end = .int; is_cont = .int; nl_b = .binary
+  sfx = .string; sfx_end = .int
+  lr_stream = .llcore..stream
+  parse_st = .int
+  p = .OoParser
+
+  ast = .OoAst(filename, source)
+  if byte_limit < 1 | <blen>(source) > byte_limit then do
+    call ast.failAt(0, '5.1', 'Source byte budget exceeded')
+    return ast
+  end
+
+  res_map = .lloref..OoHashTable(8)
+  shielded = shield_shebang_and_resources(source, ast, res_map, res_bodies)
+  if ast.status() <> 0 then return ast
+
+  lang_ref = prepared_language()
+  if <refvalid>(lang_ref) = 0 then do
+    call ast.failAt(0, '5.1', 'Level O grammar preparation failed')
+    return ast
+  end
+  lang = dereference lang_ref
+
+  policy = .lllimits..policy()
+  ok = policy.set('source.bytes', byte_limit)
+
+  comments = .llcomments..rules()
+  ok = comments.add('block', 'nested', '/*', '*/')
+  ok = comments.add('line', 'line', '--', '')
+  if comments.validate() = 0 then do
+    call ast.failAt(0, '5.1', 'Comment rule setup failed')
+    return ast
+  end
+
+  req = .lllanguage..request.borrowed(lang_ref, shielded, policy, comments)
+  lex_st = req.lex(0)
+  if lex_st <> 0 then do
+    rf = req.offset()
+    if rf >= 0 & rf < <blen>(source) then do
+      bad_byte = binsubstr(source, rf + 1, 1)
+      if bad_byte == ("'" as .binary) | bad_byte == ('"' as .binary) then do
+        call ast.failAt(rf, '6.2', 'Unmatched quote in string literal')
+        return ast
+      end
+    end
+    call ast.failAt(rf, '6.1', req.error())
+    return ast
+  end
+
+  raw = req.tokens()
+  raw_n = raw.size()
+
+  t_id    = lang.tokenid('identifier')
+  t_num   = lang.tokenid('number')
+  t_str   = lang.tokenid('string')
+  t_sep   = lang.tokenid('separator')
+  t_env   = lang.tokenid('envsymbol')
+  t_const = lang.tokenid('constantname')
+  t_dir   = lang.tokenid('directive')
+  t_tilde = lang.tokenid('tilde')
+  t_twid  = lang.tokenid('twiddle')
+  t_open  = lang.tokenid('open')
+  t_close = lang.tokenid('close')
+  t_lbr   = lang.tokenid('lbrack')
+  t_rbr   = lang.tokenid('rbrack')
+  t_comma = lang.tokenid('comma')
+  t_colon = lang.tokenid('colon')
+  t_ass   = lang.tokenid('assign')
+  t_cass  = lang.tokenid('compassign')
+  t_op    = lang.tokenid('operator')
+  t_dot   = lang.tokenid('dot')
+
+  role_by_sym[t_id + 1] = 1; role_by_sym[t_num + 1] = 2; role_by_sym[t_str + 1] = 3
+  role_by_sym[t_sep + 1] = 4; role_by_sym[t_env + 1] = 5; role_by_sym[t_const + 1] = 6
+  role_by_sym[t_dir + 1] = 7; role_by_sym[t_tilde + 1] = 8; role_by_sym[t_twid + 1] = 9
+  role_by_sym[t_open + 1] = 10; role_by_sym[t_close + 1] = 11; role_by_sym[t_lbr + 1] = 12
+  role_by_sym[t_rbr + 1] = 13; role_by_sym[t_comma + 1] = 14; role_by_sym[t_colon + 1] = 15
+  role_by_sym[t_ass + 1] = 16; role_by_sym[t_cass + 1] = 17; role_by_sym[t_op + 1] = 18
+  role_by_sym[t_dot + 1] = 19
+
+  lr_stream = .llcore..stream.tokens(shielded)
+  fn = 0
+  prev_end = -1
+  i = 0
+  do while i < raw_n
+    rk = raw.symbol(i)
+    rf = raw.start(i)
+    rl = raw.finish(i + 1)
+
+    if rk = t_op & rl - rf > 1 then do
+      raw_slice = binsubstr(source, rf + 1, rl - rf)
+      if binpos('/*' as .binary, raw_slice) > 0 | binpos('--' as .binary, raw_slice) > 0 then do
+        call ast.failAt(rf, '35.1', 'Comment cannot separate composite operator characters')
+        return ast
+      end
+    end
+
+    if rk = t_str & i + 1 < raw_n & raw.symbol(i + 1) = t_id & raw.start(i + 1) = rl then do
+      sfx_end = raw.finish(i + 2)
+      if sfx_end - rl = 1 then do
+        sfx = upper((binsubstr(shielded, rl + 1, 1)) as .string)
+        if sfx == 'X' | sfx == 'B' then do
+          rl = sfx_end
+          i = i + 1
+        end
+      end
+    end
+
+    is_cont = 0
+    if (rk = t_comma | (rk = t_op & rl - rf = 1 & (binsubstr(shielded, rf + 1, 1) as .string) == '-')) & i + 1 < raw_n then do
+      if raw.symbol(i + 1) = t_sep then do
+        nl_b = binsubstr(shielded, raw.start(i + 1) + 1, raw.finish(i + 2) - raw.start(i + 1))
+        if nl_b == ('0a'x as .binary) | nl_b == ('0d'x as .binary) | nl_b == ('0d0a'x as .binary) then do
+          is_cont = 1
+          i = i + 2
+          if nl_b == ('0d'x as .binary) & i < raw_n & raw.symbol(i) = t_sep then do
+            if binsubstr(shielded, raw.start(i) + 1, raw.finish(i + 1) - raw.start(i)) == ('0a'x as .binary) then i = i + 1
+          end
+        end
+      end
+    end
+    if is_cont then iterate
+
+    ok = lr_stream.append(rk, rf, rl)
+    fn = fn + 1
+    f_kind[fn] = role_by_sym[rk + 1]
+    f_first[fn] = rf
+    f_last[fn] = rl
+    f_abut[fn] = (fn > 1 & rf = prev_end)
+    if rk = t_sep then do
+      nl_b = binsubstr(shielded, rf + 1, rl - rf)
+      f_nl[fn] = (nl_b \== (';' as .binary))
+      f_text[fn] = ';'
+      f_upper[fn] = ';'
+    end
+    else do
+      f_nl[fn] = 0
+      f_text[fn] = (binsubstr(shielded, rf + 1, rl - rf)) as .string
+      f_upper[fn] = llounicode..llo_simple_upper(f_text[fn])
+    end
+    prev_end = rl
+    i = i + 1
+  end
+
+  if fn = 0 | f_kind[fn] <> 4 then do
+    ok = lr_stream.synthetic(t_sep, <blen>(shielded))
+    fn = fn + 1
+    f_kind[fn] = 4
+    f_first[fn] = <blen>(shielded)
+    f_last[fn] = <blen>(shielded)
+    f_abut[fn] = 0
+    f_nl[fn] = 1
+    f_text[fn] = ';'
+    f_upper[fn] = ';'
+  end
+
+  parse_st = req.parse_tokens(lr_stream)
+  if parse_st <> 0 then do
+    call ast.failAt(req.offset(), '35.1', req.error())
+    return ast
+  end
+
+  p = .OoParser(source, f_kind, f_first, f_last, f_abut, f_nl, f_text, f_upper, res_map, res_bodies)
+  call p.parseProgram(ast)
+  return ast

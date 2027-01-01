@@ -1,0 +1,1507 @@
+/* cREXX License (MIT). Clean-room Level O Tier 2 Collection Mixins & Classes:
+ * Collection, OrderedCollection, MapCollection, SetCollection, Array (1-D &
+ * multi-D sparse), List, Queue, CircularQueue, Directory, StringTable,
+ * Properties, Table, IdentityTable, Relation, Set, and Bag. */
+options levelb
+namespace llotier2 expose llo_tier2_dispatch
+import rxfnsb
+import rxfs
+import lloref
+import lloheap
+import llobehav
+import llounicode
+import llobifs
+import lloenv
+import llotier1
+
+/* ---- Multi-D Array Coordinate Helpers ---- */
+
+llo_array_coords: procedure = .int
+  arg bid = .int, args = .lloref..OoRef[], start_arg = .int, expose ok = .int
+  rank = .int
+  n_supplied = .int
+  idx_arr = .lloref..OoRef[]
+  mx = .int
+  aok = .int
+  use_arr = .int
+  i = .int
+  c = .int
+  ext = .int
+  lin = .int
+  cok = .int
+  ignored = .lloref..OoRef
+  ok = 1
+  rank = _heap.bktDimCount(bid)
+  if rank < 1 then rank = 1
+  n_supplied = args[0] - start_arg + 1
+  use_arr = 0
+  if n_supplied = 1 & args[start_arg].isHeap() then do
+    idx_arr = llotier1..llo_extract_array_refs(args[start_arg], mx, aok)
+    if aok then do
+      use_arr = 1
+      n_supplied = mx
+    end
+  end
+  if rank = 1 & _heap.bktDimAt(bid, 1) = 0 then do
+    /* 1-D open dynamic array */
+    if n_supplied <> 1 then do
+      ok = 0
+      ignored = lloenv..llo_raise_syntax('93.927', 'Incorrect number of array subscripts')
+      return 0
+    end
+    if use_arr then c = llotier1..llo_arg_int(idx_arr, 1, 0, 1, cok)
+    else c = llotier1..llo_arg_int(args, start_arg, 0, 1, cok)
+    if cok = 0 | c < 1 then do
+      ok = 0
+      if cok then ignored = lloenv..llo_raise_syntax('93.924', 'Array index must be positive; found ' || c)
+      return 0
+    end
+    return c
+  end
+  if n_supplied <> rank then do
+    ok = 0
+    ignored = lloenv..llo_raise_syntax('93.927', 'Expected ' || rank || ' array subscripts, got ' || n_supplied)
+    return 0
+  end
+  lin = 0
+  do i = 1 to rank
+    if use_arr then c = llotier1..llo_arg_int(idx_arr, i, 0, 1, cok)
+    else c = llotier1..llo_arg_int(args, start_arg + i - 1, 0, 1, cok)
+    if cok = 0 then do; ok = 0; return 0; end
+    ext = _heap.bktDimAt(bid, i)
+    if c < 1 | (ext > 0 & c > ext) then do
+      ok = 0
+      ignored = lloenv..llo_raise_syntax('93.924', 'Array subscript ' || c || ' out of bounds 1..' || ext)
+      return 0
+    end
+    if i = 1 then lin = c - 1
+    else lin = lin * ext + (c - 1)
+  end
+  return lin + 1
+
+llo_array_lin_to_index_ref: procedure = .lloref..OoRef
+  arg bid = .int, lin1 = .int
+  rank = .int
+  rem = .int
+  coords = .lloref..OoRef[]
+  i = .int
+  ext = .int
+  c = .int
+  rank = _heap.bktDimCount(bid)
+  if rank <= 1 & _heap.bktDimAt(bid, 1) = 0 then return .lloref..OoRef.ofString(lin1 as .string)
+  if rank = 1 then return .lloref..OoRef.ofString(lin1 as .string)
+  rem = lin1 - 1
+  do i = rank to 1 by -1
+    ext = _heap.bktDimAt(bid, i)
+    c = (rem // ext) + 1
+    rem = rem <idiv> ext
+    coords[i] = .lloref..OoRef.ofString(c as .string)
+  end
+  return llotier1..llo_make_array_1d(coords, rank)
+
+/** Stable bottom-up merge sort for Array~sort / sortWith. */
+llo_sort_refs: procedure = .lloref..OoRef[]
+  arg items = .lloref..OoRef[], has_comp = .int, comp = .lloref..OoRef
+  n = .int
+  arr = .lloref..OoRef[]
+  scratch = .lloref..OoRef[]
+  i = .int
+  width = .int
+  first = .int
+  mid = .int
+  last = .int
+  a = .int
+  b = .int
+  out = .int
+  cmp = .int
+  cargs = .lloref..OoRef[]
+  cans = .lloref..OoRef
+  wok = .int
+  n = items[0]
+  do i = 1 to n
+    arr[i] = items[i]
+  end
+  width = 1
+  do while width < n
+    first = 1
+    do while first <= n
+      mid = first + width
+      if mid > n + 1 then mid = n + 1
+      last = first + width * 2
+      if last > n + 1 then last = n + 1
+      a = first
+      b = mid
+      do out = first to last - 1
+        if a < mid & b < last then do
+          if has_comp then do
+            assembler setattrs cargs, 0
+            cargs[1] = arr[a]
+            cargs[2] = arr[b]
+            cans = lloenv..llo_send_msg(0, comp, 'COMPARE', cargs, 0)
+            if _env.unwindKind() <> 0 then return arr
+            cmp = lloref..llo_scalar_to_int(lloenv..llo_coerce_string(cans), 9, 0, 1, wok)
+          end
+          else if arr[a].isString() & arr[b].isString() then do
+            cmp = lloref..llo_scalar_strict_cmp(arr[a].scalar(), arr[b].scalar())
+          end
+          else do
+            assembler setattrs cargs, 0
+            cargs[1] = arr[b]
+            cans = lloenv..llo_send_msg(0, arr[a], 'COMPARETO', cargs, 0)
+            if _env.unwindKind() <> 0 then return arr
+            cmp = lloref..llo_scalar_to_int(lloenv..llo_coerce_string(cans), 9, 0, 1, wok)
+          end
+          if cmp <= 0 then do; scratch[out] = arr[a]; a = a + 1; end
+          else do; scratch[out] = arr[b]; b = b + 1; end
+        end
+        else if a < mid then do; scratch[out] = arr[a]; a = a + 1; end
+        else do; scratch[out] = arr[b]; b = b + 1; end
+      end
+      first = first + width * 2
+    end
+    do i = 1 to n
+      arr[i] = scratch[i]
+    end
+    width = width * 2
+  end
+  return arr
+
+/* ---- Generic Object-Keyed Hash Table Helpers (Table, IdentityTable, Relation, Set, Bag) ---- */
+
+llo_obj_bucket_key: procedure = .string
+  arg k = .lloref..OoRef, by_identity = .int
+  if by_identity then return 'I:' || (k.idHash() as .string)
+  if k.isString() then return 'S:' || (lloref..llo_fnv1a(k.scalar()) as .string)
+  return 'H:' || (k.idHash() as .string)
+
+llo_obj_keys_match: procedure = .int
+  arg a = .lloref..OoRef, b = .lloref..OoRef, by_identity = .int
+  if by_identity then return a.sameIdentity(b)
+  return llotier1..llo_ref_eq(a, b, 1)
+
+llo_obj_map_put: procedure = .void
+  arg bid = .int, key = .lloref..OoRef, val = .lloref..OoRef, by_identity = .int, multi = .int
+  hkey = .string
+  head = .int
+  cur = .int
+  idx = .int
+  hkey = llo_obj_bucket_key(key, by_identity)
+  head = _heap.bktMapGet(bid, hkey)
+  if multi = 0 then do
+    cur = head
+    do while cur > 0
+      if _heap.bktFlagAt(bid, cur) = 1 then do
+        if llo_obj_keys_match(_heap.bktKeyAt(bid, cur), key, by_identity) then do
+          call _heap.bktSetItemAt(bid, cur, val)
+          call _heap.bktSetFlagAt(bid, cur, 1)
+          return
+        end
+      end
+      cur = _heap.bktNextAt(bid, cur)
+    end
+  end
+  idx = _heap.bktRawSize(bid) + 1
+  call _heap.bktSetKeyAt(bid, idx, key)
+  call _heap.bktSetItemAt(bid, idx, val)
+  call _heap.bktSetFlagAt(bid, idx, 1)
+  call _heap.bktSetNextAt(bid, idx, head)
+  call _heap.bktMapPut(bid, hkey, idx)
+  call _heap.bktSetLiveCount(bid, _heap.bktLiveCount(bid) + 1)
+  return
+
+llo_obj_map_get: procedure = .lloref..OoRef
+  arg bid = .int, key = .lloref..OoRef, by_identity = .int
+  hkey = .string
+  cur = .int
+  hkey = llo_obj_bucket_key(key, by_identity)
+  cur = _heap.bktMapGet(bid, hkey)
+  do while cur > 0
+    if _heap.bktFlagAt(bid, cur) = 1 then do
+      if llo_obj_keys_match(_heap.bktKeyAt(bid, cur), key, by_identity) then return _heap.bktItemAt(bid, cur)
+    end
+    cur = _heap.bktNextAt(bid, cur)
+  end
+  return .lloref..OoRef.ofNil()
+
+llo_obj_map_has: procedure = .int
+  arg bid = .int, key = .lloref..OoRef, by_identity = .int
+  hkey = .string
+  cur = .int
+  hkey = llo_obj_bucket_key(key, by_identity)
+  cur = _heap.bktMapGet(bid, hkey)
+  do while cur > 0
+    if _heap.bktFlagAt(bid, cur) = 1 then do
+      if llo_obj_keys_match(_heap.bktKeyAt(bid, cur), key, by_identity) then return 1
+    end
+    cur = _heap.bktNextAt(bid, cur)
+  end
+  return 0
+
+llo_obj_map_remove: procedure = .lloref..OoRef
+  arg bid = .int, key = .lloref..OoRef, by_identity = .int, remove_all = .int, expose removed_list = .lloref..OoRef[]
+  hkey = .string
+  cur = .int
+  first_old = .lloref..OoRef
+  got_one = .int
+  removed_list = .lloref..OoRef[]
+  first_old = .lloref..OoRef.ofNil()
+  got_one = 0
+  hkey = llo_obj_bucket_key(key, by_identity)
+  cur = _heap.bktMapGet(bid, hkey)
+  do while cur > 0
+    if _heap.bktFlagAt(bid, cur) = 1 then do
+      if llo_obj_keys_match(_heap.bktKeyAt(bid, cur), key, by_identity) then do
+        first_old = _heap.bktItemAt(bid, cur)
+        removed_list[removed_list[0] + 1] = first_old
+        call _heap.bktSetItemAt(bid, cur, .lloref..OoRef())
+        call _heap.bktSetKeyAt(bid, cur, .lloref..OoRef())
+        call _heap.bktSetFlagAt(bid, cur, 0)
+        call _heap.bktSetLiveCount(bid, _heap.bktLiveCount(bid) - 1)
+        got_one = 1
+        if remove_all = 0 then return first_old
+      end
+    end
+    cur = _heap.bktNextAt(bid, cur)
+  end
+  if got_one then return first_old
+  return .lloref..OoRef.ofNil()
+
+/* ---- Tier 2 Collection Dispatcher (code_id 401..499) ---- */
+
+llo_tier2_dispatch: procedure = .lloref..OoRef
+  arg code_id = .int, recv = .lloref..OoRef, args = .lloref..OoRef[]
+  msg = .string
+  ok = .int
+  s = .int
+  pk = .int
+  bid = .int
+  b = .lloheap..OoBucket
+  i = .int
+  ignored_nx = .lloref..OoRef
+
+  msg = _env.frameMessageName(0)
+
+  /* ==== 401: ARRAY CLASS METHODS (new, of) ==== */
+  if code_id = 401 then do
+    arr_r = .lloref..OoRef
+    total_cap = .int
+    ext = .int
+    if msg == 'OF' then return llotier1..llo_make_array_1d(args, args[0])
+    /* Array~new(?d1, ?d2, ...) */
+    arr_r = _env.newInstanceOf(recv.slot(), 10, 0, 1)
+    bid = _heap.objBucketId(arr_r.slot())
+    if args[0] = 0 then do
+      call _heap.bktSetDim(bid, 1, 0)
+      call _heap.bktSetCapLimit(bid, 0)
+    end
+    else if args[0] = 1 then do
+      ext = llotier1..llo_arg_int(args, 1, 0, 1, ok)
+      if ok = 0 then return .lloref..OoRef()
+      if ext < 0 then return lloenv..llo_raise_syntax('93.924', 'Array size cannot be negative')
+      call _heap.bktSetDim(bid, 1, 0) /* 1-D remains dynamically expandable in ooRexx! */
+      call _heap.bktSetCapLimit(bid, ext)
+    end
+    else do
+      total_cap = 1
+      do i = 1 to args[0]
+        ext = llotier1..llo_arg_int(args, i, 0, 1, ok)
+        if ok = 0 then return .lloref..OoRef()
+        if ext < 0 then return lloenv..llo_raise_syntax('93.924', 'Array dimension cannot be negative')
+        call _heap.bktSetDim(bid, i, ext)
+        total_cap = total_cap * ext
+      end
+      call _heap.bktSetCapLimit(bid, total_cap)
+    end
+    return arr_r
+  end
+
+  /* ==== 402: ARRAY INSTANCE METHODS ==== */
+  if code_id = 402 then do
+    lin = .int
+    val = .lloref..OoRef
+    its = .lloref..OoRef[]
+    ids = .lloref..OoRef[]
+    n1 = .int
+    n2 = .int
+    s = recv.slot()
+    bid = _heap.objBucketId(s)
+    select
+      when msg == 'ITEMS' then return .lloref..OoRef.ofString(_heap.bktLiveCount(bid) as .string)
+      when msg == 'ISEMPTY' then return lloref..llo_ref_bool(_heap.bktLiveCount(bid) = 0)
+      when msg == 'SIZE' then return .lloref..OoRef.ofString(_heap.bktCapLimit(bid) as .string)
+      when msg == 'DIMENSION' then do
+        if args[0] = 0 then return .lloref..OoRef.ofString(_heap.bktDimCount(bid) as .string)
+        n1 = llotier1..llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        if n1 < 1 | n1 > _heap.bktDimCount(bid) then return .lloref..OoRef.ofString('0')
+        if _heap.bktDimCount(bid) = 1 & _heap.bktDimAt(bid, 1) = 0 then return .lloref..OoRef.ofString(_heap.bktCapLimit(bid) as .string)
+        return .lloref..OoRef.ofString(_heap.bktDimAt(bid, n1) as .string)
+      end
+      when msg == 'DIMENSIONS' then do
+        if _heap.bktDimCount(bid) = 1 & _heap.bktDimAt(bid, 1) = 0 then do
+          ids[1] = .lloref..OoRef.ofString(_heap.bktCapLimit(bid) as .string)
+          return llotier1..llo_make_array_1d(ids, 1)
+        end
+        do i = 1 to _heap.bktDimCount(bid)
+          ids[i] = .lloref..OoRef.ofString(_heap.bktDimAt(bid, i) as .string)
+        end
+        return llotier1..llo_make_array_1d(ids, _heap.bktDimCount(bid))
+      end
+      when msg == '[]' | msg == 'AT' then do
+        lin = llo_array_coords(bid, args, 1, ok); if ok = 0 then return .lloref..OoRef()
+        if lin > _heap.bktRawSize(bid) | _heap.bktFlagAt(bid, lin) = 0 then return .lloref..OoRef.ofNil()
+        return _heap.bktItemAt(bid, lin)
+      end
+      when msg == '[]=' | msg == 'PUT' then do
+        if args[0] < 2 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Array~put requires item and index')
+        lin = llo_array_coords(bid, args, 2, ok); if ok = 0 then return .lloref..OoRef()
+        if _heap.bktFlagAt(bid, lin) = 0 then call _heap.bktSetLiveCount(bid, _heap.bktLiveCount(bid) + 1)
+        call _heap.bktSetItemAt(bid, lin, args[1])
+        if lin > _heap.bktCapLimit(bid) then call _heap.bktSetCapLimit(bid, lin)
+        return .lloref..OoRef()
+      end
+      when msg == 'HASINDEX' then do
+        lin = llo_array_coords(bid, args, 1, ok); if ok = 0 then return .lloref..OoRef()
+        return lloref..llo_ref_bool(lin >= 1 & lin <= _heap.bktRawSize(bid) & _heap.bktFlagAt(bid, lin) = 1)
+      end
+      when msg == 'REMOVE' then do
+        lin = llo_array_coords(bid, args, 1, ok); if ok = 0 then return .lloref..OoRef()
+        if lin > _heap.bktRawSize(bid) | _heap.bktFlagAt(bid, lin) = 0 then return .lloref..OoRef.ofNil()
+        val = _heap.bktItemAt(bid, lin)
+        call _heap.bktSetItemAt(bid, lin, .lloref..OoRef())
+        call _heap.bktSetFlagAt(bid, lin, 0)
+        call _heap.bktSetLiveCount(bid, _heap.bktLiveCount(bid) - 1)
+        return val
+      end
+      when msg == 'APPEND' then do
+        if _heap.bktDimCount(bid) > 1 then return lloenv..llo_raise_syntax('93.900', 'Cannot append to multi-dimensional Array')
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing item for Array~append')
+        n1 = 0
+        do i = _heap.bktRawSize(bid) to 1 by -1
+          if _heap.bktFlagAt(bid, i) = 1 then do; n1 = i; leave; end
+        end
+        n1 = n1 + 1
+        call _heap.bktSetItemAt(bid, n1, args[1])
+        call _heap.bktSetLiveCount(bid, _heap.bktLiveCount(bid) + 1)
+        if n1 > _heap.bktCapLimit(bid) then call _heap.bktSetCapLimit(bid, n1)
+        return .lloref..OoRef.ofString(n1 as .string)
+      end
+      otherwise do
+        b = _heap.getBucket(bid)
+      end
+    end
+    select
+      when msg == 'INSERT' then do
+        /* insert(item, ?index) on 1-D array */
+        ins_at = .int
+        mx_r = .int
+        if b.dimCount() > 1 then return lloenv..llo_raise_syntax('93.900', 'Cannot insert in multi-dimensional Array')
+        if args[0] >= 2 & args[2].isPresent() then do
+          if args[2].isNil() then ins_at = 1
+          else do
+            ins_at = llotier1..llo_arg_int(args, 2, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+            ins_at = ins_at + 1
+          end
+        end
+        else ins_at = b.capLimit() + 1
+        if ins_at < 1 then return lloenv..llo_raise_syntax('93.924', 'Invalid insert index')
+        mx_r = b.capLimit()
+        if b.rawSize() > mx_r then mx_r = b.rawSize()
+        do i = mx_r to ins_at by -1
+          if b.flagAt(i) = 1 then call b.setItemAt(i + 1, b.itemAt(i))
+          else do; call b.setItemAt(i + 1, .lloref..OoRef()); call b.setFlagAt(i + 1, 0); end
+        end
+        if args[0] >= 1 & args[1].isPresent() then do
+          call b.setItemAt(ins_at, args[1])
+          call b.setLiveCount(b.liveCount() + 1)
+        end
+        else do
+          call b.setItemAt(ins_at, .lloref..OoRef())
+          call b.setFlagAt(ins_at, 0)
+        end
+        if mx_r + 1 > b.capLimit() then call b.setCapLimit(mx_r + 1)
+        if ins_at > b.capLimit() then call b.setCapLimit(ins_at)
+        call _heap.putBucket(bid, b)
+        return .lloref..OoRef.ofString(ins_at as .string)
+      end
+      when msg == 'DELETE' then do
+        mx_r = .int
+        if b.dimCount() > 1 then return lloenv..llo_raise_syntax('93.900', 'Cannot delete from multi-dimensional Array')
+        n1 = llotier1..llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        if n1 < 1 then return lloenv..llo_raise_syntax('93.924', 'Invalid delete index')
+        val = .lloref..OoRef.ofNil()
+        if n1 <= b.rawSize() & b.flagAt(n1) = 1 then do
+          val = b.itemAt(n1)
+          call b.setLiveCount(b.liveCount() - 1)
+        end
+        mx_r = b.capLimit()
+        if b.rawSize() > mx_r then mx_r = b.rawSize()
+        do i = n1 to mx_r - 1
+          if b.flagAt(i + 1) = 1 then call b.setItemAt(i, b.itemAt(i + 1))
+          else do; call b.setItemAt(i, .lloref..OoRef()); call b.setFlagAt(i, 0); end
+        end
+        if mx_r >= n1 then do
+          call b.setItemAt(mx_r, .lloref..OoRef())
+          call b.setFlagAt(mx_r, 0)
+          if b.capLimit() > 0 then call b.setCapLimit(b.capLimit() - 1)
+        end
+        call _heap.putBucket(bid, b)
+        return val
+      end
+      when msg == 'FIRST' | msg == 'FIRSTITEM' then do
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 then do
+            if msg == 'FIRSTITEM' then return b.itemAt(i)
+            return llo_array_lin_to_index_ref(bid, i)
+          end
+        end
+        return .lloref..OoRef.ofNil()
+      end
+      when msg == 'LAST' | msg == 'LASTITEM' then do
+        do i = b.rawSize() to 1 by -1
+          if b.flagAt(i) = 1 then do
+            if msg == 'LASTITEM' then return b.itemAt(i)
+            return llo_array_lin_to_index_ref(bid, i)
+          end
+        end
+        return .lloref..OoRef.ofNil()
+      end
+      when msg == 'NEXT' then do
+        lin = llo_array_coords(bid, args, 1, ok); if ok = 0 then return .lloref..OoRef()
+        do i = lin + 1 to b.rawSize()
+          if b.flagAt(i) = 1 then return llo_array_lin_to_index_ref(bid, i)
+        end
+        return .lloref..OoRef.ofNil()
+      end
+      when msg == 'PREVIOUS' then do
+        lin = llo_array_coords(bid, args, 1, ok); if ok = 0 then return .lloref..OoRef()
+        do i = lin - 1 to 1 by -1
+          if b.flagAt(i) = 1 then return llo_array_lin_to_index_ref(bid, i)
+        end
+        return .lloref..OoRef.ofNil()
+      end
+      when msg == 'SECTION' then do
+        n1 = llotier1..llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        n2 = llotier1..llo_arg_int(args, 2, b.capLimit() - n1 + 1, 0, ok); if ok = 0 then return .lloref..OoRef()
+        if n1 < 1 | n2 < 0 then return lloenv..llo_raise_syntax('93.924', 'Invalid section bounds')
+        do i = 1 to n2
+          if (n1 + i - 1) <= b.rawSize() & b.flagAt(n1 + i - 1) = 1 then its[i] = b.itemAt(n1 + i - 1)
+          else its[i] = .lloref..OoRef()
+        end
+        return llotier1..llo_make_array_1d(its, n2)
+      end
+      when msg == 'FILL' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing fill value')
+        do i = 1 to b.capLimit()
+          call b.setItemAt(i, args[1])
+        end
+        call b.setLiveCount(b.capLimit())
+        call _heap.putBucket(bid, b)
+        return recv
+      end
+      when msg == 'EMPTY' then do
+        n1 = b.dimCount()
+        do i = 1 to n1
+          ids[i] = .lloref..OoRef.ofString(b.dimAt(i) as .string)
+        end
+        n2 = b.capLimit()
+        call b.clearAll()
+        do i = 1 to n1
+          call b.setDim(i, ids[i].scalar() as .int)
+        end
+        if n1 > 1 then call b.setCapLimit(n2)
+        call _heap.putBucket(bid, b)
+        return recv
+      end
+      when msg == 'HASITEM' | msg == 'INDEX' | msg == 'REMOVEITEM' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing target item')
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 then do
+            if llotier1..llo_ref_eq(b.itemAt(i), args[1], 1) then do
+              if msg == 'HASITEM' then return lloref..llo_ref_bool(1)
+              if msg == 'INDEX' then return llo_array_lin_to_index_ref(bid, i)
+              val = b.itemAt(i)
+              call b.setItemAt(i, .lloref..OoRef())
+              call b.setFlagAt(i, 0)
+              call b.setLiveCount(b.liveCount() - 1)
+              call _heap.putBucket(bid, b)
+              return val
+            end
+          end
+        end
+        if msg == 'HASITEM' then return lloref..llo_ref_bool(0)
+        return .lloref..OoRef.ofNil()
+      end
+      when msg == 'MAKEARRAY' | msg == 'ALLITEMS' then do
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 then its[its[0] + 1] = b.itemAt(i)
+        end
+        return llotier1..llo_make_array_1d(its, its[0])
+      end
+      when msg == 'ALLINDEXES' then do
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 then ids[ids[0] + 1] = llo_array_lin_to_index_ref(bid, i)
+        end
+        return llotier1..llo_make_array_1d(ids, ids[0])
+      end
+      when msg == 'SUPPLIER' then do
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 then do
+            its[its[0] + 1] = b.itemAt(i)
+            ids[ids[0] + 1] = llo_array_lin_to_index_ref(bid, i)
+          end
+        end
+        return llotier1..llo_make_supplier(its, ids, 0)
+      end
+      when msg == 'TOSTRING' | msg == 'MAKESTRING' then do
+        opt_s = .string
+        sep_s = .string
+        out_s = .string
+        first_f = .int
+        opt_s = upper(left(strip(llotier1..llo_arg_str(args, 1, 'L', 0, ok)), 1))
+        if ok = 0 then return .lloref..OoRef()
+        if opt_s == 'C' then sep_s = llotier1..llo_arg_str(args, 2, '', 0, ok)
+        else sep_s = llotier1..llo_arg_str(args, 2, '0a'x, 0, ok)
+        if ok = 0 then return .lloref..OoRef()
+        out_s = ''
+        first_f = 1
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 then do
+            if first_f = 0 then out_s = out_s || sep_s
+            first_f = 0
+            out_s = out_s || lloenv..llo_coerce_string(b.itemAt(i))
+          end
+        end
+        return .lloref..OoRef.ofString(out_s)
+      end
+      when msg == 'SORT' | msg == 'STABLESORT' | msg == 'SORTWITH' | msg == 'STABLESORTWITH' then do
+        has_c = .int
+        comp_r = .lloref..OoRef
+        sorted = .lloref..OoRef[]
+        has_c = (msg == 'SORTWITH' | msg == 'STABLESORTWITH')
+        if has_c then do
+          if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing Comparator argument')
+          comp_r = args[1]
+        end
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 then its[its[0] + 1] = b.itemAt(i)
+        end
+        sorted = llo_sort_refs(its, has_c, comp_r)
+        if _env.unwindKind() <> 0 then return .lloref..OoRef()
+        call b.clearAll()
+        call b.setDim(1, 0)
+        do i = 1 to sorted[0]
+          call b.setItemAt(i, sorted[i])
+        end
+        call b.setLiveCount(sorted[0])
+        call b.setCapLimit(sorted[0])
+        call _heap.putBucket(bid, b)
+        return recv
+      end
+      when msg == 'APPENDALL' then do
+        sup = .lloref..OoRef
+        no_a = .lloref..OoRef[]
+        ap_a = .lloref..OoRef[]
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing collection for appendAll')
+        sup = lloenv..llo_send_msg(0, args[1], 'SUPPLIER', no_a, 0)
+        do while lloenv..llo_send_msg(0, sup, 'AVAILABLE', no_a, 0).scalar() == '1'
+          ap_a[1] = lloenv..llo_send_msg(0, sup, 'ITEM', no_a, 0)
+          ignored_ap = llo_tier2_dispatch(402, recv, ap_a)
+          ignored_nx = lloenv..llo_send_msg(0, sup, 'NEXT', no_a, 0)
+        end
+        return recv
+      end
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  /* ==== 403: LIST, QUEUE, CIRCULARQUEUE CLASS METHODS (new, of) ==== */
+  if code_id = 403 then do
+    coll_r = .lloref..OoRef
+    cap_n = .int
+    ap_a = .lloref..OoRef[]
+    if recv.slot() = _env.classSlotByTag('LIST') then pk = 11
+    else if recv.slot() = _env.classSlotByTag('QUEUE') then pk = 12
+    else pk = 13
+    coll_r = _env.newInstanceOf(recv.slot(), pk, 0, 1)
+    bid = _heap.objBucketId(coll_r.slot())
+    b = _heap.getBucket(bid)
+    if pk = 13 then do
+      if msg == 'OF' then cap_n = args[0]
+      else do
+        cap_n = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        if cap_n < 0 then return lloenv..llo_raise_syntax('93.924', 'CircularQueue size cannot be negative')
+      end
+      call b.setCapLimit(cap_n)
+    end
+    call _heap.putBucket(bid, b)
+    if msg == 'OF' then do
+      do i = 1 to args[0]
+        if args[i].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Omitted argument in of()')
+        ap_a[1] = args[i]
+        ignored_o = lloenv..llo_send_msg(0, coll_r, 'APPEND', ap_a, 0)
+      end
+    end
+    return coll_r
+  end
+
+  /* ==== 404: LIST INSTANCE METHODS (pay_kind == 11) ==== */
+  if code_id = 404 then do
+    cur = .int
+    nd = .int
+    pv = .int
+    nx = .int
+    its = .lloref..OoRef[]
+    ids = .lloref..OoRef[]
+    val = .lloref..OoRef
+    s = recv.slot()
+    bid = _heap.objBucketId(s)
+    b = _heap.getBucket(bid)
+    select
+      when msg == 'ITEMS' then return .lloref..OoRef.ofString(b.liveCount() as .string)
+      when msg == 'ISEMPTY' then return lloref..llo_ref_bool(b.liveCount() = 0)
+      when msg == 'EMPTY' then do; call b.clearAll(); call _heap.putBucket(bid, b); return recv; end
+      when msg == 'FIRST' then do
+        if b.headIdx() = 0 then return .lloref..OoRef.ofNil()
+        return .lloref..OoRef.ofString((b.headIdx() - 1) as .string)
+      end
+      when msg == 'LAST' then do
+        if b.tailIdx() = 0 then return .lloref..OoRef.ofNil()
+        return .lloref..OoRef.ofString((b.tailIdx() - 1) as .string)
+      end
+      when msg == 'FIRSTITEM' then do
+        if b.headIdx() = 0 then return .lloref..OoRef.ofNil()
+        return b.itemAt(b.headIdx())
+      end
+      when msg == 'LASTITEM' then do
+        if b.tailIdx() = 0 then return .lloref..OoRef.ofNil()
+        return b.itemAt(b.tailIdx())
+      end
+      when msg == 'NEXT' | msg == 'PREVIOUS' then do
+        nd = llotier1..llo_arg_int(args, 1, -1, 1, ok) + 1; if ok = 0 then return .lloref..OoRef()
+        if nd < 1 | nd > b.rawSize() | b.flagAt(nd) <> 1 then return lloenv..llo_raise_syntax('93.924', 'Invalid List index')
+        if msg == 'NEXT' then nx = b.nextAt(nd)
+        else nx = b.prevAt(nd)
+        if nx = 0 then return .lloref..OoRef.ofNil()
+        return .lloref..OoRef.ofString((nx - 1) as .string)
+      end
+      when msg == '[]' | msg == 'AT' then do
+        nd = llotier1..llo_arg_int(args, 1, -1, 1, ok) + 1; if ok = 0 then return .lloref..OoRef()
+        if nd < 1 | nd > b.rawSize() | b.flagAt(nd) <> 1 then return .lloref..OoRef.ofNil()
+        return b.itemAt(nd)
+      end
+      when msg == 'HASINDEX' then do
+        nd = llotier1..llo_arg_int(args, 1, -1, 1, ok) + 1; if ok = 0 then return .lloref..OoRef()
+        return lloref..llo_ref_bool(nd >= 1 & nd <= b.rawSize() & b.flagAt(nd) = 1)
+      end
+      when msg == '[]=' | msg == 'PUT' then do
+        if args[0] < 2 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'List~put requires item and index')
+        nd = llotier1..llo_arg_int(args, 2, -1, 1, ok) + 1; if ok = 0 then return .lloref..OoRef()
+        if nd < 1 | nd > b.rawSize() | b.flagAt(nd) <> 1 then return lloenv..llo_raise_syntax('93.924', 'Invalid List index')
+        call b.setItemAt(nd, args[1])
+        call _heap.putBucket(bid, b)
+        return .lloref..OoRef()
+      end
+      when msg == 'APPEND' | msg == 'INSERT' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing List item')
+        nd = b.rawSize() + 1
+        call b.setItemAt(nd, args[1])
+        call b.setFlagAt(nd, 1)
+        call b.setPrevAt(nd, 0)
+        call b.setNextAt(nd, 0)
+        if b.liveCount() = 0 then do
+          call b.setHeadIdx(nd)
+          call b.setTailIdx(nd)
+        end
+        else if msg == 'INSERT' & args[0] >= 2 & args[2].isPresent() then do
+          if args[2].isNil() then do
+            /* Insert at front */
+            nx = b.headIdx()
+            call b.setNextAt(nd, nx)
+            call b.setPrevAt(nx, nd)
+            call b.setHeadIdx(nd)
+          end
+          else do
+            pv = llotier1..llo_arg_int(args, 2, -1, 1, ok) + 1; if ok = 0 then return .lloref..OoRef()
+            if pv < 1 | pv > b.rawSize() - 1 | b.flagAt(pv) <> 1 then return lloenv..llo_raise_syntax('93.924', 'Invalid List insertion index')
+            nx = b.nextAt(pv)
+            call b.setPrevAt(nd, pv)
+            call b.setNextAt(nd, nx)
+            call b.setNextAt(pv, nd)
+            if nx > 0 then call b.setPrevAt(nx, nd)
+            else call b.setTailIdx(nd)
+          end
+        end
+        else do
+          /* Append at tail */
+          pv = b.tailIdx()
+          call b.setPrevAt(nd, pv)
+          call b.setNextAt(pv, nd)
+          call b.setTailIdx(nd)
+        end
+        call b.setLiveCount(b.liveCount() + 1)
+        call _heap.putBucket(bid, b)
+        return .lloref..OoRef.ofString((nd - 1) as .string)
+      end
+      when msg == 'REMOVE' | msg == 'DELETE' then do
+        nd = llotier1..llo_arg_int(args, 1, -1, 1, ok) + 1; if ok = 0 then return .lloref..OoRef()
+        if nd < 1 | nd > b.rawSize() | b.flagAt(nd) <> 1 then return .lloref..OoRef.ofNil()
+        val = b.itemAt(nd)
+        pv = b.prevAt(nd)
+        nx = b.nextAt(nd)
+        if pv > 0 then call b.setNextAt(pv, nx)
+        else call b.setHeadIdx(nx)
+        if nx > 0 then call b.setPrevAt(nx, pv)
+        else call b.setTailIdx(pv)
+        call b.setItemAt(nd, .lloref..OoRef())
+        call b.setFlagAt(nd, 0)
+        call b.setLiveCount(b.liveCount() - 1)
+        call _heap.putBucket(bid, b)
+        return val
+      end
+      when msg == 'MAKEARRAY' | msg == 'ALLITEMS' then do
+        cur = b.headIdx()
+        do while cur > 0
+          its[its[0] + 1] = b.itemAt(cur)
+          cur = b.nextAt(cur)
+        end
+        return llotier1..llo_make_array_1d(its, its[0])
+      end
+      when msg == 'ALLINDEXES' then do
+        cur = b.headIdx()
+        do while cur > 0
+          ids[ids[0] + 1] = .lloref..OoRef.ofString((cur - 1) as .string)
+          cur = b.nextAt(cur)
+        end
+        return llotier1..llo_make_array_1d(ids, ids[0])
+      end
+      when msg == 'SUPPLIER' then do
+        cur = b.headIdx()
+        do while cur > 0
+          its[its[0] + 1] = b.itemAt(cur)
+          ids[ids[0] + 1] = .lloref..OoRef.ofString((cur - 1) as .string)
+          cur = b.nextAt(cur)
+        end
+        return llotier1..llo_make_supplier(its, ids, 0)
+      end
+      when msg == 'HASITEM' | msg == 'INDEX' | msg == 'REMOVEITEM' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing target item')
+        cur = b.headIdx()
+        do while cur > 0
+          if llotier1..llo_ref_eq(b.itemAt(cur), args[1], 1) then do
+            if msg == 'HASITEM' then return lloref..llo_ref_bool(1)
+            if msg == 'INDEX' then return .lloref..OoRef.ofString((cur - 1) as .string)
+            ids[1] = .lloref..OoRef.ofString((cur - 1) as .string)
+            return llo_tier2_dispatch(404, recv, ids) /* delegate to REMOVE */
+          end
+          cur = b.nextAt(cur)
+        end
+        if msg == 'HASITEM' then return lloref..llo_ref_bool(0)
+        return .lloref..OoRef.ofNil()
+      end
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  /* ==== 405: QUEUE & CIRCULARQUEUE INSTANCE METHODS (pay_kind == 12, 13) ==== */
+  if code_id = 405 then do
+    cnt = .int
+    cap = .int
+    n1 = .int
+    val = .lloref..OoRef
+    evicted = .lloref..OoRef
+    its = .lloref..OoRef[]
+    ids = .lloref..OoRef[]
+    lifo_ord = .int
+    ord_s = .string
+    s = recv.slot()
+    pk = _heap.payKind(s)
+    bid = _heap.objBucketId(s)
+    b = _heap.getBucket(bid)
+    cnt = b.liveCount()
+    cap = b.capLimit()
+    /* Queue & CircularQueue keep dense 1..cnt active items in b.itemAt(1..cnt) */
+    select
+      when msg == 'ITEMS' then return .lloref..OoRef.ofString(cnt as .string)
+      when msg == 'SIZE' then do
+        if pk = 13 then return .lloref..OoRef.ofString(cap as .string)
+        return .lloref..OoRef.ofString(cnt as .string)
+      end
+      when msg == 'ISEMPTY' then return lloref..llo_ref_bool(cnt = 0)
+      when msg == 'EMPTY' then do
+        call b.clearAll()
+        if pk = 13 then call b.setCapLimit(cap)
+        call _heap.putBucket(bid, b)
+        return recv
+      end
+      when msg == 'PEEK' then do
+        if cnt = 0 then return .lloref..OoRef.ofNil()
+        return b.itemAt(1)
+      end
+      when msg == 'PULL' then do
+        if cnt = 0 then return .lloref..OoRef.ofNil()
+        val = b.itemAt(1)
+        do i = 1 to cnt - 1
+          call b.setItemAt(i, b.itemAt(i + 1))
+        end
+        call b.setItemAt(cnt, .lloref..OoRef())
+        call b.setLiveCount(cnt - 1)
+        call _heap.putBucket(bid, b)
+        return val
+      end
+      when msg == 'QUEUE' | msg == 'APPEND' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing queue item')
+        evicted = .lloref..OoRef.ofNil()
+        if pk = 13 then do
+          if cap = 0 then return args[1]
+          if cnt >= cap then do
+            evicted = b.itemAt(1)
+            do i = 1 to cnt - 1
+              call b.setItemAt(i, b.itemAt(i + 1))
+            end
+            call b.setItemAt(cnt, args[1])
+          end
+          else do
+            cnt = cnt + 1
+            call b.setItemAt(cnt, args[1])
+            call b.setLiveCount(cnt)
+          end
+          call _heap.putBucket(bid, b)
+          if msg == 'APPEND' then return .lloref..OoRef.ofString(cnt as .string)
+          return evicted
+        end
+        cnt = cnt + 1
+        call b.setItemAt(cnt, args[1])
+        call b.setLiveCount(cnt)
+        call _heap.putBucket(bid, b)
+        if msg == 'APPEND' then return .lloref..OoRef.ofString(cnt as .string)
+        return .lloref..OoRef()
+      end
+      when msg == 'PUSH' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing push item')
+        evicted = .lloref..OoRef.ofNil()
+        if pk = 13 then do
+          if cap = 0 then return args[1]
+          if cnt >= cap then do
+            evicted = b.itemAt(cnt)
+            do i = cnt to 2 by -1
+              call b.setItemAt(i, b.itemAt(i - 1))
+            end
+            call b.setItemAt(1, args[1])
+          end
+          else do
+            do i = cnt + 1 to 2 by -1
+              call b.setItemAt(i, b.itemAt(i - 1))
+            end
+            call b.setItemAt(1, args[1])
+            call b.setLiveCount(cnt + 1)
+          end
+          call _heap.putBucket(bid, b)
+          return evicted
+        end
+        do i = cnt + 1 to 2 by -1
+          call b.setItemAt(i, b.itemAt(i - 1))
+        end
+        call b.setItemAt(1, args[1])
+        call b.setLiveCount(cnt + 1)
+        call _heap.putBucket(bid, b)
+        return .lloref..OoRef()
+      end
+      when msg == 'RESIZE' & pk = 13 then do
+        n1 = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        if n1 < 0 then return lloenv..llo_raise_syntax('93.924', 'CircularQueue size cannot be negative')
+        if n1 < cnt then do
+          /* Drop oldest (FIFO default) */
+          do i = 1 to n1
+            its[i] = b.itemAt(cnt - n1 + i)
+          end
+          call b.clearAll()
+          do i = 1 to n1
+            call b.setItemAt(i, its[i])
+          end
+          call b.setLiveCount(n1)
+        end
+        call b.setCapLimit(n1)
+        call _heap.putBucket(bid, b)
+        return recv
+      end
+      when msg == '[]' | msg == 'AT' then do
+        n1 = llotier1..llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        if n1 < 1 | n1 > cnt then return .lloref..OoRef.ofNil()
+        return b.itemAt(n1)
+      end
+      when msg == '[]=' | msg == 'PUT' then do
+        if args[0] < 2 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing item or index')
+        n1 = llotier1..llo_arg_int(args, 2, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        if n1 < 1 | n1 > cnt then return lloenv..llo_raise_syntax('93.924', 'Queue index out of bounds')
+        call b.setItemAt(n1, args[1])
+        call _heap.putBucket(bid, b)
+        return .lloref..OoRef()
+      end
+      when msg == 'HASINDEX' then do
+        n1 = llotier1..llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        return lloref..llo_ref_bool(n1 >= 1 & n1 <= cnt)
+      end
+      when msg == 'REMOVE' | msg == 'DELETE' then do
+        n1 = llotier1..llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        if n1 < 1 | n1 > cnt then return .lloref..OoRef.ofNil()
+        val = b.itemAt(n1)
+        do i = n1 to cnt - 1
+          call b.setItemAt(i, b.itemAt(i + 1))
+        end
+        call b.setItemAt(cnt, .lloref..OoRef())
+        call b.setLiveCount(cnt - 1)
+        call _heap.putBucket(bid, b)
+        return val
+      end
+      when msg == 'MAKEARRAY' | msg == 'ALLITEMS' | msg == 'SUPPLIER' | msg == 'ALLINDEXES' then do
+        lifo_ord = 0
+        if pk = 13 & args[0] >= 1 & args[1].isPresent() then do
+          ord_s = upper(left(strip(llotier1..llo_arg_str(args, 1, 'F', 0, ok)), 1))
+          if ord_s == 'L' then lifo_ord = 1
+        end
+        if lifo_ord then do
+          do i = cnt to 1 by -1
+            its[its[0] + 1] = b.itemAt(i)
+            ids[ids[0] + 1] = .lloref..OoRef.ofString(its[0] as .string)
+          end
+        end
+        else do
+          do i = 1 to cnt
+            its[i] = b.itemAt(i)
+            ids[i] = .lloref..OoRef.ofString(i as .string)
+          end
+        end
+        if msg == 'SUPPLIER' then return llotier1..llo_make_supplier(its, ids, 0)
+        if msg == 'ALLINDEXES' then return llotier1..llo_make_array_1d(ids, ids[0])
+        return llotier1..llo_make_array_1d(its, its[0])
+      end
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  /* ==== 406: DIRECTORY, STRINGTABLE, PROPERTIES CLASS & INSTANCE METHODS (pay_kind 14, 15, 16) ==== */
+  if code_id = 406 then do
+    k_s = .string
+    v_s = .string
+    val = .lloref..OoRef
+    ks = .string[]
+    its = .lloref..OoRef[]
+    ids = .lloref..OoRef[]
+    if msg == 'NEW' | msg == 'OF' then do
+      r_map = .lloref..OoRef
+      pair_items = .lloref..OoRef[]
+      mx_p = .int
+      aok_p = .int
+      if recv.slot() = _env.classSlotByTag('DIRECTORY') then pk = 14
+      else if recv.slot() = _env.classSlotByTag('STRINGTABLE') then pk = 15
+      else pk = 16
+      r_map = _env.newInstanceOf(recv.slot(), pk, 0, 1)
+      if msg == 'OF' then do
+        bid = _heap.objBucketId(r_map.slot())
+        b = _heap.getBucket(bid)
+        do i = 1 to args[0]
+          if args[i].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Omitted pair argument in of()')
+          pair_items = llotier1..llo_extract_array_refs(args[i], mx_p, aok_p)
+          if aok_p = 0 | mx_p <> 2 | pair_items[1].isAbsent() | pair_items[2].isAbsent() then do
+            return lloenv..llo_raise_syntax('88.923', 'MapCollection~of expects 2-item (key, value) Arrays')
+          end
+          k_s = lloenv..llo_coerce_string(pair_items[1])
+          if _env.unwindKind() <> 0 then return .lloref..OoRef()
+          if pk = 14 then k_s = llounicode..llo_simple_upper(k_s)
+          call b.putStringEntry(k_s, pair_items[2])
+        end
+        call _heap.putBucket(bid, b)
+      end
+      return r_map
+    end
+    if msg == 'LOAD' & recv.slot() = _env.classSlotByTag('PROPERTIES') then do
+      pr = .lloref..OoRef
+      pr = _env.newInstanceOf(recv.slot(), 16, 0, 1)
+      ignored_ld = llo_props_load(pr, args)
+      return pr
+    end
+    s = recv.slot()
+    pk = _heap.payKind(s)
+    bid = _heap.objBucketId(s)
+    select
+      when msg == 'ITEMS' then return .lloref..OoRef.ofString(_heap.bktLiveCount(bid) as .string)
+      when msg == 'ISEMPTY' then return lloref..llo_ref_bool(_heap.bktLiveCount(bid) = 0)
+      when msg == 'EMPTY' then do; call _heap.bktClearAll(bid); return recv; end
+      when msg == '[]' | msg == 'AT' | msg == 'ENTRY' then do
+        k_s = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        if msg == 'ENTRY' then k_s = llounicode..llo_simple_upper(k_s)
+        val = _heap.bktGetStr(bid, k_s)
+        if val.isAbsent() then return .lloref..OoRef.ofNil()
+        return val
+      end
+      when msg == '[]=' | msg == 'PUT' then do
+        if args[0] < 2 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing item or index')
+        k_s = llotier1..llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        if pk = 16 then do
+          v_s = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+          call _heap.bktPutStr(bid, k_s, .lloref..OoRef.ofString(v_s))
+        end
+        else call _heap.bktPutStr(bid, k_s, args[1])
+        return .lloref..OoRef()
+      end
+      when msg == 'SETENTRY' then do
+        k_s = llounicode..llo_simple_upper(llotier1..llo_arg_str(args, 1, '', 1, ok))
+        if ok = 0 then return .lloref..OoRef()
+        if args[0] < 2 | args[2].isAbsent() then ignored_rm = _heap.bktRemoveStr(bid, k_s, 0)
+        else call _heap.bktPutStr(bid, k_s, args[2])
+        return .lloref..OoRef()
+      end
+      when msg == 'HASINDEX' | msg == 'HASENTRY' then do
+        k_s = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        if msg == 'HASENTRY' then k_s = llounicode..llo_simple_upper(k_s)
+        return lloref..llo_ref_bool(_heap.bktGetStr(bid, k_s).isPresent())
+      end
+      when msg == 'REMOVE' | msg == 'DELETE' then do
+        k_s = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        val = _heap.bktRemoveStr(bid, k_s, 0)
+        if val.isAbsent() then return .lloref..OoRef.ofNil()
+        return val
+      end
+      otherwise do
+        b = _heap.getBucket(bid)
+      end
+    end
+    select
+      when msg == 'HASITEM' | msg == 'INDEX' | msg == 'REMOVEITEM' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing target item')
+        ks = b.mapKeys()
+        do i = 1 to ks[0]
+          val = b.getStringEntry(ks[i])
+          if val.isPresent() & llotier1..llo_ref_eq(val, args[1], 1) then do
+            if msg == 'HASITEM' then return lloref..llo_ref_bool(1)
+            if msg == 'INDEX' then return .lloref..OoRef.ofString(ks[i])
+            val = b.removeStringEntry(ks[i], 0)
+            call _heap.putBucket(bid, b)
+            return val
+          end
+        end
+        if msg == 'HASITEM' then return lloref..llo_ref_bool(0)
+        return .lloref..OoRef.ofNil()
+      end
+      when msg == 'ALLINDEXES' | msg == 'MAKEARRAY' then do
+        ks = b.mapKeys()
+        do i = 1 to ks[0]
+          if b.getStringEntry(ks[i]).isPresent() then ids[ids[0] + 1] = .lloref..OoRef.ofString(ks[i])
+        end
+        return llotier1..llo_make_array_1d(ids, ids[0])
+      end
+      when msg == 'ALLITEMS' then do
+        ks = b.mapKeys()
+        do i = 1 to ks[0]
+          val = b.getStringEntry(ks[i])
+          if val.isPresent() then its[its[0] + 1] = val
+        end
+        return llotier1..llo_make_array_1d(its, its[0])
+      end
+      when msg == 'SUPPLIER' then do
+        ks = b.mapKeys()
+        do i = 1 to ks[0]
+          val = b.getStringEntry(ks[i])
+          if val.isPresent() then do
+            its[its[0] + 1] = val
+            ids[ids[0] + 1] = .lloref..OoRef.ofString(ks[i])
+          end
+        end
+        return llotier1..llo_make_supplier(its, ids, 0)
+      end
+      when msg == 'PUTALL' then do
+        sup = .lloref..OoRef
+        no_a = .lloref..OoRef[]
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing collection')
+        sup = lloenv..llo_send_msg(0, args[1], 'SUPPLIER', no_a, 0)
+        do while lloenv..llo_send_msg(0, sup, 'AVAILABLE', no_a, 0).scalar() == '1'
+          k_s = lloenv..llo_coerce_string(lloenv..llo_send_msg(0, sup, 'INDEX', no_a, 0))
+          val = lloenv..llo_send_msg(0, sup, 'ITEM', no_a, 0)
+          call b.putStringEntry(k_s, val)
+          ignored_nx = lloenv..llo_send_msg(0, sup, 'NEXT', no_a, 0)
+        end
+        call _heap.putBucket(bid, b)
+        return recv
+      end
+      when msg == 'UNKNOWN' & (pk = 14 | pk = 16) then do
+        /* Directory~unknown(msgName, argsArray): dir~foo / dir~foo = val */
+        um = .string
+        uargs = .lloref..OoRef[]
+        mx = .int
+        aok = .int
+        um = llounicode..llo_simple_upper(llotier1..llo_arg_str(args, 1, '', 1, ok))
+        if ok = 0 then return .lloref..OoRef()
+        if right(um, 1) == '=' then do
+          uargs = llotier1..llo_extract_array_refs(args[2], mx, aok)
+          k_s = left(um, length(um) - 1)
+          if mx >= 1 & uargs[1].isPresent() then call b.putStringEntry(k_s, uargs[1])
+          call _heap.putBucket(bid, b)
+          return .lloref..OoRef()
+        end
+        val = b.getStringEntry(um)
+        if val.isAbsent() then return .lloref..OoRef.ofNil()
+        return val
+      end
+      when pk = 16 then do
+        /* Properties-specific methods */
+        select
+          when msg == 'SETPROPERTY' | msg == 'SETWHOLE' | msg == 'SETLOGICAL' then do
+            k_s = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+            if msg == 'SETWHOLE' then do
+              w_n = .int
+              w_n = llotier1..llo_arg_int(args, 2, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+              v_s = w_n as .string
+            end
+            else if msg == 'SETLOGICAL' then do
+              v_s = llotier1..llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+              if v_s == '1' | upper(v_s) == 'TRUE' then v_s = '1'
+              else if v_s == '0' | upper(v_s) == 'FALSE' then v_s = '0'
+              else return lloenv..llo_raise_syntax('34.900', 'Logical property must be 0/1 or true/false')
+            end
+            else do
+              v_s = llotier1..llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+            end
+            call b.putStringEntry(k_s, .lloref..OoRef.ofString(v_s))
+            call _heap.putBucket(bid, b)
+            return .lloref..OoRef()
+          end
+          when msg == 'GETPROPERTY' | msg == 'GETWHOLE' | msg == 'GETLOGICAL' then do
+            k_s = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+            val = b.getStringEntry(k_s)
+            if val.isAbsent() then do
+              if args[0] >= 2 & args[2].isPresent() then val = args[2]
+              else return .lloref..OoRef.ofNil()
+            end
+            v_s = lloenv..llo_coerce_string(val)
+            if msg == 'GETWHOLE' then do
+              if datatype(v_s, 'W') = 0 then return lloenv..llo_raise_syntax('26.901', 'Property ' || k_s || ' is not a whole number')
+            end
+            else if msg == 'GETLOGICAL' then do
+              if upper(v_s) == 'TRUE' | v_s == '1' then return lloref..llo_ref_bool(1)
+              if upper(v_s) == 'FALSE' | v_s == '0' then return lloref..llo_ref_bool(0)
+              return lloenv..llo_raise_syntax('34.900', 'Property ' || k_s || ' is not logical')
+            end
+            return .lloref..OoRef.ofString(v_s)
+          end
+          when msg == 'SAVE' then return llo_props_save(recv, args)
+          when msg == 'LOAD' then return llo_props_load(recv, args)
+          otherwise nop
+        end
+      end
+      otherwise nop
+    end
+    return llo_map_algebra(recv, msg, args)
+  end
+
+  /* ==== 407: TABLE, IDENTITYTABLE, RELATION, SET, BAG (pay_kind 17..21) ==== */
+  if code_id = 407 then do
+    by_id = .int
+    multi = .int
+    is_set_like = .int
+    r_inst = .lloref..OoRef
+    val = .lloref..OoRef
+    key_r = .lloref..OoRef
+    its = .lloref..OoRef[]
+    ids = .lloref..OoRef[]
+    rm_list = .lloref..OoRef[]
+    cnt = .int
+    if msg == 'NEW' | msg == 'OF' then do
+      select
+        when recv.slot() = _env.classSlotByTag('TABLE') then pk = 17
+        when recv.slot() = _env.classSlotByTag('IDENTITYTABLE') then pk = 18
+        when recv.slot() = _env.classSlotByTag('RELATION') then pk = 19
+        when recv.slot() = _env.classSlotByTag('SET') then pk = 20
+        otherwise pk = 21
+      end
+      r_inst = _env.newInstanceOf(recv.slot(), pk, 0, 1)
+      if msg == 'OF' then do
+        bid = _heap.objBucketId(r_inst.slot())
+        if pk = 20 | pk = 21 then do
+          do i = 1 to args[0]
+            if args[i].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Omitted argument in of()')
+            call llo_obj_map_put(bid, args[i], args[i], 0, pk = 21)
+          end
+        end
+        else do
+          pair_items2 = .lloref..OoRef[]
+          mx_p2 = .int
+          aok_p2 = .int
+          do i = 1 to args[0]
+            if args[i].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Omitted pair argument in of()')
+            pair_items2 = llotier1..llo_extract_array_refs(args[i], mx_p2, aok_p2)
+            if aok_p2 = 0 | mx_p2 <> 2 | pair_items2[1].isAbsent() | pair_items2[2].isAbsent() then do
+              return lloenv..llo_raise_syntax('88.923', 'MapCollection~of expects 2-item (key, value) Arrays')
+            end
+            call llo_obj_map_put(bid, pair_items2[1], pair_items2[2], pk = 18, pk = 19)
+          end
+        end
+      end
+      return r_inst
+    end
+    s = recv.slot()
+    pk = _heap.payKind(s)
+    by_id = (pk = 18)
+    multi = (pk = 19 | pk = 21)
+    is_set_like = (pk = 20 | pk = 21)
+    bid = _heap.objBucketId(s)
+    select
+      when msg == 'ITEMS' & (multi = 0 | args[0] = 0 | args[1].isAbsent()) then do
+        return .lloref..OoRef.ofString(_heap.bktLiveCount(bid) as .string)
+      end
+      when msg == 'ISEMPTY' then return lloref..llo_ref_bool(_heap.bktLiveCount(bid) = 0)
+      when msg == 'EMPTY' then do; call _heap.bktClearAll(bid); return recv; end
+      when msg == '[]' | msg == 'AT' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing index')
+        return llo_obj_map_get(bid, args[1], by_id)
+      end
+      when msg == '[]=' | msg == 'PUT' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing item')
+        if is_set_like then do
+          if args[0] >= 2 & args[2].isPresent() then do
+            if llotier1..llo_ref_eq(args[1], args[2], 1) = 0 then return lloenv..llo_raise_syntax('93.949', 'Set/Bag item and index must be identical')
+          end
+          key_r = args[1]
+        end
+        else do
+          if args[0] < 2 | args[2].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing index')
+          key_r = args[2]
+        end
+        call llo_obj_map_put(bid, key_r, args[1], by_id, multi)
+        return .lloref..OoRef()
+      end
+      when msg == 'HASINDEX' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing index')
+        return lloref..llo_ref_bool(llo_obj_map_has(bid, args[1], by_id))
+      end
+      when msg == 'REMOVE' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing index')
+        return llo_obj_map_remove(bid, args[1], by_id, 0, rm_list)
+      end
+      otherwise do
+        b = _heap.getBucket(bid)
+      end
+    end
+    select
+      when msg == 'ITEMS' then do
+        if multi & args[0] >= 1 & args[1].isPresent() then do
+          cnt = 0
+          do i = 1 to b.rawSize()
+            if b.flagAt(i) = 1 & llo_obj_keys_match(b.keyAt(i), args[1], by_id) then cnt = cnt + 1
+          end
+          return .lloref..OoRef.ofString(cnt as .string)
+        end
+        return .lloref..OoRef.ofString(b.liveCount() as .string)
+      end
+      when msg == 'ALLAT' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing index')
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 & llo_obj_keys_match(b.keyAt(i), args[1], by_id) then its[its[0] + 1] = b.itemAt(i)
+        end
+        return llotier1..llo_make_array_1d(its, its[0])
+      end
+      when msg == 'REMOVEALL' & multi then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing index')
+        ignored_ra = llo_obj_map_remove(bid, args[1], by_id, 1, rm_list)
+        return llotier1..llo_make_array_1d(rm_list, rm_list[0])
+      end
+      when msg == 'HASITEM' | msg == 'INDEX' | msg == 'REMOVEITEM' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing item')
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 then do
+            if args[0] >= 2 & args[2].isPresent() then do
+              if llo_obj_keys_match(b.keyAt(i), args[2], by_id) = 0 then iterate
+            end
+            if llo_obj_keys_match(b.itemAt(i), args[1], by_id) then do
+              if msg == 'HASITEM' then return lloref..llo_ref_bool(1)
+              if msg == 'INDEX' then return b.keyAt(i)
+              val = b.itemAt(i)
+              call b.setItemAt(i, .lloref..OoRef())
+              call b.setKeyAt(i, .lloref..OoRef())
+              call b.setFlagAt(i, 0)
+              call b.setLiveCount(b.liveCount() - 1)
+              call _heap.putBucket(bid, b)
+              return val
+            end
+          end
+        end
+        if msg == 'HASITEM' then return lloref..llo_ref_bool(0)
+        return .lloref..OoRef.ofNil()
+      end
+      when msg == 'ALLINDEXES' | msg == 'MAKEARRAY' then do
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 then ids[ids[0] + 1] = b.keyAt(i)
+        end
+        return llotier1..llo_make_array_1d(ids, ids[0])
+      end
+      when msg == 'ALLITEMS' then do
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 then its[its[0] + 1] = b.itemAt(i)
+        end
+        return llotier1..llo_make_array_1d(its, its[0])
+      end
+      when msg == 'SUPPLIER' then do
+        do i = 1 to b.rawSize()
+          if b.flagAt(i) = 1 then do
+            if multi & args[0] >= 1 & args[1].isPresent() then do
+              if llo_obj_keys_match(b.keyAt(i), args[1], by_id) = 0 then iterate
+            end
+            its[its[0] + 1] = b.itemAt(i)
+            ids[ids[0] + 1] = b.keyAt(i)
+          end
+        end
+        return llotier1..llo_make_supplier(its, ids, 0)
+      end
+      when msg == 'PUTALL' then do
+        sup = .lloref..OoRef
+        no_a = .lloref..OoRef[]
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing collection')
+        sup = lloenv..llo_send_msg(0, args[1], 'SUPPLIER', no_a, 0)
+        do while lloenv..llo_send_msg(0, sup, 'AVAILABLE', no_a, 0).scalar() == '1'
+          key_r = lloenv..llo_send_msg(0, sup, 'INDEX', no_a, 0)
+          val = lloenv..llo_send_msg(0, sup, 'ITEM', no_a, 0)
+          if is_set_like then key_r = val
+          call llo_obj_map_put(bid, key_r, val, by_id, multi)
+          ignored_nx = lloenv..llo_send_msg(0, sup, 'NEXT', no_a, 0)
+        end
+        return recv
+      end
+      otherwise nop
+    end
+    return llo_map_algebra(recv, msg, args)
+  end
+
+  return .lloref..OoRef.ofNil()
+
+/** MapCollection / SetCollection algebra: UNION/+, INTERSECTION, DIFFERENCE/-, XOR, SUBSET. */
+llo_map_algebra: procedure = .lloref..OoRef
+  arg recv = .lloref..OoRef, msg = .string, args = .lloref..OoRef[]
+  no_a = .lloref..OoRef[]
+  p_a = .lloref..OoRef[]
+  h_a = .lloref..OoRef[]
+  res = .lloref..OoRef
+  sup = .lloref..OoRef
+  k = .lloref..OoRef
+  v = .lloref..OoRef
+  ignored_nx = .lloref..OoRef
+  ignored_rm = .lloref..OoRef
+  ignored_pt = .lloref..OoRef
+  ignored_em = .lloref..OoRef
+  if msg \== 'UNION' & msg \== '+' & msg \== 'INTERSECTION' & msg \== 'DIFFERENCE' & msg \== '-' & msg \== 'XOR' & msg \== 'SUBSET' then do
+    return .lloref..OoRef.ofNil()
+  end
+  if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing collection operand')
+  if msg == 'SUBSET' then do
+    sup = lloenv..llo_send_msg(0, recv, 'SUPPLIER', no_a, 0)
+    do while lloenv..llo_send_msg(0, sup, 'AVAILABLE', no_a, 0).scalar() == '1'
+      k = lloenv..llo_send_msg(0, sup, 'INDEX', no_a, 0)
+      h_a[1] = k
+      if lloenv..llo_send_msg(0, args[1], 'HASINDEX', h_a, 0).scalar() \== '1' then return lloref..llo_ref_bool(0)
+      ignored_nx = lloenv..llo_send_msg(0, sup, 'NEXT', no_a, 0)
+    end
+    return lloref..llo_ref_bool(1)
+  end
+  res = llotier1..llo_tier1_dispatch(119, recv, no_a) /* copy */
+  if msg == 'UNION' | msg == '+' then do
+    p_a[1] = args[1]
+    return lloenv..llo_send_msg(0, res, 'PUTALL', p_a, 0)
+  end
+  if msg == 'DIFFERENCE' | msg == '-' then do
+    sup = lloenv..llo_send_msg(0, args[1], 'SUPPLIER', no_a, 0)
+    do while lloenv..llo_send_msg(0, sup, 'AVAILABLE', no_a, 0).scalar() == '1'
+      k = lloenv..llo_send_msg(0, sup, 'INDEX', no_a, 0)
+      h_a[1] = k
+      ignored_rm = lloenv..llo_send_msg(0, res, 'REMOVE', h_a, 0)
+      ignored_nx = lloenv..llo_send_msg(0, sup, 'NEXT', no_a, 0)
+    end
+    return res
+  end
+  if msg == 'INTERSECTION' then do
+    ignored_em = lloenv..llo_send_msg(0, res, 'EMPTY', no_a, 0)
+    sup = lloenv..llo_send_msg(0, recv, 'SUPPLIER', no_a, 0)
+    do while lloenv..llo_send_msg(0, sup, 'AVAILABLE', no_a, 0).scalar() == '1'
+      k = lloenv..llo_send_msg(0, sup, 'INDEX', no_a, 0)
+      v = lloenv..llo_send_msg(0, sup, 'ITEM', no_a, 0)
+      h_a[1] = k
+      if lloenv..llo_send_msg(0, args[1], 'HASINDEX', h_a, 0).scalar() == '1' then do
+        p_a[1] = v; p_a[2] = k
+        ignored_pt = lloenv..llo_send_msg(0, res, 'PUT', p_a, 0)
+      end
+      ignored_nx = lloenv..llo_send_msg(0, sup, 'NEXT', no_a, 0)
+    end
+    return res
+  end
+  /* XOR */
+  sup = lloenv..llo_send_msg(0, args[1], 'SUPPLIER', no_a, 0)
+  do while lloenv..llo_send_msg(0, sup, 'AVAILABLE', no_a, 0).scalar() == '1'
+    k = lloenv..llo_send_msg(0, sup, 'INDEX', no_a, 0)
+    v = lloenv..llo_send_msg(0, sup, 'ITEM', no_a, 0)
+    h_a[1] = k
+    if lloenv..llo_send_msg(0, res, 'HASINDEX', h_a, 0).scalar() == '1' then do
+      ignored_rm = lloenv..llo_send_msg(0, res, 'REMOVE', h_a, 0)
+    end
+    else do
+      p_a[1] = v; p_a[2] = k
+      ignored_pt = lloenv..llo_send_msg(0, res, 'PUT', p_a, 0)
+    end
+    ignored_nx = lloenv..llo_send_msg(0, sup, 'NEXT', no_a, 0)
+  end
+  return res
+
+/* ---- Properties File Persistence ---- */
+
+llo_props_save: procedure = .lloref..OoRef
+  arg recv = .lloref..OoRef, args = .lloref..OoRef[]
+  ok = .int
+  fpath = .string
+  b = .lloheap..OoBucket
+  ks = .string[]
+  i = .int
+  out_txt = .string
+  v = .lloref..OoRef
+  raw_b = .binary
+  fpath = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+  b = _heap.getBucket(_heap.objBucketId(recv.slot()))
+  ks = b.mapKeys()
+  out_txt = ''
+  do i = 1 to ks[0]
+    v = b.getStringEntry(ks[i])
+    if v.isPresent() then out_txt = out_txt || ks[i] || '=' || lloenv..llo_coerce_string(v) || '0a'x
+  end
+  raw_b = out_txt as .binary
+  if writebinary(fpath, raw_b) <> binlength(raw_b) then return lloenv..llo_raise_syntax('98.900', 'Cannot write Properties file ' || fpath)
+  return .lloref..OoRef()
+
+llo_props_load: procedure = .lloref..OoRef
+  arg recv = .lloref..OoRef, args = .lloref..OoRef[]
+  ok = .int
+  fpath = .string
+  raw_b = .binary
+  lines = .string[]
+  b = .lloheap..OoBucket
+  i = .int
+  ln = .string
+  eq_at = .int
+  k = .string
+  v = .string
+  fpath = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+  if rxfs..isfile(fpath) = 0 then return lloenv..llo_raise_syntax('98.902', 'Cannot find Properties file ' || fpath)
+  raw_b = readbinary(fpath)
+  lines = llobifs..llo_cp_makearray(raw_b as .string, 0, '')
+  b = _heap.getBucket(_heap.objBucketId(recv.slot()))
+  do i = 1 to lines[0]
+    ln = strip(lines[i], 'L')
+    if ln == '' | left(ln, 1) == '#' | left(ln, 1) == '!' | left(ln, 2) == '--' then iterate
+    eq_at = pos('=', ln)
+    if eq_at = 0 then eq_at = pos(':', ln)
+    if eq_at > 0 then do
+      k = strip(left(ln, eq_at - 1))
+      v = substr(ln, eq_at + 1)
+    end
+    else do
+      k = strip(ln)
+      v = ''
+    end
+    if k \== '' then call b.putStringEntry(k, .lloref..OoRef.ofString(v))
+  end
+  call _heap.putBucket(_heap.objBucketId(recv.slot()), b)
+  return .lloref..OoRef()

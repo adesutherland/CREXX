@@ -1,0 +1,5 @@
+simple=15|3|AB!
+msg_lval=47|1
+brk_lval=24|1|99
+cascade=item1,item2,item3
+short_circuit=0|1|guarded-ok

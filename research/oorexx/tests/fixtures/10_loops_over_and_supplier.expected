@@ -1,0 +1,5 @@
+do_over=10,20,30
+with_index_item=1:alpha|2:beta|3:gamma
+for_limit=k1=v1|k2=v2
+labeled_loop=1:1,1:2,2:1
+parse_modes=hello world| MixedCase |Rest

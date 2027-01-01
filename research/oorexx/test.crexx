@@ -1,0 +1,117 @@
+/* cREXX License (MIT). Level O (ooRexx) Pure-Rexx Standalone Test Driver (test.crexx).
+ * Imports ONLY rxfnsb and rxfs so it compiles and executes directly via:
+ *   ./cmake-build-compilers-debug/bin/crexx -program /tmp/crexx_oorexx_test research/oorexx/test.crexx
+ * Ensures build.crexx is up-to-date in <build-dir> and runs <build-dir>/bin/test-levelo.rxbin. */
+options levelb
+import rxfnsb
+import rxfs
+
+run_passthrough: procedure = .int
+  arg argv = .string[]
+  out = .string[]
+  err = .string[]
+  i = .int
+  address crexx 'run :argv[]' output out error err
+  do i = 1 to out[0]
+    say out[i]
+  end
+  do i = 1 to err[0]
+    say err[i]
+  end
+  return rc
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = .string
+  tc_build = .string
+  lo_build = .string
+  exe_sfx = .string
+  tc_bin = .string
+  drv_dir = .string
+  b_drv = .string
+  cmd = .string[]
+  i = .int
+  opt = .string
+  rc_b = .int
+  ignored_m1 = .int
+  ignored_m2 = .int
+
+  repo_root = rxfs..cwd()
+  if rxfs..isfile(repo_root || '/PLAN.md') & rxfs..isdir(repo_root || '/../../langtools') then do
+    repo_root = repo_root || '/../..'
+  end
+  tc_build = repo_root || '/cmake-build-compilers-debug'
+  lo_build = ''
+  exe_sfx = ''
+
+  i = 1
+  do while i <= argv[0]
+    opt = argv[i]
+    if opt == '--toolchain-build' then do
+      i = i + 1
+      if i > argv[0] then do; say 'Missing path after --toolchain-build'; return 2; end
+      tc_build = argv[i]
+    end
+    else if opt == '--build-dir' then do
+      i = i + 1
+      if i > argv[0] then do; say 'Missing path after --build-dir'; return 2; end
+      lo_build = argv[i]
+    end
+    else if opt == '--repo-root' then do
+      i = i + 1
+      if i > argv[0] then do; say 'Missing path after --repo-root'; return 2; end
+      repo_root = argv[i]
+    end
+    else if opt == '-h' | opt == '--help' then do
+      say 'Usage: test.crexx [--toolchain-build <dir>] [--build-dir <dir>] [--repo-root <dir>]'
+      return 0
+    end
+    i = i + 1
+  end
+
+  if lo_build == '' then lo_build = tc_build || '/research-oorexx'
+  tc_bin = tc_build || '/bin'
+  if rxfs..isfile(tc_bin || '/rxbvm.exe') then exe_sfx = '.exe'
+
+  /* Ensure Level O binaries & test-levelo.rxbin are up to date via build.crexx */
+  if rxfs..isdir(lo_build) = 0 then ignored_m1 = rxfs..mkdir(lo_build)
+  drv_dir = lo_build || '/driver'
+  if rxfs..isdir(drv_dir) = 0 then ignored_m2 = rxfs..mkdir(drv_dir)
+  b_drv = drv_dir || '/build_driver'
+
+  cmd[1] = tc_bin || '/crexx' || exe_sfx
+  cmd[2] = '-noexec'
+  cmd[3] = '-program'
+  cmd[4] = b_drv
+  cmd[5] = repo_root || '/research/oorexx/build.crexx'
+  rc_b = run_passthrough(cmd)
+  if rc_b <> 0 then return rc_b
+
+  call arraydrop cmd
+  cmd[1] = tc_bin || '/rxbvm' || exe_sfx
+  cmd[2] = b_drv || '.rxbin'
+  cmd[3] = tc_bin || '/rxfs.rxplugin'
+  cmd[4] = '-a'
+  cmd[5] = '--toolchain-build'
+  cmd[6] = tc_build
+  cmd[7] = '--build-dir'
+  cmd[8] = lo_build
+  cmd[9] = '--repo-root'
+  cmd[10] = repo_root
+  rc_b = run_passthrough(cmd)
+  if rc_b <> 0 then return rc_b
+
+  /* Execute linked test-levelo.rxbin qualification suite */
+  call arraydrop cmd
+  cmd[1] = tc_bin || '/rxbvm' || exe_sfx
+  cmd[2] = lo_build || '/bin/test-levelo.rxbin'
+  cmd[3] = tc_bin || '/rxfs.rxplugin'
+  cmd[4] = tc_bin || '/rxcstream.rxplugin'
+  cmd[5] = '-a'
+  cmd[6] = '--toolchain-build'
+  cmd[7] = tc_build
+  cmd[8] = '--build-dir'
+  cmd[9] = lo_build
+  cmd[10] = '--repo-root'
+  cmd[11] = repo_root
+  return run_passthrough(cmd)

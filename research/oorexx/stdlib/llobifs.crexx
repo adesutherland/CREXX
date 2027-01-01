@@ -1,0 +1,1621 @@
+/* cREXX License (MIT). Level O 1-based UTF-32 Classic/ooRexx string, word,
+ * numeric, date/time, rxmath, and ANSI X3.274 PARSE template algorithms. */
+options levelb
+namespace llobifs expose llo_cp_substr llo_cp_left llo_cp_right llo_cp_pos llo_cp_lastpos llo_cp_reverse llo_cp_copies llo_cp_strip llo_cp_space llo_cp_center llo_cp_delstr llo_cp_insert llo_cp_overlay llo_cp_translate llo_cp_changestr llo_cp_countstr llo_cp_verify llo_cp_abbrev llo_cp_compare llo_cp_words llo_cp_word llo_cp_wordindex llo_cp_wordlength llo_cp_wordpos llo_cp_subword llo_cp_delword llo_cp_makearray llo_bif_abs llo_bif_sign llo_bif_trunc llo_bif_format llo_bif_datatype llo_bif_random llo_bif_errortext llo_bif_filespec llo_rxmath_sqrt llo_rxmath_call llo_now_epoch_us llo_civil_to_epoch_us llo_epoch_us_to_civil llo_bif_date llo_bif_time llo_parse_execute
+import rxfnsb
+import rexxvalue
+import lloref
+import llounicode
+
+/* ---- 1-Based UTF-32 Codepoint String Operations ---- */
+
+llo_is_ws_cp: procedure = .int
+  arg cp = .int
+  return cp = 32 | cp = 9
+
+llo_pad_cp: procedure = .int
+  arg pad_s = .string, expose err = .string
+  plen = .int
+  cp = .int
+  z0 = .int
+  err = ''
+  assembler strlen plen, pad_s
+  if plen <> 1 then do
+    err = '40.23'
+    return 32
+  end
+  z0 = 0
+  assembler strchar cp, pad_s, z0
+  return cp
+
+llo_repeat_cp: procedure = .string
+  arg cp = .int, count = .int
+  out = .string
+  i = .int
+  out = ''
+  do i = 1 to count
+    assembler appendchar out, cp
+  end
+  return out
+
+llo_slice_cp: procedure = .string
+  arg s = .string, start1 = .int, count = .int
+  slen = .int
+  s0 = .int
+  avail = .int
+  out = .string
+  if count <= 0 then return ''
+  assembler strlen slen, s
+  if start1 > slen then return ''
+  if start1 < 1 then start1 = 1
+  s0 = start1 - 1
+  avail = slen - s0
+  if count < avail then avail = count
+  if avail <= 0 then return ''
+  out = ''
+  assembler substring out, s, s0, avail
+  return out
+
+llo_cp_substr: procedure = .string
+  arg s = .string, n = .int, has_len = .int, len = .int, pad_s = ' ', expose err = .string
+  slen = .int
+  pcp = .int
+  req = .int
+  part = .string
+  plen = .int
+  err = ''
+  if n < 1 then do; err = '40.26'; return ''; end
+  if has_len & len < 0 then do; err = '40.26'; return ''; end
+  pcp = llo_pad_cp(pad_s, err)
+  if err \== '' then return ''
+  assembler strlen slen, s
+  if has_len then req = len
+  else do
+    req = slen - n + 1
+    if req < 0 then req = 0
+  end
+  if req = 0 then return ''
+  part = llo_slice_cp(s, n, req)
+  assembler strlen plen, part
+  if plen < req then part = part || llo_repeat_cp(pcp, req - plen)
+  return part
+
+llo_cp_left: procedure = .string
+  arg s = .string, len = .int, pad_s = ' ', expose err = .string
+  return llo_cp_substr(s, 1, 1, len, pad_s, err)
+
+llo_cp_right: procedure = .string
+  arg s = .string, len = .int, pad_s = ' ', expose err = .string
+  slen = .int
+  pcp = .int
+  err = ''
+  if len < 0 then do; err = '40.26'; return ''; end
+  pcp = llo_pad_cp(pad_s, err)
+  if err \== '' then return ''
+  if len = 0 then return ''
+  assembler strlen slen, s
+  if len <= slen then return llo_slice_cp(s, slen - len + 1, len)
+  return llo_repeat_cp(pcp, len - slen) || s
+
+llo_cp_pos: procedure = .int
+  arg needle = .string, hay = .string, start1 = 1, has_len = 0, range_len = 0, caseless = 0, expose err = .string
+  nlen = .int
+  hlen = .int
+  end1 = .int
+  limit1 = .int
+  i = .int
+  cand = .string
+  ns = .string
+  hs = .string
+  err = ''
+  if start1 < 1 then do; err = '40.26'; return 0; end
+  if has_len & range_len < 0 then do; err = '40.26'; return 0; end
+  ns = needle
+  hs = hay
+  if caseless then do
+    ns = llounicode..llo_simple_upper(ns)
+    hs = llounicode..llo_simple_upper(hs)
+  end
+  assembler strlen nlen, ns
+  assembler strlen hlen, hs
+  if nlen = 0 | start1 > hlen then return 0
+  end1 = hlen
+  if has_len then do
+    if start1 + range_len - 1 < end1 then end1 = start1 + range_len - 1
+  end
+  limit1 = end1 - nlen + 1
+  if limit1 < start1 then return 0
+  do i = start1 to limit1
+    cand = llo_slice_cp(hs, i, nlen)
+    if cand == ns then return i
+  end
+  return 0
+
+llo_cp_lastpos: procedure = .int
+  arg needle = .string, hay = .string, has_start = 0, start1 = 0, has_len = 0, range_len = 0, caseless = 0, expose err = .string
+  nlen = .int
+  hlen = .int
+  end1 = .int
+  first1 = .int
+  i = .int
+  cand = .string
+  ns = .string
+  hs = .string
+  err = ''
+  ns = needle
+  hs = hay
+  if caseless then do
+    ns = llounicode..llo_simple_upper(ns)
+    hs = llounicode..llo_simple_upper(hs)
+  end
+  assembler strlen nlen, ns
+  assembler strlen hlen, hs
+  if has_start & start1 < 1 then do; err = '40.26'; return 0; end
+  if has_len & range_len < 0 then do; err = '40.26'; return 0; end
+  if nlen = 0 | hlen = 0 then return 0
+  end1 = hlen
+  if has_start & start1 < end1 then end1 = start1
+  first1 = 1
+  if has_len then do
+    first1 = end1 - range_len + 1
+    if first1 < 1 then first1 = 1
+  end
+  do i = end1 - nlen + 1 to first1 by -1
+    if i >= 1 then do
+      cand = llo_slice_cp(hs, i, nlen)
+      if cand == ns then return i
+    end
+  end
+  return 0
+
+llo_cp_reverse: procedure = .string
+  arg s = .string
+  slen = .int
+  i = .int
+  cp = .int
+  out = .string
+  assembler strlen slen, s
+  out = ''
+  do i = slen - 1 to 0 by -1
+    assembler strchar cp, s, i
+    assembler appendchar out, cp
+  end
+  return out
+
+llo_cp_copies: procedure = .string
+  arg s = .string, n = .int, expose err = .string
+  out = .string
+  i = .int
+  err = ''
+  if n < 0 then do; err = '40.26'; return ''; end
+  out = ''
+  do i = 1 to n
+    out = out || s
+  end
+  return out
+
+llo_set_contains_cp: procedure = .int
+  arg set_s = .string, target_cp = .int
+  slen = .int
+  i = .int
+  cp = .int
+  assembler strlen slen, set_s
+  do i = 0 to slen - 1
+    assembler strchar cp, set_s, i
+    if cp = target_cp then return 1
+  end
+  return 0
+
+llo_cp_strip: procedure = .string
+  arg s = .string, opt_in = 'B', has_chars = 0, chars_s = '', expose err = .string
+  opt = .string
+  slen = .int
+  lo = .int
+  hi = .int
+  cp = .int
+  do_lead = .int
+  do_trail = .int
+  err = ''
+  opt = upper(left(strip(opt_in), 1))
+  if opt == '' then opt = 'B'
+  if opt \== 'B' & opt \== 'L' & opt \== 'T' then do
+    err = '40.904'
+    return ''
+  end
+  do_lead = (opt == 'B' | opt == 'L')
+  do_trail = (opt == 'B' | opt == 'T')
+  assembler strlen slen, s
+  if slen = 0 then return ''
+  lo = 0
+  hi = slen - 1
+  if do_lead then do
+    do while lo <= hi
+      assembler strchar cp, s, lo
+      if has_chars then do
+        if llo_set_contains_cp(chars_s, cp) = 0 then leave
+      end
+      else do
+        if llo_is_ws_cp(cp) = 0 then leave
+      end
+      lo = lo + 1
+    end
+  end
+  if do_trail then do
+    do while hi >= lo
+      assembler strchar cp, s, hi
+      if has_chars then do
+        if llo_set_contains_cp(chars_s, cp) = 0 then leave
+      end
+      else do
+        if llo_is_ws_cp(cp) = 0 then leave
+      end
+      hi = hi - 1
+    end
+  end
+  if lo > hi then return ''
+  return llo_slice_cp(s, lo + 1, hi - lo + 1)
+
+llo_cp_space: procedure = .string
+  arg s = .string, n = 1, pad_s = ' ', expose err = .string
+  pcp = .int
+  sep = .string
+  slen = .int
+  i = .int
+  cp = .int
+  in_word = .int
+  word_count = .int
+  out = .string
+  err = ''
+  if n < 0 then do; err = '40.26'; return ''; end
+  pcp = llo_pad_cp(pad_s, err)
+  if err \== '' then return ''
+  sep = llo_repeat_cp(pcp, n)
+  assembler strlen slen, s
+  out = ''
+  in_word = 0
+  word_count = 0
+  do i = 0 to slen - 1
+    assembler strchar cp, s, i
+    if llo_is_ws_cp(cp) then do
+      in_word = 0
+    end
+    else do
+      if in_word = 0 then do
+        if word_count > 0 then out = out || sep
+        word_count = word_count + 1
+        in_word = 1
+      end
+      assembler appendchar out, cp
+    end
+  end
+  return out
+
+llo_cp_center: procedure = .string
+  arg s = .string, len = .int, pad_s = ' ', expose err = .string
+  pcp = .int
+  slen = .int
+  diff = .int
+  lpad = .int
+  rpad = .int
+  err = ''
+  if len < 0 then do; err = '40.26'; return ''; end
+  pcp = llo_pad_cp(pad_s, err)
+  if err \== '' then return ''
+  if len = 0 then return ''
+  assembler strlen slen, s
+  if len = slen then return s
+  if len < slen then do
+    diff = slen - len
+    lpad = diff <idiv> 2
+    return llo_slice_cp(s, lpad + 1, len)
+  end
+  diff = len - slen
+  lpad = diff <idiv> 2
+  rpad = diff - lpad
+  return llo_repeat_cp(pcp, lpad) || s || llo_repeat_cp(pcp, rpad)
+
+llo_cp_delstr: procedure = .string
+  arg s = .string, n = .int, has_len = 0, len = 0, expose err = .string
+  slen = .int
+  err = ''
+  if n < 1 then do; err = '40.26'; return ''; end
+  if has_len & len < 0 then do; err = '40.26'; return ''; end
+  assembler strlen slen, s
+  if n > slen then return s
+  if has_len = 0 | (n + len - 1) >= slen then return llo_slice_cp(s, 1, n - 1)
+  if len = 0 then return s
+  return llo_slice_cp(s, 1, n - 1) || llo_slice_cp(s, n + len, slen - (n + len) + 1)
+
+llo_cp_insert: procedure = .string
+  arg new_s = .string, target = .string, n = 0, has_len = 0, len = 0, pad_s = ' ', expose err = .string
+  pcp = .int
+  tlen = .int
+  ins = .string
+  prefix = .string
+  suffix = .string
+  err = ''
+  if n < 0 then do; err = '40.26'; return ''; end
+  if has_len & len < 0 then do; err = '40.26'; return ''; end
+  pcp = llo_pad_cp(pad_s, err)
+  if err \== '' then return ''
+  if has_len then ins = llo_cp_left(new_s, len, pad_s, err)
+  else ins = new_s
+  if err \== '' then return ''
+  assembler strlen tlen, target
+  if n = 0 then return ins || target
+  if n <= tlen then do
+    prefix = llo_slice_cp(target, 1, n)
+    suffix = llo_slice_cp(target, n + 1, tlen - n)
+    return prefix || ins || suffix
+  end
+  return target || llo_repeat_cp(pcp, n - tlen) || ins
+
+llo_cp_overlay: procedure = .string
+  arg new_s = .string, target = .string, n = 1, has_len = 0, len = 0, pad_s = ' ', expose err = .string
+  pcp = .int
+  ovr = .string
+  olen = .int
+  tlen = .int
+  prefix = .string
+  suffix = .string
+  err = ''
+  if n < 1 then do; err = '40.26'; return ''; end
+  if has_len & len < 0 then do; err = '40.26'; return ''; end
+  pcp = llo_pad_cp(pad_s, err)
+  if err \== '' then return ''
+  if has_len then ovr = llo_cp_left(new_s, len, pad_s, err)
+  else ovr = new_s
+  if err \== '' then return ''
+  assembler strlen olen, ovr
+  if olen = 0 then do
+    /* Zero-length overlay only pads if n > tlen + 1? In ANSI Rexx length=0 returns target padded if n-1 > tlen */
+    assembler strlen tlen, target
+    if n - 1 > tlen then return target || llo_repeat_cp(pcp, n - 1 - tlen)
+    return target
+  end
+  assembler strlen tlen, target
+  if n - 1 <= tlen then prefix = llo_slice_cp(target, 1, n - 1)
+  else prefix = target || llo_repeat_cp(pcp, n - 1 - tlen)
+  if n + olen <= tlen then suffix = llo_slice_cp(target, n + olen, tlen - (n + olen) + 1)
+  else suffix = ''
+  return prefix || ovr || suffix
+
+llo_cp_translate: procedure = .string
+  arg s = .string, has_out = 0, tableo = '', has_in = 0, tablei = '', pad_s = ' ', has_pos = 0, pos1 = 1, has_len = 0, rlen = 0, expose err = .string
+  pcp = .int
+  slen = .int
+  ilen = .int
+  olen = .int
+  end1 = .int
+  i = .int
+  cp = .int
+  j = .int
+  icp = .int
+  ocp = .int
+  found = .int
+  out = .string
+  mid = .string
+  err = ''
+  if has_out = 0 & has_in = 0 then return llounicode..llo_simple_upper(s)
+  pcp = llo_pad_cp(pad_s, err)
+  if err \== '' then return ''
+  if has_pos & pos1 < 1 then do; err = '40.26'; return ''; end
+  if has_len & rlen < 0 then do; err = '40.26'; return ''; end
+  assembler strlen slen, s
+  if slen = 0 then return ''
+  if has_pos = 0 then pos1 = 1
+  if pos1 > slen then return s
+  end1 = slen
+  if has_len then do
+    end1 = pos1 + rlen - 1
+    if end1 > slen then end1 = slen
+  end
+  if end1 < pos1 then return s
+
+  if has_in = 0 then tablei = llounicode..llo_xrange(0, '', 0, '', err)
+  assembler strlen ilen, tablei
+  assembler strlen olen, tableo
+  mid = ''
+  do i = pos1 - 1 to end1 - 1
+    assembler strchar cp, s, i
+    found = -1
+    do j = 0 to ilen - 1
+      assembler strchar icp, tablei, j
+      if icp = cp then do
+        found = j
+        leave
+      end
+    end
+    if found >= 0 then do
+      if found < olen then assembler strchar ocp, tableo, found
+      else ocp = pcp
+      assembler appendchar mid, ocp
+    end
+    else assembler appendchar mid, cp
+  end
+  out = llo_slice_cp(s, 1, pos1 - 1) || mid || llo_slice_cp(s, end1 + 1, slen - end1)
+  return out
+
+llo_cp_changestr: procedure = .string
+  arg needle = .string, hay = .string, repl = .string, caseless = 0
+  nlen = .int
+  hlen = .int
+  out = .string
+  cur = .int
+  at = .int
+  err = .string
+  assembler strlen nlen, needle
+  assembler strlen hlen, hay
+  if nlen = 0 | hlen = 0 then return hay
+  out = ''
+  cur = 1
+  do while cur <= hlen
+    at = llo_cp_pos(needle, hay, cur, 0, 0, caseless, err)
+    if at = 0 then do
+      out = out || llo_slice_cp(hay, cur, hlen - cur + 1)
+      leave
+    end
+    if at > cur then out = out || llo_slice_cp(hay, cur, at - cur)
+    out = out || repl
+    cur = at + nlen
+  end
+  return out
+
+llo_cp_countstr: procedure = .int
+  arg needle = .string, hay = .string, caseless = 0
+  nlen = .int
+  hlen = .int
+  cnt = .int
+  cur = .int
+  at = .int
+  err = .string
+  assembler strlen nlen, needle
+  assembler strlen hlen, hay
+  if nlen = 0 | hlen = 0 then return 0
+  cnt = 0
+  cur = 1
+  do while cur <= hlen
+    at = llo_cp_pos(needle, hay, cur, 0, 0, caseless, err)
+    if at = 0 then leave
+    cnt = cnt + 1
+    cur = at + nlen
+  end
+  return cnt
+
+llo_cp_verify: procedure = .string
+  arg s = .string, ref_set = .string, opt_in = 'N', start1 = 1, has_len = 0, rlen = 0, expose err = .string
+  opt = .string
+  match_mode = .int
+  slen = .int
+  rset_len = .int
+  end1 = .int
+  i = .int
+  cp = .int
+  in_set = .int
+  err = ''
+  if start1 < 1 then do; err = '40.26'; return '0'; end
+  if has_len & rlen < 0 then do; err = '40.26'; return '0'; end
+  opt = upper(left(strip(opt_in), 1))
+  if opt == '' then opt = 'N'
+  if opt \== 'N' & opt \== 'M' then do; err = '40.904'; return '0'; end
+  match_mode = (opt == 'M')
+  assembler strlen slen, s
+  assembler strlen rset_len, ref_set
+  if slen = 0 | start1 > slen then return '0'
+  end1 = slen
+  if has_len then do
+    if start1 + rlen - 1 < end1 then end1 = start1 + rlen - 1
+  end
+  if end1 < start1 then return '0'
+  if rset_len = 0 then do
+    if match_mode then return '0'
+    return start1 as .string
+  end
+  do i = start1 - 1 to end1 - 1
+    assembler strchar cp, s, i
+    in_set = llo_set_contains_cp(ref_set, cp)
+    if match_mode & in_set then return (i + 1) as .string
+    if match_mode = 0 & in_set = 0 then return (i + 1) as .string
+  end
+  return '0'
+
+llo_cp_abbrev: procedure = .int
+  arg info = .string, sub = .string, has_len = 0, min_len = 0, caseless = 0, expose err = .string
+  ilen = .int
+  slen = .int
+  is = .string
+  ss = .string
+  err = ''
+  is = info
+  ss = sub
+  if caseless then do
+    is = llounicode..llo_simple_upper(is)
+    ss = llounicode..llo_simple_upper(ss)
+  end
+  assembler strlen ilen, is
+  assembler strlen slen, ss
+  if has_len & min_len < 0 then do; err = '40.26'; return 0; end
+  if has_len = 0 then min_len = slen
+  if slen < min_len | slen > ilen then return 0
+  if slen = 0 then return 1
+  return llo_slice_cp(is, 1, slen) == ss
+
+llo_cp_compare: procedure = .int
+  arg s1 = .string, s2 = .string, pad_s = ' ', caseless = 0, expose err = .string
+  pcp = .int
+  l1 = .int
+  l2 = .int
+  mx = .int
+  i = .int
+  c1 = .int
+  c2 = .int
+  a = .string
+  b = .string
+  err = ''
+  pcp = llo_pad_cp(pad_s, err)
+  if err \== '' then return 0
+  a = s1
+  b = s2
+  if caseless then do
+    a = llounicode..llo_simple_upper(a)
+    b = llounicode..llo_simple_upper(b)
+    pcp = llounicode..llo_cp_at(llounicode..llo_simple_upper(pad_s), 1)
+  end
+  assembler strlen l1, a
+  assembler strlen l2, b
+  mx = l1
+  if l2 > mx then mx = l2
+  do i = 0 to mx - 1
+    if i < l1 then assembler strchar c1, a, i
+    else c1 = pcp
+    if i < l2 then assembler strchar c2, b, i
+    else c2 = pcp
+    if c1 <> c2 then return i + 1
+  end
+  return 0
+
+/* ---- Word Operations over Codepoints ---- */
+
+llo_scan_words: procedure = .int
+  arg s = .string, expose starts1 = .int[], expose lens = .int[]
+  slen = .int
+  i = .int
+  cp = .int
+  in_w = .int
+  w = .int
+  starts1 = .int[]
+  lens = .int[]
+  assembler strlen slen, s
+  in_w = 0
+  w = 0
+  do i = 0 to slen - 1
+    assembler strchar cp, s, i
+    if llo_is_ws_cp(cp) then in_w = 0
+    else do
+      if in_w = 0 then do
+        w = w + 1
+        starts1[w] = i + 1
+        lens[w] = 1
+        in_w = 1
+      end
+      else lens[w] = lens[w] + 1
+    end
+  end
+  return w
+
+llo_cp_words: procedure = .int
+  arg s = .string
+  st = .int[]
+  ln = .int[]
+  return llo_scan_words(s, st, ln)
+
+llo_cp_word: procedure = .string
+  arg s = .string, n = .int, expose err = .string
+  st = .int[]
+  ln = .int[]
+  cnt = .int
+  err = ''
+  if n < 1 then do; err = '40.26'; return ''; end
+  cnt = llo_scan_words(s, st, ln)
+  if n > cnt then return ''
+  return llo_slice_cp(s, st[n], ln[n])
+
+llo_cp_wordindex: procedure = .int
+  arg s = .string, n = .int, expose err = .string
+  st = .int[]
+  ln = .int[]
+  cnt = .int
+  err = ''
+  if n < 1 then do; err = '40.26'; return 0; end
+  cnt = llo_scan_words(s, st, ln)
+  if n > cnt then return 0
+  return st[n]
+
+llo_cp_wordlength: procedure = .int
+  arg s = .string, n = .int, expose err = .string
+  st = .int[]
+  ln = .int[]
+  cnt = .int
+  err = ''
+  if n < 1 then do; err = '40.26'; return 0; end
+  cnt = llo_scan_words(s, st, ln)
+  if n > cnt then return 0
+  return ln[n]
+
+llo_cp_subword: procedure = .string
+  arg s = .string, n = .int, has_len = 0, wlen = 0, expose err = .string
+  st = .int[]
+  ln = .int[]
+  cnt = .int
+  last_w = .int
+  start_c = .int
+  end_c = .int
+  err = ''
+  if n < 1 then do; err = '40.26'; return ''; end
+  if has_len & wlen < 0 then do; err = '40.26'; return ''; end
+  if has_len & wlen = 0 then return ''
+  cnt = llo_scan_words(s, st, ln)
+  if n > cnt then return ''
+  last_w = cnt
+  if has_len then do
+    if n + wlen - 1 < last_w then last_w = n + wlen - 1
+  end
+  start_c = st[n]
+  end_c = st[last_w] + ln[last_w] - 1
+  return llo_slice_cp(s, start_c, end_c - start_c + 1)
+
+llo_cp_delword: procedure = .string
+  arg s = .string, n = .int, has_len = 0, wlen = 0, expose err = .string
+  st = .int[]
+  ln = .int[]
+  cnt = .int
+  slen = .int
+  last_w = .int
+  err = ''
+  if n < 1 then do; err = '40.26'; return ''; end
+  if has_len & wlen < 0 then do; err = '40.26'; return ''; end
+  if has_len & wlen = 0 then return s
+  cnt = llo_scan_words(s, st, ln)
+  if n > cnt then return s
+  assembler strlen slen, s
+  last_w = cnt
+  if has_len then do
+    if n + wlen - 1 < last_w then last_w = n + wlen - 1
+  end
+  if last_w >= cnt then return llo_slice_cp(s, 1, st[n] - 1)
+  return llo_slice_cp(s, 1, st[n] - 1) || llo_slice_cp(s, st[last_w + 1], slen - st[last_w + 1] + 1)
+
+llo_cp_wordpos: procedure = .int
+  arg phrase = .string, s = .string, start_w = 1, caseless = 0, expose err = .string
+  pst = .int[]
+  pln = .int[]
+  sst = .int[]
+  sln = .int[]
+  pcnt = .int
+  scnt = .int
+  i = .int
+  j = .int
+  matched = .int
+  pw = .string
+  sw = .string
+  ps = .string
+  hs = .string
+  err = ''
+  if start_w < 1 then do; err = '40.26'; return 0; end
+  ps = phrase
+  hs = s
+  if caseless then do
+    ps = llounicode..llo_simple_upper(ps)
+    hs = llounicode..llo_simple_upper(hs)
+  end
+  pcnt = llo_scan_words(ps, pst, pln)
+  scnt = llo_scan_words(hs, sst, sln)
+  if pcnt = 0 | scnt = 0 | start_w + pcnt - 1 > scnt then return 0
+  do i = start_w to scnt - pcnt + 1
+    matched = 1
+    do j = 1 to pcnt
+      pw = llo_slice_cp(ps, pst[j], pln[j])
+      sw = llo_slice_cp(hs, sst[i + j - 1], sln[i + j - 1])
+      if pw \== sw then do
+        matched = 0
+        leave
+      end
+    end
+    if matched then return i
+  end
+  return 0
+
+/** Split text into line/separator array for String~makeArray(?sep). */
+llo_cp_makearray: procedure = .string[]
+  arg s = .string, has_sep = 0, sep = ''
+  res = .string[]
+  slen = .int
+  seplen = .int
+  cur = .int
+  i = .int
+  cp = .int
+  cp2 = .int
+  start1 = .int
+  at = .int
+  err = .string
+  assembler strlen slen, s
+  if slen = 0 then return res
+  if has_sep then do
+    assembler strlen seplen, sep
+    if seplen = 0 then do
+      do i = 1 to slen
+        res[i] = llo_slice_cp(s, i, 1)
+      end
+      return res
+    end
+    cur = 1
+    do forever
+      at = llo_cp_pos(sep, s, cur, 0, 0, 0, err)
+      if at = 0 then do
+        res[res[0] + 1] = llo_slice_cp(s, cur, slen - cur + 1)
+        leave
+      end
+      res[res[0] + 1] = llo_slice_cp(s, cur, at - cur)
+      cur = at + seplen
+      if cur > slen then do
+        res[res[0] + 1] = ''
+        leave
+      end
+    end
+    return res
+  end
+
+  /* Default line splitting (\r\n, \n, or \r) */
+  start1 = 1
+  i = 0
+  do while i < slen
+    assembler strchar cp, s, i
+    if cp = 10 | cp = 13 then do
+      res[res[0] + 1] = llo_slice_cp(s, start1, (i + 1) - start1)
+      if cp = 13 & (i + 1) < slen then do
+        ip1 = .int
+        ip1 = i + 1
+        assembler strchar cp2, s, ip1
+        if cp2 = 10 then i = i + 1
+      end
+      start1 = i + 2
+    end
+    i = i + 1
+  end
+  if start1 <= slen then res[res[0] + 1] = llo_slice_cp(s, start1, slen - start1 + 1)
+  return res
+
+/* ---- Numeric & Datatype & Format BIFs ---- */
+
+llo_bif_abs: procedure = .string
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg s = .string, digits = .int, fuzz = .int, form = .int, expose err = .string
+  rv = .rexxvalue..RexxValue
+  out = .rexxvalue..RexxValue
+  err = ''
+  if lloref..llo_scalar_is_number(s) = 0 then do; err = '40.12'; return ''; end
+  call lloref..llo_apply_numeric(digits, fuzz, form)
+  rv = .rexxvalue..RexxValue(s)
+  if rv.asDecimal(1) < 0 then out = rv.negate(1)
+  else out = rv.positive(1)
+  return out.asString(1)
+
+llo_bif_sign: procedure = .string
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg s = .string, digits = .int, fuzz = .int, form = .int, expose err = .string
+  rv = .rexxvalue..RexxValue
+  d = .decimal
+  err = ''
+  if lloref..llo_scalar_is_number(s) = 0 then do; err = '40.12'; return ''; end
+  call lloref..llo_apply_numeric(digits, fuzz, form)
+  rv = .rexxvalue..RexxValue(s)
+  d = rv.asDecimal(1)
+  if d < 0 then return '-1'
+  if d > 0 then return '1'
+  return '0'
+
+llo_bif_trunc: procedure = .string
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg s = .string, n = 0, digits = .int, fuzz = .int, form = .int, expose err = .string
+  d = .decimal
+  scale = .decimal
+  i = .int
+  sign_s = .string
+  whole = .decimal
+  frac = .decimal
+  fstr = .string
+  err = ''
+  if lloref..llo_scalar_is_number(s) = 0 then do; err = '40.12'; return ''; end
+  if n < 0 then do; err = '40.26'; return ''; end
+  call lloref..llo_apply_numeric(digits, fuzz, form)
+  d = (strip(s) as .decimal) + (0 as .decimal)
+  sign_s = ''
+  if d < 0 then do
+    sign_s = '-'
+    d = -d
+  end
+  scale = 1 as .decimal
+  do i = 1 to n
+    scale = scale * (10 as .decimal)
+  end
+  d = (d * scale) <idiv> (1 as .decimal)
+  whole = d <idiv> scale
+  if n = 0 then do
+    if whole = 0 then return '0'
+    return sign_s || (whole as .string)
+  end
+  frac = d // scale
+  fstr = frac as .string
+  if length(fstr) < n then fstr = copies('0', n - length(fstr)) || fstr
+  if whole = 0 & frac = 0 then sign_s = ''
+  return sign_s || (whole as .string) || '.' || fstr
+
+llo_bif_format: procedure = .string
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg s = .string, has_b = 0, bef = 0, has_a = 0, aft = 0, has_ep = 0, expp = 0, has_et = 0, expt = 0, digits = .int, fuzz = .int, form = .int, expose err = .string
+  d = .decimal
+  res = .string
+  dot_at = .int
+  ip = .string
+  fp = .string
+  scale = .decimal
+  half = .decimal
+  i = .int
+  neg = .int
+  err = ''
+  if lloref..llo_scalar_is_number(s) = 0 then do; err = '40.12'; return ''; end
+  if (has_b & bef < 0) | (has_a & aft < 0) | (has_ep & expp < 0) | (has_et & expt < 0) then do
+    err = '40.26'
+    return ''
+  end
+  call lloref..llo_apply_numeric(digits, fuzz, form)
+  d = (strip(s) as .decimal) + (0 as .decimal)
+  if has_b = 0 & has_a = 0 & has_ep = 0 & has_et = 0 then do
+    return lloref..llo_scalar_unary('+', s, digits, fuzz, form, err)
+  end
+  /* Delegate standard before/after rounding cleanly */
+  if has_a then do
+    neg = (d < 0)
+    if neg then d = -d
+    scale = 1 as .decimal
+    do i = 1 to aft
+      scale = scale * (10 as .decimal)
+    end
+    half = (0.5 as .decimal)
+    d = ((d * scale) + half) <idiv> (1 as .decimal)
+    ip = (d <idiv> scale) as .string
+    if neg & d > 0 then ip = '-' || ip
+    if aft = 0 then fp = ''
+    else do
+      fp = (d // scale) as .string
+      if length(fp) < aft then fp = copies('0', aft - length(fp)) || fp
+    end
+  end
+  else do
+    res = lloref..llo_scalar_unary('+', s, digits, fuzz, form, err)
+    if pos('E', upper(res)) > 0 then return res
+    dot_at = pos('.', res)
+    if dot_at = 0 then do; ip = res; fp = ''; end
+    else do; ip = left(res, dot_at - 1); fp = substr(res, dot_at + 1); end
+  end
+  if has_b then do
+    if length(ip) > bef then do; err = '40.38'; return ''; end
+    ip = copies(' ', bef - length(ip)) || ip
+  end
+  if fp == '' & has_a = 0 then return ip
+  if has_a & aft = 0 then return ip
+  return ip || '.' || fp
+
+llo_bif_datatype: procedure = .string
+  arg s = .string, has_opt = 0, opt_in = '', digits = 9, fuzz = 0, form = 1, expose err = .string
+  opt = .string
+  slen = .int
+  i = .int
+  cp = .int
+  wok = .int
+  ignored = .int
+  ignored_s = .string
+  ignored_s2 = .string
+  ferr = .string
+  err = ''
+  if has_opt = 0 then do
+    if lloref..llo_scalar_is_number(s) then return 'NUM'
+    return 'CHAR'
+  end
+  opt = upper(left(strip(opt_in), 1))
+  if opt == '' then do; err = '40.904'; return '0'; end
+  assembler strlen slen, s
+  select
+    when opt == 'N' then return (lloref..llo_scalar_is_number(s) <> 0) as .string
+    when opt == 'W' then do
+      ignored = lloref..llo_scalar_to_int(s, digits, fuzz, form, wok)
+      return (wok <> 0) as .string
+    end
+    when opt == 'B' then do
+      if slen = 0 then return '1'
+      ignored_s = llounicode..llo_clean_bin(s, '40.23', ferr)
+      return (ferr == '') as .string
+    end
+    when opt == 'X' then do
+      if slen = 0 then return '1'
+      ignored_s2 = llounicode..llo_clean_hex(s, '40.23', ferr)
+      return (ferr == '') as .string
+    end
+    when opt == 'A' then do
+      if slen = 0 then return '0'
+      do i = 0 to slen - 1
+        assembler strchar cp, s, i
+        if (cp >= 48 & cp <= 57) | (cp >= 65 & cp <= 90) | (cp >= 97 & cp <= 122) then iterate
+        if llounicode..llo_is_unicode_letter(cp) then iterate
+        return '0'
+      end
+      return '1'
+    end
+    when opt == 'M' then do
+      if slen = 0 then return '0'
+      do i = 0 to slen - 1
+        assembler strchar cp, s, i
+        if (cp >= 65 & cp <= 90) | (cp >= 97 & cp <= 122) | llounicode..llo_is_unicode_letter(cp) then iterate
+        return '0'
+      end
+      return '1'
+    end
+    when opt == 'U' then do
+      if slen = 0 then return '0'
+      do i = 0 to slen - 1
+        assembler strchar cp, s, i
+        if cp >= 65 & cp <= 90 then iterate
+        return '0'
+      end
+      return '1'
+    end
+    when opt == 'L' then do
+      if slen = 0 then return '0'
+      do i = 0 to slen - 1
+        assembler strchar cp, s, i
+        if cp >= 97 & cp <= 122 then iterate
+        return '0'
+      end
+      return '1'
+    end
+    when opt == 'S' then do
+      if slen = 0 then return '0'
+      do i = 0 to slen - 1
+        assembler strchar cp, s, i
+        if (cp >= 48 & cp <= 57) | cp = 46 | cp = 33 | cp = 63 | cp = 95 | cp = 64 | cp = 35 | cp = 36 then iterate
+        if llounicode..llo_is_unicode_letter(cp) then iterate
+        return '0'
+      end
+      return '1'
+    end
+    when opt == 'O' then do
+      if s == '0' | s == '1' then return '1'
+      return '0'
+    end
+    when opt == '9' then do
+      if slen = 0 then return '0'
+      do i = 0 to slen - 1
+        assembler strchar cp, s, i
+        if cp < 48 | cp > 57 then return '0'
+      end
+      return '1'
+    end
+    otherwise do
+      err = '40.904'
+      return '0'
+    end
+  end
+  return '0'
+
+llo_bif_random: procedure = .string expose _rng_state _rng_ready
+  arg has_min = 0, min_v = 0, has_max = 0, max_v = 999, has_seed = 0, seed_v = 0, expose err = .string
+  lo = .int
+  hi = .int
+  span = .int
+  r = .int
+  err = ''
+  if _rng_ready = 0 then do
+    _rng_state = 123456789
+    _rng_ready = 1
+  end
+  if has_seed then do
+    if seed_v < 0 then do; err = '40.26'; return '0'; end
+    _rng_state = (seed_v + 1) <and> 2147483647
+    if _rng_state = 0 then _rng_state = 1
+  end
+  if has_min & has_max = 0 then do
+    lo = 0
+    hi = min_v
+  end
+  else do
+    lo = 0
+    hi = 999
+    if has_min then lo = min_v
+    if has_max then hi = max_v
+  end
+  if lo < 0 | hi < 0 | lo > hi | (hi - lo) > 100000 then do
+    err = '40.32'
+    return '0'
+  end
+  span = hi - lo + 1
+  _rng_state = ((_rng_state * 1103515245) + 12345) <and> 2147483647
+  r = lo + (_rng_state // span)
+  return r as .string
+
+llo_bif_errortext: procedure = .string
+  arg n = .int
+  major = .int
+  major = n
+  select
+    when major = 4 then return 'Program interrupted'
+    when major = 6 then return 'Unmatched "/*" or quote'
+    when major = 7 then return 'WHEN or OTHERWISE expected'
+    when major = 8 then return 'Unexpected THEN or ELSE'
+    when major = 9 then return 'Unexpected WHEN or OTHERWISE'
+    when major = 10 then return 'Unexpected or unmatched END'
+    when major = 13 then return 'Invalid character in program'
+    when major = 14 then return 'Incomplete DO/SELECT/IF'
+    when major = 15 then return 'Invalid hexadecimal or binary string'
+    when major = 16 then return 'Label not found'
+    when major = 17 then return 'Unexpected PROCEDURE'
+    when major = 19 then return 'String or symbol expected'
+    when major = 20 then return 'Name expected'
+    when major = 21 then return 'Invalid data on end of clause'
+    when major = 23 then return 'Invalid data string'
+    when major = 26 then return 'Invalid whole number'
+    when major = 28 then return 'Invalid LEAVE or ITERATE'
+    when major = 33 then return 'Invalid expression result'
+    when major = 34 then return 'Logical value not 0 or 1'
+    when major = 35 then return 'Invalid expression'
+    when major = 36 then return 'Unmatched "(" or "[" in expression'
+    when major = 37 then return 'Unexpected ",", ")", or "]"'
+    when major = 38 then return 'Invalid template or pattern'
+    when major = 40 then return 'Incorrect call to routine'
+    when major = 41 then return 'Bad arithmetic conversion'
+    when major = 42 then return 'Arithmetic overflow/underflow'
+    when major = 43 then return 'Routine not found'
+    when major = 44 then return 'Function or message did not return data'
+    when major = 88 then return 'Invalid argument'
+    when major = 93 then return 'Incorrect call to method'
+    when major = 97 then return 'Object method not found'
+    when major = 98 then return 'Execution error'
+    when major = 99 then return 'Translation error'
+    otherwise return 'Error ' || major
+  end
+  return ''
+
+llo_bif_filespec: procedure = .string
+  arg opt_in = .string, path = .string, expose err = .string
+  opt = .string
+  sl1 = .int
+  sl2 = .int
+  sl = .int
+  dot = .int
+  base = .string
+  err = ''
+  opt = upper(left(strip(opt_in), 1))
+  sl1 = lastpos('/', path)
+  sl2 = lastpos('\', path)
+  sl = sl1
+  if sl2 > sl then sl = sl2
+  select
+    when opt == 'N' then return substr(path, sl + 1)
+    when opt == 'L' | opt == 'P' then do
+      if sl = 0 then return ''
+      return left(path, sl)
+    end
+    when opt == 'D' then do
+      if length(path) >= 2 & substr(path, 2, 1) == ':' then return left(path, 2)
+      return ''
+    end
+    when opt == 'E' then do
+      base = substr(path, sl + 1)
+      dot = lastpos('.', base)
+      if dot <= 1 then return ''
+      return substr(base, dot + 1)
+    end
+    otherwise do
+      err = '40.904'
+      return ''
+    end
+  end
+  return ''
+
+/* ---- High-Precision Decimal rxmath External Routines (RxCalcSqrt, etc.) ---- */
+
+llo_rxmath_sqrt: procedure = .string
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg x_str = .string, digits = 18, expose err = .string
+  x = .decimal
+  g = .decimal
+  half = .decimal
+  f = .float
+  fs = .float
+  wd = .int
+  iter = .int
+  prev = .decimal
+  out = .rexxvalue..RexxValue
+  err = ''
+  if lloref..llo_scalar_is_number(x_str) = 0 then do; err = '40.12'; return ''; end
+  wd = digits + 8
+  if wd < 24 then wd = 24
+  call lloref..llo_apply_numeric(wd, 0, 1)
+  x = (strip(x_str) as .decimal)
+  if x < 0 then do; err = '40.900'; return ''; end
+  if x = 0 then do
+    call lloref..llo_apply_numeric(digits, 0, 1)
+    return '0'
+  end
+  f = x as .float
+  if f > 0.0 then do
+    fs = f ** 0.5
+    g = (fs as .string) as .decimal
+  end
+  else g = 1 as .decimal
+  if g <= 0 then g = 1 as .decimal
+  half = 0.5 as .decimal
+  do iter = 1 to 8
+    prev = g
+    g = (g + (x / g)) * half
+    if g = prev then leave
+  end
+  call lloref..llo_apply_numeric(digits, 0, 1)
+  g = g + (0 as .decimal)
+  out = .rexxvalue..RexxValue.fromDecimal(g)
+  return out.asString(1)
+
+llo_rxmath_call: procedure = .string
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg fn_upper = .string, a1 = .string, has_a2 = .int, a2 = .string, digits = 9, expose err = .string
+  f1 = .float
+  f2 = .float
+  r = .float
+  wd = .int
+  err = ''
+  wd = digits
+  if has_a2 & fn_upper \== 'RXCALCPOWER' then do
+    wok = .int
+    prec = .int
+    wok = 0
+    prec = lloref..llo_scalar_to_int(a2, 9, 0, 1, wok)
+    if wok & prec >= 1 & prec <= 64 then wd = prec
+  end
+  if fn_upper == 'RXCALCSQRT' | fn_upper == 'SQRT' then return llo_rxmath_sqrt(a1, wd, err)
+  if fn_upper == 'RXCALCPI' then return left('3.141592653589793238462643383279502884197', wd + 2)
+  if lloref..llo_scalar_is_number(a1) = 0 then do; err = '40.12'; return ''; end
+  f1 = a1 as .float
+  if fn_upper == 'RXCALCPOWER' then do
+    if lloref..llo_scalar_is_number(a2) = 0 then do; err = '40.12'; return ''; end
+    f2 = a2 as .float
+    r = f1 ** f2
+    call lloref..llo_apply_numeric(wd, 0, 1)
+    return ((r as .decimal) + (0 as .decimal)) as .string
+  end
+  err = '43.1'
+  return ''
+
+/* ---- Proleptic Gregorian Microsecond Clock, DATE(), TIME() ---- */
+
+llo_is_leap_year: procedure = .int
+  arg y = .int
+  if (y // 400) = 0 then return 1
+  if (y // 100) = 0 then return 0
+  return (y // 4) = 0
+
+llo_days_in_month: procedure = .int
+  arg y = .int, m = .int
+  if m = 2 then do
+    if llo_is_leap_year(y) then return 29
+    return 28
+  end
+  if m = 4 | m = 6 | m = 9 | m = 11 then return 30
+  return 31
+
+/** Days since 0001-01-01 (0-based: 0001-01-01 -> 0). */
+llo_civil_to_days: procedure = .int
+  arg y = .int, m = .int, d = .int
+  ym1 = .int
+  days = .int
+  i = .int
+  ym1 = y - 1
+  days = ym1 * 365 + (ym1 <idiv> 4) - (ym1 <idiv> 100) + (ym1 <idiv> 400)
+  do i = 1 to m - 1
+    days = days + llo_days_in_month(y, i)
+  end
+  days = days + (d - 1)
+  return days
+
+/** Microseconds since 0001-01-01T00:00:00.000000 (ooRexx DateTime~fullDate epoch!). */
+llo_civil_to_epoch_us: procedure = .int
+  arg y = .int, m = .int, d = .int, hh = 0, mm = 0, ss = 0, us = 0
+  days = .int
+  sec_of_day = .int
+  days = llo_civil_to_days(y, m, d)
+  sec_of_day = hh * 3600 + mm * 60 + ss
+  return (days * 86400 + sec_of_day) * 1000000 + us
+
+llo_epoch_us_to_civil: procedure = .void
+  arg total_us = .int, expose y = .int, expose m = .int, expose d = .int, expose hh = .int, expose mm = .int, expose ss = .int, expose us = .int, expose doy = .int, expose dow = .int
+  day_us = .int
+  days = .int
+  rem_us = .int
+  sec = .int
+  n400 = .int
+  r400 = .int
+  n100 = .int
+  r100 = .int
+  n4 = .int
+  r4 = .int
+  n1 = .int
+  dim = .int
+  day_us = 86400000000
+  days = total_us <idiv> day_us
+  rem_us = total_us // day_us
+  if rem_us < 0 then do
+    days = days - 1
+    rem_us = rem_us + day_us
+  end
+  dow = (days // 7) + 1  /* 0001-01-01 was Monday -> 1=Mon..7=Sun */
+  sec = rem_us <idiv> 1000000
+  us = rem_us // 1000000
+  hh = sec <idiv> 3600
+  mm = (sec // 3600) <idiv> 60
+  ss = sec // 60
+
+  n400 = days <idiv> 146097
+  r400 = days // 146097
+  n100 = r400 <idiv> 36524
+  if n100 = 4 then n100 = 3
+  r100 = r400 - n100 * 36524
+  n4 = r100 <idiv> 1461
+  r4 = r100 // 1461
+  n1 = r4 <idiv> 365
+  if n1 = 4 then n1 = 3
+  y = n400 * 400 + n100 * 100 + n4 * 4 + n1 + 1
+  doy = (r4 - n1 * 365) + 1
+  d = doy
+  m = 1
+  do while m <= 12
+    dim = llo_days_in_month(y, m)
+    if d <= dim then leave
+    d = d - dim
+    m = m + 1
+  end
+  return
+
+/** Read host wall-clock microseconds since 0001-01-01T00:00:00 using Level B date/time. */
+llo_now_epoch_us: procedure = .int
+  ds = .string
+  ts = .string
+  y = .int
+  m = .int
+  d = .int
+  hh = .int
+  mm = .int
+  ss = .int
+  us = .int
+  fpart = .string
+  no_clk = .int
+  no_clk = 0
+  do
+    ds = date('S')
+    ts = time('L')
+  on signal not_implemented
+    no_clk = 1
+  end
+  if no_clk then return llo_civil_to_epoch_us(1970, 1, 1, 0, 0, 0, 0)
+  y = left(ds, 4) as .int
+  m = substr(ds, 5, 2) as .int
+  d = substr(ds, 7, 2) as .int
+  hh = left(ts, 2) as .int
+  mm = substr(ts, 4, 2) as .int
+  ss = substr(ts, 7, 2) as .int
+  us = 0
+  if length(ts) > 9 then do
+    fpart = left(substr(ts, 10) || '000000', 6)
+    us = fpart as .int
+  end
+  return llo_civil_to_epoch_us(y, m, d, hh, mm, ss, us)
+
+llo_pad2: procedure = .string
+  arg v = .int
+  if v < 10 then return '0' || (v as .string)
+  return v as .string
+
+llo_pad4: procedure = .string
+  arg v = .int
+  s = .string
+  s = v as .string
+  if length(s) < 4 then return copies('0', 4 - length(s)) || s
+  return s
+
+llo_pad6: procedure = .string
+  arg v = .int
+  s = .string
+  s = v as .string
+  if length(s) < 6 then return copies('0', 6 - length(s)) || s
+  return s
+
+llo_bif_date: procedure = .string
+  arg opt_in = 'N', expose err = .string
+  opt = .string
+  now_us = .int
+  y = .int
+  m = .int
+  d = .int
+  hh = .int
+  mm = .int
+  ss = .int
+  us = .int
+  doy = .int
+  dow = .int
+  months = .string[]
+  wdays = .string[]
+  err = ''
+  opt = upper(left(strip(opt_in), 1))
+  if opt == '' then opt = 'N'
+  now_us = llo_now_epoch_us()
+  call llo_epoch_us_to_civil(now_us, y, m, d, hh, mm, ss, us, doy, dow)
+  months[1] = 'January'; months[2] = 'February'; months[3] = 'March'; months[4] = 'April'
+  months[5] = 'May'; months[6] = 'June'; months[7] = 'July'; months[8] = 'August'
+  months[9] = 'September'; months[10] = 'October'; months[11] = 'November'; months[12] = 'December'
+  wdays[1] = 'Monday'; wdays[2] = 'Tuesday'; wdays[3] = 'Wednesday'; wdays[4] = 'Thursday'
+  wdays[5] = 'Friday'; wdays[6] = 'Saturday'; wdays[7] = 'Sunday'
+  select
+    when opt == 'N' then return (d as .string) || ' ' || left(months[m], 3) || ' ' || llo_pad4(y)
+    when opt == 'S' then return llo_pad4(y) || llo_pad2(m) || llo_pad2(d)
+    when opt == 'I' then return llo_pad4(y) || '-' || llo_pad2(m) || '-' || llo_pad2(d)
+    when opt == 'B' then return llo_civil_to_days(y, m, d) as .string
+    when opt == 'D' then return doy as .string
+    when opt == 'M' then return months[m]
+    when opt == 'W' then return wdays[dow]
+    when opt == 'U' then return llo_pad2(m) || '/' || llo_pad2(d) || '/' || right(llo_pad4(y), 2)
+    when opt == 'E' then return llo_pad2(d) || '/' || llo_pad2(m) || '/' || right(llo_pad4(y), 2)
+    when opt == 'O' then return right(llo_pad4(y), 2) || '/' || llo_pad2(m) || '/' || llo_pad2(d)
+    when opt == 'F' then return now_us as .string
+    otherwise do
+      err = '40.904'
+      return ''
+    end
+  end
+  return ''
+
+llo_bif_time: procedure = .string
+  arg opt_in = 'N', expose timer_anchor_us = .int, expose err = .string
+  opt = .string
+  now_us = .int
+  diff_us = .int
+  sec_part = .int
+  us_part = .int
+  y = .int
+  m = .int
+  d = .int
+  hh = .int
+  mm = .int
+  ss = .int
+  us = .int
+  doy = .int
+  dow = .int
+  ampm = .string
+  h12 = .int
+  err = ''
+  opt = upper(left(strip(opt_in), 1))
+  if opt == '' then opt = 'N'
+  now_us = llo_now_epoch_us()
+  if timer_anchor_us <= 0 then timer_anchor_us = now_us
+  if opt == 'E' | opt == 'R' then do
+    diff_us = now_us - timer_anchor_us
+    if diff_us < 0 then diff_us = 0
+    if opt == 'R' then timer_anchor_us = now_us
+    sec_part = diff_us <idiv> 1000000
+    us_part = diff_us // 1000000
+    if us_part = 0 & sec_part = 0 then return '0'
+    return (sec_part as .string) || '.' || llo_pad6(us_part)
+  end
+  call llo_epoch_us_to_civil(now_us, y, m, d, hh, mm, ss, us, doy, dow)
+  select
+    when opt == 'N' then return llo_pad2(hh) || ':' || llo_pad2(mm) || ':' || llo_pad2(ss)
+    when opt == 'L' then return llo_pad2(hh) || ':' || llo_pad2(mm) || ':' || llo_pad2(ss) || '.' || llo_pad6(us)
+    when opt == 'H' then return hh as .string
+    when opt == 'M' then return (hh * 60 + mm) as .string
+    when opt == 'S' then return (hh * 3600 + mm * 60 + ss) as .string
+    when opt == 'F' then return now_us as .string
+    when opt == 'C' then do
+      ampm = 'am'
+      if hh >= 12 then ampm = 'pm'
+      h12 = hh // 12
+      if h12 = 0 then h12 = 12
+      return (h12 as .string) || ':' || llo_pad2(mm) || ampm
+    end
+    otherwise do
+      err = '40.904'
+      return ''
+    end
+  end
+  return ''
+
+/* ---- ANSI X3.274 / ooRexx 1-Based UTF-32 PARSE Template Executor ----
+ * Template item kinds:
+ *   1 : variable target (t_vals[i] = variable spelling)
+ *   2 : '.' placeholder target
+ *   3 : literal string pattern (t_vals[i] = literal text)
+ *   4 : dynamic variable string pattern (t_vals[i] = resolved runtime string)
+ *   5 : unsigned/absolute '=' position (t_vals[i] = resolved integer column string)
+ *   6 : relative '+' position (t_vals[i] = resolved integer delta string)
+ *   7 : relative '-' position (t_vals[i] = resolved integer delta string)
+ */
+llo_assign_parse_targets: procedure = .void
+  arg seg = .string, t_kinds = .int[], t_vals = .string[], first_t = .int, last_t = .int, expose out_names = .string[], expose out_vals = .string[]
+  n_targets = .int
+  cur = .int
+  slen = .int
+  idx = .int
+  cp = .int
+  wstart = .int
+  wend = .int
+  val = .string
+  assembler strlen slen, seg
+  cur = 1
+  n_targets = last_t - first_t + 1
+  do idx = first_t to last_t
+    if idx < last_t then do
+      /* Skip leading blanks, capture one word, advance past at most ONE trailing blank! */
+      do while cur <= slen
+        cp = llounicode..llo_cp_at(seg, cur)
+        if llo_is_ws_cp(cp) = 0 then leave
+        cur = cur + 1
+      end
+      wstart = cur
+      do while cur <= slen
+        cp = llounicode..llo_cp_at(seg, cur)
+        if llo_is_ws_cp(cp) then leave
+        cur = cur + 1
+      end
+      wend = cur
+      val = llo_slice_cp(seg, wstart, wend - wstart)
+      if cur <= slen then cur = cur + 1
+    end
+    else do
+      /* Final target in group receives exact remaining substring (preserving leading blanks unless preceded by word target!) */
+      if n_targets > 1 then do
+        do while cur <= slen
+          cp = llounicode..llo_cp_at(seg, cur)
+          if llo_is_ws_cp(cp) = 0 then leave
+          cur = cur + 1
+        end
+      end
+      if cur <= slen then val = llo_slice_cp(seg, cur, slen - cur + 1)
+      else val = ''
+    end
+    if t_kinds[idx] = 1 then do
+      out_names[out_names[0] + 1] = t_vals[idx]
+      out_vals[out_vals[0] + 1] = val
+    end
+  end
+  return
+
+llo_parse_execute: procedure = .void
+  arg raw_subject = .string, case_mode = .int, caseless = .int, t_kinds = .int[], t_vals = .string[], expose out_names = .string[], expose out_vals = .string[], expose err = .string
+  subj = .string
+  slen = .int
+  n_items = .int
+  start_col = .int
+  match_start = .int
+  match_end = .int
+  next_start = .int
+  t_first = .int
+  t_last = .int
+  i = .int
+  k = .int
+  pat = .string
+  plen = .int
+  at = .int
+  pnum = .int
+  wok = .int
+  seg = .string
+  perr = .string
+
+  out_names = .string[]
+  out_vals = .string[]
+  err = ''
+  subj = raw_subject
+  if case_mode = 1 then subj = llounicode..llo_simple_upper(subj)
+  else if case_mode = 2 then subj = llounicode..llo_simple_lower(subj)
+  assembler strlen slen, subj
+
+  n_items = t_kinds[0]
+  if n_items = 0 then return
+
+  start_col = 1
+  i = 1
+  do while i <= n_items
+    /* Collect 0 or more consecutive target items (kind 1 or 2) */
+    t_first = i
+    do while i <= n_items
+      if t_kinds[i] <> 1 & t_kinds[i] <> 2 then leave
+      i = i + 1
+    end
+    t_last = i - 1
+
+    if i > n_items then do
+      /* End of template: remaining string goes to t_first..t_last */
+      if t_last >= t_first then do
+        if start_col <= slen then seg = llo_slice_cp(subj, start_col, slen - start_col + 1)
+        else seg = ''
+        call llo_assign_parse_targets(seg, t_kinds, t_vals, t_first, t_last, out_names, out_vals)
+      end
+      leave
+    end
+
+    /* Process trigger item at index i (kind 3..7) */
+    k = t_kinds[i]
+    if k = 3 | k = 4 then do
+      pat = t_vals[i]
+      assembler strlen plen, pat
+      if plen = 0 then do
+        at = 0
+      end
+      else do
+        at = llo_cp_pos(pat, subj, start_col, 0, 0, caseless, perr)
+      end
+      if at > 0 then do
+        match_start = at
+        match_end = at - 1
+        next_start = at + plen
+      end
+      else do
+        match_start = slen + 1
+        match_end = slen
+        next_start = slen + 1
+      end
+      if t_last >= t_first then do
+        if match_end >= start_col & start_col <= slen then seg = llo_slice_cp(subj, start_col, match_end - start_col + 1)
+        else seg = ''
+        call llo_assign_parse_targets(seg, t_kinds, t_vals, t_first, t_last, out_names, out_vals)
+      end
+      start_col = next_start
+    end
+    else do
+      /* Positional pattern (5 = abs '=', 6 = '+', 7 = '-')
+       * Note: in ANSI Rexx, relative positions '+' and '-' move relative to the
+       * start of the LAST MATCH (`start_col` before match, or for initial position `1`)! */
+      wok = 0
+      pnum = lloref..llo_scalar_to_int(t_vals[i], 9, 0, 1, wok)
+      if wok = 0 | (k = 5 & pnum < 1) | ((k = 6 | k = 7) & pnum < 0) then do
+        err = '26.4'
+        return
+      end
+      if k = 5 then next_start = pnum
+      else if k = 6 then next_start = start_col + pnum
+      else next_start = start_col - pnum
+      if next_start < 1 then next_start = 1
+      if next_start > slen + 1 then next_start = slen + 1
+
+      if t_last >= t_first then do
+        if next_start > start_col then do
+          seg = llo_slice_cp(subj, start_col, next_start - start_col)
+        end
+        else do
+          /* ANSI X3.274 rule: moving to <= start_col captures from start_col to end of subject! */
+          if start_col <= slen then seg = llo_slice_cp(subj, start_col, slen - start_col + 1)
+          else seg = ''
+        end
+        call llo_assign_parse_targets(seg, t_kinds, t_vals, t_first, t_last, out_names, out_vals)
+      end
+      start_col = next_start
+    end
+    i = i + 1
+  end
+  return

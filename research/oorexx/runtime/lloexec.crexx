@@ -1,0 +1,1670 @@
+/* cREXX License (MIT). Level O shared semantic instruction & directive execution
+ * owner called identically by llodynamic (over llirexecute) and lloemit (RXAS AOT).
+ * Zero rxfnsl-rxas imports. */
+options levelb
+namespace lloexec expose OoCmdSink llo_const_str llo_const_nil llo_const_absent llo_args_empty llo_args_append llo_exec_env_lookup llo_exec_line llo_exec_unwinding llo_exec_has_pending_call llo_exec_fire_pending_call llo_exec_entry_test llo_exec_signal_matches llo_exec_signal_unhandled llo_exec_truth llo_exec_select_missing llo_exec_var_drop llo_exec_send_super llo_exec_send_supersym llo_exec_send_dyn llo_exec_require_value llo_exec_set_result llo_exec_call_internal llo_exec_call_target llo_exec_expose_ovp llo_exec_use_local llo_exec_proc_enter llo_exec_proc_expose llo_exec_use_arg_check llo_exec_use_arg_present llo_exec_use_arg_fetch llo_exec_use_arg_bind llo_exec_say llo_exec_push_queue llo_exec_parse_source llo_exec_parse_exec llo_exec_numeric_set llo_exec_trace_set llo_exec_address_set llo_exec_command llo_exec_trap_set llo_exec_signal_jump llo_exec_return_stmt llo_exec_reply_stmt llo_exec_exit_stmt llo_exec_raise_stmt llo_exec_forward_stmt llo_exec_guard_stmt llo_exec_interpret_stmt llo_exec_loop_num llo_exec_loop_for llo_exec_loop_stepneg llo_exec_loop_cmp llo_exec_over_make llo_exec_over_avail llo_exec_over_item llo_exec_over_next llo_exec_pkg_options llo_exec_pkg_requires llo_exec_pkg_resource llo_exec_pkg_class_decl llo_exec_pkg_class_wire llo_exec_pkg_method llo_exec_pkg_routine llo_exec_pkg_annotate llo_exec_pkg_activate
+import rxfnsb
+import _rxsysb
+import lloref
+import lloheap
+import llobehav
+import llounicode
+import llobifs
+import lloenv
+import llotier1
+import llotier2
+import llotier3
+import llodispatch
+import lloaot
+
+/** Zero-MKREF ADDRESS system output stream sink emitting lines via _env.emitLine. */
+OoCmdSink: class implements ._rxsysb..addressbytestream
+  _buf = .string
+
+  *: factory
+    _buf = ''
+    return
+
+  input_snapshot: method = .binary
+    empty_b = .binary
+    return empty_b
+
+  append_bytes: method = .void
+    arg bytes = .binary
+    _buf = _buf || (bytes as .string)
+    return
+
+  finish: method = .void
+    lines = .string[]
+    i = .int
+    if _buf == '' then return
+    lines = llobifs..llo_cp_makearray(_buf, 0, '')
+    do i = 1 to lines[0]
+      call _env.emitLine(lines[i])
+    end
+    _buf = ''
+    return
+
+/* ---- Constant, Arg-Vector & Env Lookup AOT Bridge Helpers ---- */
+
+llo_const_str: procedure = .lloref..OoRef
+  arg s = .string
+  return .lloref..OoRef.ofString(s)
+
+llo_const_nil: procedure = .lloref..OoRef
+  return .lloref..OoRef.ofNil()
+
+llo_const_absent: procedure = .lloref..OoRef
+  return .lloref..OoRef()
+
+llo_args_empty: procedure = .lloref..OoRef[]
+  res = .lloref..OoRef[]
+  return res
+
+llo_args_append: procedure = .lloref..OoRef[]
+  arg arr = .lloref..OoRef[], item = .lloref..OoRef
+  res = .lloref..OoRef[]
+  i = .int
+  do i = 1 to arr[0]
+    res[i] = arr[i]
+  end
+  res[res[0] + 1] = item
+  return res
+
+llo_exec_env_lookup: procedure = .lloref..OoRef
+  arg sym = .string, ns = .string
+  return llodispatch..llo_env_lookup(sym, ns)
+
+/* ---- Clause Line, Unwind, Entry, Signal & Truth Helpers ---- */
+
+llo_exec_line: procedure = .void
+  arg ln = .int
+  if _env.unwindKind() <> 0 then return
+  if ln > 0 then call _env.setFrameLine(ln, 0)
+  if _env.hasSlowWork() then call llodispatch..llo_exec_slow_poll()
+  return
+
+llo_exec_unwinding: procedure = .int
+  return _env.unwindKind() <> 0
+
+llo_exec_has_pending_call: procedure = .int
+  if _env.unwindKind() <> 0 then return 0
+  return _env.hasPendingCallTrap(0)
+
+llo_exec_entry_test: procedure = .int
+  arg label_id = .int
+  return _env.frameEntryLabel(0) = label_id
+
+llo_exec_signal_matches: procedure = .int
+  arg label_upper = .string
+  if _env.unwindKind() = 1 & _env.unwindLabel() == label_upper then do
+    call _env.clearUnwind()
+    return 1
+  end
+  return 0
+
+llo_exec_signal_unhandled: procedure = .void
+  lbl = .string
+  ignored = .lloref..OoRef
+  if _env.unwindKind() = 1 then do
+    lbl = _env.unwindLabel()
+    call _env.clearUnwind()
+    ignored = lloenv..llo_raise_syntax('16.1', 'Label "' || lbl || '" not found')
+  end
+  return
+
+llo_exec_truth: procedure = .int
+  arg val = .lloref..OoRef, err_code = .string
+  s = .string
+  code = .string
+  ignored = .lloref..OoRef
+  if _env.unwindKind() <> 0 then return 0
+  if val.isString() then s = val.scalar()
+  else s = lloenv..llo_coerce_string(val)
+  if _env.unwindKind() <> 0 then return 0
+  if s == '1' then return 1
+  if s == '0' then return 0
+  code = err_code
+  if code == '' then code = '34.900'
+  ignored = lloenv..llo_raise_syntax(code, 'Logical value must be "0" or "1"; found "' || s || '"')
+  return 0
+
+llo_exec_select_missing: procedure = .void
+  ignored = .lloref..OoRef
+  if llo_exec_unwinding() then return
+  ignored = lloenv..llo_raise_syntax('7.3', 'SELECT WHEN condition not met and OTHERWISE missing')
+  return
+
+/* ---- Drop, Scoped Super Send, Result & Call Helpers ---- */
+
+llo_exec_var_drop: procedure = .void
+  arg name = .string, indirect = .int
+  v = .lloref..OoRef
+  list_s = .string
+  cnt = .int
+  i = .int
+  w = .string
+  if llo_exec_unwinding() then return
+  if indirect = 0 then do
+    call llodispatch..llo_var_drop(name)
+    return
+  end
+  v = llodispatch..llo_var_read(name)
+  if llo_exec_unwinding() then return
+  list_s = lloenv..llo_coerce_string(v)
+  if llo_exec_unwinding() then return
+  cnt = words(list_s)
+  do i = 1 to cnt
+    w = word(list_s, i)
+    call llodispatch..llo_var_drop(w)
+  end
+  return
+
+llo_exec_send_super: procedure = .lloref..OoRef
+  arg site_id = .int, recv = .lloref..OoRef, msg_upper = .string, args = .lloref..OoRef[], use_frame_super = .int
+  sup = .int
+  sup = 0
+  if use_frame_super <> 0 then do
+    sup = _env.frameSuper(0)
+    if sup < 1 then return lloenv..llo_raise_syntax('97.1', 'No SUPER scope available for ' || msg_upper)
+  end
+  return llodispatch..llo_send(site_id, recv, msg_upper, args, sup)
+
+llo_exec_send_supersym: procedure = .lloref..OoRef
+  arg site_id = .int, recv = .lloref..OoRef, super_obj = .lloref..OoRef, msg_upper = .string, args = .lloref..OoRef[]
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  if super_obj.isHeap() = 0 | _heap.payKind(super_obj.slot()) <> 1 then do
+    return lloenv..llo_raise_syntax('88.914', 'Superclass override must evaluate to a Class object')
+  end
+  return llodispatch..llo_send(site_id, recv, msg_upper, args, super_obj.slot())
+
+llo_exec_send_dyn: procedure = .lloref..OoRef
+  arg site_id = .int, recv = .lloref..OoRef, msg_val = .lloref..OoRef, super_obj = .lloref..OoRef, args = .lloref..OoRef[], sup_mode = .int, is_assign = .int
+  mname = .string
+  sup = .int
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  mname = llounicode..llo_simple_upper(lloenv..llo_coerce_string(msg_val))
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  if is_assign then mname = mname || '='
+  if sup_mode = 1 then do
+    sup = _env.frameSuper(0)
+    if sup < 1 then return lloenv..llo_raise_syntax('97.1', 'No SUPER scope available for ' || mname)
+    return llodispatch..llo_send(site_id, recv, mname, args, sup)
+  end
+  if sup_mode = 2 then do
+    if super_obj.isHeap() = 0 | _heap.payKind(super_obj.slot()) <> 1 then do
+      return lloenv..llo_raise_syntax('88.914', 'Superclass override must evaluate to a Class object')
+    end
+    return llodispatch..llo_send(site_id, recv, mname, args, super_obj.slot())
+  end
+  return llodispatch..llo_send(site_id, recv, mname, args, 0)
+
+llo_exec_require_value: procedure = .lloref..OoRef
+  arg val = .lloref..OoRef, what = .string
+  if llo_exec_unwinding() then return .lloref..OoRef()
+  if val.isPresent() then return val
+  return lloenv..llo_raise_syntax('91.999', 'Expression/message "' || what || '" did not return a result')
+
+llo_exec_set_result: procedure = .void
+  arg val = .lloref..OoRef
+  if _env.unwindKind() <> 0 then return
+  call _env.setFrameResult(val)
+  return
+
+llo_exec_call_internal: procedure = .lloref..OoRef
+  arg unit_id = .int, fn_id = .int, label_id = .int, label_name = .string, args = .lloref..OoRef[], is_func = .int
+  caller_pid = .int
+  caller_line = .int
+  fpkg = .int
+  fself = .lloref..OoRef
+  fdef = .int
+  fsup = .int
+  fexec = .int
+  fdg = .int
+  ffz = .int
+  ffm = .int
+  fd = .int
+  ans = .lloref..OoRef
+  has_ret = .int
+  aot_rc = .int
+  uw = .int
+  u_cond = .string; u_code = .string; u_msg = .string; u_desc = .string; u_add = .int; u_obj = .int
+  u_ret = .lloref..OoRef; u_has_ret = .int; u_exit_m = .int; u_ec = .int; u_ok = .int
+
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+
+  caller_pid = _env.framePool(0)
+  caller_line = _env.frameLine(0)
+  call _heap.setSimpleVar(caller_pid, 'SIGL', .lloref..OoRef.ofString(caller_line as .string))
+
+  fpkg = _env.framePackage(0)
+  fself = _env.frameSelf(0)
+  fdef = _env.frameDefiningClass(0)
+  fsup = _env.frameSuper(0)
+  fexec = _env.frameExecutableSlot(0)
+  fdg = _env.frameDigits(0)
+  ffz = _env.frameFuzz(0)
+  ffm = _env.frameForm(0)
+  fd = _env.pushFrame(fpkg, fself, fdef, fsup, label_name, fexec, args, fdg, ffz, ffm, 0, caller_pid)
+  call _env.setFrameEntryLabel(label_id, fd)
+  if fd > 1 & _env.activeConditionSlot(fd - 1) > 0 then do
+    call _env.setActiveCondition(_env.activeConditionSlot(fd - 1), _env.activeConditionInstruction(fd - 1), _env.activeConditionState(fd - 1), fd)
+  end
+
+  ans = .lloref..OoRef()
+  if unit_id = 0 then do
+    aot_rc = lloaot..aot_invoke(fn_id, fd)
+    if aot_rc >= 0 & _env.unwindKind() = 4 & _env.unwindHasReturn() then ans = _env.unwindReturnVal()
+  end
+  else do
+    has_ret = 0
+    ans = lloenv..llo_dyn_invoke_ir(unit_id, fn_id, fd, has_ret)
+    if has_ret = 0 & _env.unwindKind() = 4 & _env.unwindHasReturn() then ans = _env.unwindReturnVal()
+  end
+
+  uw = _env.unwindKind()
+  u_has_ret = 0; u_exit_m = 0
+  if uw = 4 then call _env.clearUnwind()
+  else if uw = 2 then do
+    u_cond = _env.unwindCond(); u_code = _env.unwindCode(); u_msg = _env.unwindMsg(); u_desc = _env.unwindDesc(); u_add = _env.unwindAddSlot(); u_obj = _env.unwindObjSlot()
+    u_ret = _env.unwindReturnVal(); u_has_ret = _env.unwindHasReturn(); u_exit_m = _env.unwindExitMode()
+  end
+  call _env.popFrame(1)
+
+  if uw = 2 then do
+    call _env.deliverPropagatedCondition(u_cond, u_code, u_msg, u_desc, u_add, u_obj)
+    if _env.unwindKind() = 0 then do
+      if u_exit_m then do
+        u_ec = 0
+        if u_has_ret & u_ret.isPresent() then u_ec = lloref..llo_scalar_to_int(lloenv..llo_coerce_string(u_ret), 9, 0, 1, u_ok)
+        call _env.triggerExit(u_ret, u_has_ret, u_ec)
+        return .lloref..OoRef()
+      end
+      if u_has_ret then ans = u_ret
+      else return .lloref..OoRef()
+    end
+    else return .lloref..OoRef()
+  end
+  if _env.unwindKind() <> 0 then return ans
+  if is_func then do
+    if ans.isAbsent() then return lloenv..llo_raise_syntax('44.1', 'Subroutine ' || label_name || ' did not return data')
+  end
+  else do
+    call _env.setFrameResult(ans)
+  end
+  return ans
+
+llo_exec_fire_pending_call: procedure = .void
+  arg unit_id = .int, fn_id = .int
+  lbl = .string
+  cond_nm = .string
+  cslot = .int
+  cobj = .lloref..OoRef
+  b = .lloheap..OoBucket
+  desc_r = .lloref..OoRef
+  cargs = .lloref..OoRef[]
+  saved_cslot = .int
+  saved_cinst = .string
+  saved_cst = .string
+  rtn_ans = .lloref..OoRef
+  rest = .string
+  cpos = .int
+  lid = .int
+  lnm = .string
+
+  if _env.unwindKind() <> 0 then return
+  if _env.takePendingCallTrap(lbl, cond_nm, cslot) = 0 then return
+
+  saved_cslot = _env.activeConditionSlot(0)
+  saved_cinst = _env.activeConditionInstruction(0)
+  saved_cst = _env.activeConditionState(0)
+  call _env.setActiveCondition(cslot, 'CALL', 'DELAY', 0)
+
+  if cslot > 0 then do
+    b = _heap.getBucket(_heap.objBucketId(cslot))
+    desc_r = b.getStringEntry('DESCRIPTION')
+    if desc_r.isPresent() then cargs[1] = desc_r
+  end
+
+  if left(lbl, 2) == 'L:' then do
+    rest = substr(lbl, 3)
+    cpos = pos(':', rest)
+    lid = left(rest, cpos - 1) as .int
+    lnm = substr(rest, cpos + 1)
+    rtn_ans = llo_exec_call_internal(unit_id, fn_id, lid, lnm, cargs, 0)
+  end
+  else do
+    rtn_ans = llodispatch..llo_call_bif_or_routine(lbl, '', cargs, 0)
+  end
+
+  if _env.unwindKind() = 0 then do
+    call _env.setActiveCondition(saved_cslot, saved_cinst, saved_cst, 0)
+  end
+  return
+
+llo_exec_call_target: procedure = .lloref..OoRef
+  arg raw_name = .string, ns_prefix = .string, args = .lloref..OoRef[], is_func = .int, bif_only = .int
+  ans = .lloref..OoRef
+  saved_pkg = .int
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  if bif_only then do
+    /* Temporarily bypass package routine lookup when quoted BIF name 'SUBSTR'(...) is called */
+    saved_pkg = _env.currentPackage()
+    ans = llodispatch..llo_call_bif_or_routine(raw_name, '', args, is_func)
+  end
+  else do
+    ans = llodispatch..llo_call_bif_or_routine(raw_name, ns_prefix, args, is_func)
+  end
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  if is_func then do
+    if ans.isAbsent() then return lloenv..llo_raise_syntax('44.1', 'Routine ' || raw_name || ' did not return data')
+  end
+  else do
+    call _env.setFrameResult(ans)
+  end
+  return ans
+
+/* ---- EXPOSE (Method OVP), USE LOCAL, PROCEDURE [EXPOSE], USE [STRICT] ARG ---- */
+
+llo_alias_one_ovp: procedure = .void
+  arg frame_pid = .int, ovp_pid = .int, raw_tok = .string
+  canon = .string
+  dot_at = .int
+  stem_root = .string
+  ignored_s = .lloref..OoRef
+  canon = llounicode..llo_simple_upper(strip(raw_tok))
+  if canon == '' then return
+  dot_at = pos('.', canon)
+  if dot_at = 0 then do
+    call _heap.aliasVar(frame_pid, canon, ovp_pid, canon)
+    return
+  end
+  if dot_at = length(canon) then do
+    ignored_s = _heap.ensureStemVar(ovp_pid, canon)
+    call _heap.aliasVar(frame_pid, canon, ovp_pid, canon)
+    return
+  end
+  stem_root = left(canon, dot_at)
+  ignored_s = _heap.ensureStemVar(ovp_pid, stem_root)
+  call _heap.aliasVar(frame_pid, stem_root, ovp_pid, stem_root)
+  return
+
+llo_exec_expose_ovp: procedure = .void
+  arg names_spec = .string
+  self_r = .lloref..OoRef
+  def_cls = .int
+  frame_pid = .int
+  ovp_pid = .int
+  cnt = .int
+  i = .int
+  tok = .string
+  ind_name = .string
+  ind_val = .lloref..OoRef
+  ind_list = .string
+  j = .int
+  jcnt = .int
+  ignored = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+  self_r = _env.frameSelf(0)
+  def_cls = _env.frameDefiningClass(0)
+  if self_r.isHeap() = 0 | def_cls < 1 then do
+    ignored = lloenv..llo_raise_syntax('98.992', 'EXPOSE instruction is only valid in a method')
+    return
+  end
+  frame_pid = _env.framePool(0)
+  ovp_pid = _heap.ensureOvpPool(self_r.slot(), def_cls)
+
+  cnt = words(names_spec)
+  do i = 1 to cnt
+    tok = word(names_spec, i)
+    if left(tok, 1) == '*' then do
+      ind_name = substr(tok, 2)
+      call llo_alias_one_ovp(frame_pid, ovp_pid, ind_name)
+      ind_val = llodispatch..llo_var_read(ind_name)
+      if _env.unwindKind() <> 0 then return
+      ind_list = lloenv..llo_coerce_string(ind_val)
+      if _env.unwindKind() <> 0 then return
+      jcnt = words(ind_list)
+      do j = 1 to jcnt
+        call llo_alias_one_ovp(frame_pid, ovp_pid, word(ind_list, j))
+      end
+    end
+    else do
+      call llo_alias_one_ovp(frame_pid, ovp_pid, tok)
+    end
+  end
+  return
+
+llo_exec_use_local: procedure = .void
+  arg names_spec = .string
+  self_r = .lloref..OoRef
+  def_cls = .int
+  frame_pid = .int
+  ovp_pid = .int
+  locals = .string[]
+  cnt = .int
+  i = .int
+  ignored = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+  self_r = _env.frameSelf(0)
+  def_cls = _env.frameDefiningClass(0)
+  if self_r.isHeap() = 0 | def_cls < 1 then do
+    ignored = lloenv..llo_raise_syntax('98.991', 'USE LOCAL is only valid in a method')
+    return
+  end
+  frame_pid = _env.framePool(0)
+  ovp_pid = _heap.ensureOvpPool(self_r.slot(), def_cls)
+  cnt = words(names_spec)
+  do i = 1 to cnt
+    locals[i] = llounicode..llo_simple_upper(word(names_spec, i))
+  end
+  call _heap.enableUseLocal(frame_pid, ovp_pid, locals)
+  return
+
+llo_exec_proc_enter: procedure = .void
+  parent_pid = .int
+  ignored = .lloref..OoRef
+  if _env.unwindKind() <> 0 then return
+  if _env.frameParentPool(0) < 1 then do
+    ignored = lloenv..llo_raise_syntax('17.1', 'PROCEDURE is valid only inside an internal subroutine call')
+    return
+  end
+  parent_pid = _env.beginProcedurePool()
+  return
+
+llo_exec_proc_expose: procedure = .void
+  arg name = .string, indirect = .int
+  frame_pid = .int
+  parent_pid = .int
+  v = .lloref..OoRef
+  list_s = .string
+  cnt = .int
+  i = .int
+
+  if _env.unwindKind() <> 0 then return
+  parent_pid = _env.frameParentPool(0)
+  if parent_pid < 1 then return
+  frame_pid = _env.framePool(0)
+  call llo_alias_one_ovp(frame_pid, parent_pid, name)
+  if indirect then do
+    v = llodispatch..llo_var_read(name)
+    if _env.unwindKind() <> 0 then return
+    list_s = lloenv..llo_coerce_string(v)
+    if _env.unwindKind() <> 0 then return
+    cnt = words(list_s)
+    do i = 1 to cnt
+      call llo_alias_one_ovp(frame_pid, parent_pid, word(list_s, i))
+    end
+  end
+  return
+
+llo_exec_use_arg_check: procedure = .void
+  arg min_args = .int, max_args = .int, is_strict = .int
+  cnt = .int
+  ignored = .lloref..OoRef
+  if is_strict = 0 then return
+  if _env.unwindKind() <> 0 then return
+  cnt = _env.frameArgCount(0)
+  if max_args >= 0 & cnt > max_args then do
+    ignored = lloenv..llo_raise_syntax('40.4', 'Too many arguments in invocation; maximum expected is ' || max_args)
+    return
+  end
+  return
+
+llo_exec_use_arg_present: procedure = .int
+  arg idx = .int
+  v = .lloref..OoRef
+  v = _env.frameArgAt(idx, 0)
+  return v.isPresent()
+
+llo_exec_use_arg_fetch: procedure = .lloref..OoRef
+  arg idx = .int, is_strict = .int, is_req = .int, by_ref = .int, var_name = .string
+  v = .lloref..OoRef
+  cid = .int
+  canon = .string
+
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  v = _env.frameArgAt(idx, 0)
+  if v.isAbsent() then do
+    if is_strict & is_req then do
+      return lloenv..llo_raise_syntax('40.3', 'Not enough arguments in invocation; argument ' || idx || ' is required')
+    end
+    if by_ref then do
+      return lloenv..llo_raise_syntax('88.918', 'Argument ' || idx || ' must be a VariableReference')
+    end
+    return .lloref..OoRef()
+  end
+  if by_ref then do
+    if v.isHeap() = 0 | _heap.payKind(v.slot()) <> 9 then do
+      return lloenv..llo_raise_syntax('88.918', 'Argument ' || idx || ' must be a VariableReference')
+    end
+    cid = _heap.objInt1(v.slot())
+    canon = llounicode..llo_simple_upper(var_name)
+    call _heap.aliasVarToCell(_env.framePool(0), canon, cid)
+    return v
+  end
+  return v
+
+llo_exec_use_arg_bind: procedure = .void
+  arg val = .lloref..OoRef, var_name = .string, by_ref = .int
+  if llo_exec_unwinding() | by_ref then return
+  if var_name == '' | var_name == '.' then return
+  if val.isPresent() then call llodispatch..llo_var_write(var_name, val)
+  else call llodispatch..llo_var_drop(var_name)
+  return
+
+/* ---- SAY, PUSH/QUEUE, PARSE, NUMERIC, TRACE, ADDRESS, COMMAND, TRAP, SIGNAL, RETURN, EXIT ---- */
+
+llo_exec_say: procedure = .void
+  arg val = .lloref..OoRef
+  s = .string
+  if _env.unwindKind() <> 0 then return
+  if val.isAbsent() then s = ''
+  else s = lloenv..llo_coerce_string(val)
+  if _env.unwindKind() <> 0 then return
+  call _env.emitLine(s)
+  return
+
+llo_exec_push_queue: procedure = .void
+  arg val = .lloref..OoRef, is_lifo = .int
+  s = .string
+  if _env.unwindKind() <> 0 then return
+  if val.isAbsent() then s = ''
+  else s = lloenv..llo_coerce_string(val)
+  if _env.unwindKind() <> 0 then return
+  call _env.queuePushItem(_env.activeQueueName(), .lloref..OoRef.ofString(s), is_lifo)
+  return
+
+llo_exec_parse_source: procedure = .lloref..OoRef
+  arg expr_val = .lloref..OoRef, kind = .string, idx = .int
+  v = .lloref..OoRef
+  s = .string
+  no_a = .lloref..OoRef[]
+
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+
+  if kind == 'ARG' then do
+    if idx = 1 & _env.topFrame() = 1 & _env.hasCliArg() & _env.frameArgCount(1) <= 1 then do
+      if _env.frameArgCount(1) = 1 then do
+        v = _env.frameArgAt(1, 1)
+        if v.isPresent() then return .lloref..OoRef.ofString(lloenv..llo_coerce_string(v))
+      end
+      return .lloref..OoRef.ofString(_env.cliArgLine())
+    end
+    v = _env.frameArgAt(idx, 0)
+    if v.isAbsent() then return .lloref..OoRef.ofString('')
+    s = lloenv..llo_coerce_string(v)
+    return .lloref..OoRef.ofString(s)
+  end
+  if kind == 'VALUE' | kind == 'VAR' then do
+    if expr_val.isAbsent() then return .lloref..OoRef.ofString('')
+    return .lloref..OoRef.ofString(lloenv..llo_coerce_string(expr_val))
+  end
+  if kind == 'SOURCE' then do
+    s = 'UNIX COMMAND ' || _env.programPath()
+    return .lloref..OoRef.ofString(s)
+  end
+  if kind == 'VERSION' then do
+    return .lloref..OoRef.ofString('REXX-cREXX_LevelO_5.00(MT)_64-bit 5.00 26 Dec 2026')
+  end
+  if kind == 'LINECOUNT' then do
+    return .lloref..OoRef.ofString(_env.frameLine(0) as .string)
+  end
+  if kind == 'PULL' then do
+    v = _env.queuePullItem(_env.activeQueueName(), 0)
+    if v.isPresent() then return .lloref..OoRef.ofString(lloenv..llo_coerce_string(v))
+    return llotier3..llo_stream_bif_dispatch('LINEIN', no_a)
+  end
+  if kind == 'LINEIN' | kind == 'EXTERNAL' then do
+    return llotier3..llo_stream_bif_dispatch('LINEIN', no_a)
+  end
+  return .lloref..OoRef.ofString('')
+
+/** Execute one PARSE template encoded as newline-separated items:
+ *   V:<varname>
+ *   D:.
+ *   L:<literal>
+ *   I:<varname>   -- indirect string pattern (var)
+ *   P:=:<num_or_*varname>  -- absolute column
+ *   P:+:<num_or_*varname>  -- relative +offset
+ *   P:-:<num_or_*varname>  -- relative -offset
+ */
+llo_exec_parse_exec: procedure = .void
+  arg src_val = .lloref..OoRef, casemode = .int, tpl_spec = .string
+  subj = .string
+  is_caseless = .int
+  cm = .int
+  lines = .string[]
+  i = .int
+  ln = .string
+  tag = .string
+  rest = .string
+  tkinds = .int[]
+  tvals = .string[]
+  out_names = .string[]
+  out_vals = .string[]
+  k = .int
+  pv = .lloref..OoRef
+  ps = .string
+  ok = .int
+  pnum = .int
+  pkind = .string
+  pspec = .string
+  perr = .string
+  ignored = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+
+  subj = lloenv..llo_coerce_string(src_val)
+  if _env.unwindKind() <> 0 then return
+
+  is_caseless = (casemode >= 4)
+  cm = casemode // 4
+
+  if tpl_spec == '' then return
+  lines = llobifs..llo_cp_makearray(tpl_spec, 1, '0a'x)
+  k = 0
+  do i = 1 to lines[0]
+    ln = lines[i]
+    if ln == '' then iterate
+    tag = left(ln, 2)
+    rest = substr(ln, 3)
+    k = k + 1
+    if tag == 'V:' then do
+      tkinds[k] = 1
+      tvals[k] = rest
+    end
+    else if tag == 'D:' then do
+      tkinds[k] = 2
+      tvals[k] = '.'
+    end
+    else if tag == 'L:' then do
+      tkinds[k] = 3
+      tvals[k] = rest
+    end
+    else if tag == 'I:' then do
+      pv = llodispatch..llo_var_read(rest)
+      if _env.unwindKind() <> 0 then return
+      ps = lloenv..llo_coerce_string(pv)
+      if _env.unwindKind() <> 0 then return
+      tkinds[k] = 3
+      tvals[k] = ps
+    end
+    else if left(ln, 2) == 'P:' then do
+      pkind = substr(ln, 3, 1)
+      pspec = substr(ln, 5)
+      if left(pspec, 1) == '*' then do
+        pv = llodispatch..llo_var_read(substr(pspec, 2))
+        if _env.unwindKind() <> 0 then return
+        ps = lloenv..llo_coerce_string(pv)
+        if _env.unwindKind() <> 0 then return
+      end
+      else ps = pspec
+      ok = 0
+      pnum = lloref..llo_scalar_to_int(ps, _env.frameDigits(0), _env.frameFuzz(0), _env.frameForm(0), ok)
+      if ok = 0 then do
+        ignored = lloenv..llo_raise_syntax('26.4', 'Invalid positional pattern in PARSE: ' || ps)
+        return
+      end
+      if (pkind == '=' & pnum < 1) | ((pkind == '+' | pkind == '-') & pnum < 0) then do
+        ignored = lloenv..llo_raise_syntax('26.4', 'Invalid PARSE positional column ' || pnum)
+        return
+      end
+      if pkind == '=' then tkinds[k] = 5
+      else if pkind == '+' then tkinds[k] = 6
+      else tkinds[k] = 7
+      tvals[k] = pnum as .string
+    end
+  end
+
+  perr = ''
+  call llobifs..llo_parse_execute(subj, cm, is_caseless, tkinds, tvals, out_names, out_vals, perr)
+  if perr \== '' then do
+    ignored = lloenv..llo_raise_syntax(perr, 'Invalid PARSE positional pattern')
+    return
+  end
+  do i = 1 to out_names[0]
+    call llodispatch..llo_var_write(out_names[i], .lloref..OoRef.ofString(out_vals[i]))
+    if _env.unwindKind() <> 0 then return
+  end
+  return
+
+llo_exec_numeric_set: procedure = .void
+  arg val = .lloref..OoRef, what = .string
+  s = .string
+  n = .int
+  ok = .int
+  ignored = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+
+  if what == 'DIGITS' then do
+    if val.isAbsent() then n = 9
+    else do
+      s = lloenv..llo_coerce_string(val)
+      if _env.unwindKind() <> 0 then return
+      n = lloref..llo_scalar_to_int(s, 18, 0, 1, ok)
+      if ok = 0 | n < 1 then do
+        ignored = lloenv..llo_raise_syntax('26.5', 'NUMERIC DIGITS value must be a positive whole number')
+        return
+      end
+    end
+    if n <= _env.frameFuzz(0) then do
+      ignored = lloenv..llo_raise_syntax('33.1', 'NUMERIC DIGITS must exceed NUMERIC FUZZ')
+      return
+    end
+    call _env.setFrameDigits(n, 0)
+    return
+  end
+  if what == 'FUZZ' then do
+    if val.isAbsent() then n = 0
+    else do
+      s = lloenv..llo_coerce_string(val)
+      if _env.unwindKind() <> 0 then return
+      n = lloref..llo_scalar_to_int(s, 18, 0, 1, ok)
+      if ok = 0 | n < 0 then do
+        ignored = lloenv..llo_raise_syntax('26.6', 'NUMERIC FUZZ value must be zero or a positive whole number')
+        return
+      end
+    end
+    if n >= _env.frameDigits(0) then do
+      ignored = lloenv..llo_raise_syntax('33.1', 'NUMERIC FUZZ must be less than NUMERIC DIGITS')
+      return
+    end
+    call _env.setFrameFuzz(n, 0)
+    return
+  end
+  if what == 'FORM_SCIENTIFIC' | (what == 'FORM' & val.isAbsent()) then do
+    call _env.setFrameForm(1, 0)
+    return
+  end
+  if what == 'FORM_ENGINEERING' then do
+    call _env.setFrameForm(2, 0)
+    return
+  end
+  if what == 'FORM' then do
+    s = upper(strip(lloenv..llo_coerce_string(val)))
+    if _env.unwindKind() <> 0 then return
+    if s == 'SCIENTIFIC' then call _env.setFrameForm(1, 0)
+    else if s == 'ENGINEERING' then call _env.setFrameForm(2, 0)
+    else ignored = lloenv..llo_raise_syntax('33.2', 'Invalid NUMERIC FORM "' || s || '"')
+  end
+  return
+
+llo_exec_trace_set: procedure = .void
+  arg val = .lloref..OoRef
+  s = .string
+  if _env.unwindKind() <> 0 then return
+  if val.isAbsent() then s = 'N'
+  else do
+    s = upper(strip(lloenv..llo_coerce_string(val)))
+    if _env.unwindKind() <> 0 then return
+    if s == 'OFF' then s = 'O'
+    else if s == '' then s = 'N'
+    else if left(s, 1) == '?' & length(s) > 1 then s = '?' || substr(s, 2, 1)
+    else s = left(s, 1)
+  end
+  call _env.setFrameTrace(s, 0)
+  return
+
+llo_exec_address_set: procedure = .void
+  arg env_val = .lloref..OoRef, is_swap = .int
+  s = .string
+  if _env.unwindKind() <> 0 then return
+  if is_swap then do
+    call _env.swapFrameAddress(0)
+    return
+  end
+  if env_val.isAbsent() then s = 'SYSTEM'
+  else s = lloenv..llo_coerce_string(env_val)
+  if _env.unwindKind() <> 0 then return
+  call _env.setFrameAddress(s, 0)
+  return
+
+llo_exec_command: procedure = .void
+  arg cmd_val = .lloref..OoRef, env_val = .lloref..OoRef
+  cmd_str = .string
+  target_env = .string
+  out_sink = .OoCmdSink
+  err_sink = .OoCmdSink
+  out_r = ._rxsysb..addressredirect
+  err_r = ._rxsysb..addressredirect
+  cmd_rc = .int
+
+  if _env.unwindKind() <> 0 then return
+  cmd_str = lloenv..llo_coerce_string(cmd_val)
+  if _env.unwindKind() <> 0 then return
+  if env_val.isPresent() then target_env = upper(strip(lloenv..llo_coerce_string(env_val)))
+  else target_env = upper(strip(_env.frameAddress(0)))
+  if _env.unwindKind() <> 0 then return
+
+  if target_env == 'NULL' | target_env == '' & cmd_str == '' then do
+    cmd_rc = 0
+  end
+  else do
+    out_sink = .OoCmdSink()
+    err_sink = .OoCmdSink()
+    out_r = ._rxsysb..addressredirect.output_stream(out_sink as ._rxsysb..addressbytestream)
+    err_r = ._rxsysb..addressredirect.output_stream(err_sink as ._rxsysb..addressbytestream)
+    cmd_rc = _rxsysb.._address('system', cmd_str, _rxsysb.._noredir(), out_r, err_r)
+  end
+  call llodispatch..llo_var_write('RC', .lloref..OoRef.ofString(cmd_rc as .string))
+  if cmd_rc < 0 then call lloenv..llo_raise_condition('FAILURE', cmd_str, 0)
+  else if cmd_rc <> 0 then call lloenv..llo_raise_condition('ERROR', cmd_str, 0)
+  return
+
+llo_exec_trap_set: procedure = .void
+  arg cond_upper = .string, mode = .int, handler_label = .string
+  if _env.unwindKind() <> 0 then return
+  call _env.setTrap(cond_upper, mode, handler_label)
+  return
+
+llo_exec_signal_jump: procedure = .void
+  arg target_val = .lloref..OoRef
+  s = .string
+  if _env.unwindKind() <> 0 then return
+  s = lloenv..llo_coerce_string(target_val)
+  if _env.unwindKind() <> 0 then return
+  call _env.triggerSignalJump(s)
+  return
+
+llo_exec_return_stmt: procedure = .void
+  arg val = .lloref..OoRef, has_val = .int
+  md = .int
+  ignored = .lloref..OoRef
+  if _env.unwindKind() <> 0 then return
+  md = _env.findDirectMethodFrame()
+  if has_val & md >= 1 & _env.frameEntryLabel(md) = 0 & _env.frameReplied(md) = 1 then do
+    ignored = lloenv..llo_raise_syntax('99.900', 'RETURN instruction must not specify an expression after REPLY')
+    return
+  end
+  if has_val then call _env.triggerReturn(val, 1)
+  else call _env.triggerReturn(.lloref..OoRef(), 0)
+  return
+
+llo_exec_reply_stmt: procedure = .void
+  arg val = .lloref..OoRef, has_val = .int
+  md = .int
+  box_id = .int
+  me = .int
+  wtag = .int
+  was_borrowed = .int
+  ovp_p = .int
+  bor_after = .int
+  ignored = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+  md = _env.findDirectMethodFrame()
+  if md < 1 | _env.frameSelf(md).isAbsent() then do
+    ignored = lloenv..llo_raise_syntax('99.900', 'REPLY instruction is valid only inside a method')
+    return
+  end
+  if _env.frameEntryLabel(md) > 0 then do
+    ignored = lloenv..llo_raise_syntax('99.900', 'REPLY instruction is not allowed inside an internal routine call')
+    return
+  end
+  if _env.frameReplied(md) then do
+    ignored = lloenv..llo_raise_syntax('99.900', 'REPLY instruction can only be issued once per method invocation')
+    return
+  end
+  box_id = _env.frameReplyBox(md)
+  if box_id < 1 then do
+    ignored = lloenv..llo_raise_syntax('99.900', 'REPLY instruction is not active in current invocation')
+    return
+  end
+  call _env.setFrameReplied(1, md)
+  me = _env.activeActivityId()
+  call _env.setActParentBorrowing(me, 0)
+  wtag = _env.replyBoxWakeTag(box_id)
+  if has_val & val.isPresent() then call _env.replyBoxSetResult(box_id, val, 1)
+  else call _env.replyBoxSetResult(box_id, .lloref..OoRef(), 0)
+
+  was_borrowed = (_env.frameIsGuarded(md) = 1 & _env.frameBorrowedOvp(md) = 1 & _env.frameOvpPool(md) > 0)
+  ovp_p = _env.frameOvpPool(md)
+  if was_borrowed then do
+    call llodispatch..llo_ovp_release(ovp_p, 1, 1)
+    call _env.setFrameBorrowedOvp(0, md)
+  end
+  call llodispatch..llo_fiber_yield(wtag)
+  if was_borrowed then do
+    bor_after = 0
+    call llodispatch..llo_ovp_acquire(ovp_p, 1, bor_after)
+    call _env.setFrameBorrowedOvp(bor_after, md)
+  end
+  return
+
+llo_exec_exit_stmt: procedure = .void
+  arg val = .lloref..OoRef, has_val = .int
+  code_i = .int
+  ok = .int
+  s = .string
+  if _env.unwindKind() <> 0 then return
+  code_i = 0
+  if has_val & val.isPresent() then do
+    s = lloenv..llo_coerce_string(val)
+    if _env.unwindKind() <> 0 then return
+    code_i = lloref..llo_scalar_to_int(s, 9, 0, 1, ok)
+    if ok = 0 then code_i = 0
+    call _env.triggerExit(val, 1, code_i)
+  end
+  else do
+    call _env.triggerExit(.lloref..OoRef(), 0, 0)
+  end
+  return
+
+/* ---- RAISE, FORWARD, GUARD, INTERPRET ---- */
+
+llo_exec_raise_stmt: procedure = .void
+  arg cond_upper = .string, code_val = .lloref..OoRef, desc_val = .lloref..OoRef, add_val = .lloref..OoRef, ret_val = .lloref..OoRef, has_add = .int, is_array = .int, has_ret = .int, exit_mode = .int
+  code_s = .string
+  desc_s = .string
+  add_slot = .int
+  arr_r = .lloref..OoRef
+  items = .lloref..OoRef[]
+  cslot = .int
+  b = .lloheap..OoBucket
+  old_cond = .string
+  ignored = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+
+  if cond_upper == 'PROPAGATE' then do
+    cslot = _env.activeConditionSlot(0)
+    if cslot < 1 then do
+      ignored = lloenv..llo_raise_syntax('93.964', 'RAISE PROPAGATE requires an active trapped condition')
+      return
+    end
+    b = _heap.getBucket(_heap.objBucketId(cslot))
+    old_cond = lloenv..llo_coerce_string(b.getStringEntry('CONDITION'))
+    code_s = ''
+    if b.getStringEntry('CODE').isPresent() then code_s = lloenv..llo_coerce_string(b.getStringEntry('CODE'))
+    desc_s = ''
+    if b.getStringEntry('DESCRIPTION').isPresent() then desc_s = lloenv..llo_coerce_string(b.getStringEntry('DESCRIPTION'))
+    add_slot = 0
+    if b.getStringEntry('ADDITIONAL').isHeap() then add_slot = b.getStringEntry('ADDITIONAL').slot()
+    /* Propagate directly out of current frame without re-triggering current frame's trap! */
+    call _env.setTrap(old_cond, 0, '')
+    call _env.raiseCondition(old_cond, code_s, desc_s, desc_s, add_slot, cslot)
+    return
+  end
+
+  code_s = ''
+  if code_val.isPresent() then do
+    code_s = strip(lloenv..llo_coerce_string(code_val))
+    if _env.unwindKind() <> 0 then return
+  end
+  desc_s = ''
+  if desc_val.isPresent() then do
+    desc_s = lloenv..llo_coerce_string(desc_val)
+    if _env.unwindKind() <> 0 then return
+  end
+
+  add_slot = 0
+  if has_add then do
+    if is_array then do
+      /* is_array=1: add_val was already wrapped in an Array by frontend or single item */
+      if add_val.isHeap() then add_slot = add_val.slot()
+      else do
+        items[1] = add_val
+        arr_r = llotier1..llo_make_array_1d(items, 1)
+        add_slot = arr_r.slot()
+      end
+    end
+    else do
+      if add_val.isHeap() = 0 | _heap.payKind(add_val.slot()) <> 10 then do
+        ignored = lloenv..llo_raise_syntax('88.913', 'RAISE ADDITIONAL option requires an Array object')
+        return
+      end
+      add_slot = add_val.slot()
+    end
+  end
+
+  /* Force propagation out of active routine/method (do not catch inside same frame!) */
+  call _env.setTrap(cond_upper, 0, '')
+  call _env.setTrap('ANY', 0, '')
+  call _env.raiseCondition(cond_upper, code_s, desc_s, desc_s, add_slot, 0)
+  if has_ret | exit_mode then call _env.setRaiseReturn(ret_val, has_ret, exit_mode)
+  return
+
+llo_exec_forward_stmt: procedure = .lloref..OoRef
+  arg to_val = .lloref..OoRef, msg_val = .lloref..OoRef, sup_val = .lloref..OoRef, arr_args = .lloref..OoRef[], has_to = .int, has_msg = .int, has_sup = .int, has_args = .int, is_array = .int, is_cont = .int
+  target = .lloref..OoRef
+  mname = .string
+  sup_cls = .int
+  fargs = .lloref..OoRef[]
+  mx = .int
+  aok = .int
+  ans = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  if _env.frameSelf(0).isAbsent() then do
+    return lloenv..llo_raise_syntax('98.993', 'FORWARD instruction is valid only inside a method')
+  end
+
+  if has_to then target = to_val
+  else target = _env.frameSelf(0)
+
+  if has_msg then do
+    mname = llounicode..llo_simple_upper(lloenv..llo_coerce_string(msg_val))
+    if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  end
+  else mname = _env.frameMessageName(0)
+
+  sup_cls = 0
+  if has_sup then do
+    if sup_val.isHeap() = 0 | _heap.payKind(sup_val.slot()) <> 1 then do
+      return lloenv..llo_raise_syntax('88.914', 'FORWARD CLASS target must be a Class object')
+    end
+    sup_cls = sup_val.slot()
+  end
+
+  if has_args then do
+    if is_array then fargs = arr_args
+    else do
+      if arr_args[0] < 1 | arr_args[1].isAbsent() then return lloenv..llo_raise_syntax('88.913', 'FORWARD ARGUMENTS requires an Array')
+      fargs = llotier1..llo_extract_array_refs(arr_args[1], mx, aok)
+      if aok = 0 then return lloenv..llo_raise_syntax('88.913', 'FORWARD ARGUMENTS requires an Array')
+    end
+  end
+  else do
+    fargs = _env.frameArgsSnapshot(0)
+  end
+
+  ans = llodispatch..llo_send(0, target, mname, fargs, sup_cls)
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+
+  if is_cont then do
+    call _env.setFrameResult(ans)
+    return ans
+  end
+  call _env.triggerReturn(ans, ans.isPresent())
+  return ans
+
+/** Execute GUARD ON (mode=1, phase=0), GUARD OFF (mode=0, phase=0), or one
+ * GUARD WHEN wait iteration (mode=1, phase=1). */
+llo_exec_guard_stmt: procedure = .void
+  arg mode = .int, phase = .int
+  md = .int
+  sr = .lloref..OoRef
+  dc = .int
+  ovp_p = .int
+  bor_g = .int
+  saved_epoch = .int
+  saved_owner = .int
+  saved_depth = .int
+  wtag = .int
+  ignored_pk = .int
+  d = .int
+  top_d = .int
+  me = .int
+  ignored = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+  md = _env.findEnclosingMethodFrame()
+  if md < 1 then do
+    ignored = lloenv..llo_raise_syntax('99.911', 'GUARD instruction is valid only inside a method')
+    return
+  end
+  call llodispatch..llo_materialize_active_guards()
+
+  if phase = 0 then do
+    if mode = 1 then do
+      if _env.frameIsGuarded(md) = 0 then do
+        sr = _env.frameSelf(md)
+        dc = _env.frameDefiningClass(md)
+        if sr.isHeap() & dc > 0 then do
+          ovp_p = _heap.ensureOvpPool(sr.slot(), dc)
+          bor_g = 0
+          call llodispatch..llo_ovp_acquire(ovp_p, 1, bor_g)
+          if _env.unwindKind() <> 0 then return
+          call _env.setFrameOvpPool(ovp_p, md)
+          call _env.setFrameBorrowedOvp(bor_g, md)
+          call _env.setFrameIsGuarded(1, md)
+        end
+      end
+      return
+    end
+    /* mode == 0: GUARD OFF */
+    if _env.frameIsGuarded(md) = 1 then do
+      ovp_p = _env.frameOvpPool(md)
+      bor_g = _env.frameBorrowedOvp(md)
+      call _env.setFrameIsGuarded(0, md)
+      call _env.setFrameOvpPool(0, md)
+      call _env.setFrameBorrowedOvp(0, md)
+      if ovp_p > 0 then call llodispatch..llo_ovp_release(ovp_p, 1, bor_g)
+    end
+    return
+  end
+
+  /* phase == 1: GUARD WHEN false-branch wait (release full re-entrant depth, park, re-acquire) */
+  sr = _env.frameSelf(md)
+  dc = _env.frameDefiningClass(md)
+  if sr.isHeap() = 0 | dc < 1 then return
+  ovp_p = _env.frameOvpPool(md)
+  if ovp_p < 1 then do
+    ovp_p = _heap.ensureOvpPool(sr.slot(), dc)
+    call _env.setFrameOvpPool(ovp_p, md)
+  end
+  saved_epoch = _heap.ovpMutationEpoch(ovp_p)
+  saved_owner = _env.ovpOwnerAct(ovp_p)
+  saved_depth = _env.ovpLockDepth(ovp_p)
+  if saved_depth < 1 then saved_depth = 1
+  wtag = _env.ovpWakeTag(ovp_p)
+  call _env.addOvpCondWaiters(ovp_p, 1)
+  call llodispatch..llo_ovp_release(ovp_p, saved_depth, 0)
+  if _heap.ovpMutationEpoch(ovp_p) = saved_epoch then do
+    ignored_pk = llodispatch..llo_fiber_park(wtag, 0)
+  end
+  call _env.addOvpCondWaiters(ovp_p, -1)
+  if _env.unwindKind() <> 0 then do
+    /* Released OVP was not re-acquired before unwind/deadlock; clear matching frames on active activity */
+    top_d = _env.topFrame()
+    do d = 1 to top_d
+      if _env.frameOvpPool(d) = ovp_p then do
+        call _env.setFrameIsGuarded(0, d)
+        call _env.setFrameOvpPool(0, d)
+        call _env.setFrameBorrowedOvp(0, d)
+      end
+    end
+    return
+  end
+  bor_g = 0
+  call llodispatch..llo_ovp_acquire(ovp_p, saved_depth, bor_g)
+  me = _env.activeActivityId()
+  if saved_owner > 0 & saved_owner <> me & _env.isBorrowingFrom(saved_owner, me) then do
+    call _env.setOvpOwnerAct(ovp_p, saved_owner)
+  end
+  return
+
+llo_exec_interpret_stmt: procedure = .void
+  arg code_val = .lloref..OoRef
+  s = .string
+  ignored = .int
+  if _env.unwindKind() <> 0 then return
+  s = lloenv..llo_coerce_string(code_val)
+  if _env.unwindKind() <> 0 then return
+  ignored = lloenv..llo_dyn_interpret(s)
+  return
+
+/* ---- Counted & Collection DO/LOOP Helpers ---- */
+
+llo_exec_loop_num: procedure = .lloref..OoRef
+  arg val = .lloref..OoRef, role = .string
+  s = .string
+  err = .string
+  vref = .lloref..OoRef
+  ans_ref = .lloref..OoRef
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  if val.isString() then vref = val
+  else do
+    s = lloenv..llo_coerce_string(val)
+    if _env.unwindKind() <> 0 then return .lloref..OoRef()
+    vref = .lloref..OoRef.ofString(s)
+  end
+  ans_ref = lloref..llo_ref_unary('+', vref, _env.frameDigits(0), _env.frameFuzz(0), _env.frameForm(0), err)
+  if err \== '' then return lloenv..llo_raise_syntax('41.1', 'Non-numeric DO/LOOP ' || role || ' value "' || vref.scalar() || '"')
+  return ans_ref
+
+llo_exec_loop_for: procedure = .int
+  arg val = .lloref..OoRef
+  s = .string
+  n = .int
+  ok = .int
+  vref = .lloref..OoRef
+  ignored = .lloref..OoRef
+  if _env.unwindKind() <> 0 then return 0
+  if val.isString() then vref = val
+  else do
+    s = lloenv..llo_coerce_string(val)
+    if _env.unwindKind() <> 0 then return 0
+    vref = .lloref..OoRef.ofString(s)
+  end
+  n = lloref..llo_ref_to_int(vref, _env.frameDigits(0), _env.frameFuzz(0), _env.frameForm(0), ok)
+  if ok = 0 | n < 0 then do
+    ignored = lloenv..llo_raise_syntax('26.3', 'DO/LOOP repetition count must be a non-negative whole number; found "' || vref.scalar() || '"')
+    return 0
+  end
+  return n
+
+llo_exec_loop_stepneg: procedure = .int
+  arg step_val = .lloref..OoRef
+  sref = .lloref..OoRef
+  zref = .lloref..OoRef
+  if _env.unwindKind() <> 0 | step_val.isString() = 0 then return 0
+  sref = step_val
+  zref = .lloref..OoRef.ofInt(0)
+  return lloref..llo_ref_cmp(sref, zref, _env.frameDigits(0), _env.frameFuzz(0), _env.frameForm(0)) < 0
+
+llo_exec_loop_cmp: procedure = .int
+  arg cur_val = .lloref..OoRef, lim_val = .lloref..OoRef, is_neg = .int
+  s = .string
+  cmp = .int
+  cref = .lloref..OoRef
+  lref = .lloref..OoRef
+  if _env.unwindKind() <> 0 then return 0
+  if cur_val.isString() then cref = cur_val
+  else do
+    s = lloenv..llo_coerce_string(cur_val)
+    if _env.unwindKind() <> 0 then return 0
+    cref = .lloref..OoRef.ofString(s)
+  end
+  lref = lim_val
+  cmp = lloref..llo_ref_cmp(cref, lref, _env.frameDigits(0), _env.frameFuzz(0), _env.frameForm(0))
+  if is_neg then return cmp >= 0
+  return cmp <= 0
+
+llo_exec_over_make: procedure = .lloref..OoRef
+  arg coll = .lloref..OoRef, is_sup = .int
+  no_a = .lloref..OoRef[]
+  ans = .lloref..OoRef
+  dense_items = .lloref..OoRef[]
+  b = .lloheap..OoBucket
+  i = .int
+
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+
+  if is_sup then do
+    if coll.isHeap() & (_heap.payKind(coll.slot()) = 8 | _heap.payKind(coll.slot()) = 31) then return coll
+    ans = llodispatch..llo_send(0, coll, 'SUPPLIER', no_a, 0)
+    if _env.unwindKind() <> 0 then return .lloref..OoRef()
+    if ans.isAbsent() | ans.isNil() then return lloenv..llo_raise_syntax('98.913', 'DO WITH ... OVER target did not return a Supplier')
+    return ans
+  end
+
+  /* DO var OVER coll -> invokes MAKEARRAY and iterates dense items in order! */
+  ans = llodispatch..llo_send(0, coll, 'MAKEARRAY', no_a, 0)
+  if _env.unwindKind() <> 0 then return .lloref..OoRef()
+  if ans.isHeap() = 0 | _heap.payKind(ans.slot()) <> 10 then do
+    return lloenv..llo_raise_syntax('98.913', 'DO OVER target MAKEARRAY did not return an Array')
+  end
+  b = _heap.getBucket(_heap.objBucketId(ans.slot()))
+  do i = 1 to b.rawSize()
+    if b.flagAt(i) = 1 & b.itemAt(i).isPresent() then do
+      dense_items[dense_items[0] + 1] = b.itemAt(i)
+    end
+  end
+  return llotier1..llo_make_array_1d(dense_items, dense_items[0])
+
+llo_exec_over_avail: procedure = .int
+  arg iter_obj = .lloref..OoRef, idx = .int, is_sup = .int
+  no_a = .lloref..OoRef[]
+  ans = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 | iter_obj.isHeap() = 0 then return 0
+  if is_sup = 0 then do
+    return idx >= 1 & idx <= _heap.bktCapLimit(_heap.objBucketId(iter_obj.slot()))
+  end
+  ans = llodispatch..llo_send(0, iter_obj, 'AVAILABLE', no_a, 0)
+  if _env.unwindKind() <> 0 then return 0
+  return llo_exec_truth(ans, '34.900')
+
+llo_exec_over_item: procedure = .lloref..OoRef
+  arg iter_obj = .lloref..OoRef, idx = .int, is_sup = .int, want_index = .int
+  no_a = .lloref..OoRef[]
+
+  if _env.unwindKind() <> 0 | iter_obj.isHeap() = 0 then return .lloref..OoRef()
+  if is_sup = 0 then do
+    return _heap.bktItemAt(_heap.objBucketId(iter_obj.slot()), idx)
+  end
+  if want_index then return llodispatch..llo_send(0, iter_obj, 'INDEX', no_a, 0)
+  return llodispatch..llo_send(0, iter_obj, 'ITEM', no_a, 0)
+
+llo_exec_over_next: procedure = .void
+  arg iter_obj = .lloref..OoRef
+  no_a = .lloref..OoRef[]
+  ignored = .lloref..OoRef
+  if llo_exec_unwinding() | iter_obj.isHeap() = 0 then return
+  ignored = llodispatch..llo_send(0, iter_obj, 'NEXT', no_a, 0)
+  return
+
+/* ---- Package Directive Materialization Owners ---- */
+
+llo_exec_pkg_options: procedure = .void
+  arg digits = .int, fuzz = .int, form = .int, trace_opt = .string
+  pslot = .int
+  if _env.unwindKind() <> 0 then return
+  pslot = _env.currentPackage()
+  if pslot > 0 then do
+    if digits > 0 then call _heap.setObjInt1(pslot, digits)
+    if fuzz >= 0 then call _heap.setObjInt2(pslot, fuzz)
+    if form > 0 then call _heap.setObjInt3(pslot, form)
+  end
+  if digits > 0 then call _env.setFrameDigits(digits, 0)
+  if fuzz >= 0 then call _env.setFrameFuzz(fuzz, 0)
+  if form > 0 then call _env.setFrameForm(form, 0)
+  if trace_opt \== '' then call _env.setFrameTrace(trace_opt, 0)
+  return
+
+llo_exec_pkg_requires: procedure = .void
+  arg target = .string, ns_name = .string
+  cur_pkg = .int
+  req_pkg = .int
+  cb = .lloheap..OoBucket
+  rb = .lloheap..OoBucket
+  ks = .string[]
+  i = .int
+  k = .string
+
+  if _env.unwindKind() <> 0 then return
+  cur_pkg = _env.currentPackage()
+  req_pkg = lloenv..llo_dyn_package(target, '', 0)
+  if _env.unwindKind() <> 0 | req_pkg < 1 | cur_pkg < 1 then return
+
+  cb = _heap.getBucket(_heap.objBucketId(cur_pkg))
+  rb = _heap.getBucket(_heap.objBucketId(req_pkg))
+
+  /* Import PUBLIC classes and PUBLIC routines into current package visibility! */
+  ks = rb.mapKeys()
+  do i = 1 to ks[0]
+    k = ks[i]
+    if left(k, 7) == 'PUBCLS:' then do
+      if cb.getStringEntry(k).isAbsent() then call cb.putStringEntry(k, rb.getStringEntry(k))
+    end
+    else if left(k, 7) == 'PUBRTN:' then do
+      if cb.getStringEntry(k).isAbsent() then call cb.putStringEntry(k, rb.getStringEntry(k))
+    end
+  end
+  if ns_name \== '' then do
+    call cb.putStringEntry('NS:' || llounicode..llo_simple_upper(ns_name), _heap.refForSlot(req_pkg))
+  end
+  call _heap.putBucket(_heap.objBucketId(cur_pkg), cb)
+  return
+
+llo_exec_pkg_resource: procedure = .void
+  arg res_name = .string, res_data = .string
+  pslot = .int
+  b = .lloheap..OoBucket
+  lines = .string[]
+  arr_r = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+  pslot = _env.currentPackage()
+  if pslot < 1 then return
+  if res_data == '' then do
+    arr_r = llotier1..llo_make_string_array(lines)
+  end
+  else do
+    lines = llobifs..llo_cp_makearray(res_data, 1, '0a'x)
+    arr_r = llotier1..llo_make_string_array(lines)
+  end
+  b = _heap.getBucket(_heap.objBucketId(pslot))
+  call b.putStringEntry('RES:' || llounicode..llo_simple_upper(res_name), arr_r)
+  call _heap.putBucket(_heap.objBucketId(pslot), b)
+  return
+
+llo_resolve_class_ref: procedure = .int
+  arg cls_name = .string, cls_ns = .string
+  r = .lloref..OoRef
+  if cls_name == '' then return 0
+  r = llodispatch..llo_env_lookup(cls_name, cls_ns)
+  if _env.unwindKind() <> 0 then return 0
+  if r.isHeap() = 0 | _heap.payKind(r.slot()) <> 1 then do
+    ignored = lloenv..llo_raise_syntax('99.901', 'Class "' || cls_name || '" not found')
+    return 0
+  end
+  return r.slot()
+
+llo_exec_pkg_class_decl: procedure = .void
+  arg cls_id = .string, is_public = .int, is_mixin = .int, is_abstract = .int
+  pslot = .int
+  cls_cls = .int
+  obj_cls = .int
+  cr = .lloref..OoRef
+  cs = .int
+  uname = .string
+  pbid = .int
+
+  call llodispatch..llo_ensure_bootstrapped()
+  if _env.unwindKind() <> 0 then return
+  pslot = _env.currentPackage()
+  cls_cls = _env.classSlotByTag('CLASS')
+  obj_cls = _env.classSlotByTag('OBJECT')
+
+  cr = _heap.allocObject(cls_cls, _behav.classClassBehav(cls_cls), 1, 0, 0, 1)
+  cs = cr.slot()
+  call _behav.initClassMeta(cs, cls_id, pslot, obj_cls, is_mixin, obj_cls, is_abstract, 0)
+  call _heap.setBehavId(cs, _behav.classClassBehav(cs))
+
+  uname = llounicode..llo_simple_upper(cls_id)
+  if pslot > 0 then do
+    pbid = _heap.objBucketId(pslot)
+    call _heap.bktPutStr(pbid, 'CLS:' || uname, cr)
+    if is_public then call _heap.bktPutStr(pbid, 'PUBCLS:' || uname, cr)
+  end
+  return
+
+llo_exec_pkg_class_wire: procedure = .void
+  arg cls_id = .string, super_name = .string, super_ns = .string, inherits_spec = .string
+  cs = .int
+  sup_s = .int
+  base_s = .int
+  is_mix = .int
+  is_abs = .int
+  pslot = .int
+  merr = .string
+  cnt = .int
+  i = .int
+  tok = .string
+  cpos = .int
+  ins = .string
+  inm = .string
+  mslot = .int
+  ignored = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+
+  cs = llo_resolve_class_ref(cls_id, '')
+  if cs < 1 | _env.unwindKind() <> 0 then return
+
+  if super_name == '' then sup_s = _env.classSlotByTag('OBJECT')
+  else do
+    sup_s = llo_resolve_class_ref(super_name, super_ns)
+    if sup_s < 1 | _env.unwindKind() <> 0 then return
+  end
+
+  is_mix = _behav.classIsMixin(cs)
+  is_abs = _behav.classIsAbstract(cs)
+  pslot = _behav.classPackage(cs)
+  if is_mix then do
+    /* If super is also a mixin, baseclass is super's baseClass; else super itself */
+    if _behav.classIsMixin(sup_s) then base_s = _behav.classBase(sup_s)
+    else base_s = sup_s
+  end
+  else if sup_s > 0 & sup_s <> _env.classSlotByTag('OBJECT') then do
+    base_s = _behav.classBase(sup_s)
+  end
+  else base_s = cs
+
+  call _behav.initClassMeta(cs, _behav.classId(cs), pslot, sup_s, is_mix, base_s, is_abs, 0)
+  call _heap.setBehavId(cs, _behav.classClassBehav(cs))
+  merr = _behav.rebuildClassMro(cs)
+  if merr \== '' then do
+    ignored = lloenv..llo_raise_syntax(merr, 'Class inheritance error for ' || cls_id)
+    return
+  end
+
+  cnt = words(inherits_spec)
+  do i = 1 to cnt
+    tok = word(inherits_spec, i)
+    cpos = pos(':', tok)
+    if cpos > 0 then do
+      ins = left(tok, cpos - 1)
+      inm = substr(tok, cpos + 1)
+    end
+    else do
+      ins = ''
+      inm = tok
+    end
+    mslot = llo_resolve_class_ref(inm, ins)
+    if mslot < 1 | _env.unwindKind() <> 0 then return
+    merr = _behav.inheritMixin(cs, mslot, 0)
+    if merr \== '' then do
+      ignored = lloenv..llo_raise_syntax(merr, 'INHERIT error on class ' || cls_id || ' for ' || inm)
+      return
+    end
+  end
+  return
+
+llo_exec_pkg_method: procedure = .void
+  arg cls_name = .string, mname = .string, is_cls_m = .int, vis = .int, guarded = .int, prot = .int, is_abs = .int, attr_kind = .int, del_target = .string, unit_id = .int, fn_id = .int, is_aot = .int, src_txt = .string, may_reply = .int
+  pslot = .int
+  cs = .int
+  mkind = .int
+  uname = .string
+  mid = .int
+  mobj = .lloref..OoRef
+
+  call llodispatch..llo_ensure_bootstrapped()
+  if _env.unwindKind() <> 0 then return
+  pslot = _env.currentPackage()
+  uname = llounicode..llo_simple_upper(mname)
+
+  if del_target \== '' then mkind = 4
+  else if is_aot then mkind = 3
+  else mkind = 2
+
+  cs = 0
+  if cls_name \== '' then do
+    cs = llo_resolve_class_ref(cls_name, '')
+    if cs < 1 | _env.unwindKind() <> 0 then return
+  end
+
+  mid = _behav.addMethodDesc(uname, cs, pslot, vis, guarded, is_abs, attr_kind, is_cls_m, mkind, fn_id, unit_id, src_txt)
+  if prot then call _behav.setMethodProtected(mid, 1)
+  if may_reply then call _behav.setMethodMayReply(mid, 1)
+  if del_target \== '' then call _behav.setMethodDelegateTarget(mid, llounicode..llo_simple_upper(del_target))
+  mobj = llotier1..llo_make_method_obj(mid)
+
+  if cs > 0 then do
+    call _behav.defineClassEntry(cs, uname, mid, is_cls_m)
+  end
+  else if pslot > 0 then do
+    /* Floating package ::METHOD (accessible via .methods[name]) */
+    call _heap.bktPutStr(_heap.objBucketId(pslot), 'MTH:' || uname, mobj)
+  end
+  return
+
+llo_exec_pkg_routine: procedure = .void
+  arg rname = .string, is_public = .int, ext_spec = .string, unit_id = .int, fn_id = .int, is_aot = .int, src_txt = .string
+  pslot = .int
+  pbid = .int
+  uname = .string
+  rkind = .int
+  payload_str = .string
+  ext_sym = .string
+  robj = .lloref..OoRef
+  wcnt = .int
+
+  call llodispatch..llo_ensure_bootstrapped()
+  if _env.unwindKind() <> 0 then return
+  pslot = _env.currentPackage()
+  uname = llounicode..llo_simple_upper(rname)
+
+  if ext_spec \== '' then do
+    rkind = 5
+    wcnt = words(ext_spec)
+    if wcnt >= 1 then ext_sym = upper(word(ext_spec, wcnt))
+    else ext_sym = uname
+    payload_str = ext_sym
+  end
+  else do
+    if is_aot then rkind = 3
+    else rkind = 2
+    payload_str = src_txt
+  end
+
+  robj = llotier1..llo_make_routine_obj(pslot, uname, rkind, fn_id, unit_id, payload_str)
+  if pslot > 0 then do
+    pbid = _heap.objBucketId(pslot)
+    call _heap.bktPutStr(pbid, 'RTN:' || uname, robj)
+    if is_public then call _heap.bktPutStr(pbid, 'PUBRTN:' || uname, robj)
+  end
+  return
+
+/** Attach ::ANNOTATE key/value pairs (newline-separated `KEY=VAL`) onto
+ * kind 1=PACKAGE, 2=CLASS, 3=METHOD/ATTRIBUTE, 4=ROUTINE. */
+llo_exec_pkg_annotate: procedure = .void
+  arg kind = .int, owner_cls = .string, target_name = .string, is_cls_m = .int, pairs_spec = .string
+  pslot = .int
+  tslot = .int
+  cs = .int
+  mid = .int
+  mobj = .lloref..OoRef
+  pb = .lloheap..OoBucket
+  tb = .lloheap..OoBucket
+  bid = .int
+  lines = .string[]
+  i = .int
+  ln = .string
+  eqp = .int
+  ak = .string
+  av = .string
+  ignored = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+  pslot = _env.currentPackage()
+  tslot = 0
+
+  if kind = 1 then tslot = pslot
+  else if kind = 2 then do
+    tslot = llo_resolve_class_ref(target_name, '')
+  end
+  else if kind = 3 then do
+    if owner_cls \== '' then do
+      cs = llo_resolve_class_ref(owner_cls, '')
+      if cs < 1 | _env.unwindKind() <> 0 then return
+      mid = _behav.classOwnMethod(cs, llounicode..llo_simple_upper(target_name), is_cls_m)
+      if mid < 1 then do
+        ignored = lloenv..llo_raise_syntax('99.936', 'Annotated method ' || target_name || ' not found on ' || owner_cls)
+        return
+      end
+      mobj = llotier1..llo_make_method_obj(mid)
+      tslot = mobj.slot()
+    end
+    else if pslot > 0 then do
+      pb = _heap.getBucket(_heap.objBucketId(pslot))
+      mobj = pb.getStringEntry('MTH:' || llounicode..llo_simple_upper(target_name))
+      if mobj.isHeap() then tslot = mobj.slot()
+    end
+  end
+  else if kind = 4 & pslot > 0 then do
+    pb = _heap.getBucket(_heap.objBucketId(pslot))
+    mobj = pb.getStringEntry('RTN:' || llounicode..llo_simple_upper(target_name))
+    if mobj.isHeap() then tslot = mobj.slot()
+  end
+
+  if tslot < 1 then do
+    ignored = lloenv..llo_raise_syntax('99.935', 'Annotation target "' || target_name || '" not found')
+    return
+  end
+
+  bid = _heap.ensureObjBucket(tslot)
+  tb = _heap.getBucket(bid)
+  lines = llobifs..llo_cp_makearray(pairs_spec, 1, '0a'x)
+  do i = 1 to lines[0]
+    ln = lines[i]
+    eqp = pos('=', ln)
+    if eqp > 1 then do
+      ak = llounicode..llo_simple_upper(left(ln, eqp - 1))
+      av = substr(ln, eqp + 1)
+      call tb.putStringEntry('ANN:' || ak, .lloref..OoRef.ofString(av))
+    end
+  end
+  call _heap.putBucket(bid, tb)
+  return
+
+llo_exec_pkg_activate: procedure = .void
+  arg cls_name = .string
+  cs = .int
+  no_a = .lloref..OoRef[]
+  ignored = .lloref..OoRef
+
+  if _env.unwindKind() <> 0 then return
+  cs = llo_resolve_class_ref(cls_name, '')
+  if cs < 1 | _env.unwindKind() <> 0 then return
+  if _behav.classOwnMethod(cs, 'ACTIVATE', 1) > 0 then do
+    ignored = llodispatch..llo_send(0, _heap.refForSlot(cs), 'ACTIVATE', no_a, 0)
+  end
+  return

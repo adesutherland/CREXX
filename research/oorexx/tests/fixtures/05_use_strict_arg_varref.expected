@@ -1,0 +1,6 @@
+defaults=10|20|30
+non_strict=0|1|X
+variadic=a:b|4|99
+varref_meta=1|COUNTER|10|25
+varref_swap=B|A|108
+strict_errors=SYNTAX|SYNTAX|SYNTAX

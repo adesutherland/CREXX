@@ -1,0 +1,6 @@
+reply_ok=ACK-12|17|DYN-ACK|TAIL-OK
+reply_neg=FIRST|99.900|SUB-99.900|EARLY-RET|99.900
+guard_ok=INIT|SIMPLE-WOKE|OFF-WOKE-2|STEM-42|OPENED
+async_msg=1|1|1|1|36|49|1|1|0|1|1|0|93.900|RERAISED-93.900
+timers_ok=ALARM-PING|1|0|att-fire|1|0|att-cancel|1|1|att-tick
+fiber_gc_ok=HANDLE-ALIVE-999|UU

@@ -1,0 +1,5 @@
+str_ops=ab|a b|ab
+custom_abuttal=Path(usr/local/bin)
+custom_blank=Path(usr :: local :: bin)
+mixed=Path(usr/local :: bin)
+vec_math=(4,-2)|(-4,2)|1|0

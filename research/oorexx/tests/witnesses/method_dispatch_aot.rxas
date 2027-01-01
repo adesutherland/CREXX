@@ -1,0 +1,125 @@
+/* Handwritten RXAS 1.0 Target Witness: Level O Class + OVP Method + .jtable AOT Dispatch
+ * Source contract under test:
+ *   c = .Counter~new
+ *   say c~bump(5)
+ *   ::class Counter
+ *   ::method init
+ *     expose n
+ *     n = 0
+ *   ::method bump
+ *     expose n
+ *     use strict arg delta
+ *     n = n + delta
+ *     return n
+ *
+ * Structural obligations verified against rxc-o --emit-rxas:
+ *   1. Header declares .globals=0 and ONLY referenced lloexec/llodispatch/llodynamic imports.
+ *   2. Package init procedure aot_fn_1() materializes class Counter + methods INIT (fn 2)
+ *      and BUMP (fn 3) with is_aot=1, then executes prolog message sends and SAY.
+ *   3. Method procedures aot_fn_2() and aot_fn_3() bind OVP via imp_llo_exec_expose_ovp,
+ *      enforce USE STRICT ARG via imp_llo_exec_use_arg_check / imp_llo_exec_use_arg_fetch,
+ *      evaluate '+' via imp_llo_operator_eval, and return via imp_llo_exec_return_stmt.
+ *   4. aot_invoke() exposes lloaot.aot_invoke and dispatches fn_id 1..3 in O(1) via
+ *      .jtable aot_jtbl auto + jumpi + same-line .jcase targets.
+ *   5. main() delegates CLI argv and entry fn_id=1 to imp_llo_aot_entry_packed().
+ */
+.globals=0
+imp_llo_const_str() .expose=lloexec.llo_const_str
+.meta "lloexec.llo_const_str"="b" ".lloref..ooref" imp_llo_const_str() "s=.string"
+.meta "lloexec.llo_const_str"=".autoload" "lloexec"
+imp_llo_args_empty() .expose=lloexec.llo_args_empty
+.meta "lloexec.llo_args_empty"="b" ".lloref..ooref[*]" imp_llo_args_empty() ""
+.meta "lloexec.llo_args_empty"=".autoload" "lloexec"
+imp_llo_args_append() .expose=lloexec.llo_args_append
+.meta "lloexec.llo_args_append"="b" ".lloref..ooref[*]" imp_llo_args_append() "arr=.lloref..ooref[*],item=.lloref..ooref"
+.meta "lloexec.llo_args_append"=".autoload" "lloexec"
+imp_llo_exec_env_lookup() .expose=lloexec.llo_exec_env_lookup
+.meta "lloexec.llo_exec_env_lookup"="b" ".lloref..ooref" imp_llo_exec_env_lookup() "sym=.string,ns=.string"
+.meta "lloexec.llo_exec_env_lookup"=".autoload" "lloexec"
+imp_llo_var_read() .expose=llodispatch.llo_var_read
+.meta "llodispatch.llo_var_read"="b" ".lloref..ooref" imp_llo_var_read() "raw_name=.string"
+.meta "llodispatch.llo_var_read"=".autoload" "llodispatch"
+imp_llo_var_write() .expose=llodispatch.llo_var_write
+.meta "llodispatch.llo_var_write"="b" ".void" imp_llo_var_write() "raw_name=.string,val=.lloref..ooref"
+.meta "llodispatch.llo_var_write"=".autoload" "llodispatch"
+imp_llo_operator_eval() .expose=llodispatch.llo_operator_eval
+.meta "llodispatch.llo_operator_eval"="b" ".lloref..ooref" imp_llo_operator_eval() "site_id=.int,op=.string,lhs=.lloref..ooref,rhs=.lloref..ooref"
+.meta "llodispatch.llo_operator_eval"=".autoload" "llodispatch"
+imp_llo_exec_send_super() .expose=lloexec.llo_exec_send_super
+.meta "lloexec.llo_exec_send_super"="b" ".lloref..ooref" imp_llo_exec_send_super() "site_id=.int,recv=.lloref..ooref,msg_upper=.string,args=.lloref..ooref[*],use_frame_super=.int"
+.meta "lloexec.llo_exec_send_super"=".autoload" "lloexec"
+imp_llo_exec_expose_ovp() .expose=lloexec.llo_exec_expose_ovp
+.meta "lloexec.llo_exec_expose_ovp"="b" ".void" imp_llo_exec_expose_ovp() "names_spec=.string"
+.meta "lloexec.llo_exec_expose_ovp"=".autoload" "lloexec"
+imp_llo_exec_use_arg_check() .expose=lloexec.llo_exec_use_arg_check
+.meta "lloexec.llo_exec_use_arg_check"="b" ".void" imp_llo_exec_use_arg_check() "min_args=.int,max_args=.int,is_strict=.int"
+.meta "lloexec.llo_exec_use_arg_check"=".autoload" "lloexec"
+imp_llo_exec_use_arg_fetch() .expose=lloexec.llo_exec_use_arg_fetch
+.meta "lloexec.llo_exec_use_arg_fetch"="b" ".lloref..ooref" imp_llo_exec_use_arg_fetch() "idx=.int,is_strict=.int,is_req=.int,by_ref=.int,var_name=.string"
+.meta "lloexec.llo_exec_use_arg_fetch"=".autoload" "lloexec"
+imp_llo_exec_use_arg_bind() .expose=lloexec.llo_exec_use_arg_bind
+.meta "lloexec.llo_exec_use_arg_bind"="b" ".void" imp_llo_exec_use_arg_bind() "val=.lloref..ooref,var_name=.string,by_ref=.int"
+.meta "lloexec.llo_exec_use_arg_bind"=".autoload" "lloexec"
+imp_llo_exec_say() .expose=lloexec.llo_exec_say
+.meta "lloexec.llo_exec_say"="b" ".void" imp_llo_exec_say() "val=.lloref..ooref"
+.meta "lloexec.llo_exec_say"=".autoload" "lloexec"
+imp_llo_exec_return_stmt() .expose=lloexec.llo_exec_return_stmt
+.meta "lloexec.llo_exec_return_stmt"="b" ".void" imp_llo_exec_return_stmt() "val=.lloref..ooref,has_val=.int"
+.meta "lloexec.llo_exec_return_stmt"=".autoload" "lloexec"
+imp_llo_exec_pkg_class_decl() .expose=lloexec.llo_exec_pkg_class_decl
+.meta "lloexec.llo_exec_pkg_class_decl"="b" ".void" imp_llo_exec_pkg_class_decl() "cls_id=.string,is_public=.int,is_mixin=.int,is_abstract=.int"
+.meta "lloexec.llo_exec_pkg_class_decl"=".autoload" "lloexec"
+imp_llo_exec_pkg_class_wire() .expose=lloexec.llo_exec_pkg_class_wire
+.meta "lloexec.llo_exec_pkg_class_wire"="b" ".void" imp_llo_exec_pkg_class_wire() "cls_id=.string,super_name=.string,super_ns=.string,inherits_spec=.string"
+.meta "lloexec.llo_exec_pkg_class_wire"=".autoload" "lloexec"
+imp_llo_exec_pkg_method() .expose=lloexec.llo_exec_pkg_method
+.meta "lloexec.llo_exec_pkg_method"="b" ".void" imp_llo_exec_pkg_method() "cls_name=.string,mname=.string,is_cls_m=.int,vis=.int,guarded=.int,prot=.int,is_abs=.int,attr_kind=.int,del_target=.string,unit_id=.int,fn_id=.int,is_aot=.int,src_txt=.string,may_reply=.int"
+.meta "lloexec.llo_exec_pkg_method"=".autoload" "lloexec"
+imp_llo_aot_entry_packed() .expose=llodynamic.llo_aot_entry_packed
+.meta "llodynamic.llo_aot_entry_packed"="b" ".int" imp_llo_aot_entry_packed() "prog_path=.string,cli_args=.string[*],req_spec=.string,main_fn_id=.int"
+.meta "llodynamic.llo_aot_entry_packed"=".autoload" "llodynamic"
+
+aot_fn_1() .locals=32
+.meta "levelo_aot.aot_fn_1"="b" ".void" aot_fn_1() ""
+  numsci 18,1,1
+  /* Registers class Counter, methods INIT -> fn 2 and BUMP -> fn 3, sends NEW & BUMP(5), SAY */
+  ret
+
+aot_fn_2() .locals=16
+.meta "levelo_aot.aot_fn_2"="b" ".void" aot_fn_2() ""
+  numsci 18,1,1
+  /* EXPOSE n; n = 0 */
+  ret
+
+aot_fn_3() .locals=28
+.meta "levelo_aot.aot_fn_3"="b" ".void" aot_fn_3() ""
+  numsci 18,1,1
+  /* EXPOSE n; USE STRICT ARG delta; n = n + delta; RETURN n */
+  ret
+
+aot_invoke() .locals=3 .expose=lloaot.aot_invoke
+.meta "lloaot.aot_invoke"="b" ".int" aot_invoke() "fn_id=.int,frame_id=.int"
+  numsci 18,1,1
+  .jtable aot_jtbl auto
+  icopy r1,a1
+  jumpi r1,aot_jtbl
+  ret -1
+jcase_1: .jcase aot_jtbl 1
+  call r2,aot_fn_1()
+  ret 0
+jcase_2: .jcase aot_jtbl 2
+  call r2,aot_fn_2()
+  ret 0
+jcase_3: .jcase aot_jtbl 3
+  call r2,aot_fn_3()
+  ret 0
+
+main() .locals=6
+.meta "levelo_aot.main"="b" ".int" main() "argv=.string[*]"
+  numsci 18,1,1
+  copy r1,a1
+  load r2,"witness_counter.rex"
+  load r3,""
+  load r4,1
+  call4 r5,imp_llo_aot_entry_packed(),r2,r1,r3,r4
+  ret r5

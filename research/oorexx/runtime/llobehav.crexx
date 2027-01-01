@@ -1,0 +1,1147 @@
+/* cREXX License (MIT). Level O COW OoBehaviour tables, C3/ooRexx MIXINCLASS &
+ * INHERIT MRO linearization, .Class (METACLASS Class) bootstrap support, and
+ * 2-way behav_id call-site Polymorphic Inline Cache (PIC). */
+options levelb
+namespace llobehav expose OoMethodTable OoBehaviourEntry OoBehaviourSystem _behav llo_reset_behav
+import rxfnsb
+import lloref
+
+init_module_behav: initialiser expose _behav
+  _behav = .OoBehaviourSystem()
+  return
+
+llo_reset_behav: procedure = .void
+  _behav = .OoBehaviourSystem()
+  return
+
+/** Method descriptor store. Every method (built-in, dynamic IR, or AOT RXAS)
+ * has a positive method_id with visibility, guard, scope, and code binding. */
+OoMethodTable: class
+  _name = .string[]
+  _def_class = .int[]
+  _pkg_id = .int[]
+  _vis = .int[]
+  _guarded = .int[]
+  _protected = .int[]
+  _abstract = .int[]
+  _is_attr = .int[]
+  _is_class_method = .int[]
+  _kind = .int[]
+  _code_id = .int[]
+  _unit_id = .int[]
+  _delegate_target = .string[]
+  _source_text = .string[]
+  _ann_map = .object[]
+  _method_obj_slot = .int[]
+  _may_reply = .int[]
+  _count = .int
+
+  *: factory
+    _count = 0
+    return
+
+  count: method = .int
+    return _count
+
+  /** Allocate a method descriptor.
+   * vis: 1=PUBLIC, 2=PACKAGE, 3=PRIVATE
+   * kind: 1=BUILTIN, 2=DYNAMIC_IR, 3=AOT_RXAS, 4=DELEGATE */
+  addMethod: method = .int
+    arg mname = .string, def_cls = .int, pkg = .int, vis = 1, guarded = 1, is_abs = 0, is_attr = 0, is_cls_m = 0, kind = 1, code_id = 0, unit_id = 0, src = ''
+    mid = .int
+    ann = .lloref..OoHashTable
+    ann = .lloref..OoHashTable(16)
+    _count = _count + 1
+    mid = _count
+    _name[mid] = mname
+    _def_class[mid] = def_cls
+    _pkg_id[mid] = pkg
+    _vis[mid] = vis
+    _guarded[mid] = guarded
+    _protected[mid] = 0
+    _abstract[mid] = is_abs
+    _is_attr[mid] = is_attr
+    _is_class_method[mid] = is_cls_m
+    _kind[mid] = kind
+    _code_id[mid] = code_id
+    _unit_id[mid] = unit_id
+    _delegate_target[mid] = ''
+    _source_text[mid] = src
+    _ann_map[mid] = ann as .object
+    _method_obj_slot[mid] = 0
+    _may_reply[mid] = 0
+    return mid
+
+  name: method = .string
+    arg mid = .int
+    return _name[mid]
+
+  definingClass: method = .int
+    arg mid = .int
+    return _def_class[mid]
+
+  setDefiningClass: method = .void
+    arg mid = .int, cls = .int
+    _def_class[mid] = cls
+    return
+
+  packageId: method = .int
+    arg mid = .int
+    return _pkg_id[mid]
+
+  visibility: method = .int
+    arg mid = .int
+    return _vis[mid]
+
+  setVisibility: method = .void
+    arg mid = .int, v = .int
+    _vis[mid] = v
+    return
+
+  isGuarded: method = .int
+    arg mid = .int
+    return _guarded[mid]
+
+  setGuarded: method = .void
+    arg mid = .int, g = .int
+    _guarded[mid] = g
+    return
+
+  isProtected: method = .int
+    arg mid = .int
+    return _protected[mid]
+
+  setProtected: method = .void
+    arg mid = .int, p = .int
+    _protected[mid] = p
+    return
+
+  isAbstract: method = .int
+    arg mid = .int
+    return _abstract[mid]
+
+  isAttribute: method = .int
+    arg mid = .int
+    return _is_attr[mid]
+
+  isClassMethod: method = .int
+    arg mid = .int
+    return _is_class_method[mid]
+
+  kind: method = .int
+    arg mid = .int
+    return _kind[mid]
+
+  codeId: method = .int
+    arg mid = .int
+    return _code_id[mid]
+
+  unitId: method = .int
+    arg mid = .int
+    return _unit_id[mid]
+
+  setDelegateTarget: method = .void
+    arg mid = .int, tgt = .string
+    _delegate_target[mid] = tgt
+    return
+
+  delegateTarget: method = .string
+    arg mid = .int
+    return _delegate_target[mid]
+
+  sourceText: method = .string
+    arg mid = .int
+    return _source_text[mid]
+
+  methodObjSlot: method = .int
+    arg mid = .int
+    return _method_obj_slot[mid]
+
+  setMethodObjSlot: method = .void
+    arg mid = .int, s = .int
+    _method_obj_slot[mid] = s
+    return
+
+  mayReply: method = .int
+    arg mid = .int
+    return _may_reply[mid]
+
+  setMayReply: method = .void
+    arg mid = .int, flag = .int
+    _may_reply[mid] = flag
+    return
+
+/** One immutable or COW-cloned OoBehaviour dispatch table. */
+OoBehaviourEntry: class
+  _owner_class = .int
+  _is_instance_cow = .int
+  _mro = .int[]
+  /* Resolved unqualified cache: MSG_UPPER -> method_id (-1 if hidden/unset) */
+  _flat = .lloref..OoHashTable
+  /* Instance-level COW overrides: MSG_UPPER -> method_id (-1 if unsetMethod) */
+  _instance_overrides = .lloref..OoHashTable
+  _has_uninit = .int
+  _has_makestring = .int
+  _has_unknown = .int
+
+  *: factory
+    arg owner_cls = .int, is_cow = 0
+    _owner_class = owner_cls
+    _is_instance_cow = is_cow
+    _flat = .lloref..OoHashTable(32)
+    _instance_overrides = .lloref..OoHashTable(16)
+    _has_uninit = 0
+    _has_makestring = 0
+    _has_unknown = 0
+    return
+
+  ownerClass: method = .int
+    return _owner_class
+
+  isInstanceCow: method = .int
+    return _is_instance_cow
+
+  mroCount: method = .int
+    return _mro[0]
+
+  mroAt: method = .int
+    arg i = .int
+    if i < 1 | i > _mro[0] then return 0
+    return _mro[i]
+
+  mroList: method = .int[]
+    res = .int[]
+    i = .int
+    do i = 1 to _mro[0]
+      res[i] = _mro[i]
+    end
+    return res
+
+  setMro: method = .void
+    arg list = .int[]
+    i = .int
+    call _flat.clear()
+    _mro = .int[]
+    do i = 1 to list[0]
+      _mro[i] = list[i]
+    end
+    return
+
+  clearFlatCache: method = .void
+    call _flat.clear()
+    return
+
+  flatHas: method = .int
+    arg msg = .string
+    return _flat.has(msg)
+
+  flatGet: method = .int
+    arg msg = .string
+    return _flat.get(msg)
+
+  flatPut: method = .void
+    arg msg = .string, mid = .int
+    call _flat.put(msg, mid)
+    return
+
+  hasOverride: method = .int
+    arg msg = .string
+    return _instance_overrides.has(msg)
+
+  getOverride: method = .int
+    arg msg = .string
+    return _instance_overrides.get(msg)
+
+  putOverride: method = .void
+    arg msg = .string, mid = .int
+    call _instance_overrides.put(msg, mid)
+    call _flat.clear()
+    return
+
+  removeOverride: method = .void
+    arg msg = .string
+    ignored = _instance_overrides.remove(msg)
+    call _flat.clear()
+    return
+
+  overrideNames: method = .string[]
+    return _instance_overrides.keys()
+
+  setFlags: method = .void
+    arg uninit_f = .int, makestr_f = .int, unk_f = .int
+    _has_uninit = uninit_f
+    _has_makestring = makestr_f
+    _has_unknown = unk_f
+    return
+
+  hasUninit: method = .int
+    return _has_uninit
+
+  hasMakestring: method = .int
+    return _has_makestring
+
+  hasUnknown: method = .int
+    return _has_unknown
+
+  cloneCow: method = .OoBehaviourEntry
+    cp = .OoBehaviourEntry(_owner_class, 1)
+    i = .int
+    ks = .string[]
+    k = .string
+    m = .int[]
+    do i = 1 to _mro[0]
+      m[i] = _mro[i]
+    end
+    call cp.setMro(m)
+    ks = _instance_overrides.keys()
+    do i = 1 to ks[0]
+      k = ks[i]
+      call cp.putOverride(k, _instance_overrides.get(k))
+    end
+    call cp.setFlags(_has_uninit, _has_makestring, _has_unknown)
+    return cp
+
+/** Owns all class metadata, local class/instance method dictionaries,
+ * C3/ooRexx MRO linearization, COW behaviours, and 2-way call-site PICs. */
+OoBehaviourSystem: class
+  _methods = .OoMethodTable
+  _behavs = .OoBehaviourEntry[]
+  _behav_epoch = .int
+
+  /* Indexed by class heap slot (or dense class registry id; using class heap slot directly!) */
+  _cls_id = .string[]
+  _cls_pkg = .int[]
+  _cls_super = .int[]
+  _cls_base = .int[]
+  _cls_is_mixin = .int[]
+  _cls_is_abstract = .int[]
+  _cls_is_meta = .int[]
+  _cls_inst_behav = .int[]
+  _cls_class_behav = .int[]
+  _cls_inst_methods = .lloref..OoHashTable[]
+  _cls_class_methods = .lloref..OoHashTable[]
+  _cls_mixins = .lloref..OoHashTable[]
+  _cls_subclasses = .lloref..OoHashTable[]
+  _all_classes = .int[]
+
+  /* Well-known bootstrap class slots */
+  _object_cls = .int
+  _class_cls = .int
+  _string_cls = .int
+  _string_ops_unshadowed = .int
+  _in_bootstrap = .int
+  _cow_behavs = .int[]
+
+  /* 2-way Polymorphic Inline Cache (PIC) indexed by site_id */
+  _pic_epoch = .int[]
+  _pic_msg = .string[]
+  _pic_b1 = .int[]
+  _pic_m1 = .int[]
+  _pic_b2 = .int[]
+  _pic_m2 = .int[]
+  _pic_sites = .int
+  _pic_hits = .int
+  _pic_misses = .int
+
+  *: factory
+    _methods = .OoMethodTable()
+    _behav_epoch = 1
+    _object_cls = 0
+    _class_cls = 0
+    _string_cls = 0
+    _string_ops_unshadowed = 1
+    _in_bootstrap = 0
+    _pic_sites = 0
+    _pic_hits = 0
+    _pic_misses = 0
+    return
+
+  setBootstrapMode: method = .void
+    arg flag = .int
+    was = .int
+    was = _in_bootstrap
+    _in_bootstrap = flag
+    if was <> 0 & flag = 0 then call invalidateCaches()
+    return
+
+  allClassSlots: method = .int[]
+    return _all_classes
+
+  addMethodDesc: method = .int
+    arg mname = .string, def_cls = .int, pkg = .int, vis = 1, guarded = 1, is_abs = 0, is_attr = 0, is_cls_m = 0, kind = 1, code_id = 0, unit_id = 0, src = ''
+    return _methods.addMethod(mname, def_cls, pkg, vis, guarded, is_abs, is_attr, is_cls_m, kind, code_id, unit_id, src)
+
+  methodName: method = .string
+    arg mid = .int
+    return _methods.name(mid)
+
+  methodDefiningClass: method = .int
+    arg mid = .int
+    return _methods.definingClass(mid)
+
+  setMethodDefiningClass: method = .void
+    arg mid = .int, cs = .int
+    call _methods.setDefiningClass(mid, cs)
+    return
+
+  methodPackageId: method = .int
+    arg mid = .int
+    return _methods.packageId(mid)
+
+  methodVisibility: method = .int
+    arg mid = .int
+    return _methods.visibility(mid)
+
+  setMethodVisibility: method = .void
+    arg mid = .int, v = .int
+    call _methods.setVisibility(mid, v)
+    return
+
+  methodIsGuarded: method = .int
+    arg mid = .int
+    return _methods.isGuarded(mid)
+
+  setMethodGuarded: method = .void
+    arg mid = .int, g = .int
+    call _methods.setGuarded(mid, g)
+    return
+
+  methodIsProtected: method = .int
+    arg mid = .int
+    return _methods.isProtected(mid)
+
+  setMethodProtected: method = .void
+    arg mid = .int, p = .int
+    call _methods.setProtected(mid, p)
+    return
+
+  methodIsAbstract: method = .int
+    arg mid = .int
+    return _methods.isAbstract(mid)
+
+  methodIsAttribute: method = .int
+    arg mid = .int
+    return _methods.isAttribute(mid)
+
+  methodKind: method = .int
+    arg mid = .int
+    return _methods.kind(mid)
+
+  methodCodeId: method = .int
+    arg mid = .int
+    return _methods.codeId(mid)
+
+  methodUnitId: method = .int
+    arg mid = .int
+    return _methods.unitId(mid)
+
+  methodSourceText: method = .string
+    arg mid = .int
+    return _methods.sourceText(mid)
+
+  methodDelegateTarget: method = .string
+    arg mid = .int
+    return _methods.delegateTarget(mid)
+
+  setMethodDelegateTarget: method = .void
+    arg mid = .int, tgt = .string
+    call _methods.setDelegateTarget(mid, tgt)
+    return
+
+  methodObjSlot: method = .int
+    arg mid = .int
+    return _methods.methodObjSlot(mid)
+
+  setMethodObjSlot: method = .void
+    arg mid = .int, s = .int
+    call _methods.setMethodObjSlot(mid, s)
+    return
+
+  methodMayReply: method = .int
+    arg mid = .int
+    return _methods.mayReply(mid)
+
+  setMethodMayReply: method = .void
+    arg mid = .int, flag = .int
+    call _methods.setMayReply(mid, flag)
+    return
+
+  setCoreClasses: method = .void
+    arg obj_cls = .int, cls_cls = .int, str_cls = .int
+    _object_cls = obj_cls
+    _class_cls = cls_cls
+    _string_cls = str_cls
+    return
+
+  objectClassSlot: method = .int
+    return _object_cls
+
+  classClassSlot: method = .int
+    return _class_cls
+
+  stringClassSlot: method = .int
+    return _string_cls
+
+  stringOpsUnshadowed: method = .int
+    return _string_ops_unshadowed
+
+  picHits: method = .int
+    return _pic_hits
+
+  picMisses: method = .int
+    return _pic_misses
+
+  allocBehaviour: method = .int
+    arg owner_cls = .int, is_cow = 0
+    bid = .int
+    be = .OoBehaviourEntry
+    be = .OoBehaviourEntry(owner_cls, is_cow)
+    bid = _behavs[0] + 1
+    _behavs[bid] = be
+    return bid
+
+  getBehaviour: method = .OoBehaviourEntry
+    arg bid = .int
+    return _behavs[bid]
+
+  putBehaviour: method = .void
+    arg bid = .int, be = .OoBehaviourEntry
+    _behavs[bid] = be
+    return
+
+  /** Register or update a .Class object occupying heap slot cls_slot. */
+  initClassMeta: method = .void
+    arg cls_slot = .int, id_text = .string, pkg_id = 0, super_cls = 0, is_mixin = 0, base_cls = 0, is_abs = 0, is_meta = 0
+    im = .lloref..OoHashTable
+    cm = .lloref..OoHashTable
+    mx = .lloref..OoHashTable
+    sb = .lloref..OoHashTable
+    old_sup = .int
+    already = .int
+    ignored_rm = .int
+    ib = .int
+    cb = .int
+    mro = .int[]
+
+    already = 0
+    if cls_slot <= _cls_inst_behav[0] then do
+      if _cls_inst_behav[cls_slot] > 0 then already = 1
+    end
+
+    if already then do
+      old_sup = _cls_super[cls_slot]
+      if old_sup > 0 & old_sup <> super_cls then do
+        ignored_rm = _cls_subclasses[old_sup].remove(cls_slot as .string)
+      end
+      ib = _cls_inst_behav[cls_slot]
+      cb = _cls_class_behav[cls_slot]
+    end
+    else do
+      im = .lloref..OoHashTable(32)
+      cm = .lloref..OoHashTable(16)
+      mx = .lloref..OoHashTable(8)
+      sb = .lloref..OoHashTable(8)
+      _cls_inst_methods[cls_slot] = im
+      _cls_class_methods[cls_slot] = cm
+      _cls_mixins[cls_slot] = mx
+      _cls_subclasses[cls_slot] = sb
+      ib = allocBehaviour(cls_slot, 0)
+      cb = allocBehaviour(cls_slot, 0)
+      _cls_inst_behav[cls_slot] = ib
+      _cls_class_behav[cls_slot] = cb
+      _all_classes[_all_classes[0] + 1] = cls_slot
+    end
+
+    _cls_id[cls_slot] = id_text
+    _cls_pkg[cls_slot] = pkg_id
+    _cls_super[cls_slot] = super_cls
+    if is_mixin then do
+      if base_cls > 0 then _cls_base[cls_slot] = base_cls
+      else _cls_base[cls_slot] = super_cls
+    end
+    else if base_cls > 0 then _cls_base[cls_slot] = base_cls
+    else _cls_base[cls_slot] = cls_slot
+    _cls_is_mixin[cls_slot] = is_mixin
+    _cls_is_abstract[cls_slot] = is_abs
+    _cls_is_meta[cls_slot] = is_meta
+    if super_cls > 0 then call registerSubclassLink(super_cls, cls_slot)
+    mro[1] = cls_slot
+    call _behavs[ib].setMro(mro)
+    return
+
+  registerSubclassLink: method = .void
+    arg parent_cls = .int, child_cls = .int
+    if parent_cls < 1 then return
+    call _cls_subclasses[parent_cls].put(child_cls as .string, child_cls)
+    return
+
+  classId: method = .string
+    arg cls_slot = .int
+    return _cls_id[cls_slot]
+
+  classPackage: method = .int
+    arg cls_slot = .int
+    return _cls_pkg[cls_slot]
+
+  classSuper: method = .int
+    arg cls_slot = .int
+    return _cls_super[cls_slot]
+
+  classBase: method = .int
+    arg cls_slot = .int
+    return _cls_base[cls_slot]
+
+  classIsMixin: method = .int
+    arg cls_slot = .int
+    return _cls_is_mixin[cls_slot]
+
+  classIsAbstract: method = .int
+    arg cls_slot = .int
+    return _cls_is_abstract[cls_slot]
+
+  setClassAbstract: method = .void
+    arg cls_slot = .int, flag = .int
+    _cls_is_abstract[cls_slot] = flag
+    return
+
+  classIsMeta: method = .int
+    arg cls_slot = .int
+    return _cls_is_meta[cls_slot]
+
+  classInstanceBehav: method = .int
+    arg cls_slot = .int
+    return _cls_inst_behav[cls_slot]
+
+  classClassBehav: method = .int
+    arg cls_slot = .int
+    return _cls_class_behav[cls_slot]
+
+  classSubclasses: method = .int[]
+    arg cls_slot = .int
+    return _cls_subclasses[cls_slot].values()
+
+  classMixins: method = .int[]
+    arg cls_slot = .int
+    return _cls_mixins[cls_slot].values()
+
+  classDirectSuperclasses: method = .int[]
+    arg cls_slot = .int
+    res = .int[]
+    mx = .int[]
+    i = .int
+    if _cls_super[cls_slot] > 0 then res[1] = _cls_super[cls_slot]
+    mx = classMixins(cls_slot)
+    do i = 1 to mx[0]
+      res[res[0] + 1] = mx[i]
+    end
+    return res
+
+  /** Check whether candidate_cls appears in cls_slot's instance MRO. */
+  isSubclassOf: method = .int
+    arg cls_slot = .int, candidate_cls = .int
+    ib = .int
+    i = .int
+    if cls_slot < 1 | candidate_cls < 1 then return 0
+    if cls_slot = candidate_cls then return 1
+    ib = _cls_inst_behav[cls_slot]
+    do i = 1 to _behavs[ib].mroCount()
+      if _behavs[ib].mroAt(i) = candidate_cls then return 1
+    end
+    return 0
+
+  behavIsA: method = .int
+    arg behav_id = .int, target_cls = .int
+    i = .int
+    if behav_id < 1 | target_cls < 1 then return 0
+    do i = 1 to _behavs[behav_id].mroCount()
+      if _behavs[behav_id].mroAt(i) = target_cls then return 1
+    end
+    return 0
+
+  /** Add an INHERIT mixin to cls_slot and recompute C3/ooRexx MRO.
+   * Returns '' on success, or ooRexx SYNTAX code string on violation. */
+  inheritMixin: method = .string
+    arg cls_slot = .int, mixin_cls = .int, before_cls = 0
+    cur = .int[]
+    i = .int
+    inserted = .int
+    base_cls = .int
+    err = .string
+    if mixin_cls < 1 | _cls_is_mixin[mixin_cls] = 0 then return '98.942'
+    if cls_slot = mixin_cls | isSubclassOf(mixin_cls, cls_slot) then return '98.945'
+    base_cls = _cls_base[mixin_cls]
+    if base_cls > 0 & isSubclassOf(cls_slot, base_cls) = 0 then return '98.943'
+    if _cls_mixins[cls_slot].has(mixin_cls as .string) then return '98.944'
+    if before_cls > 0 then do
+      if _cls_mixins[cls_slot].has(before_cls as .string) = 0 then return '98.946'
+      cur = _cls_mixins[cls_slot].values()
+      call _cls_mixins[cls_slot].clear()
+      inserted = 0
+      do i = 1 to cur[0]
+        if cur[i] = before_cls then do
+          call _cls_mixins[cls_slot].put(mixin_cls as .string, mixin_cls)
+          inserted = 1
+        end
+        call _cls_mixins[cls_slot].put(cur[i] as .string, cur[i])
+      end
+      if inserted = 0 then call _cls_mixins[cls_slot].put(mixin_cls as .string, mixin_cls)
+    end
+    else do
+      call _cls_mixins[cls_slot].put(mixin_cls as .string, mixin_cls)
+    end
+    call registerSubclassLink(mixin_cls, cls_slot)
+    err = rebuildClassMro(cls_slot)
+    return err
+
+  /** Recompute C3/ooRexx MRO for cls_slot (and any existing subclasses). */
+  rebuildClassMro: method = .string
+    arg cls_slot = .int
+    sup = .int
+    mixins = .int[]
+    parents = .int[]
+    i = .int
+    j = .int
+    m = .int
+    sup_in_mixin = .int
+    sup_added = .int
+    mro = .int[]
+    err = .string
+    be = .OoBehaviourEntry
+    cbe = .OoBehaviourEntry
+    cmro = .int[]
+    subs = .int[]
+
+    sup = _cls_super[cls_slot]
+    mixins = classMixins(cls_slot)
+    if sup = 0 & mixins[0] = 0 then do
+      mro[1] = cls_slot
+    end
+    else do
+      /* Build parent precedence list: any mixin whose MRO contains sup (e.g. sup == Object)
+       * precedes sup; mixins whose base is a proper ancestor of sup follow sup! */
+      sup_added = 0
+      if sup = 0 then sup_added = 1
+      do i = 1 to mixins[0]
+        m = mixins[i]
+        sup_in_mixin = 0
+        if sup > 0 then sup_in_mixin = isSubclassOf(m, sup)
+        if sup_in_mixin = 0 & sup_added = 0 then do
+          parents[parents[0] + 1] = sup
+          sup_added = 1
+        end
+        parents[parents[0] + 1] = m
+      end
+      if sup_added = 0 then parents[parents[0] + 1] = sup
+      err = computeC3(cls_slot, parents, mro)
+      if err \== '' then return err
+    end
+
+    be = getBehaviour(_cls_inst_behav[cls_slot])
+    call be.setMro(mro)
+    call putBehaviour(_cls_inst_behav[cls_slot], be)
+
+    /* Class-method MRO: walks parallel class hierarchy + .Class -> .Object */
+    do i = 1 to mro[0]
+      cmro[cmro[0] + 1] = mro[i]
+    end
+    if _class_cls > 0 then do
+      sup_in_mixin = 0
+      do j = 1 to cmro[0]
+        if cmro[j] = _class_cls then sup_in_mixin = 1
+      end
+      if sup_in_mixin = 0 then cmro[cmro[0] + 1] = _class_cls
+    end
+    if _object_cls > 0 then do
+      sup_in_mixin = 0
+      do j = 1 to cmro[0]
+        if cmro[j] = _object_cls then sup_in_mixin = 1
+      end
+      if sup_in_mixin = 0 then cmro[cmro[0] + 1] = _object_cls
+    end
+    cbe = getBehaviour(_cls_class_behav[cls_slot])
+    call cbe.setMro(cmro)
+    call putBehaviour(_cls_class_behav[cls_slot], cbe)
+
+    if _in_bootstrap = 0 then do
+      call refreshBehaviourFlags(_cls_inst_behav[cls_slot], 0)
+      call refreshBehaviourFlags(_cls_class_behav[cls_slot], 1)
+    end
+    _behav_epoch = _behav_epoch + 1
+
+    subs = classSubclasses(cls_slot)
+    do i = 1 to subs[0]
+      if subs[i] <> cls_slot then do
+        err = rebuildClassMro(subs[i])
+        if err \== '' then return err
+      end
+    end
+    return ''
+
+  /** Standard C3 merge over parents[] linearizations + local parent order. */
+  computeC3: method = .string
+    arg cls_slot = .int, parents = .int[], expose out_mro = .int[]
+    nlists = .int
+    /* Flatten each list k (1..nlists) as start/len in flat_pool[] */
+    flat_pool = .int[]
+    l_head = .int[]
+    l_end = .int[]
+    i = .int
+    j = .int
+    p = .int
+    pbe = .OoBehaviourEntry
+    remaining = .int
+    picked = .int
+    cand = .int
+    in_tail = .int
+    k = .int
+    pos_idx = .int
+
+    out_mro = .int[]
+    out_mro[1] = cls_slot
+    nlists = parents[0] + 1
+    do i = 1 to parents[0]
+      p = parents[i]
+      pbe = getBehaviour(_cls_inst_behav[p])
+      l_head[i] = flat_pool[0] + 1
+      do j = 1 to pbe.mroCount()
+        flat_pool[flat_pool[0] + 1] = pbe.mroAt(j)
+      end
+      l_end[i] = flat_pool[0]
+    end
+    l_head[nlists] = flat_pool[0] + 1
+    do i = 1 to parents[0]
+      flat_pool[flat_pool[0] + 1] = parents[i]
+    end
+    l_end[nlists] = flat_pool[0]
+
+    do forever
+      remaining = 0
+      do i = 1 to nlists
+        if l_head[i] <= l_end[i] then remaining = remaining + 1
+      end
+      if remaining = 0 then return ''
+
+      picked = 0
+      do i = 1 to nlists
+        if l_head[i] > l_end[i] then iterate
+        cand = flat_pool[l_head[i]]
+        in_tail = 0
+        do k = 1 to nlists
+          do pos_idx = l_head[k] + 1 to l_end[k]
+            if flat_pool[pos_idx] = cand then do
+              in_tail = 1
+              leave
+            end
+          end
+          if in_tail then leave
+        end
+        if in_tail = 0 then do
+          picked = cand
+          leave
+        end
+      end
+      if picked = 0 then return '99.900'
+      if picked = cls_slot then return '98.945'
+      out_mro[out_mro[0] + 1] = picked
+      do i = 1 to nlists
+        if l_head[i] <= l_end[i] then do
+          if flat_pool[l_head[i]] = picked then l_head[i] = l_head[i] + 1
+        end
+      end
+    end
+    return ''
+
+  /** Define or hide (mid == -1) a method on cls_slot. */
+  defineClassEntry: method = .void
+    arg cls_slot = .int, msg_upper = .string, mid = .int, is_cls_method = 0
+    chk = .int
+    if is_cls_method then do
+      call _cls_class_methods[cls_slot].put(msg_upper, mid)
+    end
+    else do
+      call _cls_inst_methods[cls_slot].put(msg_upper, mid)
+      if cls_slot = _string_cls | cls_slot = _object_cls then do
+        if mid > 0 then do
+          if _methods.kind(mid) <> 1 then call checkStringShadow(msg_upper)
+        end
+      end
+    end
+    if _in_bootstrap = 0 then do
+      chk = (msg_upper == 'UNINIT' | msg_upper == 'MAKESTRING' | msg_upper == 'UNKNOWN')
+      call invalidateClassSubtree(cls_slot, chk)
+    end
+    return
+
+  deleteClassEntry: method = .void
+    arg cls_slot = .int, msg_upper = .string, is_cls_method = 0
+    chk = .int
+    ignored = .int
+    if is_cls_method then do
+      ignored = _cls_class_methods[cls_slot].remove(msg_upper)
+    end
+    else do
+      ignored = _cls_inst_methods[cls_slot].remove(msg_upper)
+    end
+    if _in_bootstrap = 0 then do
+      chk = (msg_upper == 'UNINIT' | msg_upper == 'MAKESTRING' | msg_upper == 'UNKNOWN')
+      call invalidateClassSubtree(cls_slot, chk)
+    end
+    return
+
+  checkStringShadow: method = .void
+    arg msg = .string
+    if msg == '+' | msg == '-' | msg == '*' | msg == '/' | msg == '%' | msg == '//' | msg == '**' then _string_ops_unshadowed = 0
+    else if msg == '=' | msg == '\=' | msg == '¬=' | msg == '<>' | msg == '><' | msg == '<' | msg == '>' | msg == '<=' | msg == '>=' | msg == '\<' | msg == '\>' then _string_ops_unshadowed = 0
+    else if msg == '==' | msg == '\==' | msg == '¬==' | msg == '<<' | msg == '>>' | msg == '<<=' | msg == '>>=' then _string_ops_unshadowed = 0
+    else if msg == '&' | msg == '|' | msg == '&&' | msg == '\' | msg == '¬' | msg == '||' | msg == ' ' | msg == '' then _string_ops_unshadowed = 0
+    return
+
+  invalidateClassSubtree: method = .void
+    arg cls_slot = .int, check_flags = 0
+    seen = .lloref..OoHashTable
+    work = .int[]
+    wtop = .int
+    cur = .int
+    subs = .int[]
+    i = .int
+    ib = .int
+    cb = .int
+    _behav_epoch = _behav_epoch + 1
+    if cls_slot < 1 then return
+    seen = .lloref..OoHashTable(16)
+    wtop = 1
+    work[1] = cls_slot
+    call seen.put(cls_slot as .string, 1)
+    do while wtop > 0
+      cur = work[wtop]
+      wtop = wtop - 1
+      ib = _cls_inst_behav[cur]
+      if ib > 0 then do
+        call _behavs[ib].clearFlatCache()
+        if check_flags then call refreshBehaviourFlags(ib, 0)
+      end
+      cb = _cls_class_behav[cur]
+      if cb > 0 then do
+        call _behavs[cb].clearFlatCache()
+        if check_flags then call refreshBehaviourFlags(cb, 1)
+      end
+      subs = classSubclasses(cur)
+      do i = 1 to subs[0]
+        if subs[i] > 0 & seen.has(subs[i] as .string) = 0 then do
+          call seen.put(subs[i] as .string, 1)
+          wtop = wtop + 1
+          work[wtop] = subs[i]
+        end
+      end
+    end
+    do i = 1 to _cow_behavs[0]
+      ib = _cow_behavs[i]
+      call _behavs[ib].clearFlatCache()
+      if check_flags then call refreshBehaviourFlags(ib, 0)
+    end
+    return
+
+  invalidateCaches: method = .void
+    i = .int
+    _behav_epoch = _behav_epoch + 1
+    do i = 1 to _behavs[0]
+      call _behavs[i].clearFlatCache()
+    end
+    do i = 1 to _all_classes[0]
+      call refreshBehaviourFlags(_cls_inst_behav[_all_classes[i]], 0)
+      call refreshBehaviourFlags(_cls_class_behav[_all_classes[i]], 1)
+    end
+    return
+
+  classOwnMethod: method = .int
+    arg cls_slot = .int, msg_upper = .string, is_cls_method = 0
+    if is_cls_method then do
+      if _cls_class_methods[cls_slot].has(msg_upper) = 0 then return 0
+      return _cls_class_methods[cls_slot].get(msg_upper)
+    end
+    if _cls_inst_methods[cls_slot].has(msg_upper) = 0 then return 0
+    return _cls_inst_methods[cls_slot].get(msg_upper)
+
+  classOwnMethodNames: method = .string[]
+    arg cls_slot = .int, is_cls_method = 0
+    if is_cls_method then do
+      return _cls_class_methods[cls_slot].keys()
+    end
+    return _cls_inst_methods[cls_slot].keys()
+
+  /** Resolve a method in behav_id.
+   * is_class_dispatch: 1 when receiver IS a .Class object receiving class messages!
+   * start_cls: 0 for normal unqualified dispatch, >0 for :super scoped dispatch starting AT start_cls. */
+  resolveMethod: method = .int
+    arg behav_id = .int, msg_upper = .string, is_class_dispatch = 0, start_cls = 0
+    mid = .int
+    i = .int
+    started = .int
+    c = .int
+    if start_cls = 0 then do
+      if _behavs[behav_id].flatHas(msg_upper) then do
+        mid = _behavs[behav_id].flatGet(msg_upper)
+        if mid < 0 then return 0
+        return mid
+      end
+      if _behavs[behav_id].hasOverride(msg_upper) then do
+        mid = _behavs[behav_id].getOverride(msg_upper)
+        call _behavs[behav_id].flatPut(msg_upper, mid)
+        if mid < 0 then return 0
+        return mid
+      end
+    end
+
+    started = (start_cls = 0)
+    do i = 1 to _behavs[behav_id].mroCount()
+      c = _behavs[behav_id].mroAt(i)
+      if started = 0 then do
+        if c = start_cls then started = 1
+        else iterate
+      end
+      if is_class_dispatch then do
+        /* On a .Class object, class methods of MRO classes come first, then instance methods of .Class/.Object */
+        if c = _class_cls | c = _object_cls then do
+          if _cls_class_methods[c].has(msg_upper) then do
+            mid = _cls_class_methods[c].get(msg_upper)
+            if mid < 0 then return 0
+            if start_cls = 0 then call _behavs[behav_id].flatPut(msg_upper, mid)
+            return mid
+          end
+          if _cls_inst_methods[c].has(msg_upper) then do
+            mid = _cls_inst_methods[c].get(msg_upper)
+            if mid < 0 then return 0
+            if start_cls = 0 then call _behavs[behav_id].flatPut(msg_upper, mid)
+            return mid
+          end
+        end
+        else do
+          if _cls_class_methods[c].has(msg_upper) then do
+            mid = _cls_class_methods[c].get(msg_upper)
+            if mid < 0 then return 0
+            if start_cls = 0 then call _behavs[behav_id].flatPut(msg_upper, mid)
+            return mid
+          end
+        end
+      end
+      else do
+        if _cls_inst_methods[c].has(msg_upper) then do
+          mid = _cls_inst_methods[c].get(msg_upper)
+          if mid < 0 then return 0
+          if start_cls = 0 then call _behavs[behav_id].flatPut(msg_upper, mid)
+          return mid
+        end
+      end
+    end
+    if start_cls = 0 then call _behavs[behav_id].flatPut(msg_upper, -1)
+    return 0
+
+  refreshBehaviourFlags: method = .void
+    arg behav_id = .int, is_cls_disp = 0
+    u = .int
+    m = .int
+    k = .int
+    u = resolveMethod(behav_id, 'UNINIT', is_cls_disp, 0) > 0
+    m = resolveMethod(behav_id, 'MAKESTRING', is_cls_disp, 0) > 0
+    k = resolveMethod(behav_id, 'UNKNOWN', is_cls_disp, 0) > 0
+    call _behavs[behav_id].setFlags(u, m, k)
+    return
+
+  /** Compute SUPER class slot inside a method defined on def_cls running on receiver behav_id. */
+  superForScope: method = .int
+    arg behav_id = .int, def_cls = .int
+    i = .int
+    do i = 1 to _behavs[behav_id].mroCount() - 1
+      if _behavs[behav_id].mroAt(i) = def_cls then return _behavs[behav_id].mroAt(i + 1)
+    end
+    if def_cls > 0 then return _cls_super[def_cls]
+    return 0
+
+  /** Copy-On-Write (COW) attach or hide an instance-specific method on an object's behaviour. */
+  cowSetInstanceMethod: method = .int
+    arg current_behav = .int, msg_upper = .string, mid = .int
+    cp = .OoBehaviourEntry
+    nbid = .int
+    if _behavs[current_behav].isInstanceCow() then do
+      call _behavs[current_behav].putOverride(msg_upper, mid)
+      call refreshBehaviourFlags(current_behav, 0)
+      _behav_epoch = _behav_epoch + 1
+      return current_behav
+    end
+    cp = _behavs[current_behav].cloneCow()
+    call cp.putOverride(msg_upper, mid)
+    nbid = _behavs[0] + 1
+    _behavs[nbid] = cp
+    _cow_behavs[_cow_behavs[0] + 1] = nbid
+    call refreshBehaviourFlags(nbid, 0)
+    _behav_epoch = _behav_epoch + 1
+    return nbid
+
+  cowUnsetInstanceMethod: method = .int
+    arg current_behav = .int, msg_upper = .string
+    if _behavs[current_behav].isInstanceCow() = 0 then return current_behav
+    call _behavs[current_behav].removeOverride(msg_upper)
+    call refreshBehaviourFlags(current_behav, 0)
+    _behav_epoch = _behav_epoch + 1
+    return current_behav
+
+  /* ---- 2-Way behav_id Call-Site Polymorphic Inline Cache (PIC) ---- */
+  allocPicSite: method = .int
+    _pic_sites = _pic_sites + 1
+    _pic_epoch[_pic_sites] = 0
+    _pic_msg[_pic_sites] = ''
+    _pic_b1[_pic_sites] = 0
+    _pic_m1[_pic_sites] = 0
+    _pic_b2[_pic_sites] = 0
+    _pic_m2[_pic_sites] = 0
+    return _pic_sites
+
+  resolveWithPic: method = .int
+    arg site_id = .int, behav_id = .int, msg_upper = .string, is_class_dispatch = 0
+    mid = .int
+    idx = .int
+    k = .int
+    if site_id < 1 then return resolveMethod(behav_id, msg_upper, is_class_dispatch, 0)
+    if _pic_sites < 1024 then do
+      _pic_epoch[1024] = 0
+      _pic_msg[1024] = ''
+      _pic_b1[1024] = 0
+      _pic_m1[1024] = 0
+      _pic_b2[1024] = 0
+      _pic_m2[1024] = 0
+      do k = 1 to 1023
+        _pic_epoch[k] = 0
+        _pic_msg[k] = ''
+        _pic_b1[k] = 0
+        _pic_m1[k] = 0
+        _pic_b2[k] = 0
+        _pic_m2[k] = 0
+      end
+      _pic_sites = 1024
+    end
+    idx = ((site_id <xor> (site_id <idiv> 1024)) <and> 1023) + 1
+    if _pic_epoch[idx] = _behav_epoch & _pic_msg[idx] == msg_upper then do
+      if _pic_b1[idx] = behav_id then do
+        _pic_hits = _pic_hits + 1
+        return _pic_m1[idx]
+      end
+      if _pic_b2[idx] = behav_id then do
+        _pic_hits = _pic_hits + 1
+        return _pic_m2[idx]
+      end
+    end
+    else do
+      _pic_epoch[idx] = _behav_epoch
+      _pic_msg[idx] = msg_upper
+      _pic_b1[idx] = 0
+      _pic_m1[idx] = 0
+      _pic_b2[idx] = 0
+      _pic_m2[idx] = 0
+    end
+    _pic_misses = _pic_misses + 1
+    mid = resolveMethod(behav_id, msg_upper, is_class_dispatch, 0)
+    _pic_b2[idx] = _pic_b1[idx]
+    _pic_m2[idx] = _pic_m1[idx]
+    _pic_b1[idx] = behav_id
+    _pic_m1[idx] = mid
+    return mid

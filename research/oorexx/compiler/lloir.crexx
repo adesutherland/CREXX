@@ -1,0 +1,172 @@
+/* cREXX License (MIT). Level O (ooRexx) owned semantic IR family ('crexx.o')
+ * shared identically by llodynamic (over llirexecute) and lloemit (RXAS AOT).
+ * Zero rxfnsl-rxas imports. */
+options levelb
+namespace lloir expose registerfamilies contract opcount opname opnin opnout
+import rxfnsb
+import llir
+import llscalar
+
+decl_op: procedure = .void expose _op_names _op_nin _op_nout _rec_ops
+  arg expose fam = .llir..family, nm = .string, expose types = .object[], ins = .string, out_t = .int, attrs = .string, eff = .string, fail = .string
+  idx = .int
+  call llscalar..declare(fam, nm, types, ins, out_t, attrs, eff, fail)
+  if _rec_ops then do
+    idx = _op_names[0] + 1
+    _op_names[idx] = 'crexx.o.' || nm
+    _op_nin[idx] = words(ins)
+    if out_t > 0 then _op_nout[idx] = 1
+    else _op_nout[idx] = 0
+  end
+  return
+
+/** Register Level O types and semantic operations onto an llir..schema. */
+registerfamilies: procedure = .void
+  arg registry = reference .llir..schema
+  schema = .llir..schema
+  o = .llir..family
+  t_int = .llir..typeid
+  t_txt = .llir..typeid
+  t_ref = .llir..typeid
+  t_args = .llir..typeid
+  types = .object[]
+
+  schema = dereference registry
+  o = schema.family('crexx.o', 1)
+  t_int = o.type('int64', .llir..intcodec() as .object)
+  t_txt = o.type('text', .llscalar..textcodec() as .object)
+  t_ref = o.type('ref', .llir..bytescodec() as .object)
+  t_args = o.type('args', .llir..bytescodec() as .object)
+
+  types[1] = t_int as .object
+  types[2] = t_txt as .object
+  types[3] = t_ref as .object
+  types[4] = t_args as .object
+  types[5] = schema.boolean() as .object
+
+  /* 1. Constants & Argument Vector Construction */
+  call decl_op(o, 'const.str',   types, '',                3, 'value:2',  'none', 'resource')
+  call decl_op(o, 'const.nil',   types, '',                3, '',         'none', 'none')
+  call decl_op(o, 'const.absent',types, '',                3, '',         'none', 'none')
+  call decl_op(o, 'args.empty',  types, '',                4, '',         'none', 'resource')
+  call decl_op(o, 'args.append', types, 'args:4 item:3',   4, '',         'none', 'resource')
+
+  /* 2. Clause Line, Unwind, Entry Label, SIGNAL & Truth Predicates */
+  call decl_op(o, 'line',              types, '',          0, 'line:1',           'context.observation', 'resource')
+  call decl_op(o, 'unwinding',         types, '',          5, '',                 'context',             'none')
+  call decl_op(o, 'has.pending.call',  types, '',          5, '',                 'context',             'none')
+  call decl_op(o, 'fire.pending.call', types, '',          0, 'unit:1 fn:1',      'context.output',      'condition.resource')
+  call decl_op(o, 'entry.test',        types, '',          5, 'labelid:1',        'context',             'none')
+  call decl_op(o, 'signal.matches',    types, '',          5, 'label:2',          'context',             'none')
+  call decl_op(o, 'signal.unhandled',  types, '',          0, '',                 'context',             'condition')
+  call decl_op(o, 'truth',             types, 'value:3',   5, 'code:2',           'context',             'condition')
+  call decl_op(o, 'select.missing',    types, '',          0, '',                 'context',             'condition')
+
+  /* 3. Variables, Stems, Environment Symbols, Operators & Message Sends */
+  call decl_op(o, 'env.lookup',    types, '',                          3, 'sym:2 ns:2',          'context',        'condition.resource')
+  call decl_op(o, 'var.read',      types, '',                          3, 'name:2',              'context',        'condition.resource')
+  call decl_op(o, 'var.write',     types, 'value:3',                   0, 'name:2',              'context',        'condition.resource')
+  call decl_op(o, 'var.drop',      types, '',                          0, 'name:2 indirect:5',   'context',        'condition.resource')
+  call decl_op(o, 'var.ref',       types, '',                          3, 'name:2',              'context',        'condition.resource')
+  call decl_op(o, 'op.binary',     types, 'left:3 right:3',            3, 'site:1 op:2',         'context.output', 'condition.resource')
+  call decl_op(o, 'op.unary',      types, 'value:3',                   3, 'site:1 op:2',         'context.output', 'condition.resource')
+  call decl_op(o, 'send',          types, 'recv:3 args:4',                      3, 'site:1 msg:2 super:5',            'context.output', 'condition.resource')
+  call decl_op(o, 'send.supersym', types, 'recv:3 superobj:3 args:4',           3, 'site:1 msg:2',                    'context.output', 'condition.resource')
+  call decl_op(o, 'send.dyn',      types, 'recv:3 msgval:3 superobj:3 args:4',  3, 'site:1 supmode:1 isassign:5',     'context.output', 'condition.resource')
+  call decl_op(o, 'require.value', types, 'value:3',                   3, 'what:2',              'context',        'condition')
+  call decl_op(o, 'set.result',    types, 'value:3',                   0, '',                    'context',        'none')
+
+  /* 4. Internal Subroutine, Routine & BIF Calls */
+  call decl_op(o, 'call.internal', types, 'args:4', 3, 'unit:1 fn:1 labelid:1 name:2 isfunc:5', 'context.output', 'condition.resource')
+  call decl_op(o, 'call.target',   types, 'args:4', 3, 'name:2 ns:2 isfunc:5 bifonly:5',        'context.output', 'condition.resource')
+
+  /* 5. Method OVP / Procedure / USE ARG Scoping */
+  call decl_op(o, 'expose.ovp',    types, '',        0, 'names:2',                                 'context', 'condition.resource')
+  call decl_op(o, 'use.local',     types, '',        0, 'names:2',                                 'context', 'condition.resource')
+  call decl_op(o, 'proc.enter',    types, '',        0, '',                                        'context', 'condition.resource')
+  call decl_op(o, 'proc.expose',   types, '',        0, 'name:2 indirect:5',                       'context', 'condition.resource')
+  call decl_op(o, 'use.arg.check', types, '',        0, 'min:1 max:1 strict:5',                    'context', 'condition')
+  call decl_op(o, 'use.arg.present',types,'',        5, 'index:1',                                 'context', 'none')
+  call decl_op(o, 'use.arg.fetch', types, '',        3, 'index:1 strict:5 req:5 byref:5 varname:2','context', 'condition.resource')
+  call decl_op(o, 'use.arg.bind',  types, 'value:3', 0, 'varname:2 byref:5',                       'context', 'condition.resource')
+
+  /* 6. Classic & OO Statements */
+  call decl_op(o, 'say',           types, 'value:3',                          0, '',                                                       'context.output',            'condition.resource')
+  call decl_op(o, 'push.queue',    types, 'value:3',                          0, 'lifo:5',                                                 'context.output',            'condition.resource')
+  call decl_op(o, 'parse.source',  types, 'expr:3',                           3, 'kind:2 index:1',                                         'context.input',             'condition.resource')
+  call decl_op(o, 'parse.exec',    types, 'source:3',                         0, 'casemode:1 template:2',                                  'context.output',            'condition.resource')
+  call decl_op(o, 'numeric.set',   types, 'value:3',                          0, 'what:2',                                                 'context',                   'condition')
+  call decl_op(o, 'trace.set',     types, 'value:3',                          0, '',                                                       'context.observation',       'condition')
+  call decl_op(o, 'address.set',   types, 'envval:3',                         0, 'swap:5',                                                 'context',                   'condition')
+  call decl_op(o, 'command.exec',  types, 'cmd:3 envval:3',                   0, '',                                                       'context.input.output',      'condition.resource')
+  call decl_op(o, 'trap.set',      types, '',                                 0, 'cond:2 mode:1 handler:2',                                'context',                   'condition.resource')
+  call decl_op(o, 'signal.jump',   types, 'target:3',                         0, '',                                                       'context',                   'condition')
+  call decl_op(o, 'return.stmt',   types, 'value:3',                          0, 'hasval:5',                                               'context',                   'none')
+  call decl_op(o, 'reply.stmt',    types, 'value:3',                          0, 'hasval:5',                                               'context',                   'condition.resource')
+  call decl_op(o, 'exit.stmt',     types, 'value:3',                          0, 'hasval:5',                                               'context',                   'condition')
+  call decl_op(o, 'raise.stmt',    types, 'code:3 desc:3 add:3 ret:3',        0, 'cond:2 hasadd:5 isarray:5 hasret:5 exitmode:5',          'context',                   'condition.resource')
+  call decl_op(o, 'forward.stmt',  types, 'to:3 msg:3 super:3 args:4',        3, 'hasto:5 hasmsg:5 hassuper:5 hasargs:5 isarray:5 cont:5', 'context.output',            'condition.resource')
+  call decl_op(o, 'guard.stmt',    types, '',                                 0, 'mode:1 phase:1',                                         'context',                   'condition.resource')
+  call decl_op(o, 'interpret.stmt',types, 'code:3',                           0, '',                                                       'context.input.output',      'condition.resource')
+
+  /* 7. Counted & Collection DO/LOOP Helpers */
+  call decl_op(o, 'loop.num',      types, 'value:3',       3, 'role:2',                    'context', 'condition')
+  call decl_op(o, 'loop.for',      types, 'value:3',       1, '',                          'context', 'condition')
+  call decl_op(o, 'loop.stepneg',  types, 'step:3',        5, '',                          'context', 'condition')
+  call decl_op(o, 'loop.cmp',      types, 'cur:3 lim:3',   5, 'neg:5',                     'context', 'condition')
+  call decl_op(o, 'over.make',     types, 'coll:3',        3, 'issupplier:5',              'context.output', 'condition.resource')
+  call decl_op(o, 'over.avail',    types, 'iter:3 idx:1',  5, 'issupplier:5',              'context.output', 'condition.resource')
+  call decl_op(o, 'over.item',     types, 'iter:3 idx:1',  3, 'issupplier:5 wantindex:5',  'context.output', 'condition.resource')
+  call decl_op(o, 'over.next',     types, 'iter:3',        0, '',                          'context.output', 'condition.resource')
+  call decl_op(o, 'int.add',       types, 'a:1 b:1',       1, '',                          'none',    'none')
+  call decl_op(o, 'int.lt',        types, 'a:1 b:1',       5, '',                          'none',    'none')
+
+  /* 8. Package Directive Materialization Operations */
+  call decl_op(o, 'pkg.options',   types, '', 0, 'digits:1 fuzz:1 form:1 trace:2',                                                                    'context',        'condition')
+  call decl_op(o, 'pkg.requires',  types, '', 0, 'target:2 ns:2',                                                                                     'context.output', 'condition.resource')
+  call decl_op(o, 'pkg.resource',  types, '', 0, 'name:2 data:2',                                                                                     'context',        'resource')
+  call decl_op(o, 'pkg.class.decl',types, '', 0, 'name:2 ispublic:5 ismixin:5 isabstract:5',                                                          'context',        'condition.resource')
+  call decl_op(o, 'pkg.class.wire',types, '', 0, 'name:2 supername:2 superns:2 inherits:2',                                                           'context',        'condition.resource')
+  call decl_op(o, 'pkg.method',    types, '', 0, 'clsname:2 mname:2 iscls:5 vis:1 guarded:5 prot:5 abstract:5 attrkind:1 attrvar:2 unit:1 fn:1 isaot:5 src:2 mayreply:5', 'context', 'condition.resource')
+  call decl_op(o, 'pkg.routine',   types, '', 0, 'rname:2 ispublic:5 extspec:2 unit:1 fn:1 isaot:5 src:2',                                            'context',        'condition.resource')
+  call decl_op(o, 'pkg.annotate',  types, '', 0, 'kind:1 ownercls:2 target:2 iscls:5 pairs:2',                                                        'context',        'condition.resource')
+  call decl_op(o, 'pkg.activate',  types, '', 0, 'clsname:2',                                                                                         'context.output', 'condition.resource')
+  return
+
+/** Return frozen canonical Level O IR contract. */
+contract: procedure = .llir..contract expose _cached _ready _rec_ops
+  registry = .llir..schema
+  if _ready = 1 then return _cached
+  registry = .llir..schema()
+  _rec_ops = 1
+  call registerfamilies(reference registry)
+  _rec_ops = 0
+  _cached = registry.finish()
+  _ready = 1
+  return _cached
+
+opcount: procedure = .int expose _op_names
+  ignored = .llir..contract
+  ignored = contract()
+  return _op_names[0]
+
+opname: procedure = .string expose _op_names
+  arg i = .int
+  return _op_names[i]
+
+opnin: procedure = .int expose _op_nin
+  arg i = .int
+  return _op_nin[i]
+
+opnout: procedure = .int expose _op_nout
+  arg i = .int
+  return _op_nout[i]
+
+init_lloir: initialiser expose _cached _ready _op_names _op_nin _op_nout _rec_ops
+  _cached = .llir..contract
+  _ready = 0
+  _op_names = .string[]
+  _op_nin = .int[]
+  _op_nout = .int[]
+  _rec_ops = 0
+  return

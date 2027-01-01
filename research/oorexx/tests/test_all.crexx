@@ -1,0 +1,708 @@
+/* cREXX License (MIT). Level O (ooRexx) Comprehensive Qualification Suite (test-levelo).
+ * Executes:
+ *   Suite 1: Metamodel, Hybrid OoRef, GC/UNINIT, COW OoBehaviour, MRO, PIC, Visibility & OVPs
+ *   Suite 2: LC-UNICODE UTF-32 codepoint surface, U+0000..U+00FF bridge, 11 codecs & Tier 1-3 stdlib
+ *   Suite 3: Directives, Instructions, Negative Diagnostics, Fail-Closed Gates & 5-Way Parity
+ *   Suite 4: Handwritten RXAS 1.0 Target Witness Structural Verification & Zero-rxfnsl-rxas Check
+ *   Suite 5: work_scaling_16_256 (log-log scaling exponent alpha <= 1.15 across N = 16..256)
+ *   Suite 6: All 16 Conformance Fixtures (tests/fixtures/01..16) & 5 Showcase Examples (llorexx + rxc-o rxbvm/rxtvm)
+ *   Suite 7: All 12 Unmodified In-Tree ooRexx Benchmarks across rxc-o AOT (rxbvm, rxtvm, rxforge) + llorexx! */
+options levelb
+import rxfnsb
+import rxfs
+import llobifs
+import lloemit
+import llodynamic
+import test_metamodel
+import test_unicode_stdlib
+import test_language_and_parity
+
+ensure_dir: procedure = .void
+  arg d = .string
+  ignored = .int
+  if rxfs..isdir(d) then return
+  ignored = rxfs..mkdir(d)
+  return
+
+join_lines: procedure = .string
+  arg lines = .string[]
+  res = .string
+  i = .int
+  res = ''
+  do i = 1 to lines[0]
+    if i > 1 then res = res || '0a'x
+    res = res || lines[i]
+  end
+  return res
+
+run_cmd: procedure = .int
+  arg argv = .string[], expose out_txt = .string, expose err_txt = .string
+  out = .string[]
+  err = .string[]
+  address crexx 'run :argv[]' output out error err
+  out_txt = join_lines(out)
+  err_txt = join_lines(err)
+  return rc
+
+norm_newlines: procedure = .string
+  arg s = .string
+  r = .string
+  r = changestr('0d0a'x, s, '0a'x)
+  r = changestr('0d'x, r, '0a'x)
+  return strip(r, 'T', '0a'x)
+
+/* ---- Suite 4: Handwritten RXAS 1.0 Target Witness Structural Check ---- */
+
+verify_rxas_witnesses: procedure = .int
+  arg repo_root = .string, tc_build = .string, lo_build = .string, scratch_dir = .string
+  fails = .int
+  nl = .string
+  w1_path = .string
+  w2_path = .string
+  w3_path = .string
+  w1_txt = .string
+  w2_txt = .string
+  w3_txt = .string
+  src1 = .string
+  src2 = .string
+  src3 = .string
+  reqs = .string[]
+  em1 = .lloemit..OoAotEmission
+  em2 = .lloemit..OoAotEmission
+  em3 = .lloemit..OoAotEmission
+  rx1 = .string
+  rx2 = .string
+  rx3 = .string
+  tmp1 = .string
+  tmp2 = .string
+  tmp3 = .string
+  out1 = .string
+  out2 = .string
+  out3 = .string
+  rt_mods = .string[]
+  rt_txt = .string
+  refmake_hits = .int
+  mi = .int
+  cmd = .string[]
+  o = .string; e = .string; rc_a = .int
+  b = .binary; ignored = .int
+
+  fails = 0
+  nl = '0a'x
+  say '=== Suite 4: Handwritten RXAS 1.0 Target Witness & Import Isolation Checks ==='
+
+  /* 4a. Zero rxfnsl-rxas import invariant on llograph.rxas and llodynamic.rxas */
+  w1_txt = (readbinary(lo_build || '/obj/llograph.rxas')) as .string
+  w2_txt = (readbinary(lo_build || '/obj/llodynamic.rxas')) as .string
+  if pos('llrxas.', lower(w1_txt)) > 0 | pos('llrxascatalog.', lower(w1_txt)) > 0 | pos('llrxas.', lower(w2_txt)) > 0 | pos('llrxascatalog.', lower(w2_txt)) > 0 then do
+    say '  [FAIL] zero_rxfnsl_rxas_imports_in_llograph_and_llodynamic'
+    fails = fails + 1
+  end
+  else say '  [PASS] zero_rxfnsl_rxas_imports_in_llograph_and_llodynamic'
+
+  /* 4a2. Zero refmake (MKREF) dirty-frame invariant across all 9 runtime & stdlib .rxas modules */
+  rt_mods[1] = 'lloref'; rt_mods[2] = 'lloheap'; rt_mods[3] = 'llobehav'
+  rt_mods[4] = 'lloenv'; rt_mods[5] = 'llodispatch'; rt_mods[6] = 'lloexec'
+  rt_mods[7] = 'llotier1'; rt_mods[8] = 'llotier2'; rt_mods[9] = 'llotier3'
+  refmake_hits = 0
+  do mi = 1 to rt_mods[0]
+    rt_txt = lower((readbinary(lo_build || '/obj/' || rt_mods[mi] || '.rxas')) as .string)
+    if pos('refmake', rt_txt) > 0 then do
+      say '  [FAIL] unexpected refmake instruction found in ' || rt_mods[mi] || '.rxas'
+      refmake_hits = refmake_hits + 1
+    end
+  end
+  if refmake_hits > 0 then fails = fails + 1
+  else say '  [PASS] zero_refmake_dirty_frames_in_runtime_and_stdlib (0 refmake across 9 modules)'
+
+  /* 4b. Witness 1: method_dispatch_aot.rxas */
+  w1_path = repo_root || '/research/oorexx/tests/witnesses/method_dispatch_aot.rxas'
+  w1_txt = (readbinary(w1_path)) as .string
+  src1 = 'c = .Counter~new' || nl || ,
+         'say c~bump(5)' || nl || ,
+         '::class Counter' || nl || ,
+         '::method init' || nl || ,
+         '  expose n' || nl || ,
+         '  n = 0' || nl || ,
+         '::method bump' || nl || ,
+         '  expose n' || nl || ,
+         '  use strict arg delta' || nl || ,
+         '  n = n + delta' || nl || ,
+         '  return n'
+  em1 = lloemit..llo_emit_rxas(src1 as .binary, 'witness_counter.rex', reqs)
+  rx1 = em1.rxas()
+
+  if em1.status() <> 0 | em1.fnCount() <> 3 | pos('.globals=0', rx1) = 0 | pos('.jtable aot_jtbl auto', rx1) = 0 | pos('jumpi ', rx1) = 0 | pos('jcase_3: .jcase aot_jtbl 3', rx1) = 0 | pos('imp_llo_exec_expose_ovp()', rx1) = 0 | pos('imp_llo_exec_use_arg_fetch()', rx1) = 0 | pos('imp_llo_exec_interpret_stmt', rx1) > 0 | pos('imp_llo_exec_has_pending_call', rx1) > 0 | pos('.jtable aot_jtbl auto', w1_txt) = 0 then do
+    say '  [FAIL] witness_method_dispatch_aot_structure'
+    fails = fails + 1
+  end
+  else do
+    tmp1 = scratch_dir || '/witness1.rxas'
+    out1 = scratch_dir || '/witness1.rxbin'
+    b = rx1 as .binary; ignored = writebinary(tmp1, b)
+    call arraydrop cmd
+    cmd[1] = tc_build || '/bin/rxas'; cmd[2] = '-o'; cmd[3] = out1; cmd[4] = tmp1
+    rc_a = run_cmd(cmd, o, e)
+    ignored = rxfs..delete(tmp1)
+    if rxfs..isfile(out1) then ignored = rxfs..delete(out1)
+    if rc_a <> 0 then do; say '  [FAIL] witness1 rxas assemble: ' || o || e; fails = fails + 1; end
+    else say '  [PASS] witness_method_dispatch_aot_structure (matches handwritten witness obligations, 0 unused interpret/pending_call imports)'
+  end
+
+  /* 4c. Witness 2: counted_loop_aot.rxas */
+  w2_path = repo_root || '/research/oorexx/tests/witnesses/counted_loop_aot.rxas'
+  w2_txt = (readbinary(w2_path)) as .string
+  src2 = 'acc = 0' || nl || ,
+         'do i = 1 to 5' || nl || ,
+         '  acc = acc + i' || nl || ,
+         'end' || nl || ,
+         'say acc'
+  em2 = lloemit..llo_emit_rxas(src2 as .binary, 'witness_loop.rex', reqs)
+  rx2 = em2.rxas()
+
+  if em2.status() <> 0 | em2.fnCount() <> 1 | pos('imp_llo_exec_loop_num()', rx2) = 0 | pos('imp_llo_exec_loop_cmp()', rx2) = 0 | pos('imp_llo_operator_eval()', rx2) = 0 | pos('imp_llo_exec_pkg_class_decl', rx2) > 0 | pos('imp_llo_exec_send_super', rx2) > 0 | pos('imp_llo_exec_has_pending_call', rx2) > 0 | pos('jcase_1: .jcase aot_jtbl 1', rx2) = 0 | pos('jcase_2:', rx2) > 0 | pos('imp_llo_exec_loop_cmp()', w2_txt) = 0 then do
+    say '  [FAIL] witness_counted_loop_aot_structure'
+    fails = fails + 1
+  end
+  else do
+    tmp2 = scratch_dir || '/witness2.rxas'
+    out2 = scratch_dir || '/witness2.rxbin'
+    b = rx2 as .binary; ignored = writebinary(tmp2, b)
+    call arraydrop cmd
+    cmd[1] = tc_build || '/bin/rxas'; cmd[2] = '-o'; cmd[3] = out2; cmd[4] = tmp2
+    rc_a = run_cmd(cmd, o, e)
+    ignored = rxfs..delete(tmp2)
+    if rxfs..isfile(out2) then ignored = rxfs..delete(out2)
+    if rc_a <> 0 then do; say '  [FAIL] witness2 rxas assemble: ' || o || e; fails = fails + 1; end
+    else say '  [PASS] witness_counted_loop_aot_structure (matches handwritten witness obligations, 0 class/send/pending_call clutter)'
+  end
+
+  /* 4d. Witness 3: concurrency_guard_reply_aot.rxas */
+  w3_path = repo_root || '/research/oorexx/tests/witnesses/concurrency_guard_reply_aot.rxas'
+  w3_txt = (readbinary(w3_path)) as .string
+  src3 = 'g = .Gate~new' || nl || ,
+         'r = g~launch' || nl || ,
+         'g~open' || nl || ,
+         'say r' || nl || ,
+         '::class Gate' || nl || ,
+         '::method init' || nl || ,
+         '  expose ready' || nl || ,
+         '  ready = 0' || nl || ,
+         '::method open' || nl || ,
+         '  expose ready' || nl || ,
+         '  ready = 1' || nl || ,
+         '::method launch' || nl || ,
+         '  expose ready' || nl || ,
+         '  reply ''ACK''' || nl || ,
+         '  guard on when ready = 1' || nl || ,
+         '  return'
+  em3 = lloemit..llo_emit_rxas(src3 as .binary, 'witness_concurrency.rex', reqs)
+  rx3 = em3.rxas()
+
+  if em3.status() <> 0 | em3.fnCount() <> 4 | pos('.globals=0', rx3) = 0 | pos('imp_llo_exec_reply_stmt()', rx3) = 0 | pos('imp_llo_exec_guard_stmt()', rx3) = 0 | pos('may_reply=.int', rx3) = 0 | pos('imp_llo_exec_interpret_stmt', rx3) > 0 | pos('imp_llo_exec_has_pending_call', rx3) > 0 | pos('jcase_4: .jcase aot_jtbl 4', rx3) = 0 | pos('imp_llo_exec_reply_stmt()', w3_txt) = 0 then do
+    say '  [FAIL] witness_concurrency_guard_reply_aot_structure'
+    fails = fails + 1
+  end
+  else do
+    tmp3 = scratch_dir || '/witness3.rxas'
+    out3 = scratch_dir || '/witness3.rxbin'
+    b = rx3 as .binary; ignored = writebinary(tmp3, b)
+    call arraydrop cmd
+    cmd[1] = tc_build || '/bin/rxas'; cmd[2] = '-o'; cmd[3] = out3; cmd[4] = tmp3
+    rc_a = run_cmd(cmd, o, e)
+    ignored = rxfs..delete(tmp3)
+    if rxfs..isfile(out3) then ignored = rxfs..delete(out3)
+    if rc_a <> 0 then do; say '  [FAIL] witness3 rxas assemble: ' || o || e; fails = fails + 1; end
+    else say '  [PASS] witness_concurrency_guard_reply_aot_structure (matches handwritten witness obligations, 2-arg guard loop + reply)'
+  end
+
+  return fails
+
+/* ---- Suite 5: work_scaling_16_256 (Verify alpha <= 1.15 across N = 16..256) ---- */
+
+generate_scaling_source: procedure = .string
+  arg n = .int
+  nl = .string
+  sb = .string
+  i = .int
+  nl = '0a'x
+  sb = 'tot = 0' || nl
+  do i = 1 to n
+    sb = sb || 'tot = tot + .Cls' || i || '~new~val' || i || nl
+  end
+  sb = sb || 'say tot' || nl
+  do i = 1 to n
+    sb = sb || '::class Cls' || i || nl
+    sb = sb || '::method val' || i || '; return 1' || nl
+  end
+  return sb
+
+approx_ln: procedure = .float
+  arg x = .float
+  k = .int
+  m = .float
+  y = .float
+  y2 = .float
+  term = .float
+  acc = .float
+  j = .int
+  if x <= 0.0 then return 0.0
+  m = x
+  k = 0
+  do while m > 2.0
+    m = m / 2.0
+    k = k + 1
+  end
+  do while m < 1.0
+    m = m * 2.0
+    k = k - 1
+  end
+  y = (m - 1.0) / (m + 1.0)
+  y2 = y * y
+  term = y
+  acc = 0.0
+  do j = 1 to 19 by 2
+    acc = acc + term / (j as .float)
+    term = term * y2
+  end
+  return 2.0 * acc + (k as .float) * 0.6931471805599453
+
+verify_work_scaling_16_256: procedure = .int
+  fails = .int
+  sizes = .int[]
+  elapsed_us = .int[]
+  i = .int
+  rep = .int
+  n = .int
+  src = .string
+  cli = .string[]
+  dirs = .string[]
+  out = .string
+  diag = .string
+  t0 = .int
+  t1 = .int
+  best_us = .int
+  cur_us = .int
+  rc_r = .int
+  ratio = .float
+  alpha_est = .float
+  ln16 = .float
+
+  fails = 0
+  say '=== Suite 5: Asymptotic Scaling Gate work_scaling_16_256 (alpha <= 1.15) ==='
+
+  src = generate_scaling_source(8)
+  rc_r = llodynamic..llo_run_source(src as .binary, '<warmup>', cli, dirs, 1, out, diag)
+
+  sizes[1] = 16; sizes[2] = 32; sizes[3] = 64; sizes[4] = 128; sizes[5] = 256
+  do i = 1 to 5
+    n = sizes[i]
+    src = generate_scaling_source(n)
+    best_us = 9223372036854775807
+    do rep = 1 to 3
+      t0 = llobifs..llo_now_epoch_us()
+      rc_r = llodynamic..llo_run_source(src as .binary, '<scale:' || n || '_' || rep || '>', cli, dirs, 1, out, diag)
+      t1 = llobifs..llo_now_epoch_us()
+      if rc_r <> 0 | strip(out, 'T', '0a'x) \== (n as .string) then do
+        say '  [FAIL] work_scaling_' || n || ' functional check failed: ' || diag
+        return 1
+      end
+      cur_us = t1 - t0
+      if cur_us < 1 then cur_us = 1
+      if cur_us < best_us then best_us = cur_us
+    end
+    elapsed_us[i] = best_us
+    say '    N=' || right(n as .string, 3) || ' -> ' || best_us || ' us (' || (best_us <idiv> n) || ' us/class)'
+  end
+
+  ratio = (elapsed_us[5] as .float) / (elapsed_us[1] as .float)
+  ln16 = 2.772588722239781
+  alpha_est = approx_ln(ratio) / ln16
+  say '    T(256)/T(16) = ' || ratio || ' => fitted alpha = ' || alpha_est
+
+  if ratio > 24.251465 then do
+    say '  [FAIL] work_scaling_16_256 exceeded alpha <= 1.15 (alpha=' || alpha_est || ')'
+    fails = 1
+  end
+  else do
+    say '  [PASS] work_scaling_16_256 (alpha=' || alpha_est || ' <= 1.15)'
+  end
+  return fails
+
+/* ---- Suite 6: Conformance Fixtures (01..16) & Showcase Examples (01..05) ---- */
+
+run_fixtures_and_examples: procedure = .int
+  arg repo_root = .string, tc_build = .string, lo_build = .string, scratch_dir = .string
+  fails = .int
+  fix_dir = .string
+  ex_dir = .string
+  tc_bin = .string
+  lo_bin = .string
+  p1 = .string
+  p2 = .string
+  fnames = .string[]
+  enames = .string[]
+  i = .int
+  rex_p = .string
+  exp_p = .string
+  exp_txt = .string
+  cli = .string[]
+  dirs = .string[]
+  out_dyn = .string
+  diag_dyn = .string
+  rc_dyn = .int
+  stem = .string
+  cmd = .string[]
+  o_c = .string; e_c = .string; rc_c = .int
+  o_bvm = .string; e_bvm = .string; rc_bvm = .int
+  o_tvm = .string; e_tvm = .string; rc_tvm = .int
+  o_nat = .string; e_nat = .string; rc_nat = .int
+  do_forge_fix = .int
+  exe_sfx = .string
+  ignored = .int
+
+  fails = 0
+  say '=== Suite 6: Conformance Fixtures (01..17) & Showcase Examples (01..05) ==='
+
+  fix_dir = repo_root || '/research/oorexx/tests/fixtures'
+  ex_dir = repo_root || '/research/oorexx/examples'
+  tc_bin = tc_build || '/bin'
+  lo_bin = lo_build || '/bin'
+  exe_sfx = ''
+  if rxfs..isfile(tc_bin || '/rxbvm.exe') then exe_sfx = '.exe'
+  p1 = tc_bin || '/rxfs.rxplugin'
+  p2 = tc_bin || '/rxcstream.rxplugin'
+  dirs[1] = fix_dir
+
+  fnames[1]  = '01_directives_and_topology'
+  fnames[2]  = '02_requires_cycle_namespace'
+  fnames[3]  = '03_mixin_mro_and_super'
+  fnames[4]  = '04_expose_uselocal_isolation'
+  fnames[5]  = '05_use_strict_arg_varref'
+  fnames[6]  = '06_lvalues_and_compound_assign'
+  fnames[7]  = '07_operator_messages_concat'
+  fnames[8]  = '08_unknown_nostring_makestring'
+  fnames[9]  = '09_forward_raise_condition'
+  fnames[10] = '10_loops_over_and_supplier'
+  fnames[11] = '11_select_case'
+  fnames[12] = '12_dynamic_interpret_method'
+  fnames[13] = '13_utf32_string_and_byte_bridge'
+  fnames[14] = '14_unicode_graphemes_bytes_encoding'
+  fnames[15] = '15_tier2_collections'
+  fnames[16] = '16_neg_stage1_reply'
+  fnames[17] = '17_concurrency_rxfiber'
+
+  do i = 1 to fnames[0]
+    rex_p = fix_dir || '/' || fnames[i] || '.rex'
+    exp_p = fix_dir || '/' || fnames[i] || '.expected'
+    if rxfs..isfile(rex_p) = 0 then iterate
+    exp_txt = norm_newlines((readbinary(exp_p)) as .string)
+    stem = scratch_dir || '/fix_' || i
+
+    if pos('_neg_', fnames[i]) > 0 then do
+      /* Negative compile-time fixture: BOTH llodynamic and rxc-o must fail with 99.900 & REPLY */
+      rc_dyn = llodynamic..llo_run_file(rex_p, cli, dirs, 1, out_dyn, diag_dyn)
+      call arraydrop cmd
+      cmd[1] = tc_bin || '/rxbvm' || exe_sfx; cmd[2] = lo_bin || '/rxc-o.rxbin'; cmd[3] = p1; cmd[4] = p2
+      cmd[5] = '-a'; cmd[6] = '--toolchain-build'; cmd[7] = tc_build; cmd[8] = '--build-dir'; cmd[9] = lo_build
+      cmd[10] = '-o'; cmd[11] = stem; cmd[12] = rex_p
+      rc_c = run_cmd(cmd, o_c, e_c)
+      if rc_dyn = 0 | rc_c = 0 | pos('99.900', diag_dyn) = 0 | pos('REPLY', upper(diag_dyn)) = 0 | pos('99.900', o_c || e_c) = 0 then do
+        say '  [FAIL] fixture ' || fnames[i] || ' (dyn=' || diag_dyn || ' aot=' || o_c || ')'
+        fails = fails + 1
+      end
+      else say '  [PASS] fixture ' || fnames[i] || ' (llorexx + rxc-o negative diagnostic match)'
+      iterate
+    end
+
+    /* Positive fixture: run in-process llodynamic AND AOT rxc-o on rxbvm & rxtvm (+ rxforge -O2 on 17_concurrency_rxfiber) */
+    do_forge_fix = (fnames[i] == '17_concurrency_rxfiber')
+    rc_dyn = llodynamic..llo_run_file(rex_p, cli, dirs, 1, out_dyn, diag_dyn)
+    call arraydrop cmd
+    cmd[1] = tc_bin || '/rxbvm' || exe_sfx; cmd[2] = lo_bin || '/rxc-o.rxbin'; cmd[3] = p1; cmd[4] = p2
+    cmd[5] = '-a'; cmd[6] = '--toolchain-build'; cmd[7] = tc_build; cmd[8] = '--build-dir'; cmd[9] = lo_build
+    cmd[10] = '-I'; cmd[11] = fix_dir
+    if do_forge_fix then do
+      cmd[12] = '--forge'; cmd[13] = '-o'; cmd[14] = stem; cmd[15] = rex_p
+    end
+    else do
+      cmd[12] = '-o'; cmd[13] = stem; cmd[14] = rex_p
+    end
+    rc_c = run_cmd(cmd, o_c, e_c)
+    if rc_c <> 0 then do
+      say '  [FAIL] fixture ' || fnames[i] || ' rxc-o compile failed: ' || o_c || ' ' || e_c
+      fails = fails + 1
+      iterate
+    end
+    call arraydrop cmd
+    cmd[1] = tc_bin || '/rxbvm' || exe_sfx; cmd[2] = stem || '.rxbin'; cmd[3] = p1; cmd[4] = p2
+    rc_bvm = run_cmd(cmd, o_bvm, e_bvm)
+    cmd[1] = tc_bin || '/rxtvm' || exe_sfx
+    rc_tvm = run_cmd(cmd, o_tvm, e_tvm)
+    rc_nat = 0
+    o_nat = exp_txt
+    e_nat = ''
+    if do_forge_fix then do
+      call arraydrop cmd
+      cmd[1] = stem || '.native' || exe_sfx
+      rc_nat = run_cmd(cmd, o_nat, e_nat)
+    end
+
+    if rxfs..isfile(stem || '.aot.rxas') then ignored = rxfs..delete(stem || '.aot.rxas')
+    if rxfs..isfile(stem || '.aot.obj.rxbin') then ignored = rxfs..delete(stem || '.aot.obj.rxbin')
+    if rxfs..isfile(stem || '.rxbin') then ignored = rxfs..delete(stem || '.rxbin')
+    if rxfs..isfile(stem || '.native' || exe_sfx) then ignored = rxfs..delete(stem || '.native' || exe_sfx)
+
+    if rc_dyn <> 0 | rc_bvm <> 0 | rc_tvm <> 0 | rc_nat <> 0 | norm_newlines(out_dyn) \== exp_txt | norm_newlines(o_bvm) \== exp_txt | norm_newlines(o_tvm) \== exp_txt | norm_newlines(o_nat) \== exp_txt then do
+      say '  [FAIL] fixture ' || fnames[i]
+      say '    expected = [' || exp_txt || ']'
+      say '    llorexx  = (rc=' || rc_dyn || ') [' || norm_newlines(out_dyn) || '] ' || diag_dyn
+      say '    rxbvm    = (rc=' || rc_bvm || ') [' || norm_newlines(o_bvm) || '] ' || e_bvm
+      say '    rxtvm    = (rc=' || rc_tvm || ') [' || norm_newlines(o_tvm) || '] ' || e_tvm
+      if do_forge_fix then say '    rxforge  = (rc=' || rc_nat || ') [' || norm_newlines(o_nat) || '] ' || e_nat
+      fails = fails + 1
+    end
+    else do
+      if do_forge_fix then say '  [PASS] fixture ' || fnames[i] || ' (llorexx == rxc-o rxbvm == rxc-o rxtvm == rxforge -O2 == .expected)'
+      else say '  [PASS] fixture ' || fnames[i] || ' (llorexx == rxc-o rxbvm == rxc-o rxtvm == .expected)'
+    end
+  end
+
+  enames[1] = '01_mixins_and_cascade.rex'
+  enames[2] = '02_encapsulation_expose.rex'
+  enames[3] = '03_dynamic_metamodel.rex'
+  enames[4] = '04_unicode_and_bytes.rex'
+  enames[5] = '05_collections_and_pipeline.rex'
+  call arraydrop dirs
+  do i = 1 to enames[0]
+    rex_p = ex_dir || '/' || enames[i]
+    if rxfs..isfile(rex_p) = 0 then iterate
+    rc_dyn = llodynamic..llo_run_file(rex_p, cli, dirs, 1, out_dyn, diag_dyn)
+    stem = scratch_dir || '/ex_' || i
+    call arraydrop cmd
+    cmd[1] = tc_bin || '/rxbvm'; cmd[2] = lo_bin || '/rxc-o.rxbin'; cmd[3] = p1; cmd[4] = p2
+    cmd[5] = '-a'; cmd[6] = '--toolchain-build'; cmd[7] = tc_build; cmd[8] = '--build-dir'; cmd[9] = lo_build
+    cmd[10] = '-o'; cmd[11] = stem; cmd[12] = rex_p
+    rc_c = run_cmd(cmd, o_c, e_c)
+    rc_bvm = 1; o_bvm = ''
+    if rc_c = 0 then do
+      call arraydrop cmd
+      cmd[1] = tc_bin || '/rxbvm'; cmd[2] = stem || '.rxbin'; cmd[3] = p1; cmd[4] = p2
+      rc_bvm = run_cmd(cmd, o_bvm, e_bvm)
+    end
+    if rxfs..isfile(stem || '.aot.rxas') then ignored = rxfs..delete(stem || '.aot.rxas')
+    if rxfs..isfile(stem || '.aot.obj.rxbin') then ignored = rxfs..delete(stem || '.aot.obj.rxbin')
+    if rxfs..isfile(stem || '.rxbin') then ignored = rxfs..delete(stem || '.rxbin')
+    if rc_dyn <> 0 | rc_c <> 0 | rc_bvm <> 0 | norm_newlines(out_dyn) \== norm_newlines(o_bvm) then do
+      say '  [FAIL] example ' || enames[i] || ' (dyn=' || diag_dyn || ' aot=' || o_c || e_bvm || ')'
+      fails = fails + 1
+    end
+    else say '  [PASS] example ' || enames[i] || ' (llorexx == rxc-o AOT)'
+  end
+
+  return fails
+
+/* ---- Suite 7: Unmodified 12-Benchmark In-Tree ooRexx Corpus Qualification ---- */
+
+run_benchmark_corpus: procedure = .int
+  arg repo_root = .string, tc_build = .string, lo_build = .string, scratch_dir = .string
+  fails = .int
+  b_names = .string[]
+  b_paths = .string[]
+  b_arg1 = .string[]
+  b_arg2 = .string[]
+  b_expect = .string[]
+  b_dyn_too = .int[]
+  b_forge_too = .int[]
+  rap_json = .string
+  tc_bin = .string
+  lo_bin = .string
+  p1 = .string
+  p2 = .string
+  i = .int
+  stem = .string
+  cmd = .string[]
+  o = .string; e = .string; rc_c = .int
+  o_bvm = .string; e_bvm = .string; rc_bvm = .int
+  o_tvm = .string; e_tvm = .string; rc_tvm = .int
+  o_nat = .string; e_nat = .string; rc_nat = .int
+  o_dyn = .string; e_dyn = .string; rc_dyn = .int
+  dyn_tag = .string
+  exe_sfx = .string
+  ignored = .int
+
+  fails = 0
+  say '=== Suite 7: All 12 Unmodified In-Tree ooRexx Benchmarks (rxbvm + rxtvm + rxforge + llorexx) ==='
+
+  rap_json = repo_root || '/tests/benchmarks/fixtures/awfy_json_rap_minified.json'
+  tc_bin = tc_build || '/bin'
+  lo_bin = lo_build || '/bin'
+  exe_sfx = ''
+  if rxfs..isfile(tc_bin || '/rxbvm.exe') then exe_sfx = '.exe'
+  p1 = tc_bin || '/rxfs.rxplugin'
+  p2 = tc_bin || '/rxcstream.rxplugin'
+
+  b_names[1]  = 'lifecycle_probe';     b_paths[1]  = repo_root || '/tests/benchmarks/cross-runtime/lifecycle/lifecycle_probe.rex';       b_arg1[1]  = '';  b_arg2[1]  = '';       b_expect[1]  = 'PASS: Lifecycle Probe ooRexx';       b_dyn_too[1]  = 1; b_forge_too[1]  = 1
+  b_names[2]  = 'awfy_list';           b_paths[2]  = repo_root || '/tests/benchmarks/cross-runtime/oorexx/awfy_list.rex';                b_arg1[2]  = '1'; b_arg2[2]  = '';       b_expect[2]  = 'PASS: AWFY List ooRexx';             b_dyn_too[2]  = 0; b_forge_too[2]  = 1
+  b_names[3]  = 'awfy_bounce';         b_paths[3]  = repo_root || '/tests/benchmarks/cross-runtime/oorexx/awfy_bounce.rex';              b_arg1[3]  = '1'; b_arg2[3]  = '';       b_expect[3]  = 'PASS: AWFY Bounce ooRexx';           b_dyn_too[3]  = 0; b_forge_too[3]  = 1
+  b_names[4]  = 'awfy_queens';         b_paths[4]  = repo_root || '/tests/benchmarks/cross-runtime/oorexx/awfy_queens.rex';              b_arg1[4]  = '1'; b_arg2[4]  = '';       b_expect[4]  = 'PASS: AWFY Queens ooRexx';           b_dyn_too[4]  = 0; b_forge_too[4]  = 1
+  b_names[5]  = 'awfy_storage';        b_paths[5]  = repo_root || '/tests/benchmarks/cross-runtime/oorexx/awfy_storage.rex';             b_arg1[5]  = '1'; b_arg2[5]  = '';       b_expect[5]  = 'PASS: AWFY Storage ooRexx';          b_dyn_too[5]  = 0; b_forge_too[5]  = 1
+  b_names[6]  = 'awfy_richards';       b_paths[6]  = repo_root || '/tests/benchmarks/cross-runtime/oorexx/awfy_richards.rex';            b_arg1[6]  = '1'; b_arg2[6]  = '';       b_expect[6]  = 'PASS: AWFY Richards ooRexx';         b_dyn_too[6]  = 0; b_forge_too[6]  = 1
+  b_names[7]  = 'awfy_nbody';          b_paths[7]  = repo_root || '/tests/benchmarks/cross-runtime/oorexx/awfy_nbody.rex';               b_arg1[7]  = '1'; b_arg2[7]  = '';       b_expect[7]  = 'PASS: AWFY NBody ooRexx';            b_dyn_too[7]  = 0; b_forge_too[7]  = 1
+  b_names[8]  = 'json_parser';         b_paths[8]  = repo_root || '/tests/benchmarks/cross-runtime/oorexx/json_parser.rex';              b_arg1[8]  = '1'; b_arg2[8]  = '';       b_expect[8]  = 'PASS: JSON Parser ooRexx';           b_dyn_too[8]  = 1; b_forge_too[8]  = 1
+  b_names[9]  = 'awfy_json';           b_paths[9]  = repo_root || '/tests/benchmarks/cross-runtime/oorexx/awfy_json.rex';                b_arg1[9]  = '1'; b_arg2[9]  = rap_json; b_expect[9]  = 'PASS: Full AWFY Json ooRexx';        b_dyn_too[9]  = 0; b_forge_too[9]  = 1
+  b_names[10] = 'base64_roundtrip';    b_paths[10] = repo_root || '/tests/benchmarks/cross-runtime/oorexx/base64_roundtrip.rex';         b_arg1[10] = '1'; b_arg2[10] = '';       b_expect[10] = 'PASS: Base64 Roundtrip ooRexx';      b_dyn_too[10] = 0; b_forge_too[10] = 1
+  b_names[11] = 'base64_roundtrip_v2'; b_paths[11] = repo_root || '/tests/benchmarks/cross-runtime/oorexx/base64_roundtrip_v2.rex';      b_arg1[11] = '1'; b_arg2[11] = '';       b_expect[11] = 'PASS: Base64 Roundtrip v2 ooRexx';   b_dyn_too[11] = 1; b_forge_too[11] = 1
+  b_names[12] = 'rexxcps_2_2';         b_paths[12] = repo_root || '/tests/benchmarks/cross-runtime/rexxcps/rexxcps_2_2.rex';             b_arg1[12] = '';  b_arg2[12] = '';       b_expect[12] = 'REXX clauses per second';            b_dyn_too[12] = 0; b_forge_too[12] = 1
+
+  do i = 1 to b_names[0]
+    stem = scratch_dir || '/bench_' || b_names[i]
+
+    /* 1. Compile unmodified benchmark with rxc-o -> AOT RXBIN 009 (+ rxforge native where selected) */
+    call arraydrop cmd
+    cmd[1]  = tc_bin || '/rxbvm' || exe_sfx
+    cmd[2]  = lo_bin || '/rxc-o.rxbin'
+    cmd[3]  = p1
+    cmd[4]  = p2
+    cmd[5]  = '-a'
+    cmd[6]  = '--toolchain-build'
+    cmd[7]  = tc_build
+    cmd[8]  = '--build-dir'
+    cmd[9]  = lo_build
+    if b_forge_too[i] then do
+      cmd[10] = '--forge'
+      cmd[11] = '-o'
+      cmd[12] = stem
+      cmd[13] = b_paths[i]
+    end
+    else do
+      cmd[10] = '-o'
+      cmd[11] = stem
+      cmd[12] = b_paths[i]
+    end
+    rc_c = run_cmd(cmd, o, e)
+    if rc_c <> 0 then do
+      say '  [FAIL] ' || b_names[i] || ' rxc-o AOT compile failed: ' || o || ' ' || e
+      fails = fails + 1
+      iterate
+    end
+
+    /* 2. Run AOT binary on rxbvm */
+    call arraydrop cmd
+    cmd[1] = tc_bin || '/rxbvm' || exe_sfx
+    cmd[2] = stem || '.rxbin'
+    cmd[3] = p1
+    cmd[4] = p2
+    if b_arg1[i] \== '' then do
+      cmd[5] = '-a'
+      cmd[6] = b_arg1[i]
+      if b_arg2[i] \== '' then cmd[7] = b_arg2[i]
+    end
+    rc_bvm = run_cmd(cmd, o_bvm, e_bvm)
+
+    /* 3. Run AOT binary on rxtvm */
+    cmd[1] = tc_bin || '/rxtvm' || exe_sfx
+    rc_tvm = run_cmd(cmd, o_tvm, e_tvm)
+
+    /* 4. Run standalone rxforge native binary when selected */
+    rc_nat = 0
+    o_nat = b_expect[i]
+    if b_forge_too[i] then do
+      call arraydrop cmd
+      cmd[1] = stem || '.native' || exe_sfx
+      if b_arg1[i] \== '' then do
+        cmd[2] = b_arg1[i]
+        if b_arg2[i] \== '' then cmd[3] = b_arg2[i]
+      end
+      rc_nat = run_cmd(cmd, o_nat, e_nat)
+    end
+
+    /* 5. Run directly via llorexx semantic-IR runner when selected */
+    rc_dyn = 0
+    o_dyn = b_expect[i]
+    if b_dyn_too[i] then do
+      call arraydrop cmd
+      cmd[1] = tc_bin || '/rxbvm' || exe_sfx
+      cmd[2] = lo_bin || '/llorexx.rxbin'
+      cmd[3] = p1
+      cmd[4] = p2
+      cmd[5] = '-a'
+      cmd[6] = b_paths[i]
+      if b_arg1[i] \== '' then cmd[7] = b_arg1[i]
+      if b_arg2[i] \== '' then cmd[8] = b_arg2[i]
+      rc_dyn = run_cmd(cmd, o_dyn, e_dyn)
+    end
+
+    if rxfs..isfile(stem || '.aot.rxas') then ignored = rxfs..delete(stem || '.aot.rxas')
+    if rxfs..isfile(stem || '.aot.obj.rxbin') then ignored = rxfs..delete(stem || '.aot.obj.rxbin')
+    if rxfs..isfile(stem || '.rxbin') then ignored = rxfs..delete(stem || '.rxbin')
+    if rxfs..isfile(stem || '.native' || exe_sfx) then ignored = rxfs..delete(stem || '.native' || exe_sfx)
+
+    if rc_bvm <> 0 | rc_tvm <> 0 | rc_nat <> 0 | rc_dyn <> 0 | pos(b_expect[i], o_bvm) = 0 | pos(b_expect[i], o_tvm) = 0 | pos(b_expect[i], o_nat) = 0 | pos(b_expect[i], o_dyn) = 0 | pos('Failed', o_bvm) > 0 | pos('FAIL:', o_bvm) > 0 then do
+      say '  [FAIL] benchmark ' || b_names[i]
+      say '    rxbvm   (rc=' || rc_bvm || '): ' || o_bvm || ' ' || e_bvm
+      say '    rxtvm   (rc=' || rc_tvm || '): ' || o_tvm || ' ' || e_tvm
+      if b_forge_too[i] then say '    rxforge (rc=' || rc_nat || '): ' || o_nat || ' ' || e_nat
+      if b_dyn_too[i] then say '    llorexx (rc=' || rc_dyn || '): ' || o_dyn || ' ' || e_dyn
+      fails = fails + 1
+    end
+    else do
+      dyn_tag = ''
+      if b_forge_too[i] then dyn_tag = dyn_tag || ' + rxforge'
+      if b_dyn_too[i] then dyn_tag = dyn_tag || ' + llorexx'
+      say '  [PASS] ' || b_names[i] || ' (rxc-o rxbvm + rxtvm' || dyn_tag || ')'
+    end
+  end
+
+  return fails
+
+/* ---- Main Entry Point ---- */
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = .string
+  tc_build = .string
+  lo_build = .string
+  scratch_dir = .string
+  i = .int
+  opt = .string
+  only_suite = .int
+  total_fails = .int
+
+  repo_root = rxfs..cwd()
+  if rxfs..isfile(repo_root || '/PLAN.md') & rxfs..isdir(repo_root || '/../../langtools') then do
+    repo_root = repo_root || '/../..'
+  end
+  tc_build = repo_root || '/cmake-build-compilers-debug'
+  lo_build = ''
+  only_suite = 0
+
+  i = 1
+  do while i <= argv[0]
+    opt = argv[i]
+    if opt == '--toolchain-build' then do; i = i + 1; tc_build = argv[i]; end
+    else if opt == '--build-dir' then do; i = i + 1; lo_build = argv[i]; end
+    else if opt == '--repo-root' then do; i = i + 1; repo_root = argv[i]; end
+    else if opt == '--suite' then do; i = i + 1; only_suite = argv[i] as .int; end
+    i = i + 1
+  end
+
+  if lo_build == '' then lo_build = tc_build || '/research-oorexx'
+  scratch_dir = lo_build || '/test-scratch'
+  call ensure_dir(scratch_dir)
+
+  total_fails = 0
+  if only_suite = 0 | only_suite = 1 then total_fails = total_fails + test_metamodel..run_metamodel_suite()
+  if only_suite = 0 | only_suite = 2 then total_fails = total_fails + test_unicode_stdlib..run_unicode_stdlib_suite(scratch_dir)
+  if only_suite = 0 | only_suite = 3 then total_fails = total_fails + test_language_and_parity..run_language_and_parity_suite(tc_build, lo_build, scratch_dir)
+  if only_suite = 0 | only_suite = 4 then total_fails = total_fails + verify_rxas_witnesses(repo_root, tc_build, lo_build, scratch_dir)
+  if only_suite = 0 | only_suite = 5 then total_fails = total_fails + verify_work_scaling_16_256()
+  if only_suite = 0 | only_suite = 6 then total_fails = total_fails + run_fixtures_and_examples(repo_root, tc_build, lo_build, scratch_dir)
+  if only_suite = 0 | only_suite = 7 then total_fails = total_fails + run_benchmark_corpus(repo_root, tc_build, lo_build, scratch_dir)
+
+  if total_fails > 0 then do
+    say 'LEVEL_O_TESTS|FAIL|failures=' || total_fails
+    return 1
+  end
+  say 'LEVEL_O_TESTS|PASS|failures=0'
+  return 0

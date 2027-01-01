@@ -1,0 +1,61 @@
+/* cREXX License (MIT). Level O (ooRexx) frontend-only semantic IR graph request.
+ * Zero rxfnsl-rxas imports — feeds both llodynamic (direct execution) and
+ * lloemit (RXAS 1.0 AOT compiler). */
+options levelb
+namespace llograph expose request
+import rxfnsb
+import llir
+import llofrontend
+
+/** Frontend-only compilation request producing a verified frozen llir..module. */
+request: class
+  _unit = .llofrontend..OoCompiledUnit
+
+  *: factory
+    arg source = .binary, filename = '<source>', mode = 'package', unit_id = 1, fn_base = 0, is_aot = 0, byte_limit = 8388608
+    _unit = llofrontend..llo_compile_unit(source, filename, mode, unit_id, fn_base, is_aot, byte_limit)
+    return
+
+  status: method = .int
+    return _unit.status()
+
+  error: method = .string
+    return _unit.error()
+
+  offset: method = .int
+    return _unit.offset()
+
+  line: method = .int
+    return _unit.line()
+
+  graph: method = .llir..module
+    return _unit.graph()
+
+  graphRef: method = reference .llir..module
+    return _unit.graphRef()
+
+  fnCount: method = .int
+    return _unit.fnCount()
+
+  reqCount: method = .int
+    return _unit.reqCount()
+
+  reqTarget: method = .string
+    arg i = .int
+    return _unit.reqTarget(i)
+
+  subGraphCount: method = .int
+    return _unit.subGraphCount()
+
+  subGraph: method = .llir..module
+    arg i = .int
+    return _unit.subGraph(i)
+
+  prologSubFirst: method = .int
+    return _unit.prologSubFirst()
+
+  prologSubLast: method = .int
+    return _unit.prologSubLast()
+
+  mayReply: method = .int
+    return _unit.mayReply()

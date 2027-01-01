@@ -1,0 +1,1274 @@
+/* cREXX License (MIT). Level O 4-slot single-domain OoRef value carrier, FNV-1a
+ * open-addressed hash tables, child-attribute RXFLAG_HEAP_HANDLE tagging, and
+ * unified lazy string<->decimal scalar memoization. */
+options levelb numeric_classic
+namespace lloref expose OoHashTable OoRef llo_fnv1a llo_next_id_hash llo_ref_absent llo_ref_string llo_ref_int llo_ref_bool llo_ref_nil llo_ref_heap llo_untag_ref llo_retag_ref llo_apply_numeric llo_scalar_is_number llo_scalar_to_int llo_scalar_arith llo_scalar_unary llo_scalar_cmp llo_scalar_strict_cmp llo_scalar_lostdigits llo_ref_lostdigits llo_ref_to_int llo_ref_arith llo_ref_unary llo_ref_cmp
+import rxfnsb
+import rexxvalue
+
+/* OoRef._meta layout (fits in 64-bit signed .int < 2^51):
+ *   bits  0..2  (mask 7): 0 = absent, 1 = scalar (.String/number), 2 = .nil, 3 = heap slot
+ *   bit   3     (8):      OO_META_HAS_STR     (_str is current)
+ *   bit   4     (16):     OO_META_FIXED_INT   (_htag holds exact 64-bit integer)
+ *   bit   5     (32):     OO_META_FIXED_DEC   (_dec holds lazy arithmetic result, _str == '')
+ *   bit   6     (64):     OO_META_EXACT_DEC18 (_str current + unrounded <=18-digit _dec cached)
+ *   bit   7     (128):    OO_META_NON_NUM     (_str current + validated non-numeric)
+ *   bit   8     (256):    OO_META_WHOLE       (known exact whole number)
+ *   bit   9     (512):    OO_META_FORM_ENG    (op_form == 2 for FIXED_DEC)
+ *   bit  10     (1024):   OO_META_ZERO_SCALE  (fractional scale guaranteed 0)
+ *   bits 22..26 (* 2^22): last_nonzero_sig (0..18 for EXACT_DEC18)
+ *   bits 27..38 (* 2^27): frac_scale (0..4095)
+ *   bits 39..50 (* 2^39): op_digits (1..4094 for FIXED_DEC) */
+
+boot_ref: initialiser expose _id_serial
+  _id_serial = 100
+  return
+
+llo_next_id_hash: procedure = .int expose _id_serial
+  if _id_serial < 100 then _id_serial = 100
+  _id_serial = _id_serial + 1
+  return _id_serial
+
+/** 31-bit positive FNV-1a hash over UTF-8 / binary octets.
+ * Max intermediate product 2147483647 * 16777619 < 2^55, never overflowing int64. */
+llo_fnv1a: procedure = .int
+  arg key = .string
+  bytes = .binary
+  n = .int
+  i = .int
+  b = .int
+  h = .int
+  bytes = key as .binary
+  n = <blen>(bytes)
+  h = 2166136261
+  do i = 0 to n - 1
+    b = <at..u8>(i) bytes
+    h = ((h <xor> b) * 16777619) <and> 2147483647
+  end
+  if h <= 0 then h = 1
+  return h
+
+/** Open-addressed power-of-two FNV-1a hash map from .string -> .int.
+ * Supports arbitrary .int values (including 0 and negatives) with tombstones. */
+OoHashTable: class
+  _keys = .string[]
+  _vals = .int[]
+  _states = .int[]
+  _order_keys = .string[]
+  _cap = .int
+  _count = .int
+  _used = .int
+
+  *: factory
+    arg initial_cap = 16
+    cap = .int
+    i = .int
+    cap = 16
+    do while cap < initial_cap
+      cap = cap * 2
+    end
+    _cap = cap
+    _count = 0
+    _used = 0
+    do i = 1 to cap
+      _keys[i] = ''
+      _vals[i] = 0
+      _states[i] = 0
+    end
+    return
+
+  count: method = .int
+    return _count
+
+  capacity: method = .int
+    return _cap
+
+  clear: method = .void
+    i = .int
+    do i = 1 to _cap
+      _keys[i] = ''
+      _vals[i] = 0
+      _states[i] = 0
+    end
+    call arraydrop _order_keys
+    _count = 0
+    _used = 0
+    return
+
+  rehash: method = .void
+    arg new_cap = .int
+    old_keys = .string[]
+    old_vals = .int[]
+    old_states = .int[]
+    old_cap = .int
+    i = .int
+    mask = .int
+    idx = .int
+    k = .string
+    old_cap = _cap
+    do i = 1 to old_cap
+      old_keys[i] = _keys[i]
+      old_vals[i] = _vals[i]
+      old_states[i] = _states[i]
+    end
+    _cap = new_cap
+    _count = 0
+    _used = 0
+    do i = 1 to new_cap
+      _keys[i] = ''
+      _vals[i] = 0
+      _states[i] = 0
+    end
+    mask = new_cap - 1
+    do i = 1 to old_cap
+      if old_states[i] = 1 then do
+        k = old_keys[i]
+        idx = (llo_fnv1a(k) <and> mask) + 1
+        do while _states[idx] = 1
+          idx = (idx <and> mask) + 1
+        end
+        _keys[idx] = k
+        _vals[idx] = old_vals[i]
+        _states[idx] = 1
+        _count = _count + 1
+        _used = _used + 1
+      end
+    end
+    return
+
+  findSlot: method = .int
+    arg key = .string
+    mask = .int
+    idx = .int
+    steps = .int
+    st = .int
+    if _cap < 1 then return 0
+    mask = _cap - 1
+    idx = (llo_fnv1a(key) <and> mask) + 1
+    steps = 0
+    do while steps < _cap
+      st = _states[idx]
+      if st = 0 then return 0
+      if st = 1 then do
+        if _keys[idx] == key then return idx
+      end
+      idx = (idx <and> mask) + 1
+      steps = steps + 1
+    end
+    return 0
+
+  has: method = .int
+    arg key = .string
+    return findSlot(key) > 0
+
+  get: method = .int
+    arg key = .string
+    s = .int
+    s = findSlot(key)
+    if s = 0 then return 0
+    return _vals[s]
+
+  getOr: method = .int
+    arg key = .string, fallback = .int
+    s = .int
+    s = findSlot(key)
+    if s = 0 then return fallback
+    return _vals[s]
+
+  put: method = .void
+    arg key = .string, val = .int
+    mask = .int
+    idx = .int
+    first_tomb = .int
+    st = .int
+    n = .int
+    if (_used + 1) * 10 >= _cap * 7 then call rehash(_cap * 2)
+    mask = _cap - 1
+    idx = (llo_fnv1a(key) <and> mask) + 1
+    first_tomb = 0
+    do forever
+      st = _states[idx]
+      if st = 0 then do
+        if first_tomb > 0 then do
+          _keys[first_tomb] = key
+          _vals[first_tomb] = val
+          _states[first_tomb] = 1
+        end
+        else do
+          _keys[idx] = key
+          _vals[idx] = val
+          _states[idx] = 1
+          _used = _used + 1
+        end
+        _count = _count + 1
+        n = _order_keys[0] + 1
+        _order_keys[n] = key
+        return
+      end
+      if st = 1 then do
+        if _keys[idx] == key then do
+          _vals[idx] = val
+          return
+        end
+      end
+      else if first_tomb = 0 then first_tomb = idx
+      idx = (idx <and> mask) + 1
+    end
+    return
+
+  remove: method = .int
+    arg key = .string
+    s = .int
+    s = findSlot(key)
+    if s = 0 then return 0
+    _keys[s] = ''
+    _vals[s] = 0
+    _states[s] = 2
+    _count = _count - 1
+    return 1
+
+  keys: method = .string[]
+    res = .string[]
+    i = .int
+    k = .string
+    s = .int
+    seen = .OoHashTable(16)
+    do i = 1 to _order_keys[0]
+      k = _order_keys[i]
+      if seen.has(k) = 0 then do
+        s = findSlot(k)
+        if s > 0 then do
+          call seen.put(k, 1)
+          res[res[0] + 1] = k
+        end
+      end
+    end
+    if res[0] < _count then do
+      do i = 1 to _cap
+        if _states[i] = 1 then do
+          k = _keys[i]
+          if seen.has(k) = 0 then do
+            call seen.put(k, 1)
+            res[res[0] + 1] = k
+          end
+        end
+      end
+    end
+    return res
+
+  values: method = .int[]
+    ks = .string[]
+    res = .int[]
+    i = .int
+    ks = keys()
+    do i = 1 to ks[0]
+      res[i] = get(ks[i])
+    end
+    return res
+
+  cloneTable: method = .OoHashTable
+    cp = .OoHashTable(_cap)
+    ks = .string[]
+    i = .int
+    k = .string
+    ks = keys()
+    do i = 1 to ks[0]
+      k = ks[i]
+      call cp.put(k, get(k))
+    end
+    return cp
+
+_llo_pow10_dec: procedure = .decimal
+  arg exp_n = .int
+  select exp_n
+    when 0 then return 1d
+    when 1 then return 10d
+    when 2 then return 100d
+    when 3 then return 1000d
+    when 4 then return 10000d
+    when 5 then return 100000d
+    when 6 then return 1000000d
+    when 7 then return 10000000d
+    when 8 then return 100000000d
+    when 9 then return 1000000000d
+    when 10 then return 10000000000d
+    when 11 then return 100000000000d
+    when 12 then return 1000000000000d
+    when 13 then return 10000000000000d
+    when 14 then return 100000000000000d
+    when 15 then return 1000000000000000d
+    when 16 then return 10000000000000000d
+    when 17 then return 100000000000000000d
+    when 18 then return 1000000000000000000d
+    otherwise return 0d
+  end
+  return 0d
+
+_llo_try_parse_exact18: procedure = .int
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg raw = .string, expose out_dec = .decimal, expose out_last_sig = .int, expose out_scale = .int, expose out_whole = .int
+  n = .int; i = .int; last = .int; cp = .int; neg = .int
+  saw_digit = .int; saw_dot = .int; mant_digits = .int; sig_pos = .int
+  last_nonzero = .int; last_nonzero_mant = .int; frac_digits = .int
+  exp_neg = .int; exp_digits = .int; exp_val = .int; dec_pos = .int
+  saved_dg = .int; saved_fz = .int; sc = .int
+  clean = .string
+
+  out_dec = 0d; out_last_sig = 0; out_scale = 0; out_whole = 0
+  n = 0
+  assembler strlen n, raw
+  if n = 0 then return 0
+  i = 0; last = n - 1
+  do while i <= last
+    assembler strchar cp, raw, i
+    if cp <> 32 & cp <> 9 then leave
+    i = i + 1
+  end
+  if i > last then return 0
+  do while last >= i
+    assembler strchar cp, raw, last
+    if cp <> 32 & cp <> 9 then leave
+    last = last - 1
+  end
+
+  neg = 0
+  assembler strchar cp, raw, i
+  if cp = 43 | cp = 45 then do
+    if cp = 45 then neg = 1
+    i = i + 1
+    do while i <= last
+      assembler strchar cp, raw, i
+      if cp <> 32 & cp <> 9 then leave
+      i = i + 1
+    end
+    if i > last then return 0
+  end
+
+  saw_digit = 0; saw_dot = 0; mant_digits = 0; sig_pos = 0
+  last_nonzero = 0; last_nonzero_mant = 0; frac_digits = 0
+  clean = ''
+  if neg then clean = '-'
+
+  do while i <= last
+    assembler strchar cp, raw, i
+    if cp >= 48 & cp <= 57 then do
+      saw_digit = 1
+      mant_digits = mant_digits + 1
+      if saw_dot then frac_digits = frac_digits + 1
+      if cp <> 48 then last_nonzero_mant = mant_digits
+      if cp <> 48 | sig_pos > 0 then do
+        sig_pos = sig_pos + 1
+        if cp <> 48 then last_nonzero = sig_pos
+      end
+      assembler appendchar clean, cp
+      i = i + 1
+    end
+    else if cp = 46 then do
+      if saw_dot then return 0
+      saw_dot = 1
+      assembler appendchar clean, cp
+      i = i + 1
+    end
+    else leave
+  end
+
+  if saw_digit = 0 then return 0
+
+  exp_val = 0; exp_digits = 0; exp_neg = 0
+  if i <= last then do
+    assembler strchar cp, raw, i
+    if cp <> 69 & cp <> 101 then return 0
+    cp = 69
+    assembler appendchar clean, cp
+    i = i + 1
+    if i > last then return 0
+    assembler strchar cp, raw, i
+    if cp = 43 | cp = 45 then do
+      if cp = 45 then exp_neg = 1
+      assembler appendchar clean, cp
+      i = i + 1
+      if i > last then return 0
+    end
+    do while i <= last
+      assembler strchar cp, raw, i
+      if cp < 48 | cp > 57 then return 0
+      if exp_digits < 5 & (cp <> 48 | exp_val > 0) then do
+        exp_digits = exp_digits + 1
+        exp_val = exp_val * 10 + (cp - 48)
+      end
+      else if cp <> 48 | exp_val > 0 then exp_digits = exp_digits + 1
+      assembler appendchar clean, cp
+      i = i + 1
+    end
+    if exp_neg then exp_val = -exp_val
+  end
+
+  if mant_digits > 18 | sig_pos > 18 | exp_digits > 3 then return 2
+
+  saved_dg = 9; saved_fz = 0
+  assembler getnumdgts saved_dg
+  assembler getnumfuz saved_fz
+  assembler setnumfuz 0
+  assembler setnumdgts 18
+  out_dec = clean as .decimal
+  assembler setnumdgts saved_dg
+  assembler setnumfuz saved_fz
+
+  out_last_sig = last_nonzero
+  sc = 0
+  if saw_dot then do
+    sc = frac_digits - exp_val
+    if sc < 0 then sc = 0
+    if sc > 4094 then sc = 4095
+  end
+  out_scale = sc
+  if last_nonzero_mant = 0 then out_whole = 1
+  else do
+    dec_pos = mant_digits - frac_digits + exp_val
+    if dec_pos <= 0 then out_whole = 0
+    else if dec_pos >= mant_digits then out_whole = 1
+    else out_whole = (last_nonzero_mant <= dec_pos)
+  end
+  return 1
+
+_llo_format_lazy_dec: procedure = .string
+  arg val_dec = .decimal, precision = .int, form = .int, op_scale = .int
+  coeff = .string; adj_exp = .int; sign = .string; text = .string; dot = .int
+  significant = .string; use_exponent = .int; exponent_out = .int
+  coefficient_before = .int; coefficient = .string; point = .int
+  int_part = .string; frac_part = .string; scale = .int; limit = .int
+
+  coeff = ''; adj_exp = 0
+  assembler dextr coeff, adj_exp, val_dec
+  if coeff == '0' | coeff == '-0' then return '0'
+  if coeff == 'nan' | coeff == 'inf' | coeff == '-inf' then return coeff
+
+  sign = ''
+  text = coeff
+  if left(text, 1) == '-' then do
+    sign = '-'
+    text = substr(text, 2)
+  end
+  dot = pos('.', text)
+  if dot = 0 then significant = text
+  else significant = left(text, dot - 1) || substr(text, dot + 1)
+
+  do while length(significant) > precision & right(significant, 1) == '0'
+    significant = left(significant, length(significant) - 1)
+  end
+
+  use_exponent = (adj_exp >= precision) | (adj_exp < -6)
+  if use_exponent then do
+    if length(significant) < precision then
+      significant = significant || copies('0', precision - length(significant))
+    exponent_out = adj_exp
+    coefficient_before = 1
+    if form = 2 then do
+      do while exponent_out // 3 <> 0
+        exponent_out = exponent_out - 1
+      end
+      coefficient_before = adj_exp - exponent_out + 1
+    end
+    if length(significant) < coefficient_before then
+      significant = significant || copies('0', coefficient_before - length(significant))
+    coefficient = left(significant, coefficient_before)
+    if length(significant) > coefficient_before then
+      coefficient = coefficient || '.' || substr(significant, coefficient_before + 1)
+    if exponent_out >= 0 then return sign || coefficient || 'E+' || exponent_out
+    return sign || coefficient || 'E' || exponent_out
+  end
+
+  point = adj_exp + 1
+  if point <= 0 then do
+    int_part = '0'
+    frac_part = copies('0', 0 - point) || significant
+  end
+  else if point >= length(significant) then do
+    int_part = significant || copies('0', point - length(significant))
+    frac_part = ''
+  end
+  else do
+    int_part = left(significant, point)
+    frac_part = substr(significant, point + 1)
+  end
+
+  if op_scale > 0 then do
+    scale = op_scale
+    limit = precision - adj_exp - 1
+    if limit < scale then scale = limit
+    if scale > length(frac_part) then
+      frac_part = frac_part || copies('0', scale - length(frac_part))
+  end
+
+  if frac_part == '' then return sign || int_part
+  return sign || int_part || '.' || frac_part
+
+_llo_control_fraction_scale: procedure = .int
+  arg value = .string
+  text = .string; exponent = .int; exponent_at = .int; decimal_at = .int; scale = .int
+  text = strip(value)
+  exponent = 0
+  exponent_at = pos('E', upper(text))
+  if exponent_at > 0 then do
+    exponent = substr(text, exponent_at + 1) as .int
+    text = left(text, exponent_at - 1)
+  end
+  decimal_at = pos('.', text)
+  if decimal_at = 0 then return 0
+  scale = length(text) - decimal_at - exponent
+  if scale < 0 then return 0
+  return scale
+
+_llo_clean_num_text: procedure = .string
+  arg value = .string
+  text = .string
+  text = strip(value)
+  if left(text, 1) == '+' | left(text, 1) == '-' then
+    text = left(text, 1) || strip(substr(text, 2))
+  return text
+
+/** 4-Slot Single-Domain Hybrid Level O Object Reference (fits inline in rxnano 4-slot nano_obj).
+ * (_meta & 7) == 0 : absent / omitted argument (_htag == -1)
+ * (_meta & 7) == 1 : unboxed .String / lazy number scalar (slot() == 0, kind() == 0)
+ * (_meta & 7) == 2 : .nil singleton (slot() == 0, kind() == 1, _htag == 1)
+ * (_meta & 7) == 3 : OoHeap arena slot (slot() > 0, kind() == 2, _htag == idh * 2^30 + slot_id) */
+OoRef: class
+  _htag = .int
+  _meta = .int
+  _str = .string
+  _dec = .decimal
+
+  *: factory
+    _htag = -1
+    _meta = 0
+    _str = ''
+    _dec = 0d
+    return
+
+  ofString: factory
+    arg text = .string
+    _htag = 0
+    _meta = 9
+    _str = text
+    _dec = 0d
+    return
+
+  ofInt: factory
+    arg n = .int
+    _htag = n
+    _meta = 1 + 16 + 256 + 1024
+    _str = ''
+    _dec = 0d
+    return
+
+  ofBool: factory
+    arg b = .int
+    if b <> 0 then do
+      _htag = 1
+      _str = '1'
+    end
+    else do
+      _htag = 0
+      _str = '0'
+    end
+    _meta = 1 + 8 + 16 + 256 + 1024
+    _dec = 0d
+    return
+
+  ofLazyDecimal: factory
+    arg val = .decimal, op_digits = .int, op_form = .int, op_scale = .int, zero_sc = 0
+    sc = .int; m = .int
+    sc = op_scale
+    if sc < 0 then sc = 0
+    if sc > 4094 then sc = 4095
+    m = 1 + 32
+    if op_form = 2 then m = m + 512
+    if zero_sc then m = m + 1024
+    m = m + (sc * 134217728) + (op_digits * 549755813888)
+    _htag = 0
+    _meta = m
+    _str = ''
+    _dec = val
+    return
+
+  ofNil: factory
+    _htag = 1
+    _meta = 2 + 8
+    _str = 'The NIL object'
+    _dec = 0d
+    return
+
+  ofHeapRaw: factory
+    arg slot_id = .int, idh = .int
+    _htag = (idh * 1073741824) + slot_id
+    _meta = 3
+    _str = ''
+    _dec = 0d
+    return
+
+  slot: method = .int
+    k = .int
+    k = _meta <and> 7
+    if k = 3 then return _htag // 1073741824
+    if k = 0 then return -1
+    return 0
+
+  kind: method = .int
+    k = .int
+    k = _meta <and> 7
+    if k = 3 then return 2
+    if k = 2 then return 1
+    if k = 1 then return 0
+    return -1
+
+  scalar: method = .string
+    m = .int; op_dg = .int; op_sc = .int; op_fm = .int; s = .string
+    m = _meta
+    if (m <and> 8) <> 0 then return _str
+    if (m <and> 16) <> 0 then do
+      s = _htag as .string
+      _str = s
+      _meta = m <or> 8
+      return s
+    end
+    if (m <and> 32) <> 0 then do
+      op_dg = (m <idiv> 549755813888) <and> 4095
+      op_sc = (m <idiv> 134217728) <and> 4095
+      op_fm = 1
+      if (m <and> 512) <> 0 then op_fm = 2
+      if op_sc >= 4095 then op_sc = 0
+      s = _llo_format_lazy_dec(_dec, op_dg, op_fm, op_sc)
+      _str = s
+      _meta = 1 + 8
+      return s
+    end
+    return ''
+
+  isAbsent: method = .int
+    return (_meta <and> 7) = 0
+
+  isPresent: method = .int
+    return (_meta <and> 7) <> 0
+
+  isString: method = .int
+    return (_meta <and> 7) = 1
+
+  isNil: method = .int
+    return (_meta <and> 7) = 2
+
+  isHeap: method = .int
+    return (_meta <and> 7) = 3
+
+  idHash: method = .int
+    k = .int
+    k = _meta <and> 7
+    if k = 3 then return _htag <idiv> 1073741824
+    if k = 2 then return 1
+    if k = 1 then return llo_fnv1a('S:' || scalar())
+    return 0
+
+  sameIdentity: method = .int
+    arg other = .OoRef
+    k = .int
+    k = _meta <and> 7
+    if k <> (other.kind() + 1) then return 0
+    if k = 3 then return slot() = other.slot()
+    if k = 2 then return 1
+    if k = 1 then return scalar() == other.scalar()
+    return 1
+
+  /** Ensure numeric classification on scalar OoRef: returns 1 (cached exact <=18 or lazy),
+   * 2 (valid >18-digit string), or 0 (non-numeric). */
+  ensureNumericState: method = .int
+    m = .int; parsed = .decimal; sig = .int; sc = .int; is_w = .int; st = .int
+    m = _meta
+    if (m <and> 7) <> 1 then return 0
+    if (m <and> 16) <> 0 then return 1
+    if (m <and> 32) <> 0 then return 1
+    if (m <and> 64) <> 0 then return 1
+    if (m <and> 128) <> 0 then return 0
+    parsed = 0d; sig = 0; sc = 0; is_w = 0
+    st = _llo_try_parse_exact18(_str, parsed, sig, sc, is_w)
+    if st = 1 then do
+      _dec = parsed
+      m = m <or> 64
+      if sc = 0 then m = m <or> 1024
+      if is_w then m = m <or> 256
+      m = m + (sig * 4194304) + (sc * 134217728)
+      _meta = m
+      return 1
+    end
+    if st = 0 then do
+      if llo_scalar_is_number(_str) = 0 then do
+        _meta = m <or> 128
+        return 0
+      end
+      return 2
+    end
+    return 2
+
+  /** Fast decimal extraction under active VM NUMERIC context (llo_apply_numeric already applied). */
+  decimalUnderActive: method = .decimal
+    numeric digits inherited
+    numeric fuzz inherited
+    numeric form inherited
+    arg active_digits = .int
+    m = .int; sig = .int; tmp = .decimal
+    m = _meta
+    if (m <and> 32) <> 0 then do
+      sig = (m <idiv> 549755813888) <and> 4095
+      if sig <= active_digits then return _dec
+      return 0d + _dec
+    end
+    if (m <and> 64) <> 0 then do
+      sig = (m <idiv> 4194304) <and> 31
+      if sig <= active_digits then return _dec
+      return 0d + _dec
+    end
+    if (m <and> 16) <> 0 then do
+      if active_digits < 19 then assembler setnumdgts 19
+      tmp = _htag as .decimal
+      if active_digits < 19 then assembler setnumdgts active_digits
+      if active_digits >= 19 then return tmp
+      return 0d + tmp
+    end
+    return _llo_clean_num_text(scalar()) as .decimal
+
+  /** Fast fractional scale extraction without DTOS whenever possible. */
+  fractionScaleFast: method = .int
+    m = .int; sc = .int; op_dg = .int; rem = .int; abs_d = .decimal; lim_d = .decimal
+    m = _meta
+    if (m <and> 1024) <> 0 then return 0
+    if (m <and> 16) <> 0 then return 0
+    if (m <and> 64) <> 0 then do
+      sc = (m <idiv> 134217728) <and> 4095
+      if sc < 4095 then return sc
+      return _llo_control_fraction_scale(_str)
+    end
+    if (m <and> 32) <> 0 then do
+      sc = (m <idiv> 134217728) <and> 4095
+      op_dg = (m <idiv> 549755813888) <and> 4095
+      if sc > 0 & sc < 4095 & op_dg > sc then do
+        rem = op_dg - sc
+        if rem <= 18 then do
+          abs_d = _dec
+          if abs_d < 0d then abs_d = -abs_d
+          lim_d = _llo_pow10_dec(rem)
+          if abs_d >= 0.000001d & abs_d < lim_d then return sc
+        end
+      end
+      return _llo_control_fraction_scale(scalar())
+    end
+    return _llo_control_fraction_scale(scalar())
+
+  /** Fast LOSTDIGITS check without allocating RexxValue or materializing lazy strings. */
+  lostDigitsFast: method = .string
+    arg active_digits = .int
+    m = .int; st = .int; sig = .int; coeff = .string; adj_exp = .int; dot_pos = .int
+    m = _meta
+    if (m <and> 128) <> 0 then return ''
+    if (m <and> 16) <> 0 & (m <and> 8) = 0 then do
+      if active_digits >= 19 then return ''
+      if _htag > -1000000000 & _htag < 1000000000 & active_digits >= 9 then return ''
+    end
+    if (m <and> 32) <> 0 then do
+      sig = (m <idiv> 549755813888) <and> 4095
+      if sig <= active_digits then return ''
+      coeff = ''; adj_exp = 0
+      assembler dextr coeff, adj_exp, _dec
+      if coeff == '0' | coeff == '-0' | coeff == 'nan' | coeff == 'inf' | coeff == '-inf' then return ''
+      if left(coeff, 1) == '-' then coeff = substr(coeff, 2)
+      dot_pos = pos('.', coeff)
+      if dot_pos > 0 then sig = length(coeff) - 1
+      else sig = length(coeff)
+      if sig <= active_digits then return ''
+      return scalar()
+    end
+    st = ensureNumericState()
+    if st = 0 then return ''
+    if st = 1 then do
+      sig = (_meta <idiv> 4194304) <and> 31
+      if sig <= active_digits then return ''
+      return _str
+    end
+    return llo_scalar_lostdigits(scalar(), active_digits, 0, 1)
+
+llo_ref_absent: procedure = .OoRef
+  return .OoRef()
+
+llo_ref_string: procedure = .OoRef
+  arg s = .string
+  return .OoRef.ofString(s)
+
+llo_ref_int: procedure = .OoRef
+  arg n = .int
+  return .OoRef.ofInt(n)
+
+llo_ref_bool: procedure = .OoRef
+  arg b = .int
+  return .OoRef.ofBool(b)
+
+llo_ref_nil: procedure = .OoRef
+  return .OoRef.ofNil()
+
+/* Tags child attribute 1 (_htag: .int) with RXFLAG_HEAP_HANDLE (8388608 = 0x00800000)
+ * for _rxroots.collect_handles / rxnano_rxpa attribute scanning, plus outer r's status
+ * word (without icopy on r!) for O(1) frame-dirty propagation. */
+llo_ref_heap: procedure = .OoRef
+  arg slot_id = .int, idh = .int
+  r = .OoRef
+  a = 0
+  r = .OoRef.ofHeapRaw(slot_id, idh)
+  if slot_id > 0 then do
+    assembler attrlink a, r, 1
+    assembler setflags a, 8388608
+    assembler unlink a
+    assembler setflags r, 8388608
+  end
+  return r
+
+llo_untag_ref: procedure = .OoRef
+  arg v = .OoRef
+  if v.isHeap() then return .OoRef.ofHeapRaw(v.slot(), v.idHash())
+  return v
+
+llo_retag_ref: procedure = .OoRef
+  arg v = .OoRef
+  if v.isHeap() then return llo_ref_heap(v.slot(), v.idHash())
+  return v
+
+/** Apply active frame NUMERIC settings to VM registers before decimal ops.
+ * form: 1 = SCIENTIFIC, 2 = ENGINEERING. */
+llo_apply_numeric: procedure = .void
+  arg digits = .int, fuzz = .int, form = .int
+  d = .int
+  fz = .int
+  fm = .int
+  d = digits
+  if d < 1 then d = 9
+  fz = fuzz
+  if fz < 0 | fz >= d then fz = 0
+  fm = form
+  if fm <> 2 then fm = 1
+  assembler setnumfuz 0
+  assembler setnumdgts d
+  assembler setnumfuz fz
+  assembler setnumfrm fm
+  return
+
+/** Check ANSI/ooRexx numeric syntax on a string value. */
+llo_scalar_is_number: procedure = .int
+  arg text = .string
+  s = .string
+  len = .int
+  i = .int
+  ch = .string
+  digits = .int
+  dot = .int
+  exp = .int
+  s = strip(text)
+  if s == '' then return 0
+  ch = left(s, 1)
+  if ch == '+' | ch == '-' then s = strip(substr(s, 2), 'L')
+  len = length(s)
+  if len = 0 then return 0
+  digits = 0
+  dot = 0
+  exp = 0
+  i = 1
+  do while i <= len
+    ch = substr(s, i, 1)
+    if ch >= '0' & ch <= '9' then digits = digits + 1
+    else if ch == '.' & dot = 0 & exp = 0 then dot = 1
+    else if (ch == 'e' | ch == 'E') & exp = 0 & digits > 0 then do
+      exp = 1
+      digits = 0
+      if i < len then do
+        ch = substr(s, i + 1, 1)
+        if ch == '+' | ch == '-' then i = i + 1
+      end
+    end
+    else return 0
+    i = i + 1
+  end
+  return digits > 0
+
+/** Direct OoRef LOSTDIGITS check (mutates expose val to cache STR_WITH_EXACT_DEC18). */
+llo_ref_lostdigits: procedure = .string
+  arg expose val = .OoRef, digits = .int
+  d = .int
+  d = digits
+  if d < 1 then d = 9
+  return val.lostDigitsFast(d)
+
+/** Direct OoRef -> .int conversion under active digits without RexxValue allocation. */
+llo_ref_to_int: procedure = .int
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg expose val = .OoRef, digits = .int, fuzz = .int, form = .int, expose ok = .int
+  st = .int; d = .int; dec = .decimal; ival = .int
+  ok = 0
+  st = val.ensureNumericState()
+  if st = 0 then return 0
+  d = digits
+  if d < 1 then d = 9
+  call llo_apply_numeric(d, fuzz, form)
+  do
+    dec = val.decimalUnderActive(d)
+    ival = dec as .int
+    if (ival as .decimal) <> dec then return 0
+    ok = 1
+    return ival
+  on signal
+    ok = 0
+    return 0
+  end
+  return 0
+
+_llo_int_op_decimal: procedure = .decimal
+  numeric digits inherited
+  numeric form inherited
+  arg expose val = .OoRef, active_digits = .int
+  st = .int; text = .string; prec = .int
+  st = val.ensureNumericState()
+  if st = 1 then do
+    if active_digits < 19 then assembler setnumdgts 19
+    return val.decimalUnderActive(19)
+  end
+  text = _llo_clean_num_text(val.scalar())
+  prec = active_digits
+  if length(text) > prec then prec = length(text)
+  assembler setnumdgts prec
+  return text as .decimal
+
+/** Direct OoRef binary arithmetic returning lazy FIXED_DEC OoRef (0 DTOS/STOD/RexxValue in loops!). */
+llo_ref_arith: procedure = .OoRef
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg op = .string, expose lhs = .OoRef, expose rhs = .OoRef, digits = .int, fuzz = .int, form = .int, expose err_code = .string
+  lst = .int; rst = .int; d = .int; fm = .int; lsc = .int; rsc = .int; sc = .int
+  ldec = .decimal; rdec = .decimal; out_dec = .decimal
+  wok = .int; wexp = .int; fallback_s = .string
+  err_code = ''
+  lst = lhs.ensureNumericState()
+  if lst = 0 then do; err_code = '41.1'; return .OoRef(); end
+  rst = rhs.ensureNumericState()
+  if rst = 0 then do; err_code = '41.1'; return .OoRef(); end
+  d = digits
+  if d < 1 then d = 9
+  fm = form
+  if fm <> 2 then fm = 1
+  if d > 4094 then do
+    fallback_s = llo_scalar_arith(op, lhs.scalar(), rhs.scalar(), d, fuzz, fm, err_code)
+    if err_code \== '' then return .OoRef()
+    return .OoRef.ofString(fallback_s)
+  end
+  call llo_apply_numeric(d, fuzz, fm)
+  do
+    select
+      when op == '+' then do
+        lsc = lhs.fractionScaleFast(); rsc = rhs.fractionScaleFast()
+        sc = lsc; if rsc > sc then sc = rsc
+        out_dec = lhs.decimalUnderActive(d) + rhs.decimalUnderActive(d)
+        if out_dec = 0d then return .OoRef.ofInt(0)
+        return .OoRef.ofLazyDecimal(out_dec, d, fm, sc, (sc = 0))
+      end
+      when op == '-' then do
+        lsc = lhs.fractionScaleFast(); rsc = rhs.fractionScaleFast()
+        sc = lsc; if rsc > sc then sc = rsc
+        out_dec = lhs.decimalUnderActive(d) - rhs.decimalUnderActive(d)
+        if out_dec = 0d then return .OoRef.ofInt(0)
+        return .OoRef.ofLazyDecimal(out_dec, d, fm, sc, (sc = 0))
+      end
+      when op == '*' then do
+        sc = lhs.fractionScaleFast() + rhs.fractionScaleFast()
+        out_dec = lhs.decimalUnderActive(d) * rhs.decimalUnderActive(d)
+        if out_dec = 0d then return .OoRef.ofInt(0)
+        return .OoRef.ofLazyDecimal(out_dec, d, fm, sc, (sc = 0))
+      end
+      when op == '/' then do
+        rdec = rhs.decimalUnderActive(d)
+        if rdec = 0d then do; err_code = '42.3'; return .OoRef(); end
+        out_dec = lhs.decimalUnderActive(d) / rdec
+        if out_dec = 0d then return .OoRef.ofInt(0)
+        return .OoRef.ofLazyDecimal(out_dec, d, fm, 0, 0)
+      end
+      when op == '%' then do
+        rdec = rhs.decimalUnderActive(d)
+        if rdec = 0d then do; err_code = '42.3'; return .OoRef(); end
+        ldec = _llo_int_op_decimal(lhs, d)
+        rdec = _llo_int_op_decimal(rhs, d)
+        call llo_apply_numeric(d, fuzz, fm)
+        out_dec = ldec % rdec
+        if out_dec = 0d then return .OoRef.ofInt(0)
+        return .OoRef.ofLazyDecimal(out_dec, d, fm, 0, 1)
+      end
+      when op == '//' then do
+        rdec = rhs.decimalUnderActive(d)
+        if rdec = 0d then do; err_code = '42.3'; return .OoRef(); end
+        ldec = _llo_int_op_decimal(lhs, d)
+        rdec = _llo_int_op_decimal(rhs, d)
+        call llo_apply_numeric(d, fuzz, fm)
+        out_dec = ldec // rdec
+        if out_dec = 0d then return .OoRef.ofInt(0)
+        return .OoRef.ofLazyDecimal(out_dec, d, fm, 0, 0)
+      end
+      when op == '**' then do
+        wok = 0
+        wexp = llo_ref_to_int(rhs, d, fuzz, fm, wok)
+        if wok = 0 then do; err_code = '26.8'; return .OoRef(); end
+        call llo_apply_numeric(d, fuzz, fm)
+        ldec = lhs.decimalUnderActive(d)
+        if ldec = 0d & wexp < 0 then do; err_code = '42.3'; return .OoRef(); end
+        out_dec = ldec ** rhs.decimalUnderActive(d)
+        if out_dec = 0d then return .OoRef.ofInt(0)
+        return .OoRef.ofLazyDecimal(out_dec, d, fm, 0, 0)
+      end
+      otherwise do
+        err_code = '41.1'
+        return .OoRef()
+      end
+    end
+  on signal division_by_zero
+    err_code = '42.3'
+    return .OoRef()
+  on signal conversion_error
+    err_code = '41.1'
+    return .OoRef()
+  on signal overflow_underflow
+    err_code = '42.1'
+    return .OoRef()
+  on signal
+    err_code = '41.1'
+    return .OoRef()
+  end
+  return .OoRef()
+
+/** Direct OoRef unary '+', '-', '\' returning lazy OoRef without intermediate RexxValue. */
+llo_ref_unary: procedure = .OoRef
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg op = .string, expose val = .OoRef, digits = .int, fuzz = .int, form = .int, expose err_code = .string
+  s = .string; st = .int; d = .int; fm = .int; out_dec = .decimal
+  err_code = ''
+  if op == '\' | op == '¬' then do
+    s = val.scalar()
+    if s == '0' then return .OoRef.ofBool(1)
+    if s == '1' then return .OoRef.ofBool(0)
+    err_code = '34.900'
+    return .OoRef()
+  end
+  st = val.ensureNumericState()
+  if st = 0 then do
+    err_code = '41.3'
+    return .OoRef()
+  end
+  d = digits; if d < 1 then d = 9
+  fm = form; if fm <> 2 then fm = 1
+  if d > 4094 then do
+    s = llo_scalar_unary(op, val.scalar(), d, fuzz, fm, err_code)
+    if err_code \== '' then return .OoRef()
+    return .OoRef.ofString(s)
+  end
+  call llo_apply_numeric(d, fuzz, fm)
+  do
+    if op == '-' then out_dec = -val.decimalUnderActive(d)
+    else out_dec = 0d + val.decimalUnderActive(d)
+    if out_dec = 0d then return .OoRef.ofInt(0)
+    return .OoRef.ofLazyDecimal(out_dec, d, fm, 0, (val.fractionScaleFast() = 0))
+  on signal
+    err_code = '41.3'
+    return .OoRef()
+  end
+  return .OoRef()
+
+/** Direct OoRef loose ANSI/ooRexx comparison returning -1, 0, or 1 without RexxValue allocation. */
+llo_ref_cmp: procedure = .int
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg expose lhs = .OoRef, expose rhs = .OoRef, digits = .int, fuzz = .int, form = .int
+  lst = .int; rst = .int; d = .int; ldec = .decimal; rdec = .decimal
+  ls = .string; rs = .string
+  lst = lhs.ensureNumericState()
+  rst = rhs.ensureNumericState()
+  if lst > 0 & rst > 0 then do
+    d = digits; if d < 1 then d = 9
+    call llo_apply_numeric(d, fuzz, form)
+    ldec = lhs.decimalUnderActive(d)
+    rdec = rhs.decimalUnderActive(d)
+    if ldec = rdec then return 0
+    if ldec < rdec then return -1
+    return 1
+  end
+  ls = strip(lhs.scalar())
+  rs = strip(rhs.scalar())
+  if length(ls) < length(rs) then ls = ls || copies(' ', length(rs) - length(ls))
+  else if length(rs) < length(ls) then rs = rs || copies(' ', length(ls) - length(rs))
+  if ls = rs then return 0
+  if ls < rs then return -1
+  return 1
+
+/** Convert an ooRexx whole number string to .int under active digits. */
+llo_scalar_to_int: procedure = .int
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg text = .string, digits = .int, fuzz = .int, form = .int, expose ok = .int
+  r = .OoRef
+  r = .OoRef.ofString(text)
+  return llo_ref_to_int(r, digits, fuzz, form, ok)
+
+/** Check whether operand exceeds active NUMERIC DIGITS for LOSTDIGITS traps. */
+llo_scalar_lostdigits: procedure = .string
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg text = .string, digits = .int, fuzz = .int, form = .int
+  rv = .rexxvalue..RexxValue
+  call llo_apply_numeric(digits, fuzz, form)
+  rv = .rexxvalue..RexxValue(text)
+  return rv.lostDigitsDescription()
+
+/** Execute Classic/ooRexx binary arithmetic on two .string scalars. */
+llo_scalar_arith: procedure = .string
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg op = .string, lhs = .string, rhs = .string, digits = .int, fuzz = .int, form = .int, expose err_code = .string
+  lv = .rexxvalue..RexxValue
+  rv = .rexxvalue..RexxValue
+  out = .rexxvalue..RexxValue
+  rdec = .decimal
+  wok = .int
+  wexp = .int
+  err_code = ''
+  if llo_scalar_is_number(lhs) = 0 then do
+    err_code = '41.1'
+    return ''
+  end
+  if llo_scalar_is_number(rhs) = 0 then do
+    err_code = '41.1'
+    return ''
+  end
+  call llo_apply_numeric(digits, fuzz, form)
+  lv = .rexxvalue..RexxValue(lhs)
+  rv = .rexxvalue..RexxValue(rhs)
+  do
+    select
+      when op == '+' then out = lv.add(rv, 1)
+      when op == '-' then out = lv.subtract(rv, 1)
+      when op == '*' then out = lv.multiply(rv, 1)
+      when op == '/' then do
+        rdec = rv.asDecimal(1)
+        if rdec = 0d then do; err_code = '42.3'; return ''; end
+        out = lv.divide(rv, 1)
+      end
+      when op == '%' then do
+        rdec = rv.asDecimal(1)
+        if rdec = 0d then do; err_code = '42.3'; return ''; end
+        out = lv.integerDivide(rv, 1)
+      end
+      when op == '//' then do
+        rdec = rv.asDecimal(1)
+        if rdec = 0d then do; err_code = '42.3'; return ''; end
+        out = lv.remainder(rv, 1)
+      end
+      when op == '**' then do
+        wok = 0
+        wexp = llo_scalar_to_int(rhs, digits, fuzz, form, wok)
+        if wok = 0 then do; err_code = '26.8'; return ''; end
+        if lv.asDecimal(1) = 0d & wexp < 0 then do; err_code = '42.3'; return ''; end
+        out = lv.power(rv, 1)
+      end
+      otherwise do
+        err_code = '41.1'
+        return ''
+      end
+    end
+    return out.asString(1)
+  on signal division_by_zero
+    err_code = '42.3'
+    return ''
+  on signal conversion_error
+    err_code = '41.1'
+    return ''
+  on signal overflow_underflow
+    err_code = '42.1'
+    return ''
+  on signal
+    err_code = '41.1'
+    return ''
+  end
+  return ''
+
+/** Execute Classic/ooRexx unary '+', '-', or '\' on a .string scalar. */
+llo_scalar_unary: procedure = .string
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg op = .string, val = .string, digits = .int, fuzz = .int, form = .int, expose err_code = .string
+  rv = .rexxvalue..RexxValue
+  out = .rexxvalue..RexxValue
+  err_code = ''
+  if op == '\' | op == '¬' then do
+    if val == '0' then return '1'
+    if val == '1' then return '0'
+    err_code = '34.900'
+    return ''
+  end
+  if llo_scalar_is_number(val) = 0 then do
+    err_code = '41.3'
+    return ''
+  end
+  call llo_apply_numeric(digits, fuzz, form)
+  rv = .rexxvalue..RexxValue(val)
+  do
+    if op == '-' then out = rv.negate(1)
+    else out = rv.positive(1)
+    return out.asString(1)
+  on signal
+    err_code = '41.3'
+    return ''
+  end
+  return ''
+
+/** Loose ANSI/ooRexx comparison returning -1, 0, or 1. */
+llo_scalar_cmp: procedure = .int
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg lhs = .string, rhs = .string, digits = .int, fuzz = .int, form = .int
+  lr = .OoRef
+  rr = .OoRef
+  lr = .OoRef.ofString(lhs)
+  rr = .OoRef.ofString(rhs)
+  return llo_ref_cmp(lr, rr, digits, fuzz, form)
+
+/** Strict codepoint comparison returning -1, 0, or 1. */
+llo_scalar_strict_cmp: procedure = .int
+  arg lhs = .string, rhs = .string
+  llen = .int
+  rlen = .int
+  common = .int
+  i = .int
+  lc = .int
+  rc = .int
+  if lhs == rhs then return 0
+  assembler strlen llen, lhs
+  assembler strlen rlen, rhs
+  common = llen
+  if rlen < common then common = rlen
+  do i = 0 to common - 1
+    assembler strchar lc, lhs, i
+    assembler strchar rc, rhs, i
+    if lc < rc then return -1
+    if lc > rc then return 1
+  end
+  if llen < rlen then return -1
+  return 1

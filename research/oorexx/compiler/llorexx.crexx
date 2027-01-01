@@ -1,0 +1,76 @@
+/* cREXX License (MIT). Level O (ooRexx) Direct Semantic-IR Source Runner CLI (llorexx).
+ * Zero rxfnsl-rxas imports — executes .rex / .cls programs directly over llirexecute. */
+options levelb
+import rxfnsb
+import llodynamic
+
+main: procedure = .int
+  arg argv = .string[]
+  req_dirs = .string[]
+  script_args = .string[]
+  script_path = .string
+  eval_code = .string
+  has_eval = .int
+  i = .int
+  opt = .string
+  out_txt = .string
+  err_txt = .string
+  rc_run = .int
+
+  script_path = ''
+  eval_code = ''
+  has_eval = 0
+  i = 1
+  do while i <= argv[0]
+    opt = argv[i]
+    if script_path == '' & has_eval = 0 then do
+      if opt == '-h' | opt == '--help' then do
+        say 'Usage: llorexx [--requires-path <dir>] [-e <code> | <script.rex>] [args...]'
+        return 0
+      end
+      if opt == '--requires-path' | opt == '-I' then do
+        i = i + 1
+        if i > argv[0] then do
+          say 'llorexx: missing directory after ' || opt
+          return 2
+        end
+        req_dirs[req_dirs[0] + 1] = argv[i]
+        i = i + 1
+        iterate
+      end
+      if opt == '-e' then do
+        i = i + 1
+        if i > argv[0] then do
+          say 'llorexx: missing source string after -e'
+          return 2
+        end
+        eval_code = argv[i]
+        has_eval = 1
+        i = i + 1
+        iterate
+      end
+      script_path = opt
+      i = i + 1
+      iterate
+    end
+    if opt == '--' & script_args[0] = 0 then do
+      i = i + 1
+      iterate
+    end
+    script_args[script_args[0] + 1] = opt
+    i = i + 1
+  end
+
+  if has_eval then do
+    rc_run = llodynamic..llo_run_source(eval_code as .binary, '<cli-eval>', script_args, req_dirs, 0, out_txt, err_txt)
+  end
+  else do
+    if script_path == '' then do
+      say 'Usage: llorexx [--requires-path <dir>] [-e <code> | <script.rex>] [args...]'
+      return 2
+    end
+    rc_run = llodynamic..llo_run_file(script_path, script_args, req_dirs, 0, out_txt, err_txt)
+  end
+
+  if err_txt \== '' then say err_txt
+  return rc_run

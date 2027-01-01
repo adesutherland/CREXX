@@ -1,0 +1,2950 @@
+/* cREXX License (MIT). Level O unified runtime session (OoEnv), per-fiber
+ * OoActivity activation frame stacks, per-OVP re-entrant GUARDED locks &
+ * condition-waiter queues, OoReplyBox early-return synchronization, condition/trap
+ * transport (SIGNAL ON / CALL ON / RAISE / CONDITION('O') / NOSTRING / NOVALUE /
+ * SYNTAX), Stream & RexxQueue registries, Package/Requires loader table, and
+ * pluggable message/dynamic interfaces. Zero MKREF (reference) instructions. */
+options levelb
+namespace lloenv expose OoMessageSender OoDynamicHooks OoOvpObserver OoActivity OoReplyBox OoEnv _env llo_reset_env llo_set_sender llo_set_dynamic_hooks llo_send_msg llo_coerce_string llo_call_routine_slot llo_spawn_message llo_wait_message llo_spawn_timer llo_wake_tag llo_dyn_interpret llo_dyn_method llo_dyn_routine llo_dyn_package llo_dyn_invoke_ir llo_raise_syntax llo_raise_condition
+import rxfnsb
+import _rxcheckpoint
+import rxfs
+import rexxclassicstream
+import lloref
+import lloheap
+import llobehav
+import llounicode
+import llobifs
+
+/** Interface implemented by llodispatch to break cyclic imports with stdlib. */
+OoMessageSender: interface
+  sendMsg: method = .lloref..OoRef
+    arg site_id = .int, recv = .lloref..OoRef, msg_upper = .string, args = .lloref..OoRef[], super_cls = .int
+  coerceString: method = .string
+    arg val = .lloref..OoRef
+  invokeRoutineSlot: method = .lloref..OoRef
+    arg rtn_slot = .int, args = .lloref..OoRef[], is_func = .int
+  spawnMessage: method = .void
+    arg msg_slot = .int
+  waitMessage: method = .void
+    arg msg_slot = .int
+  spawnTimer: method = .void
+    arg timer_slot = .int, is_ticker = .int, delay_us = .int, interval_us = .int
+  wakeTag: method = .void
+    arg wake_tag = .int
+
+/** Interface implemented by llodynamic for INTERPRET, Method~new, Routine~new,
+ * Package~new, ::REQUIRES, and direct LLIR function execution. */
+OoDynamicHooks: interface
+  evalInterpret: method = .int
+    arg code_str = .string
+  compileMethod: method = .int
+    arg pkg_slot = .int, mname = .string, src_str = .string
+  compileRoutine: method = .int
+    arg pkg_slot = .int, rname = .string, src_str = .string
+  loadPackage: method = .int
+    arg name_or_path = .string, src_str = .string, has_src = .int
+  invokeIr: method = .lloref..OoRef
+    arg unit_id = .int, fn_id = .int, frame_id = .int, expose has_ret = .int
+
+/** Hook notified by OoHeap when an exposed OVP variable or stem mutates while
+ * at least one fiber is parked in GUARD WHEN on that OVP. */
+OoOvpObserver: class implements .lloheap..OoOvpWakeHook
+  *: factory
+    return
+
+  onOvpMutated: method = .void
+    arg ovp_pid = .int
+    call _env.notifyOvpMutated(ovp_pid)
+    return
+
+/** Reply / pre-REPLY outcome box shared between a caller parked in llo_send
+ * and a child activity running a _may_reply == 1 method. */
+OoReplyBox: class
+  _active = .int
+  _wake_tag = .int
+  _done = .int
+  _outcome = .int
+  _val = .lloref..OoRef
+  _has_val = .int
+  _u_cond = .string
+  _u_code = .string
+  _u_msg = .string
+  _u_desc = .string
+  _u_add_slot = .int
+  _u_obj_slot = .int
+  _u_ret = .lloref..OoRef
+  _u_has_ret = .int
+  _u_exit_mode = .int
+  _u_exit_code = .int
+
+  *: factory
+    _active = 0
+    _wake_tag = 0
+    _done = 0
+    _outcome = 0
+    _val = .lloref..OoRef()
+    _has_val = 0
+    _u_cond = ''
+    _u_code = ''
+    _u_msg = ''
+    _u_desc = ''
+    _u_add_slot = 0
+    _u_obj_slot = 0
+    _u_ret = .lloref..OoRef()
+    _u_has_ret = 0
+    _u_exit_mode = 0
+    _u_exit_code = 0
+    return
+
+  resetBox: method = .void
+    arg wake_tag = .int
+    absent = .lloref..OoRef
+    absent = .lloref..OoRef()
+    _active = 1
+    _wake_tag = wake_tag
+    _done = 0
+    _outcome = 0
+    _val = absent
+    _has_val = 0
+    _u_cond = ''
+    _u_code = ''
+    _u_msg = ''
+    _u_desc = ''
+    _u_add_slot = 0
+    _u_obj_slot = 0
+    _u_ret = absent
+    _u_has_ret = 0
+    _u_exit_mode = 0
+    _u_exit_code = 0
+    return
+
+  clearBox: method = .void
+    absent = .lloref..OoRef
+    absent = .lloref..OoRef()
+    _active = 0
+    _wake_tag = 0
+    _done = 0
+    _outcome = 0
+    _val = absent
+    _has_val = 0
+    _u_cond = ''
+    _u_code = ''
+    _u_msg = ''
+    _u_desc = ''
+    _u_add_slot = 0
+    _u_obj_slot = 0
+    _u_ret = absent
+    _u_has_ret = 0
+    _u_exit_mode = 0
+    _u_exit_code = 0
+    return
+
+  isActive: method = .int
+    return _active
+
+  wakeTag: method = .int
+    return _wake_tag
+
+  isDone: method = .int
+    return _done
+
+  outcome: method = .int
+    return _outcome
+
+  val: method = .lloref..OoRef
+    return _val
+
+  hasVal: method = .int
+    return _has_val
+
+  addSlot: method = .int
+    return _u_add_slot
+
+  objSlot: method = .int
+    return _u_obj_slot
+
+  uCond: method = .string
+    return _u_cond
+
+  uCode: method = .string
+    return _u_code
+
+  uMsg: method = .string
+    return _u_msg
+
+  uDesc: method = .string
+    return _u_desc
+
+  uRet: method = .lloref..OoRef
+    return _u_ret
+
+  uHasRet: method = .int
+    return _u_has_ret
+
+  uExitMode: method = .int
+    return _u_exit_mode
+
+  uExitCode: method = .int
+    return _u_exit_code
+
+  setResult: method = .void
+    arg v = .lloref..OoRef, hv = .int
+    _done = 1
+    _outcome = 1
+    _val = v
+    _has_val = hv
+    return
+
+  setCondition: method = .void
+    arg cond_s = .string, code_s = .string, msg_s = .string, desc_s = .string, add_s = .int, obj_s = .int, ret_v = .lloref..OoRef, has_r = .int, exit_m = .int
+    _done = 1
+    _outcome = 2
+    _u_cond = cond_s
+    _u_code = code_s
+    _u_msg = msg_s
+    _u_desc = desc_s
+    _u_add_slot = add_s
+    _u_obj_slot = obj_s
+    _u_ret = ret_v
+    _u_has_ret = has_r
+    _u_exit_mode = exit_m
+    return
+
+  setExit: method = .void
+    arg ret_v = .lloref..OoRef, has_r = .int, ec = .int
+    _done = 1
+    _outcome = 3
+    _u_ret = ret_v
+    _u_has_ret = has_r
+    _u_exit_code = ec
+    return
+
+/** Per-fiber Level O activity activation stack, unwind registers, and spawn task. */
+OoActivity: class
+  _act_id = .int
+  _alive = .int
+  _parent_borrowing_act = .int
+  _current_pkg_slot = .int
+  _timer_anchor_us = .int
+  _quantum = .int
+
+  /* Spawned child fiber task descriptor (1=REPLY method, 2=Message~start, 3=Alarm/Ticker) */
+  _task_kind = .int
+  _task_recv = .lloref..OoRef
+  _task_mid = .int
+  _task_def_cls = .int
+  _task_sup_scope = .int
+  _task_msg = .string
+  _task_args = .lloref..OoRef[]
+  _task_box_id = .int
+  _task_slot = .int
+  _task_is_ticker = .int
+  _task_delay_us = .int
+  _task_interval_us = .int
+
+  /* Activation Frame Stack (1-based depth _top) */
+  _top = .int
+  _f_pool = .int[]
+  _f_pkg = .int[]
+  _f_self = .lloref..OoRef[]
+  _f_super = .int[]
+  _f_def_cls = .int[]
+  _f_msg = .string[]
+  _f_exec_slot = .int[]
+  _f_arg_base = .int[]
+  _f_arg_cnt = .int[]
+  _arg_stack = .lloref..OoRef[]
+  _arg_top = .int
+  _f_digits = .int[]
+  _f_fuzz = .int[]
+  _f_form = .int[]
+  _f_trace = .string[]
+  _f_addr = .string[]
+  _f_prev_addr = .string[]
+  _f_line = .int[]
+  _f_cond_slot = .int[]
+  _f_cond_inst = .string[]
+  _f_cond_state = .string[]
+  _f_traps = .object[]
+  _f_has_traps = .int[]
+  _f_is_interpret = .int[]
+  _f_owns_pool = .int[]
+  _f_parent_pool = .int[]
+  _f_entry_label = .int[]
+  _f_pend_call_lbl = .string[]
+  _f_pend_call_cond = .string[]
+  _f_pend_call_slot = .int[]
+  _f_has_result = .int[]
+  _f_result = .lloref..OoRef[]
+  _f_ovp_pool = .int[]
+  _f_is_guarded = .int[]
+  _f_borrowed_ovp = .int[]
+  _f_reply_box = .int[]
+  _f_replied = .int[]
+
+  /* Per-activity unwind state */
+  _unwind_kind = .int
+  _unwind_label = .string
+  _unwind_cond = .string
+  _unwind_code = .string
+  _unwind_msg = .string
+  _unwind_desc = .string
+  _unwind_add_slot = .int
+  _unwind_obj_slot = .int
+  _unwind_ret = .lloref..OoRef
+  _unwind_has_ret = .int
+  _unwind_exit_mode = .int
+  _exit_code = .int
+  _dyn_roots = .int[]
+  _dyn_root_top = .int
+
+  *: factory
+    arg aid = 1, init_pkg = 0, parent_borrow = 0
+    _act_id = aid
+    _alive = 1
+    _parent_borrowing_act = parent_borrow
+    _current_pkg_slot = init_pkg
+    _timer_anchor_us = llobifs..llo_now_epoch_us()
+    _quantum = 64
+    _task_kind = 0
+    _task_recv = .lloref..OoRef()
+    _task_mid = 0
+    _task_def_cls = 0
+    _task_sup_scope = 0
+    _task_msg = ''
+    _task_box_id = 0
+    _task_slot = 0
+    _task_is_ticker = 0
+    _task_delay_us = 0
+    _task_interval_us = 0
+    _top = 0
+    _arg_top = 0
+    _unwind_kind = 0
+    _unwind_label = ''
+    _unwind_cond = ''
+    _unwind_code = ''
+    _unwind_msg = ''
+    _unwind_desc = ''
+    _unwind_add_slot = 0
+    _unwind_obj_slot = 0
+    _unwind_ret = .lloref..OoRef()
+    _unwind_has_ret = 0
+    _unwind_exit_mode = 0
+    _exit_code = 0
+    _dyn_root_top = 0
+    return
+
+  resetActivity: method = .void
+    arg aid = .int, init_pkg = .int, parent_borrow = .int
+    absent = .lloref..OoRef
+    absent = .lloref..OoRef()
+    _act_id = aid
+    _alive = 1
+    _dyn_root_top = 0
+    _parent_borrowing_act = parent_borrow
+    _current_pkg_slot = init_pkg
+    _timer_anchor_us = llobifs..llo_now_epoch_us()
+    _quantum = 64
+    _task_kind = 0
+    _task_recv = absent
+    _task_mid = 0
+    _task_def_cls = 0
+    _task_sup_scope = 0
+    _task_msg = ''
+    assembler setattrs _task_args, 0
+    _task_box_id = 0
+    _task_slot = 0
+    _task_is_ticker = 0
+    _task_delay_us = 0
+    _task_interval_us = 0
+    _top = 0
+    _arg_top = 0
+    _unwind_kind = 0
+    _unwind_label = ''
+    _unwind_cond = ''
+    _unwind_code = ''
+    _unwind_msg = ''
+    _unwind_desc = ''
+    _unwind_add_slot = 0
+    _unwind_obj_slot = 0
+    _unwind_ret = absent
+    _unwind_has_ret = 0
+    _unwind_exit_mode = 0
+    _exit_code = 0
+    return
+
+  shutdownActivity: method = .void
+    absent = .lloref..OoRef
+    absent = .lloref..OoRef()
+    _alive = 0
+    _parent_borrowing_act = 0
+    _task_kind = 0
+    _task_recv = absent
+    assembler setattrs _task_args, 0
+    _task_box_id = 0
+    _task_slot = 0
+    _unwind_ret = absent
+    return
+
+  actId: method = .int
+    return _act_id
+
+  isAlive: method = .int
+    return _alive
+
+  parentBorrowingAct: method = .int
+    return _parent_borrowing_act
+
+  setParentBorrowingAct: method = .void
+    arg p = .int
+    _parent_borrowing_act = p
+    return
+
+  currentPackage: method = .int
+    if _top > 0 & _f_pkg[_top] > 0 then return _f_pkg[_top]
+    return _current_pkg_slot
+
+  setCurrentPackage: method = .void
+    arg pkg_slot = .int
+    _current_pkg_slot = pkg_slot
+    return
+
+  timerAnchorUs: method = .int
+    return _timer_anchor_us
+
+  setTimerAnchorUs: method = .void
+    arg us = .int
+    _timer_anchor_us = us
+    return
+
+  tickQuantum: method = .int
+    _quantum = _quantum - 1
+    if _quantum <= 0 then do
+      _quantum = 64
+      return 1
+    end
+    return 0
+
+  setReplyTask: method = .void
+    arg recv = .lloref..OoRef, mid = .int, def_cls = .int, sup_scope = .int, msg_upper = .string, args = .lloref..OoRef[], box_id = .int
+    i = .int
+    _task_kind = 1
+    _task_recv = recv
+    _task_mid = mid
+    _task_def_cls = def_cls
+    _task_sup_scope = sup_scope
+    _task_msg = msg_upper
+    assembler setattrs _task_args, 0
+    do i = 1 to args[0]
+      _task_args[i] = args[i]
+    end
+    _task_box_id = box_id
+    return
+
+  setMessageTask: method = .void
+    arg msg_slot = .int
+    _task_kind = 2
+    _task_slot = msg_slot
+    return
+
+  setTimerTask: method = .void
+    arg timer_slot = .int, is_ticker = .int, delay_us = .int, interval_us = .int
+    _task_kind = 3
+    _task_slot = timer_slot
+    _task_is_ticker = is_ticker
+    _task_delay_us = delay_us
+    _task_interval_us = interval_us
+    return
+
+  taskKind: method = .int
+    return _task_kind
+
+  taskRecv: method = .lloref..OoRef
+    return _task_recv
+
+  taskMid: method = .int
+    return _task_mid
+
+  taskDefCls: method = .int
+    return _task_def_cls
+
+  taskSupScope: method = .int
+    return _task_sup_scope
+
+  taskMsg: method = .string
+    return _task_msg
+
+  taskArgs: method = .lloref..OoRef[]
+    res = .lloref..OoRef[]
+    i = .int
+    do i = 1 to _task_args[0]
+      res[i] = _task_args[i]
+    end
+    return res
+
+  taskBoxId: method = .int
+    return _task_box_id
+
+  taskSlot: method = .int
+    return _task_slot
+
+  taskIsTicker: method = .int
+    return _task_is_ticker
+
+  taskDelayUs: method = .int
+    return _task_delay_us
+
+  taskIntervalUs: method = .int
+    return _task_interval_us
+
+  topFrame: method = .int
+    return _top
+
+  pushFrame: method = .int
+    arg pkg_slot = .int, recv = .lloref..OoRef, def_cls = .int, super_cls = .int, msg_name = .string, exec_slot = .int, args = .lloref..OoRef[], init_digits = 9, init_fuzz = 0, init_form = 1, is_interp = 0, share_pool = 0
+    d = .int
+    pid = .int
+    i = .int
+    d = _top + 1
+    _top = d
+    if share_pool > 0 then do
+      pid = share_pool
+      _f_owns_pool[d] = 0
+      _f_parent_pool[d] = share_pool
+    end
+    else do
+      pid = _heap.allocFramePool()
+      _f_owns_pool[d] = 1
+      _f_parent_pool[d] = 0
+    end
+    _f_pool[d] = pid
+    _f_entry_label[d] = 0
+    _f_pend_call_lbl[d] = ''
+    _f_pend_call_cond[d] = ''
+    _f_pend_call_slot[d] = 0
+    _f_pkg[d] = pkg_slot
+    _f_self[d] = recv
+    _f_super[d] = super_cls
+    _f_def_cls[d] = def_cls
+    _f_msg[d] = msg_name
+    _f_exec_slot[d] = exec_slot
+    _f_arg_base[d] = _arg_top
+    _f_arg_cnt[d] = args[0]
+    do i = 1 to args[0]
+      _arg_top = _arg_top + 1
+      _arg_stack[_arg_top] = args[i]
+    end
+    _f_digits[d] = init_digits
+    _f_fuzz[d] = init_fuzz
+    _f_form[d] = init_form
+    _f_trace[d] = 'N'
+    _f_addr[d] = 'SYSTEM'
+    _f_prev_addr[d] = 'SYSTEM'
+    _f_line[d] = 1
+    _f_cond_slot[d] = 0
+    _f_cond_inst[d] = ''
+    _f_cond_state[d] = ''
+    _f_has_traps[d] = 0
+    _f_is_interpret[d] = is_interp
+    _f_has_result[d] = 0
+    _f_result[d] = .lloref..OoRef()
+    _f_ovp_pool[d] = 0
+    _f_is_guarded[d] = 0
+    _f_borrowed_ovp[d] = 0
+    _f_reply_box[d] = 0
+    _f_replied[d] = 0
+    if share_pool = 0 & recv.isPresent() then do
+      call _heap.setSimpleVar(pid, 'SELF', recv)
+      if super_cls > 0 then call _heap.setSimpleVar(pid, 'SUPER', _heap.refForSlot(super_cls))
+    end
+    return d
+
+  popFrame: method = .void
+    arg release_pool = 1, expose out_ovp = .int, expose out_borrowed = .int
+    d = .int
+    pid = .int
+    i = .int
+    absent = .lloref..OoRef
+    out_ovp = 0
+    out_borrowed = 0
+    if _top < 1 then return
+    d = _top
+    if _f_is_guarded[d] & _f_ovp_pool[d] > 0 then do
+      out_ovp = _f_ovp_pool[d]
+      out_borrowed = _f_borrowed_ovp[d]
+    end
+    _f_ovp_pool[d] = 0
+    _f_is_guarded[d] = 0
+    _f_borrowed_ovp[d] = 0
+    _f_reply_box[d] = 0
+    _f_replied[d] = 0
+    pid = _f_pool[d]
+    if release_pool & _f_owns_pool[d] then call _heap.releaseFramePool(pid)
+    absent = .lloref..OoRef()
+    do i = _arg_top to _f_arg_base[d] + 1 by -1
+      _arg_stack[i] = absent
+    end
+    _arg_top = _f_arg_base[d]
+    _f_arg_cnt[d] = 0
+    _f_self[d] = absent
+    _f_result[d] = absent
+    _f_has_traps[d] = 0
+    _f_pend_call_lbl[d] = ''
+    _f_pend_call_cond[d] = ''
+    _f_pend_call_slot[d] = 0
+    _top = d - 1
+    return
+
+  frameOvpPool: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_ovp_pool[d]
+
+  setFrameOvpPool: method = .void
+    arg ovp = .int, d = 0
+    if d < 1 then d = _top
+    if d >= 1 then _f_ovp_pool[d] = ovp
+    return
+
+  frameIsGuarded: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_is_guarded[d]
+
+  setFrameIsGuarded: method = .void
+    arg g = .int, d = 0
+    if d < 1 then d = _top
+    if d >= 1 then _f_is_guarded[d] = g
+    return
+
+  frameBorrowedOvp: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_borrowed_ovp[d]
+
+  setFrameBorrowedOvp: method = .void
+    arg b = .int, d = 0
+    if d < 1 then d = _top
+    if d >= 1 then _f_borrowed_ovp[d] = b
+    return
+
+  frameReplyBox: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_reply_box[d]
+
+  setFrameReplyBox: method = .void
+    arg box_id = .int, d = 0
+    if d < 1 then d = _top
+    if d >= 1 then _f_reply_box[d] = box_id
+    return
+
+  frameReplied: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_replied[d]
+
+  setFrameReplied: method = .void
+    arg r = .int, d = 0
+    if d < 1 then d = _top
+    if d >= 1 then _f_replied[d] = r
+    return
+
+  findDirectMethodFrame: method = .int
+    d = .int
+    d = _top
+    do while d >= 1 & _f_is_interpret[d] = 1
+      d = d - 1
+    end
+    return d
+
+  findEnclosingMethodFrame: method = .int
+    d = .int
+    d = _top
+    do while d >= 1 & (_f_is_interpret[d] = 1 | _f_entry_label[d] > 0)
+      d = d - 1
+    end
+    if d >= 1 & _f_self[d].isPresent() then return d
+    return 0
+
+  frameEntryLabel: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_entry_label[d]
+
+  setFrameEntryLabel: method = .void
+    arg lbl_id = .int, d = 0
+    if d < 1 then d = _top
+    if d >= 1 then _f_entry_label[d] = lbl_id
+    return
+
+  frameParentPool: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_parent_pool[d]
+
+  beginProcedurePool: method = .int
+    new_pid = .int
+    parent_pid = .int
+    if _top < 1 then return 0
+    if _f_owns_pool[_top] then return _f_parent_pool[_top]
+    parent_pid = _f_pool[_top]
+    new_pid = _heap.allocFramePool()
+    _f_pool[_top] = new_pid
+    _f_owns_pool[_top] = 1
+    _f_parent_pool[_top] = parent_pid
+    if _f_self[_top].isPresent() then do
+      call _heap.setSimpleVar(new_pid, 'SELF', _f_self[_top])
+      if _f_super[_top] > 0 then call _heap.setSimpleVar(new_pid, 'SUPER', _heap.refForSlot(_f_super[_top]))
+    end
+    return parent_pid
+
+  hasPendingCallTrap: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_pend_call_lbl[d] \== ''
+
+  takePendingCallTrap: method = .int
+    arg expose out_lbl = .string, expose out_cond = .string, expose out_cslot = .int
+    out_lbl = ''
+    out_cond = ''
+    out_cslot = 0
+    if _top < 1 then return 0
+    if _f_pend_call_lbl[_top] == '' then return 0
+    out_lbl = _f_pend_call_lbl[_top]
+    out_cond = _f_pend_call_cond[_top]
+    out_cslot = _f_pend_call_slot[_top]
+    _f_pend_call_lbl[_top] = ''
+    _f_pend_call_cond[_top] = ''
+    _f_pend_call_slot[_top] = 0
+    return 1
+
+  framePool: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_pool[d]
+
+  framePackage: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_pkg[d]
+
+  frameSelf: method = .lloref..OoRef
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return .lloref..OoRef()
+    return _f_self[d]
+
+  frameSuper: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_super[d]
+
+  frameDefiningClass: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_def_cls[d]
+
+  frameMessageName: method = .string
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return ''
+    return _f_msg[d]
+
+  frameExecutableSlot: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_exec_slot[d]
+
+  frameArgCount: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_arg_cnt[d]
+
+  frameArgAt: method = .lloref..OoRef
+    arg idx = .int, d = 0
+    if d < 1 then d = _top
+    if d < 1 then return .lloref..OoRef()
+    if idx < 1 | idx > _f_arg_cnt[d] then return .lloref..OoRef()
+    return _arg_stack[_f_arg_base[d] + idx]
+
+  frameArgsSnapshot: method = .lloref..OoRef[]
+    arg d = 0
+    res = .lloref..OoRef[]
+    cnt = .int
+    i = .int
+    if d < 1 then d = _top
+    cnt = frameArgCount(d)
+    do i = 1 to cnt
+      res[i] = frameArgAt(i, d)
+    end
+    return res
+
+  frameDigits: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 9
+    return _f_digits[d]
+
+  setFrameDigits: method = .void
+    arg dg = .int, d = 0
+    if d < 1 then d = _top
+    if d >= 1 then _f_digits[d] = dg
+    return
+
+  frameFuzz: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_fuzz[d]
+
+  setFrameFuzz: method = .void
+    arg fz = .int, d = 0
+    if d < 1 then d = _top
+    if d >= 1 then _f_fuzz[d] = fz
+    return
+
+  frameForm: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 1
+    return _f_form[d]
+
+  setFrameForm: method = .void
+    arg fm = .int, d = 0
+    if d < 1 then d = _top
+    if d >= 1 then _f_form[d] = fm
+    return
+
+  frameTrace: method = .string
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 'N'
+    return _f_trace[d]
+
+  setFrameTrace: method = .void
+    arg tr = .string, d = 0
+    if d < 1 then d = _top
+    if d >= 1 then _f_trace[d] = tr
+    return
+
+  frameAddress: method = .string
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 'SYSTEM'
+    return _f_addr[d]
+
+  setFrameAddress: method = .void
+    arg env_name = .string, d = 0
+    if d < 1 then d = _top
+    if d >= 1 then do
+      _f_prev_addr[d] = _f_addr[d]
+      _f_addr[d] = env_name
+    end
+    return
+
+  swapFrameAddress: method = .void
+    arg d = 0
+    tmp = .string
+    if d < 1 then d = _top
+    if d >= 1 then do
+      tmp = _f_addr[d]
+      _f_addr[d] = _f_prev_addr[d]
+      _f_prev_addr[d] = tmp
+    end
+    return
+
+  frameLine: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 1
+    return _f_line[d]
+
+  setFrameLine: method = .void
+    arg ln = .int, d = 0
+    if d < 1 then d = _top
+    if d >= 1 & ln > 0 then _f_line[d] = ln
+    return
+
+  frameIsInterpret: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_is_interpret[d]
+
+  setFrameResult: method = .void
+    arg r = .lloref..OoRef
+    pid = .int
+    if _top < 1 then return
+    pid = _f_pool[_top]
+    if r.isPresent() then do
+      _f_has_result[_top] = 1
+      _f_result[_top] = r
+      call _heap.setSimpleVar(pid, 'RESULT', r)
+    end
+    else do
+      _f_has_result[_top] = 0
+      _f_result[_top] = .lloref..OoRef()
+      call _heap.dropSimpleVar(pid, 'RESULT')
+    end
+    return
+
+  setTrap: method = .void
+    arg cond_upper = .string, mode = .int, handler_label = .string
+    traps = .lloref..OoHashTable
+    ignored = .int
+    if _top < 1 then return
+    if _f_has_traps[_top] = 0 then do
+      if mode = 0 then return
+      traps = .lloref..OoHashTable(8)
+      _f_has_traps[_top] = 1
+    end
+    else do
+      traps = _f_traps[_top] as .lloref..OoHashTable
+    end
+    if mode = 0 then do
+      ignored = traps.remove('M:' || cond_upper)
+    end
+    else do
+      call traps.put('M:' || cond_upper, mode)
+      call _heap.setSimpleVar(_f_pool[_top], '§TRAP§' || cond_upper, .lloref..OoRef.ofString(handler_label))
+    end
+    _f_traps[_top] = traps as .object
+    return
+
+  trapMode: method = .int
+    arg cond_upper = .string, expose handler_label = .string, d = 0
+    traps = .lloref..OoHashTable
+    m = .int
+    lr = .lloref..OoRef
+    handler_label = cond_upper
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    if _f_has_traps[d] = 0 then return 0
+    traps = _f_traps[d] as .lloref..OoHashTable
+    m = traps.get('M:' || cond_upper)
+    if m > 0 then do
+      lr = _heap.getSimpleVar(_f_pool[d], '§TRAP§' || cond_upper)
+      if lr.isString() & lr.scalar() \== '' then handler_label = lr.scalar()
+      return m
+    end
+    m = traps.get('M:ANY')
+    if m > 0 then do
+      lr = _heap.getSimpleVar(_f_pool[d], '§TRAP§ANY')
+      if lr.isString() & lr.scalar() \== '' then handler_label = lr.scalar()
+      else handler_label = 'ANY'
+      return m
+    end
+    return 0
+
+  setActiveCondition: method = .void
+    arg cond_dir_slot = .int, inst_kind = .string, state_str = .string, d = 0
+    if d < 1 then d = _top
+    if d < 1 then return
+    _f_cond_slot[d] = cond_dir_slot
+    _f_cond_inst[d] = inst_kind
+    _f_cond_state[d] = state_str
+    return
+
+  activeConditionSlot: method = .int
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return 0
+    return _f_cond_slot[d]
+
+  activeConditionInstruction: method = .string
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return ''
+    return _f_cond_inst[d]
+
+  activeConditionState: method = .string
+    arg d = 0
+    if d < 1 then d = _top
+    if d < 1 then return ''
+    return _f_cond_state[d]
+
+  unwindKind: method = .int
+    return _unwind_kind
+
+  clearUnwind: method = .void
+    _unwind_kind = 0
+    _unwind_label = ''
+    _unwind_cond = ''
+    _unwind_code = ''
+    _unwind_msg = ''
+    _unwind_desc = ''
+    _unwind_add_slot = 0
+    _unwind_obj_slot = 0
+    _unwind_ret = .lloref..OoRef()
+    _unwind_has_ret = 0
+    _unwind_exit_mode = 0
+    return
+
+  triggerSignalJump: method = .void
+    arg target_label = .string
+    if _top >= 1 then do
+      call _heap.setSimpleVar(_f_pool[_top], 'SIGL', .lloref..OoRef.ofString(_f_line[_top] as .string))
+    end
+    _unwind_kind = 1
+    _unwind_label = llounicode..llo_simple_upper(strip(target_label))
+    return
+
+  unwindLabel: method = .string
+    return _unwind_label
+
+  triggerReturn: method = .void
+    arg ret_val = .lloref..OoRef, has_val = .int
+    _unwind_kind = 4
+    _unwind_ret = ret_val
+    _unwind_has_ret = has_val
+    return
+
+  unwindReturnVal: method = .lloref..OoRef
+    return _unwind_ret
+
+  unwindHasReturn: method = .int
+    return _unwind_has_ret
+
+  triggerExit: method = .void
+    arg ret_val = .lloref..OoRef, has_val = .int, code_int = 0
+    _unwind_kind = 3
+    _unwind_ret = ret_val
+    _unwind_has_ret = has_val
+    _exit_code = code_int
+    return
+
+  exitCode: method = .int
+    return _exit_code
+
+  setPropagatingUnwind: method = .void
+    arg cond_upper = .string, code_str = .string, msg_str = .string, desc_str = .string, add_slot = .int, cslot = .int
+    _unwind_kind = 2
+    _unwind_cond = cond_upper
+    _unwind_code = code_str
+    _unwind_msg = msg_str
+    _unwind_desc = desc_str
+    _unwind_add_slot = add_slot
+    _unwind_obj_slot = cslot
+    return
+
+  setPendingCallTrap: method = .void
+    arg lbl = .string, cond_upper = .string, cslot = .int
+    if _top >= 1 then do
+      _f_pend_call_lbl[_top] = lbl
+      _f_pend_call_cond[_top] = cond_upper
+      _f_pend_call_slot[_top] = cslot
+    end
+    return
+
+  unwindCond: method = .string
+    return _unwind_cond
+
+  unwindCode: method = .string
+    return _unwind_code
+
+  unwindMsg: method = .string
+    return _unwind_msg
+
+  unwindDesc: method = .string
+    return _unwind_desc
+
+  unwindAddSlot: method = .int
+    return _unwind_add_slot
+
+  unwindObjSlot: method = .int
+    return _unwind_obj_slot
+
+  setRaiseReturn: method = .void
+    arg ret_val = .lloref..OoRef, has_val = .int, exit_mode = .int
+    _unwind_ret = ret_val
+    _unwind_has_ret = has_val
+    _unwind_exit_mode = exit_mode
+    return
+
+  unwindExitMode: method = .int
+    return _unwind_exit_mode
+
+  appendRawRoots: method = .void
+    arg expose roots = .int[]
+    d = .int
+    if _alive = 0 then return
+    if _current_pkg_slot > 0 then roots[roots[0] + 1] = _current_pkg_slot
+    if _task_def_cls > 0 then roots[roots[0] + 1] = _task_def_cls
+    if _task_sup_scope > 0 then roots[roots[0] + 1] = _task_sup_scope
+    if _task_slot > 0 then roots[roots[0] + 1] = _task_slot
+    if _unwind_add_slot > 0 then roots[roots[0] + 1] = _unwind_add_slot
+    if _unwind_obj_slot > 0 then roots[roots[0] + 1] = _unwind_obj_slot
+    do d = 1 to _top
+      if _f_pkg[d] > 0 then roots[roots[0] + 1] = _f_pkg[d]
+      if _f_super[d] > 0 then roots[roots[0] + 1] = _f_super[d]
+      if _f_def_cls[d] > 0 then roots[roots[0] + 1] = _f_def_cls[d]
+      if _f_exec_slot[d] > 0 then roots[roots[0] + 1] = _f_exec_slot[d]
+      if _f_cond_slot[d] > 0 then roots[roots[0] + 1] = _f_cond_slot[d]
+      if _f_pend_call_slot[d] > 0 then roots[roots[0] + 1] = _f_pend_call_slot[d]
+    end
+    do d = 1 to _dyn_root_top
+      if _dyn_roots[d] > 0 then roots[roots[0] + 1] = _dyn_roots[d]
+    end
+    return
+
+  dynRootTop: method = .int
+    return _dyn_root_top
+
+  pushDynRoot: method = .void
+    arg s = .int
+    if s < 1 then return
+    _dyn_root_top = _dyn_root_top + 1
+    _dyn_roots[_dyn_root_top] = s
+    return
+
+  restoreDynRootTop: method = .void
+    arg saved_top = .int
+    i = .int
+    if saved_top < 0 then saved_top = 0
+    do i = _dyn_root_top to saved_top + 1 by -1
+      _dyn_roots[i] = 0
+    end
+    _dyn_root_top = saved_top
+    return
+
+/** Complete per-session Level O execution state (shared across cooperative fibers). */
+OoEnv: class
+  _booted = .int
+
+  /* Core bootstrap .Class heap slots */
+  _cls_object = .int
+  _cls_class = .int
+  _cls_method = .int
+  _cls_routine = .int
+  _cls_package = .int
+  _cls_context = .int
+  _cls_string = .int
+  _cls_mutbuf = .int
+  _cls_stem = .int
+  _cls_supplier = .int
+  _cls_nil = .int
+  _cls_varref = .int
+
+  /* Tier 2 collection .Class heap slots */
+  _cls_collection = .int
+  _cls_ordered_coll = .int
+  _cls_map_coll = .int
+  _cls_set_coll = .int
+  _cls_array = .int
+  _cls_list = .int
+  _cls_queue = .int
+  _cls_circ_queue = .int
+  _cls_directory = .int
+  _cls_string_table = .int
+  _cls_properties = .int
+  _cls_table = .int
+  _cls_id_table = .int
+  _cls_relation = .int
+  _cls_set = .int
+  _cls_bag = .int
+
+  /* Tier 3 + Concurrency + Unicode/Byte .Class heap slots */
+  _cls_comparable = .int
+  _cls_orderable = .int
+  _cls_comparator = .int
+  _cls_caseless_comp = .int
+  _cls_desc_comp = .int
+  _cls_inv_comp = .int
+  _cls_col_comp = .int
+  _cls_caseless_col_comp = .int
+  _cls_num_comp = .int
+  _cls_datetime = .int
+  _cls_timespan = .int
+  _cls_stream = .int
+  _cls_file = .int
+  _cls_monitor = .int
+  _cls_message = .int
+  _cls_alarm = .int
+  _cls_ticker = .int
+  _cls_rexxinfo = .int
+  _cls_rexxqueue = .int
+  _cls_validate = .int
+  _cls_unicode = .int
+  _cls_graphemes = .int
+  _cls_grapheme_sup = .int
+  _cls_bytes = .int
+  _cls_mutbytes = .int
+  _cls_encoding = .int
+
+  /* Environment singletons & global directories (pinned heap slots) */
+  _env_dir_slot = .int
+  _local_dir_slot = .int
+  _rexxinfo_slot = .int
+  _input_mon_slot = .int
+  _output_mon_slot = .int
+  _error_mon_slot = .int
+  _stdin_stream_slot = .int
+  _stdout_stream_slot = .int
+  _stderr_stream_slot = .int
+
+  /* Package & ::REQUIRES registry */
+  _pkg_by_key = .lloref..OoHashTable
+  _pkg_loading = .lloref..OoHashTable
+  _aot_pkg_fns = .lloref..OoHashTable
+  _search_paths = .string[]
+  _cli_arg_line = .string
+  _has_cli_arg = .int
+  _program_path = .string
+
+  /* Output capture mode (used by embedded tests when capture_out == 1) */
+  _capture_out = .int
+  _out_lines = .string[]
+
+  /* Named RexxQueue registry: UPPER_NAME -> OoBucket id */
+  _queues = .lloref..OoHashTable
+  _active_queue_name = .string
+
+  /* Open RexxClassicStream handles: handle_id -> RexxClassicStream in .object[] */
+  _streams = .object[]
+  _default_streams = .lloref..OoHashTable
+
+  /* Multi-activity concurrency state (Activity 1 = primary fiber) */
+  _activities = .OoActivity[]
+  _free_acts = .int[]
+  _free_act_top = .int
+  _active_act = .int
+  _live_extra_fibers = .int
+  _waiting_all_done = .int
+  _shutting_down = .int
+  _next_wake_tag = .int
+
+  /* OoReplyBox pool */
+  _reply_boxes = .OoReplyBox[]
+  _free_rboxes = .int[]
+  _free_rbox_top = .int
+
+  /* Per-OVP re-entrant GUARDED locks & GUARD WHEN condition-waiter queues */
+  _ovp_owner_act = .int[]
+  _ovp_lock_depth = .int[]
+  _ovp_lock_waiters = .int[]
+  _ovp_cond_waiters = .int[]
+  _ovp_cond_pending_wake = .int[]
+  _ovp_wake_tag = .int[]
+
+  /* Running .Alarm / .Ticker slots kept live until fired or cancelled */
+  _active_timers = .int[]
+
+  /* GC & _rxcheckpoint UNINIT coordination */
+  _allocs_since_gc = .int
+  _in_uninit = .int
+  _uninit_pending = .int
+  _c_pin_depth = .int
+
+  *: factory
+    obs = .OoOvpObserver
+    a1 = .OoActivity
+    _booted = 0
+    _pkg_by_key = .lloref..OoHashTable(16)
+    _pkg_loading = .lloref..OoHashTable(16)
+    _aot_pkg_fns = .lloref..OoHashTable(16)
+    _queues = .lloref..OoHashTable(16)
+    _default_streams = .lloref..OoHashTable(16)
+    _active_queue_name = 'SESSION'
+    _capture_out = 0
+    _cli_arg_line = ''
+    _has_cli_arg = 0
+    _program_path = '<source>'
+    a1 = .OoActivity(1, 0, 0)
+    _activities[1] = a1
+    _free_act_top = 0
+    _active_act = 1
+    _live_extra_fibers = 0
+    _waiting_all_done = 0
+    _shutting_down = 0
+    /* Wake tag 1 is reserved for _waiting_all_done drain; dynamic tags >= 10 */
+    _next_wake_tag = 10
+    _free_rbox_top = 0
+    _allocs_since_gc = 0
+    _in_uninit = 0
+    _uninit_pending = 0
+    _c_pin_depth = 0
+    obs = .OoOvpObserver()
+    call lloheap..llo_set_ovp_hook(obs as .lloheap..OoOvpWakeHook)
+    return
+
+  isBooted: method = .int
+    return _booted
+
+  setBooted: method = .void
+    arg b = .int
+    _booted = b
+    return
+
+  /* ---- Class Slot Registry Accessors ---- */
+  setClassSlotByTag: method = .void
+    arg tag = .string, s = .int
+    select
+      when tag == 'OBJECT' then _cls_object = s
+      when tag == 'CLASS' then _cls_class = s
+      when tag == 'METHOD' then _cls_method = s
+      when tag == 'ROUTINE' then _cls_routine = s
+      when tag == 'PACKAGE' then _cls_package = s
+      when tag == 'REXXCONTEXT' then _cls_context = s
+      when tag == 'STRING' then _cls_string = s
+      when tag == 'MUTABLEBUFFER' then _cls_mutbuf = s
+      when tag == 'STEM' then _cls_stem = s
+      when tag == 'SUPPLIER' then _cls_supplier = s
+      when tag == 'NILOBJECT' then _cls_nil = s
+      when tag == 'VARIABLEREFERENCE' then _cls_varref = s
+      when tag == 'COLLECTION' then _cls_collection = s
+      when tag == 'ORDEREDCOLLECTION' then _cls_ordered_coll = s
+      when tag == 'MAPCOLLECTION' then _cls_map_coll = s
+      when tag == 'SETCOLLECTION' then _cls_set_coll = s
+      when tag == 'ARRAY' then _cls_array = s
+      when tag == 'LIST' then _cls_list = s
+      when tag == 'QUEUE' then _cls_queue = s
+      when tag == 'CIRCULARQUEUE' then _cls_circ_queue = s
+      when tag == 'DIRECTORY' then _cls_directory = s
+      when tag == 'STRINGTABLE' then _cls_string_table = s
+      when tag == 'PROPERTIES' then _cls_properties = s
+      when tag == 'TABLE' then _cls_table = s
+      when tag == 'IDENTITYTABLE' then _cls_id_table = s
+      when tag == 'RELATION' then _cls_relation = s
+      when tag == 'SET' then _cls_set = s
+      when tag == 'BAG' then _cls_bag = s
+      when tag == 'COMPARABLE' then _cls_comparable = s
+      when tag == 'ORDERABLE' then _cls_orderable = s
+      when tag == 'COMPARATOR' then _cls_comparator = s
+      when tag == 'CASELESSCOMPARATOR' then _cls_caseless_comp = s
+      when tag == 'DESCENDINGCOMPARATOR' then _cls_desc_comp = s
+      when tag == 'INVERTINGCOMPARATOR' then _cls_inv_comp = s
+      when tag == 'COLUMNCOMPARATOR' then _cls_col_comp = s
+      when tag == 'CASELESSCOLUMNCOMPARATOR' then _cls_caseless_col_comp = s
+      when tag == 'NUMERICCOMPARATOR' then _cls_num_comp = s
+      when tag == 'DATETIME' then _cls_datetime = s
+      when tag == 'TIMESPAN' then _cls_timespan = s
+      when tag == 'STREAM' then _cls_stream = s
+      when tag == 'FILE' then _cls_file = s
+      when tag == 'MONITOR' then _cls_monitor = s
+      when tag == 'MESSAGE' then _cls_message = s
+      when tag == 'ALARM' then _cls_alarm = s
+      when tag == 'TICKER' then _cls_ticker = s
+      when tag == 'REXXINFO' then _cls_rexxinfo = s
+      when tag == 'REXXQUEUE' then _cls_rexxqueue = s
+      when tag == 'VALIDATE' then _cls_validate = s
+      when tag == 'UNICODE' then _cls_unicode = s
+      when tag == 'GRAPHEMES' then _cls_graphemes = s
+      when tag == 'GRAPHEMESUPPLIER' then _cls_grapheme_sup = s
+      when tag == 'BYTES' then _cls_bytes = s
+      when tag == 'MUTABLEBYTES' then _cls_mutbytes = s
+      when tag == 'ENCODING' then _cls_encoding = s
+      otherwise nop
+    end
+    return
+
+  classSlotByTag: method = .int
+    arg tag = .string
+    select
+      when tag == 'OBJECT' then return _cls_object
+      when tag == 'CLASS' then return _cls_class
+      when tag == 'METHOD' then return _cls_method
+      when tag == 'ROUTINE' then return _cls_routine
+      when tag == 'PACKAGE' then return _cls_package
+      when tag == 'REXXCONTEXT' then return _cls_context
+      when tag == 'STRING' then return _cls_string
+      when tag == 'MUTABLEBUFFER' then return _cls_mutbuf
+      when tag == 'STEM' then return _cls_stem
+      when tag == 'SUPPLIER' then return _cls_supplier
+      when tag == 'NILOBJECT' then return _cls_nil
+      when tag == 'VARIABLEREFERENCE' then return _cls_varref
+      when tag == 'COLLECTION' then return _cls_collection
+      when tag == 'ORDEREDCOLLECTION' then return _cls_ordered_coll
+      when tag == 'MAPCOLLECTION' then return _cls_map_coll
+      when tag == 'SETCOLLECTION' then return _cls_set_coll
+      when tag == 'ARRAY' then return _cls_array
+      when tag == 'LIST' then return _cls_list
+      when tag == 'QUEUE' then return _cls_queue
+      when tag == 'CIRCULARQUEUE' then return _cls_circ_queue
+      when tag == 'DIRECTORY' then return _cls_directory
+      when tag == 'STRINGTABLE' then return _cls_string_table
+      when tag == 'PROPERTIES' then return _cls_properties
+      when tag == 'TABLE' then return _cls_table
+      when tag == 'IDENTITYTABLE' then return _cls_id_table
+      when tag == 'RELATION' then return _cls_relation
+      when tag == 'SET' then return _cls_set
+      when tag == 'BAG' then return _cls_bag
+      when tag == 'COMPARABLE' then return _cls_comparable
+      when tag == 'ORDERABLE' then return _cls_orderable
+      when tag == 'COMPARATOR' then return _cls_comparator
+      when tag == 'CASELESSCOMPARATOR' then return _cls_caseless_comp
+      when tag == 'DESCENDINGCOMPARATOR' then return _cls_desc_comp
+      when tag == 'INVERTINGCOMPARATOR' then return _cls_inv_comp
+      when tag == 'COLUMNCOMPARATOR' then return _cls_col_comp
+      when tag == 'CASELESSCOLUMNCOMPARATOR' then return _cls_caseless_col_comp
+      when tag == 'NUMERICCOMPARATOR' then return _cls_num_comp
+      when tag == 'DATETIME' then return _cls_datetime
+      when tag == 'TIMESPAN' then return _cls_timespan
+      when tag == 'STREAM' then return _cls_stream
+      when tag == 'FILE' then return _cls_file
+      when tag == 'MONITOR' then return _cls_monitor
+      when tag == 'MESSAGE' then return _cls_message
+      when tag == 'ALARM' then return _cls_alarm
+      when tag == 'TICKER' then return _cls_ticker
+      when tag == 'REXXINFO' then return _cls_rexxinfo
+      when tag == 'REXXQUEUE' then return _cls_rexxqueue
+      when tag == 'VALIDATE' then return _cls_validate
+      when tag == 'UNICODE' then return _cls_unicode
+      when tag == 'GRAPHEMES' then return _cls_graphemes
+      when tag == 'GRAPHEMESUPPLIER' then return _cls_grapheme_sup
+      when tag == 'BYTES' then return _cls_bytes
+      when tag == 'MUTABLEBYTES' then return _cls_mutbytes
+      when tag == 'ENCODING' then return _cls_encoding
+      otherwise return 0
+    end
+    return 0
+
+  /** Instantiate an ordinary or built-in heap object of cls_slot.
+   * Triggers synchronous mark-sweep GC over _rxroots.collect_handles at
+   * execution_depth == 1 (_c_pin_depth == 0) every 2048 allocations and arms
+   * _rxcheckpoint.arm('llodispatch.llo_on_checkpoint') when UNINIT is queued. */
+  newInstanceOf: method = .lloref..OoRef
+    arg cls_slot = .int, pay_kind = 0, pinned = 0, need_bucket = 0
+    ib = .int
+    be = .llobehav..OoBehaviourEntry
+    has_u = .int
+    r = .lloref..OoRef
+    ignored_gc = .int
+    if _allocs_since_gc >= 2048 & _in_uninit = 0 & _c_pin_depth = 0 then do
+      ignored_gc = collectGarbageOnly(cls_slot)
+    end
+    ib = _behav.classInstanceBehav(cls_slot)
+    be = _behav.getBehaviour(ib)
+    has_u = be.hasUninit()
+    r = _heap.allocObject(cls_slot, ib, pay_kind, pinned, has_u, need_bucket)
+    _allocs_since_gc = _allocs_since_gc + 1
+    return r
+
+  /** Determine class slot and behaviour id for ANY OoRef (including unboxed .String / .nil). */
+  classifyRef: method = .void
+    arg r = .lloref..OoRef, expose cls_slot = .int, expose behav_id = .int, expose is_cls_obj = .int
+    s = .int
+    pk = .int
+    if r.isString() then do
+      cls_slot = _cls_string
+      behav_id = _behav.classInstanceBehav(_cls_string)
+      is_cls_obj = 0
+      return
+    end
+    if r.isNil() then do
+      cls_slot = _cls_nil
+      behav_id = _behav.classInstanceBehav(_cls_nil)
+      is_cls_obj = 0
+      return
+    end
+    s = r.slot()
+    cls_slot = _heap.classSlot(s)
+    behav_id = _heap.behavId(s)
+    pk = _heap.payKind(s)
+    is_cls_obj = (pk = 1)
+    return
+
+  setGlobalSlots: method = .void
+    arg env_s = .int, loc_s = .int, info_s = .int, in_m = .int, out_m = .int, err_m = .int, sin_s = .int, sout_s = .int, serr_s = .int
+    _env_dir_slot = env_s
+    _local_dir_slot = loc_s
+    _rexxinfo_slot = info_s
+    _input_mon_slot = in_m
+    _output_mon_slot = out_m
+    _error_mon_slot = err_m
+    _stdin_stream_slot = sin_s
+    _stdout_stream_slot = sout_s
+    _stderr_stream_slot = serr_s
+    return
+
+  envDirSlot: method = .int
+    return _env_dir_slot
+
+  localDirSlot: method = .int
+    return _local_dir_slot
+
+  rexxInfoSlot: method = .int
+    return _rexxinfo_slot
+
+  inputMonSlot: method = .int
+    return _input_mon_slot
+
+  outputMonSlot: method = .int
+    return _output_mon_slot
+
+  errorMonSlot: method = .int
+    return _error_mon_slot
+
+  stdoutStreamSlot: method = .int
+    return _stdout_stream_slot
+
+  /* ---- Program CLI Arguments, Search Paths & Output ---- */
+  configureProgram: method = .void
+    arg prog_path = .string, arg_line = .string, has_arg = .int
+    _program_path = prog_path
+    _cli_arg_line = arg_line
+    _has_cli_arg = has_arg
+    return
+
+  programPath: method = .string
+    return _program_path
+
+  cliArgLine: method = .string
+    return _cli_arg_line
+
+  hasCliArg: method = .int
+    return _has_cli_arg
+
+  addSearchPath: method = .void
+    arg p = .string
+    i = .int
+    if p == '' then return
+    do i = 1 to _search_paths[0]
+      if _search_paths[i] == p then return
+    end
+    _search_paths[_search_paths[0] + 1] = p
+    return
+
+  resolveRequiresPath: method = .string
+    arg spec = .string
+    i = .int
+    cand = .string
+    low = .string
+    if rxfs..isfile(spec) then return spec
+    low = lower(spec)
+    do i = 1 to _search_paths[0]
+      cand = _search_paths[i] || '/' || spec
+      if rxfs..isfile(cand) then return cand
+      cand = _search_paths[i] || '/' || low
+      if rxfs..isfile(cand) then return cand
+      if pos('.', spec) = 0 then do
+        cand = _search_paths[i] || '/' || spec || '.cls'
+        if rxfs..isfile(cand) then return cand
+        cand = _search_paths[i] || '/' || spec || '.rex'
+        if rxfs..isfile(cand) then return cand
+      end
+    end
+    return ''
+
+  hasLoadedPackage: method = .int
+    arg key = .string
+    return _pkg_by_key.has(key)
+
+  getLoadedPackage: method = .int
+    arg key = .string
+    return _pkg_by_key.get(key)
+
+  putLoadedPackage: method = .void
+    arg key = .string, pkg_slot = .int
+    call _pkg_by_key.put(key, pkg_slot)
+    return
+
+  isPackageLoading: method = .int
+    arg key = .string
+    return _pkg_loading.get(key) = 1
+
+  setPackageLoading: method = .void
+    arg key = .string, flag = .int
+    ignored = .int
+    if flag then call _pkg_loading.put(key, 1)
+    else ignored = _pkg_loading.remove(key)
+    return
+
+  registerAotPackageFn: method = .void
+    arg key = .string, fn_id = .int
+    call _aot_pkg_fns.put(key, fn_id)
+    return
+
+  aotPackageFn: method = .int
+    arg key = .string
+    return _aot_pkg_fns.get(key)
+
+  setCurrentPackage: method = .void
+    arg pkg_slot = .int
+    call _activities[_active_act].setCurrentPackage(pkg_slot)
+    return
+
+  currentPackage: method = .int
+    return _activities[_active_act].currentPackage()
+
+  setCaptureOutput: method = .void
+    arg cap = .int
+    _capture_out = cap
+    call arraydrop _out_lines
+    return
+
+  capturedOutput: method = .string
+    res = .string
+    i = .int
+    res = ''
+    do i = 1 to _out_lines[0]
+      res = res || _out_lines[i] || '0a'x
+    end
+    return res
+
+  emitLine: method = .void
+    arg text = .string
+    if _capture_out then do
+      _out_lines[_out_lines[0] + 1] = text
+      return
+    end
+    say text
+    return
+
+  timerAnchorUs: method = .int
+    return _activities[_active_act].timerAnchorUs()
+
+  setTimerAnchorUs: method = .void
+    arg us = .int
+    call _activities[_active_act].setTimerAnchorUs(us)
+    return
+
+  /* ---- Named Session Queues (RexxQueue + PUSH/QUEUE/PULL/QUEUED) ---- */
+  ensureQueueBucket: method = .int
+    arg qname = .string
+    uk = .string
+    bid = .int
+    uk = upper(strip(qname))
+    if uk == '' then uk = 'SESSION'
+    bid = _queues.get(uk)
+    if bid > 0 then return bid
+    bid = _heap.allocBucket()
+    call _queues.put(uk, bid)
+    return bid
+
+  queueExists: method = .int
+    arg qname = .string
+    uk = .string
+    uk = upper(strip(qname))
+    if uk == 'SESSION' then return 1
+    return _queues.has(uk)
+
+  deleteQueue: method = .int
+    arg qname = .string
+    uk = .string
+    ignored = .int
+    uk = upper(strip(qname))
+    if uk == 'SESSION' then return 5
+    if _queues.has(uk) = 0 then return 9
+    ignored = _queues.remove(uk)
+    return 0
+
+  activeQueueName: method = .string
+    return _active_queue_name
+
+  setActiveQueueName: method = .string
+    arg qname = .string
+    old = .string
+    uk = .string
+    ignored = .int
+    old = _active_queue_name
+    uk = upper(strip(qname))
+    if uk == '' then uk = 'SESSION'
+    ignored = ensureQueueBucket(uk)
+    _active_queue_name = uk
+    return old
+
+  queuePushItem: method = .void
+    arg qname = .string, item = .lloref..OoRef, lifo = 0
+    bid = .int
+    b = .lloheap..OoBucket
+    idx = .int
+    old_h = .int
+    old_t = .int
+    bid = ensureQueueBucket(qname)
+    b = _heap.getBucket(bid)
+    idx = b.rawSize() + 1
+    call b.setItemAt(idx, item)
+    call b.setPrevAt(idx, 0)
+    call b.setNextAt(idx, 0)
+    if b.liveCount() = 0 then do
+      call b.setHeadIdx(idx)
+      call b.setTailIdx(idx)
+    end
+    else if lifo then do
+      old_h = b.headIdx()
+      call b.setNextAt(idx, old_h)
+      call b.setPrevAt(old_h, idx)
+      call b.setHeadIdx(idx)
+    end
+    else do
+      old_t = b.tailIdx()
+      call b.setPrevAt(idx, old_t)
+      call b.setNextAt(old_t, idx)
+      call b.setTailIdx(idx)
+    end
+    call b.setLiveCount(b.liveCount() + 1)
+    call _heap.putBucket(bid, b)
+    return
+
+  queuePullItem: method = .lloref..OoRef
+    arg qname = .string, peek_only = 0
+    bid = .int
+    b = .lloheap..OoBucket
+    h = .int
+    nx = .int
+    v = .lloref..OoRef
+    bid = ensureQueueBucket(qname)
+    b = _heap.getBucket(bid)
+    if b.liveCount() < 1 then return .lloref..OoRef()
+    h = b.headIdx()
+    v = b.itemAt(h)
+    if peek_only then return v
+    nx = b.nextAt(h)
+    call b.setItemAt(h, .lloref..OoRef())
+    call b.setHeadIdx(nx)
+    if nx > 0 then call b.setPrevAt(nx, 0)
+    else call b.setTailIdx(0)
+    call b.setLiveCount(b.liveCount() - 1)
+    call _heap.putBucket(bid, b)
+    return v
+
+  queueCount: method = .int
+    arg qname = .string
+    bid = .int
+    bid = ensureQueueBucket(qname)
+    return _heap.bktLiveCount(bid)
+
+  queueClear: method = .void
+    arg qname = .string
+    bid = .int
+    bid = ensureQueueBucket(qname)
+    call _heap.bktClearAll(bid)
+    return
+
+  /* ---- Native Stream Registry (rexxclassicstream..RexxClassicStream) ---- */
+  allocClassicStream: method = .int
+    arg name = .string, mode = .string, encoding = '', replacing = 0
+    cs = .rexxclassicstream..RexxClassicStream
+    hid = .int
+    cs = .rexxclassicstream..RexxClassicStream(name, mode, encoding, replacing)
+    hid = _streams[0] + 1
+    _streams[hid] = cs as .object
+    return hid
+
+  getClassicStream: method = .rexxclassicstream..RexxClassicStream
+    arg hid = .int
+    return _streams[hid] as .rexxclassicstream..RexxClassicStream
+
+  putClassicStream: method = .void
+    arg hid = .int, cs = .rexxclassicstream..RexxClassicStream
+    _streams[hid] = cs as .object
+    return
+
+  ensureNamedBifStream: method = .int
+    arg name = .string, for_write = 0
+    hid = .int
+    cs = .rexxclassicstream..RexxClassicStream
+    mode = .string
+    hid = _default_streams.get(name)
+    if hid > 0 then do
+      cs = getClassicStream(hid)
+      if cs.closed() = 0 then return hid
+    end
+    mode = 'READ'
+    if for_write then mode = 'BOTH'
+    else if rxfs..isfile(name) then mode = 'BOTH'
+    /* Named files default to BYTE ordinals (encoding = '') per LC-UNICODE! */
+    hid = allocClassicStream(name, mode, '', 0)
+    call _default_streams.put(name, hid)
+    return hid
+
+  setNamedBifStream: method = .void
+    arg name = .string, hid = .int
+    call _default_streams.put(name, hid)
+    return
+
+  /* ---- Cooperative Multi-Activity Scheduler, ReplyBox & Per-OVP Locks ---- */
+  activeActivityId: method = .int
+    return _active_act
+
+  setActiveActivityId: method = .void
+    arg aid = .int
+    if aid >= 1 & aid <= _activities[0] then _active_act = aid
+    return
+
+  liveExtraFibers: method = .int
+    return _live_extra_fibers
+
+  waitingAllDone: method = .int
+    return _waiting_all_done
+
+  setWaitingAllDone: method = .void
+    arg f = .int
+    _waiting_all_done = f
+    return
+
+  shuttingDown: method = .int
+    return _shutting_down
+
+  setShuttingDown: method = .void
+    arg f = .int
+    _shutting_down = f
+    return
+
+  cPinDepth: method = .int
+    return _c_pin_depth
+
+  enterCPin: method = .void
+    _c_pin_depth = _c_pin_depth + 1
+    return
+
+  leaveCPin: method = .void
+    if _c_pin_depth > 0 then _c_pin_depth = _c_pin_depth - 1
+    return
+
+  uninitPending: method = .int
+    return _uninit_pending
+
+  setUninitPending: method = .void
+    arg f = .int
+    _uninit_pending = f
+    return
+
+  hasSlowWork: method = .int
+    if _live_extra_fibers > 0 then return 1
+    if _uninit_pending = 1 & _c_pin_depth = 0 & _in_uninit = 0 then return 1
+    return 0
+
+  tickClauseQuantum: method = .int
+    if _live_extra_fibers <= 0 | _c_pin_depth > 0 then return 0
+    return _activities[_active_act].tickQuantum()
+
+  nextWakeTag: method = .int
+    t = .int
+    t = _next_wake_tag
+    _next_wake_tag = t + 1
+    return t
+
+  allocChildActivity: method = .int
+    arg parent_borrow = 0
+    aid = .int
+    init_pkg = .int
+    a_new = .OoActivity
+    init_pkg = currentPackage()
+    if _free_act_top > 0 then do
+      aid = _free_acts[_free_act_top]
+      _free_act_top = _free_act_top - 1
+      call _activities[aid].resetActivity(aid, init_pkg, parent_borrow)
+    end
+    else do
+      aid = _activities[0] + 1
+      a_new = .OoActivity(aid, init_pkg, parent_borrow)
+      _activities[aid] = a_new
+    end
+    _live_extra_fibers = _live_extra_fibers + 1
+    return aid
+
+  finishChildActivity: method = .void
+    arg aid = .int
+    saved_act = .int
+    if aid <= 1 | aid > _activities[0] then return
+    if _activities[aid].isAlive() = 0 then return
+    saved_act = _active_act
+    _active_act = aid
+    do while _activities[aid].topFrame() > 0
+      call popFrame(1)
+    end
+    _active_act = saved_act
+    call _activities[aid].shutdownActivity()
+    _free_act_top = _free_act_top + 1
+    _free_acts[_free_act_top] = aid
+    if _live_extra_fibers > 0 then _live_extra_fibers = _live_extra_fibers - 1
+    return
+
+  configureReplyTask: method = .void
+    arg aid = .int, recv = .lloref..OoRef, mid = .int, def_cls = .int, sup_scope = .int, msg_upper = .string, args = .lloref..OoRef[], box_id = .int
+    call _activities[aid].setReplyTask(recv, mid, def_cls, sup_scope, msg_upper, args, box_id)
+    return
+
+  configureMessageTask: method = .void
+    arg aid = .int, msg_slot = .int
+    call _activities[aid].setMessageTask(msg_slot)
+    return
+
+  configureTimerTask: method = .void
+    arg aid = .int, timer_slot = .int, is_ticker = .int, delay_us = .int, interval_us = .int
+    call _activities[aid].setTimerTask(timer_slot, is_ticker, delay_us, interval_us)
+    return
+
+  actTaskKind: method = .int
+    arg aid = .int
+    return _activities[aid].taskKind()
+
+  actTaskRecv: method = .lloref..OoRef
+    arg aid = .int
+    return _activities[aid].taskRecv()
+
+  actTaskMid: method = .int
+    arg aid = .int
+    return _activities[aid].taskMid()
+
+  actTaskDefCls: method = .int
+    arg aid = .int
+    return _activities[aid].taskDefCls()
+
+  actTaskSupScope: method = .int
+    arg aid = .int
+    return _activities[aid].taskSupScope()
+
+  actTaskMsg: method = .string
+    arg aid = .int
+    return _activities[aid].taskMsg()
+
+  actTaskArgs: method = .lloref..OoRef[]
+    arg aid = .int
+    return _activities[aid].taskArgs()
+
+  actTaskBoxId: method = .int
+    arg aid = .int
+    return _activities[aid].taskBoxId()
+
+  actTaskSlot: method = .int
+    arg aid = .int
+    return _activities[aid].taskSlot()
+
+  actTaskIsTicker: method = .int
+    arg aid = .int
+    return _activities[aid].taskIsTicker()
+
+  actTaskDelayUs: method = .int
+    arg aid = .int
+    return _activities[aid].taskDelayUs()
+
+  actTaskIntervalUs: method = .int
+    arg aid = .int
+    return _activities[aid].taskIntervalUs()
+
+  actParentBorrowing: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _activities[0] then return 0
+    return _activities[aid].parentBorrowingAct()
+
+  setActParentBorrowing: method = .void
+    arg aid = .int, p = .int
+    if aid >= 1 & aid <= _activities[0] then call _activities[aid].setParentBorrowingAct(p)
+    return
+
+  isBorrowingFrom: method = .int
+    arg holder_act = .int, req_act = .int
+    cur = .int
+    hops = .int
+    if holder_act < 1 | req_act < 1 then return 0
+    if holder_act = req_act then return 0
+    cur = req_act
+    hops = 0
+    do while cur >= 1 & cur <= _activities[0] & hops < 64
+      cur = _activities[cur].parentBorrowingAct()
+      if cur = holder_act then return 1
+      hops = hops + 1
+    end
+    return 0
+
+  registerActiveTimer: method = .void
+    arg timer_slot = .int
+    i = .int
+    do i = 1 to _active_timers[0]
+      if _active_timers[i] = 0 then do
+        _active_timers[i] = timer_slot
+        return
+      end
+    end
+    _active_timers[_active_timers[0] + 1] = timer_slot
+    return
+
+  unregisterActiveTimer: method = .void
+    arg timer_slot = .int
+    i = .int
+    do i = 1 to _active_timers[0]
+      if _active_timers[i] = timer_slot then _active_timers[i] = 0
+    end
+    return
+
+  cancelAllActiveTimers: method = .void
+    i = .int
+    ts = .int
+    ctag = .int
+    do i = 1 to _active_timers[0]
+      ts = _active_timers[i]
+      if ts > 0 & _heap.isAlive(ts) then do
+        call _heap.setObjInt1(ts, 1)
+        ctag = _heap.objInt3(ts)
+        _active_timers[i] = 0
+        if ctag > 0 then call llo_wake_tag(ctag)
+      end
+    end
+    return
+
+  /* ---- OoReplyBox Management ---- */
+  allocReplyBox: method = .int
+    arg wake_tag = .int
+    bid = .int
+    rb = .OoReplyBox
+    if _free_rbox_top > 0 then do
+      bid = _free_rboxes[_free_rbox_top]
+      _free_rbox_top = _free_rbox_top - 1
+      call _reply_boxes[bid].resetBox(wake_tag)
+      return bid
+    end
+    bid = _reply_boxes[0] + 1
+    rb = .OoReplyBox()
+    call rb.resetBox(wake_tag)
+    _reply_boxes[bid] = rb
+    return bid
+
+  freeReplyBox: method = .void
+    arg box_id = .int
+    if box_id < 1 | box_id > _reply_boxes[0] then return
+    call _reply_boxes[box_id].clearBox()
+    _free_rbox_top = _free_rbox_top + 1
+    _free_rboxes[_free_rbox_top] = box_id
+    return
+
+  replyBoxWakeTag: method = .int
+    arg box_id = .int
+    return _reply_boxes[box_id].wakeTag()
+
+  replyBoxDone: method = .int
+    arg box_id = .int
+    return _reply_boxes[box_id].isDone()
+
+  replyBoxOutcome: method = .int
+    arg box_id = .int
+    return _reply_boxes[box_id].outcome()
+
+  replyBoxVal: method = .lloref..OoRef
+    arg box_id = .int
+    return _reply_boxes[box_id].val()
+
+  replyBoxHasVal: method = .int
+    arg box_id = .int
+    return _reply_boxes[box_id].hasVal()
+
+  replyBoxSetResult: method = .void
+    arg box_id = .int, v = .lloref..OoRef, hv = .int
+    call _reply_boxes[box_id].setResult(v, hv)
+    return
+
+  replyBoxCaptureActiveUnwind: method = .void
+    arg box_id = .int
+    uk = .int
+    uk = unwindKind()
+    if uk = 2 then do
+      call _reply_boxes[box_id].setCondition(unwindCond(), unwindCode(), unwindMsg(), unwindDesc(), unwindAddSlot(), unwindObjSlot(), unwindReturnVal(), unwindHasReturn(), unwindExitMode())
+    end
+    else if uk = 3 then do
+      call _reply_boxes[box_id].setExit(unwindReturnVal(), unwindHasReturn(), exitCode())
+    end
+    return
+
+  replyBoxOutcomeCond: method = .string
+    arg box_id = .int
+    return _reply_boxes[box_id].uCond()
+
+  replyBoxOutcomeCode: method = .string
+    arg box_id = .int
+    return _reply_boxes[box_id].uCode()
+
+  replyBoxOutcomeMsg: method = .string
+    arg box_id = .int
+    return _reply_boxes[box_id].uMsg()
+
+  replyBoxOutcomeDesc: method = .string
+    arg box_id = .int
+    return _reply_boxes[box_id].uDesc()
+
+  replyBoxOutcomeAddSlot: method = .int
+    arg box_id = .int
+    return _reply_boxes[box_id].addSlot()
+
+  replyBoxOutcomeObjSlot: method = .int
+    arg box_id = .int
+    return _reply_boxes[box_id].objSlot()
+
+  replyBoxOutcomeRet: method = .lloref..OoRef
+    arg box_id = .int
+    return _reply_boxes[box_id].uRet()
+
+  replyBoxOutcomeHasRet: method = .int
+    arg box_id = .int
+    return _reply_boxes[box_id].uHasRet()
+
+  replyBoxOutcomeExitMode: method = .int
+    arg box_id = .int
+    return _reply_boxes[box_id].uExitMode()
+
+  replyBoxOutcomeExitCode: method = .int
+    arg box_id = .int
+    return _reply_boxes[box_id].uExitCode()
+
+  /* ---- Per-OVP Lock & Condition Waiter State ---- */
+  ovpWakeTag: method = .int
+    arg ovp_pid = .int
+    t = .int
+    if ovp_pid < 1 then return 0
+    if ovp_pid <= _ovp_wake_tag[0] then do
+      if _ovp_wake_tag[ovp_pid] > 0 then return _ovp_wake_tag[ovp_pid]
+    end
+    t = nextWakeTag()
+    _ovp_wake_tag[ovp_pid] = t
+    return t
+
+  ovpOwnerAct: method = .int
+    arg ovp_pid = .int
+    if ovp_pid < 1 | ovp_pid > _ovp_owner_act[0] then return 0
+    return _ovp_owner_act[ovp_pid]
+
+  setOvpOwnerAct: method = .void
+    arg ovp_pid = .int, aid = .int
+    if ovp_pid >= 1 then _ovp_owner_act[ovp_pid] = aid
+    return
+
+  ovpLockDepth: method = .int
+    arg ovp_pid = .int
+    if ovp_pid < 1 | ovp_pid > _ovp_lock_depth[0] then return 0
+    return _ovp_lock_depth[ovp_pid]
+
+  setOvpLockDepth: method = .void
+    arg ovp_pid = .int, d = .int
+    if ovp_pid >= 1 then _ovp_lock_depth[ovp_pid] = d
+    return
+
+  ovpLockWaiters: method = .int
+    arg ovp_pid = .int
+    if ovp_pid < 1 | ovp_pid > _ovp_lock_waiters[0] then return 0
+    return _ovp_lock_waiters[ovp_pid]
+
+  addOvpLockWaiters: method = .void
+    arg ovp_pid = .int, delta = .int
+    cur = .int
+    if ovp_pid < 1 then return
+    cur = ovpLockWaiters(ovp_pid) + delta
+    if cur < 0 then cur = 0
+    _ovp_lock_waiters[ovp_pid] = cur
+    return
+
+  ovpCondWaiters: method = .int
+    arg ovp_pid = .int
+    if ovp_pid < 1 | ovp_pid > _ovp_cond_waiters[0] then return 0
+    return _ovp_cond_waiters[ovp_pid]
+
+  addOvpCondWaiters: method = .void
+    arg ovp_pid = .int, delta = .int
+    cur = .int
+    if ovp_pid < 1 then return
+    cur = ovpCondWaiters(ovp_pid) + delta
+    if cur < 0 then cur = 0
+    _ovp_cond_waiters[ovp_pid] = cur
+    call _heap.setOvpWaiters(ovp_pid, cur)
+    return
+
+  ovpCondPendingWake: method = .int
+    arg ovp_pid = .int
+    if ovp_pid < 1 | ovp_pid > _ovp_cond_pending_wake[0] then return 0
+    return _ovp_cond_pending_wake[ovp_pid]
+
+  setOvpCondPendingWake: method = .void
+    arg ovp_pid = .int, f = .int
+    if ovp_pid >= 1 then _ovp_cond_pending_wake[ovp_pid] = f
+    return
+
+  notifyOvpMutated: method = .void
+    arg ovp_pid = .int
+    if ovpCondWaiters(ovp_pid) <= 0 then return
+    if ovpOwnerAct(ovp_pid) = 0 & _c_pin_depth = 0 then do
+      call setOvpCondPendingWake(ovp_pid, 0)
+      call llo_wake_tag(ovpWakeTag(ovp_pid))
+      return
+    end
+    call setOvpCondPendingWake(ovp_pid, 1)
+    return
+
+  releaseOvpLevels: method = .void
+    arg ovp_pid = .int, levels = .int, is_borrowed = 0
+    cur_d = .int
+    tag = .int
+    if ovp_pid < 1 | levels < 1 then return
+    cur_d = ovpLockDepth(ovp_pid) - levels
+    if cur_d < 0 then cur_d = 0
+    call setOvpLockDepth(ovp_pid, cur_d)
+    if is_borrowed then return
+    if cur_d = 0 then do
+      call setOvpOwnerAct(ovp_pid, 0)
+      if ovpLockWaiters(ovp_pid) > 0 | ovpCondPendingWake(ovp_pid) > 0 then do
+        tag = ovpWakeTag(ovp_pid)
+        call setOvpCondPendingWake(ovp_pid, 0)
+        call llo_wake_tag(tag)
+      end
+    end
+    return
+
+  /* ---- Activation Frame Lifecycle (delegates to _activities[_active_act]) ---- */
+  topFrame: method = .int
+    return _activities[_active_act].topFrame()
+
+  pushFrame: method = .int
+    arg pkg_slot = .int, recv = .lloref..OoRef, def_cls = .int, super_cls = .int, msg_name = .string, exec_slot = .int, args = .lloref..OoRef[], init_digits = 9, init_fuzz = 0, init_form = 1, is_interp = 0, share_pool = 0
+    return _activities[_active_act].pushFrame(pkg_slot, recv, def_cls, super_cls, msg_name, exec_slot, args, init_digits, init_fuzz, init_form, is_interp, share_pool)
+
+  popFrame: method = .void
+    arg release_pool = 1
+    out_ovp = .int
+    out_borrowed = .int
+    out_ovp = 0
+    out_borrowed = 0
+    call _activities[_active_act].popFrame(release_pool, out_ovp, out_borrowed)
+    if out_ovp > 0 then call releaseOvpLevels(out_ovp, 1, out_borrowed)
+    return
+
+  frameOvpPool: method = .int
+    arg d = 0
+    return _activities[_active_act].frameOvpPool(d)
+
+  setFrameOvpPool: method = .void
+    arg ovp = .int, d = 0
+    call _activities[_active_act].setFrameOvpPool(ovp, d)
+    return
+
+  frameIsGuarded: method = .int
+    arg d = 0
+    return _activities[_active_act].frameIsGuarded(d)
+
+  setFrameIsGuarded: method = .void
+    arg g = .int, d = 0
+    call _activities[_active_act].setFrameIsGuarded(g, d)
+    return
+
+  frameBorrowedOvp: method = .int
+    arg d = 0
+    return _activities[_active_act].frameBorrowedOvp(d)
+
+  setFrameBorrowedOvp: method = .void
+    arg b = .int, d = 0
+    call _activities[_active_act].setFrameBorrowedOvp(b, d)
+    return
+
+  frameReplyBox: method = .int
+    arg d = 0
+    return _activities[_active_act].frameReplyBox(d)
+
+  setFrameReplyBox: method = .void
+    arg box_id = .int, d = 0
+    call _activities[_active_act].setFrameReplyBox(box_id, d)
+    return
+
+  frameReplied: method = .int
+    arg d = 0
+    return _activities[_active_act].frameReplied(d)
+
+  setFrameReplied: method = .void
+    arg r = .int, d = 0
+    call _activities[_active_act].setFrameReplied(r, d)
+    return
+
+  findDirectMethodFrame: method = .int
+    return _activities[_active_act].findDirectMethodFrame()
+
+  findEnclosingMethodFrame: method = .int
+    return _activities[_active_act].findEnclosingMethodFrame()
+
+  frameEntryLabel: method = .int
+    arg d = 0
+    return _activities[_active_act].frameEntryLabel(d)
+
+  setFrameEntryLabel: method = .void
+    arg lbl_id = .int, d = 0
+    call _activities[_active_act].setFrameEntryLabel(lbl_id, d)
+    return
+
+  frameParentPool: method = .int
+    arg d = 0
+    return _activities[_active_act].frameParentPool(d)
+
+  beginProcedurePool: method = .int
+    return _activities[_active_act].beginProcedurePool()
+
+  hasPendingCallTrap: method = .int
+    arg d = 0
+    return _activities[_active_act].hasPendingCallTrap(d)
+
+  takePendingCallTrap: method = .int
+    arg expose out_lbl = .string, expose out_cond = .string, expose out_cslot = .int
+    return _activities[_active_act].takePendingCallTrap(out_lbl, out_cond, out_cslot)
+
+  framePool: method = .int
+    arg d = 0
+    return _activities[_active_act].framePool(d)
+
+  framePackage: method = .int
+    arg d = 0
+    return _activities[_active_act].framePackage(d)
+
+  frameSelf: method = .lloref..OoRef
+    arg d = 0
+    return _activities[_active_act].frameSelf(d)
+
+  frameSuper: method = .int
+    arg d = 0
+    return _activities[_active_act].frameSuper(d)
+
+  frameDefiningClass: method = .int
+    arg d = 0
+    return _activities[_active_act].frameDefiningClass(d)
+
+  frameMessageName: method = .string
+    arg d = 0
+    return _activities[_active_act].frameMessageName(d)
+
+  frameExecutableSlot: method = .int
+    arg d = 0
+    return _activities[_active_act].frameExecutableSlot(d)
+
+  frameArgCount: method = .int
+    arg d = 0
+    return _activities[_active_act].frameArgCount(d)
+
+  frameArgAt: method = .lloref..OoRef
+    arg idx = .int, d = 0
+    return _activities[_active_act].frameArgAt(idx, d)
+
+  frameArgsSnapshot: method = .lloref..OoRef[]
+    arg d = 0
+    return _activities[_active_act].frameArgsSnapshot(d)
+
+  frameDigits: method = .int
+    arg d = 0
+    return _activities[_active_act].frameDigits(d)
+
+  setFrameDigits: method = .void
+    arg dg = .int, d = 0
+    call _activities[_active_act].setFrameDigits(dg, d)
+    return
+
+  frameFuzz: method = .int
+    arg d = 0
+    return _activities[_active_act].frameFuzz(d)
+
+  setFrameFuzz: method = .void
+    arg fz = .int, d = 0
+    call _activities[_active_act].setFrameFuzz(fz, d)
+    return
+
+  frameForm: method = .int
+    arg d = 0
+    return _activities[_active_act].frameForm(d)
+
+  setFrameForm: method = .void
+    arg fm = .int, d = 0
+    call _activities[_active_act].setFrameForm(fm, d)
+    return
+
+  frameTrace: method = .string
+    arg d = 0
+    return _activities[_active_act].frameTrace(d)
+
+  setFrameTrace: method = .void
+    arg tr = .string, d = 0
+    call _activities[_active_act].setFrameTrace(tr, d)
+    return
+
+  frameAddress: method = .string
+    arg d = 0
+    return _activities[_active_act].frameAddress(d)
+
+  setFrameAddress: method = .void
+    arg env_name = .string, d = 0
+    call _activities[_active_act].setFrameAddress(env_name, d)
+    return
+
+  swapFrameAddress: method = .void
+    arg d = 0
+    call _activities[_active_act].swapFrameAddress(d)
+    return
+
+  frameLine: method = .int
+    arg d = 0
+    return _activities[_active_act].frameLine(d)
+
+  setFrameLine: method = .void
+    arg ln = .int, d = 0
+    call _activities[_active_act].setFrameLine(ln, d)
+    return
+
+  frameIsInterpret: method = .int
+    arg d = 0
+    return _activities[_active_act].frameIsInterpret(d)
+
+  setFrameResult: method = .void
+    arg r = .lloref..OoRef
+    call _activities[_active_act].setFrameResult(r)
+    return
+
+  /* ---- Explicit Activity-Indexed Frame Inspectors (for .RexxContext) ---- */
+  actTopFrame: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 0
+    return _activities[aid].topFrame()
+
+  actFramePackage: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 0
+    return _activities[aid].framePackage(d)
+
+  actFrameExecutableSlot: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 0
+    return _activities[aid].frameExecutableSlot(d)
+
+  actFrameMessageName: method = .string
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return ''
+    return _activities[aid].frameMessageName(d)
+
+  actFrameLine: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 1
+    return _activities[aid].frameLine(d)
+
+  actFrameDigits: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 9
+    return _activities[aid].frameDigits(d)
+
+  actFrameFuzz: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 0
+    return _activities[aid].frameFuzz(d)
+
+  actFrameForm: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 1
+    return _activities[aid].frameForm(d)
+
+  actFramePool: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 0
+    return _activities[aid].framePool(d)
+
+  actFrameParentPool: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 0
+    return _activities[aid].frameParentPool(d)
+
+  actFrameSelf: method = .lloref..OoRef
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return .lloref..OoRef()
+    return _activities[aid].frameSelf(d)
+
+  actFrameDefiningClass: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 0
+    return _activities[aid].frameDefiningClass(d)
+
+  actFrameIsGuarded: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 0
+    return _activities[aid].frameIsGuarded(d)
+
+  actFrameOvpPool: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 0
+    return _activities[aid].frameOvpPool(d)
+
+  setActFrameOvpPool: method = .void
+    arg aid = .int, d = .int, ovp = .int
+    if aid >= 1 & aid <= _activities[0] then call _activities[aid].setFrameOvpPool(ovp, d)
+    return
+
+  actFrameArgsSnapshot: method = .lloref..OoRef[]
+    arg aid = .int, d = .int
+    empty_a = .lloref..OoRef[]
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return empty_a
+    return _activities[aid].frameArgsSnapshot(d)
+
+  actActiveConditionSlot: method = .int
+    arg aid = .int, d = .int
+    if aid < 1 | aid > _activities[0] then aid = _active_act
+    if _activities[aid].isAlive() = 0 then return 0
+    return _activities[aid].activeConditionSlot(d)
+
+  /* ---- Condition Traps & Unwind State ---- */
+  setTrap: method = .void
+    arg cond_upper = .string, mode = .int, handler_label = .string
+    call _activities[_active_act].setTrap(cond_upper, mode, handler_label)
+    return
+
+  trapMode: method = .int
+    arg cond_upper = .string, expose handler_label = .string, d = 0
+    return _activities[_active_act].trapMode(cond_upper, handler_label, d)
+
+  setActiveCondition: method = .void
+    arg cond_dir_slot = .int, inst_kind = .string, state_str = .string, d = 0
+    call _activities[_active_act].setActiveCondition(cond_dir_slot, inst_kind, state_str, d)
+    return
+
+  activeConditionSlot: method = .int
+    arg d = 0
+    return _activities[_active_act].activeConditionSlot(d)
+
+  activeConditionInstruction: method = .string
+    arg d = 0
+    return _activities[_active_act].activeConditionInstruction(d)
+
+  activeConditionState: method = .string
+    arg d = 0
+    return _activities[_active_act].activeConditionState(d)
+
+  unwindKind: method = .int
+    return _activities[_active_act].unwindKind()
+
+  clearUnwind: method = .void
+    call _activities[_active_act].clearUnwind()
+    return
+
+  triggerSignalJump: method = .void
+    arg target_label = .string
+    call _activities[_active_act].triggerSignalJump(target_label)
+    return
+
+  unwindLabel: method = .string
+    return _activities[_active_act].unwindLabel()
+
+  triggerReturn: method = .void
+    arg ret_val = .lloref..OoRef, has_val = .int
+    call _activities[_active_act].triggerReturn(ret_val, has_val)
+    return
+
+  unwindReturnVal: method = .lloref..OoRef
+    return _activities[_active_act].unwindReturnVal()
+
+  unwindHasReturn: method = .int
+    return _activities[_active_act].unwindHasReturn()
+
+  triggerExit: method = .void
+    arg ret_val = .lloref..OoRef, has_val = .int, code_int = 0
+    call _activities[_active_act].triggerExit(ret_val, has_val, code_int)
+    return
+
+  exitCode: method = .int
+    return _activities[_active_act].exitCode()
+
+  /** Construct a real .Directory object representing CONDITION('O')! */
+  buildConditionObject: method = .int
+    arg cond_upper = .string, code_str = .string, msg_str = .string, desc_str = .string, inst_kind = .string, add_slot = 0, propagated = 0
+    dir_ref = .lloref..OoRef
+    s = .int
+    bid = .int
+    ln = .int
+    dot_at = .int
+    maj = .int
+    err_txt = .string
+    pslot = .int
+    if _cls_directory = 0 then return 0
+    dir_ref = newInstanceOf(_cls_directory, 14, 0, 1)
+    s = dir_ref.slot()
+    bid = _heap.objBucketId(s)
+    ln = frameLine(0)
+    call _heap.bktPutStr(bid, 'CONDITION', .lloref..OoRef.ofString(cond_upper))
+    call _heap.bktPutStr(bid, 'DESCRIPTION', .lloref..OoRef.ofString(desc_str))
+    call _heap.bktPutStr(bid, 'INSTRUCTION', .lloref..OoRef.ofString(inst_kind))
+    call _heap.bktPutStr(bid, 'POSITION', .lloref..OoRef.ofString(ln as .string))
+    call _heap.bktPutStr(bid, 'PROPAGATED', .lloref..OoRef.ofString((propagated <> 0) as .string))
+    if code_str \== '' then do
+      call _heap.bktPutStr(bid, 'CODE', .lloref..OoRef.ofString(code_str))
+      dot_at = pos('.', code_str)
+      if dot_at > 1 then maj = left(code_str, dot_at - 1) as .int
+      else maj = code_str as .int
+      err_txt = llobifs..llo_bif_errortext(maj)
+      call _heap.bktPutStr(bid, 'ERRORTEXT', .lloref..OoRef.ofString(err_txt))
+      call _heap.bktPutStr(bid, 'RC', .lloref..OoRef.ofString(maj as .string))
+      if msg_str \== '' then call _heap.bktPutStr(bid, 'MESSAGE', .lloref..OoRef.ofString(msg_str))
+      else call _heap.bktPutStr(bid, 'MESSAGE', .lloref..OoRef.ofString(err_txt))
+    end
+    else if msg_str \== '' then do
+      call _heap.bktPutStr(bid, 'MESSAGE', .lloref..OoRef.ofString(msg_str))
+    end
+    if add_slot > 0 then call _heap.bktPutStr(bid, 'ADDITIONAL', _heap.refForSlot(add_slot))
+    pslot = framePackage(0)
+    if pslot > 0 then call _heap.bktPutStr(bid, 'PACKAGE', _heap.refForSlot(pslot))
+    return s
+
+  raiseCondition: method = .void
+    arg cond_upper = .string, code_str = .string, msg_str = .string, desc_str = .string, add_slot = 0, existing_obj_slot = 0
+    mode = .int
+    lbl = .string
+    cslot = .int
+    dot_at = .int
+    rc_s = .string
+    if unwindKind() <> 0 then return
+    mode = trapMode(cond_upper, lbl, 0)
+    if mode = 1 then do
+      /* SIGNAL ON trap in active frame! */
+      if existing_obj_slot > 0 then cslot = existing_obj_slot
+      else cslot = buildConditionObject(cond_upper, code_str, msg_str, desc_str, 'SIGNAL', add_slot, 0)
+      call setTrap(cond_upper, 0, '')
+      call setActiveCondition(cslot, 'SIGNAL', 'OFF', 0)
+      if cond_upper == 'SYNTAX' & code_str \== '' then do
+        dot_at = pos('.', code_str)
+        if dot_at > 1 then rc_s = left(code_str, dot_at - 1)
+        else rc_s = code_str
+        call _heap.setSimpleVar(framePool(0), 'RC', .lloref..OoRef.ofString(rc_s))
+      end
+      call triggerSignalJump(lbl)
+      return
+    end
+    if mode = 2 & cond_upper \== 'SYNTAX' & cond_upper \== 'NOVALUE' & cond_upper \== 'NOSTRING' & cond_upper \== 'LOSTDIGITS' then do
+      if existing_obj_slot > 0 then cslot = existing_obj_slot
+      else cslot = buildConditionObject(cond_upper, code_str, msg_str, desc_str, 'CALL', add_slot, 0)
+      call _activities[_active_act].setPendingCallTrap(lbl, cond_upper, cslot)
+      return
+    end
+    if existing_obj_slot > 0 then cslot = existing_obj_slot
+    else cslot = buildConditionObject(cond_upper, code_str, msg_str, desc_str, 'SIGNAL', add_slot, 0)
+    call _activities[_active_act].setPropagatingUnwind(cond_upper, code_str, msg_str, desc_str, add_slot, cslot)
+    return
+
+  /** Re-raise a captured condition .Directory slot on the calling activity (Message~result). */
+  reraiseConditionSlot: method = .void
+    arg cslot = .int
+    bid = .int
+    cond_s = .string
+    code_s = .string
+    msg_s = .string
+    desc_s = .string
+    add_s = .int
+    vr = .lloref..OoRef
+    if cslot < 1 | _heap.isAlive(cslot) = 0 then do
+      call raiseCondition('SYNTAX', '98.900', 'Asynchronous message failed', 'Asynchronous message failed', 0, 0)
+      return
+    end
+    bid = _heap.objBucketId(cslot)
+    cond_s = 'SYNTAX'
+    vr = _heap.bktGetStr(bid, 'CONDITION')
+    if vr.isString() & vr.scalar() \== '' then cond_s = vr.scalar()
+    code_s = ''
+    vr = _heap.bktGetStr(bid, 'CODE')
+    if vr.isString() then code_s = vr.scalar()
+    msg_s = ''
+    vr = _heap.bktGetStr(bid, 'MESSAGE')
+    if vr.isString() then msg_s = vr.scalar()
+    desc_s = ''
+    vr = _heap.bktGetStr(bid, 'DESCRIPTION')
+    if vr.isString() then desc_s = vr.scalar()
+    add_s = 0
+    vr = _heap.bktGetStr(bid, 'ADDITIONAL')
+    if vr.isHeap() then add_s = vr.slot()
+    call raiseCondition(cond_s, code_s, msg_s, desc_s, add_s, cslot)
+    return
+
+  unwindCond: method = .string
+    return _activities[_active_act].unwindCond()
+
+  unwindCode: method = .string
+    return _activities[_active_act].unwindCode()
+
+  unwindMsg: method = .string
+    return _activities[_active_act].unwindMsg()
+
+  unwindDesc: method = .string
+    return _activities[_active_act].unwindDesc()
+
+  unwindAddSlot: method = .int
+    return _activities[_active_act].unwindAddSlot()
+
+  unwindObjSlot: method = .int
+    return _activities[_active_act].unwindObjSlot()
+
+  setRaiseReturn: method = .void
+    arg ret_val = .lloref..OoRef, has_val = .int, exit_mode = .int
+    call _activities[_active_act].setRaiseReturn(ret_val, has_val, exit_mode)
+    return
+
+  unwindExitMode: method = .int
+    return _activities[_active_act].unwindExitMode()
+
+  /** Deliver a propagating condition (from callee or RAISE) upon returning to caller frame. */
+  deliverPropagatedCondition: method = .void
+    arg cond_upper = .string, code_str = .string, msg_str = .string, desc_str = .string, add_slot = .int, obj_slot = .int
+    mode = .int
+    lbl = .string
+    cslot = .int
+    top_d = .int
+    dot_at = .int
+    rc_s = .string
+    call clearUnwind()
+    if obj_slot > 0 then do
+      call _heap.bktPutStr(_heap.objBucketId(obj_slot), 'PROPAGATED', .lloref..OoRef.ofString('1'))
+    end
+    top_d = topFrame()
+    if top_d < 1 then do
+      call _activities[_active_act].setPropagatingUnwind(cond_upper, code_str, msg_str, desc_str, add_slot, obj_slot)
+      return
+    end
+    mode = trapMode(cond_upper, lbl, top_d)
+    if mode = 1 then do
+      cslot = obj_slot
+      if cslot = 0 then cslot = buildConditionObject(cond_upper, code_str, msg_str, desc_str, 'SIGNAL', add_slot, 1)
+      call setTrap(cond_upper, 0, '')
+      call setActiveCondition(cslot, 'SIGNAL', 'OFF', top_d)
+      if cond_upper == 'SYNTAX' & code_str \== '' then do
+        dot_at = pos('.', code_str)
+        if dot_at > 1 then rc_s = left(code_str, dot_at - 1)
+        else rc_s = code_str
+        call _heap.setSimpleVar(framePool(top_d), 'RC', .lloref..OoRef.ofString(rc_s))
+      end
+      call triggerSignalJump(lbl)
+      return
+    end
+    if mode = 2 & cond_upper \== 'SYNTAX' & cond_upper \== 'NOVALUE' & cond_upper \== 'NOSTRING' & cond_upper \== 'LOSTDIGITS' then do
+      cslot = obj_slot
+      if cslot = 0 then cslot = buildConditionObject(cond_upper, code_str, msg_str, desc_str, 'CALL', add_slot, 1)
+      call _activities[_active_act].setPendingCallTrap(lbl, cond_upper, cslot)
+      return
+    end
+    if cond_upper == 'SYNTAX' then do
+      call _activities[_active_act].setPropagatingUnwind(cond_upper, code_str, msg_str, desc_str, add_slot, obj_slot)
+      return
+    end
+    if cond_upper \== 'ERROR' & cond_upper \== 'FAILURE' & cond_upper \== 'NOTREADY' & cond_upper \== 'NOSTRING' & cond_upper \== 'NOVALUE' & cond_upper \== 'LOSTDIGITS' then do
+      call _activities[_active_act].setPropagatingUnwind(cond_upper, '98.900', 'Unhandled condition ' || cond_upper, desc_str, add_slot, obj_slot)
+    end
+    return
+
+  formatUnhandledDiagnostic: method = .string
+    ln = .int
+    code = .string
+    msg = .string
+    ln = frameLine(0)
+    code = unwindCode()
+    if code == '' then code = '98.900'
+    msg = unwindMsg()
+    if msg == '' & unwindDesc() \== '' then msg = unwindDesc()
+    if msg == '' then msg = 'Unhandled ' || unwindCond() || ' condition'
+    return 'Error ' || code || ' at ' || _program_path || ' line ' || ln || ': ' || msg
+
+  /* ---- Exact GC Root Enumeration & _rxcheckpoint UNINIT Arming ---- */
+  inUninit: method = .int
+    return _in_uninit
+
+  setInUninit: method = .void
+    arg f = .int
+    _in_uninit = f
+    return
+
+  allocsSinceGc: method = .int
+    return _allocs_since_gc
+
+  resetAllocsSinceGc: method = .void
+    _allocs_since_gc = 0
+    return
+
+  dynRootTop: method = .int
+    return _activities[_active_act].dynRootTop()
+
+  pushDynRoot: method = .void
+    arg s = .int
+    call _activities[_active_act].pushDynRoot(s)
+    return
+
+  restoreDynRootTop: method = .void
+    arg saved_top = .int
+    call _activities[_active_act].restoreDynRootTop(saved_top)
+    return
+
+  collectRawIntRoots: method = .int[]
+    arg extra_slot = 0
+    roots = .int[]
+    cls_slots = .int[]
+    pkg_slots = .int[]
+    i = .int
+    s = .int
+    if extra_slot > 0 then roots[roots[0] + 1] = extra_slot
+    if _env_dir_slot > 0 then roots[roots[0] + 1] = _env_dir_slot
+    if _local_dir_slot > 0 then roots[roots[0] + 1] = _local_dir_slot
+    if _rexxinfo_slot > 0 then roots[roots[0] + 1] = _rexxinfo_slot
+    if _input_mon_slot > 0 then roots[roots[0] + 1] = _input_mon_slot
+    if _output_mon_slot > 0 then roots[roots[0] + 1] = _output_mon_slot
+    if _error_mon_slot > 0 then roots[roots[0] + 1] = _error_mon_slot
+    if _stdin_stream_slot > 0 then roots[roots[0] + 1] = _stdin_stream_slot
+    if _stdout_stream_slot > 0 then roots[roots[0] + 1] = _stdout_stream_slot
+    if _stderr_stream_slot > 0 then roots[roots[0] + 1] = _stderr_stream_slot
+    cls_slots = _behav.allClassSlots()
+    do i = 1 to cls_slots[0]
+      s = cls_slots[i]
+      if s > 0 then roots[roots[0] + 1] = s
+    end
+    pkg_slots = _pkg_by_key.values()
+    do i = 1 to pkg_slots[0]
+      s = pkg_slots[i]
+      if s > 0 then roots[roots[0] + 1] = s
+    end
+    do i = 1 to _active_timers[0]
+      s = _active_timers[i]
+      if s > 0 then roots[roots[0] + 1] = s
+    end
+    do i = 1 to _activities[0]
+      call _activities[i].appendRawRoots(roots)
+    end
+    do i = 1 to _reply_boxes[0]
+      if _reply_boxes[i].isActive() then do
+        s = _reply_boxes[i].addSlot()
+        if s > 0 then roots[roots[0] + 1] = s
+        s = _reply_boxes[i].objSlot()
+        if s > 0 then roots[roots[0] + 1] = s
+      end
+    end
+    return roots
+
+  collectGarbageOnly: method = .int
+    arg extra_slot = 0
+    roots = .int[]
+    reclaimed = .int
+    ignored_arm = .int
+    _allocs_since_gc = 0
+    roots = collectRawIntRoots(extra_slot)
+    reclaimed = _heap.collect(roots)
+    if _heap.hasPendingUninit() then do
+      _uninit_pending = 1
+      ignored_arm = _rxcheckpoint..arm('llodispatch.llo_on_checkpoint')
+    end
+    return reclaimed
+
+/* ---- Module-Owned Active Session & Pluggable Dispatch Hooks ---- */
+
+init_module_env: initialiser expose _env _sender _has_sender _dyn _has_dyn
+  _env = .OoEnv()
+  _sender = .OoMessageSender
+  _has_sender = 0
+  _dyn = .OoDynamicHooks
+  _has_dyn = 0
+  return
+
+llo_reset_env: procedure = .void expose _env
+  ignored_arm = .int
+  ignored_arm = _rxcheckpoint..arm('')
+  call lloheap..llo_reset_heap()
+  call llobehav..llo_reset_behav()
+  _env = .OoEnv()
+  return
+
+llo_set_sender: procedure = .void expose _sender _has_sender
+  arg s = .OoMessageSender
+  _sender = s
+  _has_sender = 1
+  return
+
+llo_set_dynamic_hooks: procedure = .void expose _dyn _has_dyn
+  arg h = .OoDynamicHooks
+  _dyn = h
+  _has_dyn = 1
+  return
+
+llo_send_msg: procedure = .lloref..OoRef expose _sender _has_sender
+  arg site_id = .int, recv = .lloref..OoRef, msg_upper = .string, args = .lloref..OoRef[], super_cls = .int
+  if _has_sender = 0 then return .lloref..OoRef()
+  return _sender.sendMsg(site_id, recv, msg_upper, args, super_cls)
+
+llo_coerce_string: procedure = .string expose _sender _has_sender
+  arg val = .lloref..OoRef
+  if val.isString() then return val.scalar()
+  if val.isNil() then return 'The NIL object'
+  if _has_sender = 0 then return ''
+  return _sender.coerceString(val)
+
+llo_call_routine_slot: procedure = .lloref..OoRef expose _sender _has_sender
+  arg rtn_slot = .int, args = .lloref..OoRef[], is_func = .int
+  if _has_sender = 0 then return .lloref..OoRef()
+  return _sender.invokeRoutineSlot(rtn_slot, args, is_func)
+
+llo_spawn_message: procedure = .void expose _sender _has_sender
+  arg msg_slot = .int
+  if _has_sender then call _sender.spawnMessage(msg_slot)
+  return
+
+llo_wait_message: procedure = .void expose _sender _has_sender
+  arg msg_slot = .int
+  if _has_sender then call _sender.waitMessage(msg_slot)
+  return
+
+llo_spawn_timer: procedure = .void expose _sender _has_sender
+  arg timer_slot = .int, is_ticker = .int, delay_us = .int, interval_us = .int
+  if _has_sender then call _sender.spawnTimer(timer_slot, is_ticker, delay_us, interval_us)
+  return
+
+llo_wake_tag: procedure = .void expose _sender _has_sender
+  arg wake_tag = .int
+  if _has_sender then call _sender.wakeTag(wake_tag)
+  return
+
+llo_dyn_interpret: procedure = .int expose _dyn _has_dyn
+  arg code_str = .string
+  if _has_dyn = 0 then return 0
+  return _dyn.evalInterpret(code_str)
+
+llo_dyn_method: procedure = .int expose _dyn _has_dyn
+  arg pkg_slot = .int, mname = .string, src_str = .string
+  if _has_dyn = 0 then return 0
+  return _dyn.compileMethod(pkg_slot, mname, src_str)
+
+llo_dyn_routine: procedure = .int expose _dyn _has_dyn
+  arg pkg_slot = .int, rname = .string, src_str = .string
+  if _has_dyn = 0 then return 0
+  return _dyn.compileRoutine(pkg_slot, rname, src_str)
+
+llo_dyn_package: procedure = .int expose _dyn _has_dyn
+  arg name_or_path = .string, src_str = .string, has_src = .int
+  if _has_dyn = 0 then return 0
+  return _dyn.loadPackage(name_or_path, src_str, has_src)
+
+llo_dyn_invoke_ir: procedure = .lloref..OoRef expose _dyn _has_dyn
+  arg unit_id = .int, fn_id = .int, frame_id = .int, expose has_ret = .int
+  has_ret = 0
+  if _has_dyn = 0 then return .lloref..OoRef()
+  return _dyn.invokeIr(unit_id, fn_id, frame_id, has_ret)
+
+llo_raise_syntax: procedure = .lloref..OoRef
+  arg code_str = .string, msg_str = ''
+  call _env.raiseCondition('SYNTAX', code_str, msg_str, msg_str, 0, 0)
+  return .lloref..OoRef()
+
+llo_raise_condition: procedure = .void
+  arg cond_upper = .string, desc_str = .string, force_propagate = 0
+  mode = .int
+  lbl = .string
+  if force_propagate then do
+    call _env.raiseCondition(cond_upper, '', desc_str, desc_str, 0, 0)
+    return
+  end
+  mode = _env.trapMode(cond_upper, lbl, 0)
+  if mode > 0 then call _env.raiseCondition(cond_upper, '', desc_str, desc_str, 0, 0)
+  return

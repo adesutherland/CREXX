@@ -1,0 +1,1441 @@
+/* cREXX License (MIT). Clean-room Level O Tier 3 Built-in Mixins & Classes:
+ * Comparable, Orderable, Comparator / CaselessComparator / DescendingComparator /
+ * InvertingComparator / ColumnComparator / CaselessColumnComparator /
+ * NumericComparator, DateTime, TimeSpan, Stream (LC-UNICODE BYTE default + 11
+ * codecs), File, Monitor, synchronous Message~send, RexxInfo, RexxQueue,
+ * Validate, plus Classic stream BIF dispatchers. */
+options levelb
+namespace llotier3 expose llo_tier3_dispatch llo_stream_bif_dispatch
+import rxfnsb
+import rxfs
+import rexxclassicstream
+import lloref
+import lloheap
+import llobehav
+import llounicode
+import llobifs
+import lloenv
+import llotier1
+
+/* ---- DateTime & TimeSpan Constructors ---- */
+
+llo_make_datetime: procedure = .lloref..OoRef
+  arg epoch_us = .int
+  r = .lloref..OoRef
+  r = _env.newInstanceOf(_env.classSlotByTag('DATETIME'), 22, 0, 0)
+  call _heap.setObjInt1(r.slot(), epoch_us)
+  return r
+
+llo_make_timespan: procedure = .lloref..OoRef
+  arg span_us = .int
+  r = .lloref..OoRef
+  r = _env.newInstanceOf(_env.classSlotByTag('TIMESPAN'), 23, 0, 0)
+  call _heap.setObjInt1(r.slot(), span_us)
+  return r
+
+/** Parse .Alarm / .Ticker duration into positive microseconds (>= 1). */
+llo_parse_timer_us: procedure = .int
+  arg time_arg = .lloref..OoRef, allow_dt = .int, expose ok = .int
+  s = .string
+  err = .string
+  scaled = .string
+  dot_at = .int
+  whole_s = .string
+  us = .int
+  wok = .int
+  c1 = .int
+  c2 = .int
+  hh = .int
+  mm = .int
+  sec_s = .string
+  ignored = .lloref..OoRef
+  ok = 1
+  if time_arg.isHeap() then do
+    if _heap.payKind(time_arg.slot()) = 23 then do
+      us = _heap.objInt1(time_arg.slot())
+      if us < 0 then do
+        ok = 0
+        ignored = lloenv..llo_raise_syntax('88.907', 'Timer duration TimeSpan must not be negative')
+        return 0
+      end
+      if us < 1 then us = 1
+      return us
+    end
+    if allow_dt & _heap.payKind(time_arg.slot()) = 22 then do
+      us = _heap.objInt1(time_arg.slot()) - llobifs..llo_now_epoch_us()
+      if us < 1 then us = 1
+      return us
+    end
+  end
+  s = strip(lloenv..llo_coerce_string(time_arg))
+  if _env.unwindKind() <> 0 then do
+    ok = 0
+    return 0
+  end
+  c1 = pos(':', s)
+  if c1 > 0 then do
+    c2 = pos(':', s, c1 + 1)
+    if c2 = 0 then do
+      ok = 0
+      ignored = lloenv..llo_raise_syntax('88.902', 'Invalid timer time format ' || s)
+      return 0
+    end
+    hh = lloref..llo_scalar_to_int(left(s, c1 - 1), 9, 0, 1, wok)
+    if wok = 0 | hh < 0 then do; ok = 0; ignored = lloenv..llo_raise_syntax('88.902', 'Invalid timer hours'); return 0; end
+    mm = lloref..llo_scalar_to_int(substr(s, c1 + 1, c2 - c1 - 1), 9, 0, 1, wok)
+    if wok = 0 | mm < 0 | mm > 59 then do; ok = 0; ignored = lloenv..llo_raise_syntax('88.902', 'Invalid timer minutes'); return 0; end
+    sec_s = substr(s, c2 + 1)
+    scaled = lloref..llo_scalar_arith('*', sec_s, '1000000', 18, 0, 1, err)
+    if err \== '' then do; ok = 0; ignored = lloenv..llo_raise_syntax('88.902', 'Invalid timer seconds'); return 0; end
+    dot_at = pos('.', scaled)
+    if dot_at > 1 then whole_s = left(scaled, dot_at - 1)
+    else whole_s = scaled
+    us = lloref..llo_scalar_to_int(whole_s, 18, 0, 1, wok)
+    if wok = 0 | us < 0 then do; ok = 0; ignored = lloenv..llo_raise_syntax('88.907', 'Timer duration must not be negative'); return 0; end
+    us = ((hh * 3600 + mm * 60) * 1000000) + us
+    if us < 1 then us = 1
+    return us
+  end
+  scaled = lloref..llo_scalar_arith('*', s, '1000000', 18, 0, 1, err)
+  if err \== '' then do
+    ok = 0
+    ignored = lloenv..llo_raise_syntax('88.902', 'Timer duration must be numeric seconds, hh:mm:ss, TimeSpan, or DateTime')
+    return 0
+  end
+  dot_at = pos('.', scaled)
+  if dot_at > 1 then whole_s = left(scaled, dot_at - 1)
+  else if dot_at = 1 then whole_s = '0'
+  else whole_s = scaled
+  us = lloref..llo_scalar_to_int(whole_s, 18, 0, 1, wok)
+  if wok = 0 | lloref..llo_scalar_cmp(s, '0', 18, 0, 1) < 0 then do
+    ok = 0
+    ignored = lloenv..llo_raise_syntax('88.907', 'Timer duration must not be negative')
+    return 0
+  end
+  if us < 1 then us = 1
+  return us
+
+llo_fmt_pad: procedure = .string
+  arg v = .int, width = .int
+  s = .string
+  s = v as .string
+  if length(s) < width then return copies('0', width - length(s)) || s
+  return s
+
+/* ---- Stream OPEN Option Parser (LC-UNICODE parity) ---- */
+
+llo_open_stream_handle: procedure = .string
+  arg sname = .string, cmd_text = .string, expose out_hid = .int
+  words_cnt = .int
+  i = .int
+  w = .string
+  mode = .string
+  enc = .string
+  replacing = .int
+  canon = .string
+  cs = .rexxclassicstream..RexxClassicStream
+  out_hid = 0
+  mode = 'BOTH'
+  /* Named files default to BYTE (''); console ('') defaults to UTF-8 */
+  if sname == '' then enc = 'UTF-8'
+  else enc = ''
+  replacing = 0
+  words_cnt = words(cmd_text)
+  i = 1
+  do while i <= words_cnt
+    w = upper(word(cmd_text, i))
+    if w == 'OPEN' | w == 'CODEPOINTS' | w == 'SHARED' | w == 'NOBUFFER' | w == 'BINARY' then do
+      if w == 'BINARY' then enc = ''
+    end
+    else if w == 'READ' then mode = 'READ'
+    else if w == 'WRITE' then mode = 'WRITE'
+    else if w == 'BOTH' then mode = 'BOTH'
+    else if w == 'REPLACE' then mode = 'REPLACE'
+    else if w == 'APPEND' then do
+      if mode \== 'REPLACE' then mode = 'WRITE'
+    end
+    else if w == 'ENCODING' then do
+      i = i + 1
+      if i > words_cnt then return 'ERROR:Missing encoding name'
+      canon = rexxclassicstream..rexxclassic_stream_encoding(word(cmd_text, i))
+      if canon == 'UNSUPPORTED' then return 'SYNTAX:40.904'
+      enc = canon
+    end
+    else if w == 'ERROR' then do
+      i = i + 1
+      if i > words_cnt then return 'SYNTAX:40.904'
+      w = upper(word(cmd_text, i))
+      if w == 'REPLACE' then replacing = 1
+      else if w == 'SYNTAX' then replacing = 0
+      else return 'SYNTAX:40.904'
+    end
+    i = i + 1
+  end
+  out_hid = _env.allocClassicStream(sname, mode, enc, replacing)
+  cs = _env.getClassicStream(out_hid)
+  if cs.codecFailure() then return 'SYNTAX:23.1'
+  if cs.ready() = 0 then return 'ERROR:' || cs.error()
+  return 'READY:'
+
+llo_stream_command: procedure = .string
+  arg sname = .string, expose hid = .int, cmd_in = .string
+  u = .string
+  w1 = .string
+  w2 = .string
+  w3 = .string
+  cs = .rexxclassicstream..RexxClassicStream
+  st = .string
+  nhid = .int
+  u = strip(cmd_in)
+  w1 = upper(word(u, 1))
+  w2 = upper(word(u, 2))
+  w3 = upper(word(u, 3))
+  if w1 == 'OPEN' then do
+    if hid > 0 then do
+      cs = _env.getClassicStream(hid)
+      if cs.closed() = 0 then do
+        ignored_c = cs.close()
+        call _env.putClassicStream(hid, cs)
+      end
+    end
+    st = llo_open_stream_handle(sname, u, nhid)
+    if left(st, 7) == 'SYNTAX:' then do
+      ignored_sx = lloenv..llo_raise_syntax(substr(st, 8), 'Stream OPEN error')
+      return 'ERROR:'
+    end
+    hid = nhid
+    return st
+  end
+  if w1 == 'CLOSE' then do
+    if hid > 0 then do
+      cs = _env.getClassicStream(hid)
+      if cs.closed() = 0 then do
+        ignored_c2 = cs.close()
+        call _env.putClassicStream(hid, cs)
+      end
+    end
+    return 'READY:'
+  end
+  if w1 == 'FLUSH' then return 'READY:'
+  if w1 == 'SEEK' | w1 == 'POSITION' then do
+    pos_n = .int
+    tok = .string
+    tok = word(u, 2)
+    if left(tok, 1) == '=' then tok = substr(tok, 2)
+    if datatype(tok, 'W') then do
+      pos_n = tok as .int
+      if hid = 0 then hid = _env.ensureNamedBifStream(sname, 0)
+      cs = _env.getClassicStream(hid)
+      ignored_p = cs.positionOutput(pos_n - 1, 0)
+      ignored_r = cs.readCharacters(pos_n - 1, 0)
+      call _env.putClassicStream(hid, cs)
+      return pos_n as .string
+    end
+    return 'ERROR:'
+  end
+  if w1 == 'QUERY' then do
+    if w2 == 'EXISTS' then do
+      if rxfs..isfile(sname) then return llo_qualify_path(sname)
+      return ''
+    end
+    if w2 == 'SIZE' then do
+      if rxfs..isfile(sname) = 0 then return '0'
+      return binlength(readbinary(sname)) as .string
+    end
+    if w2 == 'STREAMTYPE' then do
+      if sname == '' then return 'TRANSIENT'
+      return 'PERSISTENT'
+    end
+    if w2 == 'ENCODING' then do
+      if hid = 0 then return 'BYTE'
+      cs = _env.getClassicStream(hid)
+      if w3 == 'ERROR' then do
+        if cs.replacing() then return 'REPLACE'
+        return 'SYNTAX'
+      end
+      return cs.encoding()
+    end
+    if (w2 == 'READ' | w2 == 'WRITE') & w3 == 'POSITION' then do
+      if hid = 0 then return '1'
+      cs = _env.getClassicStream(hid)
+      if w2 == 'WRITE' then return cs.writePosition() as .string
+      return cs.readPosition() as .string
+    end
+    if w2 == 'POSITION' then do
+      if hid = 0 then return '1'
+      cs = _env.getClassicStream(hid)
+      return cs.readPosition() as .string
+    end
+  end
+  return 'UNKNOWN'
+
+llo_qualify_path: procedure = .string
+  arg p = .string
+  cwd = .string
+  if p == '' then return ''
+  if left(p, 1) == '/' | left(p, 1) == '\' | (length(p) >= 2 & substr(p, 2, 1) == ':') then return p
+  cwd = rxfs..cwd()
+  if right(cwd, 1) == '/' | right(cwd, 1) == '\' then return cwd || p
+  return cwd || '/' || p
+
+/** Classic Stream BIFs: CHARIN, CHAROUT, CHARS, LINEIN, LINEOUT, LINES, QUALIFY, STREAM */
+llo_stream_bif_dispatch: procedure = .lloref..OoRef
+  arg bname = .string, args = .lloref..OoRef[]
+  ok = .int
+  sname = .string
+  hid = .int
+  cs = .rexxclassicstream..RexxClassicStream
+  start_p = .int
+  cnt_p = .int
+  txt = .string
+  res_i = .int
+  opt = .string
+  cmd = .string
+
+  sname = llotier1..llo_arg_str(args, 1, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+
+  if bname == 'QUALIFY' then return .lloref..OoRef.ofString(llo_qualify_path(sname))
+
+  if bname == 'STREAM' then do
+    opt = upper(left(strip(llotier1..llo_arg_str(args, 2, 'S', 0, ok)), 1))
+    if ok = 0 then return .lloref..OoRef()
+    hid = _env.ensureNamedBifStream(sname, 0)
+    if opt == 'C' then do
+      cmd = llotier1..llo_arg_str(args, 3, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      txt = llo_stream_command(sname, hid, cmd)
+      call _env.setNamedBifStream(sname, hid)
+      return .lloref..OoRef.ofString(txt)
+    end
+    cs = _env.getClassicStream(hid)
+    if opt == 'D' then do
+      if cs.error() \== '' then return .lloref..OoRef.ofString('NOTREADY:' || cs.error())
+      if cs.ready() then return .lloref..OoRef.ofString('READY')
+      return .lloref..OoRef.ofString('UNKNOWN')
+    end
+    if cs.error() \== '' then return .lloref..OoRef.ofString('NOTREADY')
+    if cs.ready() then return .lloref..OoRef.ofString('READY')
+    return .lloref..OoRef.ofString('UNKNOWN')
+  end
+
+  if bname == 'CHARS' | bname == 'LINES' then do
+    if sname == '' then return .lloref..OoRef.ofString('0')
+    if rxfs..isfile(sname) = 0 then return .lloref..OoRef.ofString('0')
+    hid = _env.ensureNamedBifStream(sname, 0)
+    cs = _env.getClassicStream(hid)
+    if cs.codecFailure() then return lloenv..llo_raise_syntax('23.1', 'Stream decoding failed')
+    if bname == 'CHARS' then res_i = cs.characters()
+    else res_i = cs.lines()
+    call _env.putClassicStream(hid, cs)
+    if cs.codecFailure() then return lloenv..llo_raise_syntax('23.1', 'Stream decoding failed')
+    return .lloref..OoRef.ofString(res_i as .string)
+  end
+
+  if bname == 'CHARIN' | bname == 'LINEIN' then do
+    start_p = -1
+    if args[0] >= 2 & args[2].isPresent() then do
+      start_p = llotier1..llo_arg_int(args, 2, 1, 1, ok) - 1; if ok = 0 then return .lloref..OoRef()
+      if start_p < 0 then return lloenv..llo_raise_syntax('40.26', 'Stream position must be positive')
+    end
+    cnt_p = 1
+    if args[0] >= 3 & args[3].isPresent() then do
+      cnt_p = llotier1..llo_arg_int(args, 3, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+      if cnt_p < 0 then return lloenv..llo_raise_syntax('40.26', 'Stream count cannot be negative')
+      if bname == 'LINEIN' & cnt_p > 1 then return lloenv..llo_raise_syntax('40.39', 'LINEIN count cannot exceed 1')
+    end
+    hid = _env.ensureNamedBifStream(sname, 0)
+    cs = _env.getClassicStream(hid)
+    if bname == 'CHARIN' then txt = cs.readCharacters(start_p, cnt_p)
+    else txt = cs.readLine(start_p, cnt_p)
+    call _env.putClassicStream(hid, cs)
+    if cs.codecFailure() then return lloenv..llo_raise_syntax('23.1', 'Stream decoding error')
+    if cs.error() \== '' then call lloenv..llo_raise_condition('NOTREADY', sname, 0)
+    return .lloref..OoRef.ofString(txt)
+  end
+
+  if bname == 'CHAROUT' | bname == 'LINEOUT' then do
+    if sname == '' & args[0] >= 2 & args[2].isPresent() then do
+      txt = llotier1..llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      if bname == 'LINEOUT' then call _env.emitLine(txt)
+      else call _env.emitLine(txt)
+      return .lloref..OoRef.ofString('0')
+    end
+    hid = _env.ensureNamedBifStream(sname, 1)
+    cs = _env.getClassicStream(hid)
+    if args[0] < 2 | args[2].isAbsent() then do
+      if args[0] >= 3 & args[3].isPresent() then do
+        start_p = llotier1..llo_arg_int(args, 3, 1, 1, ok) - 1; if ok = 0 then return .lloref..OoRef()
+        res_i = cs.positionOutput(start_p, bname == 'LINEOUT')
+      end
+      else res_i = cs.close()
+      call _env.putClassicStream(hid, cs)
+      return .lloref..OoRef.ofString(res_i as .string)
+    end
+    txt = llotier1..llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+    start_p = -1
+    if args[0] >= 3 & args[3].isPresent() then do
+      start_p = llotier1..llo_arg_int(args, 3, 1, 1, ok) - 1; if ok = 0 then return .lloref..OoRef()
+      if start_p < 0 then return lloenv..llo_raise_syntax('40.26', 'Stream position must be positive')
+    end
+    if bname == 'CHAROUT' then res_i = cs.writeCharacters(txt, start_p)
+    else res_i = cs.writeLine(txt, start_p)
+    call _env.putClassicStream(hid, cs)
+    if cs.codecFailure() then return lloenv..llo_raise_syntax('23.1', 'Stream encoding error')
+    if cs.error() \== '' then call lloenv..llo_raise_condition('NOTREADY', sname, 0)
+    return .lloref..OoRef.ofString(res_i as .string)
+  end
+
+  return .lloref..OoRef.ofString('')
+
+/* ---- Tier 3 Built-in Method Dispatcher (code_id 501..599) ---- */
+
+llo_tier3_dispatch: procedure = .lloref..OoRef
+  arg code_id = .int, recv = .lloref..OoRef, args = .lloref..OoRef[]
+  msg = .string
+  ok = .int
+  err = .string
+  s = .int
+  i = .int
+
+  msg = _env.frameMessageName(0)
+
+  /* ==== 501: ORDERABLE MIXIN (<, <=, >, >=, =, <>) & COMPARATORS ==== */
+  if code_id = 501 then do
+    c_ans = .lloref..OoRef
+    cmp = .int
+    wok = .int
+    if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing comparison operand')
+    c_ans = lloenv..llo_send_msg(0, recv, 'COMPARETO', args, 0)
+    if _env.unwindKind() <> 0 then return .lloref..OoRef()
+    cmp = lloref..llo_scalar_to_int(lloenv..llo_coerce_string(c_ans), 9, 0, 1, wok)
+    select
+      when msg == '<' | msg == '<<' then return lloref..llo_ref_bool(cmp < 0)
+      when msg == '<=' | msg == '\>' | msg == '<<=' then return lloref..llo_ref_bool(cmp <= 0)
+      when msg == '>' | msg == '>>' then return lloref..llo_ref_bool(cmp > 0)
+      when msg == '>=' | msg == '\<' | msg == '>>=' then return lloref..llo_ref_bool(cmp >= 0)
+      when msg == '=' then return lloref..llo_ref_bool(cmp = 0)
+      otherwise return lloref..llo_ref_bool(cmp <> 0)
+    end
+  end
+
+  if code_id = 502 then do
+    /* Comparator family: new & compare(left, right) */
+    comp_r = .lloref..OoRef
+    b = .lloheap..OoBucket
+    cs = .int
+    ls = .string
+    rs = .string
+    cmp = .int
+    wok = .int
+    c_a = .lloref..OoRef[]
+    c_ans = .lloref..OoRef
+    if msg == 'NEW' then do
+      comp_r = _env.newInstanceOf(recv.slot(), 37, 0, 1)
+      s = comp_r.slot()
+      if recv.slot() = _env.classSlotByTag('INVERTINGCOMPARATOR') then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'InvertingComparator requires wrapped comparator')
+        b = _heap.getBucket(_heap.objBucketId(s))
+        call b.setItemAt(1, args[1])
+        call _heap.putBucket(_heap.objBucketId(s), b)
+      end
+      else if recv.slot() = _env.classSlotByTag('COLUMNCOMPARATOR') | recv.slot() = _env.classSlotByTag('CASELESSCOLUMNCOMPARATOR') then do
+        st_c = .int; ln_c = .int
+        st_c = llotier1..llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        ln_c = llotier1..llo_arg_int(args, 2, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        call _heap.setObjInt1(s, st_c)
+        call _heap.setObjInt2(s, ln_c)
+      end
+      else if recv.slot() = _env.classSlotByTag('NUMERICCOMPARATOR') then do
+        dg_c = .int
+        dg_c = llotier1..llo_arg_int(args, 1, _env.frameDigits(0), 0, ok); if ok = 0 then return .lloref..OoRef()
+        call _heap.setObjInt1(s, dg_c)
+      end
+      return comp_r
+    end
+    /* compare(left, right) */
+    if args[0] < 2 | args[1].isAbsent() | args[2].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Comparator~compare requires left and right')
+    s = recv.slot()
+    cs = _heap.classSlot(s)
+    if cs = _env.classSlotByTag('INVERTINGCOMPARATOR') then do
+      b = _heap.getBucket(_heap.objBucketId(s))
+      c_ans = lloenv..llo_send_msg(0, b.itemAt(1), 'COMPARE', args, 0)
+      if _env.unwindKind() <> 0 then return .lloref..OoRef()
+      cmp = lloref..llo_scalar_to_int(lloenv..llo_coerce_string(c_ans), 9, 0, 1, wok)
+      return .lloref..OoRef.ofString((-cmp) as .string)
+    end
+    if cs = _env.classSlotByTag('NUMERICCOMPARATOR') then do
+      ls = lloenv..llo_coerce_string(args[1])
+      rs = lloenv..llo_coerce_string(args[2])
+      cmp = lloref..llo_scalar_cmp(ls, rs, _heap.objInt1(s), 0, 1)
+      return .lloref..OoRef.ofString(cmp as .string)
+    end
+    if cs = _env.classSlotByTag('COLUMNCOMPARATOR') | cs = _env.classSlotByTag('CASELESSCOLUMNCOMPARATOR') then do
+      ls = llobifs..llo_cp_substr(lloenv..llo_coerce_string(args[1]), _heap.objInt1(s), 1, _heap.objInt2(s), ' ', err)
+      rs = llobifs..llo_cp_substr(lloenv..llo_coerce_string(args[2]), _heap.objInt1(s), 1, _heap.objInt2(s), ' ', err)
+      if cs = _env.classSlotByTag('CASELESSCOLUMNCOMPARATOR') then do
+        ls = llounicode..llo_casefold(ls)
+        rs = llounicode..llo_casefold(rs)
+      end
+      return .lloref..OoRef.ofString(lloref..llo_scalar_strict_cmp(ls, rs) as .string)
+    end
+    if cs = _env.classSlotByTag('CASELESSCOMPARATOR') then do
+      ls = llounicode..llo_casefold(lloenv..llo_coerce_string(args[1]))
+      rs = llounicode..llo_casefold(lloenv..llo_coerce_string(args[2]))
+      return .lloref..OoRef.ofString(lloref..llo_scalar_strict_cmp(ls, rs) as .string)
+    end
+    /* Default Comparator / DescendingComparator */
+    c_a[1] = args[2]
+    c_ans = lloenv..llo_send_msg(0, args[1], 'COMPARETO', c_a, 0)
+    if _env.unwindKind() <> 0 then return .lloref..OoRef()
+    cmp = lloref..llo_scalar_to_int(lloenv..llo_coerce_string(c_ans), 9, 0, 1, wok)
+    if cs = _env.classSlotByTag('DESCENDINGCOMPARATOR') then cmp = -cmp
+    return .lloref..OoRef.ofString(cmp as .string)
+  end
+
+  /* ==== 503: DATETIME & TIMESPAN (pay_kind 22, 23) ==== */
+  if code_id = 503 then do
+    /* DateTime class methods: new, today, fromIsoDate, fromStandardDate, fromTicks, minDate, maxDate */
+    y = .int; m = .int; d = .int; hh = .int; mm = .int; ss = .int; us = .int; doy = .int; dow = .int
+    iso = .string
+    if msg == 'TODAY' then do
+      call llobifs..llo_epoch_us_to_civil(llobifs..llo_now_epoch_us(), y, m, d, hh, mm, ss, us, doy, dow)
+      return llo_make_datetime(llobifs..llo_civil_to_epoch_us(y, m, d, 0, 0, 0, 0))
+    end
+    if msg == 'MINDATE' then return llo_make_datetime(0)
+    if msg == 'MAXDATE' then return llo_make_datetime(llobifs..llo_civil_to_epoch_us(9999, 12, 31, 23, 59, 59, 999999))
+    if msg == 'FROMISODATE' then do
+      /* YYYY-MM-DDTHH:MM:SS[.uuuuuu] */
+      iso = strip(llotier1..llo_arg_str(args, 1, '', 1, ok)); if ok = 0 then return .lloref..OoRef()
+      y = left(iso, 4) as .int
+      m = substr(iso, 6, 2) as .int
+      d = substr(iso, 9, 2) as .int
+      hh = 0; mm = 0; ss = 0; us = 0
+      if length(iso) >= 19 then do
+        hh = substr(iso, 12, 2) as .int
+        mm = substr(iso, 15, 2) as .int
+        ss = substr(iso, 18, 2) as .int
+        if length(iso) > 20 then us = left(changestr('Z', substr(iso, 21), '') || '000000', 6) as .int
+      end
+      return llo_make_datetime(llobifs..llo_civil_to_epoch_us(y, m, d, hh, mm, ss, us))
+    end
+    if msg == 'FROMSTANDARDDATE' then do
+      /* YYYYMMDD */
+      iso = strip(llotier1..llo_arg_str(args, 1, '', 1, ok)); if ok = 0 then return .lloref..OoRef()
+      if length(iso) < 8 then return lloenv..llo_raise_syntax('88.900', 'Invalid standard date ' || iso)
+      y = left(iso, 4) as .int
+      m = substr(iso, 5, 2) as .int
+      d = substr(iso, 7, 2) as .int
+      return llo_make_datetime(llobifs..llo_civil_to_epoch_us(y, m, d, 0, 0, 0, 0))
+    end
+    if msg == 'FROMTICKS' then do
+      tks = .int
+      tks = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+      return llo_make_datetime(llobifs..llo_civil_to_epoch_us(1970, 1, 1, 0, 0, 0, 0) + tks * 1000000)
+    end
+    /* DateTime~new(...) */
+    if args[0] = 0 then return llo_make_datetime(llobifs..llo_now_epoch_us())
+    if args[0] = 1 then do
+      us = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+      return llo_make_datetime(us)
+    end
+    y = llotier1..llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+    m = llotier1..llo_arg_int(args, 2, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+    d = llotier1..llo_arg_int(args, 3, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+    hh = llotier1..llo_arg_int(args, 4, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+    mm = llotier1..llo_arg_int(args, 5, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+    ss = llotier1..llo_arg_int(args, 6, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+    us = llotier1..llo_arg_int(args, 7, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+    if y < 1 | y > 9999 | m < 1 | m > 12 | d < 1 | d > 31 | hh < 0 | hh > 23 | mm < 0 | mm > 59 | ss < 0 | ss > 59 | us < 0 | us > 999999 then do
+      return lloenv..llo_raise_syntax('88.907', 'DateTime field out of range')
+    end
+    return llo_make_datetime(llobifs..llo_civil_to_epoch_us(y, m, d, hh, mm, ss, us))
+  end
+
+  if code_id = 504 then do
+    /* DateTime instance methods */
+    ep = .int
+    y = .int; m = .int; d = .int; hh = .int; mm = .int; ss = .int; us = .int; doy = .int; dow = .int
+    delta = .int
+    wdays = .string[]
+    months = .string[]
+    ep = _heap.objInt1(recv.slot())
+    call llobifs..llo_epoch_us_to_civil(ep, y, m, d, hh, mm, ss, us, doy, dow)
+    select
+      when msg == 'YEAR' then return .lloref..OoRef.ofString(y as .string)
+      when msg == 'MONTH' then return .lloref..OoRef.ofString(m as .string)
+      when msg == 'DAY' then return .lloref..OoRef.ofString(d as .string)
+      when msg == 'HOURS' then return .lloref..OoRef.ofString(hh as .string)
+      when msg == 'MINUTES' then return .lloref..OoRef.ofString(mm as .string)
+      when msg == 'SECONDS' then return .lloref..OoRef.ofString(ss as .string)
+      when msg == 'MICROSECONDS' then return .lloref..OoRef.ofString(us as .string)
+      when msg == 'DAYOFYEAR' then return .lloref..OoRef.ofString(doy as .string)
+      when msg == 'DAYOFWEEK' then return .lloref..OoRef.ofString(dow as .string)
+      when msg == 'WEEKDAY' then do
+        wdays[1] = 'Monday'; wdays[2] = 'Tuesday'; wdays[3] = 'Wednesday'; wdays[4] = 'Thursday'
+        wdays[5] = 'Friday'; wdays[6] = 'Saturday'; wdays[7] = 'Sunday'
+        return .lloref..OoRef.ofString(wdays[dow])
+      end
+      when msg == 'FULLDATE' then return .lloref..OoRef.ofString(ep as .string)
+      when msg == 'TICKS' then return .lloref..OoRef.ofString(((ep - llobifs..llo_civil_to_epoch_us(1970, 1, 1, 0, 0, 0, 0)) <idiv> 1000000) as .string)
+      when msg == 'ISODATE' | msg == 'STRING' then do
+        return .lloref..OoRef.ofString(llo_fmt_pad(y, 4) || '-' || llo_fmt_pad(m, 2) || '-' || llo_fmt_pad(d, 2) || 'T' || llo_fmt_pad(hh, 2) || ':' || llo_fmt_pad(mm, 2) || ':' || llo_fmt_pad(ss, 2) || '.' || llo_fmt_pad(us, 6))
+      end
+      when msg == 'STANDARDDATE' then return .lloref..OoRef.ofString(llo_fmt_pad(y, 4) || llo_fmt_pad(m, 2) || llo_fmt_pad(d, 2))
+      when msg == 'NORMALDATE' then do
+        months[1] = 'Jan'; months[2] = 'Feb'; months[3] = 'Mar'; months[4] = 'Apr'; months[5] = 'May'; months[6] = 'Jun'
+        months[7] = 'Jul'; months[8] = 'Aug'; months[9] = 'Sep'; months[10] = 'Oct'; months[11] = 'Nov'; months[12] = 'Dec'
+        return .lloref..OoRef.ofString((d as .string) || ' ' || months[m] || ' ' || llo_fmt_pad(y, 4))
+      end
+      when msg == 'NORMALTIME' then return .lloref..OoRef.ofString(llo_fmt_pad(hh, 2) || ':' || llo_fmt_pad(mm, 2) || ':' || llo_fmt_pad(ss, 2))
+      when msg == 'DATE' then return llo_make_datetime(llobifs..llo_civil_to_epoch_us(y, m, d, 0, 0, 0, 0))
+      when msg == 'TIMEOFDAY' then return llo_make_timespan(((hh * 3600 + mm * 60 + ss) * 1000000) + us)
+      when msg == 'ELAPSED' then return llo_make_timespan(llobifs..llo_now_epoch_us() - ep)
+      when msg == 'ADDYEARS' then do
+        delta = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        return llo_make_datetime(llobifs..llo_civil_to_epoch_us(y + delta, m, d, hh, mm, ss, us))
+      end
+      when msg == 'ADDDAYS' then do
+        delta = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        return llo_make_datetime(ep + delta * 86400000000)
+      end
+      when msg == 'ADDHOURS' then do
+        delta = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        return llo_make_datetime(ep + delta * 3600000000)
+      end
+      when msg == 'ADDMINUTES' then do
+        delta = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        return llo_make_datetime(ep + delta * 60000000)
+      end
+      when msg == 'ADDSECONDS' then do
+        delta = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        return llo_make_datetime(ep + delta * 1000000)
+      end
+      when msg == 'ADDMICROSECONDS' then do
+        delta = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+        return llo_make_datetime(ep + delta)
+      end
+      when msg == '+' then do
+        if args[0] < 1 | args[1].isHeap() = 0 | _heap.payKind(args[1].slot()) <> 23 then return lloenv..llo_raise_syntax('88.914', 'DateTime + expects a TimeSpan')
+        return llo_make_datetime(ep + _heap.objInt1(args[1].slot()))
+      end
+      when msg == '-' then do
+        if args[0] < 1 | args[1].isHeap() = 0 then return lloenv..llo_raise_syntax('88.914', 'DateTime - expects DateTime or TimeSpan')
+        if _heap.payKind(args[1].slot()) = 22 then return llo_make_timespan(ep - _heap.objInt1(args[1].slot()))
+        if _heap.payKind(args[1].slot()) = 23 then return llo_make_datetime(ep - _heap.objInt1(args[1].slot()))
+        return lloenv..llo_raise_syntax('88.914', 'DateTime - expects DateTime or TimeSpan')
+      end
+      when msg == 'COMPARETO' then do
+        if args[0] < 1 | args[1].isHeap() = 0 | _heap.payKind(args[1].slot()) <> 22 then return lloenv..llo_raise_syntax('88.914', 'DateTime~compareTo expects DateTime')
+        delta = ep - _heap.objInt1(args[1].slot())
+        if delta < 0 then return .lloref..OoRef.ofString('-1')
+        if delta > 0 then return .lloref..OoRef.ofString('1')
+        return .lloref..OoRef.ofString('0')
+      end
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  if code_id = 505 then do
+    /* TimeSpan class & instance methods */
+    v1 = .int; v2 = .int; v3 = .int; v4 = .int; v5 = .int
+    sp = .int
+    mag = .int
+    sgn = .string
+    if _heap.payKind(recv.slot()) = 1 then do
+      /* Class methods */
+      select
+        when msg == 'FROMDAYS' then do; v1 = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef(); return llo_make_timespan(v1 * 86400000000); end
+        when msg == 'FROMHOURS' then do; v1 = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef(); return llo_make_timespan(v1 * 3600000000); end
+        when msg == 'FROMMINUTES' then do; v1 = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef(); return llo_make_timespan(v1 * 60000000); end
+        when msg == 'FROMSECONDS' then do; v1 = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef(); return llo_make_timespan(v1 * 1000000); end
+        when msg == 'FROMMICROSECONDS' then do; v1 = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef(); return llo_make_timespan(v1); end
+        otherwise do
+          /* TimeSpan~new(us) or (hh, mm, ss) or (days, hh, mm, ss, us) */
+          if args[0] = 1 then do
+            v1 = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+            return llo_make_timespan(v1)
+          end
+          if args[0] = 3 then do
+            v1 = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+            v2 = llotier1..llo_arg_int(args, 2, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+            v3 = llotier1..llo_arg_int(args, 3, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+            return llo_make_timespan((v1 * 3600 + v2 * 60 + v3) * 1000000)
+          end
+          v1 = llotier1..llo_arg_int(args, 1, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+          v2 = llotier1..llo_arg_int(args, 2, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+          v3 = llotier1..llo_arg_int(args, 3, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+          v4 = llotier1..llo_arg_int(args, 4, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+          v5 = llotier1..llo_arg_int(args, 5, 0, 0, ok); if ok = 0 then return .lloref..OoRef()
+          return llo_make_timespan(((v1 * 86400 + v2 * 3600 + v3 * 60 + v4) * 1000000) + v5)
+        end
+      end
+    end
+    sp = _heap.objInt1(recv.slot())
+    mag = sp
+    if mag < 0 then mag = -mag
+    select
+      when msg == 'DAYS' then return .lloref..OoRef.ofString((mag <idiv> 86400000000) as .string)
+      when msg == 'HOURS' then return .lloref..OoRef.ofString(((mag // 86400000000) <idiv> 3600000000) as .string)
+      when msg == 'MINUTES' then return .lloref..OoRef.ofString(((mag // 3600000000) <idiv> 60000000) as .string)
+      when msg == 'SECONDS' then return .lloref..OoRef.ofString(((mag // 60000000) <idiv> 1000000) as .string)
+      when msg == 'MICROSECONDS' then return .lloref..OoRef.ofString((mag // 1000000) as .string)
+      when msg == 'TOTALMICROSECONDS' then return .lloref..OoRef.ofString(sp as .string)
+      when msg == 'TOTALSECONDS' then return .lloref..OoRef.ofString(((sp as .decimal) / (1000000 as .decimal)) as .string)
+      when msg == 'TOTALMINUTES' then return .lloref..OoRef.ofString(((sp as .decimal) / (60000000 as .decimal)) as .string)
+      when msg == 'TOTALHOURS' then return .lloref..OoRef.ofString(((sp as .decimal) / (3600000000 as .decimal)) as .string)
+      when msg == 'TOTALDAYS' then return .lloref..OoRef.ofString(((sp as .decimal) / (86400000000 as .decimal)) as .string)
+      when msg == 'SIGN' then do
+        if sp < 0 then return .lloref..OoRef.ofString('-1')
+        if sp > 0 then return .lloref..OoRef.ofString('1')
+        return .lloref..OoRef.ofString('0')
+      end
+      when msg == 'STRING' then do
+        sgn = ''
+        if sp < 0 then sgn = '-'
+        v1 = mag <idiv> 86400000000
+        v2 = (mag // 86400000000) <idiv> 3600000000
+        v3 = (mag // 3600000000) <idiv> 60000000
+        v4 = (mag // 60000000) <idiv> 1000000
+        v5 = mag // 1000000
+        if v1 > 0 then return .lloref..OoRef.ofString(sgn || (v1 as .string) || '.' || llo_fmt_pad(v2, 2) || ':' || llo_fmt_pad(v3, 2) || ':' || llo_fmt_pad(v4, 2) || '.' || llo_fmt_pad(v5, 6))
+        return .lloref..OoRef.ofString(sgn || llo_fmt_pad(v2, 2) || ':' || llo_fmt_pad(v3, 2) || ':' || llo_fmt_pad(v4, 2) || '.' || llo_fmt_pad(v5, 6))
+      end
+      when msg == '+' then do
+        if args[0] = 0 then return recv
+        if args[1].isHeap() = 0 then return lloenv..llo_raise_syntax('88.914', 'TimeSpan + expects TimeSpan or DateTime')
+        if _heap.payKind(args[1].slot()) = 23 then return llo_make_timespan(sp + _heap.objInt1(args[1].slot()))
+        if _heap.payKind(args[1].slot()) = 22 then return llo_make_datetime(sp + _heap.objInt1(args[1].slot()))
+        return lloenv..llo_raise_syntax('88.914', 'TimeSpan + expects TimeSpan or DateTime')
+      end
+      when msg == '-' then do
+        if args[0] = 0 then return llo_make_timespan(-sp)
+        if args[1].isHeap() = 0 | _heap.payKind(args[1].slot()) <> 23 then return lloenv..llo_raise_syntax('88.914', 'TimeSpan - expects TimeSpan')
+        return llo_make_timespan(sp - _heap.objInt1(args[1].slot()))
+      end
+      when msg == '*' then do
+        v1 = llotier1..llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        return llo_make_timespan(sp * v1)
+      end
+      when msg == '/' then do
+        v1 = llotier1..llo_arg_int(args, 1, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        if v1 = 0 then return lloenv..llo_raise_syntax('42.3', 'TimeSpan divide by zero')
+        return llo_make_timespan(sp <idiv> v1)
+      end
+      when msg == 'COMPARETO' then do
+        if args[0] < 1 | args[1].isHeap() = 0 | _heap.payKind(args[1].slot()) <> 23 then return lloenv..llo_raise_syntax('88.914', 'TimeSpan~compareTo expects TimeSpan')
+        v1 = sp - _heap.objInt1(args[1].slot())
+        if v1 < 0 then return .lloref..OoRef.ofString('-1')
+        if v1 > 0 then return .lloref..OoRef.ofString('1')
+        return .lloref..OoRef.ofString('0')
+      end
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  /* ==== 506: STREAM (pay_kind 24: _obj_str = name, _obj_int1 = hid, _obj_int2 = is_console) ==== */
+  if code_id = 506 then do
+    sname = .string
+    hid = .int
+    st_r = .lloref..OoRef
+    cs = .rexxclassicstream..RexxClassicStream
+    cmd = .string
+    txt = .string
+    start_p = .int
+    cnt_p = .int
+    res_i = .int
+    lines_arr = .lloref..OoRef[]
+    ignored_o = .string
+    if msg == 'NEW' then do
+      if args[0] >= 1 & args[1].isHeap() & _heap.payKind(args[1].slot()) = 25 then sname = _heap.objStr(args[1].slot())
+      else do
+        sname = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      end
+      st_r = _env.newInstanceOf(recv.slot(), 24, 0, 0)
+      call _heap.setObjStr(st_r.slot(), sname)
+      call _heap.setObjInt1(st_r.slot(), 0)
+      call _heap.setObjInt2(st_r.slot(), 0)
+      return st_r
+    end
+    s = recv.slot()
+    sname = _heap.objStr(s)
+    hid = _heap.objInt1(s)
+    if _heap.objInt2(s) > 0 & (msg == 'SAY' | msg == 'LINEOUT' | msg == 'CHAROUT') then do
+      /* Console stream (.output / .error) */
+      txt = llotier1..llo_arg_str(args, 1, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+      call _env.emitLine(txt)
+      return .lloref..OoRef.ofString('0')
+    end
+    select
+      when msg == 'STRING' then return .lloref..OoRef.ofString(sname)
+      when msg == 'QUALIFY' then return .lloref..OoRef.ofString(llo_qualify_path(sname))
+      when msg == 'OPEN' then do
+        cmd = 'OPEN ' || llotier1..llo_arg_str(args, 1, 'BOTH', 0, ok)
+        if ok = 0 then return .lloref..OoRef()
+        txt = llo_stream_command(sname, hid, cmd)
+        call _heap.setObjInt1(s, hid)
+        return .lloref..OoRef.ofString(txt)
+      end
+      when msg == 'CLOSE' then do
+        txt = llo_stream_command(sname, hid, 'CLOSE')
+        call _heap.setObjInt1(s, hid)
+        return .lloref..OoRef.ofString(txt)
+      end
+      when msg == 'FLUSH' then return .lloref..OoRef.ofString('READY:')
+      when msg == 'COMMAND' then do
+        cmd = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        txt = llo_stream_command(sname, hid, cmd)
+        call _heap.setObjInt1(s, hid)
+        return .lloref..OoRef.ofString(txt)
+      end
+      when msg == 'QUERY' then do
+        cmd = 'QUERY ' || llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        txt = llo_stream_command(sname, hid, cmd)
+        return .lloref..OoRef.ofString(txt)
+      end
+      when msg == 'SEEK' | msg == 'POSITION' then do
+        cmd = 'SEEK ' || llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+        txt = llo_stream_command(sname, hid, cmd)
+        call _heap.setObjInt1(s, hid)
+        return .lloref..OoRef.ofString(txt)
+      end
+      when msg == 'STATE' | msg == 'DESCRIPTION' then do
+        if hid = 0 then return .lloref..OoRef.ofString('UNKNOWN')
+        cs = _env.getClassicStream(hid)
+        if cs.closed() then return .lloref..OoRef.ofString('UNKNOWN')
+        if cs.error() \== '' then do
+          if msg == 'DESCRIPTION' then return .lloref..OoRef.ofString('NOTREADY:' || cs.error())
+          return .lloref..OoRef.ofString('NOTREADY')
+        end
+        return .lloref..OoRef.ofString('READY')
+      end
+      when msg == 'CHARS' | msg == 'LINES' then do
+        if hid = 0 then do
+          if rxfs..isfile(sname) = 0 then return .lloref..OoRef.ofString('0')
+          ignored_o = llo_open_stream_handle(sname, 'OPEN READ', hid)
+          if _env.unwindKind() <> 0 then return .lloref..OoRef()
+          call _heap.setObjInt1(s, hid)
+        end
+        cs = _env.getClassicStream(hid)
+        if msg == 'CHARS' then res_i = cs.characters()
+        else res_i = cs.lines()
+        call _env.putClassicStream(hid, cs)
+        if cs.codecFailure() then return lloenv..llo_raise_syntax('23.1', 'Stream decoding failed')
+        return .lloref..OoRef.ofString(res_i as .string)
+      end
+      when msg == 'CHARIN' | msg == 'LINEIN' then do
+        if hid = 0 then do
+          ignored_o = llo_open_stream_handle(sname, 'OPEN READ', hid)
+          call _heap.setObjInt1(s, hid)
+        end
+        start_p = -1
+        if args[0] >= 1 & args[1].isPresent() then do
+          start_p = llotier1..llo_arg_int(args, 1, 1, 1, ok) - 1; if ok = 0 then return .lloref..OoRef()
+        end
+        cnt_p = 1
+        if args[0] >= 2 & args[2].isPresent() then do
+          cnt_p = llotier1..llo_arg_int(args, 2, 1, 1, ok); if ok = 0 then return .lloref..OoRef()
+        end
+        cs = _env.getClassicStream(hid)
+        if msg == 'CHARIN' then txt = cs.readCharacters(start_p, cnt_p)
+        else txt = cs.readLine(start_p, cnt_p)
+        call _env.putClassicStream(hid, cs)
+        if cs.codecFailure() then return lloenv..llo_raise_syntax('23.1', 'Stream decoding error')
+        if cs.error() \== '' then call lloenv..llo_raise_condition('NOTREADY', sname, 0)
+        return .lloref..OoRef.ofString(txt)
+      end
+      when msg == 'CHAROUT' | msg == 'LINEOUT' | msg == 'SAY' then do
+        if hid = 0 then do
+          ignored_o = llo_open_stream_handle(sname, 'OPEN BOTH', hid)
+          call _heap.setObjInt1(s, hid)
+        end
+        cs = _env.getClassicStream(hid)
+        if msg \== 'SAY' & (args[0] < 1 | args[1].isAbsent()) then do
+          if args[0] >= 2 & args[2].isPresent() then do
+            start_p = llotier1..llo_arg_int(args, 2, 1, 1, ok) - 1; if ok = 0 then return .lloref..OoRef()
+            res_i = cs.positionOutput(start_p, msg == 'LINEOUT')
+          end
+          else res_i = cs.close()
+          call _env.putClassicStream(hid, cs)
+          return .lloref..OoRef.ofString(res_i as .string)
+        end
+        txt = llotier1..llo_arg_str(args, 1, '', 0, ok); if ok = 0 then return .lloref..OoRef()
+        start_p = -1
+        if msg \== 'SAY' & args[0] >= 2 & args[2].isPresent() then do
+          start_p = llotier1..llo_arg_int(args, 2, 1, 1, ok) - 1; if ok = 0 then return .lloref..OoRef()
+        end
+        if msg == 'CHAROUT' then res_i = cs.writeCharacters(txt, start_p)
+        else res_i = cs.writeLine(txt, start_p)
+        call _env.putClassicStream(hid, cs)
+        if cs.codecFailure() then return lloenv..llo_raise_syntax('23.1', 'Stream encoding error')
+        if cs.error() \== '' then call lloenv..llo_raise_condition('NOTREADY', sname, 0)
+        return .lloref..OoRef.ofString(res_i as .string)
+      end
+      when msg == 'ARRAYIN' | msg == 'MAKEARRAY' then do
+        if hid = 0 then do
+          if rxfs..isfile(sname) = 0 then return llotier1..llo_make_array_1d(lines_arr, 0)
+          ignored_o = llo_open_stream_handle(sname, 'OPEN READ', hid)
+          call _heap.setObjInt1(s, hid)
+        end
+        cs = _env.getClassicStream(hid)
+        do while cs.lines() > 0
+          txt = cs.readLine(-1, 1)
+          if cs.codecFailure() then do
+            call _env.putClassicStream(hid, cs)
+            return lloenv..llo_raise_syntax('23.1', 'Stream decoding error')
+          end
+          lines_arr[lines_arr[0] + 1] = .lloref..OoRef.ofString(txt)
+        end
+        call _env.putClassicStream(hid, cs)
+        return llotier1..llo_make_array_1d(lines_arr, lines_arr[0])
+      end
+      when msg == 'ARRAYOUT' then do
+        arr_items = .lloref..OoRef[]
+        mx = .int
+        aok = .int
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing array for Stream~arrayOut')
+        arr_items = llotier1..llo_extract_array_refs(args[1], mx, aok)
+        if aok = 0 then return lloenv..llo_raise_syntax('88.913', 'Argument 1 must be an Array')
+        if hid = 0 then do
+          ignored_o = llo_open_stream_handle(sname, 'OPEN WRITE REPLACE', hid)
+          call _heap.setObjInt1(s, hid)
+        end
+        cs = _env.getClassicStream(hid)
+        do i = 1 to mx
+          if arr_items[i].isPresent() then do
+            res_i = cs.writeLine(lloenv..llo_coerce_string(arr_items[i]), -1)
+            if cs.codecFailure() then do
+              call _env.putClassicStream(hid, cs)
+              return lloenv..llo_raise_syntax('23.1', 'Stream encoding error')
+            end
+          end
+        end
+        call _env.putClassicStream(hid, cs)
+        return .lloref..OoRef.ofString('0')
+      end
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  /* ==== 507: FILE (pay_kind 25: _obj_str = normalized path) ==== */
+  if code_id = 507 then do
+    fpath = .string
+    pdir = .string
+    fr = .lloref..OoRef
+    sl = .int
+    entries = .string[]
+    frefs = .lloref..OoRef[]
+    if _heap.payKind(recv.slot()) = 1 then do
+      /* File class methods */
+      if msg == 'SEPARATOR' then return .lloref..OoRef.ofString('/')
+      if msg == 'PATHSEPARATOR' then return .lloref..OoRef.ofString(':')
+      if msg == 'ISCASESENSITIVE' then return lloref..llo_ref_bool(1)
+      if msg == 'TEMPORARYPATH' then return _env.newInstanceOf(recv.slot(), 25, 0, 0)
+      /* File~new(path, ?parent) */
+      fpath = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef()
+      if args[0] >= 2 & args[2].isPresent() then do
+        if args[2].isHeap() & _heap.payKind(args[2].slot()) = 25 then pdir = _heap.objStr(args[2].slot())
+        else do; pdir = llotier1..llo_arg_str(args, 2, '', 1, ok); if ok = 0 then return .lloref..OoRef(); end
+        if right(pdir, 1) == '/' then fpath = pdir || fpath
+        else fpath = pdir || '/' || fpath
+      end
+      fr = _env.newInstanceOf(recv.slot(), 25, 0, 0)
+      call _heap.setObjStr(fr.slot(), fpath)
+      return fr
+    end
+    fpath = _heap.objStr(recv.slot())
+    select
+      when msg == 'PATH' | msg == 'STRING' | msg == 'MAKESTRING' then return .lloref..OoRef.ofString(fpath)
+      when msg == 'ABSOLUTEPATH' then return .lloref..OoRef.ofString(llo_qualify_path(fpath))
+      when msg == 'ABSOLUTEFILE' then do
+        fr = _env.newInstanceOf(_env.classSlotByTag('FILE'), 25, 0, 0)
+        call _heap.setObjStr(fr.slot(), llo_qualify_path(fpath))
+        return fr
+      end
+      when msg == 'NAME' then do
+        sl = lastpos('/', fpath)
+        return .lloref..OoRef.ofString(substr(fpath, sl + 1))
+      end
+      when msg == 'PARENT' then do
+        sl = lastpos('/', fpath)
+        if sl <= 1 then return .lloref..OoRef.ofNil()
+        return .lloref..OoRef.ofString(left(fpath, sl - 1))
+      end
+      when msg == 'PARENTFILE' then do
+        sl = lastpos('/', fpath)
+        if sl <= 1 then return .lloref..OoRef.ofNil()
+        fr = _env.newInstanceOf(_env.classSlotByTag('FILE'), 25, 0, 0)
+        call _heap.setObjStr(fr.slot(), left(fpath, sl - 1))
+        return fr
+      end
+      when msg == 'EXISTS' then return lloref..llo_ref_bool(rxfs..pathkind(fpath) > 0)
+      when msg == 'ISFILE' then return lloref..llo_ref_bool(rxfs..isfile(fpath))
+      when msg == 'ISDIRECTORY' then return lloref..llo_ref_bool(rxfs..isdir(fpath))
+      when msg == 'CANREAD' | msg == 'CANWRITE' then return lloref..llo_ref_bool(rxfs..pathkind(fpath) > 0)
+      when msg == 'LENGTH' then do
+        if rxfs..isfile(fpath) = 0 then return .lloref..OoRef.ofString('0')
+        return .lloref..OoRef.ofString(binlength(readbinary(fpath)) as .string)
+      end
+      when msg == 'MAKEDIR' | msg == 'MAKEDIRS' then return lloref..llo_ref_bool(rxfs..mkdir(fpath) = 0)
+      when msg == 'DELETE' | msg == 'DELETEDIR' then do
+        if rxfs..isdir(fpath) then return lloref..llo_ref_bool(rxfs..rmdir(fpath) = 0)
+        return lloref..llo_ref_bool(rxfs..delete(fpath) = 0)
+      end
+      when msg == 'RENAMETO' then do
+        if args[0] < 1 | args[1].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing destination')
+        if args[1].isHeap() & _heap.payKind(args[1].slot()) = 25 then pdir = _heap.objStr(args[1].slot())
+        else do; pdir = llotier1..llo_arg_str(args, 1, '', 1, ok); if ok = 0 then return .lloref..OoRef(); end
+        return lloref..llo_ref_bool(rxfs..rename(fpath, pdir) = 0)
+      end
+      when msg == 'LIST' then do
+        if rxfs..isdir(fpath) = 0 then return .lloref..OoRef.ofNil()
+        ignored_ld = rxfs..listdir(fpath, entries)
+        return llotier1..llo_make_string_array(entries)
+      end
+      when msg == 'LISTFILES' then do
+        if rxfs..isdir(fpath) = 0 then return .lloref..OoRef.ofNil()
+        ignored_ld2 = rxfs..listdir(fpath, entries)
+        do i = 1 to entries[0]
+          fr = _env.newInstanceOf(_env.classSlotByTag('FILE'), 25, 0, 0)
+          call _heap.setObjStr(fr.slot(), fpath || '/' || entries[i])
+          frefs[i] = fr
+        end
+        return llotier1..llo_make_array_1d(frefs, entries[0])
+      end
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  /* ==== 508: MONITOR (pay_kind 26) & MESSAGE (pay_kind 27) ==== */
+  if code_id = 508 then do
+    b = .lloheap..OoBucket
+    mr = .lloref..OoRef
+    top_i = .int
+    cur_t = .lloref..OoRef
+    if msg == 'NEW' then do
+      mr = _env.newInstanceOf(recv.slot(), 26, 0, 1)
+      if args[0] >= 1 & args[1].isPresent() then do
+        b = _heap.getBucket(_heap.objBucketId(mr.slot()))
+        call b.setItemAt(1, args[1])
+        call b.setLiveCount(1)
+        call _heap.putBucket(_heap.objBucketId(mr.slot()), b)
+      end
+      return mr
+    end
+    b = _heap.getBucket(_heap.objBucketId(recv.slot()))
+    top_i = b.liveCount()
+    if msg == 'CURRENT' then do
+      if top_i < 1 then return .lloref..OoRef.ofNil()
+      return b.itemAt(top_i)
+    end
+    if msg == 'DESTINATION' then do
+      if args[0] >= 1 & args[1].isPresent() then do
+        top_i = top_i + 1
+        call b.setItemAt(top_i, args[1])
+        call b.setLiveCount(top_i)
+        call _heap.putBucket(_heap.objBucketId(recv.slot()), b)
+        return args[1]
+      end
+      if top_i > 0 then do
+        call b.setItemAt(top_i, .lloref..OoRef())
+        top_i = top_i - 1
+        call b.setLiveCount(top_i)
+        call _heap.putBucket(_heap.objBucketId(recv.slot()), b)
+      end
+      if top_i < 1 then return .lloref..OoRef.ofNil()
+      return b.itemAt(top_i)
+    end
+    if msg == 'UNKNOWN' then do
+      if top_i < 1 then return lloenv..llo_raise_syntax('97.1', 'Monitor has no current destination')
+      cur_t = b.itemAt(top_i)
+      return llotier1..llo_tier1_dispatch(116, cur_t, args) /* sendWith(msgName, argsArray) */
+    end
+    return .lloref..OoRef.ofNil()
+  end
+
+  if code_id = 509 then do
+    /* Synchronous & Asynchronous Message class (pay_kind 27):
+     *   _obj_str(s) = UPPER messageName
+     *   _obj_int1(s) = state (0=unstarted, 1=completed, 2=running)
+     *   _obj_int2(s) = outcome (0=void, 1=hasResult, 2=hasError)
+     *   _obj_int3(s) = wake_tag
+     *   bktItemAt(bid, 1) = target
+     *   bktItemAt(bid, 2) = arguments (.Array)
+     *   bktItemAt(bid, 3) = result
+     *   bktItemAt(bid, 4) = errorCondition (.Directory)
+     *   bktItemAt(bid, 5) = superScope (.Class or absent) */
+    mr = .lloref..OoRef
+    mname = .string
+    opt_m = .string
+    margs = .lloref..OoRef[]
+    mname_arr = .lloref..OoRef[]
+    a_ref = .lloref..OoRef
+    tgt = .lloref..OoRef
+    sup_ref = .lloref..OoRef
+    err_ref = .lloref..OoRef
+    sup_s = .int
+    bid_m = .int
+    cslot_m = .int
+    wtag_m = .int
+    mx = .int
+    aok = .int
+    if msg == 'NEW' then do
+      if args[0] < 2 | args[1].isAbsent() | args[2].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Message~new requires target and messageName')
+      sup_ref = .lloref..OoRef()
+      if args[2].isHeap() & _heap.payKind(args[2].slot()) = 10 then do
+        mname_arr = llotier1..llo_extract_array_refs(args[2], mx, aok)
+        if aok = 0 | mx <> 2 | mname_arr[1].isAbsent() | mname_arr[2].isHeap() = 0 | _heap.payKind(mname_arr[2].slot()) <> 1 then do
+          return lloenv..llo_raise_syntax('88.914', 'Scoped message specifier must be a 2-item [messageName, Class] Array')
+        end
+        mname = llounicode..llo_simple_upper(llotier1..llo_arg_str(mname_arr, 1, '', 1, ok)); if ok = 0 then return .lloref..OoRef()
+        sup_ref = mname_arr[2]
+      end
+      else do
+        mname = llounicode..llo_simple_upper(llotier1..llo_arg_str(args, 2, '', 1, ok)); if ok = 0 then return .lloref..OoRef()
+      end
+      mr = _env.newInstanceOf(recv.slot(), 27, 0, 1)
+      s = mr.slot()
+      bid_m = _heap.objBucketId(s)
+      call _heap.setObjStr(s, mname)
+      call _heap.bktSetItemAt(bid_m, 1, args[1])
+      if args[0] >= 3 & args[3].isPresent() then do
+        opt_m = upper(left(strip(llotier1..llo_arg_str(args, 3, 'I', 0, ok)), 1))
+        if ok = 0 then return .lloref..OoRef()
+        if opt_m == 'A' then do
+          if args[0] < 4 | args[4].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Message~new Array option requires argument 4')
+          margs = llotier1..llo_extract_array_refs(args[4], mx, aok)
+          if aok = 0 then return lloenv..llo_raise_syntax('88.913', 'Message~new Array option requires an Array')
+          a_ref = args[4]
+        end
+        else if opt_m == 'I' then do
+          do i = 4 to args[0]
+            margs[i - 3] = args[i]
+          end
+          a_ref = llotier1..llo_make_array_1d(margs, margs[0])
+        end
+        else return lloenv..llo_raise_syntax('93.915', 'Invalid Message~new option "' || opt_m || '"')
+      end
+      else a_ref = llotier1..llo_make_array_1d(margs, 0)
+      call _heap.bktSetItemAt(bid_m, 2, a_ref)
+      if sup_ref.isPresent() then call _heap.bktSetItemAt(bid_m, 5, sup_ref)
+      return mr
+    end
+    s = recv.slot()
+    bid_m = _heap.objBucketId(s)
+    select
+      when msg == 'TARGET' then return _heap.bktItemAt(bid_m, 1)
+      when msg == 'MESSAGENAME' then return .lloref..OoRef.ofString(_heap.objStr(s))
+      when msg == 'ARGUMENTS' then return _heap.bktItemAt(bid_m, 2)
+      when msg == 'COMPLETED' then return lloref..llo_ref_bool(_heap.objInt1(s) = 1)
+      when msg == 'HASRESULT' then return lloref..llo_ref_bool(_heap.objInt2(s) = 1)
+      when msg == 'HASERROR' then return lloref..llo_ref_bool(_heap.objInt2(s) = 2)
+      when msg == 'ERRORCONDITION' then do
+        if _heap.objInt2(s) = 2 then do
+          err_ref = _heap.bktItemAt(bid_m, 4)
+          if err_ref.isPresent() then return err_ref
+        end
+        return .lloref..OoRef.ofNil()
+      end
+      when msg == 'WAIT' then do
+        if _heap.objInt1(s) <> 1 then call lloenv..llo_wait_message(s)
+        return .lloref..OoRef()
+      end
+      when msg == 'RESULT' then do
+        if _heap.objInt1(s) <> 1 then do
+          call lloenv..llo_wait_message(s)
+          if _env.unwindKind() <> 0 then return .lloref..OoRef()
+        end
+        if _heap.objInt2(s) = 2 then do
+          err_ref = _heap.bktItemAt(bid_m, 4)
+          call _env.reraiseConditionSlot(err_ref.slot())
+          return .lloref..OoRef()
+        end
+        if _heap.objInt2(s) = 1 then return _heap.bktItemAt(bid_m, 3)
+        return .lloref..OoRef()
+      end
+      when msg == 'START' | msg == 'STARTWITH' then do
+        if _heap.objInt1(s) = 2 then return lloenv..llo_raise_syntax('93.900', 'Message object is already running')
+        tgt = _heap.bktItemAt(bid_m, 1)
+        a_ref = _heap.bktItemAt(bid_m, 2)
+        if msg == 'STARTWITH' then do
+          if args[0] = 1 & args[1].isPresent() then do
+            margs = llotier1..llo_extract_array_refs(args[1], mx, aok)
+            if aok = 0 then return lloenv..llo_raise_syntax('88.913', 'Message~startWith requires an Array')
+            a_ref = args[1]
+          end
+          else do
+            if args[0] >= 1 & args[1].isPresent() then tgt = args[1]
+            if args[0] < 2 | args[2].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Missing arguments array for Message~startWith')
+            margs = llotier1..llo_extract_array_refs(args[2], mx, aok)
+            if aok = 0 then return lloenv..llo_raise_syntax('88.913', 'Message~startWith requires an Array')
+            a_ref = args[2]
+          end
+        end
+        else if args[0] >= 1 & args[1].isPresent() then tgt = args[1]
+        call _heap.bktSetItemAt(bid_m, 1, tgt)
+        call _heap.bktSetItemAt(bid_m, 2, a_ref)
+        call _heap.bktSetItemAt(bid_m, 3, .lloref..OoRef())
+        call _heap.bktSetItemAt(bid_m, 4, .lloref..OoRef())
+        wtag_m = _heap.objInt3(s)
+        if wtag_m < 1 then do
+          wtag_m = _env.nextWakeTag()
+          call _heap.setObjInt3(s, wtag_m)
+        end
+        call _heap.setObjInt1(s, 2)
+        call _heap.setObjInt2(s, 0)
+        call lloenv..llo_spawn_message(s)
+        return .lloref..OoRef()
+      end
+      when msg == 'SEND' | msg == 'SENDWITH' then do
+        if _heap.objInt1(s) = 2 then return lloenv..llo_raise_syntax('93.900', 'Message object is currently running asynchronously')
+        tgt = _heap.bktItemAt(bid_m, 1)
+        a_ref = _heap.bktItemAt(bid_m, 2)
+        if msg == 'SENDWITH' then do
+          if args[0] = 1 & args[1].isPresent() then do
+            margs = llotier1..llo_extract_array_refs(args[1], mx, aok)
+            if aok = 0 then return lloenv..llo_raise_syntax('88.913', 'Message~sendWith requires an Array')
+            a_ref = args[1]
+          end
+          else do
+            if args[0] >= 1 & args[1].isPresent() then tgt = args[1]
+            if args[0] >= 2 & args[2].isPresent() then a_ref = args[2]
+          end
+        end
+        else if args[0] >= 1 & args[1].isPresent() then tgt = args[1]
+        margs = llotier1..llo_extract_array_refs(a_ref, mx, aok)
+        if aok = 0 then return lloenv..llo_raise_syntax('88.913', 'Message arguments must be an Array')
+        sup_ref = _heap.bktItemAt(bid_m, 5)
+        sup_s = 0
+        if sup_ref.isHeap() then sup_s = sup_ref.slot()
+        mr = lloenv..llo_send_msg(0, tgt, _heap.objStr(s), margs, sup_s)
+        call _heap.setObjInt1(s, 1)
+        if _env.unwindKind() <> 0 then do
+          cslot_m = _env.unwindObjSlot()
+          if cslot_m < 1 then cslot_m = _env.buildConditionObject(_env.unwindCond(), _env.unwindCode(), _env.unwindMsg(), _env.unwindDesc(), 'SIGNAL', _env.unwindAddSlot(), 0)
+          call _heap.setObjInt2(s, 2)
+          if cslot_m > 0 then call _heap.bktSetItemAt(bid_m, 4, _heap.refForSlot(cslot_m))
+          wtag_m = _heap.objInt3(s)
+          if wtag_m > 0 then call lloenv..llo_wake_tag(wtag_m)
+          return .lloref..OoRef()
+        end
+        if mr.isPresent() then do
+          call _heap.setObjInt2(s, 1)
+          call _heap.bktSetItemAt(bid_m, 3, mr)
+        end
+        else call _heap.setObjInt2(s, 0)
+        wtag_m = _heap.objInt3(s)
+        if wtag_m > 0 then call lloenv..llo_wake_tag(wtag_m)
+        return mr
+      end
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  /* ==== 510: REXXINFO, REXXQUEUE, VALIDATE ==== */
+  if code_id = 510 then do
+    /* RexxInfo (.rexxinfo) */
+    select
+      when msg == 'ARCHITECTURE' then return .lloref..OoRef.ofString('64')
+      when msg == 'DIGITS' then return .lloref..OoRef.ofString('9')
+      when msg == 'INTERNALDIGITS' then return .lloref..OoRef.ofString('18')
+      when msg == 'FORM' then return .lloref..OoRef.ofString('SCIENTIFIC')
+      when msg == 'FUZZ' then return .lloref..OoRef.ofString('0')
+      when msg == 'LANGUAGELEVEL' then return .lloref..OoRef.ofString('5.00')
+      when msg == 'MAJORVERSION' then return .lloref..OoRef.ofString('5')
+      when msg == 'MINORVERSION' then return .lloref..OoRef.ofString('1')
+      when msg == 'MODIFICATION' then return .lloref..OoRef.ofString('0')
+      when msg == 'NAME' then return .lloref..OoRef.ofString('cREXX-LevelO (Pure-Rexx ooRexx Research)')
+      when msg == 'PLATFORM' then return .lloref..OoRef.ofString('UNIX')
+      when msg == 'DIRECTORYSEPARATOR' then return .lloref..OoRef.ofString('/')
+      when msg == 'PATHSEPARATOR' then return .lloref..OoRef.ofString(':')
+      when msg == 'ENDOFLINE' then return .lloref..OoRef.ofString('0a'x)
+      when msg == 'CASESENSITIVEFILES' then return lloref..llo_ref_bool(1)
+      when msg == 'PACKAGE' then do
+        if _env.currentPackage() > 0 then return _heap.refForSlot(_env.currentPackage())
+        return .lloref..OoRef.ofNil()
+      end
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  if code_id = 511 then do
+    /* RexxQueue (pay_kind 29, _obj_str = UPPER queue name) */
+    qname = .string
+    qr = .lloref..OoRef
+    val = .lloref..OoRef
+    its = .lloref..OoRef[]
+    ids = .lloref..OoRef[]
+    b = .lloheap..OoBucket
+    cur = .int
+    if _heap.payKind(recv.slot()) = 1 then do
+      qname = upper(strip(llotier1..llo_arg_str(args, 1, 'SESSION', 0, ok)))
+      if ok = 0 then return .lloref..OoRef()
+      if qname == '' then qname = 'SESSION'
+      if msg == 'CREATE' then do
+        if args[0] = 0 | args[1].isAbsent() then qname = 'Q' || (lloref..llo_next_id_hash() as .string)
+        else if _env.queueExists(qname) then qname = qname || '_' || (lloref..llo_next_id_hash() as .string)
+        ignored_qb = _env.ensureQueueBucket(qname)
+        return .lloref..OoRef.ofString(qname)
+      end
+      if msg == 'EXISTS' then return lloref..llo_ref_bool(_env.queueExists(qname))
+      if msg == 'DELETE' then return .lloref..OoRef.ofString(_env.deleteQueue(qname) as .string)
+      if msg == 'OPEN' then do
+        ex = .int
+        ex = _env.queueExists(qname)
+        ignored_qb2 = _env.ensureQueueBucket(qname)
+        return lloref..llo_ref_bool(ex = 0)
+      end
+      /* new(?name) */
+      ignored_qb3 = _env.ensureQueueBucket(qname)
+      qr = _env.newInstanceOf(recv.slot(), 29, 0, 0)
+      call _heap.setObjStr(qr.slot(), qname)
+      return qr
+    end
+    qname = _heap.objStr(recv.slot())
+    select
+      when msg == 'GET' | msg == 'STRING' then return .lloref..OoRef.ofString(qname)
+      when msg == 'SET' then do
+        old_q = .string
+        old_q = qname
+        qname = upper(strip(llotier1..llo_arg_str(args, 1, 'SESSION', 1, ok))); if ok = 0 then return .lloref..OoRef()
+        ignored_qb4 = _env.ensureQueueBucket(qname)
+        call _heap.setObjStr(recv.slot(), qname)
+        return .lloref..OoRef.ofString(old_q)
+      end
+      when msg == 'QUEUED' | msg == 'ITEMS' then return .lloref..OoRef.ofString(_env.queueCount(qname) as .string)
+      when msg == 'EMPTY' then do; call _env.queueClear(qname); return recv; end
+      when msg == 'DELETE' then return .lloref..OoRef.ofString(_env.deleteQueue(qname) as .string)
+      when msg == 'PUSH' then do
+        val = .lloref..OoRef.ofString(llotier1..llo_arg_str(args, 1, '', 0, ok)); if ok = 0 then return .lloref..OoRef()
+        call _env.queuePushItem(qname, val, 1)
+        return .lloref..OoRef()
+      end
+      when msg == 'QUEUE' | msg == 'LINEOUT' | msg == 'SAY' then do
+        val = .lloref..OoRef.ofString(llotier1..llo_arg_str(args, 1, '', 0, ok)); if ok = 0 then return .lloref..OoRef()
+        call _env.queuePushItem(qname, val, 0)
+        return .lloref..OoRef.ofString('0')
+      end
+      when msg == 'PULL' | msg == 'LINEIN' | msg == 'PEEK' then do
+        val = _env.queuePullItem(qname, msg == 'PEEK')
+        if val.isAbsent() then return .lloref..OoRef.ofNil()
+        return val
+      end
+      when msg == 'MAKEARRAY' | msg == 'SUPPLIER' then do
+        b = _heap.getBucket(_env.ensureQueueBucket(qname))
+        cur = b.headIdx()
+        do while cur > 0
+          its[its[0] + 1] = b.itemAt(cur)
+          ids[ids[0] + 1] = .lloref..OoRef.ofString(its[0] as .string)
+          cur = b.nextAt(cur)
+        end
+        if msg == 'SUPPLIER' then return llotier1..llo_make_supplier(its, ids, 0)
+        return llotier1..llo_make_array_1d(its, its[0])
+      end
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  if code_id = 512 then do
+    /* Validate class methods */
+    aname = .string
+    sval = .string
+    n1 = .int
+    n2 = .int
+    v_i = .int
+    wok = .int
+    isa_a = .lloref..OoRef[]
+    aname = llotier1..llo_arg_str(args, 1, 'arg', 1, ok); if ok = 0 then return .lloref..OoRef()
+    if args[0] < 2 | args[2].isAbsent() then return lloenv..llo_raise_syntax('88.901', 'Missing required argument ' || aname)
+    if msg == 'CLASSTYPE' then do
+      if args[0] < 3 | args[3].isHeap() = 0 then return lloenv..llo_raise_syntax('88.914', 'Expected Class for Validate~classType')
+      isa_a[1] = args[3]
+      if llotier1..llo_tier1_dispatch(109, args[2], isa_a).scalar() \== '1' then do
+        return lloenv..llo_raise_syntax('88.914', 'Argument ' || aname || ' must be an instance of the required class')
+      end
+      return .lloref..OoRef()
+    end
+    sval = lloenv..llo_coerce_string(args[2])
+    if _env.unwindKind() <> 0 then return .lloref..OoRef()
+    select
+      when msg == 'LOGICAL' then do
+        if sval \== '0' & sval \== '1' then return lloenv..llo_raise_syntax('88.910', 'Argument ' || aname || ' must be logical 0 or 1')
+        return .lloref..OoRef.ofString(sval)
+      end
+      when msg == 'NUMBER' then do
+        if lloref..llo_scalar_is_number(sval) = 0 then return lloenv..llo_raise_syntax('88.902', 'Argument ' || aname || ' must be a number')
+        return .lloref..OoRef.ofString(sval)
+      end
+      when msg == 'NUMBERRANGE' then do
+        min_s = .string; max_s = .string
+        if lloref..llo_scalar_is_number(sval) = 0 then return lloenv..llo_raise_syntax('88.902', 'Argument ' || aname || ' must be a number')
+        min_s = llotier1..llo_arg_str(args, 3, '0', 1, ok); if ok = 0 then return .lloref..OoRef()
+        max_s = llotier1..llo_arg_str(args, 4, '0', 1, ok); if ok = 0 then return .lloref..OoRef()
+        if lloref..llo_scalar_cmp(sval, min_s, _env.frameDigits(0), 0, 1) < 0 | lloref..llo_scalar_cmp(sval, max_s, _env.frameDigits(0), 0, 1) > 0 then do
+          return lloenv..llo_raise_syntax('88.907', 'Argument ' || aname || ' out of range ' || min_s || '..' || max_s)
+        end
+        return .lloref..OoRef.ofString(sval)
+      end
+      otherwise do
+        v_i = lloref..llo_scalar_to_int(sval, _env.frameDigits(0), 0, 1, wok)
+        if wok = 0 then return lloenv..llo_raise_syntax('88.903', 'Argument ' || aname || ' must be a whole number')
+        if msg == 'NONNEGATIVEWHOLENUMBER' & v_i < 0 then return lloenv..llo_raise_syntax('88.904', 'Argument ' || aname || ' must be >= 0')
+        if msg == 'POSITIVEWHOLENUMBER' & v_i <= 0 then return lloenv..llo_raise_syntax('88.905', 'Argument ' || aname || ' must be > 0')
+        if msg == 'WHOLENUMBERRANGE' then do
+          n1 = llotier1..llo_arg_int(args, 3, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+          n2 = llotier1..llo_arg_int(args, 4, 0, 1, ok); if ok = 0 then return .lloref..OoRef()
+          if v_i < n1 | v_i > n2 then return lloenv..llo_raise_syntax('88.907', 'Argument ' || aname || ' out of range')
+        end
+        return .lloref..OoRef.ofString(v_i as .string)
+      end
+    end
+  end
+
+  /* ==== 513: ALARM & 514: TICKER (cooperative rxfiber timers) ==== */
+  if code_id = 513 | code_id = 514 then do
+    is_tkr = .int
+    bid_t = .int
+    dur_us = .int
+    ctag_t = .int
+    att_r = .lloref..OoRef
+    is_tkr = (code_id = 514)
+    s = recv.slot()
+    bid_t = _heap.ensureObjBucket(s)
+    select
+      when msg == 'INIT' then do
+        if args[0] < 2 | args[1].isAbsent() | args[2].isAbsent() then return lloenv..llo_raise_syntax('93.903', 'Timer~init requires duration and target')
+        dur_us = llo_parse_timer_us(args[1], is_tkr = 0, ok)
+        if ok = 0 then return .lloref..OoRef()
+        att_r = .lloref..OoRef.ofNil()
+        if args[0] >= 3 & args[3].isPresent() then att_r = args[3]
+        call _heap.bktSetItemAt(bid_t, 1, args[2])
+        call _heap.bktSetItemAt(bid_t, 2, att_r)
+        ctag_t = _env.nextWakeTag()
+        call _heap.setObjInt1(s, 0) /* cancelled = 0 */
+        call _heap.setObjInt2(s, 0) /* triggered / triggerCount = 0 */
+        call _heap.setObjInt3(s, ctag_t)
+        call _env.registerActiveTimer(s)
+        call lloenv..llo_spawn_timer(s, is_tkr, dur_us, dur_us)
+        return .lloref..OoRef()
+      end
+      when msg == 'CANCEL' then do
+        if _heap.objInt1(s) = 0 then do
+          if is_tkr = 1 | _heap.objInt2(s) = 0 then do
+            call _heap.setObjInt1(s, 1)
+            call _env.unregisterActiveTimer(s)
+            ctag_t = _heap.objInt3(s)
+            if ctag_t > 0 then call lloenv..llo_wake_tag(ctag_t)
+          end
+        end
+        return .lloref..OoRef()
+      end
+      when msg == 'CANCELLED' | msg == 'ISCANCELLED' then return lloref..llo_ref_bool(_heap.objInt1(s))
+      when msg == 'TRIGGERED' | msg == 'ISTRIGGERED' then return lloref..llo_ref_bool(_heap.objInt2(s) > 0)
+      when msg == 'TRIGGERCOUNT' then return .lloref..OoRef.ofString(_heap.objInt2(s) as .string)
+      when msg == 'ATTACHMENT' then do
+        att_r = _heap.bktItemAt(bid_t, 2)
+        if att_r.isAbsent() then return .lloref..OoRef.ofNil()
+        return att_r
+      end
+      otherwise return .lloref..OoRef.ofNil()
+    end
+  end
+
+  return .lloref..OoRef.ofNil()

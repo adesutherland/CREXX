@@ -1,0 +1,9 @@
+/* cREXX License (MIT). Default no-AOT stub for standalone dynamic llorexx images.
+ * AOT images emitted by lloemit define lloaot.aot_invoke via .jtable jumpi. */
+options levelb
+namespace lloaot expose aot_invoke
+
+aot_invoke: procedure = .int
+  arg fn_id = .int, frame_id = .int
+  if fn_id < 0 | frame_id < 0 then return -1
+  return -1

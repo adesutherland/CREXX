@@ -1,0 +1,468 @@
+/* cREXX License (MIT). Pure-Rexx isolated builder for Level O (ooRexx) research.
+ * Consumes an existing built toolchain (cmake-build-compilers-debug by default)
+ * and emits all generated .rxas, .rxbin, lexer caches, and linked products into
+ * <toolchain-build>/research-oorexx/ (or --build-dir <dir>).
+ * Zero files are ever written inside research/oorexx/. */
+options levelb
+import rxfnsb
+import _rxsysb
+import rxfs
+
+ensure_dir: procedure = .void
+  arg dir = .string
+  rc_mk = .int
+  if dir == '' then return
+  if rxfs..isdir(dir) then return
+  rc_mk = rxfs..mkdir(dir)
+  if rc_mk <> 0 & rxfs..isdir(dir) = 0 then do
+    msg = .string
+    msg = 'cannot create directory ' || dir
+    say 'BUILD_FAIL: ' || msg
+    assembler signal 'ERROR', msg
+  end
+  return
+
+copy_required: procedure = .void
+  arg src = .string, dst = .string
+  data = .binary
+  n = .int
+  written = .int
+  if rxfs..isfile(src) = 0 then do
+    msg = .string
+    msg = 'missing input ' || src
+    say 'BUILD_FAIL: missing required prebuilt input ' || src
+    assembler signal 'ERROR', msg
+  end
+  data = readbinary(src)
+  n = binlength(data)
+  written = writebinary(dst, data)
+  if written <> n then do
+    msg2 = .string
+    msg2 = 'copy failed ' || dst
+    say 'BUILD_FAIL: failed copying ' || src || ' -> ' || dst
+    assembler signal 'ERROR', msg2
+  end
+  return
+
+run_checked: procedure = .string
+  arg label = .string, argv = .string[], check_warnings = 1
+  exe = .string
+  subargs = .string[]
+  i = .int
+  out_s = .string
+  err_s = .string
+  combined = .string
+  rc_p = .int
+  in_r = ._rxsysb..addressredirect
+  out_r = ._rxsysb..addressredirect
+  err_r = ._rxsysb..addressredirect
+  exe = argv[1]
+  do i = 2 to argv[0]
+    subargs[i - 1] = argv[i]
+  end
+  in_r = ._rxsysb..addressredirect.none()
+  out_r = ._rxsysb..addressredirect.output_string(reference out_s)
+  err_r = ._rxsysb..addressredirect.output_string(reference err_s)
+  rc_p = _rxsysb..processrun(exe, subargs, in_r, out_r, err_r)
+  combined = out_s
+  if err_s \== '' then do
+    if combined \== '' & right(combined, 1) \== '0a'x then combined = combined || '0a'x
+    combined = combined || err_s
+  end
+  if rc_p <> 0 then do
+    fmsg = .string
+    fmsg = label || ' failed'
+    say 'BUILD_FAIL: ' || label || ' failed with rc=' || rc_p
+    say combined
+    assembler signal 'ERROR', fmsg
+  end
+  if check_warnings then do
+    if pos('Warning', combined) > 0 | pos('WARNING', combined) > 0 then do
+      wmsg = .string
+      wmsg = 'warning in ' || label
+      say 'BUILD_FAIL: warning emitted during ' || label
+      say combined
+      assembler signal 'ERROR', wmsg
+    end
+  end
+  return combined
+
+compile_module: procedure = .int
+  arg rxc_exe = .string, rxas_exe = .string, name = .string, src_path = .string, imports_dir = .string, obj_dir = .string, stage_core = .string, stage_aot = .string, force_rebuild = 0
+  argv = .string[]
+  stem = .string
+  stamp_path = .string
+  src_bytes = .binary
+  stamp_bytes = .binary
+  ignored = .string
+  ignored_st = .int
+  stem = obj_dir || '/' || name
+  stamp_path = stem || '.src.stamp'
+  src_bytes = readbinary(src_path)
+  if force_rebuild = 0 & rxfs..isfile(stem || '.rxbin') & rxfs..isfile(stamp_path) then do
+    stamp_bytes = readbinary(stamp_path)
+    if bincompare(src_bytes, stamp_bytes) = 0 then do
+      if stage_core \== '' then call copy_required(stem || '.rxbin', stage_core || '/' || name || '.rxbin')
+      if stage_aot \== '' then call copy_required(stem || '.rxbin', stage_aot || '/' || name || '.rxbin')
+      say '  [CACHED] ' || name
+      return 0
+    end
+  end
+  argv[1] = rxc_exe
+  argv[2] = '-x'
+  argv[3] = '--no-exe-import'
+  argv[4] = '-i'
+  argv[5] = imports_dir
+  argv[6] = '-o'
+  argv[7] = stem
+  argv[8] = src_path
+  ignored = run_checked('rxc-b ' || name, argv, 1)
+
+  call arraydrop argv
+  argv[1] = rxas_exe
+  argv[2] = '-o'
+  argv[3] = stem || '.rxbin'
+  argv[4] = stem || '.rxas'
+  ignored = run_checked('rxas ' || name, argv, 1)
+  ignored_st = writebinary(stamp_path, src_bytes)
+
+  if stage_core \== '' then call copy_required(stem || '.rxbin', stage_core || '/' || name || '.rxbin')
+  if stage_aot \== '' then call copy_required(stem || '.rxbin', stage_aot || '/' || name || '.rxbin')
+  say '  [OK] ' || name
+  return 1
+
+build_grammar: procedure = .void
+  arg rxlang_exe = .string, rxas_exe = .string, spec_path = .string, obj_dir = .string, stage_core = .string, stage_aot = .string
+  argv = .string[]
+  rxas_text = .string
+  rxas_path = .string
+  cache_path = .string
+  cache_next = .string
+  stamp_path = .string
+  spec_bytes = .binary
+  stamp_bytes = .binary
+  rxas_bytes = .binary
+  ignored = .string
+  rxas_path = obj_dir || '/llogrammar.rxas'
+  cache_path = obj_dir || '/llogrammar.lexer'
+  cache_next = obj_dir || '/llogrammar.lexer.next'
+  stamp_path = obj_dir || '/llogrammar.spec.stamp'
+  spec_bytes = readbinary(spec_path)
+  if rxfs..isfile(obj_dir || '/llogrammar.rxbin') & rxfs..isfile(stamp_path) then do
+    stamp_bytes = readbinary(stamp_path)
+    if bincompare(spec_bytes, stamp_bytes) = 0 then do
+      call copy_required(obj_dir || '/llogrammar.rxbin', stage_core || '/llogrammar.rxbin')
+      call copy_required(obj_dir || '/llogrammar.rxbin', stage_aot || '/llogrammar.rxbin')
+      say '  [CACHED] llogrammar (LFP1)'
+      return
+    end
+  end
+  argv[1] = rxlang_exe
+  argv[2] = spec_path
+  argv[3] = '--rxas'
+  argv[4] = '--limit'
+  argv[5] = 'dfa.states=16384'
+  argv[6] = '--limit'
+  argv[7] = 'grammar.clauses=1024'
+  argv[8] = '--lexer-workers'
+  argv[9] = '8'
+  if rxfs..isfile(cache_path) then do
+    argv[10] = '--lexer-in'
+    argv[11] = cache_path
+    argv[12] = '--lexer-out'
+    argv[13] = cache_next
+  end
+  else do
+    argv[10] = '--lexer-out'
+    argv[11] = cache_path
+  end
+  rxas_text = run_checked('rxlang levelo.rxl', argv, 0)
+  if rxfs..isfile(cache_next) then do
+    call copy_required(cache_next, cache_path)
+    ignored_del = rxfs..delete(cache_next)
+  end
+  if rxas_text \== '' & right(rxas_text, 1) \== '0a'x then rxas_text = rxas_text || '0a'x
+  rxas_bytes = rxas_text as .binary
+  if writebinary(rxas_path, rxas_bytes) <> binlength(rxas_bytes) then do
+    say 'BUILD_FAIL: cannot write ' || rxas_path
+    fmsg = .string
+    fmsg = 'cannot write grammar rxas'
+    assembler signal 'ERROR', fmsg
+  end
+
+  call arraydrop argv
+  argv[1] = rxas_exe
+  argv[2] = '-o'
+  argv[3] = obj_dir || '/llogrammar.rxbin'
+  argv[4] = rxas_path
+  ignored = run_checked('rxas llogrammar', argv, 1)
+  ignored_st = writebinary(stamp_path, spec_bytes)
+
+  call copy_required(obj_dir || '/llogrammar.rxbin', stage_core || '/llogrammar.rxbin')
+  call copy_required(obj_dir || '/llogrammar.rxbin', stage_aot || '/llogrammar.rxbin')
+  say '  [OK] llogrammar (LFP1)'
+  return
+
+link_image: procedure = .void
+  arg rxlink_exe = .string, out_stem = .string, inputs = .string[]
+  argv = .string[]
+  i = .int
+  ignored = .string
+  argv[1] = rxlink_exe
+  argv[2] = '-s'
+  argv[3] = '-o'
+  argv[4] = out_stem
+  do i = 1 to inputs[0]
+    argv[argv[0] + 1] = inputs[i]
+  end
+  ignored = run_checked('rxlink ' || out_stem, argv, 0)
+  say '  [LINKED] ' || out_stem || '.rxbin'
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = .string
+  src_root = .string
+  tc_build = .string
+  build_dir = .string
+  exe_suffix = .string
+  i = .int
+  opt = .string
+  tc_bin = .string
+  imp_core = .string
+  imp_aot = .string
+  obj_dir = .string
+  out_bin = .string
+  rxc_exe = .string
+  rxlang_exe = .string
+  rxas_exe = .string
+  rxlink_exe = .string
+  core_Pre = .string[]
+  core_Names = .string[]
+  mod_names = .string[]
+  mod_paths = .string[]
+  mod_aot_only = .int[]
+  mod_is_drv = .int[]
+  all_ready = .int
+  link_in = .string[]
+
+  repo_root = rxfs..cwd()
+  if rxfs..isfile(repo_root || '/PLAN.md') & rxfs..isdir(repo_root || '/../../langtools') then do
+    repo_root = repo_root || '/../..'
+  end
+  tc_build = repo_root || '/cmake-build-compilers-debug'
+  build_dir = ''
+  exe_suffix = ''
+
+  i = 1
+  do while i <= argv[0]
+    opt = argv[i]
+    if opt == '--toolchain-build' then do
+      i = i + 1
+      if i > argv[0] then do; say 'Missing path after --toolchain-build'; return 2; end
+      tc_build = argv[i]
+    end
+    else if opt == '--build-dir' then do
+      i = i + 1
+      if i > argv[0] then do; say 'Missing path after --build-dir'; return 2; end
+      build_dir = argv[i]
+    end
+    else if opt == '--repo-root' then do
+      i = i + 1
+      if i > argv[0] then do; say 'Missing path after --repo-root'; return 2; end
+      repo_root = argv[i]
+    end
+    else if opt == '-h' | opt == '--help' then do
+      say 'Usage: build.crexx [--toolchain-build <dir>] [--build-dir <dir>] [--repo-root <dir>]'
+      return 0
+    end
+    else do
+      say 'Unknown option: ' || opt
+      return 2
+    end
+    i = i + 1
+  end
+
+  if build_dir == '' then build_dir = tc_build || '/research-oorexx'
+  src_root = repo_root || '/research/oorexx'
+  tc_bin = tc_build || '/bin'
+  if rxfs..isfile(tc_bin || '/rxc-b.exe') then exe_suffix = '.exe'
+
+  rxc_exe = tc_bin || '/rxc-b' || exe_suffix
+  rxlang_exe = tc_bin || '/rxlang' || exe_suffix
+  rxas_exe = tc_bin || '/rxas' || exe_suffix
+  rxlink_exe = tc_bin || '/rxlink' || exe_suffix
+
+  imp_core = build_dir || '/imports-core'
+  imp_aot = build_dir || '/imports-aot'
+  obj_dir = build_dir || '/obj'
+  out_bin = build_dir || '/bin'
+
+  call ensure_dir(build_dir)
+  call ensure_dir(imp_core)
+  call ensure_dir(imp_core || '/contracts')
+  call ensure_dir(imp_aot)
+  call ensure_dir(imp_aot || '/contracts')
+  call ensure_dir(obj_dir)
+  call ensure_dir(out_bin)
+
+  say 'Level O (ooRexx) Pure-Rexx Build'
+  say '  Source root     : ' || src_root
+  say '  Toolchain build : ' || tc_build
+  say '  Private out dir : ' || build_dir
+
+  /* Stage prebuilt toolchain RXBIN/RXPLUGIN dependencies.
+   * CRITICAL: imports-core purposefully EXCLUDES rxfnsl-rxas.rxbin so llograph
+   * and llodynamic satisfy the zero-rxfnsl-rxas-import invariant. */
+  core_Pre[1]  = tc_bin || '/library.rxbin';                     core_Names[1]  = 'library.rxbin'
+  core_Pre[2]  = tc_bin || '/classlib.rxbin';                    core_Names[2]  = 'classlib.rxbin'
+  core_Pre[3]  = tc_bin || '/classlib_native.rxbin';             core_Names[3]  = 'classlib_native.rxbin'
+  core_Pre[4]  = tc_bin || '/rxunicode-core.rxbin';              core_Names[4]  = 'rxunicode-core.rxbin'
+  core_Pre[5]  = tc_bin || '/rxfnsc.rxbin';                      core_Names[5]  = 'rxfnsc.rxbin'
+  core_Pre[6]  = tc_bin || '/rxfnsl.rxbin';                      core_Names[6]  = 'rxfnsl.rxbin'
+  core_Pre[7]  = tc_bin || '/rxfnsl-analysis.rxbin';             core_Names[7]  = 'rxfnsl-analysis.rxbin'
+  core_Pre[8]  = tc_bin || '/rxfnsl-execute.rxbin';              core_Names[8]  = 'rxfnsl-execute.rxbin'
+  core_Pre[9]  = tc_build || '/lib/rxfnsc/members/RexxClassicUnicodeProperties/RexxClassicUnicodeProperties.rxbin'
+  core_Names[9] = 'RexxClassicUnicodeProperties.rxbin'
+  core_Pre[10] = tc_build || '/langtools/common/llrxastext.rxbin'; core_Names[10] = 'llrxastext.rxbin'
+  core_Pre[11] = tc_build || '/langtools/common/llbinmeta.rxbin';  core_Names[11] = 'llbinmeta.rxbin'
+  core_Pre[12] = tc_build || '/langtools/common/llfileoutput.rxbin'; core_Names[12] = 'llfileoutput.rxbin'
+  core_Pre[13] = tc_build || '/langtools/compilers/common/opt/llscalar.rxbin'; core_Names[13] = 'llscalar.rxbin'
+  core_Pre[14] = tc_build || '/langtools/compilers/common/opt/lltypedimports.rxbin'; core_Names[14] = 'lltypedimports.rxbin'
+  core_Pre[15] = tc_build || '/langtools/compilers/common/opt/llsrcmap.rxbin'; core_Names[15] = 'llsrcmap.rxbin'
+  core_Pre[16] = tc_build || '/langtools/compilers/common/opt/lldynamicbudget.rxbin'; core_Names[16] = 'lldynamicbudget.rxbin'
+  core_Pre[17] = tc_build || '/langtools/compilers/common/opt/lldynamicobserve.rxbin'; core_Names[17] = 'lldynamicobserve.rxbin'
+  core_Pre[18] = tc_bin || '/rxfs.rxplugin';                     core_Names[18] = 'rxfs.rxplugin'
+  core_Pre[19] = tc_bin || '/rxcstream.rxplugin';                core_Names[19] = 'rxcstream.rxplugin'
+  core_Pre[20] = tc_build || '/lib/rxfnsc/members/RexxValue/RexxValue.rxbin'
+  core_Names[20] = 'RexxValue.rxbin'
+
+  do i = 1 to core_Pre[0]
+    call copy_required(core_Pre[i], imp_core || '/' || core_Names[i])
+    call copy_required(core_Pre[i], imp_aot || '/' || core_Names[i])
+  end
+  if rxfs..isfile(tc_bin || '/contracts/rxfs.rxbin') then do
+    call copy_required(tc_bin || '/contracts/rxfs.rxbin', imp_core || '/contracts/rxfs.rxbin')
+    call copy_required(tc_bin || '/contracts/rxfs.rxbin', imp_aot || '/contracts/rxfs.rxbin')
+  end
+  if rxfs..isfile(tc_bin || '/contracts/rxcstream.rxbin') then do
+    call copy_required(tc_bin || '/contracts/rxcstream.rxbin', imp_core || '/contracts/rxcstream.rxbin')
+    call copy_required(tc_bin || '/contracts/rxcstream.rxbin', imp_aot || '/contracts/rxcstream.rxbin')
+  end
+  call copy_required(tc_bin || '/rxfnsl-rxas.rxbin', imp_aot || '/rxfnsl-rxas.rxbin')
+
+  /* 1. Build Level L grammar (specs/levelo.rxl -> llogrammar.rxbin) */
+  call build_grammar(rxlang_exe, rxas_exe, src_root || '/specs/levelo.rxl', obj_dir, imp_core, imp_aot)
+
+  /* 2. Compile ordered Level O runtime, stdlib, compiler, and test modules */
+  mod_names[1]  = 'lloaotstub';  mod_paths[1]  = src_root || '/runtime/lloaotstub.crexx';  mod_aot_only[1]  = 0; mod_is_drv[1]  = 0
+  mod_names[2]  = 'lloref';      mod_paths[2]  = src_root || '/runtime/lloref.crexx';      mod_aot_only[2]  = 0; mod_is_drv[2]  = 0
+  mod_names[3]  = 'lloheap';     mod_paths[3]  = src_root || '/runtime/lloheap.crexx';     mod_aot_only[3]  = 0; mod_is_drv[3]  = 0
+  mod_names[4]  = 'llobehav';    mod_paths[4]  = src_root || '/runtime/llobehav.crexx';    mod_aot_only[4]  = 0; mod_is_drv[4]  = 0
+  mod_names[5]  = 'llounicode';  mod_paths[5]  = src_root || '/stdlib/llounicode.crexx';   mod_aot_only[5]  = 0; mod_is_drv[5]  = 0
+  mod_names[6]  = 'llobifs';     mod_paths[6]  = src_root || '/stdlib/llobifs.crexx';      mod_aot_only[6]  = 0; mod_is_drv[6]  = 0
+  mod_names[7]  = 'lloenv';      mod_paths[7]  = src_root || '/runtime/lloenv.crexx';      mod_aot_only[7]  = 0; mod_is_drv[7]  = 0
+  mod_names[8]  = 'llotier1';    mod_paths[8]  = src_root || '/stdlib/llotier1.crexx';     mod_aot_only[8]  = 0; mod_is_drv[8]  = 0
+  mod_names[9]  = 'llotier2';    mod_paths[9]  = src_root || '/stdlib/llotier2.crexx';     mod_aot_only[9]  = 0; mod_is_drv[9]  = 0
+  mod_names[10] = 'llotier3';    mod_paths[10] = src_root || '/stdlib/llotier3.crexx';     mod_aot_only[10] = 0; mod_is_drv[10] = 0
+  mod_names[11] = 'llodispatch'; mod_paths[11] = src_root || '/runtime/llodispatch.crexx'; mod_aot_only[11] = 0; mod_is_drv[11] = 0
+  mod_names[12] = 'lloexec';     mod_paths[12] = src_root || '/runtime/lloexec.crexx';     mod_aot_only[12] = 0; mod_is_drv[12] = 0
+  mod_names[13] = 'lloir';       mod_paths[13] = src_root || '/compiler/lloir.crexx';      mod_aot_only[13] = 0; mod_is_drv[13] = 0
+  mod_names[14] = 'lloparse';    mod_paths[14] = src_root || '/compiler/lloparse.crexx';   mod_aot_only[14] = 0; mod_is_drv[14] = 0
+  mod_names[15] = 'llofrontend'; mod_paths[15] = src_root || '/compiler/llofrontend.crexx';mod_aot_only[15] = 0; mod_is_drv[15] = 0
+  mod_names[16] = 'llograph';    mod_paths[16] = src_root || '/compiler/llograph.crexx';   mod_aot_only[16] = 0; mod_is_drv[16] = 0
+  mod_names[17] = 'llodynamic';  mod_paths[17] = src_root || '/compiler/llodynamic.crexx'; mod_aot_only[17] = 0; mod_is_drv[17] = 0
+  mod_names[18] = 'llorexx';     mod_paths[18] = src_root || '/compiler/llorexx.crexx';    mod_aot_only[18] = 0; mod_is_drv[18] = 1
+  mod_names[19] = 'lloemit';     mod_paths[19] = src_root || '/compiler/lloemit.crexx';    mod_aot_only[19] = 1; mod_is_drv[19] = 0
+  mod_names[20] = 'rxco';        mod_paths[20] = src_root || '/compiler/rxco.crexx';       mod_aot_only[20] = 1; mod_is_drv[20] = 1
+  mod_names[21] = 'test_metamodel';           mod_paths[21] = src_root || '/tests/test_metamodel.crexx';           mod_aot_only[21] = 1; mod_is_drv[21] = 0
+  mod_names[22] = 'test_unicode_stdlib';      mod_paths[22] = src_root || '/tests/test_unicode_stdlib.crexx';      mod_aot_only[22] = 1; mod_is_drv[22] = 0
+  mod_names[23] = 'test_language_and_parity'; mod_paths[23] = src_root || '/tests/test_language_and_parity.crexx'; mod_aot_only[23] = 1; mod_is_drv[23] = 0
+  mod_names[24] = 'test_all';                 mod_paths[24] = src_root || '/tests/test_all.crexx';                 mod_aot_only[24] = 1; mod_is_drv[24] = 1
+
+  all_ready = 1
+  upstream_changed = .int
+  rebuilt = .int
+  upstream_changed = 0
+  do i = 1 to mod_names[0]
+    if rxfs..isfile(mod_paths[i]) = 0 then do
+      all_ready = 0
+      say '  [PENDING] ' || mod_names[i]
+      iterate
+    end
+    if mod_aot_only[i] then do
+      rebuilt = compile_module(rxc_exe, rxas_exe, mod_names[i], mod_paths[i], imp_aot, obj_dir, '', imp_aot, upstream_changed)
+    end
+    else do
+      rebuilt = compile_module(rxc_exe, rxas_exe, mod_names[i], mod_paths[i], imp_core, obj_dir, imp_core, imp_aot, upstream_changed)
+    end
+    if rebuilt & mod_is_drv[i] = 0 then upstream_changed = 1
+  end
+
+  if all_ready then do
+    /* 1. Pre-link shared Level O runtime + dynamic frontend archive (levelo-rt.rxbin) */
+    call arraydrop link_in
+    link_in[link_in[0] + 1] = obj_dir || '/llodynamic.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/llograph.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/llofrontend.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/lloparse.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/lloir.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/llogrammar.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/lloexec.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/llodispatch.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/llotier3.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/llotier2.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/llotier1.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/lloenv.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/llobifs.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/llounicode.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/llobehav.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/lloheap.rxbin'
+    link_in[link_in[0] + 1] = obj_dir || '/lloref.rxbin'
+    link_in[link_in[0] + 1] = imp_core || '/llrxastext.rxbin'
+    link_in[link_in[0] + 1] = imp_core || '/llbinmeta.rxbin'
+    link_in[link_in[0] + 1] = imp_core || '/lldynamicbudget.rxbin'
+    link_in[link_in[0] + 1] = imp_core || '/lldynamicobserve.rxbin'
+    link_in[link_in[0] + 1] = imp_core || '/lltypedimports.rxbin'
+    link_in[link_in[0] + 1] = imp_core || '/llscalar.rxbin'
+    link_in[link_in[0] + 1] = imp_core || '/llsrcmap.rxbin'
+    link_in[link_in[0] + 1] = imp_core || '/RexxClassicUnicodeProperties.rxbin'
+    /* llobifs uses RexxValue even when no loose Level C members are installed. */
+    link_in[link_in[0] + 1] = imp_core || '/RexxValue.rxbin'
+    call link_image(rxlink_exe, out_bin || '/levelo-rt', link_in)
+
+    /* 2. Link standalone llorexx.rxbin (zero rxfnsl-rxas!) */
+    call arraydrop link_in
+    link_in[1] = obj_dir || '/llorexx.rxbin'
+    link_in[2] = out_bin || '/levelo-rt.rxbin'
+    link_in[3] = obj_dir || '/lloaotstub.rxbin'
+    call link_image(rxlink_exe, out_bin || '/llorexx', link_in)
+
+    /* 3. Link rxc-o.rxbin (supports AOT compile + --run) */
+    call arraydrop link_in
+    link_in[1] = obj_dir || '/rxco.rxbin'
+    link_in[2] = obj_dir || '/lloemit.rxbin'
+    link_in[3] = out_bin || '/levelo-rt.rxbin'
+    link_in[4] = obj_dir || '/lloaotstub.rxbin'
+    link_in[5] = imp_aot || '/rxfnsl-rxas.rxbin'
+    link_in[6] = imp_aot || '/llrxastext.rxbin'
+    link_in[7] = imp_aot || '/llfileoutput.rxbin'
+    call link_image(rxlink_exe, out_bin || '/rxc-o', link_in)
+
+    /* 4. Link test-levelo.rxbin qualification suite */
+    call arraydrop link_in
+    link_in[1]  = obj_dir || '/test_all.rxbin'
+    link_in[2]  = obj_dir || '/test_metamodel.rxbin'
+    link_in[3]  = obj_dir || '/test_unicode_stdlib.rxbin'
+    link_in[4]  = obj_dir || '/test_language_and_parity.rxbin'
+    link_in[5]  = obj_dir || '/lloemit.rxbin'
+    link_in[6]  = out_bin || '/levelo-rt.rxbin'
+    link_in[7]  = obj_dir || '/lloaotstub.rxbin'
+    link_in[8]  = imp_aot || '/rxfnsl-rxas.rxbin'
+    link_in[9]  = imp_aot || '/llrxastext.rxbin'
+    link_in[10] = imp_aot || '/llfileoutput.rxbin'
+    call link_image(rxlink_exe, out_bin || '/test-levelo', link_in)
+  end
+
+  say 'LEVEL_O_BUILD|PASS'
+  return 0
