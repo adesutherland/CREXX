@@ -1,0 +1,76 @@
+; Handwritten Independent Target Witness for p1_frontier_uptake.nrx
+; Contract:
+; 1. N1 (.extends & O(1) type hierarchy):
+;    - Emits .interface headers for ParentTag and ChildTag + .extends ChildTag -> ParentTag.
+;    - Emits .class headers for abstract BaseShape and concrete SubShape BEFORE .extends
+;      edges BaseShape -> java_lang.c_object and SubShape -> BaseShape, with ZERO synthetic
+;      t_baseshape / t_subshape mirror interfaces and ZERO inherited forwarding stubs
+;      (SubShape inherits baseId/mark/submark via RXG8 resolvemethod).
+;    - Lowers `obj instanceof SubShape` to 1-instruction `istype ..., "nrx_default.c_subshape"`.
+;    - Lowers `(BaseShape) obj` and `(SubShape) bs` to null-safe inline `checktype`.
+;    - Lowers open-class virtual call `bs.baseId()` to `checktype r1,"nrx_default.c_baseshape"`
+;      + `resolvemethod r2,r1,"rxsig1|baseid__v|.int|"` + `dcall`.
+; 2. N2 (Wrapping arithmetic, isext, iushr):
+;    - Lowers `+`, `-`, `*` to `iaddw`, `isubw`, `imulw`.
+;    - Lowers byte/short/int narrowing to `isext ...,8`, `isext ...,16`, `isext ...,32`.
+;    - Lowers `>>>` to masked `iushr` (`31` + `4294967295` + `isext 32` for int; `63` for long).
+; 3. N3 (Multi-signal bitmask instructions):
+;    - Lowers `do ... catch ... end` to `sigpushm 536928766`, `sigcatchm ...,r5,536928766`,
+;      and `sigpopm 536928766` guarded by `$sig_armed` (`r4`), with zero per-signal loops.
+; 4. N4 (Heap-handle register tagging):
+;    - Tags both `attr 1` (`_id`) and the outer `.object` handle with `8388608`.
+;
+; Handwritten Target Shape for p1witness__probe__oi:
+p1witness__probe__oi() .locals=32 .expose=nrx_default.p1witness__probe__oi
+  load r4,0
+  copy r7,a1
+  icopy r8,a2
+  sigpushm 536928766
+  sigcatchm lbl_disp,r5,536928766
+  load r4,1
+  istype r12,r7,"nrx_default.c_subshape"
+  brt lbl_yes,r12
+  br lbl_done
+lbl_yes:
+  copy r13,r7
+  getattrs r0,r13
+  ieq r0,r0,0
+  brt lbl_ok1,r0
+  checktype r13,"nrx_default.c_baseshape"
+lbl_ok1:
+  copy r1,r13
+  checktype r1,"nrx_default.c_baseshape"
+  resolvemethod r2,r1,"rxsig1|baseid__v|.int|"
+  dcall r15,r2,r24
+lbl_done:
+  sigpopm 536928766
+  ret r9
+; MUST_CONTAIN: .meta "nrx_default.t_childtag"="nrx_default.t_parenttag" .extends
+; MUST_CONTAIN: .meta "nrx_default.c_baseshape"="b" ".unknown" .class
+; MUST_CONTAIN: .meta "nrx_default.c_baseshape"="java_lang.c_object" .extends
+; MUST_CONTAIN: .meta "nrx_default.c_subshape"="nrx_default.c_baseshape" .extends
+; MUST_CONTAIN: .meta "nrx_default.c_subshape"="nrx_default.t_childtag" .implements
+; MUST_CONTAIN: istype
+; MUST_CONTAIN: checktype r1,"nrx_default.c_baseshape"
+; MUST_CONTAIN: resolvemethod r2,r1,"rxsig1|baseid__v|.int|"
+; MUST_CONTAIN: iaddw
+; MUST_CONTAIN: isubw
+; MUST_CONTAIN: imulw
+; MUST_CONTAIN: ,8
+; MUST_CONTAIN: ,16
+; MUST_CONTAIN: ,32
+; MUST_CONTAIN: iushr
+; MUST_CONTAIN: sigpushm 536928766
+; MUST_CONTAIN: ,r5,536928766
+; MUST_CONTAIN: sigpopm 536928766
+; MUST_CONTAIN: setflags r0,8388608
+; MUST_NOT_CONTAIN: nrx_default.t_baseshape
+; MUST_NOT_CONTAIN: nrx_default.t_subshape
+; MUST_NOT_CONTAIN: baseshape__new__v
+; MUST_NOT_CONTAIN: nrx_default.c_subshape.baseid__v
+; MUST_NOT_CONTAIN: nrx_default.c_subshape.mark__v
+; MUST_NOT_CONTAIN: nrxrt.narrow_int
+; MUST_NOT_CONTAIN: nrxrt.is_instance_qname
+; MUST_NOT_CONTAIN: netrexx_lang.rt_conv_o2o
+; MUST_NOT_CONTAIN: sigpush "
+; MUST_NOT_CONTAIN: sigpop "

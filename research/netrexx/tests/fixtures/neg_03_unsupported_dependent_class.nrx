@@ -1,0 +1,10 @@
+/* Negative Conformance Fixture 03: Stage 1 non-conformance — dependent member inner class fails closed. */
+options binary
+
+class OuterContainer public
+  properties public
+    tag = String 'outer'
+
+class OuterContainer.InnerMember public dependent
+  method show() public returns String
+    return parent.tag || ':inner'

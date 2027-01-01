@@ -1,0 +1,75 @@
+/* cREXX Level N (NetRexx) Showcase — MIT License.
+ * Demonstrates structured exception handling (signal, signals, custom
+ * exception hierarchy) and deterministic do..catch..finally unwinding across
+ * normal completion, caught faults, early return, and labeled loop leave.
+ */
+options binary
+
+class ChannelFaultException public extends RuntimeException
+  properties indirect
+    errorCode = int
+
+  method ChannelFaultException(code = int, msg = String) public
+    super(msg)
+    this.errorCode = code
+
+class AuditChannel public final
+  properties private
+    events = StringBuilder
+    openCount = int 0
+
+  method AuditChannel() public
+    events = StringBuilder()
+
+  method acquire(tag = String) public
+    openCount = openCount + 1
+    events.append('+' || tag || ';')
+
+  method release(tag = String) public
+    openCount = openCount - 1
+    events.append('-' || tag || ';')
+
+  method note(msg = String) public
+    events.append(msg || ';')
+
+  method activeCount() public returns int
+    return openCount
+
+  method transcript() public returns String
+    return events.toString()
+
+class resource_unwind public
+
+  method computeSafely(ch = AuditChannel, divisor = int) private static returns int
+    ch.acquire('calc')
+    do
+      if divisor = 0 then signal ChannelFaultException(400, 'zero divisor')
+      ch.note('ok=' || (120 % divisor))
+      return 120 % divisor
+    catch e = ChannelFaultException
+      ch.note('caught=' || e.getErrorCode() || ':' || e.getMessage())
+      return -1
+    finally
+      ch.release('calc')
+    end
+
+  method scanBatch(ch = AuditChannel) private static
+    loop label batch step = int 1 to 4
+      ch.acquire('s' || step)
+      do
+        ch.note('work' || step)
+        if step = 2 then leave batch
+      finally
+        ch.release('s' || step)
+      end
+    end
+
+  method main(args = String[]) public static
+    ch = AuditChannel()
+    r1 = int computeSafely(ch, 6)
+    r2 = int computeSafely(ch, 0)
+    scanBatch(ch)
+
+    say 'r1=' || r1 || ' r2=' || r2 || ' open=' || ch.activeCount()
+    say 'transcript=' || ch.transcript()
+    say 'PASS: resource_unwind showcase'

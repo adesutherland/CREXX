@@ -1,0 +1,4 @@
+ver=17.0.0
+isNFC_d=0 isNFD_d=1 nfcEq=1 jNfcEq=1 nfcLen=1
+upper=STRASSE sigma=σις fold=strasse
+scalars=4 clusters=3 itCount=3 c1=A c2Eq=1 c3Eq=1

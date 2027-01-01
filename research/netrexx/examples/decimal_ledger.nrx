@@ -1,0 +1,58 @@
+/* cREXX Level N (NetRexx) Showcase — MIT License.
+ * Demonstrates options nobinary decimal arithmetic (numeric digits 24),
+ * associative indexed Rexx stem trees, exists(), copyindexed(), loop over,
+ * parse templates, and Rexx string/formatting methods.
+ */
+options nobinary decimal
+
+class decimal_ledger public
+
+  method main(args = String[]) public static
+    numeric digits 24
+    period = 'Q4-2026'
+    if args.length >= 1 then period = Rexx(args[0])
+
+    -- Initialize an associative ledger stem with default value '0.00'
+    ledger = '0.00'
+    recordEntries = Rexx[4]
+    recordEntries[0] = 'ACCT-101 | Ada Lovelace   | 125000.50'
+    recordEntries[1] = 'ACCT-102 | Mike Cowlishaw | 98765.25'
+    recordEntries[2] = 'ACCT-101 | Ada Lovelace   | 0.10'
+    recordEntries[3] = 'ACCT-103 | Grace Hopper   | 54321.20'
+
+    loop line over recordEntries
+      parse line id '|' holder '|' delta
+      id = id.strip()
+      holder = holder.strip()
+      delta = delta.strip()
+      ledger['holders', id] = holder
+      ledger['balances', id] = ledger['balances', id] + delta
+    end
+
+    -- Snapshot balances before applying high-precision daily interest
+    opening = '0.00'
+    opening.copyindexed(ledger['balances'])
+
+    -- Exact 24-digit decimal interest rate (zero binary float drift)
+    rate = 1 / 3650
+    accountCount = 0
+    totalOpening = 0
+    totalClosing = 0
+
+    loop acctId over ledger['balances']
+      accountCount = accountCount + 1
+      bal = ledger['balances', acctId]
+      interest = (bal * rate).trunc(6)
+      updated = bal + interest
+      ledger['balances', acctId] = updated
+      totalOpening = totalOpening + opening[acctId]
+      totalClosing = totalClosing + updated
+    end
+
+    say 'Ledger period:' period 'accounts='accountCount
+    say '0.1 + 0.2 exact check:' (0.1 + 0.2)
+    say 'ACCT-101 holder:' ledger['holders', 'ACCT-101']
+    say 'ACCT-101 opening:' opening['ACCT-101'] 'closing:' ledger['balances', 'ACCT-101']
+    say 'ACCT-999 exists:' ledger['balances'].exists('ACCT-999') 'default:' ledger['balances', 'ACCT-999']
+    say 'Total opening:' totalOpening.format(null, 2) 'Total closing:' totalClosing.format(null, 6)
+    say 'PASS: decimal_ledger showcase'

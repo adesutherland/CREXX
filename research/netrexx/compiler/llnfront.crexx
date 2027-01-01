@@ -1,0 +1,1802 @@
+/* cREXX License (MIT).
+ * Level N (NetRexx) Pure-Rexx Lexical Layout, Multi-File Sibling Discovery,
+ * Header Binder, Prefix $state Field Planner, and Properties-Indirect Synthesizer.
+ * Consumes specs/leveln.rxl (llngrammar) and imports zero rxfnsl-rxas modules.
+ */
+options levelb
+namespace llnfront expose ,
+  file_unit group_unit ,
+  TOK_ID TOK_NUM TOK_STR TOK_SEP TOK_OP TOK_LPAREN TOK_RPAREN ,
+  TOK_LBRACK TOK_RBRACK TOK_ASSIGN TOK_COMMA TOK_COLON TOK_DOT
+import rxfnsb
+import rxfs
+import llcore
+import llcomments
+import llsource
+import lllanguage
+import llast
+import lllimits
+import llbinmeta
+import llngrammar
+import llnsymbols
+import llntypes
+
+TOK_ID: procedure = .int; return 1
+TOK_NUM: procedure = .int; return 2
+TOK_STR: procedure = .int; return 3
+TOK_SEP: procedure = .int; return 4
+TOK_OP: procedure = .int; return 5
+TOK_LPAREN: procedure = .int; return 6
+TOK_RPAREN: procedure = .int; return 7
+TOK_LBRACK: procedure = .int; return 8
+TOK_RBRACK: procedure = .int; return 9
+TOK_ASSIGN: procedure = .int; return 10
+TOK_COMMA: procedure = .int; return 11
+TOK_COLON: procedure = .int; return 12
+TOK_DOT: procedure = .int; return 13
+
+prepare_language: initialiser expose _cached_lang _cached_enc _cached_state
+  _cached_lang = .lllanguage..definition
+  _cached_enc = 'utf8'
+  _cached_state = 0
+  return
+
+shared_language: procedure = reference .lllanguage..definition expose _cached_lang _cached_enc _cached_state
+  absent = reference .lllanguage..definition
+  cand = .lllanguage..definition
+  if _cached_state = 2 then return reference _cached_lang
+  if _cached_state = 3 then return absent
+  if _cached_state = 1 then do
+    assembler signal 'ERROR', 'LL_BORROW_OWNER: recursive Level N language preparation'
+    return absent
+  end
+  _cached_state = 1
+  cand = llngrammar..language()
+  if initialized(cand) = 0 then do; _cached_state = 3; return absent; end
+  if cand.backend() \== 'lr1' | cand.hasparser() = 0 then do; _cached_state = 3; return absent; end
+  _cached_enc = cand.encoding()
+  _cached_lang = cand
+  _cached_state = 2
+  return reference _cached_lang
+
+file_stem_of: procedure = .string
+  arg filename = .string
+  slash = .int
+  base = .string
+  dot = .int
+  slash = max(lastpos('/', filename), lastpos('\', filename))
+  base = substr(filename, slash + 1)
+  dot = lastpos('.', base)
+  if dot > 1 then base = left(base, dot - 1)
+  if base == '' then base = 'Program'
+  return base
+
+file_dir_of: procedure = .string
+  arg filename = .string
+  slash = .int
+  slash = max(lastpos('/', filename), lastpos('\', filename))
+  if slash <= 0 then return '.'
+  if slash = 1 then return '/'
+  return left(filename, slash - 1)
+
+can_read_file: procedure = .int
+  arg path = .string
+  fd = 0
+  mode = 'rb'
+  closed = 0
+  if path == '' then return 0
+  assembler fopen fd, path, mode
+  if fd = 0 then return 0
+  assembler fclose closed, fd
+  return 1
+
+byte_to_line_col: procedure = .string
+  arg expose src = .binary, offset0 = .int
+  n = .int
+  lim = .int
+  ln = .int
+  col = .int
+  i = .int
+  b = .int
+  n = <blen>(src)
+  lim = offset0
+  if lim < 0 then lim = 0
+  if lim > n then lim = n
+  ln = 1
+  col = 1
+  do i = 0 to lim - 1
+    b = <at..u8>(i) src
+    if b = 10 then do
+      ln = ln + 1
+      col = 1
+    end
+    else if b \= 13 then col = col + 1
+  end
+  return ln || ':' || col
+
+/* Per-file token stream, clause skeleton, options, imports, and body ranges */
+file_unit: class
+  _filename = .string
+  _stem = .string
+  _source = .binary
+  _len = .int
+  _work = .int
+  _error = .string
+  _err_off = .int
+
+  /* Effective options */
+  _opt_binary = .int
+  _opt_decimal = .int
+  _opt_strictcase = .int
+  _opt_strictargs = .int
+  _opt_strictassign = .int
+  _opt_strictsignal = .int
+
+  /* Package & imports */
+  _pkg = .string
+  _ns = .string
+  _wild_pkgs = .string[]
+  _imp_alias = .string[]
+  _imp_qname = .string[]
+  _imp_tok = .int[]
+
+  /* Retained token table (1.._n) */
+  _n = .int
+  _tkind = .int[]
+  _traw = .string[]
+  _tlow = .string[]
+  _tfirst = .int[]
+  _tlast = .int[]
+  _tabut = .int[]
+  _tpair = .int[]
+  _tend = .int[]
+
+  /* Clause table (1.._cnum) */
+  _cnum = .int
+  _cstart = .int[]
+  _cend = .int[]
+  _cnode = .string[]
+
+  /* Declared classes in this file */
+  _cls_tids = .int[]
+  _cls_cstart = .int[]
+  _cls_cend = .int[]
+  _cls_binary = .int[]
+  _implicit_script = .int
+  _main_cls_tid = .int
+  _has_main = .int
+
+  /* Executable method/constructor body descriptors in this file */
+  _bcount = .int
+  _bmid = .int[]
+  _bcls = .int[]
+  _bcstart = .int[]
+  _bcend = .int[]
+  _bbinary = .int[]
+  _bscript_main = .int[]
+  _bsynth_kind = .int[]
+  _bsynth_fid = .int[]
+  _bsynth_target_mid = .int[]
+
+  *: factory
+    arg filename = .string, source = .binary, def_bin = 0, def_scase = 0, def_sargs = 0, def_sassign = 0, def_ssig = 0
+    _filename = filename
+    _stem = file_stem_of(filename)
+    _source = source
+    _len = <blen>(source)
+    _work = 0
+    _error = ''
+    _err_off = 0
+    _opt_binary = def_bin
+    _opt_decimal = 1
+    _opt_strictcase = def_scase
+    _opt_strictargs = def_sargs
+    _opt_strictassign = def_sassign
+    _opt_strictsignal = def_ssig
+    _pkg = ''
+    _ns = 'nrx_default'
+    _wild_pkgs[1] = 'netrexx.lang'
+    _wild_pkgs[2] = 'java.lang'
+    _n = 0
+    _cnum = 0
+    _implicit_script = 0
+    _main_cls_tid = 0
+    _has_main = 0
+    _bcount = 0
+    call lex_and_parse_skeleton()
+    return
+
+  filename: method = .string; return _filename
+  stem: method = .string; return _stem
+  source_bytes: method = .binary; return _source
+  work: method = .int; return _work
+  error: method = .string; return _error
+  error_offset: method = .int; return _err_off
+
+  opt_binary: method = .int; return _opt_binary
+  opt_decimal: method = .int; return _opt_decimal
+  opt_strictcase: method = .int; return _opt_strictcase
+  opt_strictargs: method = .int; return _opt_strictargs
+  opt_strictassign: method = .int; return _opt_strictassign
+  opt_strictsignal: method = .int; return _opt_strictsignal
+
+  pkg: method = .string; return _pkg
+  ns: method = .string; return _ns
+  wild_count: method = .int; return _wild_pkgs[0]
+  wild_pkg: method = .string; arg i = .int; return _wild_pkgs[i]
+  imp_count: method = .int; return _imp_alias[0]
+  imp_alias: method = .string; arg i = .int; return _imp_alias[i]
+  imp_qname: method = .string; arg i = .int; return _imp_qname[i]
+  imp_tok: method = .int; arg i = .int; return _imp_tok[i]
+
+  tok_count: method = .int; return _n
+  tkind: method = .int; arg i = .int; if i < 1 | i > _n then return 0; return _tkind[i]
+  traw: method = .string; arg i = .int; if i < 1 | i > _n then return ''; return _traw[i]
+  tlow: method = .string; arg i = .int; if i < 1 | i > _n then return ''; return _tlow[i]
+  tfirst: method = .int; arg i = .int; if i < 1 then return 0; if i > _n then return _len; return _tfirst[i]
+  tlast: method = .int; arg i = .int; if i < 1 then return 0; if i > _n then return _len; return _tlast[i]
+  tabut: method = .int; arg i = .int; if i < 1 | i > _n then return 0; return _tabut[i]
+  tpair: method = .int; arg i = .int; if i < 1 | i > _n then return 0; return _tpair[i]
+  tend: method = .int; arg i = .int; if i < 1 | i > _n then return _n; return _tend[i]
+
+  clause_count: method = .int; return _cnum
+  clause_start: method = .int; arg c = .int; return _cstart[c]
+  clause_end: method = .int; arg c = .int; return _cend[c]
+  clause_node: method = .string; arg c = .int; return _cnode[c]
+
+  class_count: method = .int; return _cls_tids[0]
+  class_tid: method = .int; arg i = .int; return _cls_tids[i]
+  class_cstart: method = .int; arg i = .int; return _cls_cstart[i]
+  class_cend: method = .int; arg i = .int; return _cls_cend[i]
+  class_binary: method = .int; arg i = .int; return _cls_binary[i]
+  main_cls_tid: method = .int; return _main_cls_tid
+  has_main: method = .int; return _has_main
+  set_main_cls: method = .void
+    arg t = .int
+    _main_cls_tid = t
+    _has_main = 1
+    return
+
+  body_count: method = .int; return _bcount
+  body_mid: method = .int; arg b = .int; return _bmid[b]
+  body_cls: method = .int; arg b = .int; return _bcls[b]
+  body_cstart: method = .int; arg b = .int; return _bcstart[b]
+  body_cend: method = .int; arg b = .int; return _bcend[b]
+  body_binary: method = .int; arg b = .int; return _bbinary[b]
+  body_is_script_main: method = .int; arg b = .int; return _bscript_main[b]
+  body_synth_kind: method = .int; arg b = .int; return _bsynth_kind[b]
+  body_synth_fid: method = .int; arg b = .int; return _bsynth_fid[b]
+  body_synth_target_mid: method = .int; arg b = .int; return _bsynth_target_mid[b]
+
+  add_body: method = .int
+    arg mid = .int, cls_t = .int, cs = .int, ce = .int, is_bin = .int, is_smain = 0, skind = 0, sfid = 0, starget = 0
+    _bcount = _bcount + 1
+    _bmid[_bcount] = mid
+    _bcls[_bcount] = cls_t
+    _bcstart[_bcount] = cs
+    _bcend[_bcount] = ce
+    _bbinary[_bcount] = is_bin
+    _bscript_main[_bcount] = is_smain
+    _bsynth_kind[_bcount] = skind
+    _bsynth_fid[_bcount] = sfid
+    _bsynth_target_mid[_bcount] = starget
+    return _bcount
+
+  add_declared_class: method = .void
+    arg t = .int, cs = .int, ce = .int, is_bin = .int
+    idx = .int
+    idx = _cls_tids[0] + 1
+    _cls_tids[idx] = t
+    _cls_cstart[idx] = cs
+    _cls_cend[idx] = ce
+    _cls_binary[idx] = is_bin
+    if _main_cls_tid = 0 then _main_cls_tid = t
+    return
+
+  loc_of_tok: method = .string
+    arg tok = .int
+    off = .int
+    off = 0
+    if tok >= 1 & tok <= _n then off = _tfirst[tok]
+    return _filename || ':' || byte_to_line_col(_source, off)
+
+  fail_tok: method = .void
+    arg tok = .int, code = .string, detail = .string
+    off = .int
+    if _error \== '' then return
+    off = 0
+    if tok >= 1 & tok <= _n then off = _tfirst[tok]
+    _err_off = off
+    _error = _filename || ':' || byte_to_line_col(_source, off) || ': ' || code || ': ' || detail
+    return
+
+  lex_and_parse_skeleton: method = .void
+    lang_ref = reference .lllanguage..definition
+    limits = .lllimits..policy
+    i = .int
+    kword = .string
+    rules = .llcomments..rules
+    ok = .int
+    req = .lllanguage..request
+    raw_tokens = .llcore..stream
+    classified = .llcore..stream
+    c = .int
+
+    lang_ref = shared_language()
+    if <refvalid>(lang_ref) = 0 then do
+      call fail_tok(0, '#SYNTAX_ERROR', 'Level N grammar preparation failed')
+      return
+    end
+    limits = .lllimits..policy()
+    do i = 1 to 4
+      kword = word('source.bytes scan.work parse.work tree.entries', i)
+      if \limits.set(kword, 8000000) then do
+        call fail_tok(0, '#SYNTAX_ERROR', limits.error())
+        return
+      end
+    end
+    rules = .llcomments..rules()
+    ok = rules.add('block', 'nested', '/*', '*/')
+    ok = rules.add('dash', 'line', '--', '')
+    req = .lllanguage..request.borrowed(lang_ref, _source, limits, rules)
+    if req.lex(0) <> 0 then do
+      _err_off = req.offset()
+      _error = _filename || ':' || byte_to_line_col(_source, _err_off) || ': #SYNTAX_ERROR: ' || req.error()
+      return
+    end
+    raw_tokens = req.tokens()
+    _work = _work + raw_tokens.size()
+    call build_layout(raw_tokens)
+    if _error \== '' then return
+    if _cnum = 0 then return
+    classified = .llcore..stream.tokens(_source)
+    call project_clauses(classified)
+    if _error \== '' then return
+    if req.parse_tokens(classified) <> 0 then do
+      _err_off = req.offset()
+      _error = _filename || ':' || byte_to_line_col(_source, _err_off) || ': #SYNTAX_ERROR: ' || req.error()
+      return
+    end
+    ast = req.ast()
+    if ast.status() <> 0 then do
+      call fail_tok(1, '#SYNTAX_ERROR', ast.error())
+      return
+    end
+    root = ast.root()
+    items = root.each('clauses')
+    c = 0
+    do while items.next()
+      c = c + 1
+      node = items.node()
+      _cnode[c] = lower(node.kind())
+    end
+    _work = _work + c
+    if c <> _cnum then call fail_tok(1, '#SYNTAX_ERROR', 'clause projection mismatch')
+    call scan_prolog()
+    return
+
+  build_layout: method = .void
+    arg expose tokens = .llcore..stream
+    stack = .int[]
+    depth = .int
+    head = .int
+    just_continued = .int
+    tsize = .int
+    i = .int
+    id = .int
+    first = .int
+    last = .int
+    sz = .int
+    val = .string
+    j = .int
+    open_tok = .int
+
+    depth = 0
+    head = 1
+    just_continued = 0
+    tsize = tokens.size()
+    do i = 0 to tsize
+      if i = tsize then do
+        id = 4
+        first = _len
+        last = _len
+        val = ';'
+      end
+      else do
+        id = tokens.symbol(i)
+        first = tokens.start(i)
+        last = tokens.finish(i + 1)
+        sz = last - first
+        val = (<at..binary>(first, sz) _source) as .string
+      end
+
+      if id = 4 then do
+        /* Check NetRexx trailing '-' line continuation before newline */
+        if val \== ';' & i < tsize & _n >= head then do
+          if _tkind[_n] = 5 & _traw[_n] == '-' then do
+            _n = _n - 1
+            just_continued = 1
+            iterate
+          end
+        end
+        if _n < head then do
+          just_continued = 0
+          iterate
+        end
+        _n = _n + 1
+        _tkind[_n] = 4
+        _traw[_n] = ';'
+        _tlow[_n] = ';'
+        _tfirst[_n] = first
+        _tlast[_n] = last
+        _tabut[_n] = 0
+        _tpair[_n] = 0
+        _cnum = _cnum + 1
+        _cstart[_cnum] = head
+        _cend[_cnum] = _n
+        do j = head to _n
+          _tend[j] = _n
+        end
+        head = _n + 1
+        just_continued = 0
+        iterate
+      end
+
+      _n = _n + 1
+      _tkind[_n] = id
+      _traw[_n] = val
+      if id = 3 then _tlow[_n] = val
+      else _tlow[_n] = lower(val)
+      _tfirst[_n] = first
+      _tlast[_n] = last
+      _tpair[_n] = 0
+      if (\just_continued) & (_n > head) & (first = _tlast[_n - 1]) then _tabut[_n] = 1
+      else _tabut[_n] = 0
+      just_continued = 0
+
+      if id = 6 | id = 8 then do
+        depth = depth + 1
+        stack[depth] = _n
+      end
+      else if id = 7 then do
+        if depth = 0 | _tkind[stack[depth]] <> 6 then do
+          call fail_tok(_n, '#SYNTAX_ERROR', 'unmatched closing parenthesis')
+          return
+        end
+        open_tok = stack[depth]
+        depth = depth - 1
+        _tpair[_n] = open_tok
+        _tpair[open_tok] = _n
+      end
+      else if id = 9 then do
+        if depth = 0 | _tkind[stack[depth]] <> 8 then do
+          call fail_tok(_n, '#SYNTAX_ERROR', 'unmatched closing bracket')
+          return
+        end
+        open_tok = stack[depth]
+        depth = depth - 1
+        _tpair[_n] = open_tok
+        _tpair[open_tok] = _n
+      end
+    end
+    if depth > 0 then call fail_tok(stack[depth], '#SYNTAX_ERROR', 'unclosed delimiter ' || _traw[stack[depth]])
+    _work = _work + _n
+    return
+
+  project_clauses: method = .void
+    arg expose stream = .llcore..stream
+    c = .int
+    first = .int
+    last = .int
+    head = .string
+    k2 = .int
+    is_decl = .int
+    i = .int
+    id = .int
+    ok = .int
+    do c = 1 to _cnum
+      first = _cstart[c]
+      last = _cend[c]
+      head = _tlow[first]
+      k2 = 0
+      if first + 1 <= last then k2 = _tkind[first + 1]
+      is_decl = (_tkind[first] = 1) & (k2 <> 10) & (k2 <> 8) & (k2 <> 13) & (k2 <> 6)
+      do i = first to last
+        id = _tkind[i]
+        if i = first & is_decl then do
+          if head == 'options' then id = 14
+          else if head == 'package' & (last - first) >= 2 then id = 15
+          else if head == 'import' & (last - first) >= 2 then id = 16
+          else if head == 'class' & (last - first) >= 2 then id = 17
+          else if head == 'properties' then id = 18
+          else if head == 'method' & (last - first) >= 2 then id = 19
+        end
+        if _tfirst[i] = _tlast[i] then ok = stream.synthetic(id, _tfirst[i])
+        else ok = stream.append(id, _tfirst[i], _tlast[i])
+        if \ok then do
+          call fail_tok(i, '#SYNTAX_ERROR', stream.error())
+          return
+        end
+      end
+    end
+    return
+
+  parse_dotted_name: method = .string
+    arg start_tok = .int, limit_tok = .int, expose next_tok = .int, expose trailing_dot = .int
+    cur = .int
+    out = .string
+    trailing_dot = 0
+    cur = start_tok
+    if cur > limit_tok | _tkind[cur] <> 1 then do
+      next_tok = cur
+      return ''
+    end
+    out = _traw[cur]
+    cur = cur + 1
+    do while cur <= limit_tok & _tkind[cur] = 13
+      cur = cur + 1
+      if cur <= limit_tok & _tkind[cur] = 1 then do
+        out = out || '.' || _traw[cur]
+        cur = cur + 1
+      end
+      else if cur <= limit_tok & _tkind[cur] = 5 & _traw[cur] == '*' then do
+        trailing_dot = 1
+        cur = cur + 1
+        leave
+      end
+      else do
+        trailing_dot = 1
+        leave
+      end
+    end
+    next_tok = cur
+    return out
+
+  scan_prolog: method = .void
+    c = .int
+    kind = .string
+    s = .int
+    e = .int
+    t = .int
+    w = .string
+    dname = .string
+    nt = .int
+    tdot = .int
+    seen_body = .int
+    idx = .int
+    dot = .int
+
+    seen_body = 0
+    do c = 1 to _cnum
+      kind = _cnode[c]
+      s = _cstart[c]
+      e = _cend[c] - 1
+      if kind == 'options' then do
+        if seen_body then do
+          call fail_tok(s, '#SYNTAX_ERROR', 'options instruction must appear in program prolog')
+          return
+        end
+        do t = s + 1 to e
+          w = _tlow[t]
+          if w == 'binary' then _opt_binary = 1
+          else if w == 'nobinary' then _opt_binary = 0
+          else if w == 'decimal' then _opt_decimal = 1
+          else if w == 'nodecimal' then _opt_decimal = 0
+          else if w == 'strictcase' then _opt_strictcase = 1
+          else if w == 'nostrictcase' then _opt_strictcase = 0
+          else if w == 'strictargs' then _opt_strictargs = 1
+          else if w == 'nostrictargs' then _opt_strictargs = 0
+          else if w == 'strictassign' then _opt_strictassign = 1
+          else if w == 'nostrictassign' then _opt_strictassign = 0
+          else if w == 'strictsignal' then _opt_strictsignal = 1
+          else if w == 'nostrictsignal' then _opt_strictsignal = 0
+        end
+      end
+      else if kind == 'package' then do
+        if seen_body then do
+          call fail_tok(s, '#SYNTAX_ERROR', 'package instruction must appear in program prolog')
+          return
+        end
+        dname = parse_dotted_name(s + 1, e, nt, tdot)
+        if dname == '' | tdot | nt <= e then do
+          call fail_tok(s, '#SYNTAX_ERROR', 'invalid package name')
+          return
+        end
+        _pkg = dname
+        _ns = llnsymbols..pkg_to_ns(dname)
+        _wild_pkgs[_wild_pkgs[0] + 1] = dname
+      end
+      else if kind == 'import' then do
+        if seen_body then do
+          call fail_tok(s, '#SYNTAX_ERROR', 'import instruction must appear in program prolog')
+          return
+        end
+        dname = parse_dotted_name(s + 1, e, nt, tdot)
+        if dname == '' | nt <= e then do
+          call fail_tok(s, '#SYNTAX_ERROR', 'invalid import specification')
+          return
+        end
+        if tdot then do
+          _wild_pkgs[_wild_pkgs[0] + 1] = dname
+        end
+        else do
+          idx = _imp_alias[0] + 1
+          dot = lastpos('.', dname)
+          if dot > 0 then _imp_alias[idx] = substr(dname, dot + 1)
+          else _imp_alias[idx] = dname
+          _imp_qname[idx] = dname
+          _imp_tok[idx] = s
+        end
+      end
+      else seen_body = 1
+    end
+    return
+
+  /* Resolve a type name prefix within this file's package & import context.
+   * Stops cleanly before trailing `.staticMethod(...)` or `.STATIC_FIELD` so
+   * `java.lang.Character.toChars(x)` and `Normalizer.Form.NFC` both resolve!
+   */
+  resolve_type_tokens: method = .int
+    arg expose reg = .llnsymbols..registry, start_tok = .int, limit_tok = .int, expose next_tok = .int
+    cur = .int
+    acc = .string
+    cand_t = .int
+    best_t = .int
+    best_nt = .int
+    nested_t = .int
+    rank = .int
+    pair_end = .int
+    if start_tok > limit_tok then do; next_tok = start_tok; return 0; end
+    if _tkind[start_tok] <> 1 then do; next_tok = start_tok; return 0; end
+
+    cur = start_tok
+    acc = _traw[cur]
+    cur = cur + 1
+    best_t = resolve_type_name(reg, acc)
+    best_nt = cur
+
+    do while cur + 1 <= limit_tok & _tkind[cur] = 13 & _tkind[cur + 1] = 1
+      if best_t > 0 then do
+        nested_t = reg.find_nested_type(best_t, _traw[cur + 1])
+        if nested_t > 0 then do
+          acc = acc || '.' || _traw[cur + 1]
+          cur = cur + 2
+          best_t = nested_t
+          best_nt = cur
+          iterate
+        end
+        leave
+      end
+      acc = acc || '.' || _traw[cur + 1]
+      cur = cur + 2
+      cand_t = resolve_type_name(reg, acc)
+      if cand_t > 0 then do
+        best_t = cand_t
+        best_nt = cur
+      end
+    end
+
+    if best_t = 0 then do; next_tok = start_tok; return 0; end
+    cur = best_nt
+    rank = 0
+    do while cur <= limit_tok & _tkind[cur] = 8
+      pair_end = _tpair[cur]
+      /* Only empty [] (or [,] for 2D NetRexx syntax!) is a type dimension! */
+      if pair_end = cur + 1 then do
+        rank = rank + 1
+        cur = pair_end + 1
+      end
+      else if pair_end = cur + 2 & _tkind[cur + 1] = 11 then do
+        rank = rank + 2
+        cur = pair_end + 1
+      end
+      else leave
+    end
+    next_tok = cur
+    if rank = 0 then return best_t
+    if rank > 2 then return 0
+    return reg.array_type_of(best_t, rank)
+
+  resolve_type_name: method = .int
+    arg expose reg = .llnsymbols..registry, name = .string
+    t = .int
+    i = .int
+    wpkg = .string
+    cand_qn = .string
+    dot = .int
+    outer_n = .string
+    inner_n = .string
+    outer_t = .int
+    if pos('.', name) > 0 then do
+      t = reg.find_type(name)
+      if t > 0 then do
+        if _opt_strictcase & \case_matches_qname(reg, t, name) then return 0
+        return t
+      end
+      dot = lastpos('.', name)
+      outer_n = left(name, dot - 1)
+      inner_n = substr(name, dot + 1)
+      outer_t = resolve_type_name(reg, outer_n)
+      if outer_t > 0 then return reg.find_nested_type(outer_t, inner_n)
+      return 0
+    end
+    /* Primitives */
+    if name == 'boolean' | (\_opt_strictcase & lower(name) == 'boolean') then return 3
+    if name == 'byte' | (\_opt_strictcase & lower(name) == 'byte') then return 4
+    if name == 'short' | (\_opt_strictcase & lower(name) == 'short') then return 5
+    if name == 'char' | (\_opt_strictcase & lower(name) == 'char') then return 6
+    if name == 'int' | (\_opt_strictcase & lower(name) == 'int') then return 7
+    if name == 'long' | (\_opt_strictcase & lower(name) == 'long') then return 8
+    if name == 'float' | (\_opt_strictcase & lower(name) == 'float') then return 9
+    if name == 'double' | (\_opt_strictcase & lower(name) == 'double') then return 10
+    if name == 'void' | (\_opt_strictcase & lower(name) == 'void') then return 1
+
+    /* Explicit single-type imports */
+    do i = 1 to _imp_alias[0]
+      if (_opt_strictcase & _imp_alias[i] == name) | (\_opt_strictcase & lower(_imp_alias[i]) == lower(name)) then do
+        t = reg.find_type(_imp_qname[i])
+        if t > 0 then return t
+      end
+    end
+    /* Current package */
+    if _pkg == '' then cand_qn = name
+    else cand_qn = _pkg || '.' || name
+    t = reg.find_type(cand_qn)
+    if t > 0 then do
+      if \_opt_strictcase | reg.sname(t) == name then return t
+    end
+    /* Wildcard package imports (in reverse order or forward order) */
+    do i = 1 to _wild_pkgs[0]
+      wpkg = _wild_pkgs[i]
+      if wpkg == '' then cand_qn = name
+      else cand_qn = wpkg || '.' || name
+      t = reg.find_type(cand_qn)
+      if t > 0 then do
+        if \_opt_strictcase | reg.sname(t) == name then return t
+      end
+    end
+    return 0
+
+  case_matches_qname: method = .int
+    arg expose reg = .llnsymbols..registry, t = .int, written = .string
+    return reg.qname(t) == written
+
+/* Multi-file Compilation Group & Two-Pass Declaration Binder */
+group_unit: class
+  _reg = .llnsymbols..registry
+  _files = .object[]
+  _fpaths = .string[]
+  _seen_files = .llnsymbols..hashmap
+  _loaded_bins = .llnsymbols..hashmap
+  _search_dirs = .string[]
+  _import_dirs = .string[]
+  _def_bin = .int
+  _def_scase = .int
+  _def_sargs = .int
+  _def_sassign = .int
+  _def_ssig = .int
+  _error = .string
+  _work = .int
+
+  *: factory
+    arg primary_file = .string, primary_src = .binary, search_dirs = .string[], import_dirs = .string[], def_bin = 0, def_scase = 0, def_sargs = 0, def_sassign = 0, def_ssig = 0
+    i = .int
+    pdir = .string
+    _reg = .llnsymbols..registry()
+    _seen_files = .llnsymbols..hashmap(64)
+    _loaded_bins = .llnsymbols..hashmap(64)
+    _def_bin = def_bin
+    _def_scase = def_scase
+    _def_sargs = def_sargs
+    _def_sassign = def_sassign
+    _def_ssig = def_ssig
+    _error = ''
+    _work = 0
+
+    pdir = file_dir_of(primary_file)
+    _search_dirs[1] = pdir
+    do i = 1 to search_dirs[0]
+      _search_dirs[_search_dirs[0] + 1] = search_dirs[i]
+    end
+    do i = 1 to import_dirs[0]
+      _import_dirs[_import_dirs[0] + 1] = import_dirs[i]
+      _search_dirs[_search_dirs[0] + 1] = import_dirs[i]
+    end
+
+    /* Set Throwable & exception base $state slot counts in registry */
+    call init_exception_slot_counts()
+
+    call add_file_unit(primary_file, primary_src)
+    if _error == '' then call discover_and_bind_all()
+    return
+
+  registry: method = .llnsymbols..registry; return _reg
+  error: method = .string; return _error
+  file_count: method = .int; return _files[0]
+  file_at: method = .file_unit
+    arg i = .int
+    return _files[i] as .file_unit
+  work: method = .int
+    total = .int
+    i = .int
+    fu = .file_unit
+    total = _work + _reg.work() + _seen_files.work() + _loaded_bins.work()
+    do i = 1 to _files[0]
+      fu = _files[i] as .file_unit
+      total = total + fu.work()
+    end
+    return total
+
+  init_exception_slot_counts: method = .void
+    t = .int
+    qn = .string
+    do t = 14 to _reg.type_count()
+      if llntypes..is_subtype(_reg, t, 14) then do
+        qn = lower(_reg.qname(t))
+        if qn == 'java.nio.file.invalidpathexception' then call _reg.set_state_slots(t, 4)
+        else if qn == 'java.nio.charset.malformedinputexception' | qn == 'java.nio.charset.unmappablecharacterexception' then call _reg.set_state_slots(t, 3)
+        else call _reg.set_state_slots(t, 2)
+      end
+    end
+    t = _reg.find_type('java.lang.Thread')
+    if t > 0 then call _reg.set_state_slots(t, 3)
+    return
+
+  add_file_unit: method = .void
+    arg path = .string, src = .binary
+    fu = .file_unit
+    idx = .int
+    if _seen_files.get(path) > 0 then return
+    idx = _files[0] + 1
+    call _seen_files.put(path, idx)
+    fu = .file_unit(path, src, _def_bin, _def_scase, _def_sargs, _def_sassign, _def_ssig)
+    _files[idx] = fu as .object
+    _fpaths[idx] = path
+    if fu.error() \== '' & _error == '' then _error = fu.error()
+    return
+
+  try_load_source_file: method = .int
+    arg path = .string
+    raw = .binary
+    if _seen_files.get(path) > 0 then return 1
+    if \can_read_file(path) then return 0
+    do
+      raw = readbinary(path)
+    on signal
+      return 0
+    end
+    call add_file_unit(path, raw)
+    return 1
+
+  try_discover_package_dir: method = .int
+    arg pkg_name = .string
+    ns_name = .string
+    i = .int
+    bpath = .string
+    rel = .string
+    dpath = .string
+    out = .string[]
+    err = .string[]
+    j = .int
+    fn = .string
+    any = .int
+    if pkg_name == '' | pkg_name == 'java.lang' | pkg_name == 'netrexx.lang' | pkg_name == 'netrexx.unicode' | pkg_name == 'java.text' | pkg_name == 'java.util' | pkg_name == 'java.io' | pkg_name == 'java.nio' | pkg_name == 'java.nio.charset' | pkg_name == 'java.nio.file' then return 1
+    if _reg.pkg_head(pkg_name) > 0 then any = 1
+    else any = 0
+    ns_name = llnsymbols..pkg_to_ns(pkg_name)
+    /* 1. Probe precompiled .rxbin in import_dirs */
+    do i = 1 to _import_dirs[0]
+      bpath = _import_dirs[i] || '/' || ns_name || '.rxbin'
+      if _loaded_bins.get(bpath) = 0 & can_read_file(bpath) then do
+        call _loaded_bins.put(bpath, 1)
+        if _reg.load_rxbin_contract(bpath, ns_name) then any = 1
+      end
+    end
+    /* 2. Probe sibling .nrx files in <search_dir>/<pkg_slashes>/ */
+    rel = changestr('.', pkg_name, '/')
+    do i = 1 to _search_dirs[0]
+      dpath = _search_dirs[i] || '/' || rel
+      assembler setattrs out, 0
+      assembler setattrs err, 0
+      address crexx 'ls :dpath' output out error err
+      if rc = 0 then do
+        do j = 1 to out[0]
+          fn = strip(out[j])
+          if right(lower(fn), 4) == '.nrx' then do
+            if try_load_source_file(dpath || '/' || fn) then any = 1
+          end
+        end
+      end
+    end
+    return any
+
+  try_discover_type: method = .int
+    arg qname = .string
+    dot = .int
+    pkg_part = .string
+    cls_part = .string
+    ns_name = .string
+    i = .int
+    bpath = .string
+    rel_pkg = .string
+    cand = .string
+    if _reg.find_type(qname) > 0 then return 1
+    dot = lastpos('.', qname)
+    if dot > 0 then do
+      pkg_part = left(qname, dot - 1)
+      cls_part = substr(qname, dot + 1)
+    end
+    else do
+      pkg_part = ''
+      cls_part = qname
+    end
+    ns_name = llnsymbols..pkg_to_ns(pkg_part)
+    do i = 1 to _import_dirs[0]
+      bpath = _import_dirs[i] || '/' || cls_part || '.rxbin'
+      if _loaded_bins.get(bpath) = 0 & can_read_file(bpath) then do
+        call _loaded_bins.put(bpath, 1)
+        if _reg.load_rxbin_contract(bpath, ns_name) then do
+          if _reg.find_type(qname) > 0 then return 1
+        end
+      end
+      bpath = _import_dirs[i] || '/' || ns_name || '.rxbin'
+      if _loaded_bins.get(bpath) = 0 & can_read_file(bpath) then do
+        call _loaded_bins.put(bpath, 1)
+        if _reg.load_rxbin_contract(bpath, ns_name) then do
+          if _reg.find_type(qname) > 0 then return 1
+        end
+      end
+    end
+    rel_pkg = changestr('.', pkg_part, '/')
+    do i = 1 to _search_dirs[0]
+      if rel_pkg \== '' then do
+        cand = _search_dirs[i] || '/' || rel_pkg || '/' || cls_part || '.nrx'
+        if try_load_source_file(cand) then return 1
+      end
+      cand = _search_dirs[i] || '/' || cls_part || '.nrx'
+      if try_load_source_file(cand) then return 1
+    end
+    return 0
+
+  is_external_jvm_prefix: method = .int
+    arg qn = .string
+    lo = .string
+    lo = lower(qn)
+    if left(lo, 5) == 'java.' | left(lo, 6) == 'javax.' | left(lo, 4) == 'sun.' | left(lo, 4) == 'jdk.' then return 1
+    return 0
+
+  discover_and_bind_all: method = .void
+    idx = .int
+    fu = .file_unit
+    i = .int
+    wp = .string
+    iq = .string
+    dot = .int
+    outer_q = .string
+    inner_n = .string
+    ot = .int
+    probed_ids = .llnsymbols..hashmap
+    is_real_fs = .int
+    ti = .int
+    id_raw = .string
+    ignored = .int
+
+    probed_ids = .llnsymbols..hashmap(128)
+    is_real_fs = (left(_fpaths[1], 1) \== '<')
+
+    /* Queue loop: discover imports & same-package siblings + register class shells */
+    idx = 1
+    do while idx <= _files[0]
+      fu = _files[idx] as .file_unit
+      if fu.error() \== '' then do; _error = fu.error(); return; end
+      call register_file_classes(fu)
+      if _error \== '' then return
+      _files[idx] = fu as .object
+
+      /* Same-package sibling discovery (e.g. Csv.nrx -> CsvDocument.nrx, CsvRow.nrx, CsvOutput.nrx) */
+      if fu.pkg() \== '' then ignored = try_discover_package_dir(fu.pkg())
+
+      /* Wildcard package imports */
+      do i = 1 to fu.wild_count()
+        wp = fu.wild_pkg(i)
+        if \try_discover_package_dir(wp) then do
+          if is_external_jvm_prefix(wp || '.X') then call fu.fail_tok(1, '#JVM_BRIDGE_DISABLED', 'external Java package ''' || wp || ''' is outside Stage 1 pure-Rexx stdlib')
+          else call fu.fail_tok(1, '#UNRESOLVED_IMPORT', 'cannot resolve imported package ''' || wp || '''')
+          _error = fu.error()
+          return
+        end
+      end
+
+      /* Single-type imports */
+      do i = 1 to fu.imp_count()
+        iq = fu.imp_qname(i)
+        if \try_discover_type(iq) then do
+          /* Check nested type import like java.text.Normalizer.Form */
+          dot = lastpos('.', iq)
+          ot = 0
+          if dot > 0 then do
+            outer_q = left(iq, dot - 1)
+            inner_n = substr(iq, dot + 1)
+            if try_discover_type(outer_q) then do
+              ot = _reg.find_type(outer_q)
+              if ot > 0 then ot = _reg.find_nested_type(ot, inner_n)
+            end
+          end
+          if ot = 0 & _reg.find_type(iq) = 0 then do
+            if is_external_jvm_prefix(iq) then call fu.fail_tok(fu.imp_tok(i), '#JVM_BRIDGE_DISABLED', 'external Java type ''' || iq || ''' is outside Stage 1 pure-Rexx stdlib')
+            else call fu.fail_tok(fu.imp_tok(i), '#UNRESOLVED_IMPORT', 'cannot resolve imported type ''' || iq || '''')
+            _error = fu.error()
+            return
+          end
+        end
+      end
+
+      /* On-demand sourcepath/import discovery for referenced same-package sibling types */
+      if is_real_fs then do
+        do ti = 1 to fu.tok_count()
+          if fu.tkind(ti) = 1 then do
+            id_raw = fu.traw(ti)
+            if probed_ids.get(id_raw) = 0 then do
+              call probed_ids.put(id_raw, 1)
+              if fu.pkg() \== '' then ignored = try_discover_type(fu.pkg() || '.' || id_raw)
+              else ignored = try_discover_type(id_raw)
+            end
+          end
+        end
+      end
+      idx = idx + 1
+    end
+
+    /* Pass 2A: Bind extends, implements, uses across all files */
+    do idx = 1 to _files[0]
+      fu = _files[idx] as .file_unit
+      call bind_file_hierarchies(fu)
+      if _error \== '' then return
+      _files[idx] = fu as .object
+    end
+
+    /* Pass 2B: Bind properties, constructors, methods, properties indirect, default ctors */
+    do idx = 1 to _files[0]
+      fu = _files[idx] as .file_unit
+      call bind_file_members(fu)
+      if _error \== '' then return
+      _files[idx] = fu as .object
+    end
+
+    /* Pass 2C: Compute prefix $state field slot numbers down inheritance hierarchy */
+    call assign_all_state_slots()
+    return
+
+  register_file_classes: method = .void
+    arg expose fu = .file_unit
+    ccount = .int
+    first_cls_c = .int
+    c = .int
+    node = .string
+    s = .int
+    e = .int
+    dname = .string
+    nt = .int
+    tdot = .int
+    tok = .int
+    w = .string
+    flags = .int
+    is_bin = .int
+    cls_t = .int
+    next_cls_c = .int
+    j = .int
+
+    ccount = fu.clause_count()
+    first_cls_c = 0
+    do c = 1 to ccount
+      if fu.clause_node(c) == 'class' then do
+        first_cls_c = c
+        leave
+      end
+    end
+
+    /* Check for implicit script class (methods or statements before any class clause) */
+    do c = 1 to ccount
+      if first_cls_c > 0 & c >= first_cls_c then leave
+      node = fu.clause_node(c)
+      if node \== 'options' & node \== 'package' & node \== 'import' then do
+        cls_t = _reg.register_class(fu.pkg(), fu.stem(), 11, 32)
+        if first_cls_c > 0 then call fu.add_declared_class(cls_t, c, first_cls_c - 1, fu.opt_binary())
+        else call fu.add_declared_class(cls_t, c, ccount, fu.opt_binary())
+        leave
+      end
+    end
+
+    if first_cls_c = 0 then return
+
+    c = first_cls_c
+    do while c <= ccount
+      if fu.clause_node(c) == 'class' then do
+        s = fu.clause_start(c)
+        e = fu.clause_end(c) - 1
+        dname = fu.parse_dotted_name(s + 1, e, nt, tdot)
+        if dname == '' | tdot then do
+          call fu.fail_tok(s, '#SYNTAX_ERROR', 'invalid class name')
+          _error = fu.error()
+          return
+        end
+        /* Check Stage 1 non-conformances (dependent / adapter) FIRST so neg_03 gets exact marker */
+        flags = 32
+        is_bin = fu.opt_binary()
+        tok = nt
+        do while tok <= e
+          w = fu.tlow(tok)
+          if w == 'extends' | w == 'implements' | w == 'uses' then leave
+          if w == 'dependent' then do
+            call fu.fail_tok(tok, '#UNSUPPORTED_DEPENDENT_CLASS', 'dependent inner class ''' || dname || ''' is not supported in Stage 1')
+            _error = fu.error()
+            return
+          end
+          if w == 'adapter' then do
+            call fu.fail_tok(tok, '#UNSUPPORTED_ADAPTER_CLASS', 'adapter class ''' || dname || ''' is not supported in Stage 1')
+            _error = fu.error()
+            return
+          end
+          if w == 'interface' then flags = flags <or> 3
+          else if w == 'abstract' then flags = flags <or> 2
+          else if w == 'final' then flags = flags <or> 4
+          else if w == 'private' | w == 'shared' then flags = flags <and> (255 - 32)
+          else if w == 'binary' then is_bin = 1
+          else if w == 'nobinary' then is_bin = 0
+          tok = tok + 1
+        end
+        if pos('.', dname) > 0 then do
+          call fu.fail_tok(s + 1, '#UNSUPPORTED_DEPENDENT_CLASS', 'minor/dependent inner class ''' || dname || ''' is not supported in Stage 1')
+          _error = fu.error()
+          return
+        end
+        next_cls_c = ccount + 1
+        do j = c + 1 to ccount
+          if fu.clause_node(j) == 'class' then do
+            next_cls_c = j
+            leave
+          end
+        end
+        if (flags <and> 1) <> 0 then cls_t = _reg.register_class(fu.pkg(), dname, 0, flags)
+        else cls_t = _reg.register_class(fu.pkg(), dname, 11, flags)
+        call fu.add_declared_class(cls_t, c, next_cls_c - 1, is_bin)
+        c = next_cls_c
+      end
+      else c = c + 1
+    end
+    return
+
+  bind_file_hierarchies: method = .void
+    arg expose fu = .file_unit
+    i = .int
+    cls_t = .int
+    cs = .int
+    s = .int
+    e = .int
+    dname = .string
+    nt = .int
+    tdot = .int
+    tok = .int
+    w = .string
+    mode = .int
+    ref_t = .int
+    ignored = .int
+
+    do i = 1 to fu.class_count()
+      cls_t = fu.class_tid(i)
+      cs = fu.class_cstart(i)
+      if fu.clause_node(cs) \== 'class' then iterate
+      s = fu.clause_start(cs)
+      e = fu.clause_end(cs) - 1
+      dname = fu.parse_dotted_name(s + 1, e, nt, tdot)
+      tok = nt
+      mode = 0
+      do while tok <= e
+        w = fu.tlow(tok)
+        if w == 'extends' then do; mode = 1; tok = tok + 1; iterate; end
+        if w == 'implements' then do; mode = 2; tok = tok + 1; iterate; end
+        if w == 'uses' then do; mode = 3; tok = tok + 1; iterate; end
+        if mode = 0 then do; tok = tok + 1; iterate; end
+        if fu.tkind(tok) = 11 then do; tok = tok + 1; iterate; end
+        ref_t = fu.resolve_type_tokens(_reg, tok, e, nt)
+        if ref_t = 0 then do
+          /* Attempt lazy sibling discovery in current package */
+          if fu.tkind(tok) = 1 then do
+            if fu.pkg() \== '' then ignored = try_discover_type(fu.pkg() || '.' || fu.traw(tok))
+            else ignored = try_discover_type(fu.traw(tok))
+            ref_t = fu.resolve_type_tokens(_reg, tok, e, nt)
+          end
+        end
+        if ref_t = 0 then do
+          call fu.fail_tok(tok, '#UNRESOLVED_TYPE', 'cannot resolve type ''' || fu.traw(tok) || '''')
+          _error = fu.error()
+          return
+        end
+        if mode = 1 then do
+          if _reg.is_interface(cls_t) then do
+            if \_reg.is_interface(ref_t) then do
+              call fu.fail_tok(tok, '#TYPE_MISMATCH', 'interface cannot extend non-interface ''' || _reg.qname(ref_t) || '''')
+              _error = fu.error(); return
+            end
+            call _reg.add_type_iface(cls_t, ref_t)
+          end
+          else do
+            if _reg.is_interface(ref_t) | _reg.is_final_type(ref_t) | ref_t = cls_t then do
+              call fu.fail_tok(tok, '#TYPE_MISMATCH', 'cannot extend final or interface type ''' || _reg.qname(ref_t) || '''')
+              _error = fu.error(); return
+            end
+            call _reg.set_super_tid(cls_t, ref_t)
+          end
+        end
+        else if mode = 2 then do
+          if \_reg.is_interface(ref_t) then do
+            call fu.fail_tok(tok, '#TYPE_MISMATCH', 'implements target ''' || _reg.qname(ref_t) || ''' is not an interface')
+            _error = fu.error(); return
+          end
+          call _reg.add_type_iface(cls_t, ref_t)
+        end
+        else if mode = 3 then do
+          call _reg.add_type_uses(cls_t, ref_t)
+        end
+        tok = nt
+      end
+    end
+    return
+
+  bind_file_members: method = .void
+    arg expose fu = .file_unit
+    i = .int
+    cls_t = .int
+    cs = .int
+    ce = .int
+    cls_bin = .int
+    c = .int
+    first_m_c = .int
+    has_script_stmts = .int
+    p_vis = .int
+    p_static = .int
+    p_const = .int
+    p_indirect = .int
+    in_props = .int
+    node = .string
+    pt = .int[]; pn = .string[]; po = .int[]; pdt = .int[]; pde = .int[]
+    main_mid = .int
+    next_m_c = .int
+    j = .int
+    ctor_m = .int
+    ignored = .int
+
+    do i = 1 to fu.class_count()
+      cls_t = fu.class_tid(i)
+      cs = fu.class_cstart(i)
+      ce = fu.class_cend(i)
+      cls_bin = fu.class_binary(i)
+
+      /* Handle implicit script class executable prologue statements before first method */
+      if fu.clause_node(cs) \== 'class' then do
+        first_m_c = ce + 1
+        has_script_stmts = 0
+        do c = cs to ce
+          node = fu.clause_node(c)
+          if node == 'method' | node == 'properties' then do
+            first_m_c = c
+            leave
+          end
+          if node == 'statement' then has_script_stmts = 1
+        end
+        if has_script_stmts then do
+          assembler setattrs pt, 0; assembler setattrs pn, 0; assembler setattrs po, 0; assembler setattrs pdt, 0; assembler setattrs pde, 0
+          pt[1] = _reg.array_type_of(12, 1)
+          pn[1] = '$cmdargs'
+          po[1] = 0
+          main_mid = _reg.add_method(cls_t, 'main', 1, 2, 1, 0, pt, pn, po, pdt, pde)
+          call fu.set_main_cls(cls_t)
+          ignored = fu.add_body(main_mid, cls_t, cs, first_m_c - 1, cls_bin, 1)
+        end
+        c = first_m_c
+      end
+      else c = cs + 1
+
+      in_props = 0
+      p_vis = 1
+      p_static = 0
+      p_const = 0
+      p_indirect = 0
+
+      do while c <= ce
+        node = fu.clause_node(c)
+        if node == 'properties' then do
+          in_props = 1
+          call parse_properties_mods(fu, c, p_vis, p_static, p_const, p_indirect)
+          if _error \== '' then return
+          c = c + 1
+        end
+        else if node == 'method' then do
+          in_props = 0
+          next_m_c = ce + 1
+          do j = c + 1 to ce
+            if fu.clause_node(j) == 'method' | fu.clause_node(j) == 'properties' then do
+              next_m_c = j
+              leave
+            end
+          end
+          call parse_method_decl(fu, cls_t, cls_bin, c, next_m_c - 1)
+          if _error \== '' then return
+          c = next_m_c
+        end
+        else if in_props & node == 'statement' then do
+          call parse_property_clause(fu, cls_t, cls_bin, c, p_vis, p_static, p_const, p_indirect)
+          if _error \== '' then return
+          c = c + 1
+        end
+        else do
+          call fu.fail_tok(fu.clause_start(c), '#SYNTAX_ERROR', 'unexpected statement outside method body')
+          _error = fu.error()
+          return
+        end
+      end
+
+      /* Synthesize JavaBeans getters/setters for properties indirect */
+      call synthesize_indirect_accessors(fu, cls_t, cls_bin)
+
+      /* Synthesize default 0-arg constructor if class has no constructors */
+      if \_reg.is_interface(cls_t) & _reg.ctor_head(cls_t) = 0 then do
+        assembler setattrs pt, 0; assembler setattrs pn, 0; assembler setattrs po, 0; assembler setattrs pdt, 0; assembler setattrs pde, 0
+        ctor_m = _reg.add_method(cls_t, _reg.sname(cls_t), cls_t, 3, 1, 0, pt, pn, po, pdt, pde)
+        ignored = fu.add_body(ctor_m, cls_t, 0, -1, cls_bin, 0, 1)
+      end
+    end
+    return
+
+  parse_properties_mods: method = .void
+    arg expose fu = .file_unit, c = .int, expose vis = .int, expose is_stat = .int, expose is_const = .int, expose is_ind = .int
+    s = .int; e = .int; t = .int; w = .string; explicit_vis = .int
+    s = fu.clause_start(c)
+    e = fu.clause_end(c) - 1
+    vis = 1
+    is_stat = 0
+    is_const = 0
+    is_ind = 0
+    explicit_vis = 0
+    do t = s + 1 to e
+      w = fu.tlow(t)
+      if w == 'public' then do; vis = 1; explicit_vis = 1; end
+      else if w == 'inheritable' then do; vis = 2; explicit_vis = 1; end
+      else if w == 'private' then do; vis = 3; explicit_vis = 1; end
+      else if w == 'shared' then do; vis = 4; explicit_vis = 1; end
+      else if w == 'static' then is_stat = 1
+      else if w == 'constant' then do; is_stat = 1; is_const = 1; end
+      else if w == 'indirect' then is_ind = 1
+      else if w == 'volatile' | w == 'transient' | w == 'unused' then nop
+      else do
+        call fu.fail_tok(t, '#SYNTAX_ERROR', 'unknown properties modifier ''' || fu.traw(t) || '''')
+        _error = fu.error()
+        return
+      end
+    end
+    if is_ind & \explicit_vis then vis = 3
+    return
+
+  infer_simple_expr_type: method = .int
+    arg expose fu = .file_unit, cls_bin = .int, s_tok = .int, e_tok = .int
+    nt = .int
+    rt = .int
+    k = .int
+    raw = .string
+    if s_tok > e_tok then do
+      if cls_bin then return 13
+      return 13
+    end
+    /* Prefix type or constructor or array allocation `Type...` */
+    rt = fu.resolve_type_tokens(_reg, s_tok, e_tok, nt)
+    if rt > 0 then do
+      /* Check `Type[expr]` or `Type[e1, e2]` or `Type[e1][e2]` array allocation */
+      if nt <= e_tok & fu.tkind(nt) = 8 then do
+        if fu.tpair(nt) < e_tok & fu.tkind(fu.tpair(nt) + 1) = 8 then return _reg.array_type_of(rt, 2)
+        if pos(',', slice_raw(fu, nt + 1, fu.tpair(nt) - 1)) > 0 then return _reg.array_type_of(rt, 2)
+        return _reg.array_type_of(rt, 1)
+      end
+      return rt
+    end
+    k = fu.tkind(s_tok)
+    raw = fu.traw(s_tok)
+    if k = 5 & (raw == '-' | raw == '+') & s_tok + 1 <= e_tok then do
+      k = fu.tkind(s_tok + 1)
+      raw = fu.traw(s_tok + 1)
+    end
+    if k = 2 then do
+      if \cls_bin then return 13
+      if pos('.', raw) > 0 | pos('e', lower(raw)) > 0 then return 10
+      return 7
+    end
+    if k = 3 then do
+      if cls_bin then return 12
+      return 13
+    end
+    if k = 1 & fu.tlow(s_tok) == 'null' then return 11
+    if cls_bin then return 7
+    return 13
+
+  slice_raw: method = .string
+    arg expose fu = .file_unit, s_tok = .int, e_tok = .int
+    i = .int; out = .string
+    out = ''
+    do i = s_tok to e_tok
+      out = out || fu.traw(i)
+    end
+    return out
+
+  parse_property_clause: method = .void
+    arg expose fu = .file_unit, cls_t = .int, cls_bin = .int, c = .int, vis = .int, is_stat = .int, is_const = .int, is_ind = .int
+    s = .int; e = .int; cur = .int; item_end = .int; depth = .int
+    pname = .string; ft = .int; nt = .int; itok = .int; iend = .int; fkind = .int
+    s = fu.clause_start(c)
+    e = fu.clause_end(c) - 1
+    if _reg.is_interface(cls_t) then do
+      is_stat = 1
+      is_const = 1
+      vis = 1
+    end
+    /* Properties clause can declare comma-separated items: `a = int 0, b = int 1` */
+    cur = s
+    do while cur <= e
+      depth = 0
+      item_end = cur
+      do while item_end <= e
+        if fu.tkind(item_end) = 6 | fu.tkind(item_end) = 8 then depth = depth + 1
+        else if fu.tkind(item_end) = 7 | fu.tkind(item_end) = 9 then depth = depth - 1
+        else if fu.tkind(item_end) = 11 & depth = 0 then leave
+        item_end = item_end + 1
+      end
+      item_end = item_end - 1
+      if fu.tkind(cur) <> 1 then do
+        call fu.fail_tok(cur, '#SYNTAX_ERROR', 'expected property identifier')
+        _error = fu.error(); return
+      end
+      pname = fu.traw(cur)
+      if _reg.field_head(cls_t, pname) > 0 then do
+        call fu.fail_tok(cur, '#DUPLICATE_DECLARATION', 'duplicate property ''' || pname || '''')
+        _error = fu.error(); return
+      end
+      ft = 13
+      itok = 0
+      iend = 0
+      if cur + 1 <= item_end then do
+        if fu.tkind(cur + 1) <> 10 then do
+          call fu.fail_tok(cur + 1, '#SYNTAX_ERROR', 'expected ''='' in property declaration')
+          _error = fu.error(); return
+        end
+        if cur + 2 > item_end then do
+          call fu.fail_tok(cur + 1, '#SYNTAX_ERROR', 'missing type or initializer after ''=''')
+          _error = fu.error(); return
+        end
+        /* Check if RHS is solely a Type name (e.g. `x = int` or `arr = String[]`) */
+        ft = fu.resolve_type_tokens(_reg, cur + 2, item_end, nt)
+        if ft > 0 & nt > item_end then do
+          itok = 0
+          iend = 0
+        end
+        else do
+          /* Check if RHS is `Type InitExpr` where `Type` is NOT followed by `.`, `(`, `[`! */
+          if ft > 0 & nt <= item_end & fu.tkind(nt) <> 13 & \(fu.tkind(nt) = 6 & fu.tabut(nt)) & \(fu.tkind(nt) = 8 & fu.tabut(nt)) & fu.tkind(nt) <> 5 then do
+            itok = cur + 2
+            iend = item_end
+          end
+          else do
+            ft = infer_simple_expr_type(fu, cls_bin, cur + 2, item_end)
+            itok = cur + 2
+            iend = item_end
+          end
+        end
+      end
+      if is_stat then fkind = 2
+      else fkind = 1
+      ignored = _reg.add_field(cls_t, pname, ft, fkind, 0, vis, is_const, is_ind, '', 0, 0.0, '', itok, iend)
+      cur = item_end + 2
+    end
+    return
+
+  parse_method_decl: method = .void
+    arg expose fu = .file_unit, cls_t = .int, cls_bin = .int, mc = .int, body_end_c = .int
+    s = .int; e = .int; mname = .string; tok = .int; pclose = .int
+    pt = .int[]; pn = .string[]; po = .int[]; pdt = .int[]; pde = .int[]
+    pcount = .int; cur = .int; item_end = .int; depth = .int
+    aname = .string; at = .int; nt = .int; is_opt = .int; dtok = .int; dend = .int
+    seen_opt = .int
+    vis = .int; is_stat = .int; is_fin = .int; is_abs = .int; is_bin = .int; is_prot = .int
+    ret_t = .int; has_ret = .int; sigs = .int[]; w = .string; st = .int
+    mkind = .int; mflags = .int; fwd_flags = .int; mid = .int; reqc = .int; k = .int; j = .int
+    sub_pt = .int[]; sub_pn = .string[]; sub_po = .int[]; sub_pdt = .int[]; sub_pde = .int[]
+    fwd_mid = .int; prev_mid = .int; ignored = .int
+
+    s = fu.clause_start(mc)
+    e = fu.clause_end(mc) - 1
+    if fu.tkind(s + 1) <> 1 then do
+      call fu.fail_tok(s + 1, '#SYNTAX_ERROR', 'expected method name')
+      _error = fu.error(); return
+    end
+    mname = fu.traw(s + 1)
+    tok = s + 2
+    pcount = 0
+    seen_opt = 0
+    if tok <= e & fu.tkind(tok) = 6 then do
+      pclose = fu.tpair(tok)
+      cur = tok + 1
+      do while cur < pclose
+        depth = 0
+        item_end = cur
+        do while item_end < pclose
+          if fu.tkind(item_end) = 6 | fu.tkind(item_end) = 8 then depth = depth + 1
+          else if fu.tkind(item_end) = 7 | fu.tkind(item_end) = 9 then depth = depth - 1
+          else if fu.tkind(item_end) = 11 & depth = 0 then leave
+          item_end = item_end + 1
+        end
+        item_end = item_end - 1
+        if fu.tkind(cur) <> 1 then do
+          call fu.fail_tok(cur, '#SYNTAX_ERROR', 'expected parameter name')
+          _error = fu.error(); return
+        end
+        aname = fu.traw(cur)
+        at = 13
+        is_opt = 0
+        dtok = 0
+        dend = 0
+        if cur + 1 <= item_end then do
+          if fu.tkind(cur + 1) <> 10 then do
+            call fu.fail_tok(cur + 1, '#SYNTAX_ERROR', 'expected ''='' after parameter name')
+            _error = fu.error(); return
+          end
+          at = fu.resolve_type_tokens(_reg, cur + 2, item_end, nt)
+          if at > 0 & nt > item_end then do
+            is_opt = 0
+          end
+          else if at > 0 & nt <= item_end & fu.tkind(nt) <> 13 & \(fu.tkind(nt) = 6 & fu.tabut(nt)) & \(fu.tkind(nt) = 8 & fu.tabut(nt)) & fu.tkind(nt) <> 5 then do
+            is_opt = 1
+            dtok = nt
+            dend = item_end
+          end
+          else do
+            at = infer_simple_expr_type(fu, cls_bin, cur + 2, item_end)
+            is_opt = 1
+            dtok = cur + 2
+            dend = item_end
+          end
+        end
+        if is_opt then seen_opt = 1
+        else if seen_opt then do
+          call fu.fail_tok(cur, '#SYNTAX_ERROR', 'required parameter cannot follow optional parameter')
+          _error = fu.error(); return
+        end
+        pcount = pcount + 1
+        pt[pcount] = at
+        pn[pcount] = aname
+        po[pcount] = is_opt
+        pdt[pcount] = dtok
+        pde[pcount] = dend
+        cur = item_end + 2
+      end
+      tok = pclose + 1
+    end
+    else do
+      if fu.opt_strictargs() then do
+        call fu.fail_tok(s + 1, '#STRICT_ARGS', 'options strictargs requires explicit ''()'' on method ''' || mname || '''')
+        _error = fu.error(); return
+      end
+    end
+
+    vis = 1
+    is_stat = 0
+    is_fin = 0
+    is_abs = _reg.is_interface(cls_t)
+    is_bin = cls_bin
+    is_prot = 0
+    ret_t = 1
+    has_ret = 0
+
+    do while tok <= e
+      w = fu.tlow(tok)
+      if w == 'public' then do; vis = 1; tok = tok + 1; end
+      else if w == 'inheritable' then do; vis = 2; tok = tok + 1; end
+      else if w == 'private' then do; vis = 3; tok = tok + 1; end
+      else if w == 'shared' then do; vis = 4; tok = tok + 1; end
+      else if w == 'static' then do; is_stat = 1; tok = tok + 1; end
+      else if w == 'final' | w == 'constant' then do; is_fin = 1; tok = tok + 1; end
+      else if w == 'abstract' then do; is_abs = 1; tok = tok + 1; end
+      else if w == 'binary' then do; is_bin = 1; tok = tok + 1; end
+      else if w == 'nobinary' then do; is_bin = 0; tok = tok + 1; end
+      else if w == 'protect' then do; is_prot = 1; tok = tok + 1; end
+      else if w == 'returns' then do
+        tok = tok + 1
+        ret_t = fu.resolve_type_tokens(_reg, tok, e, nt)
+        if ret_t = 0 then do
+          call fu.fail_tok(tok, '#UNRESOLVED_TYPE', 'cannot resolve return type ''' || fu.traw(tok) || '''')
+          _error = fu.error(); return
+        end
+        has_ret = 1
+        tok = nt
+      end
+      else if w == 'signals' then do
+        tok = tok + 1
+        do while tok <= e
+          if fu.tkind(tok) = 11 then do; tok = tok + 1; iterate; end
+          w = fu.tlow(tok)
+          if w == 'returns' | w == 'public' | w == 'private' | w == 'inheritable' | w == 'shared' | w == 'static' | w == 'final' | w == 'abstract' | w == 'protect' then leave
+          st = fu.resolve_type_tokens(_reg, tok, e, nt)
+          if st = 0 then do
+            call fu.fail_tok(tok, '#UNRESOLVED_TYPE', 'cannot resolve signalled exception ''' || fu.traw(tok) || '''')
+            _error = fu.error(); return
+          end
+          sigs[sigs[0] + 1] = st
+          tok = nt
+        end
+      end
+      else do
+        call fu.fail_tok(tok, '#SYNTAX_ERROR', 'unexpected token ''' || fu.traw(tok) || ''' in method header')
+        _error = fu.error(); return
+      end
+    end
+
+    /* Constructor vs Method classification */
+    if lower(mname) == lower(_reg.sname(cls_t)) then do
+      if fu.opt_strictcase() & (mname \== _reg.sname(cls_t)) then do
+        call fu.fail_tok(s + 1, '#STRICT_CASE', 'constructor name ''' || mname || ''' does not match class ''' || _reg.sname(cls_t) || ''' under strictcase')
+        _error = fu.error(); return
+      end
+      if has_ret | is_stat then do
+        call fu.fail_tok(s + 1, '#SYNTAX_ERROR', 'constructor ''' || mname || ''' cannot be static or specify returns')
+        _error = fu.error(); return
+      end
+      mkind = 3
+      ret_t = cls_t
+    end
+    else if is_stat then mkind = 2
+    else if is_abs then mkind = 4
+    else mkind = 1
+
+    if is_prot & is_abs then do
+      call fu.fail_tok(s + 1, '#SYNTAX_ERROR', 'abstract or interface method ''' || mname || ''' cannot be protect')
+      _error = fu.error(); return
+    end
+
+    mflags = 0
+    if is_fin | vis = 3 | is_stat then mflags = mflags <or> 4
+    if is_abs then mflags = mflags <or> 2
+    if is_prot then mflags = mflags <or> 256
+
+    /* Register full-arity method (all params marked required on the concrete target; optional overloads forward step-by-step!) */
+    assembler setattrs sub_po, 0
+    do j = 1 to pcount; sub_po[j] = 0; end
+    mid = _reg.add_method(cls_t, mname, ret_t, mkind, vis, mflags, pt, pn, sub_po, pdt, pde)
+    do j = 1 to sigs[0]
+      call _reg.add_method_sig(mid, sigs[j])
+    end
+
+    if lower(mname) == 'main' & is_stat & vis = 1 & pcount = 1 & pt[1] = _reg.array_type_of(12, 1) then do
+      call fu.set_main_cls(cls_t)
+    end
+
+    if \is_abs then do
+      ignored = fu.add_body(mid, cls_t, mc + 1, body_end_c, is_bin, 0)
+    end
+
+    /* Synthesize step-by-step forwarding overloads for optional trailing parameters! */
+    reqc = 0
+    do j = 1 to pcount
+      if po[j] = 0 then reqc = reqc + 1
+    end
+    if reqc < pcount & \is_abs then do
+      prev_mid = mid
+      do k = pcount - 1 to reqc by -1
+        assembler setattrs sub_pt, 0; assembler setattrs sub_pn, 0; assembler setattrs sub_po, 0; assembler setattrs sub_pdt, 0; assembler setattrs sub_pde, 0
+        do j = 1 to k
+          sub_pt[j] = pt[j]
+          sub_pn[j] = pn[j]
+          sub_po[j] = 0
+        end
+        fwd_flags = mflags <and> (511 - 256)
+        fwd_mid = _reg.add_method(cls_t, mname, ret_t, mkind, vis, fwd_flags, sub_pt, sub_pn, sub_po, sub_pdt, sub_pde)
+        do j = 1 to sigs[0]
+          call _reg.add_method_sig(fwd_mid, sigs[j])
+        end
+        /* Synth kind 4: forward k args + evaluate default expr of param (k+1) on prev_mid! */
+        ignored = fu.add_body(fwd_mid, cls_t, pdt[k + 1], pde[k + 1], is_bin, 0, 4, k + 1, prev_mid)
+        prev_mid = fwd_mid
+      end
+    end
+    return
+
+  has_exact_arity_method: method = .int
+    arg cls_t = .int, mname = .string, arity = .int
+    m = .int
+    m = _reg.method_head(cls_t, mname)
+    do while m > 0
+      if _reg.method_argc(m) = arity then return 1
+      m = _reg.method_next(m)
+    end
+    return 0
+
+  synthesize_indirect_accessors: method = .void
+    arg expose fu = .file_unit, cls_t = .int, cls_bin = .int
+    f = .int
+    fname = .string
+    cap = .string
+    ft = .int
+    is_stat = .int
+    mkind = .int
+    gname = .string
+    sname = .string
+    pt = .int[]; pn = .string[]; po = .int[]; pdt = .int[]; pde = .int[]
+    gm = .int; sm = .int; acc_vis = .int; ignored = .int
+
+    do f = 1 to _reg.field_count()
+      if _reg.field_owner(f) <> cls_t then iterate
+      if \_reg.field_is_indirect(f) then iterate
+      fname = _reg.field_name(f)
+      cap = upper(left(fname, 1)) || substr(fname, 2)
+      ft = _reg.field_tid(f)
+      is_stat = (_reg.field_kind(f) = 2)
+      if is_stat then mkind = 2
+      else mkind = 1
+      acc_vis = 1
+      if _reg.field_vis(f) = 2 then acc_vis = 2
+
+      if ft = 3 then gname = 'is' || cap
+      else gname = 'get' || cap
+      if \has_exact_arity_method(cls_t, gname, 0) then do
+        assembler setattrs pt, 0; assembler setattrs pn, 0; assembler setattrs po, 0; assembler setattrs pdt, 0; assembler setattrs pde, 0
+        gm = _reg.add_method(cls_t, gname, ft, mkind, acc_vis, 0, pt, pn, po, pdt, pde)
+        /* Synth kind 2: property getter for field f */
+        ignored = fu.add_body(gm, cls_t, 0, -1, cls_bin, 0, 2, f, 0)
+      end
+
+      if \_reg.field_is_const(f) then do
+        sname = 'set' || cap
+        if \has_exact_arity_method(cls_t, sname, 1) then do
+          assembler setattrs pt, 0; assembler setattrs pn, 0; assembler setattrs po, 0; assembler setattrs pdt, 0; assembler setattrs pde, 0
+          pt[1] = ft; pn[1] = 'v'; po[1] = 0
+          sm = _reg.add_method(cls_t, sname, 1, mkind, acc_vis, 0, pt, pn, po, pdt, pde)
+          /* Synth kind 3: property setter for field f */
+          ignored = fu.add_body(sm, cls_t, 0, -1, cls_bin, 0, 3, f, 0)
+        end
+      end
+    end
+    return
+
+  compute_class_slots: method = .int
+    arg cls_t = .int, expose state = .int[]
+    sup = .int
+    base = .int
+    f = .int
+    if cls_t <= 0 | _reg.is_primitive(cls_t) | _reg.is_stdlib(cls_t) then return _reg.state_slots(cls_t)
+    if state[cls_t] = 2 then return _reg.state_slots(cls_t)
+    if state[cls_t] = 1 then do
+      _error = '#TYPE_MISMATCH: cyclic class inheritance involving ''' || _reg.qname(cls_t) || ''''
+      return 0
+    end
+    state[cls_t] = 1
+    sup = _reg.super_tid(cls_t)
+    base = 0
+    if sup > 0 then base = compute_class_slots(sup, state)
+    do f = 1 to _reg.field_count()
+      if _reg.field_owner(f) = cls_t & _reg.field_kind(f) = 1 then do
+        base = base + 1
+        call _reg.set_field_slot(f, base)
+      end
+    end
+    call _reg.set_state_slots(cls_t, base)
+    state[cls_t] = 2
+    return base
+
+  assign_all_state_slots: method = .void
+    state = .int[]
+    t = .int
+    do t = 1 to _reg.type_count()
+      state[t] = 0
+    end
+    do t = 18 to _reg.type_count()
+      if \_reg.is_stdlib(t) & \_reg.is_external(t) & \_reg.is_interface(t) & _reg.array_rank(t) = 0 then do
+        ignored = compute_class_slots(t, state)
+        if _error \== '' then return
+      end
+    end
+    return

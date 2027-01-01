@@ -1,0 +1,4 @@
+normal=A|F|Z
+caught=B|C:bad|F|Z
+retVal=77 retLog=R1|RF
+leaveLog=L1|F1|L2|F2|DONE

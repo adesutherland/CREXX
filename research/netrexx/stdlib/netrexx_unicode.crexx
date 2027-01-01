@@ -1,0 +1,586 @@
+/* cREXX License (MIT).
+ * Clean-room pure-Rexx implementation of netrexx.unicode.* over rxunicode-core.rxbin
+ * (Unicode 17.0.0) & _rxunicode grapheme boundary snapshots:
+ * - Unicode (NFC/NFD/NFKC/NFKD, full upper/lower casing, 4 casefold modes, streaming graphemes)
+ * - Graphemes & GraphemeIterator (immutable UAX #29 boundary index, Iterable / Iterator)
+ * - Bytes & CodingPolicy (11 strict & replacement codecs over byte[] / .binary)
+ */
+options levelb
+namespace netrexx_unicode expose ,
+  t_Graphemes t_GraphemeIterator t_CodingPolicy t_Bytes ,
+  c_Graphemes c_GraphemeIterator c_CodingPolicy c_Bytes ,
+  Unicode__version__V ,
+  Unicode__toNFC__T Unicode__toNFD__T Unicode__toNFKC__T Unicode__toNFKD__T ,
+  Unicode__isNFC__T Unicode__isNFD__T Unicode__isNFKC__T Unicode__isNFKD__T ,
+  Unicode__toUppercase__T Unicode__toLowercase__T ,
+  Unicode__toCasefold__T Unicode__toSimpleCasefold__T ,
+  Unicode__toTurkicCasefold__T Unicode__toTurkicSimpleCasefold__T ,
+  Unicode__graphemeCount__T Unicode__graphemeSubstr__TI Unicode__graphemeSubstr__TII Unicode__graphemeSubstr__TIIT ,
+  Unicode__graphemePos__TT Unicode__graphemePos__TTI Unicode__graphemeReverse__T ,
+  Graphemes__new__T ,
+  CodingPolicy__get_STRICT CodingPolicy__get_REPLACE ,
+  Bytes__isEncodingSupported__T Bytes__isDecodable__A1_B Bytes__isDecodable__A1_BT ,
+  Bytes__encode__T Bytes__encode__TT Bytes__encodeReplacing__TTA1_B ,
+  Bytes__decode__A1_B Bytes__decode__A1_BT Bytes__decodeReplacing__A1_BT Bytes__decodeReplacing__A1_BTT
+import rxfnsb
+import rxunicode
+import _rxunicode
+import nrxrt
+import java_lang
+import java_util
+
+t_Graphemes: interface
+  text__v: method = .object
+  count__v: method = .int
+  version__v: method = .object
+  profile__v: method = .object
+  at__i: method = .object
+    arg p1 = .int
+  substr__i: method = .object
+    arg p1 = .int
+  substr__ii: method = .object
+    arg p1 = .int, p2 = .int
+  substr__iit: method = .object
+    arg p1 = .int, p2 = .int, p3 = .object
+  pos__t: method = .int
+    arg p1 = .object
+  pos__ti: method = .int
+    arg p1 = .object, p2 = .int
+  reverse__v: method = .object
+  codepointstart__i: method = .int
+    arg p1 = .int
+  codepointlength__i: method = .int
+    arg p1 = .int
+  iterator__v: method = .object
+
+t_GraphemeIterator: interface
+  hasnext__v: method = .int
+  next__v: method = .object
+  index__v: method = .int
+  reset__v: method = .void
+
+t_CodingPolicy: interface
+  name__v: method = .object
+
+t_Bytes: interface
+  length__v: method = .int
+
+GraphemesState: class
+  _text = .string
+  _offsets = .binary
+  _count = .int
+  *: factory
+    arg text = .string
+    _text = text
+    _offsets = _rxunicode..grapheme_boundaries(text)
+    _count = _rxunicode..grapheme_boundary_count(_offsets)
+    return
+  text: method = .string
+    return _text
+  offsets: method = .binary
+    return _offsets
+  count: method = .int
+    return _count
+
+IterState: class
+  _text = .string
+  _offsets = .binary
+  _count = .int
+  _idx = .int
+  *: factory
+    arg text = .string, offsets = .binary, count = .int
+    _text = text
+    _offsets = offsets
+    _count = count
+    _idx = 0
+    return
+  has_next: method = .int
+    return _idx < _count
+  step_next: method = .string
+    _idx = _idx + 1
+    return _rxunicode..grapheme_at(_text, _offsets, _idx)
+  idx: method = .int
+    return _idx
+  reset: method = .void
+    _idx = 0
+    return
+
+boot: initialiser expose _pol_strict _pol_replace _pol_ready
+  t = .int
+  _pol_strict = .object
+  _pol_replace = .object
+  _pol_ready = 0
+  t = nrxrt..register_type('netrexx.unicode.Unicode', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('netrexx.unicode.Graphemes', 'java.lang.Object', 'java.lang.Iterable', 0, 0)
+  t = nrxrt..register_type('netrexx.unicode.GraphemeIterator', 'java.lang.Object', 'java.util.Iterator', 0, 0)
+  t = nrxrt..register_type('netrexx.unicode.Bytes', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('netrexx.unicode.CodingPolicy', 'java.lang.Object', '', 0, 0)
+  return
+
+/* =========================================================================
+ * Unicode static methods
+ * ========================================================================= */
+
+Unicode__version__V: procedure = .object
+  return java_lang..str_of(rxunicode..version())
+
+Unicode__toNFC__T: procedure = .object
+  arg s = .object
+  txt = .string
+  txt = java_lang..str_val(s)
+  return java_lang..str_of(rxunicode..toNFC(txt))
+
+Unicode__toNFD__T: procedure = .object
+  arg s = .object
+  txt = .string
+  txt = java_lang..str_val(s)
+  return java_lang..str_of(rxunicode..toNFD(txt))
+
+Unicode__toNFKC__T: procedure = .object
+  arg s = .object
+  txt = .string
+  txt = java_lang..str_val(s)
+  return java_lang..str_of(rxunicode..toNFKC(txt))
+
+Unicode__toNFKD__T: procedure = .object
+  arg s = .object
+  txt = .string
+  txt = java_lang..str_val(s)
+  return java_lang..str_of(rxunicode..toNFKD(txt))
+
+Unicode__isNFC__T: procedure = .int
+  arg s = .object
+  txt = .string
+  txt = java_lang..str_val(s)
+  return rxunicode..isNFC(txt)
+
+Unicode__isNFD__T: procedure = .int
+  arg s = .object
+  txt = .string
+  txt = java_lang..str_val(s)
+  return rxunicode..isNFD(txt)
+
+Unicode__isNFKC__T: procedure = .int
+  arg s = .object
+  txt = .string
+  txt = java_lang..str_val(s)
+  return rxunicode..isNFKC(txt)
+
+Unicode__isNFKD__T: procedure = .int
+  arg s = .object
+  txt = .string
+  txt = java_lang..str_val(s)
+  return rxunicode..isNFKD(txt)
+
+Unicode__toUppercase__T: procedure = .object
+  arg s = .object
+  return java_lang..str_of(rxunicode..toUppercase(java_lang..str_val(s)))
+
+Unicode__toLowercase__T: procedure = .object
+  arg s = .object
+  return java_lang..str_of(rxunicode..toLowercase(java_lang..str_val(s)))
+
+Unicode__toCasefold__T: procedure = .object
+  arg s = .object
+  return java_lang..str_of(rxunicode..toCasefold(java_lang..str_val(s)))
+
+Unicode__toSimpleCasefold__T: procedure = .object
+  arg s = .object
+  return java_lang..str_of(rxunicode..toSimpleCasefold(java_lang..str_val(s)))
+
+Unicode__toTurkicCasefold__T: procedure = .object
+  arg s = .object
+  return java_lang..str_of(rxunicode..toTurkicCasefold(java_lang..str_val(s)))
+
+Unicode__toTurkicSimpleCasefold__T: procedure = .object
+  arg s = .object
+  return java_lang..str_of(rxunicode..toTurkicSimpleCasefold(java_lang..str_val(s)))
+
+Unicode__graphemeCount__T: procedure = .int
+  arg s = .object
+  return rxunicode..graphemeCount(java_lang..str_val(s))
+
+Unicode__graphemeSubstr__TI: procedure = .object
+  arg s = .object, start1 = .int
+  do
+    return java_lang..str_of(rxunicode..graphemeSubstr(java_lang..str_val(s), start1))
+  on signal invalid_arguments
+    call nrxrt..throw_iae('Invalid graphemeSubstr arguments')
+    return java_lang..str_of('')
+  end
+  return java_lang..str_of('')
+
+Unicode__graphemeSubstr__TII: procedure = .object
+  arg s = .object, start1 = .int, len = .int
+  return Unicode__graphemeSubstr__TIIT(s, start1, len, java_lang..str_of(' '))
+
+Unicode__graphemeSubstr__TIIT: procedure = .object
+  arg s = .object, start1 = .int, len = .int, pad = .object
+  do
+    return java_lang..str_of(rxunicode..graphemeSubstr(java_lang..str_val(s), start1, len, java_lang..str_val(pad)))
+  on signal invalid_arguments
+    call nrxrt..throw_iae('Invalid graphemeSubstr arguments')
+    return java_lang..str_of('')
+  end
+  return java_lang..str_of('')
+
+Unicode__graphemePos__TT: procedure = .int
+  arg needle = .object, hay = .object
+  return Unicode__graphemePos__TTI(needle, hay, 1)
+
+Unicode__graphemePos__TTI: procedure = .int
+  arg needle = .object, hay = .object, start1 = .int
+  do
+    return rxunicode..graphemePos(java_lang..str_val(needle), java_lang..str_val(hay), start1)
+  on signal invalid_arguments
+    call nrxrt..throw_iae('Invalid graphemePos start: ' || start1)
+    return 0
+  end
+  return 0
+
+Unicode__graphemeReverse__T: procedure = .object
+  arg s = .object
+  return java_lang..str_of(rxunicode..graphemeReverse(java_lang..str_val(s)))
+
+/* =========================================================================
+ * Graphemes & GraphemeIterator
+ * ========================================================================= */
+
+c_GraphemeIterator: class implements .java_lang..t_Object .java_util..t_Iterator .t_GraphemeIterator
+  _id = .int
+  _type = .int
+  *: factory
+    arg text = .string, offsets = .binary, count = .int
+    st = .IterState
+    st = .IterState(text, offsets, count)
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('netrexx.unicode.GraphemeIterator')
+    return
+  hasnext__v: method = .int
+    st = .IterState
+    st = nrxrt..heap_get_payload(_id) as .IterState
+    return st.has_next()
+  next__v: method = .object
+    st = .IterState
+    res = .string
+    st = nrxrt..heap_get_payload(_id) as .IterState
+    if \st.has_next() then do
+      call nrxrt..throw_nsee('GraphemeIterator exhausted')
+      return nrxrt..null_ref()
+    end
+    res = st.step_next()
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return java_lang..str_of(res)
+  remove__v: method = .void
+    call nrxrt..throw_uoe('GraphemeIterator.remove unsupported')
+    return
+  index__v: method = .int
+    st = .IterState
+    st = nrxrt..heap_get_payload(_id) as .IterState
+    return st.idx()
+  reset__v: method = .void
+    st = .IterState
+    st = nrxrt..heap_get_payload(_id) as .IterState
+    call st.reset()
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return
+  tostring__v: method = .object
+    return java_lang..str_of('GraphemeIterator@' || _id)
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+c_Graphemes: class implements .java_lang..t_Object .java_lang..t_Iterable .t_Graphemes
+  _id = .int
+  _type = .int
+  *: factory
+    arg text = .string
+    st = .GraphemesState
+    st = .GraphemesState(text)
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('netrexx.unicode.Graphemes')
+    return
+  text__v: method = .object
+    st = .GraphemesState
+    st = nrxrt..heap_get_payload(_id) as .GraphemesState
+    return java_lang..str_of(st.text())
+  count__v: method = .int
+    st = .GraphemesState
+    st = nrxrt..heap_get_payload(_id) as .GraphemesState
+    return st.count()
+  version__v: method = .object
+    return java_lang..str_of('17.0.0')
+  profile__v: method = .object
+    return java_lang..str_of('UAX29-C1-1')
+  at__i: method = .object
+    arg pos1 = .int
+    st = .GraphemesState
+    st = nrxrt..heap_get_payload(_id) as .GraphemesState
+    if pos1 < 1 | pos1 > st.count() then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'Grapheme index ' || pos1 || ' out of range 1..' || st.count())
+      return java_lang..str_of('')
+    end
+    return java_lang..str_of(_rxunicode..grapheme_at(st.text(), st.offsets(), pos1))
+  substr__i: method = .object
+    arg start1 = .int
+    st = .GraphemesState
+    st = nrxrt..heap_get_payload(_id) as .GraphemesState
+    do
+      return java_lang..str_of(_rxunicode..grapheme_substr_indexed(st.text(), st.offsets(), start1, 0, ' ', 0))
+    on signal invalid_arguments
+      call nrxrt..throw_iae('Invalid Graphemes.substr start: ' || start1)
+      return java_lang..str_of('')
+    end
+    return java_lang..str_of('')
+  substr__ii: method = .object
+    arg start1 = .int, len = .int
+    return substr__iit(start1, len, java_lang..str_of(' '))
+  substr__iit: method = .object
+    arg start1 = .int, len = .int, pad = .object
+    st = .GraphemesState
+    st = nrxrt..heap_get_payload(_id) as .GraphemesState
+    do
+      return java_lang..str_of(_rxunicode..grapheme_substr_indexed(st.text(), st.offsets(), start1, len, java_lang..str_val(pad), 1))
+    on signal invalid_arguments
+      call nrxrt..throw_iae('Invalid Graphemes.substr arguments')
+      return java_lang..str_of('')
+    end
+    return java_lang..str_of('')
+  pos__t: method = .int
+    arg needle = .object
+    return pos__ti(needle, 1)
+  pos__ti: method = .int
+    arg needle = .object, start1 = .int
+    st = .GraphemesState
+    st = nrxrt..heap_get_payload(_id) as .GraphemesState
+    do
+      return _rxunicode..grapheme_pos_indexed(java_lang..str_val(needle), st.text(), st.offsets(), start1)
+    on signal invalid_arguments
+      call nrxrt..throw_iae('Invalid Graphemes.pos start: ' || start1)
+      return 0
+    end
+    return 0
+  reverse__v: method = .object
+    st = .GraphemesState
+    st = nrxrt..heap_get_payload(_id) as .GraphemesState
+    return java_lang..str_of(_rxunicode..grapheme_reverse_indexed(st.text(), st.offsets()))
+  codepointstart__i: method = .int
+    arg pos1 = .int
+    st = .GraphemesState
+    st = nrxrt..heap_get_payload(_id) as .GraphemesState
+    if pos1 < 1 | pos1 > st.count() then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'Grapheme index out of range: ' || pos1)
+      return 0
+    end
+    return _rxunicode..grapheme_codepoint_start(st.offsets(), pos1) - 1
+  codepointlength__i: method = .int
+    arg pos1 = .int
+    st = .GraphemesState
+    st = nrxrt..heap_get_payload(_id) as .GraphemesState
+    if pos1 < 1 | pos1 > st.count() then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'Grapheme index out of range: ' || pos1)
+      return 0
+    end
+    return _rxunicode..grapheme_codepoint_length(st.offsets(), pos1)
+  iterator__v: method = .object
+    st = .GraphemesState
+    st = nrxrt..heap_get_payload(_id) as .GraphemesState
+    return nrxrt..tag_heap_ref(.c_GraphemeIterator(st.text(), st.offsets(), st.count()) as .object)
+  tostring__v: method = .object
+    return text__v()
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+Graphemes__new__T: procedure = .object
+  arg s = .object
+  return nrxrt..tag_heap_ref(.c_Graphemes(java_lang..str_val(s)) as .object)
+
+/* =========================================================================
+ * CodingPolicy & Bytes
+ * ========================================================================= */
+
+c_CodingPolicy: class implements .java_lang..t_Object .t_CodingPolicy
+  _id = .int
+  _type = .int
+  _label = .string
+  *: factory
+    arg label = .string
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('netrexx.unicode.CodingPolicy')
+    _label = label
+    return
+  name__v: method = .object
+    return java_lang..str_of(_label)
+  tostring__v: method = .object
+    return java_lang..str_of(_label)
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+ensure_policies: procedure = .void expose _pol_strict _pol_replace _pol_ready
+  if _pol_ready then return
+  _pol_strict = .c_CodingPolicy('STRICT') as .object
+  _pol_replace = .c_CodingPolicy('REPLACE') as .object
+  _pol_ready = 1
+  return
+
+CodingPolicy__get_STRICT: procedure = .object expose _pol_strict _pol_replace _pol_ready
+  call ensure_policies()
+  return _pol_strict
+
+CodingPolicy__get_REPLACE: procedure = .object expose _pol_strict _pol_replace _pol_ready
+  call ensure_policies()
+  return _pol_replace
+
+c_Bytes: class implements .java_lang..t_Object .t_Bytes
+  _id = .int
+  _type = .int
+  *: factory
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('netrexx.unicode.Bytes')
+    return
+  length__v: method = .int
+    return 0
+  tostring__v: method = .object
+    return java_lang..str_of('Bytes')
+  equals__o: method = .int
+    arg o = .object
+    return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+Bytes__isEncodingSupported__T: procedure = .int
+  arg enc_obj = .object
+  if nrxrt..is_null(enc_obj) then return 0
+  return rxunicode..isEncodingSupported(java_lang..str_val(enc_obj))
+
+Bytes__isDecodable__A1_B: procedure = .int
+  arg data = .object
+  return Bytes__isDecodable__A1_BT(data, java_lang..str_of('UTF-8'))
+
+Bytes__isDecodable__A1_BT: procedure = .int
+  arg data = .object, enc_obj = .object
+  raw = .binary
+  enc = .string
+  raw = nrxrt..arr_to_bytes(data)
+  enc = java_lang..str_val(enc_obj)
+  do
+    return rxunicode..isDecodable(raw, enc)
+  on signal invalid_arguments
+    call nrxrt..throw_iae('Unsupported encoding: ' || enc)
+    return 0
+  end
+  return 0
+
+Bytes__encode__T: procedure = .object
+  arg text_obj = .object
+  return Bytes__encode__TT(text_obj, java_lang..str_of('UTF-8'))
+
+Bytes__encode__TT: procedure = .object
+  arg text_obj = .object, enc_obj = .object
+  txt = .string
+  enc = .string
+  raw = .binary
+  txt = java_lang..str_val(text_obj)
+  enc = java_lang..str_val(enc_obj)
+  do
+    raw = rxunicode..encode(txt, enc)
+    return nrxrt..arr_from_bytes(raw)
+  on signal invalid_arguments
+    call nrxrt..throw_iae('Unsupported encoding: ' || enc)
+    return nrxrt..null_ref()
+  on signal unicode_error
+    call nrxrt..throw_cce_coding('Unmappable text for encoding ' || enc)
+    return nrxrt..null_ref()
+  end
+  return nrxrt..null_ref()
+
+Bytes__encodeReplacing__TTA1_B: procedure = .object
+  arg text_obj = .object, enc_obj = .object, rep_arr = .object
+  txt = .string
+  enc = .string
+  rep = .binary
+  raw = .binary
+  txt = java_lang..str_val(text_obj)
+  enc = java_lang..str_val(enc_obj)
+  rep = nrxrt..arr_to_bytes(rep_arr)
+  do
+    raw = rxunicode..encode(txt, enc, rep)
+    return nrxrt..arr_from_bytes(raw)
+  on signal invalid_arguments
+    call nrxrt..throw_iae('Invalid encoding or replacement bytes for ' || enc)
+    return nrxrt..null_ref()
+  on signal unicode_error
+    call nrxrt..throw_cce_coding('Encoding replacement failed for ' || enc)
+    return nrxrt..null_ref()
+  end
+  return nrxrt..null_ref()
+
+Bytes__decode__A1_B: procedure = .object
+  arg data = .object
+  return Bytes__decode__A1_BT(data, java_lang..str_of('UTF-8'))
+
+Bytes__decode__A1_BT: procedure = .object
+  arg data = .object, enc_obj = .object
+  raw = .binary
+  enc = .string
+  txt = .string
+  raw = nrxrt..arr_to_bytes(data)
+  enc = java_lang..str_val(enc_obj)
+  do
+    txt = rxunicode..decode(raw, enc)
+    return java_lang..str_of(txt)
+  on signal invalid_arguments
+    call nrxrt..throw_iae('Unsupported encoding: ' || enc)
+    return java_lang..str_of('')
+  on signal unicode_error
+    call nrxrt..throw_cce_coding('Malformed input bytes for encoding ' || enc)
+    return java_lang..str_of('')
+  end
+  return java_lang..str_of('')
+
+Bytes__decodeReplacing__A1_BT: procedure = .object
+  arg data = .object, enc_obj = .object
+  rep = ''
+  rep_cp = .int
+  rep_cp = 65533
+  assembler appendchar rep, rep_cp
+  return Bytes__decodeReplacing__A1_BTT(data, enc_obj, java_lang..str_of(rep))
+
+Bytes__decodeReplacing__A1_BTT: procedure = .object
+  arg data = .object, enc_obj = .object, rep_obj = .object
+  raw = .binary
+  enc = .string
+  rep = .string
+  txt = .string
+  raw = nrxrt..arr_to_bytes(data)
+  enc = java_lang..str_val(enc_obj)
+  rep = java_lang..str_val(rep_obj)
+  do
+    txt = rxunicode..decode(raw, enc, rep)
+    return java_lang..str_of(txt)
+  on signal invalid_arguments
+    call nrxrt..throw_iae('Invalid encoding or empty replacement for ' || enc)
+    return java_lang..str_of('')
+  on signal unicode_error
+    call nrxrt..throw_cce_coding('Decoding failed for ' || enc)
+    return java_lang..str_of('')
+  end
+  return java_lang..str_of('')

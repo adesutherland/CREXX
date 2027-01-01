@@ -1,0 +1,6 @@
+exactInt=int:7
+widenByte=int:3
+exactLong=long:9
+exactBoxed=Integer:11
+subToSuper=Animal
+strToObj=Object

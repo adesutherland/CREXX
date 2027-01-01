@@ -1,0 +1,391 @@
+/* cREXX License (MIT).
+ * Clean-room pure-Rexx implementation of java.nio.file.* for Level N:
+ * - InvalidPathException, OpenOption, StandardOpenOption
+ * - Path, Paths, Files
+ */
+options levelb
+namespace java_nio_file expose ,
+  t_InvalidPathException t_OpenOption t_StandardOpenOption t_Path ,
+  c_InvalidPathException c_StandardOpenOption c_Path ,
+  InvalidPathException__new__TT InvalidPathException__init__TT ,
+  InvalidPathException__new__T InvalidPathException__init__T ,
+  StandardOpenOption__get_READ StandardOpenOption__get_WRITE StandardOpenOption__get_APPEND ,
+  StandardOpenOption__get_CREATE StandardOpenOption__get_TRUNCATE_EXISTING ,
+  Path__of__T Path__of__TA1_T Paths__get__T Paths__get__TA1_T ,
+  Files__size__Ljava_nio_file__Path__ Files__exists__Ljava_nio_file__Path__ ,
+  Files__isRegularFile__Ljava_nio_file__Path__ Files__isDirectory__Ljava_nio_file__Path__ ,
+  Files__readAllBytes__Ljava_nio_file__Path__ ,
+  Files__write__Ljava_nio_file__Path__A1_B ,
+  Files__write__Ljava_nio_file__Path__A1_BA1_Ljava_nio_file__OpenOption__ ,
+  Files__readString__Ljava_nio_file__Path__ ,
+  Files__readString__Ljava_nio_file__Path__Ljava_nio_charset__Charset__ ,
+  Files__writeString__Ljava_nio_file__Path__Ljava_lang__CharSequence__ ,
+  Files__writeString__Ljava_nio_file__Path__Ljava_lang__CharSequence__Ljava_nio_charset__Charset__ ,
+  Files__writeString__Ljava_nio_file__Path__Ljava_lang__CharSequence__A1_Ljava_nio_file__OpenOption__ ,
+  Files__delete__Ljava_nio_file__Path__ Files__deleteIfExists__Ljava_nio_file__Path__
+import rxfnsb
+import rxunicode
+import nrxrt
+import java_lang
+import java_io
+import java_nio_charset
+
+t_InvalidPathException: interface
+  getinput__v: method = .object
+  getreason__v: method = .object
+
+t_OpenOption: interface
+  tostring__v: method = .object
+
+t_StandardOpenOption: interface
+  name__v: method = .object
+
+t_Path: interface
+  getfilename__v: method = .object
+  getparent__v: method = .object
+  resolve__t: method = .object
+    arg p1 = .object
+  resolve__ljava_nio_file__path__: method = .object
+    arg p1 = .object
+  tofile__v: method = .object
+  tostring__v: method = .object
+
+boot: initialiser expose _opt_read _opt_write _opt_append _opt_create _opt_trunc _ready
+  t = .int
+  _opt_read = .object
+  _opt_write = .object
+  _opt_append = .object
+  _opt_create = .object
+  _opt_trunc = .object
+  _ready = 0
+  t = nrxrt..register_type('java.nio.file.OpenOption', '', '', 1, 0)
+  t = nrxrt..register_type('java.nio.file.StandardOpenOption', 'java.lang.Object', 'java.nio.file.OpenOption', 0, 0)
+  t = nrxrt..register_type('java.nio.file.Path', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.nio.file.Paths', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.nio.file.Files', 'java.lang.Object', '', 0, 0)
+  return
+
+/* =========================================================================
+ * InvalidPathException
+ * ========================================================================= */
+
+c_InvalidPathException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_lang..t_RuntimeException .java_lang..t_IllegalArgumentException .t_InvalidPathException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 30; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(4); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  getinput__v: method = .object; return nrxrt..field_get_obj(self as .object, 3)
+  getreason__v: method = .object; return nrxrt..field_get_obj(self as .object, 4)
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+InvalidPathException__init__TT: procedure = .void
+  arg s = .object, inp = .object, rsn = .object
+  msg = .string
+  msg = java_lang..str_val(rsn) || ': ' || java_lang..str_val(inp)
+  call java_lang..IllegalArgumentException__init__T(s, java_lang..str_of(msg))
+  call nrxrt..field_set_obj(s, 3, inp)
+  call nrxrt..field_set_obj(s, 4, rsn)
+  return
+
+InvalidPathException__new__TT: procedure = .object
+  arg inp = .object, rsn = .object
+  h = .object
+  h = nrxrt..tag_heap_ref(.c_InvalidPathException() as .object)
+  call InvalidPathException__init__TT(h, inp, rsn)
+  return h
+
+InvalidPathException__init__T: procedure = .void
+  arg s = .object, msg = .object
+  call java_lang..IllegalArgumentException__init__T(s, msg)
+  return
+
+InvalidPathException__new__T: procedure = .object
+  arg msg = .object
+  h = .object
+  h = nrxrt..tag_heap_ref(.c_InvalidPathException() as .object)
+  call InvalidPathException__init__T(h, msg)
+  return h
+
+/* =========================================================================
+ * StandardOpenOption
+ * ========================================================================= */
+
+c_StandardOpenOption: class implements .java_lang..t_Object .t_OpenOption .t_StandardOpenOption
+  _id = .int
+  _type = .int
+  _mode = .int
+  _label = .string
+  *: factory
+    arg mode = .int, label = .string
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.nio.file.StandardOpenOption')
+    _mode = mode
+    _label = label
+    return
+  mode: method = .int
+    return _mode
+  name__v: method = .object
+    return java_lang..str_of(_label)
+  tostring__v: method = .object
+    return java_lang..str_of(_label)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _mode
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+ensure_open_opts: procedure = .void expose _opt_read _opt_write _opt_append _opt_create _opt_trunc _ready
+  if _ready then return
+  _opt_read = .c_StandardOpenOption(1, 'READ') as .object
+  _opt_write = .c_StandardOpenOption(2, 'WRITE') as .object
+  _opt_append = .c_StandardOpenOption(3, 'APPEND') as .object
+  _opt_create = .c_StandardOpenOption(4, 'CREATE') as .object
+  _opt_trunc = .c_StandardOpenOption(5, 'TRUNCATE_EXISTING') as .object
+  _ready = 1
+  return
+
+StandardOpenOption__get_READ: procedure = .object expose _opt_read _opt_write _opt_append _opt_create _opt_trunc _ready
+  call ensure_open_opts(); return _opt_read
+StandardOpenOption__get_WRITE: procedure = .object expose _opt_read _opt_write _opt_append _opt_create _opt_trunc _ready
+  call ensure_open_opts(); return _opt_write
+StandardOpenOption__get_APPEND: procedure = .object expose _opt_read _opt_write _opt_append _opt_create _opt_trunc _ready
+  call ensure_open_opts(); return _opt_append
+StandardOpenOption__get_CREATE: procedure = .object expose _opt_read _opt_write _opt_append _opt_create _opt_trunc _ready
+  call ensure_open_opts(); return _opt_create
+StandardOpenOption__get_TRUNCATE_EXISTING: procedure = .object expose _opt_read _opt_write _opt_append _opt_create _opt_trunc _ready
+  call ensure_open_opts(); return _opt_trunc
+
+/* =========================================================================
+ * Path & Paths
+ * ========================================================================= */
+
+check_path_valid: procedure = .void
+  arg p = .string
+  n = .int
+  i = .int
+  cp = .int
+  n = 0
+  assembler strlen n, p
+  if n = 0 then do
+    call nrxrt..throw_ipe('Empty path is not valid')
+    return
+  end
+  do i = 0 to n - 1
+    assembler strchar cp, p, i
+    if cp = 0 then do
+      call nrxrt..throw_ipe('NUL character not permitted in Path')
+      return
+    end
+  end
+  return
+
+path_text_of: procedure = .string
+  arg p_obj = .object
+  ignored = nrxrt..check_non_null(p_obj, 'Null Path')
+  return nrxrt..field_get_str(p_obj, 1)
+
+c_Path: class implements .java_lang..t_Object .t_Path
+  _id = .int
+  _type = .int
+  *: factory
+    arg p = .string
+    call check_path_valid(p)
+    _id = nrxrt..heap_alloc(1)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.nio.file.Path')
+    call nrxrt..field_set_str(self as .object, 1, p)
+    return
+  raw_path: method = .string
+    return nrxrt..field_get_str(self as .object, 1)
+  getfilename__v: method = .object
+    p = .string
+    sl = .int
+    p = raw_path()
+    sl = max(lastpos('/', p), lastpos('\', p))
+    if sl > 0 then return nrxrt..tag_heap_ref(.c_Path(substr(p, sl + 1)) as .object)
+    return nrxrt..tag_heap_ref(self as .object)
+  getparent__v: method = .object
+    p = .string
+    sl = .int
+    p = raw_path()
+    sl = max(lastpos('/', p), lastpos('\', p))
+    if sl <= 1 then return nrxrt..null_ref()
+    return nrxrt..tag_heap_ref(.c_Path(left(p, sl - 1)) as .object)
+  resolve__t: method = .object
+    arg child_obj = .object
+    cs = .string
+    p = .string
+    cs = java_lang..str_val(child_obj)
+    call check_path_valid(cs)
+    if left(cs, 1) == '/' then return nrxrt..tag_heap_ref(.c_Path(cs) as .object)
+    p = raw_path()
+    if right(p, 1) == '/' then return nrxrt..tag_heap_ref(.c_Path(p || cs) as .object)
+    return nrxrt..tag_heap_ref(.c_Path(p || '/' || cs) as .object)
+  resolve__ljava_nio_file__path__: method = .object
+    arg other = .object
+    return resolve__t(java_lang..str_of(path_text_of(other)))
+  tofile__v: method = .object
+    return java_io..File__new__T(java_lang..str_of(raw_path()))
+  tostring__v: method = .object
+    return java_lang..str_of(raw_path())
+  equals__o: method = .int
+    arg o = .object
+    if nrxrt..is_null(o) then return 0
+    if nrxrt..ref_type(o) = _type then return raw_path() == path_text_of(o)
+    return 0
+  hashcode__v: method = .int
+    return (tostring__v() as .java_lang..c_String).hashcode__v()
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+Path__of__T: procedure = .object
+  arg first = .object
+  s = .string
+  s = java_lang..str_val(first)
+  return nrxrt..tag_heap_ref(.c_Path(s) as .object)
+
+Path__of__TA1_T: procedure = .object
+  arg first = .object, more = .object
+  cur = .object
+  n = .int
+  i = .int
+  part = .string
+  cur = Path__of__T(first)
+  n = nrxrt..arr_len(more)
+  do i = 0 to n - 1
+    part = java_lang..str_val(nrxrt..arr_get_o(more, i))
+    if part \== '' then cur = (cur as .c_Path).resolve__t(java_lang..str_of(part))
+  end
+  return cur
+
+Paths__get__T: procedure = .object
+  arg first = .object
+  return Path__of__T(first)
+
+Paths__get__TA1_T: procedure = .object
+  arg first = .object, more = .object
+  return Path__of__TA1_T(first, more)
+
+/* =========================================================================
+ * Files
+ * ========================================================================= */
+
+Files__exists__Ljava_nio_file__Path__: procedure = .int
+  arg p = .object
+  return java_io..fs_path_exists(path_text_of(p))
+
+Files__isRegularFile__Ljava_nio_file__Path__: procedure = .int
+  arg p = .object
+  return java_io..fs_is_file(path_text_of(p))
+
+Files__isDirectory__Ljava_nio_file__Path__: procedure = .int
+  arg p = .object
+  return java_io..fs_is_dir(path_text_of(p))
+
+Files__size__Ljava_nio_file__Path__: procedure = .int
+  arg p = .object
+  return java_io..fs_file_size(path_text_of(p))
+
+Files__readAllBytes__Ljava_nio_file__Path__: procedure = .object
+  arg p = .object
+  raw = .binary
+  raw = java_io..fs_read_bytes(path_text_of(p))
+  return nrxrt..arr_from_bytes(raw)
+
+Files__write__Ljava_nio_file__Path__A1_B: procedure = .object
+  arg p = .object, barr = .object
+  empty_opts = .object
+  empty_opts = nrxrt..arr_new1(9, 0, 'java.nio.file.OpenOption')
+  return Files__write__Ljava_nio_file__Path__A1_BA1_Ljava_nio_file__OpenOption__(p, barr, empty_opts)
+
+Files__write__Ljava_nio_file__Path__A1_BA1_Ljava_nio_file__OpenOption__: procedure = .object
+  arg p = .object, barr = .object, opts = .object
+  pt = .string
+  raw = .binary
+  n = .int
+  i = .int
+  opt = .object
+  do_append = .int
+  prev = .binary
+  pt = path_text_of(p)
+  raw = nrxrt..arr_to_bytes(barr)
+  do_append = 0
+  if \nrxrt..is_null(opts) then do
+    n = nrxrt..arr_len(opts)
+    do i = 0 to n - 1
+      opt = nrxrt..arr_get_o(opts, i)
+      if \nrxrt..is_null(opt) then do
+        if java_lang..obj_to_str(opt) == 'APPEND' then do_append = 1
+      end
+    end
+  end
+  if do_append & java_io..fs_is_file(pt) then do
+    prev = java_io..fs_read_bytes(pt)
+    assembler bappend prev, raw
+    raw = prev
+  end
+  call java_io..fs_write_bytes(pt, raw)
+  return p
+
+Files__readString__Ljava_nio_file__Path__: procedure = .object
+  arg p = .object
+  return Files__readString__Ljava_nio_file__Path__Ljava_nio_charset__Charset__(p, java_nio_charset..StandardCharsets__get_UTF_8())
+
+Files__readString__Ljava_nio_file__Path__Ljava_nio_charset__Charset__: procedure = .object
+  arg p = .object, cs = .object
+  raw = .binary
+  cname = .string
+  txt = .string
+  raw = java_io..fs_read_bytes(path_text_of(p))
+  cname = java_lang..str_val((cs as .java_nio_charset..c_Charset).name__v())
+  do
+    txt = rxunicode..decode(raw, cname)
+    return java_lang..str_of(txt)
+  on signal unicode_error
+    call nrxrt..throw_cce_coding('Malformed input reading ' || path_text_of(p) || ' as ' || cname)
+    return java_lang..str_of('')
+  end
+  return java_lang..str_of('')
+
+Files__writeString__Ljava_nio_file__Path__Ljava_lang__CharSequence__: procedure = .object
+  arg p = .object, csq = .object
+  return Files__writeString__Ljava_nio_file__Path__Ljava_lang__CharSequence__Ljava_nio_charset__Charset__(p, csq, java_nio_charset..StandardCharsets__get_UTF_8())
+
+Files__writeString__Ljava_nio_file__Path__Ljava_lang__CharSequence__Ljava_nio_charset__Charset__: procedure = .object
+  arg p = .object, csq = .object, cs = .object
+  txt = .string
+  cname = .string
+  raw = .binary
+  ignored = nrxrt..check_non_null(csq, 'Files.writeString null CharSequence')
+  txt = java_lang..obj_to_str(csq)
+  cname = java_lang..str_val((cs as .java_nio_charset..c_Charset).name__v())
+  do
+    raw = rxunicode..encode(txt, cname)
+  on signal unicode_error
+    call nrxrt..throw_cce_coding('Unmappable text writing ' || path_text_of(p) || ' as ' || cname)
+    return p
+  end
+  call java_io..fs_write_bytes(path_text_of(p), raw)
+  return p
+
+Files__writeString__Ljava_nio_file__Path__Ljava_lang__CharSequence__A1_Ljava_nio_file__OpenOption__: procedure = .object
+  arg p = .object, csq = .object, opts = .object
+  txt = .string
+  ignored = nrxrt..check_non_null(csq, 'Files.writeString null CharSequence')
+  txt = java_lang..obj_to_str(csq)
+  return Files__write__Ljava_nio_file__Path__A1_BA1_Ljava_nio_file__OpenOption__(p, nrxrt..arr_from_bytes(txt as .binary), opts)
+
+Files__delete__Ljava_nio_file__Path__: procedure = .void
+  arg p = .object
+  pt = .string
+  pt = path_text_of(p)
+  if \java_io..fs_delete(pt) then call nrxrt..throw_ioe('Cannot delete file: ' || pt)
+  return
+
+Files__deleteIfExists__Ljava_nio_file__Path__: procedure = .int
+  arg p = .object
+  return java_io..fs_delete(path_text_of(p))

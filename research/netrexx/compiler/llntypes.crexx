@@ -1,0 +1,407 @@
+/* cREXX License (MIT).
+ * Level N (NetRexx) subtype checker, RxConverter conversion cost matrix,
+ * overload solver, binary numeric promotion, and conversion-kind encoder.
+ * Imports zero rxfnsl-rxas modules.
+ */
+options levelb
+namespace llntypes expose ,
+  COST_IMPOSSIBLE CONV_NONE CONV_WIDEN_INT CONV_INT_TO_FLT CONV_NARROW_BYTE ,
+  CONV_NARROW_SHORT CONV_NARROW_CHAR CONV_NARROW_INT CONV_FLT_TO_BYTE ,
+  CONV_FLT_TO_SHORT CONV_FLT_TO_CHAR CONV_FLT_TO_INT CONV_FLT_TO_LONG ,
+  CONV_STR_TO_REXX CONV_REXX_TO_STR CONV_CHAR_TO_STR CONV_CARR_TO_STR ,
+  CONV_STR_TO_CARR CONV_PRIM_TO_STR CONV_PRIM_TO_REXX CONV_REXX_TO_BOOL ,
+  CONV_REXX_TO_BYTE CONV_REXX_TO_SHORT CONV_REXX_TO_CHAR CONV_REXX_TO_INT ,
+  CONV_REXX_TO_LONG CONV_REXX_TO_FLOAT CONV_REXX_TO_DOUBLE CONV_STR_TO_BOOL ,
+  CONV_STR_TO_BYTE CONV_STR_TO_SHORT CONV_STR_TO_CHAR CONV_STR_TO_INT ,
+  CONV_STR_TO_LONG CONV_STR_TO_FLOAT CONV_STR_TO_DOUBLE CONV_BOX ,
+  CONV_UNBOX CONV_UPCAST CONV_DOWNCAST CONV_OBJ_TO_STR CONV_OBJ_TO_REXX ,
+  CONV_BOOL_TO_INT CONV_INT_TO_BOOL ,
+  is_subtype is_unchecked_exception assign_cost convert_kind ,
+  prim_wrapper_of wrapper_prim_of binary_arith_type resolve_overload can_cast
+import rxfnsb
+import llnsymbols
+
+COST_IMPOSSIBLE: procedure = .int; return 999999
+CONV_NONE: procedure = .int; return 0
+CONV_WIDEN_INT: procedure = .int; return 1
+CONV_INT_TO_FLT: procedure = .int; return 2
+CONV_NARROW_BYTE: procedure = .int; return 3
+CONV_NARROW_SHORT: procedure = .int; return 4
+CONV_NARROW_CHAR: procedure = .int; return 5
+CONV_NARROW_INT: procedure = .int; return 6
+CONV_FLT_TO_BYTE: procedure = .int; return 7
+CONV_FLT_TO_SHORT: procedure = .int; return 8
+CONV_FLT_TO_CHAR: procedure = .int; return 9
+CONV_FLT_TO_INT: procedure = .int; return 10
+CONV_FLT_TO_LONG: procedure = .int; return 11
+CONV_STR_TO_REXX: procedure = .int; return 12
+CONV_REXX_TO_STR: procedure = .int; return 13
+CONV_CHAR_TO_STR: procedure = .int; return 14
+CONV_CARR_TO_STR: procedure = .int; return 15
+CONV_STR_TO_CARR: procedure = .int; return 16
+CONV_PRIM_TO_STR: procedure = .int; return 17
+CONV_PRIM_TO_REXX: procedure = .int; return 18
+CONV_REXX_TO_BOOL: procedure = .int; return 19
+CONV_REXX_TO_BYTE: procedure = .int; return 20
+CONV_REXX_TO_SHORT: procedure = .int; return 21
+CONV_REXX_TO_CHAR: procedure = .int; return 22
+CONV_REXX_TO_INT: procedure = .int; return 23
+CONV_REXX_TO_LONG: procedure = .int; return 24
+CONV_REXX_TO_FLOAT: procedure = .int; return 25
+CONV_REXX_TO_DOUBLE: procedure = .int; return 26
+CONV_STR_TO_BOOL: procedure = .int; return 27
+CONV_STR_TO_BYTE: procedure = .int; return 28
+CONV_STR_TO_SHORT: procedure = .int; return 29
+CONV_STR_TO_CHAR: procedure = .int; return 30
+CONV_STR_TO_INT: procedure = .int; return 31
+CONV_STR_TO_LONG: procedure = .int; return 32
+CONV_STR_TO_FLOAT: procedure = .int; return 33
+CONV_STR_TO_DOUBLE: procedure = .int; return 34
+CONV_BOX: procedure = .int; return 35
+CONV_UNBOX: procedure = .int; return 36
+CONV_UPCAST: procedure = .int; return 37
+CONV_DOWNCAST: procedure = .int; return 38
+CONV_OBJ_TO_STR: procedure = .int; return 39
+CONV_OBJ_TO_REXX: procedure = .int; return 40
+CONV_BOOL_TO_INT: procedure = .int; return 41
+CONV_INT_TO_BOOL: procedure = .int; return 42
+
+wrapper_prim_of: procedure = .int
+  arg expose reg = .llnsymbols..registry, t = .int
+  qn = .string
+  if t < 11 then return 0
+  qn = lower(reg.qname(t))
+  if qn == 'java.lang.boolean' then return 3
+  if qn == 'java.lang.byte' then return 4
+  if qn == 'java.lang.short' then return 5
+  if qn == 'java.lang.character' then return 6
+  if qn == 'java.lang.integer' then return 7
+  if qn == 'java.lang.long' then return 8
+  if qn == 'java.lang.float' then return 9
+  if qn == 'java.lang.double' then return 10
+  return 0
+
+prim_wrapper_of: procedure = .int
+  arg expose reg = .llnsymbols..registry, p = .int
+  if p = 3 then return reg.find_type('java.lang.Boolean')
+  if p = 4 then return reg.find_type('java.lang.Byte')
+  if p = 5 then return reg.find_type('java.lang.Short')
+  if p = 6 then return reg.find_type('java.lang.Character')
+  if p = 7 then return reg.find_type('java.lang.Integer')
+  if p = 8 then return reg.find_type('java.lang.Long')
+  if p = 9 then return reg.find_type('java.lang.Float')
+  if p = 10 then return reg.find_type('java.lang.Double')
+  return 0
+
+iface_implements: procedure = .int
+  arg expose reg = .llnsymbols..registry, sub_if = .int, target_if = .int
+  node = .int
+  it = .int
+  if sub_if = target_if then return 1
+  node = reg.iface_head(sub_if)
+  do while node > 0
+    it = reg.list_val(node)
+    if it = target_if then return 1
+    if iface_implements(reg, it, target_if) then return 1
+    node = reg.list_next(node)
+  end
+  return 0
+
+/* Subtype relation S <: T with superclass distance out_dist */
+subtype_distance: procedure = .int
+  arg expose reg = .llnsymbols..registry, src = .int, dst = .int
+  cur = .int
+  dist = .int
+  node = .int
+  it = .int
+  er_s = .int
+  er_d = .int
+  if src = dst then return 0
+  if dst = 1 | src = 1 then return -1
+  if src = 2 then do
+    if reg.is_reference(dst) then return 1
+    return -1
+  end
+  if reg.is_primitive(src) | reg.is_primitive(dst) then return -1
+  if dst = 11 then return 2
+  /* Covariant reference array subtyping: S[] <: T[] if S <: T */
+  er_s = reg.array_rank(src)
+  er_d = reg.array_rank(dst)
+  if er_s > 0 | er_d > 0 then do
+    if er_s = er_d then do
+      if reg.is_reference(reg.array_elem(src)) & reg.is_reference(reg.array_elem(dst)) then do
+        dist = subtype_distance(reg, reg.array_elem(src), reg.array_elem(dst))
+        if dist >= 0 then return dist + 1
+      end
+    end
+    return -1
+  end
+  cur = src
+  dist = 0
+  do while cur > 0
+    if cur = dst then return dist
+    node = reg.iface_head(cur)
+    do while node > 0
+      it = reg.list_val(node)
+      if iface_implements(reg, it, dst) then return dist + 1
+      node = reg.list_next(node)
+    end
+    cur = reg.super_tid(cur)
+    dist = dist + 1
+    if dist > 64 then leave
+  end
+  return -1
+
+is_subtype: procedure = .int
+  arg expose reg = .llnsymbols..registry, src = .int, dst = .int
+  return subtype_distance(reg, src, dst) >= 0
+
+is_unchecked_exception: procedure = .int
+  arg expose reg = .llnsymbols..registry, exc_t = .int
+  if is_subtype(reg, exc_t, 16) then return 1
+  if is_subtype(reg, exc_t, 17) then return 1
+  return 0
+
+/* RxConverter Conversion Cost Matrix (doc/netrexx-syntax.md section 6)
+ * Also outputs out_conv (CONV_* constant) so lowering emits exact conversion.
+ */
+assign_cost: procedure = .int
+  arg expose reg = .llnsymbols..registry, src = .int, dst = .int, strict_assign = .int, expose out_conv = .int
+  dist = .int
+  cseq_t = .int
+  carr_t = .int
+  w_t = .int
+  unbox_p = .int
+  sub_c = .int
+  out_conv = 0
+  if src = 0 | dst = 0 | src = 1 | dst = 1 then return 999999
+
+  /* Tier 0: Exact type match (cost 0) */
+  if src = dst then do
+    out_conv = 0
+    return 0
+  end
+
+  /* Null literal -> any reference type */
+  if src = 2 then do
+    if reg.is_reference(dst) then do
+      out_conv = 0
+      return 5
+    end
+    return 999999
+  end
+
+  /* Reference subtype widening: S <: T (cost 6..10) */
+  if reg.is_reference(src) & reg.is_reference(dst) then do
+    dist = subtype_distance(reg, src, dst)
+    if dist >= 0 then do
+      out_conv = 37
+      if 5 + dist < 10 then return 5 + dist
+      return 10
+    end
+  end
+
+  /* Tier 1: Lossless primitive widening (cost 11..15) */
+  if src = 4 & (dst = 5 | dst = 7 | dst = 8 | dst = 9 | dst = 10) then do
+    if dst <= 8 then do; out_conv = 1; return 10 + (dst - 4); end
+    out_conv = 2; return 14
+  end
+  if src = 5 & (dst = 7 | dst = 8 | dst = 9 | dst = 10) then do
+    if dst <= 8 then do; out_conv = 1; return 10 + (dst - 5); end
+    out_conv = 2; return 14
+  end
+  if src = 6 & (dst = 7 | dst = 8 | dst = 9 | dst = 10) then do
+    if dst <= 8 then do; out_conv = 1; return 11 + (dst - 6); end
+    out_conv = 2; return 15
+  end
+  if src = 7 & dst = 8 then do; out_conv = 1; return 11; end
+  if src = 7 & (dst = 9 | dst = 10) then do; out_conv = 2; return 13 + (10 - dst); end
+  if src = 8 & (dst = 9 | dst = 10) then do; out_conv = 2; return 14 + (10 - dst); end
+  if src = 9 & dst = 10 then do; out_conv = 0; return 11; end
+
+  /* NetRexx boolean <-> numeric (0/1) when not strictassign */
+  if \strict_assign then do
+    if src = 3 & reg.is_integral(dst) then do; out_conv = 41; return 15; end
+    if reg.is_integral(src) & dst = 3 then do; out_conv = 42; return 38; end
+  end
+
+  /* Tier 2: Boxing / Unboxing (cost 18..20) */
+  if reg.is_primitive(src) & reg.is_reference(dst) then do
+    w_t = prim_wrapper_of(reg, src)
+    if w_t > 0 then do
+      if dst = w_t then do; out_conv = 35; return 18; end
+      if is_subtype(reg, w_t, dst) & dst \= 12 & dst \= 13 then do; out_conv = 35; return 20; end
+    end
+  end
+  unbox_p = wrapper_prim_of(reg, src)
+  if unbox_p > 0 & reg.is_primitive(dst) then do
+    if unbox_p = dst then do; out_conv = 36; return 18; end
+    if \strict_assign then do
+      sub_c = assign_cost(reg, unbox_p, dst, 1, out_conv)
+      if sub_c < 20 then do; out_conv = 36; return 19; end
+    end
+  end
+
+  /* Tier 3: NetRexx String <-> Rexx <-> char <-> char[] <-> CharSequence (cost 20..25) */
+  cseq_t = reg.find_type('java.lang.CharSequence')
+  carr_t = reg.array_type_of(6, 1)
+  if src = 12 & dst = 13 then do; out_conv = 12; return 20; end
+  if src = 13 & dst = 12 then do; out_conv = 13; return 20; end
+  if src = 13 & dst = cseq_t then do; out_conv = 13; return 21; end
+  if \strict_assign then do
+    if src = 6 & dst = 12 then do; out_conv = 14; return 22; end
+    if src = 6 & dst = 13 then do; out_conv = 18; return 22; end
+    if src = carr_t & dst = 12 then do; out_conv = 15; return 23; end
+    if src = carr_t & dst = 13 then do; out_conv = 15; return 24; end
+    if src = 12 & dst = carr_t then do; out_conv = 16; return 25; end
+    if src = 13 & dst = carr_t then do; out_conv = 16; return 25; end
+  end
+
+  if strict_assign then return 999999
+
+  /* Tier 4: Primitive -> Rexx / String formatting (cost 28..32) */
+  if reg.is_primitive(src) & dst = 13 then do; out_conv = 18; return 28; end
+  if reg.is_primitive(src) & dst = 12 then do; out_conv = 17; return 30; end
+  if reg.is_primitive(src) & dst = cseq_t then do; out_conv = 17; return 31; end
+
+  /* Tier 5: Rexx / String -> Primitive parsing (cost 34..38) */
+  if src = 13 & reg.is_primitive(dst) then do
+    out_conv = 19 + (dst - 3)
+    return 34
+  end
+  if src = 12 & reg.is_primitive(dst) then do
+    out_conv = 27 + (dst - 3)
+    return 36
+  end
+
+  /* Tier 6: Primitive narrowing (cost 40..45, non-strictassign only) */
+  if reg.is_integral(src) & reg.is_integral(dst) then do
+    if dst = 4 then do; out_conv = 3; return 42; end
+    if dst = 5 then do; out_conv = 4; return 41; end
+    if dst = 6 then do; out_conv = 5; return 42; end
+    if dst = 7 then do; out_conv = 6; return 40; end
+  end
+  if reg.is_float_type(src) & reg.is_integral(dst) then do
+    out_conv = 7 + (dst - 4)
+    return 44
+  end
+  if src = 10 & dst = 9 then do; out_conv = 0; return 40; end
+
+  return 999999
+
+convert_kind: procedure = .int
+  arg expose reg = .llnsymbols..registry, src = .int, dst = .int, strict_assign = .int
+  ck = .int
+  c = .int
+  ck = 0
+  c = assign_cost(reg, src, dst, strict_assign, ck)
+  if c >= 999999 then return -1
+  return ck
+
+/* Explicit cast legality & conversion kind (`Type expr` or `Type(expr)`) */
+can_cast: procedure = .int
+  arg expose reg = .llnsymbols..registry, src = .int, dst = .int, expose out_conv = .int
+  c = .int
+  out_conv = 0
+  if src = dst then return 1
+  /* Any non-strict implicit conversion is also valid as an explicit cast */
+  c = assign_cost(reg, src, dst, 0, out_conv)
+  if c < 999999 then return 1
+  /* Reference downcast / interface cast: checked at runtime */
+  if reg.is_reference(src) & reg.is_reference(dst) then do
+    if dst = 12 & src = 11 then do; out_conv = 38; return 1; end
+    if is_subtype(reg, dst, src) | reg.is_interface(src) | reg.is_interface(dst) then do
+      out_conv = 38
+      return 1
+    end
+  end
+  /* Object -> String / Rexx explicit conversion when not covered by downcast */
+  return 0
+
+/* Binary numeric promotion in `options binary` */
+binary_arith_type: procedure = .int
+  arg lhs = .int, rhs = .int
+  if lhs = 10 | rhs = 10 then return 10
+  if lhs = 9 | rhs = 9 then return 9
+  if lhs = 8 | rhs = 8 then return 8
+  return 7
+
+/* Overload Resolution Solver across candidate method IDs.
+ * Returns winning mid (> 0), 0 if none applicable, or -1 if ambiguous tie!
+ */
+resolve_overload: procedure = .int
+  arg expose reg = .llnsymbols..registry, cands = .int[], arg_tids = .int[], strict_assign = .int, strict_case = .int, call_name = .string, is_ctor = .int
+  nargs = .int
+  best_m = .int
+  best_cost = .int
+  tied = .int
+  i = .int
+  m = .int
+  margc = .int
+  mreqc = .int
+  total = .int
+  j = .int
+  pt = .int
+  ck = .int
+  c = .int
+  ok = .int
+  prev_owner = .int
+  cur_owner = .int
+  same_sig = .int
+  k = .int
+
+  nargs = arg_tids[0]
+  best_m = 0
+  best_cost = 999999
+  tied = 0
+  do i = 1 to cands[0]
+    m = cands[i]
+    if \is_ctor & strict_case then do
+      if reg.method_name(m) \== call_name then iterate
+    end
+    margc = reg.method_argc(m)
+    mreqc = reg.method_reqc(m)
+    if nargs < mreqc | nargs > margc then iterate
+    total = 0
+    ok = 1
+    do j = 1 to nargs
+      pt = reg.method_param_tid(m, j)
+      c = assign_cost(reg, arg_tids[j], pt, strict_assign, ck)
+      if c >= 999999 then do; ok = 0; leave; end
+      total = total + c
+    end
+    if \ok then iterate
+    /* Small penalty for omitted optional default args so exact-arity wins */
+    total = total + (margc - nargs)
+    if total < best_cost then do
+      best_cost = total
+      best_m = m
+      tied = 0
+    end
+    else if total = best_cost & best_m > 0 & best_m \= m then do
+      /* Check if one overrides the other (subclass method beats superclass method with identical param types!) */
+      same_sig = (reg.method_argc(best_m) = margc)
+      if same_sig then do
+        do k = 1 to margc
+          if reg.method_param_tid(best_m, k) <> reg.method_param_tid(m, k) then same_sig = 0
+        end
+      end
+      if same_sig then do
+        prev_owner = reg.method_owner(best_m)
+        cur_owner = reg.method_owner(m)
+        if is_subtype(reg, cur_owner, prev_owner) & cur_owner \= prev_owner then do
+          best_m = m
+          tied = 0
+        end
+        else if is_subtype(reg, prev_owner, cur_owner) then nop
+        else tied = 1
+      end
+      else do
+        /* Check Java/NetRexx specificity rule: if every param of m converts to param of best_m without reverse */
+        tied = 1
+      end
+    end
+  end
+  if best_m = 0 then return 0
+  if tied then return -1
+  return best_m

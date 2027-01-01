@@ -1,0 +1,34 @@
+; Handwritten Independent Target Witness for poly_interface_dispatch.nrx
+; Contract: PolyCheck.evalMetric(Metric) cannot devirtualize m.score() because
+; Metric is an open public interface (causal blocker: arbitrary external classes
+; may implement Metric). It must check non-null, checktype against
+; "nrx_default.t_metric", resolvemethod "rxsig1|score__v|.int|", and dcall.
+; FastMetric extends java_lang.c_object and directly implements nrx_default.t_metric
+; with ZERO synthetic t_fastmetric mirror interface.
+;
+; Required Metadata:
+; .meta "nrx_default.t_metric"="b" ".unknown" .interface
+; .meta "nrx_default.t_metric"="method" "score__v" ".int" "" .member
+; .meta "nrx_default.c_fastmetric"="java_lang.c_object" .extends
+; .meta "nrx_default.c_fastmetric"="nrx_default.t_metric" .implements
+;
+; Handwritten Target Shape for polycheck__evalmetric__lm...:
+polycheck__evalmetric__lnrx_default__metric__() .locals=10 .expose=nrx_default.polycheck__evalmetric__lnrx_default__metric__
+  copy r1,a1
+  call1 r0,§nrxrt.check_non_null(),r1
+  copy r2,r1
+  checktype r2,"nrx_default.t_metric"
+  resolvemethod r3,r2,"rxsig1|score__v|.int|"
+  load r6,1
+  link r7,r2
+  setflags r7,256
+  dcall r4,r3,r6
+  unlink r7
+  ret r4
+; MUST_CONTAIN: .meta "nrx_default.t_metric"="b" ".unknown" .interface
+; MUST_CONTAIN: .meta "nrx_default.c_fastmetric"="java_lang.c_object" .extends
+; MUST_CONTAIN: .meta "nrx_default.c_fastmetric"="nrx_default.t_metric" .implements
+; MUST_CONTAIN: checktype r1,"nrx_default.t_metric"
+; MUST_CONTAIN: resolvemethod r2,r1,"rxsig1|score__v|.int|"
+; MUST_CONTAIN: dcall
+; MUST_NOT_CONTAIN: nrx_default.t_fastmetric

@@ -1,0 +1,3575 @@
+/* cREXX License (MIT).
+ * Clean-room pure-Rexx implementation of Tier 1 java.lang.* for Level N:
+ * - Object, Class, CharSequence, Comparable, Iterable, Appendable, Runnable
+ * - UTF-32 Unicode scalar String, StringBuilder, StringBuffer, Character
+ * - Number, Boolean, Byte, Short, Integer, Long, Float, Double
+ * - Math, System, and Throwable / Exception / RuntimeException / Error hierarchy
+ */
+options levelb
+namespace java_lang expose ,
+  t_Object t_CharSequence t_Comparable t_Iterable t_Appendable t_Runnable t_Thread ,
+  t_Class t_String t_StringBuilder t_StringBuffer t_Number ,
+  t_Boolean t_Byte t_Short t_Character t_Integer t_Long t_Float t_Double ,
+  t_Throwable t_Error t_AssertionError t_OutOfMemoryError t_StackOverflowError ,
+  t_Exception t_RuntimeException t_NullPointerException t_IllegalArgumentException ,
+  t_NumberFormatException t_IllegalStateException t_IndexOutOfBoundsException ,
+  t_ArrayIndexOutOfBoundsException t_StringIndexOutOfBoundsException t_ArithmeticException ,
+  t_ClassCastException t_NegativeArraySizeException t_ArrayStoreException ,
+  t_UnsupportedOperationException t_ReflectiveOperationException ,
+  c_Object c_Class c_String c_StringBuilder c_StringBuffer c_Thread ,
+  c_Boolean c_Byte c_Short c_Character c_Integer c_Long c_Float c_Double ,
+  c_Throwable c_Error c_AssertionError c_OutOfMemoryError c_StackOverflowError ,
+  c_Exception c_RuntimeException c_NullPointerException c_IllegalArgumentException ,
+  c_NumberFormatException c_IllegalStateException c_IndexOutOfBoundsException ,
+  c_ArrayIndexOutOfBoundsException c_StringIndexOutOfBoundsException c_ArithmeticException ,
+  c_ClassCastException c_NegativeArraySizeException c_ArrayStoreException ,
+  c_UnsupportedOperationException c_ReflectiveOperationException ,
+  str_of str_new str_val obj_to_str obj_equals obj_hash ,
+  Object__new__V Object__init__V ,
+  Class__forTypeId Class__forQName ,
+  String__new__V String__new__T String__new__A1_C String__new__A1_CII String__new__A1_III ,
+  String__new__A1_B String__new__A1_BT String__new__A1_BLjava_nio_charset__Charset__ ,
+  String__new__A1_BIILjava_nio_charset__Charset__ String__new__Ljava_lang__StringBuilder__ ,
+  String__valueOf__O String__valueOf__Z String__valueOf__C String__valueOf__A1_C ,
+  String__valueOf__I String__valueOf__J String__valueOf__F String__valueOf__D ,
+  StringBuilder__new__V StringBuilder__new__I StringBuilder__new__T StringBuilder__new__Ljava_lang__CharSequence__ ,
+  StringBuffer__new__V StringBuffer__new__I StringBuffer__new__T ,
+  Character__new__C Character__valueOf__C Character__charCount__I Character__toChars__I Character__toChars__IA1_CI ,
+  Character__isValidCodePoint__I Character__isBmpCodePoint__I Character__isSupplementaryCodePoint__I ,
+  Character__isSurrogate__I Character__isHighSurrogate__I Character__isLowSurrogate__I ,
+  Character__isSurrogatePair__II Character__toCodePoint__II ,
+  Character__isDigit__I Character__isLetter__I Character__isLetterOrDigit__I ,
+  Character__isWhitespace__I Character__isSpaceChar__I Character__isUpperCase__I Character__isLowerCase__I ,
+  Character__isAlphabetic__I Character__isISOControl__I ,
+  Character__toUpperCase__I Character__toLowerCase__I Character__digit__II Character__toString__C Character__toString__I ,
+  Boolean__get_TRUE Boolean__get_FALSE Boolean__new__Z Boolean__new__T Boolean__valueOf__Z Boolean__valueOf__T ,
+  Boolean__parseBoolean__T Boolean__toString__Z ,
+  Byte__new__B Byte__valueOf__B Byte__parseByte__T Byte__parseByte__TI Byte__toUnsignedInt__B Byte__toUnsignedLong__B Byte__toString__B ,
+  Short__new__S Short__valueOf__S Short__parseShort__T Short__toUnsignedInt__S Short__toString__S ,
+  Integer__new__I Integer__valueOf__I Integer__valueOf__T Integer__parseInt__T Integer__parseInt__TI ,
+  Integer__toHexString__I Integer__toBinaryString__I Integer__toOctalString__I Integer__toString__I Integer__toString__II Integer__compare__II ,
+  Integer__rotateLeft__II Integer__rotateRight__II ,
+  Long__new__J Long__valueOf__J Long__valueOf__T Long__parseLong__T Long__parseLong__TI ,
+  Long__toHexString__J Long__toString__J Long__compare__JJ ,
+  Long__rotateLeft__JI Long__rotateRight__JI ,
+  Float__new__F Float__valueOf__F Float__parseFloat__T Float__isNaN__F Float__isInfinite__F Float__toString__F ,
+  Double__new__D Double__valueOf__D Double__parseDouble__T Double__isNaN__D Double__isInfinite__D Double__toString__D ,
+  Math__get_PI Math__get_E ,
+  Math__abs__I Math__abs__J Math__abs__F Math__abs__D ,
+  Math__min__II Math__min__JJ Math__min__FF Math__min__DD ,
+  Math__max__II Math__max__JJ Math__max__FF Math__max__DD ,
+  Math__sqrt__D Math__pow__DD Math__exp__D Math__log__D Math__log10__D ,
+  Math__sin__D Math__cos__D Math__tan__D Math__asin__D Math__acos__D Math__atan__D Math__atan2__DD ,
+  Math__floor__D Math__ceil__D Math__round__D Math__signum__D Math__hypot__DD ,
+  System__arraycopy__OIOII System__exit__I System__currentTimeMillis__V System__nanoTime__V ,
+  System__lineSeparator__V System__getenv__T System__getProperty__T System__getProperty__TT System__setProperty__TT ,
+  System__identityHashCode__O System__gc__V System__get_out System__get_err System__setStreams ,
+  Thread__new__V Thread__new__Ljava_lang__Runnable__ Thread__new__T Thread__new__Ljava_lang__Runnable__T ,
+  Thread__init__V Thread__init__Ljava_lang__Runnable__ Thread__init__T Thread__init__Ljava_lang__Runnable__T ,
+  Thread__yield__V Thread__currentThread__V ,
+  Thread__start_obj Thread__join_obj Thread__isAlive_obj Thread__getName_obj Thread__setName_obj Thread__getId_obj Thread__run_obj ,
+  Throwable__new__V Throwable__new__T Throwable__new__TLjava_lang__Throwable__ ,
+  Throwable__init__V Throwable__init__T Throwable__init__TLjava_lang__Throwable__ ,
+  Error__new__V Error__new__T Error__init__V Error__init__T ,
+  AssertionError__new__V AssertionError__new__O AssertionError__new__T AssertionError__init__V AssertionError__init__T ,
+  OutOfMemoryError__new__V OutOfMemoryError__new__T OutOfMemoryError__init__V OutOfMemoryError__init__T ,
+  StackOverflowError__new__V StackOverflowError__new__T StackOverflowError__init__V StackOverflowError__init__T ,
+  Exception__new__V Exception__new__T Exception__new__TLjava_lang__Throwable__ ,
+  Exception__init__V Exception__init__T Exception__init__TLjava_lang__Throwable__ ,
+  RuntimeException__new__V RuntimeException__new__T RuntimeException__new__TLjava_lang__Throwable__ ,
+  RuntimeException__init__V RuntimeException__init__T RuntimeException__init__TLjava_lang__Throwable__ ,
+  NullPointerException__new__V NullPointerException__new__T NullPointerException__init__V NullPointerException__init__T ,
+  IllegalArgumentException__new__V IllegalArgumentException__new__T IllegalArgumentException__init__V IllegalArgumentException__init__T ,
+  NumberFormatException__new__V NumberFormatException__new__T NumberFormatException__init__V NumberFormatException__init__T ,
+  IllegalStateException__new__V IllegalStateException__new__T IllegalStateException__init__V IllegalStateException__init__T ,
+  IndexOutOfBoundsException__new__V IndexOutOfBoundsException__new__T IndexOutOfBoundsException__init__V IndexOutOfBoundsException__init__T ,
+  ArrayIndexOutOfBoundsException__new__V ArrayIndexOutOfBoundsException__new__T ArrayIndexOutOfBoundsException__init__V ArrayIndexOutOfBoundsException__init__T ,
+  StringIndexOutOfBoundsException__new__V StringIndexOutOfBoundsException__new__T StringIndexOutOfBoundsException__init__V StringIndexOutOfBoundsException__init__T ,
+  ArithmeticException__new__V ArithmeticException__new__T ArithmeticException__init__V ArithmeticException__init__T ,
+  ClassCastException__new__V ClassCastException__new__T ClassCastException__init__V ClassCastException__init__T ,
+  NegativeArraySizeException__new__V NegativeArraySizeException__new__T NegativeArraySizeException__init__V NegativeArraySizeException__init__T ,
+  ArrayStoreException__new__V ArrayStoreException__new__T ArrayStoreException__init__V ArrayStoreException__init__T ,
+  UnsupportedOperationException__new__V UnsupportedOperationException__new__T UnsupportedOperationException__init__V UnsupportedOperationException__init__T ,
+  ReflectiveOperationException__new__V ReflectiveOperationException__new__T ReflectiveOperationException__init__V ReflectiveOperationException__init__T
+import rxfnsb
+import rxunicode
+import nrxrt
+
+/* =========================================================================
+ * Polymorphic $type Interfaces
+ * ========================================================================= */
+
+t_Object: interface
+  tostring__v: method = .object
+  equals__o: method = .int
+    arg p1 = .object
+  hashcode__v: method = .int
+  getclass__v: method = .object
+
+t_CharSequence: interface
+  length__v: method = .int
+  charat__i: method = .int
+    arg p1 = .int
+  codepointat__i: method = .int
+    arg p1 = .int
+  subsequence__ii: method = .object
+    arg p1 = .int, p2 = .int
+  tostring__v: method = .object
+
+t_Comparable: interface
+  compareto__o: method = .int
+    arg p1 = .object
+
+t_Iterable: interface
+  iterator__v: method = .object
+
+t_Appendable: interface
+  append__ljava_lang__charsequence__: method = .object
+    arg p1 = .object
+  append__ljava_lang__charsequence__ii: method = .object
+    arg p1 = .object, p2 = .int, p3 = .int
+  append__c: method = .object
+    arg p1 = .int
+
+t_Runnable: interface
+  run__v: method = .void
+
+t_Thread: interface
+  run__v: method = .void
+  start__v: method = .void
+  join__v: method = .void
+  isalive__v: method = .int
+  getname__v: method = .object
+  setname__t: method = .void
+    arg p1 = .object
+  getid__v: method = .int
+
+t_Class: interface
+  getname__v: method = .object
+  getsimplename__v: method = .object
+  isinterface__v: method = .int
+  isarray__v: method = .int
+
+t_String: interface
+  length__v: method = .int
+  isempty__v: method = .int
+  charat__i: method = .int
+    arg p1 = .int
+  codepointat__i: method = .int
+    arg p1 = .int
+  codepointbefore__i: method = .int
+    arg p1 = .int
+  codepointcount__ii: method = .int
+    arg p1 = .int, p2 = .int
+  substring__i: method = .object
+    arg p1 = .int
+  substring__ii: method = .object
+    arg p1 = .int, p2 = .int
+  subsequence__ii: method = .object
+    arg p1 = .int, p2 = .int
+  equals__o: method = .int
+    arg p1 = .object
+  equals__t: method = .int
+    arg p1 = .object
+  equalsignorecase__t: method = .int
+    arg p1 = .object
+  compareto__t: method = .int
+    arg p1 = .object
+  compareto__o: method = .int
+    arg p1 = .object
+  comparetoignorecase__t: method = .int
+    arg p1 = .object
+  indexof__i: method = .int
+    arg p1 = .int
+  indexof__ii: method = .int
+    arg p1 = .int, p2 = .int
+  indexof__t: method = .int
+    arg p1 = .object
+  indexof__ti: method = .int
+    arg p1 = .object, p2 = .int
+  lastindexof__i: method = .int
+    arg p1 = .int
+  lastindexof__ii: method = .int
+    arg p1 = .int, p2 = .int
+  lastindexof__t: method = .int
+    arg p1 = .object
+  lastindexof__ti: method = .int
+    arg p1 = .object, p2 = .int
+  startswith__t: method = .int
+    arg p1 = .object
+  startswith__ti: method = .int
+    arg p1 = .object, p2 = .int
+  endswith__t: method = .int
+    arg p1 = .object
+  contains__ljava_lang__charsequence__: method = .int
+    arg p1 = .object
+  concat__t: method = .object
+    arg p1 = .object
+  replace__cc: method = .object
+    arg p1 = .int, p2 = .int
+  replace__ljava_lang__charsequence__ljava_lang__charsequence__: method = .object
+    arg p1 = .object, p2 = .object
+  tolowercase__v: method = .object
+  touppercase__v: method = .object
+  trim__v: method = .object
+  strip__v: method = .object
+  stripleading__v: method = .object
+  striptrailing__v: method = .object
+  repeat__i: method = .object
+    arg p1 = .int
+  tochararray__v: method = .object
+  getbytes__v: method = .object
+  getbytes__t: method = .object
+    arg p1 = .object
+  getbytes__ljava_nio_charset__charset__: method = .object
+    arg p1 = .object
+  split__t: method = .object
+    arg p1 = .object
+  split__ti: method = .object
+    arg p1 = .object, p2 = .int
+
+t_StringBuilder: interface
+  length__v: method = .int
+  charat__i: method = .int
+    arg p1 = .int
+  codepointat__i: method = .int
+    arg p1 = .int
+  subsequence__ii: method = .object
+    arg p1 = .int, p2 = .int
+  substring__i: method = .object
+    arg p1 = .int
+  substring__ii: method = .object
+    arg p1 = .int, p2 = .int
+  append__t: method = .object
+    arg p1 = .object
+  append__o: method = .object
+    arg p1 = .object
+  append__ljava_lang__charsequence__: method = .object
+    arg p1 = .object
+  append__ljava_lang__charsequence__ii: method = .object
+    arg p1 = .object, p2 = .int, p3 = .int
+  append__a1_c: method = .object
+    arg p1 = .object
+  append__a1_cii: method = .object
+    arg p1 = .object, p2 = .int, p3 = .int
+  append__z: method = .object
+    arg p1 = .int
+  append__c: method = .object
+    arg p1 = .int
+  append__i: method = .object
+    arg p1 = .int
+  append__j: method = .object
+    arg p1 = .int
+  append__f: method = .object
+    arg p1 = .float
+  append__d: method = .object
+    arg p1 = .float
+  appendcodepoint__i: method = .object
+    arg p1 = .int
+  setcharat__ic: method = .void
+    arg p1 = .int, p2 = .int
+  setlength__i: method = .void
+    arg p1 = .int
+  delete__ii: method = .object
+    arg p1 = .int, p2 = .int
+  deletecharat__i: method = .object
+    arg p1 = .int
+  reverse__v: method = .object
+  indexof__t: method = .int
+    arg p1 = .object
+  indexof__ti: method = .int
+    arg p1 = .object, p2 = .int
+
+t_StringBuffer: interface
+  length__v: method = .int
+
+t_Number: interface
+  intvalue__v: method = .int
+  longvalue__v: method = .int
+  floatvalue__v: method = .float
+  doublevalue__v: method = .float
+  bytevalue__v: method = .int
+  shortvalue__v: method = .int
+
+t_Boolean: interface
+  booleanvalue__v: method = .int
+
+t_Byte: interface
+  bytevalue__v: method = .int
+
+t_Short: interface
+  shortvalue__v: method = .int
+
+t_Character: interface
+  charvalue__v: method = .int
+
+t_Integer: interface
+  intvalue__v: method = .int
+
+t_Long: interface
+  longvalue__v: method = .int
+
+t_Float: interface
+  floatvalue__v: method = .float
+
+t_Double: interface
+  doublevalue__v: method = .float
+
+t_Throwable: interface
+  getmessage__v: method = .object
+  getlocalizedmessage__v: method = .object
+  getcause__v: method = .object
+  initcause__ljava_lang__throwable__: method = .object
+    arg p1 = .object
+  printstacktrace__v: method = .void
+
+t_Error: interface
+  getmessage__v: method = .object
+t_AssertionError: interface
+  getmessage__v: method = .object
+t_OutOfMemoryError: interface
+  getmessage__v: method = .object
+t_StackOverflowError: interface
+  getmessage__v: method = .object
+t_Exception: interface
+  getmessage__v: method = .object
+t_RuntimeException: interface
+  getmessage__v: method = .object
+t_NullPointerException: interface
+  getmessage__v: method = .object
+t_IllegalArgumentException: interface
+  getmessage__v: method = .object
+t_NumberFormatException: interface
+  getmessage__v: method = .object
+t_IllegalStateException: interface
+  getmessage__v: method = .object
+t_IndexOutOfBoundsException: interface
+  getmessage__v: method = .object
+t_ArrayIndexOutOfBoundsException: interface
+  getmessage__v: method = .object
+t_StringIndexOutOfBoundsException: interface
+  getmessage__v: method = .object
+t_ArithmeticException: interface
+  getmessage__v: method = .object
+t_ClassCastException: interface
+  getmessage__v: method = .object
+t_NegativeArraySizeException: interface
+  getmessage__v: method = .object
+t_ArrayStoreException: interface
+  getmessage__v: method = .object
+t_UnsupportedOperationException: interface
+  getmessage__v: method = .object
+t_ReflectiveOperationException: interface
+  getmessage__v: method = .object
+
+/* =========================================================================
+ * Boot Initialiser (registers java.lang RTTI types & System properties)
+ * ========================================================================= */
+
+boot: initialiser expose _bool_true _bool_false _bool_ready _props_keys _props_vals _sys_out _sys_err _start_ms
+  t = .int
+  _bool_true = .object
+  _bool_false = .object
+  _bool_ready = 0
+  _props_keys = .string[]
+  _props_vals = .string[]
+  _start_ms = 0
+  t = nrxrt..register_type('java.lang.Class', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.lang.StringBuilder', 'java.lang.Object', 'java.lang.CharSequence,java.lang.Appendable', 0, 0)
+  t = nrxrt..register_type('java.lang.StringBuffer', 'java.lang.Object', 'java.lang.CharSequence,java.lang.Appendable', 0, 0)
+  t = nrxrt..register_type('java.lang.Appendable', '', '', 1, 0)
+  t = nrxrt..register_type('java.lang.Runnable', '', '', 1, 0)
+  t = nrxrt..register_type('java.lang.Thread', 'java.lang.Object', 'java.lang.Runnable', 0, 0)
+  t = nrxrt..register_type('java.lang.Number', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.lang.Boolean', 'java.lang.Object', 'java.lang.Comparable', 0, 0)
+  t = nrxrt..register_type('java.lang.Character', 'java.lang.Object', 'java.lang.Comparable', 0, 0)
+  t = nrxrt..register_type('java.lang.Byte', 'java.lang.Number', 'java.lang.Comparable', 0, 0)
+  t = nrxrt..register_type('java.lang.Short', 'java.lang.Number', 'java.lang.Comparable', 0, 0)
+  t = nrxrt..register_type('java.lang.Integer', 'java.lang.Number', 'java.lang.Comparable', 0, 0)
+  t = nrxrt..register_type('java.lang.Long', 'java.lang.Number', 'java.lang.Comparable', 0, 0)
+  t = nrxrt..register_type('java.lang.Float', 'java.lang.Number', 'java.lang.Comparable', 0, 0)
+  t = nrxrt..register_type('java.lang.Double', 'java.lang.Number', 'java.lang.Comparable', 0, 0)
+  t = nrxrt..register_type('java.lang.AssertionError', 'java.lang.Error', '', 0, 0)
+  t = nrxrt..register_type('java.lang.OutOfMemoryError', 'java.lang.Error', '', 0, 0)
+  t = nrxrt..register_type('java.lang.StackOverflowError', 'java.lang.Error', '', 0, 0)
+  t = nrxrt..register_type('java.lang.ReflectiveOperationException', 'java.lang.Exception', '', 0, 0)
+  _props_keys[1] = 'line.separator'; _props_vals[1] = '0a'x
+  _props_keys[2] = 'file.separator'; _props_vals[2] = '/'
+  _props_keys[3] = 'path.separator'; _props_vals[3] = ':'
+  _props_keys[4] = 'file.encoding'; _props_vals[4] = 'UTF-8'
+  _props_keys[5] = 'java.version'; _props_vals[5] = 'cREXX-LevelN-1.0'
+  _sys_out = nrxrt..null_ref()
+  _sys_err = nrxrt..null_ref()
+  return
+
+/* =========================================================================
+ * Object & Class
+ * ========================================================================= */
+
+c_Object: class implements .t_Object
+  _id = .int
+  _type = .int
+  *: factory
+    arg id = 0, tid = 1
+    _id = id
+    _type = tid
+    if _id = 0 then _id = nrxrt..heap_alloc(0)
+    if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608
+    return
+  tostring__v: method = .object
+    return str_of(nrxrt..type_name(_type) || '@' || _id)
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+
+Object__new__V: procedure = .object
+  hid = .int
+  hid = nrxrt..heap_alloc(0)
+  return nrxrt..tag_heap_ref(.c_Object(hid, 1) as .object)
+
+Object__init__V: procedure = .void
+  arg self_obj = .object
+  ignored = nrxrt..check_non_null(self_obj, 'Object.<init> null')
+  return
+
+c_Class: class implements .t_Object .t_Class
+  _id = .int
+  _type = .int
+  _target_tid = .int
+  *: factory
+    arg target_tid = 1
+    _id = 2050000000 + target_tid
+    _type = nrxrt..find_type('java.lang.Class')
+    _target_tid = target_tid
+    return
+  target_tid: method = .int
+    return _target_tid
+  getname__v: method = .object
+    return str_of(nrxrt..type_name(_target_tid))
+  getsimplename__v: method = .object
+    return str_of(nrxrt..type_simple_name(_target_tid))
+  isinterface__v: method = .int
+    return nrxrt..type_is_interface(_target_tid)
+  isarray__v: method = .int
+    return nrxrt..type_is_array(_target_tid)
+  tostring__v: method = .object
+    if nrxrt..type_is_interface(_target_tid) then return str_of('interface ' || nrxrt..type_name(_target_tid))
+    return str_of('class ' || nrxrt..type_name(_target_tid))
+  equals__o: method = .int
+    arg other = .object
+    oc = .c_Class
+    if nrxrt..is_null(other) then return 0
+    if other is .c_Class then do
+      oc = other as .c_Class
+      return _target_tid = oc.target_tid()
+    end
+    return 0
+  hashcode__v: method = .int
+    return _target_tid
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+
+Class__forTypeId: procedure = .object
+  arg tid = .int
+  return .c_Class(tid) as .object
+
+Class__forQName: procedure = .object
+  arg qname = .string
+  tid = .int
+  tid = nrxrt..find_type(qname)
+  if tid <= 0 then tid = nrxrt..register_type(qname, 'java.lang.Object', '', 0, 0)
+  return .c_Class(tid) as .object
+
+/* =========================================================================
+ * Polymorphic Object Helpers (safe across String, Rexx, Object, user classes)
+ * ========================================================================= */
+
+obj_to_str: procedure = .string
+  arg obj = .object
+  sobj = .object
+  as_obj = .t_Object
+  if nrxrt..is_null(obj) then return 'null'
+  if nrxrt..is_raw_string(obj) then return nrxrt..raw_string_val(obj)
+  if obj is .t_Object then do
+    as_obj = obj as .t_Object
+    sobj = as_obj.tostring__v()
+    if nrxrt..is_null(sobj) then return 'null'
+    return str_val(sobj)
+  end
+  return nrxrt..type_name(nrxrt..ref_type(obj)) || '@' || nrxrt..ref_id(obj)
+
+obj_equals: procedure = .int
+  arg a = .object, b = .object
+  as_obj = .t_Object
+  if nrxrt..is_null(a) & nrxrt..is_null(b) then return 1
+  if nrxrt..is_null(a) | nrxrt..is_null(b) then return 0
+  if nrxrt..is_raw_string(a) & nrxrt..is_raw_string(b) then do
+    return nrxrt..raw_string_val(a) == nrxrt..raw_string_val(b)
+  end
+  if a is .t_Object then do
+    as_obj = a as .t_Object
+    return as_obj.equals__o(b)
+  end
+  return nrxrt..same_ref(a, b)
+
+obj_hash: procedure = .int
+  arg obj = .object
+  as_obj = .t_Object
+  if nrxrt..is_null(obj) then return 0
+  if obj is .t_Object then do
+    as_obj = obj as .t_Object
+    return as_obj.hashcode__v()
+  end
+  return nrxrt..ref_id(obj)
+
+charseq_str: procedure = .string
+  arg cs = .object
+  as_cs = .t_CharSequence
+  ignored = nrxrt..check_non_null(cs, 'Null CharSequence')
+  if nrxrt..is_raw_string(cs) then return nrxrt..raw_string_val(cs)
+  if cs is .t_CharSequence then do
+    as_cs = cs as .t_CharSequence
+    return str_val(as_cs.tostring__v())
+  end
+  return obj_to_str(cs)
+
+charset_name_of: procedure = .string
+  arg cs_obj = .object
+  raw = .string
+  up = .string
+  ignored = nrxrt..check_non_null(cs_obj, 'Null Charset')
+  raw = obj_to_str(cs_obj)
+  up = upper(strip(raw))
+  if up == 'UTF8' then return 'UTF-8'
+  if up == 'ASCII' then return 'US-ASCII'
+  if up == 'LATIN1' | up == 'ISO8859_1' | up == 'ISO-8859-1' then return 'ISO-8859-1'
+  if up == 'CP1252' then return 'Windows-1252'
+  if up == 'CP1047' then return 'IBM1047'
+  if up == 'CP437' then return 'IBM437'
+  if up == 'CP850' then return 'IBM850'
+  if up == 'UTF-16' then return 'UTF-16BE'
+  return raw
+
+/* =========================================================================
+ * UTF-32 Scalar String (3-slot handle: _id, _type=2, _val=.string)
+ * ========================================================================= */
+
+c_String: class implements .t_Object .t_CharSequence .t_Comparable .t_String
+  _id = .int
+  _type = .int
+  _val = .string
+  *: factory
+    arg text = '', explicit_new = 0
+    bytes = .binary
+    n = .int
+    i = .int
+    h = .int
+    _type = 2
+    _val = text
+    if explicit_new then _id = nrxrt..next_value_id()
+    else do
+      bytes = text as .binary
+      n = <blen>(bytes)
+      h = 2166136261
+      do i = 0 to n - 1
+        h = ((h <xor> (<at..u8>(i) bytes)) * 16777619) <and> 4294967295
+      end
+      _id = 1500000000 + (h <and> 536870911)
+    end
+    return
+  raw_text: method = .string
+    return _val
+  tostring__v: method = .object
+    return self as .object
+  getclass__v: method = .object
+    return Class__forTypeId(2)
+  length__v: method = .int
+    n = .int
+    n = 0
+    assembler strlen n, _val
+    return n
+  isempty__v: method = .int
+    n = .int
+    n = 0
+    assembler strlen n, _val
+    return n = 0
+  charat__i: method = .int
+    arg idx0 = .int
+    n = .int
+    cp = .int
+    n = 0
+    assembler strlen n, _val
+    if idx0 < 0 | idx0 >= n then do
+      call nrxrt..throw_sioobe('String index out of range: ' || idx0)
+      return 0
+    end
+    assembler strchar cp, _val, idx0
+    return cp
+  codepointat__i: method = .int
+    arg idx0 = .int
+    n = .int
+    cp = .int
+    n = 0
+    assembler strlen n, _val
+    if idx0 < 0 | idx0 >= n then do
+      call nrxrt..throw_sioobe('String index out of range: ' || idx0)
+      return 0
+    end
+    assembler strchar cp, _val, idx0
+    return cp
+  codepointbefore__i: method = .int
+    arg idx = .int
+    n = .int
+    prev = .int
+    cp = .int
+    n = 0
+    assembler strlen n, _val
+    if idx < 1 | idx > n then do
+      call nrxrt..throw_sioobe('String index out of range: ' || idx)
+      return 0
+    end
+    prev = idx - 1
+    assembler strchar cp, _val, prev
+    return cp
+  codepointcount__ii: method = .int
+    arg b = .int, e = .int
+    n = .int
+    n = 0
+    assembler strlen n, _val
+    if b < 0 | e < b | e > n then do
+      call nrxrt..throw_sioobe('Invalid codePointCount range')
+      return 0
+    end
+    return e - b
+  substring__i: method = .object
+    arg b = .int
+    n = .int
+    cnt = .int
+    piece = ''
+    n = 0
+    assembler strlen n, _val
+    if b < 0 | b > n then do
+      call nrxrt..throw_sioobe('String index out of range: ' || b)
+      return str_of('')
+    end
+    if b = 0 then return self as .object
+    cnt = n - b
+    if cnt = 0 then return str_of('')
+    assembler substring piece, _val, b, cnt
+    return str_of(piece)
+  substring__ii: method = .object
+    arg b = .int, e = .int
+    n = .int
+    cnt = .int
+    piece = ''
+    n = 0
+    assembler strlen n, _val
+    if b < 0 | e < b | e > n then do
+      call nrxrt..throw_sioobe('String substring range [' || b || ', ' || e || ') out of bounds for length ' || n)
+      return str_of('')
+    end
+    cnt = e - b
+    if cnt = 0 then return str_of('')
+    if b = 0 & cnt = n then return self as .object
+    assembler substring piece, _val, b, cnt
+    return str_of(piece)
+  subsequence__ii: method = .object
+    arg b = .int, e = .int
+    return substring__ii(b, e)
+  equals__o: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if nrxrt..ref_type(other) <> 2 then return 0
+    return _val == str_val(other)
+  equals__t: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if nrxrt..ref_type(other) <> 2 then return 0
+    return _val == str_val(other)
+  equalsignorecase__t: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    return rxunicode..toCasefold(_val) == rxunicode..toCasefold(str_val(other))
+  compareto__t: method = .int
+    arg other = .object
+    ov = .string
+    la = .int
+    lb = .int
+    lim = .int
+    i = .int
+    ca = .int
+    cb = .int
+    ignored = nrxrt..check_non_null(other, 'String.compareTo null')
+    ov = str_val(other)
+    if _val == ov then return 0
+    la = 0
+    lb = 0
+    assembler strlen la, _val
+    assembler strlen lb, ov
+    lim = la
+    if lb < lim then lim = lb
+    do i = 0 to lim - 1
+      assembler strchar ca, _val, i
+      assembler strchar cb, ov, i
+      if ca <> cb then return ca - cb
+    end
+    return la - lb
+  compareto__o: method = .int
+    arg other = .object
+    ignored = nrxrt..check_non_null(other, 'String.compareTo null')
+    if nrxrt..ref_type(other) <> 2 then do
+      call nrxrt..throw_cce('Cannot compare String with non-String')
+      return 0
+    end
+    return compareto__t(other)
+  comparetoignorecase__t: method = .int
+    arg other = .object
+    fa = .object
+    fb = .object
+    ignored = nrxrt..check_non_null(other, 'String.compareToIgnoreCase null')
+    fa = str_of(rxunicode..toCasefold(_val))
+    fb = str_of(rxunicode..toCasefold(str_val(other)))
+    return (fa as .c_String).compareto__t(fb)
+  hashcode__v: method = .int
+    n = .int
+    i = .int
+    cp = .int
+    h = .int
+    n = 0
+    assembler strlen n, _val
+    h = 0
+    do i = 0 to n - 1
+      assembler strchar cp, _val, i
+      h = nrxrt..narrow_int(h * 31 + cp)
+    end
+    return h
+  indexof__i: method = .int
+    arg cp = .int
+    return indexof__ii(cp, 0)
+  indexof__ii: method = .int
+    arg cp = .int, from0 = .int
+    needle = .string
+    n = .int
+    start1 = .int
+    found1 = .int
+    if cp < 0 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then return -1
+    n = 0
+    assembler strlen n, _val
+    if from0 >= n then return -1
+    start1 = from0 + 1
+    if start1 < 1 then start1 = 1
+    needle = ''
+    assembler appendchar needle, cp
+    found1 = start1
+    assembler strpos found1, needle, _val
+    if found1 <= 0 then return -1
+    return found1 - 1
+  indexof__t: method = .int
+    arg sub = .object
+    return indexof__ti(sub, 0)
+  indexof__ti: method = .int
+    arg sub = .object, from0 = .int
+    needle = .string
+    n = .int
+    nlen = .int
+    start0 = .int
+    start1 = .int
+    found1 = .int
+    ignored = nrxrt..check_non_null(sub, 'String.indexOf null')
+    needle = str_val(sub)
+    n = 0
+    nlen = 0
+    assembler strlen n, _val
+    assembler strlen nlen, needle
+    start0 = from0
+    if start0 < 0 then start0 = 0
+    if nlen = 0 then do
+      if start0 > n then return n
+      return start0
+    end
+    if start0 >= n then return -1
+    start1 = start0 + 1
+    found1 = start1
+    assembler strpos found1, needle, _val
+    if found1 <= 0 then return -1
+    return found1 - 1
+  lastindexof__i: method = .int
+    arg cp = .int
+    n = .int
+    n = 0
+    assembler strlen n, _val
+    return lastindexof__ii(cp, n - 1)
+  lastindexof__ii: method = .int
+    arg cp = .int, from0 = .int
+    n = .int
+    hi = .int
+    i = .int
+    cur = .int
+    if cp < 0 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then return -1
+    n = 0
+    assembler strlen n, _val
+    if n = 0 | from0 < 0 then return -1
+    hi = from0
+    if hi >= n then hi = n - 1
+    do i = hi to 0 by -1
+      assembler strchar cur, _val, i
+      if cur = cp then return i
+    end
+    return -1
+  lastindexof__t: method = .int
+    arg sub = .object
+    n = .int
+    n = 0
+    assembler strlen n, _val
+    return lastindexof__ti(sub, n)
+  lastindexof__ti: method = .int
+    arg sub = .object, from0 = .int
+    needle = .string
+    n = .int
+    nlen = .int
+    max0 = .int
+    found = .int
+    cur1 = .int
+    ignored = nrxrt..check_non_null(sub, 'String.lastIndexOf null')
+    needle = str_val(sub)
+    n = 0
+    nlen = 0
+    assembler strlen n, _val
+    assembler strlen nlen, needle
+    if from0 < 0 then return -1
+    max0 = from0
+    if max0 > n - nlen then max0 = n - nlen
+    if max0 < 0 then return -1
+    if nlen = 0 then return max0
+    found = -1
+    cur1 = 1
+    do forever
+      assembler strpos cur1, needle, _val
+      if cur1 <= 0 | (cur1 - 1) > max0 then leave
+      found = cur1 - 1
+      cur1 = cur1 + 1
+    end
+    return found
+  startswith__t: method = .int
+    arg pre = .object
+    return startswith__ti(pre, 0)
+  startswith__ti: method = .int
+    arg pre = .object, toff = .int
+    ps = .string
+    n = .int
+    plen = .int
+    slice = ''
+    ignored = nrxrt..check_non_null(pre, 'String.startsWith null')
+    ps = str_val(pre)
+    n = 0
+    plen = 0
+    assembler strlen n, _val
+    assembler strlen plen, ps
+    if toff < 0 | toff + plen > n then return 0
+    if plen = 0 then return 1
+    assembler substring slice, _val, toff, plen
+    return slice == ps
+  endswith__t: method = .int
+    arg suf = .object
+    ss = .string
+    n = .int
+    slen = .int
+    ignored = nrxrt..check_non_null(suf, 'String.endsWith null')
+    ss = str_val(suf)
+    n = 0
+    slen = 0
+    assembler strlen n, _val
+    assembler strlen slen, ss
+    if slen > n then return 0
+    return startswith__ti(suf, n - slen)
+  contains__ljava_lang__charsequence__: method = .int
+    arg cs = .object
+    s = .string
+    s = charseq_str(cs)
+    return indexof__ti(str_of(s), 0) >= 0
+  concat__t: method = .object
+    arg other = .object
+    ignored = nrxrt..check_non_null(other, 'String.concat null')
+    return str_of(_val || str_val(other))
+  replace__cc: method = .object
+    arg oldc = .int, newc = .int
+    olds = ''
+    news = ''
+    ignored = nrxrt..narrow_char(oldc)
+    ignored = nrxrt..narrow_char(newc)
+    if oldc = newc then return self as .object
+    assembler appendchar olds, oldc
+    assembler appendchar news, newc
+    return str_of(changestr(olds, _val, news))
+  replace__ljava_lang__charsequence__ljava_lang__charsequence__: method = .object
+    arg tgt = .object, rep = .object
+    ts = .string
+    rs = .string
+    ts = charseq_str(tgt)
+    rs = charseq_str(rep)
+    if ts == '' then return self as .object
+    return str_of(changestr(ts, _val, rs))
+  tolowercase__v: method = .object
+    return str_of(rxunicode..toLowercase(_val))
+  touppercase__v: method = .object
+    return str_of(rxunicode..toUppercase(_val))
+  trim__v: method = .object
+    n = .int
+    lo = .int
+    hi = .int
+    cp = .int
+    ln = .int
+    piece = ''
+    n = 0
+    assembler strlen n, _val
+    lo = 0
+    do while lo < n
+      assembler strchar cp, _val, lo
+      if cp > 32 then leave
+      lo = lo + 1
+    end
+    hi = n - 1
+    do while hi >= lo
+      assembler strchar cp, _val, hi
+      if cp > 32 then leave
+      hi = hi - 1
+    end
+    if lo = 0 & hi = n - 1 then return self as .object
+    if lo > hi then return str_of('')
+    ln = hi - lo + 1
+    assembler substring piece, _val, lo, ln
+    return str_of(piece)
+  strip__v: method = .object
+    return str_of(strip(_val))
+  stripleading__v: method = .object
+    return str_of(strip(_val, 'L'))
+  striptrailing__v: method = .object
+    return str_of(strip(_val, 'T'))
+  repeat__i: method = .object
+    arg count = .int
+    if count < 0 then do
+      call nrxrt..throw_iae('String.repeat negative count: ' || count)
+      return str_of('')
+    end
+    if count = 0 then return str_of('')
+    if count = 1 then return self as .object
+    return str_of(copies(_val, count))
+  tochararray__v: method = .object
+    n = .int
+    arr = .object
+    i = .int
+    cp = .int
+    n = 0
+    assembler strlen n, _val
+    arr = nrxrt..arr_new1(4, n, 'char')
+    do i = 0 to n - 1
+      assembler strchar cp, _val, i
+      call nrxrt..arr_set_i(arr, i, cp)
+    end
+    return arr
+  getbytes__v: method = .object
+    return nrxrt..arr_from_bytes(_val as .binary)
+  getbytes__t: method = .object
+    arg enc_obj = .object
+    enc = .string
+    raw = .binary
+    enc = charset_name_of(enc_obj)
+    if upper(enc) == 'UTF-8' then return nrxrt..arr_from_bytes(_val as .binary)
+    do
+      raw = rxunicode..encode(_val, enc)
+      return nrxrt..arr_from_bytes(raw)
+    on signal invalid_arguments
+      call nrxrt..throw_iae('Unsupported encoding: ' || enc)
+      return nrxrt..null_ref()
+    on signal unicode_error
+      call nrxrt..throw_iae('Unmappable text for encoding: ' || enc)
+      return nrxrt..null_ref()
+    end
+    return nrxrt..null_ref()
+  getbytes__ljava_nio_charset__charset__: method = .object
+    arg cs_obj = .object
+    return getbytes__t(cs_obj)
+  split__t: method = .object
+    arg delim_obj = .object
+    return split__ti(delim_obj, 0)
+  split__ti: method = .object
+    arg delim_obj = .object, lim = .int
+    pat = .string
+    lit = .string
+    ws_mode = .int
+    parts = .string[]
+    n = .int
+    dlen = .int
+    i = .int
+    cur = .int
+    found1 = .int
+    cnt = .int
+    cp = .int
+    ln = .int
+    one = .int
+    tok = ''
+    trim_end = .int
+    arr = .object
+    one = 1
+    ignored = nrxrt..check_non_null(delim_obj, 'String.split null pattern')
+    pat = str_val(delim_obj)
+    ws_mode = 0
+    lit = pat
+    if pat == '\s+' then ws_mode = 1
+    else if left(pat, 1) == '\' & length(pat) = 2 then do
+      select substr(pat, 2, 1)
+        when 't' then lit = '09'x
+        when 'n' then lit = '0a'x
+        when 'r' then lit = '0d'x
+        when '.' then lit = '.'
+        when '|' then lit = '|'
+        when '+' then lit = '+'
+        when '*' then lit = '*'
+        when '?' then lit = '?'
+        when '\' then lit = '\'
+        otherwise do
+          call nrxrt..throw_uoe('String.split unsupported regex pattern: ' || pat)
+          return nrxrt..null_ref()
+        end
+      end
+    end
+    else if length(pat) > 1 & (pos('[', pat) > 0 | pos('(', pat) > 0 | pos('*', pat) > 0 | pos('+', pat) > 0 | pos('?', pat) > 0) then do
+      call nrxrt..throw_uoe('String.split unsupported regex pattern: ' || pat)
+      return nrxrt..null_ref()
+    end
+    n = 0
+    assembler strlen n, _val
+    cnt = 0
+    if ws_mode then do
+      i = 0
+      do while i < n
+        do while i < n
+          assembler strchar cp, _val, i
+          if cp \= 32 & cp \= 9 & cp \= 10 & cp \= 13 then leave
+          i = i + 1
+        end
+        if i >= n then leave
+        if lim > 0 & cnt + 1 >= lim then do
+          ln = n - i
+          assembler substring tok, _val, i, ln
+          cnt = cnt + 1
+          parts[cnt] = tok
+          leave
+        end
+        cur = i
+        do while i < n
+          assembler strchar cp, _val, i
+          if cp = 32 | cp = 9 | cp = 10 | cp = 13 then leave
+          i = i + 1
+        end
+        ln = i - cur
+        assembler substring tok, _val, cur, ln
+        cnt = cnt + 1
+        parts[cnt] = tok
+      end
+      if cnt = 0 then do
+        cnt = 1
+        parts[1] = _val
+      end
+    end
+    else do
+      dlen = 0
+      assembler strlen dlen, lit
+      if dlen = 0 then do
+        if n = 0 then do
+          cnt = 1
+          parts[1] = ''
+        end
+        else do
+          do i = 0 to n - 1
+            if lim > 0 & cnt + 1 >= lim then do
+              ln = n - i
+              assembler substring tok, _val, i, ln
+              cnt = cnt + 1
+              parts[cnt] = tok
+              leave
+            end
+            assembler substring tok, _val, i, one
+            cnt = cnt + 1
+            parts[cnt] = tok
+          end
+        end
+      end
+      else do
+        cur = 0
+        do forever
+          if lim > 0 & cnt + 1 >= lim then do
+            if cur >= n then tok = ''
+            else do
+              ln = n - cur
+              assembler substring tok, _val, cur, ln
+            end
+            cnt = cnt + 1
+            parts[cnt] = tok
+            leave
+          end
+          if cur > n then leave
+          found1 = cur + 1
+          if cur = n then found1 = 0
+          else assembler strpos found1, lit, _val
+          if found1 <= 0 then do
+            if cur >= n then tok = ''
+            else do
+              ln = n - cur
+              assembler substring tok, _val, cur, ln
+            end
+            cnt = cnt + 1
+            parts[cnt] = tok
+            leave
+          end
+          if (found1 - 1) = cur then tok = ''
+          else do
+            ln = (found1 - 1) - cur
+            assembler substring tok, _val, cur, ln
+          end
+          cnt = cnt + 1
+          parts[cnt] = tok
+          cur = (found1 - 1) + dlen
+        end
+        if lim = 0 then do
+          trim_end = cnt
+          do while trim_end > 1 & parts[trim_end] == ''
+            trim_end = trim_end - 1
+          end
+          if trim_end = 1 & parts[1] == '' & n > 0 then cnt = 0
+          else cnt = trim_end
+        end
+      end
+    end
+    arr = nrxrt..arr_new1(9, cnt, 'java.lang.String')
+    do i = 1 to cnt
+      call nrxrt..arr_set_o(arr, i - 1, str_of(parts[i]))
+    end
+    return arr
+
+str_of: procedure = .object
+  arg text = .string
+  return .c_String(text, 0) as .object
+
+str_new: procedure = .object
+  arg text = .string
+  return .c_String(text, 1) as .object
+
+str_val: procedure = .string
+  arg obj = .object
+  s = .c_String
+  ignored = nrxrt..check_non_null(obj, 'Null String')
+  if obj is .c_String then do
+    s = obj as .c_String
+    return s.raw_text()
+  end
+  return nrxrt..raw_string_val(obj)
+
+String__new__V: procedure = .object
+  return str_new('')
+
+String__new__T: procedure = .object
+  arg other = .object
+  return str_new(str_val(other))
+
+String__new__A1_C: procedure = .object
+  arg carr = .object
+  n = .int
+  n = nrxrt..arr_len(carr)
+  return String__new__A1_CII(carr, 0, n)
+
+String__new__A1_CII: procedure = .object
+  arg carr = .object, off = .int, cnt = .int
+  n = .int
+  i = .int
+  cp = .int
+  out = ''
+  n = nrxrt..arr_len(carr)
+  if off < 0 | cnt < 0 | off + cnt > n then do
+    call nrxrt..throw_sioobe('String(char[], int, int) out of bounds')
+    return str_of('')
+  end
+  do i = 0 to cnt - 1
+    cp = nrxrt..arr_get_i(carr, off + i)
+    if cp < 0 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then do
+      call nrxrt..throw_iae('Invalid UTF-32 scalar in char[]: ' || cp)
+      return str_of('')
+    end
+    assembler appendchar out, cp
+  end
+  return str_new(out)
+
+String__new__A1_III: procedure = .object
+  arg iarr = .object, off = .int, cnt = .int
+  return String__new__A1_CII(iarr, off, cnt)
+
+String__new__A1_B: procedure = .object
+  arg barr = .object
+  return String__new__A1_BT(barr, str_of('UTF-8'))
+
+String__new__A1_BT: procedure = .object
+  arg barr = .object, enc_obj = .object
+  raw = .binary
+  enc = .string
+  decoded = .string
+  rep = ''
+  rep_cp = .int
+  rep_cp = 65533
+  raw = nrxrt..arr_to_bytes(barr)
+  enc = charset_name_of(enc_obj)
+  assembler appendchar rep, rep_cp
+  do
+    decoded = rxunicode..decode(raw, enc, rep)
+    return str_new(decoded)
+  on signal invalid_arguments
+    call nrxrt..throw_iae('Unsupported encoding: ' || enc)
+    return str_of('')
+  end
+  return str_of('')
+
+String__new__A1_BLjava_nio_charset__Charset__: procedure = .object
+  arg barr = .object, cs = .object
+  return String__new__A1_BT(barr, cs)
+
+String__new__A1_BIILjava_nio_charset__Charset__: procedure = .object
+  arg barr = .object, off = .int, cnt = .int, cs = .object
+  raw = .binary
+  slice = .binary
+  blen = .int
+  raw = nrxrt..arr_to_bytes(barr)
+  blen = <blen>(raw)
+  if off < 0 | cnt < 0 | off + cnt > blen then do
+    call nrxrt..throw_sioobe('String(byte[], int, int, Charset) out of bounds')
+    return str_of('')
+  end
+  if cnt = 0 then return str_new('')
+  slice = <at..binary>(off, cnt) raw
+  return String__new__A1_BT(nrxrt..arr_from_bytes(slice), cs)
+
+String__new__Ljava_lang__StringBuilder__: procedure = .object
+  arg sb = .object
+  ignored = nrxrt..check_non_null(sb, 'String(StringBuilder) null')
+  return str_new(obj_to_str(sb))
+
+String__valueOf__O: procedure = .object
+  arg o = .object
+  return str_of(obj_to_str(o))
+
+String__valueOf__Z: procedure = .object
+  arg z = .int
+  if z <> 0 then return str_of('true')
+  return str_of('false')
+
+String__valueOf__C: procedure = .object
+  arg c = .int
+  s = ''
+  ignored = nrxrt..narrow_char(c)
+  assembler appendchar s, c
+  return str_of(s)
+
+String__valueOf__A1_C: procedure = .object
+  arg carr = .object
+  return String__new__A1_C(carr)
+
+String__valueOf__I: procedure = .object
+  arg v = .int
+  return str_of(v as .string)
+
+String__valueOf__J: procedure = .object
+  arg v = .int
+  return str_of(v as .string)
+
+String__valueOf__F: procedure = .object
+  arg v = .float
+  return str_of(nrxrt..float_to_str(v))
+
+String__valueOf__D: procedure = .object
+  arg v = .float
+  return str_of(nrxrt..float_to_str(v))
+
+/* =========================================================================
+ * StringBuilder & StringBuffer (backed by nrxrt _sbuf arena)
+ * ========================================================================= */
+
+c_StringBuilder: class implements .t_Object .t_CharSequence .t_Appendable .t_StringBuilder
+  _id = .int
+  _type = .int
+  *: factory
+    arg initial = ''
+    _id = nrxrt..sbuf_new(initial)
+    _type = nrxrt..find_type('java.lang.StringBuilder')
+    return
+  tostring__v: method = .object
+    return str_of(nrxrt..sbuf_get(_id))
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+  length__v: method = .int
+    return nrxrt..sbuf_len(_id)
+  charat__i: method = .int
+    arg idx0 = .int
+    return nrxrt..sbuf_cp_at(_id, idx0)
+  codepointat__i: method = .int
+    arg idx0 = .int
+    return nrxrt..sbuf_cp_at(_id, idx0)
+  substring__i: method = .object
+    arg b = .int
+    s = .object
+    s = str_of(nrxrt..sbuf_get(_id))
+    return (s as .c_String).substring__i(b)
+  substring__ii: method = .object
+    arg b = .int, e = .int
+    s = .object
+    s = str_of(nrxrt..sbuf_get(_id))
+    return (s as .c_String).substring__ii(b, e)
+  subsequence__ii: method = .object
+    arg b = .int, e = .int
+    return substring__ii(b, e)
+  append__t: method = .object
+    arg s = .object
+    if nrxrt..is_null(s) then call nrxrt..sbuf_append_str(_id, 'null')
+    else call nrxrt..sbuf_append_str(_id, str_val(s))
+    return self as .object
+  append__o: method = .object
+    arg o = .object
+    call nrxrt..sbuf_append_str(_id, obj_to_str(o))
+    return self as .object
+  append__ljava_lang__charsequence__: method = .object
+    arg cs = .object
+    if nrxrt..is_null(cs) then call nrxrt..sbuf_append_str(_id, 'null')
+    else call nrxrt..sbuf_append_str(_id, charseq_str(cs))
+    return self as .object
+  append__ljava_lang__charsequence__ii: method = .object
+    arg cs = .object, start0 = .int, end0 = .int
+    raw = .string
+    if nrxrt..is_null(cs) then raw = 'null'
+    else raw = charseq_str(cs)
+    call nrxrt..sbuf_append_slice(_id, raw, start0, end0)
+    return self as .object
+  append__a1_c: method = .object
+    arg carr = .object
+    n = .int
+    n = nrxrt..arr_len(carr)
+    return append__a1_cii(carr, 0, n)
+  append__a1_cii: method = .object
+    arg carr = .object, off = .int, cnt = .int
+    n = .int
+    i = .int
+    cp = .int
+    n = nrxrt..arr_len(carr)
+    if off < 0 | cnt < 0 | off + cnt > n then do
+      call nrxrt..throw_sioobe('StringBuilder.append(char[], int, int) out of bounds')
+      return self as .object
+    end
+    do i = 0 to cnt - 1
+      cp = nrxrt..arr_get_i(carr, off + i)
+      call nrxrt..sbuf_append_cp(_id, cp)
+    end
+    return self as .object
+  append__z: method = .object
+    arg z = .int
+    if z <> 0 then call nrxrt..sbuf_append_str(_id, 'true')
+    else call nrxrt..sbuf_append_str(_id, 'false')
+    return self as .object
+  append__c: method = .object
+    arg cp = .int
+    call nrxrt..sbuf_append_cp(_id, cp)
+    return self as .object
+  append__i: method = .object
+    arg v = .int
+    call nrxrt..sbuf_append_str(_id, v as .string)
+    return self as .object
+  append__j: method = .object
+    arg v = .int
+    call nrxrt..sbuf_append_str(_id, v as .string)
+    return self as .object
+  append__f: method = .object
+    arg v = .float
+    call nrxrt..sbuf_append_str(_id, nrxrt..float_to_str(v))
+    return self as .object
+  append__d: method = .object
+    arg v = .float
+    call nrxrt..sbuf_append_str(_id, nrxrt..float_to_str(v))
+    return self as .object
+  appendcodepoint__i: method = .object
+    arg cp = .int
+    call nrxrt..sbuf_append_cp(_id, cp)
+    return self as .object
+  setcharat__ic: method = .void
+    arg idx0 = .int, cp = .int
+    cur = .string
+    n = .int
+    z0 = .int
+    p1 = .int
+    ln = .int
+    pre = ''
+    post = ''
+    mid = ''
+    z0 = 0
+    ignored = nrxrt..narrow_char(cp)
+    cur = nrxrt..sbuf_get(_id)
+    n = 0
+    assembler strlen n, cur
+    if idx0 < 0 | idx0 >= n then do
+      call nrxrt..throw_sioobe('StringBuilder.setCharAt index out of range: ' || idx0)
+      return
+    end
+    if idx0 > 0 then assembler substring pre, cur, z0, idx0
+    if idx0 + 1 < n then do
+      p1 = idx0 + 1
+      ln = n - idx0 - 1
+      assembler substring post, cur, p1, ln
+    end
+    assembler appendchar mid, cp
+    call nrxrt..sbuf_set(_id, pre || mid || post)
+    return
+  setlength__i: method = .void
+    arg newlen = .int
+    cur = .string
+    n = .int
+    z0 = .int
+    pre = ''
+    i = .int
+    z0 = 0
+    if newlen < 0 then do
+      call nrxrt..throw_sioobe('StringBuilder.setLength negative: ' || newlen)
+      return
+    end
+    cur = nrxrt..sbuf_get(_id)
+    n = 0
+    assembler strlen n, cur
+    if newlen = n then return
+    if newlen = 0 then do
+      call nrxrt..sbuf_set(_id, '')
+      return
+    end
+    if newlen < n then do
+      assembler substring pre, cur, z0, newlen
+      call nrxrt..sbuf_set(_id, pre)
+      return
+    end
+    do i = 1 to newlen - n
+      call nrxrt..sbuf_append_cp(_id, 0)
+    end
+    return
+  delete__ii: method = .object
+    arg start0 = .int, end0 = .int
+    cur = .string
+    n = .int
+    e = .int
+    z0 = .int
+    ln = .int
+    pre = ''
+    post = ''
+    z0 = 0
+    cur = nrxrt..sbuf_get(_id)
+    n = 0
+    assembler strlen n, cur
+    e = end0
+    if e > n then e = n
+    if start0 < 0 | start0 > n | start0 > e then do
+      call nrxrt..throw_sioobe('StringBuilder.delete invalid range')
+      return self as .object
+    end
+    if start0 = e then return self as .object
+    if start0 > 0 then assembler substring pre, cur, z0, start0
+    if e < n then do
+      ln = n - e
+      assembler substring post, cur, e, ln
+    end
+    call nrxrt..sbuf_set(_id, pre || post)
+    return self as .object
+  deletecharat__i: method = .object
+    arg idx0 = .int
+    n = .int
+    n = nrxrt..sbuf_len(_id)
+    if idx0 < 0 | idx0 >= n then do
+      call nrxrt..throw_sioobe('StringBuilder.deleteCharAt out of bounds: ' || idx0)
+      return self as .object
+    end
+    return delete__ii(idx0, idx0 + 1)
+  reverse__v: method = .object
+    cur = .string
+    n = .int
+    i = .int
+    cp = .int
+    out = ''
+    cur = nrxrt..sbuf_get(_id)
+    n = 0
+    assembler strlen n, cur
+    do i = n - 1 to 0 by -1
+      assembler strchar cp, cur, i
+      assembler appendchar out, cp
+    end
+    call nrxrt..sbuf_set(_id, out)
+    return self as .object
+  indexof__t: method = .int
+    arg sub = .object
+    return (str_of(nrxrt..sbuf_get(_id)) as .c_String).indexof__t(sub)
+  indexof__ti: method = .int
+    arg sub = .object, from0 = .int
+    return (str_of(nrxrt..sbuf_get(_id)) as .c_String).indexof__ti(sub, from0)
+
+c_StringBuffer: class implements .t_Object .t_CharSequence .t_Appendable .t_StringBuilder .t_StringBuffer
+  _id = .int
+  _type = .int
+  *: factory
+    arg initial = ''
+    _id = nrxrt..sbuf_new(initial)
+    _type = nrxrt..find_type('java.lang.StringBuffer')
+    return
+  tostring__v: method = .object
+    return str_of(nrxrt..sbuf_get(_id))
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+  length__v: method = .int
+    return nrxrt..sbuf_len(_id)
+  charat__i: method = .int
+    arg idx0 = .int
+    return nrxrt..sbuf_cp_at(_id, idx0)
+  codepointat__i: method = .int
+    arg idx0 = .int
+    return nrxrt..sbuf_cp_at(_id, idx0)
+  substring__i: method = .object
+    arg b = .int
+    return (str_of(nrxrt..sbuf_get(_id)) as .c_String).substring__i(b)
+  substring__ii: method = .object
+    arg b = .int, e = .int
+    return (str_of(nrxrt..sbuf_get(_id)) as .c_String).substring__ii(b, e)
+  subsequence__ii: method = .object
+    arg b = .int, e = .int
+    return substring__ii(b, e)
+  append__t: method = .object
+    arg s = .object
+    if nrxrt..is_null(s) then call nrxrt..sbuf_append_str(_id, 'null')
+    else call nrxrt..sbuf_append_str(_id, str_val(s))
+    return self as .object
+  append__o: method = .object
+    arg o = .object
+    call nrxrt..sbuf_append_str(_id, obj_to_str(o))
+    return self as .object
+  append__ljava_lang__charsequence__: method = .object
+    arg cs = .object
+    if nrxrt..is_null(cs) then call nrxrt..sbuf_append_str(_id, 'null')
+    else call nrxrt..sbuf_append_str(_id, charseq_str(cs))
+    return self as .object
+  append__ljava_lang__charsequence__ii: method = .object
+    arg cs = .object, start0 = .int, end0 = .int
+    raw = .string
+    if nrxrt..is_null(cs) then raw = 'null'
+    else raw = charseq_str(cs)
+    call nrxrt..sbuf_append_slice(_id, raw, start0, end0)
+    return self as .object
+  append__a1_c: method = .object
+    arg carr = .object
+    return append__a1_cii(carr, 0, nrxrt..arr_len(carr))
+  append__a1_cii: method = .object
+    arg carr = .object, off = .int, cnt = .int
+    n = .int
+    i = .int
+    n = nrxrt..arr_len(carr)
+    if off < 0 | cnt < 0 | off + cnt > n then do
+      call nrxrt..throw_sioobe('StringBuffer.append(char[], int, int) out of bounds')
+      return self as .object
+    end
+    do i = 0 to cnt - 1
+      call nrxrt..sbuf_append_cp(_id, nrxrt..arr_get_i(carr, off + i))
+    end
+    return self as .object
+  append__z: method = .object
+    arg z = .int
+    if z <> 0 then call nrxrt..sbuf_append_str(_id, 'true')
+    else call nrxrt..sbuf_append_str(_id, 'false')
+    return self as .object
+  append__c: method = .object
+    arg cp = .int
+    call nrxrt..sbuf_append_cp(_id, cp)
+    return self as .object
+  append__i: method = .object
+    arg v = .int
+    call nrxrt..sbuf_append_str(_id, v as .string)
+    return self as .object
+  append__j: method = .object
+    arg v = .int
+    call nrxrt..sbuf_append_str(_id, v as .string)
+    return self as .object
+  append__f: method = .object
+    arg v = .float
+    call nrxrt..sbuf_append_str(_id, nrxrt..float_to_str(v))
+    return self as .object
+  append__d: method = .object
+    arg v = .float
+    call nrxrt..sbuf_append_str(_id, nrxrt..float_to_str(v))
+    return self as .object
+  appendcodepoint__i: method = .object
+    arg cp = .int
+    call nrxrt..sbuf_append_cp(_id, cp)
+    return self as .object
+  setcharat__ic: method = .void
+    arg idx0 = .int, cp = .int
+    tmp = .c_StringBuilder
+    tmp = .c_StringBuilder(nrxrt..sbuf_get(_id))
+    call tmp.setcharat__ic(idx0, cp)
+    call nrxrt..sbuf_set(_id, str_val(tmp.tostring__v()))
+    return
+  setlength__i: method = .void
+    arg newlen = .int
+    tmp = .c_StringBuilder
+    tmp = .c_StringBuilder(nrxrt..sbuf_get(_id))
+    call tmp.setlength__i(newlen)
+    call nrxrt..sbuf_set(_id, str_val(tmp.tostring__v()))
+    return
+  delete__ii: method = .object
+    arg s0 = .int, e0 = .int
+    tmp = .c_StringBuilder
+    tmp = .c_StringBuilder(nrxrt..sbuf_get(_id))
+    ignored = tmp.delete__ii(s0, e0)
+    call nrxrt..sbuf_set(_id, str_val(tmp.tostring__v()))
+    return self as .object
+  deletecharat__i: method = .object
+    arg idx0 = .int
+    return delete__ii(idx0, idx0 + 1)
+  reverse__v: method = .object
+    tmp = .c_StringBuilder
+    tmp = .c_StringBuilder(nrxrt..sbuf_get(_id))
+    ignored = tmp.reverse__v()
+    call nrxrt..sbuf_set(_id, str_val(tmp.tostring__v()))
+    return self as .object
+  indexof__t: method = .int
+    arg sub = .object
+    return (str_of(nrxrt..sbuf_get(_id)) as .c_String).indexof__t(sub)
+  indexof__ti: method = .int
+    arg sub = .object, from0 = .int
+    return (str_of(nrxrt..sbuf_get(_id)) as .c_String).indexof__ti(sub, from0)
+
+StringBuilder__new__V: procedure = .object
+  return .c_StringBuilder('') as .object
+
+StringBuilder__new__I: procedure = .object
+  arg cap = .int
+  if cap < 0 then call nrxrt..throw_new(17, 'java.lang.NegativeArraySizeException', 'Negative capacity')
+  return .c_StringBuilder('') as .object
+
+StringBuilder__new__T: procedure = .object
+  arg s = .object
+  return .c_StringBuilder(str_val(s)) as .object
+
+StringBuilder__new__Ljava_lang__CharSequence__: procedure = .object
+  arg cs = .object
+  return .c_StringBuilder(charseq_str(cs)) as .object
+
+StringBuffer__new__V: procedure = .object
+  return .c_StringBuffer('') as .object
+
+StringBuffer__new__I: procedure = .object
+  arg cap = .int
+  if cap < 0 then call nrxrt..throw_new(17, 'java.lang.NegativeArraySizeException', 'Negative capacity')
+  return .c_StringBuffer('') as .object
+
+StringBuffer__new__T: procedure = .object
+  arg s = .object
+  return .c_StringBuffer(str_val(s)) as .object
+
+/* =========================================================================
+ * Character (UTF-32 Scalar Contract)
+ * ========================================================================= */
+
+c_Character: class implements .t_Object .t_Comparable .t_Character
+  _id = .int
+  _type = .int
+  _cp = .int
+  *: factory
+    arg cp = .int
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.lang.Character')
+    _cp = nrxrt..narrow_char(cp)
+    return
+  charvalue__v: method = .int
+    return _cp
+  tostring__v: method = .object
+    return String__valueOf__C(_cp)
+  equals__o: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if other is .c_Character then return _cp = (other as .c_Character).charvalue__v()
+    return 0
+  hashcode__v: method = .int
+    return _cp
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+  compareto__o: method = .int
+    arg other = .object
+    ignored = nrxrt..check_non_null(other, 'Character.compareTo null')
+    if \(other is .c_Character) then do
+      call nrxrt..throw_cce('Cannot compare Character to non-Character')
+      return 0
+    end
+    return _cp - (other as .c_Character).charvalue__v()
+
+Character__new__C: procedure = .object
+  arg cp = .int
+  return .c_Character(cp) as .object
+
+Character__valueOf__C: procedure = .object
+  arg cp = .int
+  return .c_Character(cp) as .object
+
+Character__charCount__I: procedure = .int
+  arg cp = .int
+  if cp < 0 | cp > 1114111 then do
+    call nrxrt..throw_iae('Invalid code point: ' || cp)
+    return 1
+  end
+  return 1
+
+Character__toChars__I: procedure = .object
+  arg cp = .int
+  arr = .object
+  if cp < 0 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then do
+    call nrxrt..throw_iae('Invalid Unicode scalar codepoint in Character.toChars: ' || cp)
+    return nrxrt..null_ref()
+  end
+  arr = nrxrt..arr_new1(4, 1, 'char')
+  call nrxrt..arr_set_i(arr, 0, cp)
+  return arr
+
+Character__toChars__IA1_CI: procedure = .int
+  arg cp = .int, dst = .object, idx = .int
+  if cp < 0 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then do
+    call nrxrt..throw_iae('Invalid Unicode scalar codepoint in Character.toChars: ' || cp)
+    return 0
+  end
+  call nrxrt..arr_set_i(dst, idx, cp)
+  return 1
+
+Character__isValidCodePoint__I: procedure = .int
+  arg cp = .int
+  return cp >= 0 & cp <= 1114111 & \(cp >= 55296 & cp <= 57343)
+
+Character__isBmpCodePoint__I: procedure = .int
+  arg cp = .int
+  return cp >= 0 & cp <= 65535 & \(cp >= 55296 & cp <= 57343)
+
+Character__isSupplementaryCodePoint__I: procedure = .int
+  arg cp = .int
+  return cp >= 65536 & cp <= 1114111
+
+Character__isSurrogate__I: procedure = .int
+  arg cp = .int
+  return cp >= 55296 & cp <= 57343
+
+Character__isHighSurrogate__I: procedure = .int
+  arg cp = .int
+  return cp >= 55296 & cp <= 56319
+
+Character__isLowSurrogate__I: procedure = .int
+  arg cp = .int
+  return cp >= 56320 & cp <= 57343
+
+Character__isSurrogatePair__II: procedure = .int
+  arg hi = .int, lo = .int
+  return (hi >= 55296 & hi <= 56319) & (lo >= 56320 & lo <= 57343)
+
+Character__toCodePoint__II: procedure = .int
+  arg hi = .int, lo = .int
+  return ((hi - 55296) * 1024) + (lo - 56320) + 65536
+
+Character__isDigit__I: procedure = .int
+  arg cp = .int
+  if cp >= 48 & cp <= 57 then return 1
+  if cp >= 65296 & cp <= 65305 then return 1
+  if cp >= 1632 & cp <= 1641 then return 1
+  if cp >= 2406 & cp <= 2415 then return 1
+  return 0
+
+Character__isLetter__I: procedure = .int
+  arg cp = .int
+  s = ''
+  up = .string
+  lo = .string
+  if (cp >= 65 & cp <= 90) | (cp >= 97 & cp <= 122) then return 1
+  if cp < 128 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then return 0
+  assembler appendchar s, cp
+  up = rxunicode..toUppercase(s)
+  lo = rxunicode..toLowercase(s)
+  if up \== lo then return 1
+  if cp >= 192 & cp <= 687 & cp \= 215 & cp \= 247 then return 1
+  if cp >= 19968 & cp <= 40959 then return 1
+  return 0
+
+Character__isLetterOrDigit__I: procedure = .int
+  arg cp = .int
+  if Character__isDigit__I(cp) then return 1
+  return Character__isLetter__I(cp)
+
+Character__isWhitespace__I: procedure = .int
+  arg cp = .int
+  if cp = 9 | cp = 10 | cp = 11 | cp = 12 | cp = 13 | cp = 28 | cp = 29 | cp = 30 | cp = 31 | cp = 32 then return 1
+  if cp = 5760 | (cp >= 8192 & cp <= 8202 & cp \= 8199) | cp = 8232 | cp = 8233 | cp = 8287 | cp = 12288 then return 1
+  return 0
+
+Character__isSpaceChar__I: procedure = .int
+  arg cp = .int
+  if cp = 32 | cp = 160 | cp = 5760 | (cp >= 8192 & cp <= 8202) | cp = 8239 | cp = 8287 | cp = 12288 then return 1
+  return 0
+
+Character__isUpperCase__I: procedure = .int
+  arg cp = .int
+  s = ''
+  lo = .string
+  if cp >= 65 & cp <= 90 then return 1
+  if cp < 128 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then return 0
+  assembler appendchar s, cp
+  lo = rxunicode..toLowercase(s)
+  return lo \== s & rxunicode..toUppercase(s) == s
+
+Character__isLowerCase__I: procedure = .int
+  arg cp = .int
+  s = ''
+  up = .string
+  if cp >= 97 & cp <= 122 then return 1
+  if cp < 128 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then return 0
+  assembler appendchar s, cp
+  up = rxunicode..toUppercase(s)
+  return up \== s & rxunicode..toLowercase(s) == s
+
+Character__isAlphabetic__I: procedure = .int
+  arg cp = .int
+  return Character__isLetter__I(cp)
+
+Character__isISOControl__I: procedure = .int
+  arg cp = .int
+  return (cp >= 0 & cp <= 31) | (cp >= 127 & cp <= 159)
+
+Character__toUpperCase__I: procedure = .int
+  arg cp = .int
+  s = ''
+  up = .string
+  n = .int
+  res = .int
+  idx0 = 0
+  if cp >= 97 & cp <= 122 then return cp - 32
+  if cp < 128 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then return cp
+  assembler appendchar s, cp
+  up = rxunicode..toUppercase(s)
+  n = 0
+  assembler strlen n, up
+  if n = 1 then do
+    assembler strchar res, up, idx0
+    return res
+  end
+  return cp
+
+Character__toLowerCase__I: procedure = .int
+  arg cp = .int
+  s = ''
+  lo = .string
+  n = .int
+  res = .int
+  idx0 = 0
+  if cp >= 65 & cp <= 90 then return cp + 32
+  if cp < 128 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then return cp
+  assembler appendchar s, cp
+  lo = rxunicode..toLowercase(s)
+  n = 0
+  assembler strlen n, lo
+  if n = 1 then do
+    assembler strchar res, lo, idx0
+    return res
+  end
+  return cp
+
+Character__digit__II: procedure = .int
+  arg cp = .int, radix = .int
+  v = .int
+  if radix < 2 | radix > 36 then return -1
+  v = -1
+  if cp >= 48 & cp <= 57 then v = cp - 48
+  else if cp >= 65 & cp <= 90 then v = cp - 65 + 10
+  else if cp >= 97 & cp <= 122 then v = cp - 97 + 10
+  if v >= 0 & v < radix then return v
+  return -1
+
+Character__toString__C: procedure = .object
+  arg cp = .int
+  return String__valueOf__C(cp)
+
+Character__toString__I: procedure = .object
+  arg cp = .int
+  return String__valueOf__C(cp)
+
+/* =========================================================================
+ * Primitive Wrappers: Boolean, Byte, Short, Integer, Long, Float, Double
+ * ========================================================================= */
+
+c_Boolean: class implements .t_Object .t_Comparable .t_Boolean
+  _id = .int
+  _type = .int
+  _v = .int
+  *: factory
+    arg v = .int
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.lang.Boolean')
+    if v <> 0 then _v = 1
+    else _v = 0
+    return
+  booleanvalue__v: method = .int
+    return _v
+  tostring__v: method = .object
+    return String__valueOf__Z(_v)
+  equals__o: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if other is .c_Boolean then return _v = (other as .c_Boolean).booleanvalue__v()
+    return 0
+  hashcode__v: method = .int
+    if _v then return 1231
+    return 1237
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+  compareto__o: method = .int
+    arg other = .object
+    ignored = nrxrt..check_non_null(other, 'Boolean.compareTo null')
+    if \(other is .c_Boolean) then do
+      call nrxrt..throw_cce('Cannot compare Boolean to non-Boolean')
+      return 0
+    end
+    return _v - (other as .c_Boolean).booleanvalue__v()
+
+ensure_booleans: procedure = .void expose _bool_true _bool_false _bool_ready
+  if _bool_ready then return
+  _bool_true = .c_Boolean(1) as .object
+  _bool_false = .c_Boolean(0) as .object
+  _bool_ready = 1
+  return
+
+Boolean__get_TRUE: procedure = .object expose _bool_true _bool_false _bool_ready
+  call ensure_booleans()
+  return _bool_true
+
+Boolean__get_FALSE: procedure = .object expose _bool_true _bool_false _bool_ready
+  call ensure_booleans()
+  return _bool_false
+
+Boolean__new__Z: procedure = .object
+  arg z = .int
+  return .c_Boolean(z) as .object
+
+Boolean__new__T: procedure = .object
+  arg s = .object
+  return .c_Boolean(Boolean__parseBoolean__T(s)) as .object
+
+Boolean__valueOf__Z: procedure = .object expose _bool_true _bool_false _bool_ready
+  arg z = .int
+  call ensure_booleans()
+  if z <> 0 then return _bool_true
+  return _bool_false
+
+Boolean__valueOf__T: procedure = .object
+  arg s = .object
+  return Boolean__valueOf__Z(Boolean__parseBoolean__T(s))
+
+Boolean__parseBoolean__T: procedure = .int
+  arg s = .object
+  if nrxrt..is_null(s) then return 0
+  return lower(str_val(s)) == 'true'
+
+Boolean__toString__Z: procedure = .object
+  arg z = .int
+  return String__valueOf__Z(z)
+
+parse_radix_int64: procedure = .int
+  arg text_obj = .object, radix = .int, min_val = .int, max_val = .int
+  s = .string
+  n = .int
+  i = .int
+  neg = .int
+  cp = .int
+  d = .int
+  acc = .int
+  lim = .int
+  if nrxrt..is_null(text_obj) then do
+    call nrxrt..throw_nfe('null')
+    return 0
+  end
+  if radix < 2 | radix > 36 then do
+    call nrxrt..throw_nfe('radix ' || radix || ' out of range')
+    return 0
+  end
+  s = str_val(text_obj)
+  n = 0
+  assembler strlen n, s
+  if n = 0 then do
+    call nrxrt..throw_nfe('empty string')
+    return 0
+  end
+  i = 0
+  neg = 0
+  assembler strchar cp, s, i
+  if cp = 45 then do
+    neg = 1
+    i = 1
+  end
+  else if cp = 43 then i = 1
+  if i >= n then do
+    call nrxrt..throw_nfe(s)
+    return 0
+  end
+  /* Accumulate negative magnitude to handle MIN_VALUE (-2^63 / -2^31) cleanly without overflow */
+  if neg then lim = min_val
+  else lim = -max_val
+  acc = 0
+  do while i < n
+    assembler strchar cp, s, i
+    d = Character__digit__II(cp, radix)
+    if d < 0 then do
+      call nrxrt..throw_nfe('For input string: "' || s || '"')
+      return 0
+    end
+    if acc < (lim + d) <idiv> radix then do
+      call nrxrt..throw_nfe('Numeric overflow for input string: "' || s || '"')
+      return 0
+    end
+    acc = acc * radix - d
+    i = i + 1
+  end
+  if neg then return acc
+  return -acc
+
+format_radix_int64: procedure = .string
+  arg val = .int, radix = .int, unsigned_bits = 0
+  alphabet = '0123456789abcdefghijklmnopqrstuvwxyz'
+  u = .int
+  neg = .int
+  out = ''
+  rem = .int
+  shift_step = .int
+  mask = .int
+  i = .int
+  if val = 0 then return '0'
+  if unsigned_bits = 32 then do
+    u = val <and> 4294967295
+    do while u > 0
+      rem = u % radix
+      out = substr(alphabet, rem + 1, 1) || out
+      u = u <idiv> radix
+    end
+    return out
+  end
+  if unsigned_bits = 64 & (radix = 16 | radix = 2 | radix = 8) then do
+    shift_step = 4
+    mask = 15
+    if radix = 2 then do; shift_step = 1; mask = 1; end
+    if radix = 8 then do; shift_step = 3; mask = 7; end
+    u = val
+    do i = 1 to 64
+      if u = 0 then leave
+      rem = u <and> mask
+      out = substr(alphabet, rem + 1, 1) || out
+      assembler iushr u, u, shift_step
+    end
+    return out
+  end
+  neg = val < 0
+  u = val
+  if neg then do
+    /* Handle -9223372036854775808 carefully */
+    rem = -(u % radix)
+    out = substr(alphabet, rem + 1, 1)
+    u = -(u <idiv> radix)
+  end
+  do while u > 0
+    rem = u % radix
+    out = substr(alphabet, rem + 1, 1) || out
+    u = u <idiv> radix
+  end
+  if neg then out = '-' || out
+  return out
+
+c_Byte: class implements .t_Object .t_Comparable .t_Number .t_Byte
+  _id = .int
+  _type = .int
+  _v = .int
+  *: factory
+    arg v = .int
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.lang.Byte')
+    _v = nrxrt..narrow_byte(v)
+    return
+  bytevalue__v: method = .int
+    return _v
+  shortvalue__v: method = .int
+    return _v
+  intvalue__v: method = .int
+    return _v
+  longvalue__v: method = .int
+    return _v
+  floatvalue__v: method = .float
+    return _v as .float
+  doublevalue__v: method = .float
+    return _v as .float
+  tostring__v: method = .object
+    return str_of(_v as .string)
+  equals__o: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if other is .c_Byte then return _v = (other as .c_Byte).bytevalue__v()
+    return 0
+  hashcode__v: method = .int
+    return _v
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+  compareto__o: method = .int
+    arg other = .object
+    ignored = nrxrt..check_non_null(other, 'Byte.compareTo null')
+    if \(other is .c_Byte) then do; call nrxrt..throw_cce('Byte.compareTo'); return 0; end
+    return _v - (other as .c_Byte).bytevalue__v()
+
+Byte__new__B: procedure = .object
+  arg v = .int
+  return .c_Byte(v) as .object
+
+Byte__valueOf__B: procedure = .object
+  arg v = .int
+  return .c_Byte(v) as .object
+
+Byte__parseByte__T: procedure = .int
+  arg s = .object
+  return parse_radix_int64(s, 10, -128, 127)
+
+Byte__parseByte__TI: procedure = .int
+  arg s = .object, r = .int
+  return parse_radix_int64(s, r, -128, 127)
+
+Byte__toUnsignedInt__B: procedure = .int
+  arg b = .int
+  return b <and> 255
+
+Byte__toUnsignedLong__B: procedure = .int
+  arg b = .int
+  return b <and> 255
+
+Byte__toString__B: procedure = .object
+  arg b = .int
+  return str_of(nrxrt..narrow_byte(b) as .string)
+
+c_Short: class implements .t_Object .t_Comparable .t_Number .t_Short
+  _id = .int
+  _type = .int
+  _v = .int
+  *: factory
+    arg v = .int
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.lang.Short')
+    _v = nrxrt..narrow_short(v)
+    return
+  bytevalue__v: method = .int
+    return nrxrt..narrow_byte(_v)
+  shortvalue__v: method = .int
+    return _v
+  intvalue__v: method = .int
+    return _v
+  longvalue__v: method = .int
+    return _v
+  floatvalue__v: method = .float
+    return _v as .float
+  doublevalue__v: method = .float
+    return _v as .float
+  tostring__v: method = .object
+    return str_of(_v as .string)
+  equals__o: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if other is .c_Short then return _v = (other as .c_Short).shortvalue__v()
+    return 0
+  hashcode__v: method = .int
+    return _v
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+  compareto__o: method = .int
+    arg other = .object
+    ignored = nrxrt..check_non_null(other, 'Short.compareTo null')
+    if \(other is .c_Short) then do; call nrxrt..throw_cce('Short.compareTo'); return 0; end
+    return _v - (other as .c_Short).shortvalue__v()
+
+Short__new__S: procedure = .object
+  arg v = .int
+  return .c_Short(v) as .object
+
+Short__valueOf__S: procedure = .object
+  arg v = .int
+  return .c_Short(v) as .object
+
+Short__parseShort__T: procedure = .int
+  arg s = .object
+  return parse_radix_int64(s, 10, -32768, 32767)
+
+Short__toUnsignedInt__S: procedure = .int
+  arg v = .int
+  return v <and> 65535
+
+Short__toString__S: procedure = .object
+  arg v = .int
+  return str_of(nrxrt..narrow_short(v) as .string)
+
+c_Integer: class implements .t_Object .t_Comparable .t_Number .t_Integer
+  _id = .int
+  _type = .int
+  _v = .int
+  *: factory
+    arg v = .int
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.lang.Integer')
+    _v = nrxrt..narrow_int(v)
+    return
+  bytevalue__v: method = .int
+    return nrxrt..narrow_byte(_v)
+  shortvalue__v: method = .int
+    return nrxrt..narrow_short(_v)
+  intvalue__v: method = .int
+    return _v
+  longvalue__v: method = .int
+    return _v
+  floatvalue__v: method = .float
+    return _v as .float
+  doublevalue__v: method = .float
+    return _v as .float
+  tostring__v: method = .object
+    return str_of(_v as .string)
+  equals__o: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if other is .c_Integer then return _v = (other as .c_Integer).intvalue__v()
+    return 0
+  hashcode__v: method = .int
+    return _v
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+  compareto__o: method = .int
+    arg other = .object
+    ov = .int
+    ignored = nrxrt..check_non_null(other, 'Integer.compareTo null')
+    if \(other is .c_Integer) then do; call nrxrt..throw_cce('Integer.compareTo'); return 0; end
+    ov = (other as .c_Integer).intvalue__v()
+    if _v < ov then return -1
+    if _v > ov then return 1
+    return 0
+
+Integer__new__I: procedure = .object
+  arg v = .int
+  return .c_Integer(v) as .object
+
+Integer__valueOf__I: procedure = .object
+  arg v = .int
+  return .c_Integer(v) as .object
+
+Integer__valueOf__T: procedure = .object
+  arg s = .object
+  return .c_Integer(Integer__parseInt__T(s)) as .object
+
+Integer__parseInt__T: procedure = .int
+  arg s = .object
+  return parse_radix_int64(s, 10, -2147483648, 2147483647)
+
+Integer__parseInt__TI: procedure = .int
+  arg s = .object, r = .int
+  return parse_radix_int64(s, r, -2147483648, 2147483647)
+
+Integer__toHexString__I: procedure = .object
+  arg v = .int
+  return str_of(format_radix_int64(v, 16, 32))
+
+Integer__toBinaryString__I: procedure = .object
+  arg v = .int
+  return str_of(format_radix_int64(v, 2, 32))
+
+Integer__toOctalString__I: procedure = .object
+  arg v = .int
+  return str_of(format_radix_int64(v, 8, 32))
+
+Integer__toString__I: procedure = .object
+  arg v = .int
+  return str_of(nrxrt..narrow_int(v) as .string)
+
+Integer__toString__II: procedure = .object
+  arg v = .int, r = .int
+  rad = .int
+  rad = r
+  if rad < 2 | rad > 36 then rad = 10
+  return str_of(format_radix_int64(nrxrt..narrow_int(v), rad, 0))
+
+Integer__compare__II: procedure = .int
+  arg a = .int, b = .int
+  if a < b then return -1
+  if a > b then return 1
+  return 0
+
+Integer__rotateLeft__II: procedure = .int
+  arg v = .int, dist = .int
+  d = .int
+  u = .int
+  rsh = .int
+  lpart = 0
+  rpart = 0
+  res = 0
+  d = dist <and> 31
+  if d = 0 then do
+    assembler isext res, v, 32
+    return res
+  end
+  u = v <and> 4294967295
+  rsh = 32 - d
+  assembler ishl lpart, u, d
+  assembler iushr rpart, u, rsh
+  res = lpart <or> rpart
+  assembler isext res, res, 32
+  return res
+
+Integer__rotateRight__II: procedure = .int
+  arg v = .int, dist = .int
+  d = .int
+  u = .int
+  lsh = .int
+  lpart = 0
+  rpart = 0
+  res = 0
+  d = dist <and> 31
+  if d = 0 then do
+    assembler isext res, v, 32
+    return res
+  end
+  u = v <and> 4294967295
+  lsh = 32 - d
+  assembler iushr rpart, u, d
+  assembler ishl lpart, u, lsh
+  res = rpart <or> lpart
+  assembler isext res, res, 32
+  return res
+
+c_Long: class implements .t_Object .t_Comparable .t_Number .t_Long
+  _id = .int
+  _type = .int
+  _v = .int
+  *: factory
+    arg v = .int
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.lang.Long')
+    _v = v
+    return
+  bytevalue__v: method = .int
+    return nrxrt..narrow_byte(_v)
+  shortvalue__v: method = .int
+    return nrxrt..narrow_short(_v)
+  intvalue__v: method = .int
+    return nrxrt..narrow_int(_v)
+  longvalue__v: method = .int
+    return _v
+  floatvalue__v: method = .float
+    return _v as .float
+  doublevalue__v: method = .float
+    return _v as .float
+  tostring__v: method = .object
+    return str_of(_v as .string)
+  equals__o: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if other is .c_Long then return _v = (other as .c_Long).longvalue__v()
+    return 0
+  hashcode__v: method = .int
+    hi = 0
+    res = 0
+    assembler iushr hi, _v, 32
+    res = _v <xor> hi
+    assembler isext res, res, 32
+    return res
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+  compareto__o: method = .int
+    arg other = .object
+    ov = .int
+    ignored = nrxrt..check_non_null(other, 'Long.compareTo null')
+    if \(other is .c_Long) then do; call nrxrt..throw_cce('Long.compareTo'); return 0; end
+    ov = (other as .c_Long).longvalue__v()
+    if _v < ov then return -1
+    if _v > ov then return 1
+    return 0
+
+Long__new__J: procedure = .object
+  arg v = .int
+  return .c_Long(v) as .object
+
+Long__valueOf__J: procedure = .object
+  arg v = .int
+  return .c_Long(v) as .object
+
+Long__valueOf__T: procedure = .object
+  arg s = .object
+  return .c_Long(Long__parseLong__T(s)) as .object
+
+Long__parseLong__T: procedure = .int
+  arg s = .object
+  min64 = .int
+  min64 = -9223372036854775807 - 1
+  return parse_radix_int64(s, 10, min64, 9223372036854775807)
+
+Long__parseLong__TI: procedure = .int
+  arg s = .object, r = .int
+  min64 = .int
+  min64 = -9223372036854775807 - 1
+  return parse_radix_int64(s, r, min64, 9223372036854775807)
+
+Long__toHexString__J: procedure = .object
+  arg v = .int
+  return str_of(format_radix_int64(v, 16, 64))
+
+Long__toString__J: procedure = .object
+  arg v = .int
+  return str_of(v as .string)
+
+Long__compare__JJ: procedure = .int
+  arg a = .int, b = .int
+  if a < b then return -1
+  if a > b then return 1
+  return 0
+
+Long__rotateLeft__JI: procedure = .int
+  arg v = .int, dist = .int
+  d = .int
+  rsh = .int
+  lpart = 0
+  rpart = 0
+  d = dist <and> 63
+  if d = 0 then return v
+  rsh = 64 - d
+  assembler ishl lpart, v, d
+  assembler iushr rpart, v, rsh
+  return lpart <or> rpart
+
+Long__rotateRight__JI: procedure = .int
+  arg v = .int, dist = .int
+  d = .int
+  lsh = .int
+  lpart = 0
+  rpart = 0
+  d = dist <and> 63
+  if d = 0 then return v
+  lsh = 64 - d
+  assembler iushr rpart, v, d
+  assembler ishl lpart, v, lsh
+  return rpart <or> lpart
+
+c_Float: class implements .t_Object .t_Comparable .t_Number .t_Float
+  _id = .int
+  _type = .int
+  _v = .float
+  *: factory
+    arg v = .float
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.lang.Float')
+    _v = v
+    return
+  bytevalue__v: method = .int
+    return nrxrt..narrow_byte(_v as .int)
+  shortvalue__v: method = .int
+    return nrxrt..narrow_short(_v as .int)
+  intvalue__v: method = .int
+    return nrxrt..narrow_int(_v as .int)
+  longvalue__v: method = .int
+    return _v as .int
+  floatvalue__v: method = .float
+    return _v
+  doublevalue__v: method = .float
+    return _v
+  tostring__v: method = .object
+    return str_of(nrxrt..float_to_str(_v))
+  equals__o: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if other is .c_Float then return _v = (other as .c_Float).floatvalue__v()
+    return 0
+  hashcode__v: method = .int
+    return nrxrt..narrow_int((_v * 1000.0) as .int)
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+  compareto__o: method = .int
+    arg other = .object
+    ov = .float
+    ignored = nrxrt..check_non_null(other, 'Float.compareTo null')
+    if \(other is .c_Float) then do; call nrxrt..throw_cce('Float.compareTo'); return 0; end
+    ov = (other as .c_Float).floatvalue__v()
+    if _v < ov then return -1
+    if _v > ov then return 1
+    return 0
+
+Float__new__F: procedure = .object
+  arg v = .float
+  return .c_Float(v) as .object
+
+Float__valueOf__F: procedure = .object
+  arg v = .float
+  return .c_Float(v) as .object
+
+Float__parseFloat__T: procedure = .float
+  arg s = .object
+  return Double__parseDouble__T(s)
+
+Float__isNaN__F: procedure = .int
+  arg v = .float
+  return Double__isNaN__D(v)
+
+Float__isInfinite__F: procedure = .int
+  arg v = .float
+  return Double__isInfinite__D(v)
+
+Float__toString__F: procedure = .object
+  arg v = .float
+  return str_of(nrxrt..float_to_str(v))
+
+c_Double: class implements .t_Object .t_Comparable .t_Number .t_Double
+  _id = .int
+  _type = .int
+  _v = .float
+  *: factory
+    arg v = .float
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.lang.Double')
+    _v = v
+    return
+  bytevalue__v: method = .int
+    return nrxrt..narrow_byte(_v as .int)
+  shortvalue__v: method = .int
+    return nrxrt..narrow_short(_v as .int)
+  intvalue__v: method = .int
+    return nrxrt..narrow_int(_v as .int)
+  longvalue__v: method = .int
+    return _v as .int
+  floatvalue__v: method = .float
+    return _v
+  doublevalue__v: method = .float
+    return _v
+  tostring__v: method = .object
+    return str_of(nrxrt..float_to_str(_v))
+  equals__o: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if other is .c_Double then return _v = (other as .c_Double).doublevalue__v()
+    return 0
+  hashcode__v: method = .int
+    bits = .binary
+    call binresize bits, 8
+    <at..f64>(0) bits = _v
+    return nrxrt..narrow_int((<at..i64>(0) bits) <xor> ((<at..i64>(0) bits) <shr> 32))
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+  compareto__o: method = .int
+    arg other = .object
+    ov = .float
+    ignored = nrxrt..check_non_null(other, 'Double.compareTo null')
+    if \(other is .c_Double) then do; call nrxrt..throw_cce('Double.compareTo'); return 0; end
+    ov = (other as .c_Double).doublevalue__v()
+    if _v < ov then return -1
+    if _v > ov then return 1
+    return 0
+
+Double__new__D: procedure = .object
+  arg v = .float
+  return .c_Double(v) as .object
+
+Double__valueOf__D: procedure = .object
+  arg v = .float
+  return .c_Double(v) as .object
+
+Double__parseDouble__T: procedure = .float
+  arg s = .object
+  raw = .string
+  f = .float
+  if nrxrt..is_null(s) then do
+    call nrxrt..throw_npe('Double.parseDouble null')
+    return 0.0
+  end
+  raw = strip(str_val(s))
+  if \nrxrt..dec_validate(raw) then do
+    call nrxrt..throw_nfe('For input string: "' || raw || '"')
+    return 0.0
+  end
+  do
+    f = raw as .float
+    return f
+  on signal
+    call nrxrt..throw_nfe('For input string: "' || raw || '"')
+    return 0.0
+  end
+  return 0.0
+
+Double__isNaN__D: procedure = .int
+  arg v = .float
+  bits = .binary
+  b = .int
+  call binresize bits, 8
+  <at..f64>(0) bits = v
+  b = <at..i64>(0) bits
+  return (b <and> 9218868437227405312) = 9218868437227405312 & (b <and> 4503599627370495) <> 0
+
+Double__isInfinite__D: procedure = .int
+  arg v = .float
+  bits = .binary
+  b = .int
+  call binresize bits, 8
+  <at..f64>(0) bits = v
+  b = <at..i64>(0) bits
+  return (b <and> 9218868437227405312) = 9218868437227405312 & (b <and> 4503599627370495) = 0
+
+Double__toString__D: procedure = .object
+  arg v = .float
+  return str_of(nrxrt..float_to_str(v))
+
+/* =========================================================================
+ * Math
+ * ========================================================================= */
+
+Math__get_PI: procedure = .float
+  return 3.14159265358979323846
+
+Math__get_E: procedure = .float
+  return 2.71828182845904523536
+
+Math__abs__I: procedure = .int
+  arg x = .int
+  if x < 0 then return nrxrt..narrow_int(-x)
+  return x
+
+Math__abs__J: procedure = .int
+  arg x = .int
+  if x < 0 then return -x
+  return x
+
+Math__abs__F: procedure = .float
+  arg x = .float
+  if x < 0.0 then return -x
+  return x
+
+Math__abs__D: procedure = .float
+  arg x = .float
+  if x < 0.0 then return -x
+  return x
+
+Math__min__II: procedure = .int
+  arg a = .int, b = .int
+  if a <= b then return a
+  return b
+
+Math__min__JJ: procedure = .int
+  arg a = .int, b = .int
+  if a <= b then return a
+  return b
+
+Math__min__FF: procedure = .float
+  arg a = .float, b = .float
+  if a <= b then return a
+  return b
+
+Math__min__DD: procedure = .float
+  arg a = .float, b = .float
+  if a <= b then return a
+  return b
+
+Math__max__II: procedure = .int
+  arg a = .int, b = .int
+  if a >= b then return a
+  return b
+
+Math__max__JJ: procedure = .int
+  arg a = .int, b = .int
+  if a >= b then return a
+  return b
+
+Math__max__FF: procedure = .float
+  arg a = .float, b = .float
+  if a >= b then return a
+  return b
+
+Math__max__DD: procedure = .float
+  arg a = .float, b = .float
+  if a >= b then return a
+  return b
+
+Math__sqrt__D: procedure = .float
+  arg x = .float
+  if x = 0.0 then return 0.0
+  return x ** 0.5
+
+Math__pow__DD: procedure = .float
+  arg a = .float, b = .float
+  return a ** b
+
+Math__exp__D: procedure = .float
+  arg x = .float
+  return 2.71828182845904523536 ** x
+
+Math__log__D: procedure = .float
+  arg x = .float
+  y = .float
+  ey = .float
+  i = .int
+  if x <= 0.0 then return -1.0e308
+  y = 0.0
+  do while x >= 2.0
+    x = x / 2.71828182845904523536
+    y = y + 1.0
+  end
+  do while x < 0.5
+    x = x * 2.71828182845904523536
+    y = y - 1.0
+  end
+  y = y + (x - 1.0)
+  do i = 1 to 10
+    ey = Math__exp__D(y)
+    y = y + 2.0 * (x - ey) / (x + ey)
+  end
+  return y
+
+Math__log10__D: procedure = .float
+  arg x = .float
+  return Math__log__D(x) / 2.30258509299404568402
+
+Math__sin__D: procedure = .float
+  arg x = .float
+  twopi = .float
+  pi = .float
+  k = .int
+  term = .float
+  sum = .float
+  x2 = .float
+  n = .int
+  pi = 3.14159265358979323846
+  twopi = 2.0 * pi
+  k = (x / twopi) as .int
+  x = x - (k as .float) * twopi
+  if x > pi then x = x - twopi
+  if x < -pi then x = x + twopi
+  term = x
+  sum = x
+  x2 = -(x * x)
+  do n = 1 to 14
+    term = term * x2 / (((2 * n) * (2 * n + 1)) as .float)
+    sum = sum + term
+  end
+  return sum
+
+Math__cos__D: procedure = .float
+  arg x = .float
+  return Math__sin__D(x + 1.57079632679489661923)
+
+Math__tan__D: procedure = .float
+  arg x = .float
+  return Math__sin__D(x) / Math__cos__D(x)
+
+Math__atan__D: procedure = .float
+  arg x = .float
+  neg = .int
+  inv = .int
+  sum = .float
+  term = .float
+  x2 = .float
+  k = .int
+  shift = .int
+  neg = 0
+  if x < 0.0 then do; neg = 1; x = -x; end
+  inv = 0
+  if x > 1.0 then do; inv = 1; x = 1.0 / x; end
+  shift = 0
+  if x > 0.2679491924311227 then do
+    shift = 1
+    x = (x - 0.57735026918962576451) / (1.0 + 0.57735026918962576451 * x)
+  end
+  term = x
+  sum = x
+  x2 = -(x * x)
+  do k = 1 to 18
+    term = term * x2
+    sum = sum + term / ((2 * k + 1) as .float)
+  end
+  if shift then sum = sum + 0.52359877559829887308
+  if inv then sum = 1.57079632679489661923 - sum
+  if neg then sum = -sum
+  return sum
+
+Math__asin__D: procedure = .float
+  arg x = .float
+  if x >= 1.0 then return 1.57079632679489661923
+  if x <= -1.0 then return -1.57079632679489661923
+  return Math__atan__D(x / Math__sqrt__D(1.0 - x * x))
+
+Math__acos__D: procedure = .float
+  arg x = .float
+  return 1.57079632679489661923 - Math__asin__D(x)
+
+Math__atan2__DD: procedure = .float
+  arg y = .float, x = .float
+  pi = .float
+  pi = 3.14159265358979323846
+  if x > 0.0 then return Math__atan__D(y / x)
+  if x < 0.0 & y >= 0.0 then return Math__atan__D(y / x) + pi
+  if x < 0.0 & y < 0.0 then return Math__atan__D(y / x) - pi
+  if x = 0.0 & y > 0.0 then return pi / 2.0
+  if x = 0.0 & y < 0.0 then return -(pi / 2.0)
+  return 0.0
+
+Math__floor__D: procedure = .float
+  arg x = .float
+  i = .int
+  f = .float
+  i = x as .int
+  f = i as .float
+  if f > x then f = f - 1.0
+  return f
+
+Math__ceil__D: procedure = .float
+  arg x = .float
+  i = .int
+  f = .float
+  i = x as .int
+  f = i as .float
+  if f < x then f = f + 1.0
+  return f
+
+Math__round__D: procedure = .int
+  arg x = .float
+  return Math__floor__D(x + 0.5) as .int
+
+Math__signum__D: procedure = .float
+  arg x = .float
+  if x > 0.0 then return 1.0
+  if x < 0.0 then return -1.0
+  return 0.0
+
+Math__hypot__DD: procedure = .float
+  arg x = .float, y = .float
+  return Math__sqrt__D(x * x + y * y)
+
+/* =========================================================================
+ * System
+ * ========================================================================= */
+
+System__arraycopy__OIOII: procedure = .void
+  arg src = .object, sp = .int, dst = .object, dp = .int, len = .int
+  call nrxrt..arr_copy(src, sp, dst, dp, len)
+  return
+
+System__exit__I: procedure = .void
+  arg status = .int
+  call nrxrt..exit_now(status)
+  return
+
+System__currentTimeMillis__V: procedure = .int
+  us = .int
+  us = 0
+  assembler mtime us
+  return us <idiv> 1000
+
+System__nanoTime__V: procedure = .int
+  us = .int
+  us = 0
+  assembler mtime us
+  return us * 1000
+
+System__lineSeparator__V: procedure = .object
+  return str_of('0a'x)
+
+System__getenv__T: procedure = .object
+  arg key_obj = .object
+  k = .string
+  v = .string
+  k = str_val(key_obj)
+  v = ''
+  assembler getenv v, k
+  if v == '' then return nrxrt..null_ref()
+  return str_of(v)
+
+System__getProperty__T: procedure = .object expose _props_keys _props_vals
+  arg key_obj = .object
+  return System__getProperty__TT(key_obj, nrxrt..null_ref())
+
+System__getProperty__TT: procedure = .object expose _props_keys _props_vals
+  arg key_obj = .object, def_obj = .object
+  k = .string
+  i = .int
+  k = str_val(key_obj)
+  if k == '' then do
+    call nrxrt..throw_iae('key can not be empty')
+    return nrxrt..null_ref()
+  end
+  do i = 1 to _props_keys[0]
+    if _props_keys[i] == k then return str_of(_props_vals[i])
+  end
+  return def_obj
+
+System__setProperty__TT: procedure = .object expose _props_keys _props_vals
+  arg key_obj = .object, val_obj = .object
+  k = .string
+  v = .string
+  i = .int
+  old = .object
+  n = .int
+  k = str_val(key_obj)
+  v = str_val(val_obj)
+  if k == '' then do
+    call nrxrt..throw_iae('key can not be empty')
+    return nrxrt..null_ref()
+  end
+  do i = 1 to _props_keys[0]
+    if _props_keys[i] == k then do
+      old = str_of(_props_vals[i])
+      _props_vals[i] = v
+      return old
+    end
+  end
+  n = _props_keys[0] + 1
+  _props_keys[n] = k
+  _props_vals[n] = v
+  return nrxrt..null_ref()
+
+System__identityHashCode__O: procedure = .int
+  arg obj = .object
+  return nrxrt..ref_id(obj)
+
+System__gc__V: procedure = .void
+  call nrxrt..gc_collect()
+  return
+
+/* =========================================================================
+ * Cooperative java.lang.Thread over rxfiber (FIBERFORK / FIBERPARK / FIBERYIELD)
+ * Prefix $state layout in nrxrt._heap (3 slots):
+ *   slot 1 (.int):    nrxrt thread registry slot_id (0 = main fiber)
+ *   slot 2 (.object): target Runnable (or null when invoking self.run())
+ *   slot 3 (.object): Thread name String
+ * ========================================================================= */
+
+thread_fiber_entry: procedure = .void
+  arg slot_id = .int
+  target = .object
+  run_ifc = .t_Runnable
+  ign_exc = .object
+  call nrxrt..thread_enter_fiber(slot_id)
+  target = nrxrt..thread_target_of(slot_id)
+  do
+    if \nrxrt..is_null(target) then do
+      run_ifc = target as .t_Runnable
+      call run_ifc.run__v()
+    end
+  on signal as sig
+    ign_exc = nrxrt..catch_signal(sig)
+  end
+  call nrxrt..thread_finish_fiber(slot_id)
+  return
+
+Thread__run_obj: procedure = .void
+  arg self_obj = .object
+  tgt = .object
+  run_ifc = .t_Runnable
+  tgt = nrxrt..field_get_obj(self_obj, 2)
+  if \nrxrt..is_null(tgt) & \nrxrt..same_ref(tgt, self_obj) then do
+    run_ifc = tgt as .t_Runnable
+    call run_ifc.run__v()
+  end
+  return
+
+Thread__start_obj: procedure = .void
+  arg self_obj = .object
+  slot_id = .int
+  st = 0
+  cid = 0
+  slot_id = nrxrt..field_get_int(self_obj, 1)
+  if slot_id <= 0 | nrxrt..thread_state_of(slot_id) <> 0 then do
+    call nrxrt..throw_ise('IllegalThreadStateException: Thread already started')
+    return
+  end
+  assembler fiberfork st, cid, thread_fiber_entry(), slot_id
+  if st <> 0 then do
+    call nrxrt..throw_ise('Failed to start cooperative Thread fiber (status=' || st || ')')
+    return
+  end
+  call nrxrt..thread_bind_fid(slot_id, cid)
+  return
+
+Thread__join_obj: procedure = .void
+  arg self_obj = .object
+  slot_id = .int
+  slot_id = nrxrt..field_get_int(self_obj, 1)
+  if slot_id = 0 & nrxrt..current_fiber_id() = 1 then do
+    call nrxrt..throw_ise('Main fiber cannot join itself')
+    return
+  end
+  if slot_id > 0 then call nrxrt..thread_join(slot_id)
+  return
+
+Thread__isAlive_obj: procedure = .int
+  arg self_obj = .object
+  slot_id = .int
+  slot_id = nrxrt..field_get_int(self_obj, 1)
+  if slot_id = 0 then return 1
+  return nrxrt..thread_state_of(slot_id) = 1
+
+Thread__getName_obj: procedure = .object
+  arg self_obj = .object
+  nm = .object
+  nm = nrxrt..field_get_obj(self_obj, 3)
+  if nrxrt..is_null(nm) then return str_of('Thread')
+  return nm
+
+Thread__setName_obj: procedure = .void
+  arg self_obj = .object, name_obj = .object
+  ignored = nrxrt..check_non_null(name_obj, 'Thread.setName(null)')
+  call nrxrt..field_set_obj(self_obj, 3, name_obj)
+  return
+
+Thread__getId_obj: procedure = .int
+  arg self_obj = .object
+  slot_id = .int
+  slot_id = nrxrt..field_get_int(self_obj, 1)
+  if slot_id = 0 then return 1
+  return nrxrt..thread_id_of(slot_id)
+
+c_Thread: class implements .t_Object .t_Runnable .t_Thread
+  _id = .int
+  _type = .int
+  *: factory
+    arg hid = 0, tid = 0
+    _id = hid
+    _type = tid
+    if _type = 0 then _type = nrxrt..find_type('java.lang.Thread')
+    if _id = 0 then _id = nrxrt..heap_alloc(3)
+    if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608
+    return
+  run__v: method = .void
+    call Thread__run_obj(self as .object)
+    return
+  start__v: method = .void
+    call Thread__start_obj(self as .object)
+    return
+  join__v: method = .void
+    call Thread__join_obj(self as .object)
+    return
+  isalive__v: method = .int
+    return Thread__isAlive_obj(self as .object)
+  getname__v: method = .object
+    return Thread__getName_obj(self as .object)
+  setname__t: method = .void
+    arg nm = .object
+    call Thread__setName_obj(self as .object, nm)
+    return
+  getid__v: method = .int
+    return Thread__getId_obj(self as .object)
+  tostring__v: method = .object
+    return str_of('Thread[' || str_val(getname__v()) || ',5,main]')
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+
+Thread__init__Ljava_lang__Runnable__T: procedure = .void
+  arg self_obj = .object, target_obj = .object, name_obj = .object
+  slot_id = .int
+  nm = .object
+  slot_id = nrxrt..thread_register(self_obj, target_obj)
+  nm = name_obj
+  if nrxrt..is_null(nm) then nm = str_of('Thread-' || slot_id)
+  call nrxrt..field_set_int(self_obj, 1, slot_id)
+  call nrxrt..field_set_obj(self_obj, 2, target_obj)
+  call nrxrt..field_set_obj(self_obj, 3, nm)
+  return
+
+Thread__init__V: procedure = .void
+  arg self_obj = .object
+  call Thread__init__Ljava_lang__Runnable__T(self_obj, nrxrt..null_ref(), nrxrt..null_ref())
+  return
+
+Thread__init__Ljava_lang__Runnable__: procedure = .void
+  arg self_obj = .object, target_obj = .object
+  call Thread__init__Ljava_lang__Runnable__T(self_obj, target_obj, nrxrt..null_ref())
+  return
+
+Thread__init__T: procedure = .void
+  arg self_obj = .object, name_obj = .object
+  ignored = nrxrt..check_non_null(name_obj, 'Thread(String) name cannot be null')
+  call Thread__init__Ljava_lang__Runnable__T(self_obj, nrxrt..null_ref(), name_obj)
+  return
+
+Thread__new__V: procedure = .object
+  h = .object
+  h = nrxrt..tag_heap_ref(.c_Thread() as .object)
+  call Thread__init__V(h)
+  return h
+
+Thread__new__Ljava_lang__Runnable__: procedure = .object
+  arg target_obj = .object
+  h = .object
+  h = nrxrt..tag_heap_ref(.c_Thread() as .object)
+  call Thread__init__Ljava_lang__Runnable__(h, target_obj)
+  return h
+
+Thread__new__T: procedure = .object
+  arg name_obj = .object
+  h = .object
+  h = nrxrt..tag_heap_ref(.c_Thread() as .object)
+  call Thread__init__T(h, name_obj)
+  return h
+
+Thread__new__Ljava_lang__Runnable__T: procedure = .object
+  arg target_obj = .object, name_obj = .object
+  h = .object
+  ignored = nrxrt..check_non_null(name_obj, 'Thread(Runnable, String) name cannot be null')
+  h = nrxrt..tag_heap_ref(.c_Thread() as .object)
+  call Thread__init__Ljava_lang__Runnable__T(h, target_obj, name_obj)
+  return h
+
+Thread__yield__V: procedure = .void
+  call nrxrt..thread_yield()
+  return
+
+Thread__currentThread__V: procedure = .object
+  slot_id = .int
+  obj = .object
+  mobj = .object
+  slot_id = nrxrt..current_thread_slot()
+  if slot_id > 0 then do
+    obj = nrxrt..thread_obj_of(slot_id)
+    if \nrxrt..is_null(obj) then return obj
+  end
+  mobj = nrxrt..get_main_thread_obj()
+  if nrxrt..is_null(mobj) then do
+    mobj = nrxrt..tag_heap_ref(.c_Thread() as .object)
+    call nrxrt..field_set_int(mobj, 1, 0)
+    call nrxrt..field_set_obj(mobj, 2, nrxrt..null_ref())
+    call nrxrt..field_set_obj(mobj, 3, str_of('main'))
+    call nrxrt..set_main_thread_obj(mobj)
+  end
+  return mobj
+
+System__setStreams: procedure = .void expose _sys_out _sys_err
+  arg out_stream = .object, err_stream = .object
+  _sys_out = out_stream
+  _sys_err = err_stream
+  return
+
+System__get_out: procedure = .object expose _sys_out
+  return _sys_out
+
+System__get_err: procedure = .object expose _sys_err
+  return _sys_err
+
+/* =========================================================================
+ * Throwable, Error, Exception & RuntimeException Hierarchy
+ * Prefix $state layout in nrxrt._heap:
+ *   slot 1 (.object): message String handle (or null)
+ *   slot 2 (.object): cause Throwable handle (or null)
+ * ========================================================================= */
+
+c_Throwable: class implements .t_Object .t_Throwable
+  _id = .int
+  _type = .int
+  *: factory
+    arg hid = 0, tid = 4
+    _id = hid
+    _type = tid
+    if _id = 0 then _id = nrxrt..heap_alloc(2)
+    if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608
+    return
+  getmessage__v: method = .object
+    return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object
+    return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object
+    return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object
+    arg cause = .object
+    call nrxrt..field_set_obj(self as .object, 2, cause)
+    return self as .object
+  printstacktrace__v: method = .void
+    ignored = lineout('stderr', str_val(tostring__v()))
+    return
+  tostring__v: method = .object
+    qn = .string
+    mobj = .object
+    qn = nrxrt..type_name(_type)
+    mobj = nrxrt..field_get_obj(self as .object, 1)
+    if nrxrt..is_null(mobj) then return str_of(qn)
+    return str_of(qn || ': ' || str_val(mobj))
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return Class__forTypeId(_type)
+
+c_Error: class implements .t_Object .t_Throwable .t_Error
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 7; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_AssertionError: class implements .t_Object .t_Throwable .t_Error .t_AssertionError
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 0; _id = hid; _type = tid; if _type = 0 then _type = nrxrt..find_type('java.lang.AssertionError'); if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_OutOfMemoryError: class implements .t_Object .t_Throwable .t_Error .t_OutOfMemoryError
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 0; _id = hid; _type = tid; if _type = 0 then _type = nrxrt..find_type('java.lang.OutOfMemoryError'); if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_StackOverflowError: class implements .t_Object .t_Throwable .t_Error .t_StackOverflowError
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 0; _id = hid; _type = tid; if _type = 0 then _type = nrxrt..find_type('java.lang.StackOverflowError'); if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_Exception: class implements .t_Object .t_Throwable .t_Exception
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 5; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_RuntimeException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 6; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_NullPointerException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_NullPointerException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 8; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_IllegalArgumentException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_IllegalArgumentException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 9; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_NumberFormatException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_IllegalArgumentException .t_NumberFormatException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 10; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_IllegalStateException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_IllegalStateException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 11; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_IndexOutOfBoundsException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_IndexOutOfBoundsException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 12; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_ArrayIndexOutOfBoundsException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_IndexOutOfBoundsException .t_ArrayIndexOutOfBoundsException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 13; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_StringIndexOutOfBoundsException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_IndexOutOfBoundsException .t_StringIndexOutOfBoundsException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 14; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_ArithmeticException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_ArithmeticException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 15; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_ClassCastException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_ClassCastException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 16; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_NegativeArraySizeException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_NegativeArraySizeException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 17; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_ArrayStoreException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_ArrayStoreException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 18; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_UnsupportedOperationException: class implements .t_Object .t_Throwable .t_Exception .t_RuntimeException .t_UnsupportedOperationException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 19; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+c_ReflectiveOperationException: class implements .t_Object .t_Throwable .t_Exception .t_ReflectiveOperationException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 0; _id = hid; _type = tid; if _type = 0 then _type = nrxrt..find_type('java.lang.ReflectiveOperationException'); if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return str_of(nrxrt..type_name(_type)); return str_of(nrxrt..type_name(_type) || ': ' || str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return Class__forTypeId(_type)
+
+/* Throwable $init & $new constructors */
+Throwable__init__V: procedure = .void; arg s = .object; call nrxrt..field_set_obj(s, 1, nrxrt..null_ref()); call nrxrt..field_set_obj(s, 2, nrxrt..null_ref()); return
+Throwable__init__T: procedure = .void; arg s = .object, m = .object; call nrxrt..field_set_obj(s, 1, m); call nrxrt..field_set_obj(s, 2, nrxrt..null_ref()); return
+Throwable__init__TLjava_lang__Throwable__: procedure = .void; arg s = .object, m = .object, c = .object; call nrxrt..field_set_obj(s, 1, m); call nrxrt..field_set_obj(s, 2, c); return
+Throwable__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_Throwable() as .object); call Throwable__init__V(h); return h
+Throwable__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_Throwable() as .object); call Throwable__init__T(h, m); return h
+Throwable__new__TLjava_lang__Throwable__: procedure = .object; arg m = .object, c = .object; h = nrxrt..tag_heap_ref(.c_Throwable() as .object); call Throwable__init__TLjava_lang__Throwable__(h, m, c); return h
+
+Error__init__V: procedure = .void; arg s = .object; call Throwable__init__V(s); return
+Error__init__T: procedure = .void; arg s = .object, m = .object; call Throwable__init__T(s, m); return
+Error__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_Error() as .object); call Error__init__V(h); return h
+Error__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_Error() as .object); call Error__init__T(h, m); return h
+
+AssertionError__init__V: procedure = .void; arg s = .object; call Error__init__V(s); return
+AssertionError__init__T: procedure = .void; arg s = .object, m = .object; call Error__init__T(s, m); return
+AssertionError__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_AssertionError() as .object); call AssertionError__init__V(h); return h
+AssertionError__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_AssertionError() as .object); call AssertionError__init__T(h, m); return h
+AssertionError__new__O: procedure = .object; arg o = .object; h = nrxrt..tag_heap_ref(.c_AssertionError() as .object); call AssertionError__init__T(h, str_of(obj_to_str(o))); return h
+
+OutOfMemoryError__init__V: procedure = .void; arg s = .object; call Error__init__V(s); return
+OutOfMemoryError__init__T: procedure = .void; arg s = .object, m = .object; call Error__init__T(s, m); return
+OutOfMemoryError__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_OutOfMemoryError() as .object); call OutOfMemoryError__init__V(h); return h
+OutOfMemoryError__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_OutOfMemoryError() as .object); call OutOfMemoryError__init__T(h, m); return h
+
+StackOverflowError__init__V: procedure = .void; arg s = .object; call Error__init__V(s); return
+StackOverflowError__init__T: procedure = .void; arg s = .object, m = .object; call Error__init__T(s, m); return
+StackOverflowError__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_StackOverflowError() as .object); call StackOverflowError__init__V(h); return h
+StackOverflowError__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_StackOverflowError() as .object); call StackOverflowError__init__T(h, m); return h
+
+Exception__init__V: procedure = .void; arg s = .object; call Throwable__init__V(s); return
+Exception__init__T: procedure = .void; arg s = .object, m = .object; call Throwable__init__T(s, m); return
+Exception__init__TLjava_lang__Throwable__: procedure = .void; arg s = .object, m = .object, c = .object; call Throwable__init__TLjava_lang__Throwable__(s, m, c); return
+Exception__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_Exception() as .object); call Exception__init__V(h); return h
+Exception__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_Exception() as .object); call Exception__init__T(h, m); return h
+Exception__new__TLjava_lang__Throwable__: procedure = .object; arg m = .object, c = .object; h = nrxrt..tag_heap_ref(.c_Exception() as .object); call Exception__init__TLjava_lang__Throwable__(h, m, c); return h
+
+RuntimeException__init__V: procedure = .void; arg s = .object; call Exception__init__V(s); return
+RuntimeException__init__T: procedure = .void; arg s = .object, m = .object; call Exception__init__T(s, m); return
+RuntimeException__init__TLjava_lang__Throwable__: procedure = .void; arg s = .object, m = .object, c = .object; call Exception__init__TLjava_lang__Throwable__(s, m, c); return
+RuntimeException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_RuntimeException() as .object); call RuntimeException__init__V(h); return h
+RuntimeException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_RuntimeException() as .object); call RuntimeException__init__T(h, m); return h
+RuntimeException__new__TLjava_lang__Throwable__: procedure = .object; arg m = .object, c = .object; h = nrxrt..tag_heap_ref(.c_RuntimeException() as .object); call RuntimeException__init__TLjava_lang__Throwable__(h, m, c); return h
+
+NullPointerException__init__V: procedure = .void; arg s = .object; call RuntimeException__init__V(s); return
+NullPointerException__init__T: procedure = .void; arg s = .object, m = .object; call RuntimeException__init__T(s, m); return
+NullPointerException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_NullPointerException() as .object); call NullPointerException__init__V(h); return h
+NullPointerException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_NullPointerException() as .object); call NullPointerException__init__T(h, m); return h
+
+IllegalArgumentException__init__V: procedure = .void; arg s = .object; call RuntimeException__init__V(s); return
+IllegalArgumentException__init__T: procedure = .void; arg s = .object, m = .object; call RuntimeException__init__T(s, m); return
+IllegalArgumentException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_IllegalArgumentException() as .object); call IllegalArgumentException__init__V(h); return h
+IllegalArgumentException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_IllegalArgumentException() as .object); call IllegalArgumentException__init__T(h, m); return h
+
+NumberFormatException__init__V: procedure = .void; arg s = .object; call IllegalArgumentException__init__V(s); return
+NumberFormatException__init__T: procedure = .void; arg s = .object, m = .object; call IllegalArgumentException__init__T(s, m); return
+NumberFormatException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_NumberFormatException() as .object); call NumberFormatException__init__V(h); return h
+NumberFormatException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_NumberFormatException() as .object); call NumberFormatException__init__T(h, m); return h
+
+IllegalStateException__init__V: procedure = .void; arg s = .object; call RuntimeException__init__V(s); return
+IllegalStateException__init__T: procedure = .void; arg s = .object, m = .object; call RuntimeException__init__T(s, m); return
+IllegalStateException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_IllegalStateException() as .object); call IllegalStateException__init__V(h); return h
+IllegalStateException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_IllegalStateException() as .object); call IllegalStateException__init__T(h, m); return h
+
+IndexOutOfBoundsException__init__V: procedure = .void; arg s = .object; call RuntimeException__init__V(s); return
+IndexOutOfBoundsException__init__T: procedure = .void; arg s = .object, m = .object; call RuntimeException__init__T(s, m); return
+IndexOutOfBoundsException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_IndexOutOfBoundsException() as .object); call IndexOutOfBoundsException__init__V(h); return h
+IndexOutOfBoundsException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_IndexOutOfBoundsException() as .object); call IndexOutOfBoundsException__init__T(h, m); return h
+
+ArrayIndexOutOfBoundsException__init__V: procedure = .void; arg s = .object; call IndexOutOfBoundsException__init__V(s); return
+ArrayIndexOutOfBoundsException__init__T: procedure = .void; arg s = .object, m = .object; call IndexOutOfBoundsException__init__T(s, m); return
+ArrayIndexOutOfBoundsException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_ArrayIndexOutOfBoundsException() as .object); call ArrayIndexOutOfBoundsException__init__V(h); return h
+ArrayIndexOutOfBoundsException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_ArrayIndexOutOfBoundsException() as .object); call ArrayIndexOutOfBoundsException__init__T(h, m); return h
+
+StringIndexOutOfBoundsException__init__V: procedure = .void; arg s = .object; call IndexOutOfBoundsException__init__V(s); return
+StringIndexOutOfBoundsException__init__T: procedure = .void; arg s = .object, m = .object; call IndexOutOfBoundsException__init__T(s, m); return
+StringIndexOutOfBoundsException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_StringIndexOutOfBoundsException() as .object); call StringIndexOutOfBoundsException__init__V(h); return h
+StringIndexOutOfBoundsException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_StringIndexOutOfBoundsException() as .object); call StringIndexOutOfBoundsException__init__T(h, m); return h
+
+ArithmeticException__init__V: procedure = .void; arg s = .object; call RuntimeException__init__V(s); return
+ArithmeticException__init__T: procedure = .void; arg s = .object, m = .object; call RuntimeException__init__T(s, m); return
+ArithmeticException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_ArithmeticException() as .object); call ArithmeticException__init__V(h); return h
+ArithmeticException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_ArithmeticException() as .object); call ArithmeticException__init__T(h, m); return h
+
+ClassCastException__init__V: procedure = .void; arg s = .object; call RuntimeException__init__V(s); return
+ClassCastException__init__T: procedure = .void; arg s = .object, m = .object; call RuntimeException__init__T(s, m); return
+ClassCastException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_ClassCastException() as .object); call ClassCastException__init__V(h); return h
+ClassCastException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_ClassCastException() as .object); call ClassCastException__init__T(h, m); return h
+
+NegativeArraySizeException__init__V: procedure = .void; arg s = .object; call RuntimeException__init__V(s); return
+NegativeArraySizeException__init__T: procedure = .void; arg s = .object, m = .object; call RuntimeException__init__T(s, m); return
+NegativeArraySizeException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_NegativeArraySizeException() as .object); call NegativeArraySizeException__init__V(h); return h
+NegativeArraySizeException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_NegativeArraySizeException() as .object); call NegativeArraySizeException__init__T(h, m); return h
+
+ArrayStoreException__init__V: procedure = .void; arg s = .object; call RuntimeException__init__V(s); return
+ArrayStoreException__init__T: procedure = .void; arg s = .object, m = .object; call RuntimeException__init__T(s, m); return
+ArrayStoreException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_ArrayStoreException() as .object); call ArrayStoreException__init__V(h); return h
+ArrayStoreException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_ArrayStoreException() as .object); call ArrayStoreException__init__T(h, m); return h
+
+UnsupportedOperationException__init__V: procedure = .void; arg s = .object; call RuntimeException__init__V(s); return
+UnsupportedOperationException__init__T: procedure = .void; arg s = .object, m = .object; call RuntimeException__init__T(s, m); return
+UnsupportedOperationException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_UnsupportedOperationException() as .object); call UnsupportedOperationException__init__V(h); return h
+UnsupportedOperationException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_UnsupportedOperationException() as .object); call UnsupportedOperationException__init__T(h, m); return h
+
+ReflectiveOperationException__init__V: procedure = .void; arg s = .object; call Exception__init__V(s); return
+ReflectiveOperationException__init__T: procedure = .void; arg s = .object, m = .object; call Exception__init__T(s, m); return
+ReflectiveOperationException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_ReflectiveOperationException() as .object); call ReflectiveOperationException__init__V(h); return h
+ReflectiveOperationException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_ReflectiveOperationException() as .object); call ReflectiveOperationException__init__T(h, m); return h

@@ -1,0 +1,601 @@
+/* cREXX License (MIT).
+ * Pure-Rexx Level B Qualification, Conformance, Witness, Scaling & Corpus Runner
+ * for Level N (`NetRexx`).
+ *
+ * Exercises:
+ * 1. Runtime & Stdlib Unit Suite (`check_units`)
+ * 2. Handwritten RXAS 1.0 Target Witnesses (`check_witnesses`)
+ * 3. Compiler Asymptotic Work Scaling Gate (`work_scaling_16_256`, alpha <= 1.15)
+ * 4. Conformance Fixtures (`research/netrexx/tests/fixtures/{pos_01..13,neg_01..05}.nrx`)
+ *    across AOT (`rxbvm` + `rxtvm`) and direct `--run` (`llndynamic`), verifying exact
+ *    expected output and AOT vs `--run` parity
+ * 5. Showcase Examples (`research/netrexx/examples/` `.nrx`) across AOT (`rxbvm` + `rxtvm`)
+ *    and `--run`, verifying AOT vs `--run` parity
+ * 6. Real Unmodified In-Tree NetRexx Corpus:
+ *    - `packages/rexx-csv/netrexx/rexxcsv/Csv*.nrx` + `CsvChecks.nrx` + `NetRexxDemo.nrx`
+ *      + `CsvContracts.nrx` (compiling cleanly & verifying documented UTF-32 `toChars(55296)`
+ *      boundary)
+ *    - All 12 `tests/benchmarks/cross-runtime/netrexx/` `.nrx` workloads across AOT
+ *      (`rxbvm` + `rxtvm`) and `--run`
+ */
+options levelb
+import rxfnsb
+import rxfs
+import llncompiler
+import check_units
+import check_witnesses
+import check_scaling
+
+normalize_newlines: procedure = .string
+  arg s = .string
+  t = .string
+  t = changestr('0d0a'x, s, '0a'x)
+  t = changestr('0d'x, t, '0a'x)
+  do while length(t) > 0 & (right(t, 1) == '0a'x | right(t, 1) == ' ')
+    t = left(t, length(t) - 1)
+  end
+  return t
+
+read_text_file: procedure = .string
+  arg path = .string
+  raw = .binary
+  raw = readbinary(path)
+  return normalize_newlines(raw as .string)
+
+spawn_cmd: procedure = .int
+  arg exe = .string, args = .string[], expose sout = .string, expose serr = .string
+  cmdargv = .string[]
+  i = .int
+  sout = ''
+  serr = ''
+  cmdargv[1] = exe
+  do i = 1 to args[0]
+    cmdargv[i + 1] = args[i]
+  end
+  address crexx 'run :cmdargv[]' output sout error serr
+  return rc
+
+matches_filter: procedure = .int
+  arg name = .string, filt = .string
+  if filt == '' then return 1
+  return pos(lower(filt), lower(name)) > 0
+
+run_rxcn_cli: procedure = .int
+  arg vm_exe = .string, rxcn_bin = .string, cargs = .string[], expose sout = .string, expose serr = .string
+  vargs = .string[]
+  i = .int
+  vargs[1] = rxcn_bin
+  vargs[2] = '-a'
+  do i = 1 to cargs[0]
+    vargs[i + 2] = cargs[i]
+  end
+  return spawn_cmd(vm_exe, vargs, sout, serr)
+
+run_compiled_rxbin: procedure = .int
+  arg vm_exe = .string, prog_bin = .string, pargs = .string[], expose sout = .string, expose serr = .string
+  vargs = .string[]
+  i = .int
+  vargs[1] = prog_bin
+  if pargs[0] > 0 then do
+    vargs[2] = '-a'
+    do i = 1 to pargs[0]
+      vargs[i + 2] = pargs[i]
+    end
+  end
+  return spawn_cmd(vm_exe, vargs, sout, serr)
+
+rm_if_exists: procedure = .void
+  arg p = .string
+  out = .string[]
+  err = .string[]
+  if rxfs..isfile(p) then do
+    address crexx 'rm :p' output out error err
+  end
+  return
+
+append_sdirs: procedure = .void
+  arg expose cargs = .string[], src_dir = .string
+  rest = .string
+  semi = .int
+  one = .string
+  rest = src_dir
+  do while rest \== ''
+    semi = pos(';', rest)
+    if semi > 0 then do
+      one = strip(left(rest, semi - 1))
+      rest = substr(rest, semi + 1)
+    end
+    else do
+      one = strip(rest)
+      rest = ''
+    end
+    if one \== '' then do
+      cargs[cargs[0] + 1] = '-s'
+      cargs[cargs[0] + 1] = one
+    end
+  end
+  return
+
+verify_positive_program: procedure = .int
+  arg label = .string, nrx_path = .string, expected_exact = .string, must_contain = .string, src_dir = .string, prog_args = .string[], run_prog_args = .string[], tdir = .string, bdir = .string, do_aot = .int, do_run = .int, use_bvm = .int, use_tvm = .int
+  rxbvm = .string
+  rxtvm = .string
+  rxcn = .string
+  out_bin = .string
+  cargs = .string[]
+  sout = .string
+  serr = .string
+  rc_c = .int
+  aot_b_out = .string
+  aot_t_out = .string
+  run_out = .string
+  have_aot_out = .int
+  ref_out = .string
+  i = .int
+
+  rxbvm = tdir || '/bin/rxbvm'
+  rxtvm = tdir || '/bin/rxtvm'
+  rxcn = bdir || '/bin/rxc-n.rxbin'
+  out_bin = bdir || '/scratch/test_' || changestr('/', changestr('.', label, '_'), '_') || '.rxbin'
+  have_aot_out = 0
+  ref_out = ''
+
+  if do_aot then do
+    assembler setattrs cargs, 0
+    cargs[cargs[0] + 1] = '--toolchain-build'; cargs[cargs[0] + 1] = tdir
+    cargs[cargs[0] + 1] = '--build-dir'; cargs[cargs[0] + 1] = bdir
+    if src_dir \== '' then call append_sdirs(cargs, src_dir)
+    cargs[cargs[0] + 1] = '--link'
+    cargs[cargs[0] + 1] = '-o'; cargs[cargs[0] + 1] = out_bin
+    cargs[cargs[0] + 1] = nrx_path
+    rc_c = run_rxcn_cli(rxbvm, rxcn, cargs, sout, serr)
+    if rc_c <> 0 then do
+      say 'FAIL [' || label || '] AOT compile failed (rc=' || rc_c || '): ' || sout || ' ' || serr
+      return 0
+    end
+
+    if use_bvm then do
+      rc_c = run_compiled_rxbin(rxbvm, out_bin, prog_args, sout, serr)
+      aot_b_out = normalize_newlines(sout)
+      if rc_c <> 0 then do
+        say 'FAIL [' || label || '] AOT rxbvm failed (rc=' || rc_c || '): ' || aot_b_out || ' ' || serr
+        call rm_if_exists(out_bin)
+        return 0
+      end
+      if expected_exact \== '' & aot_b_out \== expected_exact then do
+        say 'FAIL [' || label || '] AOT rxbvm output mismatch!'
+        say '  Expected: ' || expected_exact
+        say '  Actual:   ' || aot_b_out
+        call rm_if_exists(out_bin)
+        return 0
+      end
+      if must_contain \== '' & pos(must_contain, aot_b_out) = 0 then do
+        say 'FAIL [' || label || '] AOT rxbvm missing ''' || must_contain || ''': ' || aot_b_out
+        call rm_if_exists(out_bin)
+        return 0
+      end
+      ref_out = aot_b_out
+      have_aot_out = 1
+    end
+
+    if use_tvm then do
+      rc_c = run_compiled_rxbin(rxtvm, out_bin, prog_args, sout, serr)
+      aot_t_out = normalize_newlines(sout)
+      if rc_c <> 0 then do
+        say 'FAIL [' || label || '] AOT rxtvm failed (rc=' || rc_c || '): ' || aot_t_out || ' ' || serr
+        call rm_if_exists(out_bin)
+        return 0
+      end
+      if expected_exact \== '' & aot_t_out \== expected_exact then do
+        say 'FAIL [' || label || '] AOT rxtvm output mismatch!'
+        call rm_if_exists(out_bin)
+        return 0
+      end
+      if must_contain \== '' & pos(must_contain, aot_t_out) = 0 then do
+        say 'FAIL [' || label || '] AOT rxtvm missing ''' || must_contain || ''': ' || aot_t_out
+        call rm_if_exists(out_bin)
+        return 0
+      end
+      if have_aot_out & aot_t_out \== ref_out then do
+        say 'FAIL [' || label || '] rxbvm vs rxtvm parity mismatch!'
+        call rm_if_exists(out_bin)
+        return 0
+      end
+      ref_out = aot_t_out
+      have_aot_out = 1
+    end
+    call rm_if_exists(out_bin)
+  end
+
+  if do_run then do
+    assembler setattrs cargs, 0
+    cargs[cargs[0] + 1] = '--toolchain-build'; cargs[cargs[0] + 1] = tdir
+    cargs[cargs[0] + 1] = '--build-dir'; cargs[cargs[0] + 1] = bdir
+    if src_dir \== '' then call append_sdirs(cargs, src_dir)
+    cargs[cargs[0] + 1] = '--run'
+    cargs[cargs[0] + 1] = nrx_path
+    if run_prog_args[0] > 0 then do
+      cargs[cargs[0] + 1] = '--'
+      do i = 1 to run_prog_args[0]
+        cargs[cargs[0] + 1] = run_prog_args[i]
+      end
+    end
+    rc_c = run_rxcn_cli(rxbvm, rxcn, cargs, sout, serr)
+    run_out = normalize_newlines(sout)
+    if rc_c <> 0 then do
+      say 'FAIL [' || label || '] --run failed (rc=' || rc_c || '): ' || run_out || ' ' || serr
+      return 0
+    end
+    if expected_exact \== '' & run_out \== expected_exact then do
+      say 'FAIL [' || label || '] --run output mismatch!'
+      say '  Expected: ' || expected_exact
+      say '  Actual:   ' || run_out
+      return 0
+    end
+    if must_contain \== '' & pos(must_contain, run_out) = 0 then do
+      say 'FAIL [' || label || '] --run missing ''' || must_contain || ''': ' || run_out
+      return 0
+    end
+    if have_aot_out & prog_args[0] = run_prog_args[0] then do
+      if run_out \== ref_out then do
+        say 'FAIL [' || label || '] AOT vs --run stdout parity mismatch!'
+        say '  AOT: ' || ref_out
+        say '  RUN: ' || run_out
+        return 0
+      end
+    end
+  end
+
+  say 'PASS: ' || label
+  return 1
+
+verify_negative_fixture: procedure = .int
+  arg label = .string, nrx_path = .string, exp_line = .string, tdir = .string, bdir = .string, do_aot = .int, do_run = .int
+  rxbvm = .string
+  rxcn = .string
+  needle = .string
+  colon = .int
+  cargs = .string[]
+  sout = .string
+  serr = .string
+  rc_c = .int
+  combined = .string
+
+  rxbvm = tdir || '/bin/rxbvm'
+  rxcn = bdir || '/bin/rxc-n.rxbin'
+  colon = pos(':', exp_line)
+  if colon > 0 then needle = lower(strip(substr(exp_line, colon + 1)))
+  else needle = lower(strip(exp_line))
+
+  if do_aot then do
+    assembler setattrs cargs, 0
+    cargs[1] = '--toolchain-build'; cargs[2] = tdir
+    cargs[3] = '--build-dir'; cargs[4] = bdir
+    cargs[5] = '--emit-rxas'
+    cargs[6] = '-o'; cargs[7] = bdir || '/scratch/neg_should_not_exist.rxas'
+    cargs[8] = nrx_path
+    rc_c = run_rxcn_cli(rxbvm, rxcn, cargs, sout, serr)
+    combined = lower(sout || ' ' || serr)
+    call rm_if_exists(bdir || '/scratch/neg_should_not_exist.rxas')
+    if rc_c = 0 | pos('compile_error:', combined) = 0 | pos(needle, combined) = 0 then do
+      say 'FAIL [' || label || '] AOT negative check expected COMPILE_ERROR containing ''' || needle || ''', got rc=' || rc_c || ': ' || sout
+      return 0
+    end
+  end
+
+  if do_run then do
+    assembler setattrs cargs, 0
+    cargs[1] = '--toolchain-build'; cargs[2] = tdir
+    cargs[3] = '--build-dir'; cargs[4] = bdir
+    cargs[5] = '--run'
+    cargs[6] = nrx_path
+    rc_c = run_rxcn_cli(rxbvm, rxcn, cargs, sout, serr)
+    combined = lower(sout || ' ' || serr)
+    if rc_c = 0 | pos('compile_error:', combined) = 0 | pos(needle, combined) = 0 then do
+      say 'FAIL [' || label || '] --run negative check expected COMPILE_ERROR containing ''' || needle || ''', got rc=' || rc_c || ': ' || sout
+      return 0
+    end
+  end
+
+  say 'PASS: ' || label || ' (rejected with ' || exp_line || ')'
+  return 1
+
+verify_rexxcsv_package: procedure = .int
+  arg tdir = .string, bdir = .string, do_aot = .int, do_run = .int, use_bvm = .int, use_tvm = .int
+  rxbvm = .string
+  rxcn = .string
+  files = .string[]
+  i = .int
+  cargs = .string[]
+  sout = .string
+  serr = .string
+  rc_c = .int
+  drv_nrx = .string
+  drv_src = .string
+  empty_args = .string[]
+
+  rxbvm = tdir || '/bin/rxbvm'
+  rxcn = bdir || '/bin/rxc-n.rxbin'
+
+  if do_aot then do
+    files[1] = 'packages/rexx-csv/netrexx/rexxcsv/Csv.nrx'
+    files[2] = 'packages/rexx-csv/netrexx/rexxcsv/CsvDocument.nrx'
+    files[3] = 'packages/rexx-csv/netrexx/rexxcsv/CsvRow.nrx'
+    files[4] = 'packages/rexx-csv/netrexx/rexxcsv/CsvOutput.nrx'
+    files[5] = 'packages/rexx-csv/netrexx/tests/CsvChecks.nrx'
+    do i = 1 to 5
+      assembler setattrs cargs, 0
+      cargs[1] = '--toolchain-build'; cargs[2] = tdir
+      cargs[3] = '--build-dir'; cargs[4] = bdir
+      cargs[5] = '-s'; cargs[6] = 'packages/rexx-csv/netrexx'
+      cargs[7] = '--assemble'
+      cargs[8] = '-o'; cargs[9] = bdir || '/scratch/csv_mod_' || i
+      cargs[10] = files[i]
+      rc_c = run_rxcn_cli(rxbvm, rxcn, cargs, sout, serr)
+      call rm_if_exists(bdir || '/scratch/csv_mod_' || i || '.rxas')
+      call rm_if_exists(bdir || '/scratch/csv_mod_' || i || '.rxbin')
+      if rc_c <> 0 then do
+        say 'FAIL [rexxcsv] --assemble ' || files[i] || ' failed: ' || sout || ' ' || serr
+        return 0
+      end
+    end
+  end
+
+  /* Also run an end-to-end consumer of rexxcsv.* + CsvChecks across AOT (rxbvm+rxtvm) and --run */
+  drv_nrx = bdir || '/scratch/rexxcsv_consumer_driver.nrx'
+  drv_src = 'options binary' || ('0a'x as .string) || ,
+    'import rexxcsv.' || ('0a'x as .string) || ,
+    'class rexxcsv_consumer_driver public final' || ('0a'x as .string) || ,
+    '  method main(args = String[]) public static' || ('0a'x as .string) || ,
+    '    emoji = CsvChecks.text(''c3a9f09f9982'')' || ('0a'x as .string) || ,
+    '    doc = Csv.parse(''id,val'' || String(Character.toChars(10)) || ''101,"'' || emoji || '',ok"'')' || ('0a'x as .string) || ,
+    '    CsvChecks.flag(''doc ok'', doc.ok(), 1)' || ('0a'x as .string) || ,
+    '    CsvChecks.number(''rows'', doc.rowCount(), 2)' || ('0a'x as .string) || ,
+    '    CsvChecks.equal(''cell'', doc.field(2, 2), emoji || '',ok'')' || ('0a'x as .string) || ,
+    '    out = Csv.write(doc.rows())' || ('0a'x as .string) || ,
+    '    CsvChecks.flag(''write ok'', out.ok(), 1)' || ('0a'x as .string) || ,
+    '    again = Csv.parse(out.text())' || ('0a'x as .string) || ,
+    '    CsvChecks.equal(''roundtrip'', again.field(2, 2), emoji || '',ok'')' || ('0a'x as .string) || ,
+    '    bad = Csv.parse(''"unclosed'')' || ('0a'x as .string) || ,
+    '    CsvChecks.diagnostic(''unclosed'', bad, ''E_UNCLOSED_QUOTE'', 1, 1, '''')' || ('0a'x as .string) || ,
+    '    say ''PASS: rexxcsv + CsvChecks end-to-end''' || ('0a'x as .string)
+  if \llncompiler..write_text_file(drv_nrx, drv_src) then return 0
+  rc_c = verify_positive_program('corpus/rexxcsv+CsvChecks', drv_nrx, 'PASS: rexxcsv + CsvChecks end-to-end', '', 'packages/rexx-csv/netrexx;packages/rexx-csv/netrexx/tests', empty_args, empty_args, tdir, bdir, do_aot, do_run, use_bvm, use_tvm)
+  call rm_if_exists(drv_nrx)
+  return rc_c
+
+verify_csv_contracts_boundary: procedure = .int
+  arg tdir = .string, bdir = .string, use_bvm = .int, use_tvm = .int
+  rxbvm = .string
+  rxtvm = .string
+  rxcn = .string
+  out_bin = .string
+  cargs = .string[]
+  pargs = .string[]
+  sout = .string
+  serr = .string
+  rc_c = .int
+
+  rxbvm = tdir || '/bin/rxbvm'
+  rxtvm = tdir || '/bin/rxtvm'
+  rxcn = bdir || '/bin/rxc-n.rxbin'
+  out_bin = bdir || '/scratch/test_CsvContracts.rxbin'
+
+  cargs[1] = '--toolchain-build'; cargs[2] = tdir
+  cargs[3] = '--build-dir'; cargs[4] = bdir
+  cargs[5] = '-s'; cargs[6] = 'packages/rexx-csv/netrexx/tests'
+  cargs[7] = '--link'
+  cargs[8] = '-o'; cargs[9] = out_bin
+  cargs[10] = 'packages/rexx-csv/netrexx/tests/CsvContracts.nrx'
+  rc_c = run_rxcn_cli(rxbvm, rxcn, cargs, sout, serr)
+  if rc_c <> 0 then do
+    say 'FAIL [CsvContracts.nrx] compile failed: ' || sout || ' ' || serr
+    return 0
+  end
+
+  if use_bvm then do
+    rc_c = run_compiled_rxbin(rxbvm, out_bin, pargs, sout, serr)
+    if pos('PASS: B001-B003 owned arrays', sout) = 0 | pos('IllegalArgumentException', sout) = 0 then do
+      say 'FAIL [CsvContracts.nrx] rxbvm expected B001-B003 PASS followed by UTF-32 surrogate IllegalArgumentException, got: ' || sout
+      call rm_if_exists(out_bin)
+      return 0
+    end
+  end
+  if use_tvm then do
+    rc_c = run_compiled_rxbin(rxtvm, out_bin, pargs, sout, serr)
+    if pos('PASS: B001-B003 owned arrays', sout) = 0 | pos('IllegalArgumentException', sout) = 0 then do
+      say 'FAIL [CsvContracts.nrx] rxtvm expected B001-B003 PASS followed by UTF-32 surrogate IllegalArgumentException, got: ' || sout
+      call rm_if_exists(out_bin)
+      return 0
+    end
+  end
+  call rm_if_exists(out_bin)
+  say 'PASS: corpus/CsvContracts.nrx (B001-B003 passed & UTF-32 Character.toChars(55296) rejected per contract)'
+  return 1
+
+main: procedure = .int
+  arg argv = .string[]
+  tdir = .string
+  bdir = .string
+  vm_sel = .string
+  mode_sel = .string
+  filt = .string
+  i = .int
+  a = .string
+  use_bvm = .int
+  use_tvm = .int
+  do_aot = .int
+  do_run = .int
+  passed = .int
+  failed = .int
+  pos_list = .string[]
+  neg_list = .string[]
+  ex_list = .string[]
+  bench_list = .string[]
+  empty_args = .string[]
+  one_args = .string[]
+  gc_run_args = .string[]
+  q4_args = .string[]
+  exp_txt = .string
+
+  tdir = 'cmake-build-compilers-debug'
+  bdir = ''
+  vm_sel = 'both'
+  mode_sel = 'both'
+  filt = ''
+  i = 1
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--toolchain-build' & i + 1 <= argv[0] then do; tdir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--build-dir' & i + 1 <= argv[0] then do; bdir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--vm' & i + 1 <= argv[0] then do; vm_sel = lower(argv[i + 1]); i = i + 2; iterate; end
+    if a == '--mode' & i + 1 <= argv[0] then do; mode_sel = lower(argv[i + 1]); i = i + 2; iterate; end
+    if a == '--filter' & i + 1 <= argv[0] then do; filt = argv[i + 1]; i = i + 2; iterate; end
+    if a == '-h' | a == '--help' then do
+      say 'Usage: test [--toolchain-build <dir>] [--build-dir <dir>] [--vm rxbvm|rxtvm|both] [--mode aot|run|both] [--filter <substr>]'
+      return 0
+    end
+    i = i + 1
+  end
+  if bdir == '' then bdir = tdir || '/research-netrexx'
+
+  use_bvm = (vm_sel == 'rxbvm' | vm_sel == 'both')
+  use_tvm = (vm_sel == 'rxtvm' | vm_sel == 'both') & rxfs..isfile(tdir || '/bin/rxtvm')
+  do_aot = (mode_sel == 'aot' | mode_sel == 'both')
+  do_run = (mode_sel == 'run' | mode_sel == 'both')
+
+  passed = 0
+  failed = 0
+
+  say '=================================================================='
+  say 'cREXX Level N (NetRexx) Pure-Rexx Qualification Suite'
+  say '  Toolchain: ' || tdir || '  Build: ' || bdir
+  say '  VMs: rxbvm=' || use_bvm || ' rxtvm=' || use_tvm || '  Modes: aot=' || do_aot || ' run=' || do_run
+  say '=================================================================='
+
+  /* 1. Unit, Witness & Scaling Gates */
+  if matches_filter('unit', filt) then do
+    if check_units..run_unit_checks() then passed = passed + 1; else failed = failed + 1
+  end
+  if matches_filter('witness', filt) then do
+    if check_witnesses..run_witness_checks() then passed = passed + 1; else failed = failed + 1
+  end
+  if matches_filter('scaling', filt) then do
+    if check_scaling..run_scaling_check() then passed = passed + 1; else failed = failed + 1
+  end
+
+  /* 2. Positive Conformance Fixtures (pos_01..pos_13) */
+  pos_list[1] = 'pos_01_rexx_arithmetic_digits'
+  pos_list[2] = 'pos_02_rexx_indexed_stems'
+  pos_list[3] = 'pos_03_binary_scalars_bitwise'
+  pos_list[4] = 'pos_04_overload_resolution'
+  pos_list[5] = 'pos_05_oop_extends_implements_super'
+  pos_list[6] = 'pos_06_try_catch_finally_unwind'
+  pos_list[7] = 'pos_07_parse_templates'
+  pos_list[8] = 'pos_08_utf32_char_string_emoji'
+  pos_list[9] = 'pos_09_unicode_nfc_casefold_graphemes'
+  pos_list[10] = 'pos_10_unicode_bytes_codecs'
+  pos_list[11] = 'pos_11_collections_arraylist_hashmap'
+  pos_list[12] = 'pos_12_p1_extends_arith_sigm'
+  pos_list[13] = 'pos_13_p1_gc_fibers_protect'
+
+  gc_run_args[1] = '400'
+  do i = 1 to pos_list[0]
+    if \matches_filter(pos_list[i], filt) then iterate
+    exp_txt = read_text_file('research/netrexx/tests/fixtures/' || pos_list[i] || '.expected')
+    if pos_list[i] == 'pos_13_p1_gc_fibers_protect' then do
+      /* AOT runs full default 6,000 pairs (12,000 cyclic objects); --run uses 400 pairs (800 cyclic objects) with identical expected stdout */
+      if verify_positive_program('fixture/' || pos_list[i], 'research/netrexx/tests/fixtures/' || pos_list[i] || '.nrx', exp_txt, '', '', empty_args, gc_run_args, tdir, bdir, do_aot, do_run, use_bvm, use_tvm) then passed = passed + 1
+      else failed = failed + 1
+    end
+    else do
+      if verify_positive_program('fixture/' || pos_list[i], 'research/netrexx/tests/fixtures/' || pos_list[i] || '.nrx', exp_txt, '', '', empty_args, empty_args, tdir, bdir, do_aot, do_run, use_bvm, use_tvm) then passed = passed + 1
+      else failed = failed + 1
+    end
+  end
+
+  /* 3. Negative Fail-Closed Fixtures (neg_01..neg_05) */
+  neg_list[1] = 'neg_01_overload_ambiguity'
+  neg_list[2] = 'neg_02_unpaired_surrogate_literal'
+  neg_list[3] = 'neg_03_unsupported_dependent_class'
+  neg_list[4] = 'neg_04_strictassign_narrowing'
+  neg_list[5] = 'neg_05_abstract_protect'
+
+  do i = 1 to neg_list[0]
+    if \matches_filter(neg_list[i], filt) then iterate
+    exp_txt = read_text_file('research/netrexx/tests/fixtures/' || neg_list[i] || '.expected')
+    if verify_negative_fixture('fixture/' || neg_list[i], 'research/netrexx/tests/fixtures/' || neg_list[i] || '.nrx', exp_txt, tdir, bdir, do_aot, do_run) then passed = passed + 1
+    else failed = failed + 1
+  end
+
+  /* 4. Showcase Examples */
+  ex_list[1] = 'decimal_ledger'
+  ex_list[2] = 'resource_unwind'
+  ex_list[3] = 'shapes_oop'
+  ex_list[4] = 'unicode_showcase'
+  q4_args[1] = 'Q4-2026'
+
+  do i = 1 to ex_list[0]
+    if \matches_filter(ex_list[i], filt) then iterate
+    if ex_list[i] == 'decimal_ledger' then do
+      if verify_positive_program('example/' || ex_list[i], 'research/netrexx/examples/' || ex_list[i] || '.nrx', '', 'PASS:', '', q4_args, q4_args, tdir, bdir, do_aot, do_run, use_bvm, use_tvm) then passed = passed + 1
+      else failed = failed + 1
+    end
+    else do
+      if verify_positive_program('example/' || ex_list[i], 'research/netrexx/examples/' || ex_list[i] || '.nrx', '', 'PASS:', '', empty_args, empty_args, tdir, bdir, do_aot, do_run, use_bvm, use_tvm) then passed = passed + 1
+      else failed = failed + 1
+    end
+  end
+
+  /* 5. Real Unmodified In-Tree rexx-csv NetRexx Package, Helpers, Demo & Contracts */
+  if matches_filter('CsvChecks', filt) | matches_filter('rexxcsv', filt) then do
+    if verify_rexxcsv_package(tdir, bdir, do_aot, do_run, use_bvm, use_tvm) then passed = passed + 1
+    else failed = failed + 1
+  end
+  if matches_filter('NetRexxDemo', filt) then do
+    if verify_positive_program('corpus/NetRexxDemo', 'packages/rexx-csv/examples/NetRexxDemo.nrx', '', 'PASS: CSV example; 2 rows', 'packages/rexx-csv/netrexx', empty_args, empty_args, tdir, bdir, do_aot, do_run, use_bvm, use_tvm) then passed = passed + 1
+    else failed = failed + 1
+  end
+  if matches_filter('CsvContracts', filt) & do_aot then do
+    if verify_csv_contracts_boundary(tdir, bdir, use_bvm, use_tvm) then passed = passed + 1
+    else failed = failed + 1
+  end
+
+  /* 6. Real Unmodified In-Tree Cross-Runtime NetRexx Benchmarks (all 12 files) */
+  bench_list[1] = 'awfy_bounce'
+  bench_list[2] = 'awfy_list'
+  bench_list[3] = 'awfy_mandelbrot'
+  bench_list[4] = 'awfy_permute'
+  bench_list[5] = 'awfy_queens'
+  bench_list[6] = 'awfy_richards'
+  bench_list[7] = 'awfy_sieve'
+  bench_list[8] = 'awfy_storage'
+  bench_list[9] = 'awfy_towers'
+  bench_list[10] = 'base64_roundtrip'
+  bench_list[11] = 'base64_roundtrip_v2'
+  bench_list[12] = 'json_parser'
+  one_args[1] = '1'
+
+  do i = 1 to bench_list[0]
+    if \matches_filter(bench_list[i], filt) then iterate
+    if bench_list[i] == 'awfy_mandelbrot' then do
+      /* AOT runs full default size=500 (checksum 191); --run uses size=1 (checksum 128) */
+      if verify_positive_program('benchmark/' || bench_list[i], 'tests/benchmarks/cross-runtime/netrexx/' || bench_list[i] || '.nrx', '', 'PASS:', '', empty_args, one_args, tdir, bdir, do_aot, do_run, use_bvm, use_tvm) then passed = passed + 1
+      else failed = failed + 1
+    end
+    else if (bench_list[i] == 'awfy_richards' | bench_list[i] == 'awfy_permute' | bench_list[i] == 'awfy_queens' | bench_list[i] == 'awfy_sieve' | bench_list[i] == 'base64_roundtrip') & mode_sel == 'both' & filt == '' then do
+      /* Full AOT (rxbvm + rxtvm) runs all 12 benchmarks at full fixed size; double-interpreted --run skips fixed-size multi-hundred-thousand-step decimal loops in the default sweep (still runnable via --mode run or --filter) */
+      if verify_positive_program('benchmark/' || bench_list[i], 'tests/benchmarks/cross-runtime/netrexx/' || bench_list[i] || '.nrx', '', 'PASS:', '', empty_args, empty_args, tdir, bdir, do_aot, 0, use_bvm, use_tvm) then passed = passed + 1
+      else failed = failed + 1
+    end
+    else do
+      if verify_positive_program('benchmark/' || bench_list[i], 'tests/benchmarks/cross-runtime/netrexx/' || bench_list[i] || '.nrx', '', 'PASS:', '', empty_args, empty_args, tdir, bdir, do_aot, do_run, use_bvm, use_tvm) then passed = passed + 1
+      else failed = failed + 1
+    end
+  end
+
+  say '=================================================================='
+  say 'SUMMARY: passed=' || passed || ' failed=' || failed
+  say '=================================================================='
+  if failed > 0 then return 1
+  return 0

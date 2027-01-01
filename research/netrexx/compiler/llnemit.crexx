@@ -1,0 +1,1650 @@
+/* cREXX License (MIT).
+ * Level N (NetRexx) Checked LLIR v2 -> Catalogue-Validated RXAS 1.0 Emitter.
+ *
+ * Architectural Contracts:
+ * - Validates and allocates every emitted procedure/method through llrxas..program
+ *   against llrxascatalog (RXAS 1.0).
+ * - Emits RXVM RXG9 .interface (t_<rxname>), .class (c_<rxname>, 2-slot (_id, _type)
+ *   handle over nrxrt._heap), .extends, and direct .implements metadata so O(1)
+ *   istype/checktype and inherited resolvemethod work natively without forwarding
+ *   stubs, plus <ns>.nrx__contract() for separate .rxbin contract loading.
+ * - Uses single-instruction sigpushm / sigcatchm / sigpopm (mask 536928766 = 0x2000E1FE)
+ *   guarded by per-frame $sig_armed (r4) for O(1) signal stack depth inside loops.
+ */
+options levelb
+namespace llnemit expose emit_rxas
+import rxfnsb
+import llir
+import llirgraph
+import llrxas
+import llrxastext
+import lllimits
+import llnsymbols
+import llntypes
+import llnfront
+import llngraph
+
+lower_ascii: procedure = .string
+  arg text = .string
+  bytes = .binary
+  i = .int
+  c = .int
+  bytes = text as .binary
+  do i = 0 to <blen>(bytes) - 1
+    c = <at..u8>(i) bytes
+    if c >= 65 & c <= 90 then <at..u8>(i) bytes = c + 32
+  end
+  return bytes as .string
+
+upper_ascii: procedure = .string
+  arg text = .string
+  bytes = .binary
+  i = .int
+  c = .int
+  bytes = text as .binary
+  do i = 0 to <blen>(bytes) - 1
+    c = <at..u8>(i) bytes
+    if c >= 97 & c <= 122 then <at..u8>(i) bytes = c - 32
+  end
+  return bytes as .string
+
+quote_str: procedure = .string
+  arg s = .string
+  b = .binary
+  b = s as .binary
+  return llrxastext..quote(b)
+
+format_float_lit: procedure = .string
+  arg fv = .float
+  txt = .string
+  up = .string
+  txt = fv as .string
+  up = upper_ascii(txt)
+  if pos('NAN', up) > 0 | pos('INF', up) > 0 then return '0.0'
+  if pos('.', txt) = 0 & pos('E', up) = 0 then txt = txt || '.0'
+  return txt
+
+is_autoload_ns: procedure = .int
+  arg ns = .string
+  if ns == 'nrxrt' then return 1
+  if ns == 'java_lang' then return 1
+  if ns == 'java_util' then return 1
+  if ns == 'netrexx_lang' then return 1
+  if ns == 'netrexx_unicode' then return 1
+  if ns == 'java_text' then return 1
+  if ns == 'java_io' then return 1
+  if ns == 'java_nio' then return 1
+  if ns == 'java_nio_charset' then return 1
+  if ns == 'java_nio_file' then return 1
+  return 0
+
+move_op_of_wire: procedure = .string
+  arg w = .string
+  if w == '.int' | w == 'truth' | w == 'core.boolean' | w == 'nrx.int' then return 'icopy'
+  if w == '.float' | w == 'nrx.flt' then return 'fcopy'
+  return 'copy'
+
+wire_of_lltypename: procedure = .string
+  arg tname = .string
+  if tname == 'core.void' then return '.void'
+  if tname == 'core.boolean' | tname == 'nrx.int' then return '.int'
+  if tname == 'nrx.flt' then return '.float'
+  return '.object'
+
+emitter: class
+  _graph = reference .llngraph..graph_unit
+  _reg = .llnsymbols..registry
+  _module = reference .llir..module
+  _arena = reference .llir..arena
+  _index = .llirgraph..index
+  _typename = .string[]
+  _optimise = .int
+  _error = .string
+  _lbl_seq = .int
+
+  /* Local defined exposed symbols (lowercase exp_key -> local RXAS symbol without ()) */
+  _local_map = .llnsymbols..hashmap
+  _local_syms = .string[]
+  _local_count = .int
+
+  /* External imported callables (1.._ext_count) */
+  _ext_map = .llnsymbols..hashmap
+  _ext_count = .int
+  _ext_key = .string[]
+  _ext_ret = .string[]
+  _ext_args = .string[]
+
+  /* Output buffers */
+  _meta_lines = .string[]
+  _meta_top = .int
+  _body_lines = .string[]
+  _body_top = .int
+
+  /* Active function emission state */
+  _target = .llrxas..program
+  _has_protect = .int
+  _callbase = .int
+  _slot_reg = .string[]
+  _slot_wire = .string[]
+  _val_reg = .string[]
+  _val_wire = .string[]
+
+  *: factory
+    arg graph_ref = reference .llngraph..graph_unit, optimise = 1
+    g = .llngraph..graph_unit
+    _graph = graph_ref
+    g = dereference graph_ref
+    _reg = g.registry()
+    _module = g.module_ref()
+    _optimise = optimise
+    _error = g.error()
+    _lbl_seq = 0
+    _local_map = .llnsymbols..hashmap(256)
+    _local_count = 0
+    _ext_map = .llnsymbols..hashmap(256)
+    _ext_count = 0
+    _meta_top = 0
+    _body_top = 0
+    return
+
+  error: method = .string; return _error
+
+  fail: method = .void
+    arg msg = .string
+    if _error == '' then _error = msg
+    return
+
+  next_lbl: method = .string
+    _lbl_seq = _lbl_seq + 1
+    return 'nrxl_' || _lbl_seq
+
+  add_meta: method = .void
+    arg line = .string
+    _meta_top = _meta_top + 1
+    _meta_lines[_meta_top] = line
+    return
+
+  add_body: method = .void
+    arg line = .string
+    _body_top = _body_top + 1
+    _body_lines[_body_top] = line
+    return
+
+  rec: method = .void
+    arg mnem = .string, ops = ''
+    if _error \== '' then return
+    call _target.record(mnem, ops)
+    if _target.error() \== '' then call fail(_target.error())
+    return
+
+  register_local: method = .void
+    arg exp_key = .string, rx_sym = .string
+    k = .string
+    k = lower_ascii(exp_key)
+    if _local_map.get(k) > 0 then return
+    _local_count = _local_count + 1
+    _local_syms[_local_count] = rx_sym
+    call _local_map.put(k, _local_count)
+    return
+
+  use_ext: method = .string
+    arg raw_callable = .string, ret_wire = .string, arg_desc = .string
+    s = .string
+    exp_key = .string
+    loc_idx = .int
+    idx = .int
+    s = raw_callable
+    if left(s, length('§')) == '§' then s = substr(s, length('§') + 1)
+    if right(s, 2) == '()' then s = left(s, length(s) - 2)
+    s = changestr('..', s, '.')
+    exp_key = lower_ascii(s)
+    loc_idx = _local_map.get(exp_key)
+    if loc_idx > 0 then return _local_syms[loc_idx] || '()'
+    idx = _ext_map.get(exp_key)
+    if idx = 0 then do
+      _ext_count = _ext_count + 1
+      idx = _ext_count
+      _ext_key[idx] = exp_key
+      _ext_ret[idx] = ret_wire
+      _ext_args[idx] = arg_desc
+      call _ext_map.put(exp_key, idx)
+    end
+    return '§' || exp_key || '()'
+
+  emit_type_metadata: method = .void
+    arg expose fu = .llnfront..file_unit
+    t = .int
+    ci = .int
+    cls_t = .int
+    rx_t = .string
+    sup_t = .int
+    anc_t = .int
+    sup_rx = .string
+    node = .int
+    it = .int
+    if_rx = .string
+    hdr_seen = .llnsymbols..hashmap
+    edge_seen = .llnsymbols..hashmap
+    fu_map = .llnsymbols..hashmap
+    mem_seen = .llnsymbols..hashmap
+    ekey = .string
+    m = .int
+    mk = .int
+    mangled = .string
+    ret_w = .string
+    arg_desc = .string
+    j = .int
+
+    hdr_seen = .llnsymbols..hashmap(256)
+    edge_seen = .llnsymbols..hashmap(512)
+    fu_map = .llnsymbols..hashmap(64)
+    do ci = 1 to fu.class_count()
+      call fu_map.put((fu.class_tid(ci)) as .string, 1)
+    end
+
+    /* Pass 1A: Emit .class / .interface headers for pre-registered stdlib, imported .rxbin,
+     * and sibling multi-file types BEFORE any .extends edges (required by llrxgraph / rxgraph). */
+    call hdr_seen.put('java_lang.t_object', 1)
+    call add_meta('.meta "java_lang.t_object"="b" ".unknown" .interface')
+    do t = 11 to _reg.type_count()
+      if _reg.array_rank(t) > 0 | fu_map.get(t as .string) > 0 then iterate
+      rx_t = lower_ascii(_reg.rxtype(t))
+      if rx_t == '' | hdr_seen.get(rx_t) > 0 then iterate
+      call hdr_seen.put(rx_t, 1)
+      if _reg.is_interface(t) then call add_meta('.meta ' || quote_str(rx_t) || '="b" ".unknown" .interface')
+      else call add_meta('.meta ' || quote_str(rx_t) || '="b" ".unknown" .class')
+    end
+
+    /* Pass 1B: Emit .class / .interface headers for all user types in fu (including abstract
+     * classes; zero synthetic mirror t_<cls> interfaces for classes). */
+    do ci = 1 to fu.class_count()
+      cls_t = fu.class_tid(ci)
+      rx_t = lower_ascii(_reg.rxtype(cls_t))
+      if rx_t \== '' & hdr_seen.get(rx_t) = 0 then do
+        call hdr_seen.put(rx_t, 1)
+        if _reg.is_interface(cls_t) then call add_meta('.meta ' || quote_str(rx_t) || '="b" ".unknown" .interface')
+        else call add_meta('.meta ' || quote_str(rx_t) || '="b" ".unknown" .class')
+      end
+    end
+
+    /* Pass 2A: Emit direct .extends and .implements edges for non-fu types */
+    call edge_seen.put('imp:java_lang.c_object:java_lang.t_object', 1)
+    call add_meta('.meta "java_lang.c_object"="java_lang.t_object" .implements')
+    do t = 11 to _reg.type_count()
+      if _reg.array_rank(t) > 0 | fu_map.get(t as .string) > 0 then iterate
+      rx_t = lower_ascii(_reg.rxtype(t))
+      if _reg.is_interface(t) then do
+        node = _reg.iface_head(t)
+        do while node > 0
+          it = _reg.list_val(node)
+          if it > 0 then do
+            if_rx = lower_ascii(_reg.rxiface(it))
+            ekey = 'ext:' || rx_t || ':' || if_rx
+            if if_rx \== '' & if_rx \== rx_t & edge_seen.get(ekey) = 0 then do
+              call edge_seen.put(ekey, 1)
+              call add_meta('.meta ' || quote_str(rx_t) || '=' || quote_str(if_rx) || ' .extends')
+            end
+          end
+          node = _reg.list_next(node)
+        end
+      end
+      else do
+        sup_t = _reg.super_tid(t)
+        if sup_t > 0 then do
+          sup_rx = lower_ascii(_reg.rxclass(sup_t))
+          ekey = 'ext:' || rx_t || ':' || sup_rx
+          if sup_rx \== '' & sup_rx \== rx_t & edge_seen.get(ekey) = 0 then do
+            call edge_seen.put(ekey, 1)
+            call add_meta('.meta ' || quote_str(rx_t) || '=' || quote_str(sup_rx) || ' .extends')
+          end
+        end
+        if \_reg.is_abstract(t) then do
+          anc_t = t
+          do while anc_t > 0
+            node = _reg.iface_head(anc_t)
+            do while node > 0
+              it = _reg.list_val(node)
+              if it > 0 then do
+                if_rx = lower_ascii(_reg.rxiface(it))
+                ekey = 'imp:' || rx_t || ':' || if_rx
+                if if_rx \== '' & edge_seen.get(ekey) = 0 then do
+                  call edge_seen.put(ekey, 1)
+                  call add_meta('.meta ' || quote_str(rx_t) || '=' || quote_str(if_rx) || ' .implements')
+                end
+              end
+              node = _reg.list_next(node)
+            end
+            anc_t = _reg.super_tid(anc_t)
+            if anc_t > 0 & \_reg.is_abstract(anc_t) then leave
+          end
+        end
+      end
+    end
+
+    /* Pass 2B: Emit direct .extends, direct .implements, interface .member, and class .attr 1/2 for fu types */
+    do ci = 1 to fu.class_count()
+      cls_t = fu.class_tid(ci)
+      rx_t = lower_ascii(_reg.rxtype(cls_t))
+      if _reg.is_interface(cls_t) then do
+        node = _reg.iface_head(cls_t)
+        do while node > 0
+          it = _reg.list_val(node)
+          if it > 0 then do
+            if_rx = lower_ascii(_reg.rxiface(it))
+            ekey = 'ext:' || rx_t || ':' || if_rx
+            if if_rx \== '' & if_rx \== rx_t & edge_seen.get(ekey) = 0 then do
+              call edge_seen.put(ekey, 1)
+              call add_meta('.meta ' || quote_str(rx_t) || '=' || quote_str(if_rx) || ' .extends')
+            end
+          end
+          node = _reg.list_next(node)
+        end
+
+        mem_seen = .llnsymbols..hashmap(64)
+        do m = 1 to _reg.method_count()
+          if _reg.method_owner(m) <> cls_t then iterate
+          mk = _reg.method_kind(m)
+          if mk <> 1 & mk <> 4 then iterate
+          mangled = lower_ascii(_reg.method_mangled(m))
+          if mem_seen.get(mangled) > 0 then iterate
+          call mem_seen.put(mangled, 1)
+          ret_w = _reg.wire_type(_reg.method_ret(m))
+          arg_desc = ''
+          do j = 1 to _reg.method_argc(m)
+            if j > 1 then arg_desc = arg_desc || ','
+            arg_desc = arg_desc || 'p' || j || '=' || _reg.wire_type(_reg.method_param_tid(m, j))
+          end
+          call add_meta('.meta ' || quote_str(rx_t) || '="method" ' || quote_str(mangled) || ' ' || quote_str(ret_w) || ' ' || quote_str(arg_desc) || ' .member')
+        end
+      end
+      else do
+        sup_t = _reg.super_tid(cls_t)
+        if sup_t > 0 then do
+          sup_rx = lower_ascii(_reg.rxclass(sup_t))
+          ekey = 'ext:' || rx_t || ':' || sup_rx
+          if sup_rx \== '' & sup_rx \== rx_t & edge_seen.get(ekey) = 0 then do
+            call edge_seen.put(ekey, 1)
+            call add_meta('.meta ' || quote_str(rx_t) || '=' || quote_str(sup_rx) || ' .extends')
+          end
+        end
+        if \_reg.is_abstract(cls_t) then do
+          anc_t = cls_t
+          do while anc_t > 0
+            node = _reg.iface_head(anc_t)
+            do while node > 0
+              it = _reg.list_val(node)
+              if it > 0 then do
+                if_rx = lower_ascii(_reg.rxiface(it))
+                ekey = 'imp:' || rx_t || ':' || if_rx
+                if if_rx \== '' & edge_seen.get(ekey) = 0 then do
+                  call edge_seen.put(ekey, 1)
+                  call add_meta('.meta ' || quote_str(rx_t) || '=' || quote_str(if_rx) || ' .implements')
+                end
+              end
+              node = _reg.list_next(node)
+            end
+            anc_t = _reg.super_tid(anc_t)
+            if anc_t > 0 & \_reg.is_abstract(anc_t) then leave
+          end
+        end
+        call add_meta('.meta ' || quote_str(rx_t || '._id') || '="b" ".int" .attr 1')
+        call add_meta('.meta ' || quote_str(rx_t || '._type') || '="b" ".int" .attr 2')
+      end
+    end
+    return
+
+  emit_call_instr: method = .void
+    arg dest_reg = .string, proc_sym = .string, arg_regs = .string[], arg_wires = .string[]
+    n = .int
+    i = .int
+    cell = .string
+    args_str = .string
+    n = arg_regs[0]
+    if n = 0 then do
+      call rec('call', dest_reg || ',' || proc_sym)
+      return
+    end
+    if n <= 4 then do
+      args_str = ''
+      do i = 1 to n
+        if left(arg_regs[i], 1) == 'r' then call rec('setflags', arg_regs[i] || ',256')
+        args_str = args_str || ',' || arg_regs[i]
+      end
+      call rec('call' || n, dest_reg || ',' || proc_sym || args_str)
+      return
+    end
+    call rec('load', 'r' || _callbase || ',' || n)
+    do i = 1 to n
+      cell = 'r' || (_callbase + i)
+      call rec(move_op_of_wire(arg_wires[i]), cell || ',' || arg_regs[i])
+      call rec('setflags', cell || ',768')
+    end
+    call rec('call', dest_reg || ',' || proc_sym || ',r' || _callbase)
+    return
+
+  emit_sigpop_if_armed: method = .void
+    lbl_done = .string
+    if \_has_protect then return
+    lbl_done = next_lbl()
+    call rec('brf', lbl_done || ',r4')
+    call rec('sigpopm', '536928766')
+    call rec('load', 'r4,0')
+    call rec(lbl_done || ':')
+    return
+
+  emit_arm_protect: method = .void
+    arg disp_blk = .int
+    lbl_armed = .string
+    lbl_armed = next_lbl()
+    call rec('brt', lbl_armed || ',r4')
+    call rec('sigpushm', '536928766')
+    call rec('sigcatchm', 'lbl' || disp_blk || ',r5,536928766')
+    call rec('load', 'r4,1')
+    call rec(lbl_armed || ':')
+    return
+
+  finish_target_into_body: method = .void
+    arg allow_reuse = 0
+    alloc = .llrxas..allocation
+    i = .int
+    if _error \== '' then return
+    alloc = _target.finish(allow_reuse)
+    if \alloc.valid() then do
+      call fail('RXAS validation failed: ' || alloc.error())
+      return
+    end
+    do i = 1 to alloc.records()
+      call add_body(alloc.text(i))
+    end
+    return
+
+  emit_function_body: method = .void
+    arg fn = .int
+    g = .llngraph..graph_unit
+    code = .llir..module
+    store = .llir..arena
+    role = .string
+    cls_t = .int
+    ns = .string
+    rxn = .string
+    exp_raw = .string
+    exp_key = .string
+    head_sym = .string
+    ret_w = .string
+    argc = .int
+    arg_desc = .string
+    j = .int
+    p_idx = .int
+    max_arity = .int
+    i = .int
+    op_id = .int
+    opcode = .int
+    op = .llir..opview
+    nin = .int
+    next_v = .int
+    s_id = .int
+    t_id = .int
+    v_h = .llir..valuehandle
+    b_cnt = .int
+    bi = .int
+    b_id = .int
+    next_b = .int
+
+    g = dereference _graph
+    code = dereference _module
+    store = dereference _arena
+
+    role = g.fn_role(fn)
+    cls_t = g.fn_cls(fn)
+    ns = lower_ascii(_reg.ns(cls_t))
+    rxn = lower_ascii(_reg.rxname(cls_t))
+    exp_raw = lower_ascii(g.fn_export(fn))
+    ret_w = g.fn_ret_wire(fn)
+    argc = g.fn_argc(fn)
+
+    if role == 'method' then do
+      exp_key = ns || '.c_' || rxn || '.' || exp_raw
+      head_sym = '§' || exp_key
+      arg_desc = ''
+      do j = 2 to argc
+        p_idx = j - 1
+        if p_idx > 1 then arg_desc = arg_desc || ','
+        arg_desc = arg_desc || 'p' || p_idx || '=' || g.fn_arg_wire(fn, j)
+      end
+    end
+    else do
+      exp_key = ns || '.' || exp_raw
+      head_sym = exp_raw
+      arg_desc = ''
+      do j = 1 to argc
+        if j > 1 then arg_desc = arg_desc || ','
+        arg_desc = arg_desc || 'p' || j || '=' || g.fn_arg_wire(fn, j)
+      end
+    end
+
+    /* Prescan function operations for core.protect, value count, and max call arity */
+    _has_protect = 0
+    max_arity = 6
+    next_v = 7
+    do i = 1 to _index.functionslots(fn)
+      s_id = _index.functionslot(fn, i)
+      t_id = store.get(5, s_id, 2)
+      _slot_reg[s_id] = 'r' || next_v
+      _slot_wire[s_id] = wire_of_lltypename(_typename[t_id])
+      next_v = next_v + 1
+    end
+    do i = 1 to _index.functionoperations(fn)
+      op_id = _index.functionoperation(fn, i)
+      opcode = _index.opcode(op_id)
+      if opcode = 10 then _has_protect = 1
+      op = code.operation(op_id)
+      nin = op.inputs()
+      if nin + 2 > max_arity then max_arity = nin + 2
+      if op.results() > 0 then do
+        v_h = op.result(1)
+        _val_reg[v_h.id()] = 'r' || next_v
+        _val_wire[v_h.id()] = wire_of_lltypename(_typename[v_h.type().id()])
+        next_v = next_v + 1
+      end
+    end
+
+    _callbase = next_v
+    next_v = next_v + max_arity + 2
+
+    _target = .llrxas..program(next_v, max(4096, next_v + 32), 4000000)
+    if _target.error() \== '' then do
+      call fail(_target.error())
+      return
+    end
+    call _target.window(_callbase, max_arity + 1)
+
+    call rec(head_sym || '()', '.locals=' || next_v || ' .expose=' || exp_key)
+    call rec('.meta', quote_str(exp_key) || '="b" ' || quote_str(ret_w) || ' ' || head_sym || '() ' || quote_str(arg_desc))
+    call rec('numsci', '18,1,1')
+    if _has_protect then call rec('load', 'r4,0')
+
+    b_cnt = _index.functionblocks(fn)
+    do bi = 1 to b_cnt while _error == ''
+      b_id = _index.functionblock(fn, bi)
+      next_b = 0
+      if bi < b_cnt then next_b = _index.functionblock(fn, bi + 1)
+      call rec('lbl' || b_id || ':')
+      op_id = store.get(2, b_id, 2)
+      do while op_id > 0 & _error == ''
+        call emit_operation(op_id, next_b)
+        op_id = store.get(3, op_id, 3)
+      end
+    end
+
+    call finish_target_into_body(0)
+    return
+
+  emit_operation: method = .void
+    arg op_id = .int, next_b = .int
+    g = .llngraph..graph_unit
+    code = .llir..module
+    store = .llir..arena
+    op = .llir..opview
+    opcode = .int
+    dest = .string
+    dest_w = .string
+    res_h = .llir..valuehandle
+    in_h = .llir..valuehandle
+    bits = .binary
+    tname = .string
+    iv = .int
+    fv = .float
+    ord = .int
+    slot = .int
+    yes_b = .int
+    no_b = .int
+    site = .int
+    sk = .int
+    aux1 = .int
+    aux2 = .int
+    s1 = .string
+    s2 = .string
+    proc_sym = .string
+    aregs = .string[]
+    awires = .string[]
+    nin = .int
+    j = .int
+
+    g = dereference _graph
+    code = dereference _module
+    store = dereference _arena
+    op = code.operation(op_id)
+    opcode = _index.opcode(op_id)
+
+    dest = 'r0'
+    dest_w = '.void'
+    if op.results() > 0 then do
+      res_h = op.result(1)
+      dest = _val_reg[res_h.id()]
+      dest_w = _val_wire[res_h.id()]
+    end
+
+    if opcode = 1 then do
+      res_h = op.result(1)
+      bits = res_h.bytes()
+      tname = _typename[res_h.type().id()]
+      if tname == 'core.boolean' then do
+        iv = 0
+        if <blen>(bits) > 0 then if <at..u8>(0) bits <> 0 then iv = 1
+        call rec('load', dest || ',' || iv)
+      end
+      else if tname == 'nrx.int' then do
+        iv = <at..i64>(0) bits
+        call rec('load', dest || ',' || iv)
+      end
+      else if tname == 'nrx.flt' then do
+        fv = <at..f64>(0) bits
+        call rec('load', dest || ',' || format_float_lit(fv))
+      end
+      else do
+        proc_sym = use_ext('nrxrt.null_ref', '.object', '')
+        call rec('call', dest || ',' || proc_sym)
+      end
+      return
+    end
+
+    if opcode = 2 then do
+      ord = store.get(3, op_id, 12)
+      call rec(move_op_of_wire(dest_w), dest || ',a' || ord)
+      return
+    end
+
+    if opcode = 3 then do
+      slot = store.get(3, op_id, 12)
+      call rec(move_op_of_wire(dest_w), dest || ',' || _slot_reg[slot])
+      return
+    end
+
+    if opcode = 4 then do
+      slot = store.get(3, op_id, 12)
+      in_h = op.input(1)
+      call rec(move_op_of_wire(_slot_wire[slot]), _slot_reg[slot] || ',' || _val_reg[in_h.id()])
+      return
+    end
+
+    if opcode = 5 then do
+      yes_b = op.successor(1)
+      if yes_b <> next_b then call rec('br', 'lbl' || yes_b)
+      return
+    end
+
+    if opcode = 6 then do
+      in_h = op.input(1)
+      yes_b = op.successor(1)
+      no_b = op.successor(2)
+      call rec('brt', 'lbl' || yes_b || ',' || _val_reg[in_h.id()])
+      if no_b <> next_b then call rec('br', 'lbl' || no_b)
+      return
+    end
+
+    if opcode = 7 then do
+      call emit_sigpop_if_armed()
+      if op.inputs() > 0 then do
+        in_h = op.input(1)
+        call rec('ret', _val_reg[in_h.id()])
+      end
+      else call rec('ret')
+      return
+    end
+
+    if opcode = 10 then do
+      yes_b = op.successor(1)
+      no_b = op.successor(2)
+      call emit_arm_protect(no_b)
+      if yes_b <> next_b then call rec('br', 'lbl' || yes_b)
+      return
+    end
+
+    /* Extension operations (opcode > 16) carry immutable site attribute */
+    bits = op.attribute('site')
+    site = <at..i64>(0) bits
+    sk = g.site_kind(site)
+    aux1 = g.site_aux1(site)
+    aux2 = g.site_aux2(site)
+    s1 = g.site_str1(site)
+    s2 = g.site_str2(site)
+
+    nin = op.inputs()
+    assembler setattrs aregs, 0
+    assembler setattrs awires, 0
+    do j = 1 to nin
+      in_h = op.input(j)
+      aregs[j] = _val_reg[in_h.id()]
+      awires[j] = _val_wire[in_h.id()]
+    end
+
+    call emit_ext_site(sk, aux1, aux2, s1, s2, dest, dest_w, aregs, awires)
+    return
+
+  emit_ext_site: method = .void
+    arg sk = .int, aux1 = .int, aux2 = .int, s1 = .string, s2 = .string, dest = .string, dest_w = .string, aregs = .string[], awires = .string[]
+    g = .llngraph..graph_unit
+    proc_sym = .string
+    cr = .string[]
+    cw = .string[]
+    bar = .int
+    sup_qn = .string
+    if_csv = .string
+    lbl_ok = .string
+    lbl_m1 = .string
+    lbl_end = .string
+    in_w = .string
+    fn_id = .int
+    role = .string
+    cls_t = .int
+    arg_desc = .string
+    j = .int
+    n = .int
+    rxsig = .string
+    b1 = .int
+    b2 = .int
+    mpart = .string
+    cell = .string
+
+    g = dereference _graph
+
+    if sk = 1 then do
+      /* SK_TRUTH */
+      call rec('ine', dest || ',' || aregs[1] || ',0')
+      return
+    end
+
+    if sk = 2 then do
+      /* SK_STR_LIT */
+      proc_sym = use_ext('java_lang.str_of', '.object', 'text=.string')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = 'r0'; cw[1] = '.string'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+
+    if sk = 3 then do
+      /* SK_REXX_LIT */
+      proc_sym = use_ext('netrexx_lang.rexx_of', '.object', 'text=.string')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = 'r0'; cw[1] = '.string'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+
+    if sk = 4 then do
+      /* SK_ALLOC_OBJ: aux1 = cls_t, aux2 = num_slots, s1 = rxclass */
+      call rec('null', dest)
+      call rec('setattrs', dest || ',2')
+      call rec('objtype', dest || ',' || quote_str(lower_ascii(s1)))
+      proc_sym = use_ext('nrxrt.heap_alloc', '.int', 'num_slots=.int')
+      call rec('load', 'r0,' || aux2)
+      cr[1] = 'r0'; cw[1] = '.int'
+      call emit_call_instr('r1', proc_sym, cr, cw)
+      call rec('attrseti', dest || ',1,r1')
+      call rec('attrlink', 'r0,' || dest || ',1')
+      call rec('setflags', 'r0,8388608')
+      call rec('unlink', 'r0')
+      call rec('setflags', dest || ',8388608')
+      proc_sym = use_ext('nrxrt.find_type', '.int', 'qname=.string')
+      call rec('load', 'r2,' || quote_str(_reg.qname(aux1)))
+      cr[1] = 'r2'; cw[1] = '.string'
+      call emit_call_instr('r3', proc_sym, cr, cw)
+      call rec('attrseti', dest || ',2,r3')
+      return
+    end
+
+    if sk = 5 then do
+      /* SK_REGISTER_TYPE: aux1 = is_iface, s1 = qname, s2 = sup_qn|if_csv */
+      bar = pos('|', s2)
+      if bar > 0 then do
+        sup_qn = left(s2, bar - 1)
+        if_csv = substr(s2, bar + 1)
+      end
+      else do
+        sup_qn = s2
+        if_csv = ''
+      end
+      proc_sym = use_ext('nrxrt.register_type', '.int', 'qname=.string,?super_qname=.string,?ifaces_csv=.string,?is_iface=.int,?is_arr=.int')
+      call rec('load', 'r0,' || quote_str(s1))
+      call rec('load', 'r1,' || quote_str(sup_qn))
+      call rec('load', 'r2,' || quote_str(if_csv))
+      call rec('load', 'r3,' || aux1)
+      call rec('load', 'r6,0')
+      cr[1] = 'r0'; cr[2] = 'r1'; cr[3] = 'r2'; cr[4] = 'r3'; cr[5] = 'r6'
+      cw[1] = '.string'; cw[2] = '.string'; cw[3] = '.string'; cw[4] = '.int'; cw[5] = '.int'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+
+    if sk = 6 then do
+      proc_sym = use_ext('nrxrt.sget_i', '.int', 'qname=.string')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = 'r0'; cw[1] = '.string'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 7 then do
+      proc_sym = use_ext('nrxrt.sset_i', '.void', 'qname=.string,val=.int')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = 'r0'; cr[2] = aregs[1]; cw[1] = '.string'; cw[2] = '.int'
+      call emit_call_instr('r1', proc_sym, cr, cw)
+      return
+    end
+    if sk = 8 then do
+      proc_sym = use_ext('nrxrt.sget_f', '.float', 'qname=.string')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = 'r0'; cw[1] = '.string'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 9 then do
+      proc_sym = use_ext('nrxrt.sset_f', '.void', 'qname=.string,val=.float')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = 'r0'; cr[2] = aregs[1]; cw[1] = '.string'; cw[2] = '.float'
+      call emit_call_instr('r1', proc_sym, cr, cw)
+      return
+    end
+    if sk = 10 then do
+      proc_sym = use_ext('nrxrt.sget_o', '.object', 'qname=.string')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = 'r0'; cw[1] = '.string'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 11 then do
+      proc_sym = use_ext('nrxrt.sset_o', '.void', 'qname=.string,val=.object')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = 'r0'; cr[2] = aregs[1]; cw[1] = '.string'; cw[2] = '.object'
+      call emit_call_instr('r1', proc_sym, cr, cw)
+      return
+    end
+
+    if sk = 12 then do
+      proc_sym = use_ext('nrxrt.field_get_int', '.int', 'obj=.object,slot=.int')
+      call rec('load', 'r0,' || aux1)
+      cr[1] = aregs[1]; cr[2] = 'r0'; cw[1] = '.object'; cw[2] = '.int'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 13 then do
+      proc_sym = use_ext('nrxrt.field_set_int', '.void', 'obj=.object,slot=.int,val=.int')
+      call rec('load', 'r0,' || aux1)
+      cr[1] = aregs[1]; cr[2] = 'r0'; cr[3] = aregs[2]; cw[1] = '.object'; cw[2] = '.int'; cw[3] = '.int'
+      call emit_call_instr('r1', proc_sym, cr, cw)
+      return
+    end
+    if sk = 14 then do
+      proc_sym = use_ext('nrxrt.field_get_flt', '.float', 'obj=.object,slot=.int')
+      call rec('load', 'r0,' || aux1)
+      cr[1] = aregs[1]; cr[2] = 'r0'; cw[1] = '.object'; cw[2] = '.int'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 15 then do
+      proc_sym = use_ext('nrxrt.field_set_flt', '.void', 'obj=.object,slot=.int,val=.float')
+      call rec('load', 'r0,' || aux1)
+      cr[1] = aregs[1]; cr[2] = 'r0'; cr[3] = aregs[2]; cw[1] = '.object'; cw[2] = '.int'; cw[3] = '.float'
+      call emit_call_instr('r1', proc_sym, cr, cw)
+      return
+    end
+    if sk = 16 then do
+      proc_sym = use_ext('nrxrt.field_get_obj', '.object', 'obj=.object,slot=.int')
+      call rec('load', 'r0,' || aux1)
+      cr[1] = aregs[1]; cr[2] = 'r0'; cw[1] = '.object'; cw[2] = '.int'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 17 then do
+      proc_sym = use_ext('nrxrt.field_set_obj', '.void', 'obj=.object,slot=.int,val=.object')
+      call rec('load', 'r0,' || aux1)
+      cr[1] = aregs[1]; cr[2] = 'r0'; cr[3] = aregs[2]; cw[1] = '.object'; cw[2] = '.int'; cw[3] = '.object'
+      call emit_call_instr('r1', proc_sym, cr, cw)
+      return
+    end
+
+    if sk = 18 then do
+      proc_sym = use_ext('nrxrt.arr_new1', '.object', 'elem_kind=.int,len=.int,?elem_qname=.string')
+      call rec('load', 'r0,' || aux1)
+      call rec('load', 'r1,' || quote_str(s1))
+      cr[1] = 'r0'; cr[2] = aregs[1]; cr[3] = 'r1'; cw[1] = '.int'; cw[2] = '.int'; cw[3] = '.string'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 19 then do
+      proc_sym = use_ext('nrxrt.arr_new2', '.object', 'elem_kind=.int,len1=.int,len2=.int,?elem_qname=.string')
+      call rec('load', 'r0,' || aux1)
+      call rec('load', 'r1,' || quote_str(s1))
+      cr[1] = 'r0'; cr[2] = aregs[1]; cr[3] = aregs[2]; cr[4] = 'r1'
+      cw[1] = '.int'; cw[2] = '.int'; cw[3] = '.int'; cw[4] = '.string'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 20 then do
+      proc_sym = use_ext('nrxrt.arr_len', '.int', 'arr=.object')
+      cr[1] = aregs[1]; cw[1] = '.object'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 21 then do
+      proc_sym = use_ext('nrxrt.arr_get_i', '.int', 'arr=.object,idx=.int')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cw[1] = '.object'; cw[2] = '.int'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 22 then do
+      proc_sym = use_ext('nrxrt.arr_set_i', '.void', 'arr=.object,idx=.int,val=.int')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cr[3] = aregs[3]; cw[1] = '.object'; cw[2] = '.int'; cw[3] = '.int'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      return
+    end
+    if sk = 23 then do
+      proc_sym = use_ext('nrxrt.arr_get_f', '.float', 'arr=.object,idx=.int')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cw[1] = '.object'; cw[2] = '.int'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 24 then do
+      proc_sym = use_ext('nrxrt.arr_set_f', '.void', 'arr=.object,idx=.int,val=.float')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cr[3] = aregs[3]; cw[1] = '.object'; cw[2] = '.int'; cw[3] = '.float'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      return
+    end
+    if sk = 25 then do
+      proc_sym = use_ext('nrxrt.arr_get_o', '.object', 'arr=.object,idx=.int')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cw[1] = '.object'; cw[2] = '.int'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 26 then do
+      proc_sym = use_ext('nrxrt.arr_set_o', '.void', 'arr=.object,idx=.int,val=.object')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cr[3] = aregs[3]; cw[1] = '.object'; cw[2] = '.int'; cw[3] = '.object'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      return
+    end
+    if sk >= 27 & sk <= 32 then do
+      proc_sym = use_ext('nrxrt.arr_get_o', '.object', 'arr=.object,idx=.int')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cw[1] = '.object'; cw[2] = '.int'
+      call emit_call_instr('r2', proc_sym, cr, cw)
+      assembler setattrs cr, 0; assembler setattrs cw, 0
+      if sk = 27 then do
+        proc_sym = use_ext('nrxrt.arr_get_i', '.int', 'arr=.object,idx=.int')
+        cr[1] = 'r2'; cr[2] = aregs[3]; cw[1] = '.object'; cw[2] = '.int'
+        call emit_call_instr(dest, proc_sym, cr, cw)
+      end
+      else if sk = 28 then do
+        proc_sym = use_ext('nrxrt.arr_set_i', '.void', 'arr=.object,idx=.int,val=.int')
+        cr[1] = 'r2'; cr[2] = aregs[3]; cr[3] = aregs[4]; cw[1] = '.object'; cw[2] = '.int'; cw[3] = '.int'
+        call emit_call_instr('r0', proc_sym, cr, cw)
+      end
+      else if sk = 29 then do
+        proc_sym = use_ext('nrxrt.arr_get_f', '.float', 'arr=.object,idx=.int')
+        cr[1] = 'r2'; cr[2] = aregs[3]; cw[1] = '.object'; cw[2] = '.int'
+        call emit_call_instr(dest, proc_sym, cr, cw)
+      end
+      else if sk = 30 then do
+        proc_sym = use_ext('nrxrt.arr_set_f', '.void', 'arr=.object,idx=.int,val=.float')
+        cr[1] = 'r2'; cr[2] = aregs[3]; cr[3] = aregs[4]; cw[1] = '.object'; cw[2] = '.int'; cw[3] = '.float'
+        call emit_call_instr('r0', proc_sym, cr, cw)
+      end
+      else if sk = 31 then do
+        proc_sym = use_ext('nrxrt.arr_get_o', '.object', 'arr=.object,idx=.int')
+        cr[1] = 'r2'; cr[2] = aregs[3]; cw[1] = '.object'; cw[2] = '.int'
+        call emit_call_instr(dest, proc_sym, cr, cw)
+      end
+      else do
+        proc_sym = use_ext('nrxrt.arr_set_o', '.void', 'arr=.object,idx=.int,val=.object')
+        cr[1] = 'r2'; cr[2] = aregs[3]; cr[3] = aregs[4]; cw[1] = '.object'; cw[2] = '.int'; cw[3] = '.object'
+        call emit_call_instr('r0', proc_sym, cr, cw)
+      end
+      return
+    end
+
+    if sk = 33 then do
+      /* SK_BINOP_I: aux1 = oc (1..15, 19=>>>), aux2 = pt (7 = int32, 8 = long64, 3 = boolean) */
+      if aux1 = 1 then call rec('iaddw', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 2 then call rec('isubw', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 3 then call rec('imulw', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 4 | aux1 = 5 then do
+        lbl_ok = next_lbl()
+        call rec('ine', 'r0,' || aregs[2] || ',0')
+        call rec('brt', lbl_ok || ',r0')
+        proc_sym = use_ext('nrxrt.throw_divide', '.void', '?msg=.string')
+        call rec('load', 'r1,"Division by zero"')
+        cr[1] = 'r1'; cw[1] = '.string'
+        call emit_call_instr('r2', proc_sym, cr, cw)
+        call rec(lbl_ok || ':')
+        if aux2 = 8 then do
+          lbl_m1 = next_lbl()
+          lbl_end = next_lbl()
+          call rec('ieq', 'r0,' || aregs[2] || ',-1')
+          call rec('brt', lbl_m1 || ',r0')
+          if aux1 = 4 then call rec('idiv', dest || ',' || aregs[1] || ',' || aregs[2])
+          else call rec('imod', dest || ',' || aregs[1] || ',' || aregs[2])
+          call rec('br', lbl_end)
+          call rec(lbl_m1 || ':')
+          if aux1 = 4 then do
+            call rec('load', 'r0,0')
+            call rec('isubw', dest || ',r0,' || aregs[1])
+          end
+          else call rec('load', dest || ',0')
+          call rec(lbl_end || ':')
+        end
+        else do
+          if aux1 = 4 then call rec('idiv', dest || ',' || aregs[1] || ',' || aregs[2])
+          else call rec('imod', dest || ',' || aregs[1] || ',' || aregs[2])
+        end
+      end
+      else if aux1 = 6 then do
+        call rec('itof', 'r0,' || aregs[1])
+        call rec('itof', 'r1,' || aregs[2])
+        call rec('fpow', 'r2,r0,r1')
+        call rec('ftoi', dest || ',r2')
+      end
+      else if aux1 = 7 then call rec('iand', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 8 then call rec('ior', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 9 then call rec('ixor', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 10 then call rec('ieq', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 11 then call rec('ine', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 12 then call rec('ilt', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 13 then call rec('ilte', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 14 then call rec('igt', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 15 then call rec('igte', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 19 then do
+        if aux2 = 8 then do
+          call rec('iand', 'r0,' || aregs[2] || ',63')
+          call rec('iushr', dest || ',' || aregs[1] || ',r0')
+        end
+        else do
+          call rec('iand', 'r0,' || aregs[2] || ',31')
+          call rec('load', 'r1,4294967295')
+          call rec('iand', 'r1,' || aregs[1] || ',r1')
+          call rec('iushr', dest || ',r1,r0')
+        end
+      end
+
+      if aux2 = 7 & (aux1 <= 9 | aux1 = 19) then do
+        call rec('isext', dest || ',' || dest || ',32')
+      end
+      return
+    end
+
+    if sk = 34 then do
+      /* SK_UNOP_I: aux1 = 1(+), 2(-), 3(\ bool), 4(\ bitwise); aux2 = pt */
+      if aux1 = 1 then call rec('icopy', dest || ',' || aregs[1])
+      else if aux1 = 2 then do
+        call rec('load', 'r0,0')
+        call rec('isubw', dest || ',r0,' || aregs[1])
+        if aux2 = 7 then call rec('isext', dest || ',' || dest || ',32')
+      end
+      else if aux1 = 3 then call rec('ieq', dest || ',' || aregs[1] || ',0')
+      else do
+        call rec('load', 'r0,-1')
+        call rec('ixor', dest || ',' || aregs[1] || ',r0')
+        if aux2 = 7 then call rec('isext', dest || ',' || dest || ',32')
+      end
+      return
+    end
+
+    if sk = 35 then do
+      /* SK_BINOP_F */
+      if aux1 = 1 then call rec('fadd', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 2 then call rec('fsub', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 3 then call rec('fmult', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 4 then call rec('fdiv', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 5 then do
+        call rec('fdiv', 'r0,' || aregs[1] || ',' || aregs[2])
+        call rec('ftoi', 'r0,r0')
+        call rec('itof', 'r1,r0')
+        call rec('fmult', 'r1,r1,' || aregs[2])
+        call rec('fsub', dest || ',' || aregs[1] || ',r1')
+      end
+      else if aux1 = 6 then call rec('fpow', dest || ',' || aregs[1] || ',' || aregs[2])
+      return
+    end
+
+    if sk = 36 then do
+      /* SK_CMP_F */
+      if aux1 = 10 then call rec('feq', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 11 then call rec('fne', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 12 then call rec('flt', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 13 then call rec('flte', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 14 then call rec('fgt', dest || ',' || aregs[1] || ',' || aregs[2])
+      else if aux1 = 15 then call rec('fgte', dest || ',' || aregs[1] || ',' || aregs[2])
+      return
+    end
+
+    if sk = 37 then do
+      /* SK_UNOP_F */
+      if aux1 = 1 then call rec('fcopy', dest || ',' || aregs[1])
+      else do
+        call rec('load', 'r0,0.0')
+        call rec('fsub', dest || ',r0,' || aregs[1])
+      end
+      return
+    end
+
+    if sk = 38 then do
+      /* SK_CONV: aux1 = ck, s1 = dst_qname, s2 = src_qname */
+      in_w = awires[1]
+      if aux1 = 0 | aux1 = 1 | aux1 = 37 | aux1 = 41 then do
+        call rec(move_op_of_wire(dest_w), dest || ',' || aregs[1])
+        return
+      end
+      if aux1 = 2 then do
+        call rec('itof', dest || ',' || aregs[1])
+        return
+      end
+      if aux1 = 3 then do
+        call rec('isext', dest || ',' || aregs[1] || ',8')
+        return
+      end
+      if aux1 = 4 then do
+        call rec('isext', dest || ',' || aregs[1] || ',16')
+        return
+      end
+      if aux1 = 6 then do
+        call rec('isext', dest || ',' || aregs[1] || ',32')
+        return
+      end
+      if aux1 = 11 then do
+        call rec('ftoi', dest || ',' || aregs[1])
+        return
+      end
+      if aux1 = 38 & aux2 > 0 & _reg.array_rank(aux2) = 0 & in_w == '.object' & dest_w == '.object' then do
+        lbl_ok = next_lbl()
+        call rec('copy', dest || ',' || aregs[1])
+        call rec('getattrs', 'r0,' || dest)
+        call rec('ieq', 'r0,r0,0')
+        call rec('brt', lbl_ok || ',r0')
+        call rec('checktype', dest || ',' || quote_str(lower_ascii(_reg.rxtype(aux2))))
+        call rec(lbl_ok || ':')
+        return
+      end
+      if in_w == '.int' & dest_w == '.int' then do
+        proc_sym = use_ext('netrexx_lang.rt_conv_i2i', '.int', 'ck=.int,v=.int')
+        call rec('load', 'r0,' || aux1)
+        cr[1] = 'r0'; cr[2] = aregs[1]; cw[1] = '.int'; cw[2] = '.int'
+        call emit_call_instr(dest, proc_sym, cr, cw)
+        return
+      end
+      if in_w == '.float' & dest_w == '.int' then do
+        proc_sym = use_ext('netrexx_lang.rt_conv_f2i', '.int', 'ck=.int,v=.float')
+        call rec('load', 'r0,' || aux1)
+        cr[1] = 'r0'; cr[2] = aregs[1]; cw[1] = '.int'; cw[2] = '.float'
+        call emit_call_instr(dest, proc_sym, cr, cw)
+        return
+      end
+      call rec('load', 'r0,' || aux1)
+      call rec('load', 'r1,' || quote_str(s1))
+      call rec('load', 'r2,' || quote_str(s2))
+      cr[1] = 'r0'; cr[2] = 'r1'; cr[3] = 'r2'; cr[4] = aregs[1]
+      cw[1] = '.int'; cw[2] = '.string'; cw[3] = '.string'; cw[4] = in_w
+      if in_w == '.int' & dest_w == '.object' then do
+        proc_sym = use_ext('netrexx_lang.rt_conv_i2o', '.object', 'ck=.int,dst_qname=.string,src_qname=.string,v=.int')
+      end
+      else if in_w == '.float' & dest_w == '.object' then do
+        proc_sym = use_ext('netrexx_lang.rt_conv_f2o', '.object', 'ck=.int,dst_qname=.string,src_qname=.string,v=.float')
+      end
+      else if in_w == '.object' & dest_w == '.int' then do
+        proc_sym = use_ext('netrexx_lang.rt_conv_o2i', '.int', 'ck=.int,dst_qname=.string,src_qname=.string,v=.object')
+      end
+      else if in_w == '.object' & dest_w == '.float' then do
+        proc_sym = use_ext('netrexx_lang.rt_conv_o2f', '.float', 'ck=.int,dst_qname=.string,src_qname=.string,v=.object')
+      end
+      else do
+        proc_sym = use_ext('netrexx_lang.rt_conv_o2o', '.object', 'ck=.int,dst_qname=.string,src_qname=.string,v=.object')
+      end
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+
+    if sk = 39 then do
+      if aux1 > 0 & _reg.array_rank(aux1) = 0 then do
+        call rec('istype', dest || ',' || aregs[1] || ',' || quote_str(lower_ascii(_reg.rxtype(aux1))))
+        return
+      end
+      proc_sym = use_ext('nrxrt.is_instance_qname', '.int', 'obj=.object,target_qname=.string')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = aregs[1]; cr[2] = 'r0'; cw[1] = '.object'; cw[2] = '.string'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+
+    if sk = 40 then do
+      proc_sym = use_ext('nrxrt.same_ref', '.int', 'a=.object,b=.object')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cw[1] = '.object'; cw[2] = '.object'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      if aux1 = 1 then call rec('ieq', dest || ',' || dest || ',0')
+      return
+    end
+
+    if sk = 41 then do
+      proc_sym = use_ext('java_lang.obj_equals', '.int', 'a=.object,b=.object')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cw[1] = '.object'; cw[2] = '.object'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      if aux1 = 1 then call rec('ieq', dest || ',' || dest || ',0')
+      return
+    end
+
+    if sk = 42 then do
+      proc_sym = use_ext('netrexx_lang.rt_str_concat', '.object', 'a=.object,b=.object,?with_blank=.int')
+      call rec('load', 'r0,' || aux1)
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cr[3] = 'r0'; cw[1] = '.object'; cw[2] = '.object'; cw[3] = '.int'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+
+    if sk = 43 then do
+      proc_sym = use_ext('netrexx_lang.rexx_stem_get', '.object', 'rx_obj=.object,key_obj=.object')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cw[1] = '.object'; cw[2] = '.object'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 44 then do
+      proc_sym = use_ext('netrexx_lang.rexx_stem_sub', '.object', 'rx_obj=.object,key_obj=.object')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cw[1] = '.object'; cw[2] = '.object'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 45 then do
+      proc_sym = use_ext('netrexx_lang.rexx_stem_set', '.void', 'rx_obj=.object,key_obj=.object,val_obj=.object')
+      cr[1] = aregs[1]; cr[2] = aregs[2]; cr[3] = aregs[3]; cw[1] = '.object'; cw[2] = '.object'; cw[3] = '.object'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      return
+    end
+    if sk = 46 then do
+      proc_sym = use_ext('netrexx_lang.rexx_keys_array', '.object', 'rx_obj=.object')
+      cr[1] = aregs[1]; cw[1] = '.object'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 47 then do
+      proc_sym = use_ext('nrxrt.set_digits', '.void', 'd=.int')
+      cr[1] = aregs[1]; cw[1] = '.int'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      return
+    end
+    if sk = 48 then do
+      proc_sym = use_ext('nrxrt.set_form', '.void', 'f=.int')
+      cr[1] = aregs[1]; cw[1] = '.int'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      return
+    end
+    if sk = 49 then do
+      proc_sym = use_ext('nrxrt.throw_ref', '.void', 'exc=.object')
+      cr[1] = aregs[1]; cw[1] = '.object'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      return
+    end
+    if sk = 50 then do
+      /* SK_CATCH_EXC */
+      call emit_sigpop_if_armed()
+      proc_sym = use_ext('nrxrt.catch_signal', '.object', 'sig=.rxfnsb..signal')
+      cr[1] = 'r5'; cw[1] = '.object'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 51 then do
+      proc_sym = use_ext('nrxrt.exit_now', '.void', '?status=.int')
+      cr[1] = aregs[1]; cw[1] = '.int'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      return
+    end
+    if sk = 52 then do
+      proc_sym = use_ext('nrxrt.throw_nootherwise', '.void', '?msg=.string')
+      call rec('load', 'r1,"No matching when clause in select"')
+      cr[1] = 'r1'; cw[1] = '.string'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      return
+    end
+    if sk = 53 then do
+      proc_sym = use_ext('java_lang.obj_to_str', '.string', 'obj=.object')
+      cr[1] = aregs[1]; cw[1] = '.object'
+      call emit_call_instr('r2', proc_sym, cr, cw)
+      proc_sym = use_ext('nrxrt.trace_emit', '.void', 'line_no=.int,tag=.string,?detail=.string')
+      call rec('load', 'r0,' || aux1)
+      call rec('load', 'r1,' || quote_str(s1))
+      assembler setattrs cr, 0; assembler setattrs cw, 0
+      cr[1] = 'r0'; cr[2] = 'r1'; cr[3] = 'r2'; cw[1] = '.int'; cw[2] = '.string'; cw[3] = '.string'
+      call emit_call_instr('r3', proc_sym, cr, cw)
+      return
+    end
+    if sk = 54 then do
+      proc_sym = use_ext('netrexx_lang.rexxparse__exec_objs', '.object', 'src_obj=.object,kinds_csv=.string,pats_arr=.object,cols_arr=.object')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = aregs[1]; cr[2] = 'r0'; cr[3] = aregs[2]; cr[4] = aregs[3]
+      cw[1] = '.object'; cw[2] = '.string'; cw[3] = '.object'; cw[4] = '.object'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    if sk = 55 then do
+      proc_sym = use_ext('netrexx_lang.rt_ref_qname_eq', '.int', 'obj=.object,qname=.string')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = aregs[1]; cr[2] = 'r0'; cw[1] = '.object'; cw[2] = '.string'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+
+    if sk = 56 then do
+      /* SK_ICALL: aux1 = fn_id */
+      fn_id = aux1
+      role = g.fn_role(fn_id)
+      cls_t = g.fn_cls(fn_id)
+      if role == 'method' then do
+        proc_sym = use_ext('nrxrt.check_non_null', '.int', 'obj=.object,?msg=.string')
+        call rec('load', 'r1,"Null reference"')
+        cr[1] = aregs[1]; cr[2] = 'r1'; cw[1] = '.object'; cw[2] = '.string'
+        call emit_call_instr('r0', proc_sym, cr, cw)
+        proc_sym = '§' || lower_ascii(_reg.ns(cls_t) || '.c_' || _reg.rxname(cls_t) || '.' || g.fn_export(fn_id)) || '()'
+      end
+      else do
+        proc_sym = lower_ascii(g.fn_export(fn_id)) || '()'
+      end
+      call emit_call_instr(dest, proc_sym, aregs, awires)
+      return
+    end
+
+    if sk = 57 then do
+      /* SK_XCALL: aux2 = 1 (instance method) or 2/3 (static/ctor/proc), s1 = callable */
+      n = aregs[0]
+      arg_desc = ''
+      if aux2 = 1 then do
+        proc_sym = use_ext('nrxrt.check_non_null', '.int', 'obj=.object,?msg=.string')
+        call rec('load', 'r1,"Null reference"')
+        cr[1] = aregs[1]; cr[2] = 'r1'; cw[1] = '.object'; cw[2] = '.string'
+        call emit_call_instr('r0', proc_sym, cr, cw)
+        do j = 2 to n
+          if j > 2 then arg_desc = arg_desc || ','
+          arg_desc = arg_desc || 'p' || (j - 1) || '=' || awires[j]
+        end
+      end
+      else do
+        do j = 1 to n
+          if j > 1 then arg_desc = arg_desc || ','
+          arg_desc = arg_desc || 'p' || j || '=' || awires[j]
+        end
+      end
+      proc_sym = use_ext(s1, dest_w, arg_desc)
+      call emit_call_instr(dest, proc_sym, aregs, awires)
+      return
+    end
+
+    if sk = 58 then do
+      /* SK_VCALL: s1 = rxiface, s2 = rxsig1|<mangled>|<ret>|<args> */
+      proc_sym = use_ext('nrxrt.check_non_null', '.int', 'obj=.object,?msg=.string')
+      call rec('load', 'r1,"Null reference"')
+      cr[1] = aregs[1]; cr[2] = 'r1'; cw[1] = '.object'; cw[2] = '.string'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      call rec('copy', 'r1,' || aregs[1])
+      call rec('checktype', 'r1,' || quote_str(lower_ascii(s1)))
+      /* Canonicalize method name inside rxsig1|mangled|ret|args to lowercase */
+      b1 = pos('|', s2)
+      b2 = pos('|', substr(s2, b1 + 1))
+      if b1 > 0 & b2 > 0 then do
+        mpart = lower_ascii(substr(s2, b1 + 1, b2 - 1))
+        rxsig = left(s2, b1) || mpart || substr(s2, b1 + b2)
+      end
+      else rxsig = lower_ascii(s2)
+      call rec('resolvemethod', 'r2,r1,' || quote_str(rxsig))
+      n = aregs[0]
+      call rec('load', 'r' || _callbase || ',' || n)
+      call rec('link', 'r' || (_callbase + 1) || ',r1')
+      call rec('setflags', 'r' || (_callbase + 1) || ',256')
+      do j = 2 to n
+        cell = 'r' || (_callbase + j)
+        call rec(move_op_of_wire(awires[j]), cell || ',' || aregs[j])
+        call rec('setflags', cell || ',768')
+      end
+      call rec('dcall', dest || ',r2,r' || _callbase)
+      call rec('unlink', 'r' || (_callbase + 1))
+      return
+    end
+
+    if sk = 59 then do
+      /* SK_MONITOR_ENTER */
+      proc_sym = use_ext('nrxrt.monitor_enter', '.void', 'obj=.object')
+      cr[1] = aregs[1]; cw[1] = '.object'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      return
+    end
+
+    if sk = 60 then do
+      /* SK_MONITOR_EXIT */
+      proc_sym = use_ext('nrxrt.monitor_exit', '.void', 'obj=.object')
+      cr[1] = aregs[1]; cw[1] = '.object'
+      call emit_call_instr('r0', proc_sym, cr, cw)
+      return
+    end
+
+    if sk = 61 then do
+      /* SK_CLASS_MONITOR / Type.class */
+      proc_sym = use_ext('java_lang.class__forqname', '.object', 'qname=.string')
+      call rec('load', 'r0,' || quote_str(s1))
+      cr[1] = 'r0'; cw[1] = '.string'
+      call emit_call_instr(dest, proc_sym, cr, cw)
+      return
+    end
+    return
+
+  emit_contract_procedure: method = .void
+    arg expose fu = .llnfront..file_unit
+    spec = .string
+    ci = .int
+    cls_t = .int
+    one = .string
+    ns = .string
+    exp_key = .string
+    meta_arg = .string
+    raw_b = .binary
+    nb = .int
+    bi = .int
+    hex_all = .string
+    hlen = .int
+    p = .int
+    take = .int
+    chunk_idx = .int
+
+    if fu.class_count() = 0 then return
+    spec = ''
+    do ci = 1 to fu.class_count()
+      cls_t = fu.class_tid(ci)
+      one = _reg.encode_class_contract(cls_t)
+      if spec \== '' then spec = spec || ';'
+      spec = spec || one
+    end
+    ns = lower_ascii(fu.ns())
+    exp_key = ns || '.nrx__contract'
+
+    raw_b = spec as .binary
+    nb = <blen>(raw_b)
+    hex_all = ''
+    do bi = 0 to nb - 1
+      hex_all = hex_all || d2x(<at..u8>(bi) raw_b, 2)
+    end
+    hlen = length(hex_all)
+    if hlen = 0 then meta_arg = 'c1_empty=.string'
+    else do
+      meta_arg = ''
+      p = 1
+      chunk_idx = 0
+      do while p <= hlen
+        chunk_idx = chunk_idx + 1
+        take = min(200, hlen - p + 1)
+        if chunk_idx > 1 then meta_arg = meta_arg || ','
+        meta_arg = meta_arg || 'c' || chunk_idx || '_' || substr(hex_all, p, take) || '=.string'
+        p = p + take
+      end
+    end
+
+    _has_protect = 0
+    _callbase = 2
+    _target = .llrxas..program(4, 32, 200000)
+    call rec('nrx__contract()', '.locals=4 .expose=' || exp_key)
+    call rec('.meta', quote_str(exp_key) || '="b" ".int" nrx__contract() ' || quote_str(meta_arg))
+    call rec('ret', '0')
+    call finish_target_into_body(0)
+    return
+
+  emit_entry_main_wrapper: method = .void
+    arg expose fu = .llnfront..file_unit
+    g = .llngraph..graph_unit
+    main_fn = .int
+    ns = .string
+    exp_key = .string
+    cli_sym = .string
+    user_main_sym = .string
+    catch_sym = .string
+    cr = .string[]
+    cw = .string[]
+
+    g = dereference _graph
+    main_fn = g.entry_main_fn()
+    if main_fn <= 0 then return
+
+    ns = lower_ascii(fu.ns())
+    exp_key = ns || '.main'
+    cli_sym = use_ext('netrexx_lang.cli_args_from_rxvm', '.object', 'argv=.string[*]')
+    user_main_sym = lower_ascii(g.fn_export(main_fn)) || '()'
+    catch_sym = use_ext('netrexx_lang.top_level_catch', '.int', 'sig=.rxfnsb..signal')
+
+    _has_protect = 0
+    _callbase = 4
+    _target = .llrxas..program(8, 32, 200000)
+    call rec('main()', '.locals=8 .expose=' || exp_key)
+    call rec('.meta', quote_str(exp_key) || '="b" ".int" main() "argv=.string[*]"')
+    call rec('numsci', '18,1,1')
+
+    call rec('sigpushm', '536928766')
+    call rec('sigcatchm', 'main_catch,r2,536928766')
+
+    cr[1] = 'a1'; cw[1] = '.object'
+    call emit_call_instr('r0', cli_sym, cr, cw)
+    cr[1] = 'r0'; cw[1] = '.object'
+    call emit_call_instr('r1', user_main_sym, cr, cw)
+    call rec('sigpopm', '536928766')
+    call rec('ret', '0')
+
+    call rec('main_catch:')
+    call rec('sigpopm', '536928766')
+    cr[1] = 'r2'; cw[1] = '.object'
+    call emit_call_instr('r3', catch_sym, cr, cw)
+    call rec('ret', 'r3')
+
+    call finish_target_into_body(0)
+    return
+
+  generate: method = .string
+    arg expose fu = .llnfront..file_unit, emit_main = 1, emit_contract = 1
+    g = .llngraph..graph_unit
+    code = .llir..module
+    store = .llir..arena
+    contract = .llir..contract
+    i = .int
+    fn = .int
+    role = .string
+    cls_t = .int
+    ns = .string
+    rxn = .string
+    exp_raw = .string
+    exp_key = .string
+    ek = .string
+    dot = .int
+    ext_ns = .string
+    out = .llir..writer
+    img = .llir..output
+    res = .string
+
+    if _error \== '' then return ''
+    g = dereference _graph
+    code = dereference _module
+    _arena = code.storage()
+    store = dereference _arena
+    contract = dereference store.contract()
+    schema = dereference contract.data()
+
+    _index = .llirgraph..index(_module, 4000000, 134217728)
+    if _index.status() \== 'ok' then do
+      call fail('LLIR index failed: ' || _index.message())
+      return ''
+    end
+
+    do i = 1 to schema.types()
+      _typename[i] = schema.typename(i)
+    end
+
+    /* 1. Pre-register all local defined procedures, methods, and forwarding stubs */
+    do fn = 1 to g.fn_count()
+      role = g.fn_role(fn)
+      cls_t = g.fn_cls(fn)
+      ns = lower_ascii(_reg.ns(cls_t))
+      rxn = lower_ascii(_reg.rxname(cls_t))
+      exp_raw = lower_ascii(g.fn_export(fn))
+      if role == 'method' then do
+        exp_key = ns || '.c_' || rxn || '.' || exp_raw
+        call register_local(exp_key, '§' || exp_key)
+      end
+      else do
+        exp_key = ns || '.' || exp_raw
+        call register_local(exp_key, exp_raw)
+      end
+    end
+
+    /* 2. Emit class & interface .meta declarations */
+    call emit_type_metadata(fu)
+
+    /* 3. Emit all LLIR functions */
+    do fn = 1 to g.fn_count() while _error == ''
+      call emit_function_body(fn)
+    end
+
+    /* 4. Emit <ns>.nrx__contract() for separate .rxbin contract loading */
+    if _error == '' & emit_contract then call emit_contract_procedure(fu)
+
+    /* 5. Emit top-level RXVM main() entry point when primary file has main(String[]) */
+    if _error == '' & emit_main & g.entry_main_fn() > 0 then call emit_entry_main_wrapper(fu)
+
+    if _error \== '' then return ''
+
+    /* 7. Assemble final RXAS 1.0 text: .globals=0 + type .meta + external stubs + bodies */
+    out = .llir..writer(134217728)
+    call out.line('.globals=0')
+    do i = 1 to _meta_top
+      call out.line(_meta_lines[i])
+    end
+    do i = 1 to _ext_count
+      ek = _ext_key[i]
+      call out.line('§' || ek || '() .expose=' || ek)
+      call out.line('.meta ' || quote_str(ek) || '="b" ' || quote_str(_ext_ret[i]) || ' §' || ek || '() ' || quote_str(_ext_args[i]))
+      dot = pos('.', ek)
+      if dot > 1 then do
+        ext_ns = left(ek, dot - 1)
+        if is_autoload_ns(ext_ns) then do
+          call out.line('.meta ' || quote_str(ek) || '=".autoload" ' || quote_str(ext_ns))
+        end
+      end
+    end
+    call out.line('')
+    do i = 1 to _body_top
+      call out.line(_body_lines[i])
+    end
+    img = out.finish()
+    if img.error() \== '' then do
+      call fail(img.error())
+      return ''
+    end
+    res = ''
+    do i = 1 to img.chunks()
+      res = res || ((img.chunk(i)) as .string)
+    end
+    return res
+
+emit_rxas: procedure = .string
+  arg graph_ref = reference .llngraph..graph_unit, expose primary_fu = .llnfront..file_unit, emit_main = 1, optimise = 1, expose out_err = .string, emit_contract = 1
+  em = .emitter
+  rxas_txt = .string
+  out_err = ''
+  em = .emitter(graph_ref, optimise)
+  rxas_txt = em.generate(primary_fu, emit_main, emit_contract)
+  out_err = em.error()
+  return rxas_txt

@@ -1,0 +1,4491 @@
+/* cREXX License (MIT).
+ * Level N (NetRexx) Semantic Typechecker, Recursive-Descent Statement Lowerer,
+ * Pratt Expression Parser (casts vs constructors vs abuttal/blank concat,
+ * short-circuit boolean &/|, RxConverter coercions), and Checked LLIR v2
+ * Module Builder (feeding both llnemit AOT RXAS and llndynamic --run).
+ *
+ * Architectural Invariant: Imports ZERO rxfnsl-rxas modules.
+ */
+options levelb
+namespace llngraph expose ,
+  graph_unit ,
+  SK_TRUTH SK_STR_LIT SK_REXX_LIT SK_ALLOC_OBJ SK_REGISTER_TYPE ,
+  SK_STATIC_GET_I SK_STATIC_SET_I SK_STATIC_GET_F SK_STATIC_SET_F SK_STATIC_GET_O SK_STATIC_SET_O ,
+  SK_FIELD_GET_I SK_FIELD_SET_I SK_FIELD_GET_F SK_FIELD_SET_F SK_FIELD_GET_O SK_FIELD_SET_O ,
+  SK_ARR_NEW1 SK_ARR_NEW2 SK_ARR_LEN ,
+  SK_ARR_GET1_I SK_ARR_SET1_I SK_ARR_GET1_F SK_ARR_SET1_F SK_ARR_GET1_O SK_ARR_SET1_O ,
+  SK_ARR_GET2_I SK_ARR_SET2_I SK_ARR_GET2_F SK_ARR_SET2_F SK_ARR_GET2_O SK_ARR_SET2_O ,
+  SK_BINOP_I SK_UNOP_I SK_BINOP_F SK_CMP_F SK_UNOP_F ,
+  SK_CONV SK_INSTANCEOF SK_REF_SAME SK_REF_EQ SK_STR_CONCAT ,
+  SK_STEM_GET SK_STEM_SUB SK_STEM_SET SK_REXX_KEYS ,
+  SK_NUMERIC_DIGITS SK_NUMERIC_FORM SK_THROW SK_CATCH_EXC SK_EXIT SK_NO_OTHERWISE ,
+  SK_TRACE SK_PARSE_EXEC SK_REF_QNAME_EQ SK_ICALL SK_XCALL SK_VCALL ,
+  SK_MONITOR_ENTER SK_MONITOR_EXIT SK_CLASS_MONITOR
+import rxfnsb
+import llir
+import llirservices
+import llscalar
+import lllimits
+import llnsymbols
+import llntypes
+import llnfront
+
+SK_TRUTH: procedure = .int; return 1
+SK_STR_LIT: procedure = .int; return 2
+SK_REXX_LIT: procedure = .int; return 3
+SK_ALLOC_OBJ: procedure = .int; return 4
+SK_REGISTER_TYPE: procedure = .int; return 5
+SK_STATIC_GET_I: procedure = .int; return 6
+SK_STATIC_SET_I: procedure = .int; return 7
+SK_STATIC_GET_F: procedure = .int; return 8
+SK_STATIC_SET_F: procedure = .int; return 9
+SK_STATIC_GET_O: procedure = .int; return 10
+SK_STATIC_SET_O: procedure = .int; return 11
+SK_FIELD_GET_I: procedure = .int; return 12
+SK_FIELD_SET_I: procedure = .int; return 13
+SK_FIELD_GET_F: procedure = .int; return 14
+SK_FIELD_SET_F: procedure = .int; return 15
+SK_FIELD_GET_O: procedure = .int; return 16
+SK_FIELD_SET_O: procedure = .int; return 17
+SK_ARR_NEW1: procedure = .int; return 18
+SK_ARR_NEW2: procedure = .int; return 19
+SK_ARR_LEN: procedure = .int; return 20
+SK_ARR_GET1_I: procedure = .int; return 21
+SK_ARR_SET1_I: procedure = .int; return 22
+SK_ARR_GET1_F: procedure = .int; return 23
+SK_ARR_SET1_F: procedure = .int; return 24
+SK_ARR_GET1_O: procedure = .int; return 25
+SK_ARR_SET1_O: procedure = .int; return 26
+SK_ARR_GET2_I: procedure = .int; return 27
+SK_ARR_SET2_I: procedure = .int; return 28
+SK_ARR_GET2_F: procedure = .int; return 29
+SK_ARR_SET2_F: procedure = .int; return 30
+SK_ARR_GET2_O: procedure = .int; return 31
+SK_ARR_SET2_O: procedure = .int; return 32
+SK_BINOP_I: procedure = .int; return 33
+SK_UNOP_I: procedure = .int; return 34
+SK_BINOP_F: procedure = .int; return 35
+SK_CMP_F: procedure = .int; return 36
+SK_UNOP_F: procedure = .int; return 37
+SK_CONV: procedure = .int; return 38
+SK_INSTANCEOF: procedure = .int; return 39
+SK_REF_SAME: procedure = .int; return 40
+SK_REF_EQ: procedure = .int; return 41
+SK_STR_CONCAT: procedure = .int; return 42
+SK_STEM_GET: procedure = .int; return 43
+SK_STEM_SUB: procedure = .int; return 44
+SK_STEM_SET: procedure = .int; return 45
+SK_REXX_KEYS: procedure = .int; return 46
+SK_NUMERIC_DIGITS: procedure = .int; return 47
+SK_NUMERIC_FORM: procedure = .int; return 48
+SK_THROW: procedure = .int; return 49
+SK_CATCH_EXC: procedure = .int; return 50
+SK_EXIT: procedure = .int; return 51
+SK_NO_OTHERWISE: procedure = .int; return 52
+SK_TRACE: procedure = .int; return 53
+SK_PARSE_EXEC: procedure = .int; return 54
+SK_REF_QNAME_EQ: procedure = .int; return 55
+SK_ICALL: procedure = .int; return 56
+SK_XCALL: procedure = .int; return 57
+SK_VCALL: procedure = .int; return 58
+SK_MONITOR_ENTER: procedure = .int; return 59
+SK_MONITOR_EXIT: procedure = .int; return 60
+SK_CLASS_MONITOR: procedure = .int; return 61
+
+wire_char_of: procedure = .string
+  arg wire = .string
+  if wire == '.void' then return 'v'
+  if wire == '.int' then return 'i'
+  if wire == '.float' then return 'f'
+  if wire == 'truth' then return 'b'
+  return 'r'
+
+hex_digit_val: procedure = .int
+  arg cp = .int
+  if cp >= 48 & cp <= 57 then return cp - 48
+  if cp >= 65 & cp <= 70 then return cp - 65 + 10
+  if cp >= 97 & cp <= 102 then return cp - 97 + 10
+  return -1
+
+lower: procedure = .string
+  arg text = .string
+  bytes = .binary
+  i = .int
+  c = .int
+  bytes = text as .binary
+  do i = 0 to <blen>(bytes) - 1
+    c = <at..u8>(i) bytes
+    if c >= 65 & c <= 90 then <at..u8>(i) bytes = c + 32
+  end
+  return bytes as .string
+
+graph_unit: class
+  _group = reference .llnfront..group_unit
+  _reg = .llnsymbols..registry
+  _file_idx = .int
+  _for_dynamic = .int
+  _optimise = .int
+  _error = .string
+  _work = .int
+
+  /* LLIR Schema & Contract */
+  _schema = .llir..schema
+  _family = .llir..family
+  _contract = .llir..contract
+  _t_void = .llir..typeid
+  _t_bool = .llir..typeid
+  _t_int = .llir..typeid
+  _t_flt = .llir..typeid
+  _t_ref = .llir..typeid
+  _op_map = .llnsymbols..hashmap
+  _ops = .object[]
+  _op_names = .string[]
+  _op_icall_target = .int[]
+  _op_count = .int
+
+  /* Module functions (1.._fncount) */
+  _fncount = .int
+  _fn_name = .string[]
+  _fn_export = .string[]
+  _fn_ret_wire = .string[]
+  _fn_arg_base = .int[]
+  _fn_argc = .int[]
+  _fn_arg_wire = .string[]
+  _fn_mid = .int[]
+  _fn_cls = .int[]
+  _fn_role = .string[]
+  _fn_file_idx = .int[]
+  _fn_body_idx = .int[]
+  _mid_init_fn = .llnsymbols..hashmap
+  _mid_new_fn = .llnsymbols..hashmap
+  _mid_fn = .llnsymbols..hashmap
+  _cls_clinit_fn = .llnsymbols..hashmap
+  _entry_main_fn = .int
+
+  /* Draft Slots (1.._scount) */
+  _scount = .int
+  _s_fn = .int[]
+  _s_name = .string[]
+  _s_wire = .string[]
+
+  /* Draft Blocks (1.._bcount) */
+  _bcount = .int
+  _b_fn = .int[]
+  _b_order = .int[]
+  _b_order_top = .int
+  _b_llid = .int[]
+
+  /* Draft Rows / Operations (1.._rcount) */
+  _rcount = .int
+  _r_blk = .int[]
+  _r_form = .string[]
+  _r_wire = .string[]
+  _r_lit = .string[]
+  _r_aux = .int[]
+  _r_yes = .int[]
+  _r_no = .int[]
+  _r_spec = .int[]
+  _r_in_base = .int[]
+  _r_in_cnt = .int[]
+  _r_inputs = .int[]
+  _r_in_top = .int
+  _r_spill = .int[]
+  _r_site = .int[]
+  _r_off0 = .int[]
+  _r_off1 = .int[]
+  _protect_rows = .int[]
+
+  /* Extension Site Metadata (1.._site_count) */
+  _site_count = .int
+  _site_kind = .int[]
+  _site_aux1 = .int[]
+  _site_aux2 = .int[]
+  _site_str1 = .string[]
+  _site_str2 = .string[]
+
+  /* Active function lowering state */
+  _cur_fu = .llnfront..file_unit
+  _cur_fn = .int
+  _cur_mid = .int
+  _cur_cls = .int
+  _cur_bin = .int
+  _cur_blk = .int
+  _cur_live = .int
+  _cur_off0 = .int
+  _cur_off1 = .int
+  _cur_self_slot = .int
+  _cur_rset_slot = .int
+  _cur_trace_mode = .int
+
+  /* Active function local variables */
+  _loc_map = .llnsymbols..hashmap
+  _loc_count = .int
+  _loc_name = .string[]
+  _loc_tid = .int[]
+  _loc_slot = .int[]
+
+  /* Active function try/catch/finally state */
+  _fn_try_count = .int
+  _fn_try_state_slot = .int
+  _fn_ret_slot = .int
+  _fn_exc_slot = .int
+  _fn_disp_blk = .int
+  _try_handler_blk = .int[]
+  _try_parent = .int[]
+  _cur_try_id = .int
+
+  /* Active enclosing finally stack for return/leave/iterate unwinding */
+  _fin_depth = .int
+  _fin_try_id = .int[]
+  _fin_entry_blk = .int[]
+  _fin_pend_slot = .int[]
+  _fin_exc_slot = .int[]
+  _fin_parent_try = .int[]
+  _fin_act_count = .int[]
+  _fin_act_base = .int[]
+  _fin_act_target_blk = .int[]
+  _fin_act_target_fdepth = .int[]
+  _fin_act_top = .int
+
+  /* Active loop/labeled-do stack */
+  _loop_depth = .int
+  _loop_label = .string[]
+  _loop_break_blk = .int[]
+  _loop_cont_blk = .int[]
+  _loop_fdepth = .int[]
+  _loop_try_id = .int[]
+
+  /* Active enclosing catch stack (for strictsignal checking) */
+  _catch_depth = .int
+  _catch_tids = .int[]
+
+  /* Final Checked LLIR Module */
+  _module = .llir..module
+
+  *: factory
+    arg grp_ref = reference .llnfront..group_unit, file_idx = 1, for_dynamic = 0, optimise = 1
+    grp = .llnfront..group_unit
+    _group = grp_ref
+    grp = dereference grp_ref
+    _reg = grp.registry()
+    _file_idx = file_idx
+    _for_dynamic = for_dynamic
+    _optimise = optimise
+    _error = grp.error()
+    _work = 0
+    _op_map = .llnsymbols..hashmap(256)
+    _op_count = 0
+    _fncount = 0
+    _mid_init_fn = .llnsymbols..hashmap(256)
+    _mid_new_fn = .llnsymbols..hashmap(256)
+    _mid_fn = .llnsymbols..hashmap(512)
+    _cls_clinit_fn = .llnsymbols..hashmap(128)
+    _entry_main_fn = 0
+    _scount = 0
+    _bcount = 0
+    _b_order_top = 0
+    _rcount = 0
+    _r_in_top = 0
+    _site_count = 0
+    _loc_map = .llnsymbols..hashmap(64)
+    _fin_act_top = 0
+    if _error == '' then call compile_all()
+    return
+
+  error: method = .string; return _error
+  work: method = .int; return _work + _op_map.work() + _mid_fn.work() + _loc_map.work()
+  module_ref: method = reference .llir..module; return reference _module
+  contract: method = .llir..contract; return _contract
+  registry: method = .llnsymbols..registry; return _reg
+
+  fn_count: method = .int; return _fncount
+  fn_name: method = .string; arg f = .int; return _fn_name[f]
+  fn_export: method = .string; arg f = .int; return _fn_export[f]
+  fn_ret_wire: method = .string; arg f = .int; return _fn_ret_wire[f]
+  fn_argc: method = .int; arg f = .int; return _fn_argc[f]
+  fn_arg_wire: method = .string; arg f = .int, j = .int; return _fn_arg_wire[_fn_arg_base[f] + j]
+  fn_mid: method = .int; arg f = .int; return _fn_mid[f]
+  fn_cls: method = .int; arg f = .int; return _fn_cls[f]
+  fn_role: method = .string; arg f = .int; return _fn_role[f]
+  entry_main_fn: method = .int; return _entry_main_fn
+
+  op_count: method = .int; return _op_count
+  op_name: method = .string; arg i = .int; return _op_names[i]
+  op_icall_target: method = .int; arg i = .int; return _op_icall_target[i]
+
+  site_count: method = .int; return _site_count
+  site_kind: method = .int; arg s = .int; return _site_kind[s]
+  site_aux1: method = .int; arg s = .int; return _site_aux1[s]
+  site_aux2: method = .int; arg s = .int; return _site_aux2[s]
+  site_str1: method = .string; arg s = .int; return _site_str1[s]
+  site_str2: method = .string; arg s = .int; return _site_str2[s]
+
+  fail_tok: method = .void
+    arg tok = .int, code = .string, detail = .string
+    if _error \== '' then return
+    call _cur_fu.fail_tok(tok, code, detail)
+    _error = _cur_fu.error()
+    return
+
+  line_of_tok: method = .int
+    arg tok = .int
+    loc = .string
+    c1 = .int
+    c2 = .int
+    ln_s = .string
+    loc = _cur_fu.loc_of_tok(tok)
+    c2 = lastpos(':', loc)
+    if c2 <= 1 then return 1
+    c1 = lastpos(':', left(loc, c2 - 1))
+    if c1 <= 0 then return 1
+    ln_s = substr(loc, c1 + 1, c2 - c1 - 1)
+    if datatype(ln_s, 'W') then return ln_s as .int
+    return 1
+
+  set_span: method = .void
+    arg tok1 = .int, tok2 = .int
+    _cur_off0 = _cur_fu.tfirst(tok1)
+    _cur_off1 = _cur_fu.tlast(tok2)
+    if _cur_off1 < _cur_off0 then _cur_off1 = _cur_off0
+    return
+
+  /* =========================================================================
+   * Schema & Draft IR Builders
+   * ========================================================================= */
+  init_schema: method = .void
+    _schema = .llir..schema()
+    _family = _schema.family('nrx', 1)
+    _t_void = _schema.voidtype()
+    _t_bool = _schema.boolean()
+    _t_int  = _family.type('int', .llir..intcodec() as .object)
+    _t_flt  = _family.type('flt', .llscalar..floatcodec() as .object)
+    _t_ref  = _family.type('ref', .llir..bytescodec() as .object)
+    _error = _schema.error()
+    return
+
+  lltype_of_wire: method = .llir..typeid
+    arg w = .string
+    if w == '.void' then return _t_void
+    if w == 'truth' then return _t_bool
+    if w == '.int' then return _t_int
+    if w == '.float' then return _t_flt
+    return _t_ref
+
+  ensure_ext_op: method = .int
+    arg prefix = .string, ret_wire = .string, arg_wires = .string[], icall_fn = 0
+    sig = .string
+    i = .int
+    opname = .string
+    existing = .int
+    op = .llir..operation
+    idx = .int
+    if icall_fn > 0 then do
+      opname = 'icall.' || icall_fn
+    end
+    else do
+      sig = wire_char_of(ret_wire) || '_'
+      if arg_wires[0] = 0 then sig = sig || 'v'
+      else do
+        do i = 1 to arg_wires[0]
+          sig = sig || wire_char_of(arg_wires[i])
+        end
+      end
+      opname = prefix || '.' || sig
+    end
+    existing = _op_map.get(opname)
+    if existing > 0 then return existing
+    op = _family.operation(opname)
+    do i = 1 to arg_wires[0]
+      call op.input('p' || i, lltype_of_wire(arg_wires[i]))
+    end
+    if ret_wire \== '.void' then call op.output('r', lltype_of_wire(ret_wire))
+    call op.attribute('site', _t_int)
+    if prefix == 'truth' then do
+      call op.state('none')
+      call op.failure('none')
+    end
+    else do
+      call op.state('memory')
+      call op.failure('possible')
+    end
+    call op.termination('returns')
+    _op_count = _op_count + 1
+    idx = _op_count
+    _ops[idx] = op as .object
+    _op_names[idx] = 'nrx.' || opname
+    _op_icall_target[idx] = icall_fn
+    call _op_map.put(opname, idx)
+    return idx
+
+  new_site: method = .int
+    arg kind = .int, aux1 = 0, aux2 = 0, str1 = '', str2 = ''
+    _site_count = _site_count + 1
+    _site_kind[_site_count] = kind
+    _site_aux1[_site_count] = aux1
+    _site_aux2[_site_count] = aux2
+    _site_str1[_site_count] = str1
+    _site_str2[_site_count] = str2
+    return _site_count
+
+  declare_fn: method = .int
+    arg name = .string, exp_name = .string, ret_wire = .string, arg_wires = .string[], mid = .int, cls_t = .int, role = .string, fidx = .int, bidx = .int
+    f = .int
+    i = .int
+    base = .int
+    _fncount = _fncount + 1
+    f = _fncount
+    _fn_name[f] = name
+    _fn_export[f] = exp_name
+    _fn_ret_wire[f] = ret_wire
+    base = _fn_arg_wire[0]
+    _fn_arg_base[f] = base
+    _fn_argc[f] = arg_wires[0]
+    do i = 1 to arg_wires[0]
+      _fn_arg_wire[base + i] = arg_wires[i]
+    end
+    _fn_mid[f] = mid
+    _fn_cls[f] = cls_t
+    _fn_role[f] = role
+    _fn_file_idx[f] = fidx
+    _fn_body_idx[f] = bidx
+    return f
+
+  new_slot: method = .int
+    arg sname = .string, wire = .string
+    _scount = _scount + 1
+    _s_fn[_scount] = _cur_fn
+    _s_name[_scount] = sname
+    _s_wire[_scount] = wire
+    return _scount
+
+  new_block: method = .int
+    _bcount = _bcount + 1
+    _b_fn[_bcount] = _cur_fn
+    return _bcount
+
+  place_block: method = .void
+    arg b = .int
+    _b_order_top = _b_order_top + 1
+    _b_order[_b_order_top] = b
+    _cur_blk = b
+    _cur_live = 1
+    return
+
+  add_row: method = .int
+    arg form = .string, wire = .string
+    r = .int
+    if \_cur_live then return 0
+    _work = _work + 1
+    _rcount = _rcount + 1
+    r = _rcount
+    _r_blk[r] = _cur_blk
+    _r_form[r] = form
+    _r_wire[r] = wire
+    _r_lit[r] = ''
+    _r_aux[r] = 0
+    _r_yes[r] = 0
+    _r_no[r] = 0
+    _r_spec[r] = 0
+    _r_in_base[r] = _r_in_top
+    _r_in_cnt[r] = 0
+    _r_spill[r] = 0
+    _r_site[r] = 0
+    _r_off0[r] = _cur_off0
+    _r_off1[r] = _cur_off1
+    return r
+
+  use_val: method = .void
+    arg r = .int, v = .int
+    if r <= 0 | v <= 0 then return
+    _r_in_top = _r_in_top + 1
+    _r_inputs[_r_in_top] = v
+    _r_in_cnt[r] = _r_in_cnt[r] + 1
+    if _r_blk[v] <> _r_blk[r] then _r_spill[v] = 1
+    return
+
+  emit_const_int: method = .int
+    arg val = .int
+    r = .int
+    r = add_row('literal', '.int')
+    if r > 0 then _r_lit[r] = val as .string
+    return r
+
+  emit_const_flt: method = .int
+    arg val = .float
+    r = .int
+    r = add_row('literal', '.float')
+    if r > 0 then _r_lit[r] = val as .string
+    return r
+
+  emit_const_null: method = .int
+    r = .int
+    r = add_row('literal', '.object')
+    if r > 0 then _r_lit[r] = ''
+    return r
+
+  emit_default_val: method = .int
+    arg wire = .string
+    if wire == '.int' then return emit_const_int(0)
+    if wire == '.float' then return emit_const_flt(0.0)
+    return emit_const_null()
+
+  emit_read_arg: method = .int
+    arg ord1 = .int, wire = .string
+    r = .int
+    r = add_row('argument', wire)
+    if r > 0 then _r_aux[r] = ord1
+    return r
+
+  emit_load: method = .int
+    arg slot = .int
+    r = .int
+    r = add_row('load', _s_wire[slot])
+    if r > 0 then _r_aux[r] = slot
+    return r
+
+  emit_store: method = .void
+    arg slot = .int, val_r = .int
+    r = .int
+    r = add_row('store', '.void')
+    if r > 0 then do
+      _r_aux[r] = slot
+      call use_val(r, val_r)
+    end
+    return
+
+  emit_jump: method = .void
+    arg dst_blk = .int
+    r = .int
+    if \_cur_live then return
+    r = add_row('jump', '.void')
+    if r > 0 then _r_yes[r] = dst_blk
+    _cur_live = 0
+    return
+
+  emit_truth: method = .int
+    arg int_val = .int
+    aw = .string[]
+    spec = .int
+    site = .int
+    r = .int
+    aw[1] = '.int'
+    spec = ensure_ext_op('truth', 'truth', aw)
+    site = new_site(1)
+    r = add_row('ext', 'truth')
+    if r > 0 then do
+      _r_spec[r] = spec
+      _r_site[r] = site
+      call use_val(r, int_val)
+    end
+    return r
+
+  emit_branch: method = .void
+    arg int_cond = .int, yes_blk = .int, no_blk = .int
+    bval = .int
+    r = .int
+    if \_cur_live then return
+    bval = emit_truth(int_cond)
+    r = add_row('branch', '.void')
+    if r > 0 then do
+      _r_yes[r] = yes_blk
+      _r_no[r] = no_blk
+      call use_val(r, bval)
+    end
+    _cur_live = 0
+    return
+
+  emit_protect: method = .void
+    arg normal_blk = .int, handler_blk = .int
+    r = .int
+    if \_cur_live then return
+    r = add_row('protect', '.void')
+    if r > 0 then do
+      _r_yes[r] = normal_blk
+      _r_no[r] = handler_blk
+      _protect_rows[_protect_rows[0] + 1] = r
+    end
+    _cur_live = 0
+    return
+
+  emit_return: method = .void
+    arg val_r = 0
+    r = .int
+    if \_cur_live then return
+    r = add_row('return', '.void')
+    if r > 0 & val_r > 0 then call use_val(r, val_r)
+    _cur_live = 0
+    return
+
+  emit_ext0: method = .int
+    arg prefix = .string, ret_wire = .string, site = .int
+    aw = .string[]
+    spec = .int; r = .int
+    spec = ensure_ext_op(prefix, ret_wire, aw)
+    r = add_row('ext', ret_wire)
+    if r > 0 then do; _r_spec[r] = spec; _r_site[r] = site; end
+    return r
+
+  emit_ext1: method = .int
+    arg prefix = .string, ret_wire = .string, w1 = .string, v1 = .int, site = .int
+    aw = .string[]
+    spec = .int; r = .int
+    aw[1] = w1
+    spec = ensure_ext_op(prefix, ret_wire, aw)
+    r = add_row('ext', ret_wire)
+    if r > 0 then do; _r_spec[r] = spec; _r_site[r] = site; call use_val(r, v1); end
+    return r
+
+  emit_ext2: method = .int
+    arg prefix = .string, ret_wire = .string, w1 = .string, v1 = .int, w2 = .string, v2 = .int, site = .int
+    aw = .string[]
+    spec = .int; r = .int
+    aw[1] = w1; aw[2] = w2
+    spec = ensure_ext_op(prefix, ret_wire, aw)
+    r = add_row('ext', ret_wire)
+    if r > 0 then do; _r_spec[r] = spec; _r_site[r] = site; call use_val(r, v1); call use_val(r, v2); end
+    return r
+
+  emit_ext3: method = .int
+    arg prefix = .string, ret_wire = .string, w1 = .string, v1 = .int, w2 = .string, v2 = .int, w3 = .string, v3 = .int, site = .int
+    aw = .string[]
+    spec = .int; r = .int
+    aw[1] = w1; aw[2] = w2; aw[3] = w3
+    spec = ensure_ext_op(prefix, ret_wire, aw)
+    r = add_row('ext', ret_wire)
+    if r > 0 then do; _r_spec[r] = spec; _r_site[r] = site; call use_val(r, v1); call use_val(r, v2); call use_val(r, v3); end
+    return r
+
+  emit_ext4: method = .int
+    arg prefix = .string, ret_wire = .string, w1 = .string, v1 = .int, w2 = .string, v2 = .int, w3 = .string, v3 = .int, w4 = .string, v4 = .int, site = .int
+    aw = .string[]
+    spec = .int; r = .int
+    aw[1] = w1; aw[2] = w2; aw[3] = w3; aw[4] = w4
+    spec = ensure_ext_op(prefix, ret_wire, aw)
+    r = add_row('ext', ret_wire)
+    if r > 0 then do; _r_spec[r] = spec; _r_site[r] = site; call use_val(r, v1); call use_val(r, v2); call use_val(r, v3); call use_val(r, v4); end
+    return r
+
+  emit_call_op: method = .int
+    arg prefix = .string, ret_wire = .string, arg_wires = .string[], arg_vals = .int[], site = .int, icall_fn = 0
+    spec = .int
+    r = .int
+    i = .int
+    spec = ensure_ext_op(prefix, ret_wire, arg_wires, icall_fn)
+    r = add_row('ext', ret_wire)
+    if r > 0 then do
+      _r_spec[r] = spec
+      _r_site[r] = site
+      do i = 1 to arg_vals[0]
+        call use_val(r, arg_vals[i])
+      end
+    end
+    return r
+
+  /* =========================================================================
+   * Whole-Unit Function Declaration & Compilation Orchestrator
+   * ========================================================================= */
+  compile_all: method = .void
+    grp = .llnfront..group_unit
+    fstart = .int; fend = .int; fi = .int
+    fu = .llnfront..file_unit
+    ci = .int; cls_t = .int; aw = .string[]
+    cl_fn = .int; cl_name = .string
+    bi = .int; mid = .int; mk = .int; ret_w = .string
+    j = .int; pt = .int
+    init_fn = .int; new_fn = .int; m_fn = .int
+    init_name = .string; new_name = .string; m_exp = .string; tags = .string
+    p_tids = .int[]
+
+    call init_schema()
+    if _error \== '' then return
+
+    grp = dereference _group
+    if _for_dynamic then do
+      fstart = 1
+      fend = grp.file_count()
+    end
+    else do
+      fstart = _file_idx
+      fend = _file_idx
+    end
+
+    /* Pass 1: Declare all $clinit, constructor ($init + $new), and method functions */
+    do fi = fstart to fend
+      fu = grp.file_at(fi)
+      do ci = 1 to fu.class_count()
+        cls_t = fu.class_tid(ci)
+        assembler setattrs aw, 0
+        cl_name = _reg.rxname(cls_t) || '__clinit__V'
+        cl_fn = declare_fn('fn_clinit_' || cls_t, cl_name, '.void', aw, 0, cls_t, 'clinit', fi, 0)
+        call _cls_clinit_fn.put(cls_t as .string, cl_fn)
+      end
+
+      do bi = 1 to fu.body_count()
+        mid = fu.body_mid(bi)
+        cls_t = fu.body_cls(bi)
+        mk = _reg.method_kind(mid)
+        assembler setattrs p_tids, 0
+        do j = 1 to _reg.method_argc(mid)
+          p_tids[j] = _reg.method_param_tid(mid, j)
+        end
+        tags = _reg.build_param_tags(p_tids, _reg.method_argc(mid))
+
+        if mk = 3 then do
+          /* 1. $init(self, args...) -> .void */
+          assembler setattrs aw, 0
+          aw[1] = '.object'
+          do j = 1 to _reg.method_argc(mid)
+            pt = _reg.method_param_tid(mid, j)
+            aw[j + 1] = _reg.wire_type(pt)
+          end
+          init_name = _reg.rxname(cls_t) || '__init__' || tags
+          init_fn = declare_fn('fn_init_' || mid, init_name, '.void', aw, mid, cls_t, 'ctor_init', fi, bi)
+          call _mid_init_fn.put(mid as .string, init_fn)
+
+          /* 2. $new(args...) -> .object (only for concrete instantiable classes!) */
+          if \_reg.is_abstract(cls_t) then do
+            assembler setattrs aw, 0
+            do j = 1 to _reg.method_argc(mid)
+              pt = _reg.method_param_tid(mid, j)
+              aw[j] = _reg.wire_type(pt)
+            end
+            new_name = _reg.rxname(cls_t) || '__new__' || tags
+            new_fn = declare_fn('fn_new_' || mid, new_name, '.object', aw, mid, cls_t, 'ctor_new', fi, bi)
+            call _mid_new_fn.put(mid as .string, new_fn)
+            call _mid_fn.put(mid as .string, new_fn)
+          end
+        end
+        else if mk = 2 then do
+          /* Static method */
+          assembler setattrs aw, 0
+          do j = 1 to _reg.method_argc(mid)
+            pt = _reg.method_param_tid(mid, j)
+            aw[j] = _reg.wire_type(pt)
+          end
+          ret_w = _reg.wire_type(_reg.method_ret(mid))
+          m_exp = _reg.rxname(cls_t) || '__' || llnsymbols..clean_rxname(_reg.method_name(mid)) || '__' || tags
+          m_fn = declare_fn('fn_m_' || mid, m_exp, ret_w, aw, mid, cls_t, 'static', fi, bi)
+          call _mid_fn.put(mid as .string, m_fn)
+          call _reg.set_method_body_fn(mid, m_fn)
+          if fi = 1 & lower(_reg.method_name(mid)) == 'main' & _reg.method_argc(mid) = 1 & _reg.method_param_tid(mid, 1) = _reg.array_type_of(12, 1) then do
+            if _entry_main_fn = 0 | cls_t = fu.main_cls_tid() then _entry_main_fn = m_fn
+          end
+        end
+        else do
+          /* Instance method: implicit receiver self at arg 1! */
+          assembler setattrs aw, 0
+          aw[1] = '.object'
+          do j = 1 to _reg.method_argc(mid)
+            pt = _reg.method_param_tid(mid, j)
+            aw[j + 1] = _reg.wire_type(pt)
+          end
+          ret_w = _reg.wire_type(_reg.method_ret(mid))
+          m_exp = _reg.method_mangled(mid)
+          m_fn = declare_fn('fn_m_' || mid, m_exp, ret_w, aw, mid, cls_t, 'method', fi, bi)
+          call _mid_fn.put(mid as .string, m_fn)
+          call _reg.set_method_body_fn(mid, m_fn)
+        end
+      end
+    end
+
+    /* Pass 2: Lower every declared function's body into draft IR rows */
+    do j = 1 to _fncount
+      call lower_declared_function(grp, j)
+      if _error \== '' then return
+    end
+
+    /* Pass 3: Materialize & verify checked llir..module (plus optional Tier-1 optimise) */
+    call materialize_llir_module(grp.file_at(fstart))
+    return
+
+  lower_declared_function: method = .void
+    arg expose grp = .llnfront..group_unit, f = .int
+    role = .string
+    fi = .int
+    bi = .int
+    cls_t = .int
+    mid = .int
+
+    _cur_fn = f
+    role = _fn_role[f]
+    fi = _fn_file_idx[f]
+    bi = _fn_body_idx[f]
+    cls_t = _fn_cls[f]
+    mid = _fn_mid[f]
+    _cur_fu = grp.file_at(fi)
+    _cur_cls = cls_t
+    _cur_mid = mid
+    _cur_bin = _cur_fu.opt_binary()
+    _cur_off0 = 0
+    _cur_off1 = 0
+    _cur_self_slot = 0
+    _cur_rset_slot = 0
+    _cur_trace_mode = 0
+    call _loc_map.clear()
+    _loc_count = 0
+    _fn_try_count = 0
+    _fn_try_state_slot = 0
+    _fn_ret_slot = 0
+    _fn_exc_slot = 0
+    _fn_disp_blk = 0
+    _cur_try_id = 0
+    _fin_depth = 0
+    _fin_act_top = 0
+    _loop_depth = 0
+    _catch_depth = 0
+
+    if role == 'clinit' then do
+      call lower_clinit_fn(cls_t)
+      return
+    end
+    if role == 'ctor_new' then do
+      call lower_ctor_new_fn(cls_t, mid)
+      return
+    end
+    _cur_bin = _cur_fu.body_binary(bi)
+    call lower_executable_body(cls_t, mid, bi, role == 'ctor_init')
+    return
+
+  lower_clinit_fn: method = .void
+    arg cls_t = .int
+    entry_b = .int; init_b = .int; done_b = .int
+    guard_key = .string; done_v = .int
+    sup_t = .int; sup_qn = .string; if_csv = .string; node = .int
+    f = .int; itok = .int; iend = .int; vr = .int; vt = .int; fkey = .string; ft = .int
+    one_v = .int; ignored = .int
+
+    entry_b = new_block()
+    init_b = new_block()
+    done_b = new_block()
+    call place_block(entry_b)
+
+    guard_key = _reg.qname(cls_t) || '.$clinit_done'
+    done_v = emit_ext0('op', '.int', new_site(6, 0, 0, guard_key))
+    call emit_branch(done_v, done_b, init_b)
+
+    call place_block(init_b)
+    one_v = emit_const_int(1)
+    ignored = emit_ext1('op', '.void', '.int', one_v, new_site(7, 0, 0, guard_key))
+
+    /* Ensure superclass clinit first */
+    sup_t = _reg.super_tid(cls_t)
+    sup_qn = ''
+    if sup_t > 0 then do
+      sup_qn = _reg.qname(sup_t)
+      call emit_ensure_clinit(sup_t)
+    end
+    if_csv = ''
+    node = _reg.iface_head(cls_t)
+    do while node > 0
+      if if_csv \== '' then if_csv = if_csv || ','
+      if_csv = if_csv || _reg.qname(_reg.list_val(node))
+      call emit_ensure_clinit(_reg.list_val(node))
+      node = _reg.list_next(node)
+    end
+    ignored = emit_ext0('op', '.int', new_site(5, _reg.is_interface(cls_t), 0, _reg.qname(cls_t), sup_qn || '|' || if_csv))
+
+    /* Initialize static properties of cls_t */
+    _cur_bin = _cur_fu.opt_binary()
+    do f = 1 to _reg.field_count()
+      if _reg.field_owner(f) <> cls_t | _reg.field_kind(f) <> 2 then iterate
+      ft = _reg.field_tid(f)
+      fkey = _reg.qname(cls_t) || '.' || lower(_reg.field_name(f))
+      itok = _reg.field_init_tok(f)
+      iend = _reg.field_init_end(f)
+      if itok > 0 & iend >= itok then do
+        call set_span(itok, iend)
+        vr = eval_expr_to_type(itok, iend, ft, _cur_fu.opt_strictassign())
+        if _error \== '' then return
+      end
+      else vr = emit_default_val(_reg.wire_type(ft))
+      call emit_static_write(fkey, ft, vr)
+    end
+    call emit_jump(done_b)
+
+    call place_block(done_b)
+    call emit_return(0)
+    return
+
+  emit_ensure_clinit: method = .void
+    arg cls_t = .int
+    cl_fn = .int
+    aw = .string[]; av = .int[]
+    site = .int
+    ignored = .int
+    if cls_t <= 0 | _reg.is_primitive(cls_t) | _reg.is_stdlib(cls_t) then return
+    cl_fn = _cls_clinit_fn.get(cls_t as .string)
+    if cl_fn > 0 then do
+      site = new_site(56, cl_fn, 0, _reg.ns(cls_t) || '..' || _fn_export[cl_fn])
+      ignored = emit_call_op('icall', '.void', aw, av, site, cl_fn)
+    end
+    else if _reg.is_external(cls_t) then do
+      site = new_site(57, 0, 2, _reg.ns(cls_t) || '..' || _reg.rxname(cls_t) || '__clinit__V')
+      ignored = emit_call_op('xcall', '.void', aw, av, site, 0)
+    end
+    return
+
+  lower_ctor_new_fn: method = .void
+    arg cls_t = .int, mid = .int
+    entry_b = .int
+    h_r = .int
+    init_fn = .int
+    aw = .string[]; av = .int[]
+    j = .int; pw = .string; site = .int; ignored = .int
+
+    entry_b = new_block()
+    call place_block(entry_b)
+    call emit_ensure_clinit(cls_t)
+
+    h_r = emit_ext0('op', '.object', new_site(4, cls_t, _reg.state_slots(cls_t), _reg.rxclass(cls_t)))
+    aw[1] = '.object'
+    av[1] = h_r
+    do j = 1 to _reg.method_argc(mid)
+      pw = _reg.wire_type(_reg.method_param_tid(mid, j))
+      aw[j + 1] = pw
+      av[j + 1] = emit_read_arg(j, pw)
+    end
+    init_fn = _mid_init_fn.get(mid as .string)
+    site = new_site(56, init_fn, mid, _reg.ns(cls_t) || '..' || _fn_export[init_fn])
+    ignored = emit_call_op('icall', '.void', aw, av, site, init_fn)
+    call emit_return(h_r)
+    return
+
+  /* =========================================================================
+   * Local Variable & Try-Prepass Helpers
+   * ========================================================================= */
+  ensure_local_var: method = .int
+    arg vname = .string, vtid = .int
+    key = .string
+    idx = .int
+    sl = .int
+    if _cur_fu.opt_strictcase() then key = vname
+    else key = lower(vname)
+    idx = _loc_map.get(key)
+    if idx > 0 then return idx
+    _loc_count = _loc_count + 1
+    idx = _loc_count
+    sl = new_slot('loc_' || idx, _reg.wire_type(vtid))
+    _loc_name[idx] = vname
+    _loc_tid[idx] = vtid
+    _loc_slot[idx] = sl
+    call _loc_map.put(key, idx)
+    return idx
+
+  find_local_var: method = .int
+    arg vname = .string
+    if _cur_fu.opt_strictcase() then return _loc_map.get(vname)
+    return _loc_map.get(lower(vname))
+
+  /* Pre-scan body clauses to see if any catch/finally exists and pre-declare locals
+   * so all slots can be initialized in the function entry block (satisfying
+   * llirservices..analyse definite-assignment across core.protect edges!). */
+  prescan_body: method = .void
+    arg cs = .int, ce = .int, expose has_try = .int
+    c = .int; s = .int; e = .int; t = .int; w = .string
+    nt = .int; vt = .int; ignored = .int
+    has_try = 0
+    if _cur_mid > 0 & _reg.method_is_protect(_cur_mid) then has_try = 1
+    if cs <= 0 | ce < cs then return
+    do c = cs to ce
+      s = _cur_fu.clause_start(c)
+      e = _cur_fu.clause_end(c) - 1
+      if s > e then iterate
+      w = _cur_fu.tlow(s)
+      if w == 'catch' then do
+        has_try = 1
+        if s + 3 <= e & _cur_fu.tkind(s + 1) = 1 & _cur_fu.tkind(s + 2) = 10 then do
+          vt = _cur_fu.resolve_type_tokens(_reg, s + 3, e, nt)
+          if vt > 0 then ignored = ensure_local_var(_cur_fu.traw(s + 1), vt)
+        end
+      end
+      else if w == 'finally' then has_try = 1
+      do t = s to e
+        if _cur_fu.tkind(t) = 1 & _cur_fu.tlow(t) == 'protect' then has_try = 1
+      end
+    end
+    return
+
+  lower_executable_body: method = .void
+    arg cls_t = .int, mid = .int, bi = .int, is_ctor_init = .int
+    cs = .int; ce = .int; skind = .int; sfid = .int; starget = .int
+    entry_b = .int; body_b = .int; has_try = .int
+    mk = .int; arg_off = .int; j = .int; pt = .int; pname = .string; lidx = .int; ar = .int
+    arr_r = .int; rx_arg_r = .int; rx_ctor = .int
+    aw = .string[]; av = .int[]; p_tids = .int[]
+    def_r = .int; tgt_fn = .int; call_r = .int; ret_w = .string; fkey = .string; ft = .int
+    first_stmt_c = .int; has_explicit_chain = .int; s = .int; w = .string
+    first_body_slot = .int
+    has_mguard = .int; mon_r = .int; mguard_st = .int[]
+    ignored = .int
+
+    cs = _cur_fu.body_cstart(bi)
+    ce = _cur_fu.body_cend(bi)
+    skind = _cur_fu.body_synth_kind(bi)
+    sfid = _cur_fu.body_synth_fid(bi)
+    starget = _cur_fu.body_synth_target_mid(bi)
+    mk = _reg.method_kind(mid)
+    ret_w = _reg.wire_type(_reg.method_ret(mid))
+    if is_ctor_init then ret_w = '.void'
+
+    entry_b = new_block()
+    body_b = new_block()
+    call place_block(entry_b)
+
+    if mk = 2 then call emit_ensure_clinit(cls_t)
+
+    /* Bind receiver self (for instance methods & ctor_init) and formal arguments */
+    arg_off = 0
+    if mk <> 2 then do
+      _cur_self_slot = new_slot('self', '.object')
+      ar = emit_read_arg(1, '.object')
+      call emit_store(_cur_self_slot, ar)
+      arg_off = 1
+    end
+    do j = 1 to _reg.method_argc(mid)
+      pt = _reg.method_param_tid(mid, j)
+      pname = _reg.method_param_name(mid, j)
+      lidx = ensure_local_var(pname, pt)
+      ar = emit_read_arg(j + arg_off, _reg.wire_type(pt))
+      call emit_store(_loc_slot[lidx], ar)
+    end
+
+    /* Implicit script main pre-binds `arg = Rexx($cmdargs)` */
+    if _cur_fu.body_is_script_main(bi) then do
+      lidx = ensure_local_var('arg', 13)
+      arr_r = emit_load(_loc_slot[find_local_var('$cmdargs')])
+      assembler setattrs aw, 0; assembler setattrs av, 0
+      aw[1] = '.object'; av[1] = arr_r
+      rx_arg_r = emit_call_op('xcall', '.object', aw, av, new_site(57, 0, 3, 'netrexx_lang..Rexx__new__A1_T'), 0)
+      call emit_store(_loc_slot[lidx], rx_arg_r)
+    end
+
+    /* Handle synthesized bodies (1 = default ctor, 2 = indirect getter, 3 = indirect setter, 4 = optional-arg forwarder) */
+    if skind = 1 then do
+      call emit_default_super_and_fields(cls_t)
+      call emit_jump(body_b)
+      call place_block(body_b)
+      call emit_return(0)
+      return
+    end
+    if skind = 2 then do
+      ft = _reg.field_tid(sfid)
+      if _reg.field_kind(sfid) = 2 then do
+        fkey = _reg.qname(cls_t) || '.' || lower(_reg.field_name(sfid))
+        call_r = emit_static_read(fkey, ft)
+      end
+      else call_r = emit_instance_field_read(emit_load(_cur_self_slot), sfid)
+      call emit_jump(body_b)
+      call place_block(body_b)
+      call emit_return(call_r)
+      return
+    end
+    if skind = 3 then do
+      ft = _reg.field_tid(sfid)
+      ar = emit_load(_loc_slot[1])
+      if _reg.field_kind(sfid) = 2 then do
+        fkey = _reg.qname(cls_t) || '.' || lower(_reg.field_name(sfid))
+        call emit_static_write(fkey, ft, ar)
+      end
+      else call emit_instance_field_write(emit_load(_cur_self_slot), sfid, ar)
+      call emit_jump(body_b)
+      call place_block(body_b)
+      call emit_return(0)
+      return
+    end
+    if skind = 4 then do
+      /* Evaluate default value for parameter sfid of starget and forward! */
+      call set_span(cs, ce)
+      pt = _reg.method_param_tid(starget, sfid)
+      def_r = eval_expr_to_type(cs, ce, pt, _cur_fu.opt_strictassign())
+      if _error \== '' then return
+      assembler setattrs aw, 0; assembler setattrs av, 0
+      if is_ctor_init then do
+        aw[1] = '.object'; av[1] = emit_load(_cur_self_slot)
+        do j = 1 to sfid - 1
+          aw[j + 1] = _reg.wire_type(_reg.method_param_tid(mid, j))
+          av[j + 1] = emit_load(_loc_slot[j])
+        end
+        aw[sfid + 1] = _reg.wire_type(pt)
+        av[sfid + 1] = def_r
+        tgt_fn = _mid_init_fn.get(starget as .string)
+        ignored = emit_call_op('icall', '.void', aw, av, new_site(56, tgt_fn, starget, _reg.ns(cls_t) || '..' || _fn_export[tgt_fn]), tgt_fn)
+        call emit_jump(body_b); call place_block(body_b); call emit_return(0)
+        return
+      end
+      if mk = 2 then do
+        do j = 1 to sfid - 1
+          aw[j] = _reg.wire_type(_reg.method_param_tid(mid, j))
+          av[j] = emit_load(_loc_slot[j])
+        end
+        aw[sfid] = _reg.wire_type(pt); av[sfid] = def_r
+        tgt_fn = _mid_fn.get(starget as .string)
+        call_r = emit_call_op('icall', ret_w, aw, av, new_site(56, tgt_fn, starget, _reg.ns(cls_t) || '..' || _fn_export[tgt_fn]), tgt_fn)
+      end
+      else do
+        aw[1] = '.object'; av[1] = emit_load(_cur_self_slot)
+        do j = 1 to sfid - 1
+          aw[j + 1] = _reg.wire_type(_reg.method_param_tid(mid, j))
+          av[j + 1] = emit_load(_loc_slot[j])
+        end
+        aw[sfid + 1] = _reg.wire_type(pt); av[sfid + 1] = def_r
+        tgt_fn = _mid_fn.get(starget as .string)
+        call_r = emit_call_op('icall', ret_w, aw, av, new_site(56, tgt_fn, starget, _reg.rxclass(cls_t) || '.' || _fn_export[tgt_fn]), tgt_fn)
+      end
+      call emit_jump(body_b); call place_block(body_b)
+      if ret_w == '.void' then call emit_return(0)
+      else call emit_return(call_r)
+      return
+    end
+
+    has_try = 0
+    call prescan_body(cs, ce, has_try)
+    if has_try then do
+      _fn_try_state_slot = new_slot('$try_state', '.int')
+      call emit_store(_fn_try_state_slot, emit_const_int(0))
+      if ret_w \== '.void' then do
+        _fn_ret_slot = new_slot('$ret_val', ret_w)
+        call emit_store(_fn_ret_slot, emit_default_val(ret_w))
+      end
+      _fn_exc_slot = new_slot('$active_exc', '.object')
+      call emit_store(_fn_exc_slot, emit_const_null())
+      _fn_disp_blk = new_block()
+    end
+
+    /* Jump from entry_b to body_b (we leave entry_b open to prepend local slot default inits at end?
+     * Even cleaner: emit_jump(body_b) is placed AFTER body lowering into entry_b!!
+     * Wait: because _b_order places entry_b first, any rows added to entry_b stay in entry_b!) */
+    first_body_slot = _scount + 1
+    call place_block(body_b)
+
+    first_stmt_c = cs
+    if is_ctor_init then do
+      has_explicit_chain = 0
+      if cs <= ce & cs > 0 then do
+        s = _cur_fu.clause_start(cs)
+        w = _cur_fu.tlow(s)
+        if (w == 'super' | w == 'this') & _cur_fu.tkind(s + 1) = 6 & _cur_fu.tabut(s + 1) & _cur_fu.tpair(s + 1) = _cur_fu.clause_end(cs) - 1 then do
+          has_explicit_chain = 1
+          call lower_ctor_chain_call(cls_t, cs, w == 'super')
+          if _error \== '' then return
+          if w == 'super' then call emit_instance_field_initializers(cls_t)
+          if _error \== '' then return
+          first_stmt_c = cs + 1
+        end
+      end
+      if \has_explicit_chain then do
+        call emit_default_super_and_fields(cls_t)
+        if _error \== '' then return
+      end
+    end
+
+    has_mguard = 0
+    if mid > 0 & _reg.method_is_protect(mid) then do
+      has_mguard = 1
+      if mk = 2 then mon_r = emit_class_literal(cls_t)
+      else mon_r = emit_load(_cur_self_slot)
+      call enter_monitor_guard(mon_r, mguard_st)
+    end
+
+    if first_stmt_c > 0 & first_stmt_c <= ce then do
+      j = first_stmt_c
+      call lower_stmt_range(j, ce)
+      if _error \== '' then return
+    end
+
+    if has_mguard then call exit_monitor_guard(mguard_st)
+
+    if _cur_live then do
+      if ret_w == '.void' then call emit_return(0)
+      else call emit_return(emit_default_val(ret_w))
+    end
+
+    if _fn_try_count > 0 then call emit_fn_dispatcher()
+
+    /* Now zero-initialize every local and control/monitor slot created during body lowering in entry_b, then jump to body_b! */
+    _cur_blk = entry_b
+    _cur_live = 1
+    _cur_off0 = 0
+    _cur_off1 = 0
+    do j = 1 to _loc_count
+      /* Formal params (1..argc + script arg) were already stored in entry_b; init any prescanned catch locals allocated before first_body_slot */
+      if j > _reg.method_argc(mid) + _cur_fu.body_is_script_main(bi) & _loc_slot[j] < first_body_slot then do
+        call emit_store(_loc_slot[j], emit_default_val(_s_wire[_loc_slot[j]]))
+      end
+    end
+    do j = first_body_slot to _scount
+      call emit_store(j, emit_default_val(_s_wire[j]))
+    end
+    call emit_jump(body_b)
+    return
+
+  emit_default_super_and_fields: method = .void
+    arg cls_t = .int
+    sup_t = .int
+    cands = .int[]; arg_t = .int[]; m = .int
+    aw = .string[]; av = .int[]; sup_fn = .int; cal = .string
+    ignored = .int
+    sup_t = _reg.super_tid(cls_t)
+    if sup_t > 0 & sup_t \= 11 then do
+      m = _reg.ctor_head(sup_t)
+      do while m > 0
+        if _reg.method_argc(m) = 0 then cands[cands[0] + 1] = m
+        m = _reg.method_next(m)
+      end
+      if cands[0] > 0 then do
+        m = cands[1]
+        aw[1] = '.object'; av[1] = emit_load(_cur_self_slot)
+        sup_fn = _mid_init_fn.get(m as .string)
+        if sup_fn > 0 then ignored = emit_call_op('icall', '.void', aw, av, new_site(56, sup_fn, m, _reg.ns(sup_t) || '..' || _fn_export[sup_fn]), sup_fn)
+        else do
+          cal = _reg.ns(sup_t) || '..' || _reg.rxname(sup_t) || '__init__V'
+          ignored = emit_call_op('xcall', '.void', aw, av, new_site(57, m, 3, cal), 0)
+        end
+      end
+    end
+    call emit_instance_field_initializers(cls_t)
+    return
+
+  emit_instance_field_initializers: method = .void
+    arg cls_t = .int
+    f = .int; ft = .int; itok = .int; iend = .int; vr = .int
+    do f = 1 to _reg.field_count()
+      if _reg.field_owner(f) <> cls_t | _reg.field_kind(f) <> 1 then iterate
+      ft = _reg.field_tid(f)
+      itok = _reg.field_init_tok(f)
+      iend = _reg.field_init_end(f)
+      if itok > 0 & iend >= itok then do
+        call set_span(itok, iend)
+        vr = eval_expr_to_type(itok, iend, ft, _cur_fu.opt_strictassign())
+        if _error \== '' then return
+      end
+      else vr = emit_default_val(_reg.wire_type(ft))
+      call emit_instance_field_write(emit_load(_cur_self_slot), f, vr)
+    end
+    return
+
+  lower_ctor_chain_call: method = .void
+    arg cls_t = .int, c = .int, is_super = .int
+    s = .int; e = .int; target_t = .int
+    arg_rs = .int[]; arg_ts = .int[]
+    cands = .int[]; m = .int; win_m = .int; j = .int; pt = .int
+    aw = .string[]; av = .int[]; p_tids = .int[]; tags = .string; fn_id = .int; cal = .string
+    ignored = .int
+
+    s = _cur_fu.clause_start(c)
+    e = _cur_fu.clause_end(c) - 1
+    call set_span(s, e)
+    if is_super then target_t = _reg.super_tid(cls_t)
+    else target_t = cls_t
+    if target_t <= 0 then target_t = 11
+
+    call parse_arg_list(s + 2, e - 1, arg_rs, arg_ts)
+    if _error \== '' then return
+
+    m = _reg.ctor_head(target_t)
+    do while m > 0
+      cands[cands[0] + 1] = m
+      m = _reg.method_next(m)
+    end
+    win_m = llntypes..resolve_overload(_reg, cands, arg_ts, _cur_fu.opt_strictassign(), _cur_fu.opt_strictcase(), _reg.sname(target_t), 1)
+    if win_m = -1 then do
+      call fail_tok(s, '#AMBIGUOUS_OVERLOAD', 'ambiguous constructor call on ''' || _reg.qname(target_t) || '''')
+      return
+    end
+    if win_m = 0 then do
+      call fail_tok(s, '#UNRESOLVED_METHOD', 'no matching constructor on ''' || _reg.qname(target_t) || '''')
+      return
+    end
+    call check_method_signals(s, win_m)
+    if _error \== '' then return
+
+    aw[1] = '.object'
+    av[1] = emit_load(_cur_self_slot)
+    do j = 1 to arg_rs[0]
+      pt = _reg.method_param_tid(win_m, j)
+      p_tids[j] = pt
+      aw[j + 1] = _reg.wire_type(pt)
+      av[j + 1] = coerce_val(s, arg_rs[j], arg_ts[j], pt, _cur_fu.opt_strictassign())
+    end
+    tags = _reg.build_param_tags(p_tids, arg_rs[0])
+    fn_id = _mid_init_fn.get(win_m as .string)
+    if fn_id > 0 then do
+      ignored = emit_call_op('icall', '.void', aw, av, new_site(56, fn_id, win_m, _reg.ns(target_t) || '..' || _fn_export[fn_id]), fn_id)
+    end
+    else do
+      cal = _reg.ns(target_t) || '..' || _reg.rxname(target_t) || '__init__' || tags
+      ignored = emit_call_op('xcall', '.void', aw, av, new_site(57, win_m, 3, cal), 0)
+    end
+    return
+
+  /* =========================================================================
+   * Field Read/Write & Coercion Helpers
+   * ========================================================================= */
+  emit_static_read: method = .int
+    arg qkey = .string, ft = .int
+    w = .string
+    w = _reg.wire_type(ft)
+    if w == '.int' then return emit_ext0('op', '.int', new_site(6, 0, 0, qkey))
+    if w == '.float' then return emit_ext0('op', '.float', new_site(8, 0, 0, qkey))
+    return emit_ext0('op', '.object', new_site(10, 0, 0, qkey))
+
+  emit_static_write: method = .void
+    arg qkey = .string, ft = .int, vr = .int
+    w = .string; ignored = .int
+    w = _reg.wire_type(ft)
+    if w == '.int' then ignored = emit_ext1('op', '.void', '.int', vr, new_site(7, 0, 0, qkey))
+    else if w == '.float' then ignored = emit_ext1('op', '.void', '.float', vr, new_site(9, 0, 0, qkey))
+    else ignored = emit_ext1('op', '.void', '.object', vr, new_site(11, 0, 0, qkey))
+    return
+
+  emit_instance_field_read: method = .int
+    arg obj_r = .int, fid = .int
+    w = .string; sl = .int
+    w = _reg.wire_type(_reg.field_tid(fid))
+    sl = _reg.field_slot(fid)
+    if w == '.int' then return emit_ext1('op', '.int', '.object', obj_r, new_site(12, sl))
+    if w == '.float' then return emit_ext1('op', '.float', '.object', obj_r, new_site(14, sl))
+    return emit_ext1('op', '.object', '.object', obj_r, new_site(16, sl))
+
+  emit_instance_field_write: method = .void
+    arg obj_r = .int, fid = .int, vr = .int
+    w = .string; sl = .int; ignored = .int
+    w = _reg.wire_type(_reg.field_tid(fid))
+    sl = _reg.field_slot(fid)
+    if w == '.int' then ignored = emit_ext2('op', '.void', '.object', obj_r, '.int', vr, new_site(13, sl))
+    else if w == '.float' then ignored = emit_ext2('op', '.void', '.object', obj_r, '.float', vr, new_site(15, sl))
+    else ignored = emit_ext2('op', '.void', '.object', obj_r, '.object', vr, new_site(17, sl))
+    return
+
+  coerce_val: method = .int
+    arg tok = .int, val_r = .int, src_t = .int, dst_t = .int, strict_assign = .int
+    ck = .int
+    c = .int
+    sw = .string
+    dw = .string
+    if src_t = dst_t then return val_r
+    c = llntypes..assign_cost(_reg, src_t, dst_t, strict_assign, ck)
+    if c >= 999999 then do
+      if strict_assign & llntypes..assign_cost(_reg, src_t, dst_t, 0, ck) < 999999 then do
+        call fail_tok(tok, '#STRICT_ASSIGN', 'strictassign rejects implicit conversion from ''' || _reg.qname(src_t) || ''' to ''' || _reg.qname(dst_t) || '''')
+      end
+      else do
+        call fail_tok(tok, '#TYPE_MISMATCH', 'cannot convert ''' || _reg.qname(src_t) || ''' to ''' || _reg.qname(dst_t) || '''')
+      end
+      return val_r
+    end
+    if ck = 0 | ck = 1 | ck = 37 | ck = 41 then return val_r
+    sw = _reg.wire_type(src_t)
+    dw = _reg.wire_type(dst_t)
+    return emit_ext1('op', dw, sw, val_r, new_site(38, ck, dst_t, _reg.qname(dst_t), _reg.qname(src_t)))
+
+  explicit_cast_val: method = .int
+    arg tok = .int, val_r = .int, src_t = .int, dst_t = .int
+    ck = .int
+    sw = .string
+    dw = .string
+    if src_t = dst_t then return val_r
+    if \llntypes..can_cast(_reg, src_t, dst_t, ck) then do
+      call fail_tok(tok, '#TYPE_MISMATCH', 'cannot cast ''' || _reg.qname(src_t) || ''' to ''' || _reg.qname(dst_t) || '''')
+      return val_r
+    end
+    if ck = 0 | ck = 1 | ck = 37 | ck = 41 then return val_r
+    sw = _reg.wire_type(src_t)
+    dw = _reg.wire_type(dst_t)
+    return emit_ext1('op', dw, sw, val_r, new_site(38, ck, dst_t, _reg.qname(dst_t), _reg.qname(src_t)))
+
+  check_method_signals: method = .void
+    arg tok = .int, mid = .int
+    node = .int; exc_t = .int
+    if \_cur_fu.opt_strictsignal() then return
+    node = _reg.method_sig_head(mid)
+    do while node > 0
+      exc_t = _reg.list_val(node)
+      call verify_exception_handled(tok, exc_t)
+      if _error \== '' then return
+      node = _reg.list_next(node)
+    end
+    return
+
+  verify_exception_handled: method = .void
+    arg tok = .int, exc_t = .int
+    i = .int; node = .int
+    if \_cur_fu.opt_strictsignal() then return
+    if llntypes..is_unchecked_exception(_reg, exc_t) then return
+    do i = 1 to _catch_depth
+      if llntypes..is_subtype(_reg, exc_t, _catch_tids[i]) then return
+    end
+    if _cur_mid > 0 then do
+      node = _reg.method_sig_head(_cur_mid)
+      do while node > 0
+        if llntypes..is_subtype(_reg, exc_t, _reg.list_val(node)) then return
+        node = _reg.list_next(node)
+      end
+    end
+    call fail_tok(tok, '#UNHANDLED_SIGNAL', 'checked exception ''' || _reg.qname(exc_t) || ''' must be caught or declared in signals')
+    return
+
+  /* =========================================================================
+   * Statement Lowering (Recursive Descent over Clause Ranges)
+   * ========================================================================= */
+  lower_stmt_range: method = .void
+    arg expose c = .int, limit_c = .int
+    do while c <= limit_c & _error == ''
+      call lower_one_stmt(c, limit_c)
+    end
+    return
+
+  lower_one_stmt: method = .void
+    arg expose c = .int, limit_c = .int
+    s = .int; e = .int
+    s = _cur_fu.clause_start(c)
+    e = _cur_fu.clause_end(c) - 1
+    if s > e then do; c = c + 1; return; end
+    call lower_tokens_stmt(s, e, c, limit_c)
+    return
+
+  lower_tokens_stmt: method = .void
+    arg s = .int, e = .int, expose c = .int, limit_c = .int
+    w = .string
+    k2 = .int
+    is_kw = .int
+    call set_span(s, e)
+    w = _cur_fu.tlow(s)
+    k2 = 0
+    if s + 1 <= e then k2 = _cur_fu.tkind(s + 1)
+    /* Unreserved keyword rule: `if = 1` or `say[0] = 2` or `parse()` is an assignment/call! */
+    is_kw = (_cur_fu.tkind(s) = 1) & (k2 <> 10) & (k2 <> 8) & (k2 <> 13)
+    if is_kw & (k2 = 6 & _cur_fu.tabut(s + 1)) then do
+      /* `if(cond)` / `return(val)` / `say(val)` / `exit(val)` / `signal(exc)` ARE valid keyword statements when followed by abutted `(` EXCEPT when a method/ctor exists (e.g. `parse()`)! */
+      if w == 'parse' | w == 'trace' | w == 'numeric' | w == 'loop' | w == 'do' | w == 'select' | w == 'leave' | w == 'iterate' | w == 'nop' then is_kw = 0
+    end
+
+    if is_kw then do
+      if w == 'nop' & s = e then do; c = c + 1; return; end
+      if w == 'say' then do; call lower_say_stmt(s, e); c = c + 1; return; end
+      if w == 'return' then do; call lower_return_stmt(s, e); c = c + 1; return; end
+      if w == 'exit' then do; call lower_exit_stmt(s, e); c = c + 1; return; end
+      if w == 'signal' then do; call lower_signal_stmt(s, e); c = c + 1; return; end
+      if w == 'numeric' then do; call lower_numeric_stmt(s, e); c = c + 1; return; end
+      if w == 'trace' then do; call lower_trace_stmt(s, e); c = c + 1; return; end
+      if w == 'parse' then do; call lower_parse_stmt(s, e); c = c + 1; return; end
+      if w == 'leave' then do; call lower_leave_iterate_stmt(s, e, 0); c = c + 1; return; end
+      if w == 'iterate' then do; call lower_leave_iterate_stmt(s, e, 1); c = c + 1; return; end
+      if w == 'if' then do; call lower_if_stmt(s, e, c, limit_c); return; end
+      if w == 'do' then do; call lower_do_stmt(s, e, c, limit_c); return; end
+      if w == 'loop' then do; call lower_loop_stmt(s, e, c, limit_c); return; end
+      if w == 'select' then do; call lower_select_stmt(s, e, c, limit_c); return; end
+    end
+
+    call lower_assign_or_expr_stmt(s, e)
+    c = c + 1
+    return
+
+  lower_say_stmt: method = .void
+    arg s = .int, e = .int
+    vr = .int; vt = .int; cal = .string; aw = .string[]; av = .int[]; ignored = .int
+    if s = e then do
+      vr = emit_ext0('op', '.object', new_site(2, 0, 0, ''))
+      aw[1] = '.object'; av[1] = vr
+      ignored = emit_call_op('xcall', '.void', aw, av, new_site(57, 0, 2, 'netrexx_lang..RexxIO__Say__T'), 0)
+      return
+    end
+    vr = eval_expr(s + 1, e, vt)
+    if _error \== '' then return
+    if vt = 12 then cal = 'netrexx_lang..RexxIO__Say__T'
+    else if vt = 13 then cal = 'netrexx_lang..RexxIO__Say__R'
+    else if vt = 3 then cal = 'netrexx_lang..RexxIO__Say__Z'
+    else if vt = 6 then cal = 'netrexx_lang..RexxIO__Say__C'
+    else if vt = 4 | vt = 5 | vt = 7 then cal = 'netrexx_lang..RexxIO__Say__I'
+    else if vt = 8 then cal = 'netrexx_lang..RexxIO__Say__J'
+    else if vt = 9 then cal = 'netrexx_lang..RexxIO__Say__F'
+    else if vt = 10 then cal = 'netrexx_lang..RexxIO__Say__D'
+    else cal = 'netrexx_lang..RexxIO__Say__O'
+    aw[1] = _reg.wire_type(vt); av[1] = vr
+    ignored = emit_call_op('xcall', '.void', aw, av, new_site(57, 0, 2, cal), 0)
+    return
+
+  lower_return_stmt: method = .void
+    arg s = .int, e = .int
+    ret_t = .int; vr = .int; top = .int
+    ret_t = 1
+    if _cur_mid > 0 & _reg.method_kind(_cur_mid) <> 3 then ret_t = _reg.method_ret(_cur_mid)
+    if s = e then do
+      if ret_t \= 1 then do
+        call fail_tok(s, '#TYPE_MISMATCH', 'missing return value in method returning ''' || _reg.qname(ret_t) || '''')
+        return
+      end
+      vr = 0
+    end
+    else do
+      if ret_t = 1 then do
+        call fail_tok(s, '#TYPE_MISMATCH', 'cannot return a value from a void method or constructor')
+        return
+      end
+      vr = eval_expr_to_type(s + 1, e, ret_t, _cur_fu.opt_strictassign())
+      if _error \== '' then return
+    end
+
+    if _fin_depth > 0 then do
+      top = _fin_depth
+      if vr > 0 then call emit_store(_fn_ret_slot, vr)
+      call emit_store(_fin_pend_slot[top], emit_const_int(1))
+      call emit_store(_fn_try_state_slot, emit_const_int(_fin_parent_try[top]))
+      if _fin_parent_try[top] > 0 then call arm_try_protect_inline()
+      call emit_jump(_fin_entry_blk[top])
+      return
+    end
+    call emit_return(vr)
+    return
+
+  lower_exit_stmt: method = .void
+    arg s = .int, e = .int
+    vr = .int; ignored = .int
+    if s = e then vr = emit_const_int(0)
+    else do
+      vr = eval_expr_to_type(s + 1, e, 7, 0)
+      if _error \== '' then return
+    end
+    ignored = emit_ext1('op', '.void', '.int', vr, new_site(51))
+    return
+
+  lower_signal_stmt: method = .void
+    arg s = .int, e = .int
+    vr = .int; vt = .int; ignored = .int
+    if s = e then do
+      call fail_tok(s, '#SYNTAX_ERROR', 'expected exception expression after signal')
+      return
+    end
+    vr = eval_expr(s + 1, e, vt)
+    if _error \== '' then return
+    if \llntypes..is_subtype(_reg, vt, 14) then do
+      call fail_tok(s + 1, '#TYPE_MISMATCH', 'signal operand ''' || _reg.qname(vt) || ''' is not a Throwable')
+      return
+    end
+    call verify_exception_handled(s, vt)
+    if _error \== '' then return
+    ignored = emit_ext1('op', '.void', '.object', vr, new_site(49))
+    return
+
+  lower_numeric_stmt: method = .void
+    arg s = .int, e = .int
+    sub = .string; vr = .int; w2 = .string; ignored = .int
+    if s + 1 > e then do
+      call fail_tok(s, '#SYNTAX_ERROR', 'incomplete numeric instruction')
+      return
+    end
+    sub = _cur_fu.tlow(s + 1)
+    if sub == 'digits' then do
+      if s + 2 > e then vr = emit_const_int(9)
+      else do
+        vr = eval_expr_to_type(s + 2, e, 7, 0)
+        if _error \== '' then return
+      end
+      ignored = emit_ext1('op', '.void', '.int', vr, new_site(47))
+      return
+    end
+    if sub == 'form' then do
+      if s + 2 > e then vr = emit_const_int(1)
+      else do
+        w2 = _cur_fu.tlow(s + 2)
+        if w2 == 'scientific' & s + 2 = e then vr = emit_const_int(1)
+        else if w2 == 'engineering' & s + 2 = e then vr = emit_const_int(2)
+        else if w2 == 'value' & s + 3 <= e then do
+          vr = eval_expr_to_type(s + 3, e, 12, 0)
+          if _error \== '' then return
+          /* Handled via scientific=1/engineering=2 check */
+          vr = emit_const_int(1)
+        end
+        else vr = emit_const_int(1)
+      end
+      ignored = emit_ext1('op', '.void', '.int', vr, new_site(48))
+      return
+    end
+    call fail_tok(s + 1, '#SYNTAX_ERROR', 'unsupported numeric option ''' || _cur_fu.traw(s + 1) || '''')
+    return
+
+  lower_trace_stmt: method = .void
+    arg s = .int, e = .int
+    w = .string; sr = .int; ignored = .int
+    if s + 1 <= e then w = _cur_fu.tlow(s + 1)
+    else w = 'results'
+    if w == 'var' then do
+      call fail_tok(s + 1, '#UNSUPPORTED_TRACE_VAR', '''trace var'' watchpoint tracing is not supported in Stage 1')
+      return
+    end
+    if w == 'off' then _cur_trace_mode = 0
+    else if w == 'results' then _cur_trace_mode = 1
+    else if w == 'all' | w == 'methods' then _cur_trace_mode = 2
+    else do
+      call fail_tok(s + 1, '#SYNTAX_ERROR', 'unknown trace mode ''' || _cur_fu.traw(s + 1) || '''')
+      return
+    end
+    if _cur_trace_mode > 0 then do
+      sr = emit_ext0('op', '.object', new_site(2, 0, 0, 'trace ' || w))
+      ignored = emit_ext1('op', '.void', '.object', sr, new_site(53, line_of_tok(s), 0, '*=*'))
+    end
+    return
+
+  /* Parse instruction: `parse term template...`
+   * Term is a single primary/postfix expression (or parenthesized expression)!
+   */
+  lower_parse_stmt: method = .void
+    arg s = .int, e = .int
+    next_tok = .int; src_r = .int; src_t = .int; src_str_r = .int
+    kinds_csv = .string; kcount = .int
+    pats_arr = .int; cols_arr = .int
+    var_toks = .int[]; var_cnt = .int
+    cur = .int; k = .int; raw = .string; pclose = .int
+    lit = .string; pr = .int; cr = .int; idx_r = .int
+    res_arr = .int; vi = .int; vtok = .int; elem_r = .int
+    ignored = .int
+
+    if s + 1 > e then do
+      call fail_tok(s, '#SYNTAX_ERROR', 'missing term in parse instruction')
+      return
+    end
+    cur = s + 1
+    src_r = parse_postfix_only(cur, e, next_tok, src_t)
+    if _error \== '' then return
+    src_str_r = coerce_val(s + 1, src_r, src_t, 12, 0)
+    if _error \== '' then return
+
+    /* First pass over template tokens to count items */
+    cur = next_tok
+    kcount = 0
+    do while cur <= e
+      k = _cur_fu.tkind(cur)
+      raw = _cur_fu.traw(cur)
+      if k = 3 then do; kcount = kcount + 1; cur = cur + 1; end
+      else if k = 6 then do; kcount = kcount + 1; cur = _cur_fu.tpair(cur) + 1; end
+      else if k = 13 then do; kcount = kcount + 1; cur = cur + 1; end
+      else if k = 2 then do; kcount = kcount + 1; cur = cur + 1; end
+      else if (k = 5 & (raw == '+' | raw == '-')) | k = 10 then do
+        kcount = kcount + 1
+        if cur + 1 <= e & _cur_fu.tkind(cur + 1) = 6 then cur = _cur_fu.tpair(cur + 1) + 1
+        else cur = cur + 2
+      end
+      else if k = 1 then do; kcount = kcount + 1; cur = cur + 1; end
+      else do
+        call fail_tok(cur, '#SYNTAX_ERROR', 'unexpected token ''' || raw || ''' in parse template')
+        return
+      end
+    end
+
+    pats_arr = emit_ext1('op', '.object', '.int', emit_const_int(kcount), new_site(18, 9, 0, 'java.lang.String'))
+    cols_arr = emit_ext1('op', '.object', '.int', emit_const_int(kcount), new_site(18, 5, 0, 'int'))
+
+    cur = next_tok
+    kinds_csv = ''
+    kcount = 0
+    var_cnt = 0
+    do while cur <= e
+      kcount = kcount + 1
+      if kinds_csv \== '' then kinds_csv = kinds_csv || ','
+      idx_r = emit_const_int(kcount - 1)
+      k = _cur_fu.tkind(cur)
+      raw = _cur_fu.traw(cur)
+      if k = 3 then do
+        kinds_csv = kinds_csv || '2'
+        lit = decode_string_token(cur)
+        if _error \== '' then return
+        pr = emit_ext0('op', '.object', new_site(2, 0, 0, lit))
+        ignored = emit_ext3('op', '.void', '.object', pats_arr, '.int', idx_r, '.object', pr, new_site(26))
+        cur = cur + 1
+      end
+      else if k = 6 then do
+        pclose = _cur_fu.tpair(cur)
+        kinds_csv = kinds_csv || '2'
+        pr = eval_expr_to_type(cur + 1, pclose - 1, 12, 0)
+        if _error \== '' then return
+        ignored = emit_ext3('op', '.void', '.object', pats_arr, '.int', idx_r, '.object', pr, new_site(26))
+        cur = pclose + 1
+      end
+      else if k = 2 then do
+        kinds_csv = kinds_csv || '3'
+        cr = emit_const_int(raw as .int)
+        ignored = emit_ext3('op', '.void', '.object', cols_arr, '.int', idx_r, '.int', cr, new_site(22))
+        cur = cur + 1
+      end
+      else if (k = 5 & (raw == '+' | raw == '-')) | k = 10 then do
+        if k = 10 then kinds_csv = kinds_csv || '3'
+        else kinds_csv = kinds_csv || '4'
+        if cur + 1 <= e & _cur_fu.tkind(cur + 1) = 6 then do
+          pclose = _cur_fu.tpair(cur + 1)
+          cr = eval_expr_to_type(cur + 2, pclose - 1, 7, 0)
+          if _error \== '' then return
+          if raw == '-' then cr = emit_ext1('op', '.int', '.int', cr, new_site(34, 2, 7))
+          cur = pclose + 1
+        end
+        else do
+          cr = emit_const_int((_cur_fu.traw(cur + 1)) as .int)
+          if raw == '-' then cr = emit_ext1('op', '.int', '.int', cr, new_site(34, 2, 7))
+          cur = cur + 2
+        end
+        ignored = emit_ext3('op', '.void', '.object', cols_arr, '.int', idx_r, '.int', cr, new_site(22))
+      end
+      else if k = 13 then do
+        kinds_csv = kinds_csv || '1'
+        var_cnt = var_cnt + 1
+        var_toks[var_cnt] = 0
+        cur = cur + 1
+      end
+      else do
+        kinds_csv = kinds_csv || '1'
+        var_cnt = var_cnt + 1
+        var_toks[var_cnt] = cur
+        cur = cur + 1
+      end
+    end
+
+    res_arr = emit_ext3('op', '.object', '.object', src_str_r, '.object', pats_arr, '.object', cols_arr, new_site(54, 0, 0, kinds_csv))
+    do vi = 1 to var_cnt
+      vtok = var_toks[vi]
+      if vtok = 0 then iterate
+      elem_r = emit_ext2('op', '.object', '.object', res_arr, '.int', emit_const_int(vi - 1), new_site(25))
+      if \_cur_bin then elem_r = coerce_val(vtok, elem_r, 12, 13, 0)
+      if \_cur_bin then call assign_simple_name(vtok, elem_r, 13)
+      else call assign_simple_name(vtok, elem_r, 12)
+      if _error \== '' then return
+    end
+    return
+
+  assign_simple_name: method = .void
+    arg tok = .int, val_r = .int, val_t = .int
+    vname = .string; lidx = .int; fid = .int; ft = .int; cv = .int; def_t = .int
+    vname = _cur_fu.traw(tok)
+    lidx = find_local_var(vname)
+    if lidx > 0 then do
+      cv = coerce_val(tok, val_r, val_t, _loc_tid[lidx], _cur_fu.opt_strictassign())
+      call emit_store(_loc_slot[lidx], cv)
+      return
+    end
+    fid = resolve_unqualified_field(vname)
+    if fid > 0 then do
+      if _reg.field_is_const(fid) then do
+        call fail_tok(tok, '#TYPE_MISMATCH', 'cannot assign to constant property ''' || vname || '''')
+        return
+      end
+      ft = _reg.field_tid(fid)
+      cv = coerce_val(tok, val_r, val_t, ft, _cur_fu.opt_strictassign())
+      if _reg.field_kind(fid) = 2 then do
+        call emit_ensure_clinit(_reg.field_owner(fid))
+        call emit_static_write(_reg.qname(_reg.field_owner(fid)) || '.' || lower(_reg.field_name(fid)), ft, cv)
+      end
+      else do
+        if _cur_self_slot = 0 then do
+          call fail_tok(tok, '#TYPE_MISMATCH', 'cannot access instance property ''' || vname || ''' from static context')
+          return
+        end
+        call emit_instance_field_write(emit_load(_cur_self_slot), fid, cv)
+      end
+      return
+    end
+    def_t = val_t
+    if def_t = 2 then def_t = 11
+    lidx = ensure_local_var(vname, def_t)
+    call emit_store(_loc_slot[lidx], val_r)
+    return
+
+  /* =========================================================================
+   * IF / THEN / ELSE, SELECT / WHEN / OTHERWISE, LOOP, DO..CATCH..FINALLY
+   * ========================================================================= */
+  find_top_kw: method = .int
+    arg s = .int, e = .int, kw = .string
+    i = .int; depth = .int
+    depth = 0
+    do i = s to e
+      if _cur_fu.tkind(i) = 6 | _cur_fu.tkind(i) = 8 then depth = depth + 1
+      else if _cur_fu.tkind(i) = 7 | _cur_fu.tkind(i) = 9 then depth = depth - 1
+      else if depth = 0 & _cur_fu.tkind(i) = 1 & _cur_fu.tlow(i) == kw then return i
+    end
+    return 0
+
+  lower_if_stmt: method = .void
+    arg s = .int, e = .int, expose c = .int, limit_c = .int
+    then_tok = .int; cond_r = .int
+    then_b = .int; else_b = .int; join_b = .int
+    ns = .int; ne = .int
+
+    then_tok = find_top_kw(s + 1, e, 'then')
+    if then_tok > 0 then do
+      cond_r = eval_expr_to_type(s + 1, then_tok - 1, 3, _cur_fu.opt_strictassign())
+      if _error \== '' then return
+      then_b = new_block(); else_b = new_block(); join_b = new_block()
+      call emit_branch(cond_r, then_b, else_b)
+
+      call place_block(then_b)
+      if then_tok < e then call lower_tokens_stmt(then_tok + 1, e, c, limit_c)
+      else do
+        c = c + 1
+        if c > limit_c then do; call fail_tok(then_tok, '#SYNTAX_ERROR', 'missing statement after then'); return; end
+        call lower_one_stmt(c, limit_c)
+      end
+      if _error \== '' then return
+      if _cur_live then call emit_jump(join_b)
+    end
+    else do
+      cond_r = eval_expr_to_type(s + 1, e, 3, _cur_fu.opt_strictassign())
+      if _error \== '' then return
+      c = c + 1
+      if c > limit_c then do; call fail_tok(s, '#SYNTAX_ERROR', 'missing then after if'); return; end
+      ns = _cur_fu.clause_start(c); ne = _cur_fu.clause_end(c) - 1
+      if _cur_fu.tlow(ns) \== 'then' then do
+        call fail_tok(ns, '#SYNTAX_ERROR', 'expected ''then'' after ''if'' condition')
+        return
+      end
+      then_b = new_block(); else_b = new_block(); join_b = new_block()
+      call emit_branch(cond_r, then_b, else_b)
+      call place_block(then_b)
+      if ns < ne then call lower_tokens_stmt(ns + 1, ne, c, limit_c)
+      else do
+        c = c + 1
+        if c > limit_c then do; call fail_tok(ns, '#SYNTAX_ERROR', 'missing statement after then'); return; end
+        call lower_one_stmt(c, limit_c)
+      end
+      if _error \== '' then return
+      if _cur_live then call emit_jump(join_b)
+    end
+
+    call place_block(else_b)
+    if c <= limit_c then do
+      ns = _cur_fu.clause_start(c); ne = _cur_fu.clause_end(c) - 1
+      if ns <= ne & _cur_fu.tkind(ns) = 1 & _cur_fu.tlow(ns) == 'else' then do
+        if ns < ne then call lower_tokens_stmt(ns + 1, ne, c, limit_c)
+        else do
+          c = c + 1
+          if c > limit_c then do; call fail_tok(ns, '#SYNTAX_ERROR', 'missing statement after else'); return; end
+          call lower_one_stmt(c, limit_c)
+        end
+        if _error \== '' then return
+      end
+    end
+    if _cur_live then call emit_jump(join_b)
+    call place_block(join_b)
+    return
+
+  lower_select_stmt: method = .void
+    arg s = .int, e = .int, expose c = .int, limit_c = .int
+    lbl = .string; has_case = .int; case_slot = .int; case_t = .int; tok = .int
+    case_r = .int; end_b = .int; next_test_b = .int; body_b = .int; next_item_b = .int
+    ws = .int; we = .int; ww = .string; then_tok = .int
+    cur = .int; item_end = .int; depth = .int; wr = .int; wt = .int; cmp_r = .int
+    has_oth = .int; ld_idx = .int; ignored = .int
+    has_mguard = .int; mon_r = .int; mon_t = .int; next_tok = .int; mguard_st = .int[]
+
+    lbl = ''
+    has_case = 0
+    case_slot = 0
+    case_t = 0
+    has_mguard = 0
+    tok = s + 1
+    do while tok <= e
+      ww = _cur_fu.tlow(tok)
+      if ww == 'label' & tok + 1 <= e & _cur_fu.tkind(tok + 1) = 1 then do
+        lbl = _cur_fu.traw(tok + 1)
+        tok = tok + 2
+      end
+      else if ww == 'protect' then do
+        if tok + 1 > e then do; call fail_tok(tok, '#SYNTAX_ERROR', 'missing monitor term after select protect'); return; end
+        mon_r = parse_postfix_only(tok + 1, e, next_tok, mon_t)
+        if _error \== '' then return
+        if \_reg.is_reference(mon_t) then do
+          call fail_tok(tok + 1, '#TYPE_MISMATCH', 'protect monitor expression must have a reference type')
+          return
+        end
+        if has_mguard then do; call fail_tok(tok, '#SYNTAX_ERROR', 'duplicate protect clause in select'); return; end
+        has_mguard = 1
+        call enter_monitor_guard(mon_r, mguard_st)
+        tok = next_tok
+      end
+      else if ww == 'case' then do
+        has_case = 1
+        if tok + 1 > e then do; call fail_tok(tok, '#SYNTAX_ERROR', 'missing expression after select case'); return; end
+        case_r = eval_expr(tok + 1, e, case_t)
+        if _error \== '' then return
+        case_slot = new_slot('sel_case_' || s, _reg.wire_type(case_t))
+        call emit_store(case_slot, case_r)
+        tok = e + 1
+      end
+      else do
+        call fail_tok(tok, '#SYNTAX_ERROR', 'unexpected token ''' || _cur_fu.traw(tok) || ''' in select header')
+        return
+      end
+    end
+
+    end_b = new_block()
+    _loop_depth = _loop_depth + 1
+    ld_idx = _loop_depth
+    _loop_label[ld_idx] = lbl
+    _loop_break_blk[ld_idx] = end_b
+    _loop_cont_blk[ld_idx] = 0
+    _loop_fdepth[ld_idx] = _fin_depth
+    _loop_try_id[ld_idx] = _cur_try_id
+
+    c = c + 1
+    has_oth = 0
+    do while c <= limit_c & _error == ''
+      ws = _cur_fu.clause_start(c); we = _cur_fu.clause_end(c) - 1
+      ww = _cur_fu.tlow(ws)
+      if ww == 'end' then do
+        c = c + 1
+        leave
+      end
+      if ww == 'when' then do
+        then_tok = find_top_kw(ws + 1, we, 'then')
+        body_b = new_block()
+        next_test_b = new_block()
+        if then_tok = 0 then do
+          /* `then` on next clause! */
+          call eval_when_list(ws + 1, we, has_case, case_slot, case_t, body_b, next_test_b)
+          if _error \== '' then do; _loop_depth = _loop_depth - 1; return; end
+          c = c + 1
+          if c > limit_c then do; call fail_tok(ws, '#SYNTAX_ERROR', 'missing then in when'); _loop_depth = _loop_depth - 1; return; end
+          ws = _cur_fu.clause_start(c); we = _cur_fu.clause_end(c) - 1
+          if _cur_fu.tlow(ws) \== 'then' then do; call fail_tok(ws, '#SYNTAX_ERROR', 'expected then after when'); _loop_depth = _loop_depth - 1; return; end
+          call place_block(body_b)
+          if ws < we then call lower_tokens_stmt(ws + 1, we, c, limit_c)
+          else do
+            c = c + 1
+            call lower_one_stmt(c, limit_c)
+          end
+        end
+        else do
+          call eval_when_list(ws + 1, then_tok - 1, has_case, case_slot, case_t, body_b, next_test_b)
+          if _error \== '' then do; _loop_depth = _loop_depth - 1; return; end
+          call place_block(body_b)
+          if then_tok < we then call lower_tokens_stmt(then_tok + 1, we, c, limit_c)
+          else do
+            c = c + 1
+            call lower_one_stmt(c, limit_c)
+          end
+        end
+        if _error \== '' then do; _loop_depth = _loop_depth - 1; return; end
+        if _cur_live then call emit_jump(end_b)
+        call place_block(next_test_b)
+      end
+      else if ww == 'otherwise' then do
+        has_oth = 1
+        if ws < we then call lower_tokens_stmt(ws + 1, we, c, limit_c)
+        else c = c + 1
+        do while c <= limit_c & _error == ''
+          ws = _cur_fu.clause_start(c)
+          if _cur_fu.tlow(ws) == 'end' then leave
+          call lower_one_stmt(c, limit_c)
+        end
+      end
+      else do
+        call fail_tok(ws, '#SYNTAX_ERROR', 'expected when, otherwise, or end inside select')
+        _loop_depth = _loop_depth - 1
+        return
+      end
+    end
+
+    if \has_oth & _cur_live then do
+      ignored = emit_ext0('op', '.void', new_site(52))
+      call emit_jump(end_b)
+    end
+    else if _cur_live then call emit_jump(end_b)
+
+    _loop_depth = _loop_depth - 1
+    call place_block(end_b)
+    if has_mguard then call exit_monitor_guard(mguard_st)
+    return
+
+  eval_when_list: method = .void
+    arg s_tok = .int, e_tok = .int, has_case = .int, case_slot = .int, case_t = .int, body_b = .int, fail_b = .int
+    cur = .int; item_end = .int; depth = .int; next_cand_b = .int
+    wr = .int; wt = .int; cmp_r = .int; cr = .int
+    cur = s_tok
+    do while cur <= e_tok
+      depth = 0
+      item_end = cur
+      do while item_end <= e_tok
+        if _cur_fu.tkind(item_end) = 6 | _cur_fu.tkind(item_end) = 8 then depth = depth + 1
+        else if _cur_fu.tkind(item_end) = 7 | _cur_fu.tkind(item_end) = 9 then depth = depth - 1
+        else if _cur_fu.tkind(item_end) = 11 & depth = 0 then leave
+        item_end = item_end + 1
+      end
+      item_end = item_end - 1
+      if has_case then do
+        wr = eval_expr(cur, item_end, wt)
+        if _error \== '' then return
+        cr = emit_load(case_slot)
+        cmp_r = eval_binary_op_values(cur, '=', cr, case_t, wr, wt, wt)
+      end
+      else do
+        cmp_r = eval_expr_to_type(cur, item_end, 3, _cur_fu.opt_strictassign())
+      end
+      if _error \== '' then return
+      if item_end + 2 <= e_tok then do
+        next_cand_b = new_block()
+        call emit_branch(cmp_r, body_b, next_cand_b)
+        call place_block(next_cand_b)
+      end
+      else do
+        call emit_branch(cmp_r, body_b, fail_b)
+      end
+      cur = item_end + 2
+    end
+    return
+
+  lower_leave_iterate_stmt: method = .void
+    arg s = .int, e = .int, is_iter = .int
+    lbl = .string; target_idx = .int; i = .int; dst_b = .int
+    top = .int; act_id = .int
+    lbl = ''
+    if s + 1 <= e then do
+      if _cur_fu.tkind(s + 1) <> 1 | s + 1 < e then do
+        call fail_tok(s + 1, '#SYNTAX_ERROR', 'invalid label in leave/iterate')
+        return
+      end
+      lbl = _cur_fu.traw(s + 1)
+    end
+    target_idx = 0
+    do i = _loop_depth to 1 by -1
+      if lbl == '' then do
+        if \is_iter | _loop_cont_blk[i] > 0 then do; target_idx = i; leave; end
+      end
+      else do
+        if (_cur_fu.opt_strictcase() & _loop_label[i] == lbl) | (\_cur_fu.opt_strictcase() & lower(_loop_label[i]) == lower(lbl)) then do
+          if is_iter & _loop_cont_blk[i] = 0 then do
+            call fail_tok(s, '#SYNTAX_ERROR', 'cannot iterate non-loop block ''' || lbl || '''')
+            return
+          end
+          target_idx = i
+          leave
+        end
+      end
+    end
+    if target_idx = 0 then do
+      call fail_tok(s, '#SYNTAX_ERROR', 'no matching enclosing loop or block for leave/iterate')
+      return
+    end
+    if is_iter then dst_b = _loop_cont_blk[target_idx]
+    else dst_b = _loop_break_blk[target_idx]
+
+    if _fin_depth > _loop_fdepth[target_idx] then do
+      top = _fin_depth
+      act_id = register_finally_jump(top, dst_b, _loop_fdepth[target_idx], _loop_try_id[target_idx])
+      call emit_store(_fin_pend_slot[top], emit_const_int(act_id))
+      call emit_store(_fn_try_state_slot, emit_const_int(_fin_parent_try[top]))
+      if _fin_parent_try[top] > 0 then call arm_try_protect_inline()
+      call emit_jump(_fin_entry_blk[top])
+      return
+    end
+    if _cur_try_id <> _loop_try_id[target_idx] & _fn_try_state_slot > 0 then do
+      call emit_store(_fn_try_state_slot, emit_const_int(_loop_try_id[target_idx]))
+    end
+    call emit_jump(dst_b)
+    return
+
+  register_finally_jump: method = .int
+    arg flevel = .int, dst_blk = .int, target_fdepth = .int, target_try_id = .int
+    k = .int; slot_idx = .int
+    if flevel > target_fdepth + 1 then do
+      /* Chain through outer finally first! */
+      k = register_finally_jump(flevel - 1, dst_blk, target_fdepth, target_try_id)
+    end
+    _fin_act_count[flevel] = _fin_act_count[flevel] + 1
+    k = _fin_act_count[flevel]
+    _fin_act_top = _fin_act_top + 1
+    slot_idx = (flevel - 1) * 256 + k
+    _fin_act_target_blk[slot_idx] = dst_blk
+    _fin_act_target_fdepth[slot_idx] = target_fdepth
+    return 2 + k
+
+  arm_try_protect_inline: method = .void
+    cont_b = .int
+    if _fn_disp_blk = 0 | \_cur_live then return
+    cont_b = new_block()
+    call emit_protect(cont_b, _fn_disp_blk)
+    call place_block(cont_b)
+    return
+
+  enter_monitor_guard: method = .void
+    arg mon_r = .int, expose st = .int[]
+    parent_try = .int; tid = .int; flevel = .int
+    try_b = .int; handler_b = .int; fin_b = .int; after_b = .int
+    mon_slot = .int; pend_slot = .int; sexc_slot = .int; ignored = .int
+
+    parent_try = _cur_try_id
+    _fn_try_count = _fn_try_count + 1
+    tid = _fn_try_count
+    mon_slot = new_slot('mon_obj_' || tid, '.object')
+    call emit_store(mon_slot, mon_r)
+    ignored = emit_ext1('op', '.void', '.object', emit_load(mon_slot), new_site(59))
+
+    handler_b = new_block()
+    fin_b = new_block()
+    after_b = new_block()
+    _try_handler_blk[tid] = handler_b
+    _try_parent[tid] = parent_try
+
+    pend_slot = new_slot('mon_pend_' || tid, '.int')
+    sexc_slot = new_slot('mon_exc_' || tid, '.object')
+    call emit_store(pend_slot, emit_const_int(0))
+    call emit_store(sexc_slot, emit_const_null())
+
+    _fin_depth = _fin_depth + 1
+    flevel = _fin_depth
+    _fin_try_id[flevel] = tid
+    _fin_entry_blk[flevel] = fin_b
+    _fin_pend_slot[flevel] = pend_slot
+    _fin_exc_slot[flevel] = sexc_slot
+    _fin_parent_try[flevel] = parent_try
+    _fin_act_count[flevel] = 0
+
+    call emit_store(_fn_try_state_slot, emit_const_int(tid))
+    try_b = new_block()
+    call emit_protect(try_b, _fn_disp_blk)
+    call place_block(try_b)
+    _cur_try_id = tid
+
+    st[1] = parent_try
+    st[2] = tid
+    st[3] = handler_b
+    st[4] = fin_b
+    st[5] = after_b
+    st[6] = pend_slot
+    st[7] = sexc_slot
+    st[8] = mon_slot
+    st[9] = flevel
+    return
+
+  exit_monitor_guard: method = .void
+    arg st = .int[]
+    parent_try = .int; tid = .int; flevel = .int
+    handler_b = .int; fin_b = .int; after_b = .int
+    pend_slot = .int; sexc_slot = .int; mon_slot = .int
+    p_val = .int; b1 = .int; b2 = .int; act_b = .int; act_next_b = .int
+    cmp_r = .int; k = .int; i = .int; slot_idx = .int; ignored = .int
+
+    parent_try = st[1]
+    tid = st[2]
+    handler_b = st[3]
+    fin_b = st[4]
+    after_b = st[5]
+    pend_slot = st[6]
+    sexc_slot = st[7]
+    mon_slot = st[8]
+    flevel = st[9]
+
+    if _cur_live then do
+      call emit_store(_fn_try_state_slot, emit_const_int(parent_try))
+      if parent_try > 0 then call arm_try_protect_inline()
+      call emit_jump(fin_b)
+    end
+
+    call place_block(handler_b)
+    call emit_store(sexc_slot, emit_load(_fn_exc_slot))
+    call emit_store(pend_slot, emit_const_int(2))
+    call emit_store(_fn_try_state_slot, emit_const_int(parent_try))
+    if parent_try > 0 then call arm_try_protect_inline()
+    call emit_jump(fin_b)
+
+    _fin_depth = _fin_depth - 1
+    _cur_try_id = parent_try
+
+    call place_block(fin_b)
+    if parent_try > 0 then call arm_try_protect_inline()
+    ignored = emit_ext1('op', '.void', '.object', emit_load(mon_slot), new_site(60))
+
+    p_val = emit_load(pend_slot)
+    b1 = new_block()
+    cmp_r = emit_ext2('op', '.int', '.int', p_val, '.int', emit_const_int(0), new_site(33, 10, 3))
+    call emit_branch(cmp_r, after_b, b1)
+
+    /* Check pend == 1 (return) */
+    call place_block(b1)
+    b2 = new_block()
+    act_b = new_block()
+    cmp_r = emit_ext2('op', '.int', '.int', p_val, '.int', emit_const_int(1), new_site(33, 10, 3))
+    call emit_branch(cmp_r, act_b, b2)
+    call place_block(act_b)
+    if _fin_depth > 0 then do
+      call emit_store(_fin_pend_slot[_fin_depth], emit_const_int(1))
+      call emit_store(_fn_try_state_slot, emit_const_int(_fin_parent_try[_fin_depth]))
+      if _fin_parent_try[_fin_depth] > 0 then call arm_try_protect_inline()
+      call emit_jump(_fin_entry_blk[_fin_depth])
+    end
+    else do
+      if _fn_ret_slot > 0 then call emit_return(emit_load(_fn_ret_slot))
+      else call emit_return(0)
+    end
+
+    /* Check pend == 2 (rethrow uncaught exception) */
+    call place_block(b2)
+    act_b = new_block()
+    act_next_b = new_block()
+    cmp_r = emit_ext2('op', '.int', '.int', p_val, '.int', emit_const_int(2), new_site(33, 10, 3))
+    call emit_branch(cmp_r, act_b, act_next_b)
+    call place_block(act_b)
+    if parent_try > 0 then do
+      call emit_store(_fn_exc_slot, emit_load(sexc_slot))
+      call emit_jump(_try_handler_blk[parent_try])
+    end
+    else do
+      ignored = emit_ext1('op', '.void', '.object', emit_load(sexc_slot), new_site(49))
+      call emit_jump(after_b)
+    end
+
+    /* Check registered leave/iterate actions (3..2+count) */
+    call place_block(act_next_b)
+    do k = 1 to _fin_act_count[flevel]
+      slot_idx = (flevel - 1) * 256 + k
+      act_b = new_block()
+      act_next_b = new_block()
+      cmp_r = emit_ext2('op', '.int', '.int', p_val, '.int', emit_const_int(2 + k), new_site(33, 10, 3))
+      call emit_branch(cmp_r, act_b, act_next_b)
+      call place_block(act_b)
+      if _fin_depth > _fin_act_target_fdepth[slot_idx] then do
+        i = register_finally_jump(_fin_depth, _fin_act_target_blk[slot_idx], _fin_act_target_fdepth[slot_idx], parent_try)
+        call emit_store(_fin_pend_slot[_fin_depth], emit_const_int(i))
+        call emit_store(_fn_try_state_slot, emit_const_int(_fin_parent_try[_fin_depth]))
+        if _fin_parent_try[_fin_depth] > 0 then call arm_try_protect_inline()
+        call emit_jump(_fin_entry_blk[_fin_depth])
+      end
+      else call emit_jump(_fin_act_target_blk[slot_idx])
+      call place_block(act_next_b)
+    end
+    call emit_jump(after_b)
+
+    call place_block(after_b)
+    return
+
+  /* Scan forward from clause start_c to find matching `end` and top-level `catch`/`finally` */
+  scan_block_structure: method = .void
+    arg start_c = .int, limit_c = .int, expose end_c = .int, expose catch_cs = .int[], expose fin_c = .int
+    depth = .int; cur = .int; s = .int; w = .string; k2 = .int; is_kw = .int
+    assembler setattrs catch_cs, 0
+    fin_c = 0
+    end_c = 0
+    depth = 0
+    do cur = start_c to limit_c
+      s = _cur_fu.clause_start(cur)
+      w = _cur_fu.tlow(s)
+      k2 = 0
+      if s + 1 <= _cur_fu.clause_end(cur) - 1 then k2 = _cur_fu.tkind(s + 1)
+      is_kw = (_cur_fu.tkind(s) = 1) & (k2 <> 10) & (k2 <> 8) & (k2 <> 13)
+      if is_kw then do
+        if w == 'do' | w == 'loop' | w == 'select' then depth = depth + 1
+        else if scan_clause_opens_block(cur) then depth = depth + 1
+        else if w == 'end' then do
+          if depth = 0 then do; end_c = cur; return; end
+          depth = depth - 1
+        end
+        else if depth = 0 & w == 'catch' then catch_cs[catch_cs[0] + 1] = cur
+        else if depth = 0 & w == 'finally' then fin_c = cur
+      end
+      else if scan_clause_opens_block(cur) then depth = depth + 1
+    end
+    return
+
+  /* Check if an `if ... then do` or `when ... then do` or `else do` opens a nested `do` on the SAME clause! */
+  scan_clause_opens_block: method = .int
+    arg c = .int
+    s = .int; e = .int; t = .int; w = .string; nxt = .string
+    s = _cur_fu.clause_start(c); e = _cur_fu.clause_end(c) - 1
+    do t = s to e - 1
+      if _cur_fu.tkind(t) = 1 then do
+        w = _cur_fu.tlow(t)
+        if w == 'then' | w == 'else' | w == 'otherwise' then do
+          if _cur_fu.tkind(t + 1) = 1 then do
+            nxt = _cur_fu.tlow(t + 1)
+            if nxt == 'do' | nxt == 'loop' | nxt == 'select' then return 1
+          end
+        end
+      end
+    end
+    return 0
+
+  lower_do_stmt: method = .void
+    arg s = .int, e = .int, expose c = .int, limit_c = .int
+    lbl = .string; tok = .int; w = .string
+    end_c = .int; catch_cs = .int[]; fin_c = .int
+    end_b = .int; ld_idx = .int
+    has_mguard = .int; mon_r = .int; mon_t = .int; next_tok = .int; mguard_st = .int[]
+
+    lbl = ''
+    has_mguard = 0
+    tok = s + 1
+    do while tok <= e
+      w = _cur_fu.tlow(tok)
+      if w == 'label' & tok + 1 <= e & _cur_fu.tkind(tok + 1) = 1 then do
+        lbl = _cur_fu.traw(tok + 1)
+        tok = tok + 2
+      end
+      else if w == 'protect' then do
+        if tok + 1 > e then do
+          call fail_tok(tok, '#SYNTAX_ERROR', 'missing monitor term after do protect')
+          return
+        end
+        mon_r = parse_postfix_only(tok + 1, e, next_tok, mon_t)
+        if _error \== '' then return
+        if \_reg.is_reference(mon_t) then do
+          call fail_tok(tok + 1, '#TYPE_MISMATCH', 'protect monitor expression must have a reference type')
+          return
+        end
+        if has_mguard then do
+          call fail_tok(tok, '#SYNTAX_ERROR', 'duplicate protect clause in do header')
+          return
+        end
+        has_mguard = 1
+        tok = next_tok
+      end
+      else if w == 'binary' | w == 'nobinary' then tok = tok + 1
+      else do
+        call fail_tok(tok, '#SYNTAX_ERROR', 'unexpected token ''' || _cur_fu.traw(tok) || ''' in do header')
+        return
+      end
+    end
+
+    call scan_block_structure(c + 1, limit_c, end_c, catch_cs, fin_c)
+    if end_c = 0 then do
+      call fail_tok(s, '#SYNTAX_ERROR', 'unclosed ''do'' block (missing ''end'')')
+      return
+    end
+
+    if has_mguard then call enter_monitor_guard(mon_r, mguard_st)
+
+    if catch_cs[0] = 0 & fin_c = 0 then do
+      end_b = new_block()
+      _loop_depth = _loop_depth + 1
+      ld_idx = _loop_depth
+      _loop_label[ld_idx] = lbl
+      _loop_break_blk[ld_idx] = end_b
+      _loop_cont_blk[ld_idx] = 0
+      _loop_fdepth[ld_idx] = _fin_depth
+      _loop_try_id[ld_idx] = _cur_try_id
+      c = c + 1
+      call lower_stmt_range(c, end_c - 1)
+      _loop_depth = _loop_depth - 1
+      if _error \== '' then return
+      if _cur_live then call emit_jump(end_b)
+      call place_block(end_b)
+      if has_mguard then call exit_monitor_guard(mguard_st)
+      c = end_c + 1
+      return
+    end
+
+    call lower_try_catch_finally(lbl, c + 1, end_c, catch_cs, fin_c)
+    if _error \== '' then return
+    if has_mguard then call exit_monitor_guard(mguard_st)
+    c = end_c + 1
+    return
+
+  lower_try_catch_finally: method = .void
+    arg lbl = .string, body_start_c = .int, end_c = .int, catch_cs = .int[], fin_c = .int
+    parent_try = .int; tid = .int; catch_protect_tid = .int
+    has_fin = .int; pend_slot = .int; sexc_slot = .int
+    try_b = .int; handler_b = .int; catch_fail_b = .int; fin_b = .int; after_b = .int
+    try_end_c = .int; cur_c = .int; ld_idx = .int; saved_cdepth = .int
+    i = .int; cc = .int; cs = .int; ce = .int; cvar = .string; exc_t = .int; nt = .int
+    cnext_end = .int; match_b = .int; next_catch_b = .int; is_m = .int; lidx = .int
+    flevel = .int; k = .int; act_b = .int; act_next_b = .int; cmp_r = .int
+    p_val = .int; b1 = .int; b2 = .int; b_norm = .int; ignored = .int
+
+    parent_try = _cur_try_id
+    _fn_try_count = _fn_try_count + 1
+    tid = _fn_try_count
+    handler_b = new_block()
+    _try_handler_blk[tid] = handler_b
+    _try_parent[tid] = parent_try
+
+    has_fin = (fin_c > 0)
+    catch_protect_tid = parent_try
+    if has_fin then do
+      pend_slot = new_slot('fin_pend_' || tid, '.int')
+      sexc_slot = new_slot('fin_exc_' || tid, '.object')
+      call emit_store(pend_slot, emit_const_int(0))
+      call emit_store(sexc_slot, emit_const_null())
+      fin_b = new_block()
+      if catch_cs[0] > 0 then do
+        _fn_try_count = _fn_try_count + 1
+        catch_protect_tid = _fn_try_count
+        catch_fail_b = new_block()
+        _try_handler_blk[catch_protect_tid] = catch_fail_b
+        _try_parent[catch_protect_tid] = parent_try
+      end
+    end
+    after_b = new_block()
+
+    if catch_cs[0] > 0 then try_end_c = catch_cs[1] - 1
+    else try_end_c = fin_c - 1
+
+    /* Push enclosing catch types for strictsignal verification inside try body */
+    saved_cdepth = _catch_depth
+    do i = 1 to catch_cs[0]
+      cc = catch_cs[i]
+      cs = _cur_fu.clause_start(cc); ce = _cur_fu.clause_end(cc) - 1
+      if cs + 3 <= ce & _cur_fu.tkind(cs + 1) = 1 & _cur_fu.tkind(cs + 2) = 10 then exc_t = _cur_fu.resolve_type_tokens(_reg, cs + 3, ce, nt)
+      else exc_t = _cur_fu.resolve_type_tokens(_reg, cs + 1, ce, nt)
+      if exc_t = 0 | \llntypes..is_subtype(_reg, exc_t, 14) then do
+        call fail_tok(cs + 1, '#TYPE_MISMATCH', 'catch type must be a valid Throwable subtype')
+        _catch_depth = saved_cdepth
+        return
+      end
+      _catch_depth = _catch_depth + 1
+      _catch_tids[_catch_depth] = exc_t
+    end
+
+    /* Push enclosing finally frame if present */
+    if has_fin then do
+      _fin_depth = _fin_depth + 1
+      flevel = _fin_depth
+      _fin_try_id[flevel] = tid
+      _fin_entry_blk[flevel] = fin_b
+      _fin_pend_slot[flevel] = pend_slot
+      _fin_exc_slot[flevel] = sexc_slot
+      _fin_parent_try[flevel] = parent_try
+      _fin_act_count[flevel] = 0
+      _fin_act_base[flevel] = _fin_act_top
+    end
+
+    _loop_depth = _loop_depth + 1
+    ld_idx = _loop_depth
+    _loop_label[ld_idx] = lbl
+    _loop_break_blk[ld_idx] = after_b
+    _loop_cont_blk[ld_idx] = 0
+    if has_fin then _loop_fdepth[ld_idx] = _fin_depth - 1
+    else _loop_fdepth[ld_idx] = _fin_depth
+    _loop_try_id[ld_idx] = parent_try
+
+    /* Enter try body */
+    call emit_store(_fn_try_state_slot, emit_const_int(tid))
+    try_b = new_block()
+    call emit_protect(try_b, _fn_disp_blk)
+    call place_block(try_b)
+    _cur_try_id = tid
+
+    cur_c = body_start_c
+    call lower_stmt_range(cur_c, try_end_c)
+    _catch_depth = saved_cdepth
+    if _error \== '' then return
+
+    if _cur_live then do
+      call emit_store(_fn_try_state_slot, emit_const_int(parent_try))
+      if parent_try > 0 then call arm_try_protect_inline()
+      if has_fin then call emit_jump(fin_b)
+      else call emit_jump(after_b)
+    end
+
+    /* Emit handler_b & catch clauses */
+    call place_block(handler_b)
+    _cur_try_id = catch_protect_tid
+    call emit_store(_fn_try_state_slot, emit_const_int(catch_protect_tid))
+    if catch_protect_tid > 0 then call arm_try_protect_inline()
+
+    do i = 1 to catch_cs[0]
+      cc = catch_cs[i]
+      cs = _cur_fu.clause_start(cc); ce = _cur_fu.clause_end(cc) - 1
+      cvar = ''
+      if cs + 3 <= ce & _cur_fu.tkind(cs + 1) = 1 & _cur_fu.tkind(cs + 2) = 10 then do
+        cvar = _cur_fu.traw(cs + 1)
+        exc_t = _cur_fu.resolve_type_tokens(_reg, cs + 3, ce, nt)
+      end
+      else exc_t = _cur_fu.resolve_type_tokens(_reg, cs + 1, ce, nt)
+
+      if i < catch_cs[0] then cnext_end = catch_cs[i + 1] - 1
+      else if has_fin then cnext_end = fin_c - 1
+      else cnext_end = end_c - 1
+
+      match_b = new_block()
+      next_catch_b = new_block()
+      is_m = emit_ext1('op', '.int', '.object', emit_load(_fn_exc_slot), new_site(39, exc_t, 0, _reg.qname(exc_t)))
+      call emit_branch(is_m, match_b, next_catch_b)
+
+      call place_block(match_b)
+      if cvar \== '' then do
+        lidx = ensure_local_var(cvar, exc_t)
+        call emit_store(_loc_slot[lidx], emit_load(_fn_exc_slot))
+      end
+      cur_c = cc + 1
+      call lower_stmt_range(cur_c, cnext_end)
+      if _error \== '' then return
+      if _cur_live then do
+        call emit_store(_fn_try_state_slot, emit_const_int(parent_try))
+        if parent_try > 0 then call arm_try_protect_inline()
+        if has_fin then call emit_jump(fin_b)
+        else call emit_jump(after_b)
+      end
+
+      call place_block(next_catch_b)
+    end
+
+    /* Unmatched exception after all catch clauses */
+    if has_fin then do
+      call emit_store(sexc_slot, emit_load(_fn_exc_slot))
+      call emit_store(pend_slot, emit_const_int(2))
+      call emit_store(_fn_try_state_slot, emit_const_int(parent_try))
+      if parent_try > 0 then call arm_try_protect_inline()
+      call emit_jump(fin_b)
+    end
+    else do
+      if parent_try > 0 then call emit_jump(_try_handler_blk[parent_try])
+      else ignored = emit_ext1('op', '.void', '.object', emit_load(_fn_exc_slot), new_site(49))
+      if _cur_live then call emit_jump(after_b)
+    end
+
+    /* If catch itself threw while has_fin: route into fin_b with pend=2 */
+    if has_fin & catch_cs[0] > 0 then do
+      call place_block(catch_fail_b)
+      call emit_store(sexc_slot, emit_load(_fn_exc_slot))
+      call emit_store(pend_slot, emit_const_int(2))
+      call emit_store(_fn_try_state_slot, emit_const_int(parent_try))
+      if parent_try > 0 then call arm_try_protect_inline()
+      call emit_jump(fin_b)
+    end
+
+    _loop_depth = _loop_depth - 1
+    if has_fin then _fin_depth = _fin_depth - 1
+    _cur_try_id = parent_try
+
+    /* Emit finally body & pending-completion router */
+    if has_fin then do
+      call place_block(fin_b)
+      if parent_try > 0 then call arm_try_protect_inline()
+      cur_c = fin_c + 1
+      call lower_stmt_range(cur_c, end_c - 1)
+      if _error \== '' then return
+      if _cur_live then do
+        p_val = emit_load(pend_slot)
+        b_norm = new_block()
+        b1 = new_block()
+        cmp_r = emit_ext2('op', '.int', '.int', p_val, '.int', emit_const_int(0), new_site(33, 10, 3))
+        call emit_branch(cmp_r, after_b, b1)
+
+        /* Check pend == 1 (return) */
+        call place_block(b1)
+        b2 = new_block()
+        act_b = new_block()
+        cmp_r = emit_ext2('op', '.int', '.int', p_val, '.int', emit_const_int(1), new_site(33, 10, 3))
+        call emit_branch(cmp_r, act_b, b2)
+        call place_block(act_b)
+        if _fin_depth > 0 then do
+          call emit_store(_fin_pend_slot[_fin_depth], emit_const_int(1))
+          call emit_store(_fn_try_state_slot, emit_const_int(_fin_parent_try[_fin_depth]))
+          if _fin_parent_try[_fin_depth] > 0 then call arm_try_protect_inline()
+          call emit_jump(_fin_entry_blk[_fin_depth])
+        end
+        else do
+          if _fn_ret_slot > 0 then call emit_return(emit_load(_fn_ret_slot))
+          else call emit_return(0)
+        end
+
+        /* Check pend == 2 (rethrow uncaught exception) */
+        call place_block(b2)
+        act_b = new_block()
+        act_next_b = new_block()
+        cmp_r = emit_ext2('op', '.int', '.int', p_val, '.int', emit_const_int(2), new_site(33, 10, 3))
+        call emit_branch(cmp_r, act_b, act_next_b)
+        call place_block(act_b)
+        if parent_try > 0 then do
+          call emit_store(_fn_exc_slot, emit_load(sexc_slot))
+          call emit_jump(_try_handler_blk[parent_try])
+        end
+        else do
+          ignored = emit_ext1('op', '.void', '.object', emit_load(sexc_slot), new_site(49))
+          call emit_jump(after_b)
+        end
+
+        /* Check registered leave/iterate actions (3..2+count) */
+        call place_block(act_next_b)
+        do k = 1 to _fin_act_count[flevel]
+          act_b = new_block()
+          act_next_b = new_block()
+          cmp_r = emit_ext2('op', '.int', '.int', p_val, '.int', emit_const_int(2 + k), new_site(33, 10, 3))
+          call emit_branch(cmp_r, act_b, act_next_b)
+          call place_block(act_b)
+          if _fin_depth > _fin_act_target_fdepth[(flevel - 1) * 256 + k] then do
+            /* Chain to outer finally */
+            i = register_finally_jump(_fin_depth, _fin_act_target_blk[(flevel - 1) * 256 + k], _fin_act_target_fdepth[(flevel - 1) * 256 + k], parent_try)
+            call emit_store(_fin_pend_slot[_fin_depth], emit_const_int(i))
+            call emit_store(_fn_try_state_slot, emit_const_int(_fin_parent_try[_fin_depth]))
+            if _fin_parent_try[_fin_depth] > 0 then call arm_try_protect_inline()
+            call emit_jump(_fin_entry_blk[_fin_depth])
+          end
+          else call emit_jump(_fin_act_target_blk[(flevel - 1) * 256 + k])
+          call place_block(act_next_b)
+        end
+        call emit_jump(after_b)
+      end
+    end
+
+    call place_block(after_b)
+    return
+
+  emit_fn_dispatcher: method = .void
+    exc_r = .int; st_r = .int; t = .int; next_b = .int; cmp_r = .int; ignored = .int
+    call place_block(_fn_disp_blk)
+    exc_r = emit_ext0('op', '.object', new_site(50))
+    call emit_store(_fn_exc_slot, exc_r)
+    st_r = emit_load(_fn_try_state_slot)
+    do t = 1 to _fn_try_count
+      next_b = new_block()
+      cmp_r = emit_ext2('op', '.int', '.int', st_r, '.int', emit_const_int(t), new_site(33, 10, 3))
+      call emit_branch(cmp_r, _try_handler_blk[t], next_b)
+      call place_block(next_b)
+    end
+    ignored = emit_ext1('op', '.void', '.object', exc_r, new_site(49))
+    if _fn_ret_slot > 0 then call emit_return(emit_load(_fn_ret_slot))
+    else call emit_return(0)
+    return
+
+  /* =========================================================================
+   * LOOP Instruction Lowering (forever, for, var = start to/by/for, over, while/until)
+   * ========================================================================= */
+  lower_loop_stmt: method = .void
+    arg s = .int, e = .int, expose c = .int, limit_c = .int
+    end_c = .int; catch_cs = .int[]; fin_c = .int
+    lbl = .string; tok = .int; w = .string; header_end = .int
+    cond_b = .int; body_b = .int; step_b = .int; exit_b = .int
+    while_tok = .int; until_tok = .int; over_tok = .int
+    to_tok = .int; by_tok = .int; for_tok = .int
+    has_ctrl = .int; has_for_only = .int; has_over = .int
+    vname = .string; vtok = .int; vtid = .int; lidx = .int
+    init_end = .int; init_r = .int; init_t = .int
+    to_slot = .int; by_slot = .int; for_slot = .int; idx_slot = .int; len_slot = .int; coll_slot = .int; iter_slot = .int
+    to_r = .int; by_r = .int; for_r = .int; coll_r = .int; coll_t = .int
+    elem_t = .int; cur_v = .int; cmp_r = .int; pos_b = .int; neg_b = .int; join_cmp_b = .int; cmp_slot = .int
+    next_v = .int; ld_idx = .int; body_c = .int; elem_r = .int
+    it_mid = .int; hn_mid = .int; nx_mid = .int
+    has_mguard = .int; mon_r = .int; mon_t = .int; next_tok = .int; mguard_st = .int[]
+    aw = .string[]; av = .int[]; ignored = .int
+
+    call scan_block_structure(c + 1, limit_c, end_c, catch_cs, fin_c)
+    if end_c = 0 then do
+      call fail_tok(s, '#SYNTAX_ERROR', 'unclosed ''loop'' block (missing ''end'')')
+      return
+    end
+    if catch_cs[0] > 0 | fin_c > 0 then do
+      /* NetRexx loop with catch/finally: wrap body or treat cleanly */
+      nop
+    end
+
+    lbl = ''
+    has_mguard = 0
+    tok = s + 1
+    do while tok <= e
+      if tok + 1 <= e & _cur_fu.tlow(tok) == 'label' & _cur_fu.tkind(tok + 1) = 1 & _cur_fu.tkind(tok + 1) <> 10 then do
+        lbl = _cur_fu.traw(tok + 1)
+        tok = tok + 2
+      end
+      else if tok <= e & _cur_fu.tlow(tok) == 'protect' & \(tok + 1 <= e & (_cur_fu.tkind(tok + 1) = 10 | _cur_fu.tlow(tok + 1) == 'over')) then do
+        if tok + 1 > e then do
+          call fail_tok(tok, '#SYNTAX_ERROR', 'missing monitor term after loop protect')
+          return
+        end
+        mon_r = parse_postfix_only(tok + 1, e, next_tok, mon_t)
+        if _error \== '' then return
+        if \_reg.is_reference(mon_t) then do
+          call fail_tok(tok + 1, '#TYPE_MISMATCH', 'protect monitor expression must have a reference type')
+          return
+        end
+        if has_mguard then do
+          call fail_tok(tok, '#SYNTAX_ERROR', 'duplicate protect clause in loop header')
+          return
+        end
+        has_mguard = 1
+        call enter_monitor_guard(mon_r, mguard_st)
+        tok = next_tok
+      end
+      else leave
+    end
+    if tok <= e & _cur_fu.tlow(tok) == 'forever' then tok = tok + 1
+
+    while_tok = find_top_kw(tok, e, 'while')
+    until_tok = find_top_kw(tok, e, 'until')
+    header_end = e
+    if while_tok > 0 then header_end = while_tok - 1
+    else if until_tok > 0 then header_end = until_tok - 1
+
+    has_ctrl = 0
+    has_for_only = 0
+    has_over = 0
+    to_slot = 0; by_slot = 0; for_slot = 0; idx_slot = 0; len_slot = 0; coll_slot = 0; iter_slot = 0
+
+    if tok <= header_end then do
+      if _cur_fu.tlow(tok) == 'for' then do
+        has_for_only = 1
+        for_r = eval_expr_to_type(tok + 1, header_end, 7, 0)
+        if _error \== '' then return
+        for_slot = new_slot('loop_for_' || s, '.int')
+        call emit_store(for_slot, for_r)
+      end
+      else if tok + 1 <= header_end & _cur_fu.tkind(tok) = 1 & _cur_fu.tlow(tok + 1) == 'over' then do
+        has_over = 1
+        vtok = tok
+        vname = _cur_fu.traw(tok)
+        coll_r = eval_expr(tok + 2, header_end, coll_t)
+        if _error \== '' then return
+        if _reg.array_rank(coll_t) > 0 then do
+          if _reg.array_rank(coll_t) = 1 then elem_t = _reg.array_elem(coll_t)
+          else elem_t = _reg.array_type_of(_reg.array_elem(coll_t), 1)
+          coll_slot = new_slot('over_arr_' || s, '.object')
+          idx_slot = new_slot('over_idx_' || s, '.int')
+          len_slot = new_slot('over_len_' || s, '.int')
+          call emit_store(coll_slot, coll_r)
+          call emit_store(idx_slot, emit_const_int(0))
+          call emit_store(len_slot, emit_ext1('op', '.int', '.object', coll_r, new_site(20)))
+          lidx = find_local_var(vname)
+          if lidx = 0 then lidx = ensure_local_var(vname, elem_t)
+        end
+        else if coll_t = 13 then do
+          elem_t = 13
+          coll_r = emit_ext1('op', '.object', '.object', coll_r, new_site(46))
+          coll_slot = new_slot('over_rxkeys_' || s, '.object')
+          idx_slot = new_slot('over_idx_' || s, '.int')
+          len_slot = new_slot('over_len_' || s, '.int')
+          call emit_store(coll_slot, coll_r)
+          call emit_store(idx_slot, emit_const_int(0))
+          call emit_store(len_slot, emit_ext1('op', '.int', '.object', coll_r, new_site(20)))
+          lidx = find_local_var(vname)
+          if lidx = 0 then lidx = ensure_local_var(vname, 13)
+        end
+        else do
+          /* Iterable or Iterator */
+          if llntypes..is_subtype(_reg, coll_t, _reg.find_type('java.lang.Iterable')) then do
+            it_mid = _reg.method_head(_reg.find_type('java.lang.Iterable'), 'iterator')
+            coll_r = emit_method_dispatch(tok + 2, _reg.find_type('java.lang.Iterable'), it_mid, coll_r, av, 0)
+            coll_t = _reg.find_type('java.util.Iterator')
+          end
+          else if \llntypes..is_subtype(_reg, coll_t, _reg.find_type('java.util.Iterator')) then do
+            call fail_tok(tok + 2, '#TYPE_MISMATCH', 'loop over target ''' || _reg.qname(coll_t) || ''' is not an array, Rexx stem, Iterable, or Iterator')
+            return
+          end
+          iter_slot = new_slot('over_iter_' || s, '.object')
+          call emit_store(iter_slot, coll_r)
+          lidx = find_local_var(vname)
+          if lidx = 0 then lidx = ensure_local_var(vname, 11)
+        end
+      end
+      else if tok + 1 <= header_end & _cur_fu.tkind(tok) = 1 & _cur_fu.tkind(tok + 1) = 10 then do
+        has_ctrl = 1
+        vtok = tok
+        vname = _cur_fu.traw(tok)
+        to_tok = find_top_kw(tok + 2, header_end, 'to')
+        by_tok = find_top_kw(tok + 2, header_end, 'by')
+        for_tok = find_top_kw(tok + 2, header_end, 'for')
+        init_end = header_end
+        if to_tok > 0 & to_tok - 1 < init_end then init_end = to_tok - 1
+        if by_tok > 0 & by_tok - 1 < init_end then init_end = by_tok - 1
+        if for_tok > 0 & for_tok - 1 < init_end then init_end = for_tok - 1
+
+        init_r = eval_expr(tok + 2, init_end, init_t)
+        if _error \== '' then return
+        lidx = find_local_var(vname)
+        if lidx > 0 then do
+          vtid = _loc_tid[lidx]
+          init_r = coerce_val(vtok, init_r, init_t, vtid, _cur_fu.opt_strictassign())
+        end
+        else do
+          vtid = init_t
+          if \_cur_bin & _reg.is_primitive(vtid) then do
+            vtid = 13
+            init_r = coerce_val(vtok, init_r, init_t, 13, 0)
+          end
+          lidx = ensure_local_var(vname, vtid)
+        end
+        call emit_store(_loc_slot[lidx], init_r)
+
+        if to_tok > 0 then do
+          init_end = header_end
+          if by_tok > to_tok & by_tok - 1 < init_end then init_end = by_tok - 1
+          if for_tok > to_tok & for_tok - 1 < init_end then init_end = for_tok - 1
+          to_r = eval_expr_to_type(to_tok + 1, init_end, vtid, 0)
+          if _error \== '' then return
+          to_slot = new_slot('loop_to_' || s, _reg.wire_type(vtid))
+          call emit_store(to_slot, to_r)
+        end
+        by_slot = new_slot('loop_by_' || s, _reg.wire_type(vtid))
+        if by_tok > 0 then do
+          init_end = header_end
+          if to_tok > by_tok & to_tok - 1 < init_end then init_end = to_tok - 1
+          if for_tok > by_tok & for_tok - 1 < init_end then init_end = for_tok - 1
+          by_r = eval_expr_to_type(by_tok + 1, init_end, vtid, 0)
+          if _error \== '' then return
+        end
+        else do
+          if vtid = 13 then by_r = emit_ext0('op', '.object', new_site(3, 0, 0, '1'))
+          else if _reg.is_float_type(vtid) then by_r = emit_const_flt(1.0)
+          else by_r = emit_const_int(1)
+        end
+        call emit_store(by_slot, by_r)
+
+        if for_tok > 0 then do
+          init_end = header_end
+          if to_tok > for_tok & to_tok - 1 < init_end then init_end = to_tok - 1
+          if by_tok > for_tok & by_tok - 1 < init_end then init_end = by_tok - 1
+          for_r = eval_expr_to_type(for_tok + 1, init_end, 7, 0)
+          if _error \== '' then return
+          for_slot = new_slot('loop_cfor_' || s, '.int')
+          call emit_store(for_slot, for_r)
+        end
+      end
+      else do
+        call fail_tok(tok, '#SYNTAX_ERROR', 'invalid loop header starting at ''' || _cur_fu.traw(tok) || '''')
+        return
+      end
+    end
+
+    cond_b = new_block()
+    body_b = new_block()
+    step_b = new_block()
+    exit_b = new_block()
+
+    call emit_jump(cond_b)
+    call place_block(cond_b)
+
+    /* 1. Counted `for` bound check */
+    if for_slot > 0 then do
+      cmp_r = emit_ext2('op', '.int', '.int', emit_load(for_slot), '.int', emit_const_int(0), new_site(33, 14, 3))
+      pos_b = new_block()
+      call emit_branch(cmp_r, pos_b, exit_b)
+      call place_block(pos_b)
+      call emit_store(for_slot, emit_ext2('op', '.int', '.int', emit_load(for_slot), '.int', emit_const_int(1), new_site(33, 2, 7)))
+    end
+
+    /* 2. Controlled `to` bound check (handles both positive and negative `by`!) */
+    if has_ctrl & to_slot > 0 then do
+      cur_v = emit_load(_loc_slot[lidx])
+      to_r = emit_load(to_slot)
+      by_r = emit_load(by_slot)
+      pos_b = new_block(); neg_b = new_block(); join_cmp_b = new_block()
+      cmp_slot = new_slot('loop_cmp_' || s, '.int')
+      call emit_store(cmp_slot, emit_const_int(0))
+      if vtid = 13 then cmp_r = eval_rexx_cmp(s, 'OpGtEq', by_r, emit_ext0('op', '.object', new_site(3, 0, 0, '0')))
+      else if _reg.is_float_type(vtid) then cmp_r = emit_ext2('op', '.int', '.float', by_r, '.float', emit_const_flt(0.0), new_site(36, 15))
+      else cmp_r = emit_ext2('op', '.int', '.int', by_r, '.int', emit_const_int(0), new_site(33, 15, 3))
+      call emit_branch(cmp_r, pos_b, neg_b)
+
+      call place_block(pos_b)
+      if vtid = 13 then cmp_r = eval_rexx_cmp(s, 'OpLtEq', emit_load(_loc_slot[lidx]), emit_load(to_slot))
+      else if _reg.is_float_type(vtid) then cmp_r = emit_ext2('op', '.int', '.float', emit_load(_loc_slot[lidx]), '.float', emit_load(to_slot), new_site(36, 13))
+      else cmp_r = emit_ext2('op', '.int', '.int', emit_load(_loc_slot[lidx]), '.int', emit_load(to_slot), new_site(33, 13, 3))
+      call emit_store(cmp_slot, cmp_r)
+      call emit_jump(join_cmp_b)
+
+      call place_block(neg_b)
+      if vtid = 13 then cmp_r = eval_rexx_cmp(s, 'OpGtEq', emit_load(_loc_slot[lidx]), emit_load(to_slot))
+      else if _reg.is_float_type(vtid) then cmp_r = emit_ext2('op', '.int', '.float', emit_load(_loc_slot[lidx]), '.float', emit_load(to_slot), new_site(36, 15))
+      else cmp_r = emit_ext2('op', '.int', '.int', emit_load(_loc_slot[lidx]), '.int', emit_load(to_slot), new_site(33, 15, 3))
+      call emit_store(cmp_slot, cmp_r)
+      call emit_jump(join_cmp_b)
+
+      call place_block(join_cmp_b)
+      pos_b = new_block()
+      call emit_branch(emit_load(cmp_slot), pos_b, exit_b)
+      call place_block(pos_b)
+    end
+
+    /* 3. `over` check & element load */
+    if has_over then do
+      if coll_slot > 0 then do
+        cmp_r = emit_ext2('op', '.int', '.int', emit_load(idx_slot), '.int', emit_load(len_slot), new_site(33, 12, 3))
+        pos_b = new_block()
+        call emit_branch(cmp_r, pos_b, exit_b)
+        call place_block(pos_b)
+        if _reg.wire_type(_loc_tid[lidx]) == '.int' then elem_r = emit_ext2('op', '.int', '.object', emit_load(coll_slot), '.int', emit_load(idx_slot), new_site(21))
+        else if _reg.wire_type(_loc_tid[lidx]) == '.float' then elem_r = emit_ext2('op', '.float', '.object', emit_load(coll_slot), '.int', emit_load(idx_slot), new_site(23))
+        else elem_r = emit_ext2('op', '.object', '.object', emit_load(coll_slot), '.int', emit_load(idx_slot), new_site(25))
+        call emit_store(_loc_slot[lidx], elem_r)
+      end
+      else do
+        assembler setattrs av, 0
+        hn_mid = _reg.method_head(_reg.find_type('java.util.Iterator'), 'hasNext')
+        cmp_r = emit_method_dispatch(s, _reg.find_type('java.util.Iterator'), hn_mid, emit_load(iter_slot), av, 0)
+        pos_b = new_block()
+        call emit_branch(cmp_r, pos_b, exit_b)
+        call place_block(pos_b)
+        nx_mid = _reg.method_head(_reg.find_type('java.util.Iterator'), 'next')
+        elem_r = emit_method_dispatch(s, _reg.find_type('java.util.Iterator'), nx_mid, emit_load(iter_slot), av, 0)
+        elem_r = explicit_cast_val(vtok, elem_r, 11, _loc_tid[lidx])
+        call emit_store(_loc_slot[lidx], elem_r)
+      end
+    end
+
+    /* 4. Pre-test `while` condition */
+    if while_tok > 0 then do
+      cmp_r = eval_expr_to_type(while_tok + 1, e, 3, _cur_fu.opt_strictassign())
+      if _error \== '' then return
+      call emit_branch(cmp_r, body_b, exit_b)
+    end
+    else call emit_jump(body_b)
+
+    /* 5. Loop Body */
+    call place_block(body_b)
+    _loop_depth = _loop_depth + 1
+    ld_idx = _loop_depth
+    _loop_label[ld_idx] = lbl
+    _loop_break_blk[ld_idx] = exit_b
+    _loop_cont_blk[ld_idx] = step_b
+    _loop_fdepth[ld_idx] = _fin_depth
+    _loop_try_id[ld_idx] = _cur_try_id
+
+    body_c = c + 1
+    call lower_stmt_range(body_c, end_c - 1)
+    _loop_depth = _loop_depth - 1
+    if _error \== '' then return
+    if _cur_live then call emit_jump(step_b)
+
+    /* 6. Step / post-test `until` */
+    call place_block(step_b)
+    if until_tok > 0 then do
+      cmp_r = eval_expr_to_type(until_tok + 1, e, 3, _cur_fu.opt_strictassign())
+      if _error \== '' then return
+      pos_b = new_block()
+      call emit_branch(cmp_r, exit_b, pos_b)
+      call place_block(pos_b)
+    end
+    if has_ctrl then do
+      next_v = eval_binary_op_values(s, '+', emit_load(_loc_slot[lidx]), vtid, emit_load(by_slot), vtid, init_t)
+      next_v = coerce_val(s, next_v, init_t, vtid, 0)
+      call emit_store(_loc_slot[lidx], next_v)
+    end
+    else if has_over & coll_slot > 0 then do
+      call emit_store(idx_slot, emit_ext2('op', '.int', '.int', emit_load(idx_slot), '.int', emit_const_int(1), new_site(33, 1, 7)))
+    end
+    call emit_jump(cond_b)
+
+    call place_block(exit_b)
+    if has_mguard then call exit_monitor_guard(mguard_st)
+    c = end_c + 1
+    return
+
+  /* =========================================================================
+   * Assignment vs Standalone Expression Statement
+   * ========================================================================= */
+  find_top_assign: method = .int
+    arg s = .int, e = .int
+    i = .int; depth = .int
+    depth = 0
+    do i = s to e
+      if _cur_fu.tkind(i) = 6 | _cur_fu.tkind(i) = 8 then depth = depth + 1
+      else if _cur_fu.tkind(i) = 7 | _cur_fu.tkind(i) = 9 then depth = depth - 1
+      else if depth = 0 & _cur_fu.tkind(i) = 10 then return i
+    end
+    return 0
+
+  lower_assign_or_expr_stmt: method = .void
+    arg s = .int, e = .int
+    eq_tok = .int
+    rhs_r = .int; rhs_t = .int; vt = .int; nt = .int
+    lhs_end = .int; bopen = .int; recv_r = .int; recv_t = .int
+    idx_rs = .int[]; idx_ts = .int[]; elem_t = .int
+    cur_r = .int; j = .int; kr = .int; cv = .int
+    dot_tok = .int; mname = .string; fid = .int; owner_t = .int
+    ignored = .int
+
+    eq_tok = find_top_assign(s, e)
+    if eq_tok = 0 then do
+      ignored = eval_expr(s, e, vt)
+      return
+    end
+    if eq_tok = s | eq_tok = e then do
+      call fail_tok(eq_tok, '#SYNTAX_ERROR', 'malformed assignment statement')
+      return
+    end
+
+    lhs_end = eq_tok - 1
+
+    /* Case 1: Simple identifier `x = expr` */
+    if s = lhs_end & _cur_fu.tkind(s) = 1 then do
+      /* Check if `x` is already a local or property so `x = Type`? Wait: inside a method body,
+       * NetRexx `x = int` (RHS is solely a type name!) declares local variable `x` of type `int` initialized to default! */
+      vt = _cur_fu.resolve_type_tokens(_reg, eq_tok + 1, e, nt)
+      if vt > 0 & nt > e & find_local_var(_cur_fu.traw(s)) = 0 & resolve_unqualified_field(_cur_fu.traw(s)) = 0 then do
+        j = ensure_local_var(_cur_fu.traw(s), vt)
+        call emit_store(_loc_slot[j], emit_default_val(_reg.wire_type(vt)))
+        return
+      end
+      rhs_r = eval_expr(eq_tok + 1, e, rhs_t)
+      if _error \== '' then return
+      call assign_simple_name(s, rhs_r, rhs_t)
+      if _cur_trace_mode >= 1 & _error == '' then call emit_trace_assign(s, _cur_fu.traw(s))
+      return
+    end
+
+    /* Case 2: Indexed LHS `target[i] = expr` or `target[i, j] = expr` or `target[i][j] = expr` */
+    if _cur_fu.tkind(lhs_end) = 9 then do
+      bopen = _cur_fu.tpair(lhs_end)
+      /* Check `a[i][j] = expr` (two bracket pairs!) */
+      if bopen > s + 1 & _cur_fu.tkind(bopen - 1) = 9 then do
+        j = _cur_fu.tpair(bopen - 1)
+        recv_r = eval_expr(s, j - 1, recv_t)
+        if _error \== '' then return
+        idx_rs[1] = eval_expr(j + 1, bopen - 2, idx_ts[1])
+        idx_rs[2] = eval_expr(bopen + 1, lhs_end - 1, idx_ts[2])
+        if _error \== '' then return
+      end
+      else do
+        recv_r = eval_expr(s, bopen - 1, recv_t)
+        if _error \== '' then return
+        call parse_arg_list(bopen + 1, lhs_end - 1, idx_rs, idx_ts)
+        if _error \== '' then return
+      end
+      rhs_r = eval_expr(eq_tok + 1, e, rhs_t)
+      if _error \== '' then return
+
+      if recv_t = 13 then do
+        cur_r = recv_r
+        do j = 1 to idx_rs[0] - 1
+          kr = coerce_val(bopen, idx_rs[j], idx_ts[j], 13, 0)
+          cur_r = emit_ext2('op', '.object', '.object', cur_r, '.object', kr, new_site(44))
+        end
+        kr = coerce_val(bopen, idx_rs[idx_rs[0]], idx_ts[idx_rs[0]], 13, 0)
+        cv = coerce_val(eq_tok, rhs_r, rhs_t, 13, _cur_fu.opt_strictassign())
+        ignored = emit_ext3('op', '.void', '.object', cur_r, '.object', kr, '.object', cv, new_site(45))
+        return
+      end
+      if _reg.array_rank(recv_t) = 1 & idx_rs[0] = 1 then do
+        elem_t = _reg.array_elem(recv_t)
+        kr = coerce_val(bopen, idx_rs[1], idx_ts[1], 7, _cur_fu.opt_strictassign())
+        cv = coerce_val(eq_tok, rhs_r, rhs_t, elem_t, _cur_fu.opt_strictassign())
+        if _error \== '' then return
+        if _reg.wire_type(elem_t) == '.int' then ignored = emit_ext3('op', '.void', '.object', recv_r, '.int', kr, '.int', cv, new_site(22))
+        else if _reg.wire_type(elem_t) == '.float' then ignored = emit_ext3('op', '.void', '.object', recv_r, '.int', kr, '.float', cv, new_site(24))
+        else ignored = emit_ext3('op', '.void', '.object', recv_r, '.int', kr, '.object', cv, new_site(26))
+        return
+      end
+      if _reg.array_rank(recv_t) = 2 & idx_rs[0] = 2 then do
+        elem_t = _reg.array_elem(recv_t)
+        kr = coerce_val(bopen, idx_rs[1], idx_ts[1], 7, _cur_fu.opt_strictassign())
+        j = coerce_val(bopen, idx_rs[2], idx_ts[2], 7, _cur_fu.opt_strictassign())
+        cv = coerce_val(eq_tok, rhs_r, rhs_t, elem_t, _cur_fu.opt_strictassign())
+        if _error \== '' then return
+        if _reg.wire_type(elem_t) == '.int' then ignored = emit_ext4('op', '.void', '.object', recv_r, '.int', kr, '.int', j, '.int', cv, new_site(28))
+        else if _reg.wire_type(elem_t) == '.float' then ignored = emit_ext4('op', '.void', '.object', recv_r, '.int', kr, '.int', j, '.float', cv, new_site(30))
+        else ignored = emit_ext4('op', '.void', '.object', recv_r, '.int', kr, '.int', j, '.object', cv, new_site(32))
+        return
+      end
+      call fail_tok(bopen, '#TYPE_MISMATCH', 'cannot index-assign type ''' || _reg.qname(recv_t) || '''')
+      return
+    end
+
+    /* Case 3: Dotted property LHS `obj.prop = expr` or `this.prop = expr` or `Cls.prop = expr` */
+    if lhs_end >= s + 2 & _cur_fu.tkind(lhs_end) = 1 & _cur_fu.tkind(lhs_end - 1) = 13 then do
+      dot_tok = lhs_end - 1
+      mname = _cur_fu.traw(lhs_end)
+      rhs_r = eval_expr(eq_tok + 1, e, rhs_t)
+      if _error \== '' then return
+
+      owner_t = _cur_fu.resolve_type_tokens(_reg, s, dot_tok - 1, nt)
+      if owner_t > 0 & nt = dot_tok & find_local_var(_cur_fu.traw(s)) = 0 then do
+        fid = resolve_field_on_type(lhs_end, owner_t, mname, 1)
+        if _error \== '' then return
+        if _reg.field_is_const(fid) | _reg.field_kind(fid) <> 2 then do
+          call fail_tok(lhs_end, '#TYPE_MISMATCH', 'cannot assign to constant or non-static property ''' || mname || '''')
+          return
+        end
+        call emit_ensure_clinit(_reg.field_owner(fid))
+        cv = coerce_val(eq_tok, rhs_r, rhs_t, _reg.field_tid(fid), _cur_fu.opt_strictassign())
+        call emit_static_write(_reg.qname(_reg.field_owner(fid)) || '.' || lower(_reg.field_name(fid)), _reg.field_tid(fid), cv)
+        return
+      end
+
+      recv_r = eval_expr(s, dot_tok - 1, recv_t)
+      if _error \== '' then return
+      fid = resolve_field_on_type(lhs_end, recv_t, mname, 0)
+      if _error \== '' then return
+      if _reg.field_is_const(fid) then do
+        call fail_tok(lhs_end, '#TYPE_MISMATCH', 'cannot assign to constant property ''' || mname || '''')
+        return
+      end
+      cv = coerce_val(eq_tok, rhs_r, rhs_t, _reg.field_tid(fid), _cur_fu.opt_strictassign())
+      if _reg.field_kind(fid) = 2 then do
+        call emit_ensure_clinit(_reg.field_owner(fid))
+        call emit_static_write(_reg.qname(_reg.field_owner(fid)) || '.' || lower(_reg.field_name(fid)), _reg.field_tid(fid), cv)
+      end
+      else call emit_instance_field_write(recv_r, fid, cv)
+      return
+    end
+
+    call fail_tok(s, '#SYNTAX_ERROR', 'invalid assignment target')
+    return
+
+  emit_trace_assign: method = .void
+    arg tok = .int, vname = .string
+    lidx = .int; vr = .int; sr = .int; ignored = .int
+    lidx = find_local_var(vname)
+    if lidx = 0 then return
+    vr = emit_load(_loc_slot[lidx])
+    sr = coerce_val(tok, vr, _loc_tid[lidx], 12, 0)
+    ignored = emit_ext1('op', '.void', '.object', sr, new_site(53, line_of_tok(tok), 0, '>v> ' || vname))
+    return
+
+  /* =========================================================================
+   * Pratt Expression Parser & Typechecker
+   * ========================================================================= */
+  eval_expr_to_type: method = .int
+    arg s_tok = .int, e_tok = .int, dst_t = .int, strict_assign = .int
+    vr = .int; vt = .int
+    vr = eval_expr(s_tok, e_tok, vt)
+    if _error \== '' then return 0
+    return coerce_val(s_tok, vr, vt, dst_t, strict_assign)
+
+  eval_expr: method = .int
+    arg s_tok = .int, e_tok = .int, expose out_tid = .int
+    nt = .int; vr = .int
+    out_tid = 1
+    if s_tok > e_tok then do
+      call fail_tok(s_tok, '#SYNTAX_ERROR', 'empty expression')
+      return 0
+    end
+    vr = parse_pratt(s_tok, e_tok, 1, nt, out_tid)
+    if _error \== '' then return 0
+    if nt <= e_tok then do
+      call fail_tok(nt, '#SYNTAX_ERROR', 'unexpected trailing token ''' || _cur_fu.traw(nt) || ''' in expression')
+      return 0
+    end
+    return vr
+
+  parse_arg_list: method = .void
+    arg s_tok = .int, e_tok = .int, expose out_rs = .int[], expose out_ts = .int[]
+    cur = .int; item_end = .int; depth = .int; idx = .int; vr = .int; vt = .int
+    assembler setattrs out_rs, 0
+    assembler setattrs out_ts, 0
+    if s_tok > e_tok then return
+    cur = s_tok
+    idx = 0
+    do while cur <= e_tok
+      depth = 0
+      item_end = cur
+      do while item_end <= e_tok
+        if _cur_fu.tkind(item_end) = 6 | _cur_fu.tkind(item_end) = 8 then depth = depth + 1
+        else if _cur_fu.tkind(item_end) = 7 | _cur_fu.tkind(item_end) = 9 then depth = depth - 1
+        else if _cur_fu.tkind(item_end) = 11 & depth = 0 then leave
+        item_end = item_end + 1
+      end
+      item_end = item_end - 1
+      vr = eval_expr(cur, item_end, vt)
+      if _error \== '' then return
+      idx = idx + 1
+      out_rs[idx] = vr
+      out_ts[idx] = vt
+      cur = item_end + 2
+    end
+    return
+
+  can_start_implicit_concat: method = .int
+    arg tok = .int, e_tok = .int
+    k = .int; w = .string
+    if tok > e_tok then return 0
+    k = _cur_fu.tkind(tok)
+    if k = 2 | k = 3 | k = 6 then return 1
+    if k = 5 & _cur_fu.traw(tok) == '\' then return 1
+    if k = 1 then do
+      w = _cur_fu.tlow(tok)
+      if w == 'instanceof' then return 0
+      return 1
+    end
+    return 0
+
+  infix_prec: method = .int
+    arg tok = .int, e_tok = .int, expose op_str = .string, expose is_implicit = .int
+    k = .int; raw = .string
+    is_implicit = 0
+    op_str = ''
+    if tok > e_tok then return 0
+    k = _cur_fu.tkind(tok)
+    raw = _cur_fu.traw(tok)
+    if k = 1 & _cur_fu.tlow(tok) == 'instanceof' then do; op_str = 'instanceof'; return 40; end
+    if k = 10 then do; op_str = '='; return 40; end
+    if k = 5 then do
+      op_str = raw
+      if raw == '|' | raw == '&&' then return 10
+      if raw == '&' then return 20
+      if raw == '==' | raw == '\==' | raw == '\=' | raw == '<>' | raw == '><' | raw == '<' | raw == '>' | raw == '<=' | raw == '>=' | raw == '\<' | raw == '\>' | raw == '<<' | raw == '>>' | raw == '<<=' | raw == '>>=' then return 40
+      if raw == '||' then return 45
+      if raw == '>>>' then return 55
+      if raw == '+' | raw == '-' then return 60
+      if raw == '*' | raw == '/' | raw == '%' | raw == '//' then return 70
+      if raw == '**' then return 80
+      return 0
+    end
+    if can_start_implicit_concat(tok, e_tok) then do
+      is_implicit = 1
+      if _cur_fu.tabut(tok) then op_str = '||'
+      else op_str = ' '
+      return 45
+    end
+    return 0
+
+  parse_pratt: method = .int
+    arg s_tok = .int, e_tok = .int, min_prec = .int, expose next_tok = .int, expose out_tid = .int
+    lhs_r = .int; lhs_t = .int; cur = .int
+    prec = .int; op_str = .string; is_imp = .int; op_tok = .int
+    rhs_min = .int; rhs_r = .int; rhs_t = .int; nt = .int
+    cast_t = .int
+    rhs_b = .int; short_b = .int; join_b = .int; res_slot = .int
+
+    lhs_r = parse_unary(s_tok, e_tok, cur, lhs_t)
+    if _error \== '' then return 0
+
+    do while cur <= e_tok
+      prec = infix_prec(cur, e_tok, op_str, is_imp)
+      if prec < min_prec then leave
+
+      op_tok = cur
+      if \is_imp then cur = cur + 1
+
+      if op_str == 'instanceof' then do
+        cast_t = _cur_fu.resolve_type_tokens(_reg, cur, e_tok, nt)
+        if cast_t = 0 | \_reg.is_reference(cast_t) then do
+          call fail_tok(cur, '#UNRESOLVED_TYPE', 'expected reference type after instanceof')
+          return 0
+        end
+        if \_reg.is_reference(lhs_t) then do
+          call fail_tok(op_tok, '#TYPE_MISMATCH', 'instanceof left operand must be a reference')
+          return 0
+        end
+        lhs_r = emit_ext1('op', '.int', '.object', lhs_r, new_site(39, cast_t, 0, _reg.qname(cast_t)))
+        lhs_t = 3
+        cur = nt
+        iterate
+      end
+
+      /* Short-circuit boolean `&` and `|` when LHS is boolean (or nobinary Rexx condition? No, boolean tid=3!) */
+      if (op_str == '&' | op_str == '|') & lhs_t = 3 then do
+        rhs_b = new_block(); short_b = new_block(); join_b = new_block()
+        res_slot = new_slot('sc_' || op_tok, '.int')
+        call emit_store(res_slot, emit_const_int(0))
+        if op_str == '&' then call emit_branch(lhs_r, rhs_b, short_b)
+        else call emit_branch(lhs_r, short_b, rhs_b)
+
+        call place_block(short_b)
+        if op_str == '&' then call emit_store(res_slot, emit_const_int(0))
+        else call emit_store(res_slot, emit_const_int(1))
+        call emit_jump(join_b)
+
+        call place_block(rhs_b)
+        rhs_r = parse_pratt(cur, e_tok, prec + 1, nt, rhs_t)
+        if _error \== '' then return 0
+        rhs_r = coerce_val(op_tok, rhs_r, rhs_t, 3, _cur_fu.opt_strictassign())
+        if _error \== '' then return 0
+        call emit_store(res_slot, rhs_r)
+        call emit_jump(join_b)
+
+        call place_block(join_b)
+        lhs_r = emit_load(res_slot)
+        lhs_t = 3
+        cur = nt
+        iterate
+      end
+
+      rhs_min = prec + 1
+      if op_str == '**' then rhs_min = prec
+      rhs_r = parse_pratt(cur, e_tok, rhs_min, nt, rhs_t)
+      if _error \== '' then return 0
+      lhs_r = eval_binary_op_values(op_tok, op_str, lhs_r, lhs_t, rhs_r, rhs_t, lhs_t)
+      if _error \== '' then return 0
+      cur = nt
+    end
+
+    next_tok = cur
+    out_tid = lhs_t
+    return lhs_r
+
+  parse_unary: method = .int
+    arg s_tok = .int, e_tok = .int, expose next_tok = .int, expose out_tid = .int
+    k = .int; raw = .string; sub_r = .int; sub_t = .int; nt = .int
+    t_cand = .int; t_nt = .int; shadowed = .int
+
+    if s_tok > e_tok then do
+      call fail_tok(s_tok, '#SYNTAX_ERROR', 'expected expression')
+      return 0
+    end
+    k = _cur_fu.tkind(s_tok)
+    raw = _cur_fu.traw(s_tok)
+
+    /* Unary +, -, \ */
+    if k = 5 & (raw == '+' | raw == '-' | raw == '\') then do
+      sub_r = parse_unary(s_tok + 1, e_tok, next_tok, sub_t)
+      if _error \== '' then return 0
+      if raw == '\' then do
+        if sub_t = 3 then do
+          out_tid = 3
+          return emit_ext1('op', '.int', '.int', sub_r, new_site(34, 3, 3))
+        end
+        if _cur_bin & _reg.is_integral(sub_t) then do
+          if sub_t = 8 then out_tid = 8
+          else out_tid = 7
+          return emit_ext1('op', '.int', '.int', sub_r, new_site(34, 4, out_tid))
+        end
+        sub_r = coerce_val(s_tok, sub_r, sub_t, 13, 0)
+        out_tid = 3
+        return eval_rexx_unop(s_tok, 'OpNot', sub_r, 3)
+      end
+      if _cur_bin & _reg.is_numeric_prim(sub_t) then do
+        if _reg.is_float_type(sub_t) then do
+          out_tid = sub_t
+          if raw == '-' then return emit_ext1('op', '.float', '.float', sub_r, new_site(37, 2))
+          return sub_r
+        end
+        if sub_t = 8 then out_tid = 8
+        else out_tid = 7
+        if raw == '-' then return emit_ext1('op', '.int', '.int', sub_r, new_site(34, 2, out_tid))
+        return sub_r
+      end
+      sub_r = coerce_val(s_tok, sub_r, sub_t, 13, 0)
+      out_tid = 13
+      if raw == '-' then return eval_rexx_unop(s_tok, 'OpMinus', sub_r, 13)
+      return eval_rexx_unop(s_tok, 'OpPlus', sub_r, 13)
+    end
+
+    /* Check Prefix Cast `Type expr`!
+     * A resolved type T at s_tok..t_nt-1 is a prefix cast when:
+     * - s_tok is NOT shadowed by a local variable or property in scope (unless multi-token type like `String[]` or `java.util.Map`!)
+     * - t_nt <= e_tok, and token at t_nt is NOT `.`, NOT abutted `(`, NOT abutted `[`, and CAN start a unary operand!
+     */
+    if k = 1 then do
+      shadowed = (find_local_var(raw) > 0) | (resolve_unqualified_field(raw) > 0)
+      t_cand = _cur_fu.resolve_type_tokens(_reg, s_tok, e_tok, t_nt)
+      if t_cand > 0 & (\shadowed | t_nt > s_tok + 1) then do
+        if t_nt <= e_tok & _cur_fu.tkind(t_nt) <> 13 & \(_cur_fu.tkind(t_nt) = 6 & _cur_fu.tabut(t_nt)) & \(_cur_fu.tkind(t_nt) = 8 & _cur_fu.tabut(t_nt)) then do
+          if can_start_unary(t_nt, e_tok) then do
+            sub_r = parse_unary(t_nt, e_tok, next_tok, sub_t)
+            if _error \== '' then return 0
+            out_tid = t_cand
+            return explicit_cast_val(s_tok, sub_r, sub_t, t_cand)
+          end
+        end
+      end
+    end
+
+    return parse_postfix_only(s_tok, e_tok, next_tok, out_tid)
+
+  can_start_unary: method = .int
+    arg tok = .int, e_tok = .int
+    k = .int; raw = .string
+    if tok > e_tok then return 0
+    k = _cur_fu.tkind(tok)
+    raw = _cur_fu.traw(tok)
+    if k = 1 | k = 2 | k = 3 | k = 6 | k = 8 then return 1
+    if k = 5 & (raw == '+' | raw == '-' | raw == '\') then return 1
+    return 0
+
+  parse_postfix_only: method = .int
+    arg s_tok = .int, e_tok = .int, expose next_tok = .int, expose out_tid = .int
+    cur = .int; vr = .int; vt = .int; is_type_recv = .int; is_super_recv = .int
+    mname = .string; pclose = .int; bclose = .int
+    arg_rs = .int[]; arg_ts = .int[]; j = .int; kr = .int; kr2 = .int
+    elem_t = .int; fid = .int; nested_t = .int
+
+    vr = parse_primary(s_tok, e_tok, cur, vt, is_type_recv, is_super_recv)
+    if _error \== '' then return 0
+
+    do while cur <= e_tok
+      /* 1. Member access `.name` or `.method(...)` */
+      if _cur_fu.tkind(cur) = 13 then do
+        if cur + 1 > e_tok | _cur_fu.tkind(cur + 1) <> 1 then do
+          call fail_tok(cur, '#SYNTAX_ERROR', 'expected member identifier after ''.''')
+          return 0
+        end
+        mname = _cur_fu.traw(cur + 1)
+        /* Under non-strictcase, Byte/Short/Boolean/Long/Float/Double resolve to primitive tids 3..10;
+         * promote static member receiver (except .class) to the corresponding java.lang wrapper class! */
+        if is_type_recv & _reg.is_primitive(vt) & lower(mname) \== 'class' then do
+          elem_t = llntypes..prim_wrapper_of(_reg, vt)
+          if elem_t > 0 then vt = elem_t
+        end
+        if cur + 2 <= e_tok & _cur_fu.tkind(cur + 2) = 6 & _cur_fu.tabut(cur + 2) then do
+          pclose = _cur_fu.tpair(cur + 2)
+          call parse_arg_list(cur + 3, pclose - 1, arg_rs, arg_ts)
+          if _error \== '' then return 0
+          vr = resolve_and_emit_call(cur + 1, vt, mname, vr, is_type_recv, is_super_recv, arg_rs, arg_ts, vt)
+          if _error \== '' then return 0
+          is_type_recv = 0; is_super_recv = 0
+          cur = pclose + 1
+          iterate
+        end
+
+        /* `.length` on arrays! */
+        if \is_type_recv & _reg.array_rank(vt) > 0 & (mname == 'length' | (\_cur_fu.opt_strictcase() & lower(mname) == 'length')) then do
+          vr = emit_ext1('op', '.int', '.object', vr, new_site(20))
+          vt = 7
+          cur = cur + 2
+          iterate
+        end
+        /* `Type.class` */
+        if is_type_recv & lower(mname) == 'class' then do
+          elem_t = _reg.find_type('java.lang.Class')
+          vr = emit_class_literal(vt)
+          vt = elem_t
+          is_type_recv = 0
+          cur = cur + 2
+          iterate
+        end
+        /* Nested type `Type.Inner` */
+        if is_type_recv then do
+          nested_t = _reg.find_nested_type(vt, mname)
+          if nested_t > 0 then do
+            vt = nested_t
+            cur = cur + 2
+            iterate
+          end
+        end
+        /* NetRexx strictargs=off 0-arg method call without `()` if no field matches! */
+        fid = try_find_field(vt, mname, is_type_recv)
+        if fid > 0 then do
+          vr = emit_field_access(cur + 1, vt, vr, fid, is_type_recv, vt)
+          is_type_recv = 0; is_super_recv = 0
+          cur = cur + 2
+          iterate
+        end
+        if \_cur_fu.opt_strictargs() then do
+          assembler setattrs arg_rs, 0; assembler setattrs arg_ts, 0
+          vr = resolve_and_emit_call(cur + 1, vt, mname, vr, is_type_recv, is_super_recv, arg_rs, arg_ts, vt)
+          if _error \== '' then return 0
+          is_type_recv = 0; is_super_recv = 0
+          cur = cur + 2
+          iterate
+        end
+        call fail_tok(cur + 1, '#UNRESOLVED_METHOD', 'unknown property ''' || mname || ''' on ''' || _reg.qname(vt) || '''')
+        return 0
+      end
+
+      /* 2. Abutted array/stem indexing `expr[i]` or `expr[i, j]` */
+      if _cur_fu.tkind(cur) = 8 & _cur_fu.tabut(cur) & \is_type_recv then do
+        bclose = _cur_fu.tpair(cur)
+        call parse_arg_list(cur + 1, bclose - 1, arg_rs, arg_ts)
+        if _error \== '' then return 0
+        if vt = 13 then do
+          do j = 1 to arg_rs[0]
+            kr = coerce_val(cur, arg_rs[j], arg_ts[j], 13, 0)
+            vr = emit_ext2('op', '.object', '.object', vr, '.object', kr, new_site(43))
+          end
+          vt = 13
+          cur = bclose + 1
+          iterate
+        end
+        if _reg.array_rank(vt) = 1 & arg_rs[0] = 1 then do
+          elem_t = _reg.array_elem(vt)
+          kr = coerce_val(cur, arg_rs[1], arg_ts[1], 7, _cur_fu.opt_strictassign())
+          if _reg.wire_type(elem_t) == '.int' then vr = emit_ext2('op', '.int', '.object', vr, '.int', kr, new_site(21))
+          else if _reg.wire_type(elem_t) == '.float' then vr = emit_ext2('op', '.float', '.object', vr, '.int', kr, new_site(23))
+          else vr = emit_ext2('op', '.object', '.object', vr, '.int', kr, new_site(25))
+          vt = elem_t
+          cur = bclose + 1
+          iterate
+        end
+        if _reg.array_rank(vt) = 2 & arg_rs[0] = 2 then do
+          elem_t = _reg.array_elem(vt)
+          kr = coerce_val(cur, arg_rs[1], arg_ts[1], 7, _cur_fu.opt_strictassign())
+          kr2 = coerce_val(cur, arg_rs[2], arg_ts[2], 7, _cur_fu.opt_strictassign())
+          if _reg.wire_type(elem_t) == '.int' then vr = emit_ext3('op', '.int', '.object', vr, '.int', kr, '.int', kr2, new_site(27))
+          else if _reg.wire_type(elem_t) == '.float' then vr = emit_ext3('op', '.float', '.object', vr, '.int', kr, '.int', kr2, new_site(29))
+          else vr = emit_ext3('op', '.object', '.object', vr, '.int', kr, '.int', kr2, new_site(31))
+          vt = elem_t
+          cur = bclose + 1
+          iterate
+        end
+        if _reg.array_rank(vt) = 2 & arg_rs[0] = 1 & bclose + 1 <= e_tok & _cur_fu.tkind(bclose + 1) = 8 & _cur_fu.tabut(bclose + 1) then do
+          pclose = _cur_fu.tpair(bclose + 1)
+          kr = coerce_val(cur, arg_rs[1], arg_ts[1], 7, _cur_fu.opt_strictassign())
+          kr2 = eval_expr_to_type(bclose + 2, pclose - 1, 7, _cur_fu.opt_strictassign())
+          elem_t = _reg.array_elem(vt)
+          if _reg.wire_type(elem_t) == '.int' then vr = emit_ext3('op', '.int', '.object', vr, '.int', kr, '.int', kr2, new_site(27))
+          else if _reg.wire_type(elem_t) == '.float' then vr = emit_ext3('op', '.float', '.object', vr, '.int', kr, '.int', kr2, new_site(29))
+          else vr = emit_ext3('op', '.object', '.object', vr, '.int', kr, '.int', kr2, new_site(31))
+          vt = elem_t
+          cur = pclose + 1
+          iterate
+        end
+        call fail_tok(cur, '#TYPE_MISMATCH', 'invalid subscript on type ''' || _reg.qname(vt) || '''')
+        return 0
+      end
+
+      leave
+    end
+
+    if is_type_recv then do
+      call fail_tok(s_tok, '#SYNTAX_ERROR', 'unexpected bare type name ''' || _reg.qname(vt) || ''' as value')
+      return 0
+    end
+    next_tok = cur
+    out_tid = vt
+    return vr
+
+  emit_class_literal: method = .int
+    arg target_t = .int
+    call emit_ensure_clinit(target_t)
+    return emit_ext0('op', '.object', new_site(61, target_t, 0, _reg.qname(target_t)))
+
+  parse_primary: method = .int
+    arg s_tok = .int, e_tok = .int, expose next_tok = .int, expose out_tid = .int, expose is_type_recv = .int, expose is_super_recv = .int
+    k = .int; raw = .string; w = .string; pclose = .int; bclose = .int
+    lit = .string; lidx = .int; fid = .int
+    t_cand = .int; t_nt = .int; shadowed = .int
+    arg_rs = .int[]; arg_ts = .int[]; b2close = .int; d1 = .int; d2 = .int
+    arr_t = .int; elem_t = .int; arr_r = .int; j = .int; cv = .int
+    cands = .int[]; m = .int; win_m = .int; aw = .string[]; av = .int[]; ignored = .int
+
+    is_type_recv = 0
+    is_super_recv = 0
+    k = _cur_fu.tkind(s_tok)
+    raw = _cur_fu.traw(s_tok)
+    w = _cur_fu.tlow(s_tok)
+
+    /* Parenthesized expression `(expr)` */
+    if k = 6 then do
+      pclose = _cur_fu.tpair(s_tok)
+      next_tok = pclose + 1
+      return eval_expr(s_tok + 1, pclose - 1, out_tid)
+    end
+
+    /* Array literal `[e1, e2, ...]` */
+    if k = 8 then do
+      bclose = _cur_fu.tpair(s_tok)
+      call parse_arg_list(s_tok + 1, bclose - 1, arg_rs, arg_ts)
+      if _error \== '' then return 0
+      if arg_rs[0] = 0 then elem_t = 11
+      else do
+        elem_t = arg_ts[1]
+        if elem_t = 2 then elem_t = 11
+      end
+      arr_t = _reg.array_type_of(elem_t, 1)
+      arr_r = emit_ext1('op', '.object', '.int', emit_const_int(arg_rs[0]), new_site(18, _reg.array_elem_kind(arr_t), 0, _reg.qname(elem_t)))
+      do j = 1 to arg_rs[0]
+        cv = coerce_val(s_tok, arg_rs[j], arg_ts[j], elem_t, _cur_fu.opt_strictassign())
+        if _reg.wire_type(elem_t) == '.int' then ignored = emit_ext3('op', '.void', '.object', arr_r, '.int', emit_const_int(j - 1), '.int', cv, new_site(22))
+        else if _reg.wire_type(elem_t) == '.float' then ignored = emit_ext3('op', '.void', '.object', arr_r, '.int', emit_const_int(j - 1), '.float', cv, new_site(24))
+        else ignored = emit_ext3('op', '.void', '.object', arr_r, '.int', emit_const_int(j - 1), '.object', cv, new_site(26))
+      end
+      next_tok = bclose + 1
+      out_tid = arr_t
+      return arr_r
+    end
+
+    /* String literal */
+    if k = 3 then do
+      lit = decode_string_token(s_tok)
+      if _error \== '' then return 0
+      next_tok = s_tok + 1
+      if _cur_bin then do
+        out_tid = 12
+        return emit_ext0('op', '.object', new_site(2, 0, 0, lit))
+      end
+      out_tid = 13
+      return emit_ext0('op', '.object', new_site(3, 0, 0, lit))
+    end
+
+    /* Numeric literal */
+    if k = 2 then do
+      next_tok = s_tok + 1
+      return eval_number_token(s_tok, out_tid)
+    end
+
+    /* Identifier: null, true/false? (note: NetRexx uses 1/0, not reserved true/false, unless variable), this, super, ask, local, Type(...), Type[dim], Type.member, method(...), field */
+    if k = 1 then do
+      if w == 'null' then do
+        next_tok = s_tok + 1
+        out_tid = 2
+        return emit_const_null()
+      end
+      if w == 'this' then do
+        if _cur_self_slot = 0 then do
+          call fail_tok(s_tok, '#TYPE_MISMATCH', 'cannot reference ''this'' in static context')
+          return 0
+        end
+        next_tok = s_tok + 1
+        out_tid = _cur_cls
+        return emit_load(_cur_self_slot)
+      end
+      if w == 'super' then do
+        if _cur_self_slot = 0 then do
+          call fail_tok(s_tok, '#TYPE_MISMATCH', 'cannot reference ''super'' in static context')
+          return 0
+        end
+        next_tok = s_tok + 1
+        out_tid = _reg.super_tid(_cur_cls)
+        if out_tid = 0 then out_tid = 11
+        is_super_recv = 1
+        return emit_load(_cur_self_slot)
+      end
+      if w == 'ask' & find_local_var(raw) = 0 & resolve_unqualified_field(raw) = 0 & \(s_tok + 1 <= e_tok & _cur_fu.tkind(s_tok + 1) = 6 & _cur_fu.tabut(s_tok + 1)) then do
+        next_tok = s_tok + 1
+        out_tid = 13
+        return emit_call_op('xcall', '.object', aw, av, new_site(57, 0, 2, 'netrexx_lang..RexxIO__Ask__V'), 0)
+      end
+
+      /* Check local variable BEFORE type if single identifier (except when followed by `[dim]`? No, local `arr[i]` is array indexing!) */
+      lidx = find_local_var(raw)
+      if lidx > 0 & \(s_tok + 1 <= e_tok & _cur_fu.tkind(s_tok + 1) = 6 & _cur_fu.tabut(s_tok + 1)) then do
+        next_tok = s_tok + 1
+        out_tid = _loc_tid[lidx]
+        return emit_load(_loc_slot[lidx])
+      end
+
+      /* Check Type forms: `Type[dim]`, `Type(args...)`, `Type.staticMember` */
+      shadowed = (lidx > 0) | (resolve_unqualified_field(raw) > 0)
+      t_cand = _cur_fu.resolve_type_tokens(_reg, s_tok, e_tok, t_nt)
+      if t_cand > 0 & (\shadowed | t_nt > s_tok + 1 | (t_nt <= e_tok & _cur_fu.tkind(t_nt) = 6 & _cur_fu.tabut(t_nt))) then do
+        /* 1. Array allocation `Type[dim1]` / `Type[dim1, dim2]` / `Type[dim1][dim2]` */
+        if t_nt <= e_tok & _cur_fu.tkind(t_nt) = 8 & _reg.array_rank(t_cand) = 0 then do
+          bclose = _cur_fu.tpair(t_nt)
+          call parse_arg_list(t_nt + 1, bclose - 1, arg_rs, arg_ts)
+          if _error \== '' then return 0
+          if arg_rs[0] = 2 then do
+            d1 = coerce_val(t_nt, arg_rs[1], arg_ts[1], 7, _cur_fu.opt_strictassign())
+            d2 = coerce_val(t_nt, arg_rs[2], arg_ts[2], 7, _cur_fu.opt_strictassign())
+            out_tid = _reg.array_type_of(t_cand, 2)
+            next_tok = bclose + 1
+            return emit_ext2('op', '.object', '.int', d1, '.int', d2, new_site(19, _reg.array_elem_kind(out_tid), 0, _reg.qname(t_cand)))
+          end
+          if arg_rs[0] = 1 & bclose + 1 <= e_tok & _cur_fu.tkind(bclose + 1) = 8 & _cur_fu.tabut(bclose + 1) then do
+            b2close = _cur_fu.tpair(bclose + 1)
+            if b2close > bclose + 2 then do
+              d1 = coerce_val(t_nt, arg_rs[1], arg_ts[1], 7, _cur_fu.opt_strictassign())
+              d2 = eval_expr_to_type(bclose + 2, b2close - 1, 7, _cur_fu.opt_strictassign())
+              out_tid = _reg.array_type_of(t_cand, 2)
+              next_tok = b2close + 1
+              return emit_ext2('op', '.object', '.int', d1, '.int', d2, new_site(19, _reg.array_elem_kind(out_tid), 0, _reg.qname(t_cand)))
+            end
+          end
+          if arg_rs[0] = 1 then do
+            d1 = coerce_val(t_nt, arg_rs[1], arg_ts[1], 7, _cur_fu.opt_strictassign())
+            out_tid = _reg.array_type_of(t_cand, 1)
+            next_tok = bclose + 1
+            return emit_ext1('op', '.object', '.int', d1, new_site(18, _reg.array_elem_kind(out_tid), 0, _reg.qname(t_cand)))
+          end
+        end
+
+        /* 2. Constructor call OR parenthesized cast `Type(args...)` */
+        if t_nt <= e_tok & _cur_fu.tkind(t_nt) = 6 & _cur_fu.tabut(t_nt) & \(t_nt = s_tok + 1 & t_cand <> _cur_cls & has_unqualified_method_named(raw)) then do
+          pclose = _cur_fu.tpair(t_nt)
+          call parse_arg_list(t_nt + 1, pclose - 1, arg_rs, arg_ts)
+          if _error \== '' then return 0
+          next_tok = pclose + 1
+          out_tid = t_cand
+          if _reg.is_primitive(t_cand) | _reg.is_interface(t_cand) | _reg.array_rank(t_cand) > 0 then do
+            if arg_rs[0] <> 1 then do
+              call fail_tok(s_tok, '#SYNTAX_ERROR', 'cast to ''' || _reg.qname(t_cand) || ''' requires 1 operand')
+              return 0
+            end
+            return explicit_cast_val(s_tok, arg_rs[1], arg_ts[1], t_cand)
+          end
+          if _reg.is_abstract(t_cand) then do
+            if arg_rs[0] = 1 & llntypes..can_cast(_reg, arg_ts[1], t_cand, d1) then return explicit_cast_val(s_tok, arg_rs[1], arg_ts[1], t_cand)
+            call fail_tok(s_tok, '#TYPE_MISMATCH', 'cannot instantiate abstract class ''' || _reg.qname(t_cand) || '''')
+            return 0
+          end
+          m = _reg.ctor_head(t_cand)
+          do while m > 0
+            cands[cands[0] + 1] = m
+            m = _reg.method_next(m)
+          end
+          win_m = llntypes..resolve_overload(_reg, cands, arg_ts, _cur_fu.opt_strictassign(), _cur_fu.opt_strictcase(), _reg.sname(t_cand), 1)
+          if win_m = -1 then do
+            call fail_tok(s_tok, '#AMBIGUOUS_OVERLOAD', 'ambiguous constructor call ''' || _reg.qname(t_cand) || '''')
+            return 0
+          end
+          if win_m = 0 then do
+            if arg_rs[0] = 1 & llntypes..can_cast(_reg, arg_ts[1], t_cand, d1) then return explicit_cast_val(s_tok, arg_rs[1], arg_ts[1], t_cand)
+            call fail_tok(s_tok, '#UNRESOLVED_METHOD', 'no matching constructor for ''' || _reg.qname(t_cand) || '''')
+            return 0
+          end
+          return emit_ctor_new_dispatch(s_tok, t_cand, win_m, arg_rs, arg_ts)
+        end
+
+        /* 3. Static receiver `Type.member` */
+        if t_nt <= e_tok & _cur_fu.tkind(t_nt) = 13 then do
+          next_tok = t_nt
+          out_tid = t_cand
+          is_type_recv = 1
+          return 0
+        end
+      end
+
+      /* Unqualified method call `foo(args...)` */
+      if s_tok + 1 <= e_tok & _cur_fu.tkind(s_tok + 1) = 6 & _cur_fu.tabut(s_tok + 1) then do
+        pclose = _cur_fu.tpair(s_tok + 1)
+        call parse_arg_list(s_tok + 2, pclose - 1, arg_rs, arg_ts)
+        if _error \== '' then return 0
+        next_tok = pclose + 1
+        return resolve_unqualified_call(s_tok, raw, arg_rs, arg_ts, out_tid)
+      end
+
+      /* Unqualified property or 0-arg method (when nostrictargs) */
+      fid = resolve_unqualified_field(raw)
+      if fid > 0 then do
+        next_tok = s_tok + 1
+        return emit_field_access(s_tok, _reg.field_owner(fid), 0, fid, (_reg.field_kind(fid) <> 1), out_tid)
+      end
+      if \_cur_fu.opt_strictargs() & has_unqualified_zero_arg_method(raw) then do
+        assembler setattrs arg_rs, 0; assembler setattrs arg_ts, 0
+        next_tok = s_tok + 1
+        return resolve_unqualified_call(s_tok, raw, arg_rs, arg_ts, out_tid)
+      end
+
+      call fail_tok(s_tok, '#UNRESOLVED_METHOD', 'unknown variable, property, or type ''' || raw || '''')
+      return 0
+    end
+
+    call fail_tok(s_tok, '#SYNTAX_ERROR', 'unexpected token ''' || raw || ''' in expression')
+    return 0
+
+  /* =========================================================================
+   * Field & Method Resolution + Dispatch Emission
+   * ========================================================================= */
+  try_find_field: method = .int
+    arg owner_t = .int, fname = .string, static_only = .int
+    cur = .int; f = .int; node = .int; if_f = .int
+    cur = owner_t
+    do while cur > 0
+      f = _reg.field_head(cur, fname)
+      do while f > 0
+        if \_cur_fu.opt_strictcase() | _reg.field_name(f) == fname then do
+          if \static_only | _reg.field_kind(f) <> 1 then return f
+        end
+        f = _reg.field_next(f)
+      end
+      node = _reg.iface_head(cur)
+      do while node > 0
+        if_f = try_find_field(_reg.list_val(node), fname, 1)
+        if if_f > 0 then return if_f
+        node = _reg.list_next(node)
+      end
+      cur = _reg.super_tid(cur)
+    end
+    return 0
+
+  resolve_field_on_type: method = .int
+    arg tok = .int, owner_t = .int, fname = .string, static_only = .int
+    f = .int
+    f = try_find_field(owner_t, fname, static_only)
+    if f = 0 then do
+      call fail_tok(tok, '#UNRESOLVED_METHOD', 'cannot resolve property ''' || fname || ''' on ''' || _reg.qname(owner_t) || '''')
+      return 0
+    end
+    if _reg.field_vis(f) = 3 & _reg.field_owner(f) <> _cur_cls then do
+      call fail_tok(tok, '#UNRESOLVED_METHOD', 'property ''' || fname || ''' is private to ''' || _reg.qname(_reg.field_owner(f)) || '''')
+      return 0
+    end
+    return f
+
+  resolve_unqualified_field: method = .int
+    arg fname = .string
+    f = .int; node = .int; ut = .int
+    f = try_find_field(_cur_cls, fname, (_cur_self_slot = 0))
+    if f > 0 then do
+      if _reg.field_vis(f) <> 3 | _reg.field_owner(f) = _cur_cls then return f
+    end
+    node = _reg.uses_head(_cur_cls)
+    do while node > 0
+      ut = _reg.list_val(node)
+      f = try_find_field(ut, fname, 1)
+      if f > 0 & _reg.field_vis(f) = 1 then return f
+      node = _reg.list_next(node)
+    end
+    return 0
+
+  emit_field_access: method = .int
+    arg tok = .int, recv_t = .int, recv_r = .int, fid = .int, is_type_recv = .int, expose out_tid = .int
+    fk = .int; ft = .int; owner_t = .int; aw = .string[]; av = .int[]; rr = .int
+    if _reg.field_vis(fid) = 3 & _reg.field_owner(fid) <> _cur_cls then do
+      call fail_tok(tok, '#UNRESOLVED_METHOD', 'property ''' || _reg.field_name(fid) || ''' is private')
+      return 0
+    end
+    fk = _reg.field_kind(fid)
+    ft = _reg.field_tid(fid)
+    owner_t = _reg.field_owner(fid)
+    out_tid = ft
+    if fk = 4 then return emit_const_int(_reg.field_cint(fid))
+    if fk = 5 then return emit_const_flt(_reg.field_cflt(fid))
+    if fk = 6 then return emit_ext0('op', '.object', new_site(2, 0, 0, _reg.field_cstr(fid)))
+    if fk = 3 then return emit_call_op('xcall', _reg.wire_type(ft), aw, av, new_site(57, 0, 2, _reg.field_proc(fid)), 0)
+    if fk = 2 then do
+      call emit_ensure_clinit(owner_t)
+      return emit_static_read(_reg.qname(owner_t) || '.' || lower(_reg.field_name(fid)), ft)
+    end
+    rr = recv_r
+    if rr = 0 then do
+      if _cur_self_slot = 0 then do
+        call fail_tok(tok, '#TYPE_MISMATCH', 'cannot read instance property ''' || _reg.field_name(fid) || ''' in static context')
+        return 0
+      end
+      rr = emit_load(_cur_self_slot)
+    end
+    return emit_instance_field_read(rr, fid)
+
+  collect_methods_on_type: method = .void
+    arg start_t = .int, mname = .string, static_only = .int, expose cands = .int[]
+    cur = .int; m = .int; node = .int
+    cur = start_t
+    do while cur > 0
+      m = _reg.method_head(cur, mname)
+      do while m > 0
+        if (\static_only | _reg.method_kind(m) = 2) & (_reg.method_vis(m) <> 3 | _reg.method_owner(m) = _cur_cls) then do
+          cands[cands[0] + 1] = m
+        end
+        m = _reg.method_next(m)
+      end
+      node = _reg.iface_head(cur)
+      do while node > 0
+        call collect_methods_on_iface(_reg.list_val(node), mname, static_only, cands)
+        node = _reg.list_next(node)
+      end
+      cur = _reg.super_tid(cur)
+    end
+    return
+
+  collect_methods_on_iface: method = .void
+    arg iface_t = .int, mname = .string, static_only = .int, expose cands = .int[]
+    m = .int; node = .int
+    m = _reg.method_head(iface_t, mname)
+    do while m > 0
+      if \static_only | _reg.method_kind(m) = 2 then cands[cands[0] + 1] = m
+      m = _reg.method_next(m)
+    end
+    node = _reg.iface_head(iface_t)
+    do while node > 0
+      call collect_methods_on_iface(_reg.list_val(node), mname, static_only, cands)
+      node = _reg.list_next(node)
+    end
+    return
+
+  has_unqualified_method_named: method = .int
+    arg mname = .string
+    cands = .int[]; node = .int
+    call collect_methods_on_type(_cur_cls, mname, (_cur_self_slot = 0), cands)
+    if cands[0] > 0 then return 1
+    node = _reg.uses_head(_cur_cls)
+    do while node > 0
+      call collect_methods_on_type(_reg.list_val(node), mname, 1, cands)
+      if cands[0] > 0 then return 1
+      node = _reg.list_next(node)
+    end
+    return 0
+
+  has_unqualified_zero_arg_method: method = .int
+    arg mname = .string
+    cands = .int[]; i = .int; node = .int
+    call collect_methods_on_type(_cur_cls, mname, (_cur_self_slot = 0), cands)
+    node = _reg.uses_head(_cur_cls)
+    do while node > 0
+      call collect_methods_on_type(_reg.list_val(node), mname, 1, cands)
+      node = _reg.list_next(node)
+    end
+    do i = 1 to cands[0]
+      if _reg.method_reqc(cands[i]) = 0 then return 1
+    end
+    return 0
+
+  resolve_unqualified_call: method = .int
+    arg tok = .int, mname = .string, arg_rs = .int[], arg_ts = .int[], expose out_tid = .int
+    cands = .int[]; node = .int; win_m = .int; coerced = .int[]; j = .int; pt = .int; recv_r = .int
+    call collect_methods_on_type(_cur_cls, mname, (_cur_self_slot = 0), cands)
+    node = _reg.uses_head(_cur_cls)
+    do while node > 0
+      call collect_methods_on_type(_reg.list_val(node), mname, 1, cands)
+      node = _reg.list_next(node)
+    end
+    win_m = llntypes..resolve_overload(_reg, cands, arg_ts, _cur_fu.opt_strictassign(), _cur_fu.opt_strictcase(), mname, 0)
+    if win_m = -1 then do
+      call fail_tok(tok, '#AMBIGUOUS_OVERLOAD', 'ambiguous call to method ''' || mname || '''')
+      return 0
+    end
+    if win_m = 0 then do
+      call fail_tok(tok, '#UNRESOLVED_METHOD', 'cannot resolve method ''' || mname || '''')
+      return 0
+    end
+    call check_method_signals(tok, win_m)
+    if _error \== '' then return 0
+    do j = 1 to arg_rs[0]
+      pt = _reg.method_param_tid(win_m, j)
+      coerced[j] = coerce_val(tok, arg_rs[j], arg_ts[j], pt, _cur_fu.opt_strictassign())
+    end
+    out_tid = _reg.method_ret(win_m)
+    recv_r = 0
+    if _reg.method_kind(win_m) <> 2 then recv_r = emit_load(_cur_self_slot)
+    return emit_method_dispatch(tok, _cur_cls, win_m, recv_r, coerced, 0)
+
+  resolve_and_emit_call: method = .int
+    arg tok = .int, recv_t = .int, mname = .string, recv_r = .int, is_type_recv = .int, is_super_recv = .int, arg_rs = .int[], arg_ts = .int[], expose out_tid = .int
+    cands = .int[]; win_m = .int; coerced = .int[]; j = .int; pt = .int; actual_recv_t = .int
+    actual_recv_t = recv_t
+    if _reg.array_rank(recv_t) > 0 then actual_recv_t = 11
+    call collect_methods_on_type(actual_recv_t, mname, is_type_recv, cands)
+    if _reg.is_interface(actual_recv_t) & \is_type_recv then call collect_methods_on_type(11, mname, 0, cands)
+    win_m = llntypes..resolve_overload(_reg, cands, arg_ts, _cur_fu.opt_strictassign(), _cur_fu.opt_strictcase(), mname, 0)
+    if win_m = -1 then do
+      call fail_tok(tok, '#AMBIGUOUS_OVERLOAD', 'ambiguous method overload ''' || mname || ''' on ''' || _reg.qname(actual_recv_t) || '''')
+      return 0
+    end
+    if win_m = 0 then do
+      /* Rexx fallback conversion: in NetRexx, if receiver converts to Rexx (e.g. String/int.words()? No, only in nobinary; in binary strict methods apply) */
+      call fail_tok(tok, '#UNRESOLVED_METHOD', 'cannot resolve method ''' || mname || ''' on ''' || _reg.qname(actual_recv_t) || '''')
+      return 0
+    end
+    call check_method_signals(tok, win_m)
+    if _error \== '' then return 0
+    do j = 1 to arg_rs[0]
+      pt = _reg.method_param_tid(win_m, j)
+      coerced[j] = coerce_val(tok, arg_rs[j], arg_ts[j], pt, _cur_fu.opt_strictassign())
+    end
+    out_tid = _reg.method_ret(win_m)
+    return emit_method_dispatch(tok, actual_recv_t, win_m, recv_r, coerced, is_super_recv)
+
+  emit_ctor_new_dispatch: method = .int
+    arg tok = .int, cls_t = .int, mid = .int, arg_rs = .int[], arg_ts = .int[]
+    aw = .string[]; av = .int[]; j = .int; pt = .int; new_fn = .int
+    call check_method_signals(tok, mid)
+    if _error \== '' then return 0
+    do j = 1 to arg_rs[0]
+      pt = _reg.method_param_tid(mid, j)
+      aw[j] = _reg.wire_type(pt)
+      av[j] = coerce_val(tok, arg_rs[j], arg_ts[j], pt, _cur_fu.opt_strictassign())
+    end
+    new_fn = _mid_new_fn.get(mid as .string)
+    if new_fn > 0 then do
+      return emit_call_op('icall', '.object', aw, av, new_site(56, new_fn, mid, _reg.ns(cls_t) || '..' || _fn_export[new_fn]), new_fn)
+    end
+    return emit_call_op('xcall', '.object', aw, av, new_site(57, mid, 3, _reg.method_callable(mid)), 0)
+
+  emit_method_dispatch: method = .int
+    arg tok = .int, recv_t = .int, mid = .int, recv_r = .int, coerced_args = .int[], is_super_recv = .int
+    owner_t = .int; mk = .int; ret_w = .string
+    aw = .string[]; av = .int[]; j = .int; pt = .int
+    fn_id = .int; is_devirt = .int; cmid = .int
+    rxsig = .string; arg_desc = .string
+
+    owner_t = _reg.method_owner(mid)
+    mk = _reg.method_kind(mid)
+    ret_w = _reg.wire_type(_reg.method_ret(mid))
+
+    if mk = 2 then do
+      call emit_ensure_clinit(owner_t)
+      do j = 1 to coerced_args[0]
+        pt = _reg.method_param_tid(mid, j)
+        aw[j] = _reg.wire_type(pt)
+        av[j] = coerced_args[j]
+      end
+      fn_id = _mid_fn.get(mid as .string)
+      if fn_id > 0 then return emit_call_op('icall', ret_w, aw, av, new_site(56, fn_id, mid, _reg.method_callable(mid)), fn_id)
+      return emit_call_op('xcall', ret_w, aw, av, new_site(57, mid, 2, _reg.method_callable(mid)), 0)
+    end
+
+    /* Instance or interface method: receiver is argument 1! */
+    aw[1] = '.object'
+    av[1] = recv_r
+    do j = 1 to coerced_args[0]
+      pt = _reg.method_param_tid(mid, j)
+      aw[j + 1] = _reg.wire_type(pt)
+      av[j + 1] = coerced_args[j]
+    end
+
+    if \is_super_recv & owner_t \= recv_t & \_reg.is_stdlib(recv_t) & \_reg.is_interface(recv_t) & \_reg.is_abstract(recv_t) then do
+      cmid = find_concrete_impl_mid(recv_t, _reg.method_mangled(mid))
+      if cmid > 0 then do
+        mid = cmid
+        owner_t = _reg.method_owner(mid)
+        mk = _reg.method_kind(mid)
+      end
+    end
+
+    is_devirt = is_super_recv | (((_reg.method_vis(mid) = 3) | _reg.method_is_final(mid) | _reg.is_final_type(recv_t) | _reg.is_final_type(owner_t)) & \(_reg.is_stdlib(owner_t) & _reg.is_abstract(owner_t)) & (owner_t = recv_t | \_reg.is_stdlib(recv_t)))
+    if is_devirt & mk <> 4 then do
+      fn_id = _mid_fn.get(mid as .string)
+      if fn_id > 0 then return emit_call_op('icall', ret_w, aw, av, new_site(56, fn_id, mid, '§' || _reg.method_callable(mid)), fn_id)
+      return emit_call_op('xcall', ret_w, aw, av, new_site(57, mid, 1, '§' || _reg.method_callable(mid)), 0)
+    end
+
+    /* Polymorphic virtual/interface call!
+     * In --run (for_dynamic = 1), emit exact RTTI dispatch across any in-group concrete implementations
+     * so native llirexecute IR frames handle recursion & unwinding! */
+    if _for_dynamic then return emit_dynamic_virtual_dispatch(recv_t, mid, ret_w, aw, av)
+
+    arg_desc = ''
+    do j = 1 to coerced_args[0]
+      if j > 1 then arg_desc = arg_desc || ','
+      arg_desc = arg_desc || 'p' || j || '=' || _reg.wire_type(_reg.method_param_tid(mid, j))
+    end
+    rxsig = 'rxsig1|' || _reg.method_mangled(mid) || '|' || ret_w || '|' || arg_desc
+    return emit_call_op('vcall', ret_w, aw, av, new_site(58, mid, owner_t, _reg.rxtype(owner_t), rxsig), 0)
+
+  find_concrete_impl_mid: method = .int
+    arg cls_t = .int, target_mangled = .string
+    cur = .int; m = .int
+    cur = cls_t
+    do while cur > 0
+      do m = 1 to _reg.method_count()
+        if _reg.method_owner(m) = cur & _reg.method_kind(m) = 1 & _reg.method_mangled(m) == target_mangled then return m
+      end
+      cur = _reg.super_tid(cur)
+    end
+    return 0
+
+  emit_dynamic_virtual_dispatch: method = .int
+    arg recv_t = .int, mid = .int, ret_w = .string, aw = .string[], av = .int[]
+    target_mangled = .string; owner_t = .int
+    impl_tids = .int[]; impl_fns = .int[]; impl_mids = .int[]
+    t = .int; cmid = .int; fn_id = .int
+    res_slot = .int; join_b = .int; i = .int; hit_b = .int; miss_b = .int; eq_r = .int; cr = .int
+    arg_desc = .string; rxsig = .string; j = .int
+
+    owner_t = _reg.method_owner(mid)
+    target_mangled = _reg.method_mangled(mid)
+    do t = 18 to _reg.type_count()
+      if _reg.is_stdlib(t) | _reg.is_interface(t) | _reg.is_abstract(t) | _reg.array_rank(t) > 0 then iterate
+      if \llntypes..is_subtype(_reg, t, owner_t) then iterate
+      cmid = find_concrete_impl_mid(t, target_mangled)
+      if cmid > 0 then do
+        fn_id = _mid_fn.get(cmid as .string)
+        if fn_id > 0 then do
+          i = impl_tids[0] + 1
+          impl_tids[i] = t
+          impl_fns[i] = fn_id
+          impl_mids[i] = cmid
+        end
+      end
+    end
+
+    arg_desc = ''
+    do j = 2 to aw[0]
+      if j > 2 then arg_desc = arg_desc || ','
+      arg_desc = arg_desc || 'p' || (j - 1) || '=' || aw[j]
+    end
+    rxsig = 'rxsig1|' || target_mangled || '|' || ret_w || '|' || arg_desc
+
+    if impl_tids[0] = 0 then do
+      return emit_call_op('vcall', ret_w, aw, av, new_site(58, mid, owner_t, _reg.rxtype(owner_t), rxsig), 0)
+    end
+
+    res_slot = 0
+    if ret_w \== '.void' then do
+      res_slot = new_slot('$vdisp_res_' || (_scount + 1), ret_w)
+      call emit_store(res_slot, emit_default_val(ret_w))
+    end
+    join_b = new_block()
+    do i = 1 to impl_tids[0]
+      hit_b = new_block()
+      miss_b = new_block()
+      eq_r = emit_ext1('op', '.int', '.object', av[1], new_site(55, impl_tids[i], 0, _reg.qname(impl_tids[i])))
+      call emit_branch(eq_r, hit_b, miss_b)
+      call place_block(hit_b)
+      cr = emit_call_op('icall', ret_w, aw, av, new_site(56, impl_fns[i], impl_mids[i], '§' || _reg.method_callable(impl_mids[i])), impl_fns[i])
+      if res_slot > 0 then call emit_store(res_slot, cr)
+      call emit_jump(join_b)
+      call place_block(miss_b)
+    end
+    cr = emit_call_op('vcall', ret_w, aw, av, new_site(58, mid, owner_t, _reg.rxtype(owner_t), rxsig), 0)
+    if res_slot > 0 then call emit_store(res_slot, cr)
+    call emit_jump(join_b)
+
+    call place_block(join_b)
+    if res_slot > 0 then return emit_load(res_slot)
+    return 0
+
+  /* =========================================================================
+   * Binary & Rexx Operator Lowering + Literal Decoders
+   * ========================================================================= */
+  eval_rexx_unop: method = .int
+    arg tok = .int, mname = .string, rx_r = .int, ret_t = .int
+    aw = .string[]; av = .int[]; cal = .string
+    aw[1] = '.object'; aw[2] = '.object'
+    av[1] = rx_r; av[2] = emit_const_null()
+    cal = '§netrexx_lang.c_rexx.' || lower(mname) || '__lnetrexx_lang__rexxset__'
+    return emit_call_op('xcall', _reg.wire_type(ret_t), aw, av, new_site(57, 0, 1, cal), 0)
+
+  eval_rexx_binop: method = .int
+    arg tok = .int, mname = .string, lr = .int, rr = .int, ret_t = .int
+    aw = .string[]; av = .int[]; cal = .string
+    aw[1] = '.object'; aw[2] = '.object'; aw[3] = '.object'
+    av[1] = lr; av[2] = emit_const_null(); av[3] = rr
+    cal = '§netrexx_lang.c_rexx.' || lower(mname) || '__lnetrexx_lang__rexxset__r'
+    return emit_call_op('xcall', _reg.wire_type(ret_t), aw, av, new_site(57, 0, 1, cal), 0)
+
+  eval_rexx_cmp: method = .int
+    arg tok = .int, mname = .string, lr = .int, rr = .int
+    return eval_rexx_binop(tok, mname, lr, rr, 3)
+
+  eval_binary_op_values: method = .int
+    arg tok = .int, op = .string, lr = .int, lt = .int, rr = .int, rt = .int, expose out_tid = .int
+    pt = .int; oc = .int; rx_m = .string
+
+    /* 0. Unsigned logical right shift (`>>>`): binary integral operands only (JLS 15.19) */
+    if op == '>>>' then do
+      if \_reg.is_integral(lt) | \_reg.is_integral(rt) then do
+        call fail_tok(tok, '#TYPE_MISMATCH', 'operator ''>>>'' requires binary integral operands (byte, short, char, int, or long)')
+        return 0
+      end
+      if lt = 8 then pt = 8
+      else pt = 7
+      lr = coerce_val(tok, lr, lt, pt, 0)
+      rr = coerce_val(tok, rr, rt, 8, 0)
+      out_tid = pt
+      return emit_ext2('op', '.int', '.int', lr, '.int', rr, new_site(33, 19, pt))
+    end
+
+    /* 1. Concatenation (`||` or `' '`) */
+    if op == '||' | op == ' ' then do
+      if \_cur_bin | (lt = 13 & rt = 13) then do
+        lr = coerce_val(tok, lr, lt, 13, 0)
+        rr = coerce_val(tok, rr, rt, 13, 0)
+        out_tid = 13
+        if op == ' ' then return eval_rexx_binop(tok, 'OpCcblank', lr, rr, 13)
+        return eval_rexx_binop(tok, 'OpCc', lr, rr, 13)
+      end
+      lr = coerce_val(tok, lr, lt, 12, 0)
+      rr = coerce_val(tok, rr, rt, 12, 0)
+      out_tid = 12
+      if op == ' ' then return emit_ext2('op', '.object', '.object', lr, '.object', rr, new_site(42, 1))
+      return emit_ext2('op', '.object', '.object', lr, '.object', rr, new_site(42, 0))
+    end
+
+    /* 2. Reference equality / identity when comparing references (and at least one is non-String/non-Rexx or null!) */
+    if _reg.is_reference(lt) & _reg.is_reference(rt) then do
+      if (op == '==' | op == '\==') & (lt = 2 | rt = 2 | (lt \= 13 & rt \= 13 & (lt \= 12 | rt \= 12 | _cur_bin))) then do
+        /* Wait: in NetRexx, on non-Rexx objects (or null), `==` is reference identity! */
+        if lt \= 13 & rt \= 13 then do
+          out_tid = 3
+          if op == '\==' then return emit_ext2('op', '.int', '.object', lr, '.object', rr, new_site(40, 1))
+          return emit_ext2('op', '.int', '.object', lr, '.object', rr, new_site(40, 0))
+        end
+      end
+      if (op == '=' | op == '\=' | op == '<>' | op == '><') & (lt = 2 | rt = 2 | ((lt \= 12 & lt \= 13) | (rt \= 12 & rt \= 13))) then do
+        out_tid = 3
+        if lt = 2 | rt = 2 then do
+          if op == '=' then return emit_ext2('op', '.int', '.object', lr, '.object', rr, new_site(40, 0))
+          return emit_ext2('op', '.int', '.object', lr, '.object', rr, new_site(40, 1))
+        end
+        if op == '=' then return emit_ext2('op', '.int', '.object', lr, '.object', rr, new_site(41, 0))
+        return emit_ext2('op', '.int', '.object', lr, '.object', rr, new_site(41, 1))
+      end
+    end
+
+    /* 3. Binary primitive operations in `options binary` */
+    if _cur_bin & (lt = 3 & rt = 3) & (op == '&' | op == '|' | op == '&&' | op == '=' | op == '\=' | op == '<>' | op == '><' | op == '==' | op == '\==') then do
+      out_tid = 3
+      if op == '&' then return emit_ext2('op', '.int', '.int', lr, '.int', rr, new_site(33, 7, 3))
+      if op == '|' then return emit_ext2('op', '.int', '.int', lr, '.int', rr, new_site(33, 8, 3))
+      if op == '&&' | op == '\=' | op == '<>' | op == '><' | op == '\==' then return emit_ext2('op', '.int', '.int', lr, '.int', rr, new_site(33, 11, 3))
+      return emit_ext2('op', '.int', '.int', lr, '.int', rr, new_site(33, 10, 3))
+    end
+
+    if _cur_bin & _reg.is_numeric_prim(lt) & _reg.is_numeric_prim(rt) then do
+      /* Note: in NetRexx, `/` even in `options binary` is floating-point double division unless float! `%` is integer division! */
+      pt = llntypes..binary_arith_type(lt, rt)
+      if op == '/' & _reg.is_integral(pt) then pt = 10
+      lr = coerce_val(tok, lr, lt, pt, 0)
+      rr = coerce_val(tok, rr, rt, pt, 0)
+
+      oc = 0
+      if op == '+' then oc = 1
+      else if op == '-' then oc = 2
+      else if op == '*' then oc = 3
+      else if op == '/' then oc = 4
+      else if op == '%' then oc = 4
+      else if op == '//' then oc = 5
+      else if op == '**' then oc = 6
+      else if op == '&' then oc = 7
+      else if op == '|' then oc = 8
+      else if op == '&&' then oc = 9
+      else if op == '=' | op == '==' then oc = 10
+      else if op == '\=' | op == '<>' | op == '><' | op == '\==' then oc = 11
+      else if op == '<' | op == '<<' then oc = 12
+      else if op == '<=' | op == '\>' | op == '<<=' then oc = 13
+      else if op == '>' | op == '>>' then oc = 14
+      else if op == '>=' | op == '\<' | op == '>>=' then oc = 15
+
+      if oc >= 10 then do
+        out_tid = 3
+        if _reg.is_float_type(pt) then return emit_ext2('op', '.int', '.float', lr, '.float', rr, new_site(36, oc))
+        return emit_ext2('op', '.int', '.int', lr, '.int', rr, new_site(33, oc, 3))
+      end
+      out_tid = pt
+      if _reg.is_float_type(pt) then return emit_ext2('op', '.float', '.float', lr, '.float', rr, new_site(35, oc, pt))
+      return emit_ext2('op', '.int', '.int', lr, '.int', rr, new_site(33, oc, pt))
+    end
+
+    /* 4. Rexx decimal / string operator semantics */
+    lr = coerce_val(tok, lr, lt, 13, 0)
+    rr = coerce_val(tok, rr, rt, 13, 0)
+    if op == '+' then do; out_tid = 13; return eval_rexx_binop(tok, 'OpAdd', lr, rr, 13); end
+    if op == '-' then do; out_tid = 13; return eval_rexx_binop(tok, 'OpSub', lr, rr, 13); end
+    if op == '*' then do; out_tid = 13; return eval_rexx_binop(tok, 'OpMult', lr, rr, 13); end
+    if op == '/' then do; out_tid = 13; return eval_rexx_binop(tok, 'OpDiv', lr, rr, 13); end
+    if op == '%' then do; out_tid = 13; return eval_rexx_binop(tok, 'OpDivI', lr, rr, 13); end
+    if op == '//' then do; out_tid = 13; return eval_rexx_binop(tok, 'OpRem', lr, rr, 13); end
+    if op == '**' then do; out_tid = 13; return eval_rexx_binop(tok, 'OpPow', lr, rr, 13); end
+
+    out_tid = 3
+    if op == '=' then rx_m = 'OpEq'
+    else if op == '\=' | op == '<>' | op == '><' then rx_m = 'OpNotEq'
+    else if op == '<' then rx_m = 'OpLt'
+    else if op == '<=' | op == '\>' then rx_m = 'OpLtEq'
+    else if op == '>' then rx_m = 'OpGt'
+    else if op == '>=' | op == '\<' then rx_m = 'OpGtEq'
+    else if op == '==' then rx_m = 'OpEqS'
+    else if op == '\==' then rx_m = 'OpNotEqS'
+    else if op == '<<' then rx_m = 'OpLtS'
+    else if op == '<<=' then rx_m = 'OpLtEqS'
+    else if op == '>>' then rx_m = 'OpGtS'
+    else if op == '>>=' then rx_m = 'OpGtEqS'
+    else if op == '&' then rx_m = 'OpAnd'
+    else if op == '|' then rx_m = 'OpOr'
+    else if op == '&&' then rx_m = 'OpXor'
+    else do
+      call fail_tok(tok, '#SYNTAX_ERROR', 'unsupported binary operator ''' || op || '''')
+      return 0
+    end
+    return eval_rexx_binop(tok, rx_m, lr, rr, 3)
+
+  decode_string_token: method = .string
+    arg tok = .int
+    raw = .string; n = .int; q = .int; i = .int; cp = .int; nxt = .int
+    out = .string; hcnt = .int; acc = .int; k = .int; d = .int
+    raw = _cur_fu.traw(tok)
+    n = 0
+    assembler strlen n, raw
+    if n < 2 then return ''
+    i = 0
+    assembler strchar q, raw, i
+    out = ''
+    i = 1
+    do while i < n - 1
+      assembler strchar cp, raw, i
+      if cp = q then do
+        /* Doubled quote '' or "" */
+        assembler appendchar out, q
+        i = i + 2
+        iterate
+      end
+      if cp = 92 & i + 1 < n - 1 then do
+        i = i + 1
+        assembler strchar nxt, raw, i
+        if nxt = 110 then do; d = 10; assembler appendchar out, d; i = i + 1; iterate; end
+        if nxt = 114 then do; d = 13; assembler appendchar out, d; i = i + 1; iterate; end
+        if nxt = 116 then do; d = 9; assembler appendchar out, d; i = i + 1; iterate; end
+        if nxt = 98 then do; d = 8; assembler appendchar out, d; i = i + 1; iterate; end
+        if nxt = 102 then do; d = 12; assembler appendchar out, d; i = i + 1; iterate; end
+        if nxt = 48 then do; d = 0; assembler appendchar out, d; i = i + 1; iterate; end
+        if nxt = 92 | nxt = 39 | nxt = 34 then do; assembler appendchar out, nxt; i = i + 1; iterate; end
+        if nxt = 120 | nxt = 117 | nxt = 85 then do
+          hcnt = 2
+          if nxt = 117 then hcnt = 4
+          else if nxt = 85 then hcnt = 8
+          if i + hcnt >= n - 1 + 1 then do
+            call fail_tok(tok, '#INVALID_UNICODE_SCALAR', 'incomplete hex escape in string literal')
+            return ''
+          end
+          acc = 0
+          do k = 1 to hcnt
+            i = i + 1
+            assembler strchar cp, raw, i
+            d = hex_digit_val(cp)
+            if d < 0 then do
+              call fail_tok(tok, '#INVALID_UNICODE_SCALAR', 'invalid hex digit in string escape')
+              return ''
+            end
+            acc = acc * 16 + d
+          end
+          if acc < 0 | acc > 1114111 | (acc >= 55296 & acc <= 57343) then do
+            call fail_tok(tok, '#INVALID_UNICODE_SCALAR', 'unpaired UTF-16 surrogate or out-of-range scalar escape in string literal')
+            return ''
+          end
+          assembler appendchar out, acc
+          i = i + 1
+          iterate
+        end
+        assembler appendchar out, nxt
+        i = i + 1
+        iterate
+      end
+      assembler appendchar out, cp
+      i = i + 1
+    end
+    return out
+
+  eval_number_token: method = .int
+    arg tok = .int, expose out_tid = .int
+    raw = .string; lo = .string; xpos = .int; bpos = .int
+    rad = .int; prefix_n = .int; digits = .string; acc = .int; i = .int; ch = .string; d = .int
+    iv = .int; fv = .float
+    raw = _cur_fu.traw(tok)
+    lo = lower(raw)
+    xpos = pos('x', lo)
+    bpos = 0
+    if xpos = 0 then bpos = pos('b', lo)
+    if xpos > 0 | bpos > 0 then do
+      if xpos > 0 then do
+        rad = 16
+        prefix_n = (left(lo, xpos - 1)) as .int
+        digits = changestr('_', substr(lo, xpos + 1), '')
+      end
+      else do
+        rad = 2
+        prefix_n = (left(lo, bpos - 1)) as .int
+        digits = changestr('_', substr(lo, bpos + 1), '')
+      end
+      if prefix_n = 8 & xpos > 0 then rad = 8
+      acc = 0
+      do i = 1 to length(digits)
+        ch = substr(digits, i, 1)
+        if rad = 2 then d = ch as .int
+        else if rad = 8 then d = ch as .int
+        else d = x2d(ch)
+        acc = acc * rad + d
+      end
+      if \_cur_bin then do
+        out_tid = 13
+        return emit_ext0('op', '.object', new_site(3, 0, 0, acc as .string))
+      end
+      if acc >= -2147483648 & acc <= 2147483647 then out_tid = 7
+      else out_tid = 8
+      return emit_const_int(acc)
+    end
+
+    if \_cur_bin then do
+      out_tid = 13
+      return emit_ext0('op', '.object', new_site(3, 0, 0, raw))
+    end
+    if pos('.', lo) > 0 | pos('e', lo) > 0 then do
+      out_tid = 10
+      fv = raw as .float
+      return emit_const_flt(fv)
+    end
+    do
+      iv = raw as .int
+    on signal
+      out_tid = 10
+      fv = raw as .float
+      return emit_const_flt(fv)
+    end
+    if iv >= -2147483648 & iv <= 2147483647 then out_tid = 7
+    else out_tid = 8
+    return emit_const_int(iv)
+
+  /* =========================================================================
+   * Materialize & Validate Checked llir..module
+   * ========================================================================= */
+  materialize_llir_module: method = .void
+    arg expose primary_fu = .llnfront..file_unit
+    draft = .llir..builder
+    src_file = .llir..sourcefile
+    fns = .object[]; slots = .object[]; blocks = .object[]; saved = .object[]
+    f = .int; j = .int; s = .int; r = .int; i = .int; b = .int
+    fn = .llir..function; blk = .llir..block; orig = .llir..origin
+    val = .llir..valuehandle; args = .object[]; ext = .llir..opdraft; built = .llir..opview
+    bits = .binary
+    prev_o0 = .int; prev_o1 = .int; sp_slot = .int
+    opt_res = .llir..lowering
+
+    _contract = _schema.finish()
+    if _contract.error() \== '' then do
+      _error = '#SYNTAX_ERROR: LLIR schema freeze failed: ' || _contract.error()
+      return
+    end
+    draft = .llir..builder.deferrednames(_contract, 8000000, 134217728)
+    src_file = draft.source(primary_fu.filename(), primary_fu.source_bytes())
+
+    do f = 1 to _fncount
+      fn = draft.function(_fn_name[f], lltype_of_wire(_fn_ret_wire[f]))
+      do j = 1 to _fn_argc[f]
+        call fn.argument(lltype_of_wire(_fn_arg_wire[_fn_arg_base[f] + j]), 0)
+      end
+      if _fn_export[f] \== '' & \_for_dynamic then do
+        if _fn_role[f] == 'method' then call fn.exportas(_reg.rxclass(_fn_cls[f]) || '.' || _fn_export[f])
+        else call fn.exportas(_reg.ns(_fn_cls[f]) || '.' || _fn_export[f])
+      end
+      fns[f] = fn as .object
+    end
+
+    do s = 1 to _scount
+      fn = fns[_s_fn[s]] as .llir..function
+      slots[s] = fn.slot(_s_name[s], lltype_of_wire(_s_wire[s])) as .object
+    end
+
+    do r = 1 to _rcount
+      if \_r_spill[r] then iterate
+      fn = fns[_b_fn[_r_blk[r]]] as .llir..function
+      sp_slot = slots[0] + 1
+      _r_spill[r] = sp_slot
+      slots[sp_slot] = fn.slot('sp_' || r, lltype_of_wire(_r_wire[r])) as .object
+    end
+
+    do i = 1 to _b_order_top
+      b = _b_order[i]
+      fn = fns[_b_fn[b]] as .llir..function
+      blk = fn.block('b' || b)
+      blocks[b] = blk as .object
+      _b_llid[b] = blk.id()
+    end
+
+    if draft.error() \== '' then do
+      _error = '#SYNTAX_ERROR: LLIR builder setup failed: ' || draft.error()
+      return
+    end
+
+    call binresize bits, 8
+    prev_o0 = -1; prev_o1 = -1
+    do r = 1 to _rcount
+      b = _r_blk[r]
+      blk = blocks[b] as .llir..block
+      if _r_off0[r] <> prev_o0 | _r_off1[r] <> prev_o1 then do
+        prev_o0 = _r_off0[r]
+        prev_o1 = _r_off1[r]
+        if prev_o1 > <blen>(primary_fu.source_bytes()) then prev_o1 = <blen>(primary_fu.source_bytes())
+        if prev_o0 > prev_o1 then prev_o0 = prev_o1
+        orig = src_file.origin(prev_o0, prev_o1)
+      end
+
+      assembler setattrs args, 0
+      do j = 1 to _r_in_cnt[r]
+        i = _r_inputs[_r_in_base[r] + j]
+        if _r_blk[i] = b then args[j] = saved[i]
+        else args[j] = blk.load(slots[_r_spill[i]] as .llir..slot, orig) as .object
+      end
+
+      select _r_form[r]
+        when 'argument' then val = blk.readarg(_r_aux[r], orig)
+        when 'literal' then val = blk.constant(lltype_of_wire(_r_wire[r]), _r_lit[r], orig)
+        when 'load' then val = blk.load(slots[_r_aux[r]] as .llir..slot, orig)
+        when 'store' then call blk.store(slots[_r_aux[r]] as .llir..slot, args[1] as .llir..valuehandle, orig)
+        when 'jump' then call blk.jump(blocks[_r_yes[r]] as .llir..block, orig)
+        when 'branch' then call blk.branch(args[1] as .llir..valuehandle, blocks[_r_yes[r]] as .llir..block, blocks[_r_no[r]] as .llir..block, orig)
+        when 'protect' then call blk.protect(blocks[_r_yes[r]] as .llir..block, blocks[_r_no[r]] as .llir..block, orig)
+        when 'return' then do
+          if _r_in_cnt[r] > 0 then call blk.returnvalue(args[1] as .llir..valuehandle, orig)
+          else call blk.returnvoid(orig)
+        end
+        otherwise do
+          ext = blk.operation(_ops[_r_spec[r]] as .llir..operation, orig)
+          do j = 1 to _r_in_cnt[r]
+            call ext.input('p' || j, args[j] as .llir..valuehandle)
+          end
+          <at..i64>(0) bits = _r_site[r]
+          call ext.attribute('site', bits)
+          built = ext.finish()
+          if draft.error() \== '' then do
+            _error = '#SYNTAX_ERROR: LLIR op finish failed: ' || draft.error()
+            return
+          end
+          if _r_wire[r] \== '.void' then val = built.result()
+        end
+      end
+      if draft.error() \== '' then do
+        _error = '#SYNTAX_ERROR: LLIR instruction emit failed: ' || draft.error()
+        return
+      end
+      if _r_wire[r] \== '.void' then do
+        saved[r] = val as .object
+        if _r_spill[r] > 0 then call blk.store(slots[_r_spill[r]] as .llir..slot, val, orig)
+      end
+    end
+
+    _module = draft.finish()
+    if _module.error() \== '' then do
+      _error = '#SYNTAX_ERROR: LLIR module verification failed: ' || _module.error()
+      return
+    end
+
+    if _optimise then do
+      change = llirservices..optimise(reference _module, 4000000, 4000000, 134217728)
+      if change.status() == 'invalid' | change.status() == 'limit' then do
+        _error = '#SYNTAX_ERROR: LLIR optimise failed: ' || change.message()
+        return
+      end
+      _module = change.result()
+    end
+    return

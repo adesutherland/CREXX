@@ -1,0 +1,162 @@
+/* P1 Conformance Fixture 12:
+ * - N1: RXG8 .extends (class & interface), abstract classes, multi-hop inherited resolvemethod
+ *       without forwarding stubs, O(1) istype/checktype, ClassCastException, Type.class,
+ *       plus uninstantiated DeadWidget sibling override for rxforge -O2 -s stripping verification.
+ * - N2: Wrapping binary int/long + - * unary -, MIN_VALUE % -1 / // -1, inline isext 8/16/32,
+ *       UTF-32 char surrogate guard, >>> unsigned logical right shift (precedence & masking),
+ *       preserved << / >> strict comparisons, and Integer/Long.rotateLeft/rotateRight.
+ * - N3: sigpushm / sigcatchm / sigpopm + $sig_armed O(1) signal stack depth in 500-step loop.
+ */
+options binary
+
+class Identifiable interface public
+  method ident() returns int
+
+class Measurable interface public extends Identifiable
+  method measure() returns int
+
+class Describable interface public
+  method describe() returns String
+
+class AbstractEntity public abstract implements Measurable
+  properties inheritable
+    id = int
+  method AbstractEntity(i = int) public
+    id = i
+  method entityTag() public returns String
+    return 'entity:' || id
+  method ident() public returns int
+    return 100 + id
+
+class BaseWidget public extends AbstractEntity
+  method BaseWidget(i = int) public
+    super(i)
+  method baseScore() public returns int
+    return id * 2 + 5
+  method measure() public returns int
+    return baseScore() + 10
+  method kind() public returns String
+    return 'base'
+
+class ProWidget public extends BaseWidget implements Describable
+  method ProWidget(i = int) public
+    super(i)
+  method kind() public returns String
+    return 'pro'
+  method describe() public returns String
+    return kind() || '#' || id
+
+class DeadWidget public extends BaseWidget
+  method DeadWidget(i = int) public
+    super(i)
+  method kind() public returns String
+    return 'DEAD_SIBLING_MARKER_991'
+
+class pos_12_p1_extends_arith_sigm public final
+
+  method strictCmpNobin() public static nobinary returns String
+    a = 'abc'
+    b = 'abd'
+    c = 'abc '
+    return (a << b) || ',' || (c << a) || ',' || (c >> a)
+
+  method main(args = String[]) public static
+    /* --- N1: .extends, inherited resolvemethod, istype, checktype --- */
+    pw = ProWidget(10)
+    bw = BaseWidget pw
+    ae = AbstractEntity pw
+    obj = Object pw
+    n0 = Object null
+
+    say 'N1.inh=' || ae.entityTag() || '/' || bw.baseScore() || '/' || bw.kind()
+    say 'N1.ifc=' || (Identifiable obj).ident() || '/' || (Measurable obj).measure() || '/' || (Describable obj).describe()
+
+    i_checks = (n0 instanceof Object) || ',' || -
+      (obj instanceof AbstractEntity) || ',' || -
+      (obj instanceof BaseWidget) || ',' || -
+      (obj instanceof ProWidget) || ',' || -
+      (obj instanceof DeadWidget) || ',' || -
+      (obj instanceof Identifiable) || ',' || -
+      (obj instanceof Measurable) || ',' || -
+      (obj instanceof Describable) || ',' || -
+      ((Object Integer.valueOf(7)) instanceof Number) || ',' || -
+      ((Object int[2]) instanceof Object) || ',' || -
+      ((Object int[2]) instanceof BaseWidget) || ',' || -
+      ((Object String[2]) instanceof Object[]) || ',' || -
+      ((Object int[2]) instanceof Object[])
+    say 'N1.istype=' || i_checks
+
+    null_cast_ok = ((BaseWidget n0) == null)
+    caught_cce = 0
+    do
+      bad = DeadWidget obj
+      say 'UNEXPECTED:' || bad.kind()
+    catch ClassCastException
+      caught_cce = 1
+    end
+    caught_arr_cce = 0
+    do
+      arr_obj = Object int[2]
+      bad_s = String arr_obj
+      say 'UNEXPECTED:' || bad_s
+    catch ClassCastException
+      caught_arr_cce = 1
+    end
+    say 'N1.cast=' || null_cast_ok || ',' || caught_cce || ',' || caught_arr_cce || ',' || ProWidget.class.getSimpleName() || ',' || Identifiable.class.isInterface()
+
+    /* --- N2: Wrapping arithmetic, isext, >>>, rotateLeft/Right, strict << / >> --- */
+    imax = Integer.MAX_VALUE
+    imin = Integer.MIN_VALUE
+    say 'N2.iwrap=' || (imax + 1) || ',' || (imin - 1) || ',' || (imin * -1) || ',' || (-imin) || ',' || (imin % -1) || ',' || (imin // -1)
+
+    lmax = Long.MAX_VALUE
+    lmin = Long.MIN_VALUE
+    lwrap = ((lmax + 1) = lmin) || ',' || ((lmin - 1) = lmax) || ',' || ((lmin * (long -1)) = lmin) || ',' || ((-lmin) = lmin) || ',' || ((lmin % (long -1)) = lmin) || ',' || ((lmin // (long -1)) = 0)
+    say 'N2.lwrap=' || lwrap
+
+    b1 = byte 255
+    b2 = byte 128
+    s1 = short 65535
+    s2 = short 32768
+    i1 = int (long 4294967296)
+    i2 = int (long 2147483648)
+    caught_surr = 0
+    do
+      ch_bad = char 55296
+      say 'UNEXPECTED:' || int ch_bad
+    catch IllegalArgumentException
+      caught_surr = 1
+    end
+    say 'N2.sext=' || b1 || ',' || b2 || ',' || s1 || ',' || s2 || ',' || i1 || ',' || i2 || ',' || caught_surr
+
+    neg1 = -1
+    bneg1 = byte -1
+    lneg1 = long -1
+    ushr_s = (neg1 >>> 1) || ',' || (neg1 >>> 0) || ',' || (neg1 >>> 32) || ',' || (neg1 >>> 33) || ',' || (bneg1 >>> 1) || ',' || -
+      ((lneg1 >>> 1) = lmax) || ',' || ((lneg1 >>> 64) = lneg1) || ',' || ((lneg1 >>> 65) = lmax) || ',' || (7 + 9 >>> 2)
+    say 'N2.ushr=' || ushr_s
+
+    rot_s = Integer.rotateLeft(1, 31) || ',' || Integer.rotateRight(imin, 31) || ',' || -
+      Integer.rotateLeft(305419896, 8) || ',' || Integer.rotateRight(878082066, 8) || ',' || -
+      (Long.rotateLeft(long 1, 63) = lmin) || ',' || (Long.rotateRight(lmin, 63) = (long 1)) || ',' || -
+      Long.valueOf(long -1).hashCode()
+    say 'N2.rot=' || rot_s
+    say 'N2.strictcmp=' || strictCmpNobin()
+
+    /* --- N3: sigpushm / sigcatchm / sigpopm in 500-iteration loop --- */
+    caught_cnt = 0
+    ok_cnt = 0
+    fin_cnt = 0
+    loop i = 1 to 500
+      do
+        if i = 250 then iterate
+        if i // 100 = 0 then signal IllegalArgumentException('step-' || i)
+        ok_cnt = ok_cnt + 1
+      catch IllegalArgumentException
+        caught_cnt = caught_cnt + 1
+      finally
+        fin_cnt = fin_cnt + 1
+      end
+    end
+    say 'N3.sigm=' || caught_cnt || ',' || ok_cnt || ',' || fin_cnt
+    say 'PASS: pos_12_p1_extends_arith_sigm'

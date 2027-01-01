@@ -1,0 +1,58 @@
+/* Conformance Fixture 05: single extends, multiple implements, super, indirect properties & handle aliasing. */
+options binary
+
+class Identifiable public interface
+  method id() returns String
+
+class Valuable public interface
+  method cents() returns int
+
+class Asset public
+  properties indirect
+    label = String
+    active = boolean
+
+  method Asset(lbl = String, act = boolean) public
+    this.label = lbl
+    this.active = act
+
+  method describe() public returns String
+    return getLabel() || ':' || isActive()
+
+class Wallet public extends Asset implements Identifiable, Valuable
+  properties private
+    code = String
+    balance = int
+
+  method Wallet(c = String, lbl = String, initBal = int) public
+    super(lbl, boolean 1)
+    code = c
+    balance = initBal
+
+  method deposit(delta = int) public
+    balance = balance + delta
+
+  method id() public returns String
+    return code
+
+  method cents() public returns int
+    return balance
+
+  method describe() public returns String
+    return code || '/' || super.describe() || ':' || balance
+
+class pos_05_oop_extends_implements_super public
+  method main(args = String[]) public static
+    w = Wallet('W1', 'Primary', 1000)
+    alias = w
+    alias.setLabel('Vault')
+    alias.deposit(250)
+    other = Wallet('W1', 'Vault', 1250)
+
+    idRef = Identifiable w
+    valRef = Valuable w
+
+    say 'desc=' || w.describe()
+    say 'iface=' || idRef.id() || ':' || valRef.cents()
+    say 'sameHandle=' || (w == alias) || ' diffHandle=' || (w == other)
+    say 'isAsset=' || (w instanceof Asset) || ' isValuable=' || (w instanceof Valuable)

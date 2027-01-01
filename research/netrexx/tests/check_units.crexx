@@ -1,0 +1,256 @@
+/* cREXX License (MIT).
+ * Focused Unit Tests for Level N Runtime (`nrxrt`) & Clean-Room Stdlib
+ * (`java_lang`, `netrexx_lang`, `netrexx_unicode`, `java_text`, `java_util`).
+ */
+options levelb
+namespace check_units expose run_unit_checks
+import rxfnsb
+import nrxrt
+import java_lang
+import java_util
+import netrexx_lang
+import netrexx_unicode
+import java_text
+
+unit_boot: initialiser expose _parked_ok _parked_ready
+  _parked_ok = 0
+  _parked_ready = 0
+  return
+
+make_survived_object: procedure = .object
+  tid = .int
+  hid = .int
+  obj = .object
+  tid = nrxrt..register_type('unit.Box', 'java.lang.Object', '', 0, 0)
+  hid = nrxrt..heap_alloc(2)
+  obj = nrxrt..make_ref(hid, tid)
+  call nrxrt..field_set_int(obj, 1, 777)
+  call nrxrt..field_set_obj(obj, 2, java_lang..str_of('alive'))
+  return obj
+
+alloc_dead_cycle_pair: procedure = .void
+  arg tid = .int
+  h1 = .int
+  h2 = .int
+  n1 = .object
+  n2 = .object
+  h1 = nrxrt..heap_alloc(2)
+  n1 = nrxrt..make_ref(h1, tid)
+  h2 = nrxrt..heap_alloc(2)
+  n2 = nrxrt..make_ref(h2, tid)
+  call nrxrt..field_set_obj(n1, 1, n2)
+  call nrxrt..field_set_obj(n2, 1, n1)
+  call nrxrt..field_set_int(n1, 2, 101)
+  call nrxrt..field_set_int(n2, 2, 202)
+  return
+
+parked_root_fiber_entry: procedure = .void expose _parked_ok _parked_ready
+  arg tid = .int
+  hid = .int
+  live_box = .object
+  child_hid = .int
+  child_box = .object
+  st = 0
+  wtag = .int
+  z0 = .int
+  hid = nrxrt..heap_alloc(2)
+  live_box = nrxrt..make_ref(hid, tid)
+  child_hid = nrxrt..heap_alloc(2)
+  child_box = nrxrt..make_ref(child_hid, tid)
+  call nrxrt..field_set_int(live_box, 1, 424242)
+  call nrxrt..field_set_obj(live_box, 2, child_box)
+  call nrxrt..field_set_int(child_box, 1, 919191)
+  call nrxrt..field_set_obj(child_box, 2, java_lang..str_of('parked-fiber-root'))
+  /* Clear local child_box so child_box is reachable ONLY via parked fiber's live_box! */
+  child_box = nrxrt..null_ref()
+  _parked_ready = 1
+  wtag = 991001
+  z0 = 0
+  assembler fiberpark st, wtag, z0
+  child_box = nrxrt..field_get_obj(live_box, 2)
+  if nrxrt..field_get_int(live_box, 1) = 424242 & \nrxrt..is_null(child_box) then do
+    if nrxrt..field_get_int(child_box, 1) = 919191 & java_lang..str_val(nrxrt..field_get_obj(child_box, 2)) == 'parked-fiber-root' then do
+      _parked_ok = 1
+    end
+  end
+  return
+
+run_p1_gc_fiber_unit_check: procedure = .int expose _parked_ok _parked_ready
+  cyc_tid = .int
+  gc0 = .int
+  cp0 = .int
+  st = 0
+  cid = 0
+  wtag = .int
+  z0 = .int
+  i = .int
+
+  cyc_tid = nrxrt..register_type('unit.CycleNode', 'java.lang.Object', '', 0, 0)
+  _parked_ok = 0
+  _parked_ready = 0
+  call nrxrt..set_gc_threshold(512)
+  gc0 = nrxrt..gc_count()
+  cp0 = nrxrt..gc_checkpoint_hits()
+
+  /* Fork a cooperative fiber that holds an unreferenced-elsewhere 2-object chain and parks */
+  assembler fiberfork st, cid, parked_root_fiber_entry(), cyc_tid
+  if st <> 0 | cid <= 0 then do
+    say 'FAIL [unit] fiberfork failed with st=' || st
+    return 0
+  end
+  z0 = 0
+  assembler fiberyield st, z0
+  if \_parked_ready then do
+    say 'FAIL [unit] parked fiber did not reach park point'
+    return 0
+  end
+
+  /* Allocate 6,000 dead 2-node cycles = 12,000 cyclic _heap objects (> 10,000 cyclic nodes!) */
+  do i = 1 to 6000
+    call alloc_dead_cycle_pair(cyc_tid)
+  end
+  call java_lang..System__gc__V()
+
+  if nrxrt..gc_count() <= gc0 + 5 then do
+    say 'FAIL [unit] expected synchronous threshold GC cycles during 12,000 cyclic allocations, got gc_count=' || nrxrt..gc_count()
+    return 0
+  end
+  if nrxrt..heap_top() >= 4000 then do
+    say 'FAIL [unit] expected bounded heap_top < 4000 after reclaiming 12,000 cyclic nodes, got ' || nrxrt..heap_top()
+    return 0
+  end
+  if nrxrt..gc_checkpoint_hits() <= cp0 then do
+    say 'FAIL [unit] expected _rxcheckpoint safe-point callback hit > ' || cp0 || ', got ' || nrxrt..gc_checkpoint_hits()
+    return 0
+  end
+
+  /* Wake the parked fiber and verify its local-register root chain survived every GC cycle */
+  wtag = 991001
+  assembler fiberyield st, wtag
+  z0 = 0
+  assembler fiberyield st, z0
+  call nrxrt..set_gc_threshold(4096)
+
+  if \_parked_ok then do
+    say 'FAIL [unit] parked fiber local-register root object did not survive cyclic GC!'
+    return 0
+  end
+  return 1
+
+run_unit_checks: procedure = .int
+  a = .object
+  b = .object
+  h1 = .int
+  h2 = .int
+  arr = .object
+  s_emoji = .object
+  if_str = .java_lang..t_String
+  caught_surr = .int
+  ign = .object
+  rx1 = .object
+  rx2 = .object
+  if_rx = .netrexx_lang..t_Rexx
+  stem = .object
+  cp_copy = .object
+  uv = .object
+  grp = .object
+  if_grp = .netrexx_unicode..t_Graphemes
+  enc_b = .object
+  dec_s = .object
+  nfc_s = .object
+
+  /* 1. Heap reference aliasing (b = a), post-frame survival, == identity & free-list reuse */
+  a = make_survived_object()
+  b = a
+  if \nrxrt..same_ref(a, b) then do; say 'FAIL [unit] same_ref on alias'; return 0; end
+  call nrxrt..field_set_int(b, 1, 999)
+  if nrxrt..field_get_int(a, 1) \= 999 then do; say 'FAIL [unit] shared heap mutation'; return 0; end
+  if java_lang..str_val(nrxrt..field_get_obj(a, 2)) \== 'alive' then do; say 'FAIL [unit] post-frame object field'; return 0; end
+
+  h1 = nrxrt..heap_alloc(3)
+  call nrxrt..heap_free(h1)
+  h2 = nrxrt..heap_alloc(2)
+  if h1 \= h2 then do; say 'FAIL [unit] heap free-list reuse expected h1=h2'; return 0; end
+  call nrxrt..heap_free(h2)
+
+  /* 2. 0-based byte[] .binary fast-path & bounds guard */
+  arr = nrxrt..arr_new1(2, 4, 'byte')
+  if nrxrt..arr_len(arr) \= 4 then do; say 'FAIL [unit] byte[] length'; return 0; end
+  call nrxrt..arr_set_i(arr, 0, -5)
+  call nrxrt..arr_set_i(arr, 3, 127)
+  if nrxrt..arr_get_i(arr, 0) \= -5 | nrxrt..arr_get_i(arr, 3) \= 127 then do; say 'FAIL [unit] byte[] signed round-trip'; return 0; end
+
+  /* 3. UTF-32 String & Character invariants (emoji scalar == 1 char, unpaired surrogate rejected) */
+  s_emoji = java_lang..String__new__A1_III(make_int_arr3(65, 128578, 90), 0, 3)
+  if_str = s_emoji as .java_lang..t_String
+  if if_str.length__v() \= 3 then do; say 'FAIL [unit] UTF-32 emoji String length != 3'; return 0; end
+  if if_str.charat__i(1) \= 128578 | if_str.codepointat__i(1) \= 128578 then do; say 'FAIL [unit] charAt/codePointAt != 128578'; return 0; end
+  if java_lang..Character__charCount__I(128578) \= 1 then do; say 'FAIL [unit] Character.charCount(128578) != 1'; return 0; end
+  if nrxrt..arr_len(java_lang..Character__toChars__I(128578)) \= 1 then do; say 'FAIL [unit] Character.toChars(128578).length != 1'; return 0; end
+  if \java_lang..Character__isSurrogate__I(55296) then do; say 'FAIL [unit] isSurrogate(0xD800)'; return 0; end
+  if java_lang..Character__toCodePoint__II(55357, 56898) \= 128578 then do; say 'FAIL [unit] toCodePoint(0xD83D,0xDE42)'; return 0; end
+
+  caught_surr = 0
+  do
+    ign = java_lang..Character__toChars__I(55296)
+  on signal
+    ign = nrxrt..take_active_exc()
+    caught_surr = 1
+  end
+  if \caught_surr then do; say 'FAIL [unit] Character.toChars(55296) must reject unpaired surrogate'; return 0; end
+
+  /* 4. Rexx arbitrary-precision decimal + RexxNode associative stem + snapshot copyindexed */
+  call nrxrt..set_digits(30)
+  rx1 = netrexx_lang..rexx_of('1234567890123456789012345')
+  rx2 = netrexx_lang..rexx_of('5')
+  if_rx = rx1 as .netrexx_lang..t_Rexx
+  if netrexx_lang..rexx_val(if_rx.opadd__lnetrexx_lang__rexxset__r(nrxrt..null_ref(), rx2)) \== '1234567890123456789012350' then do
+    say 'FAIL [unit] 30-digit Rexx decimal addition'
+    return 0
+  end
+  call nrxrt..set_digits(9)
+
+  stem = netrexx_lang..rexx_of('DEFAULT')
+  call netrexx_lang..rexx_stem_set(stem, netrexx_lang..rexx_of('k1'), netrexx_lang..rexx_of('v1'))
+  if netrexx_lang..rexx_val(netrexx_lang..rexx_stem_get(stem, netrexx_lang..rexx_of('missing'))) \== 'DEFAULT' then do
+    say 'FAIL [unit] stem default value'
+    return 0
+  end
+  if_rx = stem as .netrexx_lang..t_Rexx
+  cp_copy = netrexx_lang..rexx_of('OTHER')
+  cp_copy = (cp_copy as .netrexx_lang..t_Rexx).copyindexed__r(stem)
+  call netrexx_lang..rexx_stem_set(stem, netrexx_lang..rexx_of('k1'), netrexx_lang..rexx_of('mutated'))
+  if netrexx_lang..rexx_val(netrexx_lang..rexx_stem_get(cp_copy, netrexx_lang..rexx_of('k1'))) \== 'v1' then do
+    say 'FAIL [unit] copyindexed independent snapshot'
+    return 0
+  end
+
+  /* 5. Unicode 17.0.0 NFC, Turkic casefold, UAX #29 graphemes & Bytes codecs */
+  uv = netrexx_unicode..Unicode__version__V()
+  if left(java_lang..str_val(uv), 3) \== '17.' then do
+    say 'FAIL [unit] Unicode.version() expected 17.x, got ' || java_lang..str_val(uv)
+    return 0
+  end
+  grp = netrexx_unicode..Graphemes__new__T(java_lang..str_of('e' || ('cc81'x as .string) || 'Z'))
+  if_grp = grp as .netrexx_unicode..t_Graphemes
+  if if_grp.count__v() \= 2 then do; say 'FAIL [unit] Graphemes count on e+U+0301, Z'; return 0; end
+  nfc_s = java_text..Normalizer__normalize__Ljava_lang__CharSequence__Ljava_text__Normalizer_Form__(java_lang..str_of('e' || ('cc81'x as .string)), java_text..Normalizer_Form__get_NFC())
+  if java_lang..str_val(nfc_s) \== ('c3a9'x as .string) then do; say 'FAIL [unit] Normalizer NFC'; return 0; end
+  enc_b = netrexx_unicode..Bytes__encode__TT(java_lang..str_of('A' || ('c3a9'x as .string)), java_lang..str_of('ISO-8859-1'))
+  dec_s = netrexx_unicode..Bytes__decode__A1_BT(enc_b, java_lang..str_of('ISO-8859-1'))
+  if java_lang..str_val(dec_s) \== ('A' || ('c3a9'x as .string)) then do; say 'FAIL [unit] Bytes ISO-8859-1 round-trip'; return 0; end
+
+  /* 6. P1 N4 Cyclic GC (>10,000 cyclic nodes, bounded heap_top, parked fiber root survival, _rxcheckpoint hit) */
+  if \run_p1_gc_fiber_unit_check() then return 0
+
+  say 'PASS: runtime & stdlib unit checks (_heap reuse/aliasing, UTF-32 String, 30-digit Rexx/stems, Unicode 17.0.0, P1 cyclic GC + parked fiber roots)'
+  return 1
+
+make_int_arr3: procedure = .object
+  arg a = .int, b = .int, c = .int
+  arr = .object
+  arr = nrxrt..arr_new1(5, 3, 'int')
+  call nrxrt..arr_set_i(arr, 0, a)
+  call nrxrt..arr_set_i(arr, 1, b)
+  call nrxrt..arr_set_i(arr, 2, c)
+  return arr

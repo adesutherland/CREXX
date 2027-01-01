@@ -1,0 +1,38 @@
+/* Conformance Fixture 11: java.util.{ArrayList,HashMap,LinkedHashMap} operations & iteration. */
+options binary
+import java.util.ArrayList
+import java.util.HashMap
+import java.util.LinkedHashMap
+
+class pos_11_collections_arraylist_hashmap public
+  method main(args = String[]) public static
+    list = ArrayList()
+    list.add('alpha')
+    list.add('beta')
+    list.add('gamma')
+    list.set(1, 'BETA')
+
+    joined = StringBuilder()
+    loop i = int 0 to list.size() - 1
+      if i > 0 then joined.append(',')
+      joined.append(String list.get(i))
+    end
+    say 'listSize=' || list.size() || ' hasGamma=' || list.contains('gamma') || ' items=' || joined.toString()
+
+    map = HashMap()
+    map.put('k1', Integer.valueOf(10))
+    map.put('k2', Integer.valueOf(20))
+    old = Integer map.put('k1', Integer.valueOf(99))
+    cur = Integer map.get('k1')
+    say 'mapSize=' || map.size() || ' old=' || old.intValue() || ' cur=' || cur.intValue() || ' hasK2=' || map.containsKey('k2')
+
+    ordered = LinkedHashMap()
+    ordered.put('first', '1')
+    ordered.put('second', '2')
+    ordered.put('third', '3')
+    keys = StringBuilder()
+    loop k over ordered.keySet()
+      if keys.length() > 0 then keys.append('>')
+      keys.append(String k)
+    end
+    say 'orderedKeys=' || keys.toString()

@@ -1,0 +1,52 @@
+/* cREXX Level N (NetRexx) Showcase — MIT License.
+ * Demonstrates Level N's UTF-32 Unicode scalar char/String surface alongside
+ * pure-Rexx netrexx.unicode.{Unicode,Graphemes,Bytes} backed by cREXX
+ * rxunicode-core.rxbin (Unicode 17.0.0).
+ */
+options binary
+import netrexx.unicode.Unicode
+import netrexx.unicode.Graphemes
+import netrexx.unicode.Bytes
+import java.nio.charset.CharacterCodingException
+
+class unicode_showcase public
+
+  method main(args = String[]) public static
+    say 'Unicode engine version:' Unicode.version()
+
+    -- 1. UTF-32 scalar char & supplementary emoji parity
+    smile = char '\U0001F642'
+    banner = String 'Hi ' || smile || '!'
+    say 'smile codepoint=' || int(smile) || ' charCount=' || Character.charCount(int(smile)) || ' banner.length=' || banner.length()
+
+    -- 2. Canonical NFC / NFD normalization & full case mapping / folding
+    decomposed = String 'Cafe\u0301'
+    composed = Unicode.toNFC(decomposed)
+    say 'decomposed.length=' || decomposed.length() || ' isNFC=' || Unicode.isNFC(decomposed)
+    say 'composed.length=' || composed.length() || ' isNFC=' || Unicode.isNFC(composed) || ' text=' || composed
+    say 'full upper(straße)=' || Unicode.toUppercase('straße') || ' casefold(Straße)=' || Unicode.toCasefold('Straße')
+
+    -- 3. UAX #29 extended grapheme cluster snapshot & iteration
+    clusterSample = String 'e\u0301' || '\U0001F642' || 'Z'
+    g = Graphemes(clusterSample)
+    say 'sample scalars=' || clusterSample.length() || ' graphemes=' || g.count() || ' reversed=' || g.reverse()
+
+    -- 4. Explicit byte codecs (UTF-8, Windows-1252, and strict malformed byte rejection)
+    utf8Bytes = Bytes.encode(composed || smile, 'UTF-8')
+    roundTrip = Bytes.decode(utf8Bytes, 'UTF-8')
+    cp1252Euro = Bytes.encode('\u20AC', 'Windows-1252')
+
+    malformed = byte[3]
+    malformed[0] = byte -19  -- 0xED (CESU-8 unpaired surrogate lead byte)
+    malformed[1] = byte -96  -- 0xA0
+    malformed[2] = byte -128 -- 0x80
+    rejected = boolean 0
+    do
+      Bytes.decode(malformed, 'UTF-8')
+    catch CharacterCodingException
+      rejected = 1
+    end
+
+    say 'utf8.bytes=' || utf8Bytes.length || ' roundTrip.ok=' || roundTrip.equals(composed || smile)
+    say 'cp1252.euroByte=' || Byte.toUnsignedInt(cp1252Euro[0]) || ' cesu8.rejected=' || rejected
+    say 'PASS: unicode_showcase'

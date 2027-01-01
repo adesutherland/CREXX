@@ -1,0 +1,27 @@
+/* Conformance Fixture 09: netrexx.unicode.{Unicode,Graphemes} & java.text.Normalizer (Unicode 17.0.0). */
+options binary
+import netrexx.unicode.Unicode
+import netrexx.unicode.Graphemes
+import java.text.Normalizer
+
+class pos_09_unicode_nfc_casefold_graphemes public
+  method main(args = String[]) public static
+    say 'ver=' || Unicode.version()
+
+    decomp = String 'e\u0301'
+    comp = String '\u00E9'
+    nfc = Unicode.toNFC(decomp)
+    jNfc = Normalizer.normalize(decomp, Normalizer.Form.NFC)
+    say 'isNFC_d=' || Unicode.isNFC(decomp) || ' isNFD_d=' || Unicode.isNFD(decomp) || ' nfcEq=' || nfc.equals(comp) || ' jNfcEq=' || jNfc.equals(comp) || ' nfcLen=' || nfc.length()
+
+    say 'upper=' || Unicode.toUppercase('straße') || ' sigma=' || Unicode.toLowercase('ΣΙΣ') || ' fold=' || Unicode.toCasefold('Straße')
+
+    sample = String 'A' || 'e\u0301' || '\U0001F642'
+    g = Graphemes(sample)
+    it = g.iterator()
+    itCount = int 0
+    loop while it.hasNext()
+      it.next()
+      itCount = itCount + 1
+    end
+    say 'scalars=' || sample.length() || ' clusters=' || g.count() || ' itCount=' || itCount || ' c1=' || g.at(1) || ' c2Eq=' || g.at(2).equals('e\u0301') || ' c3Eq=' || g.at(3).equals('\U0001F642')

@@ -1,0 +1,2757 @@
+/* cREXX License (MIT).
+ * Clean-room pure-Rexx implementation of netrexx.lang.* for Level N:
+ * - RexxSet (numeric digits / scientific & engineering form)
+ * - Rexx (UTF-8 internal / UTF-32 codepoint surface, decimal operators,
+ *         lazy associative RexxNode stem dictionary, and full BIF methods)
+ * - RexxNode, RexxIO, RexxParse
+ * - NetRexx exceptions: BadArgumentException, BadColumnException,
+ *   BadNumericException, DivideException, ExponentOverflowException,
+ *   NoOtherwiseException, NotCharacterException, NotLogicException
+ */
+options levelb
+namespace netrexx_lang expose ,
+  t_Rexx t_RexxSet t_RexxNode t_RexxKeyIterator ,
+  t_BadArgumentException t_BadColumnException t_BadNumericException ,
+  t_DivideException t_ExponentOverflowException t_NoOtherwiseException ,
+  t_NotCharacterException t_NotLogicException ,
+  c_Rexx c_RexxSet c_RexxNode c_RexxKeyIterator ,
+  c_BadArgumentException c_BadColumnException c_BadNumericException ,
+  c_DivideException c_ExponentOverflowException c_NoOtherwiseException ,
+  c_NotCharacterException c_NotLogicException ,
+  rexx_of rexx_val rexx_from_obj rexx_stem_get rexx_stem_sub rexx_stem_set rexx_keys_array ,
+  RexxSet__get_SCIENTIFIC RexxSet__get_ENGINEERING RexxSet__get_DEFAULT_DIGITS ,
+  RexxSet__new__V RexxSet__new__I RexxSet__new__II RexxSet__new__Lnetrexx_lang__RexxSet__ ,
+  Rexx__new__Z Rexx__new__B Rexx__new__S Rexx__new__C Rexx__new__I Rexx__new__J ,
+  Rexx__new__F Rexx__new__D Rexx__new__T Rexx__new__R Rexx__new__A1_C Rexx__new__A1_T ,
+  RexxIO__Say__T RexxIO__Say__R RexxIO__Say__O RexxIO__Say__Z RexxIO__Say__C ,
+  RexxIO__Say__I RexxIO__Say__J RexxIO__Say__F RexxIO__Say__D RexxIO__Ask__V ,
+  RexxParse__execute RexxParse__exec_objs ,
+  cli_args_from_rxvm top_level_catch rt_str_concat rt_ref_qname_eq ,
+  rt_conv_i2i rt_conv_f2i rt_conv_i2o rt_conv_f2o rt_conv_o2i rt_conv_o2f rt_conv_o2o ,
+  BadArgumentException__new__V BadArgumentException__new__T BadArgumentException__init__V BadArgumentException__init__T ,
+  BadColumnException__new__V BadColumnException__new__T BadColumnException__init__V BadColumnException__init__T ,
+  BadNumericException__new__V BadNumericException__new__T BadNumericException__init__V BadNumericException__init__T ,
+  DivideException__new__V DivideException__new__T DivideException__init__V DivideException__init__T ,
+  ExponentOverflowException__new__V ExponentOverflowException__new__T ExponentOverflowException__init__V ExponentOverflowException__init__T ,
+  NoOtherwiseException__new__V NoOtherwiseException__new__T NoOtherwiseException__init__V NoOtherwiseException__init__T ,
+  NotCharacterException__new__V NotCharacterException__new__T NotCharacterException__init__V NotCharacterException__init__T ,
+  NotLogicException__new__V NotLogicException__new__T NotLogicException__init__V NotLogicException__init__T
+import rxfnsb
+import rxunicode
+import nrxrt
+import java_lang
+import java_util
+
+/* =========================================================================
+ * Interfaces
+ * ========================================================================= */
+
+t_RexxSet: interface
+  getdigits__v: method = .int
+  getform__v: method = .int
+  setdigits__i: method = .void
+    arg p1 = .int
+  setdigits__r: method = .void
+    arg p1 = .object
+  setform__i: method = .void
+    arg p1 = .int
+  setform__r: method = .void
+    arg p1 = .object
+  formword__v: method = .object
+
+t_RexxNode: interface
+  leaf__v: method = .object
+  setleaf__r: method = .void
+    arg p1 = .object
+
+t_RexxKeyIterator: interface
+  hasnext__v: method = .int
+  next__v: method = .object
+
+t_Rexx: interface
+  toboolean__v: method = .int
+  tobyte__v: method = .int
+  toshort__v: method = .int
+  tochar__v: method = .int
+  toint__v: method = .int
+  tolong__v: method = .int
+  tofloat__v: method = .float
+  todouble__v: method = .float
+  tochararray__v: method = .object
+  getnode__r: method = .object
+    arg p1 = .object
+  exists__r: method = .object
+    arg p1 = .object
+  copyindexed__r: method = .object
+    arg p1 = .object
+  length__v: method = .object
+  substr__r: method = .object
+    arg p1 = .object
+  substr__rr: method = .object
+    arg p1 = .object, p2 = .object
+  substr__rrr: method = .object
+    arg p1 = .object, p2 = .object, p3 = .object
+  left__r: method = .object
+    arg p1 = .object
+  left__rr: method = .object
+    arg p1 = .object, p2 = .object
+  right__r: method = .object
+    arg p1 = .object
+  right__rr: method = .object
+    arg p1 = .object, p2 = .object
+  pos__r: method = .object
+    arg p1 = .object
+  pos__rr: method = .object
+    arg p1 = .object, p2 = .object
+  lastpos__r: method = .object
+    arg p1 = .object
+  lastpos__rr: method = .object
+    arg p1 = .object, p2 = .object
+  strip__v: method = .object
+  strip__r: method = .object
+    arg p1 = .object
+  strip__rr: method = .object
+    arg p1 = .object, p2 = .object
+  space__v: method = .object
+  space__r: method = .object
+    arg p1 = .object
+  space__rr: method = .object
+    arg p1 = .object, p2 = .object
+  words__v: method = .object
+  word__r: method = .object
+    arg p1 = .object
+  wordindex__r: method = .object
+    arg p1 = .object
+  wordlength__r: method = .object
+    arg p1 = .object
+  wordpos__r: method = .object
+    arg p1 = .object
+  wordpos__rr: method = .object
+    arg p1 = .object, p2 = .object
+  subword__r: method = .object
+    arg p1 = .object
+  subword__rr: method = .object
+    arg p1 = .object, p2 = .object
+  delword__r: method = .object
+    arg p1 = .object
+  delword__rr: method = .object
+    arg p1 = .object, p2 = .object
+  delstr__r: method = .object
+    arg p1 = .object
+  delstr__rr: method = .object
+    arg p1 = .object, p2 = .object
+  insert__r: method = .object
+    arg p1 = .object
+  insert__rr: method = .object
+    arg p1 = .object, p2 = .object
+  insert__rrr: method = .object
+    arg p1 = .object, p2 = .object, p3 = .object
+  insert__rrrr: method = .object
+    arg p1 = .object, p2 = .object, p3 = .object, p4 = .object
+  overlay__r: method = .object
+    arg p1 = .object
+  overlay__rr: method = .object
+    arg p1 = .object, p2 = .object
+  overlay__rrr: method = .object
+    arg p1 = .object, p2 = .object, p3 = .object
+  overlay__rrrr: method = .object
+    arg p1 = .object, p2 = .object, p3 = .object, p4 = .object
+  center__r: method = .object
+    arg p1 = .object
+  center__rr: method = .object
+    arg p1 = .object, p2 = .object
+  centre__r: method = .object
+    arg p1 = .object
+  centre__rr: method = .object
+    arg p1 = .object, p2 = .object
+  copies__r: method = .object
+    arg p1 = .object
+  reverse__v: method = .object
+  upper__v: method = .object
+  upper__r: method = .object
+    arg p1 = .object
+  upper__rr: method = .object
+    arg p1 = .object, p2 = .object
+  lower__v: method = .object
+  lower__r: method = .object
+    arg p1 = .object
+  lower__rr: method = .object
+    arg p1 = .object, p2 = .object
+  changestr__rr: method = .object
+    arg p1 = .object, p2 = .object
+  countstr__r: method = .object
+    arg p1 = .object
+  translate__rr: method = .object
+    arg p1 = .object, p2 = .object
+  translate__rrr: method = .object
+    arg p1 = .object, p2 = .object, p3 = .object
+  abbrev__r: method = .object
+    arg p1 = .object
+  abbrev__rr: method = .object
+    arg p1 = .object, p2 = .object
+  compare__r: method = .object
+    arg p1 = .object
+  compare__rr: method = .object
+    arg p1 = .object, p2 = .object
+  verify__r: method = .object
+    arg p1 = .object
+  verify__rr: method = .object
+    arg p1 = .object, p2 = .object
+  verify__rrr: method = .object
+    arg p1 = .object, p2 = .object, p3 = .object
+  datatype__v: method = .object
+  datatype__r: method = .object
+    arg p1 = .object
+  sequence__r: method = .object
+    arg p1 = .object
+  abs__v: method = .object
+  sign__v: method = .object
+  max__r: method = .object
+    arg p1 = .object
+  min__r: method = .object
+    arg p1 = .object
+  trunc__v: method = .object
+  trunc__r: method = .object
+    arg p1 = .object
+  format__v: method = .object
+  format__r: method = .object
+    arg p1 = .object
+  format__rr: method = .object
+    arg p1 = .object, p2 = .object
+  format__rrr: method = .object
+    arg p1 = .object, p2 = .object, p3 = .object
+  format__rrrr: method = .object
+    arg p1 = .object, p2 = .object, p3 = .object, p4 = .object
+  format__rrrrr: method = .object
+    arg p1 = .object, p2 = .object, p3 = .object, p4 = .object, p5 = .object
+  c2d__v: method = .object
+  c2d__r: method = .object
+    arg p1 = .object
+  d2c__v: method = .object
+  d2c__r: method = .object
+    arg p1 = .object
+  c2x__v: method = .object
+  x2c__v: method = .object
+  d2x__v: method = .object
+  d2x__r: method = .object
+    arg p1 = .object
+  x2d__v: method = .object
+  x2d__r: method = .object
+    arg p1 = .object
+  b2x__v: method = .object
+  x2b__v: method = .object
+  b2d__v: method = .object
+  d2b__v: method = .object
+  opadd__lnetrexx_lang__rexxset__r: method = .object
+    arg p1 = .object, p2 = .object
+  opsub__lnetrexx_lang__rexxset__r: method = .object
+    arg p1 = .object, p2 = .object
+  opmult__lnetrexx_lang__rexxset__r: method = .object
+    arg p1 = .object, p2 = .object
+  opdiv__lnetrexx_lang__rexxset__r: method = .object
+    arg p1 = .object, p2 = .object
+  opdivi__lnetrexx_lang__rexxset__r: method = .object
+    arg p1 = .object, p2 = .object
+  oprem__lnetrexx_lang__rexxset__r: method = .object
+    arg p1 = .object, p2 = .object
+  oppow__lnetrexx_lang__rexxset__r: method = .object
+    arg p1 = .object, p2 = .object
+  opplus__lnetrexx_lang__rexxset__: method = .object
+    arg p1 = .object
+  opminus__lnetrexx_lang__rexxset__: method = .object
+    arg p1 = .object
+  opcc__lnetrexx_lang__rexxset__r: method = .object
+    arg p1 = .object, p2 = .object
+  opccblank__lnetrexx_lang__rexxset__r: method = .object
+    arg p1 = .object, p2 = .object
+  opeq__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  opnoteq__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  oplt__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  oplteq__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  opgt__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  opgteq__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  opeqs__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  opnoteqs__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  oplts__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  oplteqs__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  opgts__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  opgteqs__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  opand__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  opor__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  opxor__lnetrexx_lang__rexxset__r: method = .int
+    arg p1 = .object, p2 = .object
+  opnot__lnetrexx_lang__rexxset__: method = .int
+    arg p1 = .object
+
+t_BadArgumentException: interface; getmessage__v: method = .object
+t_BadColumnException: interface; getmessage__v: method = .object
+t_BadNumericException: interface; getmessage__v: method = .object
+t_DivideException: interface; getmessage__v: method = .object
+t_ExponentOverflowException: interface; getmessage__v: method = .object
+t_NoOtherwiseException: interface; getmessage__v: method = .object
+t_NotCharacterException: interface; getmessage__v: method = .object
+t_NotLogicException: interface; getmessage__v: method = .object
+
+/* =========================================================================
+ * Lazy Sparse Stem Storage (keyed by Rexx handle _id)
+ * ========================================================================= */
+
+StemTable: class
+  _seed = .string
+  _keys = .string[]
+  _vals = .string[]
+  _live = .int[]
+  _child_ids = .int[]
+  *: factory
+    arg seed = ''
+    _seed = seed
+    return
+  seed: method = .string
+    return _seed
+  set_seed: method = .void
+    arg s = .string
+    _seed = s
+    return
+  find_key: method = .int
+    arg k = .string
+    i = .int
+    do i = 1 to _keys[0]
+      if _keys[i] == k then return i
+    end
+    return 0
+  ensure_key: method = .int
+    arg k = .string
+    idx = .int
+    idx = find_key(k)
+    if idx > 0 then return idx
+    idx = _keys[0] + 1
+    _keys[idx] = k
+    _vals[idx] = _seed
+    _live[idx] = 0
+    _child_ids[idx] = nrxrt..next_value_id()
+    return idx
+  get_val: method = .string
+    arg k = .string
+    idx = .int
+    idx = find_key(k)
+    if idx = 0 then return _seed
+    if _live[idx] = 0 then return _seed
+    return _vals[idx]
+  get_child_id: method = .int
+    arg k = .string
+    idx = .int
+    idx = ensure_key(k)
+    return _child_ids[idx]
+  mark_sub_live: method = .int
+    arg k = .string
+    idx = .int
+    idx = ensure_key(k)
+    _live[idx] = 1
+    return _child_ids[idx]
+  put_val: method = .void
+    arg k = .string, v = .string
+    idx = .int
+    idx = ensure_key(k)
+    _vals[idx] = v
+    _live[idx] = 1
+    return
+  drop_key: method = .void
+    arg k = .string
+    idx = .int
+    idx = find_key(k)
+    if idx = 0 then return
+    _vals[idx] = _seed
+    _live[idx] = 0
+    return
+  has_key: method = .int
+    arg k = .string
+    idx = .int
+    idx = find_key(k)
+    if idx = 0 then return 0
+    return _live[idx] = 1
+  count_entries: method = .int
+    return _keys[0]
+  key_at: method = .string
+    arg i = .int
+    return _keys[i]
+  val_at: method = .string
+    arg i = .int
+    return _vals[i]
+  live_at: method = .int
+    arg i = .int
+    return _live[i]
+  child_at: method = .int
+    arg i = .int
+    return _child_ids[i]
+
+boot: initialiser expose _stem_cap _stem_slot _stem_owner _stem_tables _stem_count
+  i = .int
+  t = .int
+  _stem_cap = 64
+  _stem_slot = .int[]
+  _stem_owner = .int[]
+  _stem_tables = .object[]
+  _stem_slot[64] = 0
+  do i = 1 to 64
+    _stem_slot[i] = 0
+  end
+  _stem_count = 0
+  t = nrxrt..register_type('netrexx.lang.RexxSet', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('netrexx.lang.RexxNode', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('netrexx.lang.RexxIO', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('netrexx.lang.RexxParse', 'java.lang.Object', '', 0, 0)
+  return
+
+stem_probe: procedure = .int expose _stem_cap _stem_slot _stem_owner
+  arg owner_id = .int
+  h = .int
+  at = .int
+  id = .int
+  h = ((owner_id * 2654435761) <and> 2147483647)
+  at = (h <and> (_stem_cap - 1)) + 1
+  do forever
+    id = _stem_slot[at]
+    if id = 0 then return at
+    if _stem_owner[id] = owner_id then return at
+    at = (at <and> (_stem_cap - 1)) + 1
+  end
+  return 0
+
+stem_find: procedure = .int expose _stem_cap _stem_slot _stem_owner
+  arg owner_id = .int
+  at = .int
+  at = stem_probe(owner_id)
+  return _stem_slot[at]
+
+stem_ensure: procedure = .int expose _stem_cap _stem_slot _stem_owner _stem_tables _stem_count
+  arg owner_id = .int, seed = .string
+  at = .int
+  id = .int
+  i = .int
+  next_at = .int
+  at = stem_probe(owner_id)
+  id = _stem_slot[at]
+  if id > 0 then return id
+  if (_stem_count + 1) * 2 >= _stem_cap then do
+    _stem_cap = _stem_cap * 2
+    assembler setattrs _stem_slot, 0
+    _stem_slot[_stem_cap] = 0
+    do i = 1 to _stem_cap
+      _stem_slot[i] = 0
+    end
+    do i = 1 to _stem_count
+      next_at = stem_probe(_stem_owner[i])
+      _stem_slot[next_at] = i
+    end
+    at = stem_probe(owner_id)
+  end
+  _stem_count = _stem_count + 1
+  id = _stem_count
+  _stem_owner[id] = owner_id
+  _stem_tables[id] = .StemTable(seed) as .object
+  _stem_slot[at] = id
+  return id
+
+rexx_stem_get: procedure = .object expose _stem_cap _stem_slot _stem_owner _stem_tables _stem_count
+  arg rx_obj = .object, key_obj = .object
+  oid = .int
+  seed = .string
+  k = .string
+  tid = .int
+  tbl = .StemTable
+  cid = .int
+  val = .string
+  ctid = .int
+  oid = nrxrt..check_non_null(rx_obj, 'Null Rexx stem read')
+  k = rexx_val(key_obj)
+  seed = rexx_val(rx_obj)
+  tid = stem_ensure(oid, seed)
+  tbl = _stem_tables[tid] as .StemTable
+  val = tbl.get_val(k)
+  cid = tbl.get_child_id(k)
+  _stem_tables[tid] = tbl as .object
+  ctid = stem_ensure(cid, tbl.seed())
+  return .c_Rexx(val, cid) as .object
+
+rexx_stem_sub: procedure = .object expose _stem_cap _stem_slot _stem_owner _stem_tables _stem_count
+  arg rx_obj = .object, key_obj = .object
+  oid = .int
+  seed = .string
+  k = .string
+  tid = .int
+  tbl = .StemTable
+  cid = .int
+  val = .string
+  ctid = .int
+  oid = nrxrt..check_non_null(rx_obj, 'Null Rexx stem index')
+  k = rexx_val(key_obj)
+  seed = rexx_val(rx_obj)
+  tid = stem_ensure(oid, seed)
+  tbl = _stem_tables[tid] as .StemTable
+  val = tbl.get_val(k)
+  cid = tbl.mark_sub_live(k)
+  _stem_tables[tid] = tbl as .object
+  ctid = stem_ensure(cid, tbl.seed())
+  return .c_Rexx(val, cid) as .object
+
+rexx_stem_set: procedure = .void expose _stem_cap _stem_slot _stem_owner _stem_tables _stem_count
+  arg rx_obj = .object, key_obj = .object, val_obj = .object
+  oid = .int
+  seed = .string
+  k = .string
+  tid = .int
+  tbl = .StemTable
+  oid = nrxrt..check_non_null(rx_obj, 'Null Rexx stem write')
+  k = rexx_val(key_obj)
+  seed = rexx_val(rx_obj)
+  tid = stem_ensure(oid, seed)
+  tbl = _stem_tables[tid] as .StemTable
+  if nrxrt..is_null(val_obj) then call tbl.drop_key(k)
+  else call tbl.put_val(k, rexx_val(val_obj))
+  _stem_tables[tid] = tbl as .object
+  return
+
+stem_clone_recursive: procedure = .void expose _stem_cap _stem_slot _stem_owner _stem_tables _stem_count
+  arg dst_oid = .int, dst_seed = .string, src_oid = .int
+  stid = .int
+  dtid = .int
+  stbl = .StemTable
+  dtbl = .StemTable
+  n = .int
+  i = .int
+  k = .string
+  scid = .int
+  dcid = .int
+  stid = stem_find(src_oid)
+  if stid = 0 then return
+  stbl = _stem_tables[stid] as .StemTable
+  dtid = stem_ensure(dst_oid, dst_seed)
+  dtbl = _stem_tables[dtid] as .StemTable
+  n = stbl.count_entries()
+  do i = 1 to n
+    if stbl.live_at(i) = 1 then do
+      k = stbl.key_at(i)
+      call dtbl.put_val(k, stbl.val_at(i))
+      scid = stbl.child_at(i)
+      if stem_find(scid) > 0 then do
+        dcid = dtbl.get_child_id(k)
+        _stem_tables[dtid] = dtbl as .object
+        call stem_clone_recursive(dcid, dst_seed, scid)
+        dtbl = _stem_tables[dtid] as .StemTable
+      end
+    end
+  end
+  _stem_tables[dtid] = dtbl as .object
+  return
+
+rexx_keys_array: procedure = .object expose _stem_cap _stem_slot _stem_owner _stem_tables
+  arg rx_obj = .object
+  oid = .int
+  tid = .int
+  tbl = .StemTable
+  keys = .string[]
+  cnt = .int
+  i = .int
+  arr = .object
+  oid = nrxrt..check_non_null(rx_obj, 'Null Rexx loop over')
+  tid = stem_find(oid)
+  cnt = 0
+  if tid > 0 then do
+    tbl = _stem_tables[tid] as .StemTable
+    do i = 1 to tbl.count_entries()
+      if tbl.live_at(i) = 1 then do
+        cnt = cnt + 1
+        keys[cnt] = tbl.key_at(i)
+      end
+    end
+  end
+  arr = nrxrt..arr_new1(9, cnt, 'netrexx.lang.Rexx')
+  do i = 1 to cnt
+    call nrxrt..arr_set_o(arr, i - 1, rexx_of(keys[i]))
+  end
+  return arr
+
+/* =========================================================================
+ * RexxSet, RexxNode, RexxKeyIterator
+ * ========================================================================= */
+
+c_RexxSet: class implements .java_lang..t_Object .t_RexxSet
+  _id = .int
+  _type = .int
+  *: factory
+    arg dgts = 9, frm = 1
+    _id = nrxrt..heap_alloc(2)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('netrexx.lang.RexxSet')
+    if dgts < 1 then call nrxrt..throw_badnum('RexxSet digits < 1')
+    if frm <> 1 & frm <> 2 then call nrxrt..throw_badarg('RexxSet invalid form')
+    call nrxrt..field_set_int(self as .object, 1, dgts)
+    call nrxrt..field_set_int(self as .object, 2, frm)
+    return
+  getdigits__v: method = .int
+    return nrxrt..field_get_int(self as .object, 1)
+  getform__v: method = .int
+    return nrxrt..field_get_int(self as .object, 2)
+  setdigits__i: method = .void
+    arg d = .int
+    if d < 1 then call nrxrt..throw_badnum('RexxSet digits < 1')
+    call nrxrt..field_set_int(self as .object, 1, d)
+    return
+  setdigits__r: method = .void
+    arg r = .object
+    call setdigits__i(nrxrt..dec_to_int(rexx_val(r)))
+    return
+  setform__i: method = .void
+    arg f = .int
+    if f <> 1 & f <> 2 then call nrxrt..throw_badarg('RexxSet invalid form')
+    call nrxrt..field_set_int(self as .object, 2, f)
+    return
+  setform__r: method = .void
+    arg r = .object
+    w = .string
+    w = lower(strip(rexx_val(r)))
+    if w == 'scientific' then call setform__i(1)
+    else if w == 'engineering' then call setform__i(2)
+    else call nrxrt..throw_badarg('Invalid numeric form: ' || w)
+    return
+  formword__v: method = .object
+    if getform__v() = 2 then return rexx_of('engineering')
+    return rexx_of('scientific')
+  tostring__v: method = .object
+    return java_lang..str_of('RexxSet(digits=' || getdigits__v() || ',form=' || getform__v() || ')')
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+RexxSet__get_SCIENTIFIC: procedure = .int
+  return 1
+
+RexxSet__get_ENGINEERING: procedure = .int
+  return 2
+
+RexxSet__get_DEFAULT_DIGITS: procedure = .int
+  return 9
+
+RexxSet__new__V: procedure = .object
+  return nrxrt..tag_heap_ref(.c_RexxSet(9, 1) as .object)
+
+RexxSet__new__I: procedure = .object
+  arg d = .int
+  return nrxrt..tag_heap_ref(.c_RexxSet(d, 1) as .object)
+
+RexxSet__new__II: procedure = .object
+  arg d = .int, f = .int
+  return nrxrt..tag_heap_ref(.c_RexxSet(d, f) as .object)
+
+RexxSet__new__Lnetrexx_lang__RexxSet__: procedure = .object
+  arg other = .object
+  rs = .c_RexxSet
+  if nrxrt..is_null(other) then return nrxrt..tag_heap_ref(.c_RexxSet(9, 1) as .object)
+  rs = other as .c_RexxSet
+  return nrxrt..tag_heap_ref(.c_RexxSet(rs.getdigits__v(), rs.getform__v()) as .object)
+
+c_RexxNode: class implements .java_lang..t_Object .t_RexxNode
+  _id = .int
+  _type = .int
+  _owner = .object
+  _key = .object
+  *: factory
+    arg owner_rx = .object, key_rx = .object
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('netrexx.lang.RexxNode')
+    _owner = owner_rx
+    _key = key_rx
+    return
+  leaf__v: method = .object
+    return rexx_stem_get(_owner, _key)
+  setleaf__r: method = .void
+    arg val = .object
+    call rexx_stem_set(_owner, _key, val)
+    return
+  tostring__v: method = .object
+    return java_lang..str_of(rexx_val(leaf__v()))
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+c_RexxKeyIterator: class implements .java_lang..t_Object .java_util..t_Iterator .t_RexxKeyIterator
+  _id = .int
+  _type = .int
+  *: factory
+    arg keys_arr = .object
+    _id = nrxrt..heap_alloc(3)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.Iterator')
+    call nrxrt..field_set_obj(self as .object, 1, keys_arr)
+    call nrxrt..field_set_int(self as .object, 2, 0)
+    call nrxrt..field_set_int(self as .object, 3, nrxrt..arr_len(keys_arr))
+    return
+  hasnext__v: method = .int
+    return nrxrt..field_get_int(self as .object, 2) < nrxrt..field_get_int(self as .object, 3)
+  next__v: method = .object
+    idx = .int
+    len = .int
+    arr = .object
+    res = .object
+    idx = nrxrt..field_get_int(self as .object, 2)
+    len = nrxrt..field_get_int(self as .object, 3)
+    if idx >= len then do
+      call nrxrt..throw_nsee('Rexx stem iterator exhausted')
+      return nrxrt..null_ref()
+    end
+    arr = nrxrt..field_get_obj(self as .object, 1)
+    res = nrxrt..arr_get_o(arr, idx)
+    call nrxrt..field_set_int(self as .object, 2, idx + 1)
+    return res
+  remove__v: method = .void
+    call nrxrt..throw_uoe('Rexx stem iterator remove unsupported')
+    return
+  tostring__v: method = .object
+    return java_lang..str_of('RexxKeyIterator')
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+/* =========================================================================
+ * Rexx Class Implementation
+ * ========================================================================= */
+
+extract_set_digits: procedure = .int
+  arg set_obj = .object
+  if nrxrt..is_null(set_obj) then return nrxrt..get_digits()
+  return (set_obj as .c_RexxSet).getdigits__v()
+
+extract_set_form: procedure = .int
+  arg set_obj = .object
+  if nrxrt..is_null(set_obj) then return nrxrt..get_form()
+  return (set_obj as .c_RexxSet).getform__v()
+
+pad_cp_of: procedure = .int
+  arg pad_obj = .object
+  ps = .string
+  n = .int
+  cp = .int
+  idx0 = 0
+  ps = rexx_val(pad_obj)
+  n = 0
+  assembler strlen n, ps
+  if n \= 1 then do
+    call nrxrt..throw_badarg('Pad must be a single character, got length ' || n)
+    return 32
+  end
+  assembler strchar cp, ps, idx0
+  return cp
+
+pad_str_of: procedure = .string
+  arg pad_obj = .object
+  cp = .int
+  out = ''
+  cp = pad_cp_of(pad_obj)
+  assembler appendchar out, cp
+  return out
+
+req_nonneg: procedure = .int
+  arg r = .object, label = 'length'
+  v = .int
+  if r is .c_Rexx then v = (r as .c_Rexx).tolong__v()
+  else v = nrxrt..dec_to_int(rexx_val(r))
+  if v < 0 then call nrxrt..throw_badarg(label || ' must be non-negative: ' || v)
+  return v
+
+req_pos: procedure = .int
+  arg r = .object, label = 'position'
+  v = .int
+  if r is .c_Rexx then v = (r as .c_Rexx).tolong__v()
+  else v = nrxrt..dec_to_int(rexx_val(r))
+  if v < 1 then call nrxrt..throw_badarg(label || ' must be positive: ' || v)
+  return v
+
+_nrx_pow10_dec: procedure = .decimal
+  arg exp_n = .int
+  select exp_n
+    when 0 then return 1d
+    when 1 then return 10d
+    when 2 then return 100d
+    when 3 then return 1000d
+    when 4 then return 10000d
+    when 5 then return 100000d
+    when 6 then return 1000000d
+    when 7 then return 10000000d
+    when 8 then return 100000000d
+    when 9 then return 1000000000d
+    when 10 then return 10000000000d
+    when 11 then return 100000000000d
+    when 12 then return 1000000000000d
+    when 13 then return 10000000000000d
+    when 14 then return 100000000000000d
+    when 15 then return 1000000000000000d
+    when 16 then return 10000000000000000d
+    when 17 then return 100000000000000000d
+    when 18 then return 1000000000000000000d
+    otherwise return 0d
+  end
+  return 0d
+
+/* 4-Slot Single-Domain NetRexx c_Rexx Value Carrier (fits inline in rxnano 4-slot nano_obj).
+ * Slot 1 (_id):   unique value/stem ID
+ * Slot 2 (_type): low 16 bits == 3 (TYPE_REXX) + unified memoization bits:
+ *                 65536     = NRX_RX_HAS_STR     (_val current)
+ *                 131072    = NRX_RX_LAZY_DEC    (_dec current, _val == '')
+ *                 262144    = NRX_RX_EXACT_DEC18 (_val current + unrounded <=18-digit _dec)
+ *                 524288    = NRX_RX_NON_NUM     (_val current + validated non-numeric)
+ *                 1048576   = NRX_RX_FORM_ENG    (op_form == 2 for LAZY_DEC)
+ *                 2097152   = NRX_RX_ZERO_SCALE  (frac_scale guaranteed 0)
+ *                 bits 22..26 (* 2^22): sig_digits (0..18)
+ *                 bits 27..38 (* 2^27): frac_scale (0..4095)
+ *                 bits 39..50 (* 2^39): op_digits  (1..4094)
+ * Slot 3 (_val):  verbatim .string when current, '' when lazy
+ * Slot 4 (_dec):  unrounded <=18-digit .decimal or lazy arithmetic output */
+c_Rexx: class implements .java_lang..t_Object .java_lang..t_Comparable .java_lang..t_Iterable .t_Rexx
+  _id = .int
+  _type = .int
+  _val = .string
+  _dec = .decimal
+
+  *: factory
+    arg text = '', explicit_id = 0
+    _type = 3 + 65536
+    _val = text
+    _dec = 0d
+    if explicit_id > 0 then _id = explicit_id
+    else _id = nrxrt..next_value_id()
+    return
+
+  ofLazyDec: factory
+    arg dval = .decimal, dgts = .int, frm = .int, op_scale = .int, zero_sc = 0
+    sc = .int; t = .int
+    sc = op_scale
+    if sc < 0 then sc = 0
+    if sc > 4094 then sc = 4095
+    t = 3 + 131072
+    if frm = 2 then t = t + 1048576
+    if zero_sc then t = t + 2097152
+    t = t + (sc * 134217728) + (dgts * 549755813888)
+    _id = nrxrt..next_value_id()
+    _type = t
+    _val = ''
+    _dec = dval
+    return
+
+  ofIntFast: factory
+    arg iv = .int
+    _id = nrxrt..next_value_id()
+    _type = 3 + 131072 + 2097152 + (19 * 549755813888)
+    _val = ''
+    _dec = nrxrt..dec_int_to_dec19(iv)
+    return
+
+  raw_text: method = .string
+    t = .int; dgts = .int; sc = .int; frm = .int; s = .string
+    t = _type
+    if (t <and> 65536) <> 0 then return _val
+    if (t <and> 131072) <> 0 then do
+      dgts = (t <idiv> 549755813888) <and> 4095
+      sc = (t <idiv> 134217728) <and> 4095
+      frm = 1
+      if (t <and> 1048576) <> 0 then frm = 2
+      if sc >= 4095 then sc = 0
+      s = nrxrt..dec_format_lazy(_dec, dgts, frm, sc)
+      _val = s
+      _type = 3 + 65536
+      return s
+    end
+    return _val
+
+  nrx_stem_id: method = .int
+    return _id
+
+  /* Returns 1 = cached exact <=18 or lazy decimal, 2 = valid >18-digit string, 0 = non-numeric */
+  nrx_ensure_num: method = .int
+    t = .int; parsed = .decimal; sig = .int; sc = .int; st = .int
+    t = _type
+    if (t <and> 131072) <> 0 then return 1
+    if (t <and> 262144) <> 0 then return 1
+    if (t <and> 524288) <> 0 then return 0
+    parsed = 0d; sig = 0; sc = 0
+    st = nrxrt..dec_try_parse_exact18(_val, parsed, sig, sc)
+    if st = 1 then do
+      _dec = parsed
+      t = t <or> 262144
+      if sc = 0 then t = t <or> 2097152
+      t = t + (sig * 4194304) + (sc * 134217728)
+      _type = t
+      return 1
+    end
+    if st = 0 then do
+      if \nrxrt..dec_validate(_val) then do
+        _type = t <or> 524288
+        return 0
+      end
+      return 2
+    end
+    return 2
+
+  nrx_dec_for_digits: method = .decimal
+    arg dgts = .int, frm = .int
+    t = .int; sig = .int
+    t = _type
+    if (t <and> 131072) <> 0 then do
+      sig = (t <idiv> 549755813888) <and> 4095
+      if sig <= dgts then return _dec
+      return nrxrt..dec_round_to(_dec, dgts, frm)
+    end
+    if (t <and> 262144) <> 0 then do
+      sig = (t <idiv> 4194304) <and> 31
+      if sig <= dgts then return _dec
+      return nrxrt..dec_round_to(_dec, dgts, frm)
+    end
+    return 0d
+
+  nrx_scale_fast: method = .int
+    t = .int; sc = .int; op_dg = .int; rem = .int; abs_d = .decimal; lim_d = .decimal
+    t = _type
+    if (t <and> 2097152) <> 0 then return 0
+    if (t <and> 262144) <> 0 then do
+      sc = (t <idiv> 134217728) <and> 4095
+      if sc < 4095 then return sc
+      return nrxrt..dec_fraction_scale(_val)
+    end
+    if (t <and> 131072) <> 0 then do
+      sc = (t <idiv> 134217728) <and> 4095
+      op_dg = (t <idiv> 549755813888) <and> 4095
+      if sc > 0 & sc < 4095 & op_dg > sc then do
+        rem = op_dg - sc
+        if rem <= 18 then do
+          abs_d = _dec
+          if abs_d < 0d then abs_d = -abs_d
+          lim_d = _nrx_pow10_dec(rem)
+          if abs_d >= 0.000001d & abs_d < lim_d then return sc
+        end
+      end
+      return nrxrt..dec_fraction_scale(raw_text())
+    end
+    return nrxrt..dec_fraction_scale(raw_text())
+
+  nrx_arith_bin: method = .object
+    arg op = .int, set_obj = .object, rhs_obj = .object
+    dgts = .int; frm = .int; lst = .int; rst = .int; lsc = .int; rsc = .int; sc = .int
+    dl = .decimal; dr = .decimal; out_d = .decimal; ok = .int
+    rhs_rx = .c_Rexx; ls = .string; rs = .string
+    dgts = extract_set_digits(set_obj)
+    frm = extract_set_form(set_obj)
+    rhs_rx = rexx_from_obj(rhs_obj) as .c_Rexx
+    if nrxrt..is_null(rhs_obj) then do
+      call nrxrt..throw_npe('Null Rexx operand')
+      return rexx_of('0')
+    end
+    lst = nrx_ensure_num()
+    if lst = 0 then do
+      call nrxrt..throw_badnum('Non-numeric value: ' || raw_text())
+      return rexx_of('0')
+    end
+    rst = rhs_rx.nrx_ensure_num()
+    if rst = 0 then do
+      call nrxrt..throw_badnum('Non-numeric value: ' || rhs_rx.raw_text())
+      return rexx_of('0')
+    end
+    if lst = 1 & rst = 1 & dgts <= 4094 then do
+      sc = 0
+      if op = 1 | op = 2 then do
+        lsc = nrx_scale_fast(); rsc = rhs_rx.nrx_scale_fast()
+        sc = lsc; if rsc > sc then sc = rsc
+      end
+      else if op = 3 then do
+        sc = nrx_scale_fast() + rhs_rx.nrx_scale_fast()
+      end
+      dl = nrx_dec_for_digits(dgts, frm)
+      dr = rhs_rx.nrx_dec_for_digits(dgts, frm)
+      ok = 0
+      out_d = nrxrt..dec_op_val(op, dl, dr, dgts, frm, ok)
+      if \ok then return rexx_of('0')
+      if out_d = 0d then return .c_Rexx.ofIntFast(0) as .object
+      return .c_Rexx.ofLazyDec(out_d, dgts, frm, sc, (sc = 0 | op = 5)) as .object
+    end
+    ls = raw_text()
+    rs = rhs_rx.raw_text()
+    return rexx_of(nrxrt..dec_op(op, ls, rs, dgts, frm))
+
+  nrx_arith_un: method = .object
+    arg op = .int, set_obj = .object
+    dgts = .int; frm = .int; st = .int; dl = .decimal; out_d = .decimal; ok = .int
+    dgts = extract_set_digits(set_obj)
+    frm = extract_set_form(set_obj)
+    st = nrx_ensure_num()
+    if st = 0 then do
+      call nrxrt..throw_badnum('Non-numeric value: ' || raw_text())
+      return rexx_of('0')
+    end
+    if st = 1 & dgts <= 4094 then do
+      dl = nrx_dec_for_digits(dgts, frm)
+      ok = 0
+      out_d = nrxrt..dec_op_val(op, dl, 0d, dgts, frm, ok)
+      if \ok then return rexx_of('0')
+      if out_d = 0d then return .c_Rexx.ofIntFast(0) as .object
+      return .c_Rexx.ofLazyDec(out_d, dgts, frm, 0, (nrx_scale_fast() = 0)) as .object
+    end
+    return rexx_of(nrxrt..dec_op(op, raw_text(), '', dgts, frm))
+
+  nrx_cmp_obj: method = .int
+    arg set_obj = .object, rhs_obj = .object, use_set = 0
+    dgts = .int; frm = .int; lst = .int; rst = .int
+    rhs_rx = .c_Rexx; dl = .decimal; dr = .decimal
+    if use_set then do
+      dgts = extract_set_digits(set_obj)
+      frm = extract_set_form(set_obj)
+    end
+    else do
+      dgts = nrxrt..get_digits()
+      frm = nrxrt..get_form()
+    end
+    if rhs_obj is .c_Rexx then do
+      rhs_rx = rhs_obj as .c_Rexx
+      lst = nrx_ensure_num()
+      rst = rhs_rx.nrx_ensure_num()
+      if lst = 1 & rst = 1 then do
+        dl = nrx_dec_for_digits(dgts, frm)
+        dr = rhs_rx.nrx_dec_for_digits(dgts, frm)
+        return nrxrt..dec_cmp_val(dl, dr, dgts, frm)
+      end
+      return nrxrt..dec_cmp(raw_text(), rhs_rx.raw_text())
+    end
+    return nrxrt..dec_cmp(raw_text(), rexx_val(rhs_obj))
+
+  /* Object / CharSequence / Comparable / Iterable */
+  tostring__v: method = .object
+    return java_lang..str_of(raw_text())
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(3)
+  hashcode__v: method = .int
+    return (java_lang..str_of(raw_text()) as .java_lang..c_String).hashcode__v()
+  equals__o: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if nrxrt..ref_type(other) = 3 then return nrx_cmp_obj(nrxrt..null_ref(), other, 0) = 0
+    if nrxrt..ref_type(other) = 2 then return raw_text() == java_lang..str_val(other)
+    return 0
+  compareto__o: method = .int
+    arg other = .object
+    ignored = nrxrt..check_non_null(other, 'Rexx.compareTo null')
+    return nrx_cmp_obj(nrxrt..null_ref(), other, 0)
+  charat__i: method = .int
+    arg idx0 = .int
+    n = .int
+    cp = .int
+    s = .string
+    s = raw_text()
+    n = 0
+    assembler strlen n, s
+    if idx0 < 0 | idx0 >= n then do
+      call nrxrt..throw_sioobe('Rexx charAt out of bounds: ' || idx0)
+      return 0
+    end
+    assembler strchar cp, s, idx0
+    return cp
+  codepointat__i: method = .int
+    arg idx0 = .int
+    return charat__i(idx0)
+  subsequence__ii: method = .object
+    arg b = .int, e = .int
+    return (java_lang..str_of(raw_text()) as .java_lang..c_String).substring__ii(b, e)
+  iterator__v: method = .object
+    return nrxrt..tag_heap_ref(.c_RexxKeyIterator(rexx_keys_array(self as .object)) as .object)
+
+  /* Primitive Conversions */
+  toboolean__v: method = .int
+    st = .int; s = .string
+    if (_type <and> 65536) <> 0 then do
+      if _val == '1' then return 1
+      if _val == '0' then return 0
+    end
+    st = nrx_ensure_num()
+    if st = 1 then do
+      if _dec = 1d then return 1
+      if _dec = 0d then return 0
+    end
+    else if st = 2 then do
+      s = raw_text()
+      if nrxrt..dec_cmp(s, '1') = 0 then return 1
+      if nrxrt..dec_cmp(s, '0') = 0 then return 0
+    end
+    s = raw_text()
+    call nrxrt..throw_notlogic('Not a boolean logic value (0 or 1): "' || s || '"')
+    return 0
+  tobyte__v: method = .int
+    v = .int
+    v = tolong__v()
+    if v < -128 | v > 127 then call nrxrt..throw_nfe('Value out of byte range: ' || raw_text())
+    return v
+  toshort__v: method = .int
+    v = .int
+    v = tolong__v()
+    if v < -32768 | v > 32767 then call nrxrt..throw_nfe('Value out of short range: ' || raw_text())
+    return v
+  tochar__v: method = .int
+    n = .int
+    cp = .int
+    idx0 = 0
+    s = .string
+    s = raw_text()
+    n = 0
+    assembler strlen n, s
+    if n \= 1 then do
+      call nrxrt..throw_notchar('Rexx.tochar requires length 1, got ' || n)
+      return 0
+    end
+    assembler strchar cp, s, idx0
+    return cp
+  toint__v: method = .int
+    v = .int
+    v = tolong__v()
+    if v < -2147483648 | v > 2147483647 then call nrxrt..throw_nfe('Value out of int range: ' || raw_text())
+    return v
+  tolong__v: method = .int
+    st = .int
+    st = nrx_ensure_num()
+    if st = 1 then return nrxrt..dec_val_to_int(_dec)
+    return nrxrt..dec_to_int(raw_text())
+  tofloat__v: method = .float
+    st = .int
+    st = nrx_ensure_num()
+    if st = 1 then return nrxrt..dec_val_to_float(_dec)
+    return nrxrt..dec_to_float(raw_text())
+  todouble__v: method = .float
+    st = .int
+    st = nrx_ensure_num()
+    if st = 1 then return nrxrt..dec_val_to_float(_dec)
+    return nrxrt..dec_to_float(raw_text())
+  tochararray__v: method = .object
+    return (java_lang..str_of(raw_text()) as .java_lang..c_String).tochararray__v()
+
+  /* Associative Stems */
+  getnode__r: method = .object
+    arg key_rx = .object
+    return .c_RexxNode(self as .object, key_rx) as .object
+  exists__r: method = .object
+    arg key_rx = .object
+    tid = .int
+    tbl = .StemTable
+    tid = stem_find(_id)
+    if tid = 0 then return rexx_of('0')
+    tbl = stem_get_table_by_tid(tid)
+    if tbl.has_key(rexx_val(key_rx)) then return rexx_of('1')
+    return rexx_of('0')
+  copyindexed__r: method = .object
+    arg other = .object
+    oid = .int
+    oid = nrxrt..check_non_null(other, 'copyindexed null source')
+    call stem_clone_recursive(_id, raw_text(), oid)
+    return self as .object
+
+  /* Core Rexx BIF Methods */
+  length__v: method = .object
+    n = .int; s = .string
+    s = raw_text()
+    n = 0
+    assembler strlen n, s
+    return .c_Rexx.ofIntFast(n) as .object
+  substr__r: method = .object
+    arg n_rx = .object
+    pos1 = .int
+    pos1 = req_pos(n_rx, 'substr start')
+    return rexx_of(substr(raw_text(), pos1))
+  substr__rr: method = .object
+    arg n_rx = .object, len_rx = .object
+    return substr__rrr(n_rx, len_rx, rexx_of(' '))
+  substr__rrr: method = .object
+    arg n_rx = .object, len_rx = .object, pad_rx = .object
+    pos1 = .int
+    ln = .int
+    ps = .string
+    pos1 = req_pos(n_rx, 'substr start')
+    ln = req_nonneg(len_rx, 'substr length')
+    ps = pad_str_of(pad_rx)
+    return rexx_of(substr(raw_text(), pos1, ln, ps))
+  left__r: method = .object
+    arg len_rx = .object
+    return left__rr(len_rx, rexx_of(' '))
+  left__rr: method = .object
+    arg len_rx = .object, pad_rx = .object
+    ln = .int
+    ps = .string
+    ln = req_nonneg(len_rx, 'left length')
+    ps = pad_str_of(pad_rx)
+    return rexx_of(left(raw_text(), ln, ps))
+  right__r: method = .object
+    arg len_rx = .object
+    return right__rr(len_rx, rexx_of(' '))
+  right__rr: method = .object
+    arg len_rx = .object, pad_rx = .object
+    ln = .int
+    ps = .string
+    ln = req_nonneg(len_rx, 'right length')
+    ps = pad_str_of(pad_rx)
+    return rexx_of(right(raw_text(), ln, ps))
+  pos__r: method = .object
+    arg needle_rx = .object
+    return pos__rr(needle_rx, rexx_of('1'))
+  pos__rr: method = .object
+    arg needle_rx = .object, start_rx = .object
+    st = .int
+    st = req_pos(start_rx, 'pos start')
+    return .c_Rexx.ofIntFast(pos(rexx_val(needle_rx), raw_text(), st)) as .object
+  lastpos__r: method = .object
+    arg needle_rx = .object
+    return .c_Rexx.ofIntFast(lastpos(rexx_val(needle_rx), raw_text())) as .object
+  lastpos__rr: method = .object
+    arg needle_rx = .object, start_rx = .object
+    st = .int
+    st = req_pos(start_rx, 'lastpos start')
+    return .c_Rexx.ofIntFast(lastpos(rexx_val(needle_rx), raw_text(), st)) as .object
+  strip__v: method = .object
+    return rexx_of(strip(raw_text()))
+  strip__r: method = .object
+    arg opt_rx = .object
+    return strip__rr(opt_rx, rexx_of(' '))
+  strip__rr: method = .object
+    arg opt_rx = .object, ch_rx = .object
+    opt = .string
+    ch = .string
+    opt = upper(left(strip(rexx_val(opt_rx)), 1))
+    if opt \== 'L' & opt \== 'T' & opt \== 'B' then do
+      call nrxrt..throw_badarg('Invalid strip option: ' || rexx_val(opt_rx))
+      return rexx_of('')
+    end
+    ch = pad_str_of(ch_rx)
+    return rexx_of(strip(raw_text(), opt, ch))
+  space__v: method = .object
+    return rexx_of(space(raw_text()))
+  space__r: method = .object
+    arg n_rx = .object
+    return space__rr(n_rx, rexx_of(' '))
+  space__rr: method = .object
+    arg n_rx = .object, pad_rx = .object
+    ln = .int
+    ps = .string
+    ln = req_nonneg(n_rx, 'space count')
+    ps = pad_str_of(pad_rx)
+    return rexx_of(space(raw_text(), ln, ps))
+  words__v: method = .object
+    return .c_Rexx.ofIntFast(words(raw_text())) as .object
+  word__r: method = .object
+    arg n_rx = .object
+    idx = .int
+    idx = req_pos(n_rx, 'word index')
+    return rexx_of(word(raw_text(), idx))
+  wordindex__r: method = .object
+    arg n_rx = .object
+    idx = .int
+    idx = req_pos(n_rx, 'wordindex')
+    return .c_Rexx.ofIntFast(wordindex(raw_text(), idx)) as .object
+  wordlength__r: method = .object
+    arg n_rx = .object
+    idx = .int
+    idx = req_pos(n_rx, 'wordlength')
+    return .c_Rexx.ofIntFast(wordlength(raw_text(), idx)) as .object
+  wordpos__r: method = .object
+    arg phrase_rx = .object
+    return .c_Rexx.ofIntFast(wordpos(rexx_val(phrase_rx), raw_text())) as .object
+  wordpos__rr: method = .object
+    arg phrase_rx = .object, start_rx = .object
+    st = .int
+    st = req_pos(start_rx, 'wordpos start')
+    return .c_Rexx.ofIntFast(wordpos(rexx_val(phrase_rx), raw_text(), st)) as .object
+  subword__r: method = .object
+    arg n_rx = .object
+    idx = .int
+    idx = req_pos(n_rx, 'subword start')
+    return rexx_of(subword(raw_text(), idx))
+  subword__rr: method = .object
+    arg n_rx = .object, len_rx = .object
+    idx = .int
+    ln = .int
+    idx = req_pos(n_rx, 'subword start')
+    ln = req_nonneg(len_rx, 'subword length')
+    return rexx_of(subword(raw_text(), idx, ln))
+  delword__r: method = .object
+    arg n_rx = .object
+    idx = .int
+    idx = req_pos(n_rx, 'delword start')
+    return rexx_of(delword(raw_text(), idx))
+  delword__rr: method = .object
+    arg n_rx = .object, len_rx = .object
+    idx = .int
+    ln = .int
+    idx = req_pos(n_rx, 'delword start')
+    ln = req_nonneg(len_rx, 'delword length')
+    return rexx_of(delword(raw_text(), idx, ln))
+  delstr__r: method = .object
+    arg n_rx = .object
+    idx = .int
+    idx = req_pos(n_rx, 'delstr start')
+    return rexx_of(delstr(raw_text(), idx))
+  delstr__rr: method = .object
+    arg n_rx = .object, len_rx = .object
+    idx = .int
+    ln = .int
+    idx = req_pos(n_rx, 'delstr start')
+    ln = req_nonneg(len_rx, 'delstr length')
+    return rexx_of(delstr(raw_text(), idx, ln))
+  insert__r: method = .object
+    arg new_rx = .object
+    return rexx_of(insert(rexx_val(new_rx), raw_text()))
+  insert__rr: method = .object
+    arg new_rx = .object, n_rx = .object
+    idx = .int
+    idx = req_nonneg(n_rx, 'insert position')
+    return rexx_of(insert(rexx_val(new_rx), raw_text(), idx))
+  insert__rrr: method = .object
+    arg new_rx = .object, n_rx = .object, len_rx = .object
+    return insert__rrrr(new_rx, n_rx, len_rx, rexx_of(' '))
+  insert__rrrr: method = .object
+    arg new_rx = .object, n_rx = .object, len_rx = .object, pad_rx = .object
+    idx = .int
+    ln = .int
+    ps = .string
+    idx = req_nonneg(n_rx, 'insert position')
+    ln = req_nonneg(len_rx, 'insert length')
+    ps = pad_str_of(pad_rx)
+    return rexx_of(insert(rexx_val(new_rx), raw_text(), idx, ln, ps))
+  overlay__r: method = .object
+    arg new_rx = .object
+    return rexx_of(overlay(rexx_val(new_rx), raw_text()))
+  overlay__rr: method = .object
+    arg new_rx = .object, n_rx = .object
+    idx = .int
+    idx = req_pos(n_rx, 'overlay position')
+    return rexx_of(overlay(rexx_val(new_rx), raw_text(), idx))
+  overlay__rrr: method = .object
+    arg new_rx = .object, n_rx = .object, len_rx = .object
+    return overlay__rrrr(new_rx, n_rx, len_rx, rexx_of(' '))
+  overlay__rrrr: method = .object
+    arg new_rx = .object, n_rx = .object, len_rx = .object, pad_rx = .object
+    idx = .int
+    ln = .int
+    ps = .string
+    idx = req_pos(n_rx, 'overlay position')
+    ln = req_nonneg(len_rx, 'overlay length')
+    ps = pad_str_of(pad_rx)
+    return rexx_of(overlay(rexx_val(new_rx), raw_text(), idx, ln, ps))
+  center__r: method = .object
+    arg len_rx = .object
+    return center__rr(len_rx, rexx_of(' '))
+  center__rr: method = .object
+    arg len_rx = .object, pad_rx = .object
+    ln = .int
+    ps = .string
+    ln = req_nonneg(len_rx, 'center length')
+    ps = pad_str_of(pad_rx)
+    return rexx_of(center(raw_text(), ln, ps))
+  centre__r: method = .object
+    arg len_rx = .object
+    return center__r(len_rx)
+  centre__rr: method = .object
+    arg len_rx = .object, pad_rx = .object
+    return center__rr(len_rx, pad_rx)
+  copies__r: method = .object
+    arg n_rx = .object
+    cnt = .int
+    cnt = req_nonneg(n_rx, 'copies count')
+    return rexx_of(copies(raw_text(), cnt))
+  reverse__v: method = .object
+    n = .int
+    i = .int
+    cp = .int
+    s = .string
+    out = ''
+    s = raw_text()
+    n = 0
+    assembler strlen n, s
+    do i = n - 1 to 0 by -1
+      assembler strchar cp, s, i
+      assembler appendchar out, cp
+    end
+    return rexx_of(out)
+  upper__v: method = .object
+    return rexx_of(rxunicode..toUppercase(raw_text()))
+  upper__r: method = .object
+    arg n_rx = .object
+    pos1 = .int
+    pre = .string
+    tail = .string
+    s = .string
+    s = raw_text()
+    pos1 = req_pos(n_rx, 'upper start')
+    if pos1 = 1 then return rexx_of(rxunicode..toUppercase(s))
+    pre = left(s, pos1 - 1)
+    tail = substr(s, pos1)
+    return rexx_of(pre || rxunicode..toUppercase(tail))
+  upper__rr: method = .object
+    arg n_rx = .object, len_rx = .object
+    pos1 = .int
+    ln = .int
+    pre = .string
+    mid = .string
+    post = .string
+    s = .string
+    s = raw_text()
+    pos1 = req_pos(n_rx, 'upper start')
+    ln = req_nonneg(len_rx, 'upper length')
+    if ln = 0 then return rexx_of(s)
+    pre = ''
+    if pos1 > 1 then pre = left(s, pos1 - 1)
+    mid = substr(s, pos1, ln)
+    post = ''
+    if pos1 + ln <= length(s) then post = substr(s, pos1 + ln)
+    return rexx_of(pre || rxunicode..toUppercase(mid) || post)
+  lower__v: method = .object
+    return rexx_of(rxunicode..toLowercase(raw_text()))
+  lower__r: method = .object
+    arg n_rx = .object
+    pos1 = .int
+    pre = .string
+    tail = .string
+    s = .string
+    s = raw_text()
+    pos1 = req_pos(n_rx, 'lower start')
+    if pos1 = 1 then return rexx_of(rxunicode..toLowercase(s))
+    pre = left(s, pos1 - 1)
+    tail = substr(s, pos1)
+    return rexx_of(pre || rxunicode..toLowercase(tail))
+  lower__rr: method = .object
+    arg n_rx = .object, len_rx = .object
+    pos1 = .int
+    ln = .int
+    pre = .string
+    mid = .string
+    post = .string
+    s = .string
+    s = raw_text()
+    pos1 = req_pos(n_rx, 'lower start')
+    ln = req_nonneg(len_rx, 'lower length')
+    if ln = 0 then return rexx_of(s)
+    pre = ''
+    if pos1 > 1 then pre = left(s, pos1 - 1)
+    mid = substr(s, pos1, ln)
+    post = ''
+    if pos1 + ln <= length(s) then post = substr(s, pos1 + ln)
+    return rexx_of(pre || rxunicode..toLowercase(mid) || post)
+  changestr__rr: method = .object
+    arg needle_rx = .object, new_rx = .object
+    return rexx_of(changestr(rexx_val(needle_rx), raw_text(), rexx_val(new_rx)))
+  countstr__r: method = .object
+    arg needle_rx = .object
+    return .c_Rexx.ofIntFast(countstr(rexx_val(needle_rx), raw_text())) as .object
+  translate__rr: method = .object
+    arg to_rx = .object, ti_rx = .object
+    return rexx_of(translate(raw_text(), rexx_val(to_rx), rexx_val(ti_rx)))
+  translate__rrr: method = .object
+    arg to_rx = .object, ti_rx = .object, pad_rx = .object
+    ps = .string
+    ps = pad_str_of(pad_rx)
+    return rexx_of(translate(raw_text(), rexx_val(to_rx), rexx_val(ti_rx), ps))
+  abbrev__r: method = .object
+    arg info_rx = .object
+    return .c_Rexx.ofIntFast(abbrev(raw_text(), rexx_val(info_rx))) as .object
+  abbrev__rr: method = .object
+    arg info_rx = .object, len_rx = .object
+    ln = .int
+    ln = req_nonneg(len_rx, 'abbrev length')
+    return .c_Rexx.ofIntFast(abbrev(raw_text(), rexx_val(info_rx), ln)) as .object
+  compare__r: method = .object
+    arg tgt_rx = .object
+    return compare__rr(tgt_rx, rexx_of(' '))
+  compare__rr: method = .object
+    arg tgt_rx = .object, pad_rx = .object
+    ps = .string
+    ps = pad_str_of(pad_rx)
+    return .c_Rexx.ofIntFast(compare(raw_text(), rexx_val(tgt_rx), ps)) as .object
+  verify__r: method = .object
+    arg ref_rx = .object
+    return .c_Rexx.ofIntFast(verify(raw_text(), rexx_val(ref_rx))) as .object
+  verify__rr: method = .object
+    arg ref_rx = .object, opt_rx = .object
+    return verify__rrr(ref_rx, opt_rx, rexx_of('1'))
+  verify__rrr: method = .object
+    arg ref_rx = .object, opt_rx = .object, start_rx = .object
+    st = .int
+    opt = .string
+    st = req_pos(start_rx, 'verify start')
+    opt = upper(left(strip(rexx_val(opt_rx)), 1))
+    if opt \== 'N' & opt \== 'M' then do
+      call nrxrt..throw_badarg('Invalid verify option: ' || rexx_val(opt_rx))
+      return rexx_of('0')
+    end
+    return .c_Rexx.ofIntFast(verify(raw_text(), rexx_val(ref_rx), opt, st)) as .object
+  datatype__v: method = .object
+    if nrx_ensure_num() > 0 then return rexx_of('NUM')
+    return rexx_of('CHAR')
+  datatype__r: method = .object
+    arg opt_rx = .object
+    opt = .string
+    opt = upper(left(strip(rexx_val(opt_rx)), 1))
+    if opt == '' then do; call nrxrt..throw_badarg('Empty datatype option'); return rexx_of('0'); end
+    if opt == 'N' then return .c_Rexx.ofIntFast(nrx_ensure_num() > 0) as .object
+    return rexx_of(datatype(raw_text(), opt) as .string)
+  sequence__r: method = .object
+    arg final_rx = .object
+    c1 = .int
+    c2 = .int
+    i = .int
+    out = ''
+    c1 = tochar__v()
+    c2 = (rexx_from_obj(final_rx) as .c_Rexx).tochar__v()
+    if c1 > c2 then do
+      call nrxrt..throw_badarg('sequence start > final')
+      return rexx_of('')
+    end
+    do i = c1 to c2
+      if i >= 55296 & i <= 57343 then iterate
+      assembler appendchar out, i
+    end
+    return rexx_of(out)
+  abs__v: method = .object
+    st = .int; dgts = .int; frm = .int; d = .decimal; s = .string
+    st = nrx_ensure_num()
+    if st = 1 then do
+      dgts = nrxrt..get_digits(); frm = nrxrt..get_form()
+      if dgts <= 4094 then do
+        d = nrx_dec_for_digits(dgts, frm)
+        if d < 0d then d = 0d - d
+        if d = 0d then return .c_Rexx.ofIntFast(0) as .object
+        return .c_Rexx.ofLazyDec(d, dgts, frm, 0, (nrx_scale_fast() = 0)) as .object
+      end
+    end
+    s = nrxrt..dec_op(8, raw_text())
+    if left(s, 1) == '-' then return rexx_of(substr(s, 2))
+    return rexx_of(s)
+  sign__v: method = .object
+    c = .int; st = .int
+    st = nrx_ensure_num()
+    if st = 0 then do
+      call nrxrt..throw_badnum('Non-numeric sign(): ' || raw_text())
+      return rexx_of('0')
+    end
+    if st = 1 then do
+      if _dec = 0d then return .c_Rexx.ofIntFast(0) as .object
+      if _dec > 0d then return .c_Rexx.ofIntFast(1) as .object
+      return .c_Rexx.ofIntFast(-1) as .object
+    end
+    c = nrxrt..dec_cmp(raw_text(), '0')
+    return .c_Rexx.ofIntFast(c) as .object
+  max__r: method = .object
+    arg rhs_rx = .object
+    rr = .c_Rexx
+    rr = rexx_from_obj(rhs_rx) as .c_Rexx
+    if nrx_ensure_num() = 0 | rr.nrx_ensure_num() = 0 then do
+      call nrxrt..throw_badnum('Non-numeric max()')
+      return rexx_of('0')
+    end
+    if nrx_cmp_obj(nrxrt..null_ref(), rr as .object, 0) >= 0 then return nrx_arith_un(8, nrxrt..null_ref())
+    return rr.nrx_arith_un(8, nrxrt..null_ref())
+  min__r: method = .object
+    arg rhs_rx = .object
+    rr = .c_Rexx
+    rr = rexx_from_obj(rhs_rx) as .c_Rexx
+    if nrx_ensure_num() = 0 | rr.nrx_ensure_num() = 0 then do
+      call nrxrt..throw_badnum('Non-numeric min()')
+      return rexx_of('0')
+    end
+    if nrx_cmp_obj(nrxrt..null_ref(), rr as .object, 0) <= 0 then return nrx_arith_un(8, nrxrt..null_ref())
+    return rr.nrx_arith_un(8, nrxrt..null_ref())
+  trunc__v: method = .object
+    return trunc__r(.c_Rexx.ofIntFast(0) as .object)
+  trunc__r: method = .object
+    arg n_rx = .object
+    places = .int
+    norm = .string
+    neg = .int
+    int_p = .string
+    frac_p = .string
+    places = req_nonneg(n_rx, 'trunc places')
+    norm = nrxrt..dec_op(8, raw_text())
+    call split_plain_decimal(norm, neg, int_p, frac_p)
+    if places = 0 then do
+      if neg & int_p \== '0' then return rexx_of('-' || int_p)
+      return rexx_of(int_p)
+    end
+    if length(frac_p) >= places then frac_p = left(frac_p, places)
+    else frac_p = frac_p || copies('0', places - length(frac_p))
+    if neg & (int_p \== '0' | verify(frac_p, '0') > 0) then return rexx_of('-' || int_p || '.' || frac_p)
+    return rexx_of(int_p || '.' || frac_p)
+  format__v: method = .object
+    return nrx_arith_un(8, nrxrt..null_ref())
+  format__r: method = .object
+    arg before_rx = .object
+    return format__rrrrr(before_rx, nrxrt..null_ref(), nrxrt..null_ref(), nrxrt..null_ref(), nrxrt..null_ref())
+  format__rr: method = .object
+    arg before_rx = .object, after_rx = .object
+    return format__rrrrr(before_rx, after_rx, nrxrt..null_ref(), nrxrt..null_ref(), nrxrt..null_ref())
+  format__rrr: method = .object
+    arg b = .object, a = .object, ep = .object
+    return format__rrrrr(b, a, ep, nrxrt..null_ref(), nrxrt..null_ref())
+  format__rrrr: method = .object
+    arg b = .object, a = .object, ep = .object, ed = .object
+    return format__rrrrr(b, a, ep, ed, nrxrt..null_ref())
+  format__rrrrr: method = .object
+    arg before_rx = .object, after_rx = .object, explaces_rx = .object, exdigits_rx = .object, exform_rx = .object
+    norm = .string
+    neg = .int
+    int_p = .string
+    frac_p = .string
+    bef = .int
+    aft = .int
+    head = .string
+    norm = nrxrt..dec_op(8, raw_text())
+    call split_plain_decimal(norm, neg, int_p, frac_p)
+    if \nrxrt..is_null(after_rx) then do
+      aft = req_nonneg(after_rx, 'format after')
+      call round_decimal_parts(int_p, frac_p, aft)
+    end
+    head = int_p
+    if neg & (int_p \== '0' | verify(frac_p, '0') > 0) then head = '-' || int_p
+    if \nrxrt..is_null(before_rx) then do
+      bef = req_pos(before_rx, 'format before')
+      if length(head) > bef then do
+        call nrxrt..throw_badarg('format before width ' || bef || ' too small for ' || head)
+        return rexx_of('')
+      end
+      head = right(head, bef)
+    end
+    if frac_p == '' then return rexx_of(head)
+    return rexx_of(head || '.' || frac_p)
+
+  /* Full Unicode Scalar Radix & Character BIFs */
+  c2d__v: method = .object
+    n = .int
+    cp = .int
+    acc = .int
+    i = .int
+    s = .string
+    s = raw_text()
+    n = 0
+    assembler strlen n, s
+    if n = 0 then return .c_Rexx.ofIntFast(0) as .object
+    if n = 1 then do
+      i = 0
+      assembler strchar cp, s, i
+      return .c_Rexx.ofIntFast(cp) as .object
+    end
+    acc = 0
+    do i = 0 to n - 1
+      assembler strchar cp, s, i
+      acc = acc * 256 + (cp <and> 255)
+    end
+    return .c_Rexx.ofIntFast(acc) as .object
+  c2d__r: method = .object
+    arg n_rx = .object
+    ln = .int
+    ln = req_nonneg(n_rx, 'c2d length')
+    if ln = 0 then return .c_Rexx.ofIntFast(0) as .object
+    return (right__rr(.c_Rexx.ofIntFast(ln) as .object, d2c_of_int(0)) as .c_Rexx).c2d__v()
+  d2c__v: method = .object
+    cp = .int
+    out = ''
+    cp = tolong__v()
+    if cp < 0 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then do
+      call nrxrt..throw_badarg('Invalid Unicode scalar in d2c: ' || cp)
+      return rexx_of('')
+    end
+    assembler appendchar out, cp
+    return rexx_of(out)
+  d2c__r: method = .object
+    arg n_rx = .object
+    ln = .int
+    v = .int
+    i = .int
+    b = .int
+    out = ''
+    rev = .int[]
+    ln = req_nonneg(n_rx, 'd2c length')
+    if ln = 0 then return rexx_of('')
+    v = tolong__v()
+    if ln = 1 & v >= 0 & v <= 1114111 & \(v >= 55296 & v <= 57343) then do
+      assembler appendchar out, v
+      return rexx_of(out)
+    end
+    do i = ln to 1 by -1
+      b = v <and> 255
+      rev[i] = b
+      v = v <shr> 8
+    end
+    do i = 1 to ln
+      b = rev[i]
+      assembler appendchar out, b
+    end
+    return rexx_of(out)
+  c2x__v: method = .object
+    n = .int
+    i = .int
+    cp = .int
+    hx = .string
+    s = .string
+    out = ''
+    s = raw_text()
+    n = 0
+    assembler strlen n, s
+    do i = 0 to n - 1
+      assembler strchar cp, s, i
+      hx = upper(str_val_local(java_lang..Integer__toHexString__I(cp)))
+      if (length(hx) % 2) = 1 then hx = '0' || hx
+      out = out || hx
+    end
+    return rexx_of(out)
+  x2c__v: method = .object
+    clean = .string
+    n = .int
+    cp = .int
+    i = .int
+    pair = .string
+    s = .string
+    out = ''
+    s = raw_text()
+    clean = space(s, 0)
+    if clean == '' then return rexx_of('')
+    if verify(upper(clean), '0123456789ABCDEF') > 0 then do
+      call nrxrt..throw_badarg('Invalid hex string in x2c: ' || s)
+      return rexx_of('')
+    end
+    if (length(clean) % 2) = 1 then clean = '0' || clean
+    n = length(clean)
+    if (n = 4 | n = 6) then do
+      cp = x2d(clean)
+      if cp > 255 & cp <= 1114111 & \(cp >= 55296 & cp <= 57343) then do
+        assembler appendchar out, cp
+        return rexx_of(out)
+      end
+    end
+    do i = 1 to n by 2
+      pair = substr(clean, i, 2)
+      cp = x2d(pair)
+      assembler appendchar out, cp
+    end
+    return rexx_of(out)
+  d2x__v: method = .object
+    v = .int
+    v = tolong__v()
+    if v < 0 then do
+      call nrxrt..throw_badarg('Negative d2x requires explicit length')
+      return rexx_of('')
+    end
+    return rexx_of(d2x(v))
+  d2x__r: method = .object
+    arg n_rx = .object
+    ln = .int
+    v = .int
+    ln = req_nonneg(n_rx, 'd2x length')
+    v = tolong__v()
+    return rexx_of(d2x(v, ln))
+  x2d__v: method = .object
+    clean = .string
+    s = .string
+    s = raw_text()
+    clean = space(s, 0)
+    if clean == '' then return .c_Rexx.ofIntFast(0) as .object
+    if verify(upper(clean), '0123456789ABCDEF') > 0 then do
+      call nrxrt..throw_badarg('Invalid hex in x2d: ' || s)
+      return rexx_of('0')
+    end
+    return .c_Rexx.ofIntFast(x2d(clean)) as .object
+  x2d__r: method = .object
+    arg n_rx = .object
+    ln = .int
+    clean = .string
+    s = .string
+    ln = req_nonneg(n_rx, 'x2d length')
+    s = raw_text()
+    clean = space(s, 0)
+    if verify(upper(clean), '0123456789ABCDEF') > 0 then do
+      call nrxrt..throw_badarg('Invalid hex in x2d: ' || s)
+      return rexx_of('0')
+    end
+    return .c_Rexx.ofIntFast(x2d(clean, ln)) as .object
+  b2x__v: method = .object
+    clean = .string
+    s = .string
+    s = raw_text()
+    clean = space(s, 0)
+    if clean == '' then return rexx_of('')
+    if verify(clean, '01') > 0 then do
+      call nrxrt..throw_badarg('Invalid binary string in b2x: ' || s)
+      return rexx_of('')
+    end
+    return rexx_of(b2x(clean))
+  x2b__v: method = .object
+    clean = .string
+    s = .string
+    s = raw_text()
+    clean = space(s, 0)
+    if clean == '' then return rexx_of('')
+    if verify(upper(clean), '0123456789ABCDEF') > 0 then do
+      call nrxrt..throw_badarg('Invalid hex string in x2b: ' || s)
+      return rexx_of('')
+    end
+    return rexx_of(x2b(clean))
+  b2d__v: method = .object
+    return (b2x__v() as .c_Rexx).x2d__v()
+  d2b__v: method = .object
+    return (d2x__v() as .c_Rexx).x2b__v()
+
+  /* Rexx Operator Methods (nobinary decimal & string arithmetic) */
+  opadd__lnetrexx_lang__rexxset__r: method = .object
+    arg s = .object, r = .object
+    return nrx_arith_bin(1, s, r)
+  opsub__lnetrexx_lang__rexxset__r: method = .object
+    arg s = .object, r = .object
+    return nrx_arith_bin(2, s, r)
+  opmult__lnetrexx_lang__rexxset__r: method = .object
+    arg s = .object, r = .object
+    return nrx_arith_bin(3, s, r)
+  opdiv__lnetrexx_lang__rexxset__r: method = .object
+    arg s = .object, r = .object
+    return nrx_arith_bin(4, s, r)
+  opdivi__lnetrexx_lang__rexxset__r: method = .object
+    arg s = .object, r = .object
+    return nrx_arith_bin(5, s, r)
+  oprem__lnetrexx_lang__rexxset__r: method = .object
+    arg s = .object, r = .object
+    return nrx_arith_bin(6, s, r)
+  oppow__lnetrexx_lang__rexxset__r: method = .object
+    arg s = .object, r = .object
+    return nrx_arith_bin(7, s, r)
+  opplus__lnetrexx_lang__rexxset__: method = .object
+    arg s = .object
+    return nrx_arith_un(8, s)
+  opminus__lnetrexx_lang__rexxset__: method = .object
+    arg s = .object
+    return nrx_arith_un(9, s)
+  opcc__lnetrexx_lang__rexxset__r: method = .object
+    arg s = .object, r = .object
+    return rexx_of(raw_text() || rexx_val(r))
+  opccblank__lnetrexx_lang__rexxset__r: method = .object
+    arg s = .object, r = .object
+    return rexx_of(raw_text() || ' ' || rexx_val(r))
+  opeq__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    if nrxrt..is_null(r) then return 0
+    return nrx_cmp_obj(s, r, 1) = 0
+  opnoteq__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    if nrxrt..is_null(r) then return 1
+    return nrx_cmp_obj(s, r, 1) <> 0
+  oplt__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    return nrx_cmp_obj(s, r, 1) < 0
+  oplteq__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    return nrx_cmp_obj(s, r, 1) <= 0
+  opgt__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    return nrx_cmp_obj(s, r, 1) > 0
+  opgteq__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    return nrx_cmp_obj(s, r, 1) >= 0
+  opeqs__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    if nrxrt..is_null(r) then return 0
+    return raw_text() == rexx_val(r)
+  opnoteqs__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    if nrxrt..is_null(r) then return 1
+    return raw_text() \== rexx_val(r)
+  oplts__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    return raw_text() << rexx_val(r)
+  oplteqs__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    return raw_text() <<= rexx_val(r)
+  opgts__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    return raw_text() >> rexx_val(r)
+  opgteqs__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    return raw_text() >>= rexx_val(r)
+  opand__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    a = .int
+    b = .int
+    a = toboolean__v()
+    b = (rexx_from_obj(r) as .c_Rexx).toboolean__v()
+    return a & b
+  opor__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    a = .int
+    b = .int
+    a = toboolean__v()
+    b = (rexx_from_obj(r) as .c_Rexx).toboolean__v()
+    return a | b
+  opxor__lnetrexx_lang__rexxset__r: method = .int
+    arg s = .object, r = .object
+    a = .int
+    b = .int
+    a = toboolean__v()
+    b = (rexx_from_obj(r) as .c_Rexx).toboolean__v()
+    return a \= b
+  opnot__lnetrexx_lang__rexxset__: method = .int
+    arg s = .object
+    return \toboolean__v()
+
+/* Internal helpers for Rexx */
+stem_get_table_by_tid: procedure = .StemTable expose _stem_tables
+  arg tid = .int
+  return _stem_tables[tid] as .StemTable
+
+str_val_local: procedure = .string
+  arg s_obj = .object
+  return java_lang..str_val(s_obj)
+
+d2c_of_int: procedure = .object
+  arg cp = .int
+  s = ''
+  assembler appendchar s, cp
+  return rexx_of(s)
+
+split_plain_decimal: procedure = .void
+  arg norm = .string, expose neg = .int, expose int_p = .string, expose frac_p = .string
+  s = .string
+  epos = .int
+  exp_val = .int
+  dotpos = .int
+  digits_all = .string
+  shift_dot = .int
+  s = strip(norm)
+  neg = 0
+  if left(s, 1) == '-' then do
+    neg = 1
+    s = substr(s, 2)
+  end
+  else if left(s, 1) == '+' then s = substr(s, 2)
+  epos = pos('E', upper(s))
+  exp_val = 0
+  if epos > 0 then do
+    exp_val = substr(s, epos + 1) as .int
+    s = left(s, epos - 1)
+  end
+  dotpos = pos('.', s)
+  if dotpos > 0 then do
+    int_p = left(s, dotpos - 1)
+    frac_p = substr(s, dotpos + 1)
+  end
+  else do
+    int_p = s
+    frac_p = ''
+  end
+  if exp_val <> 0 then do
+    digits_all = int_p || frac_p
+    shift_dot = length(int_p) + exp_val
+    if shift_dot <= 0 then do
+      int_p = '0'
+      frac_p = copies('0', -shift_dot) || digits_all
+    end
+    else if shift_dot >= length(digits_all) then do
+      int_p = digits_all || copies('0', shift_dot - length(digits_all))
+      frac_p = ''
+    end
+    else do
+      int_p = left(digits_all, shift_dot)
+      frac_p = substr(digits_all, shift_dot + 1)
+    end
+  end
+  int_p = strip(int_p, 'L', '0')
+  if int_p == '' then int_p = '0'
+  return
+
+round_decimal_parts: procedure = .void
+  arg expose int_p = .string, expose frac_p = .string, aft = .int
+  all_d = .string
+  next_d = .int
+  carry = .int
+  i = .int
+  d = .int
+  out_d = .string
+  if length(frac_p) < aft then do
+    frac_p = frac_p || copies('0', aft - length(frac_p))
+    return
+  end
+  if length(frac_p) = aft then return
+  next_d = substr(frac_p, aft + 1, 1) as .int
+  frac_p = left(frac_p, aft)
+  if next_d < 5 then return
+  all_d = int_p || frac_p
+  carry = 1
+  out_d = ''
+  do i = length(all_d) to 1 by -1
+    d = (substr(all_d, i, 1) as .int) + carry
+    if d >= 10 then do
+      d = d - 10
+      carry = 1
+    end
+    else carry = 0
+    out_d = (d as .string) || out_d
+  end
+  if carry > 0 then out_d = '1' || out_d
+  if aft = 0 then do
+    int_p = out_d
+    frac_p = ''
+  end
+  else do
+    int_p = left(out_d, length(out_d) - aft)
+    frac_p = right(out_d, aft)
+  end
+  return
+
+rexx_of: procedure = .object
+  arg text = .string
+  return .c_Rexx(text, 0) as .object
+
+rexx_val: procedure = .string
+  arg obj = .object
+  ignored = nrxrt..check_non_null(obj, 'Null Rexx value')
+  if obj is .c_Rexx then return (obj as .c_Rexx).raw_text()
+  return java_lang..obj_to_str(obj)
+
+rexx_from_obj: procedure = .object
+  arg obj = .object
+  if nrxrt..is_null(obj) then return nrxrt..null_ref()
+  if obj is .c_Rexx then return obj
+  return rexx_of(java_lang..obj_to_str(obj))
+
+/* Rexx Constructors */
+Rexx__new__Z: procedure = .object
+  arg z = .int
+  if z <> 0 then return .c_Rexx.ofIntFast(1) as .object
+  return .c_Rexx.ofIntFast(0) as .object
+
+Rexx__new__B: procedure = .object
+  arg v = .int
+  return .c_Rexx.ofIntFast(nrxrt..narrow_byte(v)) as .object
+
+Rexx__new__S: procedure = .object
+  arg v = .int
+  return .c_Rexx.ofIntFast(nrxrt..narrow_short(v)) as .object
+
+Rexx__new__C: procedure = .object
+  arg cp = .int
+  s = ''
+  ignored = nrxrt..narrow_char(cp)
+  assembler appendchar s, cp
+  return rexx_of(s)
+
+Rexx__new__I: procedure = .object
+  arg v = .int
+  return .c_Rexx.ofIntFast(nrxrt..narrow_int(v)) as .object
+
+Rexx__new__J: procedure = .object
+  arg v = .int
+  return .c_Rexx.ofIntFast(v) as .object
+
+Rexx__new__F: procedure = .object
+  arg v = .float
+  return rexx_of(nrxrt..float_to_str(v))
+
+Rexx__new__D: procedure = .object
+  arg v = .float
+  return rexx_of(nrxrt..float_to_str(v))
+
+Rexx__new__T: procedure = .object
+  arg s = .object
+  if nrxrt..is_null(s) then return nrxrt..null_ref()
+  return rexx_of(java_lang..str_val(s))
+
+Rexx__new__R: procedure = .object
+  arg r = .object
+  if nrxrt..is_null(r) then return nrxrt..null_ref()
+  return rexx_of(rexx_val(r))
+
+Rexx__new__A1_C: procedure = .object
+  arg carr = .object
+  s = .object
+  if nrxrt..is_null(carr) then return nrxrt..null_ref()
+  s = java_lang..String__new__A1_C(carr)
+  return rexx_of(java_lang..str_val(s))
+
+Rexx__new__A1_T: procedure = .object
+  arg sarr = .object
+  n = .int
+  i = .int
+  elem = .object
+  out = ''
+  if nrxrt..is_null(sarr) then return nrxrt..null_ref()
+  n = nrxrt..arr_len(sarr)
+  do i = 0 to n - 1
+    elem = nrxrt..arr_get_o(sarr, i)
+    if i > 0 then out = out || ' '
+    if \nrxrt..is_null(elem) then out = out || java_lang..str_val(elem)
+  end
+  return rexx_of(out)
+
+/* =========================================================================
+ * RexxIO & RexxParse
+ * ========================================================================= */
+
+RexxIO__Say__T: procedure = .void
+  arg s = .object
+  if nrxrt..is_null(s) then say 'null'
+  else say java_lang..str_val(s)
+  return
+
+RexxIO__Say__R: procedure = .void
+  arg r = .object
+  if nrxrt..is_null(r) then say 'null'
+  else say rexx_val(r)
+  return
+
+RexxIO__Say__O: procedure = .void
+  arg o = .object
+  say java_lang..obj_to_str(o)
+  return
+
+RexxIO__Say__Z: procedure = .void
+  arg z = .int
+  if z <> 0 then say '1'
+  else say '0'
+  return
+
+RexxIO__Say__C: procedure = .void
+  arg cp = .int
+  s = ''
+  ignored = nrxrt..narrow_char(cp)
+  assembler appendchar s, cp
+  say s
+  return
+
+RexxIO__Say__I: procedure = .void
+  arg v = .int
+  say nrxrt..narrow_int(v)
+  return
+
+RexxIO__Say__J: procedure = .void
+  arg v = .int
+  say v
+  return
+
+RexxIO__Say__F: procedure = .void
+  arg v = .float
+  say nrxrt..float_to_str(v)
+  return
+
+RexxIO__Say__D: procedure = .void
+  arg v = .float
+  say nrxrt..float_to_str(v)
+  return
+
+RexxIO__Ask__V: procedure = .object
+  return rexx_of(linein('stdin'))
+
+/* RexxParse__execute:
+ * kinds[i]: 1 = variable/placeholder target (returns 1 entry in out_vals)
+ *           2 = string delimiter pattern (pats[i])
+ *           3 = 1-based absolute column position (cols[i])
+ *           4 = signed relative column offset (cols[i])
+ */
+assign_parse_words: procedure = .void
+  arg seg = .string, count = .int, expose out_vals = .string[], expose out_top = .int
+  slen = .int
+  cur = .int
+  v = .int
+  wstart = .int
+  cp = .int
+  ln = .int
+  piece = ''
+  if count <= 0 then return
+  slen = 0
+  assembler strlen slen, seg
+  cur = 0
+  do v = 1 to count
+    if v = count then do
+      if cur >= slen then piece = ''
+      else do
+        ln = slen - cur
+        assembler substring piece, seg, cur, ln
+      end
+      out_top = out_top + 1
+      out_vals[out_top] = piece
+      return
+    end
+    do while cur < slen
+      assembler strchar cp, seg, cur
+      if cp \= 32 & cp \= 9 then leave
+      cur = cur + 1
+    end
+    if cur >= slen then do
+      out_top = out_top + 1
+      out_vals[out_top] = ''
+      iterate
+    end
+    wstart = cur
+    do while cur < slen
+      assembler strchar cp, seg, cur
+      if cp = 32 | cp = 9 then leave
+      cur = cur + 1
+    end
+    ln = cur - wstart
+    assembler substring piece, seg, wstart, ln
+    out_top = out_top + 1
+    out_vals[out_top] = piece
+    if cur < slen then cur = cur + 1
+  end
+  return
+
+RexxParse__execute: procedure = .string[]
+  arg src = .string, kinds = .int[], pats = .string[], cols = .int[]
+  out_vals = .string[]
+  out_top = .int
+  slen = .int
+  seg_start0 = .int
+  pending_vars = .int
+  i = .int
+  k = .int
+  pat = .string
+  plen = .int
+  found1 = .int
+  match_start0 = .int
+  next_start0 = .int
+  col1 = .int
+  target0 = .int
+  ln = .int
+  seg = ''
+  out_top = 0
+  slen = 0
+  assembler strlen slen, src
+  seg_start0 = 0
+  pending_vars = 0
+  do i = 1 to kinds[0]
+    k = kinds[i]
+    if k = 1 then do
+      pending_vars = pending_vars + 1
+      iterate
+    end
+    if k = 2 then do
+      pat = pats[i]
+      plen = 0
+      assembler strlen plen, pat
+      if plen = 0 then do
+        match_start0 = slen
+        next_start0 = slen
+      end
+      else if seg_start0 >= slen then do
+        match_start0 = slen
+        next_start0 = slen
+      end
+      else do
+        found1 = seg_start0 + 1
+        assembler strpos found1, pat, src
+        if found1 <= 0 then do
+          match_start0 = slen
+          next_start0 = slen
+        end
+        else do
+          match_start0 = found1 - 1
+          next_start0 = match_start0 + plen
+        end
+      end
+      if pending_vars > 0 then do
+        if match_start0 <= seg_start0 then seg = ''
+        else do
+          ln = match_start0 - seg_start0
+          assembler substring seg, src, seg_start0, ln
+        end
+        call assign_parse_words(seg, pending_vars, out_vals, out_top)
+        pending_vars = 0
+      end
+      seg_start0 = next_start0
+      iterate
+    end
+    if k = 3 | k = 4 then do
+      if k = 3 then do
+        col1 = cols[i]
+        if col1 < 1 then do
+          call nrxrt..throw_badcol('Parse column must be >= 1, got ' || col1)
+          return out_vals
+        end
+        target0 = col1 - 1
+      end
+      else do
+        target0 = seg_start0 + cols[i]
+        if target0 < 0 then target0 = 0
+      end
+      if target0 > slen then target0 = slen
+      if pending_vars > 0 then do
+        if target0 > seg_start0 then do
+          ln = target0 - seg_start0
+          assembler substring seg, src, seg_start0, ln
+        end
+        else do
+          if seg_start0 >= slen then seg = ''
+          else do
+            ln = slen - seg_start0
+            assembler substring seg, src, seg_start0, ln
+          end
+        end
+        call assign_parse_words(seg, pending_vars, out_vals, out_top)
+        pending_vars = 0
+      end
+      seg_start0 = target0
+      iterate
+    end
+  end
+  if pending_vars > 0 then do
+    if seg_start0 >= slen then seg = ''
+    else do
+      ln = slen - seg_start0
+      assembler substring seg, src, seg_start0, ln
+    end
+    call assign_parse_words(seg, pending_vars, out_vals, out_top)
+  end
+  return out_vals
+
+/* =========================================================================
+ * NetRexx Exception Classes
+ * ========================================================================= */
+
+c_BadArgumentException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_lang..t_RuntimeException .t_BadArgumentException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 22; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_BadColumnException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_lang..t_RuntimeException .t_BadColumnException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 23; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_BadNumericException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_lang..t_RuntimeException .java_lang..t_IllegalArgumentException .java_lang..t_NumberFormatException .t_BadNumericException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 21; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_DivideException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_lang..t_RuntimeException .java_lang..t_ArithmeticException .t_DivideException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 20; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_ExponentOverflowException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_lang..t_RuntimeException .java_lang..t_ArithmeticException .t_ExponentOverflowException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 24; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_NoOtherwiseException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_lang..t_RuntimeException .t_NoOtherwiseException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 25; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_NotCharacterException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_lang..t_RuntimeException .t_NotCharacterException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 26; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_NotLogicException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_lang..t_RuntimeException .t_NotLogicException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 27; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+BadArgumentException__init__V: procedure = .void; arg s = .object; call java_lang..RuntimeException__init__V(s); return
+BadArgumentException__init__T: procedure = .void; arg s = .object, m = .object; call java_lang..RuntimeException__init__T(s, m); return
+BadArgumentException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_BadArgumentException() as .object); call BadArgumentException__init__V(h); return h
+BadArgumentException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_BadArgumentException() as .object); call BadArgumentException__init__T(h, m); return h
+
+BadColumnException__init__V: procedure = .void; arg s = .object; call java_lang..RuntimeException__init__V(s); return
+BadColumnException__init__T: procedure = .void; arg s = .object, m = .object; call java_lang..RuntimeException__init__T(s, m); return
+BadColumnException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_BadColumnException() as .object); call BadColumnException__init__V(h); return h
+BadColumnException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_BadColumnException() as .object); call BadColumnException__init__T(h, m); return h
+
+BadNumericException__init__V: procedure = .void; arg s = .object; call java_lang..NumberFormatException__init__V(s); return
+BadNumericException__init__T: procedure = .void; arg s = .object, m = .object; call java_lang..NumberFormatException__init__T(s, m); return
+BadNumericException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_BadNumericException() as .object); call BadNumericException__init__V(h); return h
+BadNumericException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_BadNumericException() as .object); call BadNumericException__init__T(h, m); return h
+
+DivideException__init__V: procedure = .void; arg s = .object; call java_lang..ArithmeticException__init__V(s); return
+DivideException__init__T: procedure = .void; arg s = .object, m = .object; call java_lang..ArithmeticException__init__T(s, m); return
+DivideException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_DivideException() as .object); call DivideException__init__V(h); return h
+DivideException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_DivideException() as .object); call DivideException__init__T(h, m); return h
+
+ExponentOverflowException__init__V: procedure = .void; arg s = .object; call java_lang..ArithmeticException__init__V(s); return
+ExponentOverflowException__init__T: procedure = .void; arg s = .object, m = .object; call java_lang..ArithmeticException__init__T(s, m); return
+ExponentOverflowException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_ExponentOverflowException() as .object); call ExponentOverflowException__init__V(h); return h
+ExponentOverflowException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_ExponentOverflowException() as .object); call ExponentOverflowException__init__T(h, m); return h
+
+NoOtherwiseException__init__V: procedure = .void; arg s = .object; call java_lang..RuntimeException__init__V(s); return
+NoOtherwiseException__init__T: procedure = .void; arg s = .object, m = .object; call java_lang..RuntimeException__init__T(s, m); return
+NoOtherwiseException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_NoOtherwiseException() as .object); call NoOtherwiseException__init__V(h); return h
+NoOtherwiseException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_NoOtherwiseException() as .object); call NoOtherwiseException__init__T(h, m); return h
+
+NotCharacterException__init__V: procedure = .void; arg s = .object; call java_lang..RuntimeException__init__V(s); return
+NotCharacterException__init__T: procedure = .void; arg s = .object, m = .object; call java_lang..RuntimeException__init__T(s, m); return
+NotCharacterException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_NotCharacterException() as .object); call NotCharacterException__init__V(h); return h
+NotCharacterException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_NotCharacterException() as .object); call NotCharacterException__init__T(h, m); return h
+
+NotLogicException__init__V: procedure = .void; arg s = .object; call java_lang..RuntimeException__init__V(s); return
+NotLogicException__init__T: procedure = .void; arg s = .object, m = .object; call java_lang..RuntimeException__init__T(s, m); return
+NotLogicException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_NotLogicException() as .object); call NotLogicException__init__V(h); return h
+NotLogicException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_NotLogicException() as .object); call NotLogicException__init__T(h, m); return h
+
+/* =========================================================================
+ * Shared Runtime Helpers for Compiler Backends (llnemit AOT & llndynamic)
+ * ========================================================================= */
+
+cli_args_from_rxvm: procedure = .object
+  arg argv = .string[]
+  n = .int
+  arr = .object
+  i = .int
+  n = argv[0]
+  arr = nrxrt..arr_new1(9, n, 'java.lang.String')
+  do i = 1 to n
+    call nrxrt..arr_set_o(arr, i - 1, java_lang..str_of(argv[i]))
+  end
+  return arr
+
+top_level_catch: procedure = .int
+  arg sig = .rxfnsb..signal
+  exc = .object
+  qn = .string
+  msg = .string
+  if nrxrt..is_exit_pending() then return nrxrt..take_exit_code()
+  exc = nrxrt..catch_signal(sig)
+  if nrxrt..is_exit_pending() then return nrxrt..take_exit_code()
+  qn = nrxrt..throwable_qname(exc)
+  msg = nrxrt..throwable_msg(exc)
+  if msg \== '' then say 'Exception in thread "main" ' || qn || ': ' || msg
+  else say 'Exception in thread "main" ' || qn
+  return 1
+
+RexxParse__exec_objs: procedure = .object
+  arg src_obj = .object, kinds_csv = .string, pats_arr = .object, cols_arr = .object
+  src = .string
+  kinds = .int[]
+  pats = .string[]
+  cols = .int[]
+  rest = .string
+  idx = .int
+  cm = .int
+  one = .string
+  po = .object
+  vals = .string[]
+  out_arr = .object
+  i = .int
+  src = java_lang..obj_to_str(src_obj)
+  rest = kinds_csv
+  idx = 0
+  do while rest \== ''
+    cm = pos(',', rest)
+    if cm > 0 then do
+      one = left(rest, cm - 1)
+      rest = substr(rest, cm + 1)
+    end
+    else do
+      one = rest
+      rest = ''
+    end
+    if one \== '' then do
+      idx = idx + 1
+      kinds[idx] = one as .int
+      po = nrxrt..arr_get_o(pats_arr, idx - 1)
+      if nrxrt..is_null(po) then pats[idx] = ''
+      else pats[idx] = java_lang..str_val(po)
+      cols[idx] = nrxrt..arr_get_i(cols_arr, idx - 1)
+    end
+  end
+  vals = RexxParse__execute(src, kinds, pats, cols)
+  out_arr = nrxrt..arr_new1(9, vals[0], 'netrexx.lang.Rexx')
+  do i = 1 to vals[0]
+    call nrxrt..arr_set_o(out_arr, i - 1, rexx_of(vals[i]))
+  end
+  return out_arr
+
+rt_str_concat: procedure = .object
+  arg a = .object, b = .object, with_blank = 0
+  sa = .string
+  sb = .string
+  sa = java_lang..obj_to_str(a)
+  sb = java_lang..obj_to_str(b)
+  if with_blank then return java_lang..str_of(sa || ' ' || sb)
+  return java_lang..str_of(sa || sb)
+
+rt_ref_qname_eq: procedure = .int
+  arg obj = .object, qname = .string
+  if nrxrt..is_null(obj) then return 0
+  return nrxrt..ref_type(obj) = nrxrt..find_type(qname)
+
+rt_conv_i2i: procedure = .int
+  arg ck = .int, v = .int
+  if ck = 3 then return nrxrt..narrow_byte(v)
+  if ck = 4 then return nrxrt..narrow_short(v)
+  if ck = 5 then return nrxrt..narrow_char(v)
+  if ck = 6 then return nrxrt..narrow_int(v)
+  if ck = 42 then do
+    if v = 0 then return 0
+    if v = 1 then return 1
+    call nrxrt..throw_notlogic(v as .string)
+    return 0
+  end
+  return v
+
+rt_conv_f2i: procedure = .int
+  arg ck = .int, v = .float
+  iv = .int
+  iv = v as .int
+  if ck = 7 then return nrxrt..narrow_byte(iv)
+  if ck = 8 then return nrxrt..narrow_short(iv)
+  if ck = 9 then return nrxrt..narrow_char(iv)
+  if ck = 10 then return nrxrt..narrow_int(iv)
+  return iv
+
+rt_conv_i2o: procedure = .object
+  arg ck = .int, dst_qname = .string, src_qname = .string, v = .int
+  sq = .string
+  sq = lower(src_qname)
+  if ck = 14 then return java_lang..String__valueOf__C(v)
+  if ck = 17 then do
+    if sq == 'boolean' then return java_lang..str_of(v as .string)
+    if sq == 'char' then return java_lang..String__valueOf__C(v)
+    return java_lang..String__valueOf__J(v)
+  end
+  if ck = 18 then do
+    if sq == 'char' then return Rexx__new__C(v)
+    return Rexx__new__J(v)
+  end
+  if ck = 35 then do
+    if sq == 'boolean' then return java_lang..Boolean__valueOf__Z(v)
+    if sq == 'byte' then return java_lang..Byte__valueOf__B(v)
+    if sq == 'short' then return java_lang..Short__valueOf__S(v)
+    if sq == 'char' then return java_lang..Character__valueOf__C(v)
+    if sq == 'long' then return java_lang..Long__valueOf__J(v)
+    return java_lang..Integer__valueOf__I(v)
+  end
+  return Rexx__new__J(v)
+
+rt_conv_f2o: procedure = .object
+  arg ck = .int, dst_qname = .string, src_qname = .string, v = .float
+  sq = .string
+  sq = lower(src_qname)
+  if ck = 17 then return java_lang..String__valueOf__D(v)
+  if ck = 18 then return Rexx__new__D(v)
+  if ck = 35 then do
+    if sq == 'float' then return java_lang..Float__valueOf__F(v)
+    return java_lang..Double__valueOf__D(v)
+  end
+  return Rexx__new__D(v)
+
+rt_conv_o2i: procedure = .int
+  arg ck = .int, dst_qname = .string, src_qname = .string, v = .object
+  rx = .t_Rexx
+  s = .string
+  n = .int
+  z = .int
+  cp = .int
+  dq = .string
+  b_if = .java_lang..t_Boolean
+  n_if = .java_lang..t_Number
+  ch_if = .java_lang..t_Character
+  if nrxrt..is_null(v) then do
+    call nrxrt..throw_npe('Cannot convert null to primitive ' || dst_qname)
+    return 0
+  end
+  if ck >= 19 & ck <= 24 then do
+    rx = v as .t_Rexx
+    if ck = 19 then return rx.toboolean__v()
+    if ck = 20 then return rx.tobyte__v()
+    if ck = 21 then return rx.toshort__v()
+    if ck = 22 then return rx.tochar__v()
+    if ck = 23 then return rx.toint__v()
+    return rx.tolong__v()
+  end
+  if ck >= 27 & ck <= 32 then do
+    s = java_lang..str_val(v)
+    if ck = 27 then do
+      if strip(s) == '1' | lower(strip(s)) == 'true' then return 1
+      if strip(s) == '0' | lower(strip(s)) == 'false' then return 0
+      call nrxrt..throw_notlogic(s)
+      return 0
+    end
+    if ck = 30 then do
+      n = 0
+      assembler strlen n, s
+      if n \= 1 then do
+        call nrxrt..throw_notchar(s)
+        return 0
+      end
+      z = 0
+      assembler strchar cp, s, z
+      return cp
+    end
+    rx = (rexx_of(s)) as .t_Rexx
+    if ck = 28 then return rx.tobyte__v()
+    if ck = 29 then return rx.toshort__v()
+    if ck = 31 then return rx.toint__v()
+    return rx.tolong__v()
+  end
+  if ck = 36 then do
+    dq = lower(dst_qname)
+    if dq == 'boolean' then do; b_if = v as .java_lang..t_Boolean; return b_if.booleanvalue__v(); end
+    if dq == 'char' then do; ch_if = v as .java_lang..t_Character; return ch_if.charvalue__v(); end
+    if v is .java_lang..c_Character then do; ch_if = v as .java_lang..t_Character; return rt_conv_i2i(0, ch_if.charvalue__v()); end
+    n_if = v as .java_lang..t_Number
+    if dq == 'byte' then return n_if.bytevalue__v()
+    if dq == 'short' then return n_if.shortvalue__v()
+    if dq == 'long' then return n_if.longvalue__v()
+    return n_if.intvalue__v()
+  end
+  return 0
+
+rt_conv_o2f: procedure = .float
+  arg ck = .int, dst_qname = .string, src_qname = .string, v = .object
+  rx = .t_Rexx
+  s = .string
+  n_if = .java_lang..t_Number
+  ch_if = .java_lang..t_Character
+  if nrxrt..is_null(v) then do
+    call nrxrt..throw_npe('Cannot convert null to primitive ' || dst_qname)
+    return 0.0
+  end
+  if ck = 25 | ck = 26 then do
+    rx = v as .t_Rexx
+    return rx.todouble__v()
+  end
+  if ck = 33 | ck = 34 then do
+    s = java_lang..str_val(v)
+    rx = (rexx_of(s)) as .t_Rexx
+    return rx.todouble__v()
+  end
+  if ck = 36 then do
+    if v is .java_lang..c_Character then do
+      ch_if = v as .java_lang..t_Character
+      return (ch_if.charvalue__v()) as .float
+    end
+    n_if = v as .java_lang..t_Number
+    return n_if.doublevalue__v()
+  end
+  return 0.0
+
+rt_conv_o2o: procedure = .object
+  arg ck = .int, dst_qname = .string, src_qname = .string, v = .object
+  s_if = .java_lang..t_String
+  rx_if = .t_Rexx
+  str_obj = .object
+  if ck = 0 | ck = 37 then return v
+  if ck = 12 then do
+    if nrxrt..is_null(v) then return nrxrt..null_ref()
+    return rexx_of(java_lang..str_val(v))
+  end
+  if ck = 13 then do
+    if nrxrt..is_null(v) then return nrxrt..null_ref()
+    return java_lang..str_of(rexx_val(v))
+  end
+  if ck = 15 then do
+    if nrxrt..is_null(v) then return nrxrt..null_ref()
+    str_obj = java_lang..String__new__A1_C(v)
+    if lower(dst_qname) == 'netrexx.lang.rexx' then return rexx_of(java_lang..str_val(str_obj))
+    return str_obj
+  end
+  if ck = 16 then do
+    if nrxrt..is_null(v) then return nrxrt..null_ref()
+    if v is .c_Rexx then do
+      rx_if = v as .t_Rexx
+      return rx_if.tochararray__v()
+    end
+    s_if = v as .java_lang..t_String
+    return s_if.tochararray__v()
+  end
+  if ck = 38 then return nrxrt..check_cast_qname(v, dst_qname)
+  if ck = 39 then do
+    if nrxrt..is_null(v) then return nrxrt..null_ref()
+    return java_lang..str_of(java_lang..obj_to_str(v))
+  end
+  if ck = 40 then do
+    if nrxrt..is_null(v) then return nrxrt..null_ref()
+    return rexx_from_obj(v)
+  end
+  return v

@@ -1,0 +1,81 @@
+/* cREXX Level N (NetRexx) Showcase — MIT License.
+ * Demonstrates options binary OOP: interface declarations, single extends +
+ * multiple implements, super constructors/methods, properties indirect
+ * (synthesized JavaBeans getters/setters), method overloading, and aliasing.
+ */
+options binary
+
+class Measurable public interface
+  method area100() returns int
+
+class Describable public interface
+  method summary() returns String
+
+class Shape public abstract implements Measurable, Describable
+  properties indirect
+    label = String
+    visible = boolean
+
+  method Shape(initialLabel = String, initialVisible = boolean 1) public
+    this.label = initialLabel
+    this.visible = initialVisible
+
+  method summary() public returns String
+    state = String 'hidden'
+    if isVisible() then state = 'visible'
+    return getLabel() || '[' || state || ']'
+
+class Rectangle public extends Shape
+  properties private
+    width = int
+    height = int
+
+  method Rectangle(lbl = String, w = int, h = int) public
+    super(lbl, boolean 1)
+    width = w
+    height = h
+
+  -- Overloaded scale(...) methods resolved via RxConverter cost rules
+  method scale(factor = int) public
+    width = width * factor
+    height = height * factor
+
+  method scale(wFactor = int, hFactor = int) public
+    width = width * wFactor
+    height = height * hFactor
+
+  method area100() public returns int
+    return width * height * 100
+
+  method summary() public returns String
+    return super.summary() || ' rect=' || width || 'x' || height || ' area100=' || area100()
+
+class Square public final extends Rectangle
+  method Square(lbl = String, side = int) public
+    super(lbl, side, side)
+
+class shapes_oop public
+  method main(args = String[]) public static
+    rect = Rectangle('Panel', 4, 3)
+    alias = rect
+    alias.setLabel('MainPanel')
+    alias.scale(2)
+
+    sq = Square('Tile', 5)
+    sq.scale(3, 3)
+    sq.setVisible(boolean 0)
+
+    items = Shape[2]
+    items[0] = rect
+    items[1] = sq
+
+    totalArea100 = int 0
+    loop item over items
+      say item.summary()
+      totalArea100 = totalArea100 + item.area100()
+    end
+
+    say 'alias identity (rect == alias):' (rect == alias)
+    say 'sq instanceof Rectangle:' (sq instanceof Rectangle)
+    say 'totalArea100=' || totalArea100
+    say 'PASS: shapes_oop showcase'

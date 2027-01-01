@@ -1,0 +1,19 @@
+/* RXAS Witness Input 1: Devirtualized static & final-class calls (must emit direct call, zero resolvemethod/dcall). */
+options binary
+
+class Helper public final
+  method add(a = int, b = int) public static returns int
+    return a + b
+
+class FinalBox public final
+  properties private
+    v = int
+  method FinalBox(x = int) public
+    v = x
+  method val() public returns int
+    return v
+
+class DevirtCheck public final
+  method compute(x = int) public static returns int
+    box = FinalBox(x)
+    return Helper.add(box.val(), 10)

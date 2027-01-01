@@ -1,0 +1,8 @@
+/* Negative Conformance Fixture 02: unpaired UTF-16 surrogate escape in literal must fail closed at compile time. */
+options binary
+
+class neg_02_unpaired_surrogate_literal public
+  method main(args = String[]) public static
+    -- U+D800..U+DFFF are not valid Unicode scalar values under Level N's UTF-32 char/String contract
+    bad = String '\uD800'
+    say bad.length()

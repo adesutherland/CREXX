@@ -1,0 +1,26 @@
+/* Conformance Fixture 08: UTF-32 char/String/Character BMP parity, supplementary emoji & runtime surrogate rejection. */
+options binary
+
+class pos_08_utf32_char_string_emoji public
+  method main(args = String[]) public static
+    bmp = String 'Café'
+    say 'bmpLen=' || bmp.length() || ' eAcute=' || bmp.codePointAt(3)
+
+    emoji = String '🙂'
+    escaped = String '\U0001F642'
+    c = char '🙂'
+    say 'eq=' || emoji.equals(escaped) || ' len=' || emoji.length() || ' cp=' || emoji.codePointAt(0) || ' charInt=' || int(c)
+
+    chars = Character.toChars(128578)
+    say 'charCount=' || Character.charCount(128578) || ' charsLen=' || chars.length || ' rebuilt=' || String(chars).equals('🙂')
+
+    mixed = String 'A🙂Z'
+    say 'mixedLen=' || mixed.length() || ' mid=' || mixed.substring(1, 2).equals('🙂') || ' zPos=' || mixed.indexOf('Z')
+
+    rejected = boolean 0
+    do
+      Character.toChars(55296)
+    catch IllegalArgumentException
+      rejected = 1
+    end
+    say 'surrogateRejected=' || rejected

@@ -1,0 +1,397 @@
+/* cREXX License (MIT).
+ * Pure-Rexx Level B Build Orchestrator for Level N (`NetRexx`).
+ *
+ * Compiles `specs/leveln.rxl`, `runtime/nrxrt.crexx`, all 9 clean-room `stdlib/` `.crexx`
+ * modules, all 8 `compiler/` `.crexx` modules (enforcing zero `rxfnsl-rxas` imports on
+ * frontend/IR passes via isolated `imports-front/`), and links standalone
+ * `<build-dir>/bin/rxc-n.rxbin` and `<build-dir>/bin/test.rxbin` with 0 warnings.
+ *
+ * Zero Python, Node.js, JavaScript, Java/JVM, C/RXPA shims, or shell scripts.
+ */
+options levelb
+import rxfnsb
+
+can_read: procedure = .int
+  arg path = .string
+  fd = 0
+  mode = 'rb'
+  closed = 0
+  if path == '' then return 0
+  assembler fopen fd, path, mode
+  if fd = 0 then return 0
+  assembler fclose closed, fd
+  return 1
+
+mkdir_p: procedure = .void
+  arg dpath = .string
+  out = .string[]
+  err = .string[]
+  address crexx 'mkdir :dpath' output out error err
+  return
+
+rm_exact: procedure = .void
+  arg fpath = .string
+  out = .string[]
+  err = .string[]
+  if can_read(fpath) then do
+    address crexx 'rm :fpath' output out error err
+  end
+  return
+
+copy_bin: procedure = .int
+  arg src = .string, dst = .string
+  raw = .binary
+  rc_w = .int
+  do
+    raw = readbinary(src)
+    rc_w = writebinary(dst, raw)
+    return rc_w >= 0
+  on signal
+    say 'BUILD ERROR: failed copying ' || src || ' -> ' || dst
+    return 0
+  end
+  return 0
+
+run_rxlang_to_rxas: procedure = .int
+  arg rxlang = .string, rxas = .string, spec_path = .string, out_stem = .string, stage1 = '', stage2 = ''
+  cmdargv = .string[]
+  args = .string[]
+  sout = .string
+  serr = .string
+  rc_w = .int
+  rxas_file = .string
+  bname = .string
+  slash = .int
+  rxas_file = out_stem || '.rxas'
+  cmdargv[1] = rxlang
+  cmdargv[2] = spec_path
+  cmdargv[3] = '--rxas'
+  cmdargv[4] = '--lexer-workers'
+  cmdargv[5] = '8'
+  address crexx 'run :cmdargv[]' output sout error serr
+  if rc <> 0 then do
+    say 'BUILD FAILED [rxlang ' || spec_path || '] (rc=' || rc || ')'
+    if sout \== '' then say sout
+    if serr \== '' then say serr
+    return 0
+  end
+  rc_w = writebinary(rxas_file, sout as .binary)
+  if rc_w < 0 then do
+    say 'BUILD FAILED: could not write ' || rxas_file
+    return 0
+  end
+  slash = max(lastpos('/', out_stem), lastpos('\', out_stem))
+  bname = substr(out_stem, slash + 1)
+  args[1] = '-o'
+  args[2] = out_stem
+  args[3] = rxas_file
+  if \run_tool('rxas ' || bname, rxas, args) then return 0
+  if stage1 \== '' then do
+    if \copy_bin(out_stem || '.rxbin', stage1 || '/' || bname || '.rxbin') then return 0
+  end
+  if stage2 \== '' then do
+    if \copy_bin(out_stem || '.rxbin', stage2 || '/' || bname || '.rxbin') then return 0
+  end
+  return 1
+
+run_tool: procedure = .int
+  arg label = .string, tool = .string, args = .string[]
+  cmdargv = .string[]
+  i = .int
+  sout = .string
+  serr = .string
+  cmdargv[1] = tool
+  do i = 1 to args[0]
+    cmdargv[i + 1] = args[i]
+  end
+  address crexx 'run :cmdargv[]' output sout error serr
+  if rc <> 0 then do
+    say 'BUILD FAILED [' || label || '] (rc=' || rc || ')'
+    if sout \== '' then say sout
+    if serr \== '' then say serr
+    return 0
+  end
+  if strip(sout) \== '' | strip(serr) \== '' then do
+    /* Fail closed on any compiler or assembler warning! */
+    if pos('WARNING', upper(sout || ' ' || serr)) > 0 then do
+      say 'BUILD FAILED [' || label || ']: unexpected warning:'
+      if sout \== '' then say sout
+      if serr \== '' then say serr
+      return 0
+    end
+  end
+  return 1
+
+compile_crexx_module: procedure = .int
+  arg rxcb = .string, rxas = .string, imp_dir = .string, src_file = .string, out_stem = .string, stage1 = '', stage2 = ''
+  args = .string[]
+  bname = .string
+  slash = .int
+
+  slash = max(lastpos('/', out_stem), lastpos('\', out_stem))
+  bname = substr(out_stem, slash + 1)
+
+  args[1] = '-x'
+  args[2] = '--no-exe-import'
+  args[3] = '-i'
+  args[4] = imp_dir
+  args[5] = '-o'
+  args[6] = out_stem
+  args[7] = src_file
+  if \run_tool('rxc-b ' || bname, rxcb, args) then return 0
+
+  assembler setattrs args, 0
+  args[1] = '-o'
+  args[2] = out_stem
+  args[3] = out_stem || '.rxas'
+  if \run_tool('rxas ' || bname, rxas, args) then return 0
+
+  if stage1 \== '' then do
+    if \copy_bin(out_stem || '.rxbin', stage1 || '/' || bname || '.rxbin') then return 0
+  end
+  if stage2 \== '' then do
+    if \copy_bin(out_stem || '.rxbin', stage2 || '/' || bname || '.rxbin') then return 0
+  end
+  return 1
+
+clean_outputs: procedure = .void
+  arg bdir = .string
+  mods = .string[]
+  i = .int
+  call rm_exact(bdir || '/grammar/llngrammar.crexx')
+  call rm_exact(bdir || '/grammar/llngrammar.rxas')
+  call rm_exact(bdir || '/grammar/llngrammar.rxbin')
+
+  mods[1] = 'nrxrt'; mods[2] = 'java_lang'; mods[3] = 'java_util'; mods[4] = 'netrexx_lang'
+  mods[5] = 'netrexx_unicode'; mods[6] = 'java_text'; mods[7] = 'java_io'; mods[8] = 'java_nio'
+  mods[9] = 'java_nio_charset'; mods[10] = 'java_nio_file'
+  do i = 1 to 10
+    call rm_exact(bdir || '/lib/' || mods[i] || '.rxas')
+    call rm_exact(bdir || '/lib/' || mods[i] || '.rxbin')
+    call rm_exact(bdir || '/imports-front/' || mods[i] || '.rxbin')
+    call rm_exact(bdir || '/imports-compiler/' || mods[i] || '.rxbin')
+  end
+
+  assembler setattrs mods, 0
+  mods[1] = 'llnsymbols'; mods[2] = 'llntypes'; mods[3] = 'llnfront'; mods[4] = 'llngraph'
+  mods[5] = 'llnemit'; mods[6] = 'llndynamic'; mods[7] = 'llncompiler'; mods[8] = 'rxc-n'
+  do i = 1 to 8
+    call rm_exact(bdir || '/compiler/' || mods[i] || '.rxas')
+    call rm_exact(bdir || '/compiler/' || mods[i] || '.rxbin')
+    call rm_exact(bdir || '/imports-front/' || mods[i] || '.rxbin')
+    call rm_exact(bdir || '/imports-compiler/' || mods[i] || '.rxbin')
+  end
+
+  call rm_exact(bdir || '/imports-front/contracts/rxfs.rxbin')
+  call rm_exact(bdir || '/imports-compiler/contracts/rxfs.rxbin')
+  call rm_exact(bdir || '/bin/rxc-n.rxbin')
+  call rm_exact(bdir || '/bin/test.rxbin')
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  tdir = .string
+  bdir = .string
+  do_clean = .int
+  i = .int
+  a = .string
+  rxcb = .string
+  rxlang = .string
+  rxas = .string
+  rxlink = .string
+  ifront = .string
+  icomp = .string
+  args = .string[]
+  std_mods = .string[]
+  front_mods = .string[]
+  back_mods = .string[]
+  test_mods = .string[]
+
+  tdir = 'cmake-build-compilers-debug'
+  bdir = ''
+  do_clean = 0
+  i = 1
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--clean' then do; do_clean = 1; i = i + 1; iterate; end
+    if a == '--toolchain-build' & i + 1 <= argv[0] then do; tdir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--build-dir' & i + 1 <= argv[0] then do; bdir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '-h' | a == '--help' then do
+      say 'Usage: build [--toolchain-build <dir>] [--build-dir <dir>] [--clean]'
+      return 0
+    end
+    i = i + 1
+  end
+  if bdir == '' then bdir = tdir || '/research-netrexx'
+
+  rxcb = tdir || '/bin/rxc-b'
+  if \can_read(rxcb) then rxcb = tdir || '/bin/rxc'
+  rxlang = tdir || '/bin/rxlang'
+  rxas = tdir || '/bin/rxas'
+  rxlink = tdir || '/bin/rxlink'
+
+  if do_clean then call clean_outputs(bdir)
+
+  ifront = bdir || '/imports-front'
+  icomp = bdir || '/imports-compiler'
+  call mkdir_p(bdir)
+  call mkdir_p(bdir || '/grammar')
+  call mkdir_p(bdir || '/lib')
+  call mkdir_p(bdir || '/compiler')
+  call mkdir_p(bdir || '/tests')
+  call mkdir_p(bdir || '/bin')
+  call mkdir_p(bdir || '/scratch')
+  call mkdir_p(ifront)
+  call mkdir_p(ifront || '/contracts')
+  call mkdir_p(icomp)
+  call mkdir_p(icomp || '/contracts')
+
+  /* 1. Stage prebuilt Level B & Level L imports (isolating rxfnsl-rxas out of imports-front) */
+  say '[1/6] Staging Level L toolchain imports into ' || bdir
+  if \copy_bin(tdir || '/bin/library.rxbin', ifront || '/library.rxbin') then return 1
+  if \copy_bin(tdir || '/bin/rxunicode-core.rxbin', ifront || '/rxunicode-core.rxbin') then return 1
+  if \copy_bin(tdir || '/bin/rxfnsl.rxbin', ifront || '/rxfnsl.rxbin') then return 1
+  if \copy_bin(tdir || '/bin/rxfnsl-analysis.rxbin', ifront || '/rxfnsl-analysis.rxbin') then return 1
+  if \copy_bin(tdir || '/bin/rxfs.rxplugin', ifront || '/rxfs.rxplugin') then return 1
+  if can_read(tdir || '/bin/contracts/rxfs.rxbin') then do
+    if \copy_bin(tdir || '/bin/contracts/rxfs.rxbin', ifront || '/contracts/rxfs.rxbin') then return 1
+  end
+  if \copy_bin(tdir || '/langtools/common/llbinmeta.rxbin', ifront || '/llbinmeta.rxbin') then return 1
+  if \copy_bin(tdir || '/langtools/common/llfileoutput.rxbin', ifront || '/llfileoutput.rxbin') then return 1
+  if \copy_bin(tdir || '/langtools/compilers/common/opt/llscalar.rxbin', ifront || '/llscalar.rxbin') then return 1
+  if \copy_bin(tdir || '/langtools/compilers/common/opt/llsrcmap.rxbin', ifront || '/llsrcmap.rxbin') then return 1
+  if \copy_bin(tdir || '/langtools/compilers/common/opt/lltypedimports.rxbin', ifront || '/lltypedimports.rxbin') then return 1
+
+  if \copy_bin(tdir || '/bin/library.rxbin', icomp || '/library.rxbin') then return 1
+  if \copy_bin(tdir || '/bin/rxunicode-core.rxbin', icomp || '/rxunicode-core.rxbin') then return 1
+  if \copy_bin(tdir || '/bin/rxfnsl.rxbin', icomp || '/rxfnsl.rxbin') then return 1
+  if \copy_bin(tdir || '/bin/rxfnsl-analysis.rxbin', icomp || '/rxfnsl-analysis.rxbin') then return 1
+  if \copy_bin(tdir || '/bin/rxfnsl-rxas.rxbin', icomp || '/rxfnsl-rxas.rxbin') then return 1
+  if \copy_bin(tdir || '/bin/rxfnsl-execute.rxbin', icomp || '/rxfnsl-execute.rxbin') then return 1
+  if \copy_bin(tdir || '/bin/rxfs.rxplugin', icomp || '/rxfs.rxplugin') then return 1
+  if can_read(tdir || '/bin/contracts/rxfs.rxbin') then do
+    if \copy_bin(tdir || '/bin/contracts/rxfs.rxbin', icomp || '/contracts/rxfs.rxbin') then return 1
+  end
+  if \copy_bin(tdir || '/langtools/common/llbinmeta.rxbin', icomp || '/llbinmeta.rxbin') then return 1
+  if \copy_bin(tdir || '/langtools/common/llfileoutput.rxbin', icomp || '/llfileoutput.rxbin') then return 1
+  if \copy_bin(tdir || '/langtools/common/llrxastext.rxbin', icomp || '/llrxastext.rxbin') then return 1
+  if \copy_bin(tdir || '/langtools/compilers/common/opt/llscalar.rxbin', icomp || '/llscalar.rxbin') then return 1
+  if \copy_bin(tdir || '/langtools/compilers/common/opt/llsrcmap.rxbin', icomp || '/llsrcmap.rxbin') then return 1
+  if \copy_bin(tdir || '/langtools/compilers/common/opt/lltypedimports.rxbin', icomp || '/lltypedimports.rxbin') then return 1
+
+  /* 2. Build specs/leveln.rxl via rxlang --rxas -> rxas */
+  say '[2/6] Building Level L grammar specs/leveln.rxl -> grammar/llngrammar.rxbin'
+  if \run_rxlang_to_rxas(rxlang, rxas, 'research/netrexx/specs/leveln.rxl', bdir || '/grammar/llngrammar', ifront, icomp) then return 1
+
+  /* 3. Build runtime/nrxrt.crexx & all 9 clean-room stdlib modules */
+  say '[3/6] Building pure-Rexx runtime (nrxrt) and 9 clean-room stdlib modules'
+  if \compile_crexx_module(rxcb, rxas, ifront, 'research/netrexx/runtime/nrxrt.crexx', bdir || '/lib/nrxrt', ifront, icomp) then return 1
+
+  std_mods[1] = 'java_lang'
+  std_mods[2] = 'java_util'
+  std_mods[3] = 'netrexx_lang'
+  std_mods[4] = 'netrexx_unicode'
+  std_mods[5] = 'java_text'
+  std_mods[6] = 'java_io'
+  std_mods[7] = 'java_nio'
+  std_mods[8] = 'java_nio_charset'
+  std_mods[9] = 'java_nio_file'
+  do i = 1 to 9
+    if \compile_crexx_module(rxcb, rxas, ifront, 'research/netrexx/stdlib/' || std_mods[i] || '.crexx', bdir || '/lib/' || std_mods[i], ifront, icomp) then return 1
+  end
+
+  /* 4. Build frontend & semantic IR modules against imports-front (zero rxfnsl-rxas!) */
+  say '[4/6] Building pure-Rexx frontend & checked LLIR v2 modules (zero rxfnsl-rxas)'
+  front_mods[1] = 'llnsymbols'
+  front_mods[2] = 'llntypes'
+  front_mods[3] = 'llnfront'
+  front_mods[4] = 'llngraph'
+  do i = 1 to 4
+    if \compile_crexx_module(rxcb, rxas, ifront, 'research/netrexx/compiler/' || front_mods[i] || '.crexx', bdir || '/compiler/' || front_mods[i], ifront, icomp) then return 1
+  end
+
+  /* 5. Build AOT RXAS emitter, dynamic runner, compiler coordinator & rxc-n CLI */
+  say '[5/6] Building AOT emitter (llnemit), dynamic runner (llndynamic), and linking bin/rxc-n.rxbin'
+  back_mods[1] = 'llnemit'
+  back_mods[2] = 'llndynamic'
+  back_mods[3] = 'llncompiler'
+  back_mods[4] = 'rxc-n'
+  do i = 1 to 4
+    if \compile_crexx_module(rxcb, rxas, icomp, 'research/netrexx/compiler/' || back_mods[i] || '.crexx', bdir || '/compiler/' || back_mods[i], '', icomp) then return 1
+  end
+
+  assembler setattrs args, 0
+  args[1] = '-o'
+  args[2] = bdir || '/bin/rxc-n.rxbin'
+  args[3] = bdir || '/compiler/rxc-n.rxbin'
+  args[4] = bdir || '/compiler/llncompiler.rxbin'
+  args[5] = bdir || '/compiler/llndynamic.rxbin'
+  args[6] = bdir || '/compiler/llnemit.rxbin'
+  args[7] = bdir || '/compiler/llngraph.rxbin'
+  args[8] = bdir || '/compiler/llnfront.rxbin'
+  args[9] = bdir || '/compiler/llntypes.rxbin'
+  args[10] = bdir || '/compiler/llnsymbols.rxbin'
+  args[11] = bdir || '/grammar/llngrammar.rxbin'
+  args[12] = bdir || '/lib/nrxrt.rxbin'
+  do i = 1 to 9
+    args[args[0] + 1] = bdir || '/lib/' || std_mods[i] || '.rxbin'
+  end
+  args[args[0] + 1] = icomp || '/llbinmeta.rxbin'
+  args[args[0] + 1] = icomp || '/llfileoutput.rxbin'
+  args[args[0] + 1] = icomp || '/llrxastext.rxbin'
+  args[args[0] + 1] = icomp || '/llscalar.rxbin'
+  args[args[0] + 1] = icomp || '/llsrcmap.rxbin'
+  args[args[0] + 1] = icomp || '/lltypedimports.rxbin'
+  args[args[0] + 1] = icomp || '/rxfnsl-execute.rxbin'
+  args[args[0] + 1] = icomp || '/rxfnsl-rxas.rxbin'
+  args[args[0] + 1] = icomp || '/rxfnsl-analysis.rxbin'
+  args[args[0] + 1] = icomp || '/rxfnsl.rxbin'
+  args[args[0] + 1] = icomp || '/rxunicode-core.rxbin'
+  args[args[0] + 1] = icomp || '/library.rxbin'
+  if \run_tool('rxlink rxc-n.rxbin', rxlink, args) then return 1
+
+  /* 6. Build unit/witness/scaling test modules and link bin/test.rxbin */
+  say '[6/6] Building unit/witness/scaling test suites and linking bin/test.rxbin'
+  test_mods[1] = 'check_units'
+  test_mods[2] = 'check_witnesses'
+  test_mods[3] = 'check_scaling'
+  do i = 1 to 3
+    if \compile_crexx_module(rxcb, rxas, icomp, 'research/netrexx/tests/' || test_mods[i] || '.crexx', bdir || '/tests/' || test_mods[i], '', icomp) then return 1
+  end
+  if \compile_crexx_module(rxcb, rxas, icomp, 'research/netrexx/test.crexx', bdir || '/tests/test', '', '') then return 1
+
+  assembler setattrs args, 0
+  args[1] = '-o'
+  args[2] = bdir || '/bin/test.rxbin'
+  args[3] = bdir || '/tests/test.rxbin'
+  args[4] = bdir || '/tests/check_units.rxbin'
+  args[5] = bdir || '/tests/check_witnesses.rxbin'
+  args[6] = bdir || '/tests/check_scaling.rxbin'
+  args[7] = bdir || '/compiler/llncompiler.rxbin'
+  args[8] = bdir || '/compiler/llndynamic.rxbin'
+  args[9] = bdir || '/compiler/llnemit.rxbin'
+  args[10] = bdir || '/compiler/llngraph.rxbin'
+  args[11] = bdir || '/compiler/llnfront.rxbin'
+  args[12] = bdir || '/compiler/llntypes.rxbin'
+  args[13] = bdir || '/compiler/llnsymbols.rxbin'
+  args[14] = bdir || '/grammar/llngrammar.rxbin'
+  args[15] = bdir || '/lib/nrxrt.rxbin'
+  do i = 1 to 9
+    args[args[0] + 1] = bdir || '/lib/' || std_mods[i] || '.rxbin'
+  end
+  args[args[0] + 1] = icomp || '/llbinmeta.rxbin'
+  args[args[0] + 1] = icomp || '/llfileoutput.rxbin'
+  args[args[0] + 1] = icomp || '/llrxastext.rxbin'
+  args[args[0] + 1] = icomp || '/llscalar.rxbin'
+  args[args[0] + 1] = icomp || '/llsrcmap.rxbin'
+  args[args[0] + 1] = icomp || '/lltypedimports.rxbin'
+  args[args[0] + 1] = icomp || '/rxfnsl-execute.rxbin'
+  args[args[0] + 1] = icomp || '/rxfnsl-rxas.rxbin'
+  args[args[0] + 1] = icomp || '/rxfnsl-analysis.rxbin'
+  args[args[0] + 1] = icomp || '/rxfnsl.rxbin'
+  args[args[0] + 1] = icomp || '/rxunicode-core.rxbin'
+  args[args[0] + 1] = icomp || '/library.rxbin'
+  if \run_tool('rxlink test.rxbin', rxlink, args) then return 1
+
+  say 'BUILD COMPLETE: ' || bdir || '/bin/rxc-n.rxbin and ' || bdir || '/bin/test.rxbin ready (0 warnings)'
+  return 0

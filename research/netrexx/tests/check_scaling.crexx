@@ -1,0 +1,123 @@
+/* cREXX License (MIT).
+ * Asymptotic Compiler Scaling Gate (`work_scaling_16_256`).
+ * Generates synthetic NetRexx programs of N = 16, 32, 64, 128, 256 classes and
+ * methods, compiles them through the full Level N pure-Rexx frontend + typechecker
+ * + LLIR v2 builder + RXAS emitter, and asserts OLS log-log slope alpha <= 1.15.
+ */
+options levelb
+namespace check_scaling expose run_scaling_check
+import rxfnsb
+import llncompiler
+
+ln_approx: procedure = .float
+  /* Natural log via Halley / atanh series after power-of-2 reduction: exact to 1e-12 */
+  arg x = .float
+  k = .int
+  m = .float
+  y = .float
+  y2 = .float
+  term = .float
+  s = .float
+  i = .int
+  if x <= 0.0 then return 0.0
+  k = 0
+  m = x
+  do while m >= 2.0
+    m = m / 2.0
+    k = k + 1
+  end
+  do while m < 1.0
+    m = m * 2.0
+    k = k - 1
+  end
+  y = (m - 1.0) / (m + 1.0)
+  y2 = y * y
+  term = y
+  s = 0.0
+  do i = 1 to 19 by 2
+    s = s + term / (i as .float)
+    term = term * y2
+  end
+  return 2.0 * s + (k as .float) * 0.6931471805599453
+
+build_synthetic_nrx: procedure = .string
+  arg n = .int
+  chunks = .string[]
+  i = .int
+  prev = .int
+  out = .string
+  chunks[1] = 'options binary' || ('0a'x as .string)
+  do i = 1 to n
+    prev = i - 1
+    if i = 1 then do
+      chunks[i + 1] = 'class ScaleCls' || i || ' public final' || ('0a'x as .string) || ,
+        '  properties private' || ('0a'x as .string) || ,
+        '    f' || i || ' = int ' || i || ('0a'x as .string) || ,
+        '  method step(v = int) public static returns int' || ('0a'x as .string) || ,
+        '    return v + ' || i || ('0a'x as .string)
+    end
+    else do
+      chunks[i + 1] = 'class ScaleCls' || i || ' public final' || ('0a'x as .string) || ,
+        '  properties private' || ('0a'x as .string) || ,
+        '    f' || i || ' = int ' || i || ('0a'x as .string) || ,
+        '  method step(v = int) public static returns int' || ('0a'x as .string) || ,
+        '    return ScaleCls' || prev || '.step(v) + ' || i || ('0a'x as .string)
+    end
+  end
+  out = ''
+  do i = 1 to chunks[0]
+    out = out || chunks[i]
+  end
+  return out
+
+run_scaling_check: procedure = .int
+  ns = .int[]
+  ws = .int[]
+  xs = .float[]
+  ys = .float[]
+  i = .int
+  n = .int
+  src = .string
+  diag = .string
+  work = .int
+  rxas = .string
+  sx = .float
+  sy = .float
+  sxx = .float
+  sxy = .float
+  cnt = .float
+  alpha = .float
+
+  ns[1] = 16
+  ns[2] = 32
+  ns[3] = 64
+  ns[4] = 128
+  ns[5] = 256
+
+  sx = 0.0; sy = 0.0; sxx = 0.0; sxy = 0.0
+  do i = 1 to 5
+    n = ns[i]
+    src = build_synthetic_nrx(n)
+    rxas = llncompiler..compile_string_to_rxas('Scale' || n || '.nrx', src, 1, diag, work)
+    if diag \== '' | rxas == '' then do
+      say 'FAIL [scaling] N=' || n || ' failed: ' || diag
+      return 0
+    end
+    ws[i] = work
+    xs[i] = ln_approx(n as .float)
+    ys[i] = ln_approx(work as .float)
+    sx = sx + xs[i]
+    sy = sy + ys[i]
+    sxx = sxx + xs[i] * xs[i]
+    sxy = sxy + xs[i] * ys[i]
+  end
+
+  cnt = 5.0
+  alpha = (cnt * sxy - sx * sy) / (cnt * sxx - sx * sx)
+  if alpha > 1.15 then do
+    say 'FAIL [scaling] work_scaling_16_256 alpha=' || alpha || ' exceeds 1.15 (work=' || ws[1] || '..' || ws[5] || ')'
+    return 0
+  end
+
+  say 'PASS: work_scaling_16_256 (W16=' || ws[1] || ', W32=' || ws[2] || ', W64=' || ws[3] || ', W128=' || ws[4] || ', W256=' || ws[5] || ', alpha=' || alpha || ' <= 1.15)'
+  return 1

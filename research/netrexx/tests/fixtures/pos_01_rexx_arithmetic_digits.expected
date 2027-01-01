@@ -1,0 +1,9 @@
+dec_sum=0.3
+div_9=0.333333333
+div_20=0.33333333333333333333
+int_div=3 rem=2 pow=1024
+sci=1.23456E+8
+eng=123.456E+6
+eq_pad=1 strict_pad=0 strict_exact=1
+strip=NetRexx on RXVM|words=3|w2=on
+sub=Rexx|upper=NETREXX ON RXVM|rev=desserts

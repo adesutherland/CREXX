@@ -1,0 +1,30 @@
+/* Conformance Fixture 04: RxConverter cost-ranked method overload resolution. */
+options binary
+
+class AnimalBase
+class Canine extends AnimalBase
+
+class pos_04_overload_resolution public
+
+  method pick(v = int) public static returns String
+    return 'int:' || v
+
+  method pick(v = long) public static returns String
+    return 'long:' || v
+
+  method pick(v = Integer) public static returns String
+    return 'Integer:' || v.intValue()
+
+  method pick(v = AnimalBase) public static returns String
+    return 'Animal'
+
+  method pick(v = Object) public static returns String
+    return 'Object'
+
+  method main(args = String[]) public static
+    say 'exactInt=' || pick(int 7)
+    say 'widenByte=' || pick(byte 3)
+    say 'exactLong=' || pick(long 9)
+    say 'exactBoxed=' || pick(Integer.valueOf(11))
+    say 'subToSuper=' || pick(Canine())
+    say 'strToObj=' || pick(String 'abc')

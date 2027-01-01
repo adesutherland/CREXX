@@ -1,0 +1,35 @@
+; Handwritten Independent Target Witness for devirt_final_static.nrx
+; Contract: DevirtCheck.compute(int) allocates FinalBox via direct finalbox__new__i()
+; (which tags both attr 1 and the handle register with RXFLAG_HEAP_HANDLE = 8388608),
+; invokes FinalBox.val() via checked non-null guard + direct call1 to
+; §nrx_default.c_finalbox.val__v(), and invokes Helper.add(int,int) via direct
+; call2 to helper__add__ii() (which uses wrapping iaddw + inline isext 32, zero
+; nrxrt.narrow_int calls) — with ZERO resolvemethod, ZERO dcall, and ZERO synthetic
+; t_finalbox mirror interface metadata.
+;
+; Required Metadata:
+; .meta "nrx_default.c_finalbox"="b" ".unknown" .class
+; .meta "nrx_default.c_finalbox"="java_lang.c_object" .extends
+;
+; Handwritten Target Shape for devirtcheck__compute__i:
+devirtcheck__compute__i() .locals=8 .expose=nrx_default.devirtcheck__compute__i
+.meta "nrx_default.devirtcheck__compute__i"="b" ".int" devirtcheck__compute__i() "p1=.int"
+  icopy r1,a1
+  call1 r2,finalbox__new__i(),r1
+  call1 r0,§nrxrt.check_non_null(),r2
+  call1 r3,§nrx_default.c_finalbox.val__v(),r2
+  load r4,10
+  call2 r5,helper__add__ii(),r3,r4
+  ret r5
+; MUST_CONTAIN: .meta "nrx_default.c_finalbox"="b" ".unknown" .class
+; MUST_CONTAIN: .meta "nrx_default.c_finalbox"="java_lang.c_object" .extends
+; MUST_CONTAIN: devirtcheck__compute__i()
+; MUST_CONTAIN: finalbox__new__i()
+; MUST_CONTAIN: §nrx_default.c_finalbox.val__v()
+; MUST_CONTAIN: helper__add__ii()
+; MUST_CONTAIN: iaddw
+; MUST_CONTAIN: isext
+; MUST_CONTAIN: setflags r0,8388608
+; MUST_NOT_CONTAIN: nrx_default.t_finalbox
+; MUST_NOT_CONTAIN: nrx_default.t_helper
+; MUST_NOT_CONTAIN: nrxrt.narrow_int

@@ -1,0 +1,4 @@
+desc=W1/Vault:1:1250
+iface=W1:1250
+sameHandle=1 diffHandle=0
+isAsset=1 isValuable=1

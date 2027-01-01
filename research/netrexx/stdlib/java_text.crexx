@@ -1,0 +1,129 @@
+/* cREXX License (MIT).
+ * Clean-room pure-Rexx implementation of java.text.Normalizer (Unicode 17.0.0)
+ */
+options levelb
+namespace java_text expose ,
+  t_Form c_Form ,
+  Form__get_NFC Form__get_NFD Form__get_NFKC Form__get_NFKD ,
+  Normalizer_Form__get_NFC Normalizer_Form__get_NFD Normalizer_Form__get_NFKC Normalizer_Form__get_NFKD ,
+  Normalizer__normalize__Ljava_lang__CharSequence__Ljava_text__Normalizer_Form__ ,
+  Normalizer__isNormalized__Ljava_lang__CharSequence__Ljava_text__Normalizer_Form__ ,
+  Normalizer__normalize__Ljava_lang__CharSequence__Ljava_text__Form__ ,
+  Normalizer__isNormalized__Ljava_lang__CharSequence__Ljava_text__Form__
+import rxfnsb
+import rxunicode
+import nrxrt
+import java_lang
+
+t_Form: interface
+  name__v: method = .object
+  ordinal__v: method = .int
+
+c_Form: class implements .java_lang..t_Object .t_Form
+  _id = .int
+  _type = .int
+  _mode = .int
+  _label = .string
+  *: factory
+    arg mode = .int, label = .string
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.text.Normalizer$Form')
+    _mode = mode
+    _label = label
+    return
+  mode: method = .int
+    return _mode
+  name__v: method = .object
+    return java_lang..str_of(_label)
+  ordinal__v: method = .int
+    return _mode - 1
+  tostring__v: method = .object
+    return java_lang..str_of(_label)
+  equals__o: method = .int
+    arg other = .object
+    return nrxrt..same_ref(self as .object, other)
+  hashcode__v: method = .int
+    return _mode
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+boot: initialiser expose _nfc _nfd _nfkc _nfkd _ready
+  t = .int
+  _nfc = .object
+  _nfd = .object
+  _nfkc = .object
+  _nfkd = .object
+  _ready = 0
+  t = nrxrt..register_type('java.text.Normalizer', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.text.Normalizer$Form', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.text.Form', 'java.lang.Object', '', 0, 0)
+  return
+
+ensure_forms: procedure = .void expose _nfc _nfd _nfkc _nfkd _ready
+  if _ready then return
+  _nfc = .c_Form(1, 'NFC') as .object
+  _nfd = .c_Form(2, 'NFD') as .object
+  _nfkc = .c_Form(3, 'NFKC') as .object
+  _nfkd = .c_Form(4, 'NFKD') as .object
+  _ready = 1
+  return
+
+Form__get_NFC: procedure = .object expose _nfc _nfd _nfkc _nfkd _ready
+  call ensure_forms(); return _nfc
+Form__get_NFD: procedure = .object expose _nfc _nfd _nfkc _nfkd _ready
+  call ensure_forms(); return _nfd
+Form__get_NFKC: procedure = .object expose _nfc _nfd _nfkc _nfkd _ready
+  call ensure_forms(); return _nfkc
+Form__get_NFKD: procedure = .object expose _nfc _nfd _nfkc _nfkd _ready
+  call ensure_forms(); return _nfkd
+
+Normalizer_Form__get_NFC: procedure = .object
+  return Form__get_NFC()
+Normalizer_Form__get_NFD: procedure = .object
+  return Form__get_NFD()
+Normalizer_Form__get_NFKC: procedure = .object
+  return Form__get_NFKC()
+Normalizer_Form__get_NFKD: procedure = .object
+  return Form__get_NFKD()
+
+Normalizer__normalize__Ljava_lang__CharSequence__Ljava_text__Normalizer_Form__: procedure = .object
+  arg src = .object, frm = .object
+  txt = .string
+  m = .int
+  ignored = nrxrt..check_non_null(src, 'Normalizer.normalize null src')
+  ignored = nrxrt..check_non_null(frm, 'Normalizer.normalize null form')
+  txt = java_lang..obj_to_str(src)
+  m = (frm as .c_Form).mode()
+  select m
+    when 1 then return java_lang..str_of(rxunicode..toNFC(txt))
+    when 2 then return java_lang..str_of(rxunicode..toNFD(txt))
+    when 3 then return java_lang..str_of(rxunicode..toNFKC(txt))
+    when 4 then return java_lang..str_of(rxunicode..toNFKD(txt))
+    otherwise return java_lang..str_of(txt)
+  end
+  return java_lang..str_of(txt)
+
+Normalizer__isNormalized__Ljava_lang__CharSequence__Ljava_text__Normalizer_Form__: procedure = .int
+  arg src = .object, frm = .object
+  txt = .string
+  m = .int
+  ignored = nrxrt..check_non_null(src, 'Normalizer.isNormalized null src')
+  ignored = nrxrt..check_non_null(frm, 'Normalizer.isNormalized null form')
+  txt = java_lang..obj_to_str(src)
+  m = (frm as .c_Form).mode()
+  select m
+    when 1 then return rxunicode..isNFC(txt)
+    when 2 then return rxunicode..isNFD(txt)
+    when 3 then return rxunicode..isNFKC(txt)
+    when 4 then return rxunicode..isNFKD(txt)
+    otherwise return 0
+  end
+  return 0
+
+Normalizer__normalize__Ljava_lang__CharSequence__Ljava_text__Form__: procedure = .object
+  arg src = .object, frm = .object
+  return Normalizer__normalize__Ljava_lang__CharSequence__Ljava_text__Normalizer_Form__(src, frm)
+
+Normalizer__isNormalized__Ljava_lang__CharSequence__Ljava_text__Form__: procedure = .int
+  arg src = .object, frm = .object
+  return Normalizer__isNormalized__Ljava_lang__CharSequence__Ljava_text__Normalizer_Form__(src, frm)

@@ -1,0 +1,896 @@
+/* cREXX License (MIT).
+ * Clean-room pure-Rexx implementation of Tier 2 java.io.* for Level N:
+ * - Closeable, AutoCloseable, Flushable
+ * - IOException, FileNotFoundException, EOFException, UnsupportedEncodingException
+ * - File (including File.toPath() bridge)
+ * - InputStream, ByteArrayInputStream, OutputStream, ByteArrayOutputStream, PrintStream
+ * - Reader, StringReader, BufferedReader, Writer, StringWriter, BufferedWriter, PrintWriter
+ */
+options levelb
+namespace java_io expose ,
+  t_Closeable t_Flushable ,
+  t_IOException t_FileNotFoundException t_EOFException t_UnsupportedEncodingException ,
+  t_File t_InputStream t_ByteArrayInputStream t_OutputStream t_ByteArrayOutputStream t_PrintStream ,
+  t_Reader t_StringReader t_BufferedReader t_Writer t_StringWriter t_BufferedWriter t_PrintWriter ,
+  c_IOException c_FileNotFoundException c_EOFException c_UnsupportedEncodingException ,
+  c_File c_ByteArrayInputStream c_ByteArrayOutputStream c_PrintStream ,
+  c_StringReader c_BufferedReader c_StringWriter c_BufferedWriter c_PrintWriter ,
+  fs_path_exists fs_is_file fs_is_dir fs_file_size fs_read_bytes fs_write_bytes fs_delete ,
+  IOException__new__V IOException__new__T IOException__init__V IOException__init__T ,
+  FileNotFoundException__new__V FileNotFoundException__new__T FileNotFoundException__init__V FileNotFoundException__init__T ,
+  EOFException__new__V EOFException__new__T EOFException__init__V EOFException__init__T ,
+  UnsupportedEncodingException__new__V UnsupportedEncodingException__new__T UnsupportedEncodingException__init__V UnsupportedEncodingException__init__T ,
+  File__new__T File__new__TT File__new__Ljava_io__File__T ,
+  ByteArrayInputStream__new__A1_B ByteArrayInputStream__new__A1_BII ,
+  ByteArrayOutputStream__new__V ByteArrayOutputStream__new__I ,
+  StringReader__new__T BufferedReader__new__Ljava_io__Reader__ ,
+  StringWriter__new__V BufferedWriter__new__Ljava_io__Writer__ PrintWriter__new__Ljava_io__Writer__
+import rxfnsb
+import nrxrt
+import java_lang
+
+t_Closeable: interface
+  close__v: method = .void
+
+t_Flushable: interface
+  flush__v: method = .void
+
+t_IOException: interface; getmessage__v: method = .object
+t_FileNotFoundException: interface; getmessage__v: method = .object
+t_EOFException: interface; getmessage__v: method = .object
+t_UnsupportedEncodingException: interface; getmessage__v: method = .object
+
+t_File: interface
+  getpath__v: method = .object
+  getname__v: method = .object
+  getparent__v: method = .object
+  exists__v: method = .int
+  isfile__v: method = .int
+  isdirectory__v: method = .int
+  length__v: method = .int
+  delete__v: method = .int
+  topath__v: method = .object
+
+t_InputStream: interface
+  read__v: method = .int
+  available__v: method = .int
+  close__v: method = .void
+
+t_ByteArrayInputStream: interface
+  read__v: method = .int
+  available__v: method = .int
+  close__v: method = .void
+
+t_OutputStream: interface
+  write__i: method = .void
+    arg p1 = .int
+  write__a1_b: method = .void
+    arg p1 = .object
+  write__a1_bii: method = .void
+    arg p1 = .object, p2 = .int, p3 = .int
+  flush__v: method = .void
+  close__v: method = .void
+
+t_ByteArrayOutputStream: interface
+  tobytearray__v: method = .object
+  size__v: method = .int
+  reset__v: method = .void
+  tostring__t: method = .object
+    arg p1 = .object
+  tostring__ljava_nio_charset__charset__: method = .object
+    arg p1 = .object
+
+t_PrintStream: interface
+  print__t: method = .void
+    arg p1 = .object
+  print__o: method = .void
+    arg p1 = .object
+  print__i: method = .void
+    arg p1 = .int
+  print__j: method = .void
+    arg p1 = .int
+  print__z: method = .void
+    arg p1 = .int
+  print__d: method = .void
+    arg p1 = .float
+  println__v: method = .void
+  println__t: method = .void
+    arg p1 = .object
+  println__o: method = .void
+    arg p1 = .object
+  println__i: method = .void
+    arg p1 = .int
+  println__j: method = .void
+    arg p1 = .int
+  println__z: method = .void
+    arg p1 = .int
+  println__d: method = .void
+    arg p1 = .float
+  flush__v: method = .void
+  close__v: method = .void
+
+t_Reader: interface
+  read__v: method = .int
+  close__v: method = .void
+t_StringReader: interface
+  read__v: method = .int
+  close__v: method = .void
+t_BufferedReader: interface
+  readline__v: method = .object
+  read__v: method = .int
+  close__v: method = .void
+
+t_Writer: interface
+  write__t: method = .void
+    arg p1 = .object
+  write__i: method = .void
+    arg p1 = .int
+  flush__v: method = .void
+  close__v: method = .void
+t_StringWriter: interface
+  write__t: method = .void
+    arg p1 = .object
+t_BufferedWriter: interface
+  write__t: method = .void
+    arg p1 = .object
+  newline__v: method = .void
+t_PrintWriter: interface
+  print__t: method = .void
+    arg p1 = .object
+  println__v: method = .void
+  println__t: method = .void
+    arg p1 = .object
+
+boot: initialiser
+  t = .int
+  t = nrxrt..register_type('java.io.Closeable', '', '', 1, 0)
+  t = nrxrt..register_type('java.io.Flushable', '', '', 1, 0)
+  t = nrxrt..register_type('java.io.FileNotFoundException', 'java.io.IOException', '', 0, 0)
+  t = nrxrt..register_type('java.io.EOFException', 'java.io.IOException', '', 0, 0)
+  t = nrxrt..register_type('java.io.UnsupportedEncodingException', 'java.io.IOException', '', 0, 0)
+  t = nrxrt..register_type('java.io.File', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.io.InputStream', 'java.lang.Object', 'java.io.Closeable', 0, 0)
+  t = nrxrt..register_type('java.io.ByteArrayInputStream', 'java.io.InputStream', 'java.io.Closeable', 0, 0)
+  t = nrxrt..register_type('java.io.OutputStream', 'java.lang.Object', 'java.io.Closeable,java.io.Flushable', 0, 0)
+  t = nrxrt..register_type('java.io.ByteArrayOutputStream', 'java.io.OutputStream', 'java.io.Closeable,java.io.Flushable', 0, 0)
+  t = nrxrt..register_type('java.io.PrintStream', 'java.io.OutputStream', 'java.io.Closeable,java.io.Flushable', 0, 0)
+  t = nrxrt..register_type('java.io.Reader', 'java.lang.Object', 'java.io.Closeable', 0, 0)
+  t = nrxrt..register_type('java.io.StringReader', 'java.io.Reader', 'java.io.Closeable', 0, 0)
+  t = nrxrt..register_type('java.io.BufferedReader', 'java.io.Reader', 'java.io.Closeable', 0, 0)
+  t = nrxrt..register_type('java.io.Writer', 'java.lang.Object', 'java.io.Closeable,java.io.Flushable', 0, 0)
+  t = nrxrt..register_type('java.io.StringWriter', 'java.io.Writer', 'java.io.Closeable,java.io.Flushable', 0, 0)
+  t = nrxrt..register_type('java.io.BufferedWriter', 'java.io.Writer', 'java.io.Closeable,java.io.Flushable', 0, 0)
+  t = nrxrt..register_type('java.io.PrintWriter', 'java.io.Writer', 'java.io.Closeable,java.io.Flushable', 0, 0)
+  t = nrxrt..register_type('java.nio.file.Path', 'java.lang.Object', '', 0, 0)
+  call java_lang..System__setStreams(.c_PrintStream(1) as .object, .c_PrintStream(2) as .object)
+  return
+
+/* =========================================================================
+ * Plugin-Free File System Helpers (pure RXVM fopen/freadb/fwriteb/address crexx)
+ * ========================================================================= */
+
+fs_is_dir: procedure = .int
+  arg path = .string
+  out = .string[]
+  err = .string[]
+  if path == '' then return 0
+  address crexx 'ls :path' output out error err
+  if rc <> 0 then return 0
+  /* If fopen "rb" succeeds AND readbinary doesn't fail on regular file, check ls output */
+  return out[0] >= 0 & \fs_can_read_regular(path)
+
+fs_can_read_regular: procedure = .int
+  arg path = .string
+  fd = 0
+  mode = 'rb'
+  chunk = .binary
+  st = 0
+  closed = 0
+  one = .int
+  one = 1
+  if path == '' then return 0
+  assembler fopen fd, path, mode
+  if fd = 0 then return 0
+  assembler freadb chunk, fd, one
+  assembler ferror st, fd
+  assembler fclose closed, fd
+  return st = 0
+
+fs_is_file: procedure = .int
+  arg path = .string
+  return fs_can_read_regular(path)
+
+fs_path_exists: procedure = .int
+  arg path = .string
+  if fs_can_read_regular(path) then return 1
+  return fs_is_dir(path)
+
+fs_file_size: procedure = .int
+  arg path = .string
+  raw = .binary
+  do
+    raw = readbinary(path)
+    return <blen>(raw)
+  on signal
+    call nrxrt..throw_ioe('Cannot stat/read file: ' || path)
+    return 0
+  end
+  return 0
+
+fs_read_bytes: procedure = .binary
+  arg path = .string
+  raw = .binary
+  do
+    raw = readbinary(path)
+    return raw
+  on signal
+    call nrxrt..throw_ioe('Cannot read file: ' || path)
+    return raw
+  end
+  return raw
+
+fs_write_bytes: procedure = .void
+  arg path = .string, raw = .binary
+  rc_w = .int
+  do
+    rc_w = writebinary(path, raw)
+    if rc_w < 0 then call nrxrt..throw_ioe('Cannot write file: ' || path)
+    return
+  on signal
+    call nrxrt..throw_ioe('Cannot write file: ' || path)
+    return
+  end
+  return
+
+fs_delete: procedure = .int
+  arg path = .string
+  existed = .int
+  rc_d = .int
+  existed = fs_can_read_regular(path)
+  if \existed then return 0
+  rc_d = erasefile(path)
+  return rc_d = 0
+
+/* =========================================================================
+ * Exceptions
+ * ========================================================================= */
+
+c_IOException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .t_IOException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 28; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_FileNotFoundException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .t_IOException .t_FileNotFoundException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 0; _id = hid; _type = tid; if _type = 0 then _type = nrxrt..find_type('java.io.FileNotFoundException'); if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_EOFException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .t_IOException .t_EOFException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 0; _id = hid; _type = tid; if _type = 0 then _type = nrxrt..find_type('java.io.EOFException'); if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_UnsupportedEncodingException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .t_IOException .t_UnsupportedEncodingException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 0; _id = hid; _type = tid; if _type = 0 then _type = nrxrt..find_type('java.io.UnsupportedEncodingException'); if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+IOException__init__V: procedure = .void; arg s = .object; call java_lang..Exception__init__V(s); return
+IOException__init__T: procedure = .void; arg s = .object, m = .object; call java_lang..Exception__init__T(s, m); return
+IOException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_IOException() as .object); call IOException__init__V(h); return h
+IOException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_IOException() as .object); call IOException__init__T(h, m); return h
+
+FileNotFoundException__init__V: procedure = .void; arg s = .object; call IOException__init__V(s); return
+FileNotFoundException__init__T: procedure = .void; arg s = .object, m = .object; call IOException__init__T(s, m); return
+FileNotFoundException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_FileNotFoundException() as .object); call FileNotFoundException__init__V(h); return h
+FileNotFoundException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_FileNotFoundException() as .object); call FileNotFoundException__init__T(h, m); return h
+
+EOFException__init__V: procedure = .void; arg s = .object; call IOException__init__V(s); return
+EOFException__init__T: procedure = .void; arg s = .object, m = .object; call IOException__init__T(s, m); return
+EOFException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_EOFException() as .object); call EOFException__init__V(h); return h
+EOFException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_EOFException() as .object); call EOFException__init__T(h, m); return h
+
+UnsupportedEncodingException__init__V: procedure = .void; arg s = .object; call IOException__init__V(s); return
+UnsupportedEncodingException__init__T: procedure = .void; arg s = .object, m = .object; call IOException__init__T(s, m); return
+UnsupportedEncodingException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_UnsupportedEncodingException() as .object); call UnsupportedEncodingException__init__V(h); return h
+UnsupportedEncodingException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_UnsupportedEncodingException() as .object); call UnsupportedEncodingException__init__T(h, m); return h
+
+/* =========================================================================
+ * File
+ * ========================================================================= */
+
+validate_path_text: procedure = .void
+  arg p = .string
+  n = .int
+  i = .int
+  cp = .int
+  n = 0
+  assembler strlen n, p
+  if n = 0 then do
+    call nrxrt..throw_ipe('Empty path')
+    return
+  end
+  do i = 0 to n - 1
+    assembler strchar cp, p, i
+    if cp = 0 then do
+      call nrxrt..throw_ipe('NUL character not allowed in path')
+      return
+    end
+  end
+  return
+
+c_File: class implements .java_lang..t_Object .t_File
+  _id = .int
+  _type = .int
+  *: factory
+    arg p = .string
+    _id = nrxrt..heap_alloc(1)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.io.File')
+    call nrxrt..field_set_str(self as .object, 1, p)
+    return
+  raw_path: method = .string
+    return nrxrt..field_get_str(self as .object, 1)
+  getpath__v: method = .object
+    return java_lang..str_of(raw_path())
+  getname__v: method = .object
+    p = .string
+    sl = .int
+    p = raw_path()
+    sl = max(lastpos('/', p), lastpos('\', p))
+    if sl > 0 then return java_lang..str_of(substr(p, sl + 1))
+    return java_lang..str_of(p)
+  getparent__v: method = .object
+    p = .string
+    sl = .int
+    p = raw_path()
+    sl = max(lastpos('/', p), lastpos('\', p))
+    if sl <= 1 then return nrxrt..null_ref()
+    return java_lang..str_of(left(p, sl - 1))
+  exists__v: method = .int
+    return fs_path_exists(raw_path())
+  isfile__v: method = .int
+    return fs_is_file(raw_path())
+  isdirectory__v: method = .int
+    return fs_is_dir(raw_path())
+  length__v: method = .int
+    p = .string
+    raw = .binary
+    p = raw_path()
+    if \fs_is_file(p) then return 0
+    raw = fs_read_bytes(p)
+    return <blen>(raw)
+  delete__v: method = .int
+    return fs_delete(raw_path())
+  topath__v: method = .object
+    p = .string
+    hid = .int
+    ptid = .int
+    h = .object
+    p = raw_path()
+    call validate_path_text(p)
+    hid = nrxrt..heap_alloc(1)
+    ptid = nrxrt..find_type('java.nio.file.Path')
+    h = nrxrt..make_ref(hid, ptid)
+    call nrxrt..field_set_str(h, 1, p)
+    assembler objtype h, "java_nio_file.c_path"
+    return nrxrt..tag_heap_ref(h)
+  tostring__v: method = .object
+    return getpath__v()
+  equals__o: method = .int
+    arg other = .object
+    if nrxrt..is_null(other) then return 0
+    if other is .c_File then return raw_path() == (other as .c_File).raw_path()
+    return 0
+  hashcode__v: method = .int
+    return (getpath__v() as .java_lang..c_String).hashcode__v()
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+File__new__T: procedure = .object
+  arg p = .object
+  ignored = nrxrt..check_non_null(p, 'File(null)')
+  return nrxrt..tag_heap_ref(.c_File(java_lang..str_val(p)) as .object)
+
+File__new__TT: procedure = .object
+  arg parent = .object, child = .object
+  cs = .string
+  ps = .string
+  ignored = nrxrt..check_non_null(child, 'File child null')
+  cs = java_lang..str_val(child)
+  if nrxrt..is_null(parent) then return nrxrt..tag_heap_ref(.c_File(cs) as .object)
+  ps = java_lang..str_val(parent)
+  if ps == '' then return nrxrt..tag_heap_ref(.c_File(cs) as .object)
+  if right(ps, 1) == '/' then return nrxrt..tag_heap_ref(.c_File(ps || cs) as .object)
+  return nrxrt..tag_heap_ref(.c_File(ps || '/' || cs) as .object)
+
+File__new__Ljava_io__File__T: procedure = .object
+  arg parent_f = .object, child = .object
+  if nrxrt..is_null(parent_f) then return File__new__TT(nrxrt..null_ref(), child)
+  return File__new__TT((parent_f as .c_File).getpath__v(), child)
+
+/* =========================================================================
+ * Byte Streams & PrintStream
+ * ========================================================================= */
+
+BaisState: class
+  _buf = .binary
+  _pos = .int
+  _lim = .int
+  *: factory
+    arg buf = .binary, off = .int, len = .int
+    _buf = buf
+    _pos = off
+    _lim = off + len
+    if _lim > <blen>(buf) then _lim = <blen>(buf)
+    return
+  read_one: method = .int
+    b = .int
+    if _pos >= _lim then return -1
+    b = <at..u8>(_pos) _buf
+    _pos = _pos + 1
+    return b
+  avail: method = .int
+    if _pos >= _lim then return 0
+    return _lim - _pos
+
+c_ByteArrayInputStream: class implements .java_lang..t_Object .t_Closeable .t_InputStream .t_ByteArrayInputStream
+  _id = .int
+  _type = .int
+  *: factory
+    arg raw = .binary, off = 0, len = -1
+    actual_len = .int
+    st = .BaisState
+    actual_len = len
+    if actual_len < 0 then actual_len = <blen>(raw) - off
+    st = .BaisState(raw, off, actual_len)
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.io.ByteArrayInputStream')
+    return
+  read__v: method = .int
+    st = .BaisState
+    res = .int
+    st = nrxrt..heap_get_payload(_id) as .BaisState
+    res = st.read_one()
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return res
+  available__v: method = .int
+    return (nrxrt..heap_get_payload(_id) as .BaisState).avail()
+  close__v: method = .void
+    return
+  tostring__v: method = .object; return java_lang..str_of('ByteArrayInputStream@' || _id)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+ByteArrayInputStream__new__A1_B: procedure = .object
+  arg barr = .object
+  raw = .binary
+  raw = nrxrt..arr_to_bytes(barr)
+  return nrxrt..tag_heap_ref(.c_ByteArrayInputStream(raw, 0, <blen>(raw)) as .object)
+
+ByteArrayInputStream__new__A1_BII: procedure = .object
+  arg barr = .object, off = .int, len = .int
+  raw = .binary
+  raw = nrxrt..arr_to_bytes(barr)
+  return nrxrt..tag_heap_ref(.c_ByteArrayInputStream(raw, off, len) as .object)
+
+BaosState: class
+  _buf = .binary
+  _len = .int
+  *: factory
+    _len = 0
+    return
+  write_one: method = .void
+    arg b = .int
+    cap = .int
+    cap = <blen>(_buf)
+    if _len + 1 > cap then do
+      cap = cap * 2
+      if cap < 64 then cap = 64
+      call binresize _buf, cap
+    end
+    <at..u8>(_len) _buf = (b <and> 255)
+    _len = _len + 1
+    return
+  write_slice: method = .void
+    arg chunk = .binary
+    clen = .int
+    cap = .int
+    clen = <blen>(chunk)
+    if clen = 0 then return
+    cap = <blen>(_buf)
+    if _len + clen > cap then do
+      do while cap < _len + clen
+        if cap < 64 then cap = 64
+        else cap = cap * 2
+      end
+      call binresize _buf, cap
+    end
+    assembler bupdate _buf, _len, chunk
+    _len = _len + clen
+    return
+  snapshot: method = .binary
+    empty = ''x as .binary
+    if _len = 0 then return empty
+    return <at..binary>(0, _len) _buf
+  size: method = .int
+    return _len
+  reset: method = .void
+    _len = 0
+    return
+
+c_ByteArrayOutputStream: class implements .java_lang..t_Object .t_Closeable .t_Flushable .t_OutputStream .t_ByteArrayOutputStream
+  _id = .int
+  _type = .int
+  *: factory
+    st = .BaosState
+    st = .BaosState()
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.io.ByteArrayOutputStream')
+    return
+  write__i: method = .void
+    arg b = .int
+    st = .BaosState
+    st = nrxrt..heap_get_payload(_id) as .BaosState
+    call st.write_one(b)
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return
+  write__a1_b: method = .void
+    arg barr = .object
+    call write__a1_bii(barr, 0, nrxrt..arr_len(barr))
+    return
+  write__a1_bii: method = .void
+    arg barr = .object, off = .int, len = .int
+    raw = .binary
+    blen = .int
+    st = .BaosState
+    raw = nrxrt..arr_to_bytes(barr)
+    blen = <blen>(raw)
+    if off < 0 | len < 0 | off + len > blen then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'ByteArrayOutputStream.write bounds')
+      return
+    end
+    if len = 0 then return
+    st = nrxrt..heap_get_payload(_id) as .BaosState
+    call st.write_slice(<at..binary>(off, len) raw)
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return
+  tobytearray__v: method = .object
+    return nrxrt..arr_from_bytes((nrxrt..heap_get_payload(_id) as .BaosState).snapshot())
+  size__v: method = .int
+    return (nrxrt..heap_get_payload(_id) as .BaosState).size()
+  reset__v: method = .void
+    st = .BaosState
+    st = nrxrt..heap_get_payload(_id) as .BaosState
+    call st.reset()
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return
+  tostring__v: method = .object
+    return java_lang..String__new__A1_B(tobytearray__v())
+  tostring__t: method = .object
+    arg enc = .object
+    return java_lang..String__new__A1_BT(tobytearray__v(), enc)
+  tostring__ljava_nio_charset__charset__: method = .object
+    arg cs = .object
+    return java_lang..String__new__A1_BLjava_nio_charset__Charset__(tobytearray__v(), cs)
+  flush__v: method = .void; return
+  close__v: method = .void; return
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+ByteArrayOutputStream__new__V: procedure = .object; return nrxrt..tag_heap_ref(.c_ByteArrayOutputStream() as .object)
+ByteArrayOutputStream__new__I: procedure = .object; arg cap = .int; if cap < 0 then call nrxrt..throw_iae('Negative size'); return nrxrt..tag_heap_ref(.c_ByteArrayOutputStream() as .object)
+
+c_PrintStream: class implements .java_lang..t_Object .t_Closeable .t_Flushable .t_OutputStream .t_PrintStream
+  _id = .int
+  _type = .int
+  _target = .int
+  *: factory
+    arg target_fd = 1
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.io.PrintStream')
+    _target = target_fd
+    return
+  emit_raw: method = .void
+    arg text = .string, nl = .int
+    fname = .string
+    fname = 'stdout'
+    if _target = 2 then fname = 'stderr'
+    if nl then ignored = lineout(fname, text)
+    else ignored = charout(fname, text)
+    return
+  write__i: method = .void
+    arg b = .int
+    s = ''
+    bv = .int
+    bv = b <and> 255
+    assembler appendchar s, bv
+    call emit_raw(s, 0)
+    return
+  write__a1_b: method = .void; arg barr = .object; call emit_raw(nrxrt..arr_to_bytes(barr) as .string, 0); return
+  write__a1_bii: method = .void; arg barr = .object, o = .int, l = .int; raw = nrxrt..arr_to_bytes(barr); if l > 0 then call emit_raw((<at..binary>(o, l) raw) as .string, 0); return
+  print__t: method = .void; arg s = .object; if nrxrt..is_null(s) then call emit_raw('null', 0); else call emit_raw(java_lang..str_val(s), 0); return
+  print__o: method = .void; arg o = .object; call emit_raw(java_lang..obj_to_str(o), 0); return
+  print__i: method = .void; arg v = .int; call emit_raw(nrxrt..narrow_int(v) as .string, 0); return
+  print__j: method = .void; arg v = .int; call emit_raw(v as .string, 0); return
+  print__z: method = .void; arg z = .int; if z <> 0 then call emit_raw('true', 0); else call emit_raw('false', 0); return
+  print__d: method = .void; arg d = .float; call emit_raw(nrxrt..float_to_str(d), 0); return
+  println__v: method = .void; call emit_raw('', 1); return
+  println__t: method = .void; arg s = .object; if nrxrt..is_null(s) then call emit_raw('null', 1); else call emit_raw(java_lang..str_val(s), 1); return
+  println__o: method = .void; arg o = .object; call emit_raw(java_lang..obj_to_str(o), 1); return
+  println__i: method = .void; arg v = .int; call emit_raw(nrxrt..narrow_int(v) as .string, 1); return
+  println__j: method = .void; arg v = .int; call emit_raw(v as .string, 1); return
+  println__z: method = .void; arg z = .int; if z <> 0 then call emit_raw('true', 1); else call emit_raw('false', 1); return
+  println__d: method = .void; arg d = .float; call emit_raw(nrxrt..float_to_str(d), 1); return
+  flush__v: method = .void; return
+  close__v: method = .void; return
+  tostring__v: method = .object; return java_lang..str_of('PrintStream@' || _id)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+/* =========================================================================
+ * Character Readers & Writers
+ * ========================================================================= */
+
+c_StringReader: class implements .java_lang..t_Object .t_Closeable .t_Reader .t_StringReader
+  _id = .int
+  _type = .int
+  *: factory
+    arg text = .string
+    _id = nrxrt..heap_alloc(3)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.io.StringReader')
+    call nrxrt..field_set_str(self as .object, 1, text)
+    call nrxrt..field_set_int(self as .object, 2, 0)
+    call nrxrt..field_set_int(self as .object, 3, 0)
+    return
+  read__v: method = .int
+    txt = .string
+    pos0 = .int
+    closed = .int
+    n = .int
+    cp = .int
+    closed = nrxrt..field_get_int(self as .object, 3)
+    if closed then do
+      call nrxrt..throw_ioe('Stream closed')
+      return -1
+    end
+    txt = nrxrt..field_get_str(self as .object, 1)
+    pos0 = nrxrt..field_get_int(self as .object, 2)
+    n = 0
+    assembler strlen n, txt
+    if pos0 >= n then return -1
+    assembler strchar cp, txt, pos0
+    call nrxrt..field_set_int(self as .object, 2, pos0 + 1)
+    return cp
+  close__v: method = .void
+    call nrxrt..field_set_int(self as .object, 3, 1)
+    return
+  tostring__v: method = .object; return java_lang..str_of('StringReader@' || _id)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+StringReader__new__T: procedure = .object
+  arg s = .object
+  return nrxrt..tag_heap_ref(.c_StringReader(java_lang..str_val(s)) as .object)
+
+c_BufferedReader: class implements .java_lang..t_Object .t_Closeable .t_Reader .t_BufferedReader
+  _id = .int
+  _type = .int
+  *: factory
+    arg rdr = .object
+    _id = nrxrt..heap_alloc(3)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.io.BufferedReader')
+    call nrxrt..field_set_obj(self as .object, 1, rdr)
+    call nrxrt..field_set_int(self as .object, 2, -2)
+    call nrxrt..field_set_int(self as .object, 3, 0)
+    return
+  read__v: method = .int
+    peek = .int
+    rdr = .t_Reader
+    if nrxrt..field_get_int(self as .object, 3) then do
+      call nrxrt..throw_ioe('Stream closed')
+      return -1
+    end
+    peek = nrxrt..field_get_int(self as .object, 2)
+    if peek >= -1 then do
+      call nrxrt..field_set_int(self as .object, 2, -2)
+      return peek
+    end
+    rdr = nrxrt..field_get_obj(self as .object, 1) as .t_Reader
+    return rdr.read__v()
+  readline__v: method = .object
+    cp = .int
+    nxt = .int
+    out = ''
+    any = .int
+    any = 0
+    do forever
+      cp = read__v()
+      if cp < 0 then do
+        if \any then return nrxrt..null_ref()
+        return java_lang..str_of(out)
+      end
+      any = 1
+      if cp = 10 then return java_lang..str_of(out)
+      if cp = 13 then do
+        nxt = read__v()
+        if nxt >= 0 & nxt \= 10 then call nrxrt..field_set_int(self as .object, 2, nxt)
+        return java_lang..str_of(out)
+      end
+      assembler appendchar out, cp
+    end
+    return java_lang..str_of(out)
+  close__v: method = .void
+    rdr = .object
+    rif = .t_Reader
+    call nrxrt..field_set_int(self as .object, 3, 1)
+    rdr = nrxrt..field_get_obj(self as .object, 1)
+    if \nrxrt..is_null(rdr) then do
+      rif = rdr as .t_Reader
+      call rif.close__v()
+    end
+    return
+  tostring__v: method = .object; return java_lang..str_of('BufferedReader@' || _id)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+BufferedReader__new__Ljava_io__Reader__: procedure = .object
+  arg r = .object
+  ignored = nrxrt..check_non_null(r, 'BufferedReader(null)')
+  return nrxrt..tag_heap_ref(.c_BufferedReader(r) as .object)
+
+c_StringWriter: class implements .java_lang..t_Object .t_Closeable .t_Flushable .t_Writer .t_StringWriter
+  _id = .int
+  _type = .int
+  *: factory
+    _id = nrxrt..sbuf_new('')
+    _type = nrxrt..find_type('java.io.StringWriter')
+    return
+  write__t: method = .void
+    arg s = .object
+    if nrxrt..is_null(s) then call nrxrt..sbuf_append_str(_id, 'null')
+    else call nrxrt..sbuf_append_str(_id, java_lang..str_val(s))
+    return
+  write__i: method = .void
+    arg cp = .int
+    call nrxrt..sbuf_append_cp(_id, cp)
+    return
+  flush__v: method = .void; return
+  close__v: method = .void; return
+  tostring__v: method = .object; return java_lang..str_of(nrxrt..sbuf_get(_id))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+StringWriter__new__V: procedure = .object; return .c_StringWriter() as .object
+
+c_BufferedWriter: class implements .java_lang..t_Object .t_Closeable .t_Flushable .t_Writer .t_BufferedWriter
+  _id = .int
+  _type = .int
+  *: factory
+    arg w = .object
+    _id = nrxrt..heap_alloc(1)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.io.BufferedWriter')
+    call nrxrt..field_set_obj(self as .object, 1, w)
+    return
+  write__t: method = .void
+    arg s = .object
+    wif = .t_Writer
+    wif = nrxrt..field_get_obj(self as .object, 1) as .t_Writer
+    call wif.write__t(s)
+    return
+  write__i: method = .void
+    arg cp = .int
+    wif = .t_Writer
+    wif = nrxrt..field_get_obj(self as .object, 1) as .t_Writer
+    call wif.write__i(cp)
+    return
+  newline__v: method = .void
+    call write__t(java_lang..str_of('0a'x))
+    return
+  flush__v: method = .void
+    wif = .t_Writer
+    wif = nrxrt..field_get_obj(self as .object, 1) as .t_Writer
+    call wif.flush__v()
+    return
+  close__v: method = .void
+    wif = .t_Writer
+    wif = nrxrt..field_get_obj(self as .object, 1) as .t_Writer
+    call wif.close__v()
+    return
+  tostring__v: method = .object; return java_lang..str_of('BufferedWriter@' || _id)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+BufferedWriter__new__Ljava_io__Writer__: procedure = .object
+  arg w = .object
+  ignored = nrxrt..check_non_null(w, 'BufferedWriter(null)')
+  return nrxrt..tag_heap_ref(.c_BufferedWriter(w) as .object)
+
+c_PrintWriter: class implements .java_lang..t_Object .t_Closeable .t_Flushable .t_Writer .t_PrintWriter
+  _id = .int
+  _type = .int
+  *: factory
+    arg w = .object
+    _id = nrxrt..heap_alloc(1)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.io.PrintWriter')
+    call nrxrt..field_set_obj(self as .object, 1, w)
+    return
+  write__t: method = .void
+    arg s = .object
+    wif = .t_Writer
+    wif = nrxrt..field_get_obj(self as .object, 1) as .t_Writer
+    call wif.write__t(s)
+    return
+  write__i: method = .void
+    arg cp = .int
+    wif = .t_Writer
+    wif = nrxrt..field_get_obj(self as .object, 1) as .t_Writer
+    call wif.write__i(cp)
+    return
+  print__t: method = .void; arg s = .object; call write__t(s); return
+  println__v: method = .void; call write__t(java_lang..str_of('0a'x)); return
+  println__t: method = .void; arg s = .object; call write__t(s); call write__t(java_lang..str_of('0a'x)); return
+  flush__v: method = .void
+    wif = .t_Writer
+    wif = nrxrt..field_get_obj(self as .object, 1) as .t_Writer
+    call wif.flush__v()
+    return
+  close__v: method = .void
+    wif = .t_Writer
+    wif = nrxrt..field_get_obj(self as .object, 1) as .t_Writer
+    call wif.close__v()
+    return
+  tostring__v: method = .object; return java_lang..str_of('PrintWriter@' || _id)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+PrintWriter__new__Ljava_io__Writer__: procedure = .object
+  arg w = .object
+  ignored = nrxrt..check_non_null(w, 'PrintWriter(null)')
+  return nrxrt..tag_heap_ref(.c_PrintWriter(w) as .object)

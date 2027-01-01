@@ -1,0 +1,30 @@
+/* Conformance Fixture 02: Rexx associative indexed stem nodes, exists, copyindexed & loop over. */
+options nobinary decimal
+
+class pos_02_rexx_indexed_stems public
+  method main(args = String[]) public static
+    cfg = 'UNSET'
+    cfg['host'] = '127.0.0.1'
+    cfg['port'] = 8080
+    cfg['routes', 'health'] = '/ok'
+
+    say 'host=' || cfg['host'] || ' nextPort=' || (cfg['port'] + 1) || ' missing=' || cfg['missing']
+    say 'nested=' || cfg['routes', 'health'] || ' nestedMissing=' || cfg['routes', 'unknown']
+    say 'existsHost=' || cfg.exists('host') || ' existsMissing=' || cfg.exists('missing')
+
+    snap = 'SNAP_UNSET'
+    snap.copyindexed(cfg)
+    cfg['host'] = '0.0.0.0'
+    say 'snapHost=' || snap['host'] || ' liveHost=' || cfg['host']
+
+    weights = 0
+    weights['k1'] = 10
+    weights['k2'] = 25
+    weights['k3'] = 40
+    count = 0
+    sum = 0
+    loop k over weights
+      count = count + 1
+      sum = sum + weights[k]
+    end
+    say 'overCount=' || count || ' overSum=' || sum

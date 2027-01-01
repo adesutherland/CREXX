@@ -1,0 +1,13 @@
+/* Negative Conformance Fixture 01: symmetric RxConverter overload tie must fail closed. */
+options binary
+
+class neg_01_overload_ambiguity public
+  method choose(a = int, b = long) public static returns int
+    return a + int(b)
+
+  method choose(a = long, b = int) public static returns int
+    return int(a) + b
+
+  method main(args = String[]) public static
+    -- Both candidates score equal total conversion cost (0 + 11 = 11)
+    say choose(int 1, int 2)

@@ -1,0 +1,23 @@
+/* Conformance Fixture 03: options binary scalar arithmetic, narrowing casts & bitwise/logical ops. */
+options binary
+
+class pos_03_binary_scalars_bitwise public
+  method main(args = String[]) public static
+    a = int 47
+    b = int 5
+    say 'add=' || (a + b) || ' sub=' || (a - b) || ' mul=' || (a * b) || ' idiv=' || (a % b) || ' rem=' || (a // b)
+
+    big = long 1099511627776
+    say 'longDiv=' || (big % 1024)
+
+    raw = int 255
+    narrow = byte raw
+    say 'signedByte=' || narrow || ' unsignedByte=' || Byte.toUnsignedInt(narrow)
+
+    x = int 3855
+    y = int 255
+    say 'band=' || (x & y) || ' bor=' || (x | y) || ' bxor=' || (x && y) || ' bnot0=' || (\int 0)
+
+    t = boolean 1
+    f = boolean 0
+    say 'land=' || (t & f) || ' lor=' || (t | f) || ' lxor=' || (t && t) || ' lnot=' || (\f)

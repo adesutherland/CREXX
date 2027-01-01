@@ -1,0 +1,424 @@
+/* cREXX License (MIT).
+ * Clean-room pure-Rexx implementation of java.nio.charset.* over rxunicode-core.rxbin:
+ * - CharacterCodingException, MalformedInputException, UnmappableCharacterException
+ * - CodingErrorAction (REPORT, REPLACE, IGNORE)
+ * - Charset, StandardCharsets, CharsetDecoder, CharsetEncoder
+ */
+options levelb
+namespace java_nio_charset expose ,
+  t_CharacterCodingException t_MalformedInputException t_UnmappableCharacterException ,
+  t_CodingErrorAction t_Charset t_CharsetDecoder t_CharsetEncoder ,
+  c_CharacterCodingException c_MalformedInputException c_UnmappableCharacterException ,
+  c_CodingErrorAction c_Charset c_CharsetDecoder c_CharsetEncoder ,
+  CharacterCodingException__new__V CharacterCodingException__new__T ,
+  CharacterCodingException__init__V CharacterCodingException__init__T ,
+  MalformedInputException__new__I MalformedInputException__init__I ,
+  UnmappableCharacterException__new__I UnmappableCharacterException__init__I ,
+  CodingErrorAction__get_REPORT CodingErrorAction__get_REPLACE CodingErrorAction__get_IGNORE ,
+  Charset__forName__T Charset__isSupported__T Charset__defaultCharset__V ,
+  StandardCharsets__get_UTF_8 StandardCharsets__get_US_ASCII StandardCharsets__get_ISO_8859_1 ,
+  StandardCharsets__get_UTF_16BE StandardCharsets__get_UTF_16LE StandardCharsets__get_UTF_16
+import rxfnsb
+import rxunicode
+import nrxrt
+import java_lang
+import java_io
+import java_nio
+
+t_CharacterCodingException: interface; getmessage__v: method = .object
+t_MalformedInputException: interface; getmessage__v: method = .object
+t_UnmappableCharacterException: interface; getmessage__v: method = .object
+
+t_CodingErrorAction: interface
+  tostring__v: method = .object
+
+t_Charset: interface
+  name__v: method = .object
+  newdecoder__v: method = .object
+  newencoder__v: method = .object
+  decode__ljava_nio__bytebuffer__: method = .object
+    arg p1 = .object
+  encode__t: method = .object
+    arg p1 = .object
+  encode__ljava_nio__charbuffer__: method = .object
+    arg p1 = .object
+
+t_CharsetDecoder: interface
+  charset__v: method = .object
+  onmalformedinput__ljava_nio_charset__codingerroraction__: method = .object
+    arg p1 = .object
+  onunmappablecharacter__ljava_nio_charset__codingerroraction__: method = .object
+    arg p1 = .object
+  replacewith__t: method = .object
+    arg p1 = .object
+  decode__ljava_nio__bytebuffer__: method = .object
+    arg p1 = .object
+
+t_CharsetEncoder: interface
+  charset__v: method = .object
+  onmalformedinput__ljava_nio_charset__codingerroraction__: method = .object
+    arg p1 = .object
+  onunmappablecharacter__ljava_nio_charset__codingerroraction__: method = .object
+    arg p1 = .object
+  replacewith__a1_b: method = .object
+    arg p1 = .object
+  encode__ljava_nio__charbuffer__: method = .object
+    arg p1 = .object
+
+boot: initialiser expose _act_report _act_replace _act_ignore _cs_utf8 _cs_ascii _cs_iso _cs_16be _cs_16le _ready
+  t = .int
+  _act_report = .object
+  _act_replace = .object
+  _act_ignore = .object
+  _cs_utf8 = .object
+  _cs_ascii = .object
+  _cs_iso = .object
+  _cs_16be = .object
+  _cs_16le = .object
+  _ready = 0
+  t = nrxrt..register_type('java.nio.charset.MalformedInputException', 'java.nio.charset.CharacterCodingException', '', 0, 0)
+  t = nrxrt..register_type('java.nio.charset.UnmappableCharacterException', 'java.nio.charset.CharacterCodingException', '', 0, 0)
+  t = nrxrt..register_type('java.nio.charset.CodingErrorAction', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.nio.charset.Charset', 'java.lang.Object', 'java.lang.Comparable', 0, 0)
+  t = nrxrt..register_type('java.nio.charset.StandardCharsets', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.nio.charset.CharsetDecoder', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.nio.charset.CharsetEncoder', 'java.lang.Object', '', 0, 0)
+  return
+
+/* =========================================================================
+ * Exceptions
+ * ========================================================================= */
+
+c_CharacterCodingException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_io..t_IOException .t_CharacterCodingException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 29; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_MalformedInputException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_io..t_IOException .t_CharacterCodingException .t_MalformedInputException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 0; _id = hid; _type = tid; if _type = 0 then _type = nrxrt..find_type('java.nio.charset.MalformedInputException'); if _id = 0 then _id = nrxrt..heap_alloc(3); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_UnmappableCharacterException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_io..t_IOException .t_CharacterCodingException .t_UnmappableCharacterException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 0; _id = hid; _type = tid; if _type = 0 then _type = nrxrt..find_type('java.nio.charset.UnmappableCharacterException'); if _id = 0 then _id = nrxrt..heap_alloc(3); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+CharacterCodingException__init__V: procedure = .void; arg s = .object; call java_io..IOException__init__V(s); return
+CharacterCodingException__init__T: procedure = .void; arg s = .object, m = .object; call java_io..IOException__init__T(s, m); return
+CharacterCodingException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_CharacterCodingException() as .object); call CharacterCodingException__init__V(h); return h
+CharacterCodingException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_CharacterCodingException() as .object); call CharacterCodingException__init__T(h, m); return h
+
+MalformedInputException__init__I: procedure = .void; arg s = .object, len = .int; call CharacterCodingException__init__T(s, java_lang..str_of('Input length = ' || len)); call nrxrt..field_set_int(s, 3, len); return
+MalformedInputException__new__I: procedure = .object; arg len = .int; h = nrxrt..tag_heap_ref(.c_MalformedInputException() as .object); call MalformedInputException__init__I(h, len); return h
+
+UnmappableCharacterException__init__I: procedure = .void; arg s = .object, len = .int; call CharacterCodingException__init__T(s, java_lang..str_of('Input length = ' || len)); call nrxrt..field_set_int(s, 3, len); return
+UnmappableCharacterException__new__I: procedure = .object; arg len = .int; h = nrxrt..tag_heap_ref(.c_UnmappableCharacterException() as .object); call UnmappableCharacterException__init__I(h, len); return h
+
+/* =========================================================================
+ * CodingErrorAction, Charset, StandardCharsets, Decoder, Encoder
+ * ========================================================================= */
+
+c_CodingErrorAction: class implements .java_lang..t_Object .t_CodingErrorAction
+  _id = .int
+  _type = .int
+  _mode = .int
+  _name = .string
+  *: factory
+    arg mode = .int, name = .string
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.nio.charset.CodingErrorAction')
+    _mode = mode
+    _name = name
+    return
+  mode: method = .int
+    return _mode
+  tostring__v: method = .object
+    return java_lang..str_of(_name)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _mode
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+canonical_charset: procedure = .string
+  arg raw_name = .string
+  up = .string
+  up = upper(strip(raw_name))
+  if up == 'UTF-8' | up == 'UTF8' then return 'UTF-8'
+  if up == 'US-ASCII' | up == 'ASCII' then return 'US-ASCII'
+  if up == 'ISO-8859-1' | up == 'ISO8859_1' | up == 'LATIN1' then return 'ISO-8859-1'
+  if up == 'UTF-16BE' | up == 'UTF16BE' | up == 'UTF-16' then return 'UTF-16BE'
+  if up == 'UTF-16LE' | up == 'UTF16LE' then return 'UTF-16LE'
+  if up == 'UTF-32BE' | up == 'UTF32BE' | up == 'UTF-32' then return 'UTF-32BE'
+  if up == 'UTF-32LE' | up == 'UTF32LE' then return 'UTF-32LE'
+  if up == 'WINDOWS-1252' | up == 'CP1252' then return 'Windows-1252'
+  if up == 'IBM437' | up == 'CP437' then return 'IBM437'
+  if up == 'IBM850' | up == 'CP850' then return 'IBM850'
+  if up == 'IBM1047' | up == 'CP1047' then return 'IBM1047'
+  if rxunicode..isEncodingSupported(raw_name) then return raw_name
+  return ''
+
+c_CharsetDecoder: class implements .java_lang..t_Object .t_CharsetDecoder
+  _id = .int
+  _type = .int
+  *: factory
+    arg cs_obj = .object, cs_name = .string
+    rep = ''
+    rep_cp = .int
+    rep_cp = 65533
+    _id = nrxrt..heap_alloc(5)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.nio.charset.CharsetDecoder')
+    assembler appendchar rep, rep_cp
+    call nrxrt..field_set_obj(self as .object, 1, cs_obj)
+    call nrxrt..field_set_str(self as .object, 2, cs_name)
+    call nrxrt..field_set_int(self as .object, 3, 1)
+    call nrxrt..field_set_int(self as .object, 4, 1)
+    call nrxrt..field_set_str(self as .object, 5, rep)
+    return
+  charset__v: method = .object
+    return nrxrt..field_get_obj(self as .object, 1)
+  onmalformedinput__ljava_nio_charset__codingerroraction__: method = .object
+    arg act = .object
+    ignored = nrxrt..check_non_null(act, 'CodingErrorAction null')
+    call nrxrt..field_set_int(self as .object, 3, (act as .c_CodingErrorAction).mode())
+    return self as .object
+  onunmappablecharacter__ljava_nio_charset__codingerroraction__: method = .object
+    arg act = .object
+    ignored = nrxrt..check_non_null(act, 'CodingErrorAction null')
+    call nrxrt..field_set_int(self as .object, 4, (act as .c_CodingErrorAction).mode())
+    return self as .object
+  replacewith__t: method = .object
+    arg rep_obj = .object
+    rs = .string
+    rs = java_lang..str_val(rep_obj)
+    if rs == '' then call nrxrt..throw_iae('Empty decoder replacement')
+    else call nrxrt..field_set_str(self as .object, 5, rs)
+    return self as .object
+  decode__ljava_nio__bytebuffer__: method = .object
+    arg bb_obj = .object
+    raw = .binary
+    enc = .string
+    mal = .int
+    unm = .int
+    rep = .string
+    txt = .string
+    raw = java_nio..bb_remaining_bytes(bb_obj)
+    enc = nrxrt..field_get_str(self as .object, 2)
+    mal = nrxrt..field_get_int(self as .object, 3)
+    unm = nrxrt..field_get_int(self as .object, 4)
+    rep = nrxrt..field_get_str(self as .object, 5)
+    do
+      if mal = 1 | unm = 1 then txt = rxunicode..decode(raw, enc)
+      else txt = rxunicode..decode(raw, enc, rep)
+      return java_nio..CharBuffer__wrap__Ljava_lang__CharSequence__(java_lang..str_of(txt))
+    on signal unicode_error
+      call nrxrt..throw_cce_coding('Malformed or unmappable input for charset ' || enc)
+      return nrxrt..null_ref()
+    on signal invalid_arguments
+      call nrxrt..throw_iae('Invalid charset decode arguments for ' || enc)
+      return nrxrt..null_ref()
+    end
+    return nrxrt..null_ref()
+  tostring__v: method = .object; return java_lang..str_of('CharsetDecoder[' || nrxrt..field_get_str(self as .object, 2) || ']')
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_CharsetEncoder: class implements .java_lang..t_Object .t_CharsetEncoder
+  _id = .int
+  _type = .int
+  *: factory
+    arg cs_obj = .object, cs_name = .string
+    _id = nrxrt..heap_alloc(5)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.nio.charset.CharsetEncoder')
+    call nrxrt..field_set_obj(self as .object, 1, cs_obj)
+    call nrxrt..field_set_str(self as .object, 2, cs_name)
+    call nrxrt..field_set_int(self as .object, 3, 1)
+    call nrxrt..field_set_int(self as .object, 4, 1)
+    call nrxrt..field_set_obj(self as .object, 5, nrxrt..arr_from_bytes('3f'x as .binary))
+    return
+  charset__v: method = .object
+    return nrxrt..field_get_obj(self as .object, 1)
+  onmalformedinput__ljava_nio_charset__codingerroraction__: method = .object
+    arg act = .object
+    ignored = nrxrt..check_non_null(act, 'CodingErrorAction null')
+    call nrxrt..field_set_int(self as .object, 3, (act as .c_CodingErrorAction).mode())
+    return self as .object
+  onunmappablecharacter__ljava_nio_charset__codingerroraction__: method = .object
+    arg act = .object
+    ignored = nrxrt..check_non_null(act, 'CodingErrorAction null')
+    call nrxrt..field_set_int(self as .object, 4, (act as .c_CodingErrorAction).mode())
+    return self as .object
+  replacewith__a1_b: method = .object
+    arg rep_arr = .object
+    if nrxrt..arr_len(rep_arr) = 0 then call nrxrt..throw_iae('Empty encoder replacement')
+    else call nrxrt..field_set_obj(self as .object, 5, rep_arr)
+    return self as .object
+  encode__ljava_nio__charbuffer__: method = .object
+    arg cb_obj = .object
+    txt = .string
+    enc = .string
+    mal = .int
+    unm = .int
+    rep = .binary
+    raw = .binary
+    ignored = nrxrt..check_non_null(cb_obj, 'CharsetEncoder.encode null')
+    txt = java_lang..obj_to_str(cb_obj)
+    enc = nrxrt..field_get_str(self as .object, 2)
+    mal = nrxrt..field_get_int(self as .object, 3)
+    unm = nrxrt..field_get_int(self as .object, 4)
+    rep = nrxrt..arr_to_bytes(nrxrt..field_get_obj(self as .object, 5))
+    do
+      if mal = 1 | unm = 1 then raw = rxunicode..encode(txt, enc)
+      else raw = rxunicode..encode(txt, enc, rep)
+      return java_nio..ByteBuffer__wrap__A1_B(nrxrt..arr_from_bytes(raw))
+    on signal unicode_error
+      call nrxrt..throw_cce_coding('Unmappable text for charset ' || enc)
+      return nrxrt..null_ref()
+    on signal invalid_arguments
+      call nrxrt..throw_iae('Invalid charset encode arguments for ' || enc)
+      return nrxrt..null_ref()
+    end
+    return nrxrt..null_ref()
+  tostring__v: method = .object; return java_lang..str_of('CharsetEncoder[' || nrxrt..field_get_str(self as .object, 2) || ']')
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_Charset: class implements .java_lang..t_Object .java_lang..t_Comparable .t_Charset
+  _id = .int
+  _type = .int
+  _cname = .string
+  *: factory
+    arg cname = .string
+    _id = nrxrt..next_value_id()
+    _type = nrxrt..find_type('java.nio.charset.Charset')
+    _cname = cname
+    return
+  name__v: method = .object
+    return java_lang..str_of(_cname)
+  newdecoder__v: method = .object
+    return nrxrt..tag_heap_ref(.c_CharsetDecoder(self as .object, _cname) as .object)
+  newencoder__v: method = .object
+    return nrxrt..tag_heap_ref(.c_CharsetEncoder(self as .object, _cname) as .object)
+  decode__ljava_nio__bytebuffer__: method = .object
+    arg bb = .object
+    dec = .c_CharsetDecoder
+    dec = .c_CharsetDecoder(self as .object, _cname)
+    ignored = dec.onmalformedinput__ljava_nio_charset__codingerroraction__(CodingErrorAction__get_REPLACE())
+    ignored = dec.onunmappablecharacter__ljava_nio_charset__codingerroraction__(CodingErrorAction__get_REPLACE())
+    return dec.decode__ljava_nio__bytebuffer__(bb)
+  encode__ljava_nio__charbuffer__: method = .object
+    arg cb = .object
+    enc = .c_CharsetEncoder
+    enc = .c_CharsetEncoder(self as .object, _cname)
+    ignored = enc.onmalformedinput__ljava_nio_charset__codingerroraction__(CodingErrorAction__get_REPLACE())
+    ignored = enc.onunmappablecharacter__ljava_nio_charset__codingerroraction__(CodingErrorAction__get_REPLACE())
+    return enc.encode__ljava_nio__charbuffer__(cb)
+  encode__t: method = .object
+    arg s = .object
+    return encode__ljava_nio__charbuffer__(java_nio..CharBuffer__wrap__Ljava_lang__CharSequence__(s))
+  tostring__v: method = .object
+    return java_lang..str_of(_cname)
+  equals__o: method = .int
+    arg o = .object
+    if nrxrt..is_null(o) then return 0
+    if o is .c_Charset then return upper(_cname) == upper(java_lang..str_val((o as .c_Charset).name__v()))
+    return 0
+  hashcode__v: method = .int
+    return (java_lang..str_of(upper(_cname)) as .java_lang..c_String).hashcode__v()
+  compareto__o: method = .int
+    arg o = .object
+    ignored = nrxrt..check_non_null(o, 'Charset.compareTo null')
+    if \(o is .c_Charset) then do; call nrxrt..throw_cce('Charset.compareTo'); return 0; end
+    return (java_lang..str_of(upper(_cname)) as .java_lang..c_String).compareto__t(java_lang..str_of(upper(java_lang..str_val((o as .c_Charset).name__v()))))
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+ensure_charsets: procedure = .void expose _act_report _act_replace _act_ignore _cs_utf8 _cs_ascii _cs_iso _cs_16be _cs_16le _ready
+  if _ready then return
+  _act_report = .c_CodingErrorAction(1, 'REPORT') as .object
+  _act_replace = .c_CodingErrorAction(2, 'REPLACE') as .object
+  _act_ignore = .c_CodingErrorAction(3, 'IGNORE') as .object
+  _cs_utf8 = .c_Charset('UTF-8') as .object
+  _cs_ascii = .c_Charset('US-ASCII') as .object
+  _cs_iso = .c_Charset('ISO-8859-1') as .object
+  _cs_16be = .c_Charset('UTF-16BE') as .object
+  _cs_16le = .c_Charset('UTF-16LE') as .object
+  _ready = 1
+  return
+
+CodingErrorAction__get_REPORT: procedure = .object expose _act_report _act_replace _act_ignore _cs_utf8 _cs_ascii _cs_iso _cs_16be _cs_16le _ready
+  call ensure_charsets(); return _act_report
+CodingErrorAction__get_REPLACE: procedure = .object expose _act_report _act_replace _act_ignore _cs_utf8 _cs_ascii _cs_iso _cs_16be _cs_16le _ready
+  call ensure_charsets(); return _act_replace
+CodingErrorAction__get_IGNORE: procedure = .object expose _act_report _act_replace _act_ignore _cs_utf8 _cs_ascii _cs_iso _cs_16be _cs_16le _ready
+  call ensure_charsets(); return _act_ignore
+
+StandardCharsets__get_UTF_8: procedure = .object expose _act_report _act_replace _act_ignore _cs_utf8 _cs_ascii _cs_iso _cs_16be _cs_16le _ready
+  call ensure_charsets(); return _cs_utf8
+StandardCharsets__get_US_ASCII: procedure = .object expose _act_report _act_replace _act_ignore _cs_utf8 _cs_ascii _cs_iso _cs_16be _cs_16le _ready
+  call ensure_charsets(); return _cs_ascii
+StandardCharsets__get_ISO_8859_1: procedure = .object expose _act_report _act_replace _act_ignore _cs_utf8 _cs_ascii _cs_iso _cs_16be _cs_16le _ready
+  call ensure_charsets(); return _cs_iso
+StandardCharsets__get_UTF_16BE: procedure = .object expose _act_report _act_replace _act_ignore _cs_utf8 _cs_ascii _cs_iso _cs_16be _cs_16le _ready
+  call ensure_charsets(); return _cs_16be
+StandardCharsets__get_UTF_16LE: procedure = .object expose _act_report _act_replace _act_ignore _cs_utf8 _cs_ascii _cs_iso _cs_16be _cs_16le _ready
+  call ensure_charsets(); return _cs_16le
+StandardCharsets__get_UTF_16: procedure = .object expose _act_report _act_replace _act_ignore _cs_utf8 _cs_ascii _cs_iso _cs_16be _cs_16le _ready
+  call ensure_charsets(); return _cs_16be
+
+Charset__defaultCharset__V: procedure = .object
+  return StandardCharsets__get_UTF_8()
+
+Charset__isSupported__T: procedure = .int
+  arg name_obj = .object
+  if nrxrt..is_null(name_obj) then do
+    call nrxrt..throw_iae('Null charset name')
+    return 0
+  end
+  return canonical_charset(java_lang..str_val(name_obj)) \== ''
+
+Charset__forName__T: procedure = .object
+  arg name_obj = .object
+  c = .string
+  if nrxrt..is_null(name_obj) then do
+    call nrxrt..throw_iae('Null charset name')
+    return nrxrt..null_ref()
+  end
+  c = canonical_charset(java_lang..str_val(name_obj))
+  if c == '' then do
+    call nrxrt..throw_iae('Unsupported charset: ' || java_lang..str_val(name_obj))
+    return nrxrt..null_ref()
+  end
+  if c == 'UTF-8' then return StandardCharsets__get_UTF_8()
+  if c == 'US-ASCII' then return StandardCharsets__get_US_ASCII()
+  if c == 'ISO-8859-1' then return StandardCharsets__get_ISO_8859_1()
+  if c == 'UTF-16BE' then return StandardCharsets__get_UTF_16BE()
+  if c == 'UTF-16LE' then return StandardCharsets__get_UTF_16LE()
+  return .c_Charset(c) as .object

@@ -1,0 +1,5 @@
+add=52 sub=42 mul=235 idiv=9 rem=2
+longDiv=1073741824
+signedByte=-1 unsignedByte=255
+band=15 bor=4095 bxor=4080 bnot0=-1
+land=0 lor=1 lxor=0 lnot=1

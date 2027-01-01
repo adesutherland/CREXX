@@ -1,0 +1,126 @@
+/* cREXX License (MIT).
+ * Handwritten RXAS Witness Verifier for Level N (`llnemit.crexx`).
+ * Verifies emitted RXAS 1.0 against independent handwritten targets in
+ * `research/netrexx/tests/witnesses/` `.rxas.target`:
+ * 1. Devirtualization of static, constructor, and final-class methods (direct `call*`,
+ *    zero `resolvemethod` or `dcall` in `devirtcheck__compute__i`).
+ * 2. Retained polymorphic interface dispatch (`checktype` + `resolvemethod` + `dcall`)
+ *    when the receiver type is an open interface (`Metric`).
+ * 3. P1 frontier uptake: RXG9 `.extends` without synthetic class mirror interfaces or
+ *    inherited forwarding stubs, inline `istype`/`checktype`, wrapping `iaddw`/`isubw`/
+ *    `imulw` + `isext` + `iushr`, `sigpushm`/`sigcatchm`/`sigpopm`, and `RXFLAG_HEAP_HANDLE`.
+ */
+options levelb
+namespace check_witnesses expose run_witness_checks
+import rxfnsb
+import llncompiler
+
+extract_fn_slice: procedure = .string
+  arg rxas = .string, fn_header_prefix = .string
+  p1 = .int
+  rest = .string
+  nl = .int
+  cur = .int
+  line = .string
+  body = .string
+  p1 = pos(fn_header_prefix, rxas)
+  if p1 = 0 then return ''
+  rest = substr(rxas, p1)
+  nl = pos('0a'x, rest)
+  if nl = 0 then return rest
+  body = left(rest, nl)
+  cur = nl + 1
+  do while cur <= length(rest)
+    nl = pos('0a'x, rest, cur)
+    if nl = 0 then nl = length(rest) + 1
+    line = substr(rest, cur, nl - cur)
+    if pos('() .locals=', line) > 0 then leave
+    body = body || ('0a'x as .string) || line
+    cur = nl + 1
+  end
+  return body
+
+check_one_witness: procedure = .int
+  arg nrx_path = .string, target_path = .string, fn_slice_name = .string, forbid_resolve = .int
+  src_raw = .binary
+  tgt_raw = .binary
+  src_txt = .string
+  tgt_txt = .string
+  diag = .string
+  work = .int
+  rxas = .string
+  fn_body = .string
+  cur = .int
+  nl = .int
+  line = .string
+  needle = .string
+
+  src_raw = readbinary(nrx_path)
+  tgt_raw = readbinary(target_path)
+  src_txt = src_raw as .string
+  tgt_txt = tgt_raw as .string
+
+  rxas = llncompiler..compile_string_to_rxas(nrx_path, src_txt, 1, diag, work)
+  if diag \== '' | rxas == '' then do
+    say 'FAIL [witness] ' || nrx_path || ' compile failed: ' || diag
+    return 0
+  end
+
+  /* Parse MUST_CONTAIN and MUST_NOT_CONTAIN directives from handwritten target witness */
+  cur = 1
+  do while cur <= length(tgt_txt)
+    nl = pos('0a'x, tgt_txt, cur)
+    if nl = 0 then nl = length(tgt_txt) + 1
+    line = strip(substr(tgt_txt, cur, nl - cur))
+    if right(line, 1) == '0d'x then line = left(line, length(line) - 1)
+    if left(line, 15) == '; MUST_CONTAIN:' then do
+      needle = strip(substr(line, 16))
+      if pos(needle, rxas) = 0 then do
+        say 'FAIL [witness] ' || nrx_path || ' missing expected RXAS pattern: ' || needle
+        return 0
+      end
+    end
+    else if left(line, 19) == '; MUST_NOT_CONTAIN:' then do
+      needle = strip(substr(line, 20))
+      if pos(needle, rxas) > 0 then do
+        say 'FAIL [witness] ' || nrx_path || ' unexpectedly contained forbidden RXAS pattern: ' || needle
+        return 0
+      end
+    end
+    cur = nl + 1
+  end
+
+  fn_body = extract_fn_slice(rxas, fn_slice_name || '()')
+  if fn_body == '' then do
+    say 'FAIL [witness] ' || nrx_path || ' missing function slice ' || fn_slice_name
+    return 0
+  end
+
+  if forbid_resolve then do
+    if pos('resolvemethod', fn_body) > 0 | pos('dcall', fn_body) > 0 then do
+      say 'FAIL [witness] ' || fn_slice_name || ' unexpectedly emitted resolvemethod/dcall!'
+      return 0
+    end
+  end
+  else do
+    if pos('resolvemethod', fn_body) = 0 | pos('dcall', fn_body) = 0 then do
+      say 'FAIL [witness] ' || fn_slice_name || ' missing retained resolvemethod/dcall!'
+      return 0
+    end
+  end
+
+  return 1
+
+run_witness_checks: procedure = .int
+  arg root_dir = 'research/netrexx/tests/witnesses'
+  ok1 = .int
+  ok2 = .int
+  ok3 = .int
+  ok1 = check_one_witness(root_dir || '/devirt_final_static.nrx', root_dir || '/devirt_final_static.rxas.target', 'devirtcheck__compute__i', 1)
+  ok2 = check_one_witness(root_dir || '/poly_interface_dispatch.nrx', root_dir || '/poly_interface_dispatch.rxas.target', 'polycheck__evalmetric__lnrx_default__metric__', 0)
+  ok3 = check_one_witness(root_dir || '/p1_frontier_uptake.nrx', root_dir || '/p1_frontier_uptake.rxas.target', 'p1witness__probe__oi', 0)
+  if ok1 & ok2 & ok3 then do
+    say 'PASS: RXAS target witnesses (devirt direct call, interface resolvemethod, P1 .extends/istype/i*w/isext/iushr/sig*m)'
+    return 1
+  end
+  return 0

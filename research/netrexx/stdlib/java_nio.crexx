@@ -1,0 +1,335 @@
+/* cREXX License (MIT).
+ * Clean-room pure-Rexx implementation of java.nio.ByteBuffer & java.nio.CharBuffer
+ */
+options levelb
+namespace java_nio expose ,
+  t_Buffer t_ByteBuffer t_CharBuffer ,
+  c_ByteBuffer c_CharBuffer ,
+  bb_remaining_bytes ,
+  ByteBuffer__allocate__I ByteBuffer__wrap__A1_B ByteBuffer__wrap__A1_BII ,
+  CharBuffer__wrap__Ljava_lang__CharSequence__
+import rxfnsb
+import nrxrt
+import java_lang
+
+t_Buffer: interface
+  capacity__v: method = .int
+  position__v: method = .int
+  position__i: method = .object
+    arg p1 = .int
+  limit__v: method = .int
+  limit__i: method = .object
+    arg p1 = .int
+  remaining__v: method = .int
+  hasremaining__v: method = .int
+  flip__v: method = .object
+  rewind__v: method = .object
+  clear__v: method = .object
+
+t_ByteBuffer: interface
+  get__v: method = .int
+  get__i: method = .int
+    arg p1 = .int
+  put__b: method = .object
+    arg p1 = .int
+  put__a1_b: method = .object
+    arg p1 = .object
+  array__v: method = .object
+
+t_CharBuffer: interface
+  length__v: method = .int
+  charat__i: method = .int
+    arg p1 = .int
+  codepointat__i: method = .int
+    arg p1 = .int
+  subsequence__ii: method = .object
+    arg p1 = .int, p2 = .int
+
+boot: initialiser
+  t = .int
+  t = nrxrt..register_type('java.nio.Buffer', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.nio.ByteBuffer', 'java.nio.Buffer', '', 0, 0)
+  t = nrxrt..register_type('java.nio.CharBuffer', 'java.nio.Buffer', 'java.lang.CharSequence', 0, 0)
+  return
+
+/* ByteBuffer $state slots:
+ * 1 (.object): backing byte[] handle
+ * 2 (.int):    position
+ * 3 (.int):    limit
+ * 4 (.int):    capacity
+ */
+c_ByteBuffer: class implements .java_lang..t_Object .t_Buffer .t_ByteBuffer
+  _id = .int
+  _type = .int
+  *: factory
+    arg barr = .object, pos0 = .int, lim0 = .int, cap0 = .int
+    _id = nrxrt..heap_alloc(4)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.nio.ByteBuffer')
+    call nrxrt..field_set_obj(self as .object, 1, barr)
+    call nrxrt..field_set_int(self as .object, 2, pos0)
+    call nrxrt..field_set_int(self as .object, 3, lim0)
+    call nrxrt..field_set_int(self as .object, 4, cap0)
+    return
+  capacity__v: method = .int
+    return nrxrt..field_get_int(self as .object, 4)
+  position__v: method = .int
+    return nrxrt..field_get_int(self as .object, 2)
+  position__i: method = .object
+    arg new_pos = .int
+    lim = .int
+    lim = nrxrt..field_get_int(self as .object, 3)
+    if new_pos < 0 | new_pos > lim then do
+      call nrxrt..throw_iae('ByteBuffer.position out of bounds: ' || new_pos)
+      return self as .object
+    end
+    call nrxrt..field_set_int(self as .object, 2, new_pos)
+    return self as .object
+  limit__v: method = .int
+    return nrxrt..field_get_int(self as .object, 3)
+  limit__i: method = .object
+    arg new_lim = .int
+    cap = .int
+    pos0 = .int
+    cap = nrxrt..field_get_int(self as .object, 4)
+    if new_lim < 0 | new_lim > cap then do
+      call nrxrt..throw_iae('ByteBuffer.limit out of bounds: ' || new_lim)
+      return self as .object
+    end
+    call nrxrt..field_set_int(self as .object, 3, new_lim)
+    pos0 = nrxrt..field_get_int(self as .object, 2)
+    if pos0 > new_lim then call nrxrt..field_set_int(self as .object, 2, new_lim)
+    return self as .object
+  remaining__v: method = .int
+    rem = .int
+    rem = nrxrt..field_get_int(self as .object, 3) - nrxrt..field_get_int(self as .object, 2)
+    if rem < 0 then return 0
+    return rem
+  hasremaining__v: method = .int
+    return remaining__v() > 0
+  flip__v: method = .object
+    pos0 = .int
+    pos0 = nrxrt..field_get_int(self as .object, 2)
+    call nrxrt..field_set_int(self as .object, 3, pos0)
+    call nrxrt..field_set_int(self as .object, 2, 0)
+    return self as .object
+  rewind__v: method = .object
+    call nrxrt..field_set_int(self as .object, 2, 0)
+    return self as .object
+  clear__v: method = .object
+    cap = .int
+    cap = nrxrt..field_get_int(self as .object, 4)
+    call nrxrt..field_set_int(self as .object, 2, 0)
+    call nrxrt..field_set_int(self as .object, 3, cap)
+    return self as .object
+  get__v: method = .int
+    pos0 = .int
+    lim = .int
+    barr = .object
+    b = .int
+    pos0 = nrxrt..field_get_int(self as .object, 2)
+    lim = nrxrt..field_get_int(self as .object, 3)
+    if pos0 >= lim then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'BufferUnderflowException')
+      return 0
+    end
+    barr = nrxrt..field_get_obj(self as .object, 1)
+    b = nrxrt..arr_get_i(barr, pos0)
+    call nrxrt..field_set_int(self as .object, 2, pos0 + 1)
+    return b
+  get__i: method = .int
+    arg idx = .int
+    lim = .int
+    barr = .object
+    lim = nrxrt..field_get_int(self as .object, 3)
+    if idx < 0 | idx >= lim then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'ByteBuffer.get(int) out of bounds')
+      return 0
+    end
+    barr = nrxrt..field_get_obj(self as .object, 1)
+    return nrxrt..arr_get_i(barr, idx)
+  put__b: method = .object
+    arg b = .int
+    pos0 = .int
+    lim = .int
+    barr = .object
+    pos0 = nrxrt..field_get_int(self as .object, 2)
+    lim = nrxrt..field_get_int(self as .object, 3)
+    if pos0 >= lim then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'BufferOverflowException')
+      return self as .object
+    end
+    barr = nrxrt..field_get_obj(self as .object, 1)
+    call nrxrt..arr_set_i(barr, pos0, b)
+    call nrxrt..field_set_int(self as .object, 2, pos0 + 1)
+    return self as .object
+  put__a1_b: method = .object
+    arg src_arr = .object
+    n = .int
+    pos0 = .int
+    lim = .int
+    barr = .object
+    n = nrxrt..arr_len(src_arr)
+    pos0 = nrxrt..field_get_int(self as .object, 2)
+    lim = nrxrt..field_get_int(self as .object, 3)
+    if pos0 + n > lim then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'BufferOverflowException')
+      return self as .object
+    end
+    barr = nrxrt..field_get_obj(self as .object, 1)
+    if n > 0 then call nrxrt..arr_copy(src_arr, 0, barr, pos0, n)
+    call nrxrt..field_set_int(self as .object, 2, pos0 + n)
+    return self as .object
+  array__v: method = .object
+    return nrxrt..field_get_obj(self as .object, 1)
+  tostring__v: method = .object
+    return java_lang..str_of('ByteBuffer[pos=' || position__v() || ' lim=' || limit__v() || ' cap=' || capacity__v() || ']')
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+bb_remaining_bytes: procedure = .binary
+  arg bb_obj = .object
+  bb = .c_ByteBuffer
+  barr = .object
+  raw = .binary
+  pos0 = .int
+  lim = .int
+  rem = .int
+  ign_obj = .object
+  empty = ''x as .binary
+  ignored = nrxrt..check_non_null(bb_obj, 'Null ByteBuffer')
+  bb = bb_obj as .c_ByteBuffer
+  barr = bb.array__v()
+  raw = nrxrt..arr_to_bytes(barr)
+  pos0 = bb.position__v()
+  lim = bb.limit__v()
+  rem = lim - pos0
+  ign_obj = bb.position__i(lim)
+  if rem <= 0 then return empty
+  if pos0 = 0 & rem = <blen>(raw) then return raw
+  return <at..binary>(pos0, rem) raw
+
+ByteBuffer__allocate__I: procedure = .object
+  arg cap = .int
+  barr = .object
+  if cap < 0 then do
+    call nrxrt..throw_iae('Negative ByteBuffer capacity: ' || cap)
+    return nrxrt..null_ref()
+  end
+  barr = nrxrt..arr_new1(2, cap, 'byte')
+  return nrxrt..tag_heap_ref(.c_ByteBuffer(barr, 0, cap, cap) as .object)
+
+ByteBuffer__wrap__A1_B: procedure = .object
+  arg barr = .object
+  cap = .int
+  cap = nrxrt..arr_len(barr)
+  return nrxrt..tag_heap_ref(.c_ByteBuffer(barr, 0, cap, cap) as .object)
+
+ByteBuffer__wrap__A1_BII: procedure = .object
+  arg barr = .object, off = .int, len = .int
+  cap = .int
+  cap = nrxrt..arr_len(barr)
+  if off < 0 | len < 0 | off + len > cap then do
+    call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'ByteBuffer.wrap bounds')
+    return nrxrt..null_ref()
+  end
+  return nrxrt..tag_heap_ref(.c_ByteBuffer(barr, off, off + len, cap) as .object)
+
+/* =========================================================================
+ * CharBuffer
+ * ========================================================================= */
+
+c_CharBuffer: class implements .java_lang..t_Object .java_lang..t_CharSequence .t_Buffer .t_CharBuffer
+  _id = .int
+  _type = .int
+  *: factory
+    arg text = .string
+    n = .int
+    _id = nrxrt..heap_alloc(4)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.nio.CharBuffer')
+    n = 0
+    assembler strlen n, text
+    call nrxrt..field_set_str(self as .object, 1, text)
+    call nrxrt..field_set_int(self as .object, 2, 0)
+    call nrxrt..field_set_int(self as .object, 3, n)
+    call nrxrt..field_set_int(self as .object, 4, n)
+    return
+  capacity__v: method = .int; return nrxrt..field_get_int(self as .object, 4)
+  position__v: method = .int; return nrxrt..field_get_int(self as .object, 2)
+  position__i: method = .object
+    arg p = .int
+    lim = .int
+    lim = nrxrt..field_get_int(self as .object, 3)
+    if p < 0 | p > lim then call nrxrt..throw_iae('CharBuffer.position')
+    else call nrxrt..field_set_int(self as .object, 2, p)
+    return self as .object
+  limit__v: method = .int; return nrxrt..field_get_int(self as .object, 3)
+  limit__i: method = .object
+    arg l = .int
+    cap = .int
+    cap = nrxrt..field_get_int(self as .object, 4)
+    if l < 0 | l > cap then call nrxrt..throw_iae('CharBuffer.limit')
+    else call nrxrt..field_set_int(self as .object, 3, l)
+    return self as .object
+  remaining__v: method = .int; return nrxrt..field_get_int(self as .object, 3) - nrxrt..field_get_int(self as .object, 2)
+  hasremaining__v: method = .int; return remaining__v() > 0
+  flip__v: method = .object; p = position__v(); call nrxrt..field_set_int(self as .object, 3, p); call nrxrt..field_set_int(self as .object, 2, 0); return self as .object
+  rewind__v: method = .object; call nrxrt..field_set_int(self as .object, 2, 0); return self as .object
+  clear__v: method = .object; c = capacity__v(); call nrxrt..field_set_int(self as .object, 2, 0); call nrxrt..field_set_int(self as .object, 3, c); return self as .object
+  length__v: method = .int; return remaining__v()
+  charat__i: method = .int
+    arg idx0 = .int
+    rem = .int
+    txt = .string
+    abs0 = .int
+    cp = .int
+    rem = remaining__v()
+    if idx0 < 0 | idx0 >= rem then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'CharBuffer.charAt')
+      return 0
+    end
+    txt = nrxrt..field_get_str(self as .object, 1)
+    abs0 = position__v() + idx0
+    assembler strchar cp, txt, abs0
+    return cp
+  codepointat__i: method = .int; arg idx0 = .int; return charat__i(idx0)
+  subsequence__ii: method = .object
+    arg s0 = .int, e0 = .int
+    rem = .int
+    txt = .string
+    off0 = .int
+    ln0 = .int
+    piece = ''
+    rem = remaining__v()
+    if s0 < 0 | e0 < s0 | e0 > rem then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'CharBuffer.subSequence')
+      return nrxrt..null_ref()
+    end
+    if s0 = e0 then return nrxrt..tag_heap_ref(.c_CharBuffer('') as .object)
+    txt = nrxrt..field_get_str(self as .object, 1)
+    off0 = position__v() + s0
+    ln0 = e0 - s0
+    assembler substring piece, txt, off0, ln0
+    return nrxrt..tag_heap_ref(.c_CharBuffer(piece) as .object)
+  tostring__v: method = .object
+    txt = .string
+    pos0 = .int
+    rem = .int
+    piece = ''
+    txt = nrxrt..field_get_str(self as .object, 1)
+    pos0 = position__v()
+    rem = remaining__v()
+    if rem <= 0 then return java_lang..str_of('')
+    if pos0 = 0 & rem = capacity__v() then return java_lang..str_of(txt)
+    assembler substring piece, txt, pos0, rem
+    return java_lang..str_of(piece)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+CharBuffer__wrap__Ljava_lang__CharSequence__: procedure = .object
+  arg cs = .object
+  ignored = nrxrt..check_non_null(cs, 'CharBuffer.wrap null')
+  return nrxrt..tag_heap_ref(.c_CharBuffer(java_lang..obj_to_str(cs)) as .object)

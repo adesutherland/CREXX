@@ -1,0 +1,1802 @@
+/* cREXX License (MIT).
+ * Level N (NetRexx) symbol, type, field, and method registry.
+ * Uses FNV-1a open-addressed hash tables with explicit logical work accounting
+ * so class/method scaling across N = 16..256 stays O(N) (alpha <= 1.15).
+ * Imports zero rxfnsl-rxas modules.
+ */
+options levelb
+namespace llnsymbols expose ,
+  hashmap registry ,
+  TID_VOID TID_NULL TID_BOOLEAN TID_BYTE TID_SHORT TID_CHAR ,
+  TID_INT TID_LONG TID_FLOAT TID_DOUBLE ,
+  TID_OBJECT TID_STRING TID_REXX TID_THROWABLE TID_EXCEPTION TID_RUNTIME_EXCEPTION TID_ERROR ,
+  FLAG_INTERFACE FLAG_ABSTRACT FLAG_FINAL FLAG_STDLIB FLAG_EXTERNAL FLAG_PUBLIC ,
+  MFLAG_PROTECT ,
+  MKIND_INSTANCE MKIND_STATIC MKIND_CTOR MKIND_ABSTRACT ,
+  FKIND_INSTANCE FKIND_STATIC FKIND_GETTER FKIND_CONST_INT FKIND_CONST_FLT FKIND_CONST_STR ,
+  VIS_PUBLIC VIS_INHERITABLE VIS_PRIVATE VIS_SHARED ,
+  pkg_to_ns clean_rxname
+import rxfnsb
+import llbinmeta
+
+TID_VOID: procedure = .int; return 1
+TID_NULL: procedure = .int; return 2
+TID_BOOLEAN: procedure = .int; return 3
+TID_BYTE: procedure = .int; return 4
+TID_SHORT: procedure = .int; return 5
+TID_CHAR: procedure = .int; return 6
+TID_INT: procedure = .int; return 7
+TID_LONG: procedure = .int; return 8
+TID_FLOAT: procedure = .int; return 9
+TID_DOUBLE: procedure = .int; return 10
+TID_OBJECT: procedure = .int; return 11
+TID_STRING: procedure = .int; return 12
+TID_REXX: procedure = .int; return 13
+TID_THROWABLE: procedure = .int; return 14
+TID_EXCEPTION: procedure = .int; return 15
+TID_RUNTIME_EXCEPTION: procedure = .int; return 16
+TID_ERROR: procedure = .int; return 17
+
+FLAG_INTERFACE: procedure = .int; return 1
+FLAG_ABSTRACT: procedure = .int; return 2
+FLAG_FINAL: procedure = .int; return 4
+FLAG_STDLIB: procedure = .int; return 8
+FLAG_EXTERNAL: procedure = .int; return 16
+FLAG_PUBLIC: procedure = .int; return 32
+
+MFLAG_PROTECT: procedure = .int; return 256
+
+MKIND_INSTANCE: procedure = .int; return 1
+MKIND_STATIC: procedure = .int; return 2
+MKIND_CTOR: procedure = .int; return 3
+MKIND_ABSTRACT: procedure = .int; return 4
+
+FKIND_INSTANCE: procedure = .int; return 1
+FKIND_STATIC: procedure = .int; return 2
+FKIND_GETTER: procedure = .int; return 3
+FKIND_CONST_INT: procedure = .int; return 4
+FKIND_CONST_FLT: procedure = .int; return 5
+FKIND_CONST_STR: procedure = .int; return 6
+
+VIS_PUBLIC: procedure = .int; return 1
+VIS_INHERITABLE: procedure = .int; return 2
+VIS_PRIVATE: procedure = .int; return 3
+VIS_SHARED: procedure = .int; return 4
+
+pkg_to_ns: procedure = .string
+  arg pkg = .string
+  if pkg == '' then return 'nrx_default'
+  return changestr('.', pkg, '_')
+
+clean_rxname: procedure = .string
+  arg sname = .string
+  s = .string
+  s = changestr('$', sname, '_')
+  return changestr('.', s, '_')
+
+fnv1a32: procedure = .int
+  arg key = .string
+  bytes = .binary
+  n = .int
+  i = .int
+  h = .int
+  bytes = key as .binary
+  n = <blen>(bytes)
+  h = 2166136261
+  do i = 0 to n - 1
+    h = ((h <xor> (<at..u8>(i) bytes)) * 16777619) <and> 4294967295
+  end
+  return h
+
+/* FNV-1a open-addressed power-of-2 string -> int table */
+hashmap: class
+  _cap = .int
+  _count = .int
+  _work = .int
+  _slots = .int[]
+  _keys = .string[]
+  _vals = .int[]
+  _hashes = .int[]
+  *: factory
+    arg init_cap = 64
+    i = .int
+    c = .int
+    c = 16
+    do while c < init_cap
+      c = c * 2
+    end
+    _cap = c
+    _count = 0
+    _work = 0
+    _slots[_cap] = 0
+    do i = 1 to _cap
+      _slots[i] = 0
+    end
+    return
+  work: method = .int
+    return _work
+  size: method = .int
+    return _count
+  clear: method = .void
+    i = .int
+    assembler setattrs _slots, 0
+    assembler setattrs _keys, 0
+    assembler setattrs _vals, 0
+    assembler setattrs _hashes, 0
+    _slots[_cap] = 0
+    do i = 1 to _cap
+      _slots[i] = 0
+    end
+    _count = 0
+    return
+  probe: method = .int
+    arg key = .string, h = .int
+    at = .int
+    id = .int
+    at = (h <and> (_cap - 1)) + 1
+    do forever
+      _work = _work + 1
+      id = _slots[at]
+      if id = 0 then return at
+      if _hashes[id] = h then do
+        if _keys[id] == key then return at
+      end
+      at = (at <and> (_cap - 1)) + 1
+    end
+    return 0
+  grow: method = .void
+    i = .int
+    at = .int
+    _cap = _cap * 2
+    assembler setattrs _slots, 0
+    _slots[_cap] = 0
+    do i = 1 to _cap
+      _slots[i] = 0
+    end
+    do i = 1 to _count
+      at = probe(_keys[i], _hashes[i])
+      _slots[at] = i
+    end
+    return
+  get: method = .int
+    arg key = .string
+    h = .int
+    at = .int
+    id = .int
+    h = fnv1a32(key)
+    at = probe(key, h)
+    id = _slots[at]
+    if id = 0 then return 0
+    return _vals[id]
+  put: method = .void
+    arg key = .string, val = .int
+    h = .int
+    at = .int
+    id = .int
+    if (_count + 1) * 2 >= _cap then call grow()
+    h = fnv1a32(key)
+    at = probe(key, h)
+    id = _slots[at]
+    if id > 0 then do
+      _vals[id] = val
+      return
+    end
+    _count = _count + 1
+    id = _count
+    _keys[id] = key
+    _vals[id] = val
+    _hashes[id] = h
+    _slots[at] = id
+    return
+
+/* Whole-compilation symbol & signature registry */
+registry: class
+  _tmap = .hashmap
+  _pkg_map = .hashmap
+  _mbucket = .hashmap
+  _fbucket = .hashmap
+  _nested_map = .hashmap
+  _work = .int
+
+  /* Type rows (1.._tcount) */
+  _tcount = .int
+  _tqname = .string[]
+  _tpkg = .string[]
+  _tns = .string[]
+  _tsname = .string[]
+  _trxname = .string[]
+  _trxclass = .string[]
+  _trxiface = .string[]
+  _ttag = .string[]
+  _twire = .string[]
+  _tsuper = .int[]
+  _tflags = .int[]
+  _trank = .int[]
+  _telem = .int[]
+  _tekind = .int[]
+  _tslots = .int[]
+  _tiface_head = .int[]
+  _tuses_head = .int[]
+
+  /* Linked int lists for implemented interfaces & uses classes */
+  _lcount = .int
+  _lval = .int[]
+  _lnext = .int[]
+
+  /* Package class lists for wildcard imports (`import pkg.`) */
+  _pcount = .int
+  _ptids = .int[]
+  _pnext = .int[]
+
+  /* Field / property / constant rows (1.._fcount) */
+  _fcount = .int
+  _fowner = .int[]
+  _fname = .string[]
+  _ftid = .int[]
+  _fkind = .int[]
+  _fslot = .int[]
+  _fvis = .int[]
+  _fconst = .int[]
+  _findirect = .int[]
+  _fproc = .string[]
+  _fcint = .int[]
+  _fcflt = .float[]
+  _fcstr = .string[]
+  _finit_tok = .int[]
+  _finit_end = .int[]
+  _fnext = .int[]
+
+  /* Method / constructor rows (1.._mcount) */
+  _mcount = .int
+  _mowner = .int[]
+  _mname = .string[]
+  _mmangled = .string[]
+  _mcallable = .string[]
+  _mret = .int[]
+  _mkind = .int[]
+  _mvis = .int[]
+  _mflags = .int[]
+  _mbase = .int[]
+  _margc = .int[]
+  _mreqc = .int[]
+  _msig_head = .int[]
+  _mbody_fn = .int[]
+  _mnext = .int[]
+
+  /* Flattened formal parameter rows (1.._acount) */
+  _acount = .int
+  _aname = .string[]
+  _atid = .int[]
+  _aopt = .int[]
+  _adef_tok = .int[]
+  _adef_end = .int[]
+
+  *: factory
+    _tmap = .hashmap(512)
+    _pkg_map = .hashmap(64)
+    _mbucket = .hashmap(2048)
+    _fbucket = .hashmap(512)
+    _nested_map = .hashmap(32)
+    _work = 0
+    _tcount = 0
+    _lcount = 0
+    _pcount = 0
+    _fcount = 0
+    _mcount = 0
+    _acount = 0
+    call init_primitives_and_stdlib()
+    return
+
+  work: method = .int
+    return _work + _tmap.work() + _pkg_map.work() + _mbucket.work() + _fbucket.work() + _nested_map.work()
+
+  /* ----- Type queries ----- */
+  type_count: method = .int; return _tcount
+  find_type: method = .int
+    arg qname = .string
+    return _tmap.get(lower(qname))
+  qname: method = .string; arg t = .int; return _tqname[t]
+  pkg: method = .string; arg t = .int; return _tpkg[t]
+  ns: method = .string; arg t = .int; return _tns[t]
+  sname: method = .string; arg t = .int; return _tsname[t]
+  rxname: method = .string; arg t = .int; return _trxname[t]
+  rxclass: method = .string; arg t = .int; return _trxclass[t]
+  rxiface: method = .string; arg t = .int; return _trxiface[t]
+  rxtype: method = .string
+    arg t = .int
+    if is_interface(t) then return _trxiface[t]
+    return _trxclass[t]
+  mangle_tag: method = .string; arg t = .int; return _ttag[t]
+  wire_type: method = .string; arg t = .int; return _twire[t]
+  super_tid: method = .int; arg t = .int; return _tsuper[t]
+  type_flags: method = .int; arg t = .int; return _tflags[t]
+  is_interface: method = .int; arg t = .int; return (_tflags[t] <and> 1) <> 0
+  is_abstract: method = .int; arg t = .int; return (_tflags[t] <and> 2) <> 0
+  is_final_type: method = .int; arg t = .int; return (_tflags[t] <and> 4) <> 0
+  is_stdlib: method = .int; arg t = .int; return (_tflags[t] <and> 8) <> 0
+  is_external: method = .int; arg t = .int; return (_tflags[t] <and> 16) <> 0
+  is_user_type: method = .int; arg t = .int; return t >= 18 & (_tflags[t] <and> 24) = 0 & _trank[t] = 0
+  is_public_type: method = .int; arg t = .int; return (_tflags[t] <and> 32) <> 0
+  array_rank: method = .int; arg t = .int; return _trank[t]
+  array_elem: method = .int; arg t = .int; return _telem[t]
+  array_elem_kind: method = .int; arg t = .int; return _tekind[t]
+  state_slots: method = .int; arg t = .int; return _tslots[t]
+  set_state_slots: method = .void; arg t = .int, n = .int; _tslots[t] = n; return
+  set_super_tid: method = .void; arg t = .int, s = .int; _tsuper[t] = s; return
+  set_type_flags: method = .void; arg t = .int, f = .int; _tflags[t] = f; return
+
+  is_primitive: method = .int
+    arg t = .int
+    return t >= 3 & t <= 10
+  is_integral: method = .int
+    arg t = .int
+    return t >= 4 & t <= 8
+  is_float_type: method = .int
+    arg t = .int
+    return t = 9 | t = 10
+  is_numeric_prim: method = .int
+    arg t = .int
+    return t >= 4 & t <= 10
+  is_reference: method = .int
+    arg t = .int
+    return t = 2 | t >= 11
+
+  iface_head: method = .int; arg t = .int; return _tiface_head[t]
+  uses_head: method = .int; arg t = .int; return _tuses_head[t]
+  list_val: method = .int; arg node = .int; return _lval[node]
+  list_next: method = .int; arg node = .int; return _lnext[node]
+
+  pkg_head: method = .int
+    arg pkg_name = .string
+    return _pkg_map.get(lower(pkg_name))
+  pkg_tid: method = .int; arg node = .int; return _ptids[node]
+  pkg_next: method = .int; arg node = .int; return _pnext[node]
+
+  find_nested_type: method = .int
+    arg outer_tid = .int, member_name = .string
+    return _nested_map.get(outer_tid || ':' || lower(member_name))
+
+  add_type_iface: method = .void
+    arg t = .int, iface_t = .int
+    cur = .int
+    cur = _tiface_head[t]
+    do while cur > 0
+      if _lval[cur] = iface_t then return
+      cur = _lnext[cur]
+    end
+    _lcount = _lcount + 1
+    _lval[_lcount] = iface_t
+    _lnext[_lcount] = _tiface_head[t]
+    _tiface_head[t] = _lcount
+    return
+
+  add_type_uses: method = .void
+    arg t = .int, uses_t = .int
+    cur = .int
+    cur = _tuses_head[t]
+    do while cur > 0
+      if _lval[cur] = uses_t then return
+      cur = _lnext[cur]
+    end
+    _lcount = _lcount + 1
+    _lval[_lcount] = uses_t
+    _lnext[_lcount] = _tuses_head[t]
+    _tuses_head[t] = _lcount
+    return
+
+  register_prim: method = .int
+    arg qn = .string, tag = .string, wire = .string, ekind = .int
+    t = .int
+    _tcount = _tcount + 1
+    t = _tcount
+    _tqname[t] = qn
+    _tpkg[t] = ''
+    _tns[t] = ''
+    _tsname[t] = qn
+    _trxname[t] = qn
+    _trxclass[t] = wire
+    _trxiface[t] = wire
+    _ttag[t] = tag
+    _twire[t] = wire
+    _tsuper[t] = 0
+    _tflags[t] = 36
+    _trank[t] = 0
+    _telem[t] = 0
+    _tekind[t] = ekind
+    _tslots[t] = 0
+    _tiface_head[t] = 0
+    _tuses_head[t] = 0
+    call _tmap.put(lower(qn), t)
+    return t
+
+  register_class: method = .int
+    arg pkg_name = .string, simple_name = .string, super_t = .int, flags = .int, custom_rxname = ''
+    qn = .string
+    existing = .int
+    t = .int
+    ns_name = .string
+    rxn = .string
+    tag = .string
+    phead = .int
+    if pkg_name == '' then qn = simple_name
+    else qn = pkg_name || '.' || simple_name
+    existing = _tmap.get(lower(qn))
+    if existing > 0 then do
+      if super_t > 0 then _tsuper[existing] = super_t
+      if flags > 0 then _tflags[existing] = _tflags[existing] <or> flags
+      return existing
+    end
+    _work = _work + 1
+    _tcount = _tcount + 1
+    t = _tcount
+    ns_name = pkg_to_ns(pkg_name)
+    rxn = custom_rxname
+    if rxn == '' then rxn = clean_rxname(simple_name)
+    _tqname[t] = qn
+    _tpkg[t] = pkg_name
+    _tns[t] = ns_name
+    _tsname[t] = simple_name
+    _trxname[t] = rxn
+    _trxclass[t] = lower(ns_name || '.c_' || rxn)
+    _trxiface[t] = lower(ns_name || '.t_' || rxn)
+    if lower(qn) == 'java.lang.object' then tag = 'O'
+    else if lower(qn) == 'java.lang.string' then tag = 'T'
+    else if lower(qn) == 'netrexx.lang.rexx' then tag = 'R'
+    else tag = 'L' || ns_name || '__' || clean_rxname(simple_name) || '__'
+    _ttag[t] = tag
+    _twire[t] = '.object'
+    _tsuper[t] = super_t
+    _tflags[t] = flags
+    _trank[t] = 0
+    _telem[t] = 0
+    _tekind[t] = 9
+    _tslots[t] = 0
+    _tiface_head[t] = 0
+    _tuses_head[t] = 0
+    call _tmap.put(lower(qn), t)
+    phead = _pkg_map.get(lower(pkg_name))
+    _pcount = _pcount + 1
+    _ptids[_pcount] = t
+    _pnext[_pcount] = phead
+    call _pkg_map.put(lower(pkg_name), _pcount)
+    return t
+
+  array_type_of: method = .int
+    arg elem_t = .int, rank = .int
+    qn = .string
+    existing = .int
+    t = .int
+    r1 = .int
+    if rank < 1 | rank > 2 then return 0
+    if rank = 2 & _trank[elem_t] = 0 then do
+      r1 = array_type_of(elem_t, 1)
+    end
+    if rank = 1 then qn = _tqname[elem_t] || '[]'
+    else qn = _tqname[elem_t] || '[][]'
+    existing = _tmap.get(lower(qn))
+    if existing > 0 then return existing
+    _work = _work + 1
+    _tcount = _tcount + 1
+    t = _tcount
+    _tqname[t] = qn
+    _tpkg[t] = ''
+    _tns[t] = 'nrxrt'
+    _tsname[t] = qn
+    if rank = 1 then do
+      _trxname[t] = 'array1d'
+      _trxclass[t] = 'nrxrt.array1d'
+      _trxiface[t] = 'nrxrt.t_ref'
+      _ttag[t] = 'A1_' || _ttag[elem_t]
+    end
+    else do
+      _trxname[t] = 'array2d'
+      _trxclass[t] = 'nrxrt.array2d'
+      _trxiface[t] = 'nrxrt.t_ref'
+      _ttag[t] = 'A2_' || _ttag[elem_t]
+    end
+    _twire[t] = '.object'
+    _tsuper[t] = 11
+    _tflags[t] = 36
+    _trank[t] = rank
+    _telem[t] = elem_t
+    _tekind[t] = _tekind[elem_t]
+    _tslots[t] = 0
+    _tiface_head[t] = 0
+    _tuses_head[t] = 0
+    call _tmap.put(lower(qn), t)
+    return t
+
+  /* ----- Field queries & registration ----- */
+  field_count: method = .int; return _fcount
+  field_head: method = .int
+    arg owner_t = .int, fname = .string
+    return _fbucket.get(owner_t || ':' || lower(fname))
+  field_owner: method = .int; arg f = .int; return _fowner[f]
+  field_name: method = .string; arg f = .int; return _fname[f]
+  field_tid: method = .int; arg f = .int; return _ftid[f]
+  field_kind: method = .int; arg f = .int; return _fkind[f]
+  field_slot: method = .int; arg f = .int; return _fslot[f]
+  set_field_slot: method = .void; arg f = .int, s = .int; _fslot[f] = s; return
+  field_vis: method = .int; arg f = .int; return _fvis[f]
+  field_is_const: method = .int; arg f = .int; return _fconst[f]
+  field_is_indirect: method = .int; arg f = .int; return _findirect[f]
+  field_proc: method = .string; arg f = .int; return _fproc[f]
+  field_cint: method = .int; arg f = .int; return _fcint[f]
+  field_cflt: method = .float; arg f = .int; return _fcflt[f]
+  field_cstr: method = .string; arg f = .int; return _fcstr[f]
+  field_init_tok: method = .int; arg f = .int; return _finit_tok[f]
+  field_init_end: method = .int; arg f = .int; return _finit_end[f]
+  field_next: method = .int; arg f = .int; return _fnext[f]
+
+  add_field: method = .int
+    arg owner_t = .int, fname = .string, ft = .int, fkind = .int, slot = .int, vis = .int, is_const = .int, is_ind = .int, proc_name = '', cint = 0, cflt = 0.0, cstr = '', itok = 0, iend = 0
+    key = .string
+    head = .int
+    f = .int
+    _work = _work + 1
+    _fcount = _fcount + 1
+    f = _fcount
+    key = owner_t || ':' || lower(fname)
+    head = _fbucket.get(key)
+    _fowner[f] = owner_t
+    _fname[f] = fname
+    _ftid[f] = ft
+    _fkind[f] = fkind
+    _fslot[f] = slot
+    _fvis[f] = vis
+    _fconst[f] = is_const
+    _findirect[f] = is_ind
+    _fproc[f] = proc_name
+    _fcint[f] = cint
+    _fcflt[f] = cflt
+    _fcstr[f] = cstr
+    _finit_tok[f] = itok
+    _finit_end[f] = iend
+    _fnext[f] = head
+    call _fbucket.put(key, f)
+    return f
+
+  /* ----- Method queries & registration ----- */
+  method_count: method = .int; return _mcount
+  method_head: method = .int
+    arg owner_t = .int, mname = .string
+    return _mbucket.get(owner_t || ':' || lower(mname))
+  ctor_head: method = .int
+    arg owner_t = .int
+    return _mbucket.get(owner_t || ':$init')
+  method_owner: method = .int; arg m = .int; return _mowner[m]
+  method_name: method = .string; arg m = .int; return _mname[m]
+  method_mangled: method = .string; arg m = .int; return _mmangled[m]
+  method_callable: method = .string; arg m = .int; return _mcallable[m]
+  method_ret: method = .int; arg m = .int; return _mret[m]
+  method_kind: method = .int; arg m = .int; return _mkind[m]
+  method_vis: method = .int; arg m = .int; return _mvis[m]
+  method_flags: method = .int; arg m = .int; return _mflags[m]
+  method_is_final: method = .int; arg m = .int; return (_mflags[m] <and> 4) <> 0
+  method_is_protect: method = .int; arg m = .int; return (_mflags[m] <and> 256) <> 0
+  method_argc: method = .int; arg m = .int; return _margc[m]
+  method_reqc: method = .int; arg m = .int; return _mreqc[m]
+  method_param_tid: method = .int
+    arg m = .int, idx1 = .int
+    return _atid[_mbase[m] + idx1]
+  method_param_name: method = .string
+    arg m = .int, idx1 = .int
+    return _aname[_mbase[m] + idx1]
+  method_param_opt: method = .int
+    arg m = .int, idx1 = .int
+    return _aopt[_mbase[m] + idx1]
+  method_param_def_tok: method = .int
+    arg m = .int, idx1 = .int
+    return _adef_tok[_mbase[m] + idx1]
+  method_param_def_end: method = .int
+    arg m = .int, idx1 = .int
+    return _adef_end[_mbase[m] + idx1]
+  method_sig_head: method = .int; arg m = .int; return _msig_head[m]
+  method_body_fn: method = .int; arg m = .int; return _mbody_fn[m]
+  set_method_body_fn: method = .void; arg m = .int, fn = .int; _mbody_fn[m] = fn; return
+  method_next: method = .int; arg m = .int; return _mnext[m]
+
+  add_method_sig: method = .void
+    arg m = .int, sig_t = .int
+    _lcount = _lcount + 1
+    _lval[_lcount] = sig_t
+    _lnext[_lcount] = _msig_head[m]
+    _msig_head[m] = _lcount
+    return
+
+  build_param_tags: method = .string
+    arg ptids = .int[], count = .int
+    i = .int
+    tags = .string
+    if count <= 0 then return 'V'
+    tags = ''
+    do i = 1 to count
+      tags = tags || _ttag[ptids[i]]
+    end
+    return tags
+
+  add_method: method = .int
+    arg owner_t = .int, mname = .string, ret_t = .int, mkind = .int, vis = .int, mflags = .int, ptids = .int[], pnames = .string[], popts = .int[], pdeftoks = .int[], pdefends = .int[], custom_callable = ''
+    argc = .int
+    reqc = .int
+    i = .int
+    tags = .string
+    mangled = .string
+    callable = .string
+    bkey = .string
+    head = .int
+    m = .int
+    base = .int
+    _work = _work + 1
+    argc = ptids[0]
+    reqc = 0
+    base = _acount
+    do i = 1 to argc
+      _acount = _acount + 1
+      _atid[_acount] = ptids[i]
+      if i <= pnames[0] then _aname[_acount] = pnames[i]
+      else _aname[_acount] = 'p' || i
+      if i <= popts[0] then _aopt[_acount] = popts[i]
+      else _aopt[_acount] = 0
+      if _aopt[_acount] = 0 then reqc = reqc + 1
+      if i <= pdeftoks[0] then _adef_tok[_acount] = pdeftoks[i]
+      else _adef_tok[_acount] = 0
+      if i <= pdefends[0] then _adef_end[_acount] = pdefends[i]
+      else _adef_end[_acount] = 0
+    end
+    tags = build_param_tags(ptids, argc)
+    if mkind = 3 then do
+      mangled = 'init__' || lower(tags)
+      callable = _tns[owner_t] || '..' || _trxname[owner_t] || '__new__' || tags
+      bkey = owner_t || ':$init'
+    end
+    else if mkind = 2 then do
+      mangled = lower(clean_rxname(mname) || '__' || tags)
+      callable = _tns[owner_t] || '..' || clean_rxname(_tsname[owner_t]) || '__' || clean_rxname(mname) || '__' || tags
+      bkey = owner_t || ':' || lower(mname)
+    end
+    else do
+      mangled = lower(clean_rxname(mname) || '__' || tags)
+      callable = _trxclass[owner_t] || '.' || mangled
+      bkey = owner_t || ':' || lower(mname)
+    end
+    if custom_callable \== '' then callable = custom_callable
+    head = _mbucket.get(bkey)
+    _mcount = _mcount + 1
+    m = _mcount
+    _mowner[m] = owner_t
+    _mname[m] = mname
+    _mmangled[m] = mangled
+    _mcallable[m] = callable
+    _mret[m] = ret_t
+    _mkind[m] = mkind
+    _mvis[m] = vis
+    _mflags[m] = mflags
+    _mbase[m] = base
+    _margc[m] = argc
+    _mreqc[m] = reqc
+    _msig_head[m] = 0
+    _mbody_fn[m] = 0
+    _mnext[m] = head
+    call _mbucket.put(bkey, m)
+    return m
+
+  /* Compact helpers for stdlib signature registration */
+  std_m0: method = .void
+    arg owner_t = .int, mname = .string, ret_t = .int, mkind = .int
+    pt = .int[]; pn = .string[]; po = .int[]; pdt = .int[]; pde = .int[]
+    ignored = add_method(owner_t, mname, ret_t, mkind, 1, 8, pt, pn, po, pdt, pde)
+    return
+  std_m1: method = .void
+    arg owner_t = .int, mname = .string, ret_t = .int, mkind = .int, p1 = .int
+    pt = .int[]; pn = .string[]; po = .int[]; pdt = .int[]; pde = .int[]
+    pt[1] = p1
+    ignored = add_method(owner_t, mname, ret_t, mkind, 1, 8, pt, pn, po, pdt, pde)
+    return
+  std_m2: method = .void
+    arg owner_t = .int, mname = .string, ret_t = .int, mkind = .int, p1 = .int, p2 = .int
+    pt = .int[]; pn = .string[]; po = .int[]; pdt = .int[]; pde = .int[]
+    pt[1] = p1; pt[2] = p2
+    ignored = add_method(owner_t, mname, ret_t, mkind, 1, 8, pt, pn, po, pdt, pde)
+    return
+  std_m3: method = .void
+    arg owner_t = .int, mname = .string, ret_t = .int, mkind = .int, p1 = .int, p2 = .int, p3 = .int
+    pt = .int[]; pn = .string[]; po = .int[]; pdt = .int[]; pde = .int[]
+    pt[1] = p1; pt[2] = p2; pt[3] = p3
+    ignored = add_method(owner_t, mname, ret_t, mkind, 1, 8, pt, pn, po, pdt, pde)
+    return
+  std_m4: method = .void
+    arg owner_t = .int, mname = .string, ret_t = .int, mkind = .int, p1 = .int, p2 = .int, p3 = .int, p4 = .int
+    pt = .int[]; pn = .string[]; po = .int[]; pdt = .int[]; pde = .int[]
+    pt[1] = p1; pt[2] = p2; pt[3] = p3; pt[4] = p4
+    ignored = add_method(owner_t, mname, ret_t, mkind, 1, 8, pt, pn, po, pdt, pde)
+    return
+  std_m5: method = .void
+    arg owner_t = .int, mname = .string, ret_t = .int, mkind = .int, p1 = .int, p2 = .int, p3 = .int, p4 = .int, p5 = .int
+    pt = .int[]; pn = .string[]; po = .int[]; pdt = .int[]; pde = .int[]
+    pt[1] = p1; pt[2] = p2; pt[3] = p3; pt[4] = p4; pt[5] = p5
+    ignored = add_method(owner_t, mname, ret_t, mkind, 1, 8, pt, pn, po, pdt, pde)
+    return
+  std_exc: method = .int
+    arg pkg_name = .string, sname = .string, sup = .int
+    t = .int
+    t = register_class(pkg_name, sname, sup, 40)
+    call std_m0(t, sname, t, 3)
+    call std_m1(t, sname, t, 3, 12)
+    return t
+
+  /* =========================================================================
+   * Built-in Primitive & Clean-Room Stdlib Catalogue Initialization
+   * ========================================================================= */
+  init_primitives_and_stdlib: method = .void
+    ignored = .int
+    /* 1..10: Primitives */
+    ignored = register_prim('void', 'V', '.void', 0)
+    ignored = register_prim('null', 'N', '.object', 9)
+    ignored = register_prim('boolean', 'Z', '.int', 1)
+    ignored = register_prim('byte', 'B', '.int', 2)
+    ignored = register_prim('short', 'S', '.int', 3)
+    ignored = register_prim('char', 'C', '.int', 4)
+    ignored = register_prim('int', 'I', '.int', 5)
+    ignored = register_prim('long', 'J', '.int', 6)
+    ignored = register_prim('float', 'F', '.float', 7)
+    ignored = register_prim('double', 'D', '.float', 8)
+
+    /* 11..17: Core anchor classes */
+    t_obj = register_class('java.lang', 'Object', 0, 40)
+    t_str = register_class('java.lang', 'String', t_obj, 44)
+    t_rx  = register_class('netrexx.lang', 'Rexx', t_obj, 44)
+    t_thr = register_class('java.lang', 'Throwable', t_obj, 40)
+    t_exc = register_class('java.lang', 'Exception', t_thr, 40)
+    t_rte = register_class('java.lang', 'RuntimeException', t_exc, 40)
+    t_err = register_class('java.lang', 'Error', t_thr, 40)
+
+    /* Common 1D array types */
+    a_b = array_type_of(4, 1)
+    a_c = array_type_of(6, 1)
+    a_i = array_type_of(7, 1)
+    a_j = array_type_of(8, 1)
+    a_z = array_type_of(3, 1)
+    a_d = array_type_of(10, 1)
+    a_o = array_type_of(t_obj, 1)
+    a_t = array_type_of(t_str, 1)
+
+    /* Core interfaces */
+    t_cseq = register_class('java.lang', 'CharSequence', 0, 43)
+    t_comp = register_class('java.lang', 'Comparable', 0, 43)
+    t_iter = register_class('java.lang', 'Iterable', 0, 43)
+    t_app  = register_class('java.lang', 'Appendable', 0, 43)
+    t_run  = register_class('java.lang', 'Runnable', 0, 43)
+    t_autoclose = register_class('java.io', 'Closeable', 0, 43)
+    t_jlang_ac  = register_class('java.lang', 'AutoCloseable', 0, 43, 'Closeable')
+    _trxiface[t_jlang_ac] = 'java_io.t_closeable'
+    t_flush = register_class('java.io', 'Flushable', 0, 43)
+    call add_type_iface(t_autoclose, t_jlang_ac)
+
+    t_uit = register_class('java.util', 'Iterator', 0, 43)
+    t_ucol = register_class('java.util', 'Collection', 0, 43)
+    call add_type_iface(t_ucol, t_iter)
+    t_ulist = register_class('java.util', 'List', 0, 43)
+    call add_type_iface(t_ulist, t_ucol); call add_type_iface(t_ulist, t_iter)
+    t_uset = register_class('java.util', 'Set', 0, 43)
+    call add_type_iface(t_uset, t_ucol); call add_type_iface(t_uset, t_iter)
+    t_umap = register_class('java.util', 'Map', 0, 43)
+    t_uentry = register_class('java.util', 'Map$Entry', 0, 43, 'Entry')
+    call _nested_map.put(t_umap || ':entry', t_uentry)
+
+    call add_type_iface(t_str, t_cseq); call add_type_iface(t_str, t_comp)
+    call add_type_iface(t_rx, t_comp); call add_type_iface(t_rx, t_iter)
+
+    /* Remaining java.lang classes */
+    t_cls = register_class('java.lang', 'Class', t_obj, 44)
+    t_sb  = register_class('java.lang', 'StringBuilder', t_obj, 44)
+    call add_type_iface(t_sb, t_cseq); call add_type_iface(t_sb, t_app)
+    t_sbf = register_class('java.lang', 'StringBuffer', t_obj, 44)
+    call add_type_iface(t_sbf, t_cseq); call add_type_iface(t_sbf, t_app)
+    t_num = register_class('java.lang', 'Number', t_obj, 42)
+    t_wbool = register_class('java.lang', 'Boolean', t_obj, 44); call add_type_iface(t_wbool, t_comp)
+    t_wbyte = register_class('java.lang', 'Byte', t_num, 44); call add_type_iface(t_wbyte, t_comp)
+    t_wshort = register_class('java.lang', 'Short', t_num, 44); call add_type_iface(t_wshort, t_comp)
+    t_wchar = register_class('java.lang', 'Character', t_obj, 44); call add_type_iface(t_wchar, t_comp)
+    t_wint = register_class('java.lang', 'Integer', t_num, 44); call add_type_iface(t_wint, t_comp)
+    t_wlong = register_class('java.lang', 'Long', t_num, 44); call add_type_iface(t_wlong, t_comp)
+    t_wflt = register_class('java.lang', 'Float', t_num, 44); call add_type_iface(t_wflt, t_comp)
+    t_wdbl = register_class('java.lang', 'Double', t_num, 44); call add_type_iface(t_wdbl, t_comp)
+    t_math = register_class('java.lang', 'Math', t_obj, 44)
+    t_sys  = register_class('java.lang', 'System', t_obj, 44)
+    t_thread = register_class('java.lang', 'Thread', t_obj, 40)
+    call add_type_iface(t_thread, t_run)
+
+    /* Charset & NIO types needed by String / IO / NIO signatures */
+    t_charset = register_class('java.nio.charset', 'Charset', t_obj, 40)
+    call add_type_iface(t_charset, t_comp)
+    t_stdcs = register_class('java.nio.charset', 'StandardCharsets', t_obj, 44)
+    t_ceact = register_class('java.nio.charset', 'CodingErrorAction', t_obj, 44)
+    t_csdec = register_class('java.nio.charset', 'CharsetDecoder', t_obj, 40)
+    t_csenc = register_class('java.nio.charset', 'CharsetEncoder', t_obj, 40)
+    t_nbuf  = register_class('java.nio', 'Buffer', t_obj, 42)
+    t_bbuf  = register_class('java.nio', 'ByteBuffer', t_nbuf, 40)
+    t_cbuf  = register_class('java.nio', 'CharBuffer', t_nbuf, 40)
+    call add_type_iface(t_cbuf, t_cseq)
+
+    /* IO & NIO File types */
+    t_file = register_class('java.io', 'File', t_obj, 40)
+    t_in   = register_class('java.io', 'InputStream', t_obj, 42); call add_type_iface(t_in, t_autoclose)
+    t_bais = register_class('java.io', 'ByteArrayInputStream', t_in, 40); call add_type_iface(t_bais, t_autoclose)
+    t_out  = register_class('java.io', 'OutputStream', t_obj, 42); call add_type_iface(t_out, t_autoclose); call add_type_iface(t_out, t_flush)
+    t_baos = register_class('java.io', 'ByteArrayOutputStream', t_out, 40); call add_type_iface(t_baos, t_autoclose); call add_type_iface(t_baos, t_flush)
+    t_ps   = register_class('java.io', 'PrintStream', t_out, 40); call add_type_iface(t_ps, t_autoclose); call add_type_iface(t_ps, t_flush)
+    t_rdr  = register_class('java.io', 'Reader', t_obj, 42); call add_type_iface(t_rdr, t_autoclose)
+    t_srdr = register_class('java.io', 'StringReader', t_rdr, 40); call add_type_iface(t_srdr, t_autoclose)
+    t_brdr = register_class('java.io', 'BufferedReader', t_rdr, 40); call add_type_iface(t_brdr, t_autoclose)
+    t_wtr  = register_class('java.io', 'Writer', t_obj, 42); call add_type_iface(t_wtr, t_autoclose); call add_type_iface(t_wtr, t_flush)
+    t_swtr = register_class('java.io', 'StringWriter', t_wtr, 40); call add_type_iface(t_swtr, t_autoclose); call add_type_iface(t_swtr, t_flush)
+    t_bwtr = register_class('java.io', 'BufferedWriter', t_wtr, 40); call add_type_iface(t_bwtr, t_autoclose); call add_type_iface(t_bwtr, t_flush)
+    t_pwtr = register_class('java.io', 'PrintWriter', t_wtr, 40); call add_type_iface(t_pwtr, t_autoclose); call add_type_iface(t_pwtr, t_flush)
+
+    t_oopt = register_class('java.nio.file', 'OpenOption', 0, 43)
+    t_soopt = register_class('java.nio.file', 'StandardOpenOption', t_obj, 44); call add_type_iface(t_soopt, t_oopt)
+    t_path  = register_class('java.nio.file', 'Path', t_obj, 40)
+    t_paths = register_class('java.nio.file', 'Paths', t_obj, 44)
+    t_files = register_class('java.nio.file', 'Files', t_obj, 44)
+    a_oopt  = array_type_of(t_oopt, 1)
+
+    /* java.lang.Object & Interfaces */
+    call std_m0(t_obj, 'Object', t_obj, 3)
+    call std_m0(t_obj, 'toString', t_str, 1)
+    call std_m1(t_obj, 'equals', 3, 1, t_obj)
+    call std_m0(t_obj, 'hashCode', 7, 1)
+    call std_m0(t_obj, 'getClass', t_cls, 1)
+
+    call std_m0(t_cseq, 'length', 7, 4)
+    call std_m1(t_cseq, 'charAt', 6, 4, 7)
+    call std_m1(t_cseq, 'codePointAt', 7, 4, 7)
+    call std_m2(t_cseq, 'subSequence', t_cseq, 4, 7, 7)
+    call std_m0(t_cseq, 'toString', t_str, 4)
+    call std_m1(t_comp, 'compareTo', 7, 4, t_obj)
+    call std_m0(t_iter, 'iterator', t_uit, 4)
+    call std_m1(t_app, 'append', t_app, 4, t_cseq)
+    call std_m3(t_app, 'append', t_app, 4, t_cseq, 7, 7)
+    call std_m1(t_app, 'append', t_app, 4, 6)
+    call std_m0(t_run, 'run', 1, 4)
+    call std_m0(t_autoclose, 'close', 1, 4)
+    call std_m0(t_jlang_ac, 'close', 1, 4)
+    call std_m0(t_flush, 'flush', 1, 4)
+
+    /* java.lang.Class */
+    call std_m0(t_cls, 'getName', t_str, 1)
+    call std_m0(t_cls, 'getSimpleName', t_str, 1)
+    call std_m0(t_cls, 'isInterface', 3, 1)
+    call std_m0(t_cls, 'isArray', 3, 1)
+
+    /* java.lang.String */
+    call std_m0(t_str, 'String', t_str, 3)
+    call std_m1(t_str, 'String', t_str, 3, t_str)
+    call std_m1(t_str, 'String', t_str, 3, a_c)
+    call std_m3(t_str, 'String', t_str, 3, a_c, 7, 7)
+    call std_m3(t_str, 'String', t_str, 3, a_i, 7, 7)
+    call std_m1(t_str, 'String', t_str, 3, a_b)
+    call std_m2(t_str, 'String', t_str, 3, a_b, t_str)
+    call std_m2(t_str, 'String', t_str, 3, a_b, t_charset)
+    call std_m4(t_str, 'String', t_str, 3, a_b, 7, 7, t_charset)
+    call std_m1(t_str, 'String', t_str, 3, t_sb)
+    call std_m0(t_str, 'length', 7, 1)
+    call std_m0(t_str, 'isEmpty', 3, 1)
+    call std_m1(t_str, 'charAt', 6, 1, 7)
+    call std_m1(t_str, 'codePointAt', 7, 1, 7)
+    call std_m1(t_str, 'codePointBefore', 7, 1, 7)
+    call std_m2(t_str, 'codePointCount', 7, 1, 7, 7)
+    call std_m1(t_str, 'substring', t_str, 1, 7)
+    call std_m2(t_str, 'substring', t_str, 1, 7, 7)
+    call std_m2(t_str, 'subSequence', t_cseq, 1, 7, 7)
+    call std_m1(t_str, 'equals', 3, 1, t_obj)
+    call std_m1(t_str, 'equals', 3, 1, t_str)
+    call std_m1(t_str, 'equalsIgnoreCase', 3, 1, t_str)
+    call std_m1(t_str, 'compareTo', 7, 1, t_str)
+    call std_m1(t_str, 'compareTo', 7, 1, t_obj)
+    call std_m1(t_str, 'compareToIgnoreCase', 7, 1, t_str)
+    call std_m1(t_str, 'indexOf', 7, 1, 7)
+    call std_m2(t_str, 'indexOf', 7, 1, 7, 7)
+    call std_m1(t_str, 'indexOf', 7, 1, t_str)
+    call std_m2(t_str, 'indexOf', 7, 1, t_str, 7)
+    call std_m1(t_str, 'lastIndexOf', 7, 1, 7)
+    call std_m2(t_str, 'lastIndexOf', 7, 1, 7, 7)
+    call std_m1(t_str, 'lastIndexOf', 7, 1, t_str)
+    call std_m2(t_str, 'lastIndexOf', 7, 1, t_str, 7)
+    call std_m1(t_str, 'startsWith', 3, 1, t_str)
+    call std_m2(t_str, 'startsWith', 3, 1, t_str, 7)
+    call std_m1(t_str, 'endsWith', 3, 1, t_str)
+    call std_m1(t_str, 'contains', 3, 1, t_cseq)
+    call std_m1(t_str, 'concat', t_str, 1, t_str)
+    call std_m2(t_str, 'replace', t_str, 1, 6, 6)
+    call std_m2(t_str, 'replace', t_str, 1, t_cseq, t_cseq)
+    call std_m0(t_str, 'toLowerCase', t_str, 1)
+    call std_m0(t_str, 'toUpperCase', t_str, 1)
+    call std_m0(t_str, 'trim', t_str, 1)
+    call std_m0(t_str, 'strip', t_str, 1)
+    call std_m0(t_str, 'stripLeading', t_str, 1)
+    call std_m0(t_str, 'stripTrailing', t_str, 1)
+    call std_m1(t_str, 'repeat', t_str, 1, 7)
+    call std_m0(t_str, 'toCharArray', a_c, 1)
+    call std_m0(t_str, 'getBytes', a_b, 1)
+    call std_m1(t_str, 'getBytes', a_b, 1, t_str)
+    call std_m1(t_str, 'getBytes', a_b, 1, t_charset)
+    call std_m1(t_str, 'split', a_t, 1, t_str)
+    call std_m2(t_str, 'split', a_t, 1, t_str, 7)
+    call std_m1(t_str, 'valueOf', t_str, 2, t_obj)
+    call std_m1(t_str, 'valueOf', t_str, 2, 3)
+    call std_m1(t_str, 'valueOf', t_str, 2, 6)
+    call std_m1(t_str, 'valueOf', t_str, 2, a_c)
+    call std_m1(t_str, 'valueOf', t_str, 2, 7)
+    call std_m1(t_str, 'valueOf', t_str, 2, 8)
+    call std_m1(t_str, 'valueOf', t_str, 2, 9)
+    call std_m1(t_str, 'valueOf', t_str, 2, 10)
+
+    /* StringBuilder & StringBuffer */
+    call register_sbuilder_methods(t_sb, 'StringBuilder', t_str, t_obj, t_cseq, a_c)
+    call register_sbuilder_methods(t_sbf, 'StringBuffer', t_str, t_obj, t_cseq, a_c)
+
+    /* Number & Wrappers */
+    call std_m0(t_num, 'byteValue', 4, 1)
+    call std_m0(t_num, 'shortValue', 5, 1)
+    call std_m0(t_num, 'intValue', 7, 1)
+    call std_m0(t_num, 'longValue', 8, 1)
+    call std_m0(t_num, 'floatValue', 9, 1)
+    call std_m0(t_num, 'doubleValue', 10, 1)
+
+    ignored = add_field(t_wbool, 'TRUE', t_wbool, 3, 0, 1, 1, 0, 'java_lang..Boolean__get_TRUE')
+    ignored = add_field(t_wbool, 'FALSE', t_wbool, 3, 0, 1, 1, 0, 'java_lang..Boolean__get_FALSE')
+    call std_m1(t_wbool, 'Boolean', t_wbool, 3, 3)
+    call std_m1(t_wbool, 'Boolean', t_wbool, 3, t_str)
+    call std_m0(t_wbool, 'booleanValue', 3, 1)
+    call std_m1(t_wbool, 'valueOf', t_wbool, 2, 3)
+    call std_m1(t_wbool, 'valueOf', t_wbool, 2, t_str)
+    call std_m1(t_wbool, 'parseBoolean', 3, 2, t_str)
+    call std_m1(t_wbool, 'toString', t_str, 2, 3)
+    call std_m1(t_wbool, 'compareTo', 7, 1, t_obj)
+
+    ignored = add_field(t_wbyte, 'MIN_VALUE', 4, 4, 0, 1, 1, 0, '', -128)
+    ignored = add_field(t_wbyte, 'MAX_VALUE', 4, 4, 0, 1, 1, 0, '', 127)
+    call std_m1(t_wbyte, 'Byte', t_wbyte, 3, 4)
+    call std_m1(t_wbyte, 'valueOf', t_wbyte, 2, 4)
+    call std_m1(t_wbyte, 'parseByte', 4, 2, t_str)
+    call std_m2(t_wbyte, 'parseByte', 4, 2, t_str, 7)
+    call std_m1(t_wbyte, 'toUnsignedInt', 7, 2, 4)
+    call std_m1(t_wbyte, 'toUnsignedLong', 8, 2, 4)
+    call std_m1(t_wbyte, 'toString', t_str, 2, 4)
+
+    ignored = add_field(t_wshort, 'MIN_VALUE', 5, 4, 0, 1, 1, 0, '', -32768)
+    ignored = add_field(t_wshort, 'MAX_VALUE', 5, 4, 0, 1, 1, 0, '', 32767)
+    call std_m1(t_wshort, 'Short', t_wshort, 3, 5)
+    call std_m1(t_wshort, 'valueOf', t_wshort, 2, 5)
+    call std_m1(t_wshort, 'parseShort', 5, 2, t_str)
+    call std_m1(t_wshort, 'toUnsignedInt', 7, 2, 5)
+    call std_m1(t_wshort, 'toString', t_str, 2, 5)
+
+    ignored = add_field(t_wchar, 'MIN_VALUE', 6, 4, 0, 1, 1, 0, '', 0)
+    ignored = add_field(t_wchar, 'MAX_VALUE', 6, 4, 0, 1, 1, 0, '', 1114111)
+    ignored = add_field(t_wchar, 'MIN_CODE_POINT', 7, 4, 0, 1, 1, 0, '', 0)
+    ignored = add_field(t_wchar, 'MAX_CODE_POINT', 7, 4, 0, 1, 1, 0, '', 1114111)
+    ignored = add_field(t_wchar, 'MIN_SUPPLEMENTARY_CODE_POINT', 7, 4, 0, 1, 1, 0, '', 65536)
+    ignored = add_field(t_wchar, 'MIN_RADIX', 7, 4, 0, 1, 1, 0, '', 2)
+    ignored = add_field(t_wchar, 'MAX_RADIX', 7, 4, 0, 1, 1, 0, '', 36)
+    call std_m1(t_wchar, 'Character', t_wchar, 3, 6)
+    call std_m0(t_wchar, 'charValue', 6, 1)
+    call std_m1(t_wchar, 'valueOf', t_wchar, 2, 6)
+    call std_m1(t_wchar, 'charCount', 7, 2, 7)
+    call std_m1(t_wchar, 'toChars', a_c, 2, 7)
+    call std_m3(t_wchar, 'toChars', 7, 2, 7, a_c, 7)
+    call std_m1(t_wchar, 'isValidCodePoint', 3, 2, 7)
+    call std_m1(t_wchar, 'isBmpCodePoint', 3, 2, 7)
+    call std_m1(t_wchar, 'isSupplementaryCodePoint', 3, 2, 7)
+    call std_m1(t_wchar, 'isSurrogate', 3, 2, 7)
+    call std_m1(t_wchar, 'isHighSurrogate', 3, 2, 7)
+    call std_m1(t_wchar, 'isLowSurrogate', 3, 2, 7)
+    call std_m2(t_wchar, 'isSurrogatePair', 3, 2, 7, 7)
+    call std_m2(t_wchar, 'toCodePoint', 7, 2, 7, 7)
+    call std_m1(t_wchar, 'isDigit', 3, 2, 7)
+    call std_m1(t_wchar, 'isLetter', 3, 2, 7)
+    call std_m1(t_wchar, 'isLetterOrDigit', 3, 2, 7)
+    call std_m1(t_wchar, 'isWhitespace', 3, 2, 7)
+    call std_m1(t_wchar, 'isSpaceChar', 3, 2, 7)
+    call std_m1(t_wchar, 'isUpperCase', 3, 2, 7)
+    call std_m1(t_wchar, 'isLowerCase', 3, 2, 7)
+    call std_m1(t_wchar, 'isAlphabetic', 3, 2, 7)
+    call std_m1(t_wchar, 'isISOControl', 3, 2, 7)
+    call std_m1(t_wchar, 'toUpperCase', 7, 2, 7)
+    call std_m1(t_wchar, 'toLowerCase', 7, 2, 7)
+    call std_m2(t_wchar, 'digit', 7, 2, 7, 7)
+    call std_m1(t_wchar, 'toString', t_str, 2, 6)
+    call std_m1(t_wchar, 'toString', t_str, 2, 7)
+
+    ignored = add_field(t_wint, 'MIN_VALUE', 7, 4, 0, 1, 1, 0, '', -2147483648)
+    ignored = add_field(t_wint, 'MAX_VALUE', 7, 4, 0, 1, 1, 0, '', 2147483647)
+    call std_m1(t_wint, 'Integer', t_wint, 3, 7)
+    call std_m1(t_wint, 'valueOf', t_wint, 2, 7)
+    call std_m1(t_wint, 'valueOf', t_wint, 2, t_str)
+    call std_m1(t_wint, 'parseInt', 7, 2, t_str)
+    call std_m2(t_wint, 'parseInt', 7, 2, t_str, 7)
+    call std_m1(t_wint, 'toHexString', t_str, 2, 7)
+    call std_m1(t_wint, 'toBinaryString', t_str, 2, 7)
+    call std_m1(t_wint, 'toOctalString', t_str, 2, 7)
+    call std_m1(t_wint, 'toString', t_str, 2, 7)
+    call std_m2(t_wint, 'toString', t_str, 2, 7, 7)
+    call std_m2(t_wint, 'compare', 7, 2, 7, 7)
+    call std_m2(t_wint, 'rotateLeft', 7, 2, 7, 7)
+    call std_m2(t_wint, 'rotateRight', 7, 2, 7, 7)
+
+    min64 = .int; min64 = -9223372036854775807 - 1
+    ignored = add_field(t_wlong, 'MIN_VALUE', 8, 4, 0, 1, 1, 0, '', min64)
+    ignored = add_field(t_wlong, 'MAX_VALUE', 8, 4, 0, 1, 1, 0, '', 9223372036854775807)
+    call std_m1(t_wlong, 'Long', t_wlong, 3, 8)
+    call std_m1(t_wlong, 'valueOf', t_wlong, 2, 8)
+    call std_m1(t_wlong, 'valueOf', t_wlong, 2, t_str)
+    call std_m1(t_wlong, 'parseLong', 8, 2, t_str)
+    call std_m2(t_wlong, 'parseLong', 8, 2, t_str, 7)
+    call std_m1(t_wlong, 'toHexString', t_str, 2, 8)
+    call std_m1(t_wlong, 'toString', t_str, 2, 8)
+    call std_m2(t_wlong, 'compare', 7, 2, 8, 8)
+    call std_m2(t_wlong, 'rotateLeft', 8, 2, 8, 7)
+    call std_m2(t_wlong, 'rotateRight', 8, 2, 8, 7)
+
+    call std_m1(t_wflt, 'Float', t_wflt, 3, 9)
+    call std_m1(t_wflt, 'valueOf', t_wflt, 2, 9)
+    call std_m1(t_wflt, 'parseFloat', 9, 2, t_str)
+    call std_m1(t_wflt, 'isNaN', 3, 2, 9)
+    call std_m1(t_wflt, 'isInfinite', 3, 2, 9)
+    call std_m1(t_wflt, 'toString', t_str, 2, 9)
+
+    call std_m1(t_wdbl, 'Double', t_wdbl, 3, 10)
+    call std_m1(t_wdbl, 'valueOf', t_wdbl, 2, 10)
+    call std_m1(t_wdbl, 'parseDouble', 10, 2, t_str)
+    call std_m1(t_wdbl, 'isNaN', 3, 2, 10)
+    call std_m1(t_wdbl, 'isInfinite', 3, 2, 10)
+    call std_m1(t_wdbl, 'toString', t_str, 2, 10)
+
+    /* Math & System */
+    ignored = add_field(t_math, 'PI', 10, 3, 0, 1, 1, 0, 'java_lang..Math__get_PI')
+    ignored = add_field(t_math, 'E', 10, 3, 0, 1, 1, 0, 'java_lang..Math__get_E')
+    call std_m1(t_math, 'abs', 7, 2, 7); call std_m1(t_math, 'abs', 8, 2, 8)
+    call std_m1(t_math, 'abs', 9, 2, 9); call std_m1(t_math, 'abs', 10, 2, 10)
+    call std_m2(t_math, 'min', 7, 2, 7, 7); call std_m2(t_math, 'min', 8, 2, 8, 8)
+    call std_m2(t_math, 'min', 9, 2, 9, 9); call std_m2(t_math, 'min', 10, 2, 10, 10)
+    call std_m2(t_math, 'max', 7, 2, 7, 7); call std_m2(t_math, 'max', 8, 2, 8, 8)
+    call std_m2(t_math, 'max', 9, 2, 9, 9); call std_m2(t_math, 'max', 10, 2, 10, 10)
+    call std_m1(t_math, 'sqrt', 10, 2, 10); call std_m2(t_math, 'pow', 10, 2, 10, 10)
+    call std_m1(t_math, 'exp', 10, 2, 10); call std_m1(t_math, 'log', 10, 2, 10); call std_m1(t_math, 'log10', 10, 2, 10)
+    call std_m1(t_math, 'sin', 10, 2, 10); call std_m1(t_math, 'cos', 10, 2, 10); call std_m1(t_math, 'tan', 10, 2, 10)
+    call std_m1(t_math, 'asin', 10, 2, 10); call std_m1(t_math, 'acos', 10, 2, 10); call std_m1(t_math, 'atan', 10, 2, 10)
+    call std_m2(t_math, 'atan2', 10, 2, 10, 10); call std_m2(t_math, 'hypot', 10, 2, 10, 10)
+    call std_m1(t_math, 'floor', 10, 2, 10); call std_m1(t_math, 'ceil', 10, 2, 10)
+    call std_m1(t_math, 'round', 8, 2, 10); call std_m1(t_math, 'signum', 10, 2, 10)
+
+    ignored = add_field(t_sys, 'out', t_ps, 3, 0, 1, 1, 0, 'java_lang..System__get_out')
+    ignored = add_field(t_sys, 'err', t_ps, 3, 0, 1, 1, 0, 'java_lang..System__get_err')
+    call std_m5(t_sys, 'arraycopy', 1, 2, t_obj, 7, t_obj, 7, 7)
+    call std_m1(t_sys, 'exit', 1, 2, 7)
+    call std_m0(t_sys, 'currentTimeMillis', 8, 2)
+    call std_m0(t_sys, 'nanoTime', 8, 2)
+    call std_m0(t_sys, 'lineSeparator', t_str, 2)
+    call std_m1(t_sys, 'getenv', t_str, 2, t_str)
+    call std_m1(t_sys, 'getProperty', t_str, 2, t_str)
+    call std_m2(t_sys, 'getProperty', t_str, 2, t_str, t_str)
+    call std_m2(t_sys, 'setProperty', t_str, 2, t_str, t_str)
+    call std_m1(t_sys, 'identityHashCode', 7, 2, t_obj)
+    call std_m0(t_sys, 'gc', 1, 2)
+
+    /* java.lang.Thread (cooperative rxfiber concurrency) */
+    call std_m0(t_thread, 'Thread', t_thread, 3)
+    call std_m1(t_thread, 'Thread', t_thread, 3, t_run)
+    call std_m1(t_thread, 'Thread', t_thread, 3, t_str)
+    call std_m2(t_thread, 'Thread', t_thread, 3, t_run, t_str)
+    call std_m0(t_thread, 'run', 1, 1)
+    call std_m0(t_thread, 'start', 1, 1)
+    call std_m0(t_thread, 'join', 1, 1)
+    call std_m0(t_thread, 'isAlive', 3, 1)
+    call std_m0(t_thread, 'getName', t_str, 1)
+    call std_m1(t_thread, 'setName', 1, 1, t_str)
+    call std_m0(t_thread, 'getId', 8, 1)
+    call std_m0(t_thread, 'yield', 1, 2)
+    call std_m0(t_thread, 'currentThread', t_thread, 2)
+
+    /* Throwable & Exceptions */
+    call std_m0(t_thr, 'Throwable', t_thr, 3)
+    call std_m1(t_thr, 'Throwable', t_thr, 3, t_str)
+    call std_m2(t_thr, 'Throwable', t_thr, 3, t_str, t_thr)
+    call std_m0(t_thr, 'getMessage', t_str, 1)
+    call std_m0(t_thr, 'getLocalizedMessage', t_str, 1)
+    call std_m0(t_thr, 'getCause', t_thr, 1)
+    call std_m1(t_thr, 'initCause', t_thr, 1, t_thr)
+    call std_m0(t_thr, 'printStackTrace', 1, 1)
+
+    call std_m0(t_exc, 'Exception', t_exc, 3); call std_m1(t_exc, 'Exception', t_exc, 3, t_str); call std_m2(t_exc, 'Exception', t_exc, 3, t_str, t_thr)
+    call std_m0(t_rte, 'RuntimeException', t_rte, 3); call std_m1(t_rte, 'RuntimeException', t_rte, 3, t_str); call std_m2(t_rte, 'RuntimeException', t_rte, 3, t_str, t_thr)
+    call std_m0(t_err, 'Error', t_err, 3); call std_m1(t_err, 'Error', t_err, 3, t_str)
+
+    t_aserr = std_exc('java.lang', 'AssertionError', t_err); call std_m1(t_aserr, 'AssertionError', t_aserr, 3, t_obj)
+    ignored = std_exc('java.lang', 'OutOfMemoryError', t_err)
+    ignored = std_exc('java.lang', 'StackOverflowError', t_err)
+    ignored = std_exc('java.lang', 'NullPointerException', t_rte)
+    t_iae = std_exc('java.lang', 'IllegalArgumentException', t_rte)
+    t_nfe = std_exc('java.lang', 'NumberFormatException', t_iae)
+    ignored = std_exc('java.lang', 'IllegalStateException', t_rte)
+    t_ioob = std_exc('java.lang', 'IndexOutOfBoundsException', t_rte)
+    ignored = std_exc('java.lang', 'ArrayIndexOutOfBoundsException', t_ioob)
+    ignored = std_exc('java.lang', 'StringIndexOutOfBoundsException', t_ioob)
+    t_arith = std_exc('java.lang', 'ArithmeticException', t_rte)
+    ignored = std_exc('java.lang', 'ClassCastException', t_rte)
+    ignored = std_exc('java.lang', 'NegativeArraySizeException', t_rte)
+    ignored = std_exc('java.lang', 'ArrayStoreException', t_rte)
+    ignored = std_exc('java.lang', 'UnsupportedOperationException', t_rte)
+    ignored = std_exc('java.lang', 'ReflectiveOperationException', t_exc)
+
+    call init_rexx_and_unicode_stdlib(t_obj, t_str, t_rx, t_cseq, t_iter, t_uit, t_rte, t_nfe, t_arith, a_b, a_c, a_t)
+    call init_util_io_nio_stdlib(t_obj, t_str, t_cseq, t_iter, t_uit, t_ucol, t_ulist, t_uset, t_umap, t_uentry, t_rte, t_iae, t_exc, t_charset, t_stdcs, t_ceact, t_csdec, t_csenc, t_nbuf, t_bbuf, t_cbuf, t_file, t_in, t_bais, t_out, t_baos, t_ps, t_rdr, t_srdr, t_brdr, t_wtr, t_swtr, t_bwtr, t_pwtr, t_oopt, t_soopt, t_path, t_paths, t_files, a_b, a_c, a_i, a_j, a_z, a_d, a_o, a_t, a_oopt)
+    return
+
+  register_sbuilder_methods: method = .void
+    arg t = .int, sname = .string, t_str = .int, t_obj = .int, t_cseq = .int, a_c = .int
+    call std_m0(t, sname, t, 3)
+    call std_m1(t, sname, t, 3, 7)
+    call std_m1(t, sname, t, 3, t_str)
+    if sname == 'StringBuilder' then call std_m1(t, sname, t, 3, t_cseq)
+    call std_m0(t, 'length', 7, 1)
+    call std_m1(t, 'charAt', 6, 1, 7)
+    call std_m1(t, 'codePointAt', 7, 1, 7)
+    call std_m1(t, 'substring', t_str, 1, 7)
+    call std_m2(t, 'substring', t_str, 1, 7, 7)
+    call std_m2(t, 'subSequence', t_cseq, 1, 7, 7)
+    call std_m1(t, 'append', t, 1, t_str)
+    call std_m1(t, 'append', t, 1, t_obj)
+    call std_m1(t, 'append', t, 1, t_cseq)
+    call std_m3(t, 'append', t, 1, t_cseq, 7, 7)
+    call std_m1(t, 'append', t, 1, a_c)
+    call std_m3(t, 'append', t, 1, a_c, 7, 7)
+    call std_m1(t, 'append', t, 1, 3)
+    call std_m1(t, 'append', t, 1, 6)
+    call std_m1(t, 'append', t, 1, 7)
+    call std_m1(t, 'append', t, 1, 8)
+    call std_m1(t, 'append', t, 1, 9)
+    call std_m1(t, 'append', t, 1, 10)
+    call std_m1(t, 'appendCodePoint', t, 1, 7)
+    call std_m2(t, 'setCharAt', 1, 1, 7, 6)
+    call std_m1(t, 'setLength', 1, 1, 7)
+    call std_m2(t, 'delete', t, 1, 7, 7)
+    call std_m1(t, 'deleteCharAt', t, 1, 7)
+    call std_m0(t, 'reverse', t, 1)
+    call std_m1(t, 'indexOf', 7, 1, t_str)
+    call std_m2(t, 'indexOf', 7, 1, t_str, 7)
+    return
+
+  init_rexx_and_unicode_stdlib: method = .void
+    arg t_obj = .int, t_str = .int, t_rx = .int, t_cseq = .int, t_iter = .int, t_uit = .int, t_rte = .int, t_nfe = .int, t_arith = .int, a_b = .int, a_c = .int, a_t = .int
+    ignored = .int
+    /* netrexx.lang */
+    t_rset = register_class('netrexx.lang', 'RexxSet', t_obj, 40)
+    t_rnode = register_class('netrexx.lang', 'RexxNode', t_obj, 40)
+    t_rio = register_class('netrexx.lang', 'RexxIO', t_obj, 44)
+
+    ignored = add_field(t_rset, 'SCIENTIFIC', 7, 3, 0, 1, 1, 0, 'netrexx_lang..RexxSet__get_SCIENTIFIC')
+    ignored = add_field(t_rset, 'ENGINEERING', 7, 3, 0, 1, 1, 0, 'netrexx_lang..RexxSet__get_ENGINEERING')
+    ignored = add_field(t_rset, 'DEFAULT_DIGITS', 7, 3, 0, 1, 1, 0, 'netrexx_lang..RexxSet__get_DEFAULT_DIGITS')
+    call std_m0(t_rset, 'RexxSet', t_rset, 3)
+    call std_m1(t_rset, 'RexxSet', t_rset, 3, 7)
+    call std_m2(t_rset, 'RexxSet', t_rset, 3, 7, 7)
+    call std_m1(t_rset, 'RexxSet', t_rset, 3, t_rset)
+    call std_m0(t_rset, 'getDigits', 7, 1); call std_m0(t_rset, 'getForm', 7, 1)
+    call std_m1(t_rset, 'setDigits', 1, 1, 7); call std_m1(t_rset, 'setDigits', 1, 1, t_rx)
+    call std_m1(t_rset, 'setForm', 1, 1, 7); call std_m1(t_rset, 'setForm', 1, 1, t_rx)
+    call std_m0(t_rset, 'formword', t_rx, 1)
+
+    call std_m0(t_rnode, 'leaf', t_rx, 1); call std_m1(t_rnode, 'setleaf', 1, 1, t_rx)
+
+    call std_m1(t_rio, 'Say', 1, 2, t_str); call std_m1(t_rio, 'Say', 1, 2, t_rx); call std_m1(t_rio, 'Say', 1, 2, t_obj)
+    call std_m1(t_rio, 'Say', 1, 2, 3); call std_m1(t_rio, 'Say', 1, 2, 6)
+    call std_m1(t_rio, 'Say', 1, 2, 7); call std_m1(t_rio, 'Say', 1, 2, 8)
+    call std_m1(t_rio, 'Say', 1, 2, 9); call std_m1(t_rio, 'Say', 1, 2, 10)
+    call std_m0(t_rio, 'Ask', t_rx, 2)
+
+    /* Rexx ctors, conversions, stems, BIFs, Op* */
+    call std_m1(t_rx, 'Rexx', t_rx, 3, 3); call std_m1(t_rx, 'Rexx', t_rx, 3, 4)
+    call std_m1(t_rx, 'Rexx', t_rx, 3, 5); call std_m1(t_rx, 'Rexx', t_rx, 3, 6)
+    call std_m1(t_rx, 'Rexx', t_rx, 3, 7); call std_m1(t_rx, 'Rexx', t_rx, 3, 8)
+    call std_m1(t_rx, 'Rexx', t_rx, 3, 9); call std_m1(t_rx, 'Rexx', t_rx, 3, 10)
+    call std_m1(t_rx, 'Rexx', t_rx, 3, t_str); call std_m1(t_rx, 'Rexx', t_rx, 3, t_rx)
+    call std_m1(t_rx, 'Rexx', t_rx, 3, a_c); call std_m1(t_rx, 'Rexx', t_rx, 3, a_t)
+
+    call std_m0(t_rx, 'toboolean', 3, 1); call std_m0(t_rx, 'tobyte', 4, 1); call std_m0(t_rx, 'toshort', 5, 1)
+    call std_m0(t_rx, 'tochar', 6, 1); call std_m0(t_rx, 'toint', 7, 1); call std_m0(t_rx, 'tolong', 8, 1)
+    call std_m0(t_rx, 'tofloat', 9, 1); call std_m0(t_rx, 'todouble', 10, 1); call std_m0(t_rx, 'toCharArray', a_c, 1)
+    call std_m0(t_rx, 'iterator', t_uit, 1); call std_m1(t_rx, 'compareTo', 7, 1, t_obj)
+    call std_m1(t_rx, 'getnode', t_rnode, 1, t_rx)
+    call std_m1(t_rx, 'exists', t_rx, 1, t_rx)
+    call std_m1(t_rx, 'copyindexed', t_rx, 1, t_rx)
+
+    call std_m0(t_rx, 'length', t_rx, 1)
+    call std_m1(t_rx, 'substr', t_rx, 1, t_rx); call std_m2(t_rx, 'substr', t_rx, 1, t_rx, t_rx); call std_m3(t_rx, 'substr', t_rx, 1, t_rx, t_rx, t_rx)
+    call std_m1(t_rx, 'left', t_rx, 1, t_rx); call std_m2(t_rx, 'left', t_rx, 1, t_rx, t_rx)
+    call std_m1(t_rx, 'right', t_rx, 1, t_rx); call std_m2(t_rx, 'right', t_rx, 1, t_rx, t_rx)
+    call std_m1(t_rx, 'pos', t_rx, 1, t_rx); call std_m2(t_rx, 'pos', t_rx, 1, t_rx, t_rx)
+    call std_m1(t_rx, 'lastpos', t_rx, 1, t_rx); call std_m2(t_rx, 'lastpos', t_rx, 1, t_rx, t_rx)
+    call std_m0(t_rx, 'strip', t_rx, 1); call std_m1(t_rx, 'strip', t_rx, 1, t_rx); call std_m2(t_rx, 'strip', t_rx, 1, t_rx, t_rx)
+    call std_m0(t_rx, 'space', t_rx, 1); call std_m1(t_rx, 'space', t_rx, 1, t_rx); call std_m2(t_rx, 'space', t_rx, 1, t_rx, t_rx)
+    call std_m0(t_rx, 'words', t_rx, 1); call std_m1(t_rx, 'word', t_rx, 1, t_rx)
+    call std_m1(t_rx, 'wordindex', t_rx, 1, t_rx); call std_m1(t_rx, 'wordlength', t_rx, 1, t_rx)
+    call std_m1(t_rx, 'wordpos', t_rx, 1, t_rx); call std_m2(t_rx, 'wordpos', t_rx, 1, t_rx, t_rx)
+    call std_m1(t_rx, 'subword', t_rx, 1, t_rx); call std_m2(t_rx, 'subword', t_rx, 1, t_rx, t_rx)
+    call std_m1(t_rx, 'delword', t_rx, 1, t_rx); call std_m2(t_rx, 'delword', t_rx, 1, t_rx, t_rx)
+    call std_m1(t_rx, 'delstr', t_rx, 1, t_rx); call std_m2(t_rx, 'delstr', t_rx, 1, t_rx, t_rx)
+    call std_m1(t_rx, 'insert', t_rx, 1, t_rx); call std_m2(t_rx, 'insert', t_rx, 1, t_rx, t_rx); call std_m3(t_rx, 'insert', t_rx, 1, t_rx, t_rx, t_rx); call std_m4(t_rx, 'insert', t_rx, 1, t_rx, t_rx, t_rx, t_rx)
+    call std_m1(t_rx, 'overlay', t_rx, 1, t_rx); call std_m2(t_rx, 'overlay', t_rx, 1, t_rx, t_rx); call std_m3(t_rx, 'overlay', t_rx, 1, t_rx, t_rx, t_rx); call std_m4(t_rx, 'overlay', t_rx, 1, t_rx, t_rx, t_rx, t_rx)
+    call std_m1(t_rx, 'center', t_rx, 1, t_rx); call std_m2(t_rx, 'center', t_rx, 1, t_rx, t_rx)
+    call std_m1(t_rx, 'centre', t_rx, 1, t_rx); call std_m2(t_rx, 'centre', t_rx, 1, t_rx, t_rx)
+    call std_m1(t_rx, 'copies', t_rx, 1, t_rx); call std_m0(t_rx, 'reverse', t_rx, 1)
+    call std_m0(t_rx, 'upper', t_rx, 1); call std_m1(t_rx, 'upper', t_rx, 1, t_rx); call std_m2(t_rx, 'upper', t_rx, 1, t_rx, t_rx)
+    call std_m0(t_rx, 'lower', t_rx, 1); call std_m1(t_rx, 'lower', t_rx, 1, t_rx); call std_m2(t_rx, 'lower', t_rx, 1, t_rx, t_rx)
+    call std_m2(t_rx, 'changestr', t_rx, 1, t_rx, t_rx); call std_m1(t_rx, 'countstr', t_rx, 1, t_rx)
+    call std_m2(t_rx, 'translate', t_rx, 1, t_rx, t_rx); call std_m3(t_rx, 'translate', t_rx, 1, t_rx, t_rx, t_rx)
+    call std_m1(t_rx, 'abbrev', t_rx, 1, t_rx); call std_m2(t_rx, 'abbrev', t_rx, 1, t_rx, t_rx)
+    call std_m1(t_rx, 'compare', t_rx, 1, t_rx); call std_m2(t_rx, 'compare', t_rx, 1, t_rx, t_rx)
+    call std_m1(t_rx, 'verify', t_rx, 1, t_rx); call std_m2(t_rx, 'verify', t_rx, 1, t_rx, t_rx); call std_m3(t_rx, 'verify', t_rx, 1, t_rx, t_rx, t_rx)
+    call std_m0(t_rx, 'datatype', t_rx, 1); call std_m1(t_rx, 'datatype', t_rx, 1, t_rx)
+    call std_m1(t_rx, 'sequence', t_rx, 1, t_rx)
+    call std_m0(t_rx, 'abs', t_rx, 1); call std_m0(t_rx, 'sign', t_rx, 1)
+    call std_m1(t_rx, 'max', t_rx, 1, t_rx); call std_m1(t_rx, 'min', t_rx, 1, t_rx)
+    call std_m0(t_rx, 'trunc', t_rx, 1); call std_m1(t_rx, 'trunc', t_rx, 1, t_rx)
+    call std_m0(t_rx, 'format', t_rx, 1); call std_m1(t_rx, 'format', t_rx, 1, t_rx); call std_m2(t_rx, 'format', t_rx, 1, t_rx, t_rx)
+    call std_m3(t_rx, 'format', t_rx, 1, t_rx, t_rx, t_rx); call std_m4(t_rx, 'format', t_rx, 1, t_rx, t_rx, t_rx, t_rx); call std_m5(t_rx, 'format', t_rx, 1, t_rx, t_rx, t_rx, t_rx, t_rx)
+    call std_m0(t_rx, 'c2d', t_rx, 1); call std_m1(t_rx, 'c2d', t_rx, 1, t_rx)
+    call std_m0(t_rx, 'd2c', t_rx, 1); call std_m1(t_rx, 'd2c', t_rx, 1, t_rx)
+    call std_m0(t_rx, 'c2x', t_rx, 1); call std_m0(t_rx, 'x2c', t_rx, 1)
+    call std_m0(t_rx, 'd2x', t_rx, 1); call std_m1(t_rx, 'd2x', t_rx, 1, t_rx)
+    call std_m0(t_rx, 'x2d', t_rx, 1); call std_m1(t_rx, 'x2d', t_rx, 1, t_rx)
+    call std_m0(t_rx, 'b2x', t_rx, 1); call std_m0(t_rx, 'x2b', t_rx, 1)
+    call std_m0(t_rx, 'b2d', t_rx, 1); call std_m0(t_rx, 'd2b', t_rx, 1)
+
+    call std_m2(t_rx, 'OpAdd', t_rx, 1, t_rset, t_rx); call std_m2(t_rx, 'OpSub', t_rx, 1, t_rset, t_rx)
+    call std_m2(t_rx, 'OpMult', t_rx, 1, t_rset, t_rx); call std_m2(t_rx, 'OpDiv', t_rx, 1, t_rset, t_rx)
+    call std_m2(t_rx, 'OpDivI', t_rx, 1, t_rset, t_rx); call std_m2(t_rx, 'OpRem', t_rx, 1, t_rset, t_rx)
+    call std_m2(t_rx, 'OpPow', t_rx, 1, t_rset, t_rx); call std_m1(t_rx, 'OpPlus', t_rx, 1, t_rset); call std_m1(t_rx, 'OpMinus', t_rx, 1, t_rset)
+    call std_m2(t_rx, 'OpCc', t_rx, 1, t_rset, t_rx); call std_m2(t_rx, 'OpCcblank', t_rx, 1, t_rset, t_rx)
+    call std_m2(t_rx, 'OpEq', 3, 1, t_rset, t_rx); call std_m2(t_rx, 'OpNotEq', 3, 1, t_rset, t_rx)
+    call std_m2(t_rx, 'OpLt', 3, 1, t_rset, t_rx); call std_m2(t_rx, 'OpLtEq', 3, 1, t_rset, t_rx)
+    call std_m2(t_rx, 'OpGt', 3, 1, t_rset, t_rx); call std_m2(t_rx, 'OpGtEq', 3, 1, t_rset, t_rx)
+    call std_m2(t_rx, 'OpEqS', 3, 1, t_rset, t_rx); call std_m2(t_rx, 'OpNotEqS', 3, 1, t_rset, t_rx)
+    call std_m2(t_rx, 'OpLtS', 3, 1, t_rset, t_rx); call std_m2(t_rx, 'OpLtEqS', 3, 1, t_rset, t_rx)
+    call std_m2(t_rx, 'OpGtS', 3, 1, t_rset, t_rx); call std_m2(t_rx, 'OpGtEqS', 3, 1, t_rset, t_rx)
+    call std_m2(t_rx, 'OpAnd', 3, 1, t_rset, t_rx); call std_m2(t_rx, 'OpOr', 3, 1, t_rset, t_rx)
+    call std_m2(t_rx, 'OpXor', 3, 1, t_rset, t_rx); call std_m1(t_rx, 'OpNot', 3, 1, t_rset)
+
+    ignored = std_exc('netrexx.lang', 'BadArgumentException', t_rte)
+    ignored = std_exc('netrexx.lang', 'BadColumnException', t_rte)
+    ignored = std_exc('netrexx.lang', 'BadNumericException', t_nfe)
+    ignored = std_exc('netrexx.lang', 'DivideException', t_arith)
+    ignored = std_exc('netrexx.lang', 'ExponentOverflowException', t_arith)
+    ignored = std_exc('netrexx.lang', 'NoOtherwiseException', t_rte)
+    ignored = std_exc('netrexx.lang', 'NotCharacterException', t_rte)
+    ignored = std_exc('netrexx.lang', 'NotLogicException', t_rte)
+
+    /* netrexx.unicode & java.text */
+    t_uni = register_class('netrexx.unicode', 'Unicode', t_obj, 44)
+    t_git = register_class('netrexx.unicode', 'GraphemeIterator', t_obj, 44); call add_type_iface(t_git, t_uit)
+    t_grp = register_class('netrexx.unicode', 'Graphemes', t_obj, 44); call add_type_iface(t_grp, t_iter)
+    t_cpol = register_class('netrexx.unicode', 'CodingPolicy', t_obj, 44)
+    t_byt = register_class('netrexx.unicode', 'Bytes', t_obj, 44)
+
+    call std_m0(t_uni, 'version', t_str, 2)
+    call std_m1(t_uni, 'toNFC', t_str, 2, t_str); call std_m1(t_uni, 'toNFD', t_str, 2, t_str)
+    call std_m1(t_uni, 'toNFKC', t_str, 2, t_str); call std_m1(t_uni, 'toNFKD', t_str, 2, t_str)
+    call std_m1(t_uni, 'isNFC', 3, 2, t_str); call std_m1(t_uni, 'isNFD', 3, 2, t_str)
+    call std_m1(t_uni, 'isNFKC', 3, 2, t_str); call std_m1(t_uni, 'isNFKD', 3, 2, t_str)
+    call std_m1(t_uni, 'toUppercase', t_str, 2, t_str); call std_m1(t_uni, 'toLowercase', t_str, 2, t_str)
+    call std_m1(t_uni, 'toCasefold', t_str, 2, t_str); call std_m1(t_uni, 'toSimpleCasefold', t_str, 2, t_str)
+    call std_m1(t_uni, 'toTurkicCasefold', t_str, 2, t_str); call std_m1(t_uni, 'toTurkicSimpleCasefold', t_str, 2, t_str)
+    call std_m1(t_uni, 'graphemeCount', 7, 2, t_str)
+    call std_m2(t_uni, 'graphemeSubstr', t_str, 2, t_str, 7)
+    call std_m3(t_uni, 'graphemeSubstr', t_str, 2, t_str, 7, 7)
+    call std_m4(t_uni, 'graphemeSubstr', t_str, 2, t_str, 7, 7, t_str)
+    call std_m2(t_uni, 'graphemePos', 7, 2, t_str, t_str)
+    call std_m3(t_uni, 'graphemePos', 7, 2, t_str, t_str, 7)
+    call std_m1(t_uni, 'graphemeReverse', t_str, 2, t_str)
+
+    call std_m1(t_grp, 'Graphemes', t_grp, 3, t_str)
+    call std_m0(t_grp, 'text', t_str, 1); call std_m0(t_grp, 'count', 7, 1)
+    call std_m0(t_grp, 'version', t_str, 1); call std_m0(t_grp, 'profile', t_str, 1)
+    call std_m1(t_grp, 'at', t_str, 1, 7)
+    call std_m1(t_grp, 'substr', t_str, 1, 7); call std_m2(t_grp, 'substr', t_str, 1, 7, 7); call std_m3(t_grp, 'substr', t_str, 1, 7, 7, t_str)
+    call std_m1(t_grp, 'pos', 7, 1, t_str); call std_m2(t_grp, 'pos', 7, 1, t_str, 7)
+    call std_m0(t_grp, 'reverse', t_str, 1)
+    call std_m1(t_grp, 'codePointStart', 7, 1, 7); call std_m1(t_grp, 'codePointLength', 7, 1, 7)
+    call std_m0(t_grp, 'iterator', t_git, 1)
+
+    call std_m0(t_git, 'hasNext', 3, 1); call std_m0(t_git, 'next', t_str, 1)
+    call std_m0(t_git, 'index', 7, 1); call std_m0(t_git, 'reset', 1, 1); call std_m0(t_git, 'remove', 1, 1)
+
+    ignored = add_field(t_cpol, 'STRICT', t_cpol, 3, 0, 1, 1, 0, 'netrexx_unicode..CodingPolicy__get_STRICT')
+    ignored = add_field(t_cpol, 'REPLACE', t_cpol, 3, 0, 1, 1, 0, 'netrexx_unicode..CodingPolicy__get_REPLACE')
+    call std_m0(t_cpol, 'name', t_str, 1)
+
+    call std_m1(t_byt, 'isEncodingSupported', 3, 2, t_str)
+    call std_m1(t_byt, 'isDecodable', 3, 2, a_b); call std_m2(t_byt, 'isDecodable', 3, 2, a_b, t_str)
+    call std_m1(t_byt, 'encode', a_b, 2, t_str); call std_m2(t_byt, 'encode', a_b, 2, t_str, t_str)
+    call std_m3(t_byt, 'encodeReplacing', a_b, 2, t_str, t_str, a_b)
+    call std_m1(t_byt, 'decode', t_str, 2, a_b); call std_m2(t_byt, 'decode', t_str, 2, a_b, t_str)
+    call std_m2(t_byt, 'decodeReplacing', t_str, 2, a_b, t_str); call std_m3(t_byt, 'decodeReplacing', t_str, 2, a_b, t_str, t_str)
+
+    t_norm = register_class('java.text', 'Normalizer', t_obj, 44)
+    t_nfrm = register_class('java.text', 'Normalizer$Form', t_obj, 44, 'Form')
+    call _tmap.put('java.text.normalizer.form', t_nfrm)
+    call _nested_map.put(t_norm || ':form', t_nfrm)
+    ignored = add_field(t_nfrm, 'NFC', t_nfrm, 3, 0, 1, 1, 0, 'java_text..Normalizer_Form__get_NFC')
+    ignored = add_field(t_nfrm, 'NFD', t_nfrm, 3, 0, 1, 1, 0, 'java_text..Normalizer_Form__get_NFD')
+    ignored = add_field(t_nfrm, 'NFKC', t_nfrm, 3, 0, 1, 1, 0, 'java_text..Normalizer_Form__get_NFKC')
+    ignored = add_field(t_nfrm, 'NFKD', t_nfrm, 3, 0, 1, 1, 0, 'java_text..Normalizer_Form__get_NFKD')
+    call std_m0(t_nfrm, 'name', t_str, 1); call std_m0(t_nfrm, 'ordinal', 7, 1)
+    call std_m2(t_norm, 'normalize', t_str, 2, t_cseq, t_nfrm)
+    call std_m2(t_norm, 'isNormalized', 3, 2, t_cseq, t_nfrm)
+    return
+
+  init_util_io_nio_stdlib: method = .void
+    arg t_obj = .int, t_str = .int, t_cseq = .int, t_iter = .int, t_uit = .int, t_ucol = .int, t_ulist = .int, t_uset = .int, t_umap = .int, t_uentry = .int, t_rte = .int, t_iae = .int, t_exc = .int, t_charset = .int, t_stdcs = .int, t_ceact = .int, t_csdec = .int, t_csenc = .int, t_nbuf = .int, t_bbuf = .int, t_cbuf = .int, t_file = .int, t_in = .int, t_bais = .int, t_out = .int, t_baos = .int, t_ps = .int, t_rdr = .int, t_srdr = .int, t_brdr = .int, t_wtr = .int, t_swtr = .int, t_bwtr = .int, t_pwtr = .int, t_oopt = .int, t_soopt = .int, t_path = .int, t_paths = .int, t_files = .int, a_b = .int, a_c = .int, a_i = .int, a_j = .int, a_z = .int, a_d = .int, a_o = .int, a_t = .int, a_oopt = .int
+    ignored = .int
+    /* java.util interfaces */
+    call std_m0(t_uit, 'hasNext', 3, 4); call std_m0(t_uit, 'next', t_obj, 4); call std_m0(t_uit, 'remove', 1, 4)
+    call register_collection_methods(t_ucol, 4, t_obj, a_o, t_uit)
+    call register_list_methods(t_ulist, 4, t_obj, a_o, t_uit)
+    call register_collection_methods(t_uset, 4, t_obj, a_o, t_uit)
+    call std_m0(t_uentry, 'getKey', t_obj, 4); call std_m0(t_uentry, 'getValue', t_obj, 4); call std_m1(t_uentry, 'setValue', t_obj, 4, t_obj)
+    call register_map_methods(t_umap, 4, t_obj, t_uset, t_ucol)
+
+    /* java.util concrete classes */
+    ignored = std_exc('java.util', 'NoSuchElementException', t_rte)
+    t_alist = register_class('java.util', 'ArrayList', t_obj, 40)
+    call add_type_iface(t_alist, t_ulist); call add_type_iface(t_alist, t_ucol); call add_type_iface(t_alist, t_iter)
+    call std_m0(t_alist, 'ArrayList', t_alist, 3); call std_m1(t_alist, 'ArrayList', t_alist, 3, 7); call std_m1(t_alist, 'ArrayList', t_alist, 3, t_ucol)
+    call register_list_methods(t_alist, 1, t_obj, a_o, t_uit)
+
+    t_llist = register_class('java.util', 'LinkedList', t_obj, 40)
+    call add_type_iface(t_llist, t_ulist); call add_type_iface(t_llist, t_ucol); call add_type_iface(t_llist, t_iter)
+    call std_m0(t_llist, 'LinkedList', t_llist, 3); call std_m1(t_llist, 'LinkedList', t_llist, 3, t_ucol)
+    call register_list_methods(t_llist, 1, t_obj, a_o, t_uit)
+    call std_m1(t_llist, 'addFirst', 1, 1, t_obj); call std_m1(t_llist, 'addLast', 1, 1, t_obj)
+    call std_m0(t_llist, 'getFirst', t_obj, 1); call std_m0(t_llist, 'getLast', t_obj, 1)
+    call std_m0(t_llist, 'removeFirst', t_obj, 1); call std_m0(t_llist, 'removeLast', t_obj, 1)
+
+    t_vec = register_class('java.util', 'Vector', t_obj, 40)
+    call add_type_iface(t_vec, t_ulist); call add_type_iface(t_vec, t_ucol); call add_type_iface(t_vec, t_iter)
+    call std_m0(t_vec, 'Vector', t_vec, 3); call std_m1(t_vec, 'Vector', t_vec, 3, 7)
+    call register_list_methods(t_vec, 1, t_obj, a_o, t_uit)
+    call std_m1(t_vec, 'addElement', 1, 1, t_obj); call std_m1(t_vec, 'elementAt', t_obj, 1, 7)
+
+    t_hmap = register_class('java.util', 'HashMap', t_obj, 40); call add_type_iface(t_hmap, t_umap)
+    call std_m0(t_hmap, 'HashMap', t_hmap, 3); call std_m1(t_hmap, 'HashMap', t_hmap, 3, 7)
+    call register_map_methods(t_hmap, 1, t_obj, t_uset, t_ucol)
+
+    t_lhmap = register_class('java.util', 'LinkedHashMap', t_hmap, 40); call add_type_iface(t_lhmap, t_umap)
+    call std_m0(t_lhmap, 'LinkedHashMap', t_lhmap, 3); call std_m1(t_lhmap, 'LinkedHashMap', t_lhmap, 3, 7)
+    call register_map_methods(t_lhmap, 1, t_obj, t_uset, t_ucol)
+
+    t_htbl = register_class('java.util', 'Hashtable', t_obj, 40); call add_type_iface(t_htbl, t_umap)
+    call std_m0(t_htbl, 'Hashtable', t_htbl, 3); call std_m1(t_htbl, 'Hashtable', t_htbl, 3, 7)
+    call register_map_methods(t_htbl, 1, t_obj, t_uset, t_ucol)
+
+    t_props = register_class('java.util', 'Properties', t_htbl, 40); call add_type_iface(t_props, t_umap)
+    call std_m0(t_props, 'Properties', t_props, 3)
+    call std_m1(t_props, 'getProperty', t_str, 1, t_str); call std_m2(t_props, 'getProperty', t_str, 1, t_str, t_str)
+    call std_m2(t_props, 'setProperty', t_obj, 1, t_str, t_str); call std_m0(t_props, 'stringPropertyNames', t_uset, 1)
+
+    t_hset = register_class('java.util', 'HashSet', t_obj, 40)
+    call add_type_iface(t_hset, t_uset); call add_type_iface(t_hset, t_ucol); call add_type_iface(t_hset, t_iter)
+    call std_m0(t_hset, 'HashSet', t_hset, 3); call std_m1(t_hset, 'HashSet', t_hset, 3, 7); call std_m1(t_hset, 'HashSet', t_hset, 3, t_ucol)
+    call register_collection_methods(t_hset, 1, t_obj, a_o, t_uit)
+
+    t_lhset = register_class('java.util', 'LinkedHashSet', t_hset, 40)
+    call add_type_iface(t_lhset, t_uset); call add_type_iface(t_lhset, t_ucol); call add_type_iface(t_lhset, t_iter)
+    call std_m0(t_lhset, 'LinkedHashSet', t_lhset, 3); call std_m1(t_lhset, 'LinkedHashSet', t_lhset, 3, 7)
+
+    t_stok = register_class('java.util', 'StringTokenizer', t_obj, 40)
+    call std_m1(t_stok, 'StringTokenizer', t_stok, 3, t_str)
+    call std_m2(t_stok, 'StringTokenizer', t_stok, 3, t_str, t_str)
+    call std_m3(t_stok, 'StringTokenizer', t_stok, 3, t_str, t_str, 3)
+    call std_m0(t_stok, 'hasMoreTokens', 3, 1); call std_m0(t_stok, 'nextToken', t_str, 1); call std_m0(t_stok, 'countTokens', 7, 1)
+
+    t_rnd = register_class('java.util', 'Random', t_obj, 40)
+    call std_m0(t_rnd, 'Random', t_rnd, 3); call std_m1(t_rnd, 'Random', t_rnd, 3, 8)
+    call std_m1(t_rnd, 'setSeed', 1, 1, 8)
+    call std_m0(t_rnd, 'nextInt', 7, 1); call std_m1(t_rnd, 'nextInt', 7, 1, 7)
+    call std_m0(t_rnd, 'nextLong', 8, 1); call std_m0(t_rnd, 'nextBoolean', 3, 1); call std_m0(t_rnd, 'nextDouble', 10, 1)
+
+    t_arrs = register_class('java.util', 'Arrays', t_obj, 44)
+    call std_m2(t_arrs, 'equals', 3, 2, a_b, a_b); call std_m2(t_arrs, 'equals', 3, 2, a_i, a_i)
+    call std_m2(t_arrs, 'equals', 3, 2, a_j, a_j); call std_m2(t_arrs, 'equals', 3, 2, a_c, a_c)
+    call std_m2(t_arrs, 'equals', 3, 2, a_z, a_z); call std_m2(t_arrs, 'equals', 3, 2, a_d, a_d)
+    call std_m2(t_arrs, 'equals', 3, 2, a_o, a_o); call std_m2(t_arrs, 'equals', 3, 2, a_t, a_t)
+    call std_m2(t_arrs, 'fill', 1, 2, a_b, 4); call std_m2(t_arrs, 'fill', 1, 2, a_i, 7)
+    call std_m2(t_arrs, 'fill', 1, 2, a_j, 8); call std_m2(t_arrs, 'fill', 1, 2, a_c, 6)
+    call std_m2(t_arrs, 'fill', 1, 2, a_z, 3); call std_m2(t_arrs, 'fill', 1, 2, a_d, 10)
+    call std_m2(t_arrs, 'fill', 1, 2, a_o, t_obj); call std_m2(t_arrs, 'fill', 1, 2, a_t, t_str)
+    call std_m4(t_arrs, 'fill', 1, 2, a_b, 7, 7, 4); call std_m4(t_arrs, 'fill', 1, 2, a_i, 7, 7, 7)
+    call std_m4(t_arrs, 'fill', 1, 2, a_o, 7, 7, t_obj); call std_m4(t_arrs, 'fill', 1, 2, a_t, 7, 7, t_str)
+    call std_m2(t_arrs, 'copyOf', a_b, 2, a_b, 7); call std_m2(t_arrs, 'copyOf', a_i, 2, a_i, 7)
+    call std_m2(t_arrs, 'copyOf', a_j, 2, a_j, 7); call std_m2(t_arrs, 'copyOf', a_c, 2, a_c, 7)
+    call std_m2(t_arrs, 'copyOf', a_t, 2, a_t, 7); call std_m2(t_arrs, 'copyOf', a_o, 2, a_o, 7)
+    call std_m3(t_arrs, 'copyOfRange', a_b, 2, a_b, 7, 7); call std_m3(t_arrs, 'copyOfRange', a_i, 2, a_i, 7, 7)
+    call std_m3(t_arrs, 'copyOfRange', a_t, 2, a_t, 7, 7); call std_m3(t_arrs, 'copyOfRange', a_o, 2, a_o, 7, 7)
+    call std_m1(t_arrs, 'asList', t_ulist, 2, a_o); call std_m1(t_arrs, 'asList', t_ulist, 2, a_t)
+    call std_m1(t_arrs, 'toString', t_str, 2, a_b); call std_m1(t_arrs, 'toString', t_str, 2, a_i)
+    call std_m1(t_arrs, 'toString', t_str, 2, a_j); call std_m1(t_arrs, 'toString', t_str, 2, a_o); call std_m1(t_arrs, 'toString', t_str, 2, a_t)
+    call std_m1(t_arrs, 'sort', 1, 2, a_i); call std_m1(t_arrs, 'sort', 1, 2, a_j); call std_m1(t_arrs, 'sort', 1, 2, a_t)
+
+    t_cols = register_class('java.util', 'Collections', t_obj, 44)
+    call std_m0(t_cols, 'emptyList', t_ulist, 2); call std_m0(t_cols, 'emptySet', t_uset, 2); call std_m0(t_cols, 'emptyMap', t_umap, 2)
+    call std_m1(t_cols, 'singletonList', t_ulist, 2, t_obj); call std_m1(t_cols, 'reverse', 1, 2, t_ulist)
+
+    t_objs = register_class('java.util', 'Objects', t_obj, 44)
+    call std_m2(t_objs, 'equals', 3, 2, t_obj, t_obj); call std_m1(t_objs, 'hashCode', 7, 2, t_obj)
+    call std_m1(t_objs, 'requireNonNull', t_obj, 2, t_obj); call std_m2(t_objs, 'requireNonNull', t_obj, 2, t_obj, t_str)
+    call std_m1(t_objs, 'toString', t_str, 2, t_obj); call std_m2(t_objs, 'toString', t_str, 2, t_obj, t_str)
+    call std_m1(t_objs, 'isNull', 3, 2, t_obj); call std_m1(t_objs, 'nonNull', 3, 2, t_obj)
+
+    /* java.io */
+    t_ioe = std_exc('java.io', 'IOException', t_exc)
+    ignored = std_exc('java.io', 'FileNotFoundException', t_ioe)
+    ignored = std_exc('java.io', 'EOFException', t_ioe)
+    ignored = std_exc('java.io', 'UnsupportedEncodingException', t_ioe)
+
+    ignored = add_field(t_file, 'separator', t_str, 6, 0, 1, 1, 0, '', 0, 0.0, '/')
+    ignored = add_field(t_file, 'pathSeparator', t_str, 6, 0, 1, 1, 0, '', 0, 0.0, ':')
+    call std_m1(t_file, 'File', t_file, 3, t_str); call std_m2(t_file, 'File', t_file, 3, t_str, t_str); call std_m2(t_file, 'File', t_file, 3, t_file, t_str)
+    call std_m0(t_file, 'getPath', t_str, 1); call std_m0(t_file, 'getName', t_str, 1); call std_m0(t_file, 'getParent', t_str, 1)
+    call std_m0(t_file, 'exists', 3, 1); call std_m0(t_file, 'isFile', 3, 1); call std_m0(t_file, 'isDirectory', 3, 1)
+    call std_m0(t_file, 'length', 8, 1); call std_m0(t_file, 'delete', 3, 1); call std_m0(t_file, 'toPath', t_path, 1)
+
+    call std_m0(t_in, 'read', 7, 1); call std_m0(t_in, 'available', 7, 1); call std_m0(t_in, 'close', 1, 1)
+    call std_m1(t_bais, 'ByteArrayInputStream', t_bais, 3, a_b); call std_m3(t_bais, 'ByteArrayInputStream', t_bais, 3, a_b, 7, 7)
+
+    call std_m1(t_out, 'write', 1, 1, 7); call std_m1(t_out, 'write', 1, 1, a_b); call std_m3(t_out, 'write', 1, 1, a_b, 7, 7)
+    call std_m0(t_out, 'flush', 1, 1); call std_m0(t_out, 'close', 1, 1)
+    call std_m0(t_baos, 'ByteArrayOutputStream', t_baos, 3); call std_m1(t_baos, 'ByteArrayOutputStream', t_baos, 3, 7)
+    call std_m0(t_baos, 'toByteArray', a_b, 1); call std_m0(t_baos, 'size', 7, 1); call std_m0(t_baos, 'reset', 1, 1)
+    call std_m1(t_baos, 'toString', t_str, 1, t_str); call std_m1(t_baos, 'toString', t_str, 1, t_charset)
+
+    call std_m1(t_ps, 'print', 1, 1, t_str); call std_m1(t_ps, 'print', 1, 1, t_obj)
+    call std_m1(t_ps, 'print', 1, 1, 7); call std_m1(t_ps, 'print', 1, 1, 8); call std_m1(t_ps, 'print', 1, 1, 3); call std_m1(t_ps, 'print', 1, 1, 10)
+    call std_m0(t_ps, 'println', 1, 1); call std_m1(t_ps, 'println', 1, 1, t_str); call std_m1(t_ps, 'println', 1, 1, t_obj)
+    call std_m1(t_ps, 'println', 1, 1, 7); call std_m1(t_ps, 'println', 1, 1, 8); call std_m1(t_ps, 'println', 1, 1, 3); call std_m1(t_ps, 'println', 1, 1, 10)
+
+    call std_m0(t_rdr, 'read', 7, 1); call std_m0(t_rdr, 'close', 1, 1)
+    call std_m1(t_srdr, 'StringReader', t_srdr, 3, t_str)
+    call std_m1(t_brdr, 'BufferedReader', t_brdr, 3, t_rdr); call std_m0(t_brdr, 'readLine', t_str, 1)
+
+    call std_m1(t_wtr, 'write', 1, 1, t_str); call std_m1(t_wtr, 'write', 1, 1, 7); call std_m0(t_wtr, 'flush', 1, 1); call std_m0(t_wtr, 'close', 1, 1)
+    call std_m0(t_swtr, 'StringWriter', t_swtr, 3)
+    call std_m1(t_bwtr, 'BufferedWriter', t_bwtr, 3, t_wtr); call std_m0(t_bwtr, 'newLine', 1, 1)
+    call std_m1(t_pwtr, 'PrintWriter', t_pwtr, 3, t_wtr)
+    call std_m1(t_pwtr, 'print', 1, 1, t_str); call std_m0(t_pwtr, 'println', 1, 1); call std_m1(t_pwtr, 'println', 1, 1, t_str)
+
+    /* java.nio & java.nio.charset & java.nio.file */
+    call std_m0(t_nbuf, 'capacity', 7, 1); call std_m0(t_nbuf, 'position', 7, 1); call std_m1(t_nbuf, 'position', t_nbuf, 1, 7)
+    call std_m0(t_nbuf, 'limit', 7, 1); call std_m1(t_nbuf, 'limit', t_nbuf, 1, 7)
+    call std_m0(t_nbuf, 'remaining', 7, 1); call std_m0(t_nbuf, 'hasRemaining', 3, 1)
+    call std_m0(t_nbuf, 'flip', t_nbuf, 1); call std_m0(t_nbuf, 'rewind', t_nbuf, 1); call std_m0(t_nbuf, 'clear', t_nbuf, 1)
+
+    call std_m1(t_bbuf, 'allocate', t_bbuf, 2, 7)
+    call std_m1(t_bbuf, 'wrap', t_bbuf, 2, a_b); call std_m3(t_bbuf, 'wrap', t_bbuf, 2, a_b, 7, 7)
+    call std_m0(t_bbuf, 'get', 4, 1); call std_m1(t_bbuf, 'get', 4, 1, 7)
+    call std_m1(t_bbuf, 'put', t_bbuf, 1, 4); call std_m1(t_bbuf, 'put', t_bbuf, 1, a_b)
+    call std_m0(t_bbuf, 'array', a_b, 1)
+
+    call std_m1(t_cbuf, 'wrap', t_cbuf, 2, t_cseq)
+    call std_m0(t_cbuf, 'length', 7, 1); call std_m1(t_cbuf, 'charAt', 6, 1, 7); call std_m1(t_cbuf, 'codePointAt', 7, 1, 7)
+    call std_m2(t_cbuf, 'subSequence', t_cseq, 1, 7, 7)
+
+    t_cce = std_exc('java.nio.charset', 'CharacterCodingException', t_ioe)
+    t_mie = register_class('java.nio.charset', 'MalformedInputException', t_cce, 40); call std_m1(t_mie, 'MalformedInputException', t_mie, 3, 7)
+    t_uce = register_class('java.nio.charset', 'UnmappableCharacterException', t_cce, 40); call std_m1(t_uce, 'UnmappableCharacterException', t_uce, 3, 7)
+
+    ignored = add_field(t_ceact, 'REPORT', t_ceact, 3, 0, 1, 1, 0, 'java_nio_charset..CodingErrorAction__get_REPORT')
+    ignored = add_field(t_ceact, 'REPLACE', t_ceact, 3, 0, 1, 1, 0, 'java_nio_charset..CodingErrorAction__get_REPLACE')
+    ignored = add_field(t_ceact, 'IGNORE', t_ceact, 3, 0, 1, 1, 0, 'java_nio_charset..CodingErrorAction__get_IGNORE')
+
+    ignored = add_field(t_stdcs, 'UTF_8', t_charset, 3, 0, 1, 1, 0, 'java_nio_charset..StandardCharsets__get_UTF_8')
+    ignored = add_field(t_stdcs, 'US_ASCII', t_charset, 3, 0, 1, 1, 0, 'java_nio_charset..StandardCharsets__get_US_ASCII')
+    ignored = add_field(t_stdcs, 'ISO_8859_1', t_charset, 3, 0, 1, 1, 0, 'java_nio_charset..StandardCharsets__get_ISO_8859_1')
+    ignored = add_field(t_stdcs, 'UTF_16BE', t_charset, 3, 0, 1, 1, 0, 'java_nio_charset..StandardCharsets__get_UTF_16BE')
+    ignored = add_field(t_stdcs, 'UTF_16LE', t_charset, 3, 0, 1, 1, 0, 'java_nio_charset..StandardCharsets__get_UTF_16LE')
+    ignored = add_field(t_stdcs, 'UTF_16', t_charset, 3, 0, 1, 1, 0, 'java_nio_charset..StandardCharsets__get_UTF_16')
+
+    call std_m1(t_charset, 'forName', t_charset, 2, t_str); call std_m1(t_charset, 'isSupported', 3, 2, t_str); call std_m0(t_charset, 'defaultCharset', t_charset, 2)
+    call std_m0(t_charset, 'name', t_str, 1); call std_m0(t_charset, 'newDecoder', t_csdec, 1); call std_m0(t_charset, 'newEncoder', t_csenc, 1)
+    call std_m1(t_charset, 'decode', t_cbuf, 1, t_bbuf); call std_m1(t_charset, 'encode', t_bbuf, 1, t_str); call std_m1(t_charset, 'encode', t_bbuf, 1, t_cbuf)
+
+    call std_m0(t_csdec, 'charset', t_charset, 1)
+    call std_m1(t_csdec, 'onMalformedInput', t_csdec, 1, t_ceact)
+    call std_m1(t_csdec, 'onUnmappableCharacter', t_csdec, 1, t_ceact)
+    call std_m1(t_csdec, 'replaceWith', t_csdec, 1, t_str)
+    call std_m1(t_csdec, 'decode', t_cbuf, 1, t_bbuf)
+
+    call std_m0(t_csenc, 'charset', t_charset, 1)
+    call std_m1(t_csenc, 'onMalformedInput', t_csenc, 1, t_ceact)
+    call std_m1(t_csenc, 'onUnmappableCharacter', t_csenc, 1, t_ceact)
+    call std_m1(t_csenc, 'replaceWith', t_csenc, 1, a_b)
+    call std_m1(t_csenc, 'encode', t_bbuf, 1, t_cbuf)
+
+    t_ipe = register_class('java.nio.file', 'InvalidPathException', t_iae, 40)
+    call std_m1(t_ipe, 'InvalidPathException', t_ipe, 3, t_str)
+    call std_m2(t_ipe, 'InvalidPathException', t_ipe, 3, t_str, t_str)
+    call std_m0(t_ipe, 'getInput', t_str, 1); call std_m0(t_ipe, 'getReason', t_str, 1)
+
+    ignored = add_field(t_soopt, 'READ', t_soopt, 3, 0, 1, 1, 0, 'java_nio_file..StandardOpenOption__get_READ')
+    ignored = add_field(t_soopt, 'WRITE', t_soopt, 3, 0, 1, 1, 0, 'java_nio_file..StandardOpenOption__get_WRITE')
+    ignored = add_field(t_soopt, 'APPEND', t_soopt, 3, 0, 1, 1, 0, 'java_nio_file..StandardOpenOption__get_APPEND')
+    ignored = add_field(t_soopt, 'CREATE', t_soopt, 3, 0, 1, 1, 0, 'java_nio_file..StandardOpenOption__get_CREATE')
+    ignored = add_field(t_soopt, 'TRUNCATE_EXISTING', t_soopt, 3, 0, 1, 1, 0, 'java_nio_file..StandardOpenOption__get_TRUNCATE_EXISTING')
+    call std_m0(t_soopt, 'name', t_str, 1)
+
+    call std_m1(t_path, 'of', t_path, 2, t_str); call std_m2(t_path, 'of', t_path, 2, t_str, a_t)
+    call std_m0(t_path, 'getFileName', t_path, 1); call std_m0(t_path, 'getParent', t_path, 1)
+    call std_m1(t_path, 'resolve', t_path, 1, t_str); call std_m1(t_path, 'resolve', t_path, 1, t_path)
+    call std_m0(t_path, 'toFile', t_file, 1)
+
+    call std_m1(t_paths, 'get', t_path, 2, t_str); call std_m2(t_paths, 'get', t_path, 2, t_str, a_t)
+
+    call std_m1(t_files, 'exists', 3, 2, t_path); call std_m1(t_files, 'isRegularFile', 3, 2, t_path); call std_m1(t_files, 'isDirectory', 3, 2, t_path)
+    call std_m1(t_files, 'size', 8, 2, t_path); call std_m1(t_files, 'readAllBytes', a_b, 2, t_path)
+    call std_m2(t_files, 'write', t_path, 2, t_path, a_b); call std_m3(t_files, 'write', t_path, 2, t_path, a_b, a_oopt)
+    call std_m1(t_files, 'readString', t_str, 2, t_path); call std_m2(t_files, 'readString', t_str, 2, t_path, t_charset)
+    call std_m2(t_files, 'writeString', t_path, 2, t_path, t_cseq)
+    call std_m3(t_files, 'writeString', t_path, 2, t_path, t_cseq, t_charset)
+    call std_m3(t_files, 'writeString', t_path, 2, t_path, t_cseq, a_oopt)
+    call std_m1(t_files, 'delete', 1, 2, t_path); call std_m1(t_files, 'deleteIfExists', 3, 2, t_path)
+    return
+
+  register_collection_methods: method = .void
+    arg t = .int, mk = .int, t_obj = .int, a_o = .int, t_uit = .int
+    call std_m0(t, 'size', 7, mk); call std_m0(t, 'isEmpty', 3, mk); call std_m0(t, 'clear', 1, mk)
+    call std_m1(t, 'add', 3, mk, t_obj); call std_m1(t, 'remove', 3, mk, t_obj); call std_m1(t, 'contains', 3, mk, t_obj)
+    call std_m0(t, 'toArray', a_o, mk); call std_m0(t, 'iterator', t_uit, mk)
+    return
+
+  register_list_methods: method = .void
+    arg t = .int, mk = .int, t_obj = .int, a_o = .int, t_uit = .int
+    call register_collection_methods(t, mk, t_obj, a_o, t_uit)
+    call std_m2(t, 'add', 1, mk, 7, t_obj)
+    call std_m1(t, 'get', t_obj, mk, 7)
+    call std_m2(t, 'set', t_obj, mk, 7, t_obj)
+    call std_m1(t, 'remove', t_obj, mk, 7)
+    call std_m1(t, 'indexOf', 7, mk, t_obj)
+    return
+
+  register_map_methods: method = .void
+    arg t = .int, mk = .int, t_obj = .int, t_uset = .int, t_ucol = .int
+    call std_m0(t, 'size', 7, mk); call std_m0(t, 'isEmpty', 3, mk); call std_m0(t, 'clear', 1, mk)
+    call std_m2(t, 'put', t_obj, mk, t_obj, t_obj)
+    call std_m1(t, 'get', t_obj, mk, t_obj)
+    call std_m2(t, 'getOrDefault', t_obj, mk, t_obj, t_obj)
+    call std_m1(t, 'containsKey', 3, mk, t_obj)
+    call std_m1(t, 'containsValue', 3, mk, t_obj)
+    call std_m1(t, 'remove', t_obj, mk, t_obj)
+    call std_m0(t, 'keySet', t_uset, mk)
+    call std_m0(t, 'values', t_ucol, mk)
+    call std_m0(t, 'entrySet', t_uset, mk)
+    return
+
+  /* =========================================================================
+   * Separate-Compilation .rxbin Contract Serialization & Loading via llbinmeta
+   * ========================================================================= */
+  encode_class_contract: method = .string
+    arg cls_t = .int
+    sup_qn = .string
+    if_str = .string
+    node = .int
+    f = .int
+    m = .int
+    j = .int
+    out = .string
+    pt_str = .string
+    sup_qn = ''
+    if _tsuper[cls_t] > 0 then sup_qn = _tqname[_tsuper[cls_t]]
+    if_str = ''
+    node = _tiface_head[cls_t]
+    do while node > 0
+      if if_str \== '' then if_str = if_str || ','
+      if_str = if_str || _tqname[_lval[node]]
+      node = _lnext[node]
+    end
+    out = 'C|' || _tpkg[cls_t] || '|' || _tsname[cls_t] || '|' || sup_qn || '|' || (_tflags[cls_t] <or> 16) || '|' || _tslots[cls_t] || '|' || if_str
+    do f = 1 to _fcount
+      if _fowner[f] <> cls_t then iterate
+      out = out || ';F|' || _fname[f] || '|' || _tqname[_ftid[f]] || '|' || _fkind[f] || '|' || _fslot[f] || '|' || _fvis[f] || '|' || _fconst[f]
+    end
+    do m = 1 to _mcount
+      if _mowner[m] <> cls_t then iterate
+      pt_str = ''
+      do j = 1 to _margc[m]
+        if j > 1 then pt_str = pt_str || ','
+        pt_str = pt_str || _tqname[method_param_tid(m, j)]
+      end
+      out = out || ';M|' || _mname[m] || '|' || _tqname[_mret[m]] || '|' || _mkind[m] || '|' || _mvis[m] || '|' || _mflags[m] || '|' || pt_str
+    end
+    return out
+
+  ensure_named_type: method = .int
+    arg qn = .string
+    t = .int
+    base_qn = .string
+    bt = .int
+    dot = .int
+    pkg_part = .string
+    s_part = .string
+    if qn == '' then return 0
+    t = find_type(qn)
+    if t > 0 then return t
+    if right(qn, 4) == '[][]' then do
+      base_qn = left(qn, length(qn) - 4)
+      bt = ensure_named_type(base_qn)
+      return array_type_of(bt, 2)
+    end
+    if right(qn, 2) == '[]' then do
+      base_qn = left(qn, length(qn) - 2)
+      bt = ensure_named_type(base_qn)
+      return array_type_of(bt, 1)
+    end
+    dot = lastpos('.', qn)
+    if dot > 0 then do
+      pkg_part = left(qn, dot - 1)
+      s_part = substr(qn, dot + 1)
+    end
+    else do
+      pkg_part = ''
+      s_part = qn
+    end
+    return register_class(pkg_part, s_part, 11, 48)
+
+  next_pipe: method = .string
+    arg expose rem = .string
+    bar = .int
+    part = .string
+    bar = pos('|', rem)
+    if bar = 0 then do
+      part = rem
+      rem = ''
+      return part
+    end
+    part = left(rem, bar - 1)
+    rem = substr(rem, bar + 1)
+    return part
+
+  decode_module_contract: method = .void
+    arg spec = .string
+    cur_t = .int
+    rest = .string
+    semi = .int
+    rec = .string
+    rem_rec = .string
+    k = .string
+    p1 = .string; p2 = .string; p3 = .string; p4 = .string; p5 = .string; p6 = .string
+    sup_t = .int
+    ifs = .string
+    cm = .int
+    ione = .string
+    ft = .int
+    ret_t = .int
+    ptids = .int[]
+    pnames = .string[]; popts = .int[]; pdt = .int[]; pde = .int[]
+    idx = .int
+    ignored = .int
+    cur_t = 0
+    rest = spec
+    do while rest \== ''
+      semi = pos(';', rest)
+      if semi > 0 then do
+        rec = left(rest, semi - 1)
+        rest = substr(rest, semi + 1)
+      end
+      else do
+        rec = rest
+        rest = ''
+      end
+      if rec == '' then iterate
+      rem_rec = rec
+      k = next_pipe(rem_rec)
+      p1 = next_pipe(rem_rec)
+      p2 = next_pipe(rem_rec)
+      p3 = next_pipe(rem_rec)
+      p4 = next_pipe(rem_rec)
+      p5 = next_pipe(rem_rec)
+      p6 = rem_rec
+      if k == 'C' then do
+        sup_t = 11
+        if p3 \== '' then sup_t = ensure_named_type(p3)
+        else if lower(p1 || '.' || p2) == 'java.lang.object' then sup_t = 0
+        cur_t = register_class(p1, p2, sup_t, (p4 as .int) <or> 16)
+        _tslots[cur_t] = p5 as .int
+        ifs = p6
+        do while ifs \== ''
+          cm = pos(',', ifs)
+          if cm > 0 then do; ione = left(ifs, cm - 1); ifs = substr(ifs, cm + 1); end
+          else do; ione = ifs; ifs = ''; end
+          if ione \== '' then call add_type_iface(cur_t, ensure_named_type(ione))
+        end
+      end
+      else if k == 'F' & cur_t > 0 then do
+        if field_head(cur_t, p1) = 0 then do
+          ft = ensure_named_type(p2)
+          ignored = add_field(cur_t, p1, ft, p3 as .int, p4 as .int, p5 as .int, p6 as .int, 0)
+        end
+      end
+      else if k == 'M' & cur_t > 0 then do
+        ret_t = ensure_named_type(p2)
+        assembler setattrs ptids, 0
+        ifs = p6
+        idx = 0
+        do while ifs \== ''
+          cm = pos(',', ifs)
+          if cm > 0 then do; ione = left(ifs, cm - 1); ifs = substr(ifs, cm + 1); end
+          else do; ione = ifs; ifs = ''; end
+          if ione \== '' then do
+            idx = idx + 1
+            ptids[idx] = ensure_named_type(ione)
+          end
+        end
+        ignored = add_method(cur_t, p1, ret_t, p3 as .int, p4 as .int, p5 as .int, ptids, pnames, popts, pdt, pde)
+      end
+    end
+    return
+
+  load_rxbin_contract: method = .int
+    arg rxbin_path = .string, probe_ns = .string
+    raw = .binary
+    cat = .llbinmeta..catalog
+    item = .llbinmeta..callable
+    args_txt = .string
+    rest = .string
+    cm = .int
+    piece = .string
+    us = .int
+    eq = .int
+    hx = .string
+    hex_all = .string
+    nb = .int
+    raw_spec = .binary
+    i = .int
+    spec = .string
+    do
+      raw = readbinary(rxbin_path)
+    on signal
+      return 0
+    end
+    if <blen>(raw) < 304 then return 0
+    cat = .llbinmeta..catalog(raw)
+    if cat.error() \== '' then return 0
+    item = cat.classify(probe_ns || '.nrx__contract')
+    if item.error() \== '' then return 0
+    args_txt = item.arguments()
+    hex_all = ''
+    rest = args_txt
+    do while rest \== ''
+      cm = pos(',', rest)
+      if cm > 0 then do
+        piece = strip(left(rest, cm - 1))
+        rest = substr(rest, cm + 1)
+      end
+      else do
+        piece = strip(rest)
+        rest = ''
+      end
+      us = pos('_', piece)
+      eq = pos('=', piece)
+      if us > 0 & eq > us then do
+        hx = substr(piece, us + 1, eq - us - 1)
+        if hx \== 'empty' then hex_all = hex_all || hx
+      end
+    end
+    nb = length(hex_all) <idiv> 2
+    if nb <= 0 then return 0
+    call binresize raw_spec, nb
+    do i = 0 to nb - 1
+      <at..u8>(i) raw_spec = x2d(substr(hex_all, i * 2 + 1, 2))
+    end
+    spec = raw_spec as .string
+    call decode_module_contract(spec)
+    return 1

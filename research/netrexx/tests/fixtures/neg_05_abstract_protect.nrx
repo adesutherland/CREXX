@@ -1,0 +1,8 @@
+/* Negative Fixture 05: abstract method cannot also be declared protect */
+options binary
+
+class neg_05_abstract_protect public abstract
+  method impossible() public abstract protect
+
+  method main(args = String[]) public static
+    say 'unreachable'

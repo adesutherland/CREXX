@@ -1,0 +1,73 @@
+/* cREXX License (MIT). Level N (NetRexx) UTF-8 lexer and clause skeleton.
+ * Nested block comments and -- line comments are stripped by llcomments while
+ * preserving exact byte offsets so _abut[] and - continuations stay exact.
+ */
+options levell
+namespace llngrammar
+
+identifier: token = 1
+number: token = 2
+string: token = 3
+separator: token = 4
+operator: token = 5
+opening: token = 6
+closing: token = 7
+subscript: token = 8
+endsubscript: token = 9
+assign: token = 10
+comma: token = 11
+colon: token = 12
+dot: token = 13
+optionsword: token = 14
+packageword: token = 15
+importword: token = 16
+classword: token = 17
+propertiesword: token = 18
+methodword: token = 19
+
+notes: comments nested "/*" "*/"
+scan: lexer input utf8
+  digit: charset = U+0030 to U+0039
+  hexdigit: charset = U+0030 to U+0039 | U+0041 to U+0046 | U+0061 to U+0066
+  idstart: charset = unicode.gc.L | unicode.gc.Nl | '_' | '$'
+  idcont: charset = idstart | unicode.gc.Nd | unicode.gc.Mn | unicode.gc.Mc | unicode.gc.Pc
+  hspace: charset = unicode.gc.Zs | U+0009 | U+000B | U+000C
+  sq: charset = scalar except (U+000A | U+000D | "'" | "\")
+  dq: charset = scalar except (U+000A | U+000D | '"' | "\")
+  esc: charset = scalar except (U+000A | U+000D)
+  name: pattern = idstart idcont*
+  numeric: pattern = (digit+ ("." digit+)? | "." digit+) (("e" | "E") ("+" | "-")? digit+)?
+  radixnum: pattern = digit+ ("x" | "X" | "b" | "B") (hexdigit | "_")* hexdigit+
+  whitespace: rule = hspace+ then skip
+  radix.literal: rule = radixnum then emit number
+  numeric.literal: rule = numeric then emit number
+  name.literal: rule = name then emit identifier
+  single.literal: rule = "'" (sq | "''" | "\" esc)* "'" then emit string
+  double.literal: rule = '"' (dq | '""' | "\" esc)* '"' then emit string
+  terminator: rule = U+000D U+000A | U+000D | U+000A | ";" then emit separator
+  paren: rule = "(" then emit opening
+  endparen: rule = ")" then emit closing
+  index.start: rule = "[" then emit subscript
+  endindex: rule = "]" then emit endsubscript
+  assignment: rule = "=" then emit assign
+  delimiter: rule = "," then emit comma
+  labelsep: rule = ":" then emit colon
+  memberdot: rule = "." then emit dot
+  arithmetic: rule = ("+" | "-" | "*" | "/" | "%" | "//" | "**") then emit operator
+  comparison: rule = ("==" | "\==" | "\=" | "<>" | "><" | "<" | ">" | "<=" | ">=" | ">>>" | "<<" | ">>=" | ">>" | "<<=" | "\<" | "\>") then emit operator
+  logical: rule = ("&" | "|" | "&&" | "\" | "||") then emit operator
+  other: rule = ("?" | "!" | "~" | "@" | "#" | "^") then emit operator
+
+parse: parser semantics contextfree input tokens start program backend lr1
+  program: rule = (clause as item)* then tree Program(clauses = item*)
+  clause: rule = options | package | import | classdecl | properties | methoddecl | executable
+  options: rule = optionsword atom* separator then tree Options()
+  package: rule = packageword atom+ separator then tree Package()
+  import: rule = importword atom+ separator then tree Import()
+  classdecl: rule = classword atom+ separator then tree Class()
+  properties: rule = propertiesword atom* separator then tree Properties()
+  methoddecl: rule = methodword atom+ separator then tree Method()
+  executable: rule = atom+ separator then tree Statement()
+  atom: rule = identifier | number | string | operator | assign | comma | colon | dot | group | index
+  group: rule = opening atom* closing
+  index: rule = subscript atom* endsubscript

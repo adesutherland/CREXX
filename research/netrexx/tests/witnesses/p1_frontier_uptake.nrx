@@ -1,0 +1,42 @@
+/* RXAS Witness Input 3: P1 Frontier Uptake (.extends, istype/checktype, iaddw/isubw/imulw/isext/iushr, sigpushm/sigcatchm/sigpopm). */
+options binary
+
+class ParentTag interface public
+  method mark() returns int
+
+class ChildTag interface public extends ParentTag
+  method submark() returns int
+
+class BaseShape public abstract implements ChildTag
+  method baseId() public returns int
+    return 7
+  method mark() public returns int
+    return 11
+  method submark() public returns int
+    return 13
+
+class SubShape public extends BaseShape
+  properties private
+    scale = int
+  method SubShape(s = int) public
+    scale = s
+  method evalBits(a = int, b = int, wide = long) public returns long
+    b8 = byte (a + b)
+    s16 = short (a * b - int b8)
+    u32 = (int s16) >>> 3
+    u64 = wide >>> 5
+    return (long u32) + u64 + scale
+
+class P1Witness public final
+  method probe(obj = Object, x = int) public static returns long
+    acc = long 0
+    do
+      if obj instanceof SubShape then do
+        bs = BaseShape obj
+        sub = SubShape bs
+        acc = bs.baseId() + sub.evalBits(x, 3, long -1)
+      end
+    catch RuntimeException
+      acc = -1
+    end
+    return acc

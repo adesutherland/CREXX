@@ -1,0 +1,9 @@
+/* Negative Conformance Fixture 04: options strictassign rejects implicit narrowing assignment without explicit cast. */
+options binary strictassign
+
+class neg_04_strictassign_narrowing public
+  method main(args = String[]) public static
+    wide = int 300
+    narrow = byte 0
+    narrow = wide
+    say narrow

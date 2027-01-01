@@ -1,0 +1,4 @@
+N4.gc_fiber_root=1,alive=0
+N6.mutex=60,max=1,static=90,smax=1,sub=SubWorker-3
+N6.unwind=11,3,1,1,total=62
+PASS: pos_13_p1_gc_fibers_protect

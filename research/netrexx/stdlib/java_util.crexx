@@ -1,0 +1,1586 @@
+/* cREXX License (MIT).
+ * Clean-room pure-Rexx implementation of Tier 2 java.util.* for Level N:
+ * - Iterator, Collection, List, Set, Map, Map.Entry
+ * - ArrayList, LinkedList, Vector
+ * - HashMap, LinkedHashMap, Hashtable, Properties (O(1) FNV-1a + insertion order)
+ * - HashSet, LinkedHashSet
+ * - Arrays, Collections, Objects, StringTokenizer, Random, NoSuchElementException
+ */
+options levelb
+namespace java_util expose ,
+  t_Iterator t_Collection t_List t_Set t_Map t_Entry ,
+  t_ArrayList t_LinkedList t_Vector t_HashMap t_LinkedHashMap t_Hashtable t_Properties ,
+  t_HashSet t_LinkedHashSet t_StringTokenizer t_Random t_NoSuchElementException ,
+  c_ArrayList c_LinkedList c_Vector c_HashMap c_LinkedHashMap c_Hashtable c_Properties ,
+  c_HashSet c_LinkedHashSet c_MapEntry c_ListIter c_StringTokenizer c_Random c_NoSuchElementException ,
+  NoSuchElementException__new__V NoSuchElementException__new__T NoSuchElementException__init__V NoSuchElementException__init__T ,
+  ArrayList__new__V ArrayList__new__I ArrayList__new__Ljava_util__Collection__ ,
+  LinkedList__new__V LinkedList__new__Ljava_util__Collection__ ,
+  Vector__new__V Vector__new__I ,
+  HashMap__new__V HashMap__new__I ,
+  LinkedHashMap__new__V LinkedHashMap__new__I ,
+  Hashtable__new__V Hashtable__new__I ,
+  Properties__new__V ,
+  HashSet__new__V HashSet__new__I HashSet__new__Ljava_util__Collection__ ,
+  LinkedHashSet__new__V LinkedHashSet__new__I ,
+  StringTokenizer__new__T StringTokenizer__new__TT StringTokenizer__new__TTZ ,
+  Random__new__V Random__new__J ,
+  Arrays__equals__A1_BA1_B Arrays__equals__A1_IA1_I Arrays__equals__A1_JA1_J Arrays__equals__A1_CA1_C ,
+  Arrays__equals__A1_ZA1_Z Arrays__equals__A1_DA1_D Arrays__equals__A1_OA1_O Arrays__equals__A1_TA1_T ,
+  Arrays__fill__A1_BB Arrays__fill__A1_II Arrays__fill__A1_JJ Arrays__fill__A1_CC ,
+  Arrays__fill__A1_ZZ Arrays__fill__A1_DD Arrays__fill__A1_OO Arrays__fill__A1_TT ,
+  Arrays__fill__A1_OIIO Arrays__fill__A1_TIIT Arrays__fill__A1_IIII Arrays__fill__A1_BIIB ,
+  Arrays__copyOf__A1_BI Arrays__copyOf__A1_II Arrays__copyOf__A1_JI Arrays__copyOf__A1_CI Arrays__copyOf__A1_TI Arrays__copyOf__A1_OI ,
+  Arrays__copyOfRange__A1_BII Arrays__copyOfRange__A1_III Arrays__copyOfRange__A1_TII Arrays__copyOfRange__A1_OII ,
+  Arrays__asList__A1_O Arrays__asList__A1_T ,
+  Arrays__toString__A1_B Arrays__toString__A1_I Arrays__toString__A1_J Arrays__toString__A1_O Arrays__toString__A1_T ,
+  Arrays__sort__A1_I Arrays__sort__A1_J Arrays__sort__A1_T ,
+  Collections__emptyList__V Collections__emptySet__V Collections__emptyMap__V Collections__singletonList__O ,
+  Collections__reverse__Ljava_util__List__ ,
+  Objects__equals__OO Objects__hashCode__O Objects__requireNonNull__O Objects__requireNonNull__OT ,
+  Objects__toString__O Objects__toString__OT Objects__isNull__O Objects__nonNull__O
+import rxfnsb
+import nrxrt
+import java_lang
+
+/* =========================================================================
+ * Polymorphic $type Interfaces
+ * ========================================================================= */
+
+t_Iterator: interface
+  hasnext__v: method = .int
+  next__v: method = .object
+  remove__v: method = .void
+
+t_Collection: interface
+  size__v: method = .int
+  isempty__v: method = .int
+  clear__v: method = .void
+  add__o: method = .int
+    arg p1 = .object
+  remove__o: method = .int
+    arg p1 = .object
+  contains__o: method = .int
+    arg p1 = .object
+  toarray__v: method = .object
+  iterator__v: method = .object
+
+t_List: interface
+  size__v: method = .int
+  isempty__v: method = .int
+  clear__v: method = .void
+  add__o: method = .int
+    arg p1 = .object
+  add__io: method = .void
+    arg p1 = .int, p2 = .object
+  get__i: method = .object
+    arg p1 = .int
+  set__io: method = .object
+    arg p1 = .int, p2 = .object
+  remove__i: method = .object
+    arg p1 = .int
+  remove__o: method = .int
+    arg p1 = .object
+  contains__o: method = .int
+    arg p1 = .object
+  indexof__o: method = .int
+    arg p1 = .object
+  toarray__v: method = .object
+  iterator__v: method = .object
+
+t_Set: interface
+  size__v: method = .int
+  isempty__v: method = .int
+  clear__v: method = .void
+  add__o: method = .int
+    arg p1 = .object
+  remove__o: method = .int
+    arg p1 = .object
+  contains__o: method = .int
+    arg p1 = .object
+  toarray__v: method = .object
+  iterator__v: method = .object
+
+t_Entry: interface
+  getkey__v: method = .object
+  getvalue__v: method = .object
+  setvalue__o: method = .object
+    arg p1 = .object
+
+t_Map: interface
+  size__v: method = .int
+  isempty__v: method = .int
+  clear__v: method = .void
+  put__oo: method = .object
+    arg p1 = .object, p2 = .object
+  get__o: method = .object
+    arg p1 = .object
+  getordefault__oo: method = .object
+    arg p1 = .object, p2 = .object
+  containskey__o: method = .int
+    arg p1 = .object
+  containsvalue__o: method = .int
+    arg p1 = .object
+  remove__o: method = .object
+    arg p1 = .object
+  keyset__v: method = .object
+  values__v: method = .object
+  entryset__v: method = .object
+
+t_ArrayList: interface
+  size__v: method = .int
+t_LinkedList: interface
+  addfirst__o: method = .void
+    arg p1 = .object
+  addlast__o: method = .void
+    arg p1 = .object
+  getfirst__v: method = .object
+  getlast__v: method = .object
+  removefirst__v: method = .object
+  removelast__v: method = .object
+t_Vector: interface
+  addelement__o: method = .void
+    arg p1 = .object
+  elementat__i: method = .object
+    arg p1 = .int
+t_HashMap: interface
+  size__v: method = .int
+t_LinkedHashMap: interface
+  size__v: method = .int
+t_Hashtable: interface
+  size__v: method = .int
+t_Properties: interface
+  getproperty__t: method = .object
+    arg p1 = .object
+  getproperty__tt: method = .object
+    arg p1 = .object, p2 = .object
+  setproperty__tt: method = .object
+    arg p1 = .object, p2 = .object
+  stringpropertynames__v: method = .object
+t_HashSet: interface
+  size__v: method = .int
+t_LinkedHashSet: interface
+  size__v: method = .int
+t_StringTokenizer: interface
+  hasmoretokens__v: method = .int
+  nexttoken__v: method = .object
+  counttokens__v: method = .int
+t_Random: interface
+  setseed__j: method = .void
+    arg p1 = .int
+  nextint__v: method = .int
+  nextint__i: method = .int
+    arg p1 = .int
+  nextlong__v: method = .int
+  nextboolean__v: method = .int
+  nextdouble__v: method = .float
+t_NoSuchElementException: interface
+  getmessage__v: method = .object
+
+boot: initialiser
+  t = .int
+  t = nrxrt..register_type('java.util.Iterator', '', '', 1, 0)
+  t = nrxrt..register_type('java.util.Collection', '', 'java.lang.Iterable', 1, 0)
+  t = nrxrt..register_type('java.util.List', '', 'java.util.Collection,java.lang.Iterable', 1, 0)
+  t = nrxrt..register_type('java.util.Set', '', 'java.util.Collection,java.lang.Iterable', 1, 0)
+  t = nrxrt..register_type('java.util.Map', '', '', 1, 0)
+  t = nrxrt..register_type('java.util.Map$Entry', '', '', 1, 0)
+  t = nrxrt..register_type('java.util.ArrayList', 'java.lang.Object', 'java.util.List,java.util.Collection,java.lang.Iterable', 0, 0)
+  t = nrxrt..register_type('java.util.LinkedList', 'java.lang.Object', 'java.util.List,java.util.Collection,java.lang.Iterable', 0, 0)
+  t = nrxrt..register_type('java.util.Vector', 'java.lang.Object', 'java.util.List,java.util.Collection,java.lang.Iterable', 0, 0)
+  t = nrxrt..register_type('java.util.HashMap', 'java.lang.Object', 'java.util.Map', 0, 0)
+  t = nrxrt..register_type('java.util.LinkedHashMap', 'java.util.HashMap', 'java.util.Map', 0, 0)
+  t = nrxrt..register_type('java.util.Hashtable', 'java.lang.Object', 'java.util.Map', 0, 0)
+  t = nrxrt..register_type('java.util.Properties', 'java.util.Hashtable', 'java.util.Map', 0, 0)
+  t = nrxrt..register_type('java.util.HashSet', 'java.lang.Object', 'java.util.Set,java.util.Collection,java.lang.Iterable', 0, 0)
+  t = nrxrt..register_type('java.util.LinkedHashSet', 'java.util.HashSet', 'java.util.Set,java.util.Collection,java.lang.Iterable', 0, 0)
+  t = nrxrt..register_type('java.util.StringTokenizer', 'java.lang.Object', '', 0, 0)
+  t = nrxrt..register_type('java.util.Random', 'java.lang.Object', '', 0, 0)
+  return
+
+/* =========================================================================
+ * NoSuchElementException
+ * ========================================================================= */
+
+c_NoSuchElementException: class implements .java_lang..t_Object .java_lang..t_Throwable .java_lang..t_Exception .java_lang..t_RuntimeException .t_NoSuchElementException
+  _id = .int; _type = .int
+  *: factory; arg hid = 0, tid = 31; _id = hid; _type = tid; if _id = 0 then _id = nrxrt..heap_alloc(2); if _id >= 1 & _id <= nrxrt..heap_top() then assembler setflags _id, 8388608; return
+  getmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getlocalizedmessage__v: method = .object; return nrxrt..field_get_obj(self as .object, 1)
+  getcause__v: method = .object; return nrxrt..field_get_obj(self as .object, 2)
+  initcause__ljava_lang__throwable__: method = .object; arg c = .object; call nrxrt..field_set_obj(self as .object, 2, c); return self as .object
+  printstacktrace__v: method = .void; ignored = lineout('stderr', java_lang..str_val(tostring__v())); return
+  tostring__v: method = .object; m = nrxrt..field_get_obj(self as .object, 1); if nrxrt..is_null(m) then return java_lang..str_of(nrxrt..type_name(_type)); return java_lang..str_of(nrxrt..type_name(_type) || ': ' || java_lang..str_val(m))
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+NoSuchElementException__init__V: procedure = .void; arg s = .object; call java_lang..RuntimeException__init__V(s); return
+NoSuchElementException__init__T: procedure = .void; arg s = .object, m = .object; call java_lang..RuntimeException__init__T(s, m); return
+NoSuchElementException__new__V: procedure = .object; h = nrxrt..tag_heap_ref(.c_NoSuchElementException() as .object); call NoSuchElementException__init__V(h); return h
+NoSuchElementException__new__T: procedure = .object; arg m = .object; h = nrxrt..tag_heap_ref(.c_NoSuchElementException() as .object); call NoSuchElementException__init__T(h, m); return h
+
+/* =========================================================================
+ * Internal ListState & ListIter
+ * ========================================================================= */
+
+ListState: class
+  _items = .object[]
+  _size = .int
+  *: factory
+    _size = 0
+    return
+  size: method = .int
+    return _size
+  clear: method = .void
+    assembler setattrs _items, 0
+    _size = 0
+    return
+  get: method = .object
+    arg idx0 = .int
+    if idx0 < 0 | idx0 >= _size then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'Index ' || idx0 || ' out of bounds for size ' || _size)
+      return nrxrt..null_ref()
+    end
+    return nrxrt..retag_from_heap(_items[idx0 + 1])
+  set: method = .object
+    arg idx0 = .int, val = .object
+    old = .object
+    if idx0 < 0 | idx0 >= _size then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'Index ' || idx0 || ' out of bounds for size ' || _size)
+      return nrxrt..null_ref()
+    end
+    old = nrxrt..retag_from_heap(_items[idx0 + 1])
+    _items[idx0 + 1] = nrxrt..untag_for_heap(val)
+    return old
+  append: method = .void
+    arg val = .object
+    _size = _size + 1
+    _items[_size] = nrxrt..untag_for_heap(val)
+    return
+  insert_at: method = .void
+    arg idx0 = .int, val = .object
+    i = .int
+    if idx0 < 0 | idx0 > _size then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'Insert index ' || idx0 || ' out of bounds for size ' || _size)
+      return
+    end
+    _size = _size + 1
+    do i = _size to idx0 + 2 by -1
+      _items[i] = _items[i - 1]
+    end
+    _items[idx0 + 1] = nrxrt..untag_for_heap(val)
+    return
+  remove_at: method = .object
+    arg idx0 = .int
+    old = .object
+    i = .int
+    empty = .object
+    if idx0 < 0 | idx0 >= _size then do
+      call nrxrt..throw_new(12, 'java.lang.IndexOutOfBoundsException', 'Remove index ' || idx0 || ' out of bounds for size ' || _size)
+      return nrxrt..null_ref()
+    end
+    old = nrxrt..retag_from_heap(_items[idx0 + 1])
+    do i = idx0 + 1 to _size - 1
+      _items[i] = _items[i + 1]
+    end
+    _items[_size] = empty
+    _size = _size - 1
+    return old
+  index_of: method = .int
+    arg needle = .object
+    i = .int
+    do i = 1 to _size
+      if java_lang..obj_equals(nrxrt..retag_from_heap(_items[i]), needle) then return i - 1
+    end
+    return -1
+  to_array: method = .object
+    arr = .object
+    i = .int
+    arr = nrxrt..arr_new1(9, _size, 'java.lang.Object')
+    do i = 1 to _size
+      call nrxrt..arr_set_o(arr, i - 1, nrxrt..retag_from_heap(_items[i]))
+    end
+    return arr
+  reverse_in_place: method = .void
+    lo = .int
+    hi = .int
+    tmp = .object
+    lo = 1
+    hi = _size
+    do while lo < hi
+      tmp = _items[lo]
+      _items[lo] = _items[hi]
+      _items[hi] = tmp
+      lo = lo + 1
+      hi = hi - 1
+    end
+    return
+
+IterArrayState: class
+  _arr = .object
+  _idx = .int
+  _len = .int
+  *: factory
+    arg arr = .object
+    _arr = nrxrt..untag_for_heap(arr)
+    _idx = 0
+    _len = nrxrt..arr_len(arr)
+    return
+  has_next: method = .int
+    return _idx < _len
+  step_next: method = .object
+    v = .object
+    v = nrxrt..arr_get_o(nrxrt..retag_from_heap(_arr), _idx)
+    _idx = _idx + 1
+    return v
+
+c_ListIter: class implements .java_lang..t_Object .t_Iterator
+  _id = .int
+  _type = .int
+  *: factory
+    arg snap_arr = .object
+    st = .IterArrayState
+    st = .IterArrayState(snap_arr)
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.Iterator')
+    return
+  hasnext__v: method = .int
+    st = .IterArrayState
+    st = nrxrt..heap_get_payload(_id) as .IterArrayState
+    return st.has_next()
+  next__v: method = .object
+    st = .IterArrayState
+    res = .object
+    st = nrxrt..heap_get_payload(_id) as .IterArrayState
+    if \st.has_next() then do
+      call nrxrt..throw_nsee('Iterator exhausted')
+      return nrxrt..null_ref()
+    end
+    res = st.step_next()
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return res
+  remove__v: method = .void
+    call nrxrt..throw_uoe('Iterator.remove unsupported')
+    return
+  tostring__v: method = .object
+    return java_lang..str_of('Iterator@' || _id)
+  equals__o: method = .int
+    arg o = .object
+    return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int
+    return _id
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+list_to_string: procedure = .object
+  arg st = .ListState
+  out = '['
+  i = .int
+  n = .int
+  n = st.size()
+  do i = 0 to n - 1
+    if i > 0 then out = out || ', '
+    out = out || java_lang..obj_to_str(st.get(i))
+  end
+  return java_lang..str_of(out || ']')
+
+list_equals: procedure = .int
+  arg a_id = .int, other = .object
+  sa = .ListState
+  ol = .t_List
+  n = .int
+  i = .int
+  if nrxrt..is_null(other) then return 0
+  if \(other is .t_List) then return 0
+  sa = nrxrt..heap_get_payload(a_id) as .ListState
+  ol = other as .t_List
+  n = sa.size()
+  if n <> ol.size__v() then return 0
+  do i = 0 to n - 1
+    if \java_lang..obj_equals(sa.get(i), ol.get__i(i)) then return 0
+  end
+  return 1
+
+/* =========================================================================
+ * ArrayList, LinkedList, Vector
+ * ========================================================================= */
+
+c_ArrayList: class implements .java_lang..t_Object .java_lang..t_Iterable .t_Collection .t_List .t_ArrayList
+  _id = .int
+  _type = .int
+  *: factory
+    st = .ListState
+    st = .ListState()
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.ArrayList')
+    return
+  size__v: method = .int
+    return (nrxrt..heap_get_payload(_id) as .ListState).size()
+  isempty__v: method = .int
+    return size__v() = 0
+  clear__v: method = .void
+    st = .ListState
+    st = nrxrt..heap_get_payload(_id) as .ListState
+    call st.clear()
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return
+  add__o: method = .int
+    arg elem = .object
+    st = .ListState
+    st = nrxrt..heap_get_payload(_id) as .ListState
+    call st.append(elem)
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return 1
+  add__io: method = .void
+    arg idx0 = .int, elem = .object
+    st = .ListState
+    st = nrxrt..heap_get_payload(_id) as .ListState
+    call st.insert_at(idx0, elem)
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return
+  get__i: method = .object
+    arg idx0 = .int
+    return (nrxrt..heap_get_payload(_id) as .ListState).get(idx0)
+  set__io: method = .object
+    arg idx0 = .int, elem = .object
+    st = .ListState
+    old = .object
+    st = nrxrt..heap_get_payload(_id) as .ListState
+    old = st.set(idx0, elem)
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return old
+  remove__i: method = .object
+    arg idx0 = .int
+    st = .ListState
+    old = .object
+    st = nrxrt..heap_get_payload(_id) as .ListState
+    old = st.remove_at(idx0)
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return old
+  remove__o: method = .int
+    arg elem = .object
+    st = .ListState
+    at = .int
+    st = nrxrt..heap_get_payload(_id) as .ListState
+    at = st.index_of(elem)
+    if at < 0 then return 0
+    ignored = st.remove_at(at)
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return 1
+  contains__o: method = .int
+    arg elem = .object
+    return indexof__o(elem) >= 0
+  indexof__o: method = .int
+    arg elem = .object
+    return (nrxrt..heap_get_payload(_id) as .ListState).index_of(elem)
+  toarray__v: method = .object
+    return (nrxrt..heap_get_payload(_id) as .ListState).to_array()
+  iterator__v: method = .object
+    return nrxrt..tag_heap_ref(.c_ListIter(toarray__v()) as .object)
+  tostring__v: method = .object
+    return list_to_string(nrxrt..heap_get_payload(_id) as .ListState)
+  equals__o: method = .int
+    arg other = .object
+    return list_equals(_id, other)
+  hashcode__v: method = .int
+    st = .ListState
+    h = .int
+    i = .int
+    st = nrxrt..heap_get_payload(_id) as .ListState
+    h = 1
+    do i = 0 to st.size() - 1
+      h = nrxrt..narrow_int(31 * h + java_lang..obj_hash(st.get(i)))
+    end
+    return h
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+c_LinkedList: class implements .java_lang..t_Object .java_lang..t_Iterable .t_Collection .t_List .t_LinkedList
+  _id = .int
+  _type = .int
+  *: factory
+    st = .ListState
+    st = .ListState()
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.LinkedList')
+    return
+  size__v: method = .int; return (nrxrt..heap_get_payload(_id) as .ListState).size()
+  isempty__v: method = .int; return size__v() = 0
+  clear__v: method = .void; st = nrxrt..heap_get_payload(_id) as .ListState; call st.clear(); call nrxrt..heap_set_payload(_id, st as .object); return
+  add__o: method = .int; arg e = .object; st = nrxrt..heap_get_payload(_id) as .ListState; call st.append(e); call nrxrt..heap_set_payload(_id, st as .object); return 1
+  add__io: method = .void; arg idx = .int, e = .object; st = nrxrt..heap_get_payload(_id) as .ListState; call st.insert_at(idx, e); call nrxrt..heap_set_payload(_id, st as .object); return
+  get__i: method = .object; arg idx = .int; return (nrxrt..heap_get_payload(_id) as .ListState).get(idx)
+  set__io: method = .object; arg idx = .int, e = .object; st = nrxrt..heap_get_payload(_id) as .ListState; old = st.set(idx, e); call nrxrt..heap_set_payload(_id, st as .object); return old
+  remove__i: method = .object; arg idx = .int; st = nrxrt..heap_get_payload(_id) as .ListState; old = st.remove_at(idx); call nrxrt..heap_set_payload(_id, st as .object); return old
+  remove__o: method = .int; arg e = .object; st = nrxrt..heap_get_payload(_id) as .ListState; at = st.index_of(e); if at < 0 then return 0; ignored = st.remove_at(at); call nrxrt..heap_set_payload(_id, st as .object); return 1
+  contains__o: method = .int; arg e = .object; return indexof__o(e) >= 0
+  indexof__o: method = .int; arg e = .object; return (nrxrt..heap_get_payload(_id) as .ListState).index_of(e)
+  toarray__v: method = .object; return (nrxrt..heap_get_payload(_id) as .ListState).to_array()
+  iterator__v: method = .object; return nrxrt..tag_heap_ref(.c_ListIter(toarray__v()) as .object)
+  addfirst__o: method = .void; arg e = .object; call add__io(0, e); return
+  addlast__o: method = .void; arg e = .object; ignored = add__o(e); return
+  getfirst__v: method = .object; if size__v() = 0 then do; call nrxrt..throw_nsee('Empty LinkedList'); return nrxrt..null_ref(); end; return get__i(0)
+  getlast__v: method = .object; n = size__v(); if n = 0 then do; call nrxrt..throw_nsee('Empty LinkedList'); return nrxrt..null_ref(); end; return get__i(n - 1)
+  removefirst__v: method = .object; if size__v() = 0 then do; call nrxrt..throw_nsee('Empty LinkedList'); return nrxrt..null_ref(); end; return remove__i(0)
+  removelast__v: method = .object; n = size__v(); if n = 0 then do; call nrxrt..throw_nsee('Empty LinkedList'); return nrxrt..null_ref(); end; return remove__i(n - 1)
+  tostring__v: method = .object; return list_to_string(nrxrt..heap_get_payload(_id) as .ListState)
+  equals__o: method = .int; arg o = .object; return list_equals(_id, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_Vector: class implements .java_lang..t_Object .java_lang..t_Iterable .t_Collection .t_List .t_Vector
+  _id = .int
+  _type = .int
+  *: factory
+    st = .ListState
+    st = .ListState()
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.Vector')
+    return
+  size__v: method = .int; return (nrxrt..heap_get_payload(_id) as .ListState).size()
+  isempty__v: method = .int; return size__v() = 0
+  clear__v: method = .void; st = nrxrt..heap_get_payload(_id) as .ListState; call st.clear(); call nrxrt..heap_set_payload(_id, st as .object); return
+  add__o: method = .int; arg e = .object; st = nrxrt..heap_get_payload(_id) as .ListState; call st.append(e); call nrxrt..heap_set_payload(_id, st as .object); return 1
+  add__io: method = .void; arg idx = .int, e = .object; st = nrxrt..heap_get_payload(_id) as .ListState; call st.insert_at(idx, e); call nrxrt..heap_set_payload(_id, st as .object); return
+  get__i: method = .object; arg idx = .int; return (nrxrt..heap_get_payload(_id) as .ListState).get(idx)
+  set__io: method = .object; arg idx = .int, e = .object; st = nrxrt..heap_get_payload(_id) as .ListState; old = st.set(idx, e); call nrxrt..heap_set_payload(_id, st as .object); return old
+  remove__i: method = .object; arg idx = .int; st = nrxrt..heap_get_payload(_id) as .ListState; old = st.remove_at(idx); call nrxrt..heap_set_payload(_id, st as .object); return old
+  remove__o: method = .int; arg e = .object; st = nrxrt..heap_get_payload(_id) as .ListState; at = st.index_of(e); if at < 0 then return 0; ignored = st.remove_at(at); call nrxrt..heap_set_payload(_id, st as .object); return 1
+  contains__o: method = .int; arg e = .object; return indexof__o(e) >= 0
+  indexof__o: method = .int; arg e = .object; return (nrxrt..heap_get_payload(_id) as .ListState).index_of(e)
+  toarray__v: method = .object; return (nrxrt..heap_get_payload(_id) as .ListState).to_array()
+  iterator__v: method = .object; return nrxrt..tag_heap_ref(.c_ListIter(toarray__v()) as .object)
+  addelement__o: method = .void; arg e = .object; ignored = add__o(e); return
+  elementat__i: method = .object; arg idx = .int; return get__i(idx)
+  tostring__v: method = .object; return list_to_string(nrxrt..heap_get_payload(_id) as .ListState)
+  equals__o: method = .int; arg o = .object; return list_equals(_id, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+ArrayList__new__V: procedure = .object; return nrxrt..tag_heap_ref(.c_ArrayList() as .object)
+ArrayList__new__I: procedure = .object
+  arg cap = .int
+  if cap < 0 then call nrxrt..throw_iae('Illegal Capacity: ' || cap)
+  return nrxrt..tag_heap_ref(.c_ArrayList() as .object)
+ArrayList__new__Ljava_util__Collection__: procedure = .object
+  arg col = .object
+  res = .c_ArrayList
+  arr = .object
+  n = .int
+  i = .int
+  ignored = nrxrt..check_non_null(col, 'ArrayList(Collection) null')
+  res = .c_ArrayList()
+  arr = (col as .t_Collection).toarray__v()
+  n = nrxrt..arr_len(arr)
+  do i = 0 to n - 1
+    ignored = res.add__o(nrxrt..arr_get_o(arr, i))
+  end
+  return nrxrt..tag_heap_ref(res as .object)
+
+LinkedList__new__V: procedure = .object; return nrxrt..tag_heap_ref(.c_LinkedList() as .object)
+LinkedList__new__Ljava_util__Collection__: procedure = .object
+  arg col = .object
+  res = .c_LinkedList
+  arr = .object
+  n = .int
+  i = .int
+  ignored = nrxrt..check_non_null(col, 'LinkedList(Collection) null')
+  res = .c_LinkedList()
+  arr = (col as .t_Collection).toarray__v()
+  n = nrxrt..arr_len(arr)
+  do i = 0 to n - 1
+    ignored = res.add__o(nrxrt..arr_get_o(arr, i))
+  end
+  return nrxrt..tag_heap_ref(res as .object)
+
+Vector__new__V: procedure = .object; return nrxrt..tag_heap_ref(.c_Vector() as .object)
+Vector__new__I: procedure = .object
+  arg cap = .int
+  if cap < 0 then call nrxrt..throw_iae('Illegal Capacity: ' || cap)
+  return nrxrt..tag_heap_ref(.c_Vector() as .object)
+
+/* =========================================================================
+ * O(1) Hash + Insertion-Order MapState, MapEntry, HashMap, LinkedHashMap,
+ * Hashtable, Properties, HashSet, LinkedHashSet
+ * ========================================================================= */
+
+c_MapEntry: class implements .java_lang..t_Object .t_Entry
+  _id = .int
+  _type = .int
+  *: factory
+    arg k = .object, v = .object
+    _id = nrxrt..heap_alloc(2)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.Map$Entry')
+    call nrxrt..field_set_obj(self as .object, 1, k)
+    call nrxrt..field_set_obj(self as .object, 2, v)
+    return
+  getkey__v: method = .object
+    return nrxrt..field_get_obj(self as .object, 1)
+  getvalue__v: method = .object
+    return nrxrt..field_get_obj(self as .object, 2)
+  setvalue__o: method = .object
+    arg v = .object
+    old = .object
+    old = nrxrt..field_get_obj(self as .object, 2)
+    call nrxrt..field_set_obj(self as .object, 2, v)
+    return old
+  tostring__v: method = .object
+    return java_lang..str_of(java_lang..obj_to_str(getkey__v()) || '=' || java_lang..obj_to_str(getvalue__v()))
+  equals__o: method = .int
+    arg other = .object
+    oe = .t_Entry
+    if nrxrt..is_null(other) then return 0
+    if \(other is .t_Entry) then return 0
+    oe = other as .t_Entry
+    return java_lang..obj_equals(getkey__v(), oe.getkey__v()) & java_lang..obj_equals(getvalue__v(), oe.getvalue__v())
+  hashcode__v: method = .int
+    return java_lang..obj_hash(getkey__v()) <xor> java_lang..obj_hash(getvalue__v())
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+MapState: class
+  _cap = .int
+  _buckets = .int[]
+  _next = .int[]
+  _hashes = .int[]
+  _keys = .object[]
+  _vals = .object[]
+  _live = .int[]
+  _entries = .int
+  _size = .int
+  *: factory
+    i = .int
+    _cap = 32
+    _buckets[32] = 0
+    do i = 1 to 32
+      _buckets[i] = 0
+    end
+    _entries = 0
+    _size = 0
+    return
+  size: method = .int
+    return _size
+  clear: method = .void
+    i = .int
+    _cap = 32
+    assembler setattrs _buckets, 0
+    _buckets[32] = 0
+    do i = 1 to 32
+      _buckets[i] = 0
+    end
+    assembler setattrs _next, 0
+    assembler setattrs _hashes, 0
+    assembler setattrs _keys, 0
+    assembler setattrs _vals, 0
+    assembler setattrs _live, 0
+    _entries = 0
+    _size = 0
+    return
+  rehash: method = .void
+    i = .int
+    b = .int
+    _cap = _cap * 2
+    assembler setattrs _buckets, 0
+    _buckets[_cap] = 0
+    do i = 1 to _cap
+      _buckets[i] = 0
+    end
+    do i = 1 to _entries
+      if _live[i] = 1 then do
+        b = ((_hashes[i] <and> 2147483647) <and> (_cap - 1)) + 1
+        _next[i] = _buckets[b]
+        _buckets[b] = i
+      end
+    end
+    return
+  find_entry: method = .int
+    arg k = .object, h = .int
+    b = .int
+    cur = .int
+    b = (((h <and> 2147483647)) <and> (_cap - 1)) + 1
+    cur = _buckets[b]
+    do while cur > 0
+      if _live[cur] = 1 & _hashes[cur] = h then do
+        if java_lang..obj_equals(nrxrt..retag_from_heap(_keys[cur]), k) then return cur
+      end
+      cur = _next[cur]
+    end
+    return 0
+  put: method = .object
+    arg k = .object, v = .object
+    h = .int
+    idx = .int
+    old = .object
+    b = .int
+    h = java_lang..obj_hash(k)
+    idx = find_entry(k, h)
+    if idx > 0 then do
+      old = nrxrt..retag_from_heap(_vals[idx])
+      _vals[idx] = nrxrt..untag_for_heap(v)
+      return old
+    end
+    if (_size + 1) * 2 >= _cap then call rehash()
+    _entries = _entries + 1
+    idx = _entries
+    _keys[idx] = nrxrt..untag_for_heap(k)
+    _vals[idx] = nrxrt..untag_for_heap(v)
+    _hashes[idx] = h
+    _live[idx] = 1
+    b = (((h <and> 2147483647)) <and> (_cap - 1)) + 1
+    _next[idx] = _buckets[b]
+    _buckets[b] = idx
+    _size = _size + 1
+    return nrxrt..null_ref()
+  get: method = .object
+    arg k = .object, def_val = .object
+    h = .int
+    idx = .int
+    h = java_lang..obj_hash(k)
+    idx = find_entry(k, h)
+    if idx = 0 then return def_val
+    return nrxrt..retag_from_heap(_vals[idx])
+  contains_key: method = .int
+    arg k = .object
+    return find_entry(k, java_lang..obj_hash(k)) > 0
+  contains_val: method = .int
+    arg v = .object
+    i = .int
+    do i = 1 to _entries
+      if _live[i] = 1 then do
+        if java_lang..obj_equals(nrxrt..retag_from_heap(_vals[i]), v) then return 1
+      end
+    end
+    return 0
+  remove_key: method = .object
+    arg k = .object
+    h = .int
+    idx = .int
+    old = .object
+    h = java_lang..obj_hash(k)
+    idx = find_entry(k, h)
+    if idx = 0 then return nrxrt..null_ref()
+    old = nrxrt..retag_from_heap(_vals[idx])
+    _live[idx] = 0
+    _vals[idx] = nrxrt..null_ref()
+    _size = _size - 1
+    return old
+  keys_array: method = .object
+    arr = .object
+    i = .int
+    p = .int
+    arr = nrxrt..arr_new1(9, _size, 'java.lang.Object')
+    p = 0
+    do i = 1 to _entries
+      if _live[i] = 1 then do
+        call nrxrt..arr_set_o(arr, p, nrxrt..retag_from_heap(_keys[i]))
+        p = p + 1
+      end
+    end
+    return arr
+  vals_array: method = .object
+    arr = .object
+    i = .int
+    p = .int
+    arr = nrxrt..arr_new1(9, _size, 'java.lang.Object')
+    p = 0
+    do i = 1 to _entries
+      if _live[i] = 1 then do
+        call nrxrt..arr_set_o(arr, p, nrxrt..retag_from_heap(_vals[i]))
+        p = p + 1
+      end
+    end
+    return arr
+  entries_array: method = .object
+    arr = .object
+    i = .int
+    p = .int
+    arr = nrxrt..arr_new1(9, _size, 'java.util.Map$Entry')
+    p = 0
+    do i = 1 to _entries
+      if _live[i] = 1 then do
+        call nrxrt..arr_set_o(arr, p, nrxrt..tag_heap_ref(.c_MapEntry(nrxrt..retag_from_heap(_keys[i]), nrxrt..retag_from_heap(_vals[i])) as .object))
+        p = p + 1
+      end
+    end
+    return arr
+
+map_to_string: procedure = .object
+  arg st = .MapState
+  earr = .object
+  n = .int
+  i = .int
+  e = .c_MapEntry
+  out = '{'
+  earr = st.entries_array()
+  n = nrxrt..arr_len(earr)
+  do i = 0 to n - 1
+    if i > 0 then out = out || ', '
+    e = nrxrt..arr_get_o(earr, i) as .c_MapEntry
+    out = out || java_lang..obj_to_str(e.getkey__v()) || '=' || java_lang..obj_to_str(e.getvalue__v())
+  end
+  return java_lang..str_of(out || '}')
+
+c_HashSet: class implements .java_lang..t_Object .java_lang..t_Iterable .t_Collection .t_Set .t_HashSet
+  _id = .int
+  _type = .int
+  *: factory
+    arg tid = 0
+    st = .MapState
+    st = .MapState()
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = tid
+    if _type = 0 then _type = nrxrt..find_type('java.util.HashSet')
+    return
+  size__v: method = .int; return (nrxrt..heap_get_payload(_id) as .MapState).size()
+  isempty__v: method = .int; return size__v() = 0
+  clear__v: method = .void; st = nrxrt..heap_get_payload(_id) as .MapState; call st.clear(); call nrxrt..heap_set_payload(_id, st as .object); return
+  contains__o: method = .int; arg e = .object; return (nrxrt..heap_get_payload(_id) as .MapState).contains_key(e)
+  add__o: method = .int
+    arg e = .object
+    st = .MapState
+    existed = .int
+    st = nrxrt..heap_get_payload(_id) as .MapState
+    existed = st.contains_key(e)
+    ignored = st.put(e, java_lang..Boolean__get_TRUE())
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return \existed
+  remove__o: method = .int
+    arg e = .object
+    st = .MapState
+    existed = .int
+    st = nrxrt..heap_get_payload(_id) as .MapState
+    existed = st.contains_key(e)
+    if \existed then return 0
+    ignored = st.remove_key(e)
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return 1
+  toarray__v: method = .object
+    return (nrxrt..heap_get_payload(_id) as .MapState).keys_array()
+  iterator__v: method = .object
+    return nrxrt..tag_heap_ref(.c_ListIter(toarray__v()) as .object)
+  tostring__v: method = .object
+    arr = .object
+    n = .int
+    i = .int
+    out = '['
+    arr = toarray__v()
+    n = nrxrt..arr_len(arr)
+    do i = 0 to n - 1
+      if i > 0 then out = out || ', '
+      out = out || java_lang..obj_to_str(nrxrt..arr_get_o(arr, i))
+    end
+    return java_lang..str_of(out || ']')
+  equals__o: method = .int
+    arg other = .object
+    os = .t_Set
+    arr = .object
+    n = .int
+    i = .int
+    if nrxrt..is_null(other) then return 0
+    if \(other is .t_Set) then return 0
+    os = other as .t_Set
+    if size__v() <> os.size__v() then return 0
+    arr = toarray__v()
+    n = nrxrt..arr_len(arr)
+    do i = 0 to n - 1
+      if \os.contains__o(nrxrt..arr_get_o(arr, i)) then return 0
+    end
+    return 1
+  hashcode__v: method = .int
+    arr = .object
+    n = .int
+    i = .int
+    h = .int
+    arr = toarray__v()
+    n = nrxrt..arr_len(arr)
+    h = 0
+    do i = 0 to n - 1
+      h = nrxrt..narrow_int(h + java_lang..obj_hash(nrxrt..arr_get_o(arr, i)))
+    end
+    return h
+  getclass__v: method = .object
+    return java_lang..Class__forTypeId(_type)
+
+c_LinkedHashSet: class implements .java_lang..t_Object .java_lang..t_Iterable .t_Collection .t_Set .t_HashSet .t_LinkedHashSet
+  _id = .int
+  _type = .int
+  *: factory
+    st = .MapState
+    st = .MapState()
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.LinkedHashSet')
+    return
+  size__v: method = .int; return (nrxrt..heap_get_payload(_id) as .MapState).size()
+  isempty__v: method = .int; return (nrxrt..heap_get_payload(_id) as .MapState).size() = 0
+  clear__v: method = .void; st = nrxrt..heap_get_payload(_id) as .MapState; call st.clear(); call nrxrt..heap_set_payload(_id, st as .object); return
+  contains__o: method = .int; arg e = .object; return (nrxrt..heap_get_payload(_id) as .MapState).contains_key(e)
+  add__o: method = .int; arg e = .object; st = nrxrt..heap_get_payload(_id) as .MapState; ex = st.contains_key(e); ignored = st.put(e, java_lang..Boolean__get_TRUE()); call nrxrt..heap_set_payload(_id, st as .object); return \ex
+  remove__o: method = .int; arg e = .object; st = nrxrt..heap_get_payload(_id) as .MapState; ex = st.contains_key(e); if \ex then return 0; ignored = st.remove_key(e); call nrxrt..heap_set_payload(_id, st as .object); return 1
+  toarray__v: method = .object; return (nrxrt..heap_get_payload(_id) as .MapState).keys_array()
+  iterator__v: method = .object; return nrxrt..tag_heap_ref(.c_ListIter(toarray__v()) as .object)
+  tostring__v: method = .object
+    arr = .object
+    n = .int
+    i = .int
+    out = .string
+    arr = toarray__v(); n = nrxrt..arr_len(arr); out = '['
+    do i = 0 to n - 1; if i > 0 then out = out || ', '; out = out || java_lang..obj_to_str(nrxrt..arr_get_o(arr, i)); end
+    return java_lang..str_of(out || ']')
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+/* Wait: fix LinkedHashSet.size__v above so it reads _id, not a fresh .c_HashSet()! */
+map_make_keyset: procedure = .object
+  arg st = .MapState
+  hs = .c_HashSet
+  arr = .object
+  n = .int
+  i = .int
+  hs = .c_HashSet()
+  arr = st.keys_array()
+  n = nrxrt..arr_len(arr)
+  do i = 0 to n - 1
+    ignored = hs.add__o(nrxrt..arr_get_o(arr, i))
+  end
+  return nrxrt..tag_heap_ref(hs as .object)
+
+map_make_values: procedure = .object
+  arg st = .MapState
+  al = .c_ArrayList
+  arr = .object
+  n = .int
+  i = .int
+  al = .c_ArrayList()
+  arr = st.vals_array()
+  n = nrxrt..arr_len(arr)
+  do i = 0 to n - 1
+    ignored = al.add__o(nrxrt..arr_get_o(arr, i))
+  end
+  return nrxrt..tag_heap_ref(al as .object)
+
+map_make_entryset: procedure = .object
+  arg st = .MapState
+  hs = .c_HashSet
+  arr = .object
+  n = .int
+  i = .int
+  hs = .c_HashSet()
+  arr = st.entries_array()
+  n = nrxrt..arr_len(arr)
+  do i = 0 to n - 1
+    ignored = hs.add__o(nrxrt..arr_get_o(arr, i))
+  end
+  return nrxrt..tag_heap_ref(hs as .object)
+
+c_HashMap: class implements .java_lang..t_Object .t_Map .t_HashMap
+  _id = .int
+  _type = .int
+  *: factory
+    st = .MapState
+    st = .MapState()
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.HashMap')
+    return
+  size__v: method = .int; return (nrxrt..heap_get_payload(_id) as .MapState).size()
+  isempty__v: method = .int; return size__v() = 0
+  clear__v: method = .void; st = nrxrt..heap_get_payload(_id) as .MapState; call st.clear(); call nrxrt..heap_set_payload(_id, st as .object); return
+  put__oo: method = .object; arg k = .object, v = .object; st = nrxrt..heap_get_payload(_id) as .MapState; old = st.put(k, v); call nrxrt..heap_set_payload(_id, st as .object); return old
+  get__o: method = .object; arg k = .object; return (nrxrt..heap_get_payload(_id) as .MapState).get(k, nrxrt..null_ref())
+  getordefault__oo: method = .object; arg k = .object, d = .object; return (nrxrt..heap_get_payload(_id) as .MapState).get(k, d)
+  containskey__o: method = .int; arg k = .object; return (nrxrt..heap_get_payload(_id) as .MapState).contains_key(k)
+  containsvalue__o: method = .int; arg v = .object; return (nrxrt..heap_get_payload(_id) as .MapState).contains_val(v)
+  remove__o: method = .object; arg k = .object; st = nrxrt..heap_get_payload(_id) as .MapState; old = st.remove_key(k); call nrxrt..heap_set_payload(_id, st as .object); return old
+  keyset__v: method = .object; return map_make_keyset(nrxrt..heap_get_payload(_id) as .MapState)
+  values__v: method = .object; return map_make_values(nrxrt..heap_get_payload(_id) as .MapState)
+  entryset__v: method = .object; return map_make_entryset(nrxrt..heap_get_payload(_id) as .MapState)
+  tostring__v: method = .object; return map_to_string(nrxrt..heap_get_payload(_id) as .MapState)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_LinkedHashMap: class implements .java_lang..t_Object .t_Map .t_HashMap .t_LinkedHashMap
+  _id = .int
+  _type = .int
+  *: factory
+    st = .MapState
+    st = .MapState()
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.LinkedHashMap')
+    return
+  size__v: method = .int; return (nrxrt..heap_get_payload(_id) as .MapState).size()
+  isempty__v: method = .int; return size__v() = 0
+  clear__v: method = .void; st = nrxrt..heap_get_payload(_id) as .MapState; call st.clear(); call nrxrt..heap_set_payload(_id, st as .object); return
+  put__oo: method = .object; arg k = .object, v = .object; st = nrxrt..heap_get_payload(_id) as .MapState; old = st.put(k, v); call nrxrt..heap_set_payload(_id, st as .object); return old
+  get__o: method = .object; arg k = .object; return (nrxrt..heap_get_payload(_id) as .MapState).get(k, nrxrt..null_ref())
+  getordefault__oo: method = .object; arg k = .object, d = .object; return (nrxrt..heap_get_payload(_id) as .MapState).get(k, d)
+  containskey__o: method = .int; arg k = .object; return (nrxrt..heap_get_payload(_id) as .MapState).contains_key(k)
+  containsvalue__o: method = .int; arg v = .object; return (nrxrt..heap_get_payload(_id) as .MapState).contains_val(v)
+  remove__o: method = .object; arg k = .object; st = nrxrt..heap_get_payload(_id) as .MapState; old = st.remove_key(k); call nrxrt..heap_set_payload(_id, st as .object); return old
+  keyset__v: method = .object; return map_make_keyset(nrxrt..heap_get_payload(_id) as .MapState)
+  values__v: method = .object; return map_make_values(nrxrt..heap_get_payload(_id) as .MapState)
+  entryset__v: method = .object; return map_make_entryset(nrxrt..heap_get_payload(_id) as .MapState)
+  tostring__v: method = .object; return map_to_string(nrxrt..heap_get_payload(_id) as .MapState)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_Hashtable: class implements .java_lang..t_Object .t_Map .t_Hashtable
+  _id = .int
+  _type = .int
+  *: factory
+    st = .MapState
+    st = .MapState()
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.Hashtable')
+    return
+  size__v: method = .int; return (nrxrt..heap_get_payload(_id) as .MapState).size()
+  isempty__v: method = .int; return size__v() = 0
+  clear__v: method = .void; st = nrxrt..heap_get_payload(_id) as .MapState; call st.clear(); call nrxrt..heap_set_payload(_id, st as .object); return
+  put__oo: method = .object
+    arg k = .object, v = .object
+    st = .MapState
+    old = .object
+    ignored = nrxrt..check_non_null(k, 'Hashtable null key')
+    ignored = nrxrt..check_non_null(v, 'Hashtable null value')
+    st = nrxrt..heap_get_payload(_id) as .MapState
+    old = st.put(k, v)
+    call nrxrt..heap_set_payload(_id, st as .object)
+    return old
+  get__o: method = .object; arg k = .object; ignored = nrxrt..check_non_null(k, 'Hashtable null key'); return (nrxrt..heap_get_payload(_id) as .MapState).get(k, nrxrt..null_ref())
+  getordefault__oo: method = .object; arg k = .object, d = .object; ignored = nrxrt..check_non_null(k, 'Hashtable null key'); return (nrxrt..heap_get_payload(_id) as .MapState).get(k, d)
+  containskey__o: method = .int; arg k = .object; ignored = nrxrt..check_non_null(k, 'Hashtable null key'); return (nrxrt..heap_get_payload(_id) as .MapState).contains_key(k)
+  containsvalue__o: method = .int; arg v = .object; ignored = nrxrt..check_non_null(v, 'Hashtable null val'); return (nrxrt..heap_get_payload(_id) as .MapState).contains_val(v)
+  remove__o: method = .object; arg k = .object; ignored = nrxrt..check_non_null(k, 'Hashtable null key'); st = nrxrt..heap_get_payload(_id) as .MapState; old = st.remove_key(k); call nrxrt..heap_set_payload(_id, st as .object); return old
+  keyset__v: method = .object; return map_make_keyset(nrxrt..heap_get_payload(_id) as .MapState)
+  values__v: method = .object; return map_make_values(nrxrt..heap_get_payload(_id) as .MapState)
+  entryset__v: method = .object; return map_make_entryset(nrxrt..heap_get_payload(_id) as .MapState)
+  tostring__v: method = .object; return map_to_string(nrxrt..heap_get_payload(_id) as .MapState)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+c_Properties: class implements .java_lang..t_Object .t_Map .t_Hashtable .t_Properties
+  _id = .int
+  _type = .int
+  *: factory
+    st = .MapState
+    st = .MapState()
+    _id = nrxrt..heap_alloc_payload(st as .object)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.Properties')
+    return
+  size__v: method = .int; return (nrxrt..heap_get_payload(_id) as .MapState).size()
+  isempty__v: method = .int; return size__v() = 0
+  clear__v: method = .void; st = nrxrt..heap_get_payload(_id) as .MapState; call st.clear(); call nrxrt..heap_set_payload(_id, st as .object); return
+  put__oo: method = .object; arg k = .object, v = .object; st = nrxrt..heap_get_payload(_id) as .MapState; old = st.put(k, v); call nrxrt..heap_set_payload(_id, st as .object); return old
+  get__o: method = .object; arg k = .object; return (nrxrt..heap_get_payload(_id) as .MapState).get(k, nrxrt..null_ref())
+  getordefault__oo: method = .object; arg k = .object, d = .object; return (nrxrt..heap_get_payload(_id) as .MapState).get(k, d)
+  containskey__o: method = .int; arg k = .object; return (nrxrt..heap_get_payload(_id) as .MapState).contains_key(k)
+  containsvalue__o: method = .int; arg v = .object; return (nrxrt..heap_get_payload(_id) as .MapState).contains_val(v)
+  remove__o: method = .object; arg k = .object; st = nrxrt..heap_get_payload(_id) as .MapState; old = st.remove_key(k); call nrxrt..heap_set_payload(_id, st as .object); return old
+  keyset__v: method = .object; return map_make_keyset(nrxrt..heap_get_payload(_id) as .MapState)
+  values__v: method = .object; return map_make_values(nrxrt..heap_get_payload(_id) as .MapState)
+  entryset__v: method = .object; return map_make_entryset(nrxrt..heap_get_payload(_id) as .MapState)
+  getproperty__t: method = .object; arg k = .object; return get__o(k)
+  getproperty__tt: method = .object; arg k = .object, def = .object; v = get__o(k); if nrxrt..is_null(v) then return def; return v
+  setproperty__tt: method = .object; arg k = .object, v = .object; return put__oo(k, v)
+  stringpropertynames__v: method = .object; return keyset__v()
+  tostring__v: method = .object; return map_to_string(nrxrt..heap_get_payload(_id) as .MapState)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+HashMap__new__V: procedure = .object; return nrxrt..tag_heap_ref(.c_HashMap() as .object)
+HashMap__new__I: procedure = .object; arg c = .int; if c < 0 then call nrxrt..throw_iae('Illegal capacity'); return nrxrt..tag_heap_ref(.c_HashMap() as .object)
+LinkedHashMap__new__V: procedure = .object; return nrxrt..tag_heap_ref(.c_LinkedHashMap() as .object)
+LinkedHashMap__new__I: procedure = .object; arg c = .int; if c < 0 then call nrxrt..throw_iae('Illegal capacity'); return nrxrt..tag_heap_ref(.c_LinkedHashMap() as .object)
+Hashtable__new__V: procedure = .object; return nrxrt..tag_heap_ref(.c_Hashtable() as .object)
+Hashtable__new__I: procedure = .object; arg c = .int; if c < 0 then call nrxrt..throw_iae('Illegal capacity'); return nrxrt..tag_heap_ref(.c_Hashtable() as .object)
+Properties__new__V: procedure = .object; return nrxrt..tag_heap_ref(.c_Properties() as .object)
+HashSet__new__V: procedure = .object; return nrxrt..tag_heap_ref(.c_HashSet() as .object)
+HashSet__new__I: procedure = .object; arg c = .int; if c < 0 then call nrxrt..throw_iae('Illegal capacity'); return nrxrt..tag_heap_ref(.c_HashSet() as .object)
+HashSet__new__Ljava_util__Collection__: procedure = .object
+  arg col = .object
+  hs = .c_HashSet
+  arr = .object
+  n = .int
+  i = .int
+  ignored = nrxrt..check_non_null(col, 'HashSet(Collection) null')
+  hs = .c_HashSet()
+  arr = (col as .t_Collection).toarray__v()
+  n = nrxrt..arr_len(arr)
+  do i = 0 to n - 1
+    ignored = hs.add__o(nrxrt..arr_get_o(arr, i))
+  end
+  return nrxrt..tag_heap_ref(hs as .object)
+LinkedHashSet__new__V: procedure = .object; return nrxrt..tag_heap_ref(.c_LinkedHashSet() as .object)
+LinkedHashSet__new__I: procedure = .object; arg c = .int; if c < 0 then call nrxrt..throw_iae('Illegal capacity'); return nrxrt..tag_heap_ref(.c_LinkedHashSet() as .object)
+
+/* =========================================================================
+ * StringTokenizer & Random
+ * ========================================================================= */
+
+c_StringTokenizer: class implements .java_lang..t_Object .t_StringTokenizer
+  _id = .int
+  _type = .int
+  *: factory
+    arg str = .string, delims = ' ' || '090a0d0c'x, ret_delims = 0
+    _id = nrxrt..heap_alloc(4)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.StringTokenizer')
+    call nrxrt..field_set_str(self as .object, 1, str)
+    call nrxrt..field_set_str(self as .object, 2, delims)
+    call nrxrt..field_set_int(self as .object, 3, ret_delims)
+    call nrxrt..field_set_int(self as .object, 4, 0)
+    return
+  skip_delims: method = .int
+    arg start0 = .int
+    str = .string
+    del = .string
+    ret_d = .int
+    n = .int
+    p = .int
+    one = .int
+    ch = ''
+    one = 1
+    str = nrxrt..field_get_str(self as .object, 1)
+    del = nrxrt..field_get_str(self as .object, 2)
+    ret_d = nrxrt..field_get_int(self as .object, 3)
+    n = 0
+    assembler strlen n, str
+    p = start0
+    if \ret_d then do
+      do while p < n
+        assembler substring ch, str, p, one
+        if pos(ch, del) = 0 then leave
+        p = p + 1
+      end
+    end
+    return p
+  hasmoretokens__v: method = .int
+    str = .string
+    n = .int
+    cur = .int
+    next_p = .int
+    str = nrxrt..field_get_str(self as .object, 1)
+    n = 0
+    assembler strlen n, str
+    cur = nrxrt..field_get_int(self as .object, 4)
+    next_p = skip_delims(cur)
+    call nrxrt..field_set_int(self as .object, 4, next_p)
+    return next_p < n
+  nexttoken__v: method = .object
+    str = .string
+    del = .string
+    ret_d = .int
+    n = .int
+    cur = .int
+    start0 = .int
+    one = .int
+    ln = .int
+    ch = ''
+    tok = ''
+    one = 1
+    str = nrxrt..field_get_str(self as .object, 1)
+    del = nrxrt..field_get_str(self as .object, 2)
+    ret_d = nrxrt..field_get_int(self as .object, 3)
+    n = 0
+    assembler strlen n, str
+    cur = skip_delims(nrxrt..field_get_int(self as .object, 4))
+    if cur >= n then do
+      call nrxrt..throw_nsee('StringTokenizer exhausted')
+      return nrxrt..null_ref()
+    end
+    start0 = cur
+    do while cur < n
+      assembler substring ch, str, cur, one
+      if pos(ch, del) > 0 then leave
+      cur = cur + 1
+    end
+    if ret_d & start0 = cur then cur = cur + 1
+    ln = cur - start0
+    assembler substring tok, str, start0, ln
+    call nrxrt..field_set_int(self as .object, 4, cur)
+    return java_lang..str_of(tok)
+  counttokens__v: method = .int
+    str = .string
+    del = .string
+    ret_d = .int
+    n = .int
+    p = .int
+    cnt = .int
+    start0 = .int
+    one = .int
+    ch = ''
+    one = 1
+    str = nrxrt..field_get_str(self as .object, 1)
+    del = nrxrt..field_get_str(self as .object, 2)
+    ret_d = nrxrt..field_get_int(self as .object, 3)
+    n = 0
+    assembler strlen n, str
+    p = nrxrt..field_get_int(self as .object, 4)
+    cnt = 0
+    do while p < n
+      p = skip_delims(p)
+      if p >= n then leave
+      start0 = p
+      do while p < n
+        assembler substring ch, str, p, one
+        if pos(ch, del) > 0 then leave
+        p = p + 1
+      end
+      if ret_d & start0 = p then p = p + 1
+      cnt = cnt + 1
+    end
+    return cnt
+  tostring__v: method = .object; return java_lang..str_of('StringTokenizer@' || _id)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+StringTokenizer__new__T: procedure = .object
+  arg s = .object
+  return nrxrt..tag_heap_ref(.c_StringTokenizer(java_lang..str_val(s)) as .object)
+StringTokenizer__new__TT: procedure = .object
+  arg s = .object, d = .object
+  return nrxrt..tag_heap_ref(.c_StringTokenizer(java_lang..str_val(s), java_lang..str_val(d), 0) as .object)
+StringTokenizer__new__TTZ: procedure = .object
+  arg s = .object, d = .object, r = .int
+  return nrxrt..tag_heap_ref(.c_StringTokenizer(java_lang..str_val(s), java_lang..str_val(d), r) as .object)
+
+c_Random: class implements .java_lang..t_Object .t_Random
+  _id = .int
+  _type = .int
+  *: factory
+    arg seed = 25214903917
+    _id = nrxrt..heap_alloc(1)
+    assembler setflags _id, 8388608
+    _type = nrxrt..find_type('java.util.Random')
+    call nrxrt..field_set_int(self as .object, 1, (seed <xor> 25214903917) <and> 281474976710655)
+    return
+  step_bits: method = .int
+    arg bits = .int
+    s = .int
+    s = nrxrt..field_get_int(self as .object, 1)
+    s = (s * 25214903917 + 11) <and> 281474976710655
+    call nrxrt..field_set_int(self as .object, 1, s)
+    return s <shr> (48 - bits)
+  setseed__j: method = .void
+    arg seed = .int
+    call nrxrt..field_set_int(self as .object, 1, (seed <xor> 25214903917) <and> 281474976710655)
+    return
+  nextint__v: method = .int
+    return nrxrt..narrow_int(step_bits(32))
+  nextint__i: method = .int
+    arg bound = .int
+    if bound <= 0 then do
+      call nrxrt..throw_iae('bound must be positive')
+      return 0
+    end
+    return step_bits(31) % bound
+  nextlong__v: method = .int
+    hi = .int
+    lo = .int
+    hi = step_bits(32)
+    lo = step_bits(32)
+    return (hi <shl> 32) + lo
+  nextboolean__v: method = .int
+    return step_bits(1) <> 0
+  nextdouble__v: method = .float
+    hi = .int
+    lo = .int
+    hi = step_bits(26)
+    lo = step_bits(27)
+    return (((hi <shl> 27) + lo) as .float) / 9007199254740992.0
+  tostring__v: method = .object; return java_lang..str_of('Random@' || _id)
+  equals__o: method = .int; arg o = .object; return nrxrt..same_ref(self as .object, o)
+  hashcode__v: method = .int; return _id
+  getclass__v: method = .object; return java_lang..Class__forTypeId(_type)
+
+Random__new__V: procedure = .object
+  return nrxrt..tag_heap_ref(.c_Random(java_lang..System__nanoTime__V()) as .object)
+Random__new__J: procedure = .object
+  arg seed = .int
+  return nrxrt..tag_heap_ref(.c_Random(seed) as .object)
+
+/* =========================================================================
+ * Arrays, Collections, Objects
+ * ========================================================================= */
+
+Arrays__equals__A1_BA1_B: procedure = .int
+  arg a = .object, b = .object
+  if nrxrt..same_ref(a, b) then return 1
+  if nrxrt..is_null(a) | nrxrt..is_null(b) then return 0
+  if nrxrt..arr_len(a) <> nrxrt..arr_len(b) then return 0
+  return bin2x(nrxrt..arr_to_bytes(a)) == bin2x(nrxrt..arr_to_bytes(b))
+
+Arrays__equals__A1_IA1_I: procedure = .int
+  arg a = .object, b = .object
+  n = .int
+  i = .int
+  if nrxrt..same_ref(a, b) then return 1
+  if nrxrt..is_null(a) | nrxrt..is_null(b) then return 0
+  n = nrxrt..arr_len(a)
+  if n <> nrxrt..arr_len(b) then return 0
+  do i = 0 to n - 1
+    if nrxrt..arr_get_i(a, i) <> nrxrt..arr_get_i(b, i) then return 0
+  end
+  return 1
+
+Arrays__equals__A1_JA1_J: procedure = .int; arg a = .object, b = .object; return Arrays__equals__A1_IA1_I(a, b)
+Arrays__equals__A1_CA1_C: procedure = .int; arg a = .object, b = .object; return Arrays__equals__A1_IA1_I(a, b)
+Arrays__equals__A1_ZA1_Z: procedure = .int; arg a = .object, b = .object; return Arrays__equals__A1_IA1_I(a, b)
+
+Arrays__equals__A1_DA1_D: procedure = .int
+  arg a = .object, b = .object
+  n = .int
+  i = .int
+  if nrxrt..same_ref(a, b) then return 1
+  if nrxrt..is_null(a) | nrxrt..is_null(b) then return 0
+  n = nrxrt..arr_len(a)
+  if n <> nrxrt..arr_len(b) then return 0
+  do i = 0 to n - 1
+    if nrxrt..arr_get_f(a, i) <> nrxrt..arr_get_f(b, i) then return 0
+  end
+  return 1
+
+Arrays__equals__A1_OA1_O: procedure = .int
+  arg a = .object, b = .object
+  n = .int
+  i = .int
+  if nrxrt..same_ref(a, b) then return 1
+  if nrxrt..is_null(a) | nrxrt..is_null(b) then return 0
+  n = nrxrt..arr_len(a)
+  if n <> nrxrt..arr_len(b) then return 0
+  do i = 0 to n - 1
+    if \java_lang..obj_equals(nrxrt..arr_get_o(a, i), nrxrt..arr_get_o(b, i)) then return 0
+  end
+  return 1
+
+Arrays__equals__A1_TA1_T: procedure = .int; arg a = .object, b = .object; return Arrays__equals__A1_OA1_O(a, b)
+
+check_fill_range: procedure = .void
+  arg n = .int, from0 = .int, to0 = .int
+  if from0 > to0 then call nrxrt..throw_iae('fromIndex(' || from0 || ') > toIndex(' || to0 || ')')
+  if from0 < 0 | to0 > n then call nrxrt..throw_aioobe('Array range out of bounds')
+  return
+
+Arrays__fill__A1_BIIB: procedure = .void
+  arg arr = .object, f0 = .int, t0 = .int, v = .int
+  n = .int; i = .int
+  n = nrxrt..arr_len(arr)
+  call check_fill_range(n, f0, t0)
+  do i = f0 to t0 - 1; call nrxrt..arr_set_i(arr, i, v); end
+  return
+
+Arrays__fill__A1_BB: procedure = .void; arg arr = .object, v = .int; call Arrays__fill__A1_BIIB(arr, 0, nrxrt..arr_len(arr), v); return
+Arrays__fill__A1_IIII: procedure = .void; arg arr = .object, f0 = .int, t0 = .int, v = .int; call Arrays__fill__A1_BIIB(arr, f0, t0, v); return
+Arrays__fill__A1_II: procedure = .void; arg arr = .object, v = .int; call Arrays__fill__A1_BIIB(arr, 0, nrxrt..arr_len(arr), v); return
+Arrays__fill__A1_JJ: procedure = .void; arg arr = .object, v = .int; call Arrays__fill__A1_BIIB(arr, 0, nrxrt..arr_len(arr), v); return
+Arrays__fill__A1_CC: procedure = .void; arg arr = .object, v = .int; call Arrays__fill__A1_BIIB(arr, 0, nrxrt..arr_len(arr), v); return
+Arrays__fill__A1_ZZ: procedure = .void; arg arr = .object, v = .int; call Arrays__fill__A1_BIIB(arr, 0, nrxrt..arr_len(arr), v); return
+
+Arrays__fill__A1_DD: procedure = .void
+  arg arr = .object, v = .float
+  n = .int; i = .int
+  n = nrxrt..arr_len(arr)
+  do i = 0 to n - 1; call nrxrt..arr_set_f(arr, i, v); end
+  return
+
+Arrays__fill__A1_OIIO: procedure = .void
+  arg arr = .object, f0 = .int, t0 = .int, v = .object
+  n = .int; i = .int
+  n = nrxrt..arr_len(arr)
+  call check_fill_range(n, f0, t0)
+  do i = f0 to t0 - 1; call nrxrt..arr_set_o(arr, i, v); end
+  return
+
+Arrays__fill__A1_OO: procedure = .void; arg arr = .object, v = .object; call Arrays__fill__A1_OIIO(arr, 0, nrxrt..arr_len(arr), v); return
+Arrays__fill__A1_TIIT: procedure = .void; arg arr = .object, f0 = .int, t0 = .int, v = .object; call Arrays__fill__A1_OIIO(arr, f0, t0, v); return
+Arrays__fill__A1_TT: procedure = .void; arg arr = .object, v = .object; call Arrays__fill__A1_OIIO(arr, 0, nrxrt..arr_len(arr), v); return
+
+copy_of_helper: procedure = .object
+  arg src = .object, new_len = .int
+  n = .int
+  k = .int
+  eq = .string
+  res = .object
+  lim = .int
+  n = nrxrt..arr_len(src)
+  if new_len < 0 then do
+    call nrxrt..throw_new(17, 'java.lang.NegativeArraySizeException', 'newLength < 0')
+    return nrxrt..null_ref()
+  end
+  k = nrxrt..arr_elem_kind(src)
+  eq = nrxrt..arr_elem_type(src)
+  res = nrxrt..arr_new1(k, new_len, eq)
+  lim = n
+  if new_len < lim then lim = new_len
+  if lim > 0 then call nrxrt..arr_copy(src, 0, res, 0, lim)
+  return res
+
+copy_range_helper: procedure = .object
+  arg src = .object, from0 = .int, to0 = .int
+  n = .int
+  new_len = .int
+  k = .int
+  eq = .string
+  res = .object
+  lim = .int
+  n = nrxrt..arr_len(src)
+  if from0 < 0 | from0 > n then do
+    call nrxrt..throw_aioobe('from < 0 or from > original.length')
+    return nrxrt..null_ref()
+  end
+  if from0 > to0 then do
+    call nrxrt..throw_iae(from0 || ' > ' || to0)
+    return nrxrt..null_ref()
+  end
+  new_len = to0 - from0
+  k = nrxrt..arr_elem_kind(src)
+  eq = nrxrt..arr_elem_type(src)
+  res = nrxrt..arr_new1(k, new_len, eq)
+  lim = n - from0
+  if new_len < lim then lim = new_len
+  if lim > 0 then call nrxrt..arr_copy(src, from0, res, 0, lim)
+  return res
+
+Arrays__copyOf__A1_BI: procedure = .object; arg s = .object, n = .int; return copy_of_helper(s, n)
+Arrays__copyOf__A1_II: procedure = .object; arg s = .object, n = .int; return copy_of_helper(s, n)
+Arrays__copyOf__A1_JI: procedure = .object; arg s = .object, n = .int; return copy_of_helper(s, n)
+Arrays__copyOf__A1_CI: procedure = .object; arg s = .object, n = .int; return copy_of_helper(s, n)
+Arrays__copyOf__A1_TI: procedure = .object; arg s = .object, n = .int; return copy_of_helper(s, n)
+Arrays__copyOf__A1_OI: procedure = .object; arg s = .object, n = .int; return copy_of_helper(s, n)
+
+Arrays__copyOfRange__A1_BII: procedure = .object; arg s = .object, f = .int, t = .int; return copy_range_helper(s, f, t)
+Arrays__copyOfRange__A1_III: procedure = .object; arg s = .object, f = .int, t = .int; return copy_range_helper(s, f, t)
+Arrays__copyOfRange__A1_TII: procedure = .object; arg s = .object, f = .int, t = .int; return copy_range_helper(s, f, t)
+Arrays__copyOfRange__A1_OII: procedure = .object; arg s = .object, f = .int, t = .int; return copy_range_helper(s, f, t)
+
+Arrays__asList__A1_O: procedure = .object
+  arg arr = .object
+  al = .c_ArrayList
+  n = .int
+  i = .int
+  n = nrxrt..arr_len(arr)
+  al = .c_ArrayList()
+  do i = 0 to n - 1
+    ignored = al.add__o(nrxrt..arr_get_o(arr, i))
+  end
+  return nrxrt..tag_heap_ref(al as .object)
+
+Arrays__asList__A1_T: procedure = .object; arg arr = .object; return Arrays__asList__A1_O(arr)
+
+Arrays__toString__A1_I: procedure = .object
+  arg arr = .object
+  n = .int; i = .int; out = '['
+  if nrxrt..is_null(arr) then return java_lang..str_of('null')
+  n = nrxrt..arr_len(arr)
+  do i = 0 to n - 1
+    if i > 0 then out = out || ', '
+    out = out || nrxrt..arr_get_i(arr, i)
+  end
+  return java_lang..str_of(out || ']')
+
+Arrays__toString__A1_B: procedure = .object; arg arr = .object; return Arrays__toString__A1_I(arr)
+Arrays__toString__A1_J: procedure = .object; arg arr = .object; return Arrays__toString__A1_I(arr)
+
+Arrays__toString__A1_O: procedure = .object
+  arg arr = .object
+  n = .int; i = .int; out = '['
+  if nrxrt..is_null(arr) then return java_lang..str_of('null')
+  n = nrxrt..arr_len(arr)
+  do i = 0 to n - 1
+    if i > 0 then out = out || ', '
+    out = out || java_lang..obj_to_str(nrxrt..arr_get_o(arr, i))
+  end
+  return java_lang..str_of(out || ']')
+
+Arrays__toString__A1_T: procedure = .object; arg arr = .object; return Arrays__toString__A1_O(arr)
+
+Arrays__sort__A1_I: procedure = .void
+  arg arr = .object
+  n = .int; gap = .int; i = .int; j = .int; v = .int
+  n = nrxrt..arr_len(arr)
+  gap = n <idiv> 2
+  do while gap > 0
+    do i = gap to n - 1
+      v = nrxrt..arr_get_i(arr, i)
+      j = i
+      do while j >= gap
+        if nrxrt..arr_get_i(arr, j - gap) <= v then leave
+        call nrxrt..arr_set_i(arr, j, nrxrt..arr_get_i(arr, j - gap))
+        j = j - gap
+      end
+      call nrxrt..arr_set_i(arr, j, v)
+    end
+    gap = gap <idiv> 2
+  end
+  return
+
+Arrays__sort__A1_J: procedure = .void; arg arr = .object; call Arrays__sort__A1_I(arr); return
+
+Arrays__sort__A1_T: procedure = .void
+  arg arr = .object
+  n = .int; i = .int; sarr = .string[]
+  n = nrxrt..arr_len(arr)
+  if n <= 1 then return
+  do i = 1 to n
+    sarr[i] = java_lang..str_val(nrxrt..arr_get_o(arr, i - 1))
+  end
+  ignored = arraysort(sarr)
+  do i = 1 to n
+    call nrxrt..arr_set_o(arr, i - 1, java_lang..str_of(sarr[i]))
+  end
+  return
+
+Collections__emptyList__V: procedure = .object; return nrxrt..tag_heap_ref(.c_ArrayList() as .object)
+Collections__emptySet__V: procedure = .object; return nrxrt..tag_heap_ref(.c_HashSet() as .object)
+Collections__emptyMap__V: procedure = .object; return nrxrt..tag_heap_ref(.c_HashMap() as .object)
+Collections__singletonList__O: procedure = .object
+  arg elem = .object
+  al = .c_ArrayList
+  al = .c_ArrayList()
+  ignored = al.add__o(elem)
+  return nrxrt..tag_heap_ref(al as .object)
+
+Collections__reverse__Ljava_util__List__: procedure = .void
+  arg lst = .object
+  l = .t_List
+  lo = .int
+  hi = .int
+  tmp = .object
+  ign_obj = .object
+  ignored = nrxrt..check_non_null(lst, 'Collections.reverse null')
+  l = lst as .t_List
+  lo = 0
+  hi = l.size__v() - 1
+  do while lo < hi
+    tmp = l.get__i(lo)
+    ign_obj = l.set__io(lo, l.get__i(hi))
+    ign_obj = l.set__io(hi, tmp)
+    lo = lo + 1
+    hi = hi - 1
+  end
+  return
+
+Objects__equals__OO: procedure = .int; arg a = .object, b = .object; return java_lang..obj_equals(a, b)
+Objects__hashCode__O: procedure = .int; arg o = .object; return java_lang..obj_hash(o)
+Objects__requireNonNull__O: procedure = .object; arg o = .object; ignored = nrxrt..check_non_null(o, 'Objects.requireNonNull'); return o
+Objects__requireNonNull__OT: procedure = .object; arg o = .object, m = .object; if nrxrt..is_null(o) then call nrxrt..throw_npe(java_lang..str_val(m)); return o
+Objects__toString__O: procedure = .object; arg o = .object; return java_lang..str_of(java_lang..obj_to_str(o))
+Objects__toString__OT: procedure = .object; arg o = .object, d = .object; if nrxrt..is_null(o) then return d; return java_lang..str_of(java_lang..obj_to_str(o))
+Objects__isNull__O: procedure = .int; arg o = .object; return nrxrt..is_null(o)
+Objects__nonNull__O: procedure = .int; arg o = .object; return \nrxrt..is_null(o)

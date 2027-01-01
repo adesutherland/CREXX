@@ -1,0 +1,229 @@
+/* P1 Conformance Fixture 13:
+ * - N4: Automatic & explicit cyclic garbage collection (> 10,000 cyclic nodes allocated
+ *       and reclaimed) while a yielded cooperative Thread fiber holds a live cyclic graph
+ *       solely in its local frame registers.
+ * - N6: Cooperative java.lang.Thread + java.lang.Runnable + extends Thread + protect
+ *       monitors (`method ... protect`, `method ... static protect` unified with
+ *       `Cls.class`, `do protect`, `select protect`, `loop protect`), re-entrancy,
+ *       return/leave/iterate release, and exception-unwind monitor release.
+ */
+options binary
+
+class CycleNode public
+  properties public
+    peer = CycleNode
+    payload = String
+    tag = int
+  method CycleNode(t = int, p = String) public
+    tag = t
+    payload = p
+
+class FiberRootTask public implements Runnable
+  properties public
+    ready = boolean 0
+    release = boolean 0
+    survived = int 0
+  method run() public
+    a = CycleNode(707, 'root-A')
+    b = CycleNode(808, 'fiber-alive')
+    a.peer = b
+    b.peer = a
+    b = null
+    ready = 1
+    loop while \release
+      Thread.yield()
+    end
+    if a.peer \== null & a.peer.peer == a & a.tag = 707 & a.peer.tag = 808 & a.peer.payload.equals('fiber-alive') then do
+      survived = 1
+    end
+
+class SharedVault public
+  properties private
+    active = int 0
+    maxActive = int 0
+    total = int 0
+  properties private static
+    sActive = int 0
+    sMaxActive = int 0
+    sTotal = int 0
+
+  method getTotal() public returns int; return total
+  method getMaxActive() public returns int; return maxActive
+  method getStaticTotal() public static returns int; return sTotal
+  method getStaticMaxActive() public static returns int; return sMaxActive
+
+  method addStep(delta = int) public protect
+    active = active + 1
+    if active > maxActive then maxActive = active
+    Thread.yield()
+    total = total + reentrantAdjust(delta)
+    active = active - 1
+
+  method reentrantAdjust(delta = int) public protect returns int
+    acc = 0
+    do protect this
+      select protect this case delta
+        when 2 then do
+          loop protect this k = 1 to 2
+            acc = acc + 1
+          end
+        end
+        otherwise acc = delta
+      end
+    end
+    return acc
+
+  method addStaticMethod(v = int) public static protect
+    sActive = sActive + 1
+    if sActive > sMaxActive then sMaxActive = sActive
+    Thread.yield()
+    sTotal = sTotal + v
+    sActive = sActive - 1
+
+  method addStaticBlock(v = int) public static
+    do protect SharedVault.class
+      sActive = sActive + 1
+      if sActive > sMaxActive then sMaxActive = sActive
+      Thread.yield()
+      sTotal = sTotal + v
+      sActive = sActive - 1
+    end
+
+  method unwindExercise(extLock = Object, mode = int) public protect returns int
+    if mode = 1 then do
+      do label D1 protect extLock
+        if mode = 1 then leave D1
+      end
+      return 11
+    end
+    if mode = 2 then do
+      cnt = 0
+      loop label L1 protect extLock k = 1 to 5
+        if k = 2 then iterate L1
+        cnt = cnt + 1
+        if k = 4 then leave L1
+      end
+      return cnt
+    end
+    do protect extLock
+      Thread.yield()
+      signal IllegalStateException('boom-protect')
+    end
+    return 0
+
+class VaultRunnableWorker public implements Runnable
+  properties private
+    vault = SharedVault
+    useBlockStatic = boolean
+  method VaultRunnableWorker(v = SharedVault, useBlk = boolean) public
+    vault = v
+    useBlockStatic = useBlk
+  method run() public
+    loop i = 1 to 10
+      vault.addStep(2)
+      if useBlockStatic then SharedVault.addStaticBlock(3)
+      else SharedVault.addStaticMethod(3)
+    end
+
+class VaultSubThread public extends Thread
+  properties private
+    vault = SharedVault
+  properties public
+    seenName = String ''
+  method VaultSubThread(v = SharedVault, nm = String) public
+    super(nm)
+    vault = v
+  method run() public
+    seenName = Thread.currentThread().getName()
+    loop i = 1 to 10
+      vault.addStep(2)
+      SharedVault.addStaticMethod(3)
+    end
+
+class UnwindThrowerTask public implements Runnable
+  properties public
+    vault = SharedVault
+    extLock = Object
+    r1 = int 0
+    r2 = int 0
+    caughtBoom = int 0
+  method UnwindThrowerTask(v = SharedVault, lk = Object) public
+    vault = v
+    extLock = lk
+  method run() public
+    r1 = vault.unwindExercise(extLock, 1)
+    r2 = vault.unwindExercise(extLock, 2)
+    do
+      vault.unwindExercise(extLock, 3)
+    catch ex = IllegalStateException
+      if ex.getMessage().equals('boom-protect') then caughtBoom = 1
+    end
+
+class UnwindAcquirerTask public implements Runnable
+  properties public
+    vault = SharedVault
+    extLock = Object
+    acquired = int 0
+  method UnwindAcquirerTask(v = SharedVault, lk = Object) public
+    vault = v
+    extLock = lk
+  method run() public
+    do protect extLock
+      vault.addStep(2)
+      acquired = 1
+    end
+
+class pos_13_p1_gc_fibers_protect public final
+
+  method dropOneCycle(idx = int) public static
+    x = CycleNode(idx, 'dead-x')
+    y = CycleNode(idx + 1, 'dead-y')
+    x.peer = y
+    y.peer = x
+
+  method main(args = String[]) public static
+    /* --- N4: 6,000 dead 2-node cycles (12,000 cyclic objects) by default + live fiber root --- */
+    pairs = 6000
+    if args.length > 0 then pairs = Integer.parseInt(args[0])
+    mid = pairs % 2
+    rtask = FiberRootTask()
+    rthr = Thread(rtask, 'RootHolder')
+    rthr.start()
+    loop while \rtask.ready
+      Thread.yield()
+    end
+    loop i = 1 to pairs
+      dropOneCycle(i)
+      if i = mid then System.gc()
+    end
+    System.gc()
+    rtask.release = 1
+    rthr.join()
+    say 'N4.gc_fiber_root=' || rtask.survived || ',alive=' || rthr.isAlive()
+
+    /* --- N6: Multi-fiber protect mutual exclusion, static Cls.class unification & extends Thread --- */
+    vault = SharedVault()
+    w1 = Thread(VaultRunnableWorker(vault, 0), 'Worker-1')
+    w2 = Thread(VaultRunnableWorker(vault, 1), 'Worker-2')
+    w3 = VaultSubThread(vault, 'SubWorker-3')
+    w1.start()
+    w2.start()
+    w3.start()
+    w1.join()
+    w2.join()
+    w3.join()
+    say 'N6.mutex=' || vault.getTotal() || ',max=' || vault.getMaxActive() || ',static=' || SharedVault.getStaticTotal() || ',smax=' || SharedVault.getStaticMaxActive() || ',sub=' || w3.seenName
+
+    /* --- N6: leave/iterate/return + exception-unwind monitor release --- */
+    extLock = Object()
+    utask = UnwindThrowerTask(vault, extLock)
+    uthr = Thread(utask, 'Unwinder')
+    uthr.start()
+    uthr.join()
+
+    atask = UnwindAcquirerTask(vault, extLock)
+    athr = Thread(atask, 'Acquirer')
+    athr.start()
+    athr.join()
+    say 'N6.unwind=' || utask.r1 || ',' || utask.r2 || ',' || utask.caughtBoom || ',' || atask.acquired || ',total=' || vault.getTotal()
+    say 'PASS: pos_13_p1_gc_fibers_protect'

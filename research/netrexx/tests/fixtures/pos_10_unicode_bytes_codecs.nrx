@@ -1,0 +1,38 @@
+/* Conformance Fixture 10: netrexx.unicode.Bytes strict & replacement codecs across UTF-8/16/32 & Windows-1252. */
+options binary
+import netrexx.unicode.Bytes
+import java.nio.charset.CharacterCodingException
+
+class pos_10_unicode_bytes_codecs public
+  method main(args = String[]) public static
+    text = String '\u00E9\U0001F642'
+    utf8 = Bytes.encode(text, 'UTF-8')
+    utf16be = Bytes.encode(text, 'UTF-16BE')
+    utf32le = Bytes.encode(text, 'UTF-32LE')
+
+    rt8 = Bytes.decode(utf8, 'UTF-8').equals(text)
+    rt16 = Bytes.decode(utf16be, 'UTF-16BE').equals(text)
+    rt32 = Bytes.decode(utf32le, 'UTF-32LE').equals(text)
+    say 'len8=' || utf8.length || ' len16=' || utf16be.length || ' len32=' || utf32le.length || ' rt=' || rt8 || rt16 || rt32
+
+    euro1252 = Bytes.encode('\u20AC', 'Windows-1252')
+    say 'cp1252Len=' || euro1252.length || ' cp1252Byte=' || Byte.toUnsignedInt(euro1252[0]) || ' cp1252Rt=' || Bytes.decode(euro1252, 'Windows-1252').equals('\u20AC')
+
+    badCesu8 = byte[3]
+    badCesu8[0] = byte -19
+    badCesu8[1] = byte -96
+    badCesu8[2] = byte -128
+    decodable = Bytes.isDecodable(badCesu8, 'UTF-8')
+    caught = boolean 0
+    do
+      Bytes.decode(badCesu8, 'UTF-8')
+    catch CharacterCodingException
+      caught = 1
+    end
+
+    badSingle = byte[3]
+    badSingle[0] = byte 65
+    badSingle[1] = byte -1
+    badSingle[2] = byte 66
+    replaced = Bytes.decodeReplacing(badSingle, 'UTF-8', '?')
+    say 'cesu8Valid=' || decodable || ' cesu8Caught=' || caught || ' replaced=' || replaced

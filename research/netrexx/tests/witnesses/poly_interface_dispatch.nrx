@@ -1,0 +1,13 @@
+/* RXAS Witness Input 2: Retained polymorphic interface dispatch (causal blocker: open interface Metric). */
+options binary
+
+class Metric interface public
+  method score() returns int
+
+class FastMetric public implements Metric
+  method score() public returns int
+    return 42
+
+class PolyCheck public final
+  method evalMetric(m = Metric) public static returns int
+    return m.score()

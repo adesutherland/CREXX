@@ -1,0 +1,17 @@
+/* Conformance Fixture 07: parse templates (words, literal delimiters, placeholders, columns, dynamic patterns). */
+options nobinary decimal
+
+class pos_07_parse_templates public
+  method main(args = String[]) public static
+    parse 'alpha beta gamma delta' first second rest
+    say 'words=' || first || '|' || second || '|' || rest
+
+    parse 'user=adrian;role=architect;mode=leveln' 'user=' user ';role=' . ';mode=' mode
+    say 'delim=' || user || '|' || mode
+
+    parse 'NRX2026PASS' 1 prefix 4 year +4 status
+    say 'cols=' || prefix || '|' || year || '|' || status
+
+    sep = '::'
+    parse 'left::middle::right' p1 (sep) p2 (sep) p3
+    say 'varsep=' || p1 || '|' || p2 || '|' || p3

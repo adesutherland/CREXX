@@ -1,0 +1,3 @@
+len8=6 len16=6 len32=8 rt=111
+cp1252Len=1 cp1252Byte=128 cp1252Rt=1
+cesu8Valid=0 cesu8Caught=1 replaced=A?B

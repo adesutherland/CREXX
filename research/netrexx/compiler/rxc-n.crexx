@@ -1,0 +1,137 @@
+/* cREXX License (MIT).
+ * Level N (NetRexx) Pure-Rexx CLI Driver (`rxc-n`).
+ * Supports AOT RXAS emission (`--emit-rxas`), assembly (`--assemble`),
+ * standalone linking (`--link`), and direct in-memory source execution (`--run`).
+ */
+options levelb
+import rxfnsb
+import rxfs
+import llncompiler
+
+print_usage: procedure = .int
+  say 'Usage: rxc-n [options] <file.nrx> [-- program_args...]'
+  say 'Options:'
+  say '  -o, --output <path>        Destination .rxas or (with --link) .rxbin path'
+  say '  -i, --import <dir>         Add .rxbin / sibling .nrx search directory (repeatable)'
+  say '  -s, --source <dir>         Add sibling .nrx source search directory (repeatable)'
+  say '  --emit-rxas                Emit catalogue-checked RXAS 1.0 (default)'
+  say '  --assemble                 Assemble emitted RXAS to unlinked .rxbin via rxas'
+  say '  --link                     Assemble and link standalone .rxbin executable via rxlink'
+  say '  --run                      Execute directly from LLIR v2 via llirexecute (-- passes args)'
+  say '  -n, --no-opt               Disable Tier-1 LLIR and Tier-2 rxas optimisations'
+  say '  --binary / --nobinary      Default arithmetic/string mode when omitted in source'
+  say '  --strictcase               Enforce case-sensitive identifier/type/method resolution'
+  say '  --strictargs               Require explicit () on zero-argument method calls'
+  say '  --strictassign             Require exact/widening types without implicit narrowing'
+  say '  --strictsignal             Require checked exceptions to be caught or declared'
+  say '  --fuel <steps>             Maximum instruction budget for --run dynamic execution'
+  say '  --toolchain-build <dir>    cREXX build root (default: cmake-build-compilers-debug)'
+  say '  --build-dir <dir>          Level N build root (default: <toolchain-build>/research-netrexx)'
+  say '  -h, --help                 Display this help summary'
+  return 0
+
+infer_default_dirs: procedure = .void
+  arg expose opts = .llncompiler..options_bundle
+  exedir = .string
+  parent = .string
+  grand = .string
+  slash = .int
+  slash2 = .int
+  exedir = ''
+  do
+    exedir = rxfs..loadpath()
+  on signal
+    exedir = ''
+  end
+  if exedir \== '' then do
+    /* Typically <toolchain-build>/research-netrexx/bin */
+    slash = max(lastpos('/', exedir), lastpos('\', exedir))
+    if slash > 1 then do
+      parent = left(exedir, slash - 1)
+      if rxfs..isfile(parent || '/lib/nrxrt.rxbin') then do
+        call opts.set_builddir(parent)
+        slash2 = max(lastpos('/', parent), lastpos('\', parent))
+        if slash2 > 1 then do
+          grand = left(parent, slash2 - 1)
+          if rxfs..isfile(grand || '/bin/rxas') | rxfs..isfile(grand || '/bin/rxas.exe') then do
+            call opts.set_toolchain(grand)
+          end
+        end
+      end
+    end
+  end
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  opts = .llncompiler..options_bundle
+  run_args = .string[]
+  source_file = .string
+  in_prog_args = .int
+  i = .int
+  a = .string
+  diag = .string
+  work = .int
+
+  opts = .llncompiler..options_bundle()
+  call infer_default_dirs(opts)
+  source_file = ''
+  in_prog_args = 0
+  i = 1
+  do while i <= argv[0]
+    a = argv[i]
+    if in_prog_args then do
+      run_args[run_args[0] + 1] = a
+      i = i + 1
+      iterate
+    end
+    if a == '--' then do
+      in_prog_args = 1
+      i = i + 1
+      iterate
+    end
+    if a == '-h' | a == '--help' then return print_usage()
+    if a == '--emit-rxas' then do; call opts.set_mode('emit-rxas'); i = i + 1; iterate; end
+    if a == '--assemble' then do; call opts.set_mode('assemble'); i = i + 1; iterate; end
+    if a == '--link' then do; call opts.set_mode('link'); i = i + 1; iterate; end
+    if a == '--run' then do; call opts.set_mode('run'); i = i + 1; iterate; end
+    if a == '-n' | a == '--no-opt' then do; call opts.set_optimise(0); i = i + 1; iterate; end
+    if a == '--binary' then do; call opts.set_def_bin(1); i = i + 1; iterate; end
+    if a == '--nobinary' then do; call opts.set_def_bin(0); i = i + 1; iterate; end
+    if a == '--strictcase' then do; call opts.set_def_scase(1); i = i + 1; iterate; end
+    if a == '--strictargs' then do; call opts.set_def_sargs(1); i = i + 1; iterate; end
+    if a == '--strictassign' then do; call opts.set_def_sassign(1); i = i + 1; iterate; end
+    if a == '--strictsignal' then do; call opts.set_def_ssig(1); i = i + 1; iterate; end
+    if (a == '-o' | a == '--output') & i + 1 <= argv[0] then do
+      call opts.set_output(argv[i + 1]); i = i + 2; iterate
+    end
+    if (a == '-i' | a == '--import') & i + 1 <= argv[0] then do
+      call opts.add_import(argv[i + 1]); i = i + 2; iterate
+    end
+    if (a == '-s' | a == '--source') & i + 1 <= argv[0] then do
+      call opts.add_source(argv[i + 1]); i = i + 2; iterate
+    end
+    if a == '--fuel' & i + 1 <= argv[0] then do
+      call opts.set_fuel(argv[i + 1] as .int); i = i + 2; iterate
+    end
+    if a == '--toolchain-build' & i + 1 <= argv[0] then do
+      call opts.set_toolchain(argv[i + 1]); i = i + 2; iterate
+    end
+    if a == '--build-dir' & i + 1 <= argv[0] then do
+      call opts.set_builddir(argv[i + 1]); i = i + 2; iterate
+    end
+    if left(a, 1) == '-' then do
+      say 'COMPILE_ERROR: #CLI_ERROR: unknown option ''' || a || ''''
+      return 2
+    end
+    if source_file == '' then source_file = a
+    else run_args[run_args[0] + 1] = a
+    i = i + 1
+  end
+
+  if source_file == '' then do
+    say 'COMPILE_ERROR: #CLI_ERROR: missing <file.nrx> input'
+    return 2
+  end
+
+  return llncompiler..compile_or_run(source_file, opts, run_args, diag, work)

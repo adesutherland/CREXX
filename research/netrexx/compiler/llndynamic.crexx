@@ -1,0 +1,2207 @@
+/* cREXX License (MIT).
+ * Level N (NetRexx) Direct In-Memory Execution Backend (`rxc-n --run`).
+ *
+ * Executes checked LLIR v2 modules directly over shared `llirexecute`
+ * (`rxfnsl-execute.rxbin`) with live `.object` handles in `nrxrt._heap` and
+ * the 9 clean-room pure-Rexx stdlib modules, producing zero persistent `.rxas`
+ * or `.rxbin` artifacts on disk.
+ */
+options levelb
+namespace llndynamic expose execute_dynamic
+import rxfnsb
+import llir
+import llirgraph
+import llireffects
+import llirexecute
+import llscalar
+import llnsymbols
+import llnfront
+import llngraph
+import nrxrt
+import java_lang
+import java_util
+import netrexx_lang
+import netrexx_unicode
+import java_text
+import java_io
+import java_nio
+import java_nio_charset
+import java_nio_file
+
+dyn_boot: initialiser expose _dyn_plan _dyn_fuel _dyn_run_count _dyn_run_qnames _dyn_run_fns
+  _dyn_plan = .llirexecute..plan
+  _dyn_fuel = 10000000
+  _dyn_run_count = 0
+  _dyn_run_qnames = .string[]
+  _dyn_run_fns = .int[]
+  return
+
+find_dyn_run_fn: procedure = .int expose _dyn_run_count _dyn_run_qnames _dyn_run_fns
+  arg obj = .object
+  qn = .string
+  i = .int
+  if nrxrt..is_null(obj) then return 0
+  qn = nrxrt..type_name(nrxrt..ref_type(obj))
+  do i = 1 to _dyn_run_count
+    if _dyn_run_qnames[i] == qn then return _dyn_run_fns[i]
+  end
+  return 0
+
+dyn_run_target: procedure = .void expose _dyn_plan _dyn_fuel _dyn_run_count _dyn_run_qnames _dyn_run_fns
+  arg target = .object
+  fn_id = .int
+  fsess = .llirexecute..session
+  svals = .object[]
+  spres = .int[]
+  fres = .llirexecute..result
+  ign_exc = .object
+  if_run = .java_lang..t_Runnable
+  if nrxrt..is_null(target) then return
+  fn_id = find_dyn_run_fn(target)
+  if fn_id > 0 then do
+    fsess = .llirexecute..session(_dyn_plan, _dyn_fuel, 512, 4000000, 268435456)
+    svals[1] = mk_ref(target) as .object
+    spres[1] = 1
+    fres = fsess.start(fn_id, svals, spres)
+    if fres.status() \== 'done' then ign_exc = nrxrt..take_active_exc()
+    return
+  end
+  if target is .java_lang..t_Runnable then do
+    if_run = target as .java_lang..t_Runnable
+    call if_run.run__v()
+  end
+  return
+
+dyn_thread_fiber_entry: procedure = .void
+  arg slot_id = .int
+  target = .object
+  ign_exc = .object
+  call nrxrt..thread_enter_fiber(slot_id)
+  target = nrxrt..thread_target_of(slot_id)
+  do
+    if \nrxrt..is_null(target) then call dyn_run_target(target)
+  on signal as sig
+    ign_exc = nrxrt..catch_signal(sig)
+  end
+  call nrxrt..thread_finish_fiber(slot_id)
+  return
+
+dyn_start_thread: procedure = .void
+  arg self_obj = .object
+  slot_id = .int
+  st = 0
+  cid = 0
+  slot_id = nrxrt..field_get_int(self_obj, 1)
+  if slot_id <= 0 | nrxrt..thread_state_of(slot_id) <> 0 then do
+    call nrxrt..throw_ise('IllegalThreadStateException: Thread already started')
+    return
+  end
+  assembler fiberfork st, cid, dyn_thread_fiber_entry(), slot_id
+  if st <> 0 then do
+    call nrxrt..throw_ise('Failed to start cooperative Thread fiber (status=' || st || ')')
+    return
+  end
+  call nrxrt..thread_bind_fid(slot_id, cid)
+  return
+
+lower_ascii: procedure = .string
+  arg text = .string
+  bytes = .binary
+  i = .int
+  c = .int
+  bytes = text as .binary
+  do i = 0 to <blen>(bytes) - 1
+    c = <at..u8>(i) bytes
+    if c >= 65 & c <= 90 then <at..u8>(i) bytes = c + 32
+  end
+  return bytes as .string
+
+mk_bool: procedure = .llirexecute..value
+  arg b = .int
+  bits = .binary
+  call binresize bits, 1
+  if b <> 0 then <at..u8>(0) bits = 1
+  else <at..u8>(0) bits = 0
+  return .llirexecute..value('core.boolean', bits)
+
+mk_int: procedure = .llirexecute..value
+  arg v = .int
+  bits = .binary
+  call binresize bits, 8
+  <at..i64>(0) bits = v
+  return .llirexecute..value('nrx.int', bits)
+
+un_int: procedure = .int
+  arg item = .llirexecute..value
+  bits = .binary
+  bits = item.bits()
+  return <at..i64>(0) bits
+
+mk_flt: procedure = .llirexecute..value
+  arg v = .float
+  bits = .binary
+  call binresize bits, 8
+  <at..f64>(0) bits = v
+  return .llirexecute..value('nrx.flt', bits)
+
+un_flt: procedure = .float
+  arg item = .llirexecute..value
+  bits = .binary
+  bits = item.bits()
+  return <at..f64>(0) bits
+
+mk_ref: procedure = .llirexecute..value
+  arg obj = .object
+  if initialized(obj) = 0 then return .llirexecute..value('nrx.ref', ''x as .binary, nrxrt..null_ref())
+  return .llirexecute..value('nrx.ref', ''x as .binary, obj)
+
+un_ref: procedure = .object
+  arg item = .llirexecute..value
+  if item.haspayload() then return item.payload()
+  return nrxrt..null_ref()
+
+/* Custom live-object type service for nrx.ref */
+nrx_reftype: class implements .llirexecute..typehandler
+  *: factory
+    return
+  materialize: method = .llirexecute..value
+    arg type = .string, bits = .binary
+    return .llirexecute..value(type, bits, nrxrt..null_ref())
+  check: method = .string
+    arg item = .llirexecute..value
+    if item.type() \== 'nrx.ref' then return 'expected nrx.ref carrier'
+    if item.haspayload() = 0 then return 'nrx.ref requires live object payload'
+    return ''
+  bytes: method = .int
+    arg item = .llirexecute..value
+    return 32
+
+/* Custom event validator admitting native signals + ThrownSignal / ExitSignal */
+nrx_events: class implements .llirexecute..eventhandler
+  *: factory
+    return
+  check: method = .string
+    arg event = .object
+    if initialized(event) = 0 then return 'uninitialized event'
+    if event is .runtime_signal then return ''
+    if event is .nrxrt..ThrownSignal then return ''
+    if event is .nrxrt..ExitSignal then return ''
+    return 'unadmitted dynamic event'
+  bytes: method = .int
+    arg event = .object
+    return 64
+
+/* Runtime operation handler for all SK_1..SK_58 extension operations */
+nrx_handler: class implements .llirexecute..handler
+  _typename = .string[]
+  _qnames = .string[]
+  _sk = .int[]
+  _aux1 = .int[]
+  _aux2 = .int[]
+  _s1 = .string[]
+  _s2 = .string[]
+
+  *: factory
+    arg graph_ref = reference .llngraph..graph_unit
+    g = .llngraph..graph_unit
+    reg = .llnsymbols..registry
+    code = .llir..module
+    store = .llir..arena
+    contract = .llir..contract
+    i = .int
+    g = dereference graph_ref
+    reg = g.registry()
+    do i = 1 to reg.type_count()
+      _qnames[i] = reg.qname(i)
+    end
+    do i = 1 to g.site_count()
+      _sk[i] = g.site_kind(i)
+      _aux1[i] = g.site_aux1(i)
+      _aux2[i] = g.site_aux2(i)
+      _s1[i] = g.site_str1(i)
+      _s2[i] = g.site_str2(i)
+    end
+    code = dereference g.module_ref()
+    store = dereference code.storage()
+    contract = dereference store.contract()
+    schema = dereference contract.data()
+    do i = 1 to schema.types()
+      _typename[i] = schema.typename(i)
+    end
+    return
+
+  cleanup: method = .void
+    arg reason = .string
+    return
+
+  execute: method = .llirexecute..outcome
+    arg request = .llirexecute..request
+    op = .llir..opview
+    bits = .binary
+    site = .int
+    sk = .int
+    aux1 = .int
+    aux2 = .int
+    s1 = .string
+    s2 = .string
+    out = .llirexecute..outcome
+    fault = .llirexecute..outcome
+    ev = .object
+    exc = .object
+    tsig = .nrxrt..ThrownSignal
+    esig = .nrxrt..ExitSignal
+
+    op = request.operation()
+    bits = op.attribute('site')
+    site = <at..i64>(0) bits
+    sk = _sk[site]
+    aux1 = _aux1[site]
+    aux2 = _aux2[site]
+    s1 = _s1[site]
+    s2 = _s2[site]
+
+    /* SK_CATCH_EXC (50): inspect delivered fault capsule on protected frame */
+    if sk = 50 then do
+      if nrxrt..is_exit_pending() then do
+        out = .llirexecute..outcome('failure', 'EXIT', 'exit')
+        esig = .nrxrt..ExitSignal.of(0)
+        call out.setevent(esig as .object, 64)
+        return out
+      end
+      exc = nrxrt..take_active_exc()
+      if nrxrt..is_null(exc) & request.hasfault() then do
+        fault = request.fault()
+        if fault.hasevent() then do
+          ev = fault.event()
+          if ev is .nrxrt..ExitSignal then do
+            out = .llirexecute..outcome('failure', 'EXIT', 'exit')
+            call out.setevent(ev, 64)
+            return out
+          end
+          if ev is .nrxrt..ThrownSignal then do
+            tsig = ev as .nrxrt..ThrownSignal
+            exc = tsig.throwable()
+          end
+          else if ev is .rxfnsb..signal then do
+            exc = nrxrt..catch_signal(ev as .rxfnsb..signal)
+          end
+        end
+      end
+      if nrxrt..is_null(exc) then exc = nrxrt..make_throwable(6, 'RuntimeException')
+      out = .llirexecute..outcome()
+      call out.add(mk_ref(exc))
+      return out
+    end
+
+    do
+      return run_site(request, sk, aux1, aux2, s1, s2)
+    on signal as sig
+      if nrxrt..is_exit_pending() then do
+        out = .llirexecute..outcome('failure', 'EXIT', 'exit')
+        esig = .nrxrt..ExitSignal.of(0)
+        call out.setevent(esig as .object, 64)
+        return out
+      end
+      exc = nrxrt..catch_signal(sig)
+      tsig = .nrxrt..ThrownSignal.of(exc)
+      out = .llirexecute..outcome('failure', 'NRX_THROW', nrxrt..throwable_qname(exc))
+      call out.setevent(tsig as .object, 64)
+      return out
+    end
+    return .llirexecute..outcome('failure', 'NRX_INTERNAL', 'unreachable')
+
+  run_site: method = .llirexecute..outcome
+    arg request = .llirexecute..request, sk = .int, aux1 = .int, aux2 = .int, s1 = .string, s2 = .string
+    out = .llirexecute..outcome
+    op = .llir..opview
+    res_h = .llir..valuehandle
+    in_h = .llir..valuehandle
+    ret_tname = .string
+    in1_tname = .string
+    iv1 = .int; iv2 = .int; iv3 = .int; ires = .int
+    fv1 = .float; fv2 = .float; fres = .float
+    ov1 = .object; ov2 = .object; ov3 = .object; ores = .object
+    bar = .int; sup_qn = .string; if_csv = .string
+    hid = .int; tid = .int; row_arr = .object
+    b1 = .int; b2 = .int; mpart = .string
+
+    out = .llirexecute..outcome()
+    op = request.operation()
+    ret_tname = 'core.void'
+    if op.results() > 0 then do
+      res_h = op.result(1)
+      ret_tname = _typename[res_h.type().id()]
+    end
+
+    if sk = 1 then do
+      call out.add(mk_bool(un_int(request.at(1)) <> 0))
+      return out
+    end
+    if sk = 2 then do
+      call out.add(mk_ref(java_lang..str_of(s1)))
+      return out
+    end
+    if sk = 3 then do
+      call out.add(mk_ref(netrexx_lang..rexx_of(s1)))
+      return out
+    end
+    if sk = 4 then do
+      /* SK_ALLOC_OBJ: aux1 = cls_t, aux2 = num_slots */
+      hid = nrxrt..heap_alloc(aux2)
+      tid = nrxrt..find_type(_qnames[aux1])
+      call out.add(mk_ref(nrxrt..make_ref(hid, tid)))
+      return out
+    end
+    if sk = 5 then do
+      bar = pos('|', s2)
+      if bar > 0 then do; sup_qn = left(s2, bar - 1); if_csv = substr(s2, bar + 1); end
+      else do; sup_qn = s2; if_csv = ''; end
+      ires = nrxrt..register_type(s1, sup_qn, if_csv, aux1, 0)
+      call out.add(mk_int(ires))
+      return out
+    end
+
+    if sk = 6 then do; call out.add(mk_int(nrxrt..sget_i(s1))); return out; end
+    if sk = 7 then do; call nrxrt..sset_i(s1, un_int(request.at(1))); return out; end
+    if sk = 8 then do; call out.add(mk_flt(nrxrt..sget_f(s1))); return out; end
+    if sk = 9 then do; call nrxrt..sset_f(s1, un_flt(request.at(1))); return out; end
+    if sk = 10 then do; call out.add(mk_ref(nrxrt..sget_o(s1))); return out; end
+    if sk = 11 then do; call nrxrt..sset_o(s1, un_ref(request.at(1))); return out; end
+
+    if sk = 12 then do; call out.add(mk_int(nrxrt..field_get_int(un_ref(request.at(1)), aux1))); return out; end
+    if sk = 13 then do; call nrxrt..field_set_int(un_ref(request.at(1)), aux1, un_int(request.at(2))); return out; end
+    if sk = 14 then do; call out.add(mk_flt(nrxrt..field_get_flt(un_ref(request.at(1)), aux1))); return out; end
+    if sk = 15 then do; call nrxrt..field_set_flt(un_ref(request.at(1)), aux1, un_flt(request.at(2))); return out; end
+    if sk = 16 then do; call out.add(mk_ref(nrxrt..field_get_obj(un_ref(request.at(1)), aux1))); return out; end
+    if sk = 17 then do; call nrxrt..field_set_obj(un_ref(request.at(1)), aux1, un_ref(request.at(2))); return out; end
+
+    if sk = 18 then do; call out.add(mk_ref(nrxrt..arr_new1(aux1, un_int(request.at(1)), s1))); return out; end
+    if sk = 19 then do; call out.add(mk_ref(nrxrt..arr_new2(aux1, un_int(request.at(1)), un_int(request.at(2)), s1))); return out; end
+    if sk = 20 then do; call out.add(mk_int(nrxrt..arr_len(un_ref(request.at(1))))); return out; end
+    if sk = 21 then do; call out.add(mk_int(nrxrt..arr_get_i(un_ref(request.at(1)), un_int(request.at(2))))); return out; end
+    if sk = 22 then do; call nrxrt..arr_set_i(un_ref(request.at(1)), un_int(request.at(2)), un_int(request.at(3))); return out; end
+    if sk = 23 then do; call out.add(mk_flt(nrxrt..arr_get_f(un_ref(request.at(1)), un_int(request.at(2))))); return out; end
+    if sk = 24 then do; call nrxrt..arr_set_f(un_ref(request.at(1)), un_int(request.at(2)), un_flt(request.at(3))); return out; end
+    if sk = 25 then do; call out.add(mk_ref(nrxrt..arr_get_o(un_ref(request.at(1)), un_int(request.at(2))))); return out; end
+    if sk = 26 then do; call nrxrt..arr_set_o(un_ref(request.at(1)), un_int(request.at(2)), un_ref(request.at(3))); return out; end
+    if sk >= 27 & sk <= 32 then do
+      row_arr = nrxrt..arr_get_o(un_ref(request.at(1)), un_int(request.at(2)))
+      iv2 = un_int(request.at(3))
+      if sk = 27 then call out.add(mk_int(nrxrt..arr_get_i(row_arr, iv2)))
+      else if sk = 28 then call nrxrt..arr_set_i(row_arr, iv2, un_int(request.at(4)))
+      else if sk = 29 then call out.add(mk_flt(nrxrt..arr_get_f(row_arr, iv2)))
+      else if sk = 30 then call nrxrt..arr_set_f(row_arr, iv2, un_flt(request.at(4)))
+      else if sk = 31 then call out.add(mk_ref(nrxrt..arr_get_o(row_arr, iv2)))
+      else call nrxrt..arr_set_o(row_arr, iv2, un_ref(request.at(4)))
+      return out
+    end
+
+    if sk = 33 then do
+      iv1 = un_int(request.at(1))
+      iv2 = un_int(request.at(2))
+      if aux1 = 1 then assembler iaddw ires, iv1, iv2
+      else if aux1 = 2 then assembler isubw ires, iv1, iv2
+      else if aux1 = 3 then assembler imulw ires, iv1, iv2
+      else if aux1 = 4 then do
+        if iv2 = 0 then call nrxrt..throw_divide()
+        if iv2 = -1 then do
+          iv3 = 0
+          assembler isubw ires, iv3, iv1
+        end
+        else ires = iv1 <idiv> iv2
+      end
+      else if aux1 = 5 then do
+        if iv2 = 0 then call nrxrt..throw_divide()
+        if iv2 = -1 then ires = 0
+        else ires = iv1 % iv2
+      end
+      else if aux1 = 6 then ires = ((iv1 as .float) ** (iv2 as .float)) as .int
+      else if aux1 = 7 then ires = iv1 <and> iv2
+      else if aux1 = 8 then ires = iv1 <or> iv2
+      else if aux1 = 9 then ires = iv1 <xor> iv2
+      else if aux1 = 10 then ires = (iv1 = iv2)
+      else if aux1 = 11 then ires = (iv1 \= iv2)
+      else if aux1 = 12 then ires = (iv1 < iv2)
+      else if aux1 = 13 then ires = (iv1 <= iv2)
+      else if aux1 = 14 then ires = (iv1 > iv2)
+      else if aux1 = 15 then ires = (iv1 >= iv2)
+      else if aux1 = 19 then do
+        if aux2 = 8 then do
+          iv3 = iv2 <and> 63
+          assembler iushr ires, iv1, iv3
+        end
+        else do
+          iv3 = iv2 <and> 31
+          iv1 = iv1 <and> 4294967295
+          assembler iushr ires, iv1, iv3
+        end
+      end
+      if aux2 = 7 & (aux1 <= 9 | aux1 = 19) then assembler isext ires, ires, 32
+      call out.add(mk_int(ires))
+      return out
+    end
+
+    if sk = 34 then do
+      iv1 = un_int(request.at(1))
+      if aux1 = 1 then ires = iv1
+      else if aux1 = 2 then do
+        iv2 = 0
+        assembler isubw ires, iv2, iv1
+        if aux2 = 7 then assembler isext ires, ires, 32
+      end
+      else if aux1 = 3 then ires = (iv1 = 0)
+      else do
+        ires = iv1 <xor> -1
+        if aux2 = 7 then assembler isext ires, ires, 32
+      end
+      call out.add(mk_int(ires))
+      return out
+    end
+
+    if sk = 35 then do
+      fv1 = un_flt(request.at(1))
+      fv2 = un_flt(request.at(2))
+      if aux1 = 1 then fres = fv1 + fv2
+      else if aux1 = 2 then fres = fv1 - fv2
+      else if aux1 = 3 then fres = fv1 * fv2
+      else if aux1 = 4 then fres = fv1 / fv2
+      else if aux1 = 5 then fres = fv1 - (((fv1 / fv2) as .int) as .float) * fv2
+      else fres = fv1 ** fv2
+      call out.add(mk_flt(fres))
+      return out
+    end
+
+    if sk = 36 then do
+      fv1 = un_flt(request.at(1))
+      fv2 = un_flt(request.at(2))
+      if aux1 = 10 then ires = (fv1 = fv2)
+      else if aux1 = 11 then ires = (fv1 \= fv2)
+      else if aux1 = 12 then ires = (fv1 < fv2)
+      else if aux1 = 13 then ires = (fv1 <= fv2)
+      else if aux1 = 14 then ires = (fv1 > fv2)
+      else ires = (fv1 >= fv2)
+      call out.add(mk_int(ires))
+      return out
+    end
+
+    if sk = 37 then do
+      fv1 = un_flt(request.at(1))
+      if aux1 = 1 then fres = fv1
+      else fres = 0.0 - fv1
+      call out.add(mk_flt(fres))
+      return out
+    end
+
+    if sk = 38 then do
+      in_h = op.input(1)
+      in1_tname = _typename[in_h.type().id()]
+      if aux1 = 0 | aux1 = 1 | aux1 = 37 | aux1 = 41 then do
+        call out.add(request.at(1))
+        return out
+      end
+      if aux1 = 2 then do
+        call out.add(mk_flt((un_int(request.at(1))) as .float))
+        return out
+      end
+      if aux1 = 11 then do
+        call out.add(mk_int((un_flt(request.at(1))) as .int))
+        return out
+      end
+      if in1_tname == 'nrx.int' & ret_tname == 'nrx.int' then do
+        call out.add(mk_int(netrexx_lang..rt_conv_i2i(aux1, un_int(request.at(1)))))
+        return out
+      end
+      if in1_tname == 'nrx.flt' & ret_tname == 'nrx.int' then do
+        call out.add(mk_int(netrexx_lang..rt_conv_f2i(aux1, un_flt(request.at(1)))))
+        return out
+      end
+      if in1_tname == 'nrx.int' & ret_tname == 'nrx.ref' then do
+        call out.add(mk_ref(netrexx_lang..rt_conv_i2o(aux1, s1, s2, un_int(request.at(1)))))
+        return out
+      end
+      if in1_tname == 'nrx.flt' & ret_tname == 'nrx.ref' then do
+        call out.add(mk_ref(netrexx_lang..rt_conv_f2o(aux1, s1, s2, un_flt(request.at(1)))))
+        return out
+      end
+      if in1_tname == 'nrx.ref' & ret_tname == 'nrx.int' then do
+        call out.add(mk_int(netrexx_lang..rt_conv_o2i(aux1, s1, s2, un_ref(request.at(1)))))
+        return out
+      end
+      if in1_tname == 'nrx.ref' & ret_tname == 'nrx.flt' then do
+        call out.add(mk_flt(netrexx_lang..rt_conv_o2f(aux1, s1, s2, un_ref(request.at(1)))))
+        return out
+      end
+      call out.add(mk_ref(netrexx_lang..rt_conv_o2o(aux1, s1, s2, un_ref(request.at(1)))))
+      return out
+    end
+
+    if sk = 39 then do; call out.add(mk_int(nrxrt..is_instance_qname(un_ref(request.at(1)), s1))); return out; end
+    if sk = 40 then do
+      ires = nrxrt..same_ref(un_ref(request.at(1)), un_ref(request.at(2)))
+      if aux1 = 1 then ires = (ires = 0)
+      call out.add(mk_int(ires))
+      return out
+    end
+    if sk = 41 then do
+      ires = java_lang..obj_equals(un_ref(request.at(1)), un_ref(request.at(2)))
+      if aux1 = 1 then ires = (ires = 0)
+      call out.add(mk_int(ires))
+      return out
+    end
+    if sk = 42 then do; call out.add(mk_ref(netrexx_lang..rt_str_concat(un_ref(request.at(1)), un_ref(request.at(2)), aux1))); return out; end
+    if sk = 43 then do; call out.add(mk_ref(netrexx_lang..rexx_stem_get(un_ref(request.at(1)), un_ref(request.at(2))))); return out; end
+    if sk = 44 then do; call out.add(mk_ref(netrexx_lang..rexx_stem_sub(un_ref(request.at(1)), un_ref(request.at(2))))); return out; end
+    if sk = 45 then do; call netrexx_lang..rexx_stem_set(un_ref(request.at(1)), un_ref(request.at(2)), un_ref(request.at(3))); return out; end
+    if sk = 46 then do; call out.add(mk_ref(netrexx_lang..rexx_keys_array(un_ref(request.at(1))))); return out; end
+    if sk = 47 then do; call nrxrt..set_digits(un_int(request.at(1))); return out; end
+    if sk = 48 then do; call nrxrt..set_form(un_int(request.at(1))); return out; end
+    if sk = 49 then do; call nrxrt..throw_ref(un_ref(request.at(1))); return out; end
+    if sk = 51 then do; call nrxrt..exit_now(un_int(request.at(1))); return out; end
+    if sk = 52 then do; call nrxrt..throw_nootherwise(); return out; end
+    if sk = 53 then do
+      call nrxrt..trace_emit(aux1, s1, java_lang..obj_to_str(un_ref(request.at(1))))
+      return out
+    end
+    if sk = 54 then do
+      ores = netrexx_lang..RexxParse__exec_objs(un_ref(request.at(1)), s1, un_ref(request.at(2)), un_ref(request.at(3)))
+      call out.add(mk_ref(ores))
+      return out
+    end
+    if sk = 55 then do
+      call out.add(mk_int(netrexx_lang..rt_ref_qname_eq(un_ref(request.at(1)), s1)))
+      return out
+    end
+
+    if sk = 57 then do
+      if aux2 = 1 then do
+        ov1 = un_ref(request.at(1))
+        iv1 = nrxrt..check_non_null(ov1)
+        return dispatch_stdlib_method(request, s1, ov1, ret_tname)
+      end
+      return dispatch_stdlib_proc(request, s1, ret_tname)
+    end
+
+    if sk = 58 then do
+      ov1 = un_ref(request.at(1))
+      iv1 = nrxrt..check_non_null(ov1)
+      b1 = pos('|', s2)
+      b2 = pos('|', substr(s2, b1 + 1))
+      if b1 > 0 & b2 > 0 then mpart = lower_ascii(substr(s2, b1 + 1, b2 - 1))
+      else mpart = lower_ascii(s2)
+      return dispatch_virtual_method(request, lower_ascii(s1), mpart, ov1, ret_tname)
+    end
+
+    if sk = 59 then do
+      call nrxrt..monitor_enter(un_ref(request.at(1)))
+      return out
+    end
+    if sk = 60 then do
+      call nrxrt..monitor_exit(un_ref(request.at(1)))
+      return out
+    end
+    if sk = 61 then do
+      call out.add(mk_ref(java_lang..Class__forQName(s1)))
+      return out
+    end
+
+    call nrxrt..throw_uoe('Unsupported dynamic site kind: ' || sk)
+    return out
+
+  dispatch_stdlib_proc: method = .llirexecute..outcome
+    arg req = .llirexecute..request, raw_cal = .string, ret_t = .string
+    out = .llirexecute..outcome
+    k = .string
+    out = .llirexecute..outcome()
+    k = lower_ascii(changestr('..', raw_cal, '.'))
+
+    /* 1. java_lang constructors, statics, getters */
+    select k
+      when 'java_lang.class__fortypeid' then call out.add(mk_ref(java_lang..Class__forTypeId(un_int(req.at(1)))))
+      when 'java_lang.class__forqname' then call out.add(mk_ref(java_lang..Class__forQName(java_lang..str_val(un_ref(req.at(1))))))
+      when 'java_lang.object__new__v' then call out.add(mk_ref(java_lang..Object__new__V()))
+      when 'java_lang.object__init__v' then call java_lang..Object__init__V(un_ref(req.at(1)))
+      when 'java_lang.string__new__v' then call out.add(mk_ref(java_lang..String__new__V()))
+      when 'java_lang.string__new__t' then call out.add(mk_ref(java_lang..String__new__T(un_ref(req.at(1)))))
+      when 'java_lang.string__new__a1_c' then call out.add(mk_ref(java_lang..String__new__A1_C(un_ref(req.at(1)))))
+      when 'java_lang.string__new__a1_cii' then call out.add(mk_ref(java_lang..String__new__A1_CII(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)))))
+      when 'java_lang.string__new__a1_iii' then call out.add(mk_ref(java_lang..String__new__A1_III(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)))))
+      when 'java_lang.string__new__a1_b' then call out.add(mk_ref(java_lang..String__new__A1_B(un_ref(req.at(1)))))
+      when 'java_lang.string__new__a1_bt' then call out.add(mk_ref(java_lang..String__new__A1_BT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_lang.string__new__a1_bljava_nio_charset__charset__' then call out.add(mk_ref(java_lang..String__new__A1_BLjava_nio_charset__Charset__(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_lang.string__new__a1_biiljava_nio_charset__charset__' then call out.add(mk_ref(java_lang..String__new__A1_BIILjava_nio_charset__Charset__(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)), un_ref(req.at(4)))))
+      when 'java_lang.string__new__ljava_lang__stringbuilder__' then call out.add(mk_ref(java_lang..String__new__Ljava_lang__StringBuilder__(un_ref(req.at(1)))))
+      when 'java_lang.string__valueof__o' then call out.add(mk_ref(java_lang..String__valueOf__O(un_ref(req.at(1)))))
+      when 'java_lang.string__valueof__z' then call out.add(mk_ref(java_lang..String__valueOf__Z(un_int(req.at(1)))))
+      when 'java_lang.string__valueof__c' then call out.add(mk_ref(java_lang..String__valueOf__C(un_int(req.at(1)))))
+      when 'java_lang.string__valueof__a1_c' then call out.add(mk_ref(java_lang..String__valueOf__A1_C(un_ref(req.at(1)))))
+      when 'java_lang.string__valueof__i' then call out.add(mk_ref(java_lang..String__valueOf__I(un_int(req.at(1)))))
+      when 'java_lang.string__valueof__j' then call out.add(mk_ref(java_lang..String__valueOf__J(un_int(req.at(1)))))
+      when 'java_lang.string__valueof__f' then call out.add(mk_ref(java_lang..String__valueOf__F(un_flt(req.at(1)))))
+      when 'java_lang.string__valueof__d' then call out.add(mk_ref(java_lang..String__valueOf__D(un_flt(req.at(1)))))
+      when 'java_lang.stringbuilder__new__v' then call out.add(mk_ref(java_lang..StringBuilder__new__V()))
+      when 'java_lang.stringbuilder__new__i' then call out.add(mk_ref(java_lang..StringBuilder__new__I(un_int(req.at(1)))))
+      when 'java_lang.stringbuilder__new__t' then call out.add(mk_ref(java_lang..StringBuilder__new__T(un_ref(req.at(1)))))
+      when 'java_lang.stringbuilder__new__ljava_lang__charsequence__' then call out.add(mk_ref(java_lang..StringBuilder__new__Ljava_lang__CharSequence__(un_ref(req.at(1)))))
+      when 'java_lang.stringbuffer__new__v' then call out.add(mk_ref(java_lang..StringBuffer__new__V()))
+      when 'java_lang.stringbuffer__new__i' then call out.add(mk_ref(java_lang..StringBuffer__new__I(un_int(req.at(1)))))
+      when 'java_lang.stringbuffer__new__t' then call out.add(mk_ref(java_lang..StringBuffer__new__T(un_ref(req.at(1)))))
+      when 'java_lang.character__new__c' then call out.add(mk_ref(java_lang..Character__new__C(un_int(req.at(1)))))
+      when 'java_lang.character__valueof__c' then call out.add(mk_ref(java_lang..Character__valueOf__C(un_int(req.at(1)))))
+      when 'java_lang.character__charcount__i' then call out.add(mk_int(java_lang..Character__charCount__I(un_int(req.at(1)))))
+      when 'java_lang.character__tochars__i' then call out.add(mk_ref(java_lang..Character__toChars__I(un_int(req.at(1)))))
+      when 'java_lang.character__tochars__ia1_ci' then call out.add(mk_int(java_lang..Character__toChars__IA1_CI(un_int(req.at(1)), un_ref(req.at(2)), un_int(req.at(3)))))
+      when 'java_lang.character__isvalidcodepoint__i' then call out.add(mk_int(java_lang..Character__isValidCodePoint__I(un_int(req.at(1)))))
+      when 'java_lang.character__isbmpcodepoint__i' then call out.add(mk_int(java_lang..Character__isBmpCodePoint__I(un_int(req.at(1)))))
+      when 'java_lang.character__issupplementarycodepoint__i' then call out.add(mk_int(java_lang..Character__isSupplementaryCodePoint__I(un_int(req.at(1)))))
+      when 'java_lang.character__issurrogate__i' then call out.add(mk_int(java_lang..Character__isSurrogate__I(un_int(req.at(1)))))
+      when 'java_lang.character__ishighsurrogate__i' then call out.add(mk_int(java_lang..Character__isHighSurrogate__I(un_int(req.at(1)))))
+      when 'java_lang.character__islowsurrogate__i' then call out.add(mk_int(java_lang..Character__isLowSurrogate__I(un_int(req.at(1)))))
+      when 'java_lang.character__issurrogatepair__ii' then call out.add(mk_int(java_lang..Character__isSurrogatePair__II(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.character__tocodepoint__ii' then call out.add(mk_int(java_lang..Character__toCodePoint__II(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.character__isdigit__i' then call out.add(mk_int(java_lang..Character__isDigit__I(un_int(req.at(1)))))
+      when 'java_lang.character__isletter__i' then call out.add(mk_int(java_lang..Character__isLetter__I(un_int(req.at(1)))))
+      when 'java_lang.character__isletterordigit__i' then call out.add(mk_int(java_lang..Character__isLetterOrDigit__I(un_int(req.at(1)))))
+      when 'java_lang.character__iswhitespace__i' then call out.add(mk_int(java_lang..Character__isWhitespace__I(un_int(req.at(1)))))
+      when 'java_lang.character__isspacechar__i' then call out.add(mk_int(java_lang..Character__isSpaceChar__I(un_int(req.at(1)))))
+      when 'java_lang.character__isuppercase__i' then call out.add(mk_int(java_lang..Character__isUpperCase__I(un_int(req.at(1)))))
+      when 'java_lang.character__islowercase__i' then call out.add(mk_int(java_lang..Character__isLowerCase__I(un_int(req.at(1)))))
+      when 'java_lang.character__isalphabetic__i' then call out.add(mk_int(java_lang..Character__isAlphabetic__I(un_int(req.at(1)))))
+      when 'java_lang.character__isisocontrol__i' then call out.add(mk_int(java_lang..Character__isISOControl__I(un_int(req.at(1)))))
+      when 'java_lang.character__touppercase__i' then call out.add(mk_int(java_lang..Character__toUpperCase__I(un_int(req.at(1)))))
+      when 'java_lang.character__tolowercase__i' then call out.add(mk_int(java_lang..Character__toLowerCase__I(un_int(req.at(1)))))
+      when 'java_lang.character__digit__ii' then call out.add(mk_int(java_lang..Character__digit__II(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.character__tostring__c' then call out.add(mk_ref(java_lang..Character__toString__C(un_int(req.at(1)))))
+      when 'java_lang.character__tostring__i' then call out.add(mk_ref(java_lang..Character__toString__I(un_int(req.at(1)))))
+      when 'java_lang.boolean__get_true' then call out.add(mk_ref(java_lang..Boolean__get_TRUE()))
+      when 'java_lang.boolean__get_false' then call out.add(mk_ref(java_lang..Boolean__get_FALSE()))
+      when 'java_lang.boolean__new__z' then call out.add(mk_ref(java_lang..Boolean__new__Z(un_int(req.at(1)))))
+      when 'java_lang.boolean__new__t' then call out.add(mk_ref(java_lang..Boolean__new__T(un_ref(req.at(1)))))
+      when 'java_lang.boolean__valueof__z' then call out.add(mk_ref(java_lang..Boolean__valueOf__Z(un_int(req.at(1)))))
+      when 'java_lang.boolean__valueof__t' then call out.add(mk_ref(java_lang..Boolean__valueOf__T(un_ref(req.at(1)))))
+      when 'java_lang.boolean__parseboolean__t' then call out.add(mk_int(java_lang..Boolean__parseBoolean__T(un_ref(req.at(1)))))
+      when 'java_lang.boolean__tostring__z' then call out.add(mk_ref(java_lang..Boolean__toString__Z(un_int(req.at(1)))))
+      when 'java_lang.byte__new__b' then call out.add(mk_ref(java_lang..Byte__new__B(un_int(req.at(1)))))
+      when 'java_lang.byte__valueof__b' then call out.add(mk_ref(java_lang..Byte__valueOf__B(un_int(req.at(1)))))
+      when 'java_lang.byte__parsebyte__t' then call out.add(mk_int(java_lang..Byte__parseByte__T(un_ref(req.at(1)))))
+      when 'java_lang.byte__parsebyte__ti' then call out.add(mk_int(java_lang..Byte__parseByte__TI(un_ref(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.byte__tounsignedint__b' then call out.add(mk_int(java_lang..Byte__toUnsignedInt__B(un_int(req.at(1)))))
+      when 'java_lang.byte__tounsignedlong__b' then call out.add(mk_int(java_lang..Byte__toUnsignedLong__B(un_int(req.at(1)))))
+      when 'java_lang.byte__tostring__b' then call out.add(mk_ref(java_lang..Byte__toString__B(un_int(req.at(1)))))
+      when 'java_lang.short__new__s' then call out.add(mk_ref(java_lang..Short__new__S(un_int(req.at(1)))))
+      when 'java_lang.short__valueof__s' then call out.add(mk_ref(java_lang..Short__valueOf__S(un_int(req.at(1)))))
+      when 'java_lang.short__parseshort__t' then call out.add(mk_int(java_lang..Short__parseShort__T(un_ref(req.at(1)))))
+      when 'java_lang.short__tounsignedint__s' then call out.add(mk_int(java_lang..Short__toUnsignedInt__S(un_int(req.at(1)))))
+      when 'java_lang.short__tostring__s' then call out.add(mk_ref(java_lang..Short__toString__S(un_int(req.at(1)))))
+      when 'java_lang.integer__new__i' then call out.add(mk_ref(java_lang..Integer__new__I(un_int(req.at(1)))))
+      when 'java_lang.integer__valueof__i' then call out.add(mk_ref(java_lang..Integer__valueOf__I(un_int(req.at(1)))))
+      when 'java_lang.integer__valueof__t' then call out.add(mk_ref(java_lang..Integer__valueOf__T(un_ref(req.at(1)))))
+      when 'java_lang.integer__parseint__t' then call out.add(mk_int(java_lang..Integer__parseInt__T(un_ref(req.at(1)))))
+      when 'java_lang.integer__parseint__ti' then call out.add(mk_int(java_lang..Integer__parseInt__TI(un_ref(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.integer__tohexstring__i' then call out.add(mk_ref(java_lang..Integer__toHexString__I(un_int(req.at(1)))))
+      when 'java_lang.integer__tobinarystring__i' then call out.add(mk_ref(java_lang..Integer__toBinaryString__I(un_int(req.at(1)))))
+      when 'java_lang.integer__tooctalstring__i' then call out.add(mk_ref(java_lang..Integer__toOctalString__I(un_int(req.at(1)))))
+      when 'java_lang.integer__tostring__i' then call out.add(mk_ref(java_lang..Integer__toString__I(un_int(req.at(1)))))
+      when 'java_lang.integer__tostring__ii' then call out.add(mk_ref(java_lang..Integer__toString__II(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.integer__compare__ii' then call out.add(mk_int(java_lang..Integer__compare__II(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.integer__rotateleft__ii' then call out.add(mk_int(java_lang..Integer__rotateLeft__II(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.integer__rotateright__ii' then call out.add(mk_int(java_lang..Integer__rotateRight__II(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.long__new__j' then call out.add(mk_ref(java_lang..Long__new__J(un_int(req.at(1)))))
+      when 'java_lang.long__valueof__j' then call out.add(mk_ref(java_lang..Long__valueOf__J(un_int(req.at(1)))))
+      when 'java_lang.long__valueof__t' then call out.add(mk_ref(java_lang..Long__valueOf__T(un_ref(req.at(1)))))
+      when 'java_lang.long__parselong__t' then call out.add(mk_int(java_lang..Long__parseLong__T(un_ref(req.at(1)))))
+      when 'java_lang.long__parselong__ti' then call out.add(mk_int(java_lang..Long__parseLong__TI(un_ref(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.long__tohexstring__j' then call out.add(mk_ref(java_lang..Long__toHexString__J(un_int(req.at(1)))))
+      when 'java_lang.long__tostring__j' then call out.add(mk_ref(java_lang..Long__toString__J(un_int(req.at(1)))))
+      when 'java_lang.long__compare__jj' then call out.add(mk_int(java_lang..Long__compare__JJ(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.long__rotateleft__ji' then call out.add(mk_int(java_lang..Long__rotateLeft__JI(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.long__rotateright__ji' then call out.add(mk_int(java_lang..Long__rotateRight__JI(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.float__new__f' then call out.add(mk_ref(java_lang..Float__new__F(un_flt(req.at(1)))))
+      when 'java_lang.float__valueof__f' then call out.add(mk_ref(java_lang..Float__valueOf__F(un_flt(req.at(1)))))
+      when 'java_lang.float__parsefloat__t' then call out.add(mk_flt(java_lang..Float__parseFloat__T(un_ref(req.at(1)))))
+      when 'java_lang.float__isnan__f' then call out.add(mk_int(java_lang..Float__isNaN__F(un_flt(req.at(1)))))
+      when 'java_lang.float__isinfinite__f' then call out.add(mk_int(java_lang..Float__isInfinite__F(un_flt(req.at(1)))))
+      when 'java_lang.float__tostring__f' then call out.add(mk_ref(java_lang..Float__toString__F(un_flt(req.at(1)))))
+      when 'java_lang.double__new__d' then call out.add(mk_ref(java_lang..Double__new__D(un_flt(req.at(1)))))
+      when 'java_lang.double__valueof__d' then call out.add(mk_ref(java_lang..Double__valueOf__D(un_flt(req.at(1)))))
+      when 'java_lang.double__parsedouble__t' then call out.add(mk_flt(java_lang..Double__parseDouble__T(un_ref(req.at(1)))))
+      when 'java_lang.double__isnan__d' then call out.add(mk_int(java_lang..Double__isNaN__D(un_flt(req.at(1)))))
+      when 'java_lang.double__isinfinite__d' then call out.add(mk_int(java_lang..Double__isInfinite__D(un_flt(req.at(1)))))
+      when 'java_lang.double__tostring__d' then call out.add(mk_ref(java_lang..Double__toString__D(un_flt(req.at(1)))))
+      when 'java_lang.math__get_pi' then call out.add(mk_flt(java_lang..Math__get_PI()))
+      when 'java_lang.math__get_e' then call out.add(mk_flt(java_lang..Math__get_E()))
+      when 'java_lang.math__abs__i' then call out.add(mk_int(java_lang..Math__abs__I(un_int(req.at(1)))))
+      when 'java_lang.math__abs__j' then call out.add(mk_int(java_lang..Math__abs__J(un_int(req.at(1)))))
+      when 'java_lang.math__abs__f' then call out.add(mk_flt(java_lang..Math__abs__F(un_flt(req.at(1)))))
+      when 'java_lang.math__abs__d' then call out.add(mk_flt(java_lang..Math__abs__D(un_flt(req.at(1)))))
+      when 'java_lang.math__min__ii' then call out.add(mk_int(java_lang..Math__min__II(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.math__min__jj' then call out.add(mk_int(java_lang..Math__min__JJ(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.math__min__ff' then call out.add(mk_flt(java_lang..Math__min__FF(un_flt(req.at(1)), un_flt(req.at(2)))))
+      when 'java_lang.math__min__dd' then call out.add(mk_flt(java_lang..Math__min__DD(un_flt(req.at(1)), un_flt(req.at(2)))))
+      when 'java_lang.math__max__ii' then call out.add(mk_int(java_lang..Math__max__II(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.math__max__jj' then call out.add(mk_int(java_lang..Math__max__JJ(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'java_lang.math__max__ff' then call out.add(mk_flt(java_lang..Math__max__FF(un_flt(req.at(1)), un_flt(req.at(2)))))
+      when 'java_lang.math__max__dd' then call out.add(mk_flt(java_lang..Math__max__DD(un_flt(req.at(1)), un_flt(req.at(2)))))
+      when 'java_lang.math__sqrt__d' then call out.add(mk_flt(java_lang..Math__sqrt__D(un_flt(req.at(1)))))
+      when 'java_lang.math__pow__dd' then call out.add(mk_flt(java_lang..Math__pow__DD(un_flt(req.at(1)), un_flt(req.at(2)))))
+      when 'java_lang.math__exp__d' then call out.add(mk_flt(java_lang..Math__exp__D(un_flt(req.at(1)))))
+      when 'java_lang.math__log__d' then call out.add(mk_flt(java_lang..Math__log__D(un_flt(req.at(1)))))
+      when 'java_lang.math__log10__d' then call out.add(mk_flt(java_lang..Math__log10__D(un_flt(req.at(1)))))
+      when 'java_lang.math__sin__d' then call out.add(mk_flt(java_lang..Math__sin__D(un_flt(req.at(1)))))
+      when 'java_lang.math__cos__d' then call out.add(mk_flt(java_lang..Math__cos__D(un_flt(req.at(1)))))
+      when 'java_lang.math__tan__d' then call out.add(mk_flt(java_lang..Math__tan__D(un_flt(req.at(1)))))
+      when 'java_lang.math__asin__d' then call out.add(mk_flt(java_lang..Math__asin__D(un_flt(req.at(1)))))
+      when 'java_lang.math__acos__d' then call out.add(mk_flt(java_lang..Math__acos__D(un_flt(req.at(1)))))
+      when 'java_lang.math__atan__d' then call out.add(mk_flt(java_lang..Math__atan__D(un_flt(req.at(1)))))
+      when 'java_lang.math__atan2__dd' then call out.add(mk_flt(java_lang..Math__atan2__DD(un_flt(req.at(1)), un_flt(req.at(2)))))
+      when 'java_lang.math__hypot__dd' then call out.add(mk_flt(java_lang..Math__hypot__DD(un_flt(req.at(1)), un_flt(req.at(2)))))
+      when 'java_lang.math__floor__d' then call out.add(mk_flt(java_lang..Math__floor__D(un_flt(req.at(1)))))
+      when 'java_lang.math__ceil__d' then call out.add(mk_flt(java_lang..Math__ceil__D(un_flt(req.at(1)))))
+      when 'java_lang.math__round__d' then call out.add(mk_int(java_lang..Math__round__D(un_flt(req.at(1)))))
+      when 'java_lang.math__signum__d' then call out.add(mk_flt(java_lang..Math__signum__D(un_flt(req.at(1)))))
+      when 'java_lang.system__get_out' then call out.add(mk_ref(java_lang..System__get_out()))
+      when 'java_lang.system__get_err' then call out.add(mk_ref(java_lang..System__get_err()))
+      when 'java_lang.system__arraycopy__oioii' then call java_lang..System__arraycopy__OIOII(un_ref(req.at(1)), un_int(req.at(2)), un_ref(req.at(3)), un_int(req.at(4)), un_int(req.at(5)))
+      when 'java_lang.system__exit__i' then call java_lang..System__exit__I(un_int(req.at(1)))
+      when 'java_lang.system__currenttimemillis__v' then call out.add(mk_int(java_lang..System__currentTimeMillis__V()))
+      when 'java_lang.system__nanotime__v' then call out.add(mk_int(java_lang..System__nanoTime__V()))
+      when 'java_lang.system__lineseparator__v' then call out.add(mk_ref(java_lang..System__lineSeparator__V()))
+      when 'java_lang.system__getenv__t' then call out.add(mk_ref(java_lang..System__getenv__T(un_ref(req.at(1)))))
+      when 'java_lang.system__getproperty__t' then call out.add(mk_ref(java_lang..System__getProperty__T(un_ref(req.at(1)))))
+      when 'java_lang.system__getproperty__tt' then call out.add(mk_ref(java_lang..System__getProperty__TT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_lang.system__setproperty__tt' then call out.add(mk_ref(java_lang..System__setProperty__TT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_lang.system__identityhashcode__o' then call out.add(mk_int(java_lang..System__identityHashCode__O(un_ref(req.at(1)))))
+      when 'java_lang.system__gc__v' then call java_lang..System__gc__V()
+      when 'java_lang.thread__new__v' then call out.add(mk_ref(java_lang..Thread__new__V()))
+      when 'java_lang.thread__new__ljava_lang__runnable__' then call out.add(mk_ref(java_lang..Thread__new__Ljava_lang__Runnable__(un_ref(req.at(1)))))
+      when 'java_lang.thread__new__t' then call out.add(mk_ref(java_lang..Thread__new__T(un_ref(req.at(1)))))
+      when 'java_lang.thread__new__ljava_lang__runnable__t' then call out.add(mk_ref(java_lang..Thread__new__Ljava_lang__Runnable__T(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_lang.thread__init__v' then call java_lang..Thread__init__V(un_ref(req.at(1)))
+      when 'java_lang.thread__init__ljava_lang__runnable__' then call java_lang..Thread__init__Ljava_lang__Runnable__(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.thread__init__t' then call java_lang..Thread__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.thread__init__ljava_lang__runnable__t' then call java_lang..Thread__init__Ljava_lang__Runnable__T(un_ref(req.at(1)), un_ref(req.at(2)), un_ref(req.at(3)))
+      when 'java_lang.thread__yield__v' then call java_lang..Thread__yield__V()
+      when 'java_lang.thread__currentthread__v' then call out.add(mk_ref(java_lang..Thread__currentThread__V()))
+      otherwise return dispatch_stdlib_proc_2(req, k, ret_t)
+    end
+    return out
+
+  dispatch_stdlib_proc_2: method = .llirexecute..outcome
+    arg req = .llirexecute..request, k = .string, ret_t = .string
+    out = .llirexecute..outcome
+    out = .llirexecute..outcome()
+
+    /* Exceptions ($new & $init for user subclasses calling super(...)) */
+    select k
+      when 'java_lang.throwable__new__v' then call out.add(mk_ref(java_lang..Throwable__new__V()))
+      when 'java_lang.throwable__new__t' then call out.add(mk_ref(java_lang..Throwable__new__T(un_ref(req.at(1)))))
+      when 'java_lang.throwable__new__tljava_lang__throwable__' then call out.add(mk_ref(java_lang..Throwable__new__TLjava_lang__Throwable__(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_lang.throwable__init__v' then call java_lang..Throwable__init__V(un_ref(req.at(1)))
+      when 'java_lang.throwable__init__t' then call java_lang..Throwable__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.throwable__init__tljava_lang__throwable__' then call java_lang..Throwable__init__TLjava_lang__Throwable__(un_ref(req.at(1)), un_ref(req.at(2)), un_ref(req.at(3)))
+      when 'java_lang.exception__new__v' then call out.add(mk_ref(java_lang..Exception__new__V()))
+      when 'java_lang.exception__new__t' then call out.add(mk_ref(java_lang..Exception__new__T(un_ref(req.at(1)))))
+      when 'java_lang.exception__new__tljava_lang__throwable__' then call out.add(mk_ref(java_lang..Exception__new__TLjava_lang__Throwable__(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_lang.exception__init__v' then call java_lang..Exception__init__V(un_ref(req.at(1)))
+      when 'java_lang.exception__init__t' then call java_lang..Exception__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.exception__init__tljava_lang__throwable__' then call java_lang..Exception__init__TLjava_lang__Throwable__(un_ref(req.at(1)), un_ref(req.at(2)), un_ref(req.at(3)))
+      when 'java_lang.runtimeexception__new__v' then call out.add(mk_ref(java_lang..RuntimeException__new__V()))
+      when 'java_lang.runtimeexception__new__t' then call out.add(mk_ref(java_lang..RuntimeException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.runtimeexception__new__tljava_lang__throwable__' then call out.add(mk_ref(java_lang..RuntimeException__new__TLjava_lang__Throwable__(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_lang.runtimeexception__init__v' then call java_lang..RuntimeException__init__V(un_ref(req.at(1)))
+      when 'java_lang.runtimeexception__init__t' then call java_lang..RuntimeException__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.runtimeexception__init__tljava_lang__throwable__' then call java_lang..RuntimeException__init__TLjava_lang__Throwable__(un_ref(req.at(1)), un_ref(req.at(2)), un_ref(req.at(3)))
+      when 'java_lang.error__new__v' then call out.add(mk_ref(java_lang..Error__new__V()))
+      when 'java_lang.error__new__t' then call out.add(mk_ref(java_lang..Error__new__T(un_ref(req.at(1)))))
+      when 'java_lang.error__init__v' then call java_lang..Error__init__V(un_ref(req.at(1)))
+      when 'java_lang.error__init__t' then call java_lang..Error__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.assertionerror__new__v' then call out.add(mk_ref(java_lang..AssertionError__new__V()))
+      when 'java_lang.assertionerror__new__o' then call out.add(mk_ref(java_lang..AssertionError__new__O(un_ref(req.at(1)))))
+      when 'java_lang.assertionerror__new__t' then call out.add(mk_ref(java_lang..AssertionError__new__T(un_ref(req.at(1)))))
+      when 'java_lang.assertionerror__init__v' then call java_lang..AssertionError__init__V(un_ref(req.at(1)))
+      when 'java_lang.assertionerror__init__t' then call java_lang..AssertionError__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.nullpointerexception__new__v' then call out.add(mk_ref(java_lang..NullPointerException__new__V()))
+      when 'java_lang.nullpointerexception__new__t' then call out.add(mk_ref(java_lang..NullPointerException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.nullpointerexception__init__v' then call java_lang..NullPointerException__init__V(un_ref(req.at(1)))
+      when 'java_lang.nullpointerexception__init__t' then call java_lang..NullPointerException__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.illegalargumentexception__new__v' then call out.add(mk_ref(java_lang..IllegalArgumentException__new__V()))
+      when 'java_lang.illegalargumentexception__new__t' then call out.add(mk_ref(java_lang..IllegalArgumentException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.illegalargumentexception__init__v' then call java_lang..IllegalArgumentException__init__V(un_ref(req.at(1)))
+      when 'java_lang.illegalargumentexception__init__t' then call java_lang..IllegalArgumentException__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.numberformatexception__new__v' then call out.add(mk_ref(java_lang..NumberFormatException__new__V()))
+      when 'java_lang.numberformatexception__new__t' then call out.add(mk_ref(java_lang..NumberFormatException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.numberformatexception__init__v' then call java_lang..NumberFormatException__init__V(un_ref(req.at(1)))
+      when 'java_lang.numberformatexception__init__t' then call java_lang..NumberFormatException__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.illegalstateexception__new__v' then call out.add(mk_ref(java_lang..IllegalStateException__new__V()))
+      when 'java_lang.illegalstateexception__new__t' then call out.add(mk_ref(java_lang..IllegalStateException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.illegalstateexception__init__v' then call java_lang..IllegalStateException__init__V(un_ref(req.at(1)))
+      when 'java_lang.illegalstateexception__init__t' then call java_lang..IllegalStateException__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.indexoutofboundsexception__new__v' then call out.add(mk_ref(java_lang..IndexOutOfBoundsException__new__V()))
+      when 'java_lang.indexoutofboundsexception__new__t' then call out.add(mk_ref(java_lang..IndexOutOfBoundsException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.indexoutofboundsexception__init__v' then call java_lang..IndexOutOfBoundsException__init__V(un_ref(req.at(1)))
+      when 'java_lang.indexoutofboundsexception__init__t' then call java_lang..IndexOutOfBoundsException__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_lang.arrayindexoutofboundsexception__new__v' then call out.add(mk_ref(java_lang..ArrayIndexOutOfBoundsException__new__V()))
+      when 'java_lang.arrayindexoutofboundsexception__new__t' then call out.add(mk_ref(java_lang..ArrayIndexOutOfBoundsException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.stringindexoutofboundsexception__new__v' then call out.add(mk_ref(java_lang..StringIndexOutOfBoundsException__new__V()))
+      when 'java_lang.stringindexoutofboundsexception__new__t' then call out.add(mk_ref(java_lang..StringIndexOutOfBoundsException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.arithmeticexception__new__v' then call out.add(mk_ref(java_lang..ArithmeticException__new__V()))
+      when 'java_lang.arithmeticexception__new__t' then call out.add(mk_ref(java_lang..ArithmeticException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.classcastexception__new__v' then call out.add(mk_ref(java_lang..ClassCastException__new__V()))
+      when 'java_lang.classcastexception__new__t' then call out.add(mk_ref(java_lang..ClassCastException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.negativearraysizeexception__new__v' then call out.add(mk_ref(java_lang..NegativeArraySizeException__new__V()))
+      when 'java_lang.negativearraysizeexception__new__t' then call out.add(mk_ref(java_lang..NegativeArraySizeException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.arraystoreexception__new__v' then call out.add(mk_ref(java_lang..ArrayStoreException__new__V()))
+      when 'java_lang.arraystoreexception__new__t' then call out.add(mk_ref(java_lang..ArrayStoreException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.unsupportedoperationexception__new__v' then call out.add(mk_ref(java_lang..UnsupportedOperationException__new__V()))
+      when 'java_lang.unsupportedoperationexception__new__t' then call out.add(mk_ref(java_lang..UnsupportedOperationException__new__T(un_ref(req.at(1)))))
+      when 'java_lang.unsupportedoperationexception__init__v' then call java_lang..UnsupportedOperationException__init__V(un_ref(req.at(1)))
+      when 'java_lang.unsupportedoperationexception__init__t' then call java_lang..UnsupportedOperationException__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+
+      /* netrexx_lang */
+      when 'netrexx_lang.rexxset__get_scientific' then call out.add(mk_int(netrexx_lang..RexxSet__get_SCIENTIFIC()))
+      when 'netrexx_lang.rexxset__get_engineering' then call out.add(mk_int(netrexx_lang..RexxSet__get_ENGINEERING()))
+      when 'netrexx_lang.rexxset__get_default_digits' then call out.add(mk_int(netrexx_lang..RexxSet__get_DEFAULT_DIGITS()))
+      when 'netrexx_lang.rexxset__new__v' then call out.add(mk_ref(netrexx_lang..RexxSet__new__V()))
+      when 'netrexx_lang.rexxset__new__i' then call out.add(mk_ref(netrexx_lang..RexxSet__new__I(un_int(req.at(1)))))
+      when 'netrexx_lang.rexxset__new__ii' then call out.add(mk_ref(netrexx_lang..RexxSet__new__II(un_int(req.at(1)), un_int(req.at(2)))))
+      when 'netrexx_lang.rexxset__new__lnetrexx_lang__rexxset__' then call out.add(mk_ref(netrexx_lang..RexxSet__new__Lnetrexx_lang__RexxSet__(un_ref(req.at(1)))))
+      when 'netrexx_lang.rexx__new__z' then call out.add(mk_ref(netrexx_lang..Rexx__new__Z(un_int(req.at(1)))))
+      when 'netrexx_lang.rexx__new__b' then call out.add(mk_ref(netrexx_lang..Rexx__new__B(un_int(req.at(1)))))
+      when 'netrexx_lang.rexx__new__s' then call out.add(mk_ref(netrexx_lang..Rexx__new__S(un_int(req.at(1)))))
+      when 'netrexx_lang.rexx__new__c' then call out.add(mk_ref(netrexx_lang..Rexx__new__C(un_int(req.at(1)))))
+      when 'netrexx_lang.rexx__new__i' then call out.add(mk_ref(netrexx_lang..Rexx__new__I(un_int(req.at(1)))))
+      when 'netrexx_lang.rexx__new__j' then call out.add(mk_ref(netrexx_lang..Rexx__new__J(un_int(req.at(1)))))
+      when 'netrexx_lang.rexx__new__f' then call out.add(mk_ref(netrexx_lang..Rexx__new__F(un_flt(req.at(1)))))
+      when 'netrexx_lang.rexx__new__d' then call out.add(mk_ref(netrexx_lang..Rexx__new__D(un_flt(req.at(1)))))
+      when 'netrexx_lang.rexx__new__t' then call out.add(mk_ref(netrexx_lang..Rexx__new__T(un_ref(req.at(1)))))
+      when 'netrexx_lang.rexx__new__r' then call out.add(mk_ref(netrexx_lang..Rexx__new__R(un_ref(req.at(1)))))
+      when 'netrexx_lang.rexx__new__a1_c' then call out.add(mk_ref(netrexx_lang..Rexx__new__A1_C(un_ref(req.at(1)))))
+      when 'netrexx_lang.rexx__new__a1_t' then call out.add(mk_ref(netrexx_lang..Rexx__new__A1_T(un_ref(req.at(1)))))
+      when 'netrexx_lang.rexxio__say__t' then call netrexx_lang..RexxIO__Say__T(un_ref(req.at(1)))
+      when 'netrexx_lang.rexxio__say__r' then call netrexx_lang..RexxIO__Say__R(un_ref(req.at(1)))
+      when 'netrexx_lang.rexxio__say__o' then call netrexx_lang..RexxIO__Say__O(un_ref(req.at(1)))
+      when 'netrexx_lang.rexxio__say__z' then call netrexx_lang..RexxIO__Say__Z(un_int(req.at(1)))
+      when 'netrexx_lang.rexxio__say__c' then call netrexx_lang..RexxIO__Say__C(un_int(req.at(1)))
+      when 'netrexx_lang.rexxio__say__i' then call netrexx_lang..RexxIO__Say__I(un_int(req.at(1)))
+      when 'netrexx_lang.rexxio__say__j' then call netrexx_lang..RexxIO__Say__J(un_int(req.at(1)))
+      when 'netrexx_lang.rexxio__say__f' then call netrexx_lang..RexxIO__Say__F(un_flt(req.at(1)))
+      when 'netrexx_lang.rexxio__say__d' then call netrexx_lang..RexxIO__Say__D(un_flt(req.at(1)))
+      when 'netrexx_lang.rexxio__ask__v' then call out.add(mk_ref(netrexx_lang..RexxIO__Ask__V()))
+      when 'netrexx_lang.badargumentexception__new__v' then call out.add(mk_ref(netrexx_lang..BadArgumentException__new__V()))
+      when 'netrexx_lang.badargumentexception__new__t' then call out.add(mk_ref(netrexx_lang..BadArgumentException__new__T(un_ref(req.at(1)))))
+      when 'netrexx_lang.badcolumnexception__new__v' then call out.add(mk_ref(netrexx_lang..BadColumnException__new__V()))
+      when 'netrexx_lang.badcolumnexception__new__t' then call out.add(mk_ref(netrexx_lang..BadColumnException__new__T(un_ref(req.at(1)))))
+      when 'netrexx_lang.badnumericexception__new__v' then call out.add(mk_ref(netrexx_lang..BadNumericException__new__V()))
+      when 'netrexx_lang.badnumericexception__new__t' then call out.add(mk_ref(netrexx_lang..BadNumericException__new__T(un_ref(req.at(1)))))
+      when 'netrexx_lang.divideexception__new__v' then call out.add(mk_ref(netrexx_lang..DivideException__new__V()))
+      when 'netrexx_lang.divideexception__new__t' then call out.add(mk_ref(netrexx_lang..DivideException__new__T(un_ref(req.at(1)))))
+      when 'netrexx_lang.exponentoverflowexception__new__v' then call out.add(mk_ref(netrexx_lang..ExponentOverflowException__new__V()))
+      when 'netrexx_lang.exponentoverflowexception__new__t' then call out.add(mk_ref(netrexx_lang..ExponentOverflowException__new__T(un_ref(req.at(1)))))
+      when 'netrexx_lang.nootherwiseexception__new__v' then call out.add(mk_ref(netrexx_lang..NoOtherwiseException__new__V()))
+      when 'netrexx_lang.nootherwiseexception__new__t' then call out.add(mk_ref(netrexx_lang..NoOtherwiseException__new__T(un_ref(req.at(1)))))
+      when 'netrexx_lang.notcharacterexception__new__v' then call out.add(mk_ref(netrexx_lang..NotCharacterException__new__V()))
+      when 'netrexx_lang.notcharacterexception__new__t' then call out.add(mk_ref(netrexx_lang..NotCharacterException__new__T(un_ref(req.at(1)))))
+      when 'netrexx_lang.notlogicexception__new__v' then call out.add(mk_ref(netrexx_lang..NotLogicException__new__V()))
+      when 'netrexx_lang.notlogicexception__new__t' then call out.add(mk_ref(netrexx_lang..NotLogicException__new__T(un_ref(req.at(1)))))
+      otherwise return dispatch_stdlib_proc_3(req, k, ret_t)
+    end
+    return out
+
+  dispatch_stdlib_proc_3: method = .llirexecute..outcome
+    arg req = .llirexecute..request, k = .string, ret_t = .string
+    out = .llirexecute..outcome
+    out = .llirexecute..outcome()
+
+    /* netrexx_unicode, java_text, java_util, java_io, java_nio* */
+    select k
+      when 'netrexx_unicode.unicode__version__v' then call out.add(mk_ref(netrexx_unicode..Unicode__version__V()))
+      when 'netrexx_unicode.unicode__tonfc__t' then call out.add(mk_ref(netrexx_unicode..Unicode__toNFC__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__tonfd__t' then call out.add(mk_ref(netrexx_unicode..Unicode__toNFD__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__tonfkc__t' then call out.add(mk_ref(netrexx_unicode..Unicode__toNFKC__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__tonfkd__t' then call out.add(mk_ref(netrexx_unicode..Unicode__toNFKD__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__isnfc__t' then call out.add(mk_int(netrexx_unicode..Unicode__isNFC__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__isnfd__t' then call out.add(mk_int(netrexx_unicode..Unicode__isNFD__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__isnfkc__t' then call out.add(mk_int(netrexx_unicode..Unicode__isNFKC__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__isnfkd__t' then call out.add(mk_int(netrexx_unicode..Unicode__isNFKD__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__touppercase__t' then call out.add(mk_ref(netrexx_unicode..Unicode__toUppercase__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__tolowercase__t' then call out.add(mk_ref(netrexx_unicode..Unicode__toLowercase__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__tocasefold__t' then call out.add(mk_ref(netrexx_unicode..Unicode__toCasefold__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__tosimplecasefold__t' then call out.add(mk_ref(netrexx_unicode..Unicode__toSimpleCasefold__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__toturkiccasefold__t' then call out.add(mk_ref(netrexx_unicode..Unicode__toTurkicCasefold__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__toturkicsimplecasefold__t' then call out.add(mk_ref(netrexx_unicode..Unicode__toTurkicSimpleCasefold__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__graphemecount__t' then call out.add(mk_int(netrexx_unicode..Unicode__graphemeCount__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.unicode__graphemesubstr__ti' then call out.add(mk_ref(netrexx_unicode..Unicode__graphemeSubstr__TI(un_ref(req.at(1)), un_int(req.at(2)))))
+      when 'netrexx_unicode.unicode__graphemesubstr__tii' then call out.add(mk_ref(netrexx_unicode..Unicode__graphemeSubstr__TII(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)))))
+      when 'netrexx_unicode.unicode__graphemesubstr__tiit' then call out.add(mk_ref(netrexx_unicode..Unicode__graphemeSubstr__TIIT(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)), un_ref(req.at(4)))))
+      when 'netrexx_unicode.unicode__graphemepos__tt' then call out.add(mk_int(netrexx_unicode..Unicode__graphemePos__TT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'netrexx_unicode.unicode__graphemepos__tti' then call out.add(mk_int(netrexx_unicode..Unicode__graphemePos__TTI(un_ref(req.at(1)), un_ref(req.at(2)), un_int(req.at(3)))))
+      when 'netrexx_unicode.unicode__graphemereverse__t' then call out.add(mk_ref(netrexx_unicode..Unicode__graphemeReverse__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.graphemes__new__t' then call out.add(mk_ref(netrexx_unicode..Graphemes__new__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.codingpolicy__get_strict' then call out.add(mk_ref(netrexx_unicode..CodingPolicy__get_STRICT()))
+      when 'netrexx_unicode.codingpolicy__get_replace' then call out.add(mk_ref(netrexx_unicode..CodingPolicy__get_REPLACE()))
+      when 'netrexx_unicode.bytes__isencodingsupported__t' then call out.add(mk_int(netrexx_unicode..Bytes__isEncodingSupported__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.bytes__isdecodable__a1_b' then call out.add(mk_int(netrexx_unicode..Bytes__isDecodable__A1_B(un_ref(req.at(1)))))
+      when 'netrexx_unicode.bytes__isdecodable__a1_bt' then call out.add(mk_int(netrexx_unicode..Bytes__isDecodable__A1_BT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'netrexx_unicode.bytes__encode__t' then call out.add(mk_ref(netrexx_unicode..Bytes__encode__T(un_ref(req.at(1)))))
+      when 'netrexx_unicode.bytes__encode__tt' then call out.add(mk_ref(netrexx_unicode..Bytes__encode__TT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'netrexx_unicode.bytes__encodereplacing__tta1_b' then call out.add(mk_ref(netrexx_unicode..Bytes__encodeReplacing__TTA1_B(un_ref(req.at(1)), un_ref(req.at(2)), un_ref(req.at(3)))))
+      when 'netrexx_unicode.bytes__decode__a1_b' then call out.add(mk_ref(netrexx_unicode..Bytes__decode__A1_B(un_ref(req.at(1)))))
+      when 'netrexx_unicode.bytes__decode__a1_bt' then call out.add(mk_ref(netrexx_unicode..Bytes__decode__A1_BT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'netrexx_unicode.bytes__decodereplacing__a1_bt' then call out.add(mk_ref(netrexx_unicode..Bytes__decodeReplacing__A1_BT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'netrexx_unicode.bytes__decodereplacing__a1_btt' then call out.add(mk_ref(netrexx_unicode..Bytes__decodeReplacing__A1_BTT(un_ref(req.at(1)), un_ref(req.at(2)), un_ref(req.at(3)))))
+
+      when 'java_text.normalizer_form__get_nfc' then call out.add(mk_ref(java_text..Normalizer_Form__get_NFC()))
+      when 'java_text.normalizer_form__get_nfd' then call out.add(mk_ref(java_text..Normalizer_Form__get_NFD()))
+      when 'java_text.normalizer_form__get_nfkc' then call out.add(mk_ref(java_text..Normalizer_Form__get_NFKC()))
+      when 'java_text.normalizer_form__get_nfkd' then call out.add(mk_ref(java_text..Normalizer_Form__get_NFKD()))
+      when 'java_text.form__get_nfc' then call out.add(mk_ref(java_text..Form__get_NFC()))
+      when 'java_text.form__get_nfd' then call out.add(mk_ref(java_text..Form__get_NFD()))
+      when 'java_text.form__get_nfkc' then call out.add(mk_ref(java_text..Form__get_NFKC()))
+      when 'java_text.form__get_nfkd' then call out.add(mk_ref(java_text..Form__get_NFKD()))
+      when 'java_text.normalizer__normalize__ljava_lang__charsequence__ljava_text__normalizer_form__' then call out.add(mk_ref(java_text..Normalizer__normalize__Ljava_lang__CharSequence__Ljava_text__Normalizer_Form__(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_text.normalizer__isnormalized__ljava_lang__charsequence__ljava_text__normalizer_form__' then call out.add(mk_int(java_text..Normalizer__isNormalized__Ljava_lang__CharSequence__Ljava_text__Normalizer_Form__(un_ref(req.at(1)), un_ref(req.at(2)))))
+
+      when 'java_util.nosuchelementexception__new__v' then call out.add(mk_ref(java_util..NoSuchElementException__new__V()))
+      when 'java_util.nosuchelementexception__new__t' then call out.add(mk_ref(java_util..NoSuchElementException__new__T(un_ref(req.at(1)))))
+      when 'java_util.arraylist__new__v' then call out.add(mk_ref(java_util..ArrayList__new__V()))
+      when 'java_util.arraylist__new__i' then call out.add(mk_ref(java_util..ArrayList__new__I(un_int(req.at(1)))))
+      when 'java_util.arraylist__new__ljava_util__collection__' then call out.add(mk_ref(java_util..ArrayList__new__Ljava_util__Collection__(un_ref(req.at(1)))))
+      when 'java_util.linkedlist__new__v' then call out.add(mk_ref(java_util..LinkedList__new__V()))
+      when 'java_util.linkedlist__new__ljava_util__collection__' then call out.add(mk_ref(java_util..LinkedList__new__Ljava_util__Collection__(un_ref(req.at(1)))))
+      when 'java_util.vector__new__v' then call out.add(mk_ref(java_util..Vector__new__V()))
+      when 'java_util.vector__new__i' then call out.add(mk_ref(java_util..Vector__new__I(un_int(req.at(1)))))
+      when 'java_util.hashmap__new__v' then call out.add(mk_ref(java_util..HashMap__new__V()))
+      when 'java_util.hashmap__new__i' then call out.add(mk_ref(java_util..HashMap__new__I(un_int(req.at(1)))))
+      when 'java_util.linkedhashmap__new__v' then call out.add(mk_ref(java_util..LinkedHashMap__new__V()))
+      when 'java_util.linkedhashmap__new__i' then call out.add(mk_ref(java_util..LinkedHashMap__new__I(un_int(req.at(1)))))
+      when 'java_util.hashtable__new__v' then call out.add(mk_ref(java_util..Hashtable__new__V()))
+      when 'java_util.hashtable__new__i' then call out.add(mk_ref(java_util..Hashtable__new__I(un_int(req.at(1)))))
+      when 'java_util.properties__new__v' then call out.add(mk_ref(java_util..Properties__new__V()))
+      when 'java_util.hashset__new__v' then call out.add(mk_ref(java_util..HashSet__new__V()))
+      when 'java_util.hashset__new__i' then call out.add(mk_ref(java_util..HashSet__new__I(un_int(req.at(1)))))
+      when 'java_util.hashset__new__ljava_util__collection__' then call out.add(mk_ref(java_util..HashSet__new__Ljava_util__Collection__(un_ref(req.at(1)))))
+      when 'java_util.linkedhashset__new__v' then call out.add(mk_ref(java_util..LinkedHashSet__new__V()))
+      when 'java_util.linkedhashset__new__i' then call out.add(mk_ref(java_util..LinkedHashSet__new__I(un_int(req.at(1)))))
+      when 'java_util.stringtokenizer__new__t' then call out.add(mk_ref(java_util..StringTokenizer__new__T(un_ref(req.at(1)))))
+      when 'java_util.stringtokenizer__new__tt' then call out.add(mk_ref(java_util..StringTokenizer__new__TT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.stringtokenizer__new__ttz' then call out.add(mk_ref(java_util..StringTokenizer__new__TTZ(un_ref(req.at(1)), un_ref(req.at(2)), un_int(req.at(3)))))
+      when 'java_util.random__new__v' then call out.add(mk_ref(java_util..Random__new__V()))
+      when 'java_util.random__new__j' then call out.add(mk_ref(java_util..Random__new__J(un_int(req.at(1)))))
+      when 'java_util.arrays__equals__a1_ba1_b' then call out.add(mk_int(java_util..Arrays__equals__A1_BA1_B(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.arrays__equals__a1_ia1_i' then call out.add(mk_int(java_util..Arrays__equals__A1_IA1_I(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.arrays__equals__a1_ja1_j' then call out.add(mk_int(java_util..Arrays__equals__A1_JA1_J(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.arrays__equals__a1_ca1_c' then call out.add(mk_int(java_util..Arrays__equals__A1_CA1_C(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.arrays__equals__a1_za1_z' then call out.add(mk_int(java_util..Arrays__equals__A1_ZA1_Z(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.arrays__equals__a1_da1_d' then call out.add(mk_int(java_util..Arrays__equals__A1_DA1_D(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.arrays__equals__a1_oa1_o' then call out.add(mk_int(java_util..Arrays__equals__A1_OA1_O(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.arrays__equals__a1_ta1_t' then call out.add(mk_int(java_util..Arrays__equals__A1_TA1_T(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.arrays__fill__a1_bb' then call java_util..Arrays__fill__A1_BB(un_ref(req.at(1)), un_int(req.at(2)))
+      when 'java_util.arrays__fill__a1_ii' then call java_util..Arrays__fill__A1_II(un_ref(req.at(1)), un_int(req.at(2)))
+      when 'java_util.arrays__fill__a1_jj' then call java_util..Arrays__fill__A1_JJ(un_ref(req.at(1)), un_int(req.at(2)))
+      when 'java_util.arrays__fill__a1_cc' then call java_util..Arrays__fill__A1_CC(un_ref(req.at(1)), un_int(req.at(2)))
+      when 'java_util.arrays__fill__a1_zz' then call java_util..Arrays__fill__A1_ZZ(un_ref(req.at(1)), un_int(req.at(2)))
+      when 'java_util.arrays__fill__a1_dd' then call java_util..Arrays__fill__A1_DD(un_ref(req.at(1)), un_flt(req.at(2)))
+      when 'java_util.arrays__fill__a1_oo' then call java_util..Arrays__fill__A1_OO(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_util.arrays__fill__a1_tt' then call java_util..Arrays__fill__A1_TT(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_util.arrays__fill__a1_biib' then call java_util..Arrays__fill__A1_BIIB(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)), un_int(req.at(4)))
+      when 'java_util.arrays__fill__a1_iiii' then call java_util..Arrays__fill__A1_IIII(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)), un_int(req.at(4)))
+      when 'java_util.arrays__fill__a1_oiio' then call java_util..Arrays__fill__A1_OIIO(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)), un_ref(req.at(4)))
+      when 'java_util.arrays__fill__a1_tiit' then call java_util..Arrays__fill__A1_TIIT(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)), un_ref(req.at(4)))
+      when 'java_util.arrays__copyof__a1_bi' then call out.add(mk_ref(java_util..Arrays__copyOf__A1_BI(un_ref(req.at(1)), un_int(req.at(2)))))
+      when 'java_util.arrays__copyof__a1_ii' then call out.add(mk_ref(java_util..Arrays__copyOf__A1_II(un_ref(req.at(1)), un_int(req.at(2)))))
+      when 'java_util.arrays__copyof__a1_ji' then call out.add(mk_ref(java_util..Arrays__copyOf__A1_JI(un_ref(req.at(1)), un_int(req.at(2)))))
+      when 'java_util.arrays__copyof__a1_ci' then call out.add(mk_ref(java_util..Arrays__copyOf__A1_CI(un_ref(req.at(1)), un_int(req.at(2)))))
+      when 'java_util.arrays__copyof__a1_ti' then call out.add(mk_ref(java_util..Arrays__copyOf__A1_TI(un_ref(req.at(1)), un_int(req.at(2)))))
+      when 'java_util.arrays__copyof__a1_oi' then call out.add(mk_ref(java_util..Arrays__copyOf__A1_OI(un_ref(req.at(1)), un_int(req.at(2)))))
+      when 'java_util.arrays__copyofrange__a1_bii' then call out.add(mk_ref(java_util..Arrays__copyOfRange__A1_BII(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)))))
+      when 'java_util.arrays__copyofrange__a1_iii' then call out.add(mk_ref(java_util..Arrays__copyOfRange__A1_III(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)))))
+      when 'java_util.arrays__copyofrange__a1_tii' then call out.add(mk_ref(java_util..Arrays__copyOfRange__A1_TII(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)))))
+      when 'java_util.arrays__copyofrange__a1_oii' then call out.add(mk_ref(java_util..Arrays__copyOfRange__A1_OII(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)))))
+      when 'java_util.arrays__aslist__a1_o' then call out.add(mk_ref(java_util..Arrays__asList__A1_O(un_ref(req.at(1)))))
+      when 'java_util.arrays__aslist__a1_t' then call out.add(mk_ref(java_util..Arrays__asList__A1_T(un_ref(req.at(1)))))
+      when 'java_util.arrays__tostring__a1_b' then call out.add(mk_ref(java_util..Arrays__toString__A1_B(un_ref(req.at(1)))))
+      when 'java_util.arrays__tostring__a1_i' then call out.add(mk_ref(java_util..Arrays__toString__A1_I(un_ref(req.at(1)))))
+      when 'java_util.arrays__tostring__a1_j' then call out.add(mk_ref(java_util..Arrays__toString__A1_J(un_ref(req.at(1)))))
+      when 'java_util.arrays__tostring__a1_o' then call out.add(mk_ref(java_util..Arrays__toString__A1_O(un_ref(req.at(1)))))
+      when 'java_util.arrays__tostring__a1_t' then call out.add(mk_ref(java_util..Arrays__toString__A1_T(un_ref(req.at(1)))))
+      when 'java_util.arrays__sort__a1_i' then call java_util..Arrays__sort__A1_I(un_ref(req.at(1)))
+      when 'java_util.arrays__sort__a1_j' then call java_util..Arrays__sort__A1_J(un_ref(req.at(1)))
+      when 'java_util.arrays__sort__a1_t' then call java_util..Arrays__sort__A1_T(un_ref(req.at(1)))
+      when 'java_util.collections__emptylist__v' then call out.add(mk_ref(java_util..Collections__emptyList__V()))
+      when 'java_util.collections__emptyset__v' then call out.add(mk_ref(java_util..Collections__emptySet__V()))
+      when 'java_util.collections__emptymap__v' then call out.add(mk_ref(java_util..Collections__emptyMap__V()))
+      when 'java_util.collections__singletonlist__o' then call out.add(mk_ref(java_util..Collections__singletonList__O(un_ref(req.at(1)))))
+      when 'java_util.collections__reverse__ljava_util__list__' then call java_util..Collections__reverse__Ljava_util__List__(un_ref(req.at(1)))
+      when 'java_util.objects__equals__oo' then call out.add(mk_int(java_util..Objects__equals__OO(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.objects__hashcode__o' then call out.add(mk_int(java_util..Objects__hashCode__O(un_ref(req.at(1)))))
+      when 'java_util.objects__requirenonnull__o' then call out.add(mk_ref(java_util..Objects__requireNonNull__O(un_ref(req.at(1)))))
+      when 'java_util.objects__requirenonnull__ot' then call out.add(mk_ref(java_util..Objects__requireNonNull__OT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.objects__tostring__o' then call out.add(mk_ref(java_util..Objects__toString__O(un_ref(req.at(1)))))
+      when 'java_util.objects__tostring__ot' then call out.add(mk_ref(java_util..Objects__toString__OT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_util.objects__isnull__o' then call out.add(mk_int(java_util..Objects__isNull__O(un_ref(req.at(1)))))
+      when 'java_util.objects__nonnull__o' then call out.add(mk_int(java_util..Objects__nonNull__O(un_ref(req.at(1)))))
+      otherwise return dispatch_stdlib_proc_4(req, k, ret_t)
+    end
+    return out
+
+  dispatch_stdlib_proc_4: method = .llirexecute..outcome
+    arg req = .llirexecute..request, k = .string, ret_t = .string
+    out = .llirexecute..outcome
+    out = .llirexecute..outcome()
+
+    select k
+      when 'java_io.ioexception__new__v' then call out.add(mk_ref(java_io..IOException__new__V()))
+      when 'java_io.ioexception__new__t' then call out.add(mk_ref(java_io..IOException__new__T(un_ref(req.at(1)))))
+      when 'java_io.ioexception__init__v' then call java_io..IOException__init__V(un_ref(req.at(1)))
+      when 'java_io.ioexception__init__t' then call java_io..IOException__init__T(un_ref(req.at(1)), un_ref(req.at(2)))
+      when 'java_io.filenotfoundexception__new__v' then call out.add(mk_ref(java_io..FileNotFoundException__new__V()))
+      when 'java_io.filenotfoundexception__new__t' then call out.add(mk_ref(java_io..FileNotFoundException__new__T(un_ref(req.at(1)))))
+      when 'java_io.eofexception__new__v' then call out.add(mk_ref(java_io..EOFException__new__V()))
+      when 'java_io.eofexception__new__t' then call out.add(mk_ref(java_io..EOFException__new__T(un_ref(req.at(1)))))
+      when 'java_io.unsupportedencodingexception__new__v' then call out.add(mk_ref(java_io..UnsupportedEncodingException__new__V()))
+      when 'java_io.unsupportedencodingexception__new__t' then call out.add(mk_ref(java_io..UnsupportedEncodingException__new__T(un_ref(req.at(1)))))
+      when 'java_io.file__new__t' then call out.add(mk_ref(java_io..File__new__T(un_ref(req.at(1)))))
+      when 'java_io.file__new__tt' then call out.add(mk_ref(java_io..File__new__TT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_io.file__new__ljava_io__file__t' then call out.add(mk_ref(java_io..File__new__Ljava_io__File__T(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_io.bytearrayinputstream__new__a1_b' then call out.add(mk_ref(java_io..ByteArrayInputStream__new__A1_B(un_ref(req.at(1)))))
+      when 'java_io.bytearrayinputstream__new__a1_bii' then call out.add(mk_ref(java_io..ByteArrayInputStream__new__A1_BII(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)))))
+      when 'java_io.bytearrayoutputstream__new__v' then call out.add(mk_ref(java_io..ByteArrayOutputStream__new__V()))
+      when 'java_io.bytearrayoutputstream__new__i' then call out.add(mk_ref(java_io..ByteArrayOutputStream__new__I(un_int(req.at(1)))))
+      when 'java_io.stringreader__new__t' then call out.add(mk_ref(java_io..StringReader__new__T(un_ref(req.at(1)))))
+      when 'java_io.bufferedreader__new__ljava_io__reader__' then call out.add(mk_ref(java_io..BufferedReader__new__Ljava_io__Reader__(un_ref(req.at(1)))))
+      when 'java_io.stringwriter__new__v' then call out.add(mk_ref(java_io..StringWriter__new__V()))
+      when 'java_io.bufferedwriter__new__ljava_io__writer__' then call out.add(mk_ref(java_io..BufferedWriter__new__Ljava_io__Writer__(un_ref(req.at(1)))))
+      when 'java_io.printwriter__new__ljava_io__writer__' then call out.add(mk_ref(java_io..PrintWriter__new__Ljava_io__Writer__(un_ref(req.at(1)))))
+
+      when 'java_nio.bytebuffer__allocate__i' then call out.add(mk_ref(java_nio..ByteBuffer__allocate__I(un_int(req.at(1)))))
+      when 'java_nio.bytebuffer__wrap__a1_b' then call out.add(mk_ref(java_nio..ByteBuffer__wrap__A1_B(un_ref(req.at(1)))))
+      when 'java_nio.bytebuffer__wrap__a1_bii' then call out.add(mk_ref(java_nio..ByteBuffer__wrap__A1_BII(un_ref(req.at(1)), un_int(req.at(2)), un_int(req.at(3)))))
+      when 'java_nio.charbuffer__wrap__ljava_lang__charsequence__' then call out.add(mk_ref(java_nio..CharBuffer__wrap__Ljava_lang__CharSequence__(un_ref(req.at(1)))))
+
+      when 'java_nio_charset.charactercodingexception__new__v' then call out.add(mk_ref(java_nio_charset..CharacterCodingException__new__V()))
+      when 'java_nio_charset.charactercodingexception__new__t' then call out.add(mk_ref(java_nio_charset..CharacterCodingException__new__T(un_ref(req.at(1)))))
+      when 'java_nio_charset.malformedinputexception__new__i' then call out.add(mk_ref(java_nio_charset..MalformedInputException__new__I(un_int(req.at(1)))))
+      when 'java_nio_charset.unmappablecharacterexception__new__i' then call out.add(mk_ref(java_nio_charset..UnmappableCharacterException__new__I(un_int(req.at(1)))))
+      when 'java_nio_charset.codingerroraction__get_report' then call out.add(mk_ref(java_nio_charset..CodingErrorAction__get_REPORT()))
+      when 'java_nio_charset.codingerroraction__get_replace' then call out.add(mk_ref(java_nio_charset..CodingErrorAction__get_REPLACE()))
+      when 'java_nio_charset.codingerroraction__get_ignore' then call out.add(mk_ref(java_nio_charset..CodingErrorAction__get_IGNORE()))
+      when 'java_nio_charset.charset__forname__t' then call out.add(mk_ref(java_nio_charset..Charset__forName__T(un_ref(req.at(1)))))
+      when 'java_nio_charset.charset__issupported__t' then call out.add(mk_int(java_nio_charset..Charset__isSupported__T(un_ref(req.at(1)))))
+      when 'java_nio_charset.charset__defaultcharset__v' then call out.add(mk_ref(java_nio_charset..Charset__defaultCharset__V()))
+      when 'java_nio_charset.standardcharsets__get_utf_8' then call out.add(mk_ref(java_nio_charset..StandardCharsets__get_UTF_8()))
+      when 'java_nio_charset.standardcharsets__get_us_ascii' then call out.add(mk_ref(java_nio_charset..StandardCharsets__get_US_ASCII()))
+      when 'java_nio_charset.standardcharsets__get_iso_8859_1' then call out.add(mk_ref(java_nio_charset..StandardCharsets__get_ISO_8859_1()))
+      when 'java_nio_charset.standardcharsets__get_utf_16be' then call out.add(mk_ref(java_nio_charset..StandardCharsets__get_UTF_16BE()))
+      when 'java_nio_charset.standardcharsets__get_utf_16le' then call out.add(mk_ref(java_nio_charset..StandardCharsets__get_UTF_16LE()))
+      when 'java_nio_charset.standardcharsets__get_utf_16' then call out.add(mk_ref(java_nio_charset..StandardCharsets__get_UTF_16()))
+
+      when 'java_nio_file.invalidpathexception__new__t' then call out.add(mk_ref(java_nio_file..InvalidPathException__new__T(un_ref(req.at(1)))))
+      when 'java_nio_file.invalidpathexception__new__tt' then call out.add(mk_ref(java_nio_file..InvalidPathException__new__TT(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_nio_file.standardopenoption__get_read' then call out.add(mk_ref(java_nio_file..StandardOpenOption__get_READ()))
+      when 'java_nio_file.standardopenoption__get_write' then call out.add(mk_ref(java_nio_file..StandardOpenOption__get_WRITE()))
+      when 'java_nio_file.standardopenoption__get_append' then call out.add(mk_ref(java_nio_file..StandardOpenOption__get_APPEND()))
+      when 'java_nio_file.standardopenoption__get_create' then call out.add(mk_ref(java_nio_file..StandardOpenOption__get_CREATE()))
+      when 'java_nio_file.standardopenoption__get_truncate_existing' then call out.add(mk_ref(java_nio_file..StandardOpenOption__get_TRUNCATE_EXISTING()))
+      when 'java_nio_file.path__of__t' then call out.add(mk_ref(java_nio_file..Path__of__T(un_ref(req.at(1)))))
+      when 'java_nio_file.path__of__ta1_t' then call out.add(mk_ref(java_nio_file..Path__of__TA1_T(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_nio_file.paths__get__t' then call out.add(mk_ref(java_nio_file..Paths__get__T(un_ref(req.at(1)))))
+      when 'java_nio_file.paths__get__ta1_t' then call out.add(mk_ref(java_nio_file..Paths__get__TA1_T(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_nio_file.files__exists__ljava_nio_file__path__' then call out.add(mk_int(java_nio_file..Files__exists__Ljava_nio_file__Path__(un_ref(req.at(1)))))
+      when 'java_nio_file.files__isregularfile__ljava_nio_file__path__' then call out.add(mk_int(java_nio_file..Files__isRegularFile__Ljava_nio_file__Path__(un_ref(req.at(1)))))
+      when 'java_nio_file.files__isdirectory__ljava_nio_file__path__' then call out.add(mk_int(java_nio_file..Files__isDirectory__Ljava_nio_file__Path__(un_ref(req.at(1)))))
+      when 'java_nio_file.files__size__ljava_nio_file__path__' then call out.add(mk_int(java_nio_file..Files__size__Ljava_nio_file__Path__(un_ref(req.at(1)))))
+      when 'java_nio_file.files__readallbytes__ljava_nio_file__path__' then call out.add(mk_ref(java_nio_file..Files__readAllBytes__Ljava_nio_file__Path__(un_ref(req.at(1)))))
+      when 'java_nio_file.files__write__ljava_nio_file__path__a1_b' then call out.add(mk_ref(java_nio_file..Files__write__Ljava_nio_file__Path__A1_B(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_nio_file.files__write__ljava_nio_file__path__a1_ba1_ljava_nio_file__openoption__' then call out.add(mk_ref(java_nio_file..Files__write__Ljava_nio_file__Path__A1_BA1_Ljava_nio_file__OpenOption__(un_ref(req.at(1)), un_ref(req.at(2)), un_ref(req.at(3)))))
+      when 'java_nio_file.files__readstring__ljava_nio_file__path__' then call out.add(mk_ref(java_nio_file..Files__readString__Ljava_nio_file__Path__(un_ref(req.at(1)))))
+      when 'java_nio_file.files__readstring__ljava_nio_file__path__ljava_nio_charset__charset__' then call out.add(mk_ref(java_nio_file..Files__readString__Ljava_nio_file__Path__Ljava_nio_charset__Charset__(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_nio_file.files__writestring__ljava_nio_file__path__ljava_lang__charsequence__' then call out.add(mk_ref(java_nio_file..Files__writeString__Ljava_nio_file__Path__Ljava_lang__CharSequence__(un_ref(req.at(1)), un_ref(req.at(2)))))
+      when 'java_nio_file.files__writestring__ljava_nio_file__path__ljava_lang__charsequence__ljava_nio_charset__charset__' then call out.add(mk_ref(java_nio_file..Files__writeString__Ljava_nio_file__Path__Ljava_lang__CharSequence__Ljava_nio_charset__Charset__(un_ref(req.at(1)), un_ref(req.at(2)), un_ref(req.at(3)))))
+      when 'java_nio_file.files__writestring__ljava_nio_file__path__ljava_lang__charsequence__a1_ljava_nio_file__openoption__' then call out.add(mk_ref(java_nio_file..Files__writeString__Ljava_nio_file__Path__Ljava_lang__CharSequence__A1_Ljava_nio_file__OpenOption__(un_ref(req.at(1)), un_ref(req.at(2)), un_ref(req.at(3)))))
+      when 'java_nio_file.files__delete__ljava_nio_file__path__' then call java_nio_file..Files__delete__Ljava_nio_file__Path__(un_ref(req.at(1)))
+      when 'java_nio_file.files__deleteifexists__ljava_nio_file__path__' then call out.add(mk_int(java_nio_file..Files__deleteIfExists__Ljava_nio_file__Path__(un_ref(req.at(1)))))
+      otherwise call nrxrt..throw_uoe('Unbound dynamic stdlib procedure: ' || k)
+    end
+    return out
+
+  /* Devirtualized stdlib instance method call (`§ns.c_cls.mangled`): route via interface dispatch */
+  dispatch_stdlib_method: method = .llirexecute..outcome
+    arg req = .llirexecute..request, raw_cal = .string, recv = .object, ret_t = .string
+    s = .string
+    d2 = .int
+    cls_part = .string
+    if_part = .string
+    m_part = .string
+    s = raw_cal
+    if left(s, length('§')) == '§' then s = substr(s, length('§') + 1)
+    s = lower_ascii(s)
+    d2 = lastpos('.', s)
+    cls_part = left(s, d2 - 1)
+    m_part = substr(s, d2 + 1)
+    if_part = changestr('.c_', cls_part, '.t_')
+    return dispatch_virtual_method(req, if_part, m_part, recv, ret_t)
+
+  /* Polymorphic virtual / interface dispatch across all stdlib & runtime handles */
+  dispatch_virtual_method: method = .llirexecute..outcome
+    arg req = .llirexecute..request, rxif = .string, m = .string, recv = .object, ret_t = .string
+    out = .llirexecute..outcome
+    if_rx = .netrexx_lang..t_Rexx
+    if_obj = .java_lang..t_Object
+    if_cls = .java_lang..t_Class
+    if_cs = .java_lang..t_CharSequence
+    if_cmp = .java_lang..t_Comparable
+    if_itr = .java_lang..t_Iterable
+    if_app = .java_lang..t_Appendable
+    if_run = .java_lang..t_Runnable
+    if_str = .java_lang..t_String
+    if_sb = .java_lang..t_StringBuilder
+    if_num = .java_lang..t_Number
+    if_bool = .java_lang..t_Boolean
+    if_chr = .java_lang..t_Character
+    if_thr = .java_lang..t_Throwable
+    rt_tid = .int
+
+    out = .llirexecute..outcome()
+
+    /* Hot fast-path for netrexx.lang.Rexx decimal operators & conversions */
+    if recv is .netrexx_lang..t_Rexx then do
+      if left(m, 2) == 'op' | left(m, 2) == 'to' then do
+        if_rx = recv as .netrexx_lang..t_Rexx
+        select m
+          when 'opadd__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opadd__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opsub__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opsub__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opmult__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opmult__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opdiv__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opdiv__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opdivi__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opdivi__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'oprem__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.oprem__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opeq__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opeq__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opnoteq__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opnoteq__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'oplt__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.oplt__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'oplteq__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.oplteq__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opgt__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opgt__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opgteq__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opgteq__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opcc__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opcc__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opccblank__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opccblank__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opminus__lnetrexx_lang__rexxset__' then do; call out.add(mk_ref(if_rx.opminus__lnetrexx_lang__rexxset__(un_ref(req.at(2))))); return out; end
+          when 'opplus__lnetrexx_lang__rexxset__' then do; call out.add(mk_ref(if_rx.opplus__lnetrexx_lang__rexxset__(un_ref(req.at(2))))); return out; end
+          when 'opnot__lnetrexx_lang__rexxset__' then do; call out.add(mk_int(if_rx.opnot__lnetrexx_lang__rexxset__(un_ref(req.at(2))))); return out; end
+          when 'opand__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opand__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'opor__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opor__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+          when 'toint__v' then do; call out.add(mk_int(if_rx.toint__v())); return out; end
+          when 'tolong__v' then do; call out.add(mk_int(if_rx.tolong__v())); return out; end
+          when 'toboolean__v' then do; call out.add(mk_int(if_rx.toboolean__v())); return out; end
+          when 'tobyte__v' then do; call out.add(mk_int(if_rx.tobyte__v())); return out; end
+          when 'tochar__v' then do; call out.add(mk_int(if_rx.tochar__v())); return out; end
+          when 'todouble__v' then do; call out.add(mk_flt(if_rx.todouble__v())); return out; end
+          otherwise nop
+        end
+      end
+    end
+
+    /* Universal java.lang.Object methods work on BOTH compiled objects AND dynamic nrxrt.Ref handles! */
+    if m == 'tostring__v' then do
+      if recv is .java_lang..t_Object then do
+        if_obj = recv as .java_lang..t_Object
+        call out.add(mk_ref(if_obj.tostring__v()))
+      end
+      else do
+        rt_tid = nrxrt..ref_type(recv)
+        if nrxrt..is_subtype(rt_tid, 4) then do
+          if nrxrt..is_null(nrxrt..field_get_obj(recv, 1)) then call out.add(mk_ref(java_lang..str_of(nrxrt..type_name(rt_tid))))
+          else call out.add(mk_ref(java_lang..str_of(nrxrt..type_name(rt_tid) || ': ' || nrxrt..throwable_msg(recv))))
+        end
+        else call out.add(mk_ref(java_lang..str_of(nrxrt..type_name(rt_tid) || '@' || nrxrt..ref_id(recv))))
+      end
+      return out
+    end
+    if m == 'equals__o' then do
+      if recv is .java_lang..t_Object then do
+        if_obj = recv as .java_lang..t_Object
+        call out.add(mk_int(if_obj.equals__o(un_ref(req.at(2)))))
+      end
+      else call out.add(mk_int(nrxrt..same_ref(recv, un_ref(req.at(2)))))
+      return out
+    end
+    if m == 'hashcode__v' then do
+      if recv is .java_lang..t_Object then do
+        if_obj = recv as .java_lang..t_Object
+        call out.add(mk_int(if_obj.hashcode__v()))
+      end
+      else call out.add(mk_int(nrxrt..ref_id(recv)))
+      return out
+    end
+    if m == 'getclass__v' then do
+      call out.add(mk_ref(java_lang..Class__forTypeId(nrxrt..ref_type(recv))))
+      return out
+    end
+
+    /* Throwable methods work on BOTH stdlib exceptions AND dynamic user Throwable subclasses! */
+    if m == 'getmessage__v' | m == 'getlocalizedmessage__v' then do
+      call out.add(mk_ref(nrxrt..field_get_obj(recv, 1)))
+      return out
+    end
+    if m == 'getcause__v' then do
+      call out.add(mk_ref(nrxrt..field_get_obj(recv, 2)))
+      return out
+    end
+    if m == 'initcause__ljava_lang__throwable__' then do
+      call nrxrt..field_set_obj(recv, 2, un_ref(req.at(2)))
+      call out.add(mk_ref(recv))
+      return out
+    end
+    if m == 'printstacktrace__v' then do
+      say nrxrt..type_name(nrxrt..ref_type(recv)) || ': ' || nrxrt..throwable_msg(recv)
+      return out
+    end
+
+    /* java.lang.Thread & dynamic user Thread subclasses */
+    if recv is .java_lang..t_Thread | nrxrt..is_subtype(nrxrt..ref_type(recv), nrxrt..find_type('java.lang.Thread')) then do
+      select m
+        when 'start__v' then do; call dyn_start_thread(recv); return out; end
+        when 'join__v' then do; call java_lang..Thread__join_obj(recv); return out; end
+        when 'isalive__v' then do; call out.add(mk_int(java_lang..Thread__isAlive_obj(recv))); return out; end
+        when 'getname__v' then do; call out.add(mk_ref(java_lang..Thread__getName_obj(recv))); return out; end
+        when 'setname__t' then do; call java_lang..Thread__setName_obj(recv, un_ref(req.at(2))); return out; end
+        when 'getid__v' then do; call out.add(mk_int(java_lang..Thread__getId_obj(recv))); return out; end
+        when 'run__v' then do
+          if find_dyn_run_fn(recv) > 0 then call dyn_run_target(recv)
+          else call dyn_run_target(nrxrt..field_get_obj(recv, 2))
+          return out
+        end
+        otherwise nop
+      end
+    end
+    if m == 'run__v' & find_dyn_run_fn(recv) > 0 then do
+      call dyn_run_target(recv)
+      return out
+    end
+
+    /* java.lang.Class */
+    if recv is .java_lang..t_Class then do
+      if_cls = recv as .java_lang..t_Class
+      select m
+        when 'getname__v' then do; call out.add(mk_ref(if_cls.getname__v())); return out; end
+        when 'getsimplename__v' then do; call out.add(mk_ref(if_cls.getsimplename__v())); return out; end
+        when 'isinterface__v' then do; call out.add(mk_int(if_cls.isinterface__v())); return out; end
+        when 'isarray__v' then do; call out.add(mk_int(if_cls.isarray__v())); return out; end
+        otherwise nop
+      end
+    end
+
+    /* java.lang.String */
+    if recv is .java_lang..t_String then do
+      if_str = recv as .java_lang..t_String
+      select m
+        when 'length__v' then do; call out.add(mk_int(if_str.length__v())); return out; end
+        when 'isempty__v' then do; call out.add(mk_int(if_str.isempty__v())); return out; end
+        when 'charat__i' then do; call out.add(mk_int(if_str.charat__i(un_int(req.at(2))))); return out; end
+        when 'codepointat__i' then do; call out.add(mk_int(if_str.codepointat__i(un_int(req.at(2))))); return out; end
+        when 'codepointbefore__i' then do; call out.add(mk_int(if_str.codepointbefore__i(un_int(req.at(2))))); return out; end
+        when 'codepointcount__ii' then do; call out.add(mk_int(if_str.codepointcount__ii(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'substring__i' then do; call out.add(mk_ref(if_str.substring__i(un_int(req.at(2))))); return out; end
+        when 'substring__ii' then do; call out.add(mk_ref(if_str.substring__ii(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'subsequence__ii' then do; call out.add(mk_ref(if_str.subsequence__ii(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'equals__t' then do; call out.add(mk_int(if_str.equals__t(un_ref(req.at(2))))); return out; end
+        when 'equalsignorecase__t' then do; call out.add(mk_int(if_str.equalsignorecase__t(un_ref(req.at(2))))); return out; end
+        when 'compareto__t' then do; call out.add(mk_int(if_str.compareto__t(un_ref(req.at(2))))); return out; end
+        when 'compareto__o' then do; call out.add(mk_int(if_str.compareto__o(un_ref(req.at(2))))); return out; end
+        when 'comparetoignorecase__t' then do; call out.add(mk_int(if_str.comparetoignorecase__t(un_ref(req.at(2))))); return out; end
+        when 'indexof__i' then do; call out.add(mk_int(if_str.indexof__i(un_int(req.at(2))))); return out; end
+        when 'indexof__ii' then do; call out.add(mk_int(if_str.indexof__ii(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'indexof__t' then do; call out.add(mk_int(if_str.indexof__t(un_ref(req.at(2))))); return out; end
+        when 'indexof__ti' then do; call out.add(mk_int(if_str.indexof__ti(un_ref(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'lastindexof__i' then do; call out.add(mk_int(if_str.lastindexof__i(un_int(req.at(2))))); return out; end
+        when 'lastindexof__ii' then do; call out.add(mk_int(if_str.lastindexof__ii(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'lastindexof__t' then do; call out.add(mk_int(if_str.lastindexof__t(un_ref(req.at(2))))); return out; end
+        when 'lastindexof__ti' then do; call out.add(mk_int(if_str.lastindexof__ti(un_ref(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'startswith__t' then do; call out.add(mk_int(if_str.startswith__t(un_ref(req.at(2))))); return out; end
+        when 'startswith__ti' then do; call out.add(mk_int(if_str.startswith__ti(un_ref(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'endswith__t' then do; call out.add(mk_int(if_str.endswith__t(un_ref(req.at(2))))); return out; end
+        when 'contains__ljava_lang__charsequence__' then do; call out.add(mk_int(if_str.contains__ljava_lang__charsequence__(un_ref(req.at(2))))); return out; end
+        when 'concat__t' then do; call out.add(mk_ref(if_str.concat__t(un_ref(req.at(2))))); return out; end
+        when 'replace__cc' then do; call out.add(mk_ref(if_str.replace__cc(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'replace__ljava_lang__charsequence__ljava_lang__charsequence__' then do; call out.add(mk_ref(if_str.replace__ljava_lang__charsequence__ljava_lang__charsequence__(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'tolowercase__v' then do; call out.add(mk_ref(if_str.tolowercase__v())); return out; end
+        when 'touppercase__v' then do; call out.add(mk_ref(if_str.touppercase__v())); return out; end
+        when 'trim__v' then do; call out.add(mk_ref(if_str.trim__v())); return out; end
+        when 'strip__v' then do; call out.add(mk_ref(if_str.strip__v())); return out; end
+        when 'stripleading__v' then do; call out.add(mk_ref(if_str.stripleading__v())); return out; end
+        when 'striptrailing__v' then do; call out.add(mk_ref(if_str.striptrailing__v())); return out; end
+        when 'repeat__i' then do; call out.add(mk_ref(if_str.repeat__i(un_int(req.at(2))))); return out; end
+        when 'tochararray__v' then do; call out.add(mk_ref(if_str.tochararray__v())); return out; end
+        when 'getbytes__v' then do; call out.add(mk_ref(if_str.getbytes__v())); return out; end
+        when 'getbytes__t' then do; call out.add(mk_ref(if_str.getbytes__t(un_ref(req.at(2))))); return out; end
+        when 'getbytes__ljava_nio_charset__charset__' then do; call out.add(mk_ref(if_str.getbytes__ljava_nio_charset__charset__(un_ref(req.at(2))))); return out; end
+        when 'split__t' then do; call out.add(mk_ref(if_str.split__t(un_ref(req.at(2))))); return out; end
+        when 'split__ti' then do; call out.add(mk_ref(if_str.split__ti(un_ref(req.at(2)), un_int(req.at(3))))); return out; end
+        otherwise nop
+      end
+    end
+
+    /* StringBuilder / StringBuffer */
+    if recv is .java_lang..t_StringBuilder then do
+      if_sb = recv as .java_lang..t_StringBuilder
+      select m
+        when 'length__v' then do; call out.add(mk_int(if_sb.length__v())); return out; end
+        when 'charat__i' then do; call out.add(mk_int(if_sb.charat__i(un_int(req.at(2))))); return out; end
+        when 'codepointat__i' then do; call out.add(mk_int(if_sb.codepointat__i(un_int(req.at(2))))); return out; end
+        when 'substring__i' then do; call out.add(mk_ref(if_sb.substring__i(un_int(req.at(2))))); return out; end
+        when 'substring__ii' then do; call out.add(mk_ref(if_sb.substring__ii(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'subsequence__ii' then do; call out.add(mk_ref(if_sb.subsequence__ii(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'append__t' then do; call out.add(mk_ref(if_sb.append__t(un_ref(req.at(2))))); return out; end
+        when 'append__o' then do; call out.add(mk_ref(if_sb.append__o(un_ref(req.at(2))))); return out; end
+        when 'append__ljava_lang__charsequence__' then do; call out.add(mk_ref(if_sb.append__ljava_lang__charsequence__(un_ref(req.at(2))))); return out; end
+        when 'append__ljava_lang__charsequence__ii' then do; call out.add(mk_ref(if_sb.append__ljava_lang__charsequence__ii(un_ref(req.at(2)), un_int(req.at(3)), un_int(req.at(4))))); return out; end
+        when 'append__a1_c' then do; call out.add(mk_ref(if_sb.append__a1_c(un_ref(req.at(2))))); return out; end
+        when 'append__a1_cii' then do; call out.add(mk_ref(if_sb.append__a1_cii(un_ref(req.at(2)), un_int(req.at(3)), un_int(req.at(4))))); return out; end
+        when 'append__z' then do; call out.add(mk_ref(if_sb.append__z(un_int(req.at(2))))); return out; end
+        when 'append__c' then do; call out.add(mk_ref(if_sb.append__c(un_int(req.at(2))))); return out; end
+        when 'append__i' then do; call out.add(mk_ref(if_sb.append__i(un_int(req.at(2))))); return out; end
+        when 'append__j' then do; call out.add(mk_ref(if_sb.append__j(un_int(req.at(2))))); return out; end
+        when 'append__f' then do; call out.add(mk_ref(if_sb.append__f(un_flt(req.at(2))))); return out; end
+        when 'append__d' then do; call out.add(mk_ref(if_sb.append__d(un_flt(req.at(2))))); return out; end
+        when 'appendcodepoint__i' then do; call out.add(mk_ref(if_sb.appendcodepoint__i(un_int(req.at(2))))); return out; end
+        when 'setcharat__ic' then do; call if_sb.setcharat__ic(un_int(req.at(2)), un_int(req.at(3))); return out; end
+        when 'setlength__i' then do; call if_sb.setlength__i(un_int(req.at(2))); return out; end
+        when 'delete__ii' then do; call out.add(mk_ref(if_sb.delete__ii(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'deletecharat__i' then do; call out.add(mk_ref(if_sb.deletecharat__i(un_int(req.at(2))))); return out; end
+        when 'reverse__v' then do; call out.add(mk_ref(if_sb.reverse__v())); return out; end
+        when 'indexof__t' then do; call out.add(mk_int(if_sb.indexof__t(un_ref(req.at(2))))); return out; end
+        when 'indexof__ti' then do; call out.add(mk_int(if_sb.indexof__ti(un_ref(req.at(2)), un_int(req.at(3))))); return out; end
+        otherwise nop
+      end
+    end
+
+    /* Wrappers */
+    if recv is .java_lang..t_Number then do
+      if_num = recv as .java_lang..t_Number
+      select m
+        when 'bytevalue__v' then do; call out.add(mk_int(if_num.bytevalue__v())); return out; end
+        when 'shortvalue__v' then do; call out.add(mk_int(if_num.shortvalue__v())); return out; end
+        when 'intvalue__v' then do; call out.add(mk_int(if_num.intvalue__v())); return out; end
+        when 'longvalue__v' then do; call out.add(mk_int(if_num.longvalue__v())); return out; end
+        when 'floatvalue__v' then do; call out.add(mk_flt(if_num.floatvalue__v())); return out; end
+        when 'doublevalue__v' then do; call out.add(mk_flt(if_num.doublevalue__v())); return out; end
+        otherwise nop
+      end
+    end
+    if recv is .java_lang..t_Boolean then do
+      if_bool = recv as .java_lang..t_Boolean
+      if m == 'booleanvalue__v' then do; call out.add(mk_int(if_bool.booleanvalue__v())); return out; end
+    end
+    if recv is .java_lang..t_Character then do
+      if_chr = recv as .java_lang..t_Character
+      if m == 'charvalue__v' then do; call out.add(mk_int(if_chr.charvalue__v())); return out; end
+    end
+
+    return dispatch_virtual_method_2(req, rxif, m, recv, ret_t)
+
+  dispatch_virtual_method_2: method = .llirexecute..outcome
+    arg req = .llirexecute..request, rxif = .string, m = .string, recv = .object, ret_t = .string
+    out = .llirexecute..outcome
+    if_rx = .netrexx_lang..t_Rexx
+    if_rs = .netrexx_lang..t_RexxSet
+    if_rn = .netrexx_lang..t_RexxNode
+    if_grp = .netrexx_unicode..t_Graphemes
+    if_git = .netrexx_unicode..t_GraphemeIterator
+    if_cpol = .netrexx_unicode..t_CodingPolicy
+    if_frm = .java_text..t_Form
+
+    out = .llirexecute..outcome()
+
+    /* netrexx.lang.Rexx */
+    if recv is .netrexx_lang..t_Rexx then do
+      if_rx = recv as .netrexx_lang..t_Rexx
+      select m
+        when 'toboolean__v' then do; call out.add(mk_int(if_rx.toboolean__v())); return out; end
+        when 'tobyte__v' then do; call out.add(mk_int(if_rx.tobyte__v())); return out; end
+        when 'toshort__v' then do; call out.add(mk_int(if_rx.toshort__v())); return out; end
+        when 'tochar__v' then do; call out.add(mk_int(if_rx.tochar__v())); return out; end
+        when 'toint__v' then do; call out.add(mk_int(if_rx.toint__v())); return out; end
+        when 'tolong__v' then do; call out.add(mk_int(if_rx.tolong__v())); return out; end
+        when 'tofloat__v' then do; call out.add(mk_flt(if_rx.tofloat__v())); return out; end
+        when 'todouble__v' then do; call out.add(mk_flt(if_rx.todouble__v())); return out; end
+        when 'tochararray__v' then do; call out.add(mk_ref(if_rx.tochararray__v())); return out; end
+        when 'getnode__r' then do; call out.add(mk_ref(if_rx.getnode__r(un_ref(req.at(2))))); return out; end
+        when 'exists__r' then do; call out.add(mk_ref(if_rx.exists__r(un_ref(req.at(2))))); return out; end
+        when 'copyindexed__r' then do; call out.add(mk_ref(if_rx.copyindexed__r(un_ref(req.at(2))))); return out; end
+        when 'length__v' then do; call out.add(mk_ref(if_rx.length__v())); return out; end
+        when 'substr__r' then do; call out.add(mk_ref(if_rx.substr__r(un_ref(req.at(2))))); return out; end
+        when 'substr__rr' then do; call out.add(mk_ref(if_rx.substr__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'substr__rrr' then do; call out.add(mk_ref(if_rx.substr__rrr(un_ref(req.at(2)), un_ref(req.at(3)), un_ref(req.at(4))))); return out; end
+        when 'left__r' then do; call out.add(mk_ref(if_rx.left__r(un_ref(req.at(2))))); return out; end
+        when 'left__rr' then do; call out.add(mk_ref(if_rx.left__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'right__r' then do; call out.add(mk_ref(if_rx.right__r(un_ref(req.at(2))))); return out; end
+        when 'right__rr' then do; call out.add(mk_ref(if_rx.right__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'pos__r' then do; call out.add(mk_ref(if_rx.pos__r(un_ref(req.at(2))))); return out; end
+        when 'pos__rr' then do; call out.add(mk_ref(if_rx.pos__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'lastpos__r' then do; call out.add(mk_ref(if_rx.lastpos__r(un_ref(req.at(2))))); return out; end
+        when 'lastpos__rr' then do; call out.add(mk_ref(if_rx.lastpos__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'strip__v' then do; call out.add(mk_ref(if_rx.strip__v())); return out; end
+        when 'strip__r' then do; call out.add(mk_ref(if_rx.strip__r(un_ref(req.at(2))))); return out; end
+        when 'strip__rr' then do; call out.add(mk_ref(if_rx.strip__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'space__v' then do; call out.add(mk_ref(if_rx.space__v())); return out; end
+        when 'space__r' then do; call out.add(mk_ref(if_rx.space__r(un_ref(req.at(2))))); return out; end
+        when 'space__rr' then do; call out.add(mk_ref(if_rx.space__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'words__v' then do; call out.add(mk_ref(if_rx.words__v())); return out; end
+        when 'word__r' then do; call out.add(mk_ref(if_rx.word__r(un_ref(req.at(2))))); return out; end
+        when 'wordindex__r' then do; call out.add(mk_ref(if_rx.wordindex__r(un_ref(req.at(2))))); return out; end
+        when 'wordlength__r' then do; call out.add(mk_ref(if_rx.wordlength__r(un_ref(req.at(2))))); return out; end
+        when 'wordpos__r' then do; call out.add(mk_ref(if_rx.wordpos__r(un_ref(req.at(2))))); return out; end
+        when 'wordpos__rr' then do; call out.add(mk_ref(if_rx.wordpos__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'subword__r' then do; call out.add(mk_ref(if_rx.subword__r(un_ref(req.at(2))))); return out; end
+        when 'subword__rr' then do; call out.add(mk_ref(if_rx.subword__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'delword__r' then do; call out.add(mk_ref(if_rx.delword__r(un_ref(req.at(2))))); return out; end
+        when 'delword__rr' then do; call out.add(mk_ref(if_rx.delword__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'delstr__r' then do; call out.add(mk_ref(if_rx.delstr__r(un_ref(req.at(2))))); return out; end
+        when 'delstr__rr' then do; call out.add(mk_ref(if_rx.delstr__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'insert__r' then do; call out.add(mk_ref(if_rx.insert__r(un_ref(req.at(2))))); return out; end
+        when 'insert__rr' then do; call out.add(mk_ref(if_rx.insert__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'insert__rrr' then do; call out.add(mk_ref(if_rx.insert__rrr(un_ref(req.at(2)), un_ref(req.at(3)), un_ref(req.at(4))))); return out; end
+        when 'insert__rrrr' then do; call out.add(mk_ref(if_rx.insert__rrrr(un_ref(req.at(2)), un_ref(req.at(3)), un_ref(req.at(4)), un_ref(req.at(5))))); return out; end
+        when 'overlay__r' then do; call out.add(mk_ref(if_rx.overlay__r(un_ref(req.at(2))))); return out; end
+        when 'overlay__rr' then do; call out.add(mk_ref(if_rx.overlay__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'overlay__rrr' then do; call out.add(mk_ref(if_rx.overlay__rrr(un_ref(req.at(2)), un_ref(req.at(3)), un_ref(req.at(4))))); return out; end
+        when 'overlay__rrrr' then do; call out.add(mk_ref(if_rx.overlay__rrrr(un_ref(req.at(2)), un_ref(req.at(3)), un_ref(req.at(4)), un_ref(req.at(5))))); return out; end
+        when 'center__r' then do; call out.add(mk_ref(if_rx.center__r(un_ref(req.at(2))))); return out; end
+        when 'center__rr' then do; call out.add(mk_ref(if_rx.center__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'centre__r' then do; call out.add(mk_ref(if_rx.centre__r(un_ref(req.at(2))))); return out; end
+        when 'centre__rr' then do; call out.add(mk_ref(if_rx.centre__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'copies__r' then do; call out.add(mk_ref(if_rx.copies__r(un_ref(req.at(2))))); return out; end
+        when 'reverse__v' then do; call out.add(mk_ref(if_rx.reverse__v())); return out; end
+        when 'upper__v' then do; call out.add(mk_ref(if_rx.upper__v())); return out; end
+        when 'upper__r' then do; call out.add(mk_ref(if_rx.upper__r(un_ref(req.at(2))))); return out; end
+        when 'upper__rr' then do; call out.add(mk_ref(if_rx.upper__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'lower__v' then do; call out.add(mk_ref(if_rx.lower__v())); return out; end
+        when 'lower__r' then do; call out.add(mk_ref(if_rx.lower__r(un_ref(req.at(2))))); return out; end
+        when 'lower__rr' then do; call out.add(mk_ref(if_rx.lower__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'changestr__rr' then do; call out.add(mk_ref(if_rx.changestr__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'countstr__r' then do; call out.add(mk_ref(if_rx.countstr__r(un_ref(req.at(2))))); return out; end
+        when 'translate__rr' then do; call out.add(mk_ref(if_rx.translate__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'translate__rrr' then do; call out.add(mk_ref(if_rx.translate__rrr(un_ref(req.at(2)), un_ref(req.at(3)), un_ref(req.at(4))))); return out; end
+        when 'abbrev__r' then do; call out.add(mk_ref(if_rx.abbrev__r(un_ref(req.at(2))))); return out; end
+        when 'abbrev__rr' then do; call out.add(mk_ref(if_rx.abbrev__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'compare__r' then do; call out.add(mk_ref(if_rx.compare__r(un_ref(req.at(2))))); return out; end
+        when 'compare__rr' then do; call out.add(mk_ref(if_rx.compare__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'verify__r' then do; call out.add(mk_ref(if_rx.verify__r(un_ref(req.at(2))))); return out; end
+        when 'verify__rr' then do; call out.add(mk_ref(if_rx.verify__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'verify__rrr' then do; call out.add(mk_ref(if_rx.verify__rrr(un_ref(req.at(2)), un_ref(req.at(3)), un_ref(req.at(4))))); return out; end
+        when 'datatype__v' then do; call out.add(mk_ref(if_rx.datatype__v())); return out; end
+        when 'datatype__r' then do; call out.add(mk_ref(if_rx.datatype__r(un_ref(req.at(2))))); return out; end
+        when 'sequence__r' then do; call out.add(mk_ref(if_rx.sequence__r(un_ref(req.at(2))))); return out; end
+        when 'abs__v' then do; call out.add(mk_ref(if_rx.abs__v())); return out; end
+        when 'sign__v' then do; call out.add(mk_ref(if_rx.sign__v())); return out; end
+        when 'max__r' then do; call out.add(mk_ref(if_rx.max__r(un_ref(req.at(2))))); return out; end
+        when 'min__r' then do; call out.add(mk_ref(if_rx.min__r(un_ref(req.at(2))))); return out; end
+        when 'trunc__v' then do; call out.add(mk_ref(if_rx.trunc__v())); return out; end
+        when 'trunc__r' then do; call out.add(mk_ref(if_rx.trunc__r(un_ref(req.at(2))))); return out; end
+        when 'format__v' then do; call out.add(mk_ref(if_rx.format__v())); return out; end
+        when 'format__r' then do; call out.add(mk_ref(if_rx.format__r(un_ref(req.at(2))))); return out; end
+        when 'format__rr' then do; call out.add(mk_ref(if_rx.format__rr(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'format__rrr' then do; call out.add(mk_ref(if_rx.format__rrr(un_ref(req.at(2)), un_ref(req.at(3)), un_ref(req.at(4))))); return out; end
+        when 'format__rrrr' then do; call out.add(mk_ref(if_rx.format__rrrr(un_ref(req.at(2)), un_ref(req.at(3)), un_ref(req.at(4)), un_ref(req.at(5))))); return out; end
+        when 'format__rrrrr' then do; call out.add(mk_ref(if_rx.format__rrrrr(un_ref(req.at(2)), un_ref(req.at(3)), un_ref(req.at(4)), un_ref(req.at(5)), un_ref(req.at(6))))); return out; end
+        when 'c2d__v' then do; call out.add(mk_ref(if_rx.c2d__v())); return out; end
+        when 'c2d__r' then do; call out.add(mk_ref(if_rx.c2d__r(un_ref(req.at(2))))); return out; end
+        when 'd2c__v' then do; call out.add(mk_ref(if_rx.d2c__v())); return out; end
+        when 'd2c__r' then do; call out.add(mk_ref(if_rx.d2c__r(un_ref(req.at(2))))); return out; end
+        when 'c2x__v' then do; call out.add(mk_ref(if_rx.c2x__v())); return out; end
+        when 'x2c__v' then do; call out.add(mk_ref(if_rx.x2c__v())); return out; end
+        when 'd2x__v' then do; call out.add(mk_ref(if_rx.d2x__v())); return out; end
+        when 'd2x__r' then do; call out.add(mk_ref(if_rx.d2x__r(un_ref(req.at(2))))); return out; end
+        when 'x2d__v' then do; call out.add(mk_ref(if_rx.x2d__v())); return out; end
+        when 'x2d__r' then do; call out.add(mk_ref(if_rx.x2d__r(un_ref(req.at(2))))); return out; end
+        when 'b2x__v' then do; call out.add(mk_ref(if_rx.b2x__v())); return out; end
+        when 'x2b__v' then do; call out.add(mk_ref(if_rx.x2b__v())); return out; end
+        when 'b2d__v' then do; call out.add(mk_ref(if_rx.b2d__v())); return out; end
+        when 'd2b__v' then do; call out.add(mk_ref(if_rx.d2b__v())); return out; end
+        when 'opadd__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opadd__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opsub__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opsub__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opmult__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opmult__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opdiv__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opdiv__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opdivi__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opdivi__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'oprem__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.oprem__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'oppow__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.oppow__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opplus__lnetrexx_lang__rexxset__' then do; call out.add(mk_ref(if_rx.opplus__lnetrexx_lang__rexxset__(un_ref(req.at(2))))); return out; end
+        when 'opminus__lnetrexx_lang__rexxset__' then do; call out.add(mk_ref(if_rx.opminus__lnetrexx_lang__rexxset__(un_ref(req.at(2))))); return out; end
+        when 'opcc__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opcc__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opccblank__lnetrexx_lang__rexxset__r' then do; call out.add(mk_ref(if_rx.opccblank__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opeq__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opeq__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opnoteq__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opnoteq__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'oplt__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.oplt__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'oplteq__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.oplteq__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opgt__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opgt__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opgteq__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opgteq__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opeqs__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opeqs__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opnoteqs__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opnoteqs__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'oplts__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.oplts__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'oplteqs__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.oplteqs__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opgts__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opgts__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opgteqs__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opgteqs__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opand__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opand__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opor__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opor__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opxor__lnetrexx_lang__rexxset__r' then do; call out.add(mk_int(if_rx.opxor__lnetrexx_lang__rexxset__r(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'opnot__lnetrexx_lang__rexxset__' then do; call out.add(mk_int(if_rx.opnot__lnetrexx_lang__rexxset__(un_ref(req.at(2))))); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .netrexx_lang..t_RexxSet then do
+      if_rs = recv as .netrexx_lang..t_RexxSet
+      select m
+        when 'getdigits__v' then do; call out.add(mk_int(if_rs.getdigits__v())); return out; end
+        when 'getform__v' then do; call out.add(mk_int(if_rs.getform__v())); return out; end
+        when 'setdigits__i' then do; call if_rs.setdigits__i(un_int(req.at(2))); return out; end
+        when 'setdigits__r' then do; call if_rs.setdigits__r(un_ref(req.at(2))); return out; end
+        when 'setform__i' then do; call if_rs.setform__i(un_int(req.at(2))); return out; end
+        when 'setform__r' then do; call if_rs.setform__r(un_ref(req.at(2))); return out; end
+        when 'formword__v' then do; call out.add(mk_ref(if_rs.formword__v())); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .netrexx_lang..t_RexxNode then do
+      if_rn = recv as .netrexx_lang..t_RexxNode
+      if m == 'leaf__v' then do; call out.add(mk_ref(if_rn.leaf__v())); return out; end
+      if m == 'setleaf__r' then do; call if_rn.setleaf__r(un_ref(req.at(2))); return out; end
+    end
+
+    if recv is .netrexx_unicode..t_Graphemes then do
+      if_grp = recv as .netrexx_unicode..t_Graphemes
+      select m
+        when 'text__v' then do; call out.add(mk_ref(if_grp.text__v())); return out; end
+        when 'count__v' then do; call out.add(mk_int(if_grp.count__v())); return out; end
+        when 'version__v' then do; call out.add(mk_ref(if_grp.version__v())); return out; end
+        when 'profile__v' then do; call out.add(mk_ref(if_grp.profile__v())); return out; end
+        when 'at__i' then do; call out.add(mk_ref(if_grp.at__i(un_int(req.at(2))))); return out; end
+        when 'substr__i' then do; call out.add(mk_ref(if_grp.substr__i(un_int(req.at(2))))); return out; end
+        when 'substr__ii' then do; call out.add(mk_ref(if_grp.substr__ii(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'substr__iit' then do; call out.add(mk_ref(if_grp.substr__iit(un_int(req.at(2)), un_int(req.at(3)), un_ref(req.at(4))))); return out; end
+        when 'pos__t' then do; call out.add(mk_int(if_grp.pos__t(un_ref(req.at(2))))); return out; end
+        when 'pos__ti' then do; call out.add(mk_int(if_grp.pos__ti(un_ref(req.at(2)), un_int(req.at(3))))); return out; end
+        when 'reverse__v' then do; call out.add(mk_ref(if_grp.reverse__v())); return out; end
+        when 'codepointstart__i' then do; call out.add(mk_int(if_grp.codepointstart__i(un_int(req.at(2))))); return out; end
+        when 'codepointlength__i' then do; call out.add(mk_int(if_grp.codepointlength__i(un_int(req.at(2))))); return out; end
+        when 'iterator__v' then do; call out.add(mk_ref(if_grp.iterator__v())); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .netrexx_unicode..t_GraphemeIterator then do
+      if_git = recv as .netrexx_unicode..t_GraphemeIterator
+      select m
+        when 'hasnext__v' then do; call out.add(mk_int(if_git.hasnext__v())); return out; end
+        when 'next__v' then do; call out.add(mk_ref(if_git.next__v())); return out; end
+        when 'index__v' then do; call out.add(mk_int(if_git.index__v())); return out; end
+        when 'reset__v' then do; call if_git.reset__v(); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .netrexx_unicode..t_CodingPolicy then do
+      if_cpol = recv as .netrexx_unicode..t_CodingPolicy
+      if m == 'name__v' then do; call out.add(mk_ref(if_cpol.name__v())); return out; end
+    end
+
+    if recv is .java_text..t_Form then do
+      if_frm = recv as .java_text..t_Form
+      if m == 'name__v' then do; call out.add(mk_ref(if_frm.name__v())); return out; end
+      if m == 'ordinal__v' then do; call out.add(mk_int(if_frm.ordinal__v())); return out; end
+    end
+
+    return dispatch_virtual_method_3(req, rxif, m, recv, ret_t)
+
+  dispatch_virtual_method_3: method = .llirexecute..outcome
+    arg req = .llirexecute..request, rxif = .string, m = .string, recv = .object, ret_t = .string
+    out = .llirexecute..outcome
+    if_it = .java_util..t_Iterator
+    if_col = .java_util..t_Collection
+    if_lst = .java_util..t_List
+    if_ll = .java_util..t_LinkedList
+    if_vec = .java_util..t_Vector
+    if_map = .java_util..t_Map
+    if_ent = .java_util..t_Entry
+    if_prp = .java_util..t_Properties
+    if_stk = .java_util..t_StringTokenizer
+    if_rnd = .java_util..t_Random
+    if_itr = .java_lang..t_Iterable
+    if_cmp = .java_lang..t_Comparable
+    if_cs = .java_lang..t_CharSequence
+    if_app = .java_lang..t_Appendable
+
+    out = .llirexecute..outcome()
+
+    if recv is .java_util..t_LinkedList then do
+      if_ll = recv as .java_util..t_LinkedList
+      select m
+        when 'addfirst__o' then do; call if_ll.addfirst__o(un_ref(req.at(2))); return out; end
+        when 'addlast__o' then do; call if_ll.addlast__o(un_ref(req.at(2))); return out; end
+        when 'getfirst__v' then do; call out.add(mk_ref(if_ll.getfirst__v())); return out; end
+        when 'getlast__v' then do; call out.add(mk_ref(if_ll.getlast__v())); return out; end
+        when 'removefirst__v' then do; call out.add(mk_ref(if_ll.removefirst__v())); return out; end
+        when 'removelast__v' then do; call out.add(mk_ref(if_ll.removelast__v())); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .java_util..t_Vector then do
+      if_vec = recv as .java_util..t_Vector
+      if m == 'addelement__o' then do; call if_vec.addelement__o(un_ref(req.at(2))); return out; end
+      if m == 'elementat__i' then do; call out.add(mk_ref(if_vec.elementat__i(un_int(req.at(2))))); return out; end
+    end
+
+    if recv is .java_util..t_List then do
+      if_lst = recv as .java_util..t_List
+      select m
+        when 'size__v' then do; call out.add(mk_int(if_lst.size__v())); return out; end
+        when 'isempty__v' then do; call out.add(mk_int(if_lst.isempty__v())); return out; end
+        when 'clear__v' then do; call if_lst.clear__v(); return out; end
+        when 'add__o' then do; call out.add(mk_int(if_lst.add__o(un_ref(req.at(2))))); return out; end
+        when 'add__io' then do; call if_lst.add__io(un_int(req.at(2)), un_ref(req.at(3))); return out; end
+        when 'get__i' then do; call out.add(mk_ref(if_lst.get__i(un_int(req.at(2))))); return out; end
+        when 'set__io' then do; call out.add(mk_ref(if_lst.set__io(un_int(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'remove__i' then do; call out.add(mk_ref(if_lst.remove__i(un_int(req.at(2))))); return out; end
+        when 'remove__o' then do; call out.add(mk_int(if_lst.remove__o(un_ref(req.at(2))))); return out; end
+        when 'contains__o' then do; call out.add(mk_int(if_lst.contains__o(un_ref(req.at(2))))); return out; end
+        when 'indexof__o' then do; call out.add(mk_int(if_lst.indexof__o(un_ref(req.at(2))))); return out; end
+        when 'toarray__v' then do; call out.add(mk_ref(if_lst.toarray__v())); return out; end
+        when 'iterator__v' then do; call out.add(mk_ref(if_lst.iterator__v())); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .java_util..t_Collection then do
+      if_col = recv as .java_util..t_Collection
+      select m
+        when 'size__v' then do; call out.add(mk_int(if_col.size__v())); return out; end
+        when 'isempty__v' then do; call out.add(mk_int(if_col.isempty__v())); return out; end
+        when 'clear__v' then do; call if_col.clear__v(); return out; end
+        when 'add__o' then do; call out.add(mk_int(if_col.add__o(un_ref(req.at(2))))); return out; end
+        when 'remove__o' then do; call out.add(mk_int(if_col.remove__o(un_ref(req.at(2))))); return out; end
+        when 'contains__o' then do; call out.add(mk_int(if_col.contains__o(un_ref(req.at(2))))); return out; end
+        when 'toarray__v' then do; call out.add(mk_ref(if_col.toarray__v())); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .java_util..t_Properties then do
+      if_prp = recv as .java_util..t_Properties
+      select m
+        when 'getproperty__t' then do; call out.add(mk_ref(if_prp.getproperty__t(un_ref(req.at(2))))); return out; end
+        when 'getproperty__tt' then do; call out.add(mk_ref(if_prp.getproperty__tt(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'setproperty__tt' then do; call out.add(mk_ref(if_prp.setproperty__tt(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'stringpropertynames__v' then do; call out.add(mk_ref(if_prp.stringpropertynames__v())); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .java_util..t_Map then do
+      if_map = recv as .java_util..t_Map
+      select m
+        when 'size__v' then do; call out.add(mk_int(if_map.size__v())); return out; end
+        when 'isempty__v' then do; call out.add(mk_int(if_map.isempty__v())); return out; end
+        when 'clear__v' then do; call if_map.clear__v(); return out; end
+        when 'put__oo' then do; call out.add(mk_ref(if_map.put__oo(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'get__o' then do; call out.add(mk_ref(if_map.get__o(un_ref(req.at(2))))); return out; end
+        when 'getordefault__oo' then do; call out.add(mk_ref(if_map.getordefault__oo(un_ref(req.at(2)), un_ref(req.at(3))))); return out; end
+        when 'containskey__o' then do; call out.add(mk_int(if_map.containskey__o(un_ref(req.at(2))))); return out; end
+        when 'containsvalue__o' then do; call out.add(mk_int(if_map.containsvalue__o(un_ref(req.at(2))))); return out; end
+        when 'remove__o' then do; call out.add(mk_ref(if_map.remove__o(un_ref(req.at(2))))); return out; end
+        when 'keyset__v' then do; call out.add(mk_ref(if_map.keyset__v())); return out; end
+        when 'values__v' then do; call out.add(mk_ref(if_map.values__v())); return out; end
+        when 'entryset__v' then do; call out.add(mk_ref(if_map.entryset__v())); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .java_util..t_Entry then do
+      if_ent = recv as .java_util..t_Entry
+      if m == 'getkey__v' then do; call out.add(mk_ref(if_ent.getkey__v())); return out; end
+      if m == 'getvalue__v' then do; call out.add(mk_ref(if_ent.getvalue__v())); return out; end
+      if m == 'setvalue__o' then do; call out.add(mk_ref(if_ent.setvalue__o(un_ref(req.at(2))))); return out; end
+    end
+
+    if recv is .java_util..t_Iterator then do
+      if_it = recv as .java_util..t_Iterator
+      if m == 'hasnext__v' then do; call out.add(mk_int(if_it.hasnext__v())); return out; end
+      if m == 'next__v' then do; call out.add(mk_ref(if_it.next__v())); return out; end
+      if m == 'remove__v' then do; call if_it.remove__v(); return out; end
+    end
+
+    if recv is .java_util..t_StringTokenizer then do
+      if_stk = recv as .java_util..t_StringTokenizer
+      if m == 'hasmoretokens__v' then do; call out.add(mk_int(if_stk.hasmoretokens__v())); return out; end
+      if m == 'nexttoken__v' then do; call out.add(mk_ref(if_stk.nexttoken__v())); return out; end
+      if m == 'counttokens__v' then do; call out.add(mk_int(if_stk.counttokens__v())); return out; end
+    end
+
+    if recv is .java_util..t_Random then do
+      if_rnd = recv as .java_util..t_Random
+      select m
+        when 'setseed__j' then do; call if_rnd.setseed__j(un_int(req.at(2))); return out; end
+        when 'nextint__v' then do; call out.add(mk_int(if_rnd.nextint__v())); return out; end
+        when 'nextint__i' then do; call out.add(mk_int(if_rnd.nextint__i(un_int(req.at(2))))); return out; end
+        when 'nextlong__v' then do; call out.add(mk_int(if_rnd.nextlong__v())); return out; end
+        when 'nextboolean__v' then do; call out.add(mk_int(if_rnd.nextboolean__v())); return out; end
+        when 'nextdouble__v' then do; call out.add(mk_flt(if_rnd.nextdouble__v())); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .java_lang..t_Iterable & m == 'iterator__v' then do
+      if_itr = recv as .java_lang..t_Iterable
+      call out.add(mk_ref(if_itr.iterator__v()))
+      return out
+    end
+    if recv is .java_lang..t_Comparable & m == 'compareto__o' then do
+      if_cmp = recv as .java_lang..t_Comparable
+      call out.add(mk_int(if_cmp.compareto__o(un_ref(req.at(2)))))
+      return out
+    end
+    if recv is .java_lang..t_CharSequence then do
+      if_cs = recv as .java_lang..t_CharSequence
+      select m
+        when 'length__v' then do; call out.add(mk_int(if_cs.length__v())); return out; end
+        when 'charat__i' then do; call out.add(mk_int(if_cs.charat__i(un_int(req.at(2))))); return out; end
+        when 'codepointat__i' then do; call out.add(mk_int(if_cs.codepointat__i(un_int(req.at(2))))); return out; end
+        when 'subsequence__ii' then do; call out.add(mk_ref(if_cs.subsequence__ii(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        otherwise nop
+      end
+    end
+    if recv is .java_lang..t_Appendable then do
+      if_app = recv as .java_lang..t_Appendable
+      if m == 'append__ljava_lang__charsequence__' then do; call out.add(mk_ref(if_app.append__ljava_lang__charsequence__(un_ref(req.at(2))))); return out; end
+      if m == 'append__ljava_lang__charsequence__ii' then do; call out.add(mk_ref(if_app.append__ljava_lang__charsequence__ii(un_ref(req.at(2)), un_int(req.at(3)), un_int(req.at(4))))); return out; end
+      if m == 'append__c' then do; call out.add(mk_ref(if_app.append__c(un_int(req.at(2))))); return out; end
+    end
+
+    return dispatch_virtual_method_4(req, rxif, m, recv, ret_t)
+
+  dispatch_virtual_method_4: method = .llirexecute..outcome
+    arg req = .llirexecute..request, rxif = .string, m = .string, recv = .object, ret_t = .string
+    out = .llirexecute..outcome
+    if_cl = .java_io..t_Closeable
+    if_fl = .java_io..t_Flushable
+    if_fi = .java_io..t_File
+    if_in = .java_io..t_InputStream
+    if_os = .java_io..t_OutputStream
+    if_baos = .java_io..t_ByteArrayOutputStream
+    if_ps = .java_io..t_PrintStream
+    if_rd = .java_io..t_Reader
+    if_br = .java_io..t_BufferedReader
+    if_wr = .java_io..t_Writer
+    if_bw = .java_io..t_BufferedWriter
+    if_pw = .java_io..t_PrintWriter
+    if_buf = .java_nio..t_Buffer
+    if_bb = .java_nio..t_ByteBuffer
+    if_cb = .java_nio..t_CharBuffer
+    if_cs = .java_nio_charset..t_Charset
+    if_dec = .java_nio_charset..t_CharsetDecoder
+    if_enc = .java_nio_charset..t_CharsetEncoder
+    if_ipe = .java_nio_file..t_InvalidPathException
+    if_soo = .java_nio_file..t_StandardOpenOption
+    if_pth = .java_nio_file..t_Path
+
+    out = .llirexecute..outcome()
+
+    if m == 'close__v' & (recv is .java_io..t_Closeable) then do
+      if_cl = recv as .java_io..t_Closeable
+      call if_cl.close__v()
+      return out
+    end
+    if m == 'flush__v' & (recv is .java_io..t_Flushable) then do
+      if_fl = recv as .java_io..t_Flushable
+      call if_fl.flush__v()
+      return out
+    end
+
+    if recv is .java_io..t_File then do
+      if_fi = recv as .java_io..t_File
+      select m
+        when 'getpath__v' then do; call out.add(mk_ref(if_fi.getpath__v())); return out; end
+        when 'getname__v' then do; call out.add(mk_ref(if_fi.getname__v())); return out; end
+        when 'getparent__v' then do; call out.add(mk_ref(if_fi.getparent__v())); return out; end
+        when 'exists__v' then do; call out.add(mk_int(if_fi.exists__v())); return out; end
+        when 'isfile__v' then do; call out.add(mk_int(if_fi.isfile__v())); return out; end
+        when 'isdirectory__v' then do; call out.add(mk_int(if_fi.isdirectory__v())); return out; end
+        when 'length__v' then do; call out.add(mk_int(if_fi.length__v())); return out; end
+        when 'delete__v' then do; call out.add(mk_int(if_fi.delete__v())); return out; end
+        when 'topath__v' then do; call out.add(mk_ref(if_fi.topath__v())); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .java_io..t_InputStream then do
+      if_in = recv as .java_io..t_InputStream
+      if m == 'read__v' then do; call out.add(mk_int(if_in.read__v())); return out; end
+      if m == 'available__v' then do; call out.add(mk_int(if_in.available__v())); return out; end
+    end
+
+    if recv is .java_io..t_PrintStream then do
+      if_ps = recv as .java_io..t_PrintStream
+      select m
+        when 'print__t' then do; call if_ps.print__t(un_ref(req.at(2))); return out; end
+        when 'print__o' then do; call if_ps.print__o(un_ref(req.at(2))); return out; end
+        when 'print__i' then do; call if_ps.print__i(un_int(req.at(2))); return out; end
+        when 'print__j' then do; call if_ps.print__j(un_int(req.at(2))); return out; end
+        when 'print__z' then do; call if_ps.print__z(un_int(req.at(2))); return out; end
+        when 'print__d' then do; call if_ps.print__d(un_flt(req.at(2))); return out; end
+        when 'println__v' then do; call if_ps.println__v(); return out; end
+        when 'println__t' then do; call if_ps.println__t(un_ref(req.at(2))); return out; end
+        when 'println__o' then do; call if_ps.println__o(un_ref(req.at(2))); return out; end
+        when 'println__i' then do; call if_ps.println__i(un_int(req.at(2))); return out; end
+        when 'println__j' then do; call if_ps.println__j(un_int(req.at(2))); return out; end
+        when 'println__z' then do; call if_ps.println__z(un_int(req.at(2))); return out; end
+        when 'println__d' then do; call if_ps.println__d(un_flt(req.at(2))); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .java_io..t_ByteArrayOutputStream then do
+      if_baos = recv as .java_io..t_ByteArrayOutputStream
+      select m
+        when 'tobytearray__v' then do; call out.add(mk_ref(if_baos.tobytearray__v())); return out; end
+        when 'size__v' then do; call out.add(mk_int(if_baos.size__v())); return out; end
+        when 'reset__v' then do; call if_baos.reset__v(); return out; end
+        when 'tostring__t' then do; call out.add(mk_ref(if_baos.tostring__t(un_ref(req.at(2))))); return out; end
+        when 'tostring__ljava_nio_charset__charset__' then do; call out.add(mk_ref(if_baos.tostring__ljava_nio_charset__charset__(un_ref(req.at(2))))); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .java_io..t_OutputStream then do
+      if_os = recv as .java_io..t_OutputStream
+      if m == 'write__i' then do; call if_os.write__i(un_int(req.at(2))); return out; end
+      if m == 'write__a1_b' then do; call if_os.write__a1_b(un_ref(req.at(2))); return out; end
+      if m == 'write__a1_bii' then do; call if_os.write__a1_bii(un_ref(req.at(2)), un_int(req.at(3)), un_int(req.at(4))); return out; end
+    end
+
+    if recv is .java_io..t_BufferedReader then do
+      if_br = recv as .java_io..t_BufferedReader
+      if m == 'readline__v' then do; call out.add(mk_ref(if_br.readline__v())); return out; end
+    end
+    if recv is .java_io..t_Reader then do
+      if_rd = recv as .java_io..t_Reader
+      if m == 'read__v' then do; call out.add(mk_int(if_rd.read__v())); return out; end
+    end
+
+    if recv is .java_io..t_PrintWriter then do
+      if_pw = recv as .java_io..t_PrintWriter
+      if m == 'print__t' then do; call if_pw.print__t(un_ref(req.at(2))); return out; end
+      if m == 'println__v' then do; call if_pw.println__v(); return out; end
+      if m == 'println__t' then do; call if_pw.println__t(un_ref(req.at(2))); return out; end
+    end
+    if recv is .java_io..t_BufferedWriter then do
+      if_bw = recv as .java_io..t_BufferedWriter
+      if m == 'newline__v' then do; call if_bw.newline__v(); return out; end
+    end
+    if recv is .java_io..t_Writer then do
+      if_wr = recv as .java_io..t_Writer
+      if m == 'write__t' then do; call if_wr.write__t(un_ref(req.at(2))); return out; end
+      if m == 'write__i' then do; call if_wr.write__i(un_int(req.at(2))); return out; end
+    end
+
+    if recv is .java_nio..t_Buffer then do
+      if_buf = recv as .java_nio..t_Buffer
+      select m
+        when 'capacity__v' then do; call out.add(mk_int(if_buf.capacity__v())); return out; end
+        when 'position__v' then do; call out.add(mk_int(if_buf.position__v())); return out; end
+        when 'position__i' then do; call out.add(mk_ref(if_buf.position__i(un_int(req.at(2))))); return out; end
+        when 'limit__v' then do; call out.add(mk_int(if_buf.limit__v())); return out; end
+        when 'limit__i' then do; call out.add(mk_ref(if_buf.limit__i(un_int(req.at(2))))); return out; end
+        when 'remaining__v' then do; call out.add(mk_int(if_buf.remaining__v())); return out; end
+        when 'hasremaining__v' then do; call out.add(mk_int(if_buf.hasremaining__v())); return out; end
+        when 'flip__v' then do; call out.add(mk_ref(if_buf.flip__v())); return out; end
+        when 'rewind__v' then do; call out.add(mk_ref(if_buf.rewind__v())); return out; end
+        when 'clear__v' then do; call out.add(mk_ref(if_buf.clear__v())); return out; end
+        otherwise nop
+      end
+    end
+    if recv is .java_nio..t_ByteBuffer then do
+      if_bb = recv as .java_nio..t_ByteBuffer
+      select m
+        when 'get__v' then do; call out.add(mk_int(if_bb.get__v())); return out; end
+        when 'get__i' then do; call out.add(mk_int(if_bb.get__i(un_int(req.at(2))))); return out; end
+        when 'put__b' then do; call out.add(mk_ref(if_bb.put__b(un_int(req.at(2))))); return out; end
+        when 'put__a1_b' then do; call out.add(mk_ref(if_bb.put__a1_b(un_ref(req.at(2))))); return out; end
+        when 'array__v' then do; call out.add(mk_ref(if_bb.array__v())); return out; end
+        otherwise nop
+      end
+    end
+    if recv is .java_nio..t_CharBuffer then do
+      if_cb = recv as .java_nio..t_CharBuffer
+      select m
+        when 'length__v' then do; call out.add(mk_int(if_cb.length__v())); return out; end
+        when 'charat__i' then do; call out.add(mk_int(if_cb.charat__i(un_int(req.at(2))))); return out; end
+        when 'codepointat__i' then do; call out.add(mk_int(if_cb.codepointat__i(un_int(req.at(2))))); return out; end
+        when 'subsequence__ii' then do; call out.add(mk_ref(if_cb.subsequence__ii(un_int(req.at(2)), un_int(req.at(3))))); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .java_nio_charset..t_Charset then do
+      if_cs = recv as .java_nio_charset..t_Charset
+      select m
+        when 'name__v' then do; call out.add(mk_ref(if_cs.name__v())); return out; end
+        when 'newdecoder__v' then do; call out.add(mk_ref(if_cs.newdecoder__v())); return out; end
+        when 'newencoder__v' then do; call out.add(mk_ref(if_cs.newencoder__v())); return out; end
+        when 'decode__ljava_nio__bytebuffer__' then do; call out.add(mk_ref(if_cs.decode__ljava_nio__bytebuffer__(un_ref(req.at(2))))); return out; end
+        when 'encode__t' then do; call out.add(mk_ref(if_cs.encode__t(un_ref(req.at(2))))); return out; end
+        when 'encode__ljava_nio__charbuffer__' then do; call out.add(mk_ref(if_cs.encode__ljava_nio__charbuffer__(un_ref(req.at(2))))); return out; end
+        otherwise nop
+      end
+    end
+    if recv is .java_nio_charset..t_CharsetDecoder then do
+      if_dec = recv as .java_nio_charset..t_CharsetDecoder
+      select m
+        when 'charset__v' then do; call out.add(mk_ref(if_dec.charset__v())); return out; end
+        when 'onmalformedinput__ljava_nio_charset__codingerroraction__' then do; call out.add(mk_ref(if_dec.onmalformedinput__ljava_nio_charset__codingerroraction__(un_ref(req.at(2))))); return out; end
+        when 'onunmappablecharacter__ljava_nio_charset__codingerroraction__' then do; call out.add(mk_ref(if_dec.onunmappablecharacter__ljava_nio_charset__codingerroraction__(un_ref(req.at(2))))); return out; end
+        when 'replacewith__t' then do; call out.add(mk_ref(if_dec.replacewith__t(un_ref(req.at(2))))); return out; end
+        when 'decode__ljava_nio__bytebuffer__' then do; call out.add(mk_ref(if_dec.decode__ljava_nio__bytebuffer__(un_ref(req.at(2))))); return out; end
+        otherwise nop
+      end
+    end
+    if recv is .java_nio_charset..t_CharsetEncoder then do
+      if_enc = recv as .java_nio_charset..t_CharsetEncoder
+      select m
+        when 'charset__v' then do; call out.add(mk_ref(if_enc.charset__v())); return out; end
+        when 'onmalformedinput__ljava_nio_charset__codingerroraction__' then do; call out.add(mk_ref(if_enc.onmalformedinput__ljava_nio_charset__codingerroraction__(un_ref(req.at(2))))); return out; end
+        when 'onunmappablecharacter__ljava_nio_charset__codingerroraction__' then do; call out.add(mk_ref(if_enc.onunmappablecharacter__ljava_nio_charset__codingerroraction__(un_ref(req.at(2))))); return out; end
+        when 'replacewith__a1_b' then do; call out.add(mk_ref(if_enc.replacewith__a1_b(un_ref(req.at(2))))); return out; end
+        when 'encode__ljava_nio__charbuffer__' then do; call out.add(mk_ref(if_enc.encode__ljava_nio__charbuffer__(un_ref(req.at(2))))); return out; end
+        otherwise nop
+      end
+    end
+
+    if recv is .java_nio_file..t_InvalidPathException then do
+      if_ipe = recv as .java_nio_file..t_InvalidPathException
+      if m == 'getinput__v' then do; call out.add(mk_ref(if_ipe.getinput__v())); return out; end
+      if m == 'getreason__v' then do; call out.add(mk_ref(if_ipe.getreason__v())); return out; end
+    end
+    if recv is .java_nio_file..t_StandardOpenOption then do
+      if_soo = recv as .java_nio_file..t_StandardOpenOption
+      if m == 'name__v' then do; call out.add(mk_ref(if_soo.name__v())); return out; end
+    end
+    if recv is .java_nio_file..t_Path then do
+      if_pth = recv as .java_nio_file..t_Path
+      select m
+        when 'getfilename__v' then do; call out.add(mk_ref(if_pth.getfilename__v())); return out; end
+        when 'getparent__v' then do; call out.add(mk_ref(if_pth.getparent__v())); return out; end
+        when 'resolve__t' then do; call out.add(mk_ref(if_pth.resolve__t(un_ref(req.at(2))))); return out; end
+        when 'resolve__ljava_nio_file__path__' then do; call out.add(mk_ref(if_pth.resolve__ljava_nio_file__path__(un_ref(req.at(2))))); return out; end
+        when 'tofile__v' then do; call out.add(mk_ref(if_pth.tofile__v())); return out; end
+        otherwise nop
+      end
+    end
+
+    call nrxrt..throw_uoe('Unbound dynamic virtual method: ' || rxif || '.' || m)
+    return out
+
+build_effect_summary: procedure = .llireffects..summary
+  arg opname = .string, nin = .int, nout = .int
+  sum = .llireffects..summary
+  j = .int
+  ignored = .int
+  sum = .llireffects..summary(nin, nout)
+  do j = 1 to nin
+    call sum.operand(j, 'value')
+  end
+  do j = 1 to nout
+    call sum.result(j, 'normal')
+  end
+  if left(opname, 10) == 'nrx.truth.' then do
+    call sum.control('none', 'none', 'none')
+  end
+  else do
+    call sum.read('nrx.heap')
+    call sum.write('nrx.heap')
+    call sum.control('possible', 'none', 'none')
+  end
+  ignored = sum.seal()
+  return sum
+
+execute_dynamic: procedure = .int expose _dyn_plan _dyn_fuel _dyn_run_count _dyn_run_qnames _dyn_run_fns
+  arg graph_ref = reference .llngraph..graph_unit, cli_args = .string[], fuel = 10000000, expose out_err = .string
+  g = .llngraph..graph_unit
+  reg_sym = .llnsymbols..registry
+  main_fn = .int
+  reg = .llirexecute..registry
+  handler = .nrx_handler
+  i = .int
+  t = .int
+  cur_t = .int
+  found_fn = .int
+  opname = .string
+  tgt_fn = .int
+  nin = .int
+  nout = .int
+  dot = .int
+  suf = .string
+  ap = .string
+  sum = .llireffects..summary
+  mod_ref = reference .llir..module
+  index = .llirgraph..index
+  man = .llirexecute..manifest
+  f = .int
+  op_id = .int
+  plan = .llirexecute..plan
+  sess = .llirexecute..session
+  args_obj = .object
+  start_vals = .object[]
+  start_pres = .int[]
+  res = .llirexecute..result
+  ev = .object
+  tsig = .nrxrt..ThrownSignal
+  exc = .object
+  qn = .string
+  msg = .string
+
+  out_err = ''
+  g = dereference graph_ref
+  if g.error() \== '' then do
+    out_err = g.error()
+    return 2
+  end
+  main_fn = g.entry_main_fn()
+  if main_fn <= 0 then do
+    out_err = '#MAIN_NOT_FOUND: no main(String[]) entry point found for --run'
+    return 2
+  end
+
+  reg = .llirexecute..registry(g.contract())
+  if reg.error() \== '' then do
+    out_err = 'Dynamic registry error: ' || reg.error()
+    return 2
+  end
+
+  call reg.events(.nrx_events() as .object)
+  call reg.type('nrx.int', .llirexecute..encodedtype(.llir..intcodec()) as .object)
+  call reg.type('nrx.flt', .llirexecute..encodedtype(.llscalar..floatcodec()) as .object)
+  call reg.type('nrx.ref', .nrx_reftype() as .object)
+
+  handler = .nrx_handler(graph_ref)
+  call reg.handler('nrx.runtime', handler as .object)
+
+  do i = 1 to g.op_count()
+    opname = g.op_name(i)
+    tgt_fn = g.op_icall_target(i)
+    if tgt_fn > 0 then do
+      nin = g.fn_argc(tgt_fn)
+      nout = (g.fn_ret_wire(tgt_fn) \== '.void')
+      sum = build_effect_summary(opname, nin, nout)
+      call reg.call(opname, tgt_fn, sum)
+    end
+    else do
+      dot = lastpos('.', opname)
+      suf = substr(opname, dot + 1)
+      nout = 1
+      if left(suf, 1) == 'v' then nout = 0
+      ap = substr(suf, 3)
+      if ap == 'v' then nin = 0
+      else nin = length(ap)
+      sum = build_effect_summary(opname, nin, nout)
+      call reg.operation(opname, 'nrx.runtime', sum, 65536)
+    end
+  end
+
+  if reg.error() \== '' then do
+    out_err = 'Dynamic binding error: ' || reg.error()
+    return 2
+  end
+
+  mod_ref = g.module_ref()
+  index = .llirgraph..index(mod_ref, 4000000, 134217728)
+  if index.status() \== 'ok' then do
+    out_err = 'Dynamic index error: ' || index.message()
+    return 2
+  end
+
+  man = .llirexecute..manifest(mod_ref)
+  do f = 1 to index.functions()
+    do i = 1 to index.functionoperations(f)
+      op_id = index.functionoperation(f, i)
+      if index.opcode(op_id) = 10 then call man.protect(op_id)
+    end
+  end
+  if man.error() \== '' then do
+    out_err = 'Dynamic manifest error: ' || man.error()
+    return 2
+  end
+
+  plan = .llirexecute..plan(mod_ref, reg, 4000000, 268435456, man)
+  call plan.run()
+  if plan.valid() = 0 then do
+    out_err = 'Dynamic plan rejected (' || plan.status() || '): ' || plan.message()
+    return 2
+  end
+
+  call nrxrt..clear_exit()
+  call nrxrt..set_digits(9)
+  call nrxrt..set_form(1)
+
+  _dyn_plan = plan
+  _dyn_fuel = fuel
+  _dyn_run_count = 0
+  assembler setattrs _dyn_run_qnames, 0
+  assembler setattrs _dyn_run_fns, 0
+  reg_sym = g.registry()
+  do t = 18 to reg_sym.type_count()
+    if reg_sym.is_stdlib(t) | reg_sym.is_interface(t) | reg_sym.is_abstract(t) | reg_sym.array_rank(t) > 0 then iterate
+    cur_t = t
+    found_fn = 0
+    do while cur_t > 0 & found_fn = 0
+      do f = 1 to g.fn_count()
+        if g.fn_role(f) == 'method' & g.fn_cls(f) = cur_t & lower_ascii(g.fn_export(f)) == 'run__v' then do
+          found_fn = f
+          leave
+        end
+      end
+      cur_t = reg_sym.super_tid(cur_t)
+    end
+    if found_fn > 0 then do
+      _dyn_run_count = _dyn_run_count + 1
+      _dyn_run_qnames[_dyn_run_count] = reg_sym.qname(t)
+      _dyn_run_fns[_dyn_run_count] = found_fn
+    end
+  end
+  call nrxrt..set_dynamic_thread_mode(1)
+
+  sess = .llirexecute..session(plan, fuel, 512, 4000000, 268435456)
+  args_obj = netrexx_lang..cli_args_from_rxvm(cli_args)
+  start_vals[1] = mk_ref(args_obj) as .object
+  start_pres[1] = 1
+
+  res = sess.start(main_fn, start_vals, start_pres)
+  call nrxrt..set_dynamic_thread_mode(0)
+  if nrxrt..is_exit_pending() then return nrxrt..take_exit_code()
+
+  if res.status() == 'done' then return 0
+
+  if res.status() == 'limit' then do
+    out_err = res.message()
+    say 'ERROR: ' || res.message()
+    return 2
+  end
+
+  /* Unhandled exception or runtime failure */
+  exc = nrxrt..take_active_exc()
+  if nrxrt..is_null(exc) & res.hasevent() then do
+    ev = res.event()
+    if ev is .nrxrt..ThrownSignal then do
+      tsig = ev as .nrxrt..ThrownSignal
+      exc = tsig.throwable()
+    end
+    else if ev is .rxfnsb..signal then do
+      exc = nrxrt..catch_signal(ev as .rxfnsb..signal)
+    end
+  end
+  if \nrxrt..is_null(exc) then do
+    qn = nrxrt..throwable_qname(exc)
+    msg = nrxrt..throwable_msg(exc)
+    if msg \== '' then say 'Exception in thread "main" ' || qn || ': ' || msg
+    else say 'Exception in thread "main" ' || qn
+    return 1
+  end
+
+  say 'Exception in thread "main" ' || res.message()
+  return 1

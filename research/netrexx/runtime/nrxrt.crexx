@@ -1,0 +1,3197 @@
+/* cREXX License (MIT).
+ * Level N (NetRexx) Pure-Rexx Runtime Core:
+ * - Module-global _heap arena with O(1) free-list reuse for reference-identity objects
+ * - 2-slot (_id, _type) reference handles, null guards, and == identity vs = equality
+ * - Mutable _sbuf string-buffer arena for O(1) amortized StringBuilder mutation
+ * - O(1) FNV-1a RTTI type registry (single extends + multiple implements + arrays)
+ * - 0-based 1D & 2D array carriers (with native .binary backing for byte[])
+ * - RexxSet arbitrary-precision decimal arithmetic context (digits/form)
+ * - ThrownSignal / ExitSignal .signal bridge & RXVM fault-to-Throwable translator
+ */
+options levelb
+namespace nrxrt expose t_Ref Ref ThrownSignal ExitSignal ,
+  null_ref is_null ref_id ref_type same_ref check_non_null next_value_id make_ref wrap_handle ,
+  tag_heap_ref untag_for_heap retag_from_heap ,
+  heap_alloc heap_alloc_payload heap_get_payload heap_set_payload heap_free heap_live_count heap_top heap_reset ,
+  gc_collect gc_checkpoint gc_count gc_checkpoint_hits set_gc_threshold ,
+  field_get_int field_set_int field_get_flt field_set_flt field_get_str field_set_str field_get_obj field_set_obj ,
+  static_slot static_get_int static_set_int static_get_flt static_set_flt static_get_obj static_set_obj ,
+  sget_i sset_i sget_f sset_f sget_o sset_o ,
+  sbuf_new sbuf_len sbuf_cp_at sbuf_append_str sbuf_append_cp sbuf_append_slice sbuf_get sbuf_set sbuf_free ,
+  register_type find_type type_name type_simple_name type_is_interface type_is_array is_subtype is_instance check_cast ,
+  is_instance_qname check_cast_qname ,
+  arr_new1 arr_new2 arr_from_bytes arr_to_bytes arr_len arr_elem_kind arr_rank arr_elem_type ,
+  arr_get_i arr_set_i arr_get_f arr_set_f arr_get_o arr_set_o arr_copy ,
+  narrow_byte narrow_short narrow_char narrow_int ,
+  get_digits set_digits get_form set_form pack_numeric unpack_numeric ,
+  dec_validate dec_op dec_cmp dec_to_int dec_to_float float_to_str ,
+  dec_try_parse_exact18 dec_int_to_dec19 dec_round_to dec_op_val dec_cmp_val dec_val_to_int dec_val_to_float dec_format_lazy dec_fraction_scale ,
+  make_raw_string raw_string_val is_raw_string ,
+  make_throwable throwable_msg throwable_cause throwable_set_cause throwable_qname ,
+  throw_ref throw_new throw_npe throw_cce throw_aioobe throw_sioobe throw_iae throw_nfe throw_ise ,
+  throw_divide throw_badnum throw_badarg throw_badcol throw_nootherwise throw_notchar throw_notlogic ,
+  throw_ioe throw_cce_coding throw_ipe throw_nsee throw_uoe ,
+  exit_now is_exit_pending take_exit_code clear_exit ,
+  catch_signal active_exc take_active_exc ,
+  trace_emit set_trace_sink take_trace_lines ,
+  class_monitor_id monitor_enter monitor_exit ,
+  thread_register thread_bind_fid thread_enter_fiber thread_finish_fiber ,
+  thread_target_of thread_obj_of thread_state_of thread_id_of ,
+  thread_join thread_yield current_fiber_id current_thread_slot ,
+  set_main_thread_obj get_main_thread_obj set_dynamic_thread_mode is_dynamic_thread_mode
+import rxfnsb
+import _rxroots
+import _rxcheckpoint
+
+/* =========================================================================
+ * Built-in Type ID Constants (1..36 reserved for core runtime & exceptions):
+ *  1: java.lang.Object                        19: java.lang.UnsupportedOperationException
+ *  2: java.lang.String                        20: netrexx.lang.DivideException
+ *  3: netrexx.lang.Rexx                       21: netrexx.lang.BadNumericException
+ *  4: java.lang.Throwable                     22: netrexx.lang.BadArgumentException
+ *  5: java.lang.Exception                     23: netrexx.lang.BadColumnException
+ *  6: java.lang.RuntimeException              24: netrexx.lang.ExponentOverflowException
+ *  7: java.lang.Error                         25: netrexx.lang.NoOtherwiseException
+ *  8: java.lang.NullPointerException          26: netrexx.lang.NotCharacterException
+ *  9: java.lang.IllegalArgumentException      27: netrexx.lang.NotLogicException
+ * 10: java.lang.NumberFormatException         28: java.io.IOException
+ * 11: java.lang.IllegalStateException         29: java.nio.charset.CharacterCodingException
+ * 12: java.lang.IndexOutOfBoundsException     30: java.nio.file.InvalidPathException
+ * 13: java.lang.ArrayIndexOutOfBoundsException 31: java.util.NoSuchElementException
+ * 14: java.lang.StringIndexOutOfBoundsException 32: nrxrt.Array1D
+ * 15: java.lang.ArithmeticException           33: nrxrt.Array2D
+ * 16: java.lang.ClassCastException            34: java.lang.CharSequence
+ * 17: java.lang.NegativeArraySizeException    35: java.lang.Comparable
+ * 18: java.lang.ArrayStoreException           36: java.lang.Iterable
+ * ========================================================================= */
+
+t_Ref: interface
+  nrx_id: method = .int
+  nrx_type: method = .int
+
+Ref: class implements .t_Ref
+  _id = .int
+  _type = .int
+  *: factory
+    arg id = 0, type_id = 0
+    _id = id
+    _type = type_id
+    return
+  nrx_id: method = .int
+    return _id
+  nrx_type: method = .int
+    return _type
+
+ArrayState: class
+  _kind = .int
+  _rank = .int
+  _len = .int
+  _elem_type = .int
+  _elem_qname = .string
+  _ints = .int[]
+  _flts = .float[]
+  _objs = .object[]
+  _bytes = .binary
+  *: factory
+    arg kind = .int, rank = .int, len = .int, elem_type = .int, elem_qname = .string
+    i = .int
+    null_item = .object
+    _kind = kind
+    _rank = rank
+    _len = len
+    _elem_type = elem_type
+    _elem_qname = elem_qname
+    if kind = 2 & rank = 1 then do
+      if len > 0 then call binresize _bytes, len
+    end
+    else if kind >= 1 & kind <= 6 & rank = 1 then do
+      if len > 0 then do
+        _ints[len] = 0
+        do i = 1 to len
+          _ints[i] = 0
+        end
+      end
+    end
+    else if (kind = 7 | kind = 8) & rank = 1 then do
+      if len > 0 then do
+        _flts[len] = 0.0
+        do i = 1 to len
+          _flts[i] = 0.0
+        end
+      end
+    end
+    else do
+      if len > 0 then do
+        _objs[len] = null_item
+      end
+    end
+    return
+  from_binary: factory
+    arg raw = .binary
+    _kind = 2
+    _rank = 1
+    _len = <blen>(raw)
+    _elem_type = -2
+    _elem_qname = 'byte'
+    _bytes = raw
+    return
+  kind: method = .int
+    return _kind
+  rank: method = .int
+    return _rank
+  len: method = .int
+    return _len
+  elem_type: method = .int
+    return _elem_type
+  elem_qname: method = .string
+    return _elem_qname
+  raw_bytes: method = .binary
+    return _bytes
+  set_raw_bytes: method = .void
+    arg raw = .binary
+    _bytes = raw
+    _len = <blen>(raw)
+    return
+  get_i: method = .int
+    arg idx0 = .int
+    if _kind = 2 then return <at..i8>(idx0) _bytes
+    return _ints[idx0 + 1]
+  set_i: method = .void
+    arg idx0 = .int, val = .int
+    u = .int
+    if _kind = 2 then do
+      u = val <and> 255
+      <at..u8>(idx0) _bytes = u
+      return
+    end
+    if _kind = 1 then do
+      if val <> 0 then _ints[idx0 + 1] = 1
+      else _ints[idx0 + 1] = 0
+      return
+    end
+    if _kind = 3 then do
+      _ints[idx0 + 1] = narrow_short(val)
+      return
+    end
+    if _kind = 4 then do
+      _ints[idx0 + 1] = narrow_char(val)
+      return
+    end
+    if _kind = 5 then do
+      _ints[idx0 + 1] = narrow_int(val)
+      return
+    end
+    _ints[idx0 + 1] = val
+    return
+  get_f: method = .float
+    arg idx0 = .int
+    return _flts[idx0 + 1]
+  set_f: method = .void
+    arg idx0 = .int, val = .float
+    _flts[idx0 + 1] = val
+    return
+  get_o: method = .object
+    arg idx0 = .int
+    return retag_from_heap(_objs[idx0 + 1])
+  set_o: method = .void
+    arg idx0 = .int, val = .object
+    _objs[idx0 + 1] = untag_for_heap(val)
+    return
+
+ThrownSignal: class implements .rxfnsb..signal
+  _exc = .object
+  _msg = .string
+  *: match
+    arg name = .string, message = ''
+    return 0
+  *: factory
+    arg name = .string, message = ''
+    _msg = message
+    return
+  of: factory
+    arg exc = .object, msg = ''
+    _exc = exc
+    _msg = msg
+    return
+  throwable: method = .object
+    return _exc
+  name: method = .string
+    return 'OTHER'
+  code: method = .int
+    return 30
+  module: method = .int
+    return 0
+  address: method = .int
+    return 0
+  message: method = .string
+    return _msg
+  payload: method = .object
+    return _exc
+  file: method = .string
+    return ''
+  line: method = .int
+    return 0
+  column: method = .int
+    return 0
+  source: method = .string
+    return ''
+
+ExitSignal: class implements .rxfnsb..signal
+  _status = .int
+  *: match
+    arg name = .string, message = ''
+    return 0
+  *: factory
+    arg name = .string, message = ''
+    _status = 0
+    return
+  of: factory
+    arg status = 0
+    _status = status
+    return
+  exit_status: method = .int
+    return _status
+  name: method = .string
+    return 'OTHER'
+  code: method = .int
+    return 30
+  module: method = .int
+    return 0
+  address: method = .int
+    return 0
+  message: method = .string
+    return 'EXIT:' || _status
+  payload: method = .object
+    empty = .object
+    return empty
+  file: method = .string
+    return ''
+  line: method = .int
+    return 0
+  column: method = .int
+    return 0
+  source: method = .string
+    return ''
+
+boot: initialiser expose _heap _heap_in_use _heap_free _heap_free_top _heap_top _heap_live ,
+  _gc_threshold _gc_min_threshold _gc_in_progress _gc_cycles _gc_ckpt_hits ,
+  _val_serial _sbuf _sbuf_free _sbuf_free_top _sbuf_top ,
+  _type_cap _type_slot _type_key _type_hash _type_qname _type_super _type_ifaces _type_flags _type_count ,
+  _stat_cap _stat_slot _stat_key _stat_hash _stat_count _stat_ints _stat_flts _stat_objs ,
+  _digits _form _active_exc _has_active_exc _exit_pending _exit_code _trace_capture _trace_lines ,
+  _mon_cap _mon_slot _mon_tid _mon_oid _mon_hash _mon_owner _mon_depth _mon_waiters _mon_wtag _mon_count ,
+  _cur_fiber_id _cur_thr_slot _thr_top _thr_obj _thr_target _thr_fid _thr_state _thr_waiters _thr_wtag ,
+  _main_thr_obj _dyn_thr_mode
+  i = .int
+  _heap = .object[]
+  _heap_in_use = .int[]
+  _heap_free = .int[]
+  _heap_top = 0
+  _heap_free_top = 0
+  _heap_live = 0
+  _gc_min_threshold = 2048
+  _gc_threshold = 2048
+  _gc_in_progress = 0
+  _gc_cycles = 0
+  _gc_ckpt_hits = 0
+  _val_serial = 1000000000
+  _sbuf = .string[]
+  _sbuf_free = .int[]
+  _sbuf_top = 0
+  _sbuf_free_top = 0
+  _type_cap = 128
+  _type_slot = .int[]
+  _type_key = .string[]
+  _type_hash = .int[]
+  _type_qname = .string[]
+  _type_super = .int[]
+  _type_ifaces = .string[]
+  _type_flags = .int[]
+  _type_slot[128] = 0
+  do i = 1 to 128
+    _type_slot[i] = 0
+  end
+  _type_count = 0
+  _stat_cap = 128
+  _stat_slot = .int[]
+  _stat_key = .string[]
+  _stat_hash = .int[]
+  _stat_ints = .int[]
+  _stat_flts = .float[]
+  _stat_objs = .object[]
+  _stat_slot[128] = 0
+  do i = 1 to 128
+    _stat_slot[i] = 0
+  end
+  _stat_count = 0
+  _digits = 9
+  _form = 1
+  _active_exc = .object
+  _has_active_exc = 0
+  _exit_pending = 0
+  _exit_code = 0
+  _trace_capture = 0
+  _trace_lines = .string[]
+  _mon_cap = 64
+  _mon_slot = .int[]
+  _mon_tid = .int[]
+  _mon_oid = .int[]
+  _mon_hash = .int[]
+  _mon_owner = .int[]
+  _mon_depth = .int[]
+  _mon_waiters = .int[]
+  _mon_wtag = .int[]
+  _mon_slot[64] = 0
+  do i = 1 to 64
+    _mon_slot[i] = 0
+  end
+  _mon_count = 0
+  _cur_fiber_id = 1
+  _cur_thr_slot = 0
+  _thr_top = 0
+  _thr_obj = .object[]
+  _thr_target = .object[]
+  _thr_fid = .int[]
+  _thr_state = .int[]
+  _thr_waiters = .int[]
+  _thr_wtag = .int[]
+  _main_thr_obj = null_ref()
+  _dyn_thr_mode = 0
+  /* Runtime-guarded reachability anchor so rxlink --gc-procs and rxforge -O2 -s retain nrxrt.gc_checkpoint */
+  if _heap_top < 0 then call gc_checkpoint()
+  call init_core_types()
+  return
+
+fnv1a: procedure = .int
+  arg text = .string
+  bytes = .binary
+  n = .int
+  i = .int
+  h = .int
+  bytes = text as .binary
+  n = <blen>(bytes)
+  h = 2166136261
+  do i = 0 to n - 1
+    h = ((h <xor> (<at..u8>(i) bytes)) * 16777619) <and> 4294967295
+  end
+  return h
+
+init_core_types: procedure = .void
+  t = .int
+  /* First assign exact fixed built-in IDs 1..36 before attaching interfaces 34..36 */
+  t = register_type('java.lang.Object', '', '', 0, 0)
+  t = register_type('java.lang.String', 'java.lang.Object', '', 0, 0)
+  t = register_type('netrexx.lang.Rexx', 'java.lang.Object', '', 0, 0)
+  t = register_type('java.lang.Throwable', 'java.lang.Object', '', 0, 0)
+  t = register_type('java.lang.Exception', 'java.lang.Throwable', '', 0, 0)
+  t = register_type('java.lang.RuntimeException', 'java.lang.Exception', '', 0, 0)
+  t = register_type('java.lang.Error', 'java.lang.Throwable', '', 0, 0)
+  t = register_type('java.lang.NullPointerException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('java.lang.IllegalArgumentException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('java.lang.NumberFormatException', 'java.lang.IllegalArgumentException', '', 0, 0)
+  t = register_type('java.lang.IllegalStateException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('java.lang.IndexOutOfBoundsException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('java.lang.ArrayIndexOutOfBoundsException', 'java.lang.IndexOutOfBoundsException', '', 0, 0)
+  t = register_type('java.lang.StringIndexOutOfBoundsException', 'java.lang.IndexOutOfBoundsException', '', 0, 0)
+  t = register_type('java.lang.ArithmeticException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('java.lang.ClassCastException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('java.lang.NegativeArraySizeException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('java.lang.ArrayStoreException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('java.lang.UnsupportedOperationException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('netrexx.lang.DivideException', 'java.lang.ArithmeticException', '', 0, 0)
+  t = register_type('netrexx.lang.BadNumericException', 'java.lang.NumberFormatException', '', 0, 0)
+  t = register_type('netrexx.lang.BadArgumentException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('netrexx.lang.BadColumnException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('netrexx.lang.ExponentOverflowException', 'java.lang.ArithmeticException', '', 0, 0)
+  t = register_type('netrexx.lang.NoOtherwiseException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('netrexx.lang.NotCharacterException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('netrexx.lang.NotLogicException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('java.io.IOException', 'java.lang.Exception', '', 0, 0)
+  t = register_type('java.nio.charset.CharacterCodingException', 'java.io.IOException', '', 0, 0)
+  t = register_type('java.nio.file.InvalidPathException', 'java.lang.IllegalArgumentException', '', 0, 0)
+  t = register_type('java.util.NoSuchElementException', 'java.lang.RuntimeException', '', 0, 0)
+  t = register_type('nrxrt.Array1D', 'java.lang.Object', '', 0, 1)
+  t = register_type('nrxrt.Array2D', 'java.lang.Object', '', 0, 1)
+  t = register_type('java.lang.CharSequence', '', '', 1, 0)
+  t = register_type('java.lang.Comparable', '', '', 1, 0)
+  t = register_type('java.lang.Iterable', '', '', 1, 0)
+  /* Now attach interfaces 34..36 to String (2) and Rexx (3) without shifting IDs */
+  t = register_type('java.lang.String', 'java.lang.Object', 'java.lang.CharSequence,java.lang.Comparable', 0, 0)
+  t = register_type('netrexx.lang.Rexx', 'java.lang.Object', 'java.lang.Comparable,java.lang.Iterable', 0, 0)
+  return
+
+type_probe: procedure = .int expose _type_cap _type_slot _type_key _type_hash
+  arg key = .string, h = .int
+  at = .int
+  id = .int
+  at = (h <and> (_type_cap - 1)) + 1
+  do forever
+    id = _type_slot[at]
+    if id = 0 then return at
+    if _type_hash[id] = h then do
+      if _type_key[id] == key then return at
+    end
+    at = (at <and> (_type_cap - 1)) + 1
+  end
+  return 0
+
+type_ensure_key: procedure = .int expose _type_cap _type_slot _type_key _type_hash _type_qname _type_super _type_ifaces _type_flags _type_count
+  arg qname = .string
+  key = .string
+  h = .int
+  at = .int
+  id = .int
+  i = .int
+  next_at = .int
+  key = lower(qname)
+  h = fnv1a(key)
+  at = type_probe(key, h)
+  id = _type_slot[at]
+  if id > 0 then return id
+  if (_type_count + 1) * 2 >= _type_cap then do
+    _type_cap = _type_cap * 2
+    assembler setattrs _type_slot, 0
+    _type_slot[_type_cap] = 0
+    do i = 1 to _type_cap
+      _type_slot[i] = 0
+    end
+    do i = 1 to _type_count
+      next_at = type_probe(_type_key[i], _type_hash[i])
+      _type_slot[next_at] = i
+    end
+    at = type_probe(key, h)
+  end
+  _type_count = _type_count + 1
+  id = _type_count
+  _type_key[id] = key
+  _type_hash[id] = h
+  _type_qname[id] = qname
+  _type_super[id] = 0
+  _type_ifaces[id] = ''
+  _type_flags[id] = 0
+  _type_slot[at] = id
+  return id
+
+register_type: procedure = .int expose _type_cap _type_slot _type_key _type_hash _type_qname _type_super _type_ifaces _type_flags _type_count
+  arg qname = .string, super_qname = '', ifaces_csv = '', is_iface = 0, is_arr = 0
+  id = .int
+  sup = .int
+  flags = .int
+  pos_start = .int
+  comma_at = .int
+  item = .string
+  iid = .int
+  encoded = .string
+  id = type_ensure_key(qname)
+  _type_qname[id] = qname
+  sup = 0
+  if super_qname \== '' then sup = type_ensure_key(super_qname)
+  _type_super[id] = sup
+  flags = 0
+  if is_iface then flags = flags + 1
+  if is_arr then flags = flags + 2
+  _type_flags[id] = flags
+  encoded = ''
+  if ifaces_csv \== '' then do
+    pos_start = 1
+    do while pos_start <= length(ifaces_csv)
+      comma_at = pos(',', ifaces_csv, pos_start)
+      if comma_at = 0 then comma_at = length(ifaces_csv) + 1
+      item = strip(substr(ifaces_csv, pos_start, comma_at - pos_start))
+      pos_start = comma_at + 1
+      if item \== '' then do
+        iid = type_ensure_key(item)
+        if encoded == '' then encoded = ';' || iid || ';'
+        else encoded = encoded || iid || ';'
+      end
+    end
+  end
+  if encoded \== '' | _type_ifaces[id] == '' then _type_ifaces[id] = encoded
+  return id
+
+find_type: procedure = .int expose _type_cap _type_slot _type_key _type_hash
+  arg qname = .string
+  key = .string
+  h = .int
+  at = .int
+  key = lower(qname)
+  h = fnv1a(key)
+  at = type_probe(key, h)
+  return _type_slot[at]
+
+type_name: procedure = .string expose _type_qname _type_count
+  arg type_id = .int
+  if type_id < 1 | type_id > _type_count then return 'java.lang.Object'
+  return _type_qname[type_id]
+
+type_simple_name: procedure = .string
+  arg type_id = .int
+  qn = .string
+  dot = .int
+  qn = type_name(type_id)
+  dot = lastpos('.', qn)
+  if dot > 0 then return substr(qn, dot + 1)
+  return qn
+
+type_is_interface: procedure = .int expose _type_flags _type_count
+  arg type_id = .int
+  if type_id < 1 | type_id > _type_count then return 0
+  return (_type_flags[type_id] <and> 1) <> 0
+
+type_is_array: procedure = .int expose _type_flags _type_count
+  arg type_id = .int
+  if type_id < 1 | type_id > _type_count then return 0
+  return (_type_flags[type_id] <and> 2) <> 0
+
+is_subtype: procedure = .int expose _type_super _type_ifaces _type_count
+  arg actual_id = .int, target_id = .int
+  cur = .int
+  guard_steps = .int
+  ifaces = .string
+  needle = .string
+  p_start = .int
+  semi = .int
+  iid = .int
+  if actual_id <= 0 | target_id <= 0 then return 0
+  if actual_id = target_id then return 1
+  if target_id = 1 then return 1
+  needle = ';' || target_id || ';'
+  cur = actual_id
+  guard_steps = 0
+  do while cur > 0 & cur <= _type_count & guard_steps < 64
+    if cur = target_id then return 1
+    ifaces = _type_ifaces[cur]
+    if ifaces \== '' then do
+      if pos(needle, ifaces) > 0 then return 1
+      p_start = 2
+      do while p_start < length(ifaces)
+        semi = pos(';', ifaces, p_start)
+        if semi = 0 then leave
+        iid = substr(ifaces, p_start, semi - p_start) as .int
+        p_start = semi + 1
+        if iid > 0 then do
+          if is_subtype(iid, target_id) then return 1
+        end
+      end
+    end
+    cur = _type_super[cur]
+    guard_steps = guard_steps + 1
+  end
+  return 0
+
+/* =========================================================================
+ * 2-Slot Handle Operations
+ * ========================================================================= */
+
+null_ref: procedure = .object
+  empty = .object
+  assembler null empty
+  return empty
+
+is_null: procedure = .int
+  arg obj = .object
+  cnt = .int
+  id = .int
+  slot1 = 0
+  cnt = 0
+  assembler getattrs cnt, obj
+  if cnt < 1 then return 1
+  assembler attrlink slot1, obj, 1
+  assembler icopy id, slot1
+  assembler unlink slot1
+  return id <= 0
+
+ref_id: procedure = .int
+  arg obj = .object
+  cnt = .int
+  id = .int
+  slot1 = 0
+  cnt = 0
+  assembler getattrs cnt, obj
+  if cnt < 1 then return 0
+  assembler attrlink slot1, obj, 1
+  assembler icopy id, slot1
+  assembler unlink slot1
+  if id < 0 then return 0
+  return id
+
+ref_type: procedure = .int
+  arg obj = .object
+  cnt = .int
+  tid = .int
+  slot2 = 0
+  cnt = 0
+  assembler getattrs cnt, obj
+  if cnt < 2 then return 0
+  assembler attrlink slot2, obj, 2
+  assembler icopy tid, slot2
+  assembler unlink slot2
+  return tid <and> 65535
+
+same_ref: procedure = .int
+  arg a = .object, b = .object
+  ia = .int
+  ib = .int
+  ia = ref_id(a)
+  ib = ref_id(b)
+  if ia = 0 & ib = 0 then return 1
+  if ia = 0 | ib = 0 then return 0
+  return ia = ib
+
+check_non_null: procedure = .int
+  arg obj = .object, msg = 'Null reference'
+  id = .int
+  id = ref_id(obj)
+  if id <= 0 then do
+    call throw_npe(msg)
+    return 0
+  end
+  return id
+
+next_value_id: procedure = .int expose _val_serial
+  _val_serial = _val_serial + 1
+  return _val_serial
+
+/* Tags BOTH outer .object and attr 1 (_id) with RXFLAG_HEAP_HANDLE (8388608 = 0x00800000)
+ * ONLY when id is a live _heap[1.._heap_top] slot (never for > 10^9 value IDs or _sbuf IDs). */
+tag_heap_ref: procedure = .object expose _heap_top
+  arg obj = .object
+  out = .object
+  cnt = .int
+  id = .int
+  slot1 = 0
+  assembler copy out, obj
+  cnt = 0
+  assembler getattrs cnt, out
+  if cnt < 2 then return out
+  assembler attrlink slot1, out, 1
+  assembler icopy id, slot1
+  if id >= 1 & id <= _heap_top then do
+    assembler setflags slot1, 8388608
+    assembler unlink slot1
+    assembler setflags out, 8388608
+    return out
+  end
+  assembler unlink slot1
+  return out
+
+/* Write barrier when storing an .object reference INTO nrxrt._heap:
+ * Replaces RXFLAG_HEAP_HANDLE (8388608 = 0x00800000) with internal heap-edge marker
+ * 4194304 (0x00400000, in the same RXFLAG_LIBRARY_MASK band!) on the stored copy so
+ * _rxroots.collect_handles scanning module global _heap never self-roots dead cycles. */
+untag_for_heap: procedure = .object
+  arg val = .object
+  out = .object
+  flg = 0
+  cnt = 0
+  slot1 = 0
+  assembler copy out, val
+  assembler getflags flg, out, 8388608
+  if flg = 0 then return out
+  assembler getattrs cnt, out
+  if cnt >= 1 then do
+    assembler attrlink slot1, out, 1
+    assembler setflags slot1, 4194304
+    assembler unlink slot1
+  end
+  assembler setflags out, 4194304
+  return out
+
+/* Read barrier when reading an .object reference OUT OF nrxrt._heap:
+ * Restores RXFLAG_HEAP_HANDLE (8388608 = 0x00800000) on outer .object and attr 1 (_id). */
+retag_from_heap: procedure = .object
+  arg val = .object
+  out = .object
+  flg = 0
+  cnt = 0
+  slot1 = 0
+  assembler copy out, val
+  assembler getflags flg, out, 4194304
+  if flg = 0 then return out
+  assembler getattrs cnt, out
+  if cnt >= 1 then do
+    assembler attrlink slot1, out, 1
+    assembler setflags slot1, 8388608
+    assembler unlink slot1
+  end
+  assembler setflags out, 8388608
+  return out
+
+make_ref: procedure = .object expose _heap_top
+  arg id = .int, type_id = .int
+  h = .object
+  if id <= 0 then return null_ref()
+  h = .Ref(id, type_id) as .object
+  if id <= _heap_top then return tag_heap_ref(h)
+  return h
+
+wrap_handle: procedure = .void expose _heap_top
+  arg expose target = .object, id = .int, type_id = .int
+  slot1 = 0
+  slot2 = 0
+  cnt = .int
+  cnt = 0
+  assembler getattrs cnt, target
+  if cnt < 2 then assembler setattrs target, 2
+  assembler attrlink slot1, target, 1
+  assembler icopy slot1, id
+  if id >= 1 & id <= _heap_top then assembler setflags slot1, 8388608
+  assembler unlink slot1
+  assembler attrlink slot2, target, 2
+  assembler icopy slot2, type_id
+  assembler unlink slot2
+  if id >= 1 & id <= _heap_top then assembler setflags target, 8388608
+  return
+
+/* Fast raw String handle: slot 1 = id (> 10^9), slot 2 = 2 (TYPE_STRING), slot 3 = .string */
+make_raw_string: procedure = .object
+  arg text = .string, explicit_new = 0
+  h = .object
+  id = .int
+  s1 = 0
+  s2 = 0
+  s3 = ''
+  if explicit_new then id = next_value_id()
+  else id = 1500000000 + (fnv1a(text) <and> 536870911)
+  assembler null h
+  assembler setattrs h, 3
+  assembler attrlink s1, h, 1
+  assembler icopy s1, id
+  assembler unlink s1
+  assembler attrlink s2, h, 2
+  assembler load s2, 2
+  assembler unlink s2
+  assembler attrlink s3, h, 3
+  assembler scopy s3, text
+  assembler unlink s3
+  assembler objtype h, "java_lang.c_string"
+  return h
+
+is_raw_string: procedure = .int
+  arg obj = .object
+  cnt = .int
+  tid = .int
+  cnt = 0
+  assembler getattrs cnt, obj
+  if cnt < 3 then return 0
+  tid = ref_type(obj)
+  return tid = 2
+
+raw_string_val: procedure = .string
+  arg obj = .object
+  cnt = .int
+  res = .string
+  s3 = ''
+  cnt = 0
+  assembler getattrs cnt, obj
+  if cnt < 3 then do
+    call throw_npe('Null String reference')
+    return ''
+  end
+  assembler attrlink s3, obj, 3
+  assembler scopy res, s3
+  assembler unlink s3
+  return res
+
+/* =========================================================================
+ * _heap Arena, _rxroots + _rxcheckpoint Mark-Sweep GC & Prefix $state Storage
+ * ========================================================================= */
+
+gc_scan_obj: procedure = .void expose _heap_top _heap_in_use
+  arg expose rec = .object, expose mark = .int[], expose work_q = .int[], expose q_tail = .int, depth = .int
+  flg = 0
+  cnt = 0
+  sub_cnt = 0
+  cflg = 0
+  slot1 = 0
+  cid = .int
+  i = .int
+  ast = .ArrayState
+  child = .object
+  assembler getflags flg, rec, 12582912
+  if flg <> 0 then do
+    assembler getattrs cnt, rec
+    if cnt >= 1 then do
+      assembler attrlink slot1, rec, 1
+      assembler icopy cid, slot1
+      assembler unlink slot1
+      if cid >= 1 & cid <= _heap_top then do
+        if _heap_in_use[cid] = 1 & mark[cid] = 0 then do
+          mark[cid] = 1
+          q_tail = q_tail + 1
+          work_q[q_tail] = cid
+        end
+      end
+    end
+    return
+  end
+  if rec is .ArrayState then do
+    ast = rec as .ArrayState
+    if ast.kind() <> 9 & ast.rank() = 1 then return
+  end
+  if depth >= 3 then return
+  assembler getattrs cnt, rec
+  if cnt <= 0 then return
+  do i = 1 to cnt
+    assembler attrlink child, rec, i
+    cflg = 0
+    assembler getflags cflg, child, 12582912
+    if cflg <> 0 then do
+      sub_cnt = 0
+      assembler getattrs sub_cnt, child
+      if sub_cnt >= 1 then do
+        assembler attrlink slot1, child, 1
+        assembler icopy cid, slot1
+        assembler unlink slot1
+        if cid >= 1 & cid <= _heap_top then do
+          if _heap_in_use[cid] = 1 & mark[cid] = 0 then do
+            mark[cid] = 1
+            q_tail = q_tail + 1
+            work_q[q_tail] = cid
+          end
+        end
+      end
+    end
+    else do
+      sub_cnt = 0
+      assembler getattrs sub_cnt, child
+      if sub_cnt > 0 then call gc_scan_obj(child, mark, work_q, q_tail, depth + 1)
+    end
+    assembler unlink child
+  end
+  return
+
+gc_collect_core: procedure = .void expose _heap _heap_in_use _heap_free _heap_free_top _heap_top _heap_live ,
+  _gc_threshold _gc_min_threshold _gc_in_progress _gc_cycles ,
+  _active_exc _has_active_exc _stat_count _stat_objs ,
+  _thr_top _thr_state _thr_obj _thr_target _main_thr_obj
+  arg expose inflight = .object, has_inflight = 0
+  buf = .binary
+  n = .int
+  i = .int
+  off = .int
+  hid = .int
+  mark = .int[]
+  work_q = .int[]
+  q_head = .int
+  q_tail = .int
+  rec = .object
+  empty = .object
+  live_cnt = .int
+  next_thresh = .int
+  ignored = .int
+
+  if _gc_in_progress <> 0 then return
+  if _heap_top <= 0 then do
+    _gc_cycles = _gc_cycles + 1
+    ignored = _rxcheckpoint..arm('nrxrt.gc_checkpoint')
+    return
+  end
+  _gc_in_progress = 1
+
+  mark[_heap_top] = 0
+  do i = 1 to _heap_top
+    mark[i] = 0
+  end
+  q_head = 1
+  q_tail = 0
+
+  /* 1. Exact VM stack + parked-fiber + module-global handle roots via _rxroots */
+  n = _rxroots..collect_handles(buf)
+  do i = 1 to n
+    off = (i - 1) * 8
+    hid = 0
+    assembler bgeti64 hid, buf, off
+    if hid >= 1 & hid <= _heap_top then do
+      if _heap_in_use[hid] = 1 & mark[hid] = 0 then do
+        mark[hid] = 1
+        q_tail = q_tail + 1
+        work_q[q_tail] = hid
+      end
+    end
+  end
+
+  /* 2. Runtime-owned roots: active exception, static object properties, running fibers, inflight payload */
+  if _has_active_exc then call gc_scan_obj(_active_exc, mark, work_q, q_tail, 0)
+  do i = 1 to _stat_count
+    call gc_scan_obj(_stat_objs[i], mark, work_q, q_tail, 0)
+  end
+  if \is_null(_main_thr_obj) then call gc_scan_obj(_main_thr_obj, mark, work_q, q_tail, 0)
+  do i = 1 to _thr_top
+    if _thr_state[i] = 1 then do
+      call gc_scan_obj(_thr_obj[i], mark, work_q, q_tail, 0)
+      call gc_scan_obj(_thr_target[i], mark, work_q, q_tail, 0)
+    end
+  end
+  if has_inflight then call gc_scan_obj(inflight, mark, work_q, q_tail, 0)
+
+  /* 3. Transitive heap graph reachability over flat work_q (O(1) call-stack depth) */
+  do while q_head <= q_tail
+    hid = work_q[q_head]
+    q_head = q_head + 1
+    rec = _heap[hid]
+    call gc_scan_obj(rec, mark, work_q, q_tail, 0)
+  end
+
+  /* 4. Sweep unreachable slots (including cyclic islands) & rebuild free list */
+  assembler setattrs _heap_free, 0
+  _heap_free_top = 0
+  live_cnt = 0
+  assembler null empty
+  do i = _heap_top to 1 by -1
+    if mark[i] = 1 then do
+      live_cnt = live_cnt + 1
+    end
+    else do
+      if _heap_in_use[i] = 1 then _heap[i] = empty
+      _heap_in_use[i] = 0
+      _heap_free_top = _heap_free_top + 1
+      _heap_free[_heap_free_top] = i
+    end
+  end
+  _heap_live = live_cnt
+  _gc_cycles = _gc_cycles + 1
+  next_thresh = live_cnt * 2
+  if next_thresh < _gc_min_threshold then next_thresh = _gc_min_threshold
+  _gc_threshold = next_thresh
+  _gc_in_progress = 0
+  ignored = _rxcheckpoint..arm('nrxrt.gc_checkpoint')
+  return
+
+gc_collect: procedure = .void
+  dummy = .object
+  call gc_collect_core(dummy, 0)
+  return
+
+gc_checkpoint: procedure = .void expose _gc_ckpt_hits _mon_count
+  _gc_ckpt_hits = _gc_ckpt_hits + 1
+  if _mon_count >= 64 then call compact_free_monitors()
+  return
+
+gc_count: procedure = .int expose _gc_cycles
+  return _gc_cycles
+
+gc_checkpoint_hits: procedure = .int expose _gc_ckpt_hits
+  return _gc_ckpt_hits
+
+set_gc_threshold: procedure = .void expose _gc_threshold _gc_min_threshold
+  arg thresh = .int
+  t = .int
+  t = thresh
+  if t < 64 then t = 64
+  _gc_min_threshold = t
+  _gc_threshold = t
+  return
+
+heap_top: procedure = .int expose _heap_top
+  return _heap_top
+
+heap_alloc: procedure = .int expose _heap _heap_in_use _heap_free _heap_free_top _heap_top _heap_live _gc_threshold _gc_in_progress
+  arg num_slots = .int
+  id = .int
+  rec = .object
+  dummy = .object
+  if _heap_live >= _gc_threshold & _gc_in_progress = 0 then do
+    call gc_collect_core(dummy, 0)
+  end
+  if _heap_free_top > 0 then do
+    id = _heap_free[_heap_free_top]
+    _heap_free_top = _heap_free_top - 1
+  end
+  else do
+    _heap_top = _heap_top + 1
+    id = _heap_top
+  end
+  assembler null rec
+  if num_slots > 0 then assembler setattrs rec, num_slots
+  _heap[id] = rec
+  _heap_in_use[id] = 1
+  _heap_live = _heap_live + 1
+  return id
+
+heap_alloc_payload: procedure = .int expose _heap _heap_in_use _heap_free _heap_free_top _heap_top _heap_live _gc_threshold _gc_in_progress
+  arg payload = .object
+  id = .int
+  if _heap_live >= _gc_threshold & _gc_in_progress = 0 then do
+    call gc_collect_core(payload, 1)
+  end
+  if _heap_free_top > 0 then do
+    id = _heap_free[_heap_free_top]
+    _heap_free_top = _heap_free_top - 1
+  end
+  else do
+    _heap_top = _heap_top + 1
+    id = _heap_top
+  end
+  _heap[id] = payload
+  _heap_in_use[id] = 1
+  _heap_live = _heap_live + 1
+  return id
+
+heap_get_payload: procedure = .object expose _heap _heap_in_use _heap_top
+  arg id = .int
+  empty = .object
+  if id < 1 | id > _heap_top then do
+    call throw_npe('Invalid heap handle')
+    return empty
+  end
+  if _heap_in_use[id] = 0 then do
+    call throw_npe('Freed heap handle')
+    return empty
+  end
+  return _heap[id]
+
+heap_set_payload: procedure = .void expose _heap _heap_in_use _heap_top
+  arg id = .int, payload = .object
+  if id < 1 | id > _heap_top then do
+    call throw_npe('Invalid heap handle')
+    return
+  end
+  _heap[id] = payload
+  _heap_in_use[id] = 1
+  return
+
+heap_free: procedure = .void expose _heap _heap_in_use _heap_free _heap_free_top _heap_top _heap_live
+  arg id = .int
+  empty = .object
+  if id < 1 | id > _heap_top then return
+  if _heap_in_use[id] = 0 then return
+  assembler null empty
+  _heap[id] = empty
+  _heap_in_use[id] = 0
+  _heap_free_top = _heap_free_top + 1
+  _heap_free[_heap_free_top] = id
+  if _heap_live > 0 then _heap_live = _heap_live - 1
+  return
+
+heap_live_count: procedure = .int expose _heap_live
+  return _heap_live
+
+heap_reset: procedure = .void expose _heap _heap_in_use _heap_free _heap_free_top _heap_top _heap_live _gc_threshold _gc_min_threshold
+  assembler setattrs _heap, 0
+  assembler setattrs _heap_in_use, 0
+  assembler setattrs _heap_free, 0
+  _heap_top = 0
+  _heap_free_top = 0
+  _heap_live = 0
+  _gc_threshold = _gc_min_threshold
+  return
+
+field_get_int: procedure = .int expose _heap _heap_top
+  arg obj = .object, slot = .int
+  id = .int
+  rec = .object
+  cnt = .int
+  res = .int
+  cell = 0
+  id = check_non_null(obj, 'Null object field read')
+  if id <= 0 | id > _heap_top then return 0
+  rec = _heap[id]
+  cnt = 0
+  assembler getattrs cnt, rec
+  if slot > cnt then return 0
+  assembler attrlink cell, rec, slot
+  assembler icopy res, cell
+  assembler unlink cell
+  return res
+
+field_set_int: procedure = .void expose _heap _heap_top
+  arg obj = .object, slot = .int, val = .int
+  id = .int
+  rec = .object
+  cnt = .int
+  cell = 0
+  id = check_non_null(obj, 'Null object field write')
+  if id <= 0 | id > _heap_top then return
+  rec = _heap[id]
+  cnt = 0
+  assembler getattrs cnt, rec
+  if slot > cnt then assembler minattrs rec, slot
+  assembler attrlink cell, rec, slot
+  assembler icopy cell, val
+  assembler unlink cell
+  _heap[id] = rec
+  return
+
+field_get_flt: procedure = .float expose _heap _heap_top
+  arg obj = .object, slot = .int
+  id = .int
+  rec = .object
+  cnt = .int
+  res = .float
+  cell = 0.0
+  id = check_non_null(obj, 'Null object field read')
+  if id <= 0 | id > _heap_top then return 0.0
+  rec = _heap[id]
+  cnt = 0
+  assembler getattrs cnt, rec
+  if slot > cnt then return 0.0
+  assembler attrlink cell, rec, slot
+  assembler fcopy res, cell
+  assembler unlink cell
+  return res
+
+field_set_flt: procedure = .void expose _heap _heap_top
+  arg obj = .object, slot = .int, val = .float
+  id = .int
+  rec = .object
+  cnt = .int
+  cell = 0.0
+  id = check_non_null(obj, 'Null object field write')
+  if id <= 0 | id > _heap_top then return
+  rec = _heap[id]
+  cnt = 0
+  assembler getattrs cnt, rec
+  if slot > cnt then assembler minattrs rec, slot
+  assembler attrlink cell, rec, slot
+  assembler fcopy cell, val
+  assembler unlink cell
+  _heap[id] = rec
+  return
+
+field_get_str: procedure = .string expose _heap _heap_top
+  arg obj = .object, slot = .int
+  id = .int
+  rec = .object
+  cnt = .int
+  res = .string
+  cell = ''
+  id = check_non_null(obj, 'Null object field read')
+  if id <= 0 | id > _heap_top then return ''
+  rec = _heap[id]
+  cnt = 0
+  assembler getattrs cnt, rec
+  if slot > cnt then return ''
+  assembler attrlink cell, rec, slot
+  assembler scopy res, cell
+  assembler unlink cell
+  return res
+
+field_set_str: procedure = .void expose _heap _heap_top
+  arg obj = .object, slot = .int, val = .string
+  id = .int
+  rec = .object
+  cnt = .int
+  cell = ''
+  id = check_non_null(obj, 'Null object field write')
+  if id <= 0 | id > _heap_top then return
+  rec = _heap[id]
+  cnt = 0
+  assembler getattrs cnt, rec
+  if slot > cnt then assembler minattrs rec, slot
+  assembler attrlink cell, rec, slot
+  assembler scopy cell, val
+  assembler unlink cell
+  _heap[id] = rec
+  return
+
+field_get_obj: procedure = .object expose _heap _heap_top
+  arg obj = .object, slot = .int
+  id = .int
+  rec = .object
+  cnt = .int
+  res = .object
+  cell = .object
+  id = check_non_null(obj, 'Null object field read')
+  if id <= 0 | id > _heap_top then return null_ref()
+  rec = _heap[id]
+  cnt = 0
+  assembler getattrs cnt, rec
+  if slot > cnt then return null_ref()
+  assembler attrlink cell, rec, slot
+  assembler copy res, cell
+  assembler unlink cell
+  return retag_from_heap(res)
+
+field_set_obj: procedure = .void expose _heap _heap_top
+  arg obj = .object, slot = .int, val = .object
+  id = .int
+  rec = .object
+  cnt = .int
+  cell = .object
+  stored = .object
+  id = check_non_null(obj, 'Null object field write')
+  if id <= 0 | id > _heap_top then return
+  stored = untag_for_heap(val)
+  rec = _heap[id]
+  cnt = 0
+  assembler getattrs cnt, rec
+  if slot > cnt then assembler minattrs rec, slot
+  assembler attrlink cell, rec, slot
+  assembler copy cell, stored
+  assembler unlink cell
+  _heap[id] = rec
+  return
+
+/* =========================================================================
+ * Static Property Table (shared across AOT & --run via FNV-1a key lookup)
+ * ========================================================================= */
+
+stat_probe: procedure = .int expose _stat_cap _stat_slot _stat_key _stat_hash
+  arg key = .string, h = .int
+  at = .int
+  id = .int
+  at = (h <and> (_stat_cap - 1)) + 1
+  do forever
+    id = _stat_slot[at]
+    if id = 0 then return at
+    if _stat_hash[id] = h then do
+      if _stat_key[id] == key then return at
+    end
+    at = (at <and> (_stat_cap - 1)) + 1
+  end
+  return 0
+
+static_slot: procedure = .int expose _stat_cap _stat_slot _stat_key _stat_hash _stat_count _stat_ints _stat_flts _stat_objs
+  arg qname = .string
+  key = .string
+  h = .int
+  at = .int
+  id = .int
+  i = .int
+  next_at = .int
+  key = lower(qname)
+  h = fnv1a(key)
+  at = stat_probe(key, h)
+  id = _stat_slot[at]
+  if id > 0 then return id
+  if (_stat_count + 1) * 2 >= _stat_cap then do
+    _stat_cap = _stat_cap * 2
+    assembler setattrs _stat_slot, 0
+    _stat_slot[_stat_cap] = 0
+    do i = 1 to _stat_cap
+      _stat_slot[i] = 0
+    end
+    do i = 1 to _stat_count
+      next_at = stat_probe(_stat_key[i], _stat_hash[i])
+      _stat_slot[next_at] = i
+    end
+    at = stat_probe(key, h)
+  end
+  _stat_count = _stat_count + 1
+  id = _stat_count
+  _stat_key[id] = key
+  _stat_hash[id] = h
+  _stat_ints[id] = 0
+  _stat_flts[id] = 0.0
+  _stat_objs[id] = null_ref()
+  _stat_slot[at] = id
+  return id
+
+static_get_int: procedure = .int expose _stat_ints
+  arg slot = .int
+  return _stat_ints[slot]
+
+static_set_int: procedure = .void expose _stat_ints
+  arg slot = .int, val = .int
+  _stat_ints[slot] = val
+  return
+
+static_get_flt: procedure = .float expose _stat_flts
+  arg slot = .int
+  return _stat_flts[slot]
+
+static_set_flt: procedure = .void expose _stat_flts
+  arg slot = .int, val = .float
+  _stat_flts[slot] = val
+  return
+
+static_get_obj: procedure = .object expose _stat_objs
+  arg slot = .int
+  return _stat_objs[slot]
+
+static_set_obj: procedure = .void expose _stat_objs
+  arg slot = .int, val = .object
+  _stat_objs[slot] = val
+  return
+
+sget_i: procedure = .int
+  arg qname = .string
+  return static_get_int(static_slot(qname))
+
+sset_i: procedure = .void
+  arg qname = .string, val = .int
+  call static_set_int(static_slot(qname), val)
+  return
+
+sget_f: procedure = .float
+  arg qname = .string
+  return static_get_flt(static_slot(qname))
+
+sset_f: procedure = .void
+  arg qname = .string, val = .float
+  call static_set_flt(static_slot(qname), val)
+  return
+
+sget_o: procedure = .object
+  arg qname = .string
+  return static_get_obj(static_slot(qname))
+
+sset_o: procedure = .void
+  arg qname = .string, val = .object
+  call static_set_obj(static_slot(qname), val)
+  return
+
+/* =========================================================================
+ * Mutable String-Buffer Arena (_sbuf) for O(1) Amortized StringBuilder
+ * ========================================================================= */
+
+sbuf_new: procedure = .int expose _sbuf _sbuf_free _sbuf_free_top _sbuf_top
+  arg initial = ''
+  id = .int
+  if _sbuf_free_top > 0 then do
+    id = _sbuf_free[_sbuf_free_top]
+    _sbuf_free_top = _sbuf_free_top - 1
+  end
+  else do
+    _sbuf_top = _sbuf_top + 1
+    id = _sbuf_top
+  end
+  _sbuf[id] = initial
+  return id
+
+sbuf_len: procedure = .int expose _sbuf
+  arg id = .int
+  n = .int
+  n = 0
+  assembler strlen n, _sbuf[id]
+  return n
+
+sbuf_cp_at: procedure = .int expose _sbuf
+  arg id = .int, idx0 = .int
+  n = .int
+  cp = .int
+  n = 0
+  assembler strlen n, _sbuf[id]
+  if idx0 < 0 | idx0 >= n then do
+    call throw_sioobe('StringBuilder index out of range: ' || idx0)
+    return 0
+  end
+  assembler strchar cp, _sbuf[id], idx0
+  return cp
+
+sbuf_append_str: procedure = .void expose _sbuf
+  arg id = .int, piece = .string
+  len = .int
+  len = 0
+  assembler strlen len, piece
+  if len > 0 then assembler append _sbuf[id], piece
+  return
+
+sbuf_append_cp: procedure = .void expose _sbuf
+  arg id = .int, cp = .int
+  if cp < 0 | cp > 1114111 | (cp >= 55296 & cp <= 57343) then do
+    call throw_iae('Invalid Unicode scalar codepoint: ' || cp)
+    return
+  end
+  assembler appendchar _sbuf[id], cp
+  return
+
+sbuf_append_slice: procedure = .void expose _sbuf
+  arg id = .int, expose src = .string, start0 = .int, end0 = .int
+  slen = .int
+  cnt = .int
+  piece = ''
+  slen = 0
+  assembler strlen slen, src
+  if start0 < 0 | end0 < start0 | end0 > slen then do
+    call throw_sioobe('Invalid CharSequence slice [' || start0 || ', ' || end0 || ')')
+    return
+  end
+  cnt = end0 - start0
+  if cnt = 0 then return
+  if start0 = 0 & cnt = slen then do
+    assembler append _sbuf[id], src
+    return
+  end
+  assembler substring piece, src, start0, cnt
+  assembler append _sbuf[id], piece
+  return
+
+sbuf_get: procedure = .string expose _sbuf
+  arg id = .int
+  return _sbuf[id]
+
+sbuf_set: procedure = .void expose _sbuf
+  arg id = .int, text = .string
+  _sbuf[id] = text
+  return
+
+sbuf_free: procedure = .void expose _sbuf _sbuf_free _sbuf_free_top _sbuf_top
+  arg id = .int
+  if id < 1 | id > _sbuf_top then return
+  _sbuf[id] = ''
+  _sbuf_free_top = _sbuf_free_top + 1
+  _sbuf_free[_sbuf_free_top] = id
+  return
+
+/* =========================================================================
+ * Primitive Narrowing Helpers
+ * ========================================================================= */
+
+narrow_byte: procedure = .int
+  arg v = .int
+  res = 0
+  assembler isext res, v, 8
+  return res
+
+narrow_short: procedure = .int
+  arg v = .int
+  res = 0
+  assembler isext res, v, 16
+  return res
+
+narrow_char: procedure = .int
+  arg v = .int
+  if v < 0 | v > 1114111 | (v >= 55296 & v <= 57343) then do
+    call throw_iae('Invalid UTF-32 char scalar: ' || v)
+    return 0
+  end
+  return v
+
+narrow_int: procedure = .int
+  arg v = .int
+  res = 0
+  assembler isext res, v, 32
+  return res
+
+/* =========================================================================
+ * 0-Based 1D & 2D Array Runtime
+ * ========================================================================= */
+
+arr_new1: procedure = .object
+  arg elem_kind = .int, len = .int, elem_qname = 'java.lang.Object'
+  etid = .int
+  st = .ArrayState
+  hid = .int
+  h = .object
+  if len < 0 then do
+    call throw_new(17, 'java.lang.NegativeArraySizeException', 'Negative array size: ' || len)
+    return null_ref()
+  end
+  etid = 0
+  if elem_kind = 9 then etid = type_ensure_key(elem_qname)
+  else etid = -elem_kind
+  st = .ArrayState(elem_kind, 1, len, etid, elem_qname)
+  hid = heap_alloc_payload(st as .object)
+  h = make_ref(hid, 32)
+  assembler objtype h, "java_lang.c_object"
+  return tag_heap_ref(h)
+
+arr_new2: procedure = .object
+  arg elem_kind = .int, len1 = .int, len2 = .int, elem_qname = 'java.lang.Object'
+  etid = .int
+  outer = .ArrayState
+  row = .object
+  hid = .int
+  i = .int
+  h = .object
+  if len1 < 0 | len2 < 0 then do
+    call throw_new(17, 'java.lang.NegativeArraySizeException', 'Negative 2D array dimension')
+    return null_ref()
+  end
+  etid = 0
+  if elem_kind = 9 then etid = type_ensure_key(elem_qname)
+  else etid = -elem_kind
+  outer = .ArrayState(9, 2, len1, etid, elem_qname)
+  hid = heap_alloc_payload(outer as .object)
+  h = make_ref(hid, 33)
+  assembler objtype h, "java_lang.c_object"
+  h = tag_heap_ref(h)
+  do i = 0 to len1 - 1
+    row = arr_new1(elem_kind, len2, elem_qname)
+    call outer.set_o(i, row)
+    call heap_set_payload(hid, outer as .object)
+  end
+  return h
+
+arr_from_bytes: procedure = .object
+  arg raw = .binary
+  st = .ArrayState
+  hid = .int
+  h = .object
+  st = .ArrayState.from_binary(raw)
+  hid = heap_alloc_payload(st as .object)
+  h = make_ref(hid, 32)
+  assembler objtype h, "java_lang.c_object"
+  return tag_heap_ref(h)
+
+arr_to_bytes: procedure = .binary
+  arg arr = .object
+  id = .int
+  st = .ArrayState
+  empty = ''x as .binary
+  id = check_non_null(arr, 'Null byte[] reference')
+  if id <= 0 then return empty
+  st = heap_get_payload(id) as .ArrayState
+  return st.raw_bytes()
+
+arr_len: procedure = .int
+  arg arr = .object
+  id = .int
+  st = .ArrayState
+  id = check_non_null(arr, 'Null array .length')
+  if id <= 0 then return 0
+  st = heap_get_payload(id) as .ArrayState
+  return st.len()
+
+arr_elem_kind: procedure = .int
+  arg arr = .object
+  id = .int
+  st = .ArrayState
+  id = ref_id(arr)
+  if id <= 0 then return 0
+  st = heap_get_payload(id) as .ArrayState
+  return st.kind()
+
+arr_rank: procedure = .int
+  arg arr = .object
+  id = .int
+  st = .ArrayState
+  id = ref_id(arr)
+  if id <= 0 then return 0
+  st = heap_get_payload(id) as .ArrayState
+  return st.rank()
+
+arr_elem_type: procedure = .string
+  arg arr = .object
+  id = .int
+  st = .ArrayState
+  id = ref_id(arr)
+  if id <= 0 then return ''
+  st = heap_get_payload(id) as .ArrayState
+  return st.elem_qname()
+
+arr_get_i: procedure = .int
+  arg arr = .object, idx = .int
+  id = .int
+  st = .ArrayState
+  n = .int
+  id = check_non_null(arr, 'Null array read')
+  if id <= 0 then return 0
+  st = heap_get_payload(id) as .ArrayState
+  n = st.len()
+  if idx < 0 | idx >= n then do
+    call throw_aioobe('Array index ' || idx || ' out of bounds for length ' || n)
+    return 0
+  end
+  return st.get_i(idx)
+
+arr_set_i: procedure = .void
+  arg arr = .object, idx = .int, val = .int
+  id = .int
+  st = .ArrayState
+  n = .int
+  id = check_non_null(arr, 'Null array write')
+  if id <= 0 then return
+  st = heap_get_payload(id) as .ArrayState
+  n = st.len()
+  if idx < 0 | idx >= n then do
+    call throw_aioobe('Array index ' || idx || ' out of bounds for length ' || n)
+    return
+  end
+  call st.set_i(idx, val)
+  call heap_set_payload(id, st as .object)
+  return
+
+arr_get_f: procedure = .float
+  arg arr = .object, idx = .int
+  id = .int
+  st = .ArrayState
+  n = .int
+  id = check_non_null(arr, 'Null array read')
+  if id <= 0 then return 0.0
+  st = heap_get_payload(id) as .ArrayState
+  n = st.len()
+  if idx < 0 | idx >= n then do
+    call throw_aioobe('Array index ' || idx || ' out of bounds for length ' || n)
+    return 0.0
+  end
+  return st.get_f(idx)
+
+arr_set_f: procedure = .void
+  arg arr = .object, idx = .int, val = .float
+  id = .int
+  st = .ArrayState
+  n = .int
+  id = check_non_null(arr, 'Null array write')
+  if id <= 0 then return
+  st = heap_get_payload(id) as .ArrayState
+  n = st.len()
+  if idx < 0 | idx >= n then do
+    call throw_aioobe('Array index ' || idx || ' out of bounds for length ' || n)
+    return
+  end
+  call st.set_f(idx, val)
+  call heap_set_payload(id, st as .object)
+  return
+
+arr_get_o: procedure = .object
+  arg arr = .object, idx = .int
+  id = .int
+  st = .ArrayState
+  n = .int
+  id = check_non_null(arr, 'Null array read')
+  if id <= 0 then return null_ref()
+  st = heap_get_payload(id) as .ArrayState
+  n = st.len()
+  if idx < 0 | idx >= n then do
+    call throw_aioobe('Array index ' || idx || ' out of bounds for length ' || n)
+    return null_ref()
+  end
+  return st.get_o(idx)
+
+arr_set_o: procedure = .void
+  arg arr = .object, idx = .int, val = .object
+  id = .int
+  st = .ArrayState
+  n = .int
+  id = check_non_null(arr, 'Null array write')
+  if id <= 0 then return
+  st = heap_get_payload(id) as .ArrayState
+  n = st.len()
+  if idx < 0 | idx >= n then do
+    call throw_aioobe('Array index ' || idx || ' out of bounds for length ' || n)
+    return
+  end
+  call st.set_o(idx, val)
+  call heap_set_payload(id, st as .object)
+  return
+
+arr_copy: procedure = .void
+  arg src = .object, src_pos = .int, dst = .object, dst_pos = .int, count = .int
+  sid = .int
+  did = .int
+  sst = .ArrayState
+  dst_st = .ArrayState
+  sk = .int
+  dk = .int
+  i = .int
+  slice = .binary
+  dbuf = .binary
+  sid = check_non_null(src, 'System.arraycopy null source')
+  did = check_non_null(dst, 'System.arraycopy null destination')
+  if sid <= 0 | did <= 0 then return
+  tid_s = ref_type(src)
+  tid_d = ref_type(dst)
+  if (tid_s <> 32 & tid_s <> 33) | (tid_d <> 32 & tid_d <> 33) then do
+    call throw_new(18, 'java.lang.ArrayStoreException', 'System.arraycopy operand is not an array')
+    return
+  end
+  sst = heap_get_payload(sid) as .ArrayState
+  dst_st = heap_get_payload(did) as .ArrayState
+  sk = sst.kind()
+  dk = dst_st.kind()
+  if sk <> dk | sst.rank() <> dst_st.rank() then do
+    call throw_new(18, 'java.lang.ArrayStoreException', 'System.arraycopy incompatible array types')
+    return
+  end
+  if src_pos < 0 | dst_pos < 0 | count < 0 | src_pos + count > sst.len() | dst_pos + count > dst_st.len() then do
+    call throw_aioobe('System.arraycopy bounds error')
+    return
+  end
+  if count = 0 then return
+  if sk = 2 & sst.rank() = 1 then do
+    slice = <at..binary>(src_pos, count) sst.raw_bytes()
+    dbuf = dst_st.raw_bytes()
+    assembler bupdate dbuf, dst_pos, slice
+    call dst_st.set_raw_bytes(dbuf)
+    call heap_set_payload(did, dst_st as .object)
+    return
+  end
+  if sid = did & dst_pos > src_pos then do
+    if sk >= 1 & sk <= 6 then do
+      do i = count - 1 to 0 by -1
+        call dst_st.set_i(dst_pos + i, sst.get_i(src_pos + i))
+      end
+    end
+    else if sk = 7 | sk = 8 then do
+      do i = count - 1 to 0 by -1
+        call dst_st.set_f(dst_pos + i, sst.get_f(src_pos + i))
+      end
+    end
+    else do
+      do i = count - 1 to 0 by -1
+        call dst_st.set_o(dst_pos + i, sst.get_o(src_pos + i))
+      end
+    end
+  end
+  else do
+    if sk >= 1 & sk <= 6 then do
+      do i = 0 to count - 1
+        call dst_st.set_i(dst_pos + i, sst.get_i(src_pos + i))
+      end
+    end
+    else if sk = 7 | sk = 8 then do
+      do i = 0 to count - 1
+        call dst_st.set_f(dst_pos + i, sst.get_f(src_pos + i))
+      end
+    end
+    else do
+      do i = 0 to count - 1
+        call dst_st.set_o(dst_pos + i, sst.get_o(src_pos + i))
+      end
+    end
+  end
+  call heap_set_payload(did, dst_st as .object)
+  return
+
+/* Runtime instanceof & checked cast for classes, interfaces, 1D and 2D arrays */
+is_instance: procedure = .int
+  arg obj = .object, target_id = .int, target_rank = 0, target_elem_kind = 0, target_elem_id = 0
+  tid = .int
+  st = .ArrayState
+  if is_null(obj) then return 0
+  tid = ref_type(obj)
+  if target_rank = 0 then return is_subtype(tid, target_id)
+  if tid <> 32 & tid <> 33 then return 0
+  st = heap_get_payload(ref_id(obj)) as .ArrayState
+  if st.rank() <> target_rank then return 0
+  if target_elem_kind < 9 then return st.kind() = target_elem_kind
+  if st.kind() <> 9 then return 0
+  return is_subtype(st.elem_type(), target_elem_id)
+
+check_cast: procedure = .object
+  arg obj = .object, target_id = .int, target_rank = 0, target_elem_kind = 0, target_elem_id = 0, target_label = ''
+  if is_null(obj) then return obj
+  if is_instance(obj, target_id, target_rank, target_elem_kind, target_elem_id) then return obj
+  call throw_cce('Cannot cast ' || type_name(ref_type(obj)) || ' to ' || target_label)
+  return null_ref()
+
+prim_elem_kind_of: procedure = .int
+  arg qn = .string
+  k = .string
+  k = lower(qn)
+  if k == 'boolean' then return 1
+  if k == 'byte' then return 2
+  if k == 'short' then return 3
+  if k == 'char' then return 4
+  if k == 'int' then return 5
+  if k == 'long' then return 6
+  if k == 'float' then return 7
+  if k == 'double' then return 8
+  return 9
+
+is_instance_qname: procedure = .int
+  arg obj = .object, target_qname = .string
+  trank = .int
+  eqn = .string
+  ekind = .int
+  etid = .int
+  tid = .int
+  st = .ArrayState
+  if is_null(obj) then return 0
+  if right(target_qname, 4) == '[][]' then do
+    trank = 2
+    eqn = left(target_qname, length(target_qname) - 4)
+  end
+  else if right(target_qname, 2) == '[]' then do
+    trank = 1
+    eqn = left(target_qname, length(target_qname) - 2)
+  end
+  else do
+    tid = find_type(target_qname)
+    if tid <= 0 then return 0
+    return is_subtype(ref_type(obj), tid)
+  end
+  tid = ref_type(obj)
+  if tid <> 32 & tid <> 33 then return 0
+  st = heap_get_payload(ref_id(obj)) as .ArrayState
+  if trank = 1 & st.rank() = 2 & lower(eqn) == 'java.lang.object' then return 1
+  if st.rank() <> trank then return 0
+  ekind = prim_elem_kind_of(eqn)
+  if ekind < 9 then return st.kind() = ekind
+  if st.kind() <> 9 then return 0
+  etid = find_type(eqn)
+  if etid <= 0 then return 0
+  return is_subtype(st.elem_type(), etid)
+
+check_cast_qname: procedure = .object
+  arg obj = .object, target_qname = .string
+  tid = .int
+  actual_label = .string
+  if is_null(obj) then return obj
+  if is_instance_qname(obj, target_qname) then return obj
+  tid = ref_type(obj)
+  if tid = 32 then actual_label = arr_elem_type(obj) || '[]'
+  else if tid = 33 then actual_label = arr_elem_type(obj) || '[][]'
+  else actual_label = type_name(tid)
+  call throw_cce('Cannot cast ' || actual_label || ' to ' || target_qname)
+  return null_ref()
+
+/* =========================================================================
+ * RexxSet Decimal Arithmetic Context & Arbitrary-Precision Operations
+ * ========================================================================= */
+
+get_digits: procedure = .int expose _digits
+  return _digits
+
+set_digits: procedure = .void expose _digits
+  arg d = .int
+  if d < 1 then do
+    call throw_badnum('numeric digits must be >= 1, got ' || d)
+    return
+  end
+  _digits = d
+  return
+
+get_form: procedure = .int expose _form
+  return _form
+
+set_form: procedure = .void expose _form
+  arg f = .int
+  if f <> 1 & f <> 2 then do
+    call throw_badarg('numeric form must be SCIENTIFIC (1) or ENGINEERING (2)')
+    return
+  end
+  _form = f
+  return
+
+pack_numeric: procedure = .int expose _digits _form
+  return _digits * 4 + _form
+
+unpack_numeric: procedure = .void expose _digits _form
+  arg packed = .int
+  _digits = packed <idiv> 4
+  _form = packed % 4
+  return
+
+/* Apply exact Rexx decimal arithmetic using RXVM's dynamic decimal engine.
+ * op codes:
+ *  1: add (+)   2: sub (-)   3: mul (*)   4: div (/)
+ *  5: idiv (%)  6: rem (//)  7: pow (**)  8: plus (+u)  9: minus (-u)
+ */
+dec_validate: procedure = .int
+  arg s = .string
+  trimmed = .string
+  n = .int
+  i = .int
+  ch = .int
+  digits_seen = .int
+  dot_seen = .int
+  trimmed = strip(s)
+  assembler strlen n, trimmed
+  if n = 0 then return 0
+  i = 0
+  assembler strchar ch, trimmed, i
+  if ch = 43 | ch = 45 then do
+    i = i + 1
+    do while i < n
+      assembler strchar ch, trimmed, i
+      if ch \= 32 & ch \= 9 then leave
+      i = i + 1
+    end
+  end
+  digits_seen = 0
+  dot_seen = 0
+  do while i < n
+    assembler strchar ch, trimmed, i
+    if ch >= 48 & ch <= 57 then do
+      digits_seen = 1
+      i = i + 1
+    end
+    else if ch = 46 & \dot_seen then do
+      dot_seen = 1
+      i = i + 1
+    end
+    else leave
+  end
+  if \digits_seen then return 0
+  if i < n then do
+    assembler strchar ch, trimmed, i
+    if ch = 69 | ch = 101 then do
+      i = i + 1
+      if i >= n then return 0
+      assembler strchar ch, trimmed, i
+      if ch = 43 | ch = 45 then i = i + 1
+      if i >= n then return 0
+      do while i < n
+        assembler strchar ch, trimmed, i
+        if ch < 48 | ch > 57 then return 0
+        i = i + 1
+      end
+    end
+    else return 0
+  end
+  return 1
+
+dec_clean_input: procedure = .string
+  arg s = .string
+  trimmed = .string
+  first = .string
+  rest = .string
+  trimmed = strip(s)
+  first = left(trimmed, 1)
+  if first == '+' | first == '-' then do
+    rest = strip(substr(trimmed, 2), 'L')
+    if first == '-' then return '-' || rest
+    return rest
+  end
+  return trimmed
+
+dec_op: procedure = .string expose _digits _form
+  arg op = .int, lhs = .string, rhs = '', explicit_digits = 0, explicit_form = 0
+  dgts = .int
+  frm = .int
+  clean_l = .string
+  clean_r = .string
+  dl = .decimal
+  dr = .decimal
+  dres = .decimal
+  dquo = .decimal
+  ipow = .int
+  out = .string
+  dgts = _digits
+  frm = _form
+  if explicit_digits > 0 then dgts = explicit_digits
+  if explicit_form > 0 then frm = explicit_form
+  if \dec_validate(lhs) then do
+    call throw_badnum('Non-numeric value: ' || lhs)
+    return '0'
+  end
+  clean_l = dec_clean_input(lhs)
+  if op <= 7 then do
+    if \dec_validate(rhs) then do
+      call throw_badnum('Non-numeric value: ' || rhs)
+      return '0'
+    end
+    clean_r = dec_clean_input(rhs)
+  end
+  do
+    /* Note: RXVM minimum setnumdgts is 1; setnumfrm 1=scientific, 2=engineering; setnumcas 2=upper; setnumstd 2=classic */
+    assembler setnumdgts dgts
+    assembler setnumfrm frm
+    assembler setnumfuz 0
+    assembler setnumcas 2
+    assembler setnumstd 2
+    dl = clean_l as .decimal
+    select op
+      when 1 then do
+        dr = clean_r as .decimal
+        dres = dl + dr
+      end
+      when 2 then do
+        dr = clean_r as .decimal
+        dres = dl - dr
+      end
+      when 3 then do
+        dr = clean_r as .decimal
+        dres = dl * dr
+      end
+      when 4 then do
+        dr = clean_r as .decimal
+        dres = dl / dr
+      end
+      when 5 then do
+        dr = clean_r as .decimal
+        dquo = dec_int_quotient(dl, dr, dgts)
+        dres = dquo
+      end
+      when 6 then do
+        dr = clean_r as .decimal
+        dquo = dec_int_quotient(dl, dr, dgts)
+        dquo = dquo * dr
+        dres = dl - dquo
+      end
+      when 7 then do
+        if \datatype(clean_r, 'W') then do
+          call throw_badnum('Power exponent must be a whole number: ' || rhs)
+          return '0'
+        end
+        ipow = clean_r as .int
+        dres = dec_int_pow(dl, ipow)
+      end
+      when 8 then do
+        dr = 0d
+        dres = dl + dr
+      end
+      when 9 then do
+        dr = 0d
+        dres = dr - dl
+      end
+      otherwise dres = dl
+    end
+    out = dres as .string
+  on signal division_by_zero
+    call throw_divide('Division by zero')
+    return '0'
+  on signal overflow_underflow
+    call throw_new(24, 'netrexx.lang.ExponentOverflowException', 'Decimal overflow/underflow')
+    return '0'
+  on signal conversion_error
+    call throw_badnum('Invalid numeric operand')
+    return '0'
+  on signal as problem
+    call throw_badnum(problem.name() || ': ' || problem.message() || ' [op=' || op || ' dgts=' || dgts || ' frm=' || frm || ' lhs=' || lhs || ' rhs=' || rhs || ']')
+    return '0'
+  end
+  return dec_format_trl(out, dgts, frm)
+
+dec_format_trl: procedure = .string
+  arg raw_out = .string, dgts = .int, frm = .int
+  sign_pfx = .string
+  body = .string
+  dot = .int
+  int_p = .string
+  frac_p = .string
+  adj_exp = .int
+  sig = .string
+  rem3 = .int
+  eng_exp = .int
+  lead = .int
+  mant = .string
+  tail = .string
+  exp_str = .string
+  if pos('E', upper(raw_out)) > 0 then return upper(raw_out)
+  sign_pfx = ''
+  body = raw_out
+  if left(body, 1) == '-' then do
+    sign_pfx = '-'
+    body = substr(body, 2)
+  end
+  dot = pos('.', body)
+  if dot > 0 then do
+    int_p = left(body, dot - 1)
+    frac_p = substr(body, dot + 1)
+  end
+  else do
+    int_p = body
+    frac_p = ''
+  end
+  int_p = strip(int_p, 'L', '0')
+  if length(int_p) <= dgts then return raw_out
+  adj_exp = length(int_p) - 1
+  sig = strip(int_p || frac_p, 'T', '0')
+  if sig == '' then return '0'
+  if frm = 2 then do
+    rem3 = adj_exp % 3
+    if rem3 < 0 then rem3 = rem3 + 3
+    eng_exp = adj_exp - rem3
+    lead = rem3 + 1
+    if length(sig) < lead then sig = sig || copies('0', lead - length(sig))
+    mant = left(sig, lead)
+    tail = substr(sig, lead + 1)
+    if tail \== '' then mant = mant || '.' || tail
+    if eng_exp >= 0 then exp_str = 'E+' || eng_exp
+    else exp_str = 'E' || eng_exp
+    return sign_pfx || mant || exp_str
+  end
+  mant = left(sig, 1)
+  tail = substr(sig, 2)
+  if tail \== '' then mant = mant || '.' || tail
+  if adj_exp >= 0 then exp_str = 'E+' || adj_exp
+  else exp_str = 'E' || adj_exp
+  return sign_pfx || mant || exp_str
+
+dec_int_quotient: procedure = .decimal
+  arg dl = .decimal, dr = .decimal, dgts = .int
+  dzero = .decimal
+  ddiv_res = .decimal
+  s = .string
+  epos = .int
+  dotpos = .int
+  int_text = .string
+  exp_val = .int
+  frac_digits = .string
+  take = .int
+  q = .decimal
+  qcheck = .string
+  dzero = 0d
+  if dr = dzero then assembler signal 'DIVISION_BY_ZERO', 'Integer division by zero'
+  ddiv_res = dl / dr
+  s = ddiv_res as .string
+  epos = pos('E', upper(s))
+  if epos > 0 then do
+    exp_val = substr(s, epos + 1) as .int
+    s = left(s, epos - 1)
+    dotpos = pos('.', s)
+    if dotpos > 0 then do
+      frac_digits = substr(s, dotpos + 1)
+      int_text = left(s, dotpos - 1)
+    end
+    else do
+      frac_digits = ''
+      int_text = s
+    end
+    if exp_val >= 0 then do
+      if exp_val >= length(frac_digits) then do
+        int_text = int_text || frac_digits || copies('0', exp_val - length(frac_digits))
+      end
+      else do
+        take = exp_val
+        int_text = int_text || left(frac_digits, take)
+      end
+    end
+    else do
+      int_text = '0'
+    end
+  end
+  else do
+    dotpos = pos('.', s)
+    if dotpos > 0 then int_text = left(s, dotpos - 1)
+    else int_text = s
+  end
+  if int_text == '' | int_text == '-' | int_text == '+' then int_text = '0'
+  q = int_text as .decimal
+  qcheck = q as .string
+  if pos('E', upper(qcheck)) > 0 then do
+    call throw_divide('Integer division result exceeds numeric digits ' || dgts)
+  end
+  return q
+
+dec_int_pow: procedure = .decimal
+  arg base = .decimal, exp_in = .int
+  res = .decimal
+  cur = .decimal
+  e = .int
+  neg = .int
+  one = .decimal
+  one = 1d
+  if exp_in = 0 then return one
+  neg = 0
+  e = exp_in
+  if e < 0 then do
+    neg = 1
+    e = -e
+  end
+  res = one
+  cur = base
+  do while e > 0
+    if (e % 2) <> 0 then res = res * cur
+    e = e <idiv> 2
+    if e > 0 then cur = cur * cur
+  end
+  if neg then res = one / res
+  return res
+
+/* Rexx non-strict comparison: numeric if both valid numbers, else space-padded codepoint compare */
+dec_cmp: procedure = .int expose _digits _form
+  arg lhs = .string, rhs = .string
+  dl = .decimal
+  dr = .decimal
+  dres = .decimal
+  dzero = .decimal
+  la = .int
+  lb = .int
+  n = .int
+  i = .int
+  ca = .int
+  cb = .int
+  if dec_validate(lhs) & dec_validate(rhs) then do
+    assembler setnumdgts _digits
+    assembler setnumfrm _form
+    assembler setnumfuz 0
+    assembler setnumcas 2
+    assembler setnumstd 2
+    dl = dec_clean_input(lhs) as .decimal
+    dr = dec_clean_input(rhs) as .decimal
+    dres = dl - dr
+    dzero = 0d
+    if dres = dzero then return 0
+    if dres > dzero then return 1
+    return -1
+  end
+  la = 0
+  lb = 0
+  assembler strlen la, lhs
+  assembler strlen lb, rhs
+  n = la
+  if lb > n then n = lb
+  do i = 0 to n - 1
+    ca = 32
+    cb = 32
+    if i < la then assembler strchar ca, lhs, i
+    if i < lb then assembler strchar cb, rhs, i
+    if ca < cb then return -1
+    if ca > cb then return 1
+  end
+  return 0
+
+dec_to_int: procedure = .int
+  arg s = .string
+  clean = .string
+  v = .int
+  if \dec_validate(s) then do
+    call throw_badnum('Cannot convert to integer: ' || s)
+    return 0
+  end
+  clean = dec_clean_input(s)
+  if datatype(clean, 'W') then do
+    do
+      v = clean as .int
+      return v
+    on signal
+      call throw_badnum('Integer out of 64-bit range: ' || s)
+      return 0
+    end
+  end
+  call throw_badnum('Not an exact integer: ' || s)
+  return 0
+
+dec_to_float: procedure = .float
+  arg s = .string
+  clean = .string
+  f = .float
+  if \dec_validate(s) then do
+    call throw_badnum('Cannot convert to floating point: ' || s)
+    return 0.0
+  end
+  clean = dec_clean_input(s)
+  do
+    f = clean as .float
+    return f
+  on signal
+    call throw_badnum('Floating-point conversion overflow: ' || s)
+    return 0.0
+  end
+  return 0.0
+
+float_to_str: procedure = .string
+  arg f = .float
+  return f as .string
+
+/* =========================================================================
+ * Unified 4-Slot c_Rexx Lazy Decimal Memoization Primitives
+ * ========================================================================= */
+
+dec_int_to_dec19: procedure = .decimal
+  arg iv = .int
+  assembler setnumdgts 19
+  assembler setnumfrm 1
+  assembler setnumfuz 0
+  assembler setnumcas 2
+  assembler setnumstd 2
+  return iv as .decimal
+
+dec_round_to: procedure = .decimal
+  arg dval = .decimal, dgts = .int, frm = .int
+  assembler setnumdgts dgts
+  assembler setnumfrm frm
+  assembler setnumfuz 0
+  assembler setnumcas 2
+  assembler setnumstd 2
+  return 0d + dval
+
+dec_fraction_scale: procedure = .int
+  arg value = .string
+  text = .string; exponent = .int; exponent_at = .int; decimal_at = .int; scale = .int
+  text = strip(value)
+  exponent = 0
+  exponent_at = pos('E', upper(text))
+  if exponent_at > 0 then do
+    exponent = substr(text, exponent_at + 1) as .int
+    text = left(text, exponent_at - 1)
+  end
+  decimal_at = pos('.', text)
+  if decimal_at = 0 then return 0
+  scale = length(text) - decimal_at - exponent
+  if scale < 0 then return 0
+  return scale
+
+/* Returns: 0 = invalid numeric syntax, 1 = cached exact <=18-digit decimal,
+ *          2 = valid numeric syntax with >18 mantissa digits or >3 exponent digits. */
+dec_try_parse_exact18: procedure = .int
+  arg raw = .string, expose out_dec = .decimal, expose out_sig = .int, expose out_scale = .int
+  n = .int; i = .int; last = .int; cp = .int; neg = .int
+  saw_digit = .int; saw_dot = .int; mant_digits = .int; sig_pos = .int
+  last_nonzero = .int; frac_digits = .int; exp_neg = .int; exp_digits = .int
+  exp_val = .int; sc = .int
+  clean = .string
+
+  out_dec = 0d; out_sig = 0; out_scale = 0
+  n = 0
+  assembler strlen n, raw
+  if n = 0 then return 0
+  i = 0; last = n - 1
+  do while i <= last
+    assembler strchar cp, raw, i
+    if cp <> 32 & cp <> 9 then leave
+    i = i + 1
+  end
+  if i > last then return 0
+  do while last >= i
+    assembler strchar cp, raw, last
+    if cp <> 32 & cp <> 9 then leave
+    last = last - 1
+  end
+
+  neg = 0
+  assembler strchar cp, raw, i
+  if cp = 43 | cp = 45 then do
+    if cp = 45 then neg = 1
+    i = i + 1
+    do while i <= last
+      assembler strchar cp, raw, i
+      if cp <> 32 & cp <> 9 then leave
+      i = i + 1
+    end
+    if i > last then return 0
+  end
+
+  saw_digit = 0; saw_dot = 0; mant_digits = 0; sig_pos = 0; last_nonzero = 0; frac_digits = 0
+  clean = ''
+  if neg then clean = '-'
+
+  do while i <= last
+    assembler strchar cp, raw, i
+    if cp >= 48 & cp <= 57 then do
+      saw_digit = 1
+      mant_digits = mant_digits + 1
+      if saw_dot then frac_digits = frac_digits + 1
+      if cp <> 48 | sig_pos > 0 then do
+        sig_pos = sig_pos + 1
+        if cp <> 48 then last_nonzero = sig_pos
+      end
+      assembler appendchar clean, cp
+      i = i + 1
+    end
+    else if cp = 46 then do
+      if saw_dot then return 0
+      saw_dot = 1
+      assembler appendchar clean, cp
+      i = i + 1
+    end
+    else leave
+  end
+
+  if saw_digit = 0 then return 0
+
+  exp_val = 0; exp_digits = 0; exp_neg = 0
+  if i <= last then do
+    assembler strchar cp, raw, i
+    if cp <> 69 & cp <> 101 then return 0
+    cp = 69
+    assembler appendchar clean, cp
+    i = i + 1
+    if i > last then return 0
+    assembler strchar cp, raw, i
+    if cp = 43 | cp = 45 then do
+      if cp = 45 then exp_neg = 1
+      assembler appendchar clean, cp
+      i = i + 1
+      if i > last then return 0
+    end
+    do while i <= last
+      assembler strchar cp, raw, i
+      if cp < 48 | cp > 57 then return 0
+      if exp_digits < 5 & (cp <> 48 | exp_val > 0) then do
+        exp_digits = exp_digits + 1
+        exp_val = exp_val * 10 + (cp - 48)
+      end
+      else if cp <> 48 | exp_val > 0 then exp_digits = exp_digits + 1
+      assembler appendchar clean, cp
+      i = i + 1
+    end
+    if exp_neg then exp_val = -exp_val
+  end
+
+  if mant_digits > 18 | sig_pos > 18 | exp_digits > 3 then return 2
+
+  assembler setnumdgts 18
+  assembler setnumfrm 1
+  assembler setnumfuz 0
+  assembler setnumcas 2
+  assembler setnumstd 2
+  out_dec = clean as .decimal
+
+  out_sig = last_nonzero
+  sc = 0
+  if saw_dot then do
+    sc = frac_digits - exp_val
+    if sc < 0 then sc = 0
+    if sc > 4094 then sc = 4095
+  end
+  out_scale = sc
+  return 1
+
+dec_op_val: procedure = .decimal expose _digits _form
+  arg op = .int, dl = .decimal, dr = .decimal, explicit_digits = 0, explicit_form = 0, expose ok = .int
+  dgts = .int; frm = .int; dres = .decimal; dquo = .decimal; ipow = .int
+  ok = 0
+  dgts = _digits
+  frm = _form
+  if explicit_digits > 0 then dgts = explicit_digits
+  if explicit_form > 0 then frm = explicit_form
+  do
+    assembler setnumdgts dgts
+    assembler setnumfrm frm
+    assembler setnumfuz 0
+    assembler setnumcas 2
+    assembler setnumstd 2
+    select op
+      when 1 then dres = dl + dr
+      when 2 then dres = dl - dr
+      when 3 then dres = dl * dr
+      when 4 then dres = dl / dr
+      when 5 then dres = dec_int_quotient(dl, dr, dgts)
+      when 6 then do
+        dquo = dec_int_quotient(dl, dr, dgts)
+        dquo = dquo * dr
+        dres = dl - dquo
+      end
+      when 7 then do
+        ipow = dr as .int
+        if (ipow as .decimal) <> dr then do
+          call throw_badnum('Power exponent must be a whole number')
+          return 0d
+        end
+        dres = dec_int_pow(dl, ipow)
+      end
+      when 8 then dres = 0d + dl
+      when 9 then dres = 0d - dl
+      otherwise dres = dl
+    end
+    ok = 1
+    return dres
+  on signal division_by_zero
+    call throw_divide('Division by zero')
+    return 0d
+  on signal overflow_underflow
+    call throw_new(24, 'netrexx.lang.ExponentOverflowException', 'Decimal overflow/underflow')
+    return 0d
+  on signal conversion_error
+    call throw_badnum('Invalid numeric operand')
+    return 0d
+  on signal as problem
+    call throw_badnum(problem.name() || ': ' || problem.message())
+    return 0d
+  end
+  return 0d
+
+dec_cmp_val: procedure = .int expose _digits _form
+  arg dl = .decimal, dr = .decimal, explicit_digits = 0, explicit_form = 0
+  dgts = .int; frm = .int; dres = .decimal
+  dgts = _digits
+  frm = _form
+  if explicit_digits > 0 then dgts = explicit_digits
+  if explicit_form > 0 then frm = explicit_form
+  assembler setnumdgts dgts
+  assembler setnumfrm frm
+  assembler setnumfuz 0
+  assembler setnumcas 2
+  assembler setnumstd 2
+  dres = dl - dr
+  if dres = 0d then return 0
+  if dres > 0d then return 1
+  return -1
+
+dec_val_to_int: procedure = .int
+  arg dval = .decimal
+  v = .int
+  assembler setnumdgts 19
+  assembler setnumfrm 1
+  assembler setnumfuz 0
+  assembler setnumcas 2
+  assembler setnumstd 2
+  do
+    v = dval as .int
+    if (v as .decimal) <> dval then do
+      call throw_badnum('Not an exact integer')
+      return 0
+    end
+    return v
+  on signal
+    call throw_badnum('Integer out of 64-bit range')
+    return 0
+  end
+  return 0
+
+dec_val_to_float: procedure = .float
+  arg dval = .decimal
+  f = .float
+  do
+    f = dval as .float
+    return f
+  on signal
+    call throw_badnum('Floating-point conversion overflow')
+    return 0.0
+  end
+  return 0.0
+
+dec_format_lazy: procedure = .string
+  arg dval = .decimal, dgts = .int, frm = .int, op_scale = .int
+  coeff = .string; adj_exp = .int; sign_pfx = .string; text = .string; dot = .int
+  sig = .string; use_exp = .int; rem3 = .int; eng_exp = .int; lead = .int
+  mant = .string; tail = .string; exp_str = .string; point = .int
+  int_part = .string; frac_part = .string; scale = .int; limit = .int
+
+  coeff = ''; adj_exp = 0
+  assembler dextr coeff, adj_exp, dval
+  if coeff == '0' | coeff == '-0' then return '0'
+  if coeff == 'nan' | coeff == 'inf' | coeff == '-inf' then return upper(coeff)
+
+  sign_pfx = ''
+  text = coeff
+  if left(text, 1) == '-' then do
+    sign_pfx = '-'
+    text = substr(text, 2)
+  end
+  dot = pos('.', text)
+  if dot = 0 then sig = text
+  else sig = left(text, dot - 1) || substr(text, dot + 1)
+
+  do while length(sig) > dgts & right(sig, 1) == '0'
+    sig = left(sig, length(sig) - 1)
+  end
+  sig = strip(sig, 'T', '0')
+  if sig == '' then return '0'
+
+  use_exp = (adj_exp >= dgts) | (adj_exp < -6)
+  if use_exp then do
+    if frm = 2 then do
+      rem3 = adj_exp // 3
+      if rem3 < 0 then rem3 = rem3 + 3
+      eng_exp = adj_exp - rem3
+      lead = rem3 + 1
+      if length(sig) < lead then sig = sig || copies('0', lead - length(sig))
+      mant = left(sig, lead)
+      tail = substr(sig, lead + 1)
+      if tail \== '' then mant = mant || '.' || tail
+      if eng_exp >= 0 then exp_str = 'E+' || eng_exp
+      else exp_str = 'E' || eng_exp
+      return sign_pfx || mant || exp_str
+    end
+    mant = left(sig, 1)
+    tail = substr(sig, 2)
+    if tail \== '' then mant = mant || '.' || tail
+    if adj_exp >= 0 then exp_str = 'E+' || adj_exp
+    else exp_str = 'E' || adj_exp
+    return sign_pfx || mant || exp_str
+  end
+
+  point = adj_exp + 1
+  if point <= 0 then do
+    int_part = '0'
+    frac_part = copies('0', 0 - point) || sig
+  end
+  else if point >= length(sig) then do
+    int_part = sig || copies('0', point - length(sig))
+    frac_part = ''
+  end
+  else do
+    int_part = left(sig, point)
+    frac_part = substr(sig, point + 1)
+  end
+
+  if op_scale > 0 then do
+    scale = op_scale
+    limit = dgts - adj_exp - 1
+    if limit < scale then scale = limit
+    if scale > length(frac_part) then
+      frac_part = frac_part || copies('0', scale - length(frac_part))
+  end
+
+  if frac_part == '' then return sign_pfx || int_part
+  return sign_pfx || int_part || '.' || frac_part
+
+/* =========================================================================
+ * Throwable Construction, Throwing, Exit & Signal Translation Bridge
+ * Throwable prefix $state layout:
+ *   slot 1 (.object): message String handle (or null)
+ *   slot 2 (.object): cause Throwable handle (or null)
+ * ========================================================================= */
+
+make_throwable: procedure = .object
+  arg type_id = .int, msg = ''
+  hid = .int
+  h = .object
+  hid = heap_alloc(2)
+  h = make_ref(hid, type_id)
+  call field_set_obj(h, 1, make_raw_string(msg, 0))
+  call field_set_obj(h, 2, null_ref())
+  select type_id
+    when 4 then assembler objtype h, "java_lang.c_throwable"
+    when 5 then assembler objtype h, "java_lang.c_exception"
+    when 6 then assembler objtype h, "java_lang.c_runtimeexception"
+    when 7 then assembler objtype h, "java_lang.c_error"
+    when 8 then assembler objtype h, "java_lang.c_nullpointerexception"
+    when 9 then assembler objtype h, "java_lang.c_illegalargumentexception"
+    when 10 then assembler objtype h, "java_lang.c_numberformatexception"
+    when 11 then assembler objtype h, "java_lang.c_illegalstateexception"
+    when 12 then assembler objtype h, "java_lang.c_indexoutofboundsexception"
+    when 13 then assembler objtype h, "java_lang.c_arrayindexoutofboundsexception"
+    when 14 then assembler objtype h, "java_lang.c_stringindexoutofboundsexception"
+    when 15 then assembler objtype h, "java_lang.c_arithmeticexception"
+    when 16 then assembler objtype h, "java_lang.c_classcastexception"
+    when 17 then assembler objtype h, "java_lang.c_negativearraysizeexception"
+    when 18 then assembler objtype h, "java_lang.c_arraystoreexception"
+    when 19 then assembler objtype h, "java_lang.c_unsupportedoperationexception"
+    when 20 then assembler objtype h, "netrexx_lang.c_divideexception"
+    when 21 then assembler objtype h, "netrexx_lang.c_badnumericexception"
+    when 22 then assembler objtype h, "netrexx_lang.c_badargumentexception"
+    when 23 then assembler objtype h, "netrexx_lang.c_badcolumnexception"
+    when 24 then assembler objtype h, "netrexx_lang.c_exponentoverflowexception"
+    when 25 then assembler objtype h, "netrexx_lang.c_nootherwiseexception"
+    when 26 then assembler objtype h, "netrexx_lang.c_notcharacterexception"
+    when 27 then assembler objtype h, "netrexx_lang.c_notlogicexception"
+    when 28 then assembler objtype h, "java_io.c_ioexception"
+    when 29 then assembler objtype h, "java_nio_charset.c_charactercodingexception"
+    when 30 then assembler objtype h, "java_nio_file.c_invalidpathexception"
+    when 31 then assembler objtype h, "java_util.c_nosuchelementexception"
+    otherwise assembler objtype h, "java_lang.c_runtimeexception"
+  end
+  return tag_heap_ref(h)
+
+throwable_msg: procedure = .string
+  arg exc = .object
+  mobj = .object
+  if is_null(exc) then return ''
+  mobj = field_get_obj(exc, 1)
+  if is_null(mobj) then return ''
+  if is_raw_string(mobj) then return raw_string_val(mobj)
+  return field_get_str(mobj, 1)
+
+throwable_cause: procedure = .object
+  arg exc = .object
+  if is_null(exc) then return null_ref()
+  return field_get_obj(exc, 2)
+
+throwable_set_cause: procedure = .void
+  arg exc = .object, cause = .object
+  if is_null(exc) then return
+  call field_set_obj(exc, 2, cause)
+  return
+
+throwable_qname: procedure = .string
+  arg exc = .object
+  return type_name(ref_type(exc))
+
+throw_ref: procedure = .void expose _active_exc _has_active_exc
+  arg exc = .object
+  sig = .ThrownSignal
+  msg = .string
+  actual = .object
+  actual = exc
+  if is_null(actual) then actual = make_throwable(8, 'Cannot signal null')
+  _active_exc = actual
+  _has_active_exc = 1
+  msg = throwable_qname(actual) || ': ' || throwable_msg(actual)
+  sig = .ThrownSignal.of(actual, msg)
+  signal sig
+  return
+
+throw_new: procedure = .void
+  arg type_id = .int, cls_qname = .string, msg = ''
+  tid = .int
+  tid = type_id
+  if tid <= 0 then tid = register_type(cls_qname, 'java.lang.RuntimeException', '', 0, 0)
+  call throw_ref(make_throwable(tid, msg))
+  return
+
+throw_npe: procedure = .void
+  arg msg = 'NullPointerException'
+  call throw_ref(make_throwable(8, msg))
+  return
+
+throw_iae: procedure = .void
+  arg msg = 'IllegalArgumentException'
+  call throw_ref(make_throwable(9, msg))
+  return
+
+throw_nfe: procedure = .void
+  arg msg = 'NumberFormatException'
+  call throw_ref(make_throwable(10, msg))
+  return
+
+throw_ise: procedure = .void
+  arg msg = 'IllegalStateException'
+  call throw_ref(make_throwable(11, msg))
+  return
+
+throw_aioobe: procedure = .void
+  arg msg = 'ArrayIndexOutOfBoundsException'
+  call throw_ref(make_throwable(13, msg))
+  return
+
+throw_sioobe: procedure = .void
+  arg msg = 'StringIndexOutOfBoundsException'
+  call throw_ref(make_throwable(14, msg))
+  return
+
+throw_cce: procedure = .void
+  arg msg = 'ClassCastException'
+  call throw_ref(make_throwable(16, msg))
+  return
+
+throw_uoe: procedure = .void
+  arg msg = 'UnsupportedOperationException'
+  call throw_ref(make_throwable(19, msg))
+  return
+
+throw_divide: procedure = .void
+  arg msg = 'Divide by zero'
+  call throw_ref(make_throwable(20, msg))
+  return
+
+throw_badnum: procedure = .void
+  arg msg = 'Bad numeric'
+  call throw_ref(make_throwable(21, msg))
+  return
+
+throw_badarg: procedure = .void
+  arg msg = 'Bad argument'
+  call throw_ref(make_throwable(22, msg))
+  return
+
+throw_badcol: procedure = .void
+  arg msg = 'Bad column'
+  call throw_ref(make_throwable(23, msg))
+  return
+
+throw_nootherwise: procedure = .void
+  arg msg = 'No matching WHEN and no OTHERWISE'
+  call throw_ref(make_throwable(25, msg))
+  return
+
+throw_notchar: procedure = .void
+  arg msg = 'Not a single character'
+  call throw_ref(make_throwable(26, msg))
+  return
+
+throw_notlogic: procedure = .void
+  arg msg = 'Not a logic value (0 or 1)'
+  call throw_ref(make_throwable(27, msg))
+  return
+
+throw_ioe: procedure = .void
+  arg msg = 'I/O error'
+  call throw_ref(make_throwable(28, msg))
+  return
+
+throw_cce_coding: procedure = .void
+  arg msg = 'Character coding error'
+  call throw_ref(make_throwable(29, msg))
+  return
+
+throw_ipe: procedure = .void
+  arg msg = 'Invalid file path'
+  call throw_ref(make_throwable(30, msg))
+  return
+
+throw_nsee: procedure = .void
+  arg msg = 'No such element'
+  call throw_ref(make_throwable(31, msg))
+  return
+
+exit_now: procedure = .void expose _exit_pending _exit_code
+  arg status = 0
+  esig = .ExitSignal
+  _exit_pending = 1
+  _exit_code = status
+  esig = .ExitSignal.of(status)
+  signal esig
+  return
+
+is_exit_pending: procedure = .int expose _exit_pending
+  return _exit_pending
+
+take_exit_code: procedure = .int expose _exit_pending _exit_code
+  c = .int
+  c = _exit_code
+  _exit_pending = 0
+  _exit_code = 0
+  return c
+
+clear_exit: procedure = .void expose _exit_pending _exit_code
+  _exit_pending = 0
+  _exit_code = 0
+  return
+
+active_exc: procedure = .object expose _active_exc _has_active_exc
+  if \_has_active_exc then return null_ref()
+  return _active_exc
+
+take_active_exc: procedure = .object expose _active_exc _has_active_exc
+  res = .object
+  if \_has_active_exc then return null_ref()
+  res = _active_exc
+  _has_active_exc = 0
+  _active_exc = null_ref()
+  return res
+
+catch_signal: procedure = .object expose _active_exc _has_active_exc _exit_pending _exit_code
+  arg sig = .rxfnsb..signal
+  esig = .ExitSignal
+  res = .object
+  sname = .string
+  smsg = .string
+  if _exit_pending then do
+    esig = .ExitSignal.of(_exit_code)
+    signal esig
+    return null_ref()
+  end
+  if _has_active_exc then do
+    res = _active_exc
+    _has_active_exc = 0
+    _active_exc = null_ref()
+    return res
+  end
+  sname = upper(sig.name())
+  smsg = sig.message()
+  select sname
+    when 'DIVISION_BY_ZERO' then return make_throwable(20, smsg)
+    when 'OVERFLOW_UNDERFLOW' then return make_throwable(15, smsg)
+    when 'CONVERSION_ERROR' then do
+      if left(smsg, 12) == 'Cannot cast ' | smsg == 'Incompatible object type' then do
+        return make_throwable(16, smsg)
+      end
+      return make_throwable(21, smsg)
+    end
+    when 'OUT_OF_RANGE' then return make_throwable(12, smsg)
+    when 'OBJECT_NOT_INITIALIZED' then return make_throwable(8, smsg)
+    when 'REFERENCE_INVALID' then return make_throwable(8, smsg)
+    when 'INVALID_ARGUMENTS' then return make_throwable(9, smsg)
+    when 'UNICODE_ERROR' then return make_throwable(29, smsg)
+    otherwise return make_throwable(6, sname || ': ' || smsg)
+  end
+  return make_throwable(6, sname)
+
+/* =========================================================================
+ * Runtime Trace Support
+ * ========================================================================= */
+
+set_trace_sink: procedure = .void expose _trace_capture _trace_lines
+  arg capture = .int
+  _trace_capture = capture
+  assembler setattrs _trace_lines, 0
+  return
+
+take_trace_lines: procedure = .string[] expose _trace_lines
+  res = .string[]
+  i = .int
+  do i = 1 to _trace_lines[0]
+    res[i] = _trace_lines[i]
+  end
+  assembler setattrs _trace_lines, 0
+  return res
+
+trace_emit: procedure = .void expose _trace_capture _trace_lines
+  arg line_no = .int, tag = .string, detail = ''
+  formatted = .string
+  formatted = right(line_no as .string, 5) || ' ' || tag
+  if detail \== '' then formatted = formatted || ' ' || detail
+  if _trace_capture then do
+    _trace_lines[_trace_lines[0] + 1] = formatted
+    return
+  end
+  say formatted
+  return
+
+/* =========================================================================
+ * Cooperative rxfiber Monitors (protect) & Thread Registry
+ * ========================================================================= */
+
+class_monitor_id: procedure = .int
+  arg qname = .string
+  tid = .int
+  tid = type_ensure_key(qname)
+  return 2050000000 + tid
+
+mon_hash_of: procedure = .int
+  arg tid = .int, oid = .int
+  return (((tid * 16777619) <xor> oid) <and> 2147483647)
+
+mon_probe: procedure = .int expose _mon_cap _mon_slot _mon_tid _mon_oid _mon_hash
+  arg tid = .int, oid = .int, h = .int
+  at = .int
+  id = .int
+  at = (h <and> (_mon_cap - 1)) + 1
+  do forever
+    id = _mon_slot[at]
+    if id = 0 then return at
+    if _mon_hash[id] = h & _mon_tid[id] = tid & _mon_oid[id] = oid then return at
+    at = (at <and> (_mon_cap - 1)) + 1
+  end
+  return 0
+
+ensure_monitor: procedure = .int expose _mon_cap _mon_slot _mon_tid _mon_oid _mon_hash _mon_owner _mon_depth _mon_waiters _mon_wtag _mon_count
+  arg tid = .int, oid = .int
+  h = .int
+  at = .int
+  id = .int
+  i = .int
+  next_at = .int
+  h = mon_hash_of(tid, oid)
+  at = mon_probe(tid, oid, h)
+  id = _mon_slot[at]
+  if id > 0 then return id
+  if (_mon_count + 1) * 2 >= _mon_cap then do
+    _mon_cap = _mon_cap * 2
+    assembler setattrs _mon_slot, 0
+    _mon_slot[_mon_cap] = 0
+    do i = 1 to _mon_cap
+      _mon_slot[i] = 0
+    end
+    do i = 1 to _mon_count
+      next_at = mon_probe(_mon_tid[i], _mon_oid[i], _mon_hash[i])
+      _mon_slot[next_at] = i
+    end
+    at = mon_probe(tid, oid, h)
+  end
+  _mon_count = _mon_count + 1
+  id = _mon_count
+  _mon_tid[id] = tid
+  _mon_oid[id] = oid
+  _mon_hash[id] = h
+  _mon_owner[id] = 0
+  _mon_depth[id] = 0
+  _mon_waiters[id] = 0
+  _mon_wtag[id] = 1000000 + id
+  _mon_slot[at] = id
+  return id
+
+find_monitor: procedure = .int expose _mon_cap _mon_slot _mon_tid _mon_oid _mon_hash
+  arg tid = .int, oid = .int
+  h = .int
+  at = .int
+  h = mon_hash_of(tid, oid)
+  at = mon_probe(tid, oid, h)
+  return _mon_slot[at]
+
+compact_free_monitors: procedure = .void expose _mon_cap _mon_slot _mon_tid _mon_oid _mon_hash _mon_owner _mon_depth _mon_waiters _mon_wtag _mon_count
+  old_cnt = .int
+  keep = .int
+  i = .int
+  at = .int
+  old_tid = .int[]
+  old_oid = .int[]
+  old_hash = .int[]
+  old_owner = .int[]
+  old_depth = .int[]
+  old_wait = .int[]
+  old_wtag = .int[]
+
+  old_cnt = _mon_count
+  keep = 0
+  do i = 1 to old_cnt
+    if _mon_owner[i] <> 0 | _mon_waiters[i] > 0 then do
+      keep = keep + 1
+      old_tid[keep] = _mon_tid[i]
+      old_oid[keep] = _mon_oid[i]
+      old_hash[keep] = _mon_hash[i]
+      old_owner[keep] = _mon_owner[i]
+      old_depth[keep] = _mon_depth[i]
+      old_wait[keep] = _mon_waiters[i]
+      old_wtag[keep] = _mon_wtag[i]
+    end
+  end
+  if keep = old_cnt then return
+  assembler setattrs _mon_slot, 0
+  _mon_slot[_mon_cap] = 0
+  do i = 1 to _mon_cap
+    _mon_slot[i] = 0
+  end
+  _mon_count = keep
+  do i = 1 to keep
+    _mon_tid[i] = old_tid[i]
+    _mon_oid[i] = old_oid[i]
+    _mon_hash[i] = old_hash[i]
+    _mon_owner[i] = old_owner[i]
+    _mon_depth[i] = old_depth[i]
+    _mon_waiters[i] = old_wait[i]
+    _mon_wtag[i] = old_wtag[i]
+    at = mon_probe(old_tid[i], old_oid[i], old_hash[i])
+    _mon_slot[at] = i
+  end
+  return
+
+monitor_enter: procedure = .void expose _cur_fiber_id _cur_thr_slot _mon_cap _mon_slot _mon_tid _mon_oid _mon_hash _mon_owner _mon_depth _mon_waiters _mon_wtag _mon_count
+  arg obj = .object
+  oid = .int
+  tid = .int
+  m = .int
+  fid = .int
+  wtag = .int
+  saved_fid = .int
+  saved_tslot = .int
+  z0 = .int
+  st = 0
+  oid = check_non_null(obj, 'Null monitor in protect')
+  if oid <= 0 then return
+  tid = ref_type(obj)
+  m = ensure_monitor(tid, oid)
+  fid = _cur_fiber_id
+  if _mon_owner[m] = fid then do
+    _mon_depth[m] = _mon_depth[m] + 1
+    return
+  end
+  do while _mon_owner[m] <> 0
+    _mon_waiters[m] = _mon_waiters[m] + 1
+    wtag = _mon_wtag[m]
+    saved_fid = _cur_fiber_id
+    saved_tslot = _cur_thr_slot
+    z0 = 0
+    st = 0
+    assembler fiberpark st, wtag, z0
+    _cur_fiber_id = saved_fid
+    _cur_thr_slot = saved_tslot
+    m = ensure_monitor(tid, oid)
+    _mon_waiters[m] = _mon_waiters[m] - 1
+    fid = _cur_fiber_id
+  end
+  _mon_owner[m] = fid
+  _mon_depth[m] = 1
+  return
+
+monitor_exit: procedure = .void expose _cur_fiber_id _cur_thr_slot _mon_cap _mon_slot _mon_tid _mon_oid _mon_hash _mon_owner _mon_depth _mon_waiters _mon_wtag
+  arg obj = .object
+  tid = .int
+  oid = .int
+  m = .int
+  wtag = .int
+  saved_fid = .int
+  saved_tslot = .int
+  st = 0
+  if is_null(obj) then return
+  tid = ref_type(obj)
+  oid = ref_id(obj)
+  m = find_monitor(tid, oid)
+  if m = 0 then return
+  if _mon_owner[m] <> _cur_fiber_id then do
+    call throw_ise('IllegalMonitorStateException: current fiber does not own monitor')
+    return
+  end
+  _mon_depth[m] = _mon_depth[m] - 1
+  if _mon_depth[m] > 0 then return
+  _mon_owner[m] = 0
+  if _mon_waiters[m] > 0 then do
+    wtag = _mon_wtag[m]
+    saved_fid = _cur_fiber_id
+    saved_tslot = _cur_thr_slot
+    st = 0
+    assembler fiberyield st, wtag
+    _cur_fiber_id = saved_fid
+    _cur_thr_slot = saved_tslot
+  end
+  return
+
+current_fiber_id: procedure = .int expose _cur_fiber_id
+  return _cur_fiber_id
+
+current_thread_slot: procedure = .int expose _cur_thr_slot
+  return _cur_thr_slot
+
+set_main_thread_obj: procedure = .void expose _main_thr_obj
+  arg thr_obj = .object
+  _main_thr_obj = thr_obj
+  return
+
+get_main_thread_obj: procedure = .object expose _main_thr_obj
+  if \is_null(_main_thr_obj) then return _main_thr_obj
+  return null_ref()
+
+set_dynamic_thread_mode: procedure = .void expose _dyn_thr_mode
+  arg flag = .int
+  _dyn_thr_mode = flag
+  return
+
+is_dynamic_thread_mode: procedure = .int expose _dyn_thr_mode
+  return _dyn_thr_mode
+
+thread_register: procedure = .int expose _thr_top _thr_obj _thr_target _thr_fid _thr_state _thr_waiters _thr_wtag
+  arg thr_obj = .object, target_obj = .object
+  s = .int
+  _thr_top = _thr_top + 1
+  s = _thr_top
+  _thr_obj[s] = untag_for_heap(thr_obj)
+  if is_null(target_obj) then _thr_target[s] = untag_for_heap(thr_obj)
+  else _thr_target[s] = untag_for_heap(target_obj)
+  _thr_fid[s] = 0
+  _thr_state[s] = 0
+  _thr_waiters[s] = 0
+  _thr_wtag[s] = 2000000 + s
+  return s
+
+thread_bind_fid: procedure = .void expose _thr_fid _thr_state
+  arg slot_id = .int, fid = .int
+  _thr_fid[slot_id] = fid
+  _thr_state[slot_id] = 1
+  return
+
+thread_enter_fiber: procedure = .void expose _thr_fid _cur_fiber_id _cur_thr_slot
+  arg slot_id = .int
+  _cur_thr_slot = slot_id
+  if _thr_fid[slot_id] > 0 then _cur_fiber_id = _thr_fid[slot_id]
+  return
+
+thread_finish_fiber: procedure = .void expose _thr_state _thr_waiters _thr_wtag _thr_target _thr_obj _cur_fiber_id _cur_thr_slot
+  arg slot_id = .int
+  wtag = .int
+  saved_fid = .int
+  saved_tslot = .int
+  st = 0
+  if slot_id < 1 then return
+  _thr_state[slot_id] = 2
+  _thr_target[slot_id] = null_ref()
+  if _thr_waiters[slot_id] > 0 then do
+    wtag = _thr_wtag[slot_id]
+    saved_fid = _cur_fiber_id
+    saved_tslot = _cur_thr_slot
+    assembler fiberyield st, wtag
+    _cur_fiber_id = saved_fid
+    _cur_thr_slot = saved_tslot
+  end
+  _thr_obj[slot_id] = null_ref()
+  return
+
+thread_target_of: procedure = .object expose _thr_top _thr_target
+  arg slot_id = .int
+  if slot_id < 1 | slot_id > _thr_top then return null_ref()
+  return retag_from_heap(_thr_target[slot_id])
+
+thread_obj_of: procedure = .object expose _thr_top _thr_obj
+  arg slot_id = .int
+  if slot_id < 1 | slot_id > _thr_top then return null_ref()
+  return retag_from_heap(_thr_obj[slot_id])
+
+thread_state_of: procedure = .int expose _thr_top _thr_state
+  arg slot_id = .int
+  if slot_id < 1 | slot_id > _thr_top then return 0
+  return _thr_state[slot_id]
+
+thread_id_of: procedure = .int expose _thr_top _thr_fid
+  arg slot_id = .int
+  if slot_id < 1 | slot_id > _thr_top then return 1
+  if _thr_fid[slot_id] > 0 then return _thr_fid[slot_id]
+  return 100 + slot_id
+
+thread_join: procedure = .void expose _thr_top _thr_state _thr_fid _thr_waiters _thr_wtag _cur_fiber_id _cur_thr_slot
+  arg slot_id = .int
+  wtag = .int
+  saved_fid = .int
+  saved_tslot = .int
+  z0 = .int
+  st = 0
+  if slot_id < 1 | slot_id > _thr_top then return
+  if _thr_state[slot_id] <> 1 then return
+  if _thr_fid[slot_id] = _cur_fiber_id then do
+    call throw_ise('Thread cannot join itself on the same cooperative fiber')
+    return
+  end
+  do while _thr_state[slot_id] = 1
+    _thr_waiters[slot_id] = _thr_waiters[slot_id] + 1
+    wtag = _thr_wtag[slot_id]
+    saved_fid = _cur_fiber_id
+    saved_tslot = _cur_thr_slot
+    z0 = 0
+    st = 0
+    assembler fiberpark st, wtag, z0
+    _cur_fiber_id = saved_fid
+    _cur_thr_slot = saved_tslot
+    _thr_waiters[slot_id] = _thr_waiters[slot_id] - 1
+  end
+  return
+
+thread_yield: procedure = .void expose _cur_fiber_id _cur_thr_slot
+  saved_fid = .int
+  saved_tslot = .int
+  z0 = .int
+  st = 0
+  saved_fid = _cur_fiber_id
+  saved_tslot = _cur_thr_slot
+  z0 = 0
+  st = 0
+  assembler fiberyield st, z0
+  _cur_fiber_id = saved_fid
+  _cur_thr_slot = saved_tslot
+  return

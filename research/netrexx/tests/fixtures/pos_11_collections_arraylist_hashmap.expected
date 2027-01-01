@@ -1,0 +1,3 @@
+listSize=3 hasGamma=1 items=alpha,BETA,gamma
+mapSize=2 old=10 cur=99 hasK2=1
+orderedKeys=first>second>third

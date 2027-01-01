@@ -1,0 +1,482 @@
+/* cREXX License (MIT).
+ * Level N (NetRexx) Unified Pure-Rexx Compiler & Runner Coordinator.
+ *
+ * Orchestrates:
+ * - Multi-file source discovery & contract loading (`llnfront..group_unit`)
+ * - Semantic typechecking & checked LLIR v2 lowering (`llngraph..graph_unit`)
+ * - Catalogue-validated RXAS 1.0 emission (`llnemit..emit_rxas`), assembly (`rxas`),
+ *   and standalone linking (`rxlink`) with clean-room stdlib `.rxbin` modules
+ * - Direct in-memory execution (`llndynamic..execute_dynamic`) with zero persistent
+ *   `.rxas` or `.rxbin` outputs
+ */
+options levelb
+namespace llncompiler expose options_bundle compile_or_run compile_string_to_rxas write_text_file
+import rxfnsb
+import rxfs
+import llnsymbols
+import llnfront
+import llngraph
+import llnemit
+import llndynamic
+
+file_dir_of: procedure = .string
+  arg path = .string
+  slash = .int
+  slash = max(lastpos('/', path), lastpos('\', path))
+  if slash <= 0 then return '.'
+  if slash = 1 then return '/'
+  return left(path, slash - 1)
+
+file_stem_of: procedure = .string
+  arg path = .string
+  slash = .int
+  base = .string
+  dot = .int
+  slash = max(lastpos('/', path), lastpos('\', path))
+  base = substr(path, slash + 1)
+  dot = lastpos('.', base)
+  if dot > 1 then base = left(base, dot - 1)
+  if base == '' then base = 'Program'
+  return base
+
+ensure_dir: procedure = .void
+  arg dpath = .string
+  out = .string[]
+  err = .string[]
+  if dpath == '' | dpath == '.' | dpath == '/' then return
+  address crexx 'mkdir :dpath' output out error err
+  return
+
+remove_file_if_exists: procedure = .void
+  arg fpath = .string
+  out = .string[]
+  err = .string[]
+  if fpath == '' then return
+  if rxfs..isfile(fpath) then do
+    address crexx 'rm :fpath' output out error err
+  end
+  return
+
+write_text_file: procedure = .int
+  arg path = .string, content = .string
+  rc_w = .int
+  call ensure_dir(file_dir_of(path))
+  do
+    rc_w = writebinary(path, content as .binary)
+    return rc_w >= 0
+  on signal
+    return 0
+  end
+  return 0
+
+run_subprocess: procedure = .int
+  arg tool = .string, args = .string[], expose out_text = .string, expose err_text = .string
+  cmdargv = .string[]
+  i = .int
+  out_text = ''
+  err_text = ''
+  cmdargv[1] = tool
+  do i = 1 to args[0]
+    cmdargv[i + 1] = args[i]
+  end
+  address crexx 'run :cmdargv[]' output out_text error err_text
+  return rc
+
+options_bundle: class
+  _mode = .string
+  _output = .string
+  _imports = .string[]
+  _sources = .string[]
+  _optimise = .int
+  _def_bin = .int
+  _def_scase = .int
+  _def_sargs = .int
+  _def_sassign = .int
+  _def_ssig = .int
+  _fuel = .int
+  _toolchain = .string
+  _builddir = .string
+  _quiet = .int
+
+  *: factory
+    _mode = 'emit-rxas'
+    _output = ''
+    _optimise = 1
+    _def_bin = 0
+    _def_scase = 0
+    _def_sargs = 0
+    _def_sassign = 0
+    _def_ssig = 0
+    _fuel = 25000000
+    _toolchain = 'cmake-build-compilers-debug'
+    _builddir = ''
+    _quiet = 0
+    return
+
+  mode: method = .string; return _mode
+  set_mode: method = .void; arg v = .string; _mode = v; return
+  output: method = .string; return _output
+  set_output: method = .void; arg v = .string; _output = v; return
+  add_import: method = .void; arg d = .string; if d \== '' then _imports[_imports[0] + 1] = d; return
+  import_count: method = .int; return _imports[0]
+  import_at: method = .string; arg i = .int; return _imports[i]
+  imports: method = .string[]; return _imports
+  add_source: method = .void; arg d = .string; if d \== '' then _sources[_sources[0] + 1] = d; return
+  sources: method = .string[]; return _sources
+  optimise: method = .int; return _optimise
+  set_optimise: method = .void; arg v = .int; _optimise = v; return
+  def_bin: method = .int; return _def_bin
+  set_def_bin: method = .void; arg v = .int; _def_bin = v; return
+  def_scase: method = .int; return _def_scase
+  set_def_scase: method = .void; arg v = .int; _def_scase = v; return
+  def_sargs: method = .int; return _def_sargs
+  set_def_sargs: method = .void; arg v = .int; _def_sargs = v; return
+  def_sassign: method = .int; return _def_sassign
+  set_def_sassign: method = .void; arg v = .int; _def_sassign = v; return
+  def_ssig: method = .int; return _def_ssig
+  set_def_ssig: method = .void; arg v = .int; _def_ssig = v; return
+  fuel: method = .int; return _fuel
+  set_fuel: method = .void; arg v = .int; _fuel = v; return
+  toolchain: method = .string; return _toolchain
+  set_toolchain: method = .void; arg v = .string; _toolchain = v; return
+  builddir: method = .string
+    if _builddir \== '' then return _builddir
+    return _toolchain || '/research-netrexx'
+  set_builddir: method = .void; arg v = .string; _builddir = v; return
+  quiet: method = .int; return _quiet
+  set_quiet: method = .void; arg v = .int; _quiet = v; return
+
+/* In-memory compile string -> RXAS (used by scaling & witness unit tests) */
+compile_string_to_rxas: procedure = .string
+  arg virtual_name = .string, source_text = .string, optimise = 1, expose out_diag = .string, expose out_work = .int
+  sdirs = .string[]
+  idirs = .string[]
+  grp = .llnfront..group_unit
+  fu = .llnfront..file_unit
+  graph = .llngraph..graph_unit
+  rxas_txt = .string
+  em_err = .string
+
+  out_diag = ''
+  out_work = 0
+  grp = .llnfront..group_unit(virtual_name, source_text as .binary, sdirs, idirs, 0, 0, 0, 0, 0)
+  if grp.error() \== '' then do
+    out_diag = grp.error()
+    out_work = grp.work()
+    return ''
+  end
+  graph = .llngraph..graph_unit(reference grp, 1, 0, optimise)
+  out_work = grp.work() + graph.work()
+  if graph.error() \== '' then do
+    out_diag = graph.error()
+    return ''
+  end
+  fu = grp.file_at(1)
+  rxas_txt = llnemit..emit_rxas(reference graph, fu, 1, optimise, em_err, 1)
+  if em_err \== '' then do
+    out_diag = em_err
+    return ''
+  end
+  return rxas_txt
+
+compile_or_run: procedure = .int
+  arg source_file = .string, expose opts = .options_bundle, run_args = .string[], expose out_diag = .string, expose out_work = .int
+  raw = .binary
+  sdirs = .string[]
+  idirs = .string[]
+  pdir = .string
+  ppdir = .string
+  i = .int
+  grp = .llnfront..group_unit
+  graph = .llngraph..graph_unit
+  dyn_err = .string
+  rc_exec = .int
+  bdir = .string
+  tdir = .string
+  rxas_bin = .string
+  rxlink_bin = .string
+  stem = .string
+  out_spec = .string
+  rxas_path = .string
+  asm_stem = .string
+  unlinked_bin = .string
+  final_bin = .string
+  fu = .llnfront..file_unit
+  em_err = .string
+  rxas_txt = .string
+  targs = .string[]
+  sout = .string
+  serr = .string
+  seen_ns = .llnsymbols..hashmap
+  sib_bins = .string[]
+  sib_rxas = .string[]
+  fi = .int
+  fu_i = .llnfront..file_unit
+  graph_i = .llngraph..graph_unit
+  ns_i = .string
+  emit_c = .int
+  sib_stem = .string
+  link_args = .string[]
+  imp_b = .string
+
+  out_diag = ''
+  out_work = 0
+
+  if \rxfs..isfile(source_file) then do
+    out_diag = '#FILE_NOT_FOUND: cannot read NetRexx source ''' || source_file || ''''
+    if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+    return 2
+  end
+
+  do
+    raw = readbinary(source_file)
+  on signal
+    out_diag = '#FILE_READ_ERROR: failed reading ''' || source_file || ''''
+    if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+    return 2
+  end
+
+  sdirs = opts.sources()
+  idirs = opts.imports()
+  pdir = file_dir_of(source_file)
+  ppdir = file_dir_of(pdir)
+  if ppdir \== '' & ppdir \== pdir then sdirs[sdirs[0] + 1] = ppdir
+
+  grp = .llnfront..group_unit(source_file, raw, sdirs, idirs, opts.def_bin(), opts.def_scase(), opts.def_sargs(), opts.def_sassign(), opts.def_ssig())
+  if grp.error() \== '' then do
+    out_diag = grp.error()
+    out_work = grp.work()
+    if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+    return 2
+  end
+
+  if opts.mode() == 'run' then do
+    graph = .llngraph..graph_unit(reference grp, 1, 1, opts.optimise())
+    out_work = grp.work() + graph.work()
+    if graph.error() \== '' then do
+      out_diag = graph.error()
+      if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+      return 2
+    end
+    rc_exec = llndynamic..execute_dynamic(reference graph, run_args, opts.fuel(), dyn_err)
+    if dyn_err \== '' & rc_exec = 2 then do
+      out_diag = dyn_err
+      if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+    end
+    return rc_exec
+  end
+
+  /* AOT Modes: emit-rxas, assemble, link */
+  graph = .llngraph..graph_unit(reference grp, 1, 0, opts.optimise())
+  out_work = grp.work() + graph.work()
+  if graph.error() \== '' then do
+    out_diag = graph.error()
+    if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+    return 2
+  end
+
+  tdir = opts.toolchain()
+  bdir = opts.builddir()
+  rxas_bin = tdir || '/bin/rxas'
+  rxlink_bin = tdir || '/bin/rxlink'
+  stem = file_stem_of(source_file)
+  out_spec = opts.output()
+  if out_spec == '' then out_spec = bdir || '/scratch/' || stem
+
+  fu = grp.file_at(1)
+  seen_ns = .llnsymbols..hashmap(16)
+  call seen_ns.put(fu.ns(), 1)
+
+  rxas_txt = llnemit..emit_rxas(reference graph, fu, 1, opts.optimise(), em_err, 1)
+  if em_err \== '' then do
+    out_diag = em_err
+    if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+    return 2
+  end
+
+  if opts.mode() == 'emit-rxas' then do
+    if right(out_spec, 5) == '.rxas' then rxas_path = out_spec
+    else rxas_path = out_spec || '.rxas'
+    if \write_text_file(rxas_path, rxas_txt) then do
+      out_diag = '#OUTPUT_ERROR: cannot write ''' || rxas_path || ''''
+      if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+      return 2
+    end
+    return 0
+  end
+
+  if opts.mode() == 'assemble' then do
+    if right(out_spec, 6) == '.rxbin' then asm_stem = left(out_spec, length(out_spec) - 6)
+    else if right(out_spec, 5) == '.rxas' then asm_stem = left(out_spec, length(out_spec) - 5)
+    else asm_stem = out_spec
+    rxas_path = asm_stem || '.rxas'
+    if \write_text_file(rxas_path, rxas_txt) then do
+      out_diag = '#OUTPUT_ERROR: cannot write ''' || rxas_path || ''''
+      if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+      return 2
+    end
+    assembler setattrs targs, 0
+    if \opts.optimise() then targs[targs[0] + 1] = '-n'
+    targs[targs[0] + 1] = '-o'
+    targs[targs[0] + 1] = asm_stem
+    targs[targs[0] + 1] = rxas_path
+    if run_subprocess(rxas_bin, targs, sout, serr) <> 0 then do
+      out_diag = '#RXAS_ERROR: ' || sout || ' ' || serr
+      if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+      return 2
+    end
+    return 0
+  end
+
+  /* mode == 'link': assemble primary + any discovered sibling .nrx files in scratch, then link */
+  if right(out_spec, 6) == '.rxbin' then do
+    final_bin = out_spec
+    asm_stem = left(out_spec, length(out_spec) - 6) || '__main_unit'
+  end
+  else do
+    final_bin = out_spec || '.rxbin'
+    asm_stem = out_spec || '__main_unit'
+  end
+  rxas_path = asm_stem || '.rxas'
+  unlinked_bin = asm_stem || '.rxbin'
+
+  if \write_text_file(rxas_path, rxas_txt) then do
+    out_diag = '#OUTPUT_ERROR: cannot write ''' || rxas_path || ''''
+    if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+    return 2
+  end
+  assembler setattrs targs, 0
+  if \opts.optimise() then targs[targs[0] + 1] = '-n'
+  targs[targs[0] + 1] = '-o'
+  targs[targs[0] + 1] = asm_stem
+  targs[targs[0] + 1] = rxas_path
+  if run_subprocess(rxas_bin, targs, sout, serr) <> 0 then do
+    out_diag = '#RXAS_ERROR: ' || sout || ' ' || serr
+    if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+    return 2
+  end
+
+  /* Compile & assemble any discovered sibling .nrx files (2..grp.file_count()) */
+  do fi = 2 to grp.file_count()
+    fu_i = grp.file_at(fi)
+    graph_i = .llngraph..graph_unit(reference grp, fi, 0, opts.optimise())
+    out_work = out_work + graph_i.work()
+    if graph_i.error() \== '' then do
+      out_diag = graph_i.error()
+      if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+      return 2
+    end
+    ns_i = fu_i.ns()
+    emit_c = (seen_ns.get(ns_i) = 0)
+    if emit_c then call seen_ns.put(ns_i, 1)
+    rxas_txt = llnemit..emit_rxas(reference graph_i, fu_i, 0, opts.optimise(), em_err, emit_c)
+    if em_err \== '' then do
+      out_diag = em_err
+      if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+      return 2
+    end
+    sib_stem = asm_stem || '_sib' || fi
+    sib_rxas[sib_rxas[0] + 1] = sib_stem || '.rxas'
+    sib_bins[sib_bins[0] + 1] = sib_stem || '.rxbin'
+    if \write_text_file(sib_stem || '.rxas', rxas_txt) then do
+      out_diag = '#OUTPUT_ERROR: cannot write ''' || sib_stem || '.rxas'''
+      if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+      return 2
+    end
+    assembler setattrs targs, 0
+    if \opts.optimise() then targs[targs[0] + 1] = '-n'
+    targs[targs[0] + 1] = '-o'
+    targs[targs[0] + 1] = sib_stem
+    targs[targs[0] + 1] = sib_stem || '.rxas'
+    if run_subprocess(rxas_bin, targs, sout, serr) <> 0 then do
+      out_diag = '#RXAS_ERROR: ' || sout || ' ' || serr
+      if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+      return 2
+    end
+  end
+
+  /* Link standalone RXBIN 009 executable */
+  call ensure_dir(file_dir_of(final_bin))
+  if opts.optimise() then link_args[link_args[0] + 1] = '--gc-procs'
+  link_args[link_args[0] + 1] = '-o'
+  link_args[link_args[0] + 1] = final_bin
+  link_args[link_args[0] + 1] = unlinked_bin
+  do i = 1 to sib_bins[0]
+    link_args[link_args[0] + 1] = sib_bins[i]
+  end
+
+  /* Include any precompiled user .rxbin modules found in -i import directories */
+  do i = 1 to idirs[0]
+    imp_b = find_rxbin_files_in_dir(idirs[i])
+    call append_semicolon_paths(imp_b, link_args)
+  end
+
+  /* Clean-room Level N runtime & stdlib + rxunicode-core + library */
+  link_args[link_args[0] + 1] = bdir || '/lib/nrxrt.rxbin'
+  link_args[link_args[0] + 1] = bdir || '/lib/java_lang.rxbin'
+  link_args[link_args[0] + 1] = bdir || '/lib/java_util.rxbin'
+  link_args[link_args[0] + 1] = bdir || '/lib/netrexx_lang.rxbin'
+  link_args[link_args[0] + 1] = bdir || '/lib/netrexx_unicode.rxbin'
+  link_args[link_args[0] + 1] = bdir || '/lib/java_text.rxbin'
+  link_args[link_args[0] + 1] = bdir || '/lib/java_io.rxbin'
+  link_args[link_args[0] + 1] = bdir || '/lib/java_nio.rxbin'
+  link_args[link_args[0] + 1] = bdir || '/lib/java_nio_charset.rxbin'
+  link_args[link_args[0] + 1] = bdir || '/lib/java_nio_file.rxbin'
+  link_args[link_args[0] + 1] = tdir || '/bin/rxunicode-core.rxbin'
+  link_args[link_args[0] + 1] = tdir || '/bin/library.rxbin'
+
+  if run_subprocess(rxlink_bin, link_args, sout, serr) <> 0 then do
+    out_diag = '#RXLINK_ERROR: ' || sout || ' ' || serr
+    if \opts.quiet() then say 'COMPILE_ERROR: ' || out_diag
+    return 2
+  end
+
+  /* Remove intermediate link unit scratch files */
+  call remove_file_if_exists(rxas_path)
+  call remove_file_if_exists(unlinked_bin)
+  do i = 1 to sib_rxas[0]
+    call remove_file_if_exists(sib_rxas[i])
+  end
+  do i = 1 to sib_bins[0]
+    call remove_file_if_exists(sib_bins[i])
+  end
+  return 0
+
+find_rxbin_files_in_dir: procedure = .string
+  arg dpath = .string
+  entries = .string[]
+  err = .string[]
+  res = .string
+  i = .int
+  fn = .string
+  res = ''
+  address crexx 'ls :dpath' output entries error err
+  if rc <> 0 then return ''
+  do i = 1 to entries[0]
+    fn = strip(entries[i])
+    if length(fn) > 6 & right(fn, 6) == '.rxbin' then do
+      if res \== '' then res = res || ';'
+      res = res || dpath || '/' || fn
+    end
+  end
+  return res
+
+append_semicolon_paths: procedure = .void
+  arg joined = .string, expose out_arr = .string[]
+  rest = .string
+  semi = .int
+  one = .string
+  rest = joined
+  do while rest \== ''
+    semi = pos(';', rest)
+    if semi > 0 then do
+      one = left(rest, semi - 1)
+      rest = substr(rest, semi + 1)
+    end
+    else do
+      one = rest
+      rest = ''
+    end
+    if one \== '' then out_arr[out_arr[0] + 1] = one
+  end
+  return

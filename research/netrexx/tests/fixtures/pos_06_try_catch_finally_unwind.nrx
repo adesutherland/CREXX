@@ -1,0 +1,56 @@
+/* Conformance Fixture 06: do..catch..finally unwinding across fallthrough, catch, return, and labeled leave. */
+options binary
+
+class pos_06_try_catch_finally_unwind public
+
+  method runNormal() private static returns String
+    log = StringBuilder()
+    do
+      log.append('A|')
+    finally
+      log.append('F|')
+    end
+    log.append('Z')
+    return log.toString()
+
+  method runCaught() private static returns String
+    log = StringBuilder()
+    do
+      log.append('B|')
+      signal IllegalArgumentException('bad')
+    catch e = IllegalArgumentException
+      log.append('C:' || e.getMessage() || '|')
+    finally
+      log.append('F|')
+    end
+    log.append('Z')
+    return log.toString()
+
+  method runReturn(log = StringBuilder) private static returns int
+    do
+      log.append('R1|')
+      return 77
+    finally
+      log.append('RF')
+    end
+
+  method runLeave() private static returns String
+    log = StringBuilder()
+    loop label outer i = int 1 to 3
+      do
+        log.append('L' || i || '|')
+        if i = 2 then leave outer
+      finally
+        log.append('F' || i || '|')
+      end
+    end
+    log.append('DONE')
+    return log.toString()
+
+  method main(args = String[]) public static
+    say 'normal=' || runNormal()
+    say 'caught=' || runCaught()
+    retLog = StringBuilder()
+    retVal = int runReturn(retLog)
+    say 'retVal=' || retVal || ' retLog=' || retLog.toString()
+    say 'leaveLog=' || runLeave()
