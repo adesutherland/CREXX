@@ -5606,36 +5606,6 @@ if (ENABLE_PARSER_MODE)
     )
 endif()
 
-function(add_levelc_unsupported_compile_test NAME SOURCE_FILE)
-    set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
-    set(SCRIPT_CONTENT "")
-
-    string(APPEND SCRIPT_CONTENT
-           "execute_process(\n"
-           "    COMMAND \"$<TARGET_FILE:rxc>\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
-           "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
-           "    OUTPUT_VARIABLE out\n"
-           "    ERROR_VARIABLE err\n"
-           "    RESULT_VARIABLE res\n"
-           ")\n"
-           "set(all \"${RXAS_DIAG_DOLLAR}{out}${RXAS_DIAG_DOLLAR}{err}\")\n"
-           "if(res EQUAL 0)\n"
-           "  message(FATAL_ERROR \"Level C compile unexpectedly succeeded for ${NAME}.\\nSTDOUT:\\n${RXAS_DIAG_DOLLAR}{out}\\nSTDERR:\\n${RXAS_DIAG_DOLLAR}{err}\")\n"
-           "endif()\n"
-           "if(NOT all MATCHES \"REXX Level C \\\\(Classic REXX\\\\) compilation does not yet support this program shape:\")\n"
-           "  message(FATAL_ERROR \"Missing Level C unsupported diagnostic for ${NAME}.\\nSTDOUT:\\n${RXAS_DIAG_DOLLAR}{out}\\nSTDERR:\\n${RXAS_DIAG_DOLLAR}{err}\")\n"
-           "endif()\n")
-
-    file(GENERATE OUTPUT "${SCRIPT_FILE}" CONTENT "${SCRIPT_CONTENT}")
-    add_test(NAME ${NAME}
-             COMMAND ${CMAKE_COMMAND} -P "${SCRIPT_FILE}"
-             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-    set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc")
-endfunction()
-
-add_levelc_unsupported_compile_test(levelc_slice4_omitted_call_unsupported
-        rexx_src/levelc_slice4_omitted_call_unsupported.rexx)
-
 function(add_levelc_invalid_compile_test NAME SOURCE_FILE)
     set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
     set(SCRIPT_CONTENT "")
@@ -7448,6 +7418,8 @@ foreach(_signal_mode IN ITEMS opt noopt)
 endforeach()
 add_levelc_runtime_slice_test(levelc_slice4_procedure_missing_arg
         rexx_src/levelc_slice4_procedure_missing_arg.rexx "2|\n")
+add_levelc_runtime_slice_test(levelc_slice4_omitted_call
+        rexx_src/levelc_slice4_omitted_call.rexx "4|1|left|1|right\n")
 add_levelc_runtime_slice_test(levelc_slice6_local_function_omitted_arg
         rexx_src/levelc_slice6_local_function_omitted_arg.rexx "|2\n")
 add_levelc_runtime_slice_test(levelc_slice40_parse_dynamic
