@@ -628,6 +628,28 @@ static int parse_positive_size(const char *text, size_t *value_out) {
     return 1;
 }
 
+/* The first request on each worker must stay live until the caller releases
+ * it. RUNNING is published just before the executor increments its count. */
+static int wait_all_running(rxvm_executor *executor,
+                            rxvm_executor_request **requests, size_t count) {
+    rxvm_executor_statistics statistics;
+    size_t worker;
+    for (worker = 0; worker < count; worker++) {
+        if (rxvm_executor_request_wait_started(requests[worker]) !=
+                RXVM_EXECUTOR_REQUEST_RUNNING) return 0;
+    }
+    for (;;) {
+        rxvm_executor_statistics_get(executor, &statistics);
+        if (statistics.running_requests >= count)
+            return statistics.running_requests == count;
+        for (worker = 0; worker < count; worker++) {
+            if (rxvm_executor_request_state_get(requests[worker]) !=
+                    RXVM_EXECUTOR_REQUEST_RUNNING) return 0;
+        }
+        sleep_milliseconds(1u);
+    }
+}
+
 static int run_worker_topology(int argc, char **argv) {
     rxvm_executor *executor;
     rxvm_executor_request **requests;
@@ -657,28 +679,8 @@ static int run_worker_topology(int argc, char **argv) {
                 executor, worker, "e5worker.loop_forever");
         if (!requests[worker]) ok = 0;
     }
-    for (worker = 0u; ok && worker < worker_count; worker++) {
-        if (rxvm_executor_request_wait_started(requests[worker]) !=
-                RXVM_EXECUTOR_REQUEST_RUNNING) {
-            ok = 0;
-        }
-    }
-
-    memset(&statistics, 0, sizeof(statistics));
-    /* RUNNING is published just before each worker updates the counters.
-     * These requests loop until cancelled, so an early exit is a failure. */
-    while (ok) {
-        rxvm_executor_statistics_get(executor, &statistics);
-        if (statistics.running_requests >= worker_count) break;
-        for (worker = 0u; worker < worker_count; worker++) {
-            if (rxvm_executor_request_state_get(requests[worker]) !=
-                    RXVM_EXECUTOR_REQUEST_RUNNING) {
-                ok = 0;
-                break;
-            }
-        }
-        if (ok) sleep_milliseconds(1u);
-    }
+    if (ok) ok = wait_all_running(executor, requests, worker_count);
+    rxvm_executor_statistics_get(executor, &statistics);
     if (statistics.worker_count != worker_count ||
         statistics.queue_capacity_per_worker != 1u ||
         statistics.running_requests != worker_count ||
@@ -752,6 +754,7 @@ static int run_benchmark_direct(const char *rxbin,
 
 static int run_benchmark_executor(const char *rxbin,
                                   const char *procedure,
+                                  int synchronize_churn,
                                   size_t worker_count,
                                   size_t jobs,
                                   const char *iterations,
@@ -766,6 +769,7 @@ static int run_benchmark_executor(const char *rxbin,
     size_t job;
     int ok = 1;
 
+    if (synchronize_churn && jobs < worker_count) return 0;
     executor = rxvm_executor_create(rxbin, worker_count, jobs, &create_result);
     if (!executor || create_result != RXVM_EXECUTOR_OK) return 0;
     requests = (rxvm_executor_request **)calloc(jobs, sizeof(*requests));
@@ -774,15 +778,25 @@ static int run_benchmark_executor(const char *rxbin,
         return 0;
     }
 
+    /* The short sanitizer burst can otherwise finish before the last worker
+     * is scheduled. Only the first wave waits. Timed workloads are unchanged. */
+    if (synchronize_churn) e5_native_return_reset();
     started = monotonic_nanoseconds();
     for (job = 0u; job < jobs; job++) {
         const char *arguments[1] = {iterations};
+        const char *entry = synchronize_churn && job < worker_count
+                ? "e5worker.churn_together" : procedure;
         if (rxvm_executor_submit(executor, job % worker_count,
-                                 procedure, 1, arguments,
+                                 entry, 1, arguments,
                                  &requests[job]) != RXVM_EXECUTOR_OK) {
             ok = 0;
             break;
         }
+    }
+    if (synchronize_churn) {
+        if (ok) ok = wait_all_running(executor, requests, worker_count);
+        /* Always free waiting workers, including on partial submission. */
+        e5_native_return_release();
     }
     for (job = 0u; job < jobs; job++) {
         int result = 0;
@@ -805,6 +819,27 @@ static int run_benchmark_executor(const char *rxbin,
     free(requests);
     if (rxvm_executor_destroy(executor) != 0u) ok = 0;
     return ok;
+}
+
+static int check_churn(int argc, char **argv) {
+    size_t workers, maximum_parallel = 0;
+    uint64_t elapsed = 0;
+    long long checksum = 0;
+    int ok;
+
+    if (argc != 4 || !parse_positive_size(argv[3], &workers) ||
+        (workers != 1 && workers != 8)) {
+        fprintf(stderr, "usage: %s --check-churn E5_RXBIN 1|8\n", argv[0]);
+        return 2;
+    }
+    ok = run_benchmark_executor(argv[2], "e5worker.churn", workers > 1,
+                                workers, 64, "1024", &elapsed, &checksum,
+                                &maximum_parallel);
+    ok = ok && elapsed != 0 && checksum == 65536 && maximum_parallel == workers;
+    printf("E5_CHURN result=%s workers=%zu jobs=64 iterations=1024 "
+           "checksum=%lld max_parallel=%zu\n",
+           ok ? "PASS" : "FAIL", workers, checksum, maximum_parallel);
+    return ok ? 0 : 1;
 }
 
 static int run_benchmark(int argc, char **argv) {
@@ -854,7 +889,7 @@ static int run_benchmark(int argc, char **argv) {
             fprintf(stderr, "ERROR: unknown E5 benchmark mode: %s\n", mode);
             return 2;
         }
-        ok = run_benchmark_executor(rxbin, procedure, worker_count, jobs,
+        ok = run_benchmark_executor(rxbin, procedure, 0, worker_count, jobs,
                                     argv[5], &elapsed, &checksum,
                                     &maximum_parallel);
     }
@@ -1279,6 +1314,9 @@ static int run_doorbell_stress(int argc, char **argv) {
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--worker-topology") == 0) {
         return run_worker_topology(argc, argv);
+    }
+    if (argc > 1 && strcmp(argv[1], "--check-churn") == 0) {
+        return check_churn(argc, argv);
     }
     if (argc > 1 && strcmp(argv[1], "--benchmark") == 0) {
         return run_benchmark(argc, argv);

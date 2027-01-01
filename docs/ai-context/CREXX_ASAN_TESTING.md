@@ -162,6 +162,11 @@ detector. Both stages must qualify.
    `rxlean` and its embedder, errors, signals, channels and teardown. Check
    worker bursts at one and eight workers, cancellation and recovery on a
    reused worker, and live ownership in warmed value and provider sessions.
+   Each allocation burst must complete 64 requests of 1,024 iterations,
+   return a checksum of 65,536 and reach the requested worker count.
+   The eight-worker check holds the first request on each worker at the
+   existing native pause until all eight are running. This removes a race
+   with host scheduling. Timed executor benchmarks run without the pause.
    The same worker cycles through ten task-plan keys in eight slots. The
    test checks returned values, persistent state and stable cache occupancy
    after both inferred and explicit result types have warmed up.

@@ -1,6 +1,6 @@
 options levelb
 
-namespace e5worker expose add get identity fail spin churn loop_forever recurse_forever native_then_complete
+namespace e5worker expose add get identity fail spin churn churn_together loop_forever recurse_forever native_then_complete
 import e5native
 
 boot: initialiser expose state
@@ -38,6 +38,12 @@ churn: procedure = .int
     items[index] = "0123456789abcdef0123456789abcdef" || index
   end
   return items[0]
+
+/* Hold the first request on each worker until all workers are running. */
+churn_together: procedure = .int
+  arg iterations = .string
+  if pause() \== 1 then return -1
+  return churn(iterations)
 
 loop_forever: procedure = .int
   counter = .int

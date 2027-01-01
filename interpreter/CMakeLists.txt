@@ -4098,11 +4098,11 @@ if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND NOT CREXX_VM_PROFILING)
                 add_test(NAME ${_churn}
                     COMMAND ${CMAKE_COMMAND} -E env CREXX_VM_E5_DOORBELL=${_crexx_e5_doorbell_backend}
                         $<TARGET_FILE:persistent_worker_executor-${_engine}l>
-                        --benchmark executor${_workers}
+                        --check-churn
                         "${CMAKE_CURRENT_BINARY_DIR}/test_persistent_worker_executor.rxbin"
-                        64 1024 churn)
+                        ${_workers})
                 set_tests_properties(${_churn} PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
-                    PASS_REGULAR_EXPRESSION "E5_BENCHMARK result=PASS .*checksum=65536 ")
+                    PASS_REGULAR_EXPRESSION "E5_CHURN result=PASS workers=${_workers} jobs=64 iterations=1024 checksum=65536 max_parallel=${_workers}")
                 crexx_register_test_prep_targets(TESTS ${_churn}
                     TARGETS persistent_worker_executor-${_engine}l test_persistent_worker_executor_bin)
             endforeach()
