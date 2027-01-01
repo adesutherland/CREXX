@@ -1188,6 +1188,27 @@ void test_value_layout_and_string_sidecar() {
     CHECK_INT_EQUAL(source.kind, RXVM_VAL_NONE,
                     "logical reset clears inline SSO in O(1) without heap retention");
 
+    {
+        char field[RXVM_SSO_MAX_LEN + 2u];
+        memset(field, 'a', sizeof(field));
+        field[sizeof(field) - 1u] = '\0';
+        set_known_utf8_string(&source, field, RXVM_SSO_MAX_LEN, RXVM_SSO_MAX_LEN);
+        CHECK_INT_EQUAL(source.kind, RXVM_VAL_SSO, "last inline PARSE field size");
+        CHECK_INT_EQUAL(rxvm_str_ptr(&source)[RXVM_SSO_MAX_LEN], 0,
+                        "inline field has space for its terminator");
+        set_known_utf8_string(&source, field, sizeof(field) - 1u, sizeof(field) - 1u);
+        CHECK_INT_EQUAL(source.kind, RXVM_VAL_STR, "first heap PARSE field size");
+        sticky_buffer = rxvm_str_ptr(&source);
+        set_null_string(&source, sticky_buffer);
+        CHECK_POINTER_EQUAL(rxvm_str_ptr(&source), sticky_buffer,
+                            "self-assignment keeps the existing heap buffer");
+        CHECK_SIZE_EQUAL(rxvm_str_len(&source), sizeof(field) - 1u,
+                         "self-assignment keeps the heap length");
+        CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&source), field, sizeof(field)), 0,
+                        "self-assignment keeps all bytes including the terminator");
+        clear_value(&source);
+    }
+
     set_null_string(&source, "moved");
     copy_string_value(&copy, &source);
     CHECK_SIZE_EQUAL(rxvm_str_len(&copy), rxvm_str_len(&source),

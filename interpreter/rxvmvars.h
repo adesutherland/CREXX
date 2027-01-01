@@ -884,13 +884,8 @@ RX_INLINE void string_cache_reset(value *v) {
 }
 #endif
 
-RX_INLINE void finish_string_write(value *v, size_t length) {
+RX_INLINE void finish_terminated_string_write(value *v, size_t length) {
     rxvm_value_set_string_length_known(v, (rxvm_string_metric)length);
-    if (v->kind == RXVM_VAL_SSO) {
-        v->u.sso.data[length] = '\0';
-    } else if (v->kind == RXVM_VAL_STR && v->u.str) {
-        rxvm_str_box_data(v->u.str)[length] = '\0';
-    }
     string_cache_reset(v);
 #ifndef NUTF8
     refresh_utf8_flags(v);
@@ -898,6 +893,15 @@ RX_INLINE void finish_string_write(value *v, size_t length) {
     clear_utf8_flags(v);
 #endif
     RXVM_PROFILE_RECORD_VALUE_STORAGE(v);
+}
+
+RX_INLINE void finish_string_write(value *v, size_t length) {
+    if (v->kind == RXVM_VAL_SSO) {
+        v->u.sso.data[length] = '\0';
+    } else if (v->kind == RXVM_VAL_STR && v->u.str) {
+        rxvm_str_box_data(v->u.str)[length] = '\0';
+    }
+    finish_terminated_string_write(v, length);
 }
 
 RX_INLINE void finish_ascii_string_write(value *v, size_t length) {
@@ -2660,7 +2664,8 @@ RX_INLINE void set_null_string(value *v, const char *from) {
     if (v->kind == RXVM_VAL_STR && v->u.str && !RXVM_VALUE_STRING_IS_COW(v) &&
         rxvm_str_box_data_const(v->u.str) == src) {
         if (rxvm_val_has_diag(v)) rxvm_value_clear_diag_attachment(v);
-        finish_string_write(v, metric_length);
+        /* strlen already found the terminator in this very buffer. */
+        finish_terminated_string_write(v, metric_length);
         return;
     }
     set_string_metric(v, src, metric_length);

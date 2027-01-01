@@ -89,6 +89,11 @@
 void rx_report_out_of_memory(const char *operation, size_t requested_bytes,
                              const char *detail, const char *source_file,
                              int source_line, const char *function_name);
+#if defined(_MSC_VER)
+__declspec(noreturn)
+#elif defined(__GNUC__) || defined(__clang__)
+__attribute__((__noreturn__))
+#endif
 void rx_panic_out_of_memory(const char *operation, size_t requested_bytes,
                             const char *detail, const char *source_file,
                             int source_line, const char *function_name);

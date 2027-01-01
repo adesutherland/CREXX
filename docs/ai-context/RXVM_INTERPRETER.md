@@ -2140,7 +2140,12 @@ processor-clock query raises `FAILURE` rather than using uninitialized data.
 Local-time conversion uses caller-owned `struct tm` storage through
 `localtime_r`/`localtime_s`. Windows, including MinGW, selects `localtime_s`;
 POSIX targets select `localtime_r` independently of the compiler-specific clock
-backend. Configured Classic clocks are owned by the shared
+backend. On Windows, the VM calls `_tzset` before querying the standard UTC
+offset. MinGW targeting MSVCRT reads `_timezone` because that runtime lacks
+`_get_timezone`. MSVC and MinGW targeting UCRT use the getter. To exercise
+the MSVCRT path, link `rxbvm` in MSYS2 `MINGW64` and run the `ts_time_noopt`
+and `ts_time_opt` tests.
+Configured Classic clocks are owned by the shared
 Classic host/runtime facade; the VM instructions introduce no clock-policy ABI.
 
 ### ADDRESS Environment Objects and Functions

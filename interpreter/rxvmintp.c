@@ -145,7 +145,13 @@ static int rxvm_get_timeval(rxvm_timeval *time_value) {
 #ifdef _WIN32
 static int rxvm_timezone_seconds(long *seconds) {
     _tzset();
+#if defined(__MINGW32__) && !defined(_UCRT)
+    /* MinGW's time.h declares _get_timezone even when MSVCRT cannot link it. */
+    *seconds = _timezone;
+    return 0;
+#else
     return _get_timezone(seconds) == 0 ? 0 : -1;
+#endif
 }
 static int rxvm_localtime(const time_t *time_value, struct tm *result) {
     return localtime_s(result, time_value) == 0 ? 0 : -1;
@@ -578,9 +584,14 @@ static rxvm_parse_diagnostic rxvm_parse_plan_execute(value *result,
         if (status == RXVM_PARSE_FIELD) {
             slot = rxvm_parse_slot(cursor);
             if (slot) {
+                value *field = rxvm_attr_at(result, slot - 1u);
+                if (!field) {
+                    status = RXVM_PARSE_INVALID;
+                    break;
+                }
                 status = rxvm_parse_text_chars(cursor, &text, &length, &chars);
                 if (status < 0) break;
-                set_known_utf8_string(rxvm_attr_at(result, slot - 1u), text, length, chars);
+                set_known_utf8_string(field, text, length, chars);
             }
         } else if (status == RXVM_PARSE_INPUT) {
             value *operand = rxvm_attr_at(result, results + rxvm_parse_slot(cursor) - 1u);
