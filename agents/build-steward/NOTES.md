@@ -7,8 +7,9 @@ publication authority and who owns each build tree in the Hub. Use the
 [local build instructions](../../README.md#build) for prerequisites.
 
 Run the commands below from the repository root. The steward and snapshot
-commands run in Level B Rexx via `scripts/crexx-qa.sh`. Follow the
-[four-stage plan](../../docs/planning/overnight-qa-repair-2026-10-14.md#23-december-2026--four-stage-build-and-delivery).
+commands run in Level B Rexx via `scripts/crexx-qa.sh`. Check the
+[package build](../../.github/workflows/build.yml) and the separate
+[delivery workflow](../../.github/workflows/delivery.yml) for the selected revision.
 Apply the [script review](AGENTS.md#script-review-and-qualification) to
 each replacement, including its callers. Verify the documented command
 from an empty directory and again with reusable inputs before retiring
