@@ -2322,11 +2322,15 @@ int rx_graph_serialize(const RxGraph *graph,
     RxGraphByteBuffer buffer;
     uint32_t i;
 
+    static const unsigned char zeros[8] = {0};
+    size_t string_pad;
+
     if (!graph || !data || !size) return 0;
     *data = 0;
     *size = 0u;
     memset(&buffer, 0, sizeof(buffer));
-    if (!rx_graph_buffer_bytes(&buffer, "RXG8", 4u) ||
+    string_pad = (8u - ((48u + (size_t)graph->string_size) & 7u)) & 7u;
+    if (!rx_graph_buffer_bytes(&buffer, "RXG9", 4u) ||
         !rx_graph_buffer_u32(&buffer, RX_GRAPH_SERIAL_VERSION) ||
         !rx_graph_buffer_u32(&buffer, graph->string_size) ||
         !rx_graph_buffer_u32(&buffer, graph->type_count) ||
@@ -2338,7 +2342,8 @@ int rx_graph_serialize(const RxGraph *graph,
         !rx_graph_buffer_u32(&buffer, graph->dispatch_count) ||
         !rx_graph_buffer_u32(&buffer, graph->factory_count) ||
         !rx_graph_buffer_u32(&buffer, graph->provider_count) ||
-        !rx_graph_buffer_bytes(&buffer, graph->strings, graph->string_size)) {
+        !rx_graph_buffer_bytes(&buffer, graph->strings, graph->string_size) ||
+        (string_pad && !rx_graph_buffer_bytes(&buffer, zeros, string_pad))) {
         free(buffer.data);
         return 0;
     }
@@ -2503,7 +2508,7 @@ RxGraph *rx_graph_deserialize(const unsigned char *data,
     reader.cursor = data;
     reader.end = data + size;
     if (!rx_graph_reader_bytes(&reader, magic, sizeof(magic)) ||
-        memcmp(magic, "RXG8", sizeof(magic)) != 0) {
+        memcmp(magic, "RXG9", sizeof(magic)) != 0) {
         rx_graph_set_error(error_message, "semantic graph has an invalid magic value");
         return 0;
     }
@@ -2608,6 +2613,23 @@ RxGraph *rx_graph_deserialize(const unsigned char *data,
     if (!rx_graph_reader_bytes(&reader, graph->strings, graph->string_size)) {
         rx_graph_set_error(error_message, "semantic graph string table is truncated");
         goto error;
+    }
+    {
+        unsigned char pad_bytes[8];
+        size_t pad = (8u - ((48u + (size_t)graph->string_size) & 7u)) & 7u;
+        size_t p;
+        if (pad) {
+            if (!rx_graph_reader_bytes(&reader, pad_bytes, pad)) {
+                rx_graph_set_error(error_message, "semantic graph string table padding is truncated");
+                goto error;
+            }
+            for (p = 0u; p < pad; p++) {
+                if (pad_bytes[p] != 0u) {
+                    rx_graph_set_error(error_message, "semantic graph string table padding is non-zero");
+                    goto error;
+                }
+            }
+        }
     }
     for (i = 0u; i < graph->type_count; i++) {
         RxGraphTypeRecord *record = &graph->types[i];
@@ -2749,6 +2771,9 @@ static int rx_graph_serial_fact_size(const RxGraph *graph, size_t *size) {
         result += extra; \
     } while (0)
     RX_GRAPH_ADD_SERIAL_BYTES(graph->string_size, 1u);
+    extra = (8u - (result & 7u)) & 7u;
+    if (result > SIZE_MAX - extra) return 0;
+    result += extra;
     RX_GRAPH_ADD_SERIAL_BYTES(graph->type_count, 24u);
     RX_GRAPH_ADD_SERIAL_BYTES(graph->member_count, 32u);
     RX_GRAPH_ADD_SERIAL_BYTES(graph->parameter_count, 8u);
@@ -2943,7 +2968,7 @@ int rx_graph_serialize_sections(const RxGraph *graph,
     memcpy(*facts, combined, fact_bytes);
     memset(&index_buffer, 0, sizeof(index_buffer));
     index_payload_size = combined_size - fact_bytes;
-    if (!rx_graph_buffer_bytes(&index_buffer, "RXI8", 4u) ||
+    if (!rx_graph_buffer_bytes(&index_buffer, "RXI9", 4u) ||
         !rx_graph_buffer_u32(&index_buffer, RX_GRAPH_SERIAL_VERSION) ||
         !rx_graph_buffer_u32(&index_buffer, graph->type_count) ||
         !rx_graph_buffer_u32(&index_buffer, graph->member_count) ||
@@ -2991,14 +3016,14 @@ RxGraph *rx_graph_deserialize_sections(const unsigned char *facts,
                            "semantic graph facts or index section is truncated");
         return 0;
     }
-    if (memcmp(facts, "RXG8", 4u) != 0) {
+    if (memcmp(facts, "RXG9", 4u) != 0) {
         rx_graph_set_error(error_message, "semantic graph facts have an invalid magic value");
         return 0;
     }
     index_reader.cursor = indexes;
     index_reader.end = indexes + indexes_size;
     if (!rx_graph_reader_bytes(&index_reader, magic, sizeof(magic)) ||
-        memcmp(magic, "RXI8", sizeof(magic)) != 0 ||
+        memcmp(magic, "RXI9", sizeof(magic)) != 0 ||
         !rx_graph_reader_u32(&index_reader, &version)) {
         rx_graph_set_error(error_message, "semantic graph index has an invalid header");
         return 0;

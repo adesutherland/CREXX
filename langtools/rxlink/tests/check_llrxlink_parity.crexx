@@ -1626,8 +1626,8 @@ return_caller_source: procedure = .string
     '    itos r1,r1' || nl || ,
     '    say r1' || nl || ,
     '    load r1,"before"' || nl || ,
-    '    call1 r1,give(),r0' || nl || ,
     '    say r1' || nl || ,
+    '    call1 r1,give(),r0' || nl || ,
     '    itos r1,r1' || nl || ,
     '    say r1' || nl || ,
     '    load r0,73' || nl || ,
@@ -1667,7 +1667,7 @@ verify_inlined_returns_caller: procedure = .void
     if left(caller_lines[i], 5) == 'load ' & right(caller_lines[i], 9) == ',"before"' then do
       reg_tok = substr(caller_lines[i], 6, length(caller_lines[i]) - 14)
       if is_local_reg(reg_tok) then do
-        if caller_lines[i + 1] == ('load ' || reg_tok || ',7') & caller_lines[i + 2] == ('say ' || reg_tok) & left(caller_lines[i + 3], 5) == 'itos ' then do
+        if caller_lines[i + 1] == ('say ' || reg_tok) & caller_lines[i + 2] == ('load ' || reg_tok || ',7') & left(caller_lines[i + 3], 5) == 'itos ' then do
           p_comma = pos(',', caller_lines[i + 3])
           if p_comma > 6 & substr(caller_lines[i + 3], p_comma + 1) == reg_tok then do
             out_tok = substr(caller_lines[i + 3], 6, p_comma - 6)
@@ -2233,5 +2233,26 @@ check_gc_procs: procedure = .void
   ctl_lines = assembly_lines(tools, 'gc_ctl', gc_dir)
   ctl_disasm = join_lines(ctl_lines)
   call assert_true(pos('gc_types.kept_api_proc', ctl_disasm) > 0 & pos('gc_types.dead_api_proc', ctl_disasm) = 0 & pos('dead_worker.eval', ctl_disasm) = 0, 'control-file GC PROCS + KEEP EXPORT must retain only requested export')
+
+  /* Verify RXBIN 009 CLI options: -s --keep-lines, --xip, --compress, and --endian=be (disassembled by rxdas). */
+  call arraydrop argv
+  call arrayappend argv, tools.candidate()
+  call arrayappend argv, '-s'; call arrayappend argv, '--keep-lines'; call arrayappend argv, '--xip'; call arrayappend argv, '--endian=be'
+  call arrayappend argv, '--gc-procs'
+  call arrayappend argv, '-o'; call arrayappend argv, 'gc_be_kl'
+  call arrayappend argv, 'gc_app'; call arrayappend argv, 'gc_types'; call arrayappend argv, 'gc_jtbl'; call arrayappend argv, 'gc_inl_pkg'; call arrayappend argv, 'library'
+  ignored = run_cmd(argv, gc_dir)
+  ctl_lines = assembly_lines(tools, 'gc_be_kl', gc_dir)
+  ctl_disasm = join_lines(ctl_lines)
+  call assert_true(pos('.srcstep', ctl_disasm) > 0 & pos('.traceevent', ctl_disasm) = 0, '-s --keep-lines --endian=be must retain .srcstep and strip .traceevent')
+
+  call arraydrop argv
+  call arrayappend argv, tools.candidate()
+  call arrayappend argv, '--compress'; call arrayappend argv, '--endian=le'; call arrayappend argv, '--gc-procs'
+  call arrayappend argv, '-o'; call arrayappend argv, 'gc_fullzip'
+  call arrayappend argv, 'gc_app'; call arrayappend argv, 'gc_types'; call arrayappend argv, 'gc_jtbl'; call arrayappend argv, 'gc_inl_pkg'; call arrayappend argv, 'library'
+  ignored = run_cmd(argv, gc_dir)
+  call execute_vms tools, 'gc_fullzip', expected_out, gc_dir
+
   say 'LLRXLINK_GC_PROCS|mods=' || opt_mods || '/' || base_mods || '|procs=' || opt_procs || '/' || base_procs || '|words=' || opt_words || '/' || base_words
   return

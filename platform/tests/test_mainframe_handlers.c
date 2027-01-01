@@ -46,6 +46,18 @@ static void rxvm_value_set_string_length_known(fixture_value *value, size_t leng
 static void rxvm_value_set_string_chars_known(fixture_value *value, size_t chars) {
     value->string_chars = chars;
 }
+static size_t rxvm_str_len(const fixture_value *value) {
+    return value->string_length;
+}
+static const char *rxvm_str_ptr(const fixture_value *value) {
+    return value->string_value;
+}
+static char *rxvm_mutable_str_ptr(fixture_value *value) {
+    return value->string_value;
+}
+static long rxvm_get_int(const fixture_value *value) {
+    return value->int_value;
+}
 static size_t rxvm_value_string_size_add_or_fail(size_t size, size_t extra) {
     assert(size + extra < sizeof(buffer)); return size + extra;
 }

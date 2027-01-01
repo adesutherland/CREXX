@@ -70,12 +70,14 @@ static void partial_value_clear(RxcpPartialValue *item) {
 }
 
 static int partial_value_within_budget(const RxcpPartialValue *item) {
+    size_t s_len;
     if (!item || !item->known || item->type != TP_STRING) return item && item->known;
-    if (item->string.string_length > RXCP_PARTIAL_MAX_STRING_BYTES) return 0;
+    s_len = rxvm_str_len(&item->string);
+    if (s_len > RXCP_PARTIAL_MAX_STRING_BYTES) return 0;
 #ifdef NUTF8
-    return item->string.string_length <= RXCP_PARTIAL_MAX_RESULT_CODEPOINTS;
+    return s_len <= RXCP_PARTIAL_MAX_RESULT_CODEPOINTS;
 #else
-    return item->string.string_chars <= RXCP_PARTIAL_MAX_RESULT_CODEPOINTS;
+    return rxvm_str_chars(&item->string) <= RXCP_PARTIAL_MAX_RESULT_CODEPOINTS;
 #endif
 }
 
@@ -422,9 +424,9 @@ static int partial_exec_assembler(RxcpPartialState *state, ASTNode *node) {
             if (value2.type != TP_STRING ||
                 !partial_set_default(&slot1->value, TP_INTEGER)) goto done;
 #ifdef NUTF8
-            char_count = value2.string.string_length;
+            char_count = rxvm_str_len(&value2.string);
 #else
-            char_count = value2.string.string_chars;
+            char_count = rxvm_str_chars(&value2.string);
 #endif
             if (char_count > (size_t)RXINTEGER_MAX) goto done;
             slot1->value.integer = (rxinteger)char_count;
@@ -436,12 +438,13 @@ static int partial_exec_assembler(RxcpPartialState *state, ASTNode *node) {
                 value3.integer < 0 ||
                 !partial_set_default(&slot1->value, TP_INTEGER)) goto done;
 #ifdef NUTF8
-            if ((size_t)value3.integer >= value2.string.string_length) goto done;
-            codepoint = (unsigned char)value2.string.string_value[(size_t)value3.integer];
+            if ((size_t)value3.integer >= rxvm_str_len(&value2.string)) goto done;
+            codepoint = (unsigned char)rxvm_str_ptr(&value2.string)[(size_t)value3.integer];
 #else
-            if ((size_t)value3.integer >= value2.string.string_chars) goto done;
+            if ((size_t)value3.integer >= rxvm_str_chars(&value2.string)) goto done;
             string_cache_seek_char(&value2.string, (size_t)value3.integer);
-            utf8codepoint(value2.string.string_value + value2.string.string_cache_byte_pos,
+            utf8codepoint(rxvm_str_ptr(&value2.string) +
+                          rxvm_str_cache_byte_pos(&value2.string),
                           &codepoint);
 #endif
             slot1->value.integer = (rxinteger)codepoint;
@@ -469,10 +472,10 @@ static int partial_exec_assembler(RxcpPartialState *state, ASTNode *node) {
                 value3.type != TP_INTEGER || value3.integer < 0 ||
                 (uint64_t)value3.integer > RXCP_PARTIAL_MAX_RESULT_CODEPOINTS ||
 #ifdef NUTF8
-                slot1->value.string.string_length >
+                rxvm_str_len(&slot1->value.string) >
                     RXCP_PARTIAL_MAX_RESULT_CODEPOINTS - (size_t)value3.integer
 #else
-                slot1->value.string.string_chars >
+                rxvm_str_chars(&slot1->value.string) >
                     RXCP_PARTIAL_MAX_RESULT_CODEPOINTS - (size_t)value3.integer
 #endif
                 ) goto done;
@@ -480,7 +483,7 @@ static int partial_exec_assembler(RxcpPartialState *state, ASTNode *node) {
             for (index = 0; index < (size_t)count; index++) {
                 value char_value;
                 value_init(&char_value);
-                char_value.int_value = value2.integer;
+                set_int(&char_value, value2.integer);
                 string_concat_char(&slot1->value.string, &char_value);
                 clear_value(&char_value);
             }
@@ -492,25 +495,25 @@ static int partial_exec_assembler(RxcpPartialState *state, ASTNode *node) {
             if (value2.type != TP_STRING || value3.type != TP_INTEGER || !slot2 ||
                 value3.integer < 0 || !partial_set_default(&slot1->value, TP_INTEGER)) goto done;
 #ifdef NUTF8
-            char_count = slot2->value.string.string_length;
+            char_count = rxvm_str_len(&slot2->value.string);
             is_ascii = 1;
 #else
-            char_count = slot2->value.string.string_chars;
-            is_ascii = slot2->value.string.string_chars == slot2->value.string.string_length;
+            char_count = rxvm_str_chars(&slot2->value.string);
+            is_ascii = char_count == rxvm_str_len(&slot2->value.string);
 #endif
             want_blank = effects.const_evaluator == RXOP_CONST_EVAL_FNDBLNK;
             found = 0;
             count = value3.integer;
             for (index = (size_t)count; index < char_count; index++) {
 #ifdef NUTF8
-                codepoint = (unsigned char)slot2->value.string.string_value[index];
+                codepoint = (unsigned char)rxvm_str_ptr(&slot2->value.string)[index];
 #else
                 if (!is_ascii) string_cache_seek_char(&slot2->value.string, index);
                 if (is_ascii) {
-                    codepoint = (unsigned char)slot2->value.string.string_value[index];
+                    codepoint = (unsigned char)rxvm_str_ptr(&slot2->value.string)[index];
                 } else {
-                    utf8codepoint(slot2->value.string.string_value +
-                                  slot2->value.string.string_cache_byte_pos,
+                    utf8codepoint(rxvm_str_ptr(&slot2->value.string) +
+                                  rxvm_str_cache_byte_pos(&slot2->value.string),
                                   &codepoint);
                 }
 #endif
@@ -540,11 +543,11 @@ static int partial_exec_assembler(RxcpPartialState *state, ASTNode *node) {
 
         case RXOP_CONST_EVAL_APPEND:
             if (!slot2 || value2.type != TP_STRING || slot1->value.type != TP_STRING) goto done;
-            if (slot2->value.string.string_length >
-                    RXCP_PARTIAL_MAX_STRING_BYTES - slot1->value.string.string_length) goto done;
+            if (rxvm_str_len(&slot2->value.string) >
+                    RXCP_PARTIAL_MAX_STRING_BYTES - rxvm_str_len(&slot1->value.string)) goto done;
 #ifndef NUTF8
-            if (slot2->value.string.string_chars >
-                    RXCP_PARTIAL_MAX_RESULT_CODEPOINTS - slot1->value.string.string_chars) goto done;
+            if (rxvm_str_chars(&slot2->value.string) >
+                    RXCP_PARTIAL_MAX_RESULT_CODEPOINTS - rxvm_str_chars(&slot1->value.string)) goto done;
 #endif
             string_append(&slot1->value.string, &slot2->value.string);
             ok = 1;
@@ -554,18 +557,23 @@ static int partial_exec_assembler(RxcpPartialState *state, ASTNode *node) {
         case RXOP_CONST_EVAL_STRUPPER:
             if (!slot2 || value2.type != TP_STRING || slot1->value.type != TP_STRING) goto done;
             set_value_string(&slot1->value.string, &slot2->value.string);
+            rxvm_string_ensure_writable(&slot1->value.string);
 #ifdef NUTF8
-            for (index = 0; index < slot1->value.string.string_length; index++) {
-                slot1->value.string.string_value[index] =
-                    (char)(effects.const_evaluator == RXOP_CONST_EVAL_STRUPPER ?
-                           toupper((unsigned char)slot1->value.string.string_value[index]) :
-                           tolower((unsigned char)slot1->value.string.string_value[index]));
+            {
+                char *buf = rxvm_mutable_str_ptr(&slot1->value.string);
+                size_t blen = rxvm_str_len(&slot1->value.string);
+                for (index = 0; index < blen; index++) {
+                    buf[index] =
+                        (char)(effects.const_evaluator == RXOP_CONST_EVAL_STRUPPER ?
+                               toupper((unsigned char)buf[index]) :
+                               tolower((unsigned char)buf[index]));
+                }
             }
 #else
             {
-                char *current = slot1->value.string.string_value;
+                char *current = rxvm_mutable_str_ptr(&slot1->value.string);
                 char *next;
-                char *end = current + slot1->value.string.string_length;
+                char *end = current + rxvm_str_len(&slot1->value.string);
                 utf8_int32_t source_codepoint;
                 utf8_int32_t mapped;
                 while (current < end) {
@@ -766,9 +774,8 @@ static int partial_result_export(const RxcpPartialValue *value,
     }
     if (value->type != TP_STRING) return 0;
     result->string_value = rxcp_constant_string_encode(
-            (const unsigned char *)(value->string.string_value ?
-                                    value->string.string_value : ""),
-            value->string.string_length,
+            (const unsigned char *)rxvm_str_ptr(&value->string),
+            rxvm_str_len(&value->string),
             &encoded_length);
     if (!result->string_value) return 0;
     result->string_length = encoded_length;

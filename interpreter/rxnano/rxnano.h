@@ -46,11 +46,6 @@ extern "C" {
 
 #define RXNANO_PROFILE_NAME "rxnano"
 
-/* Pre-packed XIP container magics (endian-tagged for zero-swap Flash/DCSS). */
-#define RXNANO_RXNBIN_MAGIC_LE "RXNL"
-#define RXNANO_RXNBIN_MAGIC_BE "RXNB"
-#define RXNANO_RXNBIN_VERSION  1u
-
 /* Host VFS control opcodes for rxnano_host_ops.vfs_ctl */
 #define RXNANO_VFS_FLUSH 0
 #define RXNANO_VFS_EOF   1
@@ -154,7 +149,7 @@ int rxnano_init(rxnano_vm *vm, void *arena_buf, size_t arena_bytes,
 /* Finalize native payloads, plugin sessions, and any ext_alloc overflow blocks. */
 void rxnano_destroy(rxnano_vm *vm);
 
-/* Retain compact (uint16_t hw_pc, uint16_t line) tables when loading RXBIN 008. */
+/* Retain compact (uint16_t hw_pc, uint16_t line) tables when loading RXBIN 009. */
 void rxnano_set_keep_lines(rxnano_vm *vm, int keep_lines);
 
 /* Inspect arena memory telemetry (peak frame stack, live heap, arena size). */
@@ -168,10 +163,10 @@ const char *rxnano_last_error(const rxnano_vm *vm);
 const char *rxnano_active_caps(const rxnano_vm *vm);
 const char *rxnano_excluded_caps(const rxnano_vm *vm);
 
-/* Option 2A: Load & transcode a standard RXBIN 008 (cReXx008) buffer in RAM. */
+/* Load/mount one or more RXBIN 009 (cReXx009) images (XIP when aligned & native-endian). */
 int rxnano_load_rxbin(rxnano_vm *vm, const unsigned char *data, size_t size);
 
-/* Option 2B: Mount a pre-packed .rxnbin image in-place from XIP Flash / ROM / DCSS. */
+/* Mount one or more 8B-aligned RXBIN 009 (cReXx009) images in-place from XIP Flash / ROM / DCSS. */
 int rxnano_mount_xip(rxnano_vm *vm, const unsigned char *xip_image, size_t size);
 
 /* Context-explicit, zero-global native procedure callback & registration. */

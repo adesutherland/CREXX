@@ -8,6 +8,20 @@ day and increment the counter for another build that day. Keep the version
 unchanged to reuse the published package. Source edits alone never select
 a new package.
 
+The first RXBIN 009 packages use `0.27.01.01.2`. This changes both the
+bytecode format and the native value layout. Rebuild all mainline packages
+together for this transition, including the bootstrap library, native
+providers, examples and downloads. Start with empty build directories and
+the matching VM and core native packages. The bootstrap produces
+`library-boot.rxbin` before the B/L job builds the final libraries. No
+installed SDK or RXBIN 008 image is a valid seed.
+
+For subsequent changes, advance the versions of the changed producers
+and the packages that embed their outputs. Keep the versions of unaffected
+inputs. On a repeat run the package jobs should retrieve the same versions
+and still run their consumer checks. The optional legacy compiler stays
+outside this dependency chain.
+
 The core native package supplies `llrxascataloggen`. Its compiled-in VM
 declarations become part of the B/L compilers and assembler. When a core
 binding changes, advance the VM, core native and B/L versions together.
@@ -260,27 +274,28 @@ without writing RXAS or RXBIN files. With `--run` first, the driver passes
 the entire argument vector to the installed `rxc-g` and returns its status.
 Ordinary builds continue to use the existing compiler selection.
 
-The older generation and laptop instructions below still refer to retired
-workflows and need review before use.
-
 ## What a generation check proves
 
-The [research workflow](../.github/workflows/qa-generations.yml) runs an
-independent library compilation probe against G0. The G1 and G2 manifests
-record the actual predecessor identity, current source inputs and requested
-optimisation level. Each replay verifies the inventory again before running
-the consumer. A consumer failure stops the job.
+Start with a cold source build. Install its `bootstrap` component into an
+empty directory. Use that directory as `CREXX_BOOTSTRAP_DIR` for a clean
+`stage-product` build. Install the new bootstrap and repeat with that as the
+only predecessor. Compare the names and bytes of the resulting RXBIN files
+and run a consumer on both `rxbvm` and `rxtvm` where supported. MSVC has only
+`rxbvm`.
 
-Build G0 from source, then G1 and G2, compare bytecode and run the SDK
-consumer on both concrete VMs.
+Keep the source and build paths, commit, timestamp and configuration fixed.
+For a full product comparison, export the same `SOURCE_DATE_EPOCH` (UTC
+seconds since the Unix epoch) for each build. The [RXPP stamp](../preprocessor/stamp_rxpp_build.cmake)
+otherwise records the wall clock even with a fixed `CREXX_BUILD_TIMESTAMP`.
+Move the previous build aside before reusing the same absolute build path.
+The [Level L generator](../langtools/cmake/prepare-generator.cmake) records
+the input linker identity. An imported linker can contain its own build
+path, so a path change can affect the next `rxlang` image. Compare successive
+generations built with matching inputs, including that path. Preserve the
+stamp in the comparison.
 
-
-MSVC has only `rxbvm`. Its qualification ends after the G1 smoke consumer.
-It cannot establish the two-VM fixed point. A successful replay establishes
-compatibility only. See the [GEN-01 driver contract](../research/level-l/compilers/tests/levelb/generation.md)
-for the individual checks. Run the [Linux research check](../.github/workflows/qa-generation-inputs.yml)
-manually on a revision with the research tree. Pushes and pull requests
-leave this check out of production qualification.
+The separate [Level B research check](../research/level-l/compilers/tests/levelb/generation.md)
+documents the GEN-01 inventory and replay checks. It is run on demand.
 
 ## Developer builds
 

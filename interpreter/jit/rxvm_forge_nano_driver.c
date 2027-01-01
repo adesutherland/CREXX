@@ -235,7 +235,8 @@ int rxvm_jit_auto_nano_compile_unit(struct rxvm_context *ctx,
                 const rxvm_auto_inst *ins = &d->insts[ki];
                 if (!push_pc_map(&pc_maps, &pc_map_cnt, &pc_map_cap, &xctx, m_idx, ins->pc))
                     goto cleanup;
-                if ((ins->op == AUTO_OP_CALL_DIRECT || ins->op == AUTO_OP_CALL_NATIVE) &&
+                if ((ins->op == AUTO_OP_CALL_DIRECT || ins->op == AUTO_OP_CALL_NATIVE ||
+                     ins->op == AUTO_OP_CALL_DYNAMIC) &&
                     !push_pc_map(&pc_maps, &pc_map_cnt, &pc_map_cap, &xctx, m_idx, ins->target1))
                     goto cleanup;
             }
@@ -253,9 +254,10 @@ int rxvm_jit_auto_nano_compile_unit(struct rxvm_context *ctx,
             pc_map_cnt = w;
         }
 
-        if (rxnano_serialize_xip(scratch_vm, target_be, &arena_xip, &arena_xip_sz) != RXNANO_OK ||
+        if (rxnano_prepare_xip_c009(scratch_vm, rxbin_data, rxbin_size, target_be,
+                                    &arena_xip, &arena_xip_sz) != RXNANO_OK ||
             !arena_xip || arena_xip_sz == 0u) {
-            fprintf(stderr, "ERROR: Nano-Forge failed serializing fallback .rxnbin\n");
+            fprintf(stderr, "ERROR: Nano-Forge failed preparing XIP fallback cReXx009\n");
             goto cleanup;
         }
         xip_copy = (unsigned char *)malloc(arena_xip_sz);

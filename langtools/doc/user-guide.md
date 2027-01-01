@@ -3211,7 +3211,7 @@ The core `rxfnsl.rxbin` image supplies parsing, trees, `llir` and
 | Index IR control, loops or liveness | `llirgraph` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Describe effects and request checked proofs | `llireffects` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Inline resolved procedural IR calls (including exposed caller slots) | `llirinline` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
-| Inspect RXAS, assign registers, read/write or link RXBIN 008, bind its semantic graph or seal/splice RXI1 capsules | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxgraph`, `llrxlink`, `llrxi1capsule`, `llrxi1splice` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
+| Inspect RXAS, assign registers, read/write or link RXBIN 009, bind its semantic graph or seal/splice RXI1 capsules | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxgraph`, `llrxlink`, `llrxi1capsule`, `llrxi1splice` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
 | Run admitted IR with host-defined operations | `llirexecute` | `rxfnsl-execute.rxbin` | `rxfnsl_execute` |
 
 Analysis depends on core; execution depends on core and analysis. The RXAS
@@ -3624,8 +3624,12 @@ calls with eligible RXI1 seals can be inlined. Use `--no-inline` to retain
 calls, `--gc-procs` to prune unreachable procedures and dead providers on
 closed-world executable links, or `-i` to preserve inline metadata for a
 subsequent link. These controls are independent. `-s` (or `--strip`) strips
-source and TRACE metadata; `-h` / `--help` and `-v` / `--version` print CLI
-help and version information.
+source, inline, and TRACE metadata (add `--keep-lines` to retain `.srcstep`
+line mappings while stripping TRACE and inline capsules); `--xip` /
+`--no-compress` stores all six `RXBIN 009` sections uncompressed, `--compress`
+LZSS-compresses all six sections when smaller, and `--endian=le|be` selects
+little-endian (default) or big-endian wire output; `-h` / `--help` and
+`-v` / `--version` print CLI help and version information.
 
 For native packaging, a live indirect factory call keeps matching provider
 imports in the calling module. A live task also keeps the support procedures
@@ -3635,7 +3639,8 @@ link and run the relocated program through task completion and shutdown.
 Use repeated `-r selector` options to select explicit roots, `-m path` to
 write a link map and `-p path` for native-provider packaging requirements.
 A control file supports `INPUT`, `ROOT`, `INCLUDE`, `OMIT`, `OUTPUT`,
-`MAP`, `PROVIDERS`, `STRIP SOURCE`, `STRIP INLINE`, `PRESERVE INLINE`
+`MAP`, `PROVIDERS`, `STRIP SOURCE`, `KEEP LINES`, `STRIP INLINE`, `PRESERVE INLINE`,
+`XIP` / `NOCOMPRESS`, `COMPRESS`, `ENDIAN LE|BE`, `GC PROCS`, `KEEP EXPORT`
 and the standalone `NOINLINE` directive. Control values run to the end of
 the line and may be enclosed in single or double quotes. The linker reads
 control directives after options and before positional inputs. The
@@ -4002,12 +4007,12 @@ export within the same pool. Imported prototypes do not become definitions
 when pools are merged. Genuine duplicate definitions remain ambiguous; private
 callables and malformed procedure/export references are rejected.
 
-The RXBIN 008 envelope (`cReXx008`) requires reserved-zero header offset `12..15`
-(where `RXBIN 007` formerly stored container feature bits) and accepts record
-kinds through `META_AUTOLOAD` (22); non-zero reserved header fields or unknown
-kinds refuse.
-All records retain section, pool-local identity/order, reserved-flag, extent and
-padding checks. Execution and inline payloads remain opaque unless used by a
+The RXBIN 009 envelope (`cReXx009`) validates header offset `12..15` (`format_flags`,
+accepting only `bit 0 = BIG_ENDIAN` and `bit 1 = STRIPPED`; container feature bits
+remain retired) and accepts record kinds through `META_EXTENDS` (23); unknown flag
+bits or record kinds refuse.
+All records retain section, `RXC9` `slot_off[]` directory, pool-local identity/order,
+reserved-flag, wire-NUL, extent and padding checks. Execution and inline payloads remain opaque unless used by a
 requested metadata projection. Native binutils and the VM own executable-image
 validation; importing callable metadata does not validate provider instructions
 or execution metadata semantics.
@@ -4023,7 +4028,7 @@ views derive from the complete type; no separate view field is inferred.
 The [metadata attribute fixture](../tests/metadata-attributes.crexx) shows these
 field queries and their error cases.
 
-### Inspecting RXBIN 008 images
+### Inspecting RXBIN 009 images
 
 Run `rxdas -g -o example example.rxbin` to write an RXAS listing and a
 graph summary to `example.rxas`. Leave out `-o` for standard output. Use
@@ -4045,7 +4050,7 @@ operation contract from a compiled image.
 ### Selected callable classification
 
 Use `llbinmeta` classification to distinguish an exported procedure from a
-callable with a hidden class/interface owner, using RXBIN 008 metadata. It does not parse source,
+callable with a hidden class/interface owner, using RXBIN 009 metadata. It does not parse source,
 execute provider code or decide a consumer language's allowed ABI.
 
 `catalog.classify(name:.string)->.llbinmeta..callable` selects one real definition

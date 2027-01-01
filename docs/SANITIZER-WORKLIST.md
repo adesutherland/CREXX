@@ -66,6 +66,38 @@ but stopped when `rxbuild_graph` reached its 180-second CTest limit, with no
 ASan/LSan report in the retained diagnostic artifact. Codex owns an isolated
 unchanged replay and scheduling review if that broad QA gate is resumed.
 
+## SAN-019 — a linked attribute outlives its parent’s object storage
+
+**Open. Owner: RXVM.** The VM team reported an ASan heap-use-after-free
+in `tests_reflection` on the uncommitted UOR64 / RXBIN 009 change based on
+`2f5d5f9da`. An `ATTRLINK` alias remained live when the parent register
+changed from an object to a scalar. Releasing the object's storage left
+the alias pointing into freed memory. The original macOS command was
+
+```sh
+CREXX_NATIVE_QA=ON bash tools/asan-run.sh --phase rxvm --build-dir /private/tmp/crexx-c009-debug-nojit --build-jobs 10 --test-jobs 10
+```
+
+Use a fresh ordinary Ninja Debug tree with JIT disabled in place of that
+temporary build directory. The counts test `rxvm_dispatch_coverage` failed
+in [reflection](../interpreter/tests/tests_reflection.rxas). After
+`attrlink r2, r1, 1`, `load r1, 1` freed the attribute storage. Then
+`load r2, 0` triggered a two-byte read in `set_int_or_bin_cursor`
+(`rxvmvars.h:2494` before repair).
+
+The [register-value regression](../interpreter/tests/ts_regvalue_tester.c)
+retains an attribute across that transition, checks its original string,
+then writes an integer and a heap string through the alias. The candidate
+defers freeing linked attribute storage until the outermost VM execution
+exits. Check both the alias and reclamation at teardown.
+
+The VM team reports a passing macOS replay of the counts test and passing
+`ts_regvalue_tester`, `rxasreflectiontests` and `rxnano_unit` in ordinary
+Debug and the ASan runtime panel. The Build Steward must verify the
+maintained Mac and Linux component-memory panels on the final inputs,
+with Linux leak detection enabled during build and test. macOS ASan
+alone cannot establish leak freedom.
+
 ## SAN-018 — optimised provider code retains three live objects
 
 **Repair implemented.** On `3a07734c5` the Linux VM memory panel failed

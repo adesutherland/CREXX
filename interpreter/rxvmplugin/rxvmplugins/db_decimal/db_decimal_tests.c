@@ -734,7 +734,7 @@ int test_add() {
         printf("ERROR NO SIGNAL - ");
         errors++;
     }
-    printf("%Lg + %Lg -> %Lg\n", *(long double*)a.decimal_value, *(long double*)b.decimal_value, *(long double*)result.decimal_value);
+    printf("%Lg + %Lg -> %Lg\n", *(long double*)rxvm_value_decimal_data(&a), *(long double*)rxvm_value_decimal_data(&b), *(long double*)rxvm_value_decimal_data(&result));
 
     // Test with an Infinity (should return an Infinity)
     plugin->decimalFromString(plugin, &a, "inf");
@@ -773,7 +773,7 @@ int test_add() {
     }
     else {
         // Double-check with long double comparison
-        double long val = *(double long*)result.decimal_value;
+        double long val = *(double long*)rxvm_value_decimal_data(&result);
         if (val != 2.4692L) {
             printf("Error (float comparison) - ");
             errors++;
@@ -904,7 +904,7 @@ int test_subtract() {
         printf("ERROR NO SIGNAL - ");
         errors++;
     }
-    printf("%Lg - %Lg -> %Lg\n", *(long double*)a.decimal_value, *(long double*)b.decimal_value, *(long double*)result.decimal_value);
+    printf("%Lg - %Lg -> %Lg\n", *(long double*)rxvm_value_decimal_data(&a), *(long double*)rxvm_value_decimal_data(&b), *(long double*)rxvm_value_decimal_data(&result));
 
     // Test with an Infinity (should return an Infinity)
     plugin->decimalFromString(plugin, &a, "inf");
@@ -943,7 +943,7 @@ int test_subtract() {
     }
     else {
         // Double-check with long double comparison
-        double long val = *(double long*)result.decimal_value;
+        double long val = *(double long*)rxvm_value_decimal_data(&result);
         if (val != 8.6419L) {
             printf("Error (float comparison) - ");
             errors++;
@@ -1088,7 +1088,7 @@ int test_multiply() {
         printf("ERROR NO SIGNAL - ");
         errors++;
     }
-    printf("%Lg * %Lg -> %Lg\n", *(long double*)a.decimal_value, *(long double*)b.decimal_value, *(long double*)result.decimal_value);
+    printf("%Lg * %Lg -> %Lg\n", *(long double*)rxvm_value_decimal_data(&a), *(long double*)rxvm_value_decimal_data(&b), *(long double*)rxvm_value_decimal_data(&result));
 
     // Test with an Infinity (should return an Infinity)
     plugin->decimalFromString(plugin, &a, "inf");
@@ -1127,7 +1127,7 @@ int test_multiply() {
     }
     else {
         // Double-check with long double comparison
-        double long val = *(double long*)result.decimal_value;
+        double long val = *(double long*)rxvm_value_decimal_data(&result);
         if (val != 1.5242L) {
             printf("Error (float comparison) - ");
             errors++;
@@ -1259,7 +1259,7 @@ int test_divide() {
         printf("ERROR NO SIGNAL - ");
         errors++;
     }
-    printf("%Lg / %Lg -> %Lg\n", *(long double*)a.decimal_value, *(long double*)b.decimal_value, *(long double*)result.decimal_value);
+    printf("%Lg / %Lg -> %Lg\n", *(long double*)rxvm_value_decimal_data(&a), *(long double*)rxvm_value_decimal_data(&b), *(long double*)rxvm_value_decimal_data(&result));
 
     // Test with an Infinity (should return an Infinity)
     plugin->decimalFromString(plugin, &a, "inf");
@@ -1298,7 +1298,7 @@ int test_divide() {
     }
     else {
         // Double-check with long double comparison
-        double long val = *(double long*)result.decimal_value;
+        double long val = *(double long*)rxvm_value_decimal_data(&result);
         if (val != 7.9998L) {
             printf("Error (float comparison) - ");
             errors++;

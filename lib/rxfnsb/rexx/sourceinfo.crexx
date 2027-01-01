@@ -43,6 +43,9 @@ sourceinfo: procedure = .string
   module = 0
   source_address = 0
 
+  meta_count = 0
+  entry_tag = ""
+
   /* Use the existing caller-address and source-step metadata facilities. */
   assembler metaloadcalleraddr address_object
   assembler attrlink module,address_object,1
@@ -50,9 +53,11 @@ sourceinfo: procedure = .string
 
   do a = source_address to 0 by -1
     assembler metaloaddata meta_array,module,a
-    do i = 1 to meta_array
+    assembler getattrs meta_count,meta_array
+    do i = 1 to meta_count
       assembler attrlink meta_entry,meta_array,i
-      if meta_entry = ".meta_source_step" then do
+      assembler typeof entry_tag,meta_entry
+      if entry_tag = ".meta_source_step" then do
         assembler attrlink candidate_file,meta_entry,4
         /* Certified exit fragments carry synthetic source metadata. */
         if candidate_file <> "exit_fragment" then do

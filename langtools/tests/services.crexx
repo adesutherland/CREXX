@@ -94,10 +94,39 @@ metadatalinks: procedure = .void
   image = uncompressed(compressed); catalog = .llbinmeta..catalog(image)
   signature = catalog.lookup('metafixture.box.§factory')
   call check(signature.error() = '', 'uncompressed fixture retains defining factory')
-  metastart = <at..i64>(200) image; at = metastart + 16; metadata = 0
-  extent = <blen>(image)
-  do while at < extent
-    if <at..u32>(at + 8) image = 7 then do; metadata = at + 24; leave; end
+  constantstart = <at..i64>(160) image
+  cdir_pools = <at..u32>(constantstart + 8) image
+  metastart = <at..i64>(200) image; metaend = metastart + <at..i64>(208) image
+  at = metastart + 16; metadata = 0; exportrecord = 0
+  do while at < metaend
+    if <at..u32>(at + 8) image = 7 then do
+      cand_pool = <at..u32>(at) image
+      cand_proc = <at..u32>(at + 24 + 28) image
+      pf0 = <at..u32>(constantstart + 16 + 4 * cand_pool) image
+      pf1 = <at..u32>(constantstart + 16 + 4 * (cand_pool + 1)) image
+      if cand_proc < pf1 - pf0 then do
+        proc_off = <at..u32>(constantstart + 16 + 4 * (cdir_pools + 1 + pf0 + cand_proc)) image
+        if proc_off >= 24 then do
+          proc_rec = constantstart + proc_off
+          exp_id = <at..u32>(proc_rec + 40) image
+          if exp_id < pf1 - pf0 then do
+            exp_off = <at..u32>(constantstart + 16 + 4 * (cdir_pools + 1 + pf0 + exp_id)) image
+            if exp_off >= 24 then do
+              exp_rec = constantstart + exp_off
+              if <at..u32>(exp_rec + 8) image = 6 & <at..u32>(exp_rec + 32) image = 0 then do
+                exp_len = <at..u32>(exp_rec + 36) image
+                exp_sym = (<at..binary>(exp_rec + 40, exp_len) image) as .string
+                if exp_sym == 'metafixture.box.§factory' then do
+                  metadata = at + 24
+                  exportrecord = exp_rec + 24
+                  leave
+                end
+              end
+            end
+          end
+        end
+      end
+    end
     at = at + 24 + <at..i64>(at + 16) image
     at = at + (8 - at <mod> 8) <mod> 8
   end
@@ -112,18 +141,6 @@ metadatalinks: procedure = .void
   broken = image; <at..u32>(metadata + 28) broken = <at..u32>(metadata + 16) image
   catalog = .llbinmeta..catalog(broken); signature = catalog.lookup('metafixture.box.§factory')
   call check(pos('invalid callable procedure',signature.error()) > 0, 'wrong-kind selected procedure refused')
-  constantstart = <at..i64>(160) image; at = constantstart + 16; exportid = 0; exportrecord = 0
-  do while at < metastart
-    if <at..u32>(at + 4) image = procedureid then exportid = <at..u32>(at + 40) image
-    at = at + 24 + <at..i64>(at + 16) image
-    at = at + (8 - at <mod> 8) <mod> 8
-  end
-  at = constantstart + 16
-  do while at < metastart
-    if <at..u32>(at + 4) image = exportid then do; exportrecord = at + 24; leave; end
-    at = at + 24 + <at..i64>(at + 16) image
-    at = at + (8 - at <mod> 8) <mod> 8
-  end
   call check(exportrecord > 0, 'fixture has reciprocal export record')
   broken = image; <at..u32>(exportrecord + 4) broken = procedureid + 1
   catalog = .llbinmeta..catalog(broken); signature = catalog.lookup('metafixture.box.§factory')

@@ -34,8 +34,10 @@ expect_error("Unexpected Arguments" a b)
 expect_error("opening file" nonexistent)
 file(WRITE "${WORK}/empty.rxbin" "")
 file(WRITE "${WORK}/bad.rxbin" "cReXx008")
+file(WRITE "${WORK}/truncated.rxbin" "cReXx009")
 expect_error("empty file" empty)
 expect_error("reading file" bad)
+expect_error("reading file" truncated)
 
 # Halfway binary64 values round to an even final digit on either side.
 file(WRITE "${WORK}/ties.rxas" [=[.globals=0
@@ -66,7 +68,7 @@ function(expect_listing image)
   endforeach()
 endfunction()
 expect_listing("${FIXTURES}/tests_disassembler_roundtrip"
-    "RXBIN 008 GRAPH" [=[STRING "hello"]=] [=[DECIMAL "12.5"]=] "FLOAT 1.5"
+    "RXBIN 009 GRAPH" [=[STRING "hello"]=] [=[DECIMAL "12.5"]=] "FLOAT 1.5"
     "EXPOSED-REG g0 <-> as disassembler_roundtrip.shared"
     "EXPOSED-PROC helper() --> as disassembler_roundtrip.helper"
     "META-INLINE" [=[.meta "disassembler_roundtrip.helper"=".inline" "I4]=]

@@ -1,6 +1,7 @@
-/* cREXX License (MIT). RXBIN 008 wire, model and corpus checks. */
+/* cREXX License (MIT). RXBIN 009 wire, model and corpus checks. */
 options levelb
 import rxfnsb
+import llrxascatalog
 import llrxbin
 
 check: procedure = .int
@@ -32,9 +33,9 @@ append_record: procedure = .void
   return
 
 constant_bytes: procedure = .binary
-  arg raw = .binary
+  arg raw = .binary, add_nul = 0
   body = .binary; size = .int; at = .int
-  size = 16 + <blen>(raw); at = 16
+  size = 16 + <blen>(raw) + (add_nul <> 0); at = 16
   assembler bresize body,size
   <at..i64>(0) body = <blen>(raw); <at..i64>(8) body = <blen>(raw)
   assembler bupdate body,at,raw
@@ -43,14 +44,21 @@ constant_bytes: procedure = .binary
 record_sections: procedure = .void
   arg expose constants = .binary, expose metadata = .binary
   body = .binary
-  constants = section_header('RXC8',16); metadata = section_header('RXD8',16)
+  /* RXC9 directory: 16B header + 3 x u32 pool_first[0..2] + 7 x u32 slot_off[0..6] = 56B. */
+  constants = section_header('RXC9',56); metadata = section_header('RXD9',16)
   <at..u32>(8) constants = 2; <at..u32>(8) metadata = 2
-  call append_record constants,0,0,0,constant_bytes('symbol' as .binary)
-  call append_record constants,0,1,1,constant_bytes(x2bin('5258493100ff'))
-  /* Pool 0 IDs 4/5 are a procedure and an exposed procedure. */
-  body = x2bin('ffffffff000000000000000000000000ffffffff0100000070')
+  <at..u32>(16) constants = 0; <at..u32>(20) constants = 6; <at..u32>(24) constants = 7
+  <at..u32>(28 + 0 * 4) constants = <blen>(constants)
+  call append_record constants,0,0,0,constant_bytes('symbol' as .binary,1)
+  <at..u32>(28 + 1 * 4) constants = <blen>(constants)
+  call append_record constants,0,1,1,constant_bytes(x2bin('5258493100ff'),0)
+  /* Pool 0 IDs 4/5 are a procedure and an exposed procedure (with wire trailing NUL). */
+  <at..u32>(28 + 4 * 4) constants = <blen>(constants)
+  body = x2bin('ffffffff000000000000000000000000ffffffff010000007000')
   call append_record constants,0,4,4,body
-  call append_record constants,0,5,6,x2bin('ffffffff04000000000000000100000065')
+  <at..u32>(28 + 5 * 4) constants = <blen>(constants)
+  call append_record constants,0,5,6,x2bin('ffffffff0400000000000000010000006500')
+  <at..u32>(28 + 6 * 4) constants = <blen>(constants)
   call append_record constants,1,0,3,x2bin('0000000000000080')
   body = x2bin('ffffffffffffffff00000000000000000000000001000000')
   call append_record metadata,0,2,16,body
@@ -61,20 +69,21 @@ record_sections: procedure = .void
 graph_sections: procedure = .void
   arg expose facts = .binary, expose indexes = .binary
   at = .int; name = .binary
-  facts = section_header('RXG8',79); indexes = section_header('RXI8',52)
+  /* RXG9 pads 48 + 7 = 55 up to align8(55) = 56 before the 24-byte Type row (80 bytes total). */
+  facts = section_header('RXG9',80); indexes = section_header('RXI9',52)
   <at..u32>(8) facts = 7; <at..u32>(12) facts = 1
   at = 48; name = 'object' as .binary
   assembler bupdate facts,at,name
-  <at..u32>(59) facts = 6; <at..u32>(63) facts = 1
+  <at..u32>(60) facts = 6; <at..u32>(64) facts = 1
   /* FNV-1a of the six bytes of 'object'; the sorted hash index names type 0. */
-  <at..i64>(71) facts = -5275899157603786120
+  <at..i64>(72) facts = -5275899157603786120
   <at..u32>(8) indexes = 1; <at..i64>(40) indexes = -5275899157603786120
   return
 
 module_sections: procedure = .void
   arg expose modules = .binary, expose code = .binary, nop_count = .int
-  left_code = .binary; names = .binary; size = .int; i = .int; p = .int; t = .int
-  modules = section_header('RXM8',208)
+  left_code = .binary; names = .binary; size = .int; p = .int; t = .int
+  modules = section_header('RXM9',208)
   <at..u32>(8) modules = 2; <at..u32>(12) modules = 2
   /* left, empty description, right, empty description. */
   names = x2bin('6c656674000072696768740000'); p = 192
@@ -83,10 +92,11 @@ module_sections: procedure = .void
   <at..i64>(32) modules = 197; <at..i64>(40) modules = 1
   <at..i64>(104) modules = 198; <at..i64>(112) modules = 6
   <at..i64>(120) modules = 204; <at..i64>(128) modules = 1
-  /* LOAD r0,INT64_MIN, RET, INULL. The last tiny token cannot be paired
-   * across module boundaries. Module two consists of INULL words. */
-  left_code = x2bin('88ffffffffffffffffff2b00')
-  size = (nop_count + 1) <idiv> 2
+  /* RXQ9 width-flagged halfwords:
+   * LOAD r0,INT64_MIN (op=1, wc0=0, wc1=2 -> hdr=0x2001, r0=0x0000, i64=0x8000000000000000),
+   * RET (op=43 -> hdr=0x002B), INULL (op=0 -> hdr=0x0000). Module two has nop_count INULLs. */
+  left_code = x2bin('0120000000000000000000802b000000')
+  size = nop_count * 2
   <at..i64>(48) modules = 8; <at..i64>(56) modules = <blen>(left_code)
   <at..i64>(64) modules = 5; <at..u32>(84) modules = 4
   <at..u32>(88) modules = 5; <at..u32>(92) modules = 2
@@ -95,9 +105,8 @@ module_sections: procedure = .void
   <at..u32>(172) modules = 4294967295; <at..u32>(176) modules = 4294967295
   <at..u32>(180) modules = 4294967295
   p = 8 + <blen>(left_code)
-  code = section_header('RXQ8',p + size); t = 8
+  code = section_header('RXQ9',p + size); t = 8
   assembler bupdate code,t,left_code
-  do i = 0 to (nop_count <idiv> 2) - 1; <at..u8>(p + i) code = 128; end
   return
 
 fixture: procedure = .binary
@@ -111,7 +120,7 @@ fixture: procedure = .binary
   do k = 1 to 6
     n = (n + 7) <and> -8; offsets[k] = n; n = n + <blen>(sections[k])
   end
-  image = 'cReXx008' as .binary
+  image = 'cReXx009' as .binary
   assembler bresize image,n
   <at..u32>(8) image = 64; <at..i64>(16) image = n; <at..u32>(24) image = 6
   <at..u32>(28) image = 2; <at..i64>(32) image = 64
@@ -161,6 +170,10 @@ invalid_images: procedure = .int
   failures = refused(raw,'truncated header')
   raw = original; <at..u8>(0) raw = 0
   failures = failures + refused(raw,'bad magic')
+  raw = original; <at..u8>(7) raw = 56
+  failures = failures + refused(raw,'retired cReXx008 magic')
+  raw = original; <at..u32>(12) raw = 4
+  failures = failures + refused(raw,'reserved format_flags bit')
   raw = original; <at..u8>(63) raw = 1
   failures = failures + refused(raw,'reserved header byte')
   raw = original; <at..u8>(76) raw = 1
@@ -175,19 +188,22 @@ invalid_images: procedure = .int
   <at..u32>(68) raw = 1; <at..i64>(88) raw = 3; <at..i64>(96) raw = 4
   <at..u8>(at) raw = 1; <at..u8>(at + 1) raw = 0; <at..u8>(at + 2) raw = 0
   failures = failures + refused(raw,'invalid compressed section')
+  raw = original; at = <at..i64>(240) raw; <at..u8>(at + 55) raw = 1
+  failures = failures + refused(raw,'non-zero RXG9 string table alignment padding')
   raw = original; at = <at..i64>(200) raw
   <at..u32>(at + 60) raw = 5
   failures = failures + refused(raw,'META_INLINE payload references exposed procedure kind 6')
   raw = original; <at..u32>(at + 24) raw = 24
   failures = failures + refused(raw,'retired metadata kind')
   raw = original; at = <at..i64>(280) raw; <at..u32>(at + 8) raw = 2
-  return failures + refused(raw,'mismatched RXG8 and RXI8 counts')
+  return failures + refused(raw,'mismatched RXG9 and RXI9 counts')
 
 structured_checks: procedure = .int
   arg original = .binary
   image = .llrxbin..image(); reread = .llrxbin..image(); assembled = .llrxbin..image()
   mods = .llrxbin..modules; pp = .llrxbin..pools; graph = .llrxbin..graph
-  plain = .binary; compressed = .binary; body = .binary; text = .binary; temp = .binary
+  plain = .binary; compressed = .binary; full_zip = .binary; be_raw = .binary; be_zip = .binary
+  body = .binary; text = .binary; temp = .binary
   failures = .int; at = .int; changed = .int
   cell_changed = .int; record_changed = .int; flags_changed = .int
   if \image.decode(original) then return check(0,'handwritten image: ' || image.error())
@@ -195,8 +211,8 @@ structured_checks: procedure = .int
   failures = check(mods.count() = 2 & pp.count() = 2 & mods.poolindex(1) = 1,'two independent modules and pools')
   failures = failures + check(mods.namebytes(0) = ('left' as .binary) & mods.namebytes(1) = ('right' as .binary),'module names')
   failures = failures + check(mods.headerfield(0,4) = 2 & mods.headerfield(1,4) = 4294967295,'metadata head and NONE sentinel')
-  failures = failures + check(mods.wordcount(0) = 5 & mods.cell(0,0) = 1 & mods.cell(0,2) = (-9223372036854775807 - 1),'paired tiny and minimum signed integer')
-  failures = failures + check(mods.cell(0,4) = 0 & mods.cell(1,0) = 0,'paired tiny flushed at module end')
+  failures = failures + check(mods.wordcount(0) = 5 & mods.cell(0,0) = 1 & mods.cell(0,2) = (-9223372036854775807 - 1),'width-flagged halfword and minimum signed integer')
+  failures = failures + check(mods.cell(0,4) = 0 & mods.cell(1,0) = 0,'halfword stream boundary across modules')
   body = pp.payload(0,1); text = x2bin('060000000000000006000000000000005258493100ff')
   failures = failures + check(body = text & pp.kind(0,1) = 1 & pp.kind(1,0) = 3,'binary capsule bytes and pool-local ID')
   failures = failures + check(pp.kind(0,2) = 16 & pp.kind(0,3) = 20 & pp.kind(0,5) = 6,'metadata and exposed procedure are distinct kinds')
@@ -206,9 +222,20 @@ structured_checks: procedure = .int
   failures = failures + check(plain = original,'canonical plain wire identity')
   compressed = image.encode(1)
   at = <blen>(plain)
-  failures = failures + check(<blen>(compressed) < at,'compressed image selects smaller sections')
+  failures = failures + check(<blen>(compressed) < at,'default compress=1 shrinks cold sections')
+  failures = failures + check(<at..u32>(68) compressed = 0 & <at..u32>(108) compressed = 0 & <at..u32>(148) compressed = 0 & <at..u32>(228) compressed = 0,'default compress=1 keeps hot XIP sections 1,2,3,5 raw')
   if \reread.decode(compressed) then return failures + check(0,'compressed handwritten image: ' || reread.error())
   failures = failures + check(reread.encode(0) = plain,'compressed image returns to canonical plain bytes')
+  full_zip = image.encode(2)
+  failures = failures + check(<blen>(full_zip) <= <blen>(compressed),'compress=2 packs eligible hot sections too')
+  if \reread.decode(full_zip) then return failures + check(0,'compress=2 decode: ' || reread.error())
+  failures = failures + check(reread.encode(0) = plain,'compress=2 returns to canonical plain bytes')
+  be_raw = image.encode_options(0,1)
+  if \reread.decode(be_raw) then return failures + check(0,'big-endian raw decode: ' || reread.error())
+  failures = failures + check(reread.format_flags() = 1 & reread.encode_options(0,0) = plain,'big-endian raw round-trips to canonical LE bytes')
+  be_zip = image.encode_options(1,3)
+  if \reread.decode(be_zip) then return failures + check(0,'big-endian stripped decode: ' || reread.error())
+  failures = failures + check(reread.format_flags() = 3 & reread.encode_options(0,0) = plain,'big-endian stripped round-trips to canonical LE bytes')
   /* Accept older STRING_CONST payloads as well as the binary RXI1 seal. */
   temp = original; at = <at..i64>(200) temp
   <at..u32>(at + 60) temp = 0
@@ -233,6 +260,52 @@ structured_checks: procedure = .int
   failures = failures + check(changed & pp.validate(),'replacement is a valid standalone pool')
   temp = reread.compose(mods,pp,graph,0)
   return failures + check(<blen>(temp) = 0 & reread.error() <> '','composing edited tables rechecks external head kind')
+
+/* Exercise wide-arity escape headers (CALL4, arity=6 -> hdr = op | (3<<10) + esc),
+ * 32-bit wc=1 and 64-bit wc=2 immediates, and word_pc <-> hw_pc branch/proc mapping
+ * across both LE and BE RXBIN 009 containers. */
+wide_escape_and_pc_checks: procedure = .int
+  cat = .llrxascatalog..catalog()
+  m = .llrxbin..modules(); p = .llrxbin..pools(); g = .llrxbin..graph()
+  im = .llrxbin..image(); rd = .llrxbin..image()
+  slots = .int[]; sizes = .int[]; cells = .binary; proc0 = .binary; proc1 = .binary
+  le_img = .binary; be_img = .binary; rxq_off = .int; hdr = .int; failures = .int
+  op_loadi = .int; op_beq = .int; op_call4 = .int; op_reti = .int; i = .int; none = .int
+  none = 4294967295; slots[1] = 2
+  do i = 1 to 9; sizes[i] = 0; end
+  if \p.reset(slots) | \g.prepare(x2bin('00'),sizes) | \m.reset(1) then return check(0,'wide escape builders')
+  op_loadi = cat.find('load','RI'); op_beq = cat.find('beq','LRI')
+  op_call4 = cat.find('call4','RPRRRR'); op_reti = cat.find('ret','I')
+  /* proc 0 (main) at word_pc=0, proc 1 (callee) at word_pc=16 (after 64-bit load + beq + call4 + ret). */
+  proc0 = x2bin('01000000060000000000000000000000ffffffff010000006d')
+  proc1 = x2bin('ffffffff050000001000000000000000ffffffff0100000063')
+  call p.setrecord(0,0,4,proc0); call p.setrecord(0,1,4,proc1)
+  /* word 0..2: load r1, 100000 (wc1=1, 2 hw); word 3..5: load r2, 5000000000 (wc1=2, 4 hw);
+   * word 6..9: beq 14, r1, -70000 (wc2=1); word 10..16: call4 r0, 1, r1, r2, r3, r4 (arity=6 -> escape!);
+   * word 14..15? Wait: 0..2 (3), 3..5 (3), 6..9 (4), 10..16 (7), 17..18 (2) -> callee at word 19! */
+  <at..i64>(8) proc1 = 19
+  call p.setrecord(0,1,4,proc1)
+  call binresize cells,21 * 8
+  <packed..int>(0) cells = op_loadi; <packed..int>(1) cells = 1; <packed..int>(2) cells = 100000
+  <packed..int>(3) cells = op_loadi; <packed..int>(4) cells = 2; <packed..int>(5) cells = 5000000000
+  <packed..int>(6) cells = op_beq; <packed..int>(7) cells = 17; <packed..int>(8) cells = 1; <packed..int>(9) cells = -70000
+  <packed..int>(10) cells = op_call4; <packed..int>(11) cells = 0; <packed..int>(12) cells = 1
+  <packed..int>(13) cells = 1; <packed..int>(14) cells = 2; <packed..int>(15) cells = 3; <packed..int>(16) cells = 4
+  <packed..int>(17) cells = op_reti; <packed..int>(18) cells = 0
+  <packed..int>(19) cells = op_reti; <packed..int>(20) cells = 9
+  if \m.define(0,'wide' as .binary,''x as .binary,0,0,0,0,none,none,cells) then return check(0,m.error())
+  le_img = im.compose_options(m,p,g,0,0)
+  be_img = im.compose_options(m,p,g,0,1)
+  if <blen>(le_img) = 0 | <blen>(be_img) = 0 then return check(0,im.error())
+  /* Verify wire RXQ9 uses w1==3 escape on CALL4 (at hw_pc = 4 + 6 + 5 = 15 -> byte offset 8 + 30 = 38). */
+  rxq_off = <at..i64>(120) le_img
+  hdr = <at..u16>(rxq_off + 8 + 15 * 2) le_img
+  failures = check(hdr = (op_call4 <or> (3 <shl> 10)),'CALL4 emits w1==3 escape header halfword')
+  if \rd.decode(be_img) then return failures + check(0,'BE wide escape decode: ' || rd.error())
+  m = rd.moduledata(); p = rd.pooldata()
+  failures = failures + check(m.cell(0,2) = 100000 & m.cell(0,5) = 5000000000 & m.cell(0,7) = 17 & m.cell(0,9) = -70000,'BE 32/64-bit immediates and branch word_pc round-trip')
+  failures = failures + check(m.cell(0,10) = op_call4 & m.cell(0,16) = 4 & (<at..i64>(8) (p.payload(0,1))) = 19,'BE CALL4 escape and PROC_CONST.start word_pc round-trip')
+  return failures + check(rd.encode_options(0,0) = le_img,'BE wide escape image re-encodes to exact LE bytes')
 
 scaling_checks: procedure = .int
   image = .llrxbin..image(); bytes = .binary
@@ -263,7 +336,8 @@ corpus_check: procedure = .int
   do i = 0 to 5
     if <at..u32>(68 + i * 40) source = 1 then compressed = compressed + 1
   end
-  failures = failures + check(compressed > 0,path || ' contains LZSS sections')
+  failures = failures + check(compressed > 0,path || ' contains LZSS cold sections')
+  failures = failures + check(<at..u32>(68) source = 0 & <at..u32>(108) source = 0 & <at..u32>(148) source = 0 & <at..u32>(228) source = 0,path || ' keeps hot XIP sections uncompressed')
   do i = 0 to pools.count() - 1
     n = pools.records(i)
     do j = 0 to n - 1
@@ -280,7 +354,7 @@ corpus_check: procedure = .int
   return failures + check(second.encode(0) = plain,path || ' stable regenerated code, pools, metadata and graph')
 
 /* Assemble a new image without a decoder or a pre-existing binary template.
- * RET -3 encodes as the opcode 45 and the zigzag immediate 5. */
+ * RET -3 encodes as opcode 45 (0x002D, wc0=0) and int16 -3 (0xFFFD). */
 writer_check: procedure = .int
   m = .llrxbin..modules(); p = .llrxbin..pools(); g = .llrxbin..graph()
   img = .llrxbin..image(); reader = .llrxbin..image()
@@ -295,8 +369,8 @@ writer_check: procedure = .int
   out = img.compose(m,p,g,0)
   if <blen>(out) = 0 then return check(0,img.error())
   offset = <at..i64>(120) out
-  stream = <at..binary>(offset,10) out
-  failures = check(bincompare(stream,x2bin('52585138010000002D05')) = 0,'new RXQ8 uses RET and signed zigzag')
+  stream = <at..binary>(offset,12) out
+  failures = check(bincompare(stream,x2bin('52585139010000002D00FDFF')) = 0,'new RXQ9 uses RET halfword header and int16 -3')
   if \reader.decode(out) then return failures + check(0,reader.error())
   m = reader.moduledata()
   return failures + check(m.count() = 1 & m.wordcount(0) = 2 & m.cell(0,1) = -3,'constructed module loads into fresh decoder')
@@ -345,6 +419,7 @@ main: procedure = .int
   failures = compression_checks()
   failures = failures + writer_check()
   failures = failures + factory_operand_check()
+  failures = failures + wide_escape_and_pc_checks()
   failures = failures + invalid_images(input)
   failures = failures + structured_checks(input)
   failures = failures + scaling_checks()

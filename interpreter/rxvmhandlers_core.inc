@@ -26,7 +26,7 @@
 RXVM_HANDLER(LOAD_REG_INT,
     VM_ADVANCE(2);
     DEBUG("TRACE - LOAD R%d,%d\n", (int) REG_IDX(1), (int) op2I);
-    set_int(op1R, op2I);
+    set_int_or_bin_cursor(op1R, op2I);
     DISPATCH;
 )
 
@@ -130,8 +130,8 @@ RXVM_HANDLER(RET_INT,
             unsigned char is_interrupt = current_frame->is_interrupt;
             if (current_frame->return_reg) {
                 RXVM_PANEL_COPY_ROLE(RXVM_PANEL_RESULT_COPY);
-                current_frame->return_reg->int_value = op1I;
-                RXVM_PANEL_COPY_BYTES(sizeof(current_frame->return_reg->int_value));
+                set_int(current_frame->return_reg, op1I);
+                RXVM_PANEL_COPY_BYTES(sizeof(rxinteger));
                 RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
             }
             if (current_frame->invocation) rxvm_invoke_complete(current_frame->invocation, 1);

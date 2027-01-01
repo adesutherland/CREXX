@@ -86,7 +86,7 @@ int rxvm_object_set_type(rxpa_attribute_value destination,
     }
     free(canonical);
     if (!type_ref) return -1;
-    ((value *)destination)->object_type = type_ref;
+    rxvm_value_set_object_type((value *)destination, type_ref);
     clear_value_uninitialized_object((value *)destination);
     return 0;
 }
@@ -95,9 +95,16 @@ static void rxpa_callmethod_set_signal(value *signal,
                                        rxsignal code,
                                        const char *message) {
     if (!signal) return;
-    if (signal->num_attributes) set_num_attributes(signal, 0);
-    set_int(signal, (rxinteger)code);
+    if (rxvm_num_attrs(signal)) set_num_attributes(signal, 0);
+    if ((int)code == 0 && (!message || !*message)) {
+        set_int(signal, 0);
+        return;
+    }
     set_null_string(signal, message ? message : "");
+    if ((int)code > 0 && (int)code < 256) {
+        signal->val_flags |= RXVM_VAL_FLAG_RXPA_SIGNAL;
+        signal->meta_i16 = (int16_t)code;
+    }
 }
 
 int rxvm_callmethod(rxpa_attribute_value receiver,

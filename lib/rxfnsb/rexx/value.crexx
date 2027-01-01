@@ -67,6 +67,8 @@ value: procedure = .string
   address_object = 0
   meta_array = 0
   meta_entry = ""
+  meta_count = 0
+  entry_tag = ""
 
   assembler strlower reg,inputstring
   assembler strupper fallback,inputstring
@@ -80,22 +82,24 @@ value: procedure = .string
   do a = addr to 0 by -1
     stop_scan = 0
     assembler metaloaddata meta_array,module,a
-    do i = 1 to meta_array
+    assembler getattrs meta_count,meta_array
+    do i = 1 to meta_count
       assembler attrlink meta_entry,meta_array,i
+      assembler typeof entry_tag,meta_entry
 
       /* Process every record at the entry address before stopping. */
-      if meta_entry = ".meta_func" then do
+      if entry_tag = ".meta_func" then do
         stop_scan = 1
         iterate
       end
 
-      if meta_entry = ".meta_clear" then do
+      if entry_tag = ".meta_clear" then do
         assembler attrlink symbol,meta_entry,1
         if pos(needle, symbol || "@") > 0 then stop_scan = 1
         iterate
       end
 
-      if meta_entry = ".meta_const" then do
+      if entry_tag = ".meta_const" then do
         assembler attrlink symbol,meta_entry,1
         if pos(needle, symbol || "@") > 0 then do
           assembler attrlink constant_value,meta_entry,4
@@ -104,7 +108,7 @@ value: procedure = .string
         iterate
       end
 
-      if meta_entry = ".meta_reg" then do
+      if entry_tag = ".meta_reg" then do
         assembler attrlink symbol,meta_entry,1
         if pos(needle, symbol || "@") = 0 then iterate
 
@@ -198,27 +202,31 @@ symbol: procedure = .string
   assembler attrlink module,address_object,1
   assembler attrlink addr,address_object,2
 
+  meta_count = 0
+  entry_tag = ""
   result = "LIT"
   do a = addr to 0 by -1
     stop_scan = 0
     assembler metaloaddata meta_array,module,a
-    do i = 1 to meta_array
+    assembler getattrs meta_count,meta_array
+    do i = 1 to meta_count
       assembler attrlink meta_entry,meta_array,i
-      if meta_entry = ".meta_func" then do
+      assembler typeof entry_tag,meta_entry
+      if entry_tag = ".meta_func" then do
         stop_scan = 1
         iterate
       end
-      if meta_entry = ".meta_clear" then do
+      if entry_tag = ".meta_clear" then do
         assembler attrlink sym,meta_entry,1
         if pos(needle, sym || "@") > 0 then return "LIT"
         iterate
       end
-      if meta_entry = ".meta_const" then do
+      if entry_tag = ".meta_const" then do
         assembler attrlink sym,meta_entry,1
         if pos(needle, sym || "@") > 0 then return "VAR"
         iterate
       end
-      if meta_entry = ".meta_reg" then do
+      if entry_tag = ".meta_reg" then do
         assembler attrlink sym,meta_entry,1
         if pos(needle, sym || "@") > 0 then return "VAR"
         iterate

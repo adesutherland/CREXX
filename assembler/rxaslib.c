@@ -272,7 +272,7 @@ int rxasoutf(Assembler_Context *scanner) {
         module.instructions = pgm->binary;
         module.constant = pgm->const_pool;
         if (write_module(&module,outFile) != 0) {
-            fprintf(stderr, "Can't write RXBIN 008 output %s: %s\n",
+            fprintf(stderr, "Can't write RXBIN 009 output %s: %s\n",
                     effective_output_file_name,
                     rxbin_last_error() ? rxbin_last_error() : "unknown RXBIN error");
             platform_output_finish(&output, 0);

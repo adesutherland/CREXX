@@ -19,8 +19,8 @@ static int failures;
 
 static int text_is(const value *v, const char *text) {
     size_t length = strlen(text);
-    return v->string_length == length &&
-           (!length || memcmp(v->string_value, text, length) == 0);
+    return rxvm_str_len(v) == length &&
+           (!length || memcmp(rxvm_str_ptr(v), text, length) == 0);
 }
 
 static void insert_and_check(value *stem, const char *key_text,
@@ -73,13 +73,11 @@ int main(void) {
     insert_and_check(&stem, "short-key", "short-value");
     insert_and_check(&stem, long_key, long_value);
 
-    CHECK(rxvm_memory_owner(
-                  stem.attributes[RXSTEM_KEYS_ATTRIBUTE]
-                          ->attributes[1]->string_value) == worker,
+    CHECK(stem.kind == RXVM_VAL_STEM && stem.u.stem != 0,
+          "stem owns a dedicated stem sidecar");
+    CHECK(rxvm_memory_owner(rxvm_attr_at(&stem.u.stem->keys, 1)->u.str) == worker,
           "long stem key uses the worker allocator");
-    CHECK(rxvm_memory_owner(
-                  stem.attributes[RXSTEM_VALUES_ATTRIBUTE]
-                          ->attributes[1]->string_value) == worker,
+    CHECK(rxvm_memory_owner(rxvm_attr_at(&stem.u.stem->values, 1)->u.str) == worker,
           "long stem value uses the worker allocator");
 
     clear_value(&stem);

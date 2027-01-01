@@ -517,6 +517,7 @@ static int emit_c90_procedure(FILE *fp, const rxnano_forge_unit *unit,
                 break;
 
             case AUTO_OP_DEOPT:
+            case AUTO_OP_CALL_DYNAMIC:
                 fputs("    ", fp);
                 emit_guard_fail(fp, ins->pc, 0, &used_deopt);
                 fputc('\n', fp);
@@ -2016,8 +2017,10 @@ int rxnano_forge_emit_c90(const rxnano_forge_unit *unit) {
           "}\n\n"
           "static rxnf_value *rxnf_sel_attr(rxnf_value *root, rxn_i64 idx1) {\n"
           "    if (root && root->kind == RXNF_KIND_OBJ && root->u.obj) {\n"
-          "        if (idx1 >= 1 && (rxn_u64)idx1 <= (rxn_u64)root->u.obj->num_attrs && root->u.obj->attrs)\n"
+          "        if (idx1 >= 1 && (rxn_u64)idx1 <= (rxn_u64)root->u.obj->num_attrs && root->u.obj->attrs) {\n"
+          "            root->u.obj->num_chunks = (rxn_u16)(root->u.obj->num_chunks | 0x8000u);\n"
           "            return root->u.obj->attrs[(size_t)idx1 - 1u];\n"
+          "        }\n"
           "        return (rxnf_value *)0;\n"
           "    }\n"
           "    return (rxnf_value *)rxnano_forge_cb_select_attr_slow(root, idx1);\n"

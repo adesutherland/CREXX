@@ -103,8 +103,8 @@ selection_checks: procedure = .int
   failures = failures+check(\link.input('truncated',broken),'reject partial second container')
   failures = failures+check(\link.link() & <blen>(link.image()) = 0 & link.map_text() == '','no successful prefix leaks')
   link = .llrxlink..job()
-  <at..u8>(7) root = 55
-  failures = failures+check(\link.input('v7',root),'reject an earlier RXBIN header')
+  <at..u8>(7) root = 56
+  failures = failures+check(\link.input('v8',root),'reject retired RXBIN 008 header')
   return failures+bad_initializer(a)
 
 /* Hand target: load 12 and 6, multiply by 3, add, print, return zero.
@@ -224,7 +224,7 @@ scaling: procedure = .int
   end
   return failures
 
-/* In-memory RXBIN 008 single-module fixture builder for RTA GC unit tests. */
+/* In-memory RXBIN 009 single-module fixture builder for RTA GC unit tests. */
 gc_mod: class
   _name = .string
   _globals = .int
@@ -442,6 +442,24 @@ gc_mod: class
     f = .int[]
     f[1] = str(sym); f[2] = pid
     return append_meta(21,_wcount,f)
+
+  meta_trace_clause: method = .int
+    arg addr = .int
+    body = .binary; sz = .int; id = .int; prev = .binary
+    sz = 52
+    assembler bresize body,sz
+    <at..u32>(0) body = _mtail; <at..u32>(4) body = 4294967295
+    <at..i64>(8) body = addr; <at..u8>(16) body = 67; <at..u8>(17) body = 78
+    <at..i64>(28) body = -1; <at..u32>(36) body = 4294967295; <at..u32>(40) body = 4294967295
+    id = add_rec(18,body)
+    if _mhead = 4294967295 then _mhead = id
+    else do
+      prev = _payloads[_mtail+1]
+      <at..u32>(4) prev = id
+      _payloads[_mtail+1] = prev
+    end
+    _mtail = id
+    return id
 
   emit0: method = .void
     arg op = .int
@@ -801,6 +819,7 @@ main: procedure = .int
   failures = failures+scaling()
   failures = failures+gc_procs_checks()
   failures = failures+extends_link_checks()
+  failures = failures+rxbin009_link_checks()
   say 'failures=' || failures
   return failures
 
@@ -889,7 +908,7 @@ extends_link_checks: procedure = .int
   rd1 = .llrxbin..image()
   if \rd1.decode(job1.image()) then return failures + check(0,'decode RTA .extends image: ' || rd1.error())
   p_rta = rd1.pooldata()
-  failures = failures + check(rd1.moduledata().count() = 4 & rd1.graphdata().count(4) = 3 & rd1.graphdata().count(7) = 6 & pool_has_proc(p_rta,'base_val') & pool_has_proc(p_rta,'baseif_tag') & \pool_has_proc(p_rta,'subif_stub'),'linked RXG8 preserves 3 edges and 6 inherited/default dispatches under gc_procs while pruning subif_stub')
+  failures = failures + check(rd1.moduledata().count() = 4 & rd1.graphdata().count(4) = 3 & rd1.graphdata().count(7) = 6 & pool_has_proc(p_rta,'base_val') & pool_has_proc(p_rta,'baseif_tag') & \pool_has_proc(p_rta,'subif_stub'),'linked RXG9 preserves 3 edges and 6 inherited/default dispatches under gc_procs while pruning subif_stub')
 
   /* Negative link contract: SubCls implements SubIf (extending BaseIf), but neither SubCls nor BaseCls defines BaseIf.val! */
   m_bad = .gc_mod('ext_bad.rxas',0)
@@ -914,4 +933,98 @@ extends_link_checks: procedure = .int
   call bad_job.input('subif.rxbin',img_subif)
   call bad_job.input('baseif.rxbin',img_baseif)
   failures = failures + check(\bad_job.link(0,0,0,0) & pos('does not satisfy interface member extl.baseif.val',bad_job.error()) > 0,'linker rejects unsatisfied super-interface obligation across .extends')
+  return failures
+
+/* Verify RXBIN 009 cross-module .jtable BINARY_CONST isolation (when two modules
+ * have byte-identical word_pc jump tables that lower to distinct hw_pc targets),
+ * -s --keep-lines META_SOURCE_STEP preservation, XIP/all-LZSS compression modes,
+ * and --endian=be container output + multi-container BE input linking. */
+rxbin009_link_checks: procedure = .int
+  cat = .llrxascatalog..catalog()
+  op_loadi = .int; op_jumpi = .int; op_reti = .int; op_call0 = .int
+  m1 = .gc_mod; m2 = .gc_mod
+  jt1 = .int; jt2 = .int; imp_h = .int; f_src = .int[]
+  img1 = .binary; img2 = .binary; out_be = .binary; out_xip = .binary; out_zip = .binary
+  job_jt = .llrxlink..job(); job_s = .llrxlink..job(); job_kl = .llrxlink..job()
+  job_be_in = .llrxlink..job(); job_zip = .llrxlink..job()
+  rd = .llrxbin..image(); mods = .llrxbin..modules; pools = .llrxbin..pools
+  bid0 = .int; bid1 = .int; has17 = .int; has18 = .int; i = .int; failures = .int
+
+  failures = 0
+  op_loadi = cat.find('load','RI'); op_jumpi = cat.find('jumpi','RB')
+  op_reti = cat.find('ret','I'); op_call0 = cat.find('call','RP')
+
+  /* Module 1: main() has load r0,1 (1-hw immediate, 3 words = 3 hw), jumpi r0,jt1 (3 words = 2 hw),
+   * ret 10 (word_pc=6, hw_pc=5), ret 20 (word_pc=8, hw_pc=7), call helper, ret 0.
+   * Module 2: helper() has load r0,5000000000 (4-hw 64-bit immediate, 3 words = 6 hw!),
+   * jumpi r0,jt2 (3 words = 2 hw), ret 10 (word_pc=6, hw_pc=8), ret 20 (word_pc=8, hw_pc=10).
+   * Notice jt1 and jt2 have IDENTICAL logical word_pc targets (6 and 8), so leaf() would merge
+   * them without relocate_jtable isolation, whereas their wire hw_pc targets differ (5,7 vs 8,10)! */
+  m1 = .gc_mod('jt_mod1.rxas',0)
+  imp_h = m1.import_proc('helper','jt.helper','.int','')
+  call m1.local_proc('main',2,'','','','')
+  jt1 = m1.jtable_int2(1,6,2,8)
+  f_src[1] = m1.str('jt_mod1.rexx'); f_src[2] = m1.str('x = 1')
+  f_src[3] = 10; f_src[4] = 1; f_src[5] = 0; f_src[6] = 0; f_src[7] = 5; f_src[8] = 1
+  call m1.append_meta(17,0,f_src)
+  call m1.meta_trace_clause(0)
+  call m1.emit2(op_loadi,0,1)
+  call m1.emit2(op_jumpi,0,jt1)
+  call m1.emit1(op_reti,10)
+  call m1.emit1(op_reti,20)
+  call m1.emit2(op_call0,1,imp_h)
+  call m1.emit1(op_reti,0)
+  img1 = m1.build()
+
+  m2 = .gc_mod('jt_mod2.rxas',0)
+  call m2.local_proc('helper',2,'jt.helper','.int','','jt.helper')
+  jt2 = m2.jtable_int2(1,6,2,8)
+  call m2.emit2(op_loadi,0,5000000000)
+  call m2.emit2(op_jumpi,0,jt2)
+  call m2.emit1(op_reti,10)
+  call m2.emit1(op_reti,20)
+  img2 = m2.build()
+
+  if <blen>(img1) = 0 | <blen>(img2) = 0 then return check(0,'build jtable isolation fixtures')
+
+  call job_jt.input('m1.rxbin',img1)
+  call job_jt.input('m2.rxbin',img2)
+  if \job_jt.link(0,0,1,0) then return check(0,'jtable isolation link: ' || job_jt.error())
+  if \rd.decode(job_jt.image()) then return check(0,'jtable isolation decode: ' || rd.error())
+  mods = rd.moduledata(); pools = rd.pooldata()
+  bid0 = mods.cell(0,5); bid1 = mods.cell(1,5)
+  failures = failures + check(bid0 <> bid1,'identical word_pc jump tables in distinct modules get isolated BINARY_CONST slots')
+  failures = failures + check(<at..u32>(36) (pools.payload(0,bid0)) = 6 & <at..u32>(48) (pools.payload(0,bid0)) = 8 & <at..u32>(36) (pools.payload(0,bid1)) = 6 & <at..u32>(48) (pools.payload(0,bid1)) = 8,'both isolated jump tables round-trip back to word_pc 6 and 8')
+
+  /* Plain -s strips both tag 17 and tag 18 and sets format_flags = 2 (STRIPPED). */
+  call job_s.input('m1.rxbin',img1); call job_s.input('m2.rxbin',img2)
+  if \job_s.link(1,0,1,0) then return failures + check(0,'plain strip link: ' || job_s.error())
+  if \rd.decode(job_s.image()) then return failures + check(0,'plain strip decode: ' || rd.error())
+  pools = rd.pooldata(); has17 = 0; has18 = 0
+  do i = 0 to pools.records(0) - 1
+    if pools.kind(0,i) = 17 then has17 = 1
+    if pools.kind(0,i) = 18 then has18 = 1
+  end
+  failures = failures + check(rd.format_flags() = 2 & \has17 & \has18,'plain -s sets STRIPPED flag and drops META_SOURCE_STEP + META_TRACE_EVENT')
+
+  /* -s --keep-lines --xip --endian=be retains tag 17, drops tag 18, stores all 6 sections raw, and sets format_flags = 3. */
+  call job_kl.input('m1.rxbin',img1); call job_kl.input('m2.rxbin',img2)
+  if \job_kl.link(1,0,1,0,1,0,1) then return failures + check(0,'keep-lines BE XIP link: ' || job_kl.error())
+  out_be = job_kl.image()
+  if \rd.decode(out_be) then return failures + check(0,'keep-lines BE XIP decode: ' || rd.error())
+  pools = rd.pooldata(); has17 = 0; has18 = 0
+  do i = 0 to pools.records(0) - 1
+    if pools.kind(0,i) = 17 then has17 = 1
+    if pools.kind(0,i) = 18 then has18 = 1
+  end
+  failures = failures + check(rd.format_flags() = 3 & has17 & \has18,'-s --keep-lines --endian=be sets format_flags=3, retains META_SOURCE_STEP, strips META_TRACE_EVENT')
+
+  /* Verify job.input accepts a big-endian cReXx009 container and --compress (mode 2) succeeds. */
+  call job_be_in.input('be_bundle.rxbin',out_be)
+  if \job_be_in.link(0,0,1,0,0,0,0) then return failures + check(0,'BE input link: ' || job_be_in.error())
+  out_xip = job_be_in.image()
+  call job_zip.input('xip.rxbin',out_xip)
+  if \job_zip.link(0,0,1,0,0,2,0) then return failures + check(0,'compress=2 link: ' || job_zip.error())
+  out_zip = job_zip.image()
+  failures = failures + check(<blen>(out_zip) <= <blen>(out_xip) & rd.decode(out_zip),'BE container links cleanly and compress=2 image decodes')
   return failures

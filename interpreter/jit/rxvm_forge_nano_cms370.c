@@ -4610,6 +4610,7 @@ static int emit_cms370_procedure(s370_buf *b, s370_chunk_mgr *cm, s370_buf *roda
             }
 
             case AUTO_OP_DEOPT:
+            case AUTO_OP_CALL_DYNAMIC:
                 S370_LA(b, 0u, 0u, 0u, RXSIGNAL_NOT_IMPLEMENTED);
                 emit_call_rt(b, CTX_FN_PANIC);
                 break;

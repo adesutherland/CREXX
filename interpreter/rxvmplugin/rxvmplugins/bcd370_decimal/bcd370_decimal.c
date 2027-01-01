@@ -681,20 +681,16 @@ static inline void bcd370_store_bcd16(decplugin *plugin, value *v,
         exp >= RXVM_DEC_FAST_EXP_MIN && exp <= RXVM_DEC_FAST_EXP_MAX) {
         uint64_t dw = 0ULL;
         memcpy(&dw, bcd16 + 8, 8u);
-        v->dec_fast_coeff = dw;
-        v->dec_fast_exp = (int16_t)exp;
-        v->dec_fast_digits = (uint8_t)digits;
-        v->dec_fast_flags = (uint8_t)(RXVM_DEC_FAST_ACTIVE | (neg ? RXVM_DEC_FAST_NEG : 0u));
-        if (v->decimal_value) {
-            rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(v->decimal_value);
-            if (hdr) hdr->length = 0u;
+        if (__builtin_expect(v->kind > RXVM_VAL_CSTR || rxvm_val_has_diag(v), 0)) {
+            (void)plugin->reserve_decimal(v, 0u);
         }
+        v->kind = RXVM_VAL_DEC_FAST;
+        v->val_flags = rxvm_dec_fast_pack_flags(v->val_flags, (uint8_t)digits, neg);
+        v->meta_i16 = (int16_t)exp;
+        v->u.dec_fast_coeff = dw;
         return;
     }
 
-    v->dec_fast_flags = 0u;
-    v->dec_fast_digits = 0u;
-    v->dec_fast_exp = 0;
     bcd370_packed_box *box = (bcd370_packed_box *)plugin->reserve_decimal(v, sizeof(bcd370_packed_box));
     if (!box) RX_PANIC_OOM("reserve bcd370 16-byte Packed BCD", sizeof(bcd370_packed_box), "decimal value");
     box->kind = BCD370_KIND_PACKED16;
@@ -726,9 +722,6 @@ static void bcd370_store_decNumber(decplugin *plugin, value *v, const decNumber 
         return;
     }
 
-    v->dec_fast_flags = 0u;
-    v->dec_fast_digits = 0u;
-    v->dec_fast_exp = 0;
     size_t dn_bytes = bcd370_decNumber_bytes(dn->digits > 0 ? (size_t)dn->digits : 1u);
     size_t total = offsetof(bcd370_dn_box, dn) + dn_bytes;
     bcd370_dn_box *box = (bcd370_dn_box *)plugin->reserve_decimal(v, total);
@@ -739,22 +732,24 @@ static void bcd370_store_decNumber(decplugin *plugin, value *v, const decNumber 
 }
 
 static inline void bcd370_unpack(const value *v, bcd370_view *out) {
-    if (v->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+    if (rxvm_value_is_fast_decimal(v)) {
+        uint64_t coeff = rxvm_dec_fast_coeff(v);
         out->is_bcd = 1u;
         out->valid = 1u;
-        out->neg = (v->dec_fast_flags & RXVM_DEC_FAST_NEG) != 0u;
-        out->digits = v->dec_fast_digits;
-        out->exponent = (int32_t)v->dec_fast_exp;
+        out->neg = (uint8_t)(rxvm_dec_fast_is_neg(v) != 0);
+        out->digits = rxvm_dec_fast_digits(v);
+        out->exponent = (int32_t)rxvm_dec_fast_exp(v);
         memset(out->bcd, 0, 8u);
-        memcpy(out->bcd + 8, &v->dec_fast_coeff, 8u);
+        memcpy(out->bcd + 8, &coeff, 8u);
         out->dn_ptr = NULL;
         return;
     }
     size_t len = rxvm_value_heap_decimal_length(v);
-    if (v->decimal_value && len >= sizeof(bcd370_packed_box)) {
-        const uint8_t *raw = (const uint8_t *)v->decimal_value;
+    const void *dec_ptr = rxvm_value_decimal_data(v);
+    if (dec_ptr && len >= sizeof(bcd370_packed_box)) {
+        const uint8_t *raw = (const uint8_t *)dec_ptr;
         if (raw[0] == BCD370_KIND_PACKED16) {
-            const bcd370_packed_box *box = (const bcd370_packed_box *)v->decimal_value;
+            const bcd370_packed_box *box = (const bcd370_packed_box *)dec_ptr;
             out->is_bcd = 1u;
             out->valid = 1u;
             out->neg = (uint8_t)bcd_sign_is_neg((uint8_t)(box->bcd[15] & 0x0Fu));
@@ -765,10 +760,10 @@ static inline void bcd370_unpack(const value *v, bcd370_view *out) {
             return;
         }
     }
-    if (v->decimal_value && len >= offsetof(bcd370_dn_box, dn) + sizeof(decNumber)) {
-        const uint8_t *raw = (const uint8_t *)v->decimal_value;
+    if (dec_ptr && len >= offsetof(bcd370_dn_box, dn) + sizeof(decNumber)) {
+        const uint8_t *raw = (const uint8_t *)dec_ptr;
         if (raw[0] == BCD370_KIND_DECNUMBER) {
-            const bcd370_dn_box *box = (const bcd370_dn_box *)v->decimal_value;
+            const bcd370_dn_box *box = (const bcd370_dn_box *)dec_ptr;
             out->is_bcd = 0u;
             out->valid = 1u;
             out->neg = (box->dn.bits & DECNEG) != 0u;

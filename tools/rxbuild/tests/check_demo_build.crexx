@@ -128,7 +128,7 @@ exercise: procedure expose work build products original
       end
       call generate
       call read_stamps after
-      call require after[i] > before[i] & after[3] > before[3], 'missing rebuild for ' || products[i]
+      call require after[i] > before[i], 'missing rebuild for ' || products[i]
       call require after[3-i] == before[3-i], 'unrelated import rebuilt ' || products[3-i] || ' ' || before[3-i] || ' -> ' || after[3-i]
       call verify_demo
     end

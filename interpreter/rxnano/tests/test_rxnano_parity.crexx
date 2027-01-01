@@ -14,21 +14,17 @@ trim_out: procedure = .string
   arg text = .string
   return strip(changestr('0d0a'x, text, '0a'x), 'B', '0a'x)
 
-pack_rxnbin: procedure expose rxbvm pack_bin bin_dir root
-  arg in_rxbin = .string, out_rxnbin = .string, endian_flag = .string
+pack_c009_xip: procedure expose rxlink root
+  arg in_rxbin = .string, out_rxbin = .string, endian_flag = .string
   pargs = .string[]
-  pargs[1] = '--no-autoload'
-  pargs[2] = pack_bin
-  pargs[3] = bin_dir || '/rxfnsl-rxas.rxbin'
-  pargs[4] = bin_dir || '/rxfnsl.rxbin'
-  pargs[5] = bin_dir || '/library.rxbin'
-  pargs[6] = bin_dir || '/rxfs.rxplugin'
-  pargs[7] = '-a'
-  pargs[8] = endian_flag
-  pargs[9] = in_rxbin
-  pargs[10] = out_rxnbin
-  out = vm_command(rxbvm, pargs, root, 0)
-  call require rxfs..isfile(out_rxnbin) = 1, 'rxnano-pack failed producing ' || out_rxnbin || ': ' || out || vm_stderr()
+  pargs[1] = '-s'
+  pargs[2] = '--xip'
+  pargs[3] = endian_flag
+  pargs[4] = '-o'
+  pargs[5] = out_rxbin
+  pargs[6] = in_rxbin
+  out = vm_command(rxlink, pargs, root, 0)
+  call require rxfs..isfile(out_rxbin) = 1, 'rxlink --xip failed producing ' || out_rxbin || ': ' || out || vm_stderr()
   return
 
 compile_levelb: procedure = .string expose rxc rxas bin_dir root
@@ -56,12 +52,12 @@ assemble_rxas_file: procedure = .string expose rxas root
   call vm_command rxas, aargs, root, 0
   return out_stem || '.rxbin'
 
-assert_4way_parity: procedure expose rxbvm rxnano bin_dir lib_le_rxnbin lib_be_rxnbin root
+assert_4way_parity: procedure expose rxbvm rxnano rxlink bin_dir lib_le_rxnbin lib_be_rxnbin root
   arg label = .string, app_rxbin = .string, use_stdlib = .int
-  app_le = app_rxbin || '.le.rxnbin'
-  app_be = app_rxbin || '.be.rxnbin'
-  call pack_rxnbin app_rxbin, app_le, '--endian=le'
-  call pack_rxnbin app_rxbin, app_be, '--endian=be'
+  app_le = app_rxbin || '.le.rxbin'
+  app_be = app_rxbin || '.be.rxbin'
+  call pack_c009_xip app_rxbin, app_le, '--endian=le'
+  call pack_c009_xip app_rxbin, app_be, '--endian=be'
 
   bargs = .string[]
   if use_stdlib = 1 then do
@@ -99,14 +95,14 @@ assert_4way_parity: procedure expose rxbvm rxnano bin_dir lib_le_rxnbin lib_be_r
   call require nbe_out == ref_out, label || ' Option-2B BE .rxnbin mismatch: got [' || nbe_out || '] expected [' || ref_out || ']'
   return
 
-exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir root lib_le_rxnbin lib_be_rxnbin
+exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano bin_dir root lib_le_rxnbin lib_be_rxnbin
   nl = '0a'x
 
-  /* Pre-pack standard library.rxbin into both LE and BE .rxnbin XIP containers! */
-  lib_le_rxnbin = root || '/library.le.rxnbin'
-  lib_be_rxnbin = root || '/library.be.rxnbin'
-  call pack_rxnbin bin_dir || '/library.rxbin', lib_le_rxnbin, '--endian=le'
-  call pack_rxnbin bin_dir || '/library.rxbin', lib_be_rxnbin, '--endian=be'
+  /* Pre-link standard library.rxbin into both LE and BE raw XIP cReXx009 containers! */
+  lib_le_rxnbin = root || '/library.le.rxbin'
+  lib_be_rxnbin = root || '/library.be.rxbin'
+  call pack_c009_xip bin_dir || '/library.rxbin', lib_le_rxnbin, '--endian=le'
+  call pack_c009_xip bin_dir || '/library.rxbin', lib_be_rxnbin, '--endian=be'
 
   /* 1. RFAM-R1 P0 Core Ops, .extends RXG8 Inheritance, & Cooperative rxfiber */
   rfam_dir = repo || '/interpreter/tests/rxas'
@@ -273,6 +269,41 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir ro
   pc_bin = compile_levelb('rxnano_parse_cursor', pc_src)
   call assert_4way_parity 'rxparse_cursor_regression', pc_bin, 1
 
+  /* 2d. Binary cursor BMOVE/BMEMMOVE & sticky-zeroed .binary -> .int regression */
+  bcur_rxas = ,
+    '.globals=0' || nl || ,
+    'main() .locals=10' || nl || ,
+    '  load r1,0x0102030405060708' || nl || ,
+    '  load r2,0xaabbccdd' || nl || ,
+    '  load r1,2' || nl || ,
+    '  load r3,1' || nl || ,
+    '  icopy r2,r3' || nl || ,
+    '  load r4,3' || nl || ,
+    '  bmove r1,r2,r4' || nl || ,
+    '  load r1,1' || nl || ,
+    '  load r5,3' || nl || ,
+    '  load r6,4' || nl || ,
+    '  bmemmove r1,r5,r6' || nl || ,
+    '  load r7,0x0102bb02bbccdd08' || nl || ,
+    '  bineq r0,r1,r7' || nl || ,
+    '  say r0' || nl || ,
+    '  null r1' || nl || ,
+    '  load r1,42' || nl || ,
+    '  iadd r8,r1,8' || nl || ,
+    '  say r8' || nl || ,
+    '  setattrs r9,2' || nl || ,
+    '  attrlink r2,r9,1' || nl || ,
+    '  load r2,0xdeadbeef' || nl || ,
+    '  unlink r2' || nl || ,
+    '  setattrs r9,0' || nl || ,
+    '  setattrs r9,2' || nl || ,
+    '  attrseti r9,1,24' || nl || ,
+    '  attrgeti r8,1,r9' || nl || ,
+    '  say r8' || nl || ,
+    '  ret 0' || nl
+  bcur_bin = assemble_rxas_file('rxnano_bmove_cursor', bcur_rxas)
+  call assert_4way_parity 'bmove_bmemmove_and_zeroed_bin_int_regression', bcur_bin, 0
+
   /* 3. Strategic Decimal Suite (DIGITS 9, 18, 34, 50, half-even/up, DIDIV/DMOD, DPOW whole & fractional) */
   dec_src = ,
     'options levelb' || nl || ,
@@ -314,10 +345,10 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir ro
   as_dec[1] = '-o'; as_dec[2] = maint_dec_stem; as_dec[3] = repo || '/interpreter/tests/tests_decimal.rxas'
   call vm_command rxas, as_dec, root, 0
   maint_dec_bin = maint_dec_stem || '.rxbin'
-  maint_dec_le  = maint_dec_stem || '_le.rxnbin'
-  maint_dec_be  = maint_dec_stem || '_be.rxnbin'
-  call pack_rxnbin maint_dec_bin, maint_dec_le, '--endian=le'
-  call pack_rxnbin maint_dec_bin, maint_dec_be, '--endian=be'
+  maint_dec_le  = maint_dec_stem || '_le.rxbin'
+  maint_dec_be  = maint_dec_stem || '_be.rxbin'
+  call pack_c009_xip maint_dec_bin, maint_dec_le, '--endian=le'
+  call pack_c009_xip maint_dec_bin, maint_dec_be, '--endian=be'
 
   b_md = .string[]; b_md[1] = '--no-autoload'; b_md[2] = maint_dec_bin
   ref_md_out = trim_out(vm_command(rxbvm, b_md, root, 0))
@@ -447,7 +478,7 @@ exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir ro
   call assert_4way_parity 'SEM_BPSTR', bpstr_bin, 0
   return
 
-main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir root lib_le_rxnbin lib_be_rxnbin
+main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano bin_dir root lib_le_rxnbin lib_be_rxnbin
   arg argv = .string[]
   repo = getenv('CREXX_REPO_ROOT')
   n = argv[0]
@@ -457,15 +488,14 @@ main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano pack_bin bin_dir
       n = n - 2
     end
   end
-  if n < 7 | repo == '' then return 2
+  if n < 6 | repo == '' then return 2
   repo = qa_common..physical_dir_path(repo)
   rxc      = rxfs..abspath(argv[1])
   rxas     = rxfs..abspath(argv[2])
   rxlink   = rxfs..abspath(argv[3])
   rxbvm    = rxfs..abspath(argv[4])
   rxnano   = rxfs..abspath(argv[5])
-  pack_bin = rxfs..abspath(argv[6])
-  bin_dir  = rxfs..abspath(argv[7])
+  bin_dir  = rxfs..abspath(argv[6])
 
   parent = qa_common..physical_dir_path('.')
   root = parent || '/rxnano-parity-' || random(10000, 99999)

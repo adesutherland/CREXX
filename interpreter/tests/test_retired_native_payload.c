@@ -70,7 +70,7 @@ static void check_copy_admission(admission_probe *probe) {
     probe->admitted = rxvm_native_payload_scan_required();
     bytes = get_native_payload(&destination, &length, NULL, NULL);
     CHECK(bytes && length == 1 && *bytes == 0x5a);
-    CHECK(destination.native_payload_ops == probe->source->native_payload_ops);
+    CHECK(rxvm_value_native_ops(&destination) == rxvm_value_native_ops(probe->source));
     clear_value(&destination);
     probe->sticky = rxvm_native_payload_scan_required();
 }
@@ -129,16 +129,17 @@ int main(void) {
     clear_value(&admitted);
     CHECK(rxvm_native_payload_scan_required());
 
+    set_num_attributes(&owned, 3);
     set_num_attributes(&owned, 2);
-    set_num_attributes(&owned, 1);
-    CHECK(owned.num_attributes == 1 && owned.attributes);
-    if (!owned.attributes) return 1;
-    set_num_attributes(owned.attributes[0], 1);
-    mark(owned.attributes[0]->attributes[0]);
-    inactive = owned.attributes[owned.max_num_attributes - 1];
-    CHECK(inactive != NULL && inactive != owned.attributes[0]);
+    CHECK(rxvm_num_attrs(&owned) == 2 && rxvm_attrs(&owned));
+    if (!rxvm_attrs(&owned)) return 1;
+    set_num_attributes(rxvm_attr_at(&owned, 0), 2);
+    mark(rxvm_attr_at(rxvm_attr_at(&owned, 0), 0));
+    mark(rxvm_attr_at(&owned, 1));
+    inactive = rxvm_attrs(&owned)[rxvm_value_max_attributes(&owned) - 1];
+    CHECK(inactive != NULL && inactive != rxvm_attr_at(&owned, 0) &&
+          inactive != rxvm_attr_at(&owned, 1));
     if (inactive) mark(inactive);
-    mark(&owned);
 
     /* Boxed references to external values never transfer native-payload ownership. */
     mark(&borrowed);
@@ -147,13 +148,13 @@ int main(void) {
         rxvm_reference_cell *cell = rxvm_reference_identity_for_context(
                 &refs, &borrowed, RXVM_REF_GLOBAL, NULL, 0, "borrowed");
         CHECK(cell != NULL);
-        if (cell) rxvm_reference_value_set_payload(owned.attributes[0], cell);
+        if (cell) rxvm_reference_value_set_payload(rxvm_attr_at(rxvm_attr_at(&owned, 0), 1), cell);
         finalize_retired_native_payloads(&owned);
         CHECK(finalizers == 3);
-        CHECK(borrowed.native_payload_ops == &payload_ops);
-        CHECK(owned.native_payload_ops == NULL);
-        CHECK(owned.attributes[0]->attributes[0]->native_payload_ops == NULL);
-        CHECK(inactive && inactive->native_payload_ops == NULL);
+        CHECK(rxvm_value_native_ops(&borrowed) == &payload_ops);
+        CHECK(rxvm_value_native_ops(rxvm_attr_at(&owned, 1)) == NULL);
+        CHECK(rxvm_value_native_ops(rxvm_attr_at(rxvm_attr_at(&owned, 0), 0)) == NULL);
+        CHECK(inactive && rxvm_value_native_ops(inactive) == NULL);
         finalize_retired_native_payloads(&owned);
         CHECK(finalizers == 3);
         clear_value(&owned);
@@ -165,8 +166,8 @@ int main(void) {
     mark(&transferred);
     move_value(&destination, &transferred);
     finalize_retired_native_payloads(&transferred);
-    CHECK(finalizers == 3 && transferred.native_payload_ops == NULL);
-    CHECK(destination.native_payload_ops == &payload_ops);
+    CHECK(finalizers == 3 && rxvm_value_native_ops(&transferred) == NULL);
+    CHECK(rxvm_value_native_ops(&destination) == &payload_ops);
     clear_value(&destination);
     CHECK(finalizers == 4);
     clear_value(&transferred);

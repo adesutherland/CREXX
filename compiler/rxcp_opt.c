@@ -174,15 +174,12 @@ static value* node_to_value(ASTNode* node) {
 
     switch (node->value_type) {
         case TP_INTEGER:
-            // v.status.type_int = 1; TODO This will be correct but only when the status values are defined and used correctly
-            v.int_value = node->int_value;
+            set_int(&v, node->int_value);
             break;
         case TP_FLOAT:
-            // v.status.type_float = 1;
-            v.float_value = node->float_value;
+            set_float(&v, node->float_value);
             break;
         case TP_DECIMAL:
-            // v.status.type_decimal = 1;
             if (node->decimal_value) {
                 size_t decimal_length = strlen(node->decimal_value);
                 void *decimal = rxvm_value_reserve_decimal(
@@ -195,19 +192,17 @@ static value* node_to_value(ASTNode* node) {
             }
             break;
         case TP_STRING:
-            // v.status.type_string = 1;
             if (node->node_string && node->node_string_length) {
                 set_string(&v, node->node_string, node->node_string_length);
                 null_terminate_string_buffer(&v);
 #ifndef NUTF8
                 rxvm_value_set_string_chars_known(
-                        &v, utf8nlen(v.string_value, v.string_length)); /* SLOW! */
+                        &v, utf8nlen(rxvm_str_ptr(&v), rxvm_str_len(&v))); /* SLOW! */
 #endif
             }
             break;
         case TP_BOOLEAN:
-            // v.status.type_boolean = 1;
-            v.int_value = node->int_value;
+            set_int(&v, node->int_value);
             break;
         default:
             /* Leave it as a zeroed value */
@@ -241,7 +236,7 @@ static void update_string(ASTNode* node) {
             /* Convert the float to a string using the numeric context */
             int_to_string(node_to_num_context(node), &work_value, node_value);
             /* Update the node's string - this also takes ownership of the memory */
-            ast_copy_str(node, node_value->string_value);
+            ast_copy_str(node, (char *)rxvm_str_ptr(node_value));
             /* Clear the node value */
             clear_value(node_value);
             /* Clear the work value */
@@ -256,7 +251,7 @@ static void update_string(ASTNode* node) {
             /* Convert the float to a string using the numeric context */
             float_to_string(node_to_num_context(node), &work_value, node_value);
             /* Update the node's string - this also takes ownership of the memory */
-            ast_copy_str(node, node_value->string_value);
+            ast_copy_str(node, (char *)rxvm_str_ptr(node_value));
             /* Clear the node value */
             clear_value(node_value);
             /* Clear the work value */
@@ -891,11 +886,14 @@ static char *constant_node_to_effective_string(ASTNode *node, size_t *length) {
             value_init(&work_value);
             node_value = node_to_value(node);
             int_to_string(node_to_num_context(node), &work_value, node_value);
-            buffer = malloc(node_value->string_length + 1);
-            if (buffer) {
-                memcpy(buffer, node_value->string_value, node_value->string_length);
-                buffer[node_value->string_length] = 0;
-                if (length) *length = node_value->string_length;
+            {
+                size_t s_len = rxvm_str_len(node_value);
+                buffer = malloc(s_len + 1);
+                if (buffer) {
+                    memcpy(buffer, rxvm_str_ptr(node_value), s_len);
+                    buffer[s_len] = 0;
+                    if (length) *length = s_len;
+                }
             }
             clear_value(node_value);
             clear_value(&work_value);
@@ -905,11 +903,14 @@ static char *constant_node_to_effective_string(ASTNode *node, size_t *length) {
             value_init(&work_value);
             node_value = node_to_value(node);
             float_to_string(node_to_num_context(node), &work_value, node_value);
-            buffer = malloc(node_value->string_length + 1);
-            if (buffer) {
-                memcpy(buffer, node_value->string_value, node_value->string_length);
-                buffer[node_value->string_length] = 0;
-                if (length) *length = node_value->string_length;
+            {
+                size_t s_len = rxvm_str_len(node_value);
+                buffer = malloc(s_len + 1);
+                if (buffer) {
+                    memcpy(buffer, rxvm_str_ptr(node_value), s_len);
+                    buffer[s_len] = 0;
+                    if (length) *length = s_len;
+                }
             }
             clear_value(node_value);
             clear_value(&work_value);

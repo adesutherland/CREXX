@@ -823,6 +823,7 @@ struct NanoLlvmProcLower {
                 case AUTO_OP_NOP:
                     break;
                 case AUTO_OP_DEOPT:
+                case AUTO_OP_CALL_DYNAMIC:
                     branch_deopt(ins.pc, 0);
                     break;
                 case AUTO_OP_JUMP:
@@ -1263,6 +1264,11 @@ struct NanoLlvmProcLower {
                         final_c = phi;
                     }
                     guard_true(ir.CreateIsNotNull(final_c), ins.pc, RXSIGNAL_OUT_OF_RANGE);
+                    {
+                        auto *optr_m = ir.CreateLoad(ptr, byte_gep(root, 8u));
+                        auto *ncp = byte_gep(optr_m, 2u);
+                        ir.CreateStore(ir.CreateOr(ir.CreateLoad(i16, ncp), ir.getInt16(0x8000)), ncp);
+                    }
                     if (ins.r0 < slot_ptrs.size() && slot_ptrs[ins.r0])
                         ir.CreateStore(final_c, slot_ptrs[ins.r0]);
                     if (ins.flags & 1u) {

@@ -267,8 +267,12 @@ void rxnano_forge_cb_set_int_slow(void *raw_rt, void *val_cell, rxn_i64 val, rxn
     nano_value *v = (nano_value *)val_cell;
     if (!rt || !v) return;
     rt->global_epoch++;
-    if (whole) nano_val_reset_whole(rt->vm, v);
-    nano_set_int(rt->vm, v, (int64_t)val);
+    if (whole) {
+        nano_val_reset_whole(rt->vm, v);
+        nano_set_int(rt->vm, v, (int64_t)val);
+    } else {
+        nano_set_int_or_bin_cursor(rt->vm, v, (int64_t)val);
+    }
 }
 
 double rxnano_forge_cb_get_float_slow(const void *val_cell) {
@@ -399,9 +403,10 @@ void rxnano_forge_cb_settp(void *raw_rt, rxn_u32 proc_id, void *val_cell, rxn_u3
 }
 
 void *rxnano_forge_cb_select_attr_slow(void *root_cell, rxn_i64 one_based) {
-    const nano_obj *o = nano_get_obj((const nano_value *)root_cell);
+    nano_obj *o = nano_get_obj((nano_value *)root_cell);
     if (!o || !o->attrs || one_based < 1 || (uint64_t)one_based > (uint64_t)o->num_attrs)
         return NULL;
+    o->num_chunks |= NANO_OBJ_FLAG_HAS_ATTRLINK;
     return o->attrs[(size_t)one_based - 1u];
 }
 
@@ -426,6 +431,7 @@ void *rxnano_forge_cb_minlink_grow(void *raw_rt, void *root_cell, rxn_i64 one_ba
         return NULL;
     o = nano_get_obj(root);
     if (!o || !o->attrs || (size_t)one_based > o->num_attrs) return NULL;
+    o->num_chunks |= NANO_OBJ_FLAG_HAS_ATTRLINK;
     return o->attrs[(size_t)one_based - 1u];
 }
 
@@ -2295,12 +2301,42 @@ rxn_i32 rxnano_forge_cb_exec_helper(void *raw_rt, rxn_u32 proc_id, rxn_u32 site_
             }
             return 0;
         }
-        case OP_BMOVE_REG_REG_REG:
+        case OP_BMOVE_REG_REG_REG: {
+            const unsigned char *bd = NULL, *bs = NULL;
+            size_t ld = 0u, ls = 0u;
+            int64_t doff, soff, len;
+            nano_bin *nb;
+            if (!v0 || !v1 || !v2) return RXNF_HELPER_DEOPT;
+            if (v0 == v1) {
+                rt->unhandled_sig = RXSIGNAL_INVALID_ARGUMENTS;
+                return RXNF_HELPER_DEOPT;
+            }
+            doff = nano_get_int(v0);
+            soff = nano_get_int(v1);
+            len  = nano_get_int(v2);
+            nano_get_bin_view(v0, &bd, &ld);
+            nano_get_bin_view(v1, &bs, &ls);
+            if (doff < 0 || soff < 0 || len < 0 ||
+                (uint64_t)doff > (uint64_t)ld || (uint64_t)len > (uint64_t)ld - (uint64_t)doff ||
+                (uint64_t)soff > (uint64_t)ls || (uint64_t)len > (uint64_t)ls - (uint64_t)soff) {
+                rt->unhandled_sig = RXSIGNAL_OUT_OF_RANGE;
+                return RXNF_HELPER_DEOPT;
+            }
+            if (len > 0) {
+                nb = nano_ensure_writable_bin(rt->vm, v0, ld);
+                if (!nb) return RXNF_HELPER_DEOPT;
+                nano_get_bin_view(v1, &bs, &ls);
+                memmove(nb->data + doff, bs + soff, (size_t)len);
+                rt->global_epoch++;
+                forge_mark_wf_dirty(rt, proc_id, RXNF_WF_DIRTY_HEAP);
+            }
+            return 0;
+        }
         case OP_BMEMMOVE_REG_REG_REG: {
             const unsigned char *bd = NULL;
             size_t ld = 0u;
-            int64_t doff = v0 ? nano_get_int(v0) : -1;
-            int64_t soff = v1 ? nano_get_int(v1) : -1;
+            int64_t soff = v0 ? nano_get_int(v0) : -1;
+            int64_t doff = v1 ? nano_get_int(v1) : -1;
             int64_t len  = v2 ? nano_get_int(v2) : -1;
             nano_bin *nb;
             if (!v0) return RXNF_HELPER_DEOPT;
@@ -3342,6 +3378,7 @@ int rxnano_forge_entry_main(int argc, char **argv, const rxnano_forge_pkg *pkg) 
         pass_argc = 1;
     }
 
+    vm->exec_depth++;
     if (!force_no_jit && pkg->main_proc_id < pkg->proc_count && rt.proc_entries[pkg->main_proc_id]) {
         nano_value ret_cell;
         rxn_u64 st;
@@ -3383,6 +3420,8 @@ int rxnano_forge_entry_main(int argc, char **argv, const rxnano_forge_pkg *pkg) 
     nano_val_clear(vm, &arg_arr);
 
 done_exec:
+    if (vm->exec_depth > 0u) vm->exec_depth--;
+    if (vm->exec_depth == 0u && vm->quarantined_objs) nano_drain_quarantined_objs(vm);
     /* Clear standalone deopt-free module globals if not owned by vm->modules */
     if (!pkg->interp_ops && rt.mod_globals) {
         for (m = 0u; m < pkg->module_count; m++) {

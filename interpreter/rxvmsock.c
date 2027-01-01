@@ -1184,7 +1184,7 @@ rxinteger rxvm_socket_bind(struct rxvm_context *context, rxinteger handle, value
         return RXSOCK_ERR_ARGUMENT;
     }
 
-    if (host_value && host_value->string_length) host = rxvm_socket_value_to_cstring(host_value);
+    if (host_value && rxvm_str_len(host_value)) host = rxvm_socket_value_to_cstring(host_value);
     rxvm_socket_close_entry_fd(entry);
     rxvm_socket_clear_connect_target(entry);
     snprintf(port_text, sizeof(port_text), "%ld", (long)port);
@@ -2845,21 +2845,21 @@ static rxinteger rxvm_socket_send_bytes(rxvm_socket_entry *entry, const char *da
 rxinteger rxvm_socket_send_string(struct rxvm_context *context, rxinteger handle, value *data) {
     rxvm_socket_entry *entry = rxvm_socket_lookup(context, handle);
     if (!entry) return RXSOCK_ERR_INVALID_HANDLE;
-    if (!data || !data->string_length) {
+    if (!data || !rxvm_str_len(data)) {
         rxvm_socket_entry_ok(entry);
         return 0;
     }
-    return rxvm_socket_send_bytes(entry, data->string_value, data->string_length);
+    return rxvm_socket_send_bytes(entry, rxvm_str_ptr(data), rxvm_str_len(data));
 }
 
 rxinteger rxvm_socket_send_binary(struct rxvm_context *context, rxinteger handle, value *data) {
     rxvm_socket_entry *entry = rxvm_socket_lookup(context, handle);
     if (!entry) return RXSOCK_ERR_INVALID_HANDLE;
-    if (!data || !data->binary_length) {
+    if (!data || !rxvm_bin_len(data)) {
         rxvm_socket_entry_ok(entry);
         return 0;
     }
-    return rxvm_socket_send_bytes(entry, data->binary_value, data->binary_length);
+    return rxvm_socket_send_bytes(entry, rxvm_bin_ptr(data), rxvm_bin_len(data));
 }
 
 static rxinteger rxvm_socket_recv_bytes(rxvm_socket_entry *entry, char *buffer, size_t max_bytes) {
@@ -2987,7 +2987,7 @@ rxinteger rxvm_socket_recv_binary(struct rxvm_context *context, value *out, rxin
 
     if (!out) return RXSOCK_ERR_ARGUMENT;
     if (rxvm_value_native_ops(out)) clear_binary_payload(out);
-    out->binary_length = 0;
+    (void)set_binary(out, 0, 0);
     if (!entry) return RXSOCK_ERR_INVALID_HANDLE;
     if (max_bytes < 0) {
         rxvm_socket_entry_status(entry, RXSOCK_ERR_ARGUMENT, 0, "invalid receive size");
@@ -3003,9 +3003,9 @@ rxinteger rxvm_socket_recv_binary(struct rxvm_context *context, value *out, rxin
         return RXSOCK_ERR_NO_MEMORY;
     }
 
-    received = rxvm_socket_recv_bytes(entry, out->binary_value, (size_t)max_bytes);
+    received = rxvm_socket_recv_bytes(entry, rxvm_mutable_bin_ptr(out), (size_t)max_bytes);
     if (entry->last_status == RXSOCK_OK && received > 0) {
-        out->binary_length = (size_t)received;
+        out->u.bin.box->length = (size_t)received;
         clear_vm_private_flags(out);
     }
     return received < 0 ? received : received;

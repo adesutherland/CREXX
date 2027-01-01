@@ -30,7 +30,7 @@ set(lib_stem "${WORK}/rxi1test")
 file(WRITE "${lib_stem}.rxas"
 ".globals=0
 
-callee() .locals=9 .expose=rxi1test.callee
+callee() .locals=10 .expose=rxi1test.callee
     .meta \"rxi1test.callee\"=\"b\" \".int\" callee() \"a=.int\"
     .meta \"rxi1test.callee\"=\".inline\" ${hex_payload}
     call r0,probe_caller()
@@ -38,12 +38,14 @@ callee() .locals=9 .expose=rxi1test.callee
     load r2,0
     metaloaddata r3,r1,r2
     unlink r1
+    getattrs r9,r3
     load r4,1
 scan_loop:
-    igt r5,r4,r3
+    igt r5,r4,r9
     brt scan_fail,r5
     attrlink r6,r3,r4
-    seq r5,r6,\".meta_inline\"
+    typeof r7,r6
+    seq r5,r7,\".meta_inline\"
     brt found_inline,r5
     unlink r6
     iadd r4,r4,1

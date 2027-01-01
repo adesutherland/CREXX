@@ -67,21 +67,19 @@ static void seed(rxinteger count, rxpa_attribute_value *arguments,
                (size_t)frame->procedure->binarySpace->globals;
     a0 = frame->baselocals[a0_index];
     borrowed = frame->baselocals[a0_index + 1];
-    CHECK(a0->int_value == 1 && borrowed == fixture_context->modules[0]->globals[0]);
+    CHECK(rxvm_get_int(a0) == 1 && borrowed == fixture_context->modules[0]->globals[0]);
     CHECK(frame->locals[8] == fixture_context->modules[0]->globals[9]);
     CHECK(payload_id(borrowed) == 6 && payload_id(frame->locals[8]) == 7);
 
-    set_string(owned, "preserved", 9);
-    owned->int_value = 41;
-    owned->float_value = 2.5;
+    set_num_attributes(owned, 4);
     set_num_attributes(owned, 3);
-    set_num_attributes(owned, 2);
-    CHECK(owned->max_num_attributes > owned->num_attributes);
-    mark(owned, 1);
-    mark(owned->attributes[0], 2);
-    set_num_attributes(owned->attributes[0], 1);
-    mark(owned->attributes[0]->attributes[0], 3);
-    mark(owned->attributes[owned->max_num_attributes - 1], 4);
+    CHECK(rxvm_value_max_attributes(owned) > rxvm_num_attrs(owned));
+    mark(rxvm_attr_at(owned, 0), 1);
+    set_num_attributes(rxvm_attr_at(owned, 1), 2);
+    mark(rxvm_attr_at(rxvm_attr_at(owned, 1), 0), 2);
+    set_num_attributes(rxvm_attr_at(rxvm_attr_at(owned, 1), 1), 1);
+    mark(rxvm_attr_at(rxvm_attr_at(rxvm_attr_at(owned, 1), 1), 0), 3);
+    mark(rxvm_attrs(owned)[rxvm_value_max_attributes(owned) - 1], 4);
     mark(a0, 5);
     {
         rxvm_reference_cell *borrowed_ref = rxvm_reference_identity_for_context(
@@ -89,7 +87,7 @@ static void seed(rxinteger count, rxpa_attribute_value *arguments,
                 fixture_context->modules[0], 0, "borrowed return attribute target");
         CHECK(borrowed_ref != NULL);
         if (borrowed_ref) {
-            rxvm_reference_value_set_payload(owned->attributes[1], borrowed_ref);
+            rxvm_reference_value_set_payload(rxvm_attr_at(owned, 2), borrowed_ref);
             frame->reference_lifetime_flags |= 1u;
         }
     }
@@ -111,13 +109,12 @@ static int writer(int stream, const char *bytes, size_t length, void *userdata) 
     result = fixture_context->modules[0]->globals[1];
     a0_index = (size_t)witness->procedure->locals +
                (size_t)witness->procedure->binarySpace->globals;
-    CHECK(owned->native_payload_ops == NULL && owned->int_value == 41 && owned->float_value == 2.5);
-    CHECK(owned->string_length == 9 && !memcmp(owned->string_value, "preserved", 9));
-    CHECK(owned->num_attributes == 2);
-    CHECK(owned->attributes[0]->native_payload_ops == NULL);
-    CHECK(owned->attributes[0]->attributes[0]->native_payload_ops == NULL);
-    CHECK(owned->attributes[owned->max_num_attributes - 1]->native_payload_ops == NULL);
-    CHECK(witness->baselocals[a0_index]->native_payload_ops == NULL);
+    CHECK(rxvm_num_attrs(owned) == 3);
+    CHECK(rxvm_value_native_ops(rxvm_attr_at(owned, 0)) == NULL);
+    CHECK(rxvm_value_native_ops(rxvm_attr_at(rxvm_attr_at(owned, 1), 0)) == NULL);
+    CHECK(rxvm_value_native_ops(rxvm_attr_at(rxvm_attr_at(rxvm_attr_at(owned, 1), 1), 0)) == NULL);
+    CHECK(rxvm_value_native_ops(rxvm_attrs(owned)[rxvm_value_max_attributes(owned) - 1]) == NULL);
+    CHECK(rxvm_value_native_ops(witness->baselocals[a0_index]) == NULL);
     CHECK(finalizers[7] == 0);
     if (unwinding == 1) {
         for (id = 1; id <= 5; ++id) CHECK(finalizers[id] == checkpoints + 1);
@@ -125,17 +122,18 @@ static int writer(int stream, const char *bytes, size_t length, void *userdata) 
     } else if (unwinding == 2) {
         for (id = 1; id <= 5; ++id) CHECK(finalizers[id] == checkpoints + 1);
         CHECK(finalizers[6] == checkpoints);
-        CHECK(payload_id(result) == 6 && result->num_attributes == 0);
+        CHECK(payload_id(result) == 6 && rxvm_num_attrs(result) == 0);
         CHECK(witness->locals[0] == fixture_context->modules[0]->globals[0]);
     } else {
         for (id = 1; id <= 3; ++id) CHECK(finalizers[id] == checkpoints * 2 + 1);
         for (id = 4; id <= 5; ++id) CHECK(finalizers[id] == checkpoints + 1);
         CHECK(finalizers[6] == 0);
-        CHECK(payload_id(result) == 1 && result->num_attributes == 2);
-        CHECK(payload_id(result->attributes[0]) == 2);
-        CHECK(payload_id(result->attributes[0]->attributes[0]) == 3);
-        CHECK(result->attributes[1]->reference_payload &&
-              rxvm_reference_cell_target(result->attributes[1]->reference_payload) ==
+        CHECK(rxvm_num_attrs(result) == 3);
+        CHECK(payload_id(rxvm_attr_at(result, 0)) == 1);
+        CHECK(payload_id(rxvm_attr_at(rxvm_attr_at(result, 1), 0)) == 2);
+        CHECK(payload_id(rxvm_attr_at(rxvm_attr_at(rxvm_attr_at(result, 1), 1), 0)) == 3);
+        CHECK(rxvm_reference_value_payload(rxvm_attr_at(result, 2)) &&
+              rxvm_reference_cell_target(rxvm_reference_value_payload(rxvm_attr_at(result, 2))) ==
                       fixture_context->modules[0]->globals[0]);
     }
     ++checkpoints;
@@ -165,18 +163,19 @@ static void check_references(const char *path, const char *entry) {
     owner = context->modules[0];
     CHECK(rxvm_call(context, (char *)entry, 0, NULL) == 0);
     if (!strcmp(entry, "returnretirement.identity")) {
-        CHECK(owner->globals[4]->int_value == 0 && owner->globals[5]->int_value == 1);
-        CHECK(owner->globals[1]->int_value == 41 && owner->globals[8]->int_value == 41);
-        CHECK(owner->globals[3]->reference_payload == owner->globals[1]->reference_identity);
-        CHECK(owner->globals[2]->reference_payload &&
-              !rxvm_reference_cell_is_valid(owner->globals[2]->reference_payload));
+        CHECK(rxvm_get_int(owner->globals[4]) == 0 && rxvm_get_int(owner->globals[5]) == 1);
+        CHECK(rxvm_get_int(owner->globals[1]) == 41 && rxvm_get_int(owner->globals[8]) == 41);
+        CHECK(rxvm_reference_value_payload(owner->globals[3]) ==
+              rxvm_reference_value_identity(owner->globals[1]));
+        CHECK(rxvm_reference_value_payload(owner->globals[2]) &&
+              !rxvm_reference_cell_is_valid(rxvm_reference_value_payload(owner->globals[2])));
     } else if (!strcmp(entry, "returnretirement.localref")) {
-        CHECK(owner->globals[4]->int_value == 0);
+        CHECK(rxvm_get_int(owner->globals[4]) == 0);
         CHECK(context->references.active_count == 0);
     } else {
-        if (!strcmp(entry, "returnretirement.globalref")) CHECK(owner->globals[4]->int_value == 1);
-        CHECK(owner->globals[8]->reference_identity &&
-              owner->globals[8]->reference_identity->retain_count == 1);
+        if (!strcmp(entry, "returnretirement.globalref")) CHECK(rxvm_get_int(owner->globals[4]) == 1);
+        CHECK(rxvm_reference_value_identity(owner->globals[8]) &&
+              rxvm_reference_value_identity(owner->globals[8])->retain_count == 1);
         CHECK(context->references.active_count == 1);
     }
     rxvm_destroy(context);
@@ -193,6 +192,8 @@ static void check_borrowed_return(const char *path) {
     source = owner->globals[0];
     copied = owner->globals[1];
     memset(finalizers, 0, sizeof(finalizers));
+
+    /* 1. Borrowed string return preserves UTF-8/object flags and deep-copies <=64B buffer. */
     set_string(source, text, sizeof(text) - 1);
     source->status.all_type_flags = REGTP_VAL | UINT32_C(0x00010000) |
                                    UINT32_C(0x01000000);
@@ -201,34 +202,36 @@ static void check_borrowed_return(const char *path) {
 #endif
     mark_value_uninitialized_object(source);
     source_flags = source->status.all_type_flags;
-    /* An explicit nonempty payload setter still clears its private band. */
-    mark(source, 6);
-    CHECK(source->status.all_type_flags ==
-          (source_flags & ~RXFLAG_VM_PRIVATE_MASK));
-#ifndef NUTF8
-    mark_ascii_string_valid_count(source);
-#endif
-    mark_value_uninitialized_object(source);
-    CHECK(source->status.all_type_flags == source_flags);
     CHECK(rxvm_call(context, "returnretirement.borrowed", 0, NULL) == 0);
     CHECK(source->status.all_type_flags == source_flags);
-    /* Full COPY preserves the seeded value flags despite payload cloning. */
     CHECK(copied->status.all_type_flags == source_flags);
     CHECK(value_is_uninitialized_object(source) &&
           value_is_uninitialized_object(copied));
-    CHECK(source->string_length == sizeof(text) - 1 &&
-          !memcmp(source->string_value, text, sizeof(text) - 1));
-    CHECK(copied->string_length == sizeof(text) - 1 &&
-          !memcmp(copied->string_value, text, sizeof(text) - 1));
-    CHECK(source->string_value != copied->string_value);
+    CHECK(rxvm_str_len(source) == sizeof(text) - 1 &&
+          !memcmp(rxvm_str_ptr(source), text, sizeof(text) - 1));
+    CHECK(rxvm_str_len(copied) == sizeof(text) - 1 &&
+          !memcmp(rxvm_str_ptr(copied), text, sizeof(text) - 1));
+    CHECK(rxvm_str_ptr(source) != rxvm_str_ptr(copied));
 #ifndef NUTF8
     CHECK(has_utf8_valid_count(source) && has_utf8_valid_count(copied));
-    CHECK(source->string_chars == sizeof(text) - 1 &&
-          copied->string_chars == sizeof(text) - 1);
+    CHECK(rxvm_str_chars(source) == sizeof(text) - 1 &&
+          rxvm_str_chars(copied) == sizeof(text) - 1);
 #endif
+
+    /* 2. Borrowed native-payload return clears private band on setter, preserves seeded flags on COPY, and clones payload. */
+    mark(source, 6);
+    CHECK(source->status.all_type_flags ==
+          (source_flags & ~RXFLAG_VM_PRIVATE_MASK));
+    mark_value_uninitialized_object(source);
+    source_flags = source->status.all_type_flags;
+    CHECK(rxvm_call(context, "returnretirement.borrowed", 0, NULL) == 0);
+    CHECK(source->status.all_type_flags == source_flags);
+    CHECK(copied->status.all_type_flags == source_flags);
+    CHECK(value_is_uninitialized_object(source) &&
+          value_is_uninitialized_object(copied));
     CHECK(payload_id(source) == 6 && payload_id(copied) == 6);
     CHECK(finalizers[6] == 0);
-    CHECK(source->binary_value != copied->binary_value);
+    CHECK(rxvm_bin_ptr(source) != rxvm_bin_ptr(copied));
     clear_value(copied);
     CHECK(finalizers[6] == 1 && payload_id(source) == 6);
     rxvm_destroy(context);
@@ -246,7 +249,7 @@ static void check_nested_reference(const char *path) {
     CHECK(cell != NULL);
     if (cell) {
         set_num_attributes(owner->globals[0], 1);
-        rxvm_reference_value_set_payload(owner->globals[0]->attributes[0], cell);
+        rxvm_reference_value_set_payload(rxvm_attr_at(owner->globals[0], 0), cell);
         CHECK(cell->retain_count == 2);
         CHECK(rxvm_call(context, "returnretirement.nestedref", 0, NULL) == 0);
         CHECK(rxvm_reference_cell_is_valid(cell) && cell->retain_count == 2);
@@ -254,20 +257,21 @@ static void check_nested_reference(const char *path) {
     rxvm_destroy(context);
 }
 
-static void check_integer_components(value *item, rxvm_reference_cell *payload,
+static void check_integer_components(value *item,
                                      rxvm_reference_cell *identity,
-                                     uint32_t flags, unsigned int id) {
-    CHECK(item->float_value == 2.5 && item->string_length == 9 &&
-          !memcmp(item->string_value, "component", 9));
+                                     uint32_t flags) {
+    CHECK(item->kind == RXVM_VAL_INT64);
     CHECK(item->status.all_type_flags == flags);
-    CHECK(item->reference_payload == payload && item->reference_identity == identity);
+    CHECK(rxvm_reference_value_payload(item) == NULL &&
+          rxvm_reference_value_identity(item) == identity);
     CHECK(rxvm_reference_cell_is_valid(identity));
-    CHECK(payload_id(item) == id && finalizers[id] == 0);
-    CHECK(item->num_attributes == 1 && item->attributes[0]->int_value == 77);
+    CHECK(rxvm_value_native_ops(item) == NULL && rxvm_num_attrs(item) == 0);
 }
 
-/* Arithmetic, ICOPY and trusted byte reads share a component-write contract
- * even on real reference/native payloads. NULL owns retirement. */
+/* Under single-domain union registers (UOR-STEP-03), arithmetic, ICOPY, and
+ * trusted byte reads transition the destination to INT64 (releasing any prior
+ * active heap/reference domain) while preserving destination storage identity
+ * and public status flags. */
 static void check_integer_arithmetic(const char *path) {
     rxvm_context *context = load(path);
     module *owner;
@@ -283,12 +287,11 @@ static void check_integer_arithmetic(const char *path) {
     if (!cell) { rxvm_destroy(context); return; }
     for (i = 0; i < 2; ++i) {
         value *item = owner->globals[i];
-        set_string(item, "component", 9);
-        item->float_value = 2.5;
-        set_num_attributes(item, 1);
-        item->attributes[0]->int_value = 77;
         mark(item, (unsigned int)i + 1);
+        CHECK(finalizers[i + 1] == 0);
+        /* Transitioning to RXVM_VAL_REF retires the native payload once. */
         rxvm_reference_value_set_payload(item, cell);
+        CHECK(finalizers[i + 1] == 1);
         identities[i] = rxvm_reference_identity_for_context(&context->references,
                 item, RXVM_REF_GLOBAL, owner, 0, "arithmetic destination");
         item->status.all_type_flags = REGTP_VAL | UINT32_C(0x00010000) |
@@ -297,29 +300,28 @@ static void check_integer_arithmetic(const char *path) {
     }
     CHECK(cell->retain_count == 3);
     CHECK(rxvm_call(context, "returnretirement.arithmetic", 0, NULL) == 0);
-    CHECK(owner->globals[9]->int_value == 0);
+    CHECK(rxvm_get_int(owner->globals[9]) == 0);
+    CHECK(cell->retain_count == 1);
     for (i = 0; i < 2; ++i) {
-        CHECK(owner->globals[i]->int_value == RXINTEGER_MIN);
-        check_integer_components(owner->globals[i], cell, identities[i], flags[i],
-                                 (unsigned int)i + 1);
+        CHECK(rxvm_get_int(owner->globals[i]) == RXINTEGER_MIN);
+        check_integer_components(owner->globals[i], identities[i], flags[i]);
     }
     CHECK(rxvm_call(context, "returnretirement.byteread", 0, NULL) == 0);
-    CHECK(owner->globals[9]->int_value == 0 &&
-          owner->globals[0]->int_value == 128 && owner->globals[1]->int_value == 255);
+    CHECK(rxvm_get_int(owner->globals[9]) == 0 &&
+          rxvm_get_int(owner->globals[0]) == 128 &&
+          rxvm_get_int(owner->globals[1]) == 255);
     for (i = 0; i < 2; ++i)
-        check_integer_components(owner->globals[i], cell, identities[i], flags[i],
-                                 (unsigned int)i + 1);
-    owner->globals[0]->int_value = 123;
+        check_integer_components(owner->globals[i], identities[i], flags[i]);
+    set_int(owner->globals[0], 123);
     CHECK(rxvm_call(context, "returnretirement.arithmeticoverflow", 0, NULL) == 0);
-    CHECK(owner->globals[9]->int_value == 0 && owner->globals[0]->int_value == -2);
+    CHECK(rxvm_get_int(owner->globals[9]) == 0 &&
+          rxvm_get_int(owner->globals[0]) == -2);
     for (i = 0; i < 2; ++i)
-        check_integer_components(owner->globals[i], cell, identities[i], flags[i],
-                                 (unsigned int)i + 1);
-    CHECK(cell->retain_count == 3);
+        check_integer_components(owner->globals[i], identities[i], flags[i]);
     CHECK(rxvm_call(context, "returnretirement.arithmeticclear", 0, NULL) == 0);
     for (i = 0; i < 2; ++i) {
-        CHECK(owner->globals[i]->reference_payload == NULL &&
-              owner->globals[i]->native_payload_ops == NULL);
+        CHECK(rxvm_reference_value_payload(owner->globals[i]) == NULL &&
+              rxvm_value_native_ops(owner->globals[i]) == NULL);
         CHECK(finalizers[i + 1] == 1);
     }
     CHECK(cell->retain_count == 1);
@@ -365,14 +367,15 @@ static void check_terminal_retirement(const char *path) {
      * and abandon the root continuation. No finalizer timing oracle is used. */
     CHECK(rxvm_call(context, "returnretirement.terminal", 0, NULL) == 0);
     witness = NULL;
-    CHECK(seeds == 1 && checkpoints == 0 && owner->globals[8]->int_value == 0);
+    CHECK(seeds == 1 && checkpoints == 0 && rxvm_get_int(owner->globals[8]) == 0);
     for (id = 1; id <= 5; ++id) CHECK(finalizers[id] == 1);
     CHECK(finalizers[6] == 0 && finalizers[7] == 0);
     CHECK(payload_id(owner->globals[0]) == 6 && payload_id(owner->globals[9]) == 7);
     /* The same embedding context admits a clean subsequent VM run. */
     CHECK(rxvm_call(context, "returnretirement.globalref", 0, NULL) == 0);
-    CHECK(owner->globals[4]->int_value == 1 && owner->globals[8]->reference_identity &&
-          owner->globals[8]->reference_identity->retain_count == 1);
+    CHECK(rxvm_get_int(owner->globals[4]) == 1 &&
+          rxvm_reference_value_identity(owner->globals[8]) &&
+          rxvm_reference_value_identity(owner->globals[8])->retain_count == 1);
     for (id = 1; id <= 5; ++id) CHECK(finalizers[id] == 1);
     rxvm_destroy(context); fixture_context = NULL;
     for (id = 1; id <= 5; ++id) CHECK(finalizers[id] == 1);

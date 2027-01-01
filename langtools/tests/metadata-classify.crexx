@@ -33,15 +33,17 @@ main: procedure = .int expose failed checks
 formatprojection: procedure = .void
   arg image_ref = reference .binary
   image = dereference image_ref
-  /* Offset 12..15 is reserved zero in RXBIN008 (feature_flags retired). */
+  /* Offset 12..15 format_flags in RXBIN009: bit 0 (1) = BIG_ENDIAN, bit 1 (2) = STRIPPED. */
   broken = image; <at..u32>(12) broken = 0
-  call ordinary(reference broken,'RXBIN008 reserved-zero header word accepted')
+  call ordinary(reference broken,'RXBIN009 unstripped header word accepted')
+  broken = image; <at..u32>(12) broken = 2
+  call ordinary(reference broken,'RXBIN009 stripped header word accepted')
   broken = image; <at..u32>(12) broken = 1
   reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
-  call check(pos('invalid RXBIN008 header',reader.error()) > 0,'nonzero RXBIN008 reserved header flags refuse')
-  broken = ('cReXx007' as .binary) || (<at..binary>(8,<blen>(image) - 8) image)
+  call check(pos('invalid RXBIN009 header',reader.error()) > 0,'unsupported RXBIN009 header flags refuse')
+  broken = ('cReXx008' as .binary) || (<at..binary>(8,<blen>(image) - 8) image)
   reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
-  call check(pos('expected bounded RXBIN008 image',reader.error()) > 0,'legacy RXBIN007 magic refuses')
+  call check(pos('expected bounded RXBIN009 image',reader.error()) > 0,'legacy RXBIN008 magic refuses')
   opaque = record(reference image,15,'classify.other','unrelated')
   call check(opaque > 0,'opaque projection mutation record located')
   if opaque = 0 then return
@@ -99,7 +101,14 @@ spans: procedure = .void
     broken = image; <at..u8>(first) broken = 88
     reader = .llbinmeta..catalog(broken)
     call check(pos('record section magic',reader.error()) > 0,'bad section magic retains reader error ' || section)
-    at = first + 16; finish = first + extent; padding_at = 0
+    at = first + 16
+    if section = 3 then do
+      p_cnt = <at..u32>(first + 8) image
+      t_slots = <at..u32>(first + 16 + 4 * p_cnt) image
+      raw_dir = 16 + 4 * (p_cnt + 1 + t_slots)
+      at = first + raw_dir + (8 - raw_dir <mod> 8) <mod> 8
+    end
+    finish = first + extent; padding_at = 0
     do while at < finish
       next = at + 24 + <at..i64>(at + 16) image
       padding = (8 - next <mod> 8) <mod> 8
@@ -157,7 +166,11 @@ spans: procedure = .void
 constantrecord: procedure = .int
   arg image_ref = reference .binary, pool = .int, id = .int
   image = dereference image_ref
-  at = <at..i64>(160) image; finish = at + <at..i64>(176) image; at = at + 16
+  first = <at..i64>(160) image; finish = first + <at..i64>(176) image
+  p_cnt = <at..u32>(first + 8) image
+  t_slots = <at..u32>(first + 16 + 4 * p_cnt) image
+  raw_dir = 16 + 4 * (p_cnt + 1 + t_slots)
+  at = first + raw_dir + (8 - raw_dir <mod> 8) <mod> 8
   do while at < finish
     if <at..u32>(at) image = pool & <at..u32>(at + 4) image = id then return at
     at = at + 24 + <at..i64>(at + 16) image

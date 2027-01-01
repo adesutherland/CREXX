@@ -50,61 +50,64 @@ RXVM_HANDLER(FERROR_REG_REG, VM_ADVANCE(2);
 )
 #else
 RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
-        DEBUG("TRACE - FREADCDPT R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+        DEBUG("TRACE - FREADCDPT R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
         {
-            FILE *stream = (FILE *)(uintptr_t)op2R->int_value;
-            rxvm_release_non_string_payloads(op1R);
+            FILE *stream = (FILE *)(uintptr_t)rxvm_get_int(op2R);
             RXVM_UTF8_ONLY(
             int first_byte;
             int next_byte;
             int invalid = 0;
             size_t chars = 0;
-            string_cache_reset(op1R);
+            size_t slen = 0;
+            char *buf;
             prep_string_buffer(op1R, 4);
+            string_cache_reset(op1R);
+            buf = rxvm_mutable_str_ptr(op1R);
 
             /* Read the first byte - determines length */
             first_byte = platform_text_getc(stream);
             if (first_byte == EOF) {
                 rxvm_value_set_string_length_known(op1R, 0u);
-                op1R->string_chars = 0;
+                rxvm_value_set_string_chars_known(op1R, 0u);
                 string_cache_reset(op1R);
                 mark_ascii_string_valid_count(op1R);
             } else {
-                op1R->string_value[0] = (char)first_byte;
+                buf[0] = (char)first_byte;
 
                 /* Read the rest of the code point */
-                if ((unsigned char)op1R->string_value[0] < 128) {
-                    op1R->string_length = 1;
-                } else if ((unsigned char)op1R->string_value[0] < 224) {
-                    op1R->string_length = 2;
-                } else if ((unsigned char)op1R->string_value[0] < 240) {
-                    op1R->string_length = 3;
+                if ((unsigned char)buf[0] < 128) {
+                    slen = 1;
+                } else if ((unsigned char)buf[0] < 224) {
+                    slen = 2;
+                } else if ((unsigned char)buf[0] < 240) {
+                    slen = 3;
                 } else {
-                    op1R->string_length = 4;
+                    slen = 4;
                 }
 
-                if (op1R->string_length > 1) {
+                if (slen > 1) {
                     next_byte = platform_text_getc(stream);
                     if (next_byte == EOF) invalid = 1;
-                    else op1R->string_value[1] = (char)next_byte;
+                    else buf[1] = (char)next_byte;
                 }
-                if (op1R->string_length > 2) {
+                if (slen > 2) {
                     next_byte = platform_text_getc(stream);
                     if (next_byte == EOF) invalid = 1;
-                    else op1R->string_value[2] = (char)next_byte;
+                    else buf[2] = (char)next_byte;
                 }
-                if (op1R->string_length > 3) {
+                if (slen > 3) {
                     next_byte = platform_text_getc(stream);
                     if (next_byte == EOF) invalid = 1;
-                    else op1R->string_value[3] = (char)next_byte;
+                    else buf[3] = (char)next_byte;
                 }
+                rxvm_value_set_string_length_known(op1R, slen);
 
-                if (invalid || validate_utf8_bytes(op1R->string_value, op1R->string_length, &chars) != 0) {
+                if (invalid || validate_utf8_bytes(buf, slen, &chars) != 0) {
                     SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 codepoint in text file read");
                 } else {
                     rxvm_value_set_string_chars_known(op1R, chars);
                     string_cache_reset(op1R);
-                    if (chars == op1R->string_length)
+                    if (chars == slen)
                         mark_ascii_string_valid_count(op1R);
                     else mark_utf8_valid_count(op1R);
                 }
@@ -113,12 +116,12 @@ RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
             RXVM_BYTE_ONLY(
             {
                 int byte = fgetc(stream);
+                prep_string_buffer(op1R, 1);
                 if (byte == EOF) {
-                    op1R->string_length = 0;
+                    rxvm_value_set_string_length_known(op1R, 0u);
                 } else {
-                    prep_string_buffer(op1R, 1);
-                    op1R->string_value[0] = (char)(unsigned char)byte;
-                    op1R->string_length = 1;
+                    rxvm_mutable_str_ptr(op1R)[0] = (char)(unsigned char)byte;
+                    rxvm_value_set_string_length_known(op1R, 1u);
                 }
             }
             string_cache_reset(op1R);
@@ -132,26 +135,26 @@ RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(FWRITE_REG_REG, VM_ADVANCE(2);
-        DEBUG("TRACE - FWRITE R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+        DEBUG("TRACE - FWRITE R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
         {
-            FILE *stream = (FILE*)(uintptr_t)op1R->int_value;
+            FILE *stream = (FILE*)(uintptr_t)rxvm_get_int(op1R);
             RXVM_UTF8_ONLY(
             if (stream == stdout || stream == stderr) {
                 errno = 0;
-                if (rxvm_console_text_write(context, stream, op2R->string_value, op2R->string_length)) {
+                if (rxvm_console_text_write(context, stream, rxvm_str_ptr(op2R), rxvm_str_len(op2R))) {
                     unsigned char output_signal = errno == EILSEQ ? RXSIGNAL_UNICODE_ERROR : RXSIGNAL_NOTREADY;
                     SET_SIGNAL_MSG(output_signal,
                                    "Unable to write console text");
                 }
             }
             else
-                fwrite(op2R->string_value, op2R->string_length, 1, stream);
+                fwrite(rxvm_str_ptr(op2R), rxvm_str_len(op2R), 1, stream);
             )
             RXVM_BYTE_ONLY(
             if (context->active.output_writer && (stream == stdout || stream == stderr)) {
-                if (rxvm_console_text_write(context, stream, op2R->string_value, op2R->string_length))
+                if (rxvm_console_text_write(context, stream, rxvm_str_ptr(op2R), rxvm_str_len(op2R)))
                     SET_SIGNAL_MSG(RXSIGNAL_NOTREADY, "Unable to write console text");
-            } else fwrite(op2R->string_value, op2R->string_length, 1, stream);
+            } else fwrite(rxvm_str_ptr(op2R), rxvm_str_len(op2R), 1, stream);
             )
         }
         DISPATCH;
@@ -161,8 +164,8 @@ RXVM_HANDLER(FWRITE_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(FWRITEB_REG_REG, VM_ADVANCE(2);
-    DEBUG("TRACE - FWRITEB R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-    fwrite(op2R->binary_value, op2R->binary_length, 1, (FILE*)(uintptr_t)op1R->int_value);
+    DEBUG("TRACE - FWRITEB R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+    fwrite(rxvm_bin_ptr(op2R), rxvm_bin_len(op2R), 1, (FILE*)(uintptr_t)rxvm_get_int(op1R));
     DISPATCH;
 
     /* fwritebyte - write byte to op1 file*(int) op2 source(int) */
@@ -170,22 +173,22 @@ RXVM_HANDLER(FWRITEB_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(FWRITECDPT_REG_REG, VM_ADVANCE(2);
-        DEBUG("TRACE - FWRITECDPT R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+        DEBUG("TRACE - FWRITECDPT R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
         {
             char codepoint[4];
             size_t length_of_codepoint;
             RXVM_UTF8_ONLY(
             char* end_of_codepoint;
 
-            end_of_codepoint = utf8catcodepoint(codepoint, op2R->int_value, 4);
+            end_of_codepoint = utf8catcodepoint(codepoint, rxvm_get_int(op2R), 4);
             length_of_codepoint = end_of_codepoint - codepoint;
             )
             RXVM_BYTE_ONLY(
             length_of_codepoint = 1;
-            codepoint[0] = op2R->int_value;
+            codepoint[0] = (char)rxvm_get_int(op2R);
             )
             {
-                FILE *stream = (FILE*)(uintptr_t)op1R->int_value;
+                FILE *stream = (FILE*)(uintptr_t)rxvm_get_int(op1R);
                 RXVM_UTF8_ONLY(
                 if (stream == stdout || stream == stderr) {
                     errno = 0;
@@ -213,8 +216,8 @@ RXVM_HANDLER(FWRITECDPT_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(FEOF_REG_REG, VM_ADVANCE(2);
-        DEBUG("TRACE - FEOF R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-        op1R->int_value = feof((FILE*)(uintptr_t)op2R->int_value);
+        DEBUG("TRACE - FEOF R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+        set_int(op1R, feof((FILE*)(uintptr_t)rxvm_get_int(op2R)));
         DISPATCH;
 
     /* ferror - op1 rc(int) = ferror op2 file*(int) */
@@ -222,8 +225,8 @@ RXVM_HANDLER(FEOF_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(FERROR_REG_REG, VM_ADVANCE(2);
-        DEBUG("TRACE - FERROR R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-        op1R->int_value = ferror((FILE*)(uintptr_t)op2R->int_value);
+        DEBUG("TRACE - FERROR R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+        set_int(op1R, ferror((FILE*)(uintptr_t)rxvm_get_int(op2R)));
         DISPATCH;
 
     /* ichkrng - if op1<op2 | op1>op3 signal OUT_OF_RANGE */
@@ -232,8 +235,8 @@ RXVM_HANDLER(FERROR_REG_REG, VM_ADVANCE(2);
 #endif /* !CREXX_VM_NO_FS_IO */
 
 RXVM_HANDLER(ICHKRNG_REG_INT_INT, VM_ADVANCE(3);
-        DEBUG("TRACE - ICHKRNG R%lu,%d,%d\n", REG_IDX(1), (int)op2I, (int)op3I);
-        if (op1R->int_value < op2I || op1R->int_value > op3I) SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE)
+        DEBUG("TRACE - ICHKRNG R%zu,%d,%d\n", REG_IDX(1), (int)op2I, (int)op3I);
+        if (rxvm_get_int(op1R) < op2I || rxvm_get_int(op1R) > op3I) SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE)
         DISPATCH;
 
     /* ichkrng - if op1<op2 | op1>op3 signal OUT_OF_RANGE */
@@ -241,8 +244,8 @@ RXVM_HANDLER(ICHKRNG_REG_INT_INT, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(ICHKRNG_REG_INT_REG, VM_ADVANCE(3);
-        DEBUG("TRACE - ICHKRNG R%lu,%d,R%lu\n", REG_IDX(1), (int)op2I, REG_IDX(3));
-        if (op1R->int_value < op2I || op1R->int_value > op3R->int_value) SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE)
+        DEBUG("TRACE - ICHKRNG R%zu,%d,R%zu\n", REG_IDX(1), (int)op2I, REG_IDX(3));
+        if (rxvm_get_int(op1R) < op2I || rxvm_get_int(op1R) > rxvm_get_int(op3R)) SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE)
         DISPATCH;
 
     /* ichkrng - if op1<op2 | op1>op3 signal OUT_OF_RANGE */
@@ -250,8 +253,8 @@ RXVM_HANDLER(ICHKRNG_REG_INT_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(ICHKRNG_REG_REG_REG, VM_ADVANCE(3);
-        DEBUG("TRACE - ICHKRNG R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-        if (op1R->int_value < op2R->int_value || op1R->int_value > op3R->int_value) SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE)
+        DEBUG("TRACE - ICHKRNG R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+        if (rxvm_get_int(op1R) < rxvm_get_int(op2R) || rxvm_get_int(op1R) > rxvm_get_int(op3R)) SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE)
         DISPATCH;
 
     /* ichkrng - if op1<op2 | op1>op3 signal OUT_OF_RANGE */
@@ -259,8 +262,8 @@ RXVM_HANDLER(ICHKRNG_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(ICHKRNG_INT_INT_REG, VM_ADVANCE(3);
-        DEBUG("TRACE - ICHKRNG %d,%d,R%lu\n", (int)op1I, (int)op2I, REG_IDX(3));
-        if (op1I < op2I || op1I > op3R->int_value) SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE)
+        DEBUG("TRACE - ICHKRNG %d,%d,R%zu\n", (int)op1I, (int)op2I, REG_IDX(3));
+        if (op1I < op2I || op1I > rxvm_get_int(op3R)) SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE)
         DISPATCH;
 
     /* ichkrng - if op1<op2 | op1>op3 signal OUT_OF_RANGE */
@@ -268,8 +271,8 @@ RXVM_HANDLER(ICHKRNG_INT_INT_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(ICHKRNG_INT_REG_REG, VM_ADVANCE(3);
-        DEBUG("TRACE - ICHKRNG %d,R%lu,R%lu\n", (int)op1I, REG_IDX(2), REG_IDX(3));
-        if (op1I < op2R->int_value || op1I > op3R->int_value) SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE)
+        DEBUG("TRACE - ICHKRNG %d,R%zu,R%zu\n", (int)op1I, REG_IDX(2), REG_IDX(3));
+        if (op1I < rxvm_get_int(op2R) || op1I > rxvm_get_int(op3R)) SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE)
         DISPATCH;
 
     /* getenv - get environment variable, op1=env[op2] */
@@ -277,17 +280,17 @@ RXVM_HANDLER(ICHKRNG_INT_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(GETENV_REG_REG, VM_ADVANCE(2);
-        DEBUG("TRACE - GETENV R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+        DEBUG("TRACE - GETENV R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
         {
-            if (op2R->string_length == 18u &&
-                memcmp(op2R->string_value, "__CREXX_VM_DECIMAL", 18u) == 0 &&
+            if (rxvm_str_len(op2R) == 18u &&
+                memcmp(rxvm_str_ptr(op2R), "__CREXX_VM_DECIMAL", 18u) == 0 &&
                 current_frame && current_frame->decimal &&
                 !current_frame->decimal_is_builtin_mc &&
                 current_frame->decimal->base.name) {
                 set_null_string(op1R, current_frame->decimal->base.name);
             } else {
                 char *value;
-                int should_free = getEnvVal(&value, op2R->string_value, op2R->string_length);
+                int should_free = getEnvVal(&value, (char *)rxvm_str_ptr(op2R), rxvm_str_len(op2R));
                 if (should_free < 0) {
                     SET_SIGNAL_MSG(RXSIGNAL_NOTREADY, "Unable to read environment value");
                     DISPATCH;
@@ -303,7 +306,7 @@ RXVM_HANDLER(GETENV_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(GETENV_REG_STRING, VM_ADVANCE(2);
-        DEBUG("TRACE - GETENV R%lu,\"%.*s\"\n", REG_IDX(1),
+        DEBUG("TRACE - GETENV R%zu,\"%.*s\"\n", REG_IDX(1),
               (int)(CONSTSTRING_OP(2))->string_len, (CONSTSTRING_OP(2))->string);
         {
             if ((CONSTSTRING_OP(2))->string_len == 18u &&
@@ -337,16 +340,23 @@ RXVM_HANDLER(TRIMR_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - TRIMR R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
             {
                 if (op1R != op2R) set_value_string(op1R, op2R);
-                if (op3R->string_length > 0) {
-                    char trim_char = op3R->string_value[0];
-                    size_t i = op1R->string_length;
-                    while (i > 0 && op1R->string_value[i - 1] == trim_char) {
+                if (rxvm_str_len(op3R) > 0) {
+                    char trim_char = rxvm_str_ptr(op3R)[0];
+                    const char *sp = rxvm_str_ptr(op1R);
+                    size_t slen = rxvm_str_len(op1R);
+                    size_t i = slen;
+                    while (i > 0 && sp[i - 1] == trim_char) {
                         i--;
                     }
-                    rxvm_value_set_string_length_known(op1R, i);
+                    if (i != slen) {
+                        rxvm_string_ensure_writable(op1R);
+                        rxvm_value_set_string_length_known(op1R, i);
+                    }
                 }
-                null_terminate_string_buffer(op1R);
-                finish_string_write(op1R, op1R->string_length);
+                if (op1R->kind == RXVM_VAL_STR) {
+                    null_terminate_string_buffer(op1R);
+                    finish_string_write(op1R, rxvm_str_len(op1R));
+                }
             }
             DISPATCH;
 
@@ -361,24 +371,30 @@ RXVM_HANDLER(TRIML_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - TRIML R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
             {
                 size_t i = 0;
+                size_t slen;
                 if (op1R != op2R) set_value_string(op1R, op2R);
-                if (op3R->string_length > 0) {
-                    char trim_char = op3R->string_value[0];
-                    while (i < op1R->string_length && op1R->string_value[i] == trim_char) i++;
+                slen = rxvm_str_len(op1R);
+                if (rxvm_str_len(op3R) > 0) {
+                    char trim_char = rxvm_str_ptr(op3R)[0];
+                    const char *sp = rxvm_str_ptr(op1R);
+                    while (i < slen && sp[i] == trim_char) i++;
                 }
 
-                if (i >= op1R->string_length) {
-                    op1R->string_length = 0;
-                } else {
-                    if (i > 0) {
-                        rxvm_string_ensure_writable(op1R);
-                    }
-                    rxvm_value_set_string_length_known(
-                            op1R, op1R->string_length - i);
-                    if (i > 0) memmove(op1R->string_value, op1R->string_value + i, op1R->string_length);
+                if (i >= slen) {
+                    rxvm_string_ensure_writable(op1R);
+                    rxvm_value_set_string_length_known(op1R, 0u);
+                    null_terminate_string_buffer(op1R);
+                    finish_string_write(op1R, 0u);
+                } else if (i > 0) {
+                    rxvm_string_ensure_writable(op1R);
+                    rxvm_value_set_string_length_known(op1R, slen - i);
+                    memmove(rxvm_mutable_str_ptr(op1R), rxvm_str_ptr(op1R) + i, slen - i);
+                    null_terminate_string_buffer(op1R);
+                    finish_string_write(op1R, rxvm_str_len(op1R));
+                } else if (op1R->kind == RXVM_VAL_STR) {
+                    null_terminate_string_buffer(op1R);
+                    finish_string_write(op1R, rxvm_str_len(op1R));
                 }
-                null_terminate_string_buffer(op1R);
-                finish_string_write(op1R, op1R->string_length);
             }
             DISPATCH;
 
@@ -392,14 +408,15 @@ RXVM_HANDLER(TRIML_REG_REG_REG, VM_ADVANCE(3);
 RXVM_HANDLER(TRUNC_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - TRUNC R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
             {
-                rxinteger len = op3R->int_value;
+                rxinteger len = rxvm_get_int(op3R);
                 if (op1R != op2R) set_value_string(op1R, op2R);
                 if (len < 0) len = 0;
-                if (len < op1R->string_length) {
+                if ((size_t)len < rxvm_str_len(op1R)) {
+                    rxvm_string_ensure_writable(op1R);
                     rxvm_value_set_string_length_known(
                             op1R, (size_t)len);
                     null_terminate_string_buffer(op1R);
-                    finish_string_write(op1R, op1R->string_length);
+                    finish_string_write(op1R, rxvm_str_len(op1R));
                 }
             }
             DISPATCH;
@@ -442,7 +459,7 @@ RXVM_HANDLER(EXIT_INT,
 )
 
 RXVM_HANDLER(EXIT_REG,
-            DEBUG("TRACE - EXIT R%lu\n", REG_IDX(1));
+            DEBUG("TRACE - EXIT R%zu\n", REG_IDX(1));
             rc = op1RI;
             RXVM_HANDLER_FINISH();
 
@@ -454,9 +471,9 @@ RXVM_HANDLER(OBJTYPE_REG_STRING, VM_ADVANCE(2);
                 RxGraph *graph = runtime_module_graph(current_module);
                 RxGraphId type = (RxGraphId)(pc + 2)->index;
                 const RxGraphTypeRef *type_ref = rx_graph_type_ref(graph, type);
-                DEBUG("TRACE - SETOBJTYPE R%lu,TYPE#%u(%s)\n",
+                DEBUG("TRACE - SETOBJTYPE R%zu,TYPE#%u(%s)\n",
                       REG_IDX(1), type, type_ref ? type_ref->name : "?");
-                op1R->object_type = type_ref;
+                rxvm_value_set_object_type(op1R, type_ref);
             }
             clear_value_uninitialized_object(op1R);
             DISPATCH;
@@ -469,10 +486,11 @@ RXVM_HANDLER(OBJUNINIT_REG_STRING, VM_ADVANCE(2);
                 RxGraph *graph = runtime_module_graph(current_module);
                 RxGraphId type = (RxGraphId)(pc + 2)->index;
                 const RxGraphTypeRef *type_ref = rx_graph_type_ref(graph, type);
-                DEBUG("TRACE - SETOBJUNINIT R%lu,TYPE#%u(%s)\n",
+                DEBUG("TRACE - SETOBJUNINIT R%zu,TYPE#%u(%s)\n",
                       REG_IDX(1), type, type_ref ? type_ref->name : "?");
                 value_zero(op1R);
-                op1R->object_type = type_ref;
+                (void)rxvm_ensure_obj_box(op1R);
+                rxvm_value_set_object_type(op1R, type_ref);
             }
             mark_value_uninitialized_object(op1R);
             DISPATCH;
@@ -481,7 +499,7 @@ RXVM_HANDLER(OBJUNINIT_REG_STRING, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(CHECKINIT_REG, VM_ADVANCE(1);
-            DEBUG("TRACE - ASSERTINITIALIZED R%lu\n", REG_IDX(1));
+            DEBUG("TRACE - ASSERTINITIALIZED R%zu\n", REG_IDX(1));
             if (value_is_uninitialized_object(op1R)) {
                 char *error_message = build_runtime_uninitialized_object_error(op1R);
                 if (error_message) {
@@ -498,7 +516,7 @@ RXVM_HANDLER(CHECKINIT_REG, VM_ADVANCE(1);
 )
 
 RXVM_HANDLER(ISINIT_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - ISINITIALIZED R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+            DEBUG("TRACE - ISINITIALIZED R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
             value_zero(op1R);
             set_int(op1R, value_is_uninitialized_object(op2R) ? 0 : 1);
             DISPATCH;
@@ -516,16 +534,33 @@ RXVM_HANDLER(RESOLVEMETHOD_REG_REG_STRING, VM_ADVANCE(3);
                 char *descriptor;
                 rxvm_dynamic_site_cache *site_cache;
 
-                graph = runtime_module_graph(current_module);
                 member = (RxMemberId)(pc + 3)->index;
                 descriptor = 0;
                 site_cache = rxvm_dynamic_cache_for_site(
                     current_module, VM_CANONICAL_INDEX(pc));
-                DEBUG("TRACE - SRCMETHODSEL R%lu,R%lu,MEMBER#%u\n",
+                DEBUG("TRACE - SRCMETHODSEL R%zu,R%zu,MEMBER#%u\n",
                       REG_IDX(1), REG_IDX(2), member);
                 RXVM_INSTRUMENTATION_DYNAMIC(
                         RXVM_PROFILE_DYNAMIC_METHOD_SELECTION,
                         RXVM_PROFILE_DYNAMIC_ATTEMPT);
+
+                /* Fast monomorphic inline PIC hit (skips class_name string lookup & value_zero!) */
+                if (__builtin_expect(!value_is_uninitialized_object(op2R), 1)) {
+                    const RxGraphTypeRef *fast_t = rxvm_value_object_type(op2R);
+                    if (__builtin_expect(fast_t != 0 && site_cache != 0 &&
+                                         site_cache->generation == context->semantic_generation &&
+                                         site_cache->value.method.types[0] == fast_t &&
+                                         site_cache->value.method.targets[0] != 0, 1)) {
+                        set_int(op1R, (rxinteger)(uintptr_t)site_cache->value.method.targets[0]);
+                        RXVM_PANEL_COUNT(RXVM_PANEL_METHOD_CACHE_HIT, 1, 0);
+                        RXVM_INSTRUMENTATION_DYNAMIC(
+                                RXVM_PROFILE_DYNAMIC_METHOD_SELECTION,
+                                RXVM_PROFILE_DYNAMIC_SUCCESS);
+                        DISPATCH;
+                    }
+                }
+
+                graph = runtime_module_graph(current_module);
 
                 if (value_is_uninitialized_object(op2R)) {
                     char *error_message = build_runtime_uninitialized_object_error(op2R);
@@ -563,15 +598,17 @@ RXVM_HANDLER(RESOLVEMETHOD_REG_REG_STRING, VM_ADVANCE(3);
                     DISPATCH;
                 }
 
-                called_function = op2R->object_type &&
-                                  op2R->object_type->graph == graph
-                    ? resolve_runtime_graph_method_cached(
-                          context,
-                          current_module->graph_binding,
-                          site_cache,
-                          op2R,
-                          member)
-                    : (RXVM_PANEL_COUNT(RXVM_PANEL_METHOD_CACHE_BYPASS, 1, 0), NULL);
+                {
+                    const RxGraphTypeRef *op2_type = rxvm_value_object_type(op2R);
+                    called_function = op2_type && op2_type->graph == graph
+                        ? resolve_runtime_graph_method_cached(
+                              context,
+                              current_module->graph_binding,
+                              site_cache,
+                              op2R,
+                              member)
+                        : (RXVM_PANEL_COUNT(RXVM_PANEL_METHOD_CACHE_BYPASS, 1, 0), NULL);
+                }
                 if (!called_function) {
                     descriptor = rx_graph_operand_text(graph,
                                                        OP_RESOLVEMETHOD_REG_REG_STRING,
@@ -602,8 +639,7 @@ RXVM_HANDLER(RESOLVEMETHOD_REG_REG_STRING, VM_ADVANCE(3);
                 }
                 free(descriptor);
 
-                value_zero(op1R);
-                op1R->int_value = (rxinteger)(uintptr_t) called_function;
+                set_int(op1R, (rxinteger)(uintptr_t) called_function);
                 RXVM_INSTRUMENTATION_DYNAMIC(
                         RXVM_PROFILE_DYNAMIC_METHOD_SELECTION,
                         RXVM_PROFILE_DYNAMIC_SUCCESS);
@@ -628,7 +664,7 @@ RXVM_HANDLER(RESOLVEFACTORY_REG_STRING_REG, VM_ADVANCE(3);
                 factory = (RxFactoryId)(pc + 2)->index;
                 site_cache = rxvm_dynamic_cache_for_site(
                     current_module, VM_CANONICAL_INDEX(pc));
-                DEBUG("TRACE - SRCFPROCSEL R%lu,FACTORY#%u,R%lu\n",
+                DEBUG("TRACE - SRCFPROCSEL R%zu,FACTORY#%u,R%zu\n",
                       REG_IDX(1), factory, REG_IDX(3));
                 RXVM_INSTRUMENTATION_DYNAMIC(
                         RXVM_PROFILE_DYNAMIC_FACTORY_SELECTION,
@@ -687,7 +723,7 @@ RXVM_HANDLER(RESOLVEFACTORY_REG_STRING_REG, VM_ADVANCE(3);
                     graph_result = resolve_runtime_graph_factory(
                         context,
                         factory_binding,
-                        (rxinteger) op3R->int_value,
+                        (rxinteger) rxvm_get_int(op3R),
                         (&(op3R)) + 1,
                         &called_function,
                         &error_message);
@@ -701,7 +737,7 @@ RXVM_HANDLER(RESOLVEFACTORY_REG_STRING_REG, VM_ADVANCE(3);
                         resolve_runtime_factory(context,
                                                 descriptor,
                                                 strlen(descriptor),
-                                                (rxinteger) op3R->int_value,
+                                                (rxinteger) rxvm_get_int(op3R),
                                                 (&(op3R)) + 1,
                                                 &called_function,
                                                 &error_message)) {
@@ -724,8 +760,7 @@ RXVM_HANDLER(RESOLVEFACTORY_REG_STRING_REG, VM_ADVANCE(3);
                     DISPATCH;
                 }
 
-                value_zero(op1R);
-                op1R->int_value = (rxinteger)(uintptr_t) called_function;
+                set_int(op1R, (rxinteger)(uintptr_t) called_function);
                 RXVM_INSTRUMENTATION_DYNAMIC(
                         RXVM_PROFILE_DYNAMIC_FACTORY_SELECTION,
                         RXVM_PROFILE_DYNAMIC_SUCCESS);
@@ -741,7 +776,7 @@ RXVM_HANDLER(TYPEOF_REG_REG, VM_ADVANCE(2);
                 const char *internal_type_name;
                 size_t internal_type_name_length;
 
-                DEBUG("TRACE - TYPEOF R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+                DEBUG("TRACE - TYPEOF R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
 
                 internal_type_name = runtime_value_type_name(
                     op2R, &internal_type_name_length);
@@ -770,7 +805,7 @@ RXVM_HANDLER(ISTYPE_REG_REG_STRING, VM_ADVANCE(3);
             {
                 RxGraph *graph = runtime_module_graph(current_module);
                 RxGraphId type = (RxGraphId)(pc + 3)->index;
-                DEBUG("TRACE - ISTYPE R%lu,R%lu,TYPE#%u\n",
+                DEBUG("TRACE - ISTYPE R%zu,R%zu,TYPE#%u\n",
                       REG_IDX(1), REG_IDX(2), type);
                 value_zero(op1R);
                 set_int(op1R, runtime_value_matches_graph_type(context,
@@ -788,7 +823,7 @@ RXVM_HANDLER(CHECKTYPE_REG_STRING, VM_ADVANCE(2);
                 RxGraph *graph = runtime_module_graph(current_module);
                 RxGraphId type = (RxGraphId)(pc + 2)->index;
                 const char *type_name = rx_graph_type_name(graph, type);
-                DEBUG("TRACE - ASSERTTYPE R%lu,TYPE#%u(%s)\n",
+                DEBUG("TRACE - ASSERTTYPE R%zu,TYPE#%u(%s)\n",
                       REG_IDX(1), type, type_name ? type_name : "?");
                 if (!runtime_value_matches_graph_type(context, op1R, graph, type)) {
                 char *error_message = build_runtime_cast_error(op1R,
@@ -815,7 +850,7 @@ RXVM_HANDLER(SOCKNEW_REG, VM_ADVANCE(1);
 )
 #else
 RXVM_HANDLER(SOCKNEW_REG, VM_ADVANCE(1);
-            DEBUG("TRACE - SOCKNEW R%lu\n", REG_IDX(1));
+            DEBUG("TRACE - SOCKNEW R%zu\n", REG_IDX(1));
             set_int(op1R, rxvm_socket_new(context));
             DISPATCH;
 
@@ -830,8 +865,8 @@ RXVM_HANDLER(SOCKCLOSE_REG_REG, VM_ADVANCE(2);
 )
 #else
 RXVM_HANDLER(SOCKCLOSE_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SOCKCLOSE R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            set_int(op1R, rxvm_socket_close(context, op2R->int_value));
+            DEBUG("TRACE - SOCKCLOSE R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+            set_int(op1R, rxvm_socket_close(context, rxvm_get_int(op2R)));
             DISPATCH;
 
 
@@ -845,8 +880,8 @@ RXVM_HANDLER(SOCKCONNECT_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKCONNECT_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKCONNECT R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            rxvm_socket_connect(context, op1R->int_value, op2R, op3R->int_value);
+            DEBUG("TRACE - SOCKCONNECT R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            rxvm_socket_connect(context, rxvm_get_int(op1R), op2R, rxvm_get_int(op3R));
             DISPATCH;
 
 
@@ -860,8 +895,8 @@ RXVM_HANDLER(SOCKBIND_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKBIND_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKBIND R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            rxvm_socket_bind(context, op1R->int_value, op2R, op3R->int_value);
+            DEBUG("TRACE - SOCKBIND R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            rxvm_socket_bind(context, rxvm_get_int(op1R), op2R, rxvm_get_int(op3R));
             DISPATCH;
 
 
@@ -875,8 +910,8 @@ RXVM_HANDLER(SOCKLISTEN_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKLISTEN_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKLISTEN R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            set_int(op1R, rxvm_socket_listen(context, op2R->int_value, op3R->int_value));
+            DEBUG("TRACE - SOCKLISTEN R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            set_int(op1R, rxvm_socket_listen(context, rxvm_get_int(op2R), rxvm_get_int(op3R)));
             DISPATCH;
 
 
@@ -890,8 +925,8 @@ RXVM_HANDLER(SOCKACCEPT_REG_REG, VM_ADVANCE(2);
 )
 #else
 RXVM_HANDLER(SOCKACCEPT_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SOCKACCEPT R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            set_int(op1R, rxvm_socket_accept(context, op2R->int_value));
+            DEBUG("TRACE - SOCKACCEPT R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+            set_int(op1R, rxvm_socket_accept(context, rxvm_get_int(op2R)));
             DISPATCH;
 
 
@@ -905,8 +940,8 @@ RXVM_HANDLER(SOCKSHUTDOWN_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKSHUTDOWN_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKSHUTDOWN R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            set_int(op1R, rxvm_socket_shutdown(context, op2R->int_value, op3R->int_value));
+            DEBUG("TRACE - SOCKSHUTDOWN R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            set_int(op1R, rxvm_socket_shutdown(context, rxvm_get_int(op2R), rxvm_get_int(op3R)));
             DISPATCH;
 
 
@@ -920,8 +955,8 @@ RXVM_HANDLER(SOCKSEND_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKSEND_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKSEND R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            set_int(op1R, rxvm_socket_send_string(context, op2R->int_value, op3R));
+            DEBUG("TRACE - SOCKSEND R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            set_int(op1R, rxvm_socket_send_string(context, rxvm_get_int(op2R), op3R));
             DISPATCH;
 
 
@@ -935,8 +970,8 @@ RXVM_HANDLER(SOCKSENDB_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKSENDB_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKSENDB R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            set_int(op1R, rxvm_socket_send_binary(context, op2R->int_value, op3R));
+            DEBUG("TRACE - SOCKSENDB R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            set_int(op1R, rxvm_socket_send_binary(context, rxvm_get_int(op2R), op3R));
             DISPATCH;
 
 
@@ -950,8 +985,8 @@ RXVM_HANDLER(SOCKRECV_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKRECV_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKRECV R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            rxvm_socket_recv_string(context, op1R, op2R->int_value, op3R->int_value);
+            DEBUG("TRACE - SOCKRECV R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            rxvm_socket_recv_string(context, op1R, rxvm_get_int(op2R), rxvm_get_int(op3R));
             DISPATCH;
 
 
@@ -965,8 +1000,8 @@ RXVM_HANDLER(SOCKRECVB_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKRECVB_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKRECVB R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            rxvm_socket_recv_binary(context, op1R, op2R->int_value, op3R->int_value);
+            DEBUG("TRACE - SOCKRECVB R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            rxvm_socket_recv_binary(context, op1R, rxvm_get_int(op2R), rxvm_get_int(op3R));
             DISPATCH;
 
 
@@ -980,8 +1015,8 @@ RXVM_HANDLER(SOCKPENDING_REG_REG, VM_ADVANCE(2);
 )
 #else
 RXVM_HANDLER(SOCKPENDING_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SOCKPENDING R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            set_int(op1R, rxvm_socket_pending(context, op2R->int_value));
+            DEBUG("TRACE - SOCKPENDING R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+            set_int(op1R, rxvm_socket_pending(context, rxvm_get_int(op2R)));
             DISPATCH;
 
 
@@ -995,8 +1030,8 @@ RXVM_HANDLER(SOCKTIMEOUT_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKTIMEOUT_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKTIMEOUT R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            set_int(op1R, rxvm_socket_timeout(context, op2R->int_value, op3R->int_value));
+            DEBUG("TRACE - SOCKTIMEOUT R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            set_int(op1R, rxvm_socket_timeout(context, rxvm_get_int(op2R), rxvm_get_int(op3R)));
             DISPATCH;
 
 
@@ -1010,8 +1045,8 @@ RXVM_HANDLER(SOCKBLOCKING_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKBLOCKING_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKBLOCKING R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            set_int(op1R, rxvm_socket_blocking(context, op2R->int_value, op3R->int_value));
+            DEBUG("TRACE - SOCKBLOCKING R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            set_int(op1R, rxvm_socket_blocking(context, rxvm_get_int(op2R), rxvm_get_int(op3R)));
             DISPATCH;
 
 
@@ -1025,8 +1060,8 @@ RXVM_HANDLER(SOCKNODELAY_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKNODELAY_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKNODELAY R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            set_int(op1R, rxvm_socket_nodelay(context, op2R->int_value, op3R->int_value));
+            DEBUG("TRACE - SOCKNODELAY R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            set_int(op1R, rxvm_socket_nodelay(context, rxvm_get_int(op2R), rxvm_get_int(op3R)));
             DISPATCH;
 
 
@@ -1040,8 +1075,8 @@ RXVM_HANDLER(SOCKKEEPALIVE_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKKEEPALIVE_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKKEEPALIVE R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            set_int(op1R, rxvm_socket_keepalive(context, op2R->int_value, op3R->int_value));
+            DEBUG("TRACE - SOCKKEEPALIVE R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            set_int(op1R, rxvm_socket_keepalive(context, rxvm_get_int(op2R), rxvm_get_int(op3R)));
             DISPATCH;
 
 
@@ -1055,8 +1090,8 @@ RXVM_HANDLER(SOCKPEER_REG_REG, VM_ADVANCE(2);
 )
 #else
 RXVM_HANDLER(SOCKPEER_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SOCKPEER R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            rxvm_socket_peer(context, op1R, op2R->int_value);
+            DEBUG("TRACE - SOCKPEER R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+            rxvm_socket_peer(context, op1R, rxvm_get_int(op2R));
             DISPATCH;
 
 
@@ -1070,8 +1105,8 @@ RXVM_HANDLER(SOCKLOCAL_REG_REG, VM_ADVANCE(2);
 )
 #else
 RXVM_HANDLER(SOCKLOCAL_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SOCKLOCAL R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            rxvm_socket_local(context, op1R, op2R->int_value);
+            DEBUG("TRACE - SOCKLOCAL R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+            rxvm_socket_local(context, op1R, rxvm_get_int(op2R));
             DISPATCH;
 
 
@@ -1085,8 +1120,8 @@ RXVM_HANDLER(SOCKSTATUS_REG_REG, VM_ADVANCE(2);
 )
 #else
 RXVM_HANDLER(SOCKSTATUS_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SOCKSTATUS R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            set_int(op1R, rxvm_socket_status(context, op2R->int_value));
+            DEBUG("TRACE - SOCKSTATUS R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+            set_int(op1R, rxvm_socket_status(context, rxvm_get_int(op2R)));
             DISPATCH;
 
 
@@ -1100,8 +1135,8 @@ RXVM_HANDLER(SOCKERROR_REG_REG, VM_ADVANCE(2);
 )
 #else
 RXVM_HANDLER(SOCKERROR_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SOCKERROR R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            rxvm_socket_error(context, op1R, op2R->int_value);
+            DEBUG("TRACE - SOCKERROR R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+            rxvm_socket_error(context, op1R, rxvm_get_int(op2R));
             DISPATCH;
 
 
@@ -1115,8 +1150,8 @@ RXVM_HANDLER(SOCKSTARTTLS_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKSTARTTLS_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKSTARTTLS R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            set_int(op1R, rxvm_socket_starttls(context, op2R->int_value, op3R));
+            DEBUG("TRACE - SOCKSTARTTLS R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            set_int(op1R, rxvm_socket_starttls(context, rxvm_get_int(op2R), op3R));
             DISPATCH;
 
 
@@ -1130,8 +1165,8 @@ RXVM_HANDLER(SOCKCONNECTTLS_REG_REG_REG, VM_ADVANCE(3);
 )
 #else
 RXVM_HANDLER(SOCKCONNECTTLS_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SOCKCONNECTTLS R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            rxvm_socket_connect_tls(context, op1R->int_value, op2R, op3R->int_value);
+            DEBUG("TRACE - SOCKCONNECTTLS R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            rxvm_socket_connect_tls(context, rxvm_get_int(op1R), op2R, rxvm_get_int(op3R));
             DISPATCH;
 
 
@@ -1166,9 +1201,9 @@ RXVM_HANDLER(SOCKCONNECTTLS_REG_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(ITOF_REG_REG, VM_ADVANCE(2);
             {
-                double fv = (double)REG_OP(2)->int_value;
+                double fv = (double)rxvm_get_int(REG_OP(2));
                 value_zero(REG_OP(1));
-                REG_OP(1)->float_value = fv;
+                set_float(REG_OP(1), fv);
             }
             DISPATCH;
 
@@ -1177,14 +1212,8 @@ RXVM_HANDLER(ITOF_REG_REG, VM_ADVANCE(2);
 
 RXVM_HANDLER(STOI_REG_REG, VM_ADVANCE(2);
             {
-                rxinteger iv = 0;
-                if (string2integer(&iv,
-                                   REG_OP(2)->string_value,
-                                   REG_OP(2)->string_length)) {
+                if (rxvm_stoi_reg(REG_OP(1), REG_OP(2)) != 0) {
                     SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
-                } else {
-                    value_zero(REG_OP(1));
-                    REG_OP(1)->int_value = iv;
                 }
             }
             DISPATCH;
@@ -1194,25 +1223,25 @@ RXVM_HANDLER(STOI_REG_REG, VM_ADVANCE(2);
 
 RXVM_HANDLER(BTOI_REG_REG, VM_ADVANCE(2);
             {
-                rxinteger iv = REG_OP(2)->int_value ? 1 : 0;
+                rxinteger iv = rxvm_get_int(REG_OP(2)) ? 1 : 0;
                 value_zero(REG_OP(1));
-                REG_OP(1)->int_value = iv;
+                set_int(REG_OP(1), iv);
             }
             DISPATCH;
 )
 
 RXVM_HANDLER(BTOF_REG_REG, VM_ADVANCE(2);
             {
-                double fv = REG_OP(2)->int_value ? 1.0 : 0.0;
+                double fv = rxvm_get_int(REG_OP(2)) ? 1.0 : 0.0;
                 value_zero(REG_OP(1));
-                REG_OP(1)->float_value = fv;
+                set_float(REG_OP(1), fv);
             }
             DISPATCH;
 )
 
 RXVM_HANDLER(BTOS_REG_REG, VM_ADVANCE(2);
             {
-                int b = REG_OP(2)->int_value != 0;
+                int b = rxvm_get_int(REG_OP(2)) != 0;
                 value_zero(REG_OP(1));
                 set_null_string(REG_OP(1), b ? "1" : "0");
             }
@@ -1221,39 +1250,33 @@ RXVM_HANDLER(BTOS_REG_REG, VM_ADVANCE(2);
 
 RXVM_HANDLER(ITOS_REG_REG, VM_ADVANCE(2);
             {
-                rxinteger iv = REG_OP(2)->int_value;
-                value_zero(REG_OP(1));
-                REG_OP(1)->int_value = iv;
-                int_to_string(&(current_frame->num_context), work1, REG_OP(1));
-                REG_OP(1)->int_value = 0;
+                rxvm_itos_reg(&(current_frame->num_context), work1, REG_OP(1), REG_OP(2));
             }
             DISPATCH;
 )
 
 RXVM_HANDLER(FTOS_REG_REG, VM_ADVANCE(2);
             {
-                double fv = REG_OP(2)->float_value;
+                double fv = rxvm_get_float(REG_OP(2));
                 value_zero(REG_OP(1));
-                REG_OP(1)->float_value = fv;
+                set_float(REG_OP(1), fv);
                 float_to_string(&(current_frame->num_context), work1, REG_OP(1));
-                REG_OP(1)->float_value = 0.0;
             }
             DISPATCH;
 )
 
 RXVM_HANDLER(FTOI_REG_REG, VM_ADVANCE(2);
             {
-                double fv = REG_OP(2)->float_value;
+                double fv = rxvm_get_float(REG_OP(2));
                 if (isnan(fv) || isinf(fv) ||
                     fv < -9223372036854775808.0 || fv >= 9223372036854775808.0) {
                     value_zero(REG_OP(1));
                     SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
                 } else {
                     value_zero(REG_OP(1));
-                    REG_OP(1)->float_value = fv;
+                    set_float(REG_OP(1), fv);
                     int_from_float(REG_OP(1));
-                    REG_OP(1)->float_value = 0.0;
-                    if (fv != (double)REG_OP(1)->int_value) {
+                    if (fv != (double)rxvm_get_int(REG_OP(1))) {
                         SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
                     }
                 }
@@ -1263,28 +1286,28 @@ RXVM_HANDLER(FTOI_REG_REG, VM_ADVANCE(2);
 
 RXVM_HANDLER(FTOB_REG_REG, VM_ADVANCE(2);
             {
-                rxinteger iv = REG_OP(2)->float_value ? 1 : 0;
+                rxinteger iv = rxvm_get_float(REG_OP(2)) ? 1 : 0;
                 value_zero(REG_OP(1));
-                REG_OP(1)->int_value = iv;
+                set_int(REG_OP(1), iv);
             }
             DISPATCH;
 )
 
 RXVM_HANDLER(ITOB_REG_REG, VM_ADVANCE(2);
             {
-                rxinteger iv = REG_OP(2)->int_value ? 1 : 0;
+                rxinteger iv = rxvm_get_int(REG_OP(2)) ? 1 : 0;
                 value_zero(REG_OP(1));
-                REG_OP(1)->int_value = iv;
+                set_int(REG_OP(1), iv);
             }
             DISPATCH;
 )
 
 RXVM_HANDLER(STOB_REG_REG, VM_ADVANCE(2);
             {
-                rxinteger iv = (REG_OP(2)->string_length == 1u &&
-                                REG_OP(2)->string_value[0] == '1') ? 1 : 0;
+                rxinteger iv = (rxvm_str_len(REG_OP(2)) == 1u &&
+                                rxvm_str_ptr(REG_OP(2))[0] == '1') ? 1 : 0;
                 value_zero(REG_OP(1));
-                REG_OP(1)->int_value = iv;
+                set_int(REG_OP(1), iv);
             }
             DISPATCH;
 )
@@ -1292,11 +1315,11 @@ RXVM_HANDLER(STOB_REG_REG, VM_ADVANCE(2);
 RXVM_HANDLER(STOF_REG_REG, VM_ADVANCE(2);
             {
                 double fv = 0.0;
-                if (string2float(&fv, REG_OP(2)->string_value, REG_OP(2)->string_length)) {
+                if (string2float(&fv, rxvm_str_ptr(REG_OP(2)), rxvm_str_len(REG_OP(2)))) {
                     SET_SIGNAL(RXSIGNAL_CONVERSION_ERROR);
                 } else {
                     value_zero(REG_OP(1));
-                    REG_OP(1)->float_value = fv;
+                    set_float(REG_OP(1), fv);
                 }
             }
             DISPATCH;
@@ -1307,30 +1330,18 @@ RXVM_HANDLER(STOBIN_REG_REG, VM_ADVANCE(2);
                 value *dst = REG_OP(1);
                 value *src = REG_OP(2);
                 if (dst == src) {
-                    if (set_binary(dst, dst->string_value, dst->string_length) != 0) {
+                    value staged = {0};
+                    if (set_binary(&staged, rxvm_str_ptr(src), rxvm_str_len(src)) != 0) {
+                        clear_value(&staged);
                         SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
                     } else {
-                        size_t ai;
-                        if (dst->num_attributes && dst->attributes) {
-                            for (ai = 0; ai < dst->num_attributes; ai++)
-                                if (dst->attributes[ai]) reset_value_storage_for_reuse(dst->attributes[ai]);
-                        }
-                        dst->status.all_type_flags = 0;
-                        dst->int_value = 0;
-                        dst->float_value = 0.0;
-                        dst->object_type = 0;
-                        dst->string_length = 0;
-                        string_cache_reset(dst);
-                        RXVM_UTF8_ONLY(
-                            dst->string_chars = 0;
-                            mark_string_normalization_certificates(dst, RXFLAG_LANG_NORMAL_FORM_MASK);
-                        )
-                        dst->num_attributes = 0;
-                        rxvm_value_set_decimal_length(dst, 0u);
+                        value_zero(dst);
+                        copy_binary_value(dst, &staged);
+                        clear_value(&staged);
                     }
                 } else {
                     value_zero(dst);
-                    if (set_binary(dst, src->string_value, src->string_length) != 0) {
+                    if (set_binary(dst, rxvm_str_ptr(src), rxvm_str_len(src)) != 0) {
                         SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
                     }
                 }
@@ -1342,54 +1353,32 @@ RXVM_HANDLER(BINTOS_REG_REG, VM_ADVANCE(2);
             {
                 value *dst = REG_OP(1);
                 value *src = REG_OP(2);
-                if (!rxvm_value_string_metric_fits(src->binary_length)) {
+                size_t blen = rxvm_bin_len(src);
+                const char *bptr = rxvm_bin_ptr(src);
+                if (!rxvm_value_string_metric_fits(blen)) {
                     SET_SIGNAL_MSG(RXSIGNAL_OUT_OF_RANGE,
                                    "Binary is too large for a string value");
                 } else {
                     RXVM_UTF8_ONLY(
                     {
                         size_t chars = 0;
-                        if (validate_utf8_bytes(src->binary_value, src->binary_length, &chars) != 0) {
+                        if (validate_utf8_bytes(bptr, blen, &chars) != 0) {
                             SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR,
                                            "Invalid UTF-8 in binary-to-string conversion");
                         } else if (dst == src) {
-                            size_t ai;
-                            if (dst->num_attributes && dst->attributes) {
-                                for (ai = 0; ai < dst->num_attributes; ai++)
-                                    if (dst->attributes[ai]) reset_value_storage_for_reuse(dst->attributes[ai]);
-                            }
-                            dst->status.all_type_flags = 0;
-                            dst->int_value = 0;
-                            dst->float_value = 0.0;
-                            dst->object_type = 0;
-                            dst->num_attributes = 0;
-                            rxvm_value_set_decimal_length(dst, 0u);
                             set_string_from_validated_binary(dst, chars);
-                            dst->binary_length = 0;
                         } else {
                             value_zero(dst);
-                            set_known_utf8_string(dst, src->binary_value, src->binary_length, chars);
+                            set_known_utf8_string(dst, bptr, blen, chars);
                         }
                     }
                     )
                     RXVM_BYTE_ONLY(
                     if (dst == src) {
-                        size_t ai;
-                        if (dst->num_attributes && dst->attributes) {
-                            for (ai = 0; ai < dst->num_attributes; ai++)
-                                if (dst->attributes[ai]) reset_value_storage_for_reuse(dst->attributes[ai]);
-                        }
-                        dst->status.all_type_flags = 0;
-                        dst->int_value = 0;
-                        dst->float_value = 0.0;
-                        dst->object_type = 0;
-                        dst->num_attributes = 0;
-                        rxvm_value_set_decimal_length(dst, 0u);
-                        set_string_from_validated_binary(dst, dst->binary_length);
-                        dst->binary_length = 0;
+                        set_string_from_validated_binary(dst, blen);
                     } else {
                         value_zero(dst);
-                        set_known_utf8_string(dst, src->binary_value, src->binary_length, src->binary_length);
+                        set_known_utf8_string(dst, bptr, blen, blen);
                     }
                     )
                 }
@@ -1510,11 +1499,11 @@ RXVM_HANDLER(CALL4_REG_FUNC_REG_REG_REG_REG, VM_ADVANCE(6);
 #undef RXVM_FIXED_CALL_BODY
 
 RXVM_HANDLER(ATTRSETI_REG_INT_REG, VM_ADVANCE(3);
-            if (INT_OP(2) < 1 || (uintmax_t)INT_OP(2) > (uintmax_t)REG_OP(1)->num_attributes) {
+            if (INT_OP(2) < 1 || (uintmax_t)INT_OP(2) > (uintmax_t)rxvm_num_attrs(REG_OP(1))) {
                 RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                               "Attribute index out of range");
             }
-            REG_OP(1)->attributes[(size_t)INT_OP(2) - 1u]->int_value = REG_OP(3)->int_value;
+            set_int(rxvm_attr_at(REG_OP(1), (size_t)INT_OP(2) - 1u), rxvm_get_int(REG_OP(3)));
             DISPATCH;
 
 
@@ -1586,29 +1575,29 @@ RXVM_HANDLER(ATTRGETI_REG_INT_REG, VM_ADVANCE(3);
         rxinteger index = INT_OP(2);
         value *object = REG_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
-        rxinteger source = selected->int_value;
-        REG_OP(1)->int_value = source;
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
+        rxinteger source = rxvm_get_int(selected);
+        set_int(REG_OP(1), source);
     }
     DISPATCH;
 )
 
 RXVM_HANDLER(ATTRGETI_REG_REG_REG, VM_ADVANCE(3);
     {
-        rxinteger index = REG_OP(2)->int_value;
+        rxinteger index = rxvm_get_int(REG_OP(2));
         value *object = REG_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
-        rxinteger source = selected->int_value;
-        REG_OP(1)->int_value = source;
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
+        rxinteger source = rxvm_get_int(selected);
+        set_int(REG_OP(1), source);
     }
     DISPATCH;
 )
@@ -1618,29 +1607,29 @@ RXVM_HANDLER(ATTRGETF_REG_INT_REG, VM_ADVANCE(3);
         rxinteger index = INT_OP(2);
         value *object = REG_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
-        double source = selected->float_value;
-        REG_OP(1)->float_value = source;
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
+        double source = rxvm_get_float(selected);
+        set_float(REG_OP(1), source);
     }
     DISPATCH;
 )
 
 RXVM_HANDLER(ATTRGETF_REG_REG_REG, VM_ADVANCE(3);
     {
-        rxinteger index = REG_OP(2)->int_value;
+        rxinteger index = rxvm_get_int(REG_OP(2));
         value *object = REG_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
-        double source = selected->float_value;
-        REG_OP(1)->float_value = source;
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
+        double source = rxvm_get_float(selected);
+        set_float(REG_OP(1), source);
     }
     DISPATCH;
 )
@@ -1650,11 +1639,11 @@ RXVM_HANDLER(ATTRGETS_REG_INT_REG, VM_ADVANCE(3);
         rxinteger index = INT_OP(2);
         value *object = REG_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
         copy_string_component(REG_OP(1), selected);
     }
     DISPATCH;
@@ -1662,14 +1651,14 @@ RXVM_HANDLER(ATTRGETS_REG_INT_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(ATTRGETS_REG_REG_REG, VM_ADVANCE(3);
     {
-        rxinteger index = REG_OP(2)->int_value;
+        rxinteger index = rxvm_get_int(REG_OP(2));
         value *object = REG_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
         copy_string_component(REG_OP(1), selected);
     }
     DISPATCH;
@@ -1677,16 +1666,16 @@ RXVM_HANDLER(ATTRGETS_REG_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(ATTRSETI_REG_REG_REG, VM_ADVANCE(3);
     {
-        rxinteger index = REG_OP(2)->int_value;
+        rxinteger index = rxvm_get_int(REG_OP(2));
         value *object = REG_OP(1);
-        rxinteger source = REG_OP(3)->int_value;
+        rxinteger source = rxvm_get_int(REG_OP(3));
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
-        selected->int_value = source;
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
+        set_int(selected, source);
     }
     DISPATCH;
 )
@@ -1697,28 +1686,28 @@ RXVM_HANDLER(ATTRSETI_REG_INT_INT, VM_ADVANCE(3);
         value *object = REG_OP(1);
         rxinteger source = INT_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
-        selected->int_value = source;
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
+        set_int(selected, source);
     }
     DISPATCH;
 )
 
 RXVM_HANDLER(ATTRSETI_REG_REG_INT, VM_ADVANCE(3);
     {
-        rxinteger index = REG_OP(2)->int_value;
+        rxinteger index = rxvm_get_int(REG_OP(2));
         value *object = REG_OP(1);
         rxinteger source = INT_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
-        selected->int_value = source;
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
+        set_int(selected, source);
     }
     DISPATCH;
 )
@@ -1727,30 +1716,30 @@ RXVM_HANDLER(ATTRSETF_REG_INT_REG, VM_ADVANCE(3);
     {
         rxinteger index = INT_OP(2);
         value *object = REG_OP(1);
-        double source = REG_OP(3)->float_value;
+        double source = rxvm_get_float(REG_OP(3));
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
-        selected->float_value = source;
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
+        set_float(selected, source);
     }
     DISPATCH;
 )
 
 RXVM_HANDLER(ATTRSETF_REG_REG_REG, VM_ADVANCE(3);
     {
-        rxinteger index = REG_OP(2)->int_value;
+        rxinteger index = rxvm_get_int(REG_OP(2));
         value *object = REG_OP(1);
-        double source = REG_OP(3)->float_value;
+        double source = rxvm_get_float(REG_OP(3));
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
-        selected->float_value = source;
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
+        set_float(selected, source);
     }
     DISPATCH;
 )
@@ -1761,28 +1750,28 @@ RXVM_HANDLER(ATTRSETF_REG_INT_FLOAT, VM_ADVANCE(3);
         value *object = REG_OP(1);
         double source = FLOAT_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
-        selected->float_value = source;
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
+        set_float(selected, source);
     }
     DISPATCH;
 )
 
 RXVM_HANDLER(ATTRSETF_REG_REG_FLOAT, VM_ADVANCE(3);
     {
-        rxinteger index = REG_OP(2)->int_value;
+        rxinteger index = rxvm_get_int(REG_OP(2));
         value *object = REG_OP(1);
         double source = FLOAT_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
-        selected->float_value = source;
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
+        set_float(selected, source);
     }
     DISPATCH;
 )
@@ -1793,11 +1782,11 @@ RXVM_HANDLER(ATTRSETS_REG_INT_REG, VM_ADVANCE(3);
         value *object = REG_OP(1);
         const value *source = REG_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
         copy_string_component(selected, source);
     }
     DISPATCH;
@@ -1805,15 +1794,15 @@ RXVM_HANDLER(ATTRSETS_REG_INT_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(ATTRSETS_REG_REG_REG, VM_ADVANCE(3);
     {
-        rxinteger index = REG_OP(2)->int_value;
+        rxinteger index = rxvm_get_int(REG_OP(2));
         value *object = REG_OP(1);
         const value *source = REG_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
         copy_string_component(selected, source);
     }
     DISPATCH;
@@ -1825,11 +1814,11 @@ RXVM_HANDLER(ATTRSETS_REG_INT_STRING, VM_ADVANCE(3);
         value *object = REG_OP(1);
         const string_constant *source = CONSTSTRING_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
         copy_const_string_component(selected, source);
     }
     DISPATCH;
@@ -1837,15 +1826,15 @@ RXVM_HANDLER(ATTRSETS_REG_INT_STRING, VM_ADVANCE(3);
 
 RXVM_HANDLER(ATTRSETS_REG_REG_STRING, VM_ADVANCE(3);
     {
-        rxinteger index = REG_OP(2)->int_value;
+        rxinteger index = rxvm_get_int(REG_OP(2));
         value *object = REG_OP(1);
         const string_constant *source = CONSTSTRING_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
+        if (index < 1 || (uint64_t)index > rxvm_num_attrs(object)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Attribute index out of range");
         }
-        selected = object->attributes[(size_t)index - 1u];
+        selected = rxvm_attr_at(object, (size_t)index - 1u);
         copy_const_string_component(selected, source);
     }
     DISPATCH;

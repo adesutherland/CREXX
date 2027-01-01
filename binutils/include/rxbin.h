@@ -42,26 +42,31 @@
 #include "rxdefs.h"
 #include "rxgraph.h"
 
-#define BIN_VERSION "008"
+#define BIN_VERSION "009"
 
 #define BIN_HEADER "cReXx" /* Do not change */
-#define RXBIN008_MAGIC "cReXx008"
-#define RXBIN008_HEADER_SIZE 64u
-#define RXBIN008_DIRECTORY_ENTRY_SIZE 40u
-#define RXBIN008_SECTION_COUNT 6u
-#define RXBIN008_NONE UINT32_MAX
+#define RXBIN009_MAGIC "cReXx009"
+#define RXBIN009_HEADER_SIZE 64u
+#define RXBIN009_DIRECTORY_ENTRY_SIZE 40u
+#define RXBIN009_SECTION_COUNT 6u
+#define RXBIN009_NONE UINT32_MAX
 
-enum rxbin008_section_kind {
-    RXBIN008_SECTION_MODULES = 1,
-    RXBIN008_SECTION_INSTRUCTIONS = 2,
-    RXBIN008_SECTION_CONSTANTS = 3,
-    RXBIN008_SECTION_METADATA = 4,
-    RXBIN008_SECTION_GRAPH_FACTS = 5,
-    RXBIN008_SECTION_GRAPH_INDEXES = 6
+enum rxbin009_format_flags {
+    RXBIN009_FLAG_BIG_ENDIAN = 1u << 0,
+    RXBIN009_FLAG_STRIPPED   = 1u << 1
 };
 
-enum rxbin008_section_flags {
-    RXBIN008_SECTION_LZSS = 1u << 0
+enum rxbin009_section_kind {
+    RXBIN009_SECTION_MODULES = 1,
+    RXBIN009_SECTION_INSTRUCTIONS = 2,
+    RXBIN009_SECTION_CONSTANTS = 3,
+    RXBIN009_SECTION_METADATA = 4,
+    RXBIN009_SECTION_GRAPH_FACTS = 5,
+    RXBIN009_SECTION_GRAPH_INDEXES = 6
+};
+
+enum rxbin009_section_flags {
+    RXBIN009_SECTION_LZSS = 1u << 0
 };
 
 typedef struct bin_space bin_space;

@@ -775,15 +775,15 @@ static void nano_core_checkpoint_arm(rxnano_vm *vm, int argc, nano_value **argv,
         for (p = 0u; p < mod->num_procs; p++) {
             const rxnano_proc_desc *pd = &mod->procs[p];
             if (pd->flags & NANO_PROC_FLG_IMPORTED) continue;
-            if (pd->expose_off != UINT32_MAX) {
-                const char *es = (const char *)(mod->ro_blob + pd->expose_off);
+            if (pd->expose_name != NULL) {
+                const char *es = pd->expose_name;
                 if (strlen(es) == slen && memcmp(es, sym, slen) == 0) {
                     h = NANO_MAKE_BC_HANDLE(m, p);
                     break;
                 }
             }
             {
-                const char *ns = (const char *)(mod->ro_blob + pd->name_off);
+                const char *ns = pd->name;
                 if (strlen(ns) == slen && memcmp(ns, sym, slen) == 0) {
                     h = NANO_MAKE_BC_HANDLE(m, p);
                     break;

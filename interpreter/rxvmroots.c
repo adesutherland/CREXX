@@ -104,10 +104,15 @@ static int ptr_set_insert(rxvm_ptr_set *set, const value *ptr) {
 static void clear_value_heap_handles_rec(value *v, int depth) {
     if (!v || depth > 32) return;
     v->status.all_type_flags &= ~RXFLAG_HEAP_HANDLE;
-    if (v->attributes && v->num_attributes > 0u) {
-        for (size_t i = 0; i < v->num_attributes; ++i) {
-            clear_value_heap_handles_rec(v->attributes[i], depth + 1);
+    if (rxvm_attrs(v) && rxvm_num_attrs(v) > 0u) {
+        value **attrs = rxvm_attrs(v);
+        size_t nattrs = rxvm_num_attrs(v);
+        for (size_t i = 0; i < nattrs; ++i) {
+            clear_value_heap_handles_rec(attrs[i], depth + 1);
         }
+    } else if (v->kind == RXVM_VAL_STEM && v->u.stem) {
+        clear_value_heap_handles_rec(&v->u.stem->def_val, depth + 1);
+        clear_value_heap_handles_rec(&v->u.stem->values, depth + 1);
     }
 }
 
@@ -141,10 +146,10 @@ static void collector_visit_value(rxvm_root_collector *c, const value *v) {
     uint32_t flags = v->status.all_type_flags;
     if ((flags & RXFLAG_HEAP_HANDLE) != 0u &&
         (flags & RXFLAG_VM_OBJECT_UNINITIALIZED) == 0u &&
-        v->num_attributes == 0u && !v->object_type) {
+        rxvm_num_attrs(v) == 0u && !rxvm_value_object_type(v)) {
         if (c->count == c->capacity) {
             size_t new_cap = c->capacity ? (c->capacity << 1u) : 32u;
-            rxinteger * grown = (rxinteger *)realloc(c->handles, new_cap * sizeof(rxinteger));
+            rxinteger *grown = (rxinteger *)realloc(c->handles, new_cap * sizeof(rxinteger));
             if (!grown) {
                 c->oom = 1;
                 return;
@@ -152,15 +157,22 @@ static void collector_visit_value(rxvm_root_collector *c, const value *v) {
             c->handles = grown;
             c->capacity = new_cap;
         }
-        c->handles[c->count++] = v->int_value;
+        c->handles[c->count++] = rxvm_get_int(v);
     }
 
-    if (v->attributes && v->num_attributes > 0u &&
+    if (rxvm_attrs(v) && rxvm_num_attrs(v) > 0u &&
         (flags & RXFLAG_VM_OBJECT_UNINITIALIZED) == 0u) {
-        for (size_t i = 0; i < v->num_attributes; ++i) {
-            collector_visit_value(c, v->attributes[i]);
+        value **attrs = rxvm_attrs(v);
+        size_t nattrs = rxvm_num_attrs(v);
+        for (size_t i = 0; i < nattrs; ++i) {
+            collector_visit_value(c, attrs[i]);
             if (c->oom) return;
         }
+    } else if (v->kind == RXVM_VAL_STEM && v->u.stem) {
+        collector_visit_value(c, &v->u.stem->def_val);
+        if (c->oom) return;
+        collector_visit_value(c, &v->u.stem->values);
+        if (c->oom) return;
     }
 }
 
@@ -305,8 +317,8 @@ PROCEDURE(rxcheckpoint_arm) {
         RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS, "_rxcheckpoint.arm requires symbol=.string")
     }
     const value *sym_val = (const value *)ARG0;
-    const char *sym = sym_val->string_value;
-    size_t len = sym_val->string_length;
+    const char *sym = rxvm_str_ptr(sym_val);
+    size_t len = rxvm_str_len(sym_val);
 
     if (!sym || len == 0u) {
         rxvm_checkpoint_disarm_context(ctx);

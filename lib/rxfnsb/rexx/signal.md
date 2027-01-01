@@ -41,11 +41,11 @@ module/address/line/column methods return zero and file/source return blank.
 
 ## Runtime transport
 
-The VM passes a five-slot interrupt object to a procedure handler: code, module,
-address, name, and message/payload. `.runtime_signal_raw` maps those physical
-slots with explicit register views. `.runtime_signal` wraps the raw object behind
-the public `.signal` interface and resolves source metadata only when the
-file/line/column/source methods are requested.
+The VM passes a six-slot single-domain interrupt object to a procedure handler:
+code, module, address, name, message, and payload. `.runtime_signal_raw` maps
+those physical slots with explicit register views (`1..6`). `.runtime_signal`
+wraps the raw object behind the public `.signal` interface and resolves source
+metadata only when the file/line/column/source methods are requested.
 
 The raw class and `runtime_signal.set_raw()` are runtime/compiler transport, not
 ordinary application construction APIs. Their attribute order and register

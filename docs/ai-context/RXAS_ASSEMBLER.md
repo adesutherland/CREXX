@@ -1,6 +1,6 @@
 # cREXX Assembler Architecture (`rxas`)
 
-`rxas` assembles RXAS 1.0 source into RXBIN 008 modules. The product command
+`rxas` assembles RXAS 1.0 source into RXBIN 009 modules. The product command
 uses the [Level B CLI](../../langtools/rxas/llrxas-cli.crexx)
 and [assembly service](../../lib/rxfnsl/assemble/llrxasassemble.crexx). Physical
 optimisation, RXI1 sealing and image construction run in Rexx. The compiler,
@@ -100,8 +100,9 @@ The VM-internal `INULL`, `INTERRUPT` and `IUNKNOWN`
 entries have no RXAS source spelling (`541` source-accepted opcodes). The VM
 profile determines availability across the core (`0..444`), decimal (`445..493`),
 filesystem (`494..504`), networking (`505..526`), concurrency (`527..532`) and
-reflection (`533..543`) capability groups. RXBIN 008 reserves the header word
-formerly used for feature flags.
+reflection (`533..543`) capability groups. RXBIN 009 retires container-level
+feature flags and uses header offset `12..15` (`format_flags`) solely for
+wire endianness (`bit 0 = BIG_ENDIAN`) and debug-strip state (`bit 1 = STRIPPED`).
 
 ### Release 1 capsule production and caller cleanup
 
@@ -133,7 +134,7 @@ represent the required exit duties, it omits the capsule. See the
 [VM signal contract](RXVM_INTERPRETER.md#signal--interrupt-handling).
 
 The assembler seals the normalised instruction cells and pool references in
-one compact binary `RXI1` capsule under `RXBIN 008` `META_INLINE` (tag 16).
+one compact binary `RXI1` capsule under `RXBIN 009` `META_INLINE` (tag 16).
 Its `isa_digest_u32` identifies the build's `llrxascatalog` instruction
 catalogue derived from `rxops.h`. This is
 the only Release 1 cross-module inline-body carrier. The pure-Rexx linker
@@ -316,7 +317,7 @@ proof summary; `rxc` reconstructs its facts from the transported body and
 requires exact agreement before enabling imported inlining.
 The importing C compiler checks consistency between its annotated IR and the
 declaration. Agreement with the executable body is outside that check. The
-C and pure-Rexx (`llrxbin`) RXBIN 008 readers accept `STRING_CONST` for `symbol`
+C and pure-Rexx (`llrxbin`) RXBIN 009 readers accept `STRING_CONST` for `symbol`
 and either `STRING_CONST` or `BINARY_CONST` for `payload`. Handwritten
 assembly and other producers can omit this optional extension.
 The [boundary audit](../planning/release-1/optimization-boundary-audit-2026-09-18.md)
@@ -723,17 +724,17 @@ bootstrap patches its own forward references before writing the module.
 
 ## 4. Binary Emission (`.rxbin`)
 
-After successful binding, the assembler writes a single-module RXBIN 008 (`cReXx008`) container.
+After successful binding, the assembler writes a single-module RXBIN 009 (`cReXx009`) container.
 
 The structural output consists of:
 
-1. **Magic Header & Version**: Validates the file format.
+1. **Magic Header, Version & Format Flags**: Validates the `cReXx009` envelope (`format_flags` bit 0 = `BIG_ENDIAN`, bit 1 = `STRIPPED`).
 
-2. **Module Directory and Section Sizes**: the module identity, global-register count, six fixed section ranges, and exact stored sizes.
+2. **Module Directory and Section Sizes**: the module identity (`RXM9`), global-register count, six fixed section ranges, and exact stored sizes.
 
-3. **Portable Constants and Metadata**: the image carries fixed-width, little-endian, ID-linked pool records.
+3. **XIP-Indexed Constants and Metadata**: `RXC9` carries an 8-byte-aligned `O(1)` `pool_first[]` + `slot_off[]` directory and NUL-terminated text/symbol records; `RXD9` carries canonical metadata records with `hw_pc`-mapped addresses.
 
-4. **Bytecode and Semantic Graph**: the resolved instruction slots are variable-integer encoded, constant operands become record IDs, graph-bearing operands become dense graph IDs, and graph facts/indexes occupy their own sections.
+4. **Width-Flagged Halfword Bytecode and Semantic Graph**: `RXQ9` encodes instructions as 16-bit width-flagged halfword headers (`op | (w1<<10) | (w2<<12) | (w3<<14)`, with `w1 == 3` escape halfwords for 4..8 operands) and pre-mapped `hw_pc` branch, procedure-start, and `.jtable` targets, while `RXG9` (8-byte aligned after its string table) and `RXI9` store semantic graph facts and search indexes.
 
 As of format version `002` and later, float operands are no longer stored inline as raw
 `double` payloads in operand slots. Instead, the operand slot carries an index
@@ -744,10 +745,7 @@ significant digits to distinguish binary64 values that would otherwise share a
 six-decimal rendering, while keeping integer-looking values parseable as RXAS
 float tokens (for example, `-0.0` rather than `-0`).
 
-The RXBIN 008 container has section magics `RXM8` through `RXI8` and a reserved zero word at header offsets `12..15`. Signed integers use ZigZag variable integers, portable records replace native
-pool layouts, and each of the six base sections is independently LZSS-compressed
-(`RXBIN008_SECTION_LZSS`) when its compressed form is strictly smaller and stored
-raw otherwise (`binutils/rxbin008.c`). Earlier `007`/`006`
+The RXBIN 009 container has section magics `RXM9` through `RXI9` and `format_flags` (`BIG_ENDIAN = 1`, `STRIPPED = 2`) at header offsets `12..15`. By default (`compress = 1`), hot XIP sections (`RXM9`, `RXQ9`, `RXC9`, `RXG9`) are stored raw and 8-byte-aligned for zero-copy `mmap`/Flash/DCSS execution while cold sections (`RXD9`, `RXI9`) are LZSS-compressed when smaller (`compress = 0` stores all six sections raw; `compress = 2` tries LZSS on all six sections). Earlier `008`/`007`/`006`
 containers are rejected. The container and semantic graph are specified in
 [RXBIN_SEMANTIC_GRAPH.md](RXBIN_SEMANTIC_GRAPH.md).
 
@@ -1052,7 +1050,7 @@ or raise their name. The canonical signal property
 `RXOP_SIGNAL_PROP_STATIC_NAMES_TERMINAL` marks terminal `static_names`
 alternatives separately from an operand-selected requested event. Pure policy
 setters have normal/terminal continuations; bare BPON/BPOFF retain pending-bit
-behavior. SIGRET is retired; source and stale pre-`008` binaries are rejected.
+behavior. SIGRET is retired; source and stale pre-`009` binaries are rejected.
 SIGCALLBR remains supported.
 
 Opcode arity is defined by the complete format string rather than a
@@ -1188,7 +1186,7 @@ effects. Optimizers must not move, duplicate, fold or remove them. TRACE,
 debugger and profiler identity remains the canonical opcode. The handlers are
 outlined/cold under the current `profile-20` policy.
 
-Under `RXBIN 008`, container-header `feature_flags` are retired; runtime
+Under `RXBIN 009`, container-header `feature_flags` remain retired; runtime
 capability advertisement (`__CREXX_VM_CAPS` / `__CREXX_VM_EXCLUDED_CAPS`) is
 owned by the executing VM profile (`rxvmcaps.h`), and RXAS/RXDAS round trips
 preserve the six mnemonics and operand order.

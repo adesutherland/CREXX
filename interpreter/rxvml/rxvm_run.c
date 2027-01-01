@@ -113,6 +113,10 @@ int rxvm_link(struct rxvm_context* ctx) {
         rxvm_memory_leave(previous);
         return 0;
     }
+    if (ctx->snapshot_exports_unregistered) {
+        rxvm_register_linked_snapshot_exports(ctx);
+        ctx->snapshot_exports_unregistered = 0u;
+    }
     linked_any = 0;
     do {
         if (rxvm_resolve_provider_dependencies(ctx) != 0) {
@@ -219,7 +223,7 @@ static int rxvm_execute_initializer(struct rxvm_context *ctx,
     ctx->ext_ret = ret;
     saved_fault_entry = ctx->active.invocation_fault_entry;
     fault_sink = ctx->active.invocation_fault_sink;
-    sink_was_empty = fault_sink && !fault_sink->num_attributes;
+    sink_was_empty = fault_sink && !rxvm_num_attrs(fault_sink);
     if (fault_sink)
         ctx->active.invocation_fault_entry = procedure;
     saved_initializer_entry = ctx->initializer_entry_procedure;
@@ -233,14 +237,14 @@ static int rxvm_execute_initializer(struct rxvm_context *ctx,
      * A pre-existing sink event does not witness this initializer's failure. */
     captured_fault = sink_was_empty && ctx->active.invocation_fault_sink == fault_sink &&
             ctx->active.invocation_fault_entry == procedure && ctx->ext_proc == procedure &&
-            fault_sink->num_attributes;
+            rxvm_num_attrs(fault_sink) != 0u;
     /* SILENT_HALT normally returns zero. A captured initializer cancellation
      * still failed its initialization and must not publish READY state. */
     if (!rc && ctx->active.invocation_fault_sink &&
         ctx->active.invocation_fault_entry == procedure &&
-        ctx->active.invocation_fault_sink->num_attributes) {
-        value *raw = ctx->active.invocation_fault_sink->attributes[4];
-        rc = (int)raw->attributes[0]->int_value;
+        rxvm_num_attrs(ctx->active.invocation_fault_sink)) {
+        value *raw = rxvm_attr_at(ctx->active.invocation_fault_sink, 4);
+        rc = (int)rxvm_get_int(rxvm_attr_at(raw, 0));
     }
     ctx->active.invocation_fault_entry = saved_fault_entry;
     ctx->ext_proc = saved_proc;
@@ -505,7 +509,7 @@ int rxvm_call(struct rxvm_context* ctx, char* proc_name, int argc, char** argv) 
      * unhandled runtime signals finish the interpreter with a non-zero rc
      * without updating ext_ret, so preserve that failure status.
      */
-    if (rc == 0 || ret_val->int_value != 0) rc = (int)ret_val->int_value;
+    if (rc == 0 || rxvm_get_int(ret_val) != 0) rc = (int)rxvm_get_int(ret_val);
 
     value_free(ret_val);
     ctx->ext_ret = NULL;

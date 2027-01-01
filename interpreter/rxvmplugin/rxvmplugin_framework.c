@@ -129,13 +129,15 @@ static void rxvmplugin_memory_free(void *pointer) {
 }
 
 static void *rxvmplugin_reserve_string(value *string, size_t size) {
+    char *ptr;
     if (!string) return 0;
     prep_string_buffer(string, size);
-    if (!string->string_value) return 0;
+    ptr = rxvm_mutable_str_ptr(string);
+    if (!ptr) return 0;
     rxvm_value_set_string_length_known(string, 0u);
-    string->string_value[0] = 0;
+    ptr[0] = 0;
     string_cache_reset(string);
-    return string->string_value;
+    return ptr;
 }
 
 static void rxvmplugin_release_value_storage(value *value_storage) {

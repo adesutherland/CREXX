@@ -1,4 +1,4 @@
-/* cREXX License (MIT). RXBIN 008 shared-pool linker. */
+/* cREXX License (MIT). RXBIN 009 shared-pool linker. */
 options levelb
 namespace llrxlink expose job
 import rxfnsb
@@ -6,6 +6,35 @@ import llrxascatalog
 import llrxbin
 import llrxgraph
 import llrxi1splice
+
+/* Read the declared byte extent of one LE or BE cReXx009 container at start.
+ * Returns -1 when header size (64) or BIG_ENDIAN bit 0 is inconsistent. */
+rxbin009_extent: procedure = .int
+  arg expose raw = .binary, start = .int
+  hdr = .int; flags = .int; hi = .int; lo = .int
+  b0 = .int; b1 = .int; b2 = .int; b3 = .int
+  hdr = <at..u32>(start + 8) raw
+  if hdr = 64 then do
+    flags = <at..u32>(start + 12) raw
+    if (flags <and> 1) <> 0 then return -1
+    return <at..i64>(start + 16) raw
+  end
+  b0 = <at..u8>(start + 8) raw; b1 = <at..u8>(start + 9) raw
+  b2 = <at..u8>(start + 10) raw; b3 = <at..u8>(start + 11) raw
+  hdr = (b0 <shl> 24) <or> (b1 <shl> 16) <or> (b2 <shl> 8) <or> b3
+  if hdr <> 64 then return -1
+  b0 = <at..u8>(start + 12) raw; b1 = <at..u8>(start + 13) raw
+  b2 = <at..u8>(start + 14) raw; b3 = <at..u8>(start + 15) raw
+  flags = (b0 <shl> 24) <or> (b1 <shl> 16) <or> (b2 <shl> 8) <or> b3
+  if (flags <and> 1) = 0 then return -1
+  if (<at..u8>(start + 16) raw) >= 128 then return -1
+  b0 = <at..u8>(start + 16) raw; b1 = <at..u8>(start + 17) raw
+  b2 = <at..u8>(start + 18) raw; b3 = <at..u8>(start + 19) raw
+  hi = (b0 <shl> 24) <or> (b1 <shl> 16) <or> (b2 <shl> 8) <or> b3
+  b0 = <at..u8>(start + 20) raw; b1 = <at..u8>(start + 21) raw
+  b2 = <at..u8>(start + 22) raw; b3 = <at..u8>(start + 23) raw
+  lo = (b0 <shl> 24) <or> (b1 <shl> 16) <or> (b2 <shl> 8) <or> b3
+  return (hi <shl> 32) <or> lo
 
 /** One link transaction. Input files may contain multiple complete RXBIN
  * containers, sharing the file ordinal for first-file root selection.
@@ -35,9 +64,15 @@ job: class
   _gc_pruned_modules = .int
   _gc_map = .string
   _gc_providers = .string
+  _keep_lines = .int
+  _compress_mode = .int
+  _big_endian = .int
 
   *: factory
     _selection = .selection()
+    _keep_lines = 0
+    _compress_mode = 1
+    _big_endian = 0
     return
 
   fail: method = .int
@@ -76,6 +111,28 @@ job: class
     if \_selection.configure(directive,name) then return fail(_selection.error())
     return 1
 
+  /** Retain META_SOURCE_STEP line mappings when stripping debug metadata (-s --keep-lines). */
+  set_keep_lines: method = .int
+    arg flag = .int
+    if _closed | _error \== '' then return 0
+    _keep_lines = (flag <> 0)
+    return 1
+
+  /** Configure RXBIN 009 section compression (0 = raw XIP, 1 = cold RXD9/RXI9 LZSS, 2 = all LZSS). */
+  set_compress: method = .int
+    arg mode = .int
+    if _closed | _error \== '' then return 0
+    if mode < 0 | mode > 2 then return fail('Invalid RXBIN 009 compression mode')
+    _compress_mode = mode
+    return 1
+
+  /** Select big-endian RXBIN 009 wire encoding (1 = BE, 0 = canonical LE). */
+  set_big_endian: method = .int
+    arg flag = .int
+    if _closed | _error \== '' then return 0
+    _big_endian = (flag <> 0)
+    return 1
+
   /** @param path the input spelling used by path::member selectors
    * @param raw the complete file as raw bytes
    * @return 1 after validation of every container and its initializers */
@@ -84,14 +141,15 @@ job: class
     start = .int; n = .int; extent = .int; expected = .binary; i = .int
     reader = .llrxbin..image(); m = .llrxbin..modules; p = .llrxbin..pools; g = .llrxbin..graph
     if _closed | _error \== '' then return 0
-    n = <blen>(raw); expected = 'cReXx008' as .binary
+    n = <blen>(raw); expected = 'cReXx009' as .binary
     if n = 0 then return fail('Empty RXBIN input' path)
     _files = _files+1
     do while start < n
-      if n-start < 304 then return fail('Truncated RXBIN 008 header in' path)
-      if <at..i64>(start) raw <> <at..i64>(0) expected then return fail('Invalid RXBIN 008 header in' path)
-      extent = <at..i64>(start+16) raw
-      if extent < 304 | extent > n-start then return fail('Invalid RXBIN 008 extent in' path)
+      if n-start < 304 then return fail('Truncated RXBIN 009 header in' path)
+      if <at..i64>(start) raw <> <at..i64>(0) expected then return fail('Invalid RXBIN 009 header in' path)
+      extent = rxbin009_extent(raw,start)
+      if extent = -1 then return fail('Invalid RXBIN 009 header in' path)
+      if extent < 304 | extent > n-start then return fail('Invalid RXBIN 009 extent in' path)
       if \reader.decode(<at..binary>(start,extent) raw) then return fail(path || ': ' || reader.error())
       m = reader.moduledata(); p = reader.pooldata(); g = reader.graphdata()
       if \_selection.add(path,_files,m,p,g) then return fail(_selection.error())
@@ -108,15 +166,21 @@ job: class
    * are consumed before the independent output preservation decision.
    * @return 1 after the entire image passes graph and RXBIN validation */
   link: method = .int
-    arg strip_source = 0, preserve_inline = 0, enable_inline = 1, gc_procs = 0
+    arg strip_source = 0, preserve_inline = 0, enable_inline = 1, gc_procs = 0, ?keep_lines = .int, ?compress_mode = .int, ?big_endian = .int
     i = .int; n = .int; j = .int; ordinal = .int; members = .int; index = .int
-    need_strip = .int; need_rebind = .int; gc_rc = .int
+    need_strip = .int; need_rebind = .int; gc_rc = .int; eff_preserve = .int; format_flags = .int
     origins = .int[]; sel_ordinals = .int[]; bases = .int[]; targets = .binary
     pools = .llrxbin..pools(); modules = .llrxbin..modules; graph = .llrxbin..graph
     merged = .relocation; binding = .llrxgraph..binding(); writer = .llrxbin..image()
     splicer = .llrxi1splice..service; stats = .llrxi1splice..splice_result
     gc = .proc_gc
     if _closed | _error \== '' then return 0
+    if ?keep_lines then _keep_lines = (keep_lines <> 0)
+    if ?compress_mode then _compress_mode = compress_mode
+    if ?big_endian then _big_endian = (big_endian <> 0)
+    if _compress_mode < 0 | _compress_mode > 2 then return fail('Invalid RXBIN 009 compression mode')
+    eff_preserve = preserve_inline
+    if strip_source <> 0 & _keep_lines <> 0 then eff_preserve = 0
     _closed = 1
     if _images = 0 then return fail('No RXBIN input')
     if \_selection.resolve() then return fail(_selection.error())
@@ -125,7 +189,7 @@ job: class
       members = members+_selection.chosen(i)
     end
     if members = 0 then return fail('No modules selected')
-    merged = .relocation(_records,members,strip_source,preserve_inline,enable_inline)
+    merged = .relocation(_records,members,strip_source,eff_preserve,enable_inline,_keep_lines)
     if merged.error() \== '' then return fail(merged.error())
     do i = 1 to _images
       bases = merged.begin_image(_pools[i])
@@ -144,12 +208,12 @@ job: class
     if merged.capsules() > 0 then do
       targets = merged.providers(_selection)
       splicer = .llrxi1splice..service()
-      stats = splicer.splice_cells(modules,pools,targets,graph,160,preserve_inline,40)
+      stats = splicer.splice_cells(modules,pools,targets,graph,160,eff_preserve,40)
       if stats.error() \== '' then return fail(stats.error())
       _sites = stats.total_accepted_sites(); _changed = stats.modified_procs()
       _bypass = stats.unmodified_cleanup_ticks()
       _work = _work+stats.total_ticks()
-      if \preserve_inline then need_strip = 1
+      if \eff_preserve then need_strip = 1
       /* New PCs or refreshed inline seals change graph locations/ordinals,
        * so rebuild the final graph from the edited owners. */
       need_rebind = 1
@@ -160,7 +224,7 @@ job: class
         need_rebind = 0
       end
       gc = .proc_gc()
-      gc_rc = gc.collect(modules,pools,graph,_selection,sel_ordinals,_keep_exports,preserve_inline)
+      gc_rc = gc.collect(modules,pools,graph,_selection,sel_ordinals,_keep_exports,eff_preserve)
       if gc.error() \== '' then return fail(gc.error())
       _work = _work+gc.work()
       _gc_bailout = gc.bailout()
@@ -183,7 +247,10 @@ job: class
       if \rebind(modules,pools,graph) then return 0
     end
     _work = _work+merged.work()+_selection.work()
-    _image = writer.compose(modules,pools,graph,1)
+    format_flags = 0
+    if _big_endian <> 0 then format_flags = format_flags <or> 1
+    if strip_source <> 0 then format_flags = format_flags <or> 2
+    _image = writer.compose_options(modules,pools,graph,_compress_mode,format_flags)
     if <blen>(_image) = 0 then return fail(writer.error())
     return 1
 
@@ -254,6 +321,9 @@ job: class
  * their successors so the reciprocal PROC/EXPOSE edges never recurse. */
 relocation: class
   _moved = .binary
+  _jtab_moved = .binary
+  _jtab_owner = .binary
+  _is_jtable_op = .binary
   _base = .int
   _extent = .int
   _modulebase = .int[]
@@ -272,6 +342,7 @@ relocation: class
   _operands = .int[]
   _positions = .int[]
   _strip = .int
+  _keep_lines = .int
   _preserve = .int
   _inline = .int
   _capsules = .int
@@ -281,15 +352,22 @@ relocation: class
   _size = .int
 
   *: factory
-    arg records = .int, members = .int, strip_source = .int, preserve_inline = .int, enable_inline = .int
+    arg records = .int, members = .int, strip_source = .int, preserve_inline = .int, enable_inline = .int, keep_lines = 0
     cat = .llrxascatalog..catalog()
-    bytes = .int; op = .int; i = .int; pos = .int
-    _strip = strip_source; _preserve = preserve_inline; _inline = enable_inline
+    bytes = .int; op = .int; i = .int; pos = .int; mn = .string
+    _strip = strip_source; _keep_lines = keep_lines; _preserve = preserve_inline; _inline = enable_inline
     _output = .llrxbin..modules()
     if \_output.reset(members) then do; _error = _output.error(); return; end
     bytes = records * 8
     assembler bresize _moved,bytes
+    assembler bresize _jtab_moved,bytes
+    assembler bresize _jtab_owner,bytes
+    bytes = cat.count()
+    assembler bresize _is_jtable_op,bytes
     do op = 0 to cat.count() - 1
+      mn = cat.mnemonic(op)
+      if mn == 'jumps' | mn == 'jumpb' | mn == 'jumpbs' | mn == 'jumpi' | mn == 'jumpr' | mn == 'jumpn' then ,
+        <at..u8>(op) _is_jtable_op = 1
       _arity[op+1] = _output.arity(op)
       _operands[op+1] = pos
       do i = 0 to _arity[op+1] - 1
@@ -375,6 +453,26 @@ relocation: class
     <packed..int>(_base+id) _moved = slot
     return slot-1
 
+  /* Jump-table BINARY_CONST payloads undergo per-module word_pc -> hw_pc
+   * remapping in RXBIN 009, so distinct output modules must never share a
+   * jump-table constant slot via leaf(), while same-module sites reuse it. */
+  relocate_jtable: method = .int
+    arg expose p = .llrxbin..pools, id = .int
+    slot = .int; owner = .int; tag = .int; data = .binary
+    if id = 4294967295 then return id
+    _work = _work+1
+    slot = <packed..int>(_base+id) _jtab_moved
+    owner = <packed..int>(_base+id) _jtab_owner
+    if slot <> 0 & owner = _size + 1 then return slot-1
+    tag = p.kind(_pool,id)
+    if tag <> 1 then return relocate(p,id)
+    data = p.payload(_pool,id)
+    _count = _count+1; slot = _count
+    _kind[slot] = 1; _value[slot] = data
+    <packed..int>(_base+id) _jtab_moved = slot
+    <packed..int>(_base+id) _jtab_owner = _size + 1
+    return slot-1
+
   /* Only reachable PROC_CONST and EXPOSE_* records enter this queue.
    * Name data, addresses, register numbers and import flags are scalars. */
   drain: method = .void
@@ -392,7 +490,7 @@ relocation: class
     _work = _work+_tail; _tail = 0
     return
 
-  /* Metadata references follow the common RXD8 header. A TRACE constant
+  /* Metadata references follow the common RXD9 header. A TRACE constant
    * occupies a signed 64-bit value slot, unlike the optional string IDs. */
   metadata: method = .int
     arg expose p = .llrxbin..pools, id = .int
@@ -405,7 +503,8 @@ relocation: class
       if <at..u32>(0) body <> previous then do; _error = 'Invalid previous metadata link'; return head; end
       previous = id; nextid = <at..u32>(4) body
       keep = 1
-      if (tag = 17 | tag = 18) & _strip then keep = 0
+      if tag = 18 & _strip then keep = 0
+      if tag = 17 & _strip & \_keep_lines then keep = 0
       if tag = 16 then do
         keep = _preserve; value = <at..u32>(20) body
         if _inline & p.kind(_pool,value) = 1 then do
@@ -461,7 +560,7 @@ relocation: class
   append: method = .int
     arg expose m = .llrxbin..modules, expose p = .llrxbin..pools, member = .int, ordinal = .int, base = .int
     cells = .binary; pc = .int; op = .int; j = .int; pos = .int; words = .int
-    procedures = .int; exposures = .int; meta = .int
+    procedures = .int; exposures = .int; meta = .int; is_jtab = .int
     _base = base; _modulebase[ordinal] = base; _pool = m.poolindex(member)
     procedures = relocate(p,m.headerfield(member,2))
     exposures = relocate(p,m.headerfield(member,3))
@@ -470,9 +569,13 @@ relocation: class
     cells = m.cellbytes(member); words = m.wordcount(member)
     do while pc < words
       op = (<packed..int>(pc) cells) + 1
+      is_jtab = (<at..u8>(op - 1) _is_jtable_op) <> 0
       do j = _operands[op]+1 to _operands[op+1]
         pos = pc + _positions[j]
-        <packed..int>(pos) cells = relocate(p,<packed..int>(pos) cells)
+        if is_jtab & _positions[j] = _arity[op] then ,
+          <packed..int>(pos) cells = relocate_jtable(p,<packed..int>(pos) cells)
+        else ,
+          <packed..int>(pos) cells = relocate(p,<packed..int>(pos) cells)
       end
       pc = pc + _arity[op]+1
     end
@@ -1296,7 +1399,7 @@ selection: class
     end
     return select_lines(lines)
 
-/* Normalize a type spelling to RXG8 canonical form (preserving builtin leading
+/* Normalize a type spelling to RXG9 canonical form (preserving builtin leading
  * dots while stripping leading class/interface dot and collapsing :: / ..). */
 gc_normalize_type: procedure = .string
   arg name = .string
@@ -1957,7 +2060,7 @@ proc_gc: class
       _task_sym[_task_count] = _graph.string_bytes(_graph.field(6,cid,1)) as .string
     end
 
-    /* Map RXG8 Table 6 callables to PROC_CONST IDs via (module, symbol). */
+    /* Map RXG9 Table 6 callables to PROC_CONST IDs via (module, symbol). */
     do cid = 0 to _callable_count - 1
       _work = _work + 1
       sym = _graph.string_bytes(_graph.field(6,cid,1)) as .string

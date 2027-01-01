@@ -312,7 +312,7 @@ test_generation_driver: procedure = .int
   dst = qa_common..join_path(work_dir, 'staged')
   products = 'library rxfnsl rxfnsl-rxas rxfnsl-analysis rxfnsl-rxas-assemble rxlang llrxc-b llrxas llrxlink'
   do i = 1 to words(products)
-    if qa_common..write_text_file(src || '/products/' || word(products, i) || '.rxbin', 'cReXx008') <> 0 then return fail_msg('write G1 product')
+    if qa_common..write_text_file(src || '/products/' || word(products, i) || '.rxbin', 'cReXx009') <> 0 then return fail_msg('write G1 product')
   end
   if qa_common..write_text_file(src || '/products/library.ctl', 'INPUT') <> 0 | ,
      qa_common..write_text_file(src || '/generated/lludata.crexx', 'options levelb') <> 0 then return fail_msg('write G1 support')
@@ -320,7 +320,7 @@ test_generation_driver: procedure = .int
   do i = 1 to 200
     stem = src || '/modules/library/unit' || i
     if qa_common..write_text_file(stem || '.rxas', 'ret') <> 0 | ,
-       qa_common..write_text_file(stem || '.rxbin', 'cReXx008') <> 0 then return fail_msg('write G1 module')
+       qa_common..write_text_file(stem || '.rxbin', 'cReXx009') <> 0 then return fail_msg('write G1 module')
   end
   keys = .string[]; shas = .string[]; units = 0
   if qa_generations..stage_generation(src, dst, keys, shas, units, err) <> 0 | units <> 200 | keys[0] <> 410 | ,

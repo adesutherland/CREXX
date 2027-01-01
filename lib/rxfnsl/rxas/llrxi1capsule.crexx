@@ -196,7 +196,7 @@ buf_ensure_cap: procedure = .void
   assembler bresize buf,new_cap
   return
 
-/** Encode an RXQ8/RXI1 big-endian variable-length unsigned 64-bit token.
+/** Encode an RXI1 big-endian variable-length unsigned 64-bit token.
  * Negative 64-bit signed inputs represent bit-63 unsigned tokens via 0xFF + 8B.
  */
 buf_append_varuint: procedure = .int
@@ -551,7 +551,7 @@ decoded_capsule: class
   cells: method = .binary
     return _cells
 
-/** Result of extracting and analyzing all local procedures in one RXBIN008 module.
+/** Result of extracting and analyzing all local procedures in one RXBIN009 module.
  * Records module-level flags, primary instruction-loop ticks for scaling probes,
  * and an ordered array of proc_summary objects sorted by code start offset.
  */
@@ -888,7 +888,7 @@ service: class
     end
     return _mnemonics[op + 1]
 
-  /** Expand a compressed RXBIN008 section through its wire-format owner. */
+  /** Expand a compressed RXBIN009 section through its wire-format owner. */
   lzss_expand: method = .binary
     arg input_ref = reference .binary, size = .int
     input = dereference input_ref; empty = .binary
@@ -906,7 +906,7 @@ service: class
     _var_ok = 1
     return
 
-  /** Read next RXQ8/RXI1 varuint token (supporting paired-tiny 0x80..0xBF only when paired=1). */
+  /** Read next RXI1 varuint token (supporting paired-tiny 0x80..0xBF only when paired=1). */
   var_read: method = .int
     arg buf_ref = reference .binary, paired = .int
     buf = .binary; first = .int; b0 = .int; b1 = .int; b2 = .int; b3 = .int
@@ -976,7 +976,7 @@ service: class
     lo = (b4 <shl> 24) <or> (b5 <shl> 16) <or> (b6 <shl> 8) <or> b7
     return (hi <shl> 32) <or> lo
 
-  /** Resolve a NUL-terminated string at byte offset str_off inside RXG8 strings. */
+  /** Resolve a NUL-terminated string at byte offset str_off inside RXG9 strings. */
   rxg8_string: method = .binary
     arg rxg8_ref = reference .binary, str_size = .int, str_off = .int
     rxg8 = .binary; p = .int; limit = .int; empty = .binary
@@ -991,7 +991,7 @@ service: class
     if p <= 48 + str_off then return empty
     return <at..binary>(48 + str_off, p - (48 + str_off)) rxg8
 
-  /** Resolve a graph operand for clients which only have the raw RXG8 section.
+  /** Resolve a graph operand for clients which only have the raw RXG9 section.
    * Image consumers reuse graph_operand_bytes() on their decoded graph.
    */
   rxg8_operand_bytes: method = .binary
@@ -2180,8 +2180,8 @@ service: class
     return demoted
 
   /** Extract, verify all 6 RXAS 1.0 duties in O(I), and produce RXI1 capsules
-   * for all local procedures in an RXBIN008 (cReXx008) image.
-   * @param image raw RXBIN008 binary image
+   * for all local procedures in an RXBIN009 (cReXx009) image.
+   * @param image raw RXBIN009 binary image
    * @param max_insns maximum normalized capsule instruction count (default 40)
    * @return module_result containing per-procedure summaries, capsules, and ticks
    */
@@ -2190,10 +2190,10 @@ service: class
     img = .llrxbin..image()
     if \img.decode(image) then do
       message = img.error()
-      if message == 'Invalid RXBIN 008 header' then do
-        if <blen>(image) < 304 then return .module_result('LL_RXI1_IMPORT: expected RXBIN008 image')
-        if (<at..binary>(0,8) image) <> ('cReXx008' as .binary) then return .module_result('LL_RXI1_IMPORT: expected RXBIN008 image')
-        return .module_result('LL_RXI1_IMPORT: invalid RXBIN008 header')
+      if message == 'Invalid RXBIN 009 header' then do
+        if <blen>(image) < 304 then return .module_result('LL_RXI1_IMPORT: expected RXBIN009 image')
+        if (<at..binary>(0,8) image) <> ('cReXx009' as .binary) then return .module_result('LL_RXI1_IMPORT: expected RXBIN009 image')
+        return .module_result('LL_RXI1_IMPORT: invalid RXBIN009 header')
       end
       if left(message,12) == 'Invalid LZSS' then message = 'LZSS decompression failed'
       return .module_result('LL_RXI1_IMPORT:' message)
@@ -2329,7 +2329,7 @@ service: class
     pools = dest
     return 1
 
-  /** Seal every eligible procedure of one RXBIN008 module into the existing
+  /** Seal every eligible procedure of one RXBIN009 module into the existing
    * META_INLINE chain. Public symbols use their exposed spelling. Private
    * symbols are scoped by module and procedure. Existing RXI1 entries are
    * refreshed in place. A former seal lacking an eligible owner fails closed.

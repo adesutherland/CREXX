@@ -498,8 +498,10 @@ tracecontroller: class
 
   loaded_module_count: method = .int
     modules = 0
+    count = 0
     assembler metaloadedmodules modules
-    return modules
+    assembler getattrs count, modules
+    return count
 
   module_name: method = .string
     arg module = .int
@@ -518,19 +520,23 @@ tracecontroller: class
   loaded_proc_count: method = .int
     arg module_index = .int
     procs = 0
+    count = 0
     if module_index <= 0 then return 0
     assembler metaloadedprocs procs, module_index
-    return procs
+    assembler getattrs count, procs
+    return count
 
   loaded_proc_name: method = .string
     arg module_index = .int, proc_index = .int
     procs = 0
     proc = 0
+    count = 0
     result = ""
     if module_index <= 0 then return ""
     if proc_index <= 0 then return ""
     assembler metaloadedprocs procs, module_index
-    if proc_index > procs then return ""
+    assembler getattrs count, procs
+    if proc_index > count then return ""
     assembler attrlink proc, procs, proc_index
     assembler attrlink result, proc, 1
     return result
@@ -539,11 +545,13 @@ tracecontroller: class
     arg module_index = .int, proc_index = .int
     procs = 0
     proc = 0
+    count = 0
     result = 0
     if module_index <= 0 then return 0
     if proc_index <= 0 then return 0
     assembler metaloadedprocs procs, module_index
-    if proc_index > procs then return 0
+    assembler getattrs count, procs
+    if proc_index > count then return 0
     assembler attrlink proc, procs, proc_index
     assembler attrlink result, proc, 2
     return result
@@ -582,12 +590,17 @@ tracecontroller: class
     reg = 0
     event_flags = 0
 
+    meta_count = 0
+    entry_tag = ""
+
     call clear_pending_result()
 
     assembler metaloaddata meta_array, module, addr
-    do i = 1 to meta_array
+    assembler getattrs meta_count, meta_array
+    do i = 1 to meta_count
       assembler attrlink meta_entry, meta_array, i
-      if meta_entry = ".meta_trace_event" then do
+      assembler typeof entry_tag, meta_entry
+      if entry_tag = ".meta_trace_event" then do
         assembler attrlink kind, meta_entry, 1
         assembler attrlink mode_mask, meta_entry, 2
         if _trace_event_visible_in_mode(mode_mask, _mode) <> 0 then do
@@ -1182,13 +1195,18 @@ _trace_exact_source: procedure = .int
   source_flags = 0
   source_file = ""
 
+  meta_count = 0
+  entry_tag = ""
+
   if module <= 0 then return 0
   if addr < 0 then return 0
 
   assembler metaloaddata meta_array, module, addr
-  do i = 1 to meta_array
+  assembler getattrs meta_count, meta_array
+  do i = 1 to meta_count
     assembler attrlink meta_entry, meta_array, i
-    if meta_entry = ".meta_source_step" then do
+    assembler typeof entry_tag, meta_entry
+    if entry_tag = ".meta_source_step" then do
       assembler attrlink source_flags, meta_entry, 3
       assembler attrlink source_file, meta_entry, 4
       if (source_flags <has> 1) = 0 | source_file = "exit_fragment" then iterate
@@ -1210,6 +1228,8 @@ _trace_exact_source_file: procedure = .string
   arg module = .int, addr = .int, classic_body = .int
   meta_array = 0
   meta_entry = ""
+  meta_count = 0
+  entry_tag = ""
   source_flags = 0
   source_file = ""
   result = ""
@@ -1218,9 +1238,11 @@ _trace_exact_source_file: procedure = .string
   if addr < 0 then return ""
 
   assembler metaloaddata meta_array, module, addr
-  do i = 1 to meta_array
+  assembler getattrs meta_count, meta_array
+  do i = 1 to meta_count
     assembler attrlink meta_entry, meta_array, i
-    if meta_entry = ".meta_source_step" then do
+    assembler typeof entry_tag, meta_entry
+    if entry_tag = ".meta_source_step" then do
       assembler attrlink source_flags, meta_entry, 3
       assembler attrlink source_file, meta_entry, 4
       if (source_flags <has> 1) = 0 | source_file = "exit_fragment" then iterate
@@ -1251,6 +1273,8 @@ _trace_procedure_name: procedure = .string
   arg module = .int, addr = .int
   meta_array = 0
   meta_entry = ""
+  meta_count = 0
+  entry_tag = ""
   result = ""
 
   if module <= 0 then return ""
@@ -1258,9 +1282,11 @@ _trace_procedure_name: procedure = .string
 
   do a = addr to 0 by -1
     assembler metaloaddata meta_array, module, a
-    do i = 1 to meta_array
+    assembler getattrs meta_count, meta_array
+    do i = 1 to meta_count
       assembler attrlink meta_entry, meta_array, i
-      if meta_entry = ".meta_func" then do
+      assembler typeof entry_tag, meta_entry
+      if entry_tag = ".meta_func" then do
         assembler attrlink result, meta_entry, 1
         return result
       end
@@ -1357,8 +1383,10 @@ _trace_module_name: procedure = .string expose _trace_module_cache_ready _trace_
    * immutable facts in this VM's globals, never inside a copied VALUE
    * controller. Retain only the selected owned name, including valid empty
    * names; an out-of-range ID is not a cacheable negative result. */
+  mod_count = 0
   assembler metaloadedmodules modules
-  if module > modules then return ""
+  assembler getattrs mod_count, modules
+  if module > mod_count then return ""
   assembler attrlink result, modules, module
   do i = _trace_module_cache_limit + 1 to module
     _trace_module_cache_known[i] = 0
@@ -1454,10 +1482,14 @@ _trace_find_proc: procedure = .int
   start = 0
   finish = 0
 
+  mod_count = 0
+  proc_count = 0
+
   assembler metaloadedmodules modules
+  assembler getattrs mod_count, modules
   if mod_num = 0 then do
     start = 1
-    finish = modules
+    finish = mod_count
   end
   else do
     start = mod_num
@@ -1467,7 +1499,8 @@ _trace_find_proc: procedure = .int
   do module_index = start to finish
     assembler attrlink module, modules, module_index
     assembler metaloadedprocs procs, module_index
-    do j = 1 to procs
+    assembler getattrs proc_count, procs
+    do j = 1 to proc_count
       assembler attrlink proc, procs, j
       assembler attrlink proc_name, proc, 1
       assembler attrlink proc_id, proc, 2

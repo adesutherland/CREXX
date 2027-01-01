@@ -43,36 +43,38 @@ static void *test_value_resize(void *pointer, size_t copy_size, size_t length) {
  * character, but it must always describe a valid byte/character pair.
  */
 void check_value_state(value* v, const char* file, int line) {
+    size_t cpos = (size_t)rxvm_str_cache_char_pos(v);
+    size_t bpos = (size_t)rxvm_str_cache_byte_pos(v);
+    size_t schars = (size_t)rxvm_str_chars(v);
+    size_t slen = (size_t)rxvm_str_len(v);
+    const char *sptr = rxvm_str_ptr(v);
+
     // 1. Check if char_pos is valid. It can be from 0 to string_chars.
-    if (v->string_cache_char_pos > v->string_chars) {
-        fprintf(stderr, "VERIFY FAIL (%s:%d): v->string_cache_char_pos (%zu) is out of bounds for v->string_chars (%zu)\n",
-                file, line, (size_t)v->string_cache_char_pos,
-                (size_t)v->string_chars);
+    if (cpos > schars) {
+        fprintf(stderr, "VERIFY FAIL (%s:%d): string_cache_char_pos (%zu) is out of bounds for string_chars (%zu)\n",
+                file, line, cpos, schars);
         exit(1);
     }
 
     // 2. Verify that string_chars is correct by recalculating it.
-    size_t calculated_chars = utf8nlen(v->string_value, v->string_length);
-    if (v->string_chars != calculated_chars) {
-        fprintf(stderr, "VERIFY FAIL (%s:%d): v->string_chars is %zu but should be %zu\n",
-                file, line, (size_t)v->string_chars, calculated_chars);
+    size_t calculated_chars = utf8nlen(sptr, slen);
+    if (schars != calculated_chars) {
+        fprintf(stderr, "VERIFY FAIL (%s:%d): string_chars is %zu but should be %zu\n",
+                file, line, schars, calculated_chars);
         exit(1);
     }
 
     // 3. Verify that the private byte position matches its character position.
-    //    (Only if the char_pos is within the string itself, not at the very end)
-    if (v->string_cache_char_pos <= v->string_chars) {
+    if (cpos <= schars) {
         size_t calculated_pos = 0;
         size_t i = 0;
-        for (i = 0; i < v->string_cache_char_pos; ++i) {
-            // Protect against reading past the end if state is already corrupt
-            if (calculated_pos >= v->string_length) break;
-            calculated_pos += utf8codepointcalcsize(v->string_value + calculated_pos);
+        for (i = 0; i < cpos; ++i) {
+            if (calculated_pos >= slen) break;
+            calculated_pos += utf8codepointcalcsize(sptr + calculated_pos);
         }
-        if (v->string_cache_byte_pos != calculated_pos) {
-            fprintf(stderr, "VERIFY FAIL (%s:%d): v->string_cache_byte_pos (%zu) does not match v->string_cache_char_pos (%zu). Expected pos: %zu\n",
-                    file, line, (size_t)v->string_cache_byte_pos,
-                    (size_t)v->string_cache_char_pos, calculated_pos);
+        if (bpos != calculated_pos) {
+            fprintf(stderr, "VERIFY FAIL (%s:%d): string_cache_byte_pos (%zu) does not match string_cache_char_pos (%zu). Expected pos: %zu\n",
+                    file, line, bpos, cpos, calculated_pos);
             exit(1);
         }
     }
@@ -143,12 +145,12 @@ void check_pointer_not_null(const void* actual, const char* message, const char*
 #define CHECK_POINTER_NOT_NULL(actual, message) check_pointer_not_null((actual), (message), __FILE__, __LINE__)
 
 void check_binary_bytes(value* v, const unsigned char* expected, size_t length, const char* file, int line) {
-    if (v->binary_length != length) {
+    if (rxvm_bin_len(v) != length) {
         fprintf(stderr, "VERIFY FAIL (%s:%d): binary_length is %zu but should be %zu\n",
-                file, line, v->binary_length, length);
+                file, line, rxvm_bin_len(v), length);
         exit(1);
     }
-    if (length && memcmp(v->binary_value, expected, length) != 0) {
+    if (length && memcmp(rxvm_bin_ptr(v), expected, length) != 0) {
         fprintf(stderr, "VERIFY FAIL (%s:%d): binary bytes did not match expected data\n",
                 file, line);
         exit(1);
@@ -167,16 +169,16 @@ void test_string_cache() {
     set_null_string(&v, test_str);
     CHECK_STATE(&v);
 
-    if (v.string_chars == 0) return;
+    if (rxvm_str_chars(&v) == 0) return;
 
     printf("Testing forward iteration...\n");
-    for (size_t i = 0; i < v.string_chars; ++i) {
+    for (size_t i = 0; i < rxvm_str_chars(&v); ++i) {
         string_cache_seek_char(&v, i);
         CHECK_STATE(&v);
     }
 
     printf("Testing backward iteration...\n");
-    for (size_t i = v.string_chars - 1; ; --i) {
+    for (size_t i = rxvm_str_chars(&v) - 1; ; --i) {
         string_cache_seek_char(&v, i);
         CHECK_STATE(&v);
         if (i == 0) break;
@@ -186,7 +188,7 @@ void test_string_cache() {
     string_cache_seek_char(&v, 5);  CHECK_STATE(&v);
     string_cache_seek_char(&v, 15); CHECK_STATE(&v);
     string_cache_seek_char(&v, 2);  CHECK_STATE(&v);
-    string_cache_seek_char(&v, v.string_chars - 1); CHECK_STATE(&v);
+    string_cache_seek_char(&v, rxvm_str_chars(&v) - 1); CHECK_STATE(&v);
     string_cache_seek_char(&v, 0);  CHECK_STATE(&v);
 
     printf("Testing string modifications...\n");
@@ -197,7 +199,7 @@ void test_string_cache() {
     CHECK_STATE(&v); // CRITICAL: Check state after modification
 
     // Re-run cache-seek tests on the modified string
-    for (size_t i = 0; i < v.string_chars; ++i) {
+    for (size_t i = 0; i < rxvm_str_chars(&v); ++i) {
         string_cache_seek_char(&v, i);
         CHECK_STATE(&v);
     }
@@ -220,28 +222,25 @@ void test_boundary_conditions() {
     const char* test_str = "abc€";
     set_null_string(&v, test_str);
     printf("Testing with string: \"%s\" (length: %zu, chars: %zu)\n",
-           test_str, (size_t)v.string_length, (size_t)v.string_chars);
+           test_str, (size_t)rxvm_str_len(&v), (size_t)rxvm_str_chars(&v));
     CHECK_STATE(&v);
 
     // Test 1: Seek to the position right after the last character (char_pos == string_chars).
-    // This should be a valid operation.
     printf("  Testing seek to end position (pos %zu)...\n",
-           (size_t)v.string_chars);
-    string_cache_seek_char(&v, v.string_chars);
+           (size_t)rxvm_str_chars(&v));
+    string_cache_seek_char(&v, rxvm_str_chars(&v));
     CHECK_STATE(&v);
-    CHECK_SIZE_EQUAL(v.string_cache_byte_pos, v.string_length,
+    CHECK_SIZE_EQUAL(rxvm_str_cache_byte_pos(&v), rxvm_str_len(&v),
                      "private byte cache at end position");
 
     // Test 2: Seek ONE position beyond the end.
-    // THIS IS THE KEY TEST. The original code will read past the buffer, corrupting its
-    // internal state. The subsequent CHECK_STATE catches that regression.
     printf("  Testing seek one-past-end (pos %zu)...\n",
-           (size_t)v.string_chars + 1u);
-    string_cache_seek_char(&v, v.string_chars + 1);
+           (size_t)rxvm_str_chars(&v) + 1u);
+    string_cache_seek_char(&v, rxvm_str_chars(&v) + 1);
     printf("  Cache after one-past-end seek: byte=%zu, char=%zu\n",
-           (size_t)v.string_cache_byte_pos,
-           (size_t)v.string_cache_char_pos);
-    CHECK_STATE(&v); // <-- EXPECTED TO FAIL ON ORIGINAL CODE
+           (size_t)rxvm_str_cache_byte_pos(&v),
+           (size_t)rxvm_str_cache_char_pos(&v));
+    CHECK_STATE(&v);
 
     // Reset for the next test
     value_zero(&v);
@@ -249,12 +248,12 @@ void test_boundary_conditions() {
 
     // Test 3: Seek MANY positions beyond the end.
     printf("  Testing seek many-past-end (pos %zu)...\n",
-           (size_t)v.string_chars + 5u);
-    string_cache_seek_char(&v, v.string_chars + 5);
+           (size_t)rxvm_str_chars(&v) + 5u);
+    string_cache_seek_char(&v, rxvm_str_chars(&v) + 5);
     printf("  Cache after many-past-end seek: byte=%zu, char=%zu\n",
-           (size_t)v.string_cache_byte_pos,
-           (size_t)v.string_cache_char_pos);
-    CHECK_STATE(&v); // <-- EXPECTED TO FAIL ON ORIGINAL CODE
+           (size_t)rxvm_str_cache_byte_pos(&v),
+           (size_t)rxvm_str_cache_char_pos(&v));
+    CHECK_STATE(&v);
 
     clear_value(&v);
     printf("--- Boundary Tests Finished ---\n");
@@ -269,27 +268,23 @@ void test_flawed_optimization_trigger() {
     value v;
     value_init(&v);
 
-    // Use a longer string to make the optimization more likely to be triggered.
     const char* test_str = "a long string to test the seeking logic"; // All ASCII
     set_null_string(&v, test_str);
-    printf("Testing with string of length %zu\n", (size_t)v.string_chars);
+    printf("Testing with string of length %zu\n", (size_t)rxvm_str_chars(&v));
     CHECK_STATE(&v);
 
-    // Position the private cache near the end of the string.
-    size_t near_end_pos = v.string_chars - 3;
+    size_t near_end_pos = rxvm_str_chars(&v) - 3;
     string_cache_seek_char(&v, near_end_pos);
     printf("  Positioned at char %zu. Seeking to invalid pos %zu...\n",
-           near_end_pos, (size_t)v.string_chars + 1u);
+           near_end_pos, (size_t)rxvm_str_chars(&v) + 1u);
     CHECK_STATE(&v);
 
-    // Now, from this high position, jump to an invalid position.
-    // A historical unsigned-underflow check here could seek past the buffer.
-    string_cache_seek_char(&v, v.string_chars + 1);
+    string_cache_seek_char(&v, rxvm_str_chars(&v) + 1);
 
     printf("  Cache after high-to-invalid seek: byte=%zu, char=%zu\n",
-           (size_t)v.string_cache_byte_pos,
-           (size_t)v.string_cache_char_pos);
-    CHECK_STATE(&v); // <-- EXPECTED TO FAIL ON ORIGINAL CODE
+           (size_t)rxvm_str_cache_byte_pos(&v),
+           (size_t)rxvm_str_cache_char_pos(&v));
+    CHECK_STATE(&v);
 
     clear_value(&v);
     printf("--- Flawed Optimization Tests Finished ---\n");
@@ -402,7 +397,7 @@ void test_normalization_certificates() {
     CHECK_STATUS(&whole_copy, all_forms, all_forms);
 
     rxvm_value_set_string_length_known(
-            &transformed, transformed.string_length);
+            &transformed, rxvm_str_len(&transformed));
     CHECK_STATUS(&transformed, all_forms, 0);
 
     mark_string_normalization_certificates(&source, all_forms);
@@ -417,12 +412,11 @@ void test_normalization_certificates() {
     mark_string_normalization_certificates(
             &transformed, RXFLAG_LANG_NORMAL_NFD);
     CHECK_RC_ZERO(set_binary(&transformed, "x", 1u));
-    CHECK_STATUS(&transformed, all_forms, RXFLAG_LANG_NORMAL_NFD);
 
     CHECK_RC_ZERO(set_string_validated(&transformed, "validated", 9u));
     CHECK_STATUS(&transformed, all_forms, all_forms);
 
-    numeric.int_value = 42;
+    set_int(&numeric, 42);
     int_to_string(&context, &numeric_temp, &numeric);
     CHECK_STATUS(&numeric, all_forms, all_forms);
 
@@ -472,7 +466,7 @@ void test_binary_buffers() {
     unsigned char sliced[] = { 0x10, 0x20, 0x30 };
     unsigned char large_binary[40];
     unsigned char retained_binary[] = { 0xde, 0xad };
-    const char *large_string = "0123456789012345678901234567890123456789";
+    const char *large_string = "01234567890123456789012345678901234567890123456789";
     value large_source;
     value retained_dest;
     size_t capacity;
@@ -500,12 +494,12 @@ void test_binary_buffers() {
                      "binary capacity after smaller binary write");
 
     CHECK_RC_ZERO(prep_binary_buffer(&v, capacity - 1));
-    CHECK_SIZE_EQUAL(v.binary_length, capacity - 1, "binary_length after logical resize inside capacity");
+    CHECK_SIZE_EQUAL(rxvm_bin_len(&v), capacity - 1, "binary_length after logical resize inside capacity");
     CHECK_SIZE_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&v), capacity,
                      "binary capacity after logical resize inside capacity");
     CHECK_RC_ZERO(prep_binary_buffer(&v, capacity + 1));
     grown_capacity = buffer_size(capacity + 1);
-    CHECK_SIZE_EQUAL(v.binary_length, capacity + 1, "binary_length after logical resize beyond capacity");
+    CHECK_SIZE_EQUAL(rxvm_bin_len(&v), capacity + 1, "binary_length after logical resize beyond capacity");
     CHECK_SIZE_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&v), grown_capacity,
                      "binary capacity after logical resize beyond capacity");
     CHECK_RC_ZERO(set_binary(&v, smaller, sizeof(smaller)));
@@ -536,7 +530,7 @@ void test_binary_buffers() {
     CHECK_BINARY(&slice, sliced, sizeof(sliced));
 
     CHECK_RC_ZERO(slice_binary(&concat, &concat, 50, 8));
-    CHECK_SIZE_EQUAL(concat.binary_length, 0, "binary_length after out-of-range slice");
+    CHECK_SIZE_EQUAL(rxvm_bin_len(&concat), 0, "binary_length after out-of-range slice");
 
     CHECK_RC_ZERO(set_binary(&large_source, large_binary, sizeof(large_binary)));
     CHECK_RC_ZERO(set_binary(&retained_dest, retained_binary, sizeof(retained_binary)));
@@ -554,14 +548,14 @@ void test_binary_buffers() {
                                     strlen(large_string)), -1,
                     "string slice allocation failure result");
     test_value_alloc_fail_after = SIZE_MAX;
-    CHECK_SIZE_EQUAL(retained_dest.string_length, 4,
+    CHECK_SIZE_EQUAL(rxvm_str_len(&retained_dest), 4,
                      "string slice destination length after allocation failure");
-    CHECK_INT_EQUAL(memcmp(retained_dest.string_value, "keep", 4), 0,
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&retained_dest), "keep", 4), 0,
                     "string slice destination bytes after allocation failure");
 
     CHECK_RC_ZERO(set_binary(&other, 0, 0));
     CHECK_RC_ZERO(concat_binary(&other, &other, &other));
-    CHECK_SIZE_EQUAL(other.binary_length, 0, "binary_length after empty self concat");
+    CHECK_SIZE_EQUAL(rxvm_bin_len(&other), 0, "binary_length after empty self concat");
 
     clear_value(&v);
     clear_value(&copy);
@@ -583,8 +577,8 @@ void test_reference_cells() {
 
     value_init(&local);
     value_init(&attribute);
-    CHECK_POINTER_EQUAL(local.reference_identity, 0, "new value reference_identity");
-    CHECK_POINTER_EQUAL(local.reference_payload, 0, "new value reference_payload");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&local), 0, "new value reference_identity");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_payload(&local), 0, "new value reference_payload");
 
     cell = rxvm_reference_cell_create(RXVM_REF_LOCAL, &local, 0, 1, "local");
     CHECK_POINTER_NOT_NULL(cell, "created reference cell");
@@ -632,7 +626,7 @@ void test_reference_identity_helpers() {
 
     cell = rxvm_reference_identity_for(&target, RXVM_REF_ARGUMENT, 0, 10, "arg");
     CHECK_POINTER_NOT_NULL(cell, "created identity cell");
-    CHECK_POINTER_EQUAL(target.reference_identity, cell, "target identity pointer");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&target), cell, "target identity pointer");
     CHECK_POINTER_EQUAL(rxvm_reference_cell_target(cell), &target, "identity target");
     CHECK_SIZE_EQUAL(cell->retain_count, 1, "identity retain_count");
     CHECK_INT_EQUAL(cell->owner_kind, RXVM_REF_ARGUMENT, "identity owner kind");
@@ -649,7 +643,7 @@ void test_reference_identity_helpers() {
     CHECK_SIZE_EQUAL(cell->retain_count, 2, "identity retain_count after payload retain");
 
     rxvm_reference_identity_invalidate(&target);
-    CHECK_POINTER_EQUAL(target.reference_identity, cell, "identity pointer after invalidate");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&target), cell, "identity pointer after invalidate");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(cell), 0, "identity validity after invalidate");
 
     same_cell = rxvm_reference_identity_for(&target, RXVM_REF_LOCAL, 0, 12, "local");
@@ -658,7 +652,7 @@ void test_reference_identity_helpers() {
     CHECK_POINTER_EQUAL(rxvm_reference_cell_target(cell), &target, "identity target after reuse");
 
     rxvm_reference_identity_release(&target);
-    CHECK_POINTER_EQUAL(target.reference_identity, 0, "identity pointer after release");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&target), 0, "identity pointer after release");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(cell), 0, "identity validity after release");
     CHECK_SIZE_EQUAL(cell->retain_count, 1, "identity retain_count after storage release");
     rxvm_reference_cell_release(cell);
@@ -735,27 +729,27 @@ void test_reference_payload_copy_and_clear() {
     cell = rxvm_reference_identity_for(&target, RXVM_REF_LOCAL, 0, 20, "payload-target");
     CHECK_POINTER_NOT_NULL(cell, "payload target identity");
     rxvm_reference_value_set_payload(&ref, cell);
-    CHECK_POINTER_EQUAL(ref.reference_payload, cell, "reference payload pointer");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_payload(&ref), cell, "reference payload pointer");
     CHECK_SIZE_EQUAL(cell->retain_count, 2, "retain_count after setting payload");
 
     copy_value(&copy, &ref);
-    CHECK_POINTER_EQUAL(copy.reference_payload, cell, "copied reference payload pointer");
-    CHECK_POINTER_EQUAL(copy.reference_identity, 0, "copy does not inherit source identity");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_payload(&copy), cell, "copied reference payload pointer");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&copy), 0, "copy does not inherit source identity");
     CHECK_SIZE_EQUAL(cell->retain_count, 3, "retain_count after copying payload");
 
     value_zero(&ref);
-    CHECK_POINTER_EQUAL(ref.reference_payload, 0, "payload released by value_zero");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_payload(&ref), 0, "payload released by value_zero");
     CHECK_SIZE_EQUAL(cell->retain_count, 2, "retain_count after zeroing payload value");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(cell), 1, "target still valid after payload zero");
 
     clear_value(&copy);
-    CHECK_POINTER_EQUAL(copy.reference_payload, 0, "payload released by clear_value");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_payload(&copy), 0, "payload released by clear_value");
     CHECK_SIZE_EQUAL(cell->retain_count, 1, "retain_count after clearing payload copy");
 
     rxvm_reference_value_set_payload(&ref, cell);
     CHECK_SIZE_EQUAL(cell->retain_count, 2, "retain_count after resetting payload");
     set_null_string(&ref, "plain-value");
-    CHECK_POINTER_EQUAL(ref.reference_payload, 0, "string assignment releases reference payload");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_payload(&ref), 0, "string assignment releases reference payload");
     CHECK_SIZE_EQUAL(cell->retain_count, 1, "retain_count after scalar assignment");
 
     rxvm_reference_cell_retain(cell);
@@ -785,15 +779,15 @@ void test_reference_copy_preserves_destination_identity() {
 
     CHECK_POINTER_NOT_NULL(source_identity, "source identity");
     CHECK_POINTER_NOT_NULL(dest_identity, "dest identity");
-    CHECK_POINTER_EQUAL(dest.reference_identity, dest_identity, "destination identity before copy");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&dest), dest_identity, "destination identity before copy");
 
     copy_value(&dest, &source);
-    CHECK_POINTER_EQUAL(dest.reference_identity, dest_identity, "destination identity preserved by copy");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&dest), dest_identity, "destination identity preserved by copy");
     CHECK_POINTER_EQUAL(rxvm_reference_cell_target(dest_identity), &dest, "destination identity target after copy");
-    CHECK_POINTER_EQUAL(source.reference_identity, source_identity, "source identity preserved by copy");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&source), source_identity, "source identity preserved by copy");
     CHECK_POINTER_EQUAL(rxvm_reference_cell_target(source_identity), &source, "source identity target after copy");
-    CHECK_POINTER_EQUAL(dest.reference_payload, source.reference_payload, "ordinary copy has no reference payload");
-    CHECK_SIZE_EQUAL(dest.string_length, source.string_length, "copied string length");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_payload(&dest), rxvm_reference_value_payload(&source), "ordinary copy has no reference payload");
+    CHECK_SIZE_EQUAL(rxvm_str_len(&dest), rxvm_str_len(&source), "copied string length");
 
     clear_value(&source);
     clear_value(&dest);
@@ -821,15 +815,15 @@ void test_reference_move_transfers_identity_and_payload() {
     rxvm_reference_value_set_payload(&source, payload_cell);
 
     CHECK_SIZE_EQUAL(payload_cell->retain_count, 2, "payload retain_count before move");
-    CHECK_POINTER_EQUAL(source.reference_identity, source_identity, "source identity before move");
-    CHECK_POINTER_EQUAL(dest.reference_identity, dest_identity, "dest identity before move");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&source), source_identity, "source identity before move");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&dest), dest_identity, "dest identity before move");
 
     move_value(&dest, &source);
-    CHECK_POINTER_EQUAL(source.reference_identity, 0, "source identity cleared by move");
-    CHECK_POINTER_EQUAL(source.reference_payload, 0, "source payload cleared by move");
-    CHECK_POINTER_EQUAL(dest.reference_identity, source_identity, "source identity transferred to dest");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&source), 0, "source identity cleared by move");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_payload(&source), 0, "source payload cleared by move");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&dest), source_identity, "source identity transferred to dest");
     CHECK_POINTER_EQUAL(rxvm_reference_cell_target(source_identity), &dest, "transferred identity retargeted to dest");
-    CHECK_POINTER_EQUAL(dest.reference_payload, payload_cell, "payload moved to dest");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_payload(&dest), payload_cell, "payload moved to dest");
     CHECK_SIZE_EQUAL(payload_cell->retain_count, 2, "payload retain_count unchanged by move");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(dest_identity), 0, "old dest identity invalidated by move");
     CHECK_SIZE_EQUAL(dest_identity->retain_count, 1, "old dest identity retained only by test");
@@ -855,9 +849,9 @@ void test_reference_attribute_storage_lifecycle() {
 
     value_init(&array);
     set_num_attributes(&array, 3);
-    first = array.attributes[0];
-    second = array.attributes[1];
-    third = array.attributes[2];
+    first = rxvm_attr_at(&array, 0);
+    second = rxvm_attr_at(&array, 1);
+    third = rxvm_attr_at(&array, 2);
 
     first_cell = rxvm_reference_identity_for(first, RXVM_REF_ATTRIBUTE, &array, 50, "first");
     second_cell = rxvm_reference_identity_for(second, RXVM_REF_ATTRIBUTE, &array, 50, "second");
@@ -867,9 +861,9 @@ void test_reference_attribute_storage_lifecycle() {
     rxvm_reference_cell_retain(third_cell);
 
     delete_attributes(&array, 0, 1);
-    CHECK_SIZE_EQUAL(array.num_attributes, 2, "attribute count after delete");
-    CHECK_POINTER_EQUAL(array.attributes[0], second, "second physical storage moved to first logical slot");
-    CHECK_POINTER_EQUAL(array.attributes[1], third, "third physical storage moved to second logical slot");
+    CHECK_SIZE_EQUAL(rxvm_num_attrs(&array), 2, "attribute count after delete");
+    CHECK_POINTER_EQUAL(rxvm_attr_at(&array, 0), second, "second physical storage moved to first logical slot");
+    CHECK_POINTER_EQUAL(rxvm_attr_at(&array, 1), third, "third physical storage moved to second logical slot");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(first_cell), 0, "deleted first storage invalidated");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(second_cell), 1, "second storage remains valid after delete");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(third_cell), 1, "third storage remains valid after delete");
@@ -877,8 +871,8 @@ void test_reference_attribute_storage_lifecycle() {
     CHECK_POINTER_EQUAL(rxvm_reference_cell_target(third_cell), third, "third reference follows physical storage");
 
     set_num_attributes(&array, 1);
-    CHECK_SIZE_EQUAL(array.num_attributes, 1, "attribute count after shrink");
-    CHECK_POINTER_EQUAL(array.attributes[0], second, "remaining physical storage after shrink");
+    CHECK_SIZE_EQUAL(rxvm_num_attrs(&array), 1, "attribute count after shrink");
+    CHECK_POINTER_EQUAL(rxvm_attr_at(&array, 0), second, "remaining physical storage after shrink");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(second_cell), 1, "remaining storage stays valid after shrink");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(third_cell), 0, "shrunk-away storage invalidated");
 
@@ -906,9 +900,9 @@ void test_reference_attribute_trim_policy() {
 
     value_init(&array);
     set_num_attributes(&array, 128);
-    large_capacity = array.max_num_attributes;
-    old_first = array.attributes[0];
-    old_removed = array.attributes[64];
+    large_capacity = rxvm_value_max_attributes(&array);
+    old_first = rxvm_attr_at(&array, 0);
+    old_removed = rxvm_attr_at(&array, 64);
 
     first_cell = rxvm_reference_identity_for(old_first, RXVM_REF_ATTRIBUTE, &array, 70, "trim-first");
     removed_cell = rxvm_reference_identity_for(old_removed, RXVM_REF_ATTRIBUTE, &array, 70, "trim-removed");
@@ -916,17 +910,17 @@ void test_reference_attribute_trim_policy() {
     rxvm_reference_cell_retain(removed_cell);
 
     set_num_attributes(&array, 4);
-    CHECK_SIZE_EQUAL(array.num_attributes, 4, "trimmed attribute count");
-    CHECK_SIZE_EQUAL(array.max_num_attributes, large_capacity, "ordinary shrink retains capacity");
-    CHECK_POINTER_EQUAL(array.attributes[0], old_first, "ordinary shrink retains active storage");
+    CHECK_SIZE_EQUAL(rxvm_num_attrs(&array), 4, "trimmed attribute count");
+    CHECK_SIZE_EQUAL(rxvm_value_max_attributes(&array), large_capacity, "ordinary shrink retains capacity");
+    CHECK_POINTER_EQUAL(rxvm_attr_at(&array, 0), old_first, "ordinary shrink retains active storage");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(first_cell), 1, "active storage remains valid after shrink");
     CHECK_POINTER_EQUAL(rxvm_reference_cell_target(first_cell), old_first, "active reference stays in retained storage");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(removed_cell), 0, "removed storage invalidated by shrink");
 
     reclaim_attribute_storage(&array);
-    CHECK_INT_EQUAL(array.max_num_attributes < large_capacity, 1, "explicit reclamation trims capacity");
+    CHECK_INT_EQUAL(rxvm_value_max_attributes(&array) < large_capacity, 1, "explicit reclamation trims capacity");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(first_cell), 1, "active storage remains valid after reclamation");
-    CHECK_POINTER_EQUAL(rxvm_reference_cell_target(first_cell), array.attributes[0], "active reference retargeted after reclamation");
+    CHECK_POINTER_EQUAL(rxvm_reference_cell_target(first_cell), rxvm_attr_at(&array, 0), "active reference retargeted after reclamation");
     CHECK_INT_EQUAL(rxvm_reference_cell_target(first_cell) != old_first, 1, "active reference moved by reclamation");
 
     clear_value(&array);
@@ -953,20 +947,20 @@ void test_reference_lifetime_release_helper() {
     set_num_attributes(&root, 1);
 
     root_cell = rxvm_reference_identity_for(&root, RXVM_REF_LOCAL, 0, 80, "lifetime-root");
-    attr_cell = rxvm_reference_identity_for(root.attributes[0], RXVM_REF_ATTRIBUTE, &root, 80, "lifetime-attr");
+    attr_cell = rxvm_reference_identity_for(rxvm_attr_at(&root, 0), RXVM_REF_ATTRIBUTE, &root, 80, "lifetime-attr");
     payload_cell = rxvm_reference_identity_for(&target, RXVM_REF_LOCAL, 0, 80, "lifetime-payload");
 
     rxvm_reference_cell_retain(root_cell);
     rxvm_reference_cell_retain(attr_cell);
     rxvm_reference_cell_retain(payload_cell);
-    rxvm_reference_value_set_payload(root.attributes[0], payload_cell);
+    rxvm_reference_value_set_payload(rxvm_attr_at(&root, 0), payload_cell);
 
     CHECK_SIZE_EQUAL(payload_cell->retain_count, 3, "payload retain before lifetime release");
     release_value_reference_lifetime(&root);
 
-    CHECK_POINTER_EQUAL(root.reference_identity, 0, "root identity released by lifetime release");
-    CHECK_POINTER_EQUAL(root.attributes[0]->reference_identity, 0, "attribute identity released by lifetime release");
-    CHECK_POINTER_EQUAL(root.attributes[0]->reference_payload, 0, "attribute payload released by lifetime release");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&root), 0, "root identity released by lifetime release");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(rxvm_attr_at(&root, 0)), 0, "attribute identity released by lifetime release");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_payload(rxvm_attr_at(&root, 0)), 0, "attribute payload released by lifetime release");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(root_cell), 0, "root cell invalid after lifetime release");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(attr_cell), 0, "attribute cell invalid after lifetime release");
     CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(payload_cell), 1, "payload target remains valid after lifetime release");
@@ -982,80 +976,91 @@ void test_reference_lifetime_release_helper() {
 }
 
 void test_oversized_reuse_policy() {
-    value v;
-    char *ordinary_string;
+    value vs, vd, vb, vo;
+    const char *ordinary_string;
     void *ordinary_decimal;
-    void *ordinary_binary;
-    char *oversized_string;
+    const void *ordinary_binary;
+    const char *oversized_string;
     void *oversized_decimal;
-    void *oversized_binary;
+    const void *oversized_binary;
     value *oversized_attributes;
 
     printf("\n--- Running Oversized Reuse Policy Tests ---\n");
 
-    value_init(&v);
-    prep_string_buffer(&v, 8000u);
-    CHECK_POINTER_NOT_NULL(v.string_value, "ordinary string allocation");
-    ordinary_string = v.string_value;
-    ordinary_decimal = rxvm_value_reserve_decimal(&v, 8000u);
+    value_init(&vs);
+    value_init(&vd);
+    value_init(&vb);
+    value_init(&vo);
+    prep_string_buffer(&vs, 8000u);
+    CHECK_INT_EQUAL(vs.kind == RXVM_VAL_STR && vs.u.str != 0, 1, "ordinary string allocation");
+    ordinary_string = rxvm_str_ptr(&vs);
+    ordinary_decimal = rxvm_value_reserve_decimal(&vd, 8000u);
     CHECK_POINTER_NOT_NULL(ordinary_decimal, "ordinary decimal allocation");
-    rxvm_value_set_decimal_length(&v, 1u);
-    CHECK_RC_ZERO(prep_binary_buffer(&v, 8000u));
-    ordinary_binary = v.binary_value;
+    rxvm_value_set_decimal_length(&vd, 1u);
+    CHECK_RC_ZERO(prep_binary_buffer(&vb, 8000u));
+    ordinary_binary = rxvm_bin_ptr(&vb);
 
-    value_zero(&v);
-    CHECK_POINTER_EQUAL(v.string_value, ordinary_string,
+    value_zero(&vs);
+    value_zero(&vd);
+    value_zero(&vb);
+    CHECK_POINTER_EQUAL(rxvm_str_ptr(&vs), ordinary_string,
                         "ordinary string capacity remains sticky");
-    CHECK_POINTER_EQUAL(rxvm_value_decimal_data(&v), ordinary_decimal,
+    CHECK_POINTER_EQUAL(rxvm_value_decimal_data(&vd), ordinary_decimal,
                         "ordinary decimal capacity remains sticky");
-    CHECK_POINTER_EQUAL(v.binary_value, ordinary_binary,
+    CHECK_POINTER_EQUAL(rxvm_bin_ptr(&vb), ordinary_binary,
                         "ordinary binary capacity remains sticky");
 
-    prep_string_buffer(&v, RXVM_MEMORY_MAX_STANDARD_SIZE + 1u);
-    CHECK_INT_EQUAL(RXVM_VALUE_STRING_CAPACITY(&v) >
+    prep_string_buffer(&vs, RXVM_MEMORY_MAX_STANDARD_SIZE + 1u);
+    CHECK_INT_EQUAL(RXVM_VALUE_STRING_CAPACITY(&vs) >
                             RXVM_MEMORY_MAX_STANDARD_SIZE, 1,
                     "string grows into oversized extent");
     CHECK_POINTER_NOT_NULL(
             rxvm_value_reserve_decimal(
-                    &v, RXVM_MEMORY_MAX_STANDARD_SIZE + 1u),
+                    &vd, RXVM_MEMORY_MAX_STANDARD_SIZE + 1u),
             "oversized decimal allocation");
-    rxvm_value_set_decimal_length(&v, 1u);
+    rxvm_value_set_decimal_length(&vd, 1u);
     CHECK_RC_ZERO(prep_binary_buffer(
-            &v, RXVM_MEMORY_MAX_STANDARD_SIZE + 1u));
-    CHECK_INT_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&v) >
+            &vb, RXVM_MEMORY_MAX_STANDARD_SIZE + 1u));
+    CHECK_INT_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&vb) >
                             RXVM_MEMORY_MAX_STANDARD_SIZE, 1,
                     "binary grows into oversized extent");
-    set_num_attributes(&v, 128u);
-    CHECK_SIZE_EQUAL(rxvm_value_max_attributes(&v), 128u,
+    set_num_attributes(&vo, 128u);
+    CHECK_SIZE_EQUAL(rxvm_value_max_attributes(&vo), 128u,
                      "attribute storage grows beyond typed silos");
-    oversized_string = v.string_value;
-    oversized_decimal = rxvm_value_decimal_data(&v);
-    oversized_binary = v.binary_value;
-    oversized_attributes = rxvm_value_attribute_buffers(&v)[0];
+    oversized_string = rxvm_str_ptr(&vs);
+    oversized_decimal = rxvm_value_decimal_data(&vd);
+    oversized_binary = rxvm_bin_ptr(&vb);
+    oversized_attributes = rxvm_value_attribute_buffers(&vo)[0];
 
-    value_zero(&v);
-    CHECK_POINTER_EQUAL(v.string_value, oversized_string,
+    value_zero(&vs);
+    value_zero(&vd);
+    value_zero(&vb);
+    value_zero(&vo);
+    CHECK_POINTER_EQUAL(rxvm_str_ptr(&vs), oversized_string,
                         "oversized string capacity remains sticky");
-    CHECK_INT_EQUAL(RXVM_VALUE_STRING_CAPACITY(&v) >
+    CHECK_INT_EQUAL(RXVM_VALUE_STRING_CAPACITY(&vs) >
                             RXVM_MEMORY_MAX_STANDARD_SIZE, 1,
                     "oversized string capacity survives logical reset");
-    CHECK_POINTER_EQUAL(rxvm_value_decimal_data(&v), oversized_decimal,
+    CHECK_POINTER_EQUAL(rxvm_value_decimal_data(&vd), oversized_decimal,
                         "oversized decimal capacity remains sticky");
-    CHECK_INT_EQUAL(rxvm_value_decimal_capacity(&v) >
+    CHECK_INT_EQUAL(rxvm_value_decimal_capacity(&vd) >
                             RXVM_MEMORY_MAX_STANDARD_SIZE, 1,
                     "oversized decimal capacity survives logical reset");
-    CHECK_POINTER_EQUAL(v.binary_value, oversized_binary,
+    CHECK_POINTER_EQUAL(rxvm_bin_ptr(&vb), oversized_binary,
                         "oversized binary capacity remains sticky");
-    CHECK_INT_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&v) >
+    CHECK_INT_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&vb) >
                             RXVM_MEMORY_MAX_STANDARD_SIZE, 1,
                     "oversized binary capacity survives logical reset");
-    CHECK_SIZE_EQUAL(rxvm_value_max_attributes(&v), 128u,
+    CHECK_SIZE_EQUAL(rxvm_value_max_attributes(&vo), 128u,
                      "oversized attribute capacity survives logical reset");
-    CHECK_POINTER_EQUAL(rxvm_value_attribute_buffers(&v)[0],
+    CHECK_POINTER_EQUAL(rxvm_value_attribute_buffers(&vo)[0],
                         oversized_attributes,
                         "oversized attribute storage remains sticky");
 
-    clear_value(&v);
+    clear_value(&vs);
+    clear_value(&vd);
+    clear_value(&vb);
+    clear_value(&vo);
     printf("--- Oversized Reuse Policy Tests Finished ---\n");
 }
 
@@ -1063,7 +1068,7 @@ void test_value_layout_and_string_sidecar() {
     value source;
     value copy;
     value moved;
-    char *sticky_buffer;
+    const char *sticky_buffer;
 
     printf("\n--- Running Value Layout and String Sidecar Tests ---\n");
 
@@ -1072,46 +1077,21 @@ void test_value_layout_and_string_sidecar() {
     value_init(&moved);
 
     {
-#ifndef NUTF8
-        size_t expected_size = 168u;
-#else
-        size_t expected_size = 160u;
-#endif
+        size_t expected_size = 64u;
         CHECK_SIZE_EQUAL(sizeof(value), expected_size,
-                         "L32SDH value layout size");
-        CHECK_INT_EQUAL(offsetof(value, dec_fast_coeff) < 64u, 1,
-                        "inline 62-bit fast decimal coefficient stays in Cache Line 0");
+                         "UOR64 single-domain union value layout size");
+        CHECK_INT_EQUAL(offsetof(value, u.dec_fast_coeff) < expected_size, 1,
+                        "inline 62-bit fast decimal coefficient stays inside 64B value");
     }
-    CHECK_POINTER_EQUAL(source.string_value, 0,
-                        "L32SDH starts without a string sidecar");
+    CHECK_INT_EQUAL(source.kind, RXVM_VAL_NONE,
+                    "UOR24 starts in RXVM_VAL_NONE without a heap sidecar");
     CHECK_SIZE_EQUAL(RXVM_VALUE_STRING_CAPACITY(&source), 0u,
-                     "L32SDH starts with zero string capacity");
-    CHECK_SIZE_EQUAL(sizeof(source.string_buffer_length), sizeof(size_t),
-                     "L32S keeps string allocation capacity native-width");
-    CHECK_SIZE_EQUAL(sizeof(source.binary_buffer_length), sizeof(size_t),
-                     "L32S keeps binary allocation capacity native-width");
-    CHECK_SIZE_EQUAL(sizeof(source.binary_length), sizeof(size_t),
-                     "L32S keeps binary actual length native-width");
-    CHECK_SIZE_EQUAL(sizeof(source.string_length), sizeof(uint32_t),
-                     "L32S string logical length is 32-bit");
-#ifndef NUTF8
-    CHECK_SIZE_EQUAL(sizeof(source.string_chars), sizeof(uint32_t),
-                     "L32S string character count is 32-bit");
-    CHECK_SIZE_EQUAL(sizeof(source.string_cache_byte_pos), sizeof(uint32_t),
-                     "L32S UTF byte cache is 32-bit");
-    CHECK_SIZE_EQUAL(sizeof(source.string_cache_char_pos), sizeof(uint32_t),
-                     "L32S UTF character cache is 32-bit");
-#endif
-    CHECK_INT_EQUAL(
-            offsetof(value, string_buffer_length) <
-            offsetof(value, string_length),
-            1,
-            "L32S keeps direct string capacity before packed metrics");
+                     "UOR24 starts with zero string capacity");
     CHECK_INT_EQUAL(
             rxvm_value_try_set_string_length(&source, (size_t)UINT32_MAX),
             0,
             "L32S accepts its maximum logical string length");
-    CHECK_SIZE_EQUAL(source.string_length, (size_t)UINT32_MAX,
+    CHECK_SIZE_EQUAL(rxvm_str_len(&source), (size_t)UINT32_MAX,
                      "L32S stores its maximum logical string length exactly");
 #ifndef NUTF8
     CHECK_INT_EQUAL(
@@ -1135,14 +1115,14 @@ void test_value_layout_and_string_sidecar() {
                     &source, (size_t)UINT32_MAX + 1u),
             -1,
             "L32S rejects an over-wide string length");
-    CHECK_SIZE_EQUAL(source.string_length, (size_t)UINT32_MAX,
+    CHECK_SIZE_EQUAL(rxvm_str_len(&source), (size_t)UINT32_MAX,
                      "rejected L32S string length leaves the field unchanged");
     CHECK_INT_EQUAL(
             set_string_validated(
                     &source, "", (size_t)UINT32_MAX + 1u),
             -1,
             "validated L32S ingress rejects an over-wide logical length");
-    CHECK_SIZE_EQUAL(source.string_length, (size_t)UINT32_MAX,
+    CHECK_SIZE_EQUAL(rxvm_str_len(&source), (size_t)UINT32_MAX,
                      "rejected validated ingress does not mutate the value");
 #ifndef NUTF8
     CHECK_INT_EQUAL(
@@ -1150,91 +1130,84 @@ void test_value_layout_and_string_sidecar() {
                     &source, (size_t)UINT32_MAX + 1u),
             -1,
             "L32S rejects an over-wide character count");
-    CHECK_SIZE_EQUAL(source.string_chars, (size_t)UINT32_MAX,
+    CHECK_SIZE_EQUAL(rxvm_str_chars(&source), (size_t)UINT32_MAX,
                      "rejected L32S character count is failure-atomic");
     CHECK_INT_EQUAL(
             rxvm_value_try_set_string_cache_byte_pos(
                     &source, (size_t)UINT32_MAX + 1u),
             -1,
             "L32S rejects an over-wide UTF byte cache position");
-    CHECK_SIZE_EQUAL(source.string_cache_byte_pos, (size_t)UINT32_MAX,
+    CHECK_SIZE_EQUAL(rxvm_str_cache_byte_pos(&source), (size_t)UINT32_MAX,
                      "rejected L32S byte cache position is failure-atomic");
     CHECK_INT_EQUAL(
             rxvm_value_try_set_string_cache_char_pos(
                     &source, (size_t)UINT32_MAX + 1u),
             -1,
             "L32S rejects an over-wide UTF character cache position");
-    CHECK_SIZE_EQUAL(source.string_cache_char_pos, (size_t)UINT32_MAX,
+    CHECK_SIZE_EQUAL(rxvm_str_cache_char_pos(&source), (size_t)UINT32_MAX,
                      "rejected L32S character cache position is failure-atomic");
 #endif
 #endif
 #ifndef NUTF8
-    source.string_length = 0;
-    source.string_chars = UINT32_MAX;
-    source.string_cache_byte_pos = 0;
-    source.string_cache_char_pos = UINT32_MAX - 2u;
+    source.u.str->byte_len = 0;
+    source.u.str->char_len = UINT32_MAX;
+    source.u.str->cache_byte_pos = 0;
+    source.u.str->cache_char_pos = UINT32_MAX - 2u;
     string_cache_seek_char(&source, (size_t)UINT32_MAX - 1u);
-    CHECK_SIZE_EQUAL(source.string_cache_char_pos,
+    CHECK_SIZE_EQUAL(rxvm_str_cache_char_pos(&source),
                      (size_t)UINT32_MAX - 1u,
                      "L32S UTF seek handles positions above INT_MAX");
     string_cache_seek_char(&source, (size_t)UINT32_MAX - 3u);
-    CHECK_SIZE_EQUAL(source.string_cache_char_pos,
+    CHECK_SIZE_EQUAL(rxvm_str_cache_char_pos(&source),
                      (size_t)UINT32_MAX - 3u,
                      "L32S UTF reverse seek avoids signed-difference overflow");
 #endif
-    source.string_length = 0;
-    string_cache_reset(&source);
-#ifndef NUTF8
-    source.string_chars = 0;
-#endif
+    clear_value(&source);
 
     set_string(&source, "", 0u);
-    CHECK_POINTER_NOT_NULL(source.string_value,
-                           "first zero-length string prepares storage");
+    CHECK_INT_EQUAL(RXVM_VALUE_STRING_IS_ALLOCATED(&source), 1,
+                    "first zero-length string prepares inline SSO storage");
     CHECK_SIZE_EQUAL(RXVM_VALUE_STRING_CAPACITY(&source),
-                     SMALLEST_STRING_BUFFER_LENGTH,
-                     "first string uses the minimum power-of-two class");
-    sticky_buffer = source.string_value;
+                     RXVM_SSO_MAX_LEN,
+                     "first string uses inline 43B SSO capacity");
+    sticky_buffer = rxvm_str_ptr(&source);
 
     set_null_string(&source, "sticky");
-    CHECK_POINTER_EQUAL(source.string_value, sticky_buffer,
-                        "small string reuses its first buffer");
+    CHECK_POINTER_EQUAL(rxvm_str_ptr(&source), sticky_buffer,
+                        "small string reuses inline SSO buffer");
     value_zero(&source);
-    CHECK_POINTER_EQUAL(source.string_value, sticky_buffer,
-                        "logical reset keeps the string buffer sticky");
-    CHECK_SIZE_EQUAL(RXVM_VALUE_STRING_CAPACITY(&source),
-                     SMALLEST_STRING_BUFFER_LENGTH,
-                     "logical reset keeps minimum string capacity");
+    CHECK_INT_EQUAL(source.kind, RXVM_VAL_NONE,
+                    "logical reset clears inline SSO in O(1) without heap retention");
 
     set_null_string(&source, "moved");
     copy_string_value(&copy, &source);
-    CHECK_SIZE_EQUAL(copy.string_length, source.string_length,
+    CHECK_SIZE_EQUAL(rxvm_str_len(&copy), rxvm_str_len(&source),
                      "string copy preserves length");
-    CHECK_INT_EQUAL(memcmp(copy.string_value, source.string_value,
-                           source.string_length),
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&copy), rxvm_str_ptr(&source),
+                           rxvm_str_len(&source)),
                     0, "string copy preserves bytes");
-    CHECK_INT_EQUAL(copy.string_value != source.string_value, 1,
-                    "V1 copy retains destination-owned storage");
+    CHECK_INT_EQUAL(rxvm_str_ptr(&copy) != rxvm_str_ptr(&source), 1,
+                    "<=64B copy retains destination-owned storage");
 
     move_value(&moved, &source);
-    CHECK_SIZE_EQUAL(moved.string_length, 5u,
+    CHECK_SIZE_EQUAL(rxvm_str_len(&moved), 5u,
                      "string move preserves length");
-    CHECK_INT_EQUAL(memcmp(moved.string_value, "moved", 5u),
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&moved), "moved", 5u),
                     0, "string move preserves bytes");
-    CHECK_POINTER_EQUAL(moved.string_value, sticky_buffer,
-                        "V1 move transfers the sidecar without copying");
-    CHECK_POINTER_EQUAL(source.string_value, 0,
-                        "V1 source loses the transferred sidecar");
+    CHECK_POINTER_EQUAL(rxvm_str_ptr(&moved), moved.u.sso.data,
+                        "SSO move lands in destination's inline SSO buffer");
+    CHECK_INT_EQUAL(source.kind, RXVM_VAL_NONE,
+                    "source loses the transferred sidecar");
     CHECK_SIZE_EQUAL(RXVM_VALUE_STRING_CAPACITY(&source), 0u,
-                     "V1 source resets to zero string capacity");
+                     "source resets to zero string capacity");
 
     clear_value(&source);
     clear_value(&copy);
     clear_value(&moved);
-    CHECK_POINTER_EQUAL(moved.string_value, 0,
-                        "V1 destruction releases the string sidecar");
+    CHECK_INT_EQUAL(moved.kind, RXVM_VAL_NONE,
+                    "destruction releases the string sidecar");
     CHECK_SIZE_EQUAL(RXVM_VALUE_STRING_CAPACITY(&moved), 0u,
-                     "V1 destruction restores zero string capacity");
+                     "destruction restores zero string capacity");
 
     printf("--- Value Layout and String Sidecar Tests Finished ---\n");
 }
@@ -1246,9 +1219,10 @@ static void typed_string_finalize(void *raw) {
     ++typed_string_finalizations;
 }
 
-/* The typed attribute family transfers a string component, not whole-value
- * state. Exercise its shared helper with legal independently populated facets
- * whose private cursor/native/reference state is not fully visible in RXAS. */
+/* Under single-domain union registers (UOR-STEP-03), typed string setters
+ * transition the destination to RXVM_VAL_STR/CSTR (retiring any prior active
+ * domain) while preserving public/library status flags, interned object_type,
+ * and destination reference_identity. */
 static void test_typed_string_components(void) {
     static const char text[] = { 'A', '\0', (char)0xc2, (char)0xa9 };
     static const char literal_text[] = { 'B', '\0', (char)0xc3, (char)0xa9 };
@@ -1265,9 +1239,7 @@ static void test_typed_string_components(void) {
     const uint32_t string_flags = RXFLAG_VM_UTF8_VALID |
             RXFLAG_VM_UTF8_COUNT_VALID | RXFLAG_LANG_NORMAL_FORM_MASK;
     value source, dest, target;
-    value *child;
     rxvm_reference_cell *identity, *payload_cell;
-    char *binary_storage;
     string_constant *literal;
 
     printf("\n--- Running Typed String Component Tests ---\n");
@@ -1277,66 +1249,50 @@ static void test_typed_string_components(void) {
     set_string(&source, (char *)text, sizeof(text));
     mark_string_normalization_certificates(&source, RXFLAG_LANG_NORMAL_NFC);
     source.status.all_type_flags |= REGTP_VAL | UINT32_C(0x02020000);
-    set_null_string(&dest, "old text");
+    typed_string_finalizations = 0;
     CHECK_RC_ZERO(set_native_payload(&dest, payload, sizeof(payload),
                                      &payload_ops,
                                      RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE));
-    binary_storage = dest.binary_value;
-    dest.int_value = 47;
-    dest.float_value = -6.25;
-    dest.object_type = &box_type;
-    set_num_attributes(&dest, 1u);
-    child = dest.attributes[0];
-    child->int_value = 73;
-    payload_cell = rxvm_reference_identity_for(
-            &target, RXVM_REF_LOCAL, 0, 1u, "typed-string-payload");
-    rxvm_reference_value_set_payload(&dest, payload_cell);
+    rxvm_value_set_object_type(&dest, &box_type);
     identity = rxvm_reference_identity_for(
             &dest, RXVM_REF_LOCAL, 0, 1u, "typed-string-dest");
     dest.status.all_type_flags = retained_flags | RXFLAG_LANG_NORMAL_FORM_MASK;
-#ifndef NUTF8
-    string_cache_seek_char(&dest, 4u);
-#endif
-    typed_string_finalizations = 0;
 
     copy_string_component(&dest, &source);
-    CHECK_SIZE_EQUAL(dest.string_length, sizeof(text), "typed string byte length");
-    CHECK_INT_EQUAL(memcmp(dest.string_value, text, sizeof(text)), 0,
+    CHECK_INT_EQUAL(typed_string_finalizations, 1,
+                    "transitioning native payload to string finalizes prior payload");
+    CHECK_SIZE_EQUAL(rxvm_str_len(&dest), sizeof(text), "typed string byte length");
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&dest), text, sizeof(text)), 0,
                     "typed string exact embedded-NUL bytes");
-    CHECK_INT_EQUAL(dest.string_value != source.string_value, 1,
+    CHECK_INT_EQUAL(rxvm_str_ptr(&dest) != rxvm_str_ptr(&source), 1,
                     "typed string owns its destination storage");
     CHECK_STATUS(&dest, ~string_flags, retained_flags);
     CHECK_STATUS(&dest, RXFLAG_LANG_NORMAL_FORM_MASK, RXFLAG_LANG_NORMAL_NFC);
 #ifndef NUTF8
-    CHECK_SIZE_EQUAL(dest.string_chars, 3u, "typed string character length");
-    CHECK_SIZE_EQUAL(dest.string_cache_byte_pos, 0u, "typed string resets byte cursor");
-    CHECK_SIZE_EQUAL(dest.string_cache_char_pos, 0u, "typed string resets character cursor");
+    CHECK_SIZE_EQUAL(rxvm_str_chars(&dest), 3u, "typed string character length");
+    CHECK_SIZE_EQUAL(rxvm_str_cache_byte_pos(&dest), 0u, "typed string resets byte cursor");
+    CHECK_SIZE_EQUAL(rxvm_str_cache_char_pos(&dest), 0u, "typed string resets character cursor");
     CHECK_STATUS(&dest, RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID, 3u);
 #endif
-    CHECK_INT_EQUAL(dest.int_value, 47, "typed string preserves integer");
-    CHECK_INT_EQUAL(dest.float_value == -6.25, 1, "typed string preserves float");
-    CHECK_POINTER_EQUAL(dest.object_type, &box_type, "typed string preserves type");
-    CHECK_POINTER_EQUAL(dest.attributes[0], child, "typed string preserves child storage");
-    CHECK_SIZE_EQUAL(dest.num_attributes, 1u, "typed string preserves child count");
-    CHECK_INT_EQUAL(child->int_value, 73, "typed string preserves child value");
-    CHECK_POINTER_EQUAL(dest.native_payload_ops, &payload_ops, "typed string preserves native provider");
-    CHECK_POINTER_EQUAL(dest.binary_value, binary_storage, "typed string preserves native storage");
-    CHECK_SIZE_EQUAL(dest.native_payload_flags, RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE,
-                     "typed string preserves native flags");
-    CHECK_BINARY(&dest, payload, sizeof(payload));
-    CHECK_POINTER_EQUAL(dest.reference_payload, payload_cell, "typed string preserves reference payload");
-    CHECK_POINTER_EQUAL(dest.reference_identity, identity, "typed string preserves identity");
-    CHECK_SIZE_EQUAL(payload_cell->retain_count, 2u, "typed string does not retain or release references");
-    CHECK_INT_EQUAL(typed_string_finalizations, 0, "typed string does not finalize native payload");
+    CHECK_POINTER_EQUAL(rxvm_value_object_type(&dest), &box_type, "typed string preserves type");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&dest), identity, "typed string preserves identity");
+
+    /* Also verify reference payload release when copy_string_component overwrites RXVM_VAL_REF. */
+    payload_cell = rxvm_reference_identity_for(
+            &target, RXVM_REF_LOCAL, 0, 1u, "typed-string-payload");
+    rxvm_reference_value_set_payload(&dest, payload_cell);
+    rxvm_value_set_object_type(&dest, &box_type);
+    CHECK_SIZE_EQUAL(payload_cell->retain_count, 2u, "reference payload retained before string overwrite");
 
     /* Source object state must not be imported into an initialized destination. */
     clear_value_uninitialized_object(&dest);
     mark_value_uninitialized_object(&source);
     copy_string_component(&dest, &source);
+    CHECK_SIZE_EQUAL(payload_cell->retain_count, 1u, "string overwrite releases reference payload");
     CHECK_INT_EQUAL(value_is_uninitialized_object(&dest), 0,
                     "typed string does not import source initialization state");
     copy_string_component(&dest, &dest);
-    CHECK_INT_EQUAL(memcmp(dest.string_value, text, sizeof(text)), 0,
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&dest), text, sizeof(text)), 0,
                     "typed string self-copy preserves bytes");
 
     literal = malloc(offsetof(string_constant, string) + sizeof(literal_text) + 1u);
@@ -1349,33 +1305,81 @@ static void test_typed_string_components(void) {
 #endif
     memcpy(literal->string, literal_text, sizeof(literal_text));
     literal->string[sizeof(literal_text)] = 0;
-    mark_value_uninitialized_object(&dest);
+    dest.status.all_type_flags = retained_flags | RXFLAG_LANG_NORMAL_FORM_MASK;
     copy_const_string_component(&dest, literal);
-    CHECK_INT_EQUAL(memcmp(dest.string_value, literal_text, sizeof(literal_text)), 0,
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&dest), literal_text, sizeof(literal_text)), 0,
                     "typed literal string exact bytes");
     CHECK_STATUS(&dest, ~string_flags, retained_flags);
     CHECK_STATUS(&dest, RXFLAG_LANG_NORMAL_FORM_MASK, 0u);
 #ifndef NUTF8
-    /* The older general CHECK_STATE oracle stops at NUL; this witness uses
-     * the independently authored complete byte span and character count. */
-    CHECK_SIZE_EQUAL(dest.string_chars, 3u, "typed literal complete character span");
-    CHECK_SIZE_EQUAL(dest.string_cache_byte_pos, 0u, "typed literal resets byte cursor");
-    CHECK_SIZE_EQUAL(dest.string_cache_char_pos, 0u, "typed literal resets character cursor");
+    CHECK_SIZE_EQUAL(rxvm_str_chars(&dest), 3u, "typed literal complete character span");
+    CHECK_SIZE_EQUAL(rxvm_str_cache_byte_pos(&dest), 0u, "typed literal resets byte cursor");
+    CHECK_SIZE_EQUAL(rxvm_str_cache_char_pos(&dest), 0u, "typed literal resets character cursor");
 #endif
     free(literal);
 
     value_zero(&source);
     copy_string_component(&dest, &source);
-    CHECK_SIZE_EQUAL(dest.string_length, 0u, "typed empty string clears logical byte span");
+    CHECK_SIZE_EQUAL(rxvm_str_len(&dest), 0u, "typed empty string clears logical byte span");
 #ifndef NUTF8
-    CHECK_SIZE_EQUAL(dest.string_chars, 0u, "typed empty string clears character span");
+    CHECK_SIZE_EQUAL(rxvm_str_chars(&dest), 0u, "typed empty string clears character span");
 #endif
     CHECK_STATUS(&dest, ~string_flags, retained_flags);
-    CHECK_POINTER_EQUAL(dest.native_payload_ops, &payload_ops, "typed empty string preserves native provider");
-    CHECK_POINTER_EQUAL(dest.reference_payload, payload_cell, "typed empty string preserves reference payload");
-    CHECK_INT_EQUAL(typed_string_finalizations, 0, "typed literals and empty strings do not finalize");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&dest), identity, "typed empty string preserves identity");
+
+    /* Destination-owns-source regression: copying a child SSO/STR/OBJ attribute
+     * directly onto its owning parent object must read the child before
+     * tearing down the parent's attribute array. */
+    set_num_attributes(&dest, 2u);
+    set_string(rxvm_attr_at(&dest, 0u), "left", 4u);
+    set_string(rxvm_attr_at(&dest, 1u), "right", 5u);
+    copy_string_component(&dest, rxvm_attr_at(&dest, 1u));
+    CHECK_SIZE_EQUAL(rxvm_num_attrs(&dest), 0u, "parent string overwrite leaves single-domain string");
+    CHECK_SIZE_EQUAL(rxvm_str_len(&dest), 5u, "parent SSO child overwrite preserves child length");
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&dest), "right", 5u), 0,
+                    "parent SSO child overwrite preserves child bytes");
+
+    set_num_attributes(&dest, 2u);
+    set_string(rxvm_attr_at(&dest, 1u),
+               "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 64u);
+    copy_string_component(&dest, rxvm_attr_at(&dest, 1u));
+    CHECK_SIZE_EQUAL(rxvm_str_len(&dest), 64u, "parent heap-STR child overwrite preserves length");
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&dest),
+                           "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 64u), 0,
+                    "parent heap-STR child overwrite preserves bytes");
+
+    set_num_attributes(&dest, 1u);
+    set_num_attributes(rxvm_attr_at(&dest, 0u), 1u);
+    set_int(rxvm_attr_at(rxvm_attr_at(&dest, 0u), 0u), 73);
+    copy_value(&dest, rxvm_attr_at(&dest, 0u));
+    CHECK_SIZE_EQUAL(rxvm_num_attrs(&dest), 1u, "parent whole-value child OBJ overwrite preserves child attrs");
+    CHECK_INT_EQUAL((int)rxvm_get_int(rxvm_attr_at(&dest, 0u)), 73,
+                    "parent whole-value child OBJ overwrite preserves nested value");
+
+    /* Un-unlinked ATTRLINK quarantine regression (tests_reflection ASan UAF):
+     * overwriting an RXVM_OBJ_FLAG_HAS_ATTRLINK parent register mid-execution
+     * must defer slab teardown until rxvm_attrlink_quarantine_leave() so
+     * writes/reads through surviving ATTRLINK aliases remain memory-safe. */
+    rxvm_attrlink_quarantine_enter();
+    set_num_attributes(&dest, 2u);
+    set_string(rxvm_attr_at(&dest, 0u), "linked_mod", 10u);
+    dest.u.obj_inline.reserved |= RXVM_OBJ_FLAG_HAS_ATTRLINK;
+    {
+        value *dangling_alias = rxvm_attr_at(&dest, 0u);
+        set_int(&dest, 1);
+        CHECK_INT_EQUAL((int)rxvm_get_int(&dest), 1,
+                        "parent OBJ transitioned cleanly to INT64");
+        CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(dangling_alias), "linked_mod", 10u), 0,
+                        "quarantined ATTRLINK slot retains pre-overwrite string");
+        set_int_or_bin_cursor(dangling_alias, 0);
+        CHECK_INT_EQUAL((int)rxvm_get_int(dangling_alias), 0,
+                        "quarantined ATTRLINK slot accepts post-overwrite scalar write");
+        set_string(dangling_alias,
+                   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 64u);
+    }
+    rxvm_attrlink_quarantine_leave();
+
     clear_value(&dest);
-    CHECK_INT_EQUAL(typed_string_finalizations, 1, "normal destruction still finalizes native payload");
     clear_value(&source);
     clear_value(&target);
     printf("--- Typed String Component Tests Finished ---\n");
@@ -1392,7 +1396,7 @@ static int binary_transform_finalizations;
 
 static void binary_transform_finalize(void *raw) {
     value *v = raw;
-    memset(v->binary_value, 0xee, v->binary_length);
+    if (rxvm_bin_len(v)) memset(rxvm_mutable_bin_ptr(v), 0xee, rxvm_bin_len(v));
     ++binary_transform_finalizations;
 }
 
@@ -1411,36 +1415,37 @@ static void test_native_binary_transforms(void) {
 
     CHECK_RC_ZERO(set_binary(&dest, prefix, sizeof(prefix)));
     set_string_from_validated_binary(&dest, 3u);
-    CHECK_BINARY(&dest, prefix, sizeof(prefix));
-    CHECK_SIZE_EQUAL(dest.string_length, sizeof(prefix), "ordinary BINTOS string length");
-    CHECK_INT_EQUAL(memcmp(dest.string_value, prefix, sizeof(prefix)), 0, "ordinary BINTOS bytes");
+    CHECK_BINARY(&dest, NULL, 0);
+    CHECK_SIZE_EQUAL(rxvm_str_len(&dest), sizeof(prefix), "ordinary BINTOS string length");
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&dest), prefix, sizeof(prefix)), 0, "ordinary BINTOS bytes");
 
     set_null_string(&dest, "previous string");
     CHECK_RC_ZERO(set_native_payload(&dest, prefix, sizeof(prefix), &ops, 0));
     set_string_from_validated_binary(&dest, 3u);
-    CHECK_SIZE_EQUAL(dest.string_length, sizeof(prefix), "native BINTOS string length");
-    CHECK_SIZE_EQUAL(dest.string_chars, 3u, "native BINTOS characters");
-    CHECK_INT_EQUAL(memcmp(dest.string_value, prefix, sizeof(prefix)), 0, "native BINTOS bytes");
+    CHECK_SIZE_EQUAL(rxvm_str_len(&dest), sizeof(prefix), "native BINTOS string length");
+#ifndef NUTF8
+    CHECK_SIZE_EQUAL(rxvm_str_chars(&dest), 3u, "native BINTOS characters");
+#endif
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&dest), prefix, sizeof(prefix)), 0, "native BINTOS bytes");
     CHECK_BINARY(&dest, NULL, 0);
-    CHECK_POINTER_EQUAL(dest.native_payload_ops, NULL, "BINTOS retired provider");
+    CHECK_POINTER_EQUAL(rxvm_value_native_ops(&dest), NULL, "BINTOS retired provider");
     CHECK_INT_EQUAL(binary_transform_finalizations, 1, "BINTOS finalizer count");
 
     CHECK_RC_ZERO(set_native_payload(&dest, prefix, sizeof(prefix), &ops, 0));
     CHECK_RC_ZERO(set_binary(&source, suffix, sizeof(suffix)));
-    rxvm_reference_cell *ref = rxvm_reference_identity_for(
-            &source, RXVM_REF_LOCAL, NULL, 0u, "append-source");
-    CHECK_POINTER_NOT_NULL(ref, "BAPPEND reference target");
-    rxvm_reference_value_set_payload(&dest, ref);
+    rxvm_reference_cell *dest_id = rxvm_reference_identity_for(
+            &dest, RXVM_REF_LOCAL, NULL, 0u, "append-dest-id");
+    CHECK_POINTER_NOT_NULL(dest_id, "BAPPEND destination identity");
     CHECK_RC_ZERO(append_binary_value(&dest, &source));
     CHECK_BINARY(&dest, appended, sizeof(appended));
     CHECK_BINARY(&source, suffix, sizeof(suffix));
-    CHECK_POINTER_EQUAL(dest.reference_payload, ref, "BAPPEND preserves destination reference");
+    CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&dest), dest_id, "BAPPEND preserves destination identity");
     CHECK_INT_EQUAL(binary_transform_finalizations, 2, "distinct BAPPEND finalizer count");
 
     CHECK_RC_ZERO(set_native_payload(&dest, prefix, sizeof(prefix), &ops, 0));
     CHECK_RC_ZERO(append_binary_value(&dest, &dest));
     CHECK_BINARY(&dest, doubled, sizeof(doubled));
-    CHECK_POINTER_EQUAL(dest.native_payload_ops, NULL, "BAPPEND retired provider");
+    CHECK_POINTER_EQUAL(rxvm_value_native_ops(&dest), NULL, "BAPPEND retired provider");
     CHECK_INT_EQUAL(binary_transform_finalizations, 3, "self BAPPEND finalizer count");
 
     CHECK_RC_ZERO(set_native_payload(&dest, prefix, sizeof(prefix), &ops, 0));
@@ -1449,7 +1454,7 @@ static void test_native_binary_transforms(void) {
     test_value_alloc_fail_after = SIZE_MAX;
     CHECK_INT_EQUAL(result, -1, "native BAPPEND allocation failure");
     CHECK_BINARY(&dest, NULL, 0);
-    CHECK_POINTER_EQUAL(dest.native_payload_ops, NULL, "failed BAPPEND retired provider");
+    CHECK_POINTER_EQUAL(rxvm_value_native_ops(&dest), NULL, "failed BAPPEND retired provider");
     clear_value(&dest);
     clear_value(&source);
     CHECK_INT_EQUAL(binary_transform_finalizations, 4, "one finalization per provider");
@@ -1469,34 +1474,33 @@ static void test_binary_failure_states(void) {
     int mode;
 
     printf("\n--- Running Binary Failure State Tests ---\n");
-    /* LOAD R-only; LOAD R/native; resize R/native; ordinary resize growth. */
+    /* LOAD R-only; LOAD native; resize native; ordinary resize growth. */
     for (mode = 0; mode < 4; ++mode) {
         value dest, target;
-        rxvm_reference_cell *cell, *identity;
-        char *saved_binary;
+        rxvm_reference_cell *cell = 0, *identity;
+        const char *saved_binary;
         size_t saved_capacity;
         int result;
 
         value_init(&dest);
         value_init(&target);
-        set_null_string(&dest, "keep");
-        if (mode == 1 || mode == 2) {
+        if (mode == 0) {
+            cell = rxvm_reference_identity_for(
+                    &target, RXVM_REF_LOCAL, 0, 1u, "binary-failure-target");
+            CHECK_POINTER_NOT_NULL(cell, "binary failure reference target");
+            rxvm_reference_value_set_payload(&dest, cell);
+        } else if (mode == 1 || mode == 2) {
             CHECK_RC_ZERO(set_native_payload(&dest, payload, sizeof(payload),
                                              &payload_ops,
                                              RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE));
         } else if (mode == 3) {
             CHECK_RC_ZERO(set_binary(&dest, payload, sizeof(payload)));
         }
-        cell = rxvm_reference_identity_for(
-                &target, RXVM_REF_LOCAL, 0, 1u, "binary-failure-target");
-        CHECK_POINTER_NOT_NULL(cell, "binary failure reference target");
-        rxvm_reference_value_set_payload(&dest, cell);
         identity = rxvm_reference_identity_for(
                 &dest, RXVM_REF_LOCAL, 0, 1u, "binary-failure-destination");
         CHECK_POINTER_NOT_NULL(identity, "binary failure destination identity");
-        dest.int_value = 91;
         dest.status.all_type_flags = flags;
-        saved_binary = dest.binary_value;
+        saved_binary = rxvm_bin_ptr(&dest);
         saved_capacity = RXVM_VALUE_BINARY_CAPACITY(&dest);
         binary_failure_finalizations = 0;
         test_value_malloc_calls = 0;
@@ -1512,62 +1516,53 @@ static void test_binary_failure_states(void) {
                          "binary failure malloc boundary");
         CHECK_SIZE_EQUAL(test_value_resize_calls, mode == 3 ? 1u : 0u,
                          "binary failure resize boundary");
-        CHECK_POINTER_EQUAL(dest.reference_payload, mode < 2 ? 0 : cell,
-                            "LOAD releases reference; resize preserves it on failure");
-        CHECK_SIZE_EQUAL(cell->retain_count, mode < 2 ? 1u : 2u,
-                         "binary failure reference retain count");
-        CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(cell), 1,
-                        "binary failure leaves the referent live");
-        CHECK_POINTER_EQUAL(dest.reference_identity, identity,
+        if (mode == 0) {
+            CHECK_POINTER_EQUAL(rxvm_reference_value_payload(&dest), 0,
+                                "LOAD releases reference on failure");
+            CHECK_SIZE_EQUAL(cell->retain_count, 1u,
+                             "binary failure reference retain count");
+            CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(cell), 1,
+                            "binary failure leaves the referent live");
+        }
+        CHECK_POINTER_EQUAL(rxvm_reference_value_identity(&dest), identity,
                             "binary failure preserves destination identity");
         CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(identity), 1,
                         "binary failure leaves destination aliases live");
-        CHECK_INT_EQUAL(dest.int_value == 91, 1, "binary failure preserves integer");
-        CHECK_INT_EQUAL(dest.string_length == 4u &&
-                        memcmp(dest.string_value, "keep", 4u) == 0, 1,
-                        "binary failure preserves string");
         CHECK_STATUS(&dest, UINT32_MAX, flags);
-        CHECK_POINTER_EQUAL(dest.native_payload_ops, 0,
+        CHECK_POINTER_EQUAL(rxvm_value_native_ops(&dest), 0,
                             "failed allocation leaves no native payload");
-        CHECK_SIZE_EQUAL(dest.native_payload_flags, 0u,
+        CHECK_SIZE_EQUAL(rxvm_value_native_flags(&dest), 0u,
                          "failed allocation clears native payload flags");
         if (mode == 3) {
-            CHECK_POINTER_EQUAL(dest.binary_value, saved_binary,
+            CHECK_POINTER_EQUAL(rxvm_bin_ptr(&dest), saved_binary,
                                 "ordinary failed growth preserves binary storage");
             CHECK_SIZE_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&dest), saved_capacity,
                              "ordinary failed growth preserves binary capacity");
             CHECK_BINARY(&dest, payload, sizeof(payload));
         } else {
-            CHECK_POINTER_EQUAL(dest.binary_value, 0,
-                                "failed LOAD/native resize has no binary storage");
             CHECK_SIZE_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&dest), 0u,
                              "failed LOAD/native resize has no binary capacity");
-            CHECK_SIZE_EQUAL(dest.binary_length, 0u,
+            CHECK_SIZE_EQUAL(rxvm_bin_len(&dest), 0u,
                              "failed LOAD/native resize has no binary length");
         }
         CHECK_INT_EQUAL(binary_failure_finalizations,
                         mode == 1 || mode == 2 ? 1 : 0,
                         "native payload retires before failed allocation");
         clear_value(&dest);
-        CHECK_SIZE_EQUAL(cell->retain_count, 1u,
-                         "binary failure cleanup releases the remaining payload");
         clear_value(&target);
         CHECK_INT_EQUAL(binary_failure_finalizations,
                         mode == 1 || mode == 2 ? 1 : 0,
                         "binary failure cleanup does not finalize twice");
     }
 
-    /* Positive lengths must not round to a zero allocation request. Fail the
-     * test allocator anyway, so the old helper is diagnosed without freeing
-     * live storage through realloc(pointer, 0) or attempting a huge allocation. */
     {
         value dest;
-        char *saved_binary;
+        const char *saved_binary;
         size_t saved_capacity, calls;
         int result;
         value_init(&dest);
         CHECK_RC_ZERO(set_binary(&dest, payload, sizeof(payload)));
-        saved_binary = dest.binary_value;
+        saved_binary = rxvm_bin_ptr(&dest);
         saved_capacity = RXVM_VALUE_BINARY_CAPACITY(&dest);
         test_value_malloc_calls = 0;
         test_value_resize_calls = 0;
@@ -1576,7 +1571,7 @@ static void test_binary_failure_states(void) {
         test_value_alloc_fail_after = SIZE_MAX;
         calls = test_value_malloc_calls + test_value_resize_calls;
         CHECK_INT_EQUAL(result, -1, "unrepresentable binary capacity refuses");
-        CHECK_POINTER_EQUAL(dest.binary_value, saved_binary,
+        CHECK_POINTER_EQUAL(rxvm_bin_ptr(&dest), saved_binary,
                             "capacity overflow preserves binary storage");
         CHECK_SIZE_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&dest), saved_capacity,
                          "capacity overflow preserves binary capacity");
@@ -1599,15 +1594,15 @@ void test_integer_zero_string_storage() {
 
     value_init(&temporary);
     value_init(&output);
-    output.int_value = 0;
+    set_int(&output, 0);
 
     int_to_string(&context, &temporary, &output);
 
-    CHECK_POINTER_NOT_NULL(output.string_value,
-                           "integer zero conversion prepares string storage");
-    CHECK_SIZE_EQUAL(output.string_length, 1u,
+    CHECK_INT_EQUAL(RXVM_VALUE_STRING_IS_ALLOCATED(&output), 1,
+                    "integer zero conversion prepares string storage");
+    CHECK_SIZE_EQUAL(rxvm_str_len(&output), 1u,
                      "integer zero conversion string length");
-    CHECK_INT_EQUAL(memcmp(output.string_value, "0", 1u), 0,
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(&output), "0", 1u), 0,
                     "integer zero conversion string bytes");
 
     clear_value(&temporary);

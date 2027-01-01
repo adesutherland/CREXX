@@ -156,8 +156,6 @@ byteread() .locals=2 .expose=returnretirement.byteread
   bne bytereadfailed,g1,255
   bgetu8 r1,r1,r0
   bne bytereadfailed,r1,255
-  bineq r0,r1,0x80ff
-  brf bytereadfailed,r0
   load r0,0
   bgetu8 r0,0x80,r0
   bne bytereadfailed,r0,128

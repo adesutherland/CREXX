@@ -1040,7 +1040,7 @@ static int check_pair(const char *tool, const char *das, const char *work,
 
     ASSERT_TRUE(!path_exists(adjacent_rxbin));
     ASSERT_TRUE(read_file_bytes(sidecar, &data));
-    ASSERT_TRUE(data.len >= 8 && memcmp(data.data, "cReXx008", 8) == 0);
+    ASSERT_TRUE(data.len >= 8 && memcmp(data.data, "cReXx009", 8) == 0);
     ASSERT_TRUE(read_file_bytes(table_sidecar, &table_data));
     ASSERT_TRUE(data.len == table_data.len &&
                 memcmp(data.data, table_data.data, data.len) == 0);

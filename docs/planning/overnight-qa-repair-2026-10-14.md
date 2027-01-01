@@ -10,14 +10,17 @@ On 24 December Adrian accepted the observed performance and authorised
 bringing master up to develop through the normal review process. Preserve
 branch rules, compiler behaviour, formats and platform scope. Registry
 cleanup and numbered releases remain separate decisions.
+On 24 December Adrian withdrew the native compiler cache requirement.
+Keep one verified portable bundle. Use the host compilers directly for
+the core, parity, laptop and sanitizer builds.
 
 | Criterion | Pass condition and check |
 | --- | --- |
 | P1 | Stage 0 selects in under 30 seconds on Ubuntu. Test the Level B selector on develop pushes and PRs for the three primary hosts (Apple ARM64, Linux x64, Windows MSVC), path-specific Intel Mac, MinGW, llama, four books and optimizer parity, and hard invalidators including VERSION, catalogue and ABI. Require all five hosts and tiers on master, version tags, all/cuda and legacy full overrides. |
-| P2 | Stage 1 on macos-15 uses ccache and builds the bootstrap, linked tools, libraries, SDK, support files and sealed VM/smoke fixtures once on a miss (estimate 12–15 minutes). Key Actions cache by SHA-256 of portable inputs. Verify portable-manifest.json including every file digest, RXBIN version, catalogue and ABI before use. Reject missing, damaged or mismatched input. Export one portable-bundle artifact. Measure verified warm export under 30 seconds with no rebuild. |
-| P3 | Stage 2 consumes CREXX_PORTABLE_BUNDLE in parallel on each selected host. Use ccache or sccache for native VMs, compatibility tools, providers and Forge. Keep target and file edges through library, exits, classlib, Unicode, G/C libraries, Forge archives and launchers. Check actual commands on two fresh Ninja builds at 30 jobs, first product, optional and smoke, then independently rxc-b, rxlink and crexx. Require zero Rexx product, generator or fixture producers in either consumer. |
+| P2 | Stage 1 on macos-15 builds the bootstrap, linked tools, libraries, SDK, support files and sealed VM/smoke fixtures once on a miss. Key Actions cache by SHA-256 of portable inputs. Verify portable-manifest.json including every file digest, RXBIN version, catalogue and ABI before use. Reject missing, damaged or mismatched input. Export one portable-bundle artifact. Measure verified warm export under 30 seconds with no rebuild. |
+| P3 | Stage 2 consumes CREXX_PORTABLE_BUNDLE in parallel on each selected host. Compile native VMs, compatibility tools, providers and Forge directly. Keep target and file edges through library, exits, classlib, Unicode, G/C libraries, Forge archives and launchers. Check actual commands on two fresh Ninja builds at 30 jobs, first product, optional and smoke, then independently rxc-b, rxlink and crexx. Require zero Rexx product, generator or fixture producers in either consumer. |
 | P4 | Exercise concrete VMs, Linux 32-bit width with noninteractive multilib, Core and SDK extracted ZIPs and platform installers (deb, signed and notarized pkg, NSIS). Run selected llama builds, optimizer parity and Ghostscript verification of all four books. Test incremental snapshot collection and recovery including SHA-256 for retained assets and strict complete versioned releases. |
-| P5 | Stage 3 daily and VM-only jobs consume sealed fixtures directly with fresh instrumented native owners and compiler caching on Linux x64 with leaks and Apple ARM64 ASan. Reject incompatible input and audit zero ordinary producers. Neither route waits for MinGW or registry packages. |
+| P5 | Stage 3 daily and VM-only jobs consume sealed fixtures directly with fresh instrumented native owners on Linux x64 with leaks and Apple ARM64 ASan. Reject incompatible input and audit zero ordinary producers. Neither route waits for MinGW or registry packages. |
 | P6 | Preserve offline standalone Release builds without research, laptop presets and script tests without Python or Node. Remove obsolete callers, Ninja parsing and synthetic build state. Test cold and repeat builds, failure propagation and cleanup. Update QA, bootstrap, ownership and steward guidance together. |
 | P7 | Before pushing, pass P2–P4 local Mac checks, offline source build, restricted PATH script, tool and laptop suites, actionlint for all workflows and bash syntax for changed launchers. Recheck develop, upstream and staged scope. Keep the peer compiler plan untouched. Adrian authorised corrective pushes on 24 December to repair hosted failures. Recheck affected inputs before each push. Verify Build CREXX, CodeQL, snapshot readback, three-host qa-laptop, two-host vm-only and a second cache hit on the final SHA. Report timings, links and scratch cleanup in conversation. |
 | P8 | A change to the plugin registry or the Apple Events provider selects both Mac architectures while retaining the native plugin checks. Verify unrelated paths, the real release matrix and the Apple Events files in both published ZIPs. |
@@ -32,6 +35,22 @@ cleanup and numbered releases remain separate decisions.
 4. **P-04 (P7) — done.** Qualify the four-stage build and snapshot.
 5. **P-05 (P8, P9) — in progress.** Repair Intel Mac selection and verify
    both downloads before completing the protected promotion.
+6. **P-06 (P2, P3, P5) — in progress.** Remove the compiler cache setup
+   introduced for the four stages. Check the workflow commands, direct
+   compiler invocations and existing package checks. Preserve the separate
+   CUDA plugin configuration.
+7. **P-07 (P2, P4) — in progress.** Keep fixture-only CMake projects
+   independent of the product headers. Verify the Level L build-order test
+   and the portable contract. Enable Objective-C for both Darwin plugins
+   in their shared directory and check the Metal and Apple Events targets.
+8. **P-08 (P4) — in progress.** Compile the two stem fixtures against
+   the existing base imports. Require their four unchanged RXAS expectations
+   to pass with the linked Level C tool present in the product directory.
+9. **P-09 (P3–P5) — in progress.** Preserve the full correctness and
+   installation checks within hosted job limits by reusing the portable
+   package. Verify Windows TERM delivery and process launch diagnostics
+   with the existing native signal and process working-directory tests.
+   Check daily sanitizer fixture setup before the instrumented panels.
 
 ## 22 December 2026 — Rexx build automation
 
@@ -104,7 +123,7 @@ a cache hit can hide a dependency needed on the first build.
 | [Laptop builds](../qa-bootstrap.md#developer-builds) | On a machine with no cREXX installation, establish the native VM and bootstrap tools before running Rexx. Test an imported host kit separately. Exercise source selection, offline reuse, library edits and documentation work without rebuilding the compiler suite. |
 | [Portable builds](../../cmake/CrexxQaPortable.cmake) | Compare source and verified consumers, including targeted parallel builds, actual Forge commands and package extraction. |
 | [CTest](../../cmake/CrexxQaTiers.cmake) | Follow each tier's preparation targets and shared fixture setup. Test an ordinary build, an external donor and a damaged donor. An unchanged run must do no producer work. A VM-only run must use the verified images without invoking a compiler. |
-| [Hosted builds](../../.github/workflows/build.yml) | Check selection, artifact admission, compiler cache, delivery, publication and recovery. |
+| [Hosted builds](../../.github/workflows/build.yml) | Check selection, artifact admission, native compilation, delivery, publication and recovery. |
 | [CSV qualification](../../.github/workflows/csv-qualification.yml) and [installer QA](../../.github/workflows/llama-installer-qa.yml) | Check these separately. Both workflows and their CSV packaging, runtime-qualification and macOS/Windows installer-QA helpers now run in pure Rexx via `scripts/crexx-qa.sh` with `actions/setup-python` and `shell: python` removed. An ordinary core push does not exercise those paths; verify hosted execution at M6.5. |
 
 Record the last caller before retiring a tool. Distinguish browser code

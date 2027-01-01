@@ -257,7 +257,12 @@ set(CREXX_DEFAULT_VM_USES_SWITCH "${CREXX_DEFAULT_VM_USES_SWITCH}"
 crexx_add_rxvm_platform_objects(rxvm_platform_notls_objects)
 
 add_library(rxvmref STATIC rxvmref.c rxvmref.h rxpacompat.c rxpacompat.h)
-target_include_directories(rxvmref PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(rxvmref
+        PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+        PRIVATE ${CMAKE_SOURCE_DIR}/third_party/utf8
+                ${CMAKE_SOURCE_DIR}/platform
+                ${CMAKE_SOURCE_DIR}/binutils/include)
+set_target_properties(rxvmref PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(rxvmmemory STATIC rxvmmemory.c rxvmmemory.h)
 target_include_directories(rxvmmemory PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -701,24 +706,33 @@ if(NOT CREXX_VM_PROFILING)
             ../platform/platform.c ../platform/platform_tso.c ../platform/platform_native.c
             ../platform/text_codec.c ../platform/oom.c ../platform/rxinteger.c
             ../third_party/avl_tree/avl_tree.c ../rxpa/rxpa.c
-            ../binutils/rxbin.c ../binutils/rxbin008.c ../binutils/rxsignature.c
+            ../binutils/rxbin.c ../binutils/rxbin009.c ../binutils/rxsignature.c
             ../binutils/rxcore_bindings.c ../binutils/rxcore_parse_decl.c ../binutils/rxcore_invoke_decl.c ../binutils/rxcore_roots_decl.c
             ../binutils/rxcontract.c ../binutils/rxsha256.c ../binutils/rxgraph.c)
+
+    if(EMSCRIPTEN)
+        set(_rxlean_alloc_defs
+                CREXX_VM_PORTABLE_ALLOC=1
+                RXVM_MEMORY_SLAB_SIZE=4096
+                RXVM_MEMORY_MAX_STANDARD_SIZE=2048)
+    else()
+        set(_rxlean_alloc_defs
+                RXVM_MEMORY_SLAB_SIZE=32768
+                RXVM_MEMORY_MAX_STANDARD_SIZE=8192)
+    endif()
 
     set(RXLEAN_COMPILE_DEFS
             CREXX_VM_SINGLE_THREADED=1
             NTHREADED=1
-            CREXX_VM_HANDLER_PANEL=0
+            "CREXX_VM_HANDLER_PANEL=$<IF:$<OR:$<CONFIG:MinSizeRel>,$<BOOL:${EMSCRIPTEN}>>,0,${CREXX_VM_HANDLER_PANEL_VALUE}>"
             MANUAL_PLUGIN_LINK=1
             CREXX_VM_STATIC_ONLY=1
             CREXX_VM_NO_SOCKETS=1
             CREXX_VM_NO_CLOCK=1
             CREXX_VM_NO_REFLECTION=1
-            CREXX_VM_PORTABLE_ALLOC=1
             CREXX_VM_COMPACT=1
             ${_rxlean_dec_defs}
-            RXVM_MEMORY_SLAB_SIZE=4096
-            RXVM_MEMORY_MAX_STANDARD_SIZE=2048)
+            ${_rxlean_alloc_defs})
 
     set(RXLEAN_INCLUDE_DIRS
             ${CMAKE_BINARY_DIR}/generated
@@ -766,8 +780,8 @@ if(NOT CREXX_VM_PROFILING)
         foreach(_rxlean_tgt IN ITEMS rxlean_lib rxlean_forge_lib rxlean)
             target_compile_options(${_rxlean_tgt} PRIVATE
                     $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
-                    $<$<AND:$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>
-                    $<$<AND:$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>,$<C_COMPILER_ID:GNU>>:-Os>)
+                    $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>
+                    $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:GNU>>:-Os>)
         endforeach()
         if(APPLE)
             target_link_options(rxlean PRIVATE $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,-dead_strip>)
@@ -865,20 +879,6 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU" AND _rxvmintp_any_sanitizer EQUAL -1)
     elseif(NOT WIN32 AND NOT EMSCRIPTEN)
         target_link_options(rxnano PRIVATE $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--gc-sections>)
     endif()
-endif()
-
-if(NOT CREXX_QA_RXVM_ONLY AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-    set(_rxnano_pack_stem "${CMAKE_BINARY_DIR}/bin/rxnano-pack")
-    crexx_add_tool_command(OUTPUT "${_rxnano_pack_stem}.rxbin"
-            BYPRODUCTS "${_rxnano_pack_stem}.rxas"
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/bin"
-            COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${CMAKE_BINARY_DIR}/bin"
-                    -o "${_rxnano_pack_stem}" "${CMAKE_SOURCE_DIR}/tools/rxnano-pack.crexx"
-            COMMAND $<TARGET_FILE:rxas> -o "${_rxnano_pack_stem}" "${_rxnano_pack_stem}"
-            DEPENDS rxc rxas library rxfnsl rxfnsl_rxas fs "${CMAKE_SOURCE_DIR}/tools/rxnano-pack.crexx"
-            VERBATIM)
-    add_custom_target(rxnano_pack_bin ALL DEPENDS "${_rxnano_pack_stem}.rxbin")
-    crexx_install_bytecode(rxnano_pack_bin "${_rxnano_pack_stem}.rxbin")
 endif()
 
 if(_crexx_build_jit_orc)
@@ -2500,7 +2500,7 @@ crexx_add_tool_command(
         COMMAND $<TARGET_FILE:rxas> -n -o tests_compact_format ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_compact_format
         DEPENDS tests/tests_compact_format.rxas rxas rxvm mc_decimal_dynamic
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        COMMENT "cREXX RXBIN 008 portable-format tests ..."
+        COMMENT "cREXX RXBIN 009 portable-format tests ..."
 )
 
 add_custom_target(run_tests_compact_format ALL DEPENDS tests_compact_format.rxbin)
@@ -2646,7 +2646,7 @@ if(CREXX_THREADED_VM_SUPPORTED)
 endif()
 
 # With compacted RXAS 1.0 opcodes (no RESERVED_* tombstones), any opcode ID >=
-# OP_MAX_INSTRUCTIONS (530) in a stale or corrupted RXBIN 008 image must be
+# OP_MAX_INSTRUCTIONS in a stale or corrupted RXBIN 009 image must be
 # rejected cleanly during module decoding before execution begins.
 crexx_add_tool_command(
         OUTPUT tests_retired_process_opcode_base.rxbin
@@ -3800,7 +3800,9 @@ if(_crexx_build_jit_orc AND BUILD_TESTING)
 endif()
 if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 
-    set(_rxlean_test_cc "")
+    # Positional placeholder '-' prevents crexx_add_driver_test's unquoted ${ARGN}
+    # from dropping empty optional arguments and shifting subsequent argv slots.
+    set(_rxlean_test_cc "-")
     set(_rxlean_test_flags)
     if(CREXX_QA_RXVM_ONLY)
         set(_rxlean_test_cc "${CMAKE_C_COMPILER}")
@@ -3827,8 +3829,8 @@ if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripte
     crexx_label_smoke_tests(rxvm_rxlean_graceful_caps
             PREP_TARGETS rxas rxlean rxlean_lib library)
 
-    set(_rfam_jit_backend "")
-    set(_rfam_forge_exe "")
+    set(_rfam_jit_backend "-")
+    set(_rfam_forge_exe "-")
     set(_rfam_prep_common rxlean rxlean_lib library compiler_exit_bin)
     if(NOT CREXX_QA_RXVM_ONLY)
         list(APPEND _rfam_prep_common rxc rxas rxlink)
@@ -3868,7 +3870,7 @@ if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripte
     endforeach()
 endif()
 
-if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_RXVM_ONLY AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+if(TARGET rxnano AND BUILD_TESTING AND NOT CREXX_QA_RXVM_ONLY AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     # Installed host tools have no local Ninja targets to prepare.
     set(_nano_compile ${_qa_compiler} ${_qa_assembler})
     set(_nano_link ${_qa_linker})
@@ -3880,35 +3882,34 @@ if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_R
                     $<TARGET_FILE:${_qa_linker}>
                     $<TARGET_FILE:rxbvm>
                     $<TARGET_FILE:rxnano>
-                    "${CMAKE_BINARY_DIR}/bin/rxnano-pack.rxbin"
                     "${CMAKE_BINARY_DIR}/bin")
     set_tests_properties(rxnano_parity PROPERTIES
             LABELS "interpreter;rxnano;decimal;concurrency;regression"
             PASS_REGULAR_EXPRESSION "RXNANO_PARITY_PASS"
             TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS rxnano_parity
-            TARGETS ${_nano_compile} ${_nano_link} rxbvm rxnano rxnano_lib rxnano_pack_bin
+            TARGETS ${_nano_compile} ${_nano_link} rxbvm rxnano rxnano_lib
                     library rxfnsl rxfnsl_rxas compiler_exit_bin fs _hash _platform)
     crexx_label_smoke_tests(rxnano_parity
-            PREP_TARGETS ${_nano_compile} ${_nano_link} rxbvm rxnano rxnano_lib rxnano_pack_bin
+            PREP_TARGETS ${_nano_compile} ${_nano_link} rxbvm rxnano rxnano_lib
                     library rxfnsl rxfnsl_rxas compiler_exit_bin fs _hash _platform)
 
     crexx_add_driver_test(rxnano_decimal_backends test_rxnano_decimal_backends
                     $<TARGET_FILE:${_qa_compiler}>
                     $<TARGET_FILE:${_qa_assembler}>
+                    $<TARGET_FILE:${_qa_linker}>
                     $<TARGET_FILE:rxbvm>
                     $<TARGET_FILE:rxnano_nano>
                     $<TARGET_FILE:rxnano_full>
                     $<TARGET_FILE:rxnano_bcd370>
-                    "${CMAKE_BINARY_DIR}/bin/rxnano-pack.rxbin"
                     "${CMAKE_BINARY_DIR}/bin")
     set_tests_properties(rxnano_decimal_backends PROPERTIES
             LABELS "interpreter;rxnano;decimal;regression"
             PASS_REGULAR_EXPRESSION "RXNANO_DECIMAL_BACKENDS_PASS"
             TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS rxnano_decimal_backends
-            TARGETS ${_nano_compile} rxbvm rxnano_nano rxnano_full rxnano_bcd370
-                    rxnano_pack_bin library rxfnsl rxfnsl_rxas fs _hash _platform)
+            TARGETS ${_nano_compile} ${_nano_link} rxbvm rxnano_nano rxnano_full rxnano_bcd370
+                    library rxfnsl rxfnsl_rxas fs _hash _platform)
 
     if(TARGET rxforge)
         set(_rxnano_forge_has_llvm 0)
@@ -3923,8 +3924,8 @@ if(TARGET rxnano AND TARGET rxnano_pack_bin AND BUILD_TESTING AND NOT CREXX_QA_R
         endif()
         # The separate strict C90 check uses GCC-style flags, also supported by Clang.
         set(_rxnano_c90_cc "${CMAKE_C_COMPILER}")
-        if(MSVC OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
-            set(_rxnano_c90_cc "")
+        if(MSVC OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC" OR _rxnano_c90_cc STREQUAL "")
+            set(_rxnano_c90_cc "-")
         endif()
         crexx_add_driver_test(rxnano_forge_parity test_rxnano_forge_parity
                         $<TARGET_FILE:${_qa_compiler}>

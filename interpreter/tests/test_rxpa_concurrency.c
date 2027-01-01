@@ -91,9 +91,8 @@ static int expect_float_native_arity_signal(rxvm_context *context,
 
 static int value_string_equals(const value *actual, const char *expected) {
     size_t expected_length = strlen(expected);
-    return actual && actual->string_value &&
-           actual->string_length == expected_length &&
-           memcmp(actual->string_value, expected, expected_length) == 0;
+    return actual && rxvm_str_len(actual) == expected_length &&
+           memcmp(rxvm_str_ptr(actual), expected, expected_length) == 0;
 }
 
 static int value_binary_equals(value *actual,
@@ -732,11 +731,11 @@ static int expect_float_native_arity_signal(rxvm_context *context,
         failed = 1;
     }
     rxvm_memory_leave(previous_worker);
-    if (signal.int_value != SIGNAL_INVALID_ARGUMENTS) {
+    if (rxvm_get_int(&signal) != SIGNAL_INVALID_ARGUMENTS) {
         fprintf(stderr,
                 "RXPA float arity mismatch: procedure=%s arguments=%d signal=%lld\n",
                 procedure_name, argument_count,
-                (long long)signal.int_value);
+                (long long)rxvm_get_int(&signal));
         failed = 1;
     }
 
@@ -1511,7 +1510,7 @@ static int call_plugin_procedure(rxvm_context *context, const char *kind) {
     rxvm_call_native_procedure(
             procedure, argument_count,
             argument_count ? argument_values : NULL, &result, &signal);
-    if (signal.int_value != SIGNAL_NONE) {
+    if (rxvm_get_int(&signal) != SIGNAL_NONE) {
         failed = 1;
     } else if (strcmp(kind, "probe") == 0) {
         failed = !value_string_equals(&result, "dynamic proc1 output");
@@ -1522,34 +1521,35 @@ static int call_plugin_procedure(rxvm_context *context, const char *kind) {
         failed = !value_binary_equals(&result, sha256_abc,
                                       sizeof(sha256_abc));
     } else if (strcmp(kind, "stack") == 0) {
-        failed = result.int_value != 1 || arguments[0].num_attributes != 1u ||
-                 !value_string_equals(arguments[0].attributes[0], "alpha");
+        failed = rxvm_get_int(&result) != 1 || rxvm_num_attrs(&arguments[0]) != 1u ||
+                 !value_string_equals(rxvm_attr_at(&arguments[0], 0), "alpha");
     } else if (strcmp(kind, "strings") == 0) {
-        failed = result.int_value != 3;
+        failed = rxvm_get_int(&result) != 3;
     } else if (strcmp(kind, "getpi") == 0) {
-        failed = result.float_value < 2.8 || result.float_value > 3.5;
+        failed = rxvm_get_float(&result) < 2.8 || rxvm_get_float(&result) > 3.5;
     } else if (strcmp(kind, "id") == 0) {
-        failed = !result.string_value || result.string_length != 36u ||
-                 result.string_value[8] != '-' || result.string_value[13] != '-' ||
-                 result.string_value[18] != '-' || result.string_value[23] != '-';
+        const char *id_str = rxvm_str_ptr(&result);
+        failed = rxvm_str_len(&result) != 36u ||
+                 id_str[8] != '-' || id_str[13] != '-' ||
+                 id_str[18] != '-' || id_str[23] != '-';
     } else if (strcmp(kind, "float") == 0) {
-        failed = result.float_value < 3.1415 || result.float_value > 3.1417;
+        failed = rxvm_get_float(&result) < 3.1415 || rxvm_get_float(&result) > 3.1417;
     } else if (strcmp(kind, "stats") == 0) {
-        failed = result.float_value != 2.0;
+        failed = rxvm_get_float(&result) != 2.0;
     } else if (strcmp(kind, "vector") == 0) {
-        failed = result.float_value < 0.599999999999999 ||
-                 result.float_value > 0.600000000000001;
+        failed = rxvm_get_float(&result) < 0.599999999999999 ||
+                 rxvm_get_float(&result) > 0.600000000000001;
     } else if (strcmp(kind, "fs") == 0 || strcmp(kind, "platform") == 0) {
-        failed = !result.string_value || result.string_length == 0u;
+        failed = rxvm_str_len(&result) == 0u;
     }
     if (failed) {
         fprintf(stderr,
                 "Bundled RXPA call failed: kind=%s signal=%lld result=%.*s int=%lld float=%.17g attrs=%zu\n",
-                kind, (long long)signal.int_value,
-                result.string_value ? (int)result.string_length : 6,
-                result.string_value ? result.string_value : "<null>",
-                (long long)result.int_value, result.float_value,
-                arguments[0].num_attributes);
+                kind, (long long)rxvm_get_int(&signal),
+                (int)rxvm_str_len(&result),
+                rxvm_str_ptr(&result),
+                (long long)rxvm_get_int(&result), rxvm_get_float(&result),
+                rxvm_num_attrs(&arguments[0]));
     }
     rxvm_active_context_leave(previous_context);
     rxpa_compatibility_execution_leave(&context->rxpa_compatibility);
@@ -1747,10 +1747,7 @@ static void mt_probe_proc(rxinteger numargs, rxpa_attribute_value *args,
     (void)args;
     mt_probe_calls++;
     if (result) set_int((value *)result, 4242);
-    if (signal) {
-        set_int((value *)signal, SIGNAL_NONE);
-        set_null_string((value *)signal, "");
-    }
+    if (signal) set_int((value *)signal, SIGNAL_NONE);
 }
 
 static int mt_trampoline_executor(void (*work)(void *), void *work_userdata,
@@ -1788,12 +1785,12 @@ static int invoke_mt_proc(rxvm_context *context, const char *name,
     rxpa_compatibility_execution_leave(&context->rxpa_compatibility);
     (void)rxvm_worker_end_execution(&context->worker);
     rxvm_memory_leave(previous_worker);
-    if (out_ret) *out_ret = ret_val.int_value;
-    if (out_sig) *out_sig = sig_val.int_value;
+    if (out_ret) *out_ret = rxvm_get_int(&ret_val);
+    if (out_sig) *out_sig = rxvm_get_int(&sig_val);
     if (out_msg && out_msg_cap > 0u) {
-        size_t n = sig_val.string_length < out_msg_cap - 1u
-                ? sig_val.string_length : out_msg_cap - 1u;
-        if (n && sig_val.string_value) memcpy(out_msg, sig_val.string_value, n);
+        size_t slen = rxvm_str_len(&sig_val);
+        size_t n = slen < out_msg_cap - 1u ? slen : out_msg_cap - 1u;
+        if (n) memcpy(out_msg, rxvm_str_ptr(&sig_val), n);
         out_msg[n] = '\0';
     }
     clear_value(&sig_val);

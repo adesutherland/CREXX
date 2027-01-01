@@ -23,8 +23,8 @@
 static int failures;
 
 static int text_is_bytes(const value *v, const char *bytes, size_t len) {
-    return v->string_length == len &&
-           (len == 0u || (v->string_value && memcmp(v->string_value, bytes, len) == 0));
+    return rxvm_str_len(v) == len &&
+           (len == 0u || memcmp(rxvm_str_ptr(v), bytes, len) == 0);
 }
 
 static int text_is(const value *v, const char *text) {
@@ -32,8 +32,8 @@ static int text_is(const value *v, const char *text) {
 }
 
 static int bin_is(const value *v, const unsigned char *bytes, size_t len) {
-    return v->binary_length == len &&
-           (len == 0u || (v->binary_value && memcmp(v->binary_value, bytes, len) == 0));
+    return rxvm_bin_len(v) == len &&
+           (len == 0u || memcmp(rxvm_bin_ptr(v), bytes, len) == 0);
 }
 
 static void fill_pattern(unsigned char *buf, size_t len, unsigned char seed) {
@@ -67,7 +67,7 @@ static void test_small_cutoff_and_cow_sharing(rxvm_memory_context *ctx) {
     value_init(&small_s_copy);
     set_string(&small_s, "0123456789abcdef", 16u);
     copy_string_value(&small_s_copy, &small_s);
-    CHECK(small_s_copy.string_value != small_s.string_value,
+    CHECK(rxvm_str_ptr(&small_s_copy) != rxvm_str_ptr(&small_s),
           "small string <=64B allocates private sticky buffer");
     CHECK(!RXVM_VALUE_STRING_IS_COW(&small_s) && !RXVM_VALUE_STRING_IS_COW(&small_s_copy),
           "small string <=64B is not marked COW");
@@ -79,7 +79,7 @@ static void test_small_cutoff_and_cow_sharing(rxvm_memory_context *ctx) {
                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                64u);
     copy_binary_value(&small_b_copy, &small_b);
-    CHECK(small_b_copy.binary_value != small_b.binary_value,
+    CHECK(rxvm_bin_ptr(&small_b_copy) != rxvm_bin_ptr(&small_b),
           "64B boundary binary allocates private sticky buffer");
     CHECK(!RXVM_VALUE_BINARY_IS_COW(&small_b) && !RXVM_VALUE_BINARY_IS_COW(&small_b_copy),
           "64B boundary binary is not marked COW");
@@ -89,7 +89,7 @@ static void test_small_cutoff_and_cow_sharing(rxvm_memory_context *ctx) {
     clear_value(&small_b);
     clear_value(&small_b_copy);
 
-    /* 2. > 32-byte standard slab COW string & binary sharing */
+    /* 2. > 64-byte standard slab COW string & binary sharing */
     value_init(&cow_s);
     value_init(&s_c1);
     value_init(&s_c2);
@@ -106,17 +106,17 @@ static void test_small_cutoff_and_cow_sharing(rxvm_memory_context *ctx) {
         copy_string_component(&s_c3, &cow_s);
         set_value_string(&s_c4, &cow_s);
     }
-    CHECK(string_slice_at(&s_slice, &cow_s, 0u, cow_s.string_chars) == 0,
+    CHECK(string_slice_at(&s_slice, &cow_s, 0u, rxvm_str_chars(&cow_s)) == 0,
           "full-range string_slice_at succeeds");
 
     rxvm_memory_get_stats(ctx, &stats_after);
     CHECK(stats_after.live_allocations == stats_before.live_allocations,
           "40 COW string copies allocate zero additional slab slots");
-    CHECK(s_c1.string_value == cow_s.string_value &&
-          s_c2.string_value == cow_s.string_value &&
-          s_c3.string_value == cow_s.string_value &&
-          s_c4.string_value == cow_s.string_value &&
-          s_slice.string_value == cow_s.string_value,
+    CHECK(rxvm_str_ptr(&s_c1) == rxvm_str_ptr(&cow_s) &&
+          rxvm_str_ptr(&s_c2) == rxvm_str_ptr(&cow_s) &&
+          rxvm_str_ptr(&s_c3) == rxvm_str_ptr(&cow_s) &&
+          rxvm_str_ptr(&s_c4) == rxvm_str_ptr(&cow_s) &&
+          rxvm_str_ptr(&s_slice) == rxvm_str_ptr(&cow_s),
           "all string copy routes share identical payload pointer");
     CHECK(RXVM_VALUE_STRING_IS_COW(&cow_s) &&
           RXVM_VALUE_STRING_IS_COW(&s_c1) &&
@@ -136,14 +136,14 @@ static void test_small_cutoff_and_cow_sharing(rxvm_memory_context *ctx) {
         copy_binary_value(&b_c1, &cow_b);
         copy_value(&b_c2, &cow_b);
     }
-    CHECK(slice_binary(&b_slice, &cow_b, 0, (rxinteger)cow_b.binary_length) == 0,
+    CHECK(slice_binary(&b_slice, &cow_b, 0, (rxinteger)rxvm_bin_len(&cow_b)) == 0,
           "full-range slice_binary succeeds");
     rxvm_memory_get_stats(ctx, &stats_after);
     CHECK(stats_after.live_allocations == stats_before.live_allocations,
           "40 COW binary copies allocate zero additional slab slots");
-    CHECK(b_c1.binary_value == cow_b.binary_value &&
-          b_c2.binary_value == cow_b.binary_value &&
-          b_slice.binary_value == cow_b.binary_value,
+    CHECK(rxvm_bin_ptr(&b_c1) == rxvm_bin_ptr(&cow_b) &&
+          rxvm_bin_ptr(&b_c2) == rxvm_bin_ptr(&cow_b) &&
+          rxvm_bin_ptr(&b_slice) == rxvm_bin_ptr(&cow_b),
           "all binary copy routes share identical payload pointer");
 
     /* 3. > 16 KiB oversized extent COW string & binary sharing */
@@ -157,8 +157,8 @@ static void test_small_cutoff_and_cow_sharing(rxvm_memory_context *ctx) {
     copy_value(&big_s_copy, &big_s);
     copy_value(&big_b_copy, &big_b);
     rxvm_memory_get_stats(ctx, &stats_after);
-    CHECK(big_s_copy.string_value == big_s.string_value &&
-          big_b_copy.binary_value == big_b.binary_value,
+    CHECK(rxvm_str_ptr(&big_s_copy) == rxvm_str_ptr(&big_s) &&
+          rxvm_bin_ptr(&big_b_copy) == rxvm_bin_ptr(&big_b),
           "oversized >16KiB extent buffers share via COW");
     CHECK(stats_after.oversized_live_allocations == stats_before.oversized_live_allocations,
           "oversized COW copies allocate zero extra extents");
@@ -184,54 +184,58 @@ static void test_unique_owner_zero_copy_promotion_and_detach(void) {
     unsigned char pat[120];
     value s_orig, s_alias, s_mut;
     value b_orig, b_alias, b_mut;
-    char *orig_s_ptr;
-    char *orig_b_ptr;
+    rxvm_str_box *orig_s_box;
+    const char *orig_s_ptr;
+    rxvm_bin_box *orig_b_box;
+    const char *orig_b_ptr;
 
     fill_pattern(pat, sizeof(pat), 7u);
 
-    /* Unique-owner O(1) promotion: 120B sits in a 256B slab slot (buffer_size(120)=240 -> 256B).
+    /* Unique-owner O(1) promotion: 120B sits in a 256B slab slot.
      * Dropping the alias via value_zero() leaves s_orig unique, so appending 4 chars
      * promotes s_orig back to private writable ownership IN PLACE without reallocating! */
     value_init(&s_orig);
     value_init(&s_alias);
     set_string(&s_orig, (char *)pat, sizeof(pat));
-    orig_s_ptr = s_orig.string_value;
+    orig_s_box = s_orig.u.str;
+    orig_s_ptr = rxvm_str_ptr(&s_orig);
     copy_string_value(&s_alias, &s_orig);
-    CHECK(s_alias.string_value == orig_s_ptr && RXVM_VALUE_STRING_IS_COW(&s_orig),
+    CHECK(rxvm_str_ptr(&s_alias) == orig_s_ptr && RXVM_VALUE_STRING_IS_COW(&s_orig),
           "s_orig and s_alias share COW buffer");
 
     value_zero(&s_alias);
-    CHECK(s_alias.string_value == 0 && !RXVM_VALUE_STRING_IS_COW(&s_alias),
+    CHECK(s_alias.kind == RXVM_VAL_NONE && !RXVM_VALUE_STRING_IS_COW(&s_alias),
           "value_zero drops COW reference on s_alias");
-    CHECK(rxvm_memory_cow_is_unique(orig_s_ptr) == 1,
+    CHECK(rxvm_memory_cow_is_unique(orig_s_box) == 1,
           "surviving owner s_orig is now uniquely owned");
 
     string_append_chars(&s_orig, "TAIL", 4u);
-    CHECK(s_orig.string_value == orig_s_ptr,
+    CHECK(rxvm_str_ptr(&s_orig) == orig_s_ptr,
           "unique surviving COW string promotes in-place with zero reallocation");
     CHECK(!RXVM_VALUE_STRING_IS_COW(&s_orig),
           "promoted string clears RXVM_COW_SHARED_BIT");
-    CHECK(s_orig.string_length == sizeof(pat) + 4u &&
-          memcmp(s_orig.string_value, pat, sizeof(pat)) == 0 &&
-          memcmp(s_orig.string_value + sizeof(pat), "TAIL", 4u) == 0,
+    CHECK(rxvm_str_len(&s_orig) == sizeof(pat) + 4u &&
+          memcmp(rxvm_str_ptr(&s_orig), pat, sizeof(pat)) == 0 &&
+          memcmp(rxvm_str_ptr(&s_orig) + sizeof(pat), "TAIL", 4u) == 0,
           "in-place promoted string content is exact");
 
     /* Multi-owner detach-on-mutate across string mutators */
     set_string(&s_orig, (char *)pat, sizeof(pat));
-    orig_s_ptr = s_orig.string_value;
+    orig_s_ptr = rxvm_str_ptr(&s_orig);
     value_init(&s_mut);
     copy_value(&s_mut, &s_orig);
-    CHECK(s_mut.string_value == orig_s_ptr, "s_mut shares s_orig before mutation");
+    CHECK(rxvm_str_ptr(&s_mut) == orig_s_ptr, "s_mut shares s_orig before mutation");
     string_append_chars(&s_mut, "XYZ", 3u);
-    CHECK(s_mut.string_value != orig_s_ptr && !RXVM_VALUE_STRING_IS_COW(&s_mut),
+    CHECK(rxvm_str_ptr(&s_mut) != orig_s_ptr && !RXVM_VALUE_STRING_IS_COW(&s_mut),
           "mutated COW string detaches to private buffer");
-    CHECK(s_orig.string_value == orig_s_ptr && text_is_bytes(&s_orig, (const char *)pat, sizeof(pat)),
+    CHECK(rxvm_str_ptr(&s_orig) == orig_s_ptr &&
+          text_is_bytes(&s_orig, (const char *)pat, sizeof(pat)),
           "s_orig remains untouched after s_mut append");
 
     /* In-place partial slice detach (dest == source) */
     copy_value(&s_mut, &s_orig);
     CHECK(string_slice_at(&s_mut, &s_mut, 4u, 10u) == 0, "in-place slice on COW copy succeeds");
-    CHECK(s_mut.string_value != s_orig.string_value &&
+    CHECK(rxvm_str_ptr(&s_mut) != rxvm_str_ptr(&s_orig) &&
           text_is_bytes(&s_mut, (const char *)pat + 4, 10u) &&
           text_is_bytes(&s_orig, (const char *)pat, sizeof(pat)),
           "in-place string_slice_at detaches without mutating s_orig");
@@ -239,8 +243,8 @@ static void test_unique_owner_zero_copy_promotion_and_detach(void) {
     /* Null-termination detach */
     copy_value(&s_mut, &s_orig);
     null_terminate_string_buffer(&s_mut);
-    s_mut.string_value[0] = '!';
-    CHECK(s_orig.string_value[0] == (char)pat[0],
+    rxvm_mutable_str_ptr(&s_mut)[0] = '!';
+    CHECK(rxvm_str_ptr(&s_orig)[0] == (char)pat[0],
           "null_terminate_string_buffer detaches shared COW string before writing");
 
     /* Binary unique promotion & multi-owner detach */
@@ -248,26 +252,27 @@ static void test_unique_owner_zero_copy_promotion_and_detach(void) {
     value_init(&b_alias);
     value_init(&b_mut);
     set_binary(&b_orig, pat, sizeof(pat));
-    orig_b_ptr = b_orig.binary_value;
+    orig_b_box = b_orig.u.bin.box;
+    orig_b_ptr = rxvm_bin_ptr(&b_orig);
     copy_binary_value(&b_alias, &b_orig);
     value_zero(&b_alias);
-    CHECK(rxvm_memory_cow_is_unique(orig_b_ptr) == 1,
+    CHECK(rxvm_memory_cow_is_unique(orig_b_box) == 1,
           "surviving binary owner is unique after value_zero");
     rxvm_binary_ensure_writable(&b_orig);
-    CHECK(b_orig.binary_value == orig_b_ptr && !RXVM_VALUE_BINARY_IS_COW(&b_orig),
+    CHECK(rxvm_bin_ptr(&b_orig) == orig_b_ptr && !RXVM_VALUE_BINARY_IS_COW(&b_orig),
           "unique binary promotes in-place without reallocation");
 
     copy_value(&b_mut, &b_orig);
-    CHECK(b_mut.binary_value == b_orig.binary_value, "b_mut shares b_orig");
+    CHECK(rxvm_bin_ptr(&b_mut) == rxvm_bin_ptr(&b_orig), "b_mut shares b_orig");
     rxvm_binary_ensure_writable(&b_mut);
-    b_mut.binary_value[0] = (char)(pat[0] ^ 0x55u);
-    CHECK(b_mut.binary_value != b_orig.binary_value &&
+    rxvm_mutable_bin_ptr(&b_mut)[0] = (char)(pat[0] ^ 0x55u);
+    CHECK(rxvm_bin_ptr(&b_mut) != rxvm_bin_ptr(&b_orig) &&
           bin_is(&b_orig, pat, sizeof(pat)),
           "rxvm_binary_ensure_writable detaches b_mut and preserves b_orig");
 
     copy_value(&b_mut, &b_orig);
     CHECK(slice_binary(&b_mut, &b_mut, 5, 16) == 0, "in-place slice_binary on COW copy succeeds");
-    CHECK(b_mut.binary_value != b_orig.binary_value &&
+    CHECK(rxvm_bin_ptr(&b_mut) != rxvm_bin_ptr(&b_orig) &&
           bin_is(&b_mut, pat + 5, 16u) &&
           bin_is(&b_orig, pat, sizeof(pat)),
           "in-place slice_binary detaches and preserves b_orig");
@@ -291,7 +296,7 @@ static void test_fast_facet_mask_and_stem_cow(void) {
     rxstem_key_parts parts;
     int idx;
 
-    /* Fast facet-mask copy_value with inline 62-bit decimal + scalars + COW overwrite */
+    /* Fast 24B union copy_value with inline 62-bit decimal / scalar + COW overwrite */
     value_init(&src);
     value_init(&dst);
     set_string(&dst,
@@ -303,23 +308,20 @@ static void test_fast_facet_mask_and_stem_cow(void) {
         copy_value(&extra, &dst);
         CHECK(RXVM_VALUE_STRING_IS_COW(&dst), "dst holds COW string before scalar overwrite");
 
-        src.int_value = -9876543210LL;
-        src.float_value = 3.14159265358979;
-        src.dec_fast_coeff = 123456789012345678ULL;
-        src.dec_fast_exp = -6;
-        src.dec_fast_digits = 18u;
-        src.dec_fast_flags = (uint8_t)(RXVM_DEC_FAST_ACTIVE | RXVM_DEC_FAST_NEG);
-
+        rxvm_dec_fast_store(&src, 123456789012345678ULL, -6, 18u, 1);
         copy_value(&dst, &src);
-        CHECK(dst.int_value == -9876543210LL &&
-              dst.float_value == 3.14159265358979 &&
-              dst.dec_fast_coeff == 123456789012345678ULL &&
-              dst.dec_fast_exp == -6 &&
-              dst.dec_fast_digits == 18u &&
-              dst.dec_fast_flags == (uint8_t)(RXVM_DEC_FAST_ACTIVE | RXVM_DEC_FAST_NEG) &&
-              dst.string_length == 0u &&
+        CHECK(rxvm_value_is_fast_decimal(&dst) &&
+              rxvm_dec_fast_coeff(&dst) == 123456789012345678ULL &&
+              rxvm_dec_fast_exp(&dst) == -6 &&
+              rxvm_dec_fast_digits(&dst) == 18u &&
+              rxvm_dec_fast_is_neg(&dst) &&
+              rxvm_str_len(&dst) == 0u &&
               !RXVM_VALUE_STRING_IS_COW(&dst),
-              "fast facet-mask copy_value copies scalars + inline decimal and releases COW string");
+              "fast union copy_value copies inline decimal and releases COW string");
+        set_int(&src, -9876543210LL);
+        copy_value(&dst, &src);
+        CHECK(rxvm_get_int(&dst) == -9876543210LL && !rxvm_value_is_fast_decimal(&dst),
+              "fast union copy_value overwrites inline decimal with int64");
         CHECK(text_is(&extra,
                       "existing-long-cow-destination-string-0123456789-abcdefghijklmnopqrstuvwxyz-COW!"),
               "surviving COW owner extra remains intact after dst scalar overwrite");
@@ -348,8 +350,9 @@ static void test_fast_facet_mask_and_stem_cow(void) {
     }
 
     copy_value(&stem2, &stem1);
-    CHECK(stem2.binary_value == stem1.binary_value &&
-          RXVM_VALUE_BINARY_IS_COW(&stem2),
+    CHECK(stem2.kind == RXVM_VAL_STEM && stem1.kind == RXVM_VAL_STEM &&
+          rxvm_bin_ptr(&stem2.u.stem->table_bin) == rxvm_bin_ptr(&stem1.u.stem->table_bin) &&
+          RXVM_VALUE_BINARY_IS_COW(&stem2.u.stem->table_bin),
           "copy_value shares packed stem directory binary via COW");
 
     /* Mutating stem2 detaches its directory and leaf values without touching stem1 */
@@ -416,55 +419,78 @@ static void test_cross_worker_and_unentered_isolation(rxvm_memory_context *ctx,
     fill_pattern(big, big_len, 53u);
 
     /* Currently entered on w1 */
-    value_init(&w1_val);
-    value_init(&w1_big);
-    set_string(&w1_val, (char *)pat, sizeof(pat));
-    set_binary(&w1_val, pat, sizeof(pat));
-    set_string(&w1_big, (char *)big, big_len);
-    set_binary(&w1_big, big, big_len);
+    {
+        value w1_bin, unent_bin, w2_bin, w1_big_bin, unent_big_bin, w2_big_bin;
+        value_init(&w1_val);
+        value_init(&w1_bin);
+        value_init(&w1_big);
+        value_init(&w1_big_bin);
+        set_string(&w1_val, (char *)pat, sizeof(pat));
+        set_binary(&w1_bin, pat, sizeof(pat));
+        set_string(&w1_big, (char *)big, big_len);
+        set_binary(&w1_big_bin, big, big_len);
 
-    /* Unentered copy must materialize detached system-heap copies (never COW-share w1!) */
-    prev = rxvm_memory_enter(0);
-    CHECK(prev == w1, "leaving w1 returns w1");
-    value_init(&unent_val);
-    value_init(&unent_big);
-    copy_value(&unent_val, &w1_val);
-    copy_value(&unent_big, &w1_big);
-    CHECK(unent_val.string_value != w1_val.string_value &&
-          unent_val.binary_value != w1_val.binary_value &&
-          !RXVM_VALUE_STRING_IS_COW(&unent_val) &&
-          !RXVM_VALUE_BINARY_IS_COW(&unent_val),
-          "unentered slab copy materializes owned deep copy");
-    CHECK(rxvm_memory_owner(unent_val.string_value) == 0 &&
-          rxvm_memory_owner(unent_big.string_value) == 0,
-          "unentered copies have NULL worker owner");
+        /* Unentered copy must materialize detached system-heap copies (never COW-share w1!) */
+        prev = rxvm_memory_enter(0);
+        CHECK(prev == w1, "leaving w1 returns w1");
+        value_init(&unent_val);
+        value_init(&unent_bin);
+        value_init(&unent_big);
+        value_init(&unent_big_bin);
+        copy_value(&unent_val, &w1_val);
+        copy_value(&unent_bin, &w1_bin);
+        copy_value(&unent_big, &w1_big);
+        copy_value(&unent_big_bin, &w1_big_bin);
+        CHECK(rxvm_str_ptr(&unent_val) != rxvm_str_ptr(&w1_val) &&
+              rxvm_bin_ptr(&unent_bin) != rxvm_bin_ptr(&w1_bin) &&
+              !RXVM_VALUE_STRING_IS_COW(&unent_val) &&
+              !RXVM_VALUE_BINARY_IS_COW(&unent_bin),
+              "unentered slab copy materializes owned deep copy");
+        CHECK(rxvm_memory_owner(unent_val.u.str) == 0 &&
+              rxvm_memory_owner(unent_big.u.str) == 0 &&
+              rxvm_memory_owner(unent_bin.u.bin.box) == 0 &&
+              rxvm_memory_owner(unent_big_bin.u.bin.box) == 0,
+              "unentered copies have NULL worker owner");
 
-    /* Cross-worker copy on w2 must materialize w2-owned copies (never COW-share w1!) */
-    (void)rxvm_memory_enter(w2);
-    value_init(&w2_val);
-    value_init(&w2_big);
-    copy_value(&w2_val, &w1_val);
-    copy_value(&w2_big, &w1_big);
-    CHECK(w2_val.string_value != w1_val.string_value &&
-          w2_val.binary_value != w1_val.binary_value &&
-          !RXVM_VALUE_STRING_IS_COW(&w2_val) &&
-          !RXVM_VALUE_BINARY_IS_COW(&w2_val),
-          "cross-worker copy materializes w2-owned deep copy");
-    CHECK(rxvm_memory_owner(w2_val.string_value) == w2 &&
-          rxvm_memory_owner(w2_big.binary_value) == w2,
-          "cross-worker copies belong strictly to w2");
+        /* Cross-worker copy on w2 must materialize w2-owned copies (never COW-share w1!) */
+        (void)rxvm_memory_enter(w2);
+        value_init(&w2_val);
+        value_init(&w2_bin);
+        value_init(&w2_big);
+        value_init(&w2_big_bin);
+        copy_value(&w2_val, &w1_val);
+        copy_value(&w2_bin, &w1_bin);
+        copy_value(&w2_big, &w1_big);
+        copy_value(&w2_big_bin, &w1_big_bin);
+        CHECK(rxvm_str_ptr(&w2_val) != rxvm_str_ptr(&w1_val) &&
+              rxvm_bin_ptr(&w2_bin) != rxvm_bin_ptr(&w1_bin) &&
+              !RXVM_VALUE_STRING_IS_COW(&w2_val) &&
+              !RXVM_VALUE_BINARY_IS_COW(&w2_bin),
+              "cross-worker copy materializes w2-owned deep copy");
+        CHECK(rxvm_memory_owner(w2_val.u.str) == w2 &&
+              rxvm_memory_owner(w2_bin.u.bin.box) == w2 &&
+              rxvm_memory_owner(w2_big.u.str) == w2 &&
+              rxvm_memory_owner(w2_big_bin.u.bin.box) == w2,
+              "cross-worker copies belong strictly to w2");
 
-    clear_value(&w2_val);
-    clear_value(&w2_big);
-    (void)rxvm_memory_enter(0);
+        clear_value(&w2_val);
+        clear_value(&w2_bin);
+        clear_value(&w2_big);
+        clear_value(&w2_big_bin);
+        (void)rxvm_memory_enter(0);
 
-    clear_value(&unent_val);
-    clear_value(&unent_big);
-    CHECK(rxvm_memory_worker_destroy(w2) == 0u, "w2 teardown is leak-free");
+        clear_value(&unent_val);
+        clear_value(&unent_bin);
+        clear_value(&unent_big);
+        clear_value(&unent_big_bin);
+        CHECK(rxvm_memory_worker_destroy(w2) == 0u, "w2 teardown is leak-free");
 
-    (void)rxvm_memory_enter(w1);
-    clear_value(&w1_val);
-    clear_value(&w1_big);
+        (void)rxvm_memory_enter(w1);
+        clear_value(&w1_val);
+        clear_value(&w1_bin);
+        clear_value(&w1_big);
+        clear_value(&w1_big_bin);
+    }
     free(big);
 }
 

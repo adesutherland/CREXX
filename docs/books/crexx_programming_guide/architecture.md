@@ -29,10 +29,11 @@ They are part of the current architecture, not a compatibility afterthought.
 
 ## Assembler
 
-`rxas` turns RXAS 1.0 text into RXBIN 008 bytecode. An RXBIN 008 container
-starts with the `cReXx008` magic and has six sections for the module directory,
-instructions, constants, metadata, semantic graph facts, and semantic graph
-indexes.
+`rxas` turns RXAS 1.0 text into RXBIN 009 bytecode. An RXBIN 009 container
+starts with the `cReXx009` magic and has six sections (`RXM9`, `RXQ9`, `RXC9`,
+`RXD9`, `RXG9`, `RXI9`) for the module directory, compressed width-flagged
+`uint16_t` halfword instructions, XIP-indexed constants, canonical metadata,
+semantic graph facts, and semantic graph indexes.
 
 RXAS is useful both as compiler output and as a low-level language for runtime
 support. Inline assembler in Level B source is available for code that needs

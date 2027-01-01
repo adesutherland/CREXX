@@ -1179,7 +1179,7 @@ once `crexx-build-steward` completes the `SDR-01` `bl-rxbin` seed refresh:
 | **`UOR-AC-01`** (*Direct 2-Op `XTOY_REG_REG` Emission & Single-Domain `FREADCDPT`/Handle Cleanup*) | `rxc-boot`, Level B/G/C/N emitters, and all maintained `.rxas` sources emit 2-operand `XTOY_REG_REG` directly (`0` 1-op `XTOY_REG` instructions emitted at `-O0`/`-O2`); `FREADCDPT_REG_REG` writes `.string` only (`charin()` parity intact); and pure-Rexx LICM hoists loop-invariant `ITOS_REG_REG`/`DTOS_REG_REG` when `ctx_w == 0`. |
 | **`UOR-AC-02`** (*Single-Domain `RexxValue` & Unified Lazy Memoization Across Levels C, O, N*) | `lib/rxfnsc/RexxValue.crexx` uses 4 single-domain attributes (`0` multi-facet `register.0` classes in repo), passes the full Classic Rexx conformance/instruction/BIF panel (including verbatim `" 007 "`, `NUMERIC DIGITS`/`FORM` changes, `LOSTDIGITS`, and trailing-zero scale `"1.50"`), and eliminates eager `Decimal -> String -> Decimal` loop round-trips across Level C `RexxValue`, Level O `OoRef`, and Level N `c_Rexx`. |
 | **`UOR-AC-03`** (*1-Op `XTOY_REG` Retirement, Union-Only ISA & `rxnano` `nano_composite` Removal*) | All 22 `FMT_R` `XTOY_REG` opcodes are removed (`OP_MAX_INSTRUCTIONS == 544`, `541` public dispatchable opcodes), `NANO_KIND_COMPOSITE` / `nano_composite` and `nano_obj.int_slot` are deleted from `interpreter/rxnano/`, and `bl-rxbin` reaches a clean two-generation fixed point. |
-| **`UOR-AC-04`** (*Frontier `rxvm` & `rxlean` `168 B -> 24 B` Tagged-Union `struct value`*) | `sizeof(value) <= 24` on LP64 (`<= 16` on ILP32/Wasm32) in `rxbvm`, `rxtvm`, and `rxlean`, passing `541/541` public opcode dispatch coverage, full ordinary + `rxforge`/JIT + mobile/Wasm + ASan/UBSan suites (`0` findings), and demonstrating measured Release frame-memory and `COPY`/dispatch improvements on the maintained performance portfolio. |
+| **`UOR-AC-04`** (*Tier-Appropriate Single-Domain Union Registers: `64 B` `UOR64` on `rxvm` & `rxlean`, `24 B`/`16 B` on `rxnano`, plus JIT/Forge Tiers `#2`–`#4`*) | `sizeof(value) == 64` (1 CPU cache line: inline `RXVM_VAL_OBJ`, `43 B` `RXVM_VAL_SSO` + inline UTF-8 cursor, inline `RXVM_VAL_CSTR` cursor, lazy `ITOS`↔`STOI` memo) in `rxbvm`, `rxtvm`, `rxlean`, `rxwasm`, and `rxforge`/ORC JIT (`rxnano` stays `<= 24 B` LP64 / `<= 16 B` ILP32); includes non-stalling micro-batched background ORC `--jit` (`#2`), callsite inline `PIC` + native JIT/`rxforge` `RESOLVEMETHOD`/`RESOLVEFACTORY`/`DCALL` lowering (`#3`), and `K`-shard LPT-balanced parallel `rxforge` LLVM codegen (`#4`), passing post-change diff review, hotspot review, and live ARM64 disassembly + `1 ms` sampling performance probe across all VMs (explicitly including `rxlean`). |
 
 ### 11.3 Sequenced Implementation Steps
 
@@ -1207,6 +1207,144 @@ once `crexx-build-steward` completes the `SDR-01` `bl-rxbin` seed refresh:
 
    The VM team reported the approved performance verdict and successful
    Debug, Release and macOS sanitizer checks for the combined increment.
-   Hosted platform checks and Linux leak detection remain open.
+   Published and verified green on `origin/develop` (`e76bdb013`, build
+   `52795062622` 31/31 jobs and Linux `leaks=on` + macOS memory checks
+   `52795057947`), followed by `CC-STEP-10` compiler/library qualification
+   and publication through `1609f3442` (`bl-rxbin` `0.26.12.31.1`, build
+   `52881144573` and memory `52881143849` green).
 
-2. **`UOR-STEP-03` (`UOR-AC-04`; depends on `UOR-STEP-01 + UOR-STEP-02` — `crexx-rxvm-infra`, `crexx-build-steward`):** Refactor Frontier `rxvm` and `rxlean` (`rxvalue.h`, `rxvmvars.h`, handlers, `rxvmref`, `rxpashim`, `rxvm_jit_auto`/ORC) from the `168 B` multi-facet `struct value` to the `24 B` (`16 B` ILP32) single-domain tagged union layout, lock `rxopmeta.c` whole-register component clears across all scalar/domain writers, qualify across Release/Debug/ASan+UBSan and the Release performance panel, and hand off for packaging qualification.
+2. **`UOR-STEP-03 + RXBIN 009` Combined Cutover (`#1`–`#5`, Approved `2026-12-31`; covers `UOR-AC-04` and `RXB9-AC-01`–`RXB9-AC-05` — `crexx-rxvm-infra`, `crexx-rxas`, `agy-compilers`, `crexx-build-steward`):**
+   - Following prototype measurements and live ARM64 disassembly / `1 ms` CPU
+     probe repairs on `2026-12-31`, Adrian approved folding **`#1` through `#5`
+     into one combined `RXBIN 009` increment** (zero `008` backward
+     compatibility), gated on mandatory post-change **diff-oriented code
+     review**, **hotspot code review**, and **live performance probe review**
+     across all VMs (explicitly including `rxlean`):
+     1. **`#1` (`UOR64` `64 B` 1-Cache-Line Single-Domain Union on `rxvm` &
+        `rxlean`; `24 B`/`16 B` on `rxnano`; Pure Single-Domain `METALOAD*`):**
+        `sizeof(value) == 64` on Frontier `rxvm` (`rxbvm`, `rxtvm`), `rxlean`,
+        `rxwasm`, `rxpa`, decimal plugins, and `rxforge`/ORC JIT (`inline OBJ`,
+        `43 B` `SSO` + inline UTF-8 cursor, inline `CSTR` cursor, lazy
+        `ITOS`↔`STOI` memo, `DROPCHAR` stack scratch fix, Windows `%zu`
+        `REG_IDX` & `_WIN32` `_get_timezone`/`_tzname` warning cleanup), plus
+        pure single-domain `METALOADEDMODULES`, `METALOADEDPROCS`, and
+        `METALOADDATA` (`GETATTRS` count, `TYPEOF` `.meta_*` tag, `0`
+        `RXOP_VALUE_WRITER_UNKNOWN` opcodes).
+     2. **`#2` (Non-Stalling Tiered Micro-Batched Background ORC `--jit`):**
+        `6 → 16 → 48 → 160` heat-sorted micro-batches, `0 ms` foreground
+        submission stall, cooperative atomic `*batch->abort_flag` teardown.
+     3. **`#3` (Callsite Inline `PIC` & Native JIT/`rxforge` `RESOLVEMETHOD`,
+        `RESOLVEFACTORY` & `DCALL` Lowering):** Monomorphic `way 0` inline PIC
+        fast path + MRU `way 1 → way 0` promotion + lazy AOT site-cache init +
+        `AUTO_OP_CALL_DYNAMIC` (`needs_warm_frame = 1` on `OP_DCALL`) +
+        basic-block `kKindObj` check hoisting in `AutoProcLower`.
+     4. **`#4` (`K`-Shard LPT-Balanced Parallel LLVM Codegen in `rxforge`):**
+        Parallel per-shard `LLVMContext`/`TargetMachine` compilation with
+        private `<= 48`-inst leaf replication and `ld -r` object merge.
+     5. **`#5` (`RXBIN 009` / `cReXx009` Universal Compressed Halfword & XIP
+        Container):** Coordinated Slice A/B/C migration detailed in §12 below.
+
+---
+
+## 12. Unified Compressed Halfword & XIP Container (`RXBIN 009` / `cReXx009`, Approved `2026-12-30` & Combined `2026-12-31`)
+
+### 12.1 Scope, Capabilities, Platforms, Delivery, Constraints & Approved Exclusions
+
+Approved by Adrian on `2026-12-30` and `2026-12-31` (with explicit confirmation
+that **backward compatibility to `RXBIN 008` is NOT required**) to migrate the
+entire cREXX runtime and toolchain to **`RXBIN 009` (`BIN_VERSION "009"`, magic
+`"cReXx009"`)**, adopting `rxnano`'s compressed `uint16_t` width-flagged
+halfword bytecode and 8-byte-aligned Execute-In-Place (XIP) constant layout as
+the single universal `.rxbin` container across all VMs and tools:
+
+- **Complete Outcome & Capabilities:**
+  - **One Universal `.rxbin` Format Across All 5 VMs & All Tools:** Every VM
+    (`rxbvm`, `rxtvm`, `rxlean`, `rxwasm`, and `rxnano`) and every producer or
+    consumer (`rxas-boot`, `rxc-boot`, `llrxbin`, `llrxas`, `llrxlink`,
+    `llrxdas`, `llrxi1capsule`, `llrxi1splice`, `llbinmeta`, `crexx-contract`,
+    `rxdb`, `rxcpack`, `rxforge`, and Nano-Forge C90/LLVM/CMS370) reads and/or
+    writes **`cReXx009` `.rxbin`**.
+  - **Six-Section `304 B` 8-Byte-Aligned Envelope (Hot XIP Runtime Sections +
+    Cold LZSS Toolchain/Debug Sections):**
+    1. **Outer 64-Byte Header + `6 × 40 B` Directory (`cReXx009`):** Offset
+       `0..7` = `"cReXx009"`; `8..11` = `64`; `12..15` = structural
+       `format_flags` (bit 0 = `RXBIN009_FLAG_BIG_ENDIAN`: `0` canonical LE
+       portable default, `1` pre-swapped BE XIP emitted by `rxlink
+       --endian=be`; bit 1 = `RXBIN009_FLAG_STRIPPED`); `16..23` = `uint64_t
+       total_bytes` (preserving multi-container `cat` archives); `24..27` =
+       `section_count (6)`; `28..31` = `module_count`; `32..39` =
+       `directory_offset (64)`. Hot sections (`1: RXM9`, `2: RXQ9`, `3: RXC9`,
+       `5: RXG9`) default to raw uncompressed `flags = 0` for zero-copy XIP
+       (optional LZSS under `--compress`); cold sections (`4: RXD9`, `6: RXI9`)
+       default to LZSS `flags = 1` when smaller (or `flags = 0` under `--xip` /
+       `compress = 0`).
+    2. **Section 1 (`RXM9` — Module Table, Hot XIP):** `16 B` header (`"RXM9"`,
+       `schema=1`, `module_count`, `pool_count`) + `88 B × module_count` rows
+       (`code_byte_off`, `code_byte_size = 2 * code_hw_len`, logical
+       `word_count`, `pool`, `native`, `globals`, `prochead`, `exposehead`,
+       `metahead`) + NUL-terminated names/descriptions padded to `align8`.
+    3. **Section 2 (`RXQ9` — `uint16_t` Width-Flagged Halfwords, Hot XIP):**
+       `8 B` header (`"RXQ9"`, `schema=1`) + contiguous per-module `uint16_t`
+       streams (`[w3:2 | w2:2 | w1:2 | op:10]` for `arity <= 3`; `op | (3 <<
+       10)` + `uint16_t esc` for `arity 4..8`), deterministic 2-pass `'L'`
+       width (`1` hw if `hw_if_l16 <= 65,535`, else `2` hw), and native `hw_pc`
+       branch targets (`0` load-time backpatching).
+    4. **Section 3 (`RXC9` — 8B-Aligned XIP Constant Pool + `O(1)` Slot
+       Directory, Hot XIP):** `16 B` header (`"RXC9"`, `schema=1`,
+       `pool_count`, `constant_row_count`) + `align8` `O(1)` XIP directory
+       (`u32 pool_first[pool_count + 1]` + `u32 slot_off[total_slots]`, `0` for
+       `META_*` slots) + 8B-aligned 24-byte-header records (`tag 0..6`), with
+       `STRING_CONST (0)`, `DECIMAL_CONST (2)`, `PROC_CONST (4)`, and
+       `EXPOSE_* (5, 6)` NUL-terminated in place (`+1` trailing `'\0'` byte on
+       wire), `PROC_CONST.start` in `hw_pc`, and explicit-LE `.jtable`
+       (`BINARY_CONST` referenced by `OP_JUMP*_BINARY`) case targets in `hw_pc`.
+    5. **Section 4 (`RXD9` — Metadata & `RXI1` Capsules, Cold LZSS /
+       Strippable):** `"RXD9"`, `tag 7..23`, `meta_entry.address` in `hw_pc`
+       (`UINT64_MAX` when unattached), `RXI1` capsules invariant in logical
+       `word_pc` space, source/TRACE/inline rows stripped by `rxlink -s`
+       (preserving `META_SOURCE_STEP` when `--keep-lines` is passed).
+    6. **Section 5 (`RXG9` — 8B-Aligned XIP Semantic Graph Facts) & Section 6
+       (`RXI9` — Cold LZSS Graph Indexes):** `"RXG9"` pads `_strings` to
+       `align8(48 + string_bytes)` before `_frows` so `u64` columns are
+       strictly 8-byte aligned on every XIP CPU; `"RXI9"` stores sorted hash
+       and adjacency indexes.
+  - **Tier-Matched VM Execution:**
+    - **`rxnano` (+ Nano-Forge C90/LLVM/CMS370):** Mounts `cReXx009` (`RXM9`,
+      `RXQ9`, `RXC9` `slot_off[]`, `RXG9`) directly XIP (`0 B` bytecode/literal
+      RAM, `0` backpatching), deleting `~900` lines of `Option 2A` `008`
+      transcoding in `rxnano_load.c` and retiring `.rxnbin` /
+      `tools/rxnano-pack.crexx`.
+    - **`rxlean`, `rxwasm`, and Frontier `rxvm` (`rxbvm`, `rxtvm`, `--jit`,
+      `rxforge`):** `read_module` (`binutils/rxbin009.c`) decodes `RXQ9`
+      halfwords in one linear pass (`hw_to_word[]`) into fixed-stride `8 B`
+      `bin_code[]` cells, preserving full zero-bitshift handler speed and
+      existing `METALOAD*OPERAND` operand indexing.
+- **Platforms, Delivery & Approved Exclusions:**
+  - **Platforms:** macOS (`arm64`/`x86_64`), Linux (`x86_64`/`aarch64`/`s390x`),
+    Windows (`MSVC`/`MinGW`), `wasm32`, Android/iOS (`rxlean`), freestanding
+    ARM Cortex-M / RISC-V (`rxnano`), and 24/31/64-bit IBM S/370..z/Arch
+    (VM/370 CMS `RXBIN` / `DCSS`, MVS/z/OS, PDOS).
+  - **Approved Exclusions & Retirements:** Zero `RXBIN 008` / `007` backward
+    compatibility (clean cold-bootstrap cutover; `008` inputs cleanly rejected);
+    retire separate `.rxnbin` (`RXNL`/`RXNB`) sidecar files and standalone
+    `tools/rxnano-pack.crexx` after transferring all maintained `rxnano`
+    parity, size, malformed-input, and C90 Forge checks in
+    `cmake/tests/platform-tools/CMakeLists.txt` and distribution manifests onto
+    `cReXx009`.
+
+### 12.2 Acceptance Criteria (`RXB9-AC-01` – `RXB9-AC-05`)
+
+| Criterion | Observable Pass Condition & Maintained Check |
+| :--- | :--- |
+| **`RXB9-AC-01`** (*`cReXx009` Six-Section XIP & Lossless Unstripped Container Codec*) | Both C (`binutils/rxbin009.c`, `rxas-boot`, `rxc-boot`) and pure-Rexx (`llrxbin.crexx`, `llbinmeta.crexx`) encode/decode `cReXx009` (`RXM9`, `RXQ9`, `RXC9` `slot_off[]` + NUL-terminated strings, `RXD9`, 8B-aligned `RXG9`, `RXI9`), preserving 0-instruction contract modules, `DECIMAL_CONST`, `RXI1` capsules, multi-container `cat` archives, and strict rejection of `cReXx008`/truncated/corrupt/mixed inputs. |
+| **`RXB9-AC-02`** (*`rxnano` Direct `cReXx009` XIP & Fast `rxvm`/`rxlean` Decode Parity*) | `rxnano` mounts `cReXx009` directly XIP (`0 B` bytecode/literal copy) while `rxvm`/`rxlean`/`rxwasm`/`rxforge` decode `RXQ9` into `8 B` `bin_code[]` at full native speed; `rxnano` `Option 2A` and `.rxnbin` / `rxnano-pack` retire with transferred `cReXx009` LE XIP, `--endian=be` BE XIP, cross-endian swap, fixed-arena SRAM, QEMU freestanding, and Nano-Forge C90/LLVM/CMS370 checks passing `100%`. |
+| **`RXB9-AC-03`** (*Pure Single-Domain `METALOAD*` Reflection*) | `rxopmeta.c` reports `0` `RXOP_VALUE_WRITER_UNKNOWN` opcodes across all 544 opcodes; `trace.crexx`, `sourceinfo.crexx`, `signal.crexx`, `value.crexx`, `rxdb.crexx`, and `llctraceemit.crexx` pass all reflection and Level B/C `TRACE` suites using `GETATTRS` and `TYPEOF`. |
+| **`RXB9-AC-04`** (*Cold Empty-Input Two-Generation `cReXx009` Bootstrap*) | Cold empty-input build (`core VM/native` + `bootstrap-tools` from source → `CREXX_RXBIN_HOST` `bl-rxbin` with zero ambient SDK or old `008` seed) converges to byte-identical `G1 == G2` `cReXx009` outputs across `llrxas`, `llrxlink`, `rxc`, `rxc-b`, `rxc-g`, `rxc-c`, and `rxlang`. |
+| **`RXB9-AC-05`** (*Post-Change Reviews, Performance Probe, Packaging & Sanitizer Qualification*) | Complete diff-oriented code review, hotspot code review, and live ARM64 disassembly + `1 ms` sampling + `-O3` Release timing/RSS probe across `rxbvm`, `rxtvm`, `--jit`, **`rxlean`**, `rxnano`, and `rxforge`; updated QA/distribution checks, Debug + Release CTest, and `tools/asan-run.sh` panels pass with `0` findings before Steward publication. |
+
+### 12.3 Sequenced Implementation Steps (Combined `#1`–`#5` Execution)
+
+1. **`RXB9-STEP-01` (`UOR-AC-04`, `RXB9-AC-01`..`03` Slice A — `crexx-rxvm-infra`):** Finalize `#1`–`#4` polish (`OP_DCALL` `needs_warm_frame = 1`, `AutoProcLower` basic-block `kKindObj` hoisting, `DROPCHAR` stack scratch, Windows `%zu`/`_WIN32` warning fixes, single-domain `METALOAD*` + `rxfnsb`/`rxdb`); implement `binutils/rxbin009.c` + `rxbin.h` (`BIN_VERSION "009"`), `rxas-boot`/`rxc-boot`/`rxcpack` (`8B` alignment + `--c-array`), `rxnano` direct `cReXx009` XIP loader (removing `Option 2A`), and `rxvmload.c` `009` integration.
+2. **`RXB9-STEP-02` (`RXB9-AC-01` Slice B — `crexx-rxas`, source-only non-overlapping edits):** Update `llrxbin.crexx` (encapsulating `word_pc <-> hw_pc` `RXQ9` halfwords, `.jtable` mapping, `RXC9` `slot_off[]` + NUL termination, `RXD9` `hw_pc`, and 8B-aligned `RXG9` behind the logical cell/pool API), `llrxlink.crexx` (per-module `.jtable` isolation + `--endian=le|be`, `--keep-lines`, `--xip`, `--compress`), `llrxlink-cli.crexx`, `llrxdas.crexx`, `llcrexx-contract.crexx`, and `langtools` tests/docs.
+3. **`RXB9-STEP-03` (`RXB9-AC-01`, `RXB9-AC-03` Slice C — `agy-compilers`, source-only non-overlapping edits):** Update `langtools/common/llbinmeta.crexx` (`cReXx009` + `RXM9`/`RXC9`/`RXD9` wire format), `check_bg_shared_contracts.crexx`, and `langtools/compilers/levelc/llctraceemit.crexx` (single-domain `METALOADDATA` via `getattrs`/`typeof`).
+4. **`RXB9-STEP-04` (`RXB9-AC-02`, `RXB9-AC-04`, `RXB9-AC-05` — `crexx-rxvm-infra` → `crexx-build-steward`):** Run cold `G0 → G1 == G2` `cReXx009` bootstrap; transfer `rxnano` platform-tools/distribution checks onto `cReXx009` and retire `.rxnbin` / `rxnano-pack`; execute mandatory diff review, hotspot review, and live performance probe review (including `rxlean`); run Debug/Release CTest + `tools/asan-run.sh` gates; hand off to `crexx-build-steward` for `bl-rxbin` seed refresh, version bump, and hosted CI publication.

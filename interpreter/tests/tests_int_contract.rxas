@@ -111,10 +111,11 @@ failed:
     ret 1
 
 /* Overflow on add, subtract and multiply commits the deterministic 64-bit
- * two's-complement wrapped integer while retaining reference/side payloads. */
+ * two's-complement wrapped integer while retaining live incoming references
+ * (HAS_REF_TARGET) and persistent value flags on the mutated target register. */
 check_integer_setters() .locals=8
-    load r4,55
-    refmake r1,r4
+    load r1,55
+    refmake r6,r1
     load r5,73
     icopy r1,r5
     load r2,9223372036854775807
@@ -126,7 +127,7 @@ checked_add_failed:
     sighalt "OVERFLOW_UNDERFLOW"
     ieq r0,r1,-9223372036854775808
     brf setter_failed,r0
-    refvalid r0,r1
+    refvalid r0,r6
     brf setter_failed,r0
 
     /* Negative nonintegral powers write zero before raising. */
@@ -138,7 +139,7 @@ checked_power_negative:
     sighalt "OVERFLOW_UNDERFLOW"
     ieq r0,r1,0
     brf setter_failed,r0
-    refvalid r0,r1
+    refvalid r0,r6
     brf setter_failed,r0
 
     /* A positive-exponent overflow leaves the old destination instead. */
@@ -151,7 +152,7 @@ checked_power_overflow:
     sighalt "OVERFLOW_UNDERFLOW"
     ieq r0,r1,73
     brf setter_failed,r0
-    refvalid r0,r1
+    refvalid r0,r6
     brf setter_failed,r0
 
     load r2,2
@@ -164,26 +165,25 @@ checked_power_overflow:
     dec r1
     ieq r0,r1,-8
     brf setter_failed,r0
-    refvalid r0,r1
+    refvalid r0,r6
     brf setter_failed,r0
 
     iadd r1,r2,5
     ieq r0,r1,7
     brf setter_failed,r0
-    refvalid r0,r1
-    brf setter_failed,r0
-    ieq r0,r4,55
+    refvalid r0,r6
     brf setter_failed,r0
 
-    load r1,"retained-side-component"
+    load r1,"retained-persistent-flag"
     setflags r1,256
+    load r1,7
     iadd r1,r1,1
     ieq r0,r1,8
     brf setter_failed,r0
-    seq r0,r1,"retained-side-component"
+    refvalid r0,r6
     brf setter_failed,r0
-    getflags r6,r1,256
-    ieq r0,r6,256
+    getflags r7,r1,256
+    ieq r0,r7,256
     brf setter_failed,r0
     ret 0
 setter_failed:

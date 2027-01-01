@@ -107,9 +107,7 @@ int main(void) {
         rxvm_memory_get_stats(rxvm_runtime_memory_context(runtime), &stats);
         CHECK(stats.live_allocations == 0);
     }
-    /* Verify 32-bit/64-bit size_t COW tag-bit and 4 KiB micro-slab -> extent COW seam. */
-    CHECK((intptr_t)RXVM_COW_SHARED_BIT < 0);
-    CHECK((~RXVM_COW_SHARED_BIT) == (size_t)INTPTR_MAX);
+    /* Verify 24B/16B union val_flags COW tag-bit and 4 KiB micro-slab -> extent COW seam. */
     {
         const size_t cow_sizes[] = {128u, 2048u, 2049u, 8192u};
         unsigned i;
@@ -117,41 +115,41 @@ int main(void) {
             size_t sz = cow_sizes[i];
             value s1 = {0}, s2 = {0}, b1 = {0}, b2 = {0};
             prep_string_buffer(&s1, sz);
-            CHECK(s1.string_value != 0);
-            memset(s1.string_value, 'A', sz);
-            s1.string_value[sz] = '\0';
-            rxvm_value_set_string_length_known(&s1, sz);
-            rxvm_value_set_string_chars_known(&s1, sz);
+            CHECK(s1.kind == RXVM_VAL_STR && s1.u.str != 0);
+            memset(rxvm_mutable_str_ptr(&s1), 'A', sz);
+            rxvm_mutable_str_ptr(&s1)[sz] = '\0';
+            rxvm_value_set_string_length_known(&s1, (rxvm_string_metric)sz);
+            rxvm_value_set_string_chars_known(&s1, (rxvm_string_metric)sz);
             copy_string_value(&s2, &s1);
-            CHECK(s2.string_value == s1.string_value);
+            CHECK(rxvm_str_ptr(&s2) == rxvm_str_ptr(&s1));
             CHECK(RXVM_VALUE_STRING_IS_COW(&s1) && RXVM_VALUE_STRING_IS_COW(&s2));
-            CHECK((intptr_t)s1.string_buffer_length < 0);
+            CHECK((s1.val_flags & RXVM_VAL_FLAG_COW_SHARED) != 0u);
             /* Mutating s2 must detach s2 while leaving s1 intact. */
             prep_string_buffer(&s2, sz);
-            CHECK(s2.string_value != s1.string_value);
+            CHECK(rxvm_str_ptr(&s2) != rxvm_str_ptr(&s1));
             CHECK(!RXVM_VALUE_STRING_IS_COW(&s2));
-            s2.string_value[0] = 'B';
-            CHECK(s1.string_value[0] == 'A');
+            rxvm_mutable_str_ptr(&s2)[0] = 'B';
+            CHECK(rxvm_str_ptr(&s1)[0] == 'A');
             clear_value(&s2);
             /* Unique-owner promotion in-place on surviving s1. */
             {
-                char *orig_ptr = s1.string_value;
+                const char *orig_ptr = rxvm_str_ptr(&s1);
                 prep_string_buffer(&s1, sz);
-                CHECK(s1.string_value == orig_ptr);
+                CHECK(rxvm_str_ptr(&s1) == orig_ptr);
                 CHECK(!RXVM_VALUE_STRING_IS_COW(&s1));
             }
             clear_value(&s1);
 
             CHECK(set_binary(&b1, 0, sz) == 0);
-            memset(b1.binary_value, 0x42, sz);
+            memset(rxvm_mutable_bin_ptr(&b1), 0x42, sz);
             copy_binary_value(&b2, &b1);
-            CHECK(b2.binary_value == b1.binary_value);
+            CHECK(rxvm_bin_ptr(&b2) == rxvm_bin_ptr(&b1));
             CHECK(RXVM_VALUE_BINARY_IS_COW(&b1) && RXVM_VALUE_BINARY_IS_COW(&b2));
-            CHECK((intptr_t)b1.binary_buffer_length < 0);
+            CHECK((b1.val_flags & RXVM_VAL_FLAG_COW_SHARED) != 0u);
             CHECK(reserve_binary_buffer(&b2, sz) == 0);
-            CHECK(b2.binary_value != b1.binary_value);
-            ((unsigned char *)b2.binary_value)[0] = 0x99u;
-            CHECK(((unsigned char *)b1.binary_value)[0] == 0x42u);
+            CHECK(rxvm_bin_ptr(&b2) != rxvm_bin_ptr(&b1));
+            ((unsigned char *)rxvm_mutable_bin_ptr(&b2))[0] = 0x99u;
+            CHECK(((const unsigned char *)rxvm_bin_ptr(&b1))[0] == 0x42u);
             clear_value(&b2);
             clear_value(&b1);
         }

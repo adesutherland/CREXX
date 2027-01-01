@@ -1267,7 +1267,7 @@ verify_shared_imports_and_cli: procedure = .void expose checks failures
   call record_check((rc_m1 = 0 & rc_m2 = 0 & rc_cb = 0 & rc_cg = 0), 'multi_container_rxbin_import_b_and_g', cout || cerr)
 
   /* C. Malformed/truncated required .rxbin and conflicting tag-20 provider rejection. */
-  ignored = writebinary(qa_common..join_path(dir_bad, 'truncns.rxbin'), 'cReXx008short' as .binary)
+  ignored = writebinary(qa_common..join_path(dir_bad, 'truncns.rxbin'), 'cReXx009short' as .binary)
   bad_env = readbinary(qa_common..join_path(imp_root, 'm1.rxbin'))
   <at..u8>(41) bad_env = 99
   ignored = writebinary(qa_common..join_path(dir_bad, 'corruptns.rxbin'), bad_env)
@@ -1300,7 +1300,7 @@ verify_shared_imports_and_cli: procedure = .void expose checks failures
   rt1 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); dt1 = lower(cout || cerr)
   pargs[6] = trunc_g
   rt2 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); dt2 = lower(cout || cerr)
-  call record_check((rt1 <> 0 & pos('ll_compiler_import', dt1) > 0 & pos('invalid rxbin 008', dt1) > 0 & rt2 <> 0 & pos('ll_compiler_import', dt2) > 0 & pos('invalid rxbin 008', dt2) > 0), 'reject_truncated_rxbin_b_and_g', dt1 || ' | ' || dt2)
+  call record_check((rt1 <> 0 & pos('ll_compiler_import', dt1) > 0 & pos('invalid rxbin 009', dt1) > 0 & rt2 <> 0 & pos('ll_compiler_import', dt2) > 0 & pos('invalid rxbin 009', dt2) > 0), 'reject_truncated_rxbin_b_and_g', dt1 || ' | ' || dt2)
 
   pargs[6] = corrupt_b
   rk1 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); dk1 = lower(cout || cerr)
@@ -1504,23 +1504,35 @@ verify_shared_imports_and_cli: procedure = .void expose checks failures
   ignored = qa_common..mkdir_p(dir_bv)
   ignored = qa_common..mkdir_p(dir_bv_src)
   bv_prov_src = 'options levelb' || nl || ,
-    'namespace bviewns expose carrier binbox' || nl || ,
+    'namespace bviewns expose carrier tagbox binbox' || nl || ,
     'import rxfnsb' || nl || ,
     'carrier: class' || nl || ,
     '  iv = .int with register.0.int' || nl || ,
     '  lf = .int with register.0.flags.library' || nl || ,
     '  uf = .int with register.0.flags.user' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg n = .int, l = .int, f = .int' || nl || ,
+    '    iv = n; lf = l; uf = f' || nl || ,
+    '    return' || nl || ,
+    '  bump: method = .void' || nl || ,
+    '    arg delta = .int' || nl || ,
+    '    iv = iv + delta' || nl || ,
+    '    return' || nl || ,
+    '  report: method = .string' || nl || ,
+    '    return iv || ":" || lf || ":" || uf' || nl || ,
+    'tagbox: class' || nl || ,
+    '  c = .carrier' || nl || ,
     '  tag = .string' || nl || ,
     '  *: factory' || nl || ,
     '    arg n = .int, l = .int, f = .int, t = .string' || nl || ,
-    '    iv = n; lf = l; uf = f; tag = t' || nl || ,
+    '    c = .carrier(n, l, f); tag = t' || nl || ,
     '    return' || nl || ,
     '  bump: method = .void' || nl || ,
     '    arg delta = .int, nt = .string' || nl || ,
-    '    iv = iv + delta; tag = nt' || nl || ,
+    '    call c.bump(delta); tag = nt' || nl || ,
     '    return' || nl || ,
     '  report: method = .string' || nl || ,
-    '    return tag || ":" || iv || ":" || lf || ":" || uf' || nl || ,
+    '    return tag || ":" || c.report()' || nl || ,
     'binbox: class' || nl || ,
     '  _data = .binary with register.0.binary' || nl || ,
     '  *: factory' || nl || ,
@@ -1555,7 +1567,7 @@ verify_shared_imports_and_cli: procedure = .void expose checks failures
     'import rxfnsb' || nl || ,
     'import bviewns' || nl || ,
     'main: procedure = .int' || nl || ,
-    '  c = .bviewns..carrier(30, 196608, 83886080, "init")' || nl || ,
+    '  c = .bviewns..tagbox(30, 196608, 83886080, "init")' || nl || ,
     '  call c.bump(12, "aot")' || nl || ,
     '  bx = .bviewns..binbox(16)' || nl || ,
     '  b = dereference bx.bytes()' || nl || ,
@@ -1602,7 +1614,7 @@ verify_shared_imports_and_cli: procedure = .void expose checks failures
     'options levelg' || nl || ,
     'import bviewns' || nl || ,
     'main: procedure = .int' || nl || ,
-    '  c = .bviewns..carrier(34, 196608, 83886080, "init")' || nl || ,
+    '  c = .bviewns..tagbox(34, 196608, 83886080, "init")' || nl || ,
     '  call c.bump(8, "dyn")' || nl || ,
     '  say c.report()' || nl || ,
     '  return 0' || nl)

@@ -18,14 +18,14 @@ void rxvm_addfunc(rxpa_libfunc, char *, char *, char *, char *);
 
 #if UINTPTR_MAX == UINT64_MAX
 /* Audited baseline geometry, independent of the reaper's layout decisions. */
-_Static_assert(sizeof(value) == 168, "retain baseline value geometry");
+_Static_assert(sizeof(value) == 64, "retain baseline value geometry");
 _Static_assert(sizeof(stack_frame) == 176, "retain baseline frame geometry");
 _Static_assert(sizeof(rxvm_worker) == 40, "retain baseline worker prefix");
 _Static_assert(offsetof(rxvm_worker, reaper_countdown) == 36,
                "counter occupies former worker padding");
 _Static_assert(offsetof(rxvm_context, modules) == 120,
                "retain baseline module-pointer offset");
-_Static_assert(offsetof(rxvm_context, active) == 856,
+_Static_assert(offsetof(rxvm_context, active) == 872,
                "retain baseline active-state offset");
 #endif
 
@@ -93,7 +93,7 @@ static uint64_t test_clock(void *data) {
 
 static void marker_finalize(void *storage) {
     value *v = storage;
-    CHECK(v && v->binary_length == 0, "zero-size native marker remains intact");
+    CHECK(v && rxvm_bin_len(v) == 0, "zero-size native marker remains intact");
     fixture.finalizers++;
 }
 static const rxvm_native_payload_ops marker_ops = {
@@ -102,7 +102,7 @@ static const rxvm_native_payload_ops marker_ops = {
 
 static void roster_finalize(void *storage) {
     value *v = storage;
-    CHECK(v && !v->binary_length, "roster native marker remains intact until ordinary teardown");
+    CHECK(v && !rxvm_bin_len(v), "roster native marker remains intact until ordinary teardown");
     fixture.roster_finalizers++;
 }
 static const rxvm_native_payload_ops roster_ops = {
@@ -352,7 +352,7 @@ static void payload_copy(void *destination, void *source) {
 
 static void payload_finalize(void *storage) {
     value *v = storage;
-    CHECK(v && !v->binary_length, "finalizer receives its zero-size native source");
+    CHECK(v && !rxvm_bin_len(v), "finalizer receives its zero-size native source");
     fixture.payload_finalizers++;
     callback_reentry();
 }
@@ -382,7 +382,7 @@ static void fill(rxinteger argc, rxpa_attribute_value *args,
     CHECK(argc == 1 && context && context->active.diagnostic_callout,
           "fill runs through a real native callout");
     if (argc != 1 || !context || !context->active.diagnostic_callout) return;
-    kind = (unsigned int)((value *)args[0])->int_value;
+    kind = (unsigned int)rxvm_get_int((value *)args[0]);
     CHECK(kind < KIND_COUNT, "known storage fixture kind");
     if (kind >= KIND_COUNT) return;
     frame = context->active.diagnostic_callout->frame;
@@ -392,7 +392,7 @@ static void fill(rxinteger argc, rxpa_attribute_value *args,
         fixture.global = v;
         CHECK(set_binary(v, NULL, 128u * 1024u * 1024u) == 0,
               "prepare live global outside the recycler");
-        if (v->binary_value) v->binary_value[0] = 37;
+        if (rxvm_mutable_bin_ptr(v)) rxvm_mutable_bin_ptr(v)[0] = 37;
     } else if (kind == VICTIM_A || kind == VICTIM_B) {
         CHECK(set_binary(v, NULL, 64u * 1024u * 1024u) == 0,
               "prepare independent large cached helper storage");
@@ -404,29 +404,29 @@ static void fill(rxinteger argc, rxpa_attribute_value *args,
         }
     } else if (kind == DEEP) {
         set_num_attributes(v, 8);
-        child = v->attributes[7];
+        child = rxvm_attr_at(v, 7);
         for (index = 0; index < 48; index++) {
             set_num_attributes(child, 1);
-            child = child->attributes[0];
+            child = rxvm_attr_at(child, 0);
         }
         CHECK(set_binary(child, NULL, 65536) == 0, "deep owned byte storage");
         /* Physical capacity is deliberately inactive, but remains owned. */
-        v->num_attributes = 1;
+        v->u.obj_inline.num_attributes = 1;
     } else if (kind == WIDE) {
         set_num_attributes(v, 1024);
         for (index = 0; index < 1024; index += 31)
-            CHECK(set_binary(v->attributes[index], NULL, 32768) == 0,
+            CHECK(set_binary(rxvm_attr_at(v, index), NULL, 32768) == 0,
                   "wide backing blocks retain ordinary and large children");
         /* A depth-one scratch limit must genuinely refuse this candidate;
          * its many ordinary leaf children alone require only the root cursor. */
-        set_num_attributes(v->attributes[1023], 1);
-        CHECK(set_binary(v->attributes[1023]->attributes[0],
+        set_num_attributes(rxvm_attr_at(v, 1023), 1);
+        CHECK(set_binary(rxvm_attr_at(rxvm_attr_at(v, 1023), 0),
                          NULL, 32768) == 0, "wide inactive container owns nested storage");
-        v->num_attributes = 1;
+        v->u.obj_inline.num_attributes = 1;
     } else if (kind == NATIVE) {
         set_num_attributes(v, 8);
-        set_num_attributes(v->attributes[7], 1);
-        v->num_attributes = 1;
+        set_num_attributes(rxvm_attr_at(v, 7), 1);
+        v->u.obj_inline.num_attributes = 1;
     } else if (kind == DECIMAL) {
         CHECK(set_binary(v, NULL, 65536) == 0, "decimal-context owner scratch");
     } else if (kind == REENTRY) {
@@ -478,7 +478,7 @@ static void control(rxinteger argc, rxpa_attribute_value *args,
     value_zero(signal);
     CHECK(argc == 1 && context, "control is an entered native call");
     if (argc != 1 || !context) return;
-    phase = (int)((value *)args[0])->int_value;
+    phase = (int)rxvm_get_int((value *)args[0]);
     if (phase != fixture.phase + 1 && fixture.failures < 4)
         fprintf(stderr, "DETAIL: requested phase=%d previous phase=%d\n", phase, fixture.phase);
     CHECK(phase == fixture.phase + 1, "all continuous-invocation phases execute in order");
@@ -580,11 +580,11 @@ static void control(rxinteger argc, rxpa_attribute_value *args,
                   UINT64_C(128) * 1024u * 1024u, "allocator ownership materially decreases");
             CHECK(memory.live_capacity_bytes < RXVM_REAPER_LOW_BYTES &&
                   !reaper->pressure_active, "collection stops below low watermark");
-            CHECK(fixture.global && fixture.global->binary_value[0] == 37,
+            CHECK(fixture.global && rxvm_bin_ptr(fixture.global)[0] == 37,
                   "live global and its payload survive frame eviction");
             CHECK(set_binary(fixture.global, NULL, 256u * 1024u * 1024u) == 0,
                   "prepare stable live pressure for pin/failure cases");
-            fixture.global->binary_value[0] = 37;
+            rxvm_mutable_bin_ptr(fixture.global)[0] = 37;
             break;
         case 9:
             CHECK(cached(DEEP) && cached(WIDE) && cached(NATIVE), "nested fixtures own real retired frames");
@@ -592,10 +592,10 @@ static void control(rxinteger argc, rxpa_attribute_value *args,
              * attach the defensive zero-size marker once the frame is cached. */
             if (cached(NATIVE)) {
                 value *pin_root = fixture.frame[NATIVE]->baselocals[1];
-                CHECK(pin_root && pin_root->max_num_attributes >= 8 &&
-                      pin_root->attributes[7] &&
-                      pin_root->attributes[7]->max_num_attributes >= 1 &&
-                      set_native_payload(pin_root->attributes[7]->attributes[0],
+                CHECK(pin_root && rxvm_value_max_attributes(pin_root) >= 8 &&
+                      rxvm_attrs(pin_root)[7] &&
+                      rxvm_value_max_attributes(rxvm_attrs(pin_root)[7]) >= 1 &&
+                      set_native_payload(rxvm_attrs(pin_root)[7]->u.obj_inline.attributes[0],
                                          NULL, 0, &marker_ops, 0) == 0,
                       "install defensive zero-size native marker in retired inactive tree");
             }
@@ -608,8 +608,9 @@ static void control(rxinteger argc, rxpa_attribute_value *args,
             fixture.scratch_no_yield = reaper->metrics.no_yield_collections;
             reaper->scratch_limit = 1;
             due_after_retry(context);
-            set_int(signal, SIGNAL_INVALID_ARGUMENTS);
             set_null_string(signal, "expected application signal during failed optional classification");
+            ((value *)signal)->val_flags |= RXVM_VAL_FLAG_RXPA_SIGNAL;
+            ((value *)signal)->meta_i16 = SIGNAL_INVALID_ARGUMENTS;
             break;
         case 11:
             CHECK(reaper->metrics.scratch_skips && cached(DEEP) && cached(WIDE),
@@ -684,7 +685,7 @@ static void control(rxinteger argc, rxpa_attribute_value *args,
                   "second unproductive pass caps retry at eight seconds");
             CHECK(set_binary(fixture.global, NULL, 352u * 1024u * 1024u) == 0,
                   "prepare material net growth during extended retry");
-            fixture.global->binary_value[0] = 37;
+            rxvm_mutable_bin_ptr(fixture.global)[0] = 37;
             fixture.growth_overrides = reaper->metrics.growth_overrides;
             fixture.now = reaper->next_base_ns;
             fixture.nested_collections = reaper->metrics.collections;
@@ -712,7 +713,7 @@ static void control(rxinteger argc, rxpa_attribute_value *args,
             CHECK(reaper->metrics.polls > fixture.nested_polls &&
                   !reaper->pending && RXVM_REAPER_COUNTDOWN(context) > 0 &&
                   RXVM_REAPER_COUNTDOWN(context) <= RXVM_REAPER_RETIREMENT_INTERVAL &&
-                  fixture.global->binary_value[0] == 37,
+                  rxvm_bin_ptr(fixture.global)[0] == 37,
                   "outer transition services pending work and preserves live outer state");
             CHECK(reaper->metrics.growth_overrides == fixture.growth_overrides + 1 &&
                   reaper->metrics.collections == fixture.nested_collections + 1 &&
@@ -814,7 +815,7 @@ static void control(rxinteger argc, rxpa_attribute_value *args,
                   "LOW cancels before traversal, clears pressure and preserves native error without failed-cycle backoff");
             CHECK(set_binary(fixture.global, NULL, 256u * 1024u * 1024u) == 0,
                   "restore real pressure for catalogue and clock boundaries");
-            fixture.global->binary_value[0] = 37;
+            rxvm_mutable_bin_ptr(fixture.global)[0] = 37;
             due_after_retry(context);
             break;
         case 35:
@@ -930,12 +931,12 @@ int main(int argc, char **argv) {
 #if UINTPTR_MAX == UINT64_MAX
     {
         /* One owned local plus a0; two globals are pointer mappings. The
-         * established nominal twenty-argument window yields 896 bytes. */
+         * established nominal twenty-argument window yields 688 bytes under UOR64 64B values. */
         size_t frame_bytes = sizeof(stack_frame) + 24u *
                 (2u * sizeof(value *)) + 2u * sizeof(value);
         rxvm_memory_worker *previous = rxvm_memory_enter(context->worker.memory_worker);
         void *frame_class = rxvm_memory_alloc_bytes(NULL, frame_bytes);
-        CHECK(frame_bytes == 896u && frame_class &&
+        CHECK(frame_bytes == 688u && frame_class &&
               rxvm_memory_capacity(frame_class) == 1024u,
               "baseline one-local/two-global frame remains in the one-KiB class");
         if (frame_class)

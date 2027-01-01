@@ -36,7 +36,7 @@ endif()
 if(NOT EXISTS "${bin}/librxnano.a" AND NOT EXISTS "${bin}/rxnano.lib")
     message(FATAL_ERROR "Missing RXNano static library in ${bin}")
 endif()
-foreach(file IN ITEMS ${headers} include/rxnano_forge_rt.h bin/library.rxbin bin/rxnano-pack.rxbin
+foreach(file IN ITEMS ${headers} include/rxnano_forge_rt.h bin/library.rxbin
         bin/rxexpand.rxbin bin/rxexpandgrammar.rxbin bin/maclib.rexx bin/macsys.rexx
         bin/classlib.rxbin bin/classlib_native.rxbin bin/rxfnsl.rxbin
         bin/rxfnsc.rxbin bin/rxfnsg.rxbin bin/ui.rxbin bin/rexxscript.rxbin
@@ -108,12 +108,12 @@ add_test(NAME assemble-b COMMAND "${bin}/rxas${exe}" check)
 set_tests_properties(assemble-b PROPERTIES DEPENDS compile-b)
 add_test(NAME link-b COMMAND "${bin}/rxlink${exe}" -s -o check-linked check.rxbin "${bin}/library.rxbin")
 set_tests_properties(link-b PROPERTIES DEPENDS assemble-b)
-add_test(NAME pack-rxnano COMMAND "${bin}/rxbvm${exe}" --no-autoload
-    "${bin}/rxnano-pack.rxbin" "${bin}/rxfnsl-rxas.rxbin" "${bin}/rxfnsl.rxbin"
-    "${bin}/library.rxbin" "${bin}/rxfs.rxplugin" -a check-linked.rxbin check-linked.rxnbin)
-set_tests_properties(pack-rxnano PROPERTIES DEPENDS link-b)
-add_test(NAME reverse-rxnano COMMAND "${bin}/rxnano${exe}" --no-autoload check-linked.rxnbin)
-set_tests_properties(reverse-rxnano PROPERTIES DEPENDS pack-rxnano PASS_REGULAR_EXPRESSION "PASS: reverse")
+add_test(NAME link-b-be COMMAND "${bin}/rxlink${exe}" -s --xip --endian=be -o check-linked-be check.rxbin "${bin}/library.rxbin")
+set_tests_properties(link-b-be PROPERTIES DEPENDS assemble-b)
+add_test(NAME reverse-rxnano COMMAND "${bin}/rxnano${exe}" --no-autoload check-linked.rxbin)
+set_tests_properties(reverse-rxnano PROPERTIES DEPENDS link-b PASS_REGULAR_EXPRESSION "PASS: reverse")
+add_test(NAME reverse-rxnano-be COMMAND "${bin}/rxnano${exe}" --no-autoload check-linked-be.rxbin)
+set_tests_properties(reverse-rxnano-be PROPERTIES DEPENDS link-b-be PASS_REGULAR_EXPRESSION "PASS: reverse")
 # A source checkout or another SDK must not supply a missing runtime header.
 # Installer inspection can run without a host compiler, particularly on Windows.
 file(STRINGS "${bin}/crexx_native_compiler" nano_cc_name LIMIT_COUNT 1)

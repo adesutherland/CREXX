@@ -204,17 +204,17 @@ static rxvm_profile_value_census_entry *rxvm_profile_value_census_entry_for(
 
 static uint32_t rxvm_profile_value_logical_mask(const value *payload) {
     uint32_t mask = 0;
-    if (payload->string_length)
+    if (rxvm_str_len(payload))
         mask |= RXVM_PROFILE_VALUE_STORAGE_STRING;
     if (rxvm_value_decimal_length(payload))
         mask |= RXVM_PROFILE_VALUE_STORAGE_DECIMAL;
     if (rxvm_value_native_ops(payload))
         mask |= RXVM_PROFILE_VALUE_STORAGE_NATIVE;
-    else if (payload->binary_length)
+    else if (rxvm_bin_len(payload))
         mask |= RXVM_PROFILE_VALUE_STORAGE_BINARY;
-    if (payload->reference_payload || payload->reference_identity)
+    if (rxvm_reference_value_payload(payload) || rxvm_val_has_ref_target(payload))
         mask |= RXVM_PROFILE_VALUE_STORAGE_REFERENCE;
-    if (payload->num_attributes || payload->object_type)
+    if (rxvm_num_attrs(payload) || rxvm_value_object_type(payload))
         mask |= RXVM_PROFILE_VALUE_STORAGE_OBJECT;
     return mask;
 }
@@ -268,7 +268,7 @@ static void rxvm_profile_value_census_snapshot(
                 state, &state->value_census_logical_observations[logical_mask]);
     }
 
-    if (payload->string_length ||
+    if (rxvm_str_len(payload) ||
             RXVM_VALUE_STRING_IS_ALLOCATED(payload)) {
         storage_mask |= RXVM_PROFILE_VALUE_STORAGE_STRING;
         string_capacity =
@@ -286,19 +286,19 @@ static void rxvm_profile_value_census_snapshot(
         sticky_storage_mask |= RXVM_PROFILE_VALUE_STORAGE_DECIMAL;
     if (rxvm_value_native_ops(payload))
         storage_mask |= RXVM_PROFILE_VALUE_STORAGE_NATIVE;
-    else if (payload->binary_value || RXVM_VALUE_BINARY_CAPACITY(payload))
+    else if (rxvm_bin_ptr(payload) || RXVM_VALUE_BINARY_CAPACITY(payload))
         storage_mask |= RXVM_PROFILE_VALUE_STORAGE_BINARY;
     if (!rxvm_value_native_ops(payload) &&
-            (payload->binary_value || RXVM_VALUE_BINARY_CAPACITY(payload)))
+            (rxvm_bin_ptr(payload) || RXVM_VALUE_BINARY_CAPACITY(payload)))
         sticky_storage_mask |= RXVM_PROFILE_VALUE_STORAGE_BINARY;
-    if (payload->reference_payload || payload->reference_identity)
+    if (rxvm_reference_value_payload(payload) || rxvm_val_has_ref_target(payload))
         storage_mask |= RXVM_PROFILE_VALUE_STORAGE_REFERENCE;
-    if (payload->attributes ||
+    if (rxvm_attrs(payload) ||
             rxvm_value_attribute_buffers(payload) ||
             rxvm_value_max_attributes(payload) ||
-            payload->object_type)
+            rxvm_value_object_type(payload))
         storage_mask |= RXVM_PROFILE_VALUE_STORAGE_OBJECT;
-    if (payload->attributes ||
+    if (rxvm_attrs(payload) ||
             rxvm_value_attribute_buffers(payload) ||
             rxvm_value_max_attributes(payload))
         sticky_storage_mask |= RXVM_PROFILE_VALUE_STORAGE_OBJECT;
@@ -426,14 +426,14 @@ static void rxvm_profile_value_census_snapshot(
 
     entry->storage_ever_mask |= storage_mask;
     rxvm_profile_increment(state, &entry->observations);
-    current_values[0] = (uint64_t)payload->string_length;
+    current_values[0] = (uint64_t)rxvm_str_len(payload);
     current_values[1] = string_capacity;
     current_values[2] = (uint64_t)rxvm_value_decimal_length(payload);
     current_values[3] = (uint64_t)rxvm_value_decimal_capacity(payload);
-    current_values[4] = (uint64_t)payload->binary_length;
+    current_values[4] = (uint64_t)rxvm_bin_len(payload);
     current_values[5] =
             (uint64_t)RXVM_VALUE_BINARY_CAPACITY(payload);
-    current_values[6] = (uint64_t)payload->num_attributes;
+    current_values[6] = (uint64_t)rxvm_num_attrs(payload);
     current_values[7] = (uint64_t)rxvm_value_max_attributes(payload);
     current_fields[0] = &entry->current_string_length;
     current_fields[1] = &entry->current_string_capacity;
@@ -563,11 +563,11 @@ static rxvm_profile_value_shape rxvm_profile_value_payload_shape(
     int shapes = 0;
     rxvm_profile_value_shape shape = RXVM_PROFILE_VALUE_EMPTY;
     if (!payload) return RXVM_PROFILE_VALUE_EMPTY;
-    if (payload->string_length) {
+    if (rxvm_str_len(payload)) {
         shape = RXVM_PROFILE_VALUE_STRING;
         shapes++;
     }
-    if (payload->binary_length) {
+    if (rxvm_bin_len(payload)) {
         shape = rxvm_value_native_ops(payload)
                 ? RXVM_PROFILE_VALUE_NATIVE : RXVM_PROFILE_VALUE_BINARY;
         shapes++;
@@ -576,18 +576,18 @@ static rxvm_profile_value_shape rxvm_profile_value_payload_shape(
         shape = RXVM_PROFILE_VALUE_DECIMAL;
         shapes++;
     }
-    if (payload->reference_payload || payload->reference_identity) {
+    if (rxvm_reference_value_payload(payload) || rxvm_val_has_ref_target(payload)) {
         shape = RXVM_PROFILE_VALUE_REFERENCE;
         shapes++;
     }
-    if (payload->num_attributes || payload->object_type) {
+    if (rxvm_num_attrs(payload) || rxvm_value_object_type(payload)) {
         shape = RXVM_PROFILE_VALUE_OBJECT;
         shapes++;
     }
     if (shapes > 1) return RXVM_PROFILE_VALUE_COMPOUND;
     if (shapes == 1) return shape;
-    if (payload->status.all_type_flags || payload->int_value ||
-            payload->float_value)
+    if (payload->status.all_type_flags || rxvm_get_int(payload) ||
+            rxvm_get_float(payload) != 0.0)
         return RXVM_PROFILE_VALUE_SCALAR;
     return RXVM_PROFILE_VALUE_EMPTY;
 }
@@ -595,18 +595,20 @@ static rxvm_profile_value_shape rxvm_profile_value_payload_shape(
 static uint64_t rxvm_profile_value_payload_bytes(const value *payload) {
     uint64_t bytes = 0;
     uint64_t attribute_bytes;
+    size_t nattrs;
     if (!payload) return 0;
-    bytes = (uint64_t)payload->string_length;
-    if (UINT64_MAX - bytes < (uint64_t)payload->binary_length)
+    bytes = (uint64_t)rxvm_str_len(payload);
+    if (UINT64_MAX - bytes < (uint64_t)rxvm_bin_len(payload))
         return UINT64_MAX;
-    bytes += (uint64_t)payload->binary_length;
+    bytes += (uint64_t)rxvm_bin_len(payload);
     if (UINT64_MAX - bytes <
             (uint64_t)rxvm_value_decimal_length(payload))
         return UINT64_MAX;
     bytes += (uint64_t)rxvm_value_decimal_length(payload);
-    if (payload->num_attributes > UINT64_MAX / sizeof(value *))
+    nattrs = rxvm_num_attrs(payload);
+    if (nattrs > UINT64_MAX / sizeof(value *))
         return UINT64_MAX;
-    attribute_bytes = (uint64_t)payload->num_attributes * sizeof(value *);
+    attribute_bytes = (uint64_t)nattrs * sizeof(value *);
     if (UINT64_MAX - bytes < attribute_bytes) return UINT64_MAX;
     return bytes + attribute_bytes;
 }
@@ -1703,13 +1705,28 @@ static void rxvm_profile_value_census_mark_tree(
     entry->origin_mask |= (uint32_t)origin;
     rxvm_profile_value_census_snapshot(state, entry, payload);
 
-    if (!payload->attributes) return;
-    for (index = 0; index < rxvm_value_max_attributes(payload); index++) {
-        const value *attribute = payload->attributes[index];
-        if (attribute && attribute != payload)
-            rxvm_profile_value_census_mark_tree(
-                    state, attribute, RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE,
-                    depth + 1u);
+    if (payload->kind == RXVM_VAL_STEM && payload->u.stem) {
+        rxvm_profile_value_census_mark_tree(
+                state, &payload->u.stem->def_val, RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE,
+                depth + 1u);
+        rxvm_profile_value_census_mark_tree(
+                state, &payload->u.stem->keys, RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE,
+                depth + 1u);
+        rxvm_profile_value_census_mark_tree(
+                state, &payload->u.stem->values, RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE,
+                depth + 1u);
+        return;
+    }
+    {
+        value **attrs = rxvm_attrs(payload);
+        if (!attrs) return;
+        for (index = 0; index < rxvm_value_max_attributes(payload); index++) {
+            const value *attribute = attrs[index];
+            if (attribute && attribute != payload)
+                rxvm_profile_value_census_mark_tree(
+                        state, attribute, RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE,
+                        depth + 1u);
+        }
     }
 }
 

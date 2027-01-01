@@ -1,4 +1,4 @@
-/* cREXX License (MIT). RXBIN 008 disassembly service. */
+/* cREXX License (MIT). RXBIN 009 disassembly service. */
 options levelb
 namespace llrxdas expose disassemble
 import rxfnsb
@@ -12,9 +12,16 @@ import lldapool
 import lldatables
 import lldameta
 
+rxdas_be_u32: procedure = .int
+  arg expose raw=.binary, off=.int
+  b0=.int; b1=.int; b2=.int; b3=.int
+  b0=<at..u8>(off) raw; b1=<at..u8>(off+1) raw
+  b2=<at..u8>(off+2) raw; b3=<at..u8>(off+3) raw
+  return (b0 <shl> 24) <or> (b1 <shl> 16) <or> (b2 <shl> 8) <or> b3
+
 graph_summary: procedure = .string
   arg expose graph=.llrxbin..graph
-  text='* RXBIN 008 GRAPH types='||graph.count(1)||' relationships='||graph.count(4)||' members='||graph.count(2)
+  text='* RXBIN 009 GRAPH types='||graph.count(1)||' relationships='||graph.count(4)||' members='||graph.count(2)
   text=text||' declarations='||graph.count(5)||' callables='||graph.count(6)
   return text||' factories='||graph.count(8)||' providers='||graph.count(9)
 
@@ -23,25 +30,37 @@ graph_summary: procedure = .string
  * Neither file names nor native constant offsets participate in decoding. */
 disassemble: procedure = .string
   arg expose raw=.binary, expose out=.llir..writer, all=0, summary=0
-  start=.int; n=.int; extent=.int; i=.int; previous=.int; number=.int
+  start=.int; n=.int; extent=.int; i=.int; previous=.int; number=.int; hdr=.int; flags=.int
   reader=.llrxbin..image(); cat=.llrxascatalog..catalog()
-  magic='cReXx008' as .binary; start=0; n=<blen>(raw)
+  magic='cReXx009' as .binary; start=0; n=<blen>(raw)
   if n=0 then return 'empty file'
   pool=.lldapool..pool
   do while start<n
-    if n-start<304 then return 'truncated RXBIN 008 header'
-    if <at..i64>(start) raw <> <at..i64>(0) magic then return 'invalid RXBIN 008 header'
-    flags=<at..u32>(start+12) raw
-    if flags<>0 then return 'non-zero reserved flags 0x'||lldabytes..addresshex(flags,8)
-    extent=<at..i64>(start+16) raw
-    if extent<304 | extent>n-start then return 'invalid RXBIN 008 extent'
+    if n-start<304 then return 'truncated RXBIN 009 header'
+    if <at..i64>(start) raw <> <at..i64>(0) magic then return 'invalid RXBIN 009 header'
+    hdr=<at..u32>(start+8) raw
+    if hdr=64 then do
+      flags=<at..u32>(start+12) raw
+      if (flags <and> 1)<>0 then return 'invalid RXBIN 009 header'
+      if (flags <and> -4)<>0 then return 'non-zero reserved flags 0x'||lldabytes..addresshex(flags,8)
+      extent=<at..i64>(start+16) raw
+    end
+    else if rxdas_be_u32(raw,start+8)=64 then do
+      flags=rxdas_be_u32(raw,start+12)
+      if (flags <and> 1)=0 then return 'invalid RXBIN 009 header'
+      if (flags <and> -4)<>0 then return 'non-zero reserved flags 0x'||lldabytes..addresshex(flags,8)
+      if (<at..u8>(start+16) raw)>=128 then return 'invalid RXBIN 009 extent'
+      extent=(rxdas_be_u32(raw,start+16) <shl> 32) <or> rxdas_be_u32(raw,start+20)
+    end
+    else return 'invalid RXBIN 009 header'
+    if extent<304 | extent>n-start then return 'invalid RXBIN 009 extent'
     if \reader.decode(<at..binary>(start,extent) raw) then do
-      if left(reader.error(),6)=='Graph:' then return 'RXBIN 008 semantic graph is invalid: '||reader.error()
+      if left(reader.error(),6)=='Graph:' then return 'RXBIN 009 semantic graph is invalid: '||reader.error()
       return reader.error()
     end
     mods=reader.moduledata(); pools=reader.pooldata(); graph=reader.graphdata()
     diagnostic=llrxgraph..validate_semantics(graph)
-    if diagnostic\=='' then return 'RXBIN 008 semantic graph is invalid: '||diagnostic
+    if diagnostic\=='' then return 'RXBIN 009 semantic graph is invalid: '||diagnostic
     previous=-1
     do i=0 to mods.count()-1
       number=mods.poolindex(i)
@@ -220,7 +239,7 @@ module_listing: class
         kind=_mods.graph_operand(op,k)
         if kind>0 then do
           text=''
-          if \llrxgraph..source_text(_graph,kind,value,text) then _error='RXBIN 008 semantic graph is invalid'
+          if \llrxgraph..source_text(_graph,kind,value,text) then _error='RXBIN 009 semantic graph is invalid'
           return lldabytes..quote(text as .binary)
         end
       end

@@ -37,9 +37,9 @@
 #include "crexx_license.h"
 #include "rxinteger.h"
 
-#if defined(CREXX_VM_COMPACT)
-/* Let a size-optimizing compiler share helpers instead of forcing expansion
- * at every VM handler. This is a code-size policy, not a value/ABI change. */
+#if defined(CREXX_VM_COMPACT) && defined(__OPTIMIZE_SIZE__)
+/* Let a size-optimizing compiler (-Os/-Oz) share helpers instead of forcing
+ * expansion at every VM handler; -O3 Release rxlean builds inline hot helpers. */
 # define RX_INLINE static
 # define RX_MOSTLYINLINE static
 # define RX_FLATTEN

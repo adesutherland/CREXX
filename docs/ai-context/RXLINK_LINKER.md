@@ -26,7 +26,7 @@ Use `rxlink` when you want to:
 
 This is the normal bytecode-packaging route for native wrappers and multi-module
 projects: `crexx -native`, `crxc`, `rxpp`, and related wrapped tools link a
-deployable `RXBIN 008` image via `rxlink` first and pass that linked image to
+deployable `RXBIN 009` image via `rxlink` first and pass that linked image to
 `rxcpack`, while project AOT builds (`crexx --program --forge`) link the project
 image via `rxlink` before invoking `rxforge`. By contrast, single-source AOT
 compilation (`crexx --forge <source>`) assembles its primary `.rxbin` and passes
@@ -42,14 +42,14 @@ loads both input files before running the program. The CLI passes each filename
 to `rxldmod()`. The RXBIN reader yields each module in a container's directory,
 then reads the next complete container in the same file until EOF. A file may
 therefore hold one standalone module, a linked multi-module image, or several
-complete `RXBIN 008` containers concatenated byte for byte. Each container
+complete `RXBIN 009` containers concatenated byte for byte. Each container
 retains its own graph and pool on disk. See the [VM CLI](../../interpreter/rxvmmain.c),
-[module loader](../../interpreter/rxvmload.c) and [RXBIN reader](../../binutils/rxbin008.c).
+[module loader](../../interpreter/rxvmload.c) and `binutils` RXBIN 009 reader.
 
 The two planned C bootstrap tools are the Level B compiler `rxc-boot` and
 assembler `rxas-boot`. There is no C bootstrap linker, disassembler, contract
 tool, debugger or profiler. Once built, the Rexx linker produces the deployable
-six-section `RXBIN 008` (`cReXx008`) container with one shared pool and one
+six-section `RXBIN 009` (`cReXx009`) container with one shared pool and one
 rebuilt graph for all selected modules. The VM performs final runtime linking
 and loading in either case.
 
@@ -57,7 +57,7 @@ Research-only hidden-execution and entry-state metadata records
 (`.inlinedprivate` / `META_INLINED_PRIVATE`, `.entry=program-default` /
 `META_ENTRY_STATE`, `.inlineregion` / `.inlinerange` / `.inlineexit`, and
 `.inlineframe` / `.inlinemap`), together with container-header `feature_flags`,
-were retired in `ISA-1.0` and `RXBIN 008`. At runtime, `rxvm_run` and `rxvml_run`
+were retired in `ISA-1.0` and remain retired in `RXBIN 009`. At runtime, `rxvm_run` and `rxvml_run`
 supply checked program entry directly.
 
 ### Command-line invocation
@@ -79,8 +79,16 @@ before any positional input files:
   map and provider files. Control files use their explicit paths.
 - `-E UTF8` or `-E UTF-8` selects desktop text encoding. Unsupported
   encodings fail before linking. RXBIN files always use raw bytes.
-- `-s` or `--strip` removes source and TRACE debug metadata
-  (`META_SOURCE_STEP`, `META_TRACE_EVENT`), retained by default.
+- `-s` or `--strip` removes source, inline, and TRACE debug metadata
+  (`META_SOURCE_STEP`, `META_TRACE_EVENT`), setting `format_flags` `STRIPPED` (`bit 1`).
+- `--keep-lines`, when combined with `-s`/`--strip`, retains `.srcstep`
+  (`META_SOURCE_STEP`) line mappings while stripping `META_TRACE_EVENT` and `META_INLINE`.
+- `--xip` or `--no-compress` stores all six `RXBIN 009` sections uncompressed for full XIP.
+- `--compress` enables LZSS compression across all six sections when smaller (the default
+  policy keeps hot XIP sections `RXM9`, `RXQ9`, `RXC9`, `RXG9` raw and LZSS-compresses
+  cold `RXD9` and `RXI9`).
+- `--endian=le|be` selects canonical little-endian (`le`, default) or big-endian
+  (`be`, setting `format_flags` `BIG_ENDIAN` `bit 0` for S/370 CMS DCSS / BE XIP) wire encoding.
 - `-i` preserves inline capsules in library output.
 - `-d` is accepted for compatibility.
 - `-h`, `--help`, `-?`, `-v`, `--version` and `--license` report information.
@@ -173,7 +181,7 @@ modules it remaps the symbol and procedure references into the shared output
 pool and preserves metadata order. Initializers do not make their procedures
 exports or selection roots.
 
-Linked `RXBIN 008` images preserve logical per-module boundaries in the decoded
+Linked `RXBIN 009` images preserve logical per-module boundaries in the decoded
 module directory and section ranges. This is essential for
 the once-per-mutable-module-instance state machine: multiple initializers in
 one module retain declaration order, while the VM can still initialize and
@@ -182,10 +190,11 @@ removes initializer metadata.
 
 ## Output Format
 
-RXLINK reads and writes only RXBIN 008 (`cReXx008`, section magics `RXM8`..`RXI8`,
-with header offset `12..15` reserved zero and container-level `feature_flags`
-retired; runtime capability ownership lives in the executing VM profile via
-`rxvmcaps.h`). Earlier `007`/`006` inputs are rejected immediately at header
+RXLINK reads and writes only RXBIN 009 (`cReXx009`, section magics `RXM9`..`RXI9`,
+with header offset `12..15` carrying `format_flags` bit 0 = `BIG_ENDIAN` and
+bit 1 = `STRIPPED`; container-level `feature_flags` remain retired and runtime
+capability ownership lives in the executing VM profile via `rxvmcaps.h`).
+Earlier `008`/`007`/`006` inputs are rejected immediately at header
 validation rather than decoded through a compatibility path. The format and
 semantic graph design are in
 [RXBIN_SEMANTIC_GRAPH.md](RXBIN_SEMANTIC_GRAPH.md).
@@ -195,7 +204,7 @@ encoding chosen with `-E`. It must reject malformed section extents, invalid
 record references and inconsistent graph indexes under the same
 [RXBIN validation rules](RXBIN_SEMANTIC_GRAPH.md#32-validation-limits).
 
-The `008` output is a single six-section container (`cReXx008`: `MODULES`,
+The `009` output is a single six-section container (`cReXx009`: `MODULES`,
 `INSTRUCTIONS`, `CONSTANTS`, `METADATA`, `GRAPH_FACTS`, `GRAPH_INDEXES`) with
 one module-directory row and instruction range per selected module, shared
 constant and canonical metadata storage, and one image-wide semantic graph.
@@ -259,7 +268,7 @@ Selectors match by:
 
 ## What The Linker Reads From Metadata
 
-The linker selects modules using `RXBIN 008` metadata, procedure/exposure
+The linker selects modules using `RXBIN 009` metadata, procedure/exposure
 chains, and graph-bearing `resolvefactory` / `resolvemethod` operands (former
 pre-`ISA-1.0` sealed `INL1`, `QGR1`, and `QPR1` inline/global/procedure
 relocations are retired). The installed linker and the Release 1 Rexx port
@@ -293,8 +302,8 @@ Task metadata is also runtime contract metadata. `.task` entries (`META_TASK_TAR
 kinds 1, 2, and 3) carry an 80-byte sealed `"RXTB"` binding containing the
 rebuilt graph digest, target `RxCallableId`, callable-descriptor SHA-256 digest,
 and an optional 1-based auxiliary adapter callable slot. Rebuilding the
-semantic graph assigns new callable IDs. Both the native writer
-(`binutils/rxbin008.c`) and the Rexx linker must therefore validate
+semantic graph assigns new callable IDs. Both the native `binutils` writer
+and the Rexx linker must therefore validate
 each selected `META_TASK_TARGET` record's shape (`kind` in `1..3`,
 valid `STRING_CONST` symbol reference, and 80-byte `BINARY_CONST` binding
 reference), resolve the target callable in the rebuilt graph, and regenerate
@@ -361,7 +370,9 @@ and the [Release 1 RXI1 inlining contract](../../langtools/doc/rxas-design.md#cr
 Leaf constants are deduplicated across selected modules when their serialized bytes match:
 
 - `STRING_CONST`
-- `BINARY_CONST`
+- `BINARY_CONST` (except jump-table `.jtable` `BINARY_CONST` operands of `jumps`,
+  `jumpb`, `jumpbs`, `jumpi`, `jumpr`, and `jumpn`, which receive module-private
+  slots so per-module `word_pc -> hw_pc` target remapping never collides across modules)
 - `DECIMAL_CONST`
 - `FLOAT_CONST`
 
@@ -426,7 +437,7 @@ while removing `.srcstep` (`META_SOURCE_STEP`) source-line/file-path records and
 metadata (`META_REG`, `META_CONST`, `META_CLEAR`) and continue to work under
 `-s`, whereas `sourceinfo()` requires `.srcstep` (`META_SOURCE_STEP`) to report
 source filenames and line metadata (and module `name` / `description` strings in
-the `RXM8` module directory remain unstripped and can still carry path or module
+the `RXM9` module directory remain unstripped and can still carry path or module
 names).
 
 ## Control Files
@@ -441,9 +452,13 @@ Supported directives are:
 - `MAP path`
 - `PROVIDERS path`
 - `STRIP SOURCE`
+- `KEEP LINES`
 - `STRIP INLINE`
 - `PRESERVE INLINE`
 - `NOINLINE`
+- `XIP` / `NOCOMPRESS`
+- `COMPRESS [NONE|XIP|DEFAULT|ALL]`
+- `ENDIAN LE|BE`
 - `GC PROCS`
 - `KEEP EXPORT symbol`
 
@@ -458,7 +473,7 @@ to a private directory, then runs consumers against those new libraries.
 
 When changing `rxlink`, keep three layers of coverage in mind:
 
-1. format tests: `RXBIN 008` single six-section container (`cReXx008`) layout,
+1. format tests: `RXBIN 009` single six-section container (`cReXx009`) layout,
    module-directory boundaries, shared constant/metadata storage, and rebuilt
    semantic graph
 2. behavioural tests: linked images run correctly through product `rxvm`; add

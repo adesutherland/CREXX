@@ -84,9 +84,10 @@ exercise: procedure expose rxlean root rxas fixtures cc
   end
   bytes = readbinary(image)
   header = binsubstr(bytes, 1, 8) as .string
-  call require header == 'cReXx008' & bin2x(binsubstr(bytes, 13, 4)) == '00000000', 'unexpected RXBIN header'
+  call require header == 'cReXx009' & bin2x(binsubstr(bytes, 13, 4)) == '00000000', 'unexpected RXBIN header'
   call reject bytes, 'stale_007', 7, 55
-  call reject bytes, 'bad_reserved', 12, 1
+  call reject bytes, 'stale_008', 7, 56
+  call reject bytes, 'bad_reserved', 12, 4
   args[1] = '--no-autoload'; args[2] = root || '/dec_pack'
   call assemble_rxas rxas, args[2], fixtures || '/decimal_regression_pack.rxas', 0
   call decimal_oracle vm_command(rxlean, args, root)
@@ -107,7 +108,7 @@ main: procedure = .int expose rxas rxlean archive cc repo generated flags fixtur
       flag_start = 6
     end
     else do
-      cc = argv[4]
+      if argv[4] \== '-' then cc = argv[4]
       if argv[0] >= 5 then repo = argv[5]
       if argv[0] >= 6 then generated = rxfs..abspath(argv[6])
     end

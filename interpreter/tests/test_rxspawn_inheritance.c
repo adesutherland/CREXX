@@ -203,7 +203,8 @@ int main(int argc, char **argv) {
     WaitForProcess(&sibling);
     CHECK(owner.waitThreadRC == 0 && owner.ChildProcessRC == 7,
           "owner exit status preserved");
-    CHECK(receiver.string_length == 13 && !memcmp(receiver.string_value, "owner output\n", 13),
+    CHECK(rxvm_str_len(&receiver) == 13 &&
+          !memcmp(rxvm_str_ptr(&receiver), "owner output\n", 13),
           "owner output fully drained");
     CHECK(sibling.ChildProcessRC == 0, "sibling handshake completed");
     clear_value(&receiver);

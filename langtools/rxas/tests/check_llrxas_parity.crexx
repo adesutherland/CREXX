@@ -670,7 +670,7 @@ run_parity_suite: procedure = .void
   call arrayappend argv, tools.llrxlink()
   call arrayappend argv, '--help'
   das_text = run_cmd(argv, work)
-  call assert_true pos('--strip', das_text) > 0, 'missing --strip in llrxlink --help'
+  call assert_true pos('--strip', das_text) > 0 & pos('--keep-lines', das_text) > 0 & pos('--xip', das_text) > 0 & pos('--compress', das_text) > 0 & pos('--endian=le|be', das_text) > 0, 'missing RXBIN 009 options in llrxlink --help'
 
   call arraydrop argv
   call arrayappend argv, tools.llrxas()
@@ -688,7 +688,11 @@ run_parity_suite: procedure = .void
   ignored = run_cmd(argv, work)
   bytecode_bytes = readbinary(work || '/intabs-short-o2.rxbin')
   native_bytes = readbinary(work || '/intabs-o2.rxbin')
+  magic_slice = <at..binary>(0,8) bytecode_bytes
+  want_magic = 'cReXx009' as .binary
   same = 0
+  assembler bineq same,magic_slice,want_magic
+  call assert_true same, 'expected cReXx009 magic from llrxas'
   assembler bineq same,bytecode_bytes,native_bytes
   call assert_true same, 'llrxas -O2 output differs from --opt-level 2 output'
 

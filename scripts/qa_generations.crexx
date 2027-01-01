@@ -28,7 +28,7 @@ starts_with_rxbin_magic: procedure = .int
   raw = readbinary(fpath)
   if binlength(raw) < 8 then return 0
   hdr = binsubstr(raw, 1, 8)
-  if lower(bin2x(hdr)) == '6352655878303038' then return 1
+  if lower(bin2x(hdr)) == '6352655878303039' then return 1
   return 0
 
 host_os_tag: procedure = .string
@@ -146,7 +146,7 @@ inspect_g0_prefix: procedure = .int
       return 1
     end
     if right(rel, 6) == '.rxbin' & starts_with_rxbin_magic(fp) = 0 then do
-      err_msg = 'invalid cReXx008 header in ' || rel
+      err_msg = 'invalid cReXx009 header in ' || rel
       return 1
     end
     fsha = rxhash..sha256filehex(fp)
@@ -217,7 +217,7 @@ inspect_gn_prefix: procedure = .int
       return 1
     end
     if right(rel, 6) == '.rxbin' & starts_with_rxbin_magic(fp) = 0 then do
-      err_msg = 'invalid cReXx008 header in ' || rel
+      err_msg = 'invalid cReXx009 header in ' || rel
       return 1
     end
     if qa_common..array_contains(prods, rel) = 1 then do

@@ -233,16 +233,16 @@ value_task_checks: procedure = .int
   symbols[1] = 'task.procedure'; symbols[2] = 'task.box.foo'; symbols[3] = 'task.box.§factory.from_channel'
   /* Exact native fields include the graph digest, the target's signature,
    * and auxiliary ID+1 (0, 2, 3 for the three targets below). */
-  expected[1] = '52585442 01010000 03000000 bee822a6 590bc69d 828a8699 45a0e908 fe627970 027fadff 5d9ebe56 f076b348 8a2e91ab 7873f644 9db4e05c 0bd5d54d ed716560 0da6d3aa 00689752 9c3d9797 00000000'x as .binary
+  expected[1] = '52585442 01010000 03000000 697d8e73 225a85a8 1238db1d 518cb411 6d6221e5 8ecd3acf c8d1df53 108adc15 8a2e91ab 7873f644 9db4e05c 0bd5d54d ed716560 0da6d3aa 00689752 9c3d9797 00000000'x as .binary
   masks[1] = 'ec546c23 2b1146a0 4abea7c5 3aaae18d 274e479b edf248ce 1af1884d 4177bac2 4c34ccc3 4bb1a600 2a1e07a5 9a4a41ed 87ee273b 0d52282e ba9128ad e1175a62 2c942c63 eb510660 8afe6705 7aea214d'x as .binary
-  expected[2] = '52585442 01020000 00000000 bee822a6 590bc69d 828a8699 45a0e908 fe627970 027fadff 5d9ebe56 f076b348 10b32384 bcbe03c7 fa5638fc e6a8d3c4 36da72f1 00067169 39c37bce 2d250ce4 02000000'x as .binary
+  expected[2] = '52585442 01020000 00000000 697d8e73 225a85a8 1238db1d 518cb411 6d6221e5 8ecd3acf c8d1df53 108adc15 10b32384 bcbe03c7 fa5638fc e6a8d3c4 36da72f1 00067169 39c37bce 2d250ce4 02000000'x as .binary
   masks[2] = '312099d9 3dd63bf0 8d37a944 1a7ab923 61e8aba1 3094565c 31a9e8c4 47b946d9 91403939 5d76db50 ed970924 ba9a1943 c148cb01 d03436bc 91c94824 e7d9a679 f1e0d999 fd967b30 4d776984 5a3a79e3'x as .binary
-  expected[3] = '52585442 01030000 01000000 bee822a6 590bc69d 828a8699 45a0e908 fe627970 027fadff 5d9ebe56 f076b348 4a8f2a60 b0371e2b 2ded6bfa 110771bb b1ed5d7d c884987d 181d6443 c48985e8 03000000'x as .binary
+  expected[3] = '52585442 01030000 01000000 697d8e73 225a85a8 1238db1d 518cb411 6d6221e5 8ecd3acf c8d1df53 108adc15 4a8f2a60 b0371e2b 2ded6bfa 110771bb b1ed5d7d c884987d 181d6443 c48985e8 03000000'x as .binary
   masks[3] = 'b74a0ad7 d99220aa 06b5b27b 6bdeaf93 8164afc7 661efb2e 7f2e0b1e aa26a94a 172aaa37 b932c00a 6615121b cb3e0ff3 21c4cf67 86be9bce df4eabfe 0a4649ea 778a4a97 19d2606a c6f572bb 2b9e6f53'x as .binary
   count = 80; assembler bresize stale,count
   sizes[1] = 9; sizes[2] = 4
   if \value_task_graph(graph,0) then return check(0,'task graph preparation')
-  failures = check(llrxgraph..graph_digest(graph) = ('bee822a6590bc69d828a869945a0e908fe627970027fadff5d9ebe56f076b348'x as .binary),'native task graph digest')
+  failures = check(llrxgraph..graph_digest(graph) = ('697d8e73225a85a81238db1d518cb4116d6221e58ecd3acfc8d1df53108adc15'x as .binary),'native task graph digest')
   call p.reset(sizes)
   do i = 1 to 3
     failures = failures + check(llrxgraph..task_placeholder(symbols[i] as .binary) = masks[i],'native task placeholder' i)

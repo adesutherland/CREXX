@@ -660,7 +660,7 @@ binding: class
     return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
   /** Encode one admitted image and settle the physical reservation once.
    * Advisory thresholds observe the completed debit. Sealing runs directly on
-   * bound in-memory components before the single RXBIN008 serialization. */
+   * bound in-memory components before the single RXBIN009 serialization. */
   encode: method = .binary
     arg expose cells = .binary, expose constants = .binary, expose metadata = .binary, sealinline = .int
     writer = .llrxgraph..writer; modules = .llrxbin..modules; pools = .llrxbin..pools; graph = .llrxbin..graph

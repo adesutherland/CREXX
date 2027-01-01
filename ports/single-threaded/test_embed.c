@@ -42,13 +42,12 @@ int main(int argc, char **argv) {
         CHECK(rxvml_array_set(ctx, array, 3, arg) != 0);
         /* A legacy opaque redirect must fail before interpreting its bytes. */
         memset(&request, 0, sizeof(request));
-        arg->binary_value = (char *)&legacy; arg->binary_length = 1;
+        CHECK(rxvml_set_native_payload(arg, &legacy, 1, NULL, 0) == 0);
         request.stdout_endpoint = arg; request.stderr_endpoint = arg;
         CHECK(rxvml_address_emit_output(ctx, &request, "must not print") == -1);
         CHECK(rxvml_address_emit_error(ctx, &request, "must not print") == -1);
         (void)rxvml_last_error(ctx, &error);
         CHECK(error && strstr(error, "not supported") != NULL);
-        arg->binary_value = NULL; arg->binary_length = 0;
         rxvml_value_free(array); rxvml_value_free(arg);
         rxvml_destroy(ctx);
     }

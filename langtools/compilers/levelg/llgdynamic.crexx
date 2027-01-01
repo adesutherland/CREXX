@@ -2821,8 +2821,14 @@ runtime_state: class
         if cnt >= 2 then do
           if left(t2,2) == '%s' | left(t2,2) == '%e' then do
             c2 = deref_cid(resolve_term_cid(t2))
-            sv2 = _c_sval[c2]
-            if sv2 == '' & _c_acnt[c2] >= 2 then sv2 = _c_sval[attr_cid(c2,2)]
+            if _c_acnt[c2] = 3 & _c_ival[attr_cid(c2,1)] = 5933584781373192993 then do
+              sv2 = _c_sval[attr_cid(c2,2)]
+              c2 = attr_cid(c2,3)
+            end
+            else do
+              sv2 = _c_sval[c2]
+              if sv2 == '' & _c_acnt[c2] >= 2 then sv2 = _c_sval[attr_cid(c2,2)]
+            end
           end
           else sv2 = read_raw_str(t2,in_idx,request)
         end
@@ -3436,7 +3442,9 @@ runsource: procedure = .llgdynamic..outcome
   end
 
   if \noexits then extra = '?rxfnsb'
-  front = .llgfront..unit(cleansource,artifacts,filename,workbudget,512,bytes,sourceroots,primaryfile,0,extra,1,noexits)
+  importbytes = bytes
+  if importbytes < 268435456 then importbytes = 268435456
+  front = .llgfront..unit(cleansource,artifacts,filename,workbudget,512,importbytes,sourceroots,primaryfile,0,extra,1,noexits)
   if front.status() <> 0 then do
     diag = format_compile_diag(front.sourcebytes(),filename,front.error(),front.offset(),hasmap,reference map)
     call src_res.close()

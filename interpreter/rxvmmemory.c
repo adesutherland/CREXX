@@ -185,12 +185,18 @@ typedef struct rxvm_memory_extent_map {
     uint32_t used;
 } rxvm_memory_extent_map;
 
+#define RXVM_MEMORY_RECENT_SLAB_SLOTS 16u
+#define RXVM_MEMORY_RECENT_SLAB_IDX(base) \
+    ((uint32_t)(((((uintptr_t)(base) / (uintptr_t)RXVM_MEMORY_SLAB_SIZE)) ^ \
+                 (((uintptr_t)(base) / (uintptr_t)RXVM_MEMORY_SLAB_SIZE) >> 4u)) & \
+                (RXVM_MEMORY_RECENT_SLAB_SLOTS - 1u)))
+
 struct rxvm_memory_worker {
     rxvm_memory_context *context;
     rxvm_memory_worker *context_next;
     rxvm_memory_slab *owned_slabs;
     rxvm_memory_extent *oversized;
-    uintptr_t last_slab_base;
+    uintptr_t recent_slabs[RXVM_MEMORY_RECENT_SLAB_SLOTS];
     rxvm_memory_addr_set slab_set;
     rxvm_memory_extent_map extent_map;
     rxvm_memory_class_state classes[RXVM_MEMORY_CLASS_COUNT];
@@ -226,6 +232,32 @@ struct rxvm_memory_context {
 
 static RXVM_MEMORY_THREAD_LOCAL rxvm_memory_worker *rxvm_memory_tls_worker;
 static RXVM_MEMORY_THREAD_LOCAL unsigned char rxvm_memory_thread_marker;
+
+#if !defined(CREXX_VM_SINGLE_THREADED) && !defined(_WIN32)
+static uintptr_t g_primary_thread_token = 0u;
+static rxvm_memory_worker *g_primary_tls_worker = 0;
+static pthread_once_t g_primary_key_once = PTHREAD_ONCE_INIT;
+static pthread_key_t g_primary_cleanup_key;
+static int g_primary_key_ready = 0;
+
+static void rxvm_memory_primary_thread_exit(void *arg) {
+    uintptr_t tok = (uintptr_t)arg;
+    if (tok != 0u &&
+        __atomic_load_n(&g_primary_thread_token, __ATOMIC_RELAXED) == tok) {
+        __atomic_store_n(&g_primary_tls_worker, (rxvm_memory_worker *)0,
+                         __ATOMIC_RELAXED);
+        __atomic_store_n(&g_primary_thread_token, (uintptr_t)0u,
+                         __ATOMIC_RELEASE);
+    }
+}
+
+static void rxvm_memory_init_primary_key(void) {
+    if (pthread_key_create(&g_primary_cleanup_key,
+                           rxvm_memory_primary_thread_exit) == 0) {
+        g_primary_key_ready = 1;
+    }
+}
+#endif
 
 /* Authoritative allocation directory (SAN-016): tracks every live aligned slab
  * base and every live oversized/detached extent payload in allocator-initialised
@@ -503,8 +535,71 @@ static void rxvm_memory_extent_map_remove(rxvm_memory_extent_map *map,
     }
 }
 
-static uintptr_t rxvm_memory_current_thread_token(void) {
+#if !defined(CREXX_VM_SINGLE_THREADED)
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+static uintptr_t rxvm_memory_thread_token_fallback(void) {
     return (uintptr_t)&rxvm_memory_thread_marker;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+static rxvm_memory_worker *rxvm_memory_tls_worker_fallback(void) {
+    return rxvm_memory_tls_worker;
+}
+#endif
+
+static inline uintptr_t rxvm_memory_current_thread_token(void) {
+#if defined(CREXX_VM_SINGLE_THREADED)
+    return (uintptr_t)1u;
+#elif defined(__APPLE__) && defined(__aarch64__)
+    uintptr_t tp = 0u;
+    __asm__("mrs %0, tpidrro_el0" : "=r"(tp));
+    tp &= ~(uintptr_t)7u;
+    if (__builtin_expect(tp != 0u, 1)) return tp;
+    return rxvm_memory_thread_token_fallback();
+#elif defined(__linux__) && defined(__aarch64__)
+    uintptr_t tp = 0u;
+    __asm__("mrs %0, tpidr_el0" : "=r"(tp));
+    if (__builtin_expect(tp != 0u, 1)) return tp;
+    return rxvm_memory_thread_token_fallback();
+#elif defined(__linux__) && defined(__x86_64__)
+    uintptr_t tp = 0u;
+    __asm__("movq %%fs:0, %0" : "=r"(tp));
+    if (__builtin_expect(tp != 0u, 1)) return tp;
+    return rxvm_memory_thread_token_fallback();
+#elif defined(_WIN32)
+    uintptr_t tid = (uintptr_t)GetCurrentThreadId();
+    if (__builtin_expect(tid != 0u, 1)) return tid;
+    return rxvm_memory_thread_token_fallback();
+#else
+    uintptr_t tok = (uintptr_t)pthread_self();
+    if (__builtin_expect(tok != 0u, 1)) return tok;
+    return rxvm_memory_thread_token_fallback();
+#endif
+}
+
+static inline rxvm_memory_worker *rxvm_memory_tls_for_token(uintptr_t tok) {
+#if defined(CREXX_VM_SINGLE_THREADED)
+    (void)tok;
+    return rxvm_memory_tls_worker;
+#elif !defined(_WIN32)
+    if (__builtin_expect(
+            tok != 0u &&
+            tok == __atomic_load_n(&g_primary_thread_token, __ATOMIC_RELAXED), 1)) {
+        return __atomic_load_n(&g_primary_tls_worker, __ATOMIC_RELAXED);
+    }
+    return rxvm_memory_tls_worker_fallback();
+#else
+    (void)tok;
+    return rxvm_memory_tls_worker_fallback();
+#endif
 }
 
 typedef enum rxvm_memory_wrong_owner_operation {
@@ -626,34 +721,59 @@ static uint32_t rxvm_memory_class_slot_size(uint8_t class_id) {
     return 0u;
 }
 
-static int rxvm_memory_byte_class(size_t size, uint8_t *class_id) {
-    uint8_t index;
+static inline int rxvm_memory_byte_class(size_t size, uint8_t *class_id) {
     size_t wanted = size ? size : 1u;
 
     if (wanted > RXVM_MEMORY_MAX_STANDARD_SIZE) return 0;
-
-    for (index = 0; index < RXVM_MEMORY_BYTE_CLASS_COUNT; index++) {
-        if (wanted <= rxvm_memory_byte_sizes[index]) {
-            *class_id = index;
-            return 1;
-        }
+#if (defined(__GNUC__) || defined(__clang__)) && (RXVM_MEMORY_BYTE_CLASS_COUNT == 11u)
+    if (wanted <= 16u) {
+        *class_id = 0u;
+        return 1;
     }
-    return 0;
+    *class_id = (uint8_t)(60u - (unsigned)__builtin_clzll((unsigned long long)(wanted - 1u)));
+    return 1;
+#else
+    {
+        uint8_t index;
+        for (index = 0; index < RXVM_MEMORY_BYTE_CLASS_COUNT; index++) {
+            if (wanted <= rxvm_memory_byte_sizes[index]) {
+                *class_id = index;
+                return 1;
+            }
+        }
+        return 0;
+    }
+#endif
 }
 
-static int rxvm_memory_value_class(size_t count, uint8_t *class_id) {
-    uint8_t index = 0;
-    size_t capacity = 1u;
+static inline int rxvm_memory_value_class(size_t count, uint8_t *class_id) {
     size_t wanted = count ? count : 1u;
 
-    while (capacity < wanted && index + 1u < RXVM_MEMORY_VALUE_CLASS_COUNT) {
-        capacity <<= 1u;
-        index++;
+    if (wanted > RXVM_MEMORY_MAX_STANDARD_SIZE / sizeof(value)) return 0;
+#if defined(__GNUC__) || defined(__clang__)
+    if (wanted <= 1u) {
+        *class_id = (uint8_t)RXVM_MEMORY_BYTE_CLASS_COUNT;
+        return 1;
     }
-    if (capacity < wanted ||
-        capacity > RXVM_MEMORY_MAX_STANDARD_SIZE / sizeof(value)) return 0;
-    *class_id = (uint8_t)(RXVM_MEMORY_BYTE_CLASS_COUNT + index);
-    return 1;
+    {
+        uint8_t index = (uint8_t)(64u - (unsigned)__builtin_clzll((unsigned long long)(wanted - 1u)));
+        if (index >= RXVM_MEMORY_VALUE_CLASS_COUNT) return 0;
+        *class_id = (uint8_t)(RXVM_MEMORY_BYTE_CLASS_COUNT + index);
+        return 1;
+    }
+#else
+    {
+        uint8_t index = 0;
+        size_t capacity = 1u;
+        while (capacity < wanted && index + 1u < RXVM_MEMORY_VALUE_CLASS_COUNT) {
+            capacity <<= 1u;
+            index++;
+        }
+        if (capacity < wanted) return 0;
+        *class_id = (uint8_t)(RXVM_MEMORY_BYTE_CLASS_COUNT + index);
+        return 1;
+    }
+#endif
 }
 
 static unsigned char *rxvm_memory_slab_payload(rxvm_memory_slab *slab) {
@@ -668,11 +788,12 @@ static void rxvm_memory_worker_add_owned_slab(rxvm_memory_worker *worker,
     worker->owned_slabs = slab;
     worker->stats.standard_slabs_owned++;
     rxvm_memory_addr_set_insert_reserved(&worker->slab_set, (uintptr_t)slab);
-    worker->last_slab_base = (uintptr_t)slab;
+    worker->recent_slabs[RXVM_MEMORY_RECENT_SLAB_IDX(slab)] = (uintptr_t)slab;
 }
 
 static void rxvm_memory_worker_remove_owned_slab(rxvm_memory_worker *worker,
                                                   rxvm_memory_slab *slab) {
+    uint32_t si;
     if (slab->owner_prev) {
         slab->owner_prev->owner_next = slab->owner_next;
     } else {
@@ -685,9 +806,9 @@ static void rxvm_memory_worker_remove_owned_slab(rxvm_memory_worker *worker,
         worker->stats.standard_slabs_owned--;
     }
     rxvm_memory_addr_set_remove(&worker->slab_set, (uintptr_t)slab, 0);
-    if (worker->last_slab_base == (uintptr_t)slab) {
-        worker->last_slab_base = worker->owned_slabs
-                ? (uintptr_t)worker->owned_slabs : 0u;
+    si = RXVM_MEMORY_RECENT_SLAB_IDX(slab);
+    if (worker->recent_slabs[si] == (uintptr_t)slab) {
+        worker->recent_slabs[si] = 0u;
     }
 }
 
@@ -978,15 +1099,16 @@ static void rxvm_memory_stats_free(rxvm_memory_worker *worker,
     }
 }
 
-static void *rxvm_memory_alloc_standard(rxvm_memory_worker *worker,
-                                        uint8_t class_id,
-                                        size_t requested) {
+static void *rxvm_memory_alloc_standard_checked(rxvm_memory_worker *worker,
+                                                uint8_t class_id,
+                                                size_t requested,
+                                                int owner_verified) {
     rxvm_memory_class_state *state;
     rxvm_memory_slab *slab;
     void *result;
 
     if (!worker || class_id >= RXVM_MEMORY_CLASS_COUNT) return 0;
-    if (!rxvm_memory_worker_is_current_thread_owner(worker)) {
+    if (!owner_verified && !rxvm_memory_worker_is_current_thread_owner(worker)) {
         rxvm_memory_record_wrong_owner(
                 worker, RXVM_MEMORY_WRONG_OWNER_ALLOCATION);
         return 0;
@@ -1021,6 +1143,12 @@ static void *rxvm_memory_alloc_standard(rxvm_memory_worker *worker,
     rxvm_memory_stats_allocate(worker, class_id, requested,
                                slab->slot_size, 0);
     return result;
+}
+
+static void *rxvm_memory_alloc_standard(rxvm_memory_worker *worker,
+                                        uint8_t class_id,
+                                        size_t requested) {
+    return rxvm_memory_alloc_standard_checked(worker, class_id, requested, 0);
 }
 
 static void *rxvm_memory_alloc_oversized(rxvm_memory_worker *worker,
@@ -1087,15 +1215,18 @@ static void *rxvm_memory_alloc_oversized(rxvm_memory_worker *worker,
     return (void *)aligned;
 }
 
-static rxvm_memory_slab *rxvm_memory_validate_slab_slot(rxvm_memory_slab *slab,
-                                                        uintptr_t address) {
+static inline rxvm_memory_slab *rxvm_memory_validate_slab_slot(
+        rxvm_memory_slab *slab,
+        uintptr_t address) {
     uintptr_t payload;
     uintptr_t offset;
+    uint32_t slot_sz;
 
     if (!slab ||
         slab->magic != RXVM_MEMORY_SLAB_MAGIC ||
         slab->version_reserved != RXVM_MEMORY_HEADER_VERSION ||
-        !slab->slot_size || slab->class_id >= RXVM_MEMORY_CLASS_COUNT) {
+        !(slot_sz = slab->slot_size) ||
+        slab->class_id >= RXVM_MEMORY_CLASS_COUNT) {
         return 0;
     }
     payload = (uintptr_t)rxvm_memory_slab_payload(slab);
@@ -1103,19 +1234,25 @@ static rxvm_memory_slab *rxvm_memory_validate_slab_slot(rxvm_memory_slab *slab,
         return 0;
     }
     offset = address - payload;
-    if (offset % slab->slot_size != 0 ||
-        offset / slab->slot_size >= slab->slot_count) {
+    if (__builtin_expect((slot_sz & (slot_sz - 1u)) == 0u, 1)) {
+        if ((offset & (uintptr_t)(slot_sz - 1u)) != 0u ||
+            offset >= (uintptr_t)slab->slot_count * (uintptr_t)slot_sz) {
+            return 0;
+        }
+    } else if (offset % slot_sz != 0u ||
+               offset / slot_sz >= slab->slot_count) {
         return 0;
     }
     return slab;
 }
 
-static int rxvm_memory_classify(const void *pointer,
-                                rxvm_memory_slab **out_slab,
-                                rxvm_memory_extent **out_extent) {
+static int rxvm_memory_classify_fast(const void *pointer,
+                                     uintptr_t tok,
+                                     rxvm_memory_worker *tls,
+                                     rxvm_memory_slab **out_slab,
+                                     rxvm_memory_extent **out_extent) {
     uintptr_t address;
     uintptr_t base;
-    rxvm_memory_worker *tls;
 
     *out_slab = 0;
     *out_extent = 0;
@@ -1125,15 +1262,15 @@ static int rxvm_memory_classify(const void *pointer,
     base = address & ~((uintptr_t)RXVM_MEMORY_SLAB_SIZE - 1u);
 
     /* Lock-free fast path on the owning worker's initialised tables. */
-    tls = rxvm_memory_tls_worker;
-    if (tls && rxvm_memory_worker_is_current_thread_owner(tls)) {
+    if (tls && tls->owner_thread_token == tok && tok != 0u) {
+        uint32_t si = RXVM_MEMORY_RECENT_SLAB_IDX(base);
         if (base != 0u &&
-            (base == tls->last_slab_base ||
+            (base == tls->recent_slabs[si] ||
              rxvm_memory_addr_set_contains(&tls->slab_set, base))) {
             rxvm_memory_slab *slab = rxvm_memory_validate_slab_slot(
                     (rxvm_memory_slab *)base, address);
             if (!slab) return 0;
-            tls->last_slab_base = base;
+            tls->recent_slabs[si] = base;
             *out_slab = slab;
             return 1;
         }
@@ -1169,23 +1306,34 @@ static int rxvm_memory_classify(const void *pointer,
     }
 }
 
-static rxvm_memory_result rxvm_memory_release_standard(rxvm_memory_slab *slab,
-                                                       void *pointer) {
+static int rxvm_memory_classify(const void *pointer,
+                                rxvm_memory_slab **out_slab,
+                                rxvm_memory_extent **out_extent) {
+    uintptr_t tok = rxvm_memory_current_thread_token();
+    rxvm_memory_worker *tls = rxvm_memory_tls_for_token(tok);
+    return rxvm_memory_classify_fast(pointer, tok, tls, out_slab, out_extent);
+}
+
+static rxvm_memory_result rxvm_memory_release_standard_fast(
+        rxvm_memory_slab *slab,
+        void *pointer,
+        uintptr_t tok,
+        rxvm_memory_worker *tls) {
     rxvm_memory_worker *worker = slab->owner;
     rxvm_memory_class_state *state;
 
     if (!worker || slab->owner_generation != worker->generation) {
         return RXVM_MEMORY_INVALID_POINTER;
     }
-    if (!rxvm_memory_worker_is_current_thread_owner(worker) ||
-        (rxvm_memory_tls_worker && rxvm_memory_tls_worker != worker)) {
+    if (worker->owner_thread_token != tok || tok == 0u ||
+        (tls && tls != worker)) {
         rxvm_memory_record_wrong_owner(
                 worker, RXVM_MEMORY_WRONG_OWNER_FREE);
         return RXVM_MEMORY_WRONG_OWNER;
     }
     if (!slab->live_count ||
-        ((uintptr_t)pointer - (uintptr_t)rxvm_memory_slab_payload(slab)) /
-                slab->slot_size >= slab->bump_count) {
+        ((uintptr_t)pointer - (uintptr_t)rxvm_memory_slab_payload(slab)) >=
+                (uintptr_t)slab->bump_count * (uintptr_t)slab->slot_size) {
         worker->stats.invalid_frees++;
         return RXVM_MEMORY_INVALID_POINTER;
     }
@@ -1240,15 +1388,18 @@ static rxvm_memory_result rxvm_memory_release_standard(rxvm_memory_slab *slab,
     return RXVM_MEMORY_OK;
 }
 
-static rxvm_memory_result rxvm_memory_release_extent(rxvm_memory_extent *extent) {
+static rxvm_memory_result rxvm_memory_release_extent_fast(
+        rxvm_memory_extent *extent,
+        uintptr_t tok,
+        rxvm_memory_worker *tls) {
     rxvm_memory_worker *worker = extent->owner;
 
     if (!extent->system_pointer) {
         return RXVM_MEMORY_INVALID_POINTER;
     }
     if (worker &&
-        (!rxvm_memory_worker_is_current_thread_owner(worker) ||
-         (rxvm_memory_tls_worker && rxvm_memory_tls_worker != worker))) {
+        (worker->owner_thread_token != tok || tok == 0u ||
+         (tls && tls != worker))) {
         rxvm_memory_record_wrong_owner(
                 worker, RXVM_MEMORY_WRONG_OWNER_FREE);
         return RXVM_MEMORY_WRONG_OWNER;
@@ -1308,22 +1459,50 @@ rxvm_memory_worker *rxvm_memory_worker_create(rxvm_memory_context *context) {
 }
 
 rxvm_memory_worker *rxvm_memory_enter(rxvm_memory_worker *worker) {
+    uintptr_t tok = rxvm_memory_current_thread_token();
     rxvm_memory_worker *previous = rxvm_memory_tls_worker;
-    if (worker && !rxvm_memory_worker_is_current_thread_owner(worker)) {
+    if (worker && worker->owner_thread_token != tok) {
         fprintf(stderr,
                 "RXVM memory worker entry rejected: wrong owner thread\n");
         abort();
     }
     rxvm_memory_tls_worker = worker;
+#if !defined(CREXX_VM_SINGLE_THREADED) && !defined(_WIN32)
+    if (tok != 0u) {
+        uintptr_t prim = __atomic_load_n(&g_primary_thread_token, __ATOMIC_RELAXED);
+        if (prim == 0u) {
+            uintptr_t expected = 0u;
+            (void)pthread_once(&g_primary_key_once, rxvm_memory_init_primary_key);
+            if (g_primary_key_ready &&
+                __atomic_compare_exchange_n(&g_primary_thread_token, &expected, tok,
+                                            0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+                (void)pthread_setspecific(g_primary_cleanup_key, (void *)tok);
+                prim = tok;
+            } else {
+                prim = expected;
+            }
+        }
+        if (prim == tok) {
+            __atomic_store_n(&g_primary_tls_worker, worker, __ATOMIC_RELAXED);
+        }
+    }
+#endif
     return previous;
 }
 
 void rxvm_memory_leave(rxvm_memory_worker *previous_worker) {
+#if !defined(CREXX_VM_SINGLE_THREADED) && !defined(_WIN32)
+    uintptr_t tok = rxvm_memory_current_thread_token();
+    if (tok != 0u &&
+        __atomic_load_n(&g_primary_thread_token, __ATOMIC_RELAXED) == tok) {
+        __atomic_store_n(&g_primary_tls_worker, previous_worker, __ATOMIC_RELAXED);
+    }
+#endif
     rxvm_memory_tls_worker = previous_worker;
 }
 
 rxvm_memory_worker *rxvm_memory_current_worker(void) {
-    return rxvm_memory_tls_worker;
+    return rxvm_memory_tls_for_token(rxvm_memory_current_thread_token());
 }
 
 int rxvm_memory_worker_is_current_thread_owner(
@@ -1345,10 +1524,16 @@ int rxvm_memory_worker_pressure(const rxvm_memory_worker *worker,
 
 void *rxvm_memory_alloc_bytes(rxvm_memory_worker *worker, size_t size) {
     uint8_t class_id;
-    if (!worker) worker = rxvm_memory_tls_worker;
+    int verified = 0;
+    if (!worker) {
+        uintptr_t tok = rxvm_memory_current_thread_token();
+        worker = rxvm_memory_tls_for_token(tok);
+        if (worker && worker->owner_thread_token == tok && tok != 0u) verified = 1;
+    }
     if (!worker) return rxvm_memory_alloc_oversized(0, size);
     if (rxvm_memory_byte_class(size, &class_id)) {
-        return rxvm_memory_alloc_standard(worker, class_id, size ? size : 1u);
+        return rxvm_memory_alloc_standard_checked(worker, class_id,
+                                                  size ? size : 1u, verified);
     }
     return rxvm_memory_alloc_oversized(worker, size);
 }
@@ -1380,7 +1565,12 @@ void *rxvm_memory_calloc_bytes(rxvm_memory_worker *worker,
 void *rxvm_memory_alloc_values(rxvm_memory_worker *worker, size_t count) {
     uint8_t class_id;
     size_t requested;
-    if (!worker) worker = rxvm_memory_tls_worker;
+    int verified = 0;
+    if (!worker) {
+        uintptr_t tok = rxvm_memory_current_thread_token();
+        worker = rxvm_memory_tls_for_token(tok);
+        if (worker && worker->owner_thread_token == tok && tok != 0u) verified = 1;
+    }
     if (!worker) {
         size_t fallback_size;
         if (rxvm_memory_size_multiply_overflows(count ? count : 1u,
@@ -1392,7 +1582,7 @@ void *rxvm_memory_alloc_values(rxvm_memory_worker *worker, size_t count) {
     }
     if (rxvm_memory_size_multiply_overflows(count ? count : 1u,
                                             sizeof(value), &requested)) {
-        if (!rxvm_memory_worker_is_current_thread_owner(worker)) {
+        if (!verified && !rxvm_memory_worker_is_current_thread_owner(worker)) {
             rxvm_memory_record_wrong_owner(
                     worker, RXVM_MEMORY_WRONG_OWNER_ALLOCATION);
         } else {
@@ -1401,17 +1591,24 @@ void *rxvm_memory_alloc_values(rxvm_memory_worker *worker, size_t count) {
         return 0;
     }
     if (rxvm_memory_value_class(count, &class_id)) {
-        return rxvm_memory_alloc_standard(worker, class_id, requested);
+        return rxvm_memory_alloc_standard_checked(worker, class_id, requested,
+                                                  verified);
     }
     return rxvm_memory_alloc_oversized(worker, requested);
 }
 
 void *rxvm_memory_alloc_reference_cell(rxvm_memory_worker *worker) {
-    if (!worker) worker = rxvm_memory_tls_worker;
+    int verified = 0;
+    if (!worker) {
+        uintptr_t tok = rxvm_memory_current_thread_token();
+        worker = rxvm_memory_tls_for_token(tok);
+        if (worker && worker->owner_thread_token == tok && tok != 0u) verified = 1;
+    }
     if (!worker) return rxvm_memory_alloc_oversized(0,
                                                    sizeof(rxvm_reference_cell));
-    return rxvm_memory_alloc_standard(worker, RXVM_MEMORY_CLASS_REFERENCE,
-                                      sizeof(rxvm_reference_cell));
+    return rxvm_memory_alloc_standard_checked(worker, RXVM_MEMORY_CLASS_REFERENCE,
+                                              sizeof(rxvm_reference_cell),
+                                              verified);
 }
 
 void *rxvm_memory_resize_bytes(rxvm_memory_worker *worker,
@@ -1448,12 +1645,17 @@ void *rxvm_memory_resize_bytes(rxvm_memory_worker *worker,
         return replacement;
     }
     if (!worker) worker = owner;
-    if (!rxvm_memory_worker_is_current_thread_owner(owner) ||
-        (rxvm_memory_tls_worker && rxvm_memory_tls_worker != owner) ||
-        worker != owner) {
-        rxvm_memory_record_wrong_owner(
-                owner, RXVM_MEMORY_WRONG_OWNER_RESIZE);
-        return 0;
+    {
+        uintptr_t cur_tok = rxvm_memory_current_thread_token();
+        rxvm_memory_worker *cur_tls = rxvm_memory_tls_for_token(cur_tok);
+        if (owner->owner_thread_token == 0u ||
+            owner->owner_thread_token != cur_tok ||
+            (cur_tls && cur_tls != owner) ||
+            worker != owner) {
+            rxvm_memory_record_wrong_owner(
+                    owner, RXVM_MEMORY_WRONG_OWNER_RESIZE);
+            return 0;
+        }
     }
     worker->stats.reallocation_calls++;
     old_capacity = slab ? (size_t)slab->slot_size : extent->capacity;
@@ -1495,16 +1697,19 @@ void *rxvm_memory_resize_bytes(rxvm_memory_worker *worker,
 int rxvm_memory_cow_retain(void *pointer) {
     uintptr_t address;
     uintptr_t base;
-    rxvm_memory_worker *tls = rxvm_memory_tls_worker;
+    uintptr_t tok = rxvm_memory_current_thread_token();
+    rxvm_memory_worker *tls = rxvm_memory_tls_for_token(tok);
+    uint32_t si;
 
-    if (!pointer || !tls || !rxvm_memory_worker_is_current_thread_owner(tls))
+    if (!pointer || !tls || tls->owner_thread_token != tok || tok == 0u)
         return 0;
     address = (uintptr_t)pointer;
     if ((address & (sizeof(void *) - 1u)) != 0u) return 0;
     base = address & ~((uintptr_t)RXVM_MEMORY_SLAB_SIZE - 1u);
+    si = RXVM_MEMORY_RECENT_SLAB_IDX(base);
 
     if (base != 0u &&
-        (base == tls->last_slab_base ||
+        (base == tls->recent_slabs[si] ||
          rxvm_memory_addr_set_contains(&tls->slab_set, base))) {
         rxvm_memory_slab *slab = rxvm_memory_validate_slab_slot(
                 (rxvm_memory_slab *)base, address);
@@ -1518,7 +1723,7 @@ int rxvm_memory_cow_retain(void *pointer) {
         if (slot_idx >= slab->bump_count) return 0;
         cow_table = rxvm_memory_slab_ensure_cow_table(tls, slab);
         if (!cow_table || cow_table[slot_idx] == UINT32_MAX) return 0;
-        tls->last_slab_base = base;
+        tls->recent_slabs[si] = base;
         cow_table[slot_idx]++;
         rxvm_memory_note_cow_admitted();
         return 1;
@@ -1540,16 +1745,19 @@ int rxvm_memory_cow_retain(void *pointer) {
 int rxvm_memory_cow_is_unique(const void *pointer) {
     uintptr_t address;
     uintptr_t base;
-    rxvm_memory_worker *tls = rxvm_memory_tls_worker;
+    uintptr_t tok = rxvm_memory_current_thread_token();
+    rxvm_memory_worker *tls = rxvm_memory_tls_for_token(tok);
+    uint32_t si;
 
-    if (!pointer || !tls || !rxvm_memory_worker_is_current_thread_owner(tls))
+    if (!pointer || !tls || tls->owner_thread_token != tok || tok == 0u)
         return 0;
     address = (uintptr_t)pointer;
     if ((address & (sizeof(void *) - 1u)) != 0u) return 0;
     base = address & ~((uintptr_t)RXVM_MEMORY_SLAB_SIZE - 1u);
+    si = RXVM_MEMORY_RECENT_SLAB_IDX(base);
 
     if (base != 0u &&
-        (base == tls->last_slab_base ||
+        (base == tls->recent_slabs[si] ||
          rxvm_memory_addr_set_contains(&tls->slab_set, base))) {
         rxvm_memory_slab *slab = rxvm_memory_validate_slab_slot(
                 (rxvm_memory_slab *)base, address);
@@ -1580,12 +1788,16 @@ int rxvm_memory_cow_is_unique(const void *pointer) {
 rxvm_memory_result rxvm_memory_release(void *pointer) {
     rxvm_memory_slab *slab;
     rxvm_memory_extent *extent;
+    uintptr_t tok;
+    rxvm_memory_worker *tls;
     if (!pointer) return RXVM_MEMORY_OK;
-    if (rxvm_memory_classify(pointer, &slab, &extent)) {
-        if (slab) return rxvm_memory_release_standard(slab, pointer);
-        return rxvm_memory_release_extent(extent);
+    tok = rxvm_memory_current_thread_token();
+    tls = rxvm_memory_tls_for_token(tok);
+    if (rxvm_memory_classify_fast(pointer, tok, tls, &slab, &extent)) {
+        if (slab) return rxvm_memory_release_standard_fast(slab, pointer, tok, tls);
+        return rxvm_memory_release_extent_fast(extent, tok, tls);
     }
-    if (rxvm_memory_tls_worker) rxvm_memory_tls_worker->stats.invalid_frees++;
+    if (tls) tls->stats.invalid_frees++;
     return RXVM_MEMORY_INVALID_POINTER;
 }
 
@@ -1746,6 +1958,12 @@ size_t rxvm_memory_worker_destroy(rxvm_memory_worker *worker) {
     context = worker->context;
     leaks = (size_t)worker->stats.live_allocations;
     if (rxvm_memory_tls_worker == worker) rxvm_memory_tls_worker = 0;
+#if !defined(CREXX_VM_SINGLE_THREADED) && !defined(_WIN32)
+    if (__atomic_load_n(&g_primary_tls_worker, __ATOMIC_RELAXED) == worker) {
+        __atomic_store_n(&g_primary_tls_worker, (rxvm_memory_worker *)0,
+                         __ATOMIC_RELAXED);
+    }
+#endif
 
     rxvm_memory_mutex_lock(&context->mutex);
     cursor = &context->workers;

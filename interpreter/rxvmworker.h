@@ -124,6 +124,9 @@ typedef struct rxvm_reaper_state {
     size_t scratch_limit;
     uint64_t (*clock_ns)(void *data);
     void *clock_data;
+#if defined(CREXX_VM_NO_CLOCK)
+    uint64_t synthetic_clock_ns;
+#endif
     rxvm_reaper_metrics metrics;
 } rxvm_reaper_state;
 

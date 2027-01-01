@@ -1590,13 +1590,13 @@ static rxvm_executor_request_state executor_worker_call(
                                   encode_arguments, encoded_result) != 0) {
             goto execution_failed;
         }
-        result_length = encoded_result->binary_length;
-        if ((!encoded_result->binary_value && result_length) ||
+        result_length = rxvm_bin_len(encoded_result);
+        if ((!rxvm_bin_ptr(encoded_result) && result_length) ||
             result_length == SIZE_MAX) goto setup_failed;
         copy = (unsigned char *)malloc(result_length + 1u);
         if (!copy) goto setup_failed;
         if (result_length) {
-            memcpy(copy, encoded_result->binary_value, result_length);
+            memcpy(copy, rxvm_bin_ptr(encoded_result), result_length);
         }
         copy[result_length] = 0;
         /* A taskwork result is encoded as a complete RXCV document.  The
@@ -1643,13 +1643,13 @@ static rxvm_executor_request_state executor_worker_call(
                                   encode_arguments, encoded_result) != 0) {
             goto execution_failed;
         }
-        result_length = encoded_result->binary_length;
-        if ((!encoded_result->binary_value && result_length) ||
+        result_length = rxvm_bin_len(encoded_result);
+        if ((!rxvm_bin_ptr(encoded_result) && result_length) ||
             result_length == SIZE_MAX) goto setup_failed;
         copy = (unsigned char *)malloc(result_length + 1u);
         if (!copy) goto setup_failed;
         if (result_length) {
-            memcpy(copy, encoded_result->binary_value, result_length);
+            memcpy(copy, rxvm_bin_ptr(encoded_result), result_length);
         }
         copy[result_length] = 0;
         result_out->type = RXVM_EXECUTOR_REGISTER_BINARY;
@@ -1660,17 +1660,17 @@ static rxvm_executor_request_state executor_worker_call(
 
     result_out->type = expected_result;
     if (expected_result == RXVM_EXECUTOR_REGISTER_INTEGER) {
-        result_out->integer = (int64_t)return_value->int_value;
+        result_out->integer = (int64_t)rxvm_get_int(return_value);
     } else if (expected_result == RXVM_EXECUTOR_REGISTER_STRING ||
                expected_result == RXVM_EXECUTOR_REGISTER_BINARY) {
         const void *source = expected_result ==
                 RXVM_EXECUTOR_REGISTER_STRING
-                ? (const void *)return_value->string_value
-                : (const void *)return_value->binary_value;
+                ? (const void *)rxvm_str_ptr(return_value)
+                : (const void *)rxvm_bin_ptr(return_value);
         size_t length = expected_result ==
                 RXVM_EXECUTOR_REGISTER_STRING
-                ? (size_t)return_value->string_length
-                : return_value->binary_length;
+                ? (size_t)rxvm_str_len(return_value)
+                : rxvm_bin_len(return_value);
         int wrap_channel_value = request->uses_task_binding &&
                 request->expected_result == RXVM_EXECUTOR_REGISTER_NONE;
         size_t prefix = wrap_channel_value ? 12u : 0u;

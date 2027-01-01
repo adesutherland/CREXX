@@ -20,12 +20,12 @@ static void set_disable_env(const char* value) {
 }
 
 static int expect_signal(const char* label, value* signal, rxinteger expected) {
-    if (signal->int_value == expected) return 0;
+    if (rxvm_get_int(signal) == expected) return 0;
     fprintf(stderr,
             "%s: expected signal %jd, got %jd\n",
             label,
             (intmax_t)expected,
-            (intmax_t)signal->int_value);
+            (intmax_t)rxvm_get_int(signal));
     return 1;
 }
 
@@ -55,7 +55,7 @@ static void invalid_nested_argument_function(
     if (args < 1 || !argv || !argv[0]) return;
     root = (value*)argv[0];
     set_num_attributes(root, 1);
-    set_string(root->attributes[0], invalid_utf8, 1);
+    set_string(rxvm_attr_at(root, 0), invalid_utf8, 1);
 }
 
 static void valid_nested_argument_function(
@@ -70,7 +70,7 @@ static void valid_nested_argument_function(
     if (args < 1 || !argv || !argv[0]) return;
     root = (value*)argv[0];
     set_num_attributes(root, 1);
-    set_null_string(root->attributes[0], "valid text");
+    set_null_string(rxvm_attr_at(root, 0), "valid text");
 }
 
 static void mutate_valid_non_ascii_argument_function(
@@ -84,7 +84,7 @@ static void mutate_valid_non_ascii_argument_function(
     (void)signal;
     if (args < 1 || !argv || !argv[0]) return;
     text = (value*)argv[0];
-    if (text->string_length > 0u) text->string_value[0] = 'E';
+    if (rxvm_str_len(text) > 0u) rxvm_mutable_str_ptr(text)[0] = 'E';
 }
 
 int main(void) {

@@ -467,7 +467,8 @@ test_meta_misc() .locals=30
     brf meta_fail, r0
 
     metaloadedprocs r4,r1
-    igt r0,r4,0
+    getattrs r5,r4
+    igt r0,r5,0
     brf meta_fail, r0
 
     load r6,"__definitely_missing_crexx_module_586__"

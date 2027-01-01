@@ -1,8 +1,9 @@
 # Minimal single-thread RXVM experiment
 
 This opt-in build supports the Mainframe Lab application-port experiment. It
-uses the actual switch interpreter and RXBIN 008 loader, with unchanged 64-bit
-Rexx integers, values, procedure calls and synchronous language signals.
+uses the actual switch interpreter, `UOR64` 64-byte single-domain union
+registers, and RXBIN 009 (`cReXx009`) loader, with unchanged 64-bit Rexx
+integers, values, procedure calls and synchronous language signals.
 The normal top-level desktop build is unchanged.
 
 This directory owns the maintained CMS/TSO build and package recipes. Shared
@@ -53,11 +54,11 @@ C11 atomics + `Threads::Threads`). All of those capability toggles remain `OFF`
 by default in this leaf so freestanding/CMS/TSO/WASM single-threaded C99 builds
 are unaffected.
 
-All valid `RXBIN 008` modules—including monolithic standard-library bundles
+All valid little-endian `RXBIN 009` modules—including monolithic standard-library bundles
 such as `library.rxbin` containing uncalled wrappers for `NET_TLS`, `CONCURRENCY`
 or `REFLECTION`—load without rejection (`-n` aliases `--no-autoload` so flags
-fit 8-byte CMS `PLIST` tokens; container-level feature flags were retired in
-`RXBIN 008`). Programs can inspect the active runtime profile
+fit 8-byte CMS `PLIST` tokens; container-level capability flags were retired in
+`RXBIN 008` and remain VM-owned in `RXBIN 009`). Programs can inspect the active runtime profile
 and capabilities proactively through `rxlean -v` or reserved read-only `GETENV`
 keys (`__CREXX_VM_PROFILE`, `__CREXX_VM_CAPS`, `__CREXX_VM_EXCLUDED_CAPS`,
 `__CREXX_VM_DECIMAL`). Channel, socket, reflection, clock and optional disabled

@@ -2,7 +2,7 @@
 
 > Forward Release 1.0 architecture—including pre-Release-1 `RXAS 1.0` ISA rationalization, **RXVM Frontier**, **`rxforge`** (ahead-of-time native compiler), **`rxlean`** (minimal-footprint VM + WebAssembly dynamic profile), `Decimal128` / IBM hardware decimal backends, and COW value copy elision—is coordinated in [`../../interpreter/ROADMAP.md`](../../interpreter/ROADMAP.md). This guide documents the currently implemented runtime contract.
 
-The `rxvm` interpreter is the runtime component of the `crexx` toolchain. It loads, links, and executes the compiled `.rxbin` bytecode. Its design supports portable switch dispatch and, on GNU/Clang-family compilers, direct threaded code (computed gotos), aggressive stack frame recycling, and an optimized value struct to handle REXX dynamic typing. The current `.rxbin` format is `008` (`cReXx008`), a coordinated compatibility break for the compacted `RXAS 1.0` 530-opcode ISA with no `007`/`006` reader and with container-header `feature_flags` retired in favor of VM-owned runtime capability inquiry (`rxvmcaps.h`). Its linker-sealed, text-backed/numeric-ID semantic graph, rule-neutral query surface, numeric type/member/factory operands, and follow-on cache/overlay design are specified in [RXBIN_SEMANTIC_GRAPH.md](RXBIN_SEMANTIC_GRAPH.md).
+The `rxvm` interpreter is the runtime component of the `crexx` toolchain. It loads, links, and executes the compiled `.rxbin` bytecode. Its design supports portable switch dispatch and, on GNU/Clang-family compilers, direct threaded code (computed gotos), aggressive stack frame recycling, and a single-domain 1-cache-line tagged-union value struct (`UOR64`, `sizeof(value) == 64` bytes) to handle REXX dynamic typing with zero small-value heap allocations. The current `.rxbin` format is `009` (`cReXx009`), unifying all five VMs (`rxbvm`, `rxtvm`, `rxlean`, `rxwasm`, `rxnano`) and tools onto one 8-byte-aligned `uint16_t` width-flagged halfword & XIP container (`RXM9`/`RXQ9`/`RXC9`/`RXD9`/`RXG9`/`RXI9`) with no `008`/`007`/`006` reader and with VM-owned runtime capability inquiry (`rxvmcaps.h`). Its linker-sealed, text-backed/numeric-ID semantic graph, rule-neutral query surface, numeric type/member/factory operands, and follow-on cache/overlay design are specified in [RXBIN_SEMANTIC_GRAPH.md](RXBIN_SEMANTIC_GRAPH.md).
 
 The CLI `-E encoding` selects the page for subsequently opened VM application
 text files. It does not transcode RXBIN or explicit `.binary` streams. Native
@@ -11,13 +11,13 @@ remains UTF-8.
 
 The opt-in [minimal static-only `rxlean` port](../../ports/single-threaded/README.md)
 (`bin/rxlean` and self-contained `bin/librxlean.a`) uses the same switch VM,
-64-bit Rexx integers, zero-copy `segment.binary` dispatch (`CREXX_VM_COMPACT`),
-and `RXBIN 008`. `NTHREADED` alone only selects switch dispatch and leaves
-ordinary OS workers enabled. In its freestanding single-threaded default
+64-bit Rexx integers, `UOR64` 64-byte single-domain union registers, zero-copy
+`segment.binary` dispatch (`CREXX_VM_COMPACT`), and `RXBIN 009`. `NTHREADED`
+alone only selects switch dispatch and leaves ordinary OS workers enabled. In its freestanding single-threaded default
 (`CREXX_VM_SINGLE_THREADED=1`), `rxlean` removes executors/OS workers, keeps
 per-context execution-owner bookkeeping, nested active-context restoration and
 allocator ownership, and must not be called concurrently across OS threads.
-All valid `RXBIN 008` modules load without header capability rejection
+All valid little-endian `RXBIN 009` modules load without header capability rejection
 (`-n` aliases `--no-autoload`); programs can inspect the active runtime profile
 and capability mask proactively via `rxlean -v` or read-only `GETENV` keys
 (`__CREXX_VM_PROFILE`, `__CREXX_VM_CAPS`, `__CREXX_VM_EXCLUDED_CAPS`,
@@ -104,27 +104,28 @@ code in the existing `sig_atomic_t` mask without reclassifying Level B errors.
 The Level C condition dispatcher and producers remain under the whole-SIGNAL
 instruction review.
 
-## Packing a program for RXNano
+## Running and linking programs for RXNano
 
 The [RXNano engine](../../interpreter/ROADMAP.md#8-rxnano-ultra-compact-freestanding--xip-engine-rxnano-01-approved-2026-12-27)
-can execute RXBIN 008 directly or run a packed image in place. The ordinary
-`stage-product` install provides `bin/rxnano`, its static library,
-`include/rxnano.h` and `bin/rxnano-pack.rxbin`. Mac ARM builds the portable
-packer once for all SDKs. The minimal `core-vm` bootstrap stays unchanged.
+mounts `RXBIN 009` (`cReXx009`) `.rxbin` containers directly in place with zero
+bytecode or literal RAM copies (the separate `.rxnbin` sidecar format and
+standalone `rxnano-pack.crexx` tool retired with `RXBIN 009`). The ordinary
+`stage-product` install provides `bin/rxnano`, `librxnano.a`, and
+`include/rxnano.h`.
 
-For a linked, self-contained program, set `bin` to the installation's
-`bin` directory and select the target byte order.
+For a linked, self-contained XIP program, link with `rxlink -s` (adding
+`--endian=be` when pre-swapping an XIP `.rxbin` for big-endian S/370 CMS `DCSS`
+or `RXNANO_XIP_ONLY` big-endian targets; cross-endian hosts without
+`RXNANO_XIP_ONLY` byte-swap automatically at load time):
 
 ```sh
-"$bin/rxbvm" --no-autoload "$bin/rxnano-pack.rxbin" "$bin/rxfnsl-rxas.rxbin" \
-    "$bin/rxfnsl.rxbin" "$bin/library.rxbin" "$bin/rxfs.rxplugin" \
-    -a --endian=le program.rxbin program.rxnbin
-"$bin/rxnano" --no-autoload program.rxnbin
+"$bin/rxlink" -s -o program program.rxbin "$bin/library.rxbin"
+"$bin/rxnano" --no-autoload program.rxbin
 ```
 
-Use `--endian=be` for big-endian targets. An `RXNANO_XIP_ONLY` build needs
-a native-endian packed image. For a separately loaded standard library,
-pack it as `library.rxnbin` too and use `--autoload -l <directory>`.
+For embedded firmware or C `.rodata` arrays, `rxcpack --c-array <symbol>` emits
+an 8-byte-aligned `const unsigned char[]` `cReXx009` image ready for
+`rxnano_mount_xip()`.
 
 For [Nano-Forge](../../INSTALL-RUN.md#nano-forge-on-develop), both Core and
 the SDK ship `include/rxnano_forge_rt.h` alongside the `bin/` tree. Generated
@@ -220,7 +221,7 @@ the correct execution host.
 
 The execution of a program within `rxvm` is handled in discrete phases (as defined in `interpreter/rxvml/rxvm.h`):
 1. **Creation**: `rxvm_create()` allocates the root `rxvm_context`.
-2. **Loading**: `rxvm_load()` ingests one or more `008` (`cReXx008`) containers, validates the fixed header (with offset `12..15` reserved zero) and six sections, materializes portable constants/metadata and the semantic graph, expands variable-integer instructions into the normal runtime image, and loads each module directory entry into an internal `module` struct. A linked container shares one materialized pool and graph across its modules; concatenated archive containers remain independently owned.
+2. **Loading**: `rxvm_load()` ingests one or more `009` (`cReXx009`) containers, validates the fixed 64-byte header and six sections (`RXM9`, `RXQ9`, `RXC9`, `RXD9`, `RXG9`, `RXI9`), materializes portable constants/metadata and the semantic graph, decodes width-flagged `uint16_t` halfword instructions (`hw_pc` -> `word_pc`) into the normal runtime image, and loads each module directory entry into an internal `module` struct. A linked container shares one materialized pool and graph across its modules; concatenated archive containers remain independently owned.
    File and buffer loads each keep one caller-owned `rxbin_reader` through the
    complete operation, closing unread state on every exit. Delivered modules
    transfer to the VM independently of that reader. Concurrent contexts do not
@@ -414,7 +415,7 @@ dispatch policy remain with the existing VM code. An index from another
 context also selects the ordered fallback. This changes rebuild cost without
 changing the public rebuild APIs, dirty flags or canonical graph authority.
 
-Under RXBIN 008 the loader validates and retains the materialized sealed-image
+Under RXBIN 009 the loader validates and retains the materialized sealed-image
 semantic graph. During linking it builds one process-local graph binding with a
 dense callable-ID-to-`proc_runtime *` array and bound factory/provider rows.
 Numeric type/member/factory operands and graph indexes avoid rediscovering
@@ -859,8 +860,11 @@ REXX-level stepping should usually use exact-address `.meta_source_step`
 metadata so it stops on authored clause boundaries or debugger-selected active
 ranges.
 
-`metaloaddata` exposes structured metadata records to Level B handlers. The
-record string is the value itself, and numbered attributes carry the payload:
+`metaloaddata` exposes structured metadata records to Level B handlers as
+pure single-domain `RXVM_VAL_OBJ` values (matching `metaloadedmodules` and
+`metaloadedprocs`, whose array length is read via `getattrs`). Each record's
+runtime type tag is read via `typeof` (`".meta_source_step"` or
+`".meta_trace_event"`), and numbered 1-based attributes carry the payload:
 
 - `.meta_source_step`: `[step_id, clause_id, flags, file, line,
   active_start_column, active_end_column, whole_source_line]`
@@ -901,72 +905,61 @@ metadata inspection to fail. Linked images built with `STRIP SOURCE` do not
 carry `META_SOURCE_STEP` or `META_TRACE_EVENT`; they are not source-level TRACE
 or RXDB debug artifacts.
 
-### `value` (Dynamic Typing Representation)
-Classic REXX is dynamically typed, but the VM keeps frequently used native
-representations direct. The selected Release 1 register layout is
-`RXVM_VALUE_LAYOUT_NAME == "L32SDH"` with
-`RXVM_VALUE_ABI_VERSION == 2`. It is 176 bytes in the normal 64-bit UTF-8
-product and 168 bytes in a 64-bit `NUTF8` build. Compile-time assertions in
-`interpreter/rxvalue.h` enforce those sizes.
+### `value` (Single-Domain 1-Cache-Line Tagged Union — `UOR64`)
+Classic REXX is dynamically typed, and all 544 opcodes in `RXAS 1.0` obey a
+strict single-domain register invariant. The Release 1 register layout across
+Frontier `rxvm` (`rxbvm`, `rxtvm`), `rxlean`, `rxwasm`, `rxpa`, decimal plugins,
+and `rxforge`/ORC JIT is `RXVM_VALUE_LAYOUT_NAME == "UOR64"` with
+`RXVM_VALUE_ABI_VERSION == 3` (`sizeof(value) == 64` bytes — exactly one CPU
+cache line on both LP64 and ILP32, statically asserted in
+`interpreter/rxvalue.h`; `rxnano` uses its `24 B` LP64 / `16 B` ILP32
+`nano_value` union).
 
-The selected shape has no inline string. Its direct fields are:
+Each 64-byte `value` holds a 16-byte header (`status`, `kind`, `val_flags`,
+`dec_exp` / `type_id`, `byte_len`, `char_len`) followed by a 48-byte domain
+union `u`:
 
-- the partitioned 32-bit status word, signed 64-bit integer and binary64 float;
-- a direct decimal payload pointer;
-- a direct string pointer and raw `size_t` allocation capacity, followed by
-  32-bit logical byte length, character count and private UTF-8 cache positions;
-- a direct binary pointer with raw `size_t` actual length and capacity;
-- direct native-payload operations and flags;
-- direct reference identity and reference payload cells;
-- the direct immutable object-type descriptor; and
-- direct live/unlinked attribute maps, backing-block list, native-width
-  capacity/count metadata and active attribute count.
+- **`RXVM_VAL_NONE`**: empty / reset register (`0` heap bytes);
+- **`RXVM_VAL_INT64`**: signed 64-bit integer `u.int_val.v` plus an optional
+  inline canonical decimal-text memo (`u.int_val.memo_str[24]`,
+  `RXVM_VAL_FLAG_MEMO_STR`) accelerating repeated `ITOS`/`STOI` without heap
+  traffic;
+- **`RXVM_VAL_FLOAT64`**: IEEE-754 binary64 float `u.f64`;
+- **`RXVM_VAL_DEC_FAST`**: inline `mc_dec64` coefficient (`u.dec_coeff`),
+  exponent (`dec_exp`), and active/digits/sign bits in `val_flags` (`0` heap
+  bytes for `DIGITS <= 18`);
+- **`RXVM_VAL_SSO`**: inline Short-String Optimization storing up to `43` UTF-8
+  bytes + NUL directly inside the register (`u.sso.buf[44]`) together with
+  16-bit `(byte_len, char_len)` and an inline `(cache_byte_pos, cache_char_pos)`
+  UTF-8 rune cursor (`0` heap bytes);
+- **`RXVM_VAL_CSTR`**: zero-copy immutable constant-pool string view (`u.cstr.ptr`)
+  with 32-bit `(byte_len, char_len)` and inline `(cache_byte_pos, cache_char_pos)`
+  UTF-8 rune cursor (`0` heap bytes);
+- **`RXVM_VAL_OBJ`**: inline object header (`attributes`, `num_attributes`,
+  `max_num_attributes`, `type_ref`, `native_ops`) directly in the 48-byte union
+  (`0` object-box sidecar allocations); and
+- **Heap box variants** (`RXVM_VAL_STR` for mutable/COW strings `> 43 B` with an
+  optional lazy `STOI` memo integer, `RXVM_VAL_BIN`, `RXVM_VAL_DEC_HEAP`,
+  `RXVM_VAL_REF`, and `RXVM_VAL_STEM`) allocated from the worker slab arena.
 
-Only string logical metrics are narrowed to 32 bits. Untrusted or growing
-string ingress is checked once before mutation; invariant-preserving hot stores
-are direct. Allocation capacities, allocation arithmetic, binary actual length,
-decimal sizes and attribute counts remain `size_t`. They are not encoded,
-shifted or decoded on access.
+Whole-register writes (`ICOPY`, `IADD`, `ISUB`, `IMULT`, `INC*`, `DEC*`, `BCT*`,
+`LOAD`, and all 22 `XTOY_REG_REG` conversions) transition `v->kind` cleanly to
+the target domain, releasing any active reference target, diagnostic attachment,
+native finalizer, or COW/heap box when present while taking a lock-free inline
+fast path on clean scalar/`SSO`/`CSTR`/`DEC_FAST` registers. `IADD`, `ISUB`, and
+`IMULT` still write the deterministic 64-bit two's-complement wrapped result
+before raising `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`).
 
-The seven register/literal `IADD`, `ISUB` and `IMULT` forms (together with
-`INC*`, `DEC*`, `BCT*`, `BCTNM*`, `BCF*` and `BCTP*`) write only the
-destination integer component, like `ICOPY`. They read their operands and write
-the deterministic 64-bit two's-complement wrapped result into `int_value`
-before raising `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`), so
-destination/source aliasing is supported and `SIGIGNORE` or a resuming handler
-observes defined two's-complement arithmetic. String, decimal, binary,
-reference/native payloads, attributes, object type and status flags are
-preserved; arithmetic does not retire an unrelated component. In particular,
-integer multiply by one has the same value effects as `ICOPY`. Whole-value
-reset and retirement remain explicit lifetime operations. The generic
-`set_int` helper retains its reference/native retirement behavior for the
-instructions and native callers that use that value-overwrite contract.
-
-String, decimal, binary and attribute storage are side allocations owned by the
-same worker allocator as the containing register. String storage begins in the
-32-byte capacity class and grows through power-of-two classes. Decimal storage
-keeps the engine's payload address direct in `value`; a fixed 16-byte
-`rxvm_decimal_metadata` header containing raw `size_t` length and capacity is
-immediately before that payload. Header and payload are one allocation, so
-decimal growth does not require a separate descriptor allocation or a second
-hot pointer indirection. Binary and attribute storage retain their direct
-metadata because moving those families behind descriptors did not earn their
-lifecycle and code-size cost.
-
-Logical reset is deliberately sticky. `value_zero()` clears observable state
-but retains ordinary string, decimal, binary and attribute capacity for the
-same register's later reuse. Physical destruction (`clear_value()` /
-`destroy_value_storage()`) runs native finalizers, destroys nested values and
-returns every owned side allocation. There is no automatic pressure or
-per-reset reclamation check in this baseline. `rxvm_memory_trim()` is an
-explicit quiescent operation that releases only the central depot's empty
-reserve; a later reclamation design requires its own evidence and approval.
+`clear_value()` / `destroy_value_storage()` runs native finalizers, destroys
+nested attribute values, and returns owned heap boxes to the worker slab
+allocator. `rxvm_memory_trim()` remains an explicit quiescent operation that
+releases the central depot's empty slab reserve.
 
 The register structure is an internal, rebuild-together VM ABI, not an RXBIN
-format or transport envelope. The compiler, RXVM/RXVML, RXPA, bundled decimal
-plugins and any native consumer including `rxvalue.h` must be rebuilt together
-when `RXVM_VALUE_ABI_VERSION` changes. A `value` pointer must never be serialized
-or sent to another process or host.
+format or transport envelope. The compiler, RXVM/RXVML, `rxlean`, RXPA, bundled
+decimal plugins and any native consumer including `rxvalue.h` must be rebuilt
+together when `RXVM_VALUE_ABI_VERSION` changes. A `value` pointer must never be
+serialized or sent to another process or host.
 
 ### Worker Slab and Sidecar Allocation
 
@@ -3168,11 +3161,11 @@ operand slot now contains an index into a `FLOAT_CONST` record in
 `const_pool`, and the interpreter resolves that record when a float operand is
 read.
 
-In RXBIN 008 the loader decodes the canonical variable-integer instruction
-section and portable constant/metadata records before execution. The base
-format deliberately does not compress sections. By the time `run()` starts,
-the module again presents a normal `bin_code[]` plus native constant-pool
-buffer, while graph-bearing operands remain dense graph IDs.
+The RXBIN 009 loader decodes the `RXQ9` halfword instruction stream into
+`bin_code[]` and builds the native constant pool before `run()` starts.
+Graph operands remain dense graph IDs. The compact `rxnano` VM executes
+directly from the same image. See the [container layout](RXBIN_SEMANTIC_GRAPH.md)
+for the alignment and compression rules.
 
 ## 4. Current Interface Dispatch in the VM
 
@@ -3194,7 +3187,7 @@ of the older object model:
 `resolvemethod` and `resolvefactory` both return a `proc_runtime *` in a normal
 register, and the existing `dcall` path performs the actual invocation. Human
 RXAS/RXDAS uses callable descriptors (`rxsig1|name|return_type|args`), but a
-linked 008 instruction carries a numeric graph member/factory ID. Signatures
+linked 009 instruction carries a numeric graph member/factory ID. Signatures
 are validated while the graph and bindings are built, not reparsed on the
 sealed success path.
 

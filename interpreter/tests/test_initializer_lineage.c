@@ -51,11 +51,11 @@ static int probe_writer(int stream, const char *bytes, size_t length,
     CHECK(probe->context->initializer_entry_procedure == saved_proc &&
           saved_proc != NULL && probe->context->initializer_entry_depth > 0u,
           "initializer has an active procedure and depth during execution");
-    CHECK(probe->owner->globals[0]->int_value == 1,
+    CHECK(rxvm_get_int(probe->owner->globals[0]) == 1,
           "internal helper ran before public reentry");
     CHECK(rxvm_call(probe->context, "lineage.helper", 0, NULL) != 0,
           "public reentry to initializing module rejects");
-    CHECK(probe->owner->globals[0]->int_value == 1,
+    CHECK(rxvm_get_int(probe->owner->globals[0]) == 1,
           "rejected public reentry has no body effect");
     CHECK(probe->context->ext_proc == saved_proc &&
           probe->context->ext_ret == saved_ret,
@@ -91,15 +91,15 @@ int main(int argc, char **argv) {
           "initializer restores inactive procedure and depth");
     CHECK(probe.owner->initializer_state == RXVM_INIT_READY,
           "initializer publishes READY after successful completion");
-    CHECK(probe.owner->globals[0]->int_value == 2,
+    CHECK(rxvm_get_int(probe.owner->globals[0]) == 2,
           "second internal helper ran after callback");
     CHECK(rxvm_initialize(context) == 0,
           "repeated initialization succeeds without rerunning body");
-    CHECK(probe.owner->globals[0]->int_value == 2 && probe.writes == 1,
+    CHECK(rxvm_get_int(probe.owner->globals[0]) == 2 && probe.writes == 1,
           "repeated initialization leaves completed state unchanged");
     CHECK(rxvm_call(context, "lineage.helper", 0, NULL) == 0,
           "public helper entry succeeds after READY");
-    CHECK(probe.owner->globals[0]->int_value == 3,
+    CHECK(rxvm_get_int(probe.owner->globals[0]) == 3,
           "post-READY public call executes once");
     context->active.output_writer = NULL;
     context->active.output_userdata = NULL;

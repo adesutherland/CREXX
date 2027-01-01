@@ -105,6 +105,7 @@ typedef struct rxvm_graph_binding {
      * miss. The graph is immutable for the lifetime of this binding. */
     unsigned char task_graph_digest[32];
     unsigned char task_graph_digest_valid;
+    unsigned char callable_targets_pinned;
 } rxvm_graph_binding;
 
 #define RXVM_METHOD_CACHE_WAYS 2u
@@ -158,6 +159,8 @@ struct module {
     size_t procedure_count;    /* Number of runtime procedures */
     proc_runtime_lookup_entry *proc_runtime_lookup; /* Sorted constant pool offsets -> runtime procedures */
     size_t proc_runtime_lookup_size;
+    proc_runtime_lookup_entry *proc_offset_hash; /* Open-addressed O(1) constant pool offset -> runtime procedure */
+    size_t proc_offset_hash_mask;
     bin_code *execution_image; /* Owned process-local operand/dispatch image; canonical segment.binary stays immutable */
     rxvm_graph_binding *graph_binding; /* Shared process-local callable bindings for file->semantic_graph */
     uint32_t *dynamic_site_cache_slots; /* Instruction-word index -> cache slot, or UINT32_MAX */
@@ -168,7 +171,7 @@ struct module {
     unsigned char dynamic_site_caches_ready;
 };
 
-static inline proc_runtime *rxvm_bound_graph_callable(
+RX_INLINE proc_runtime *rxvm_bound_graph_callable(
         const rxvm_graph_binding *binding,
         RxCallableId callable) {
     if (!binding || callable >= binding->callable_count ||
@@ -176,7 +179,7 @@ static inline proc_runtime *rxvm_bound_graph_callable(
     return binding->callable_targets[callable];
 }
 
-static inline const rxvm_graph_factory_binding *rxvm_bound_graph_factory(
+RX_INLINE const rxvm_graph_factory_binding *rxvm_bound_graph_factory(
         const rxvm_graph_binding *binding,
         RxFactoryId factory) {
     if (!binding || factory >= binding->factory_count ||
@@ -184,7 +187,7 @@ static inline const rxvm_graph_factory_binding *rxvm_bound_graph_factory(
     return &binding->factory_bindings[factory];
 }
 
-static inline rxvm_dynamic_site_cache *rxvm_dynamic_cache_for_site(
+RX_INLINE rxvm_dynamic_site_cache *rxvm_dynamic_cache_for_site(
         module *mod,
         size_t instruction_index) {
     uint32_t slot;
@@ -196,11 +199,24 @@ static inline rxvm_dynamic_site_cache *rxvm_dynamic_cache_for_site(
     return &mod->dynamic_site_caches[slot];
 }
 
-static inline proc_runtime *rxvm_get_module_runtime_procedure(module *mod, size_t proc_offset) {
+RX_INLINE proc_runtime *rxvm_get_module_runtime_procedure(module *mod, size_t proc_offset) {
     size_t left;
     size_t right;
 
-    if (!mod || proc_offset >= mod->segment.const_size || !mod->proc_runtime_lookup) return 0;
+    if (!mod || proc_offset >= mod->segment.const_size) return 0;
+
+    if (mod->proc_offset_hash) {
+        size_t mask = mod->proc_offset_hash_mask;
+        size_t slot = ((proc_offset >> 3u) * (size_t)0x9e3779b1u) & mask;
+        for (;;) {
+            size_t entry_off = mod->proc_offset_hash[slot].offset;
+            if (entry_off == proc_offset) return mod->proc_offset_hash[slot].runtime;
+            if (entry_off == SIZE_MAX) return 0;
+            slot = (slot + 1u) & mask;
+        }
+    }
+
+    if (!mod->proc_runtime_lookup) return 0;
 
     left = 0;
     right = mod->proc_runtime_lookup_size;
@@ -551,8 +567,8 @@ typedef char rxvm_stack_frame_must_remain_176_bytes[
 #else
 #define PROC_OP(n)                   ((proc_runtime *)((pc+(n))->handler))
 #endif
-#define INT_VAL(vx)                  vx->int_value
-#define FLOAT_VAL(vx)                vx->float_value
+#define INT_VAL(vx)                  (rxvm_get_int((vx)))
+#define FLOAT_VAL(vx)                (__builtin_expect((vx)->kind == RXVM_VAL_FLOAT64, 1) ? (vx)->u.float_value : 0.0)
 
 //
 // PEJ Macros   April 2021
@@ -567,14 +583,14 @@ typedef char rxvm_stack_frame_must_remain_176_bytes[
 // maximum size of rxinteger is 20 digits plus sign
 // maximum size of double is about 16 decimal digits plus sign
 
-#define S2INT(t,s)                 { if ((s)->string_length>20)  goto convlength;                       \
+#define S2INT(t,s)                 { if (rxvm_str_len(s)>20)  goto convlength;                         \
                                     null_terminate_string_buffer((s));                                  \
-                                    (t) = strtol((s)->string_value, &converr, 0);                         \
+                                    (t) = strtol(rxvm_str_ptr(s), &converr, 0);                         \
                                     if (converr[0] != '\0' && converr[0]!='.') goto converror; }
 
-#define S2FLOAT(t,s)              { if ((s)->string_length>16)  goto convlength;                       \
+#define S2FLOAT(t,s)              { if (rxvm_str_len(s)>16)  goto convlength;                          \
                                     null_terminate_string_buffer((s));                                  \
-                                    (t) = strtod((s)->string_value, &converr);                          \
+                                    (t) = strtod(rxvm_str_ptr(s), &converr);                            \
                                     if (converr[0] != '\0') goto converror; }
 
 #define CONV2INT(i,v)             { S2INT(i,v); }
@@ -583,15 +599,15 @@ typedef char rxvm_stack_frame_must_remain_176_bytes[
                                                                                                       \
 // Get Character
 #ifndef NUTF8
-  #define GETSTRCHAR(c,v,p) {string_cache_seek_char((v),(p)); utf8codepoint((v)->string_value+(v)->string_cache_byte_pos, &(c));}
+  #define GETSTRCHAR(c,v,p) {(c) = string_get_codepoint_at((v),(size_t)(p));}
 #else
-  #define GETSTRCHAR(c,v,p) {c=(v)->string_value[(p)]; }
+  #define GETSTRCHAR(c,v,p) {c=rxvm_str_ptr(v)[(p)]; }
 #endif
 
 #ifndef NUTF8
-  #define GETSTRLEN(i,v)   { i = (rxinteger) v->string_chars; }
+  #define GETSTRLEN(i,v)   { i = (rxinteger) rxvm_str_chars(v); }
 #else
-  #define GETSTRLEN(i,v)   { i = (rxinteger) v->string_length; }
+  #define GETSTRLEN(i,v)   { i = (rxinteger) rxvm_str_len(v); }
 #endif
 
 #define PUTSTRLEN(v,i)      { string_set_ascii_length((v), (size_t)(i)); }
@@ -768,6 +784,7 @@ typedef struct rxvm_context {
                                 void *userdata);
     void *main_thread_userdata;
     unsigned char is_worker_context;
+    unsigned char snapshot_exports_unregistered;
 #ifdef CREXX_VM_PROFILING
     /* Keep optional build-local fields last so existing field offsets stay stable. */
     char profile_mode;
@@ -848,8 +865,10 @@ void rxvm_link_resolve_unresolved(rxvm_context *context);
 struct rxvm_meta_index *rxvm_ensure_module_meta_index(module *mod);
 void rxvm_ensure_module_dynamic_site_caches(module *mod);
 int rxvm_load_forge_snapshot(rxvm_context *context, const void *forge_pkg);
+void rxvm_register_linked_snapshot_exports(rxvm_context *context);
 void rxvm_rebuild_interface_factory_registry(rxvm_context *context);
 void rxvm_rebuild_interface_method_registry(rxvm_context *context);
+void rxvm_populate_graph_binding_factories(rxvm_context *context, rxvm_graph_binding *binding);
 void rxvm_rebuild_graph_bindings(rxvm_context *context);
 void rxvm_free_graph_bindings(rxvm_context *context);
 

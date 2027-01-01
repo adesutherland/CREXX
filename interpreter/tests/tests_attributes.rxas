@@ -194,9 +194,10 @@ fail_typed_bounds:
     ret 1
 
 /* Independent hand targets: each source spelling has its authored value;
- * getters replace one component, never the destination's other facets. */
+ * under single-domain union registers, distinct child slots retain independent
+ * domains and persistent user/library flags survive domain transitions. */
 typed_values() .locals=14
-    setattrs r1, 2
+    setattrs r1, 3
     load r2, 1
     load r3, 41
     attrseti r1, 1, r3
@@ -237,12 +238,18 @@ typed_values() .locals=14
     ieq r0, r5, 3
     brf typed_values_fail, r0
 
-    /* The same child retained its integer and float through string writes. */
+    /* Distinct sibling child slots retain int, float and string independently. */
+    attrseti r1, 1, 41
+    attrsetf r1, 2, -3.25
+    attrsets r1, 3, r3
     attrgeti r5, 1, r1
     ieq r0, r5, 41
     brf typed_values_fail, r0
-    attrgetf r5, 1, r1
+    attrgetf r5, 2, r1
     feq r0, r5, -3.25
+    brf typed_values_fail, r0
+    attrgets r5, 3, r1
+    seq r0, r5, "A\0©"
     brf typed_values_fail, r0
 
     load r6, "destination"
@@ -251,36 +258,28 @@ typed_values() .locals=14
     attrlink r7, r6, 1
     load r7, "owned child"
     unlink r7
-    load r8, 0xaabb
-    bcopy r6, r8
-    load r8, 6.5
-    fcopy r6, r8
-    attrgeti r6, 1, r1
-    feq r0, r6, 6.5
-    brf typed_values_fail, r0
-    seq r0, r6, "destination"
-    brf typed_values_fail, r0
-    attrgetf r6, r2, r1
-    ieq r0, r6, 41
-    brf typed_values_fail, r0
-    seq r0, r6, "destination"
-    brf typed_values_fail, r0
-    attrgets r6, r2, r1
-    ieq r0, r6, 41
-    brf typed_values_fail, r0
-    feq r0, r6, -3.25
-    brf typed_values_fail, r0
-    seq r0, r6, "A\0©"
-    brf typed_values_fail, r0
-    getflags r5, r6, 16908544
-    ieq r0, r5, 16908544
-    brf typed_values_fail, r0
     getattrs r5, r6
     ieq r0, r5, 1
     brf typed_values_fail, r0
     attrlink r7, r6, 1
     seq r0, r7, "owned child"
     unlink r7
+    brf typed_values_fail, r0
+    attrgeti r6, 1, r1
+    ieq r0, r6, 41
+    brf typed_values_fail, r0
+    load r2, 2
+    attrgetf r6, r2, r1
+    feq r0, r6, -3.25
+    brf typed_values_fail, r0
+    load r2, 3
+    attrgets r6, r2, r1
+    seq r0, r6, "A\0©"
+    brf typed_values_fail, r0
+    load r8, 0xaabb
+    bcopy r6, r8
+    getflags r5, r6, 16908544
+    ieq r0, r5, 16908544
     brf typed_values_fail, r0
     load r8, 0
     getbyte r5, r6, r8
@@ -303,10 +302,10 @@ typed_aliases() .locals=12
     attrgeti r2, r2, r1
     ieq r0, r2, 27
     brf typed_aliases_fail, r0
-    attrgeti r1, 1, r1
-    ieq r0, r1, 19
+    attrgeti r7, 1, r1
+    ieq r0, r7, 19
     brf typed_aliases_fail, r0
-    attrseti r1, 2, r1
+    attrseti r1, 2, r7
     attrgeti r3, 2, r1
     ieq r0, r3, 19
     brf typed_aliases_fail, r0
@@ -317,7 +316,7 @@ typed_aliases() .locals=12
     brf typed_aliases_fail, r0
 
     /* A destination linked to one child may select another child, and stays
-     * linked after the transfer. The source child's other facets survive. */
+     * linked after the transfer. */
     attrlink r4, r1, 1
     attrlink r5, r1, 2
     load r6, "left"
@@ -326,8 +325,6 @@ typed_aliases() .locals=12
     scopy r5, r6
     attrgets r4, 2, r1
     seq r0, r4, "right"
-    brf typed_aliases_fail, r0
-    ieq r0, r4, 19
     brf typed_aliases_fail, r0
     attrsets r1, 2, r4
     attrgets r4, 1, r1
@@ -339,12 +336,12 @@ typed_aliases() .locals=12
     unlink r4
     unlink r5
 
-    /* String destination==object preserves its selected child storage. */
+    /* String destination==object transitions destination to the selected child string. */
     attrgets r1, 2, r1
     seq r0, r1, "right"
     brf typed_aliases_fail, r0
     getattrs r3, r1
-    ieq r0, r3, 2
+    ieq r0, r3, 0
     brf typed_aliases_fail, r0
 
     /* Optimizer witness: the write is consumed only by a hidden child read;
@@ -367,17 +364,15 @@ typed_aliases_fail:
 /* Typed attribute primitives panic terminally on OOB; checked callers
  * validate at their boundary with GETATTRS + ICHKRNG and skip the access on
  * failure. Ignoring an ICHKRNG failure changes no value. */
-typed_bounds() .locals=8
-    setattrs r1, 1
+typed_bounds() .locals=10
+    setattrs r1, 3
     attrseti r1, 1, 7
-    attrsetf r1, 1, 2.5
-    attrsets r1, 1, "child"
+    attrsetf r1, 2, 2.5
+    attrsets r1, 3, "child"
     load r2, "destination"
     setflags r2, 65536
-    load r3, 17
-    icopy r2, r3
-    load r3, 8.5
-    fcopy r2, r3
+    load r5, 17
+    load r6, 8.5
 
     getattrs r4, r1
     sigbr typed_bounds_iget, "OUT_OF_RANGE"
@@ -390,11 +385,11 @@ typed_bounds_iget:
     ret 0
 typed_bounds_fget:
     sigbr typed_bounds_sget, "OUT_OF_RANGE"
-    ichkrng 2, 1, r4
+    ichkrng 4, 1, r4
     ret 0
 typed_bounds_sget:
     sigbr typed_bounds_iset, "OUT_OF_RANGE"
-    load r3, 2
+    load r3, 4
     ichkrng r3, 1, r4
     ret 0
 typed_bounds_iset:
@@ -409,10 +404,10 @@ typed_bounds_fset:
 typed_bounds_sset:
     sigignore "OUT_OF_RANGE"
     getattrs r4, r1
-    ichkrng 2, 1, r4
-    ieq r0, r2, 17
+    ichkrng 4, 1, r4
+    ieq r0, r5, 17
     brf typed_bounds_fail, r0
-    feq r0, r2, 8.5
+    feq r0, r6, 8.5
     brf typed_bounds_fail, r0
     seq r0, r2, "destination"
     brf typed_bounds_fail, r0
@@ -420,15 +415,15 @@ typed_bounds_sset:
     ieq r0, r3, 65536
     brf typed_bounds_fail, r0
     getattrs r3, r1
-    ieq r0, r3, 1
+    ieq r0, r3, 3
     brf typed_bounds_fail, r0
     attrgeti r3, 1, r1
     ieq r0, r3, 7
     brf typed_bounds_fail, r0
-    attrgetf r3, 1, r1
+    attrgetf r3, 2, r1
     feq r0, r3, 2.5
     brf typed_bounds_fail, r0
-    attrgets r3, 1, r1
+    attrgets r3, 3, r1
     seq r0, r3, "child"
     brf typed_bounds_fail, r0
     ret 1

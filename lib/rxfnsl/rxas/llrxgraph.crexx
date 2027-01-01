@@ -70,7 +70,7 @@ sig_arg: procedure = .int
   typ=sig_trim(raw,eq+1,limit)
   return typ\==''
 
-/** Parse an RXG8 callable descriptor, ignoring parameter names for matching.
+/** Parse an RXG9 callable descriptor, ignoring parameter names for matching.
  * @param descriptor complete rxsig1 spelling
  * @param name trimmed symbol on success
  * @param result trimmed return type on success
@@ -84,7 +84,7 @@ parse_signature: procedure = .int
   unused=.string[]
   return decode_signature(descriptor,name,result,args,types,flags,unused,0)
 
-/** Parse the same RXG8 signature and retain the trimmed parameter
+/** Parse the same RXG9 signature and retain the trimmed parameter
  * names needed for exported operation contracts. Matching ignores the names.
  * @param descriptor complete rxsig1 spelling
  * @param name callable symbol
@@ -178,7 +178,7 @@ graph_hash: procedure = .int
   end
   return (hi <shl> 32) <or> lo
 
-/** Normalize a source or metadata type name to its RXG8 identity.
+/** Normalize a source or metadata type name to its RXG9 identity.
  * @param name original bytes with optional leading dot and scope separators
  * @return canonical name preserving builtin leading dots and ordinary bytes
  */
@@ -260,7 +260,7 @@ sig_compatible: procedure = .int
   return 1
 
 
-/** Resolve an identity against the indexes of a completed RXG8/RXI8 graph.
+/** Resolve an identity against the indexes of a completed RXG9/RXI9 graph.
  * @param graph validated graph
  * @param table fact selector 1 (type), 2 (member), or 6 (callable)
  * @param text source type spelling, member descriptor, or exact callable symbol
@@ -357,7 +357,7 @@ graphmap: class
     _links[_n]=_heads[slot]; _heads[slot]=_n
     return
 
-/** Incremental owner of RXG8 facts and sorted RXI8 identities. Initialize
+/** Incremental owner of RXG9 facts and sorted RXI9 identities. Initialize
  * with start(), submit facts in native visitation order, then call finish().
  * IDs are zero-based. Text lookups compare exact bytes after the owning
  * normalization. First failure is retained for diagnostics until start().
@@ -450,12 +450,12 @@ builder: class
     return base
 
   /* The append-only string pool retains the replaced import descriptor,
-   * exactly like native RXG8. Geometric allocation bounds prefix copies. */
+   * exactly like native RXG9. Geometric allocation bounds prefix copies. */
   store_string: method = .int
     arg text=.string
     raw=.binary; n=.int; at=.int; cap=.int
     raw=text as .binary; n=<blen>(raw); at=_used
-    if n>=4294967295-_factsize-at then return fail('RXG8 string pool exceeds 32-bit offsets')
+    if n>=4294967295-_factsize-at-7 then return fail('RXG9 string pool exceeds 32-bit offsets')
     _used=at+n+1; cap=<blen>(_pool)
     if cap<_used then do
       if cap<64 then cap=64
@@ -855,7 +855,7 @@ builder: class
         base=_bases[i*9+t]
         do j=1 to _cols[t]
           if \candidate.put_field(t,i,j,_cells[base+j]) then do
-            call fail('field outside RXG8 wire range')
+            call fail('field outside RXG9 wire range')
             return 0
           end
         end
@@ -865,7 +865,7 @@ builder: class
     src[1]=1; src[2]=2; src[3]=6; src[4]=4; src[5]=4; src[6]=5; src[7]=7; src[8]=8; src[9]=9
     do t=10 to 18
       if \emit_index(candidate,t,src[t-9]) then do
-        call fail('field outside RXI8 wire range')
+        call fail('field outside RXI9 wire range')
         return 0
       end
     end
@@ -882,8 +882,8 @@ builder: class
     graph=candidate
     return 1
 
-/** Validate the semantic duties of a decoded RXG8/RXI8 graph.
- * @param graph structured facts and indexes from an RXBIN 008 image
+/** Validate the semantic duties of a decoded RXG9/RXI9 graph.
+ * @param graph structured facts and indexes from an RXBIN 009 image
  * @return native semantic diagnostic or the empty string on success
  * The wire reader checks bounds, indexes and references. This owner checks
  * identities, inheritance and the language-level relationships between rows.
@@ -1057,7 +1057,7 @@ radix_order: procedure
   end
   return
 
-/** Read a validated RXC8 STRING record from the given pool.
+/** Read a validated RXC9 STRING record from the given pool.
  * @param pools decoded source pools
  * @param pool zero-based pool index
  * @param id zero-based record index
@@ -1775,7 +1775,7 @@ task_placeholder: procedure = .binary
   return out
 
 /** Hash the portable semantic graph with the RXGRD1 domain separator.
- * @param graph validated RXBIN 008 semantic graph
+ * @param graph validated RXBIN 009 semantic graph
  * @return 32 digest bytes or empty if graph serialization fails
  */
 graph_digest: procedure = .binary
@@ -2068,13 +2068,13 @@ task_materialize: procedure = .int
   end
   if targets = 0 then return 1
   digest = task_graph_digest(graph,work)
-  if <blen>(digest) <> 32 then do; error = 'RXBIN 008 cannot digest task-target graph'; return 0; end
+  if <blen>(digest) <> 32 then do; error = 'RXBIN 009 cannot digest task-target graph'; return 0; end
   capacity = 2
   do while capacity < 4*targets; capacity = capacity*2; end
   heads[capacity] = 0; slots[total] = 0
   do i = 1 to targets
     pool = target_pools[i]; id = target_ids[i]; work = work + 1
-    error = 'RXBIN 008 has an invalid task-target relocation in pool' pool 'record' id
+    error = 'RXBIN 009 has an invalid task-target relocation in pool' pool 'record' id
     body = pools.payload(pool,id)
     if <blen>(body) <> 28 then return 0
     symid = <at..u32>(16) body; binding = <at..u32>(20) body; kind = <at..u32>(24) body
@@ -2083,7 +2083,7 @@ task_materialize: procedure = .int
     if <blen>(body) <> 96 then return 0
     if <at..i64>(0) body <> 80 then return 0
     previous = <at..binary>(16,80) body
-    error = 'RXBIN 008 cannot resolve task target in pool' pool 'record' id
+    error = 'RXBIN 009 cannot resolve task target in pool' pool 'record' id
     body = pools.payload(pool,symid)
     if <blen>(body) <= 16 then return 0
     size = <blen>(body) - 16
@@ -2104,7 +2104,7 @@ task_materialize: procedure = .int
     at = 12; assembler bupdate expected,at,digest
     at = 44; assembler bupdate expected,at,signature
     <at..u32>(76) expected = auxiliary; bindings[i] = expected
-    error = 'RXBIN 008 task relocations alias incompatible targets'
+    error = 'RXBIN 009 task relocations alias incompatible targets'
     slot = starts[pool + 1] + binding + 1
     if \task_patch(slots,slot,i,bindings) then return 0
     /* A second graph bind sees the first seal in imported uses. Accept
@@ -2255,7 +2255,7 @@ admit_records: procedure = .int
     if <at..u8>(j) name = 0 then return 1
   end
   if <blen>(constants) < 16 | <blen>(metadata) < 16 then return 1
-  if size > cap | (<blen>(constants)) > cap | (<blen>(metadata)) > cap - (<blen>(constants)) then do
+  if size > cap then do
     error = 'RXBIN_LIMIT: resolved materialization exceeds the explicit byte limit'; reserved = cap; return 2
   end
   if \p.load_resolved(constants,metadata) then do; error = p.error(); return 1; end
@@ -2323,8 +2323,8 @@ admit_records: procedure = .int
  * @param exposures exposure record head or NONE
  * @param metadatahead metadata record head or NONE
  * @param cells eight-byte physical cells, with u32 opcode and arity in each instruction header
- * @param constants expanded RXC8 section
- * @param metadata expanded RXD8 section
+ * @param constants expanded RXC9 (or internal resolved RXC8) section
+ * @param metadata expanded RXD9 (or internal resolved RXD8) section
  * @param bytes explicit byte cap
  * @param error receives the diagnostic, empty on success
  * @param reservedbytes receives the canonical materialization charge, or the cap on exhaustion
@@ -2336,7 +2336,7 @@ validate_resolved: procedure = .int
   return admit_records(name,globals,procedures,exposures,metadatahead,cells,constants,metadata,bytes,0,mods,p,error,reservedbytes)
 
 /** Component-level resolved module binder and bounded image composer.
- * Separates physical admission and semantic graph binding from final RXBIN 008
+ * Separates physical admission and semantic graph binding from final RXBIN 009
  * serialization so callers can optimize or seal components in memory with zero
  * intermediate binary encode/decode round-trips.
  */
@@ -2345,15 +2345,15 @@ writer: class
     return
 
   /** Admit physical records, populate modules and pools, and bind the semantic
-   * graph and RXTB task targets without serializing RXBIN 008 bytes yet.
+   * graph and RXTB task targets without serializing RXBIN 009 bytes yet.
    * @param name module name including its final NUL
    * @param globals number of module globals
    * @param procedures procedure record head, -1 or the wire NONE sentinel
    * @param exposures exposure record head or NONE
    * @param metadatahead metadata record head or NONE
    * @param cells physical instruction cells with opcode/arity headers and unresolved pool operands
-   * @param constants expanded RXC8 section
-   * @param metadata expanded RXD8 section
+   * @param constants expanded RXC9 (or internal resolved RXC8) section
+   * @param metadata expanded RXD9 (or internal resolved RXD8) section
    * @param bytes explicit byte cap on canonical materialization
    * @param modules receives the admitted single-module cell table
    * @param pools receives the admitted and bound pool records
@@ -2381,13 +2381,13 @@ writer: class
     error = ''
     return 0
 
-  /** Serialize bound (modules, pools, graph) components into a compressed RXBIN 008
+  /** Serialize bound (modules, pools, graph) components into a compressed RXBIN 009
    * image under an explicit byte allowance, matching encode_resolved budget charging.
    * @param modules bound module table
    * @param pools bound pool records
    * @param graph bound semantic graph
    * @param bytes remaining byte cap available for the encoded image
-   * @param image receives the compressed RXBIN 008 image on success, empty on failure
+   * @param image receives the compressed RXBIN 009 image on success, empty on failure
    * @param error receives the diagnostic, empty on success
    * @param encodedbytes receives the serialized image byte charge, or bytes on cap exhaustion
    * @return 0 on success, 1 for invalid input, 2 for insufficient budget
@@ -2416,15 +2416,15 @@ writer: class
     encodedbytes = n; image = encoded; error = ''
     return 0
 
-/** Build the semantic graph, bind graph operands and task targets, then emit RXBIN 008.
+/** Build the semantic graph, bind graph operands and task targets, then emit RXBIN 009.
  * @param name module name including its final NUL
  * @param globals number of module globals
  * @param procedures procedure record head, -1 or the wire NONE sentinel
  * @param exposures exposure record head or NONE
  * @param metadatahead metadata record head or NONE
  * @param cells physical instruction cells with opcode/arity headers and unresolved pool operands
- * @param constants expanded RXC8 section
- * @param metadata expanded RXD8 section
+ * @param constants expanded RXC9 (or internal resolved RXC8) section
+ * @param metadata expanded RXD9 (or internal resolved RXD8) section
  * @param bytes cap on canonical materialization plus final image size
  * @param image receives a complete compressed image on success and an empty binary on failure
  * @param error receives the diagnostic, empty on success

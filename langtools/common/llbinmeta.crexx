@@ -30,7 +30,7 @@ validname: procedure = .int
   end
   return 1
 
-/** Bounded RXBIN008 metadata view. It reads the portable envelope, expands its
+/** Bounded RXBIN009 metadata view. It reads the portable envelope, expands its
  * constant/metadata sections and resolves their pool-local IDs. Instructions
  * and optimiser templates are never executed or treated as declarations.
  * Known execution/inline records retain checked envelopes but opaque payloads;
@@ -104,7 +104,7 @@ catalog: class
     _work = extent
     _image = image; _ready = 0
     return
-  /** Decode one RXBIN008 container including its Section 1 RXM8 module table
+  /** Decode one RXBIN009 container including its Section 1 RXM9 module table
    * under explicit logical byte and work allowances for expanded metadata. */
   modules: factory
     arg image_ref = reference .binary, bytes = .int, work = .int
@@ -190,13 +190,13 @@ catalog: class
     image = dereference image_ref
     size = <blen>(image)
     if reservework(304) = 0 then return
-    if size < 304 | size > _budget | (<at..binary>(0,8) image) <> 'cReXx008' as .binary then do
-      call fail('expected bounded RXBIN008 image'); return
+    if size < 304 | size > _budget | (<at..binary>(0,8) image) <> 'cReXx009' as .binary then do
+      call fail('expected bounded RXBIN009 image'); return
     end
-    /* Offset 12..15 is reserved zero in RXBIN 008 (feature_flags retired). */
+    /* Offset 12..15 format_flags in RXBIN 009: bit 0 (1) = BIG_ENDIAN, bit 1 (2) = STRIPPED. */
     nmodules = <at..u32>(28) image
-    if <at..u32>(8) image <> 64 | <at..u32>(12) image <> 0 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | nmodules = 0 | <at..i64>(32) image <> 64 then do
-      call fail('invalid RXBIN008 header'); return
+    if <at..u32>(8) image <> 64 | (<at..u32>(12) image <> 0 & <at..u32>(12) image <> 2) | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | nmodules = 0 | <at..i64>(32) image <> 64 then do
+      call fail('invalid RXBIN009 header'); return
     end
     if \zero_bytes(image_ref,40,24) then do
       call fail('nonzero reserved header'); return
@@ -227,7 +227,6 @@ catalog: class
         if stored > 0 then bytes = <at..binary>(offset,stored) image
         if flags = 1 then bytes = expandref(reference bytes,expanded)
         if _error <> '' then return
-        if reservework(expanded) = 0 then return
         if section = 1 then _modules = bytes
         else if section = 3 then _constants = bytes
         else _metadata = bytes
@@ -249,8 +248,8 @@ catalog: class
     end
     if _wantmodules then do
       modsize = <blen>(_modules)
-      if modsize < 16 + nmodules * 88 | (<at..binary>(0,4) _modules) <> 'RXM8' as .binary | <at..u32>(4) _modules <> 1 | <at..u32>(8) _modules <> nmodules then do
-        call fail('invalid RXM8 module directory'); return
+      if modsize < 16 + nmodules * 88 | (<at..binary>(0,4) _modules) <> 'RXM9' as .binary | <at..u32>(4) _modules <> 1 | <at..u32>(8) _modules <> nmodules then do
+        call fail('invalid RXM9 module directory'); return
       end
       if workranges(nmodules,4) = 0 then return
       m = .int; mrow = .int; noff = .int; nlen = .int; mpool = .int
@@ -259,13 +258,13 @@ catalog: class
         noff = <at..i64>(mrow) _modules; nlen = <at..i64>(mrow + 8) _modules
         mpool = <at..u32>(mrow + 56) _modules
         if noff < 16 + nmodules * 88 | nlen < 2 | noff > modsize | nlen > modsize - noff then do
-          call fail('invalid RXM8 module name'); return
+          call fail('invalid RXM9 module name'); return
         end
         if (<at..u8>(noff + nlen - 1) _modules) <> 0 then do
-          call fail('unterminated RXM8 module name'); return
+          call fail('unterminated RXM9 module name'); return
         end
         if mpool >= _pools then do
-          call fail('RXM8 module pool outside constant pools'); return
+          call fail('RXM9 module pool outside constant pools'); return
         end
       end
       _modulecount = nmodules
@@ -273,7 +272,7 @@ catalog: class
     return
   expand: method = .binary
     arg input = .binary, size = .int
-    if reservebytes(max(0,size)) = 0 then return ''x
+    if reservebytes(<max>(0,size)) = 0 then return ''x
     return expandref(reference input,size)
   expandref: method = .binary
     arg input_ref = reference .binary, size = .int
@@ -338,21 +337,69 @@ catalog: class
   recordref: method = .void
     arg data_ref = reference .binary, metadata = .int
     data = dereference data_ref
+    pdir_bytes = .int; p = .int; pf_cur = .int; pf_nxt = .int; total_slots = .int
+    raw_dir_end = .int; dir_pad = .int; dir_end = .int; slot_base = .int
+    next_slot = .int; rec_at = .int; pf_lo = .int; pf_hi = .int; gslot = .int; s = .int
     if _error <> '' then return
     extent = <blen>(data)
-    magic = 'RXC8'
-    if metadata then magic = 'RXD8'
+    magic = 'RXC9'
+    if metadata then magic = 'RXD9'
     if extent < 16 | (<at..binary>(0,4) data) <> magic as .binary then do
       call fail('record section magic'); return
     end
     pools = <at..u32>(8) data; count = <at..u32>(12) data
-    if <at..u32>(4) data <> 1 | pools < 1 | pools > 65536 | count > 1000000 | count > (extent - 16) <idiv> 24 then do
+    if <at..u32>(4) data <> 1 | pools < 1 | pools > 65536 | count > 1000000 then do
       call fail('record section counts'); return
     end
-    if metadata & pools <> _pools then do
-      call fail('pool count mismatch'); return
+    if metadata then do
+      if count > (extent - 16) <idiv> 24 then do
+        call fail('record section counts'); return
+      end
+      if pools <> _pools then do
+        call fail('pool count mismatch'); return
+      end
+      dir_end = 16
     end
-    _pools = pools; at = 16; previous = -1
+    else do
+      pdir_bytes = 4 * (pools + 1)
+      if extent < 16 + pdir_bytes then do
+        call fail('record section counts'); return
+      end
+      if workranges(pools + 1,2) = 0 then return
+      if (<at..u32>(16) data) <> 0 then do
+        call fail('invalid constant slot directory'); return
+      end
+      do p = 0 to pools - 1
+        pf_cur = <at..u32>(16 + 4 * p) data
+        pf_nxt = <at..u32>(16 + 4 * (p + 1)) data
+        if pf_nxt < pf_cur then do
+          call fail('invalid constant slot directory'); return
+        end
+      end
+      total_slots = <at..u32>(16 + 4 * pools) data
+      if total_slots > 2000000 then do
+        call fail('invalid constant slot directory'); return
+      end
+      raw_dir_end = 16 + 4 * (pools + 1 + total_slots)
+      dir_pad = (8 - raw_dir_end <mod> 8) <mod> 8
+      dir_end = raw_dir_end + dir_pad
+      if dir_end > extent then do
+        call fail('truncated constant slot directory'); return
+      end
+      if dir_pad > 0 then do
+        if \zero_bytes(data_ref,raw_dir_end,dir_pad) then do
+          call fail('constant slot directory padding'); return
+        end
+      end
+      if count > (extent - dir_end) <idiv> 24 then do
+        call fail('record section counts'); return
+      end
+      if workranges(total_slots,2) = 0 then return
+      _pools = pools
+      slot_base = 16 + pdir_bytes
+      next_slot = 0
+    end
+    at = dir_end; previous = -1
     if _bounded then do
       if count > (_bytecap - _consumed) <idiv> 40 then do; call reservebytes(-1); return; end
       if reservebytes(count * 40) = 0 then return
@@ -362,11 +409,29 @@ catalog: class
       if at > extent - 24 then do
         call fail('truncated record'); return
       end
+      rec_at = at
       pool = <at..u32>(at) data; id = <at..u32>(at + 4) data; kind = <at..u32>(at + 8) data
       size = <at..i64>(at + 16) data; key = pool * 1000001 + id
       /* rxbin.h const_pool_type ends at META_EXTENDS (23). */
       if pool >= pools | id > 1000000 | kind > 23 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> metadata then do
         call fail('invalid or unordered record'); return
+      end
+      if \metadata then do
+        pf_lo = <at..u32>(16 + 4 * pool) data
+        pf_hi = <at..u32>(16 + 4 * (pool + 1)) data
+        if id >= pf_hi - pf_lo then do
+          call fail('constant ID outside pool slot range'); return
+        end
+        gslot = pf_lo + id
+        do s = next_slot to gslot - 1
+          if (<at..u32>(slot_base + 4 * s) data) <> 0 then do
+            call fail('nonzero unallocated constant slot'); return
+          end
+        end
+        if (<at..u32>(slot_base + 4 * gslot) data) <> rec_at then do
+          call fail('constant slot offset mismatch'); return
+        end
+        next_slot = gslot + 1
       end
       n = _keys[0] + 1; _keys[n] = key; _kind[n] = kind; _start[n] = at + 24; _length[n] = size; _pool[n] = pool
       previous = key; at = at + 24 + size
@@ -381,12 +446,19 @@ catalog: class
       end
       at = at + padding
     end
+    if \metadata then do
+      do s = next_slot to total_slots - 1
+        if (<at..u32>(slot_base + 4 * s) data) <> 0 then do
+          call fail('nonzero unallocated constant slot'); return
+        end
+      end
+    end
     if at <> extent then call fail('trailing record bytes')
     return
   search: method = .int
     arg key = .int, first = .int, last = .int
     if _bounded then do
-      count = max(0,last - first + 1); steps = 0
+      count = <max>(0,last - first + 1); steps = 0
       do while count > 0
         steps = steps + 1; count = count <idiv> 2
       end
@@ -419,11 +491,11 @@ catalog: class
       _peekerror = 'missing string reference'; return ''
     end
     start = _start[found]; size = _length[found]
-    if _kind[found] <> 0 | size < 16 then do
+    if _kind[found] <> 0 | size < 17 then do
       _peekerror = 'reference does not name a string'; return ''
     end
     length = <at..i64>(start) _constants
-    if length < 0 | length <> size - 16 then do
+    if length < 0 | length <> size - 17 | (<at..u8>(start + 16 + length) _constants) <> 0 then do
       _peekerror = 'invalid string payload length'; return ''
     end
     if workranges(length,3) = 0 then return ''
@@ -446,24 +518,25 @@ catalog: class
   /** Shared real-definition check; callers own name matching and ambiguity. */
   selectrow: method = .llbinmeta..callable
     arg row = .int, symbol = .string, local = 0
+    procnamelen = .int
     _candidate = -1; at = _start[row]; pool = _pool[row]
     if reservework(48) = 0 then return .callable.failed(_error)
     procedureid = <at..u32>(at + 28) _metadata
     if procedureid > 1000000 then return .callable.failed('callable procedure reference is outside its pool: ' || symbol)
     procindex = search(pool * 1000001 + procedureid,1,_constantcount)
     if procindex = 0 then return .callable.failed('callable procedure is missing: ' || symbol)
-    if _kind[procindex] <> 4 | _length[procindex] < 24 then return .callable.failed('invalid callable procedure: ' || symbol)
-    procstart = _start[procindex]
-    if <at..u32>(procstart + 20) _constants <> _length[procindex] - 24 then return .callable.failed('invalid procedure payload length: ' || symbol)
+    if _kind[procindex] <> 4 | _length[procindex] < 25 then return .callable.failed('invalid callable procedure: ' || symbol)
+    procstart = _start[procindex]; procnamelen = <at..u32>(procstart + 20) _constants
+    if procnamelen <> _length[procindex] - 25 | (<at..u8>(procstart + 24 + procnamelen) _constants) <> 0 then return .callable.failed('invalid procedure payload length: ' || symbol)
     exposeid = <at..u32>(procstart + 16) _constants
     if exposeid = 4294967295 then do; _candidate = 0; return .callable.failed(''); end
     if exposeid > 1000000 then return .callable.failed('callable export reference is outside its pool: ' || symbol)
     exportindex = search(pool * 1000001 + exposeid,1,_constantcount)
     if exportindex = 0 then return .callable.failed('callable export is missing: ' || symbol)
-    if _kind[exportindex] <> 6 | _length[exportindex] < 16 then return .callable.failed('invalid callable export: ' || symbol)
+    if _kind[exportindex] <> 6 | _length[exportindex] < 17 then return .callable.failed('invalid callable export: ' || symbol)
     expstart = _start[exportindex]; extent = <at..u32>(expstart + 12) _constants
     imported = <at..u32>(expstart + 8) _constants
-    if extent <> _length[exportindex] - 16 | imported > 1 then return .callable.failed('invalid callable export payload: ' || symbol)
+    if extent <> _length[exportindex] - 17 | imported > 1 | (<at..u8>(expstart + 16 + extent) _constants) <> 0 then return .callable.failed('invalid callable export payload: ' || symbol)
     if <at..u32>(expstart + 4) _constants <> procedureid then return .callable.failed('callable export targets another procedure: ' || symbol)
     if workranges(extent,2) = 0 then return .callable.failed(_error)
     exportname = ''
@@ -607,8 +680,8 @@ catalog: class
       if workranges(count,3) = 0 then return
       first = 1
       do while first <= count
-        middle = first + min(width,count - first + 1)
-        last = middle + min(width,count - middle + 1)
+        middle = first + <min>(width,count - first + 1)
+        last = middle + <min>(width,count - middle + 1)
         left = first; right = middle; out = first
         do while left < middle & right < last
           pick = keycompare(_order[left],_order[right])
@@ -912,11 +985,11 @@ catalog: class
     do i = 1 to _constantcount
       if _kind[i] <> 6 | _pool[i] <> pool then iterate
       at = _start[i]
-      if _length[i] < 16 then do
+      if _length[i] < 17 then do
         call fail('truncated export record'); return 0
       end
       length = <at..u32>(at + 12) _constants
-      if length <> _length[i] - 16 | <at..u32>(at + 8) _constants > 1 then do
+      if length <> _length[i] - 17 | <at..u32>(at + 8) _constants > 1 | (<at..u8>(at + 16 + length) _constants) <> 0 then do
         call fail('invalid export record'); return 0
       end
       if workranges(length,2) = 0 then return 0
@@ -1001,7 +1074,7 @@ catalog: class
   limiterror: method = .int
     call run()
     return left(_error,18) == 'LL_RESOURCE_LIMIT:'
-  /** Number of RXM8 module rows in this container (when constructed via modules()). */
+  /** Number of RXM9 module rows in this container (when constructed via modules()). */
   modulecount: method = .int
     call run()
     if _error <> '' then return 0
@@ -1060,22 +1133,26 @@ catalog: class
    * Returns 5, 6, or 0 if row is not a well-formed exposure record. */
   exposure: method = .int
     arg row = .int, expose next_id = .int, expose proc_id = .int, expose imported = .int, expose exp_name = .string
+    nlen = .int
     next_id = 4294967295; proc_id = 0; imported = 0; exp_name = ''
     if row < 1 | row > _constantcount then return 0
     tag = _kind[row]; est = _start[row]; elen = _length[row]
     if tag = 5 then do
-      if elen < 12 then return 0
+      if elen < 13 then return 0
       next_id = <at..u32>(est) _constants
-      if elen > 12 then exp_name = (<at..binary>(est + 12,elen - 12) _constants) as .string
+      nlen = <at..u32>(est + 8) _constants
+      if nlen <> elen - 13 | (<at..u8>(est + 12 + nlen) _constants) <> 0 then return 0
+      if nlen > 0 then exp_name = (<at..binary>(est + 12,nlen) _constants) as .string
       return 5
     end
     if tag = 6 then do
-      if elen < 16 then return 0
+      if elen < 17 then return 0
       next_id = <at..u32>(est) _constants
       proc_id = <at..u32>(est + 4) _constants
       imported = <at..u32>(est + 8) _constants
-      if imported > 1 | <at..u32>(est + 12) _constants <> elen - 16 then return 0
-      if elen > 16 then exp_name = (<at..binary>(est + 16,elen - 16) _constants) as .string
+      nlen = <at..u32>(est + 12) _constants
+      if imported > 1 | nlen <> elen - 17 | (<at..u8>(est + 16 + nlen) _constants) <> 0 then return 0
+      if nlen > 0 then exp_name = (<at..binary>(est + 16,nlen) _constants) as .string
       return 6
     end
     return 0
@@ -1097,8 +1174,8 @@ catalog: class
     ok = (_peekerror == '')
     return res
 
-/** Multi-container RXBIN008 archive view over one or more concatenated cReXx008
- * envelopes, sharing catalog's LZSS expander, RXC8/RXD8 pool validator and RXM8
+/** Multi-container RXBIN009 archive view over one or more concatenated cReXx009
+ * envelopes, sharing catalog's LZSS expander, RXC9/RXD9 pool validator and RXM9
  * module table decoder under monotonic logical byte and work allowances. */
 archive: class
   _containers = .object[]
@@ -1115,20 +1192,20 @@ archive: class
     raw = dereference image_ref
     total = <blen>(raw)
     if total < 304 then do
-      _error = 'LL_RXBIN_IMPORT: invalid RXBIN 008 header'; return
+      _error = 'LL_RXBIN_IMPORT: invalid RXBIN 009 header'; return
     end
-    cursor = 0; magic = 'cReXx008' as .binary
+    cursor = 0; magic = 'cReXx009' as .binary
     slice = .binary; cat = .catalog; csize = .int; idx = .int
     do while cursor < total
       if total - cursor < 304 then do
-        _error = 'LL_RXBIN_IMPORT: invalid RXBIN 008 header'; return
+        _error = 'LL_RXBIN_IMPORT: invalid RXBIN 009 header'; return
       end
       if (<at..i64>(cursor) raw) <> (<at..i64>(0) magic) then do
-        _error = 'LL_RXBIN_IMPORT: invalid RXBIN 008 header'; return
+        _error = 'LL_RXBIN_IMPORT: invalid RXBIN 009 header'; return
       end
       csize = <at..i64>(cursor + 16) raw
       if csize < 304 | csize > total - cursor then do
-        _error = 'LL_RXBIN_IMPORT: invalid RXBIN 008 header'; return
+        _error = 'LL_RXBIN_IMPORT: invalid RXBIN 009 header'; return
       end
       if cursor = 0 & csize = total then slice = raw
       else slice = <at..binary>(cursor,csize) raw

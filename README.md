@@ -14,10 +14,12 @@ If you want to write and run Rexx programs on your laptop, download a prebuilt b
 
 Follow [Installing and running CREXX](INSTALL-RUN.md) to choose between native installers and portable ZIP archives, verify signatures, run your first program, and package native executables. See the [Beta 3 release notes](docs/releases/v1.0.0-beta.3.md) for platform qualification details.
 
-The rolling [Dev Snapshot](https://github.com/adesutherland/CREXX/releases/tag/dev-snapshot) tracks `develop` and updates automatically after each qualified push. Current `develop` work towards the Beta 5 platform freeze adds:
+The [Dev Snapshot](https://github.com/adesutherland/CREXX/releases/tag/dev-snapshot) is published separately and can lag behind `develop`. Check the snapshot revision before using it with a source checkout. Current `develop` work towards the Beta 5 platform freeze adds:
 
 - the [Level L language toolkit](langtools/doc/user-guide.md) (`rxlang` grammar generator, runtime library, and the separately selected `rexxscript1` interpreter alongside the existing `rexxscript` command and `REXXSCRIPT` compiler exit); and
-- the [RXAS 1.0 and RXBIN 008 runtime](interpreter/ROADMAP.md), including the `rxbvm` and `rxtvm` execution engines, optional JIT support, `rxlean` for smaller targets and [WebAssembly support](ports/ui-web-wasm/CMakeLists.txt).
+- the [RXAS 1.0 and RXBIN 009 runtime](interpreter/ROADMAP.md), including the `rxbvm` and `rxtvm` execution engines, optional JIT support, `rxlean` for smaller targets and [WebAssembly support](ports/ui-web-wasm/CMakeLists.txt).
+
+**Upgrading a development build to RXBIN 009.** Use a fresh build directory or install a complete matching SDK. Rebuild programs, libraries and native plugins from source. The new VM rejects RXBIN 008 files, and the native value layout has changed. For `rxnano`, use the same `.rxbin` files as the other VMs. The separate `rxnano-pack` step and `.rxnbin` files have been retired.
 
 To [build a native executable](INSTALL-RUN.md#compiling-to-a-native-executable), use `crexx hello.crexx -native` with a local C toolchain. On development builds, `crexx hello.crexx --forge` compiles linked bytecode ahead of time. Forge needs the `rxvm_jit_orc` LLVM backend plugin on the build machine.
 
@@ -64,7 +66,7 @@ Choose the lightest workflow that fits what you want to do on your laptop:
 2. **Edit book snippets, repository examples, or standard libraries.** Reuse verified host tools in a `develop` checkout to rebuild the selected targets and their prerequisites.
 3. **Bootstrap on a clean machine or edit C/C++ runtime, VM, RXPA, or compiler internals:** run a full CMake source build.
 
-The installed core, [product-only source build](docs/books/crexx_programming_guide/Building_cRexx.md#build-just-the-product), developer presets (`scripts/crexx_dev.crexx`), shared CTest fixture/hygiene checks, imported Release Forge wrapper (`scripts/qa_forge.crexx`), release packaging, and hosted CI workflows all run in pure Level B Rexx (bootstrapped via the single-file ISO C99 Stage-0 launcher `scripts/crexx-qa.sh` / `tools/bootstrap/crexx_dev_boot.c`) without Python or Node.js. Only unmigrated component CTest `.cjs` harnesses still use Node.js when running full component CTest suites locally.
+The [product-only source build](docs/books/crexx_programming_guide/Building_cRexx.md#build-just-the-product) and developer presets require neither Python nor Node.js. On a machine without cREXX, `scripts/crexx-qa.sh` starts the C bootstrap launcher in `tools/bootstrap/crexx_dev_boot.c` to run the Rexx driver in `scripts/crexx_dev.crexx`.
 
 ### Work on one part of the repository
 

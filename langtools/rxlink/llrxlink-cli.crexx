@@ -13,7 +13,11 @@ help: procedure = .void
   say 'Usage: rxlink [options] input_file [input_file ...]'
   say 'Options:'
   say '  -o stem         Linked output stem or .rxbin file'
-  say '  -s, --strip     Strip source and TRACE debug metadata'
+  say '  -s, --strip     Strip source, inline, and TRACE debug metadata'
+  say '  --keep-lines    Retain line mappings (.srcstep) when combined with -s/--strip'
+  say '  --xip, --no-compress  Store all RXBIN 009 sections uncompressed for full XIP'
+  say '  --compress      LZSS-compress all RXBIN 009 sections when smaller'
+  say '  --endian=le|be  Select little-endian (default) or big-endian RXBIN 009 layout'
   say '  --gc-procs      Prune unreachable procedures, unused imports, and dead providers'
   say '  --no-inline     Keep calls even when an eligible RXI1 inline capsule exists'
   say '  -i              Preserve RXI1 inline capsules in linked library output'
@@ -53,6 +57,9 @@ command: class
   _map = .string
   _providers = .string
   _strip = .int
+  _keep_lines = .int
+  _compress = .int
+  _big_endian = .int
   _preserve = .int
   _inline = .int
   _gc_procs = .int
@@ -60,8 +67,17 @@ command: class
 
   *: factory
     _job = .llrxlink..job()
+    _compress = 1
     _inline = 1
     return
+
+  set_endian: method = .int
+    arg raw_val = .string
+    mode = .string
+    mode = upper(strip(raw_val))
+    if mode == 'LE' | mode == 'LITTLE' then do; _big_endian = 0; return 1; end
+    if mode == 'BE' | mode == 'BIG' then do; _big_endian = 1; return 1; end
+    return fail('unsupported endianness' raw_val)
 
   run: method = .int
     arg argv = .string[]
@@ -83,6 +99,17 @@ command: class
         end
         when option == '--LICENSE' then do; call license; return 0; end
         when option == '-S' | option == '--STRIP' then _strip = 1
+        when option == '--KEEP-LINES' then _keep_lines = 1
+        when option == '--XIP' | option == '--NO-COMPRESS' then _compress = 0
+        when option == '--COMPRESS' then _compress = 2
+        when left(option,9) == '--ENDIAN=' then do
+          if \set_endian(substr(argv[i],10)) then return 1
+        end
+        when option == '--ENDIAN' then do
+          i = i + 1
+          if i > argv[0] then do; call fail 'missing value for' option; return 1; end
+          if \set_endian(argv[i]) then return 1
+        end
         when option == '-I' then _preserve = 1
         when option == '--NO-INLINE' then _inline = 0
         when option == '--GC-PROCS' then _gc_procs = 1
@@ -120,7 +147,7 @@ command: class
     end
     if _inputs = 0 then do; call fail 'no input files'; return 1; end
     if _output == '' then do; call fail 'no output file specified'; return 1; end
-    if \_job.link(_strip,_preserve,_inline,_gc_procs) then do; call fail _job.error(); return 1; end
+    if \_job.link(_strip,_preserve,_inline,_gc_procs,_keep_lines,_compress,_big_endian) then do; call fail _job.error(); return 1; end
     return publish()
 
   read_control: method = .int
@@ -156,6 +183,8 @@ command: class
     end
     if key == 'NOINLINE' & value == '' then do; _inline = 0; return 1; end
     if key == 'NOGCPROCS' & value == '' then do; _gc_procs = 0; return 1; end
+    if (key == 'XIP' | key == 'NOCOMPRESS') & value == '' then do; _compress = 0; return 1; end
+    if key == 'COMPRESS' & value == '' then do; _compress = 2; return 1; end
     if value == '' then return fail(path 'line' line_no 'missing value for' key)
     select
       when key == 'INPUT' then return add_input(value)
@@ -165,11 +194,16 @@ command: class
       when key == 'OUTPUT' then do; _output = value; return 1; end
       when key == 'MAP' then do; _map = value; return 1; end
       when key == 'PROVIDERS' then do; _providers = value; return 1; end
+      when key == 'ENDIAN' then return set_endian(value)
+      when key == 'COMPRESS' & (upper(value) == 'NONE' | upper(value) == 'XIP') then do; _compress = 0; return 1; end
+      when key == 'COMPRESS' & upper(value) == 'DEFAULT' then do; _compress = 1; return 1; end
+      when key == 'COMPRESS' & upper(value) == 'ALL' then do; _compress = 2; return 1; end
       when key == 'STRIP' & upper(value) == 'SOURCE' then do; _strip = 1; return 1; end
       when key == 'STRIP' & upper(value) == 'INLINE' then do; _preserve = 0; return 1; end
       when key == 'PRESERVE' & upper(value) == 'INLINE' then do; _preserve = 1; return 1; end
       when key == 'GC' & upper(value) == 'PROCS' then do; _gc_procs = 1; return 1; end
       when key == 'NOGC' & upper(value) == 'PROCS' then do; _gc_procs = 0; return 1; end
+      when key == 'KEEP' & upper(value) == 'LINES' then do; _keep_lines = 1; return 1; end
       when key == 'KEEP' & upper(word(value,1)) == 'EXPORT' then do
         subkey = word(value,1)
         sym = strip(substr(value,length(subkey)+1))

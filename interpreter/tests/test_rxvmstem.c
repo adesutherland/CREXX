@@ -79,8 +79,8 @@ static void set_text(value *v, const char *text) {
 
 static int text_is(const value *v, const char *text) {
     size_t length = strlen(text);
-    return v->string_length == length &&
-           (!length || memcmp(v->string_value, text, length) == 0);
+    return rxvm_str_len(v) == length &&
+           (!length || memcmp(rxvm_str_ptr(v), text, length) == 0);
 }
 
 static int stem_get_text(value *stem, const char *key_text,
@@ -162,9 +162,10 @@ static void test_basic_segmented_and_alias_semantics(void) {
     CHECK(text_is(&key, "alias"));
 
     parts = rxstem_one_part(&key);
+    CHECK(rxstem_size(&size, &stem) == RXSTEM_OK && size == 2);
     CHECK(rxstem_get_parts(&stem, &stem, &parts) == RXSTEM_OK);
     CHECK(text_is(&stem, "alias"));
-    CHECK(rxstem_size(&size, &stem) == RXSTEM_OK && size == 2);
+    CHECK(rxvm_val_is_string(&stem));
 
     clear_value(&out);
     clear_value(&data);
@@ -189,12 +190,12 @@ static void test_failure_atomicity(void) {
     value_init(&stem);
     next_failure = TEST_FAIL_PREP_BINARY;
     CHECK(rxstem_init(&stem) == RXSTEM_OUT_OF_MEMORY);
-    CHECK(stem.binary_length == 0 && stem.num_attributes == 0);
+    CHECK(stem.kind == RXVM_VAL_NONE);
     CHECK(next_failure == TEST_FAIL_NONE);
 
     next_failure = TEST_FAIL_ATTRIBUTES;
     CHECK(rxstem_init(&stem) == RXSTEM_OUT_OF_MEMORY);
-    CHECK(stem.binary_length == 0 && stem.num_attributes == 0);
+    CHECK(stem.kind == RXVM_VAL_NONE);
     CHECK(rxstem_init(&stem) == RXSTEM_OK);
 
     for (i = 0; i < RXSTEM_INITIAL_CAPACITY; i++) {
@@ -295,7 +296,7 @@ static void test_get_failure_contract(void) {
     parts = rxstem_one_part(&left);
     next_failure = TEST_FAIL_PREP_BINARY;
     CHECK(rxstem_get_parts(&out, &stem, &parts) == RXSTEM_OUT_OF_MEMORY);
-    CHECK(stem.binary_length == 0 && stem.num_attributes == 0);
+    CHECK(stem.kind == RXVM_VAL_NONE);
     CHECK(text_is(&out, "destination-before"));
 
     /* The segmented handler shares the same failure-atomic value copy.  An
@@ -343,30 +344,30 @@ static void test_corruption_overflow_and_bounds(void) {
     CHECK(rxstem_init(&stem) == RXSTEM_OK);
     CHECK(stem_set_text(&stem, "one", "first") == RXSTEM_OK);
 
-    rxstem_store_u32((unsigned char *)stem.binary_value, 0);
+    rxstem_store_u32((unsigned char *)rxvm_mutable_bin_ptr(&stem.u.stem->table_bin), 0);
     CHECK(rxstem_load(&stem, &header) == RXSTEM_CORRUPT);
-    rxstem_store_u32((unsigned char *)stem.binary_value, RXSTEM_MAGIC);
+    rxstem_store_u32((unsigned char *)rxvm_mutable_bin_ptr(&stem.u.stem->table_bin), RXSTEM_MAGIC);
 
     CHECK(rxstem_load(&stem, &header) == RXSTEM_OK);
-    rxstem_store_u32((unsigned char *)stem.binary_value + 16,
+    rxstem_store_u32((unsigned char *)rxvm_mutable_bin_ptr(&stem.u.stem->table_bin) + 16,
                      header.capacity + 1);
     CHECK(rxstem_load(&stem, &header) == RXSTEM_CORRUPT);
-    rxstem_store_u32((unsigned char *)stem.binary_value + 16, 1);
+    rxstem_store_u32((unsigned char *)rxvm_mutable_bin_ptr(&stem.u.stem->table_bin) + 16, 1);
 
     set_text(&key, "cycle-probe");
     parts = rxstem_one_part(&key);
     bucket = rxstem_hash_parts(&parts) & 255u;
-    rxstem_bucket_set(&stem, bucket, 1);
-    rxstem_entry_load(&stem, 0, &entry);
+    rxstem_bucket_set(stem.u.stem, bucket, 1);
+    rxstem_entry_load(stem.u.stem, 0, &entry);
     entry.next = 1;
-    rxstem_entry_store(&stem, 0, &entry);
+    rxstem_entry_store(stem.u.stem, 0, &entry);
     CHECK(rxstem_get_parts(&out, &stem, &parts) == RXSTEM_CORRUPT);
     clear_value(&stem);
 
     value_init(&stem);
     CHECK(rxstem_init(&stem) == RXSTEM_OK);
     CHECK(stem_set_text(&stem, "one", "first") == RXSTEM_OK);
-    set_num_attributes(stem.attributes[RXSTEM_KEYS_ATTRIBUTE], 0);
+    set_num_attributes(&stem.u.stem->keys, 0);
     CHECK(rxstem_load(&stem, &header) == RXSTEM_CORRUPT);
     clear_value(&stem);
 
@@ -377,13 +378,13 @@ static void test_corruption_overflow_and_bounds(void) {
 
     CHECK(rxstem_load(&stem, &header) == RXSTEM_OK);
     header.generation = UINT64_MAX;
-    rxstem_store_header(&stem, &header);
+    rxstem_store_header(stem.u.stem, &header);
     set_text(&default_value, "must-not-commit");
     CHECK(rxstem_reset(&stem, &default_value) == RXSTEM_OVERFLOW);
     CHECK(stem_get_text(&stem, "missing", ""));
 
     header.capacity = UINT32_C(0x80000000);
-    CHECK(rxstem_ensure_capacity(&stem, &header, UINT32_MAX) ==
+    CHECK(rxstem_ensure_capacity(stem.u.stem, &header, UINT32_MAX) ==
           RXSTEM_OVERFLOW);
 
     parts.left = "x";
@@ -444,7 +445,7 @@ static void test_copy_move_and_destruction(void) {
     CHECK(stem_get_text(&copy, "entry-01", data) == 0);
 
     move_value(&moved, &copy);
-    CHECK(copy.binary_length == 0 && copy.num_attributes == 0);
+    CHECK(copy.kind == RXVM_VAL_NONE);
     CHECK(stem_get_text(&moved, "entry-00", data));
 
     clear_value(&new_default);

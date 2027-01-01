@@ -353,7 +353,7 @@ static void inspect_rxbin_file(RxcImportTable *imp, const char *path, int requir
     if (!imp->error && rc < 0 && required) {
         const char *err = rxbin_last_error();
         imp->error = rxc_arena_printf(imp->arena, "IMPORT: %s in %s",
-                                      err ? err : "invalid RXBIN 008 image", path);
+                                      err ? err : "invalid RXBIN 009 image", path);
     }
     rxbin_reader_close(&reader);
     fclose(fp);

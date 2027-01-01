@@ -589,31 +589,33 @@ static inline size_t mc_required_dec64_size(uint32_t nlimbs) {
 
 static inline mc_dec64 *mc_reserve_dec64(decplugin *plugin, value *number, uint32_t nlimbs) {
     size_t size = mc_required_dec64_size(nlimbs);
-    number->dec_fast_flags = 0u;
-    number->dec_fast_digits = 0u;
-    number->dec_fast_exp = 0;
-    rxvm_decimal_metadata *header = rxvm_value_decimal_header_from_data(number->decimal_value);
+    void *existing = rxvm_value_decimal_data(number);
+    rxvm_decimal_metadata *header = rxvm_value_decimal_header_from_data(existing);
     if (header && size <= header->capacity) {
         header->length = size;
-        return (mc_dec64 *)number->decimal_value;
+        return (mc_dec64 *)existing;
     }
     if (!plugin->reserve_decimal(number, size)) {
         RX_PANIC_OOM("reserve mc_decimal 64-bit limb payload", size, "decimal value");
     }
-    return (mc_dec64 *)number->decimal_value;
+    return (mc_dec64 *)rxvm_value_decimal_data(number);
 }
 
-static inline void mc_store_fast(value *v, uint64_t coeff, int32_t exp,
-                                 int digits, int neg) {
-    v->dec_fast_coeff = coeff;
-    v->dec_fast_exp = (int16_t)exp;
-    v->dec_fast_digits = (uint8_t)digits;
-    v->dec_fast_flags = (uint8_t)(RXVM_DEC_FAST_ACTIVE | (neg ? RXVM_DEC_FAST_NEG : 0u));
-    if (v->decimal_value) {
-        rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(v->decimal_value);
-        if (hdr) hdr->length = 0u;
+static inline void mc_store_fast_p(decplugin *plugin, value *v, uint64_t coeff,
+                                   int32_t exp, int digits, int neg) {
+    if (__builtin_expect(v->kind != RXVM_VAL_DEC_FAST &&
+                         (v->kind > RXVM_VAL_CSTR ||
+                          (v->val_flags & RXVM_VAL_FLAG_OVERWRITE_SLOW_MASK) != 0u), 0)) {
+        (void)plugin->reserve_decimal(v, 0u);
     }
+    v->kind = RXVM_VAL_DEC_FAST;
+    v->val_flags = rxvm_dec_fast_pack_flags(v->val_flags, (uint8_t)digits, neg);
+    v->meta_i16 = (int16_t)exp;
+    v->u.dec_fast_coeff = coeff;
 }
+
+#define mc_store_fast(v_, coeff_, exp_, digits_, neg_) \
+    mc_store_fast_p(plugin, (v_), (coeff_), (exp_), (digits_), (neg_))
 
 static inline void mc_store_special(decplugin *plugin, value *v, uint8_t bits) {
     mc_dec64 *d = mc_reserve_dec64(plugin, v, 1u);
@@ -651,19 +653,20 @@ static inline void mc_store_limbs(decplugin *plugin, value *v,
 }
 
 static inline void mc_unpack_value(const value *v, mc_view *out) {
-    if (v->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
-        out->inline_limb = v->dec_fast_coeff;
+    if (rxvm_value_is_fast_decimal(v)) {
+        out->inline_limb = rxvm_dec_fast_coeff(v);
         out->limbs = &out->inline_limb;
         out->nlimbs = 1u;
-        out->digits = (int32_t)v->dec_fast_digits;
-        out->exponent = (int32_t)v->dec_fast_exp;
-        out->bits = (v->dec_fast_flags & RXVM_DEC_FAST_NEG) ? DECNEG : 0u;
+        out->digits = (int32_t)rxvm_dec_fast_digits(v);
+        out->exponent = (int32_t)rxvm_dec_fast_exp(v);
+        out->bits = rxvm_dec_fast_is_neg(v) ? DECNEG : 0u;
         out->valid = 1u;
         return;
     }
+    const void *dec_ptr = rxvm_value_decimal_data(v);
     size_t len = rxvm_value_heap_decimal_length(v);
-    if (v->decimal_value && len >= offsetof(mc_dec64, limbs) + sizeof(uint64_t)) {
-        const mc_dec64 *d = (const mc_dec64 *)v->decimal_value;
+    if (dec_ptr && len >= offsetof(mc_dec64, limbs) + sizeof(uint64_t)) {
+        const mc_dec64 *d = (const mc_dec64 *)dec_ptr;
         out->inline_limb = 0ULL;
         out->limbs = d->limbs;
         out->nlimbs = d->nlimbs;
@@ -1014,12 +1017,13 @@ static inline size_t required_string_size_ctx(const decContext *context, const v
     size_t digits = context->digits > 0 ? (size_t)context->digits : 0u;
 
     if (number) {
-        if (number->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
-            if ((size_t)number->dec_fast_digits > digits) {
-                digits = (size_t)number->dec_fast_digits;
+        if (rxvm_value_is_fast_decimal(number)) {
+            size_t fast_d = (size_t)rxvm_dec_fast_digits(number);
+            if (fast_d > digits) {
+                digits = fast_d;
             }
-        } else if (number->decimal_value && rxvm_value_heap_decimal_length(number) != 0u) {
-            const mc_dec64 *d = (const mc_dec64 *)number->decimal_value;
+        } else if (rxvm_value_decimal_data(number) && rxvm_value_heap_decimal_length(number) != 0u) {
+            const mc_dec64 *d = (const mc_dec64 *)rxvm_value_decimal_data(number);
             if (d->digits > 0 && (size_t)d->digits > digits) {
                 digits = (size_t)d->digits;
             }
@@ -1125,10 +1129,10 @@ static inline size_t mc_layout_rexx_digits(const decplugin *plugin, const char *
 /* Single-pass 2-digit-LUT DTOS formatter for Tier-1 inline 62-bit fast decimals. */
 static size_t mc_fast_to_string_len(decplugin *plugin, const decContext *context,
                                     const value *number, char *string) {
-    uint64_t c = number->dec_fast_coeff;
-    int32_t exp = (int32_t)number->dec_fast_exp;
-    int digits = (int)number->dec_fast_digits;
-    int neg = (number->dec_fast_flags & RXVM_DEC_FAST_NEG) != 0u;
+    uint64_t c = rxvm_dec_fast_coeff(number);
+    int32_t exp = (int32_t)rxvm_dec_fast_exp(number);
+    int digits = (int)rxvm_dec_fast_digits(number);
+    int neg = rxvm_dec_fast_is_neg(number);
     int32_t precision = context->digits;
     char *out = string;
 
@@ -1539,16 +1543,17 @@ static size_t decimalToString_impl(decplugin *plugin, decContext *context,
                                    const value *number, char *string) {
     clear_signal_fast(plugin);
 
-    if (number->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+    if (rxvm_value_is_fast_decimal(number)) {
         return mc_fast_to_string_len(plugin, context, number, string);
     }
 
-    if (!number->decimal_value || rxvm_value_heap_decimal_length(number) < offsetof(mc_dec64, limbs) + sizeof(uint64_t)) {
+    const void *dec_ptr = rxvm_value_decimal_data(number);
+    if (!dec_ptr || rxvm_value_heap_decimal_length(number) < offsetof(mc_dec64, limbs) + sizeof(uint64_t)) {
         memcpy(string, "nan", 4);
         return 3u;
     }
 
-    const mc_dec64 *d = (const mc_dec64 *)number->decimal_value;
+    const mc_dec64 *d = (const mc_dec64 *)dec_ptr;
     if (d->bits & DECINF) {
         if (d->bits & DECNEG) {
             memcpy(string, "-inf", 5);
@@ -1614,10 +1619,10 @@ void rxvm_mc_from_int(decplugin *plugin, value *result, rxinteger input) {
 
 static inline void decimalToInt_impl(decplugin *plugin, decContext *context,
                                      const value *number, rxinteger *integer) {
-    if (number->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
-        uint64_t c = number->dec_fast_coeff;
-        int32_t e = (int32_t)number->dec_fast_exp;
-        int neg = (number->dec_fast_flags & RXVM_DEC_FAST_NEG) != 0u;
+    if (rxvm_value_is_fast_decimal(number)) {
+        uint64_t c = rxvm_dec_fast_coeff(number);
+        int32_t e = (int32_t)rxvm_dec_fast_exp(number);
+        int neg = rxvm_dec_fast_is_neg(number);
         clear_signal_fast(plugin);
         if (c == 0ULL) {
             *integer = 0;
@@ -1628,7 +1633,7 @@ static inline void decimalToInt_impl(decplugin *plugin, decContext *context,
             return;
         }
         if (e > 0) {
-            int d = (int)number->dec_fast_digits;
+            int d = (int)rxvm_dec_fast_digits(number);
             if (d + e <= 19 && e <= 18) {
                 uint64_t factor = MC_POW10_U64[e];
                 if (c <= UINT64_MAX / factor) {
@@ -1651,7 +1656,7 @@ static inline void decimalToInt_impl(decplugin *plugin, decContext *context,
             return;
         } else {
             int neg_e = -e;
-            int d = (int)number->dec_fast_digits;
+            int d = (int)rxvm_dec_fast_digits(number);
             if (neg_e < d) {
                 uint64_t factor = MC_POW10_U64[neg_e];
                 uint64_t q = c / factor;
@@ -1668,8 +1673,8 @@ static inline void decimalToInt_impl(decplugin *plugin, decContext *context,
     }
 
     /* Fast path for 19-digit integer Tier-2 `mc_dec64` (exponent == 0, nlimbs == 2) */
-    if (number->decimal_value && rxvm_value_heap_decimal_length(number) >= offsetof(mc_dec64, limbs) + 2u * sizeof(uint64_t)) {
-        const mc_dec64 *d64 = (const mc_dec64 *)number->decimal_value;
+    if (rxvm_value_decimal_data(number) && rxvm_value_heap_decimal_length(number) >= offsetof(mc_dec64, limbs) + 2u * sizeof(uint64_t)) {
+        const mc_dec64 *d64 = (const mc_dec64 *)rxvm_value_decimal_data(number);
         if (!(d64->bits & DECSPECIAL) && d64->exponent == 0 && d64->nlimbs == 2u && d64->digits == 19) {
             uint64_t total = d64->limbs[1] * MC_LIMB_RADIX + d64->limbs[0];
             int neg = (d64->bits & DECNEG) != 0u;
@@ -1742,10 +1747,10 @@ void rxvm_mc_from_double(decplugin *plugin, value *result, double input) {
 
 static void decimalToDouble_impl(decplugin *plugin, decContext *context,
                                  const value *input, double *result) {
-    if (input->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
-        uint64_t c = input->dec_fast_coeff;
-        int32_t e = (int32_t)input->dec_fast_exp;
-        int neg = (input->dec_fast_flags & RXVM_DEC_FAST_NEG) != 0u;
+    if (rxvm_value_is_fast_decimal(input)) {
+        uint64_t c = rxvm_dec_fast_coeff(input);
+        int32_t e = (int32_t)rxvm_dec_fast_exp(input);
+        int neg = rxvm_dec_fast_is_neg(input);
         clear_signal_fast(plugin);
         if (c == 0ULL) {
             *result = neg ? -0.0 : 0.0;
@@ -1820,19 +1825,19 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
                                       int negate_op2) {
     int p = (int)context->digits;
     if (p > MC_FAST_MAX_DIGITS) return 0;
-    if (!((op1->dec_fast_flags & op2->dec_fast_flags) & RXVM_DEC_FAST_ACTIVE)) return 0;
+    if (!rxvm_value_is_fast_decimal(op1) || !rxvm_value_is_fast_decimal(op2)) return 0;
 
-    int32_t e1 = (int32_t)op1->dec_fast_exp;
-    int32_t e2 = (int32_t)op2->dec_fast_exp;
+    int32_t e1 = (int32_t)rxvm_dec_fast_exp(op1);
+    int32_t e2 = (int32_t)rxvm_dec_fast_exp(op2);
     if (e1 < -MC_FAST_SAFE_EXP || e1 > MC_FAST_SAFE_EXP ||
         e2 < -MC_FAST_SAFE_EXP || e2 > MC_FAST_SAFE_EXP) {
         return 0;
     }
 
-    uint64_t c1 = op1->dec_fast_coeff;
-    uint64_t c2 = op2->dec_fast_coeff;
-    int s1 = (op1->dec_fast_flags & RXVM_DEC_FAST_NEG) != 0u;
-    int s2 = ((op2->dec_fast_flags & RXVM_DEC_FAST_NEG) != 0u) ^ negate_op2;
+    uint64_t c1 = rxvm_dec_fast_coeff(op1);
+    uint64_t c2 = rxvm_dec_fast_coeff(op2);
+    int s1 = rxvm_dec_fast_is_neg(op1);
+    int s2 = rxvm_dec_fast_is_neg(op2) ^ negate_op2;
     int half_even = (context->round == DEC_ROUND_HALF_EVEN);
 
     if (e1 == e2) {
@@ -1878,7 +1883,7 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
             return 1;
         }
         uint64_t c = (c1 != 0ULL) ? c1 : c2;
-        int d = (int)((c1 != 0ULL) ? op1->dec_fast_digits : op2->dec_fast_digits);
+        int d = (int)((c1 != 0ULL) ? rxvm_dec_fast_digits(op1) : rxvm_dec_fast_digits(op2));
         int s = (c1 != 0ULL) ? s1 : s2;
         int32_t ce = (c1 != 0ULL) ? e1 : e2;
         int32_t ze = (c1 != 0ULL) ? e2 : e1;
@@ -1899,8 +1904,8 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
         return 1;
     }
 
-    int d1 = (int)op1->dec_fast_digits;
-    int d2 = (int)op2->dec_fast_digits;
+    int d1 = (int)rxvm_dec_fast_digits(op1);
+    int d2 = (int)rxvm_dec_fast_digits(op2);
     if (e1 < e2) {
         uint64_t tc = c1; c1 = c2; c2 = tc;
         int32_t te = e1; e1 = e2; e2 = te;
@@ -2292,16 +2297,16 @@ static inline int mc_try_fast_mul(decplugin *plugin, const decContext *context,
                                   value *result, const value *op1, const value *op2) {
     int p = (int)context->digits;
     if (p > MC_FAST_MAX_DIGITS) return 0;
-    if (!((op1->dec_fast_flags & op2->dec_fast_flags) & RXVM_DEC_FAST_ACTIVE)) return 0;
+    if (!rxvm_value_is_fast_decimal(op1) || !rxvm_value_is_fast_decimal(op2)) return 0;
 
-    int32_t e1 = (int32_t)op1->dec_fast_exp;
-    int32_t e2 = (int32_t)op2->dec_fast_exp;
+    int32_t e1 = (int32_t)rxvm_dec_fast_exp(op1);
+    int32_t e2 = (int32_t)rxvm_dec_fast_exp(op2);
     int32_t e = e1 + e2;
     if (e < -MC_FAST_SAFE_EXP || e > MC_FAST_SAFE_EXP) return 0;
 
-    uint64_t c1 = op1->dec_fast_coeff;
-    uint64_t c2 = op2->dec_fast_coeff;
-    int s = ((op1->dec_fast_flags ^ op2->dec_fast_flags) & RXVM_DEC_FAST_NEG) != 0u;
+    uint64_t c1 = rxvm_dec_fast_coeff(op1);
+    uint64_t c2 = rxvm_dec_fast_coeff(op2);
+    int s = (rxvm_dec_fast_is_neg(op1) != rxvm_dec_fast_is_neg(op2));
     int half_even = (context->round == DEC_ROUND_HALF_EVEN);
 
     if (c1 == 0ULL || c2 == 0ULL) {
@@ -2310,8 +2315,8 @@ static inline int mc_try_fast_mul(decplugin *plugin, const decContext *context,
         return 1;
     }
 
-    int d1 = (int)op1->dec_fast_digits;
-    int d2 = (int)op2->dec_fast_digits;
+    int d1 = (int)rxvm_dec_fast_digits(op1);
+    int d2 = (int)rxvm_dec_fast_digits(op2);
     if (d1 + d2 <= 19) {
         clear_signal_fast(plugin);
         uint64_t prod = c1 * c2;
@@ -2462,9 +2467,11 @@ void rxvm_mc_mul_lit(decplugin *plugin, value *result, const value *op1, const c
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        if (mc_try_parse_value(plugin, context, lit, &lit_val) &&
-            mc_try_fast_mul(plugin, context, result, op1, &lit_val)) {
-            return;
+        if (mc_try_parse_value(plugin, context, lit, &lit_val)) {
+            if (mc_try_fast_mul(plugin, context, result, op1, &lit_val)) {
+                return;
+            }
+            if (lit_val.kind > RXVM_VAL_CSTR) plugin->release_value_storage(&lit_val);
         }
     }
     mc_view v1, vlit;
@@ -2492,26 +2499,26 @@ static inline int mc_try_fast_div(decplugin *plugin, const decContext *context,
                                   value *result, const value *op1, const value *op2) {
     int p = (int)context->digits;
     if (p > MC_FAST_MAX_DIGITS) return 0;
-    if (!((op1->dec_fast_flags & op2->dec_fast_flags) & RXVM_DEC_FAST_ACTIVE)) return 0;
+    if (!rxvm_value_is_fast_decimal(op1) || !rxvm_value_is_fast_decimal(op2)) return 0;
 
-    uint64_t c2 = op2->dec_fast_coeff;
+    uint64_t c2 = rxvm_dec_fast_coeff(op2);
     if (c2 == 0ULL) return 0;
 
-    int32_t e1 = (int32_t)op1->dec_fast_exp;
-    int32_t e2 = (int32_t)op2->dec_fast_exp;
+    int32_t e1 = (int32_t)rxvm_dec_fast_exp(op1);
+    int32_t e2 = (int32_t)rxvm_dec_fast_exp(op2);
     int32_t ideal_exp = e1 - e2;
     if (ideal_exp < -MC_FAST_SAFE_EXP || ideal_exp > MC_FAST_SAFE_EXP) return 0;
 
-    uint64_t c1 = op1->dec_fast_coeff;
-    int s = ((op1->dec_fast_flags ^ op2->dec_fast_flags) & RXVM_DEC_FAST_NEG) != 0u;
+    uint64_t c1 = rxvm_dec_fast_coeff(op1);
+    int s = (rxvm_dec_fast_is_neg(op1) != rxvm_dec_fast_is_neg(op2));
     if (c1 == 0ULL) {
         clear_signal_fast(plugin);
         mc_store_fast(result, 0ULL, ideal_exp, 1, s);
         return 1;
     }
 
-    int d1 = (int)op1->dec_fast_digits;
-    int d2 = (int)op2->dec_fast_digits;
+    int d1 = (int)rxvm_dec_fast_digits(op1);
+    int d2 = (int)rxvm_dec_fast_digits(op2);
     int shift = p - d1 + d2;
     if (shift < 0) return 0;
 
@@ -3262,12 +3269,12 @@ void rxvm_mc_rpow_lit(decplugin *plugin, value *result, const char *lit, const v
 static inline void decimalNeg_impl(decplugin *plugin, decContext *context,
                                    value *result, const value *op1) {
     int p = (int)context->digits;
-    if (p <= MC_FAST_MAX_DIGITS && (op1->dec_fast_flags & RXVM_DEC_FAST_ACTIVE)) {
-        int32_t e = (int32_t)op1->dec_fast_exp;
+    if (p <= MC_FAST_MAX_DIGITS && rxvm_value_is_fast_decimal(op1)) {
+        int32_t e = (int32_t)rxvm_dec_fast_exp(op1);
         if (e >= -MC_FAST_SAFE_EXP && e <= MC_FAST_SAFE_EXP) {
-            uint64_t c = op1->dec_fast_coeff;
-            int d = (int)op1->dec_fast_digits;
-            int neg = (op1->dec_fast_flags & RXVM_DEC_FAST_NEG) != 0u;
+            uint64_t c = rxvm_dec_fast_coeff(op1);
+            int d = (int)rxvm_dec_fast_digits(op1);
+            int neg = rxvm_dec_fast_is_neg(op1);
             clear_signal_fast(plugin);
             if (c == 0ULL) {
                 mc_store_fast(result, 0ULL, e, 1, 0);
@@ -3349,19 +3356,19 @@ static inline int dec_compare_result_to_int(const decNumber *result) {
 
 /* O(1) 64-bit comparison of two Tier-1 inline fast decimals (valid when FUZZ == 0). */
 static inline int mc_fast_compare_values(const value *op1, const value *op2) {
-    uint64_t c1 = op1->dec_fast_coeff;
-    uint64_t c2 = op2->dec_fast_coeff;
+    uint64_t c1 = rxvm_dec_fast_coeff(op1);
+    uint64_t c2 = rxvm_dec_fast_coeff(op2);
     if (c1 == 0ULL && c2 == 0ULL) return 0;
-    int s1 = (op1->dec_fast_flags & RXVM_DEC_FAST_NEG) != 0u;
-    int s2 = (op2->dec_fast_flags & RXVM_DEC_FAST_NEG) != 0u;
+    int s1 = rxvm_dec_fast_is_neg(op1);
+    int s2 = rxvm_dec_fast_is_neg(op2);
     if (c1 == 0ULL) return s2 ? 1 : -1;
     if (c2 == 0ULL) return s1 ? -1 : 1;
     if (s1 != s2) return s1 ? -1 : 1;
 
-    int32_t e1 = (int32_t)op1->dec_fast_exp;
-    int32_t e2 = (int32_t)op2->dec_fast_exp;
-    int d1 = (int)op1->dec_fast_digits;
-    int d2 = (int)op2->dec_fast_digits;
+    int32_t e1 = (int32_t)rxvm_dec_fast_exp(op1);
+    int32_t e2 = (int32_t)rxvm_dec_fast_exp(op2);
+    int d1 = (int)rxvm_dec_fast_digits(op1);
+    int d2 = (int)rxvm_dec_fast_digits(op2);
 
     int32_t ae1 = e1 + d1;
     int32_t ae2 = e2 + d2;
@@ -3473,7 +3480,7 @@ static inline int decimalCompare_impl(decplugin *plugin, decContext *context,
                                       const value *op1, const value *op2) {
     const numeric_context *nc = plugin->num_context;
     if (!nc || nc->fuzz <= 0) {
-        if ((op1->dec_fast_flags & op2->dec_fast_flags) & RXVM_DEC_FAST_ACTIVE) {
+        if (rxvm_value_is_fast_decimal(op1) && rxvm_value_is_fast_decimal(op2)) {
             clear_signal_fast(plugin);
             return mc_fast_compare_values(op1, op2);
         }
@@ -3510,11 +3517,14 @@ static int decimalCompareString_impl(decplugin *plugin, decContext *context,
     const numeric_context *nc = plugin->num_context;
     if (!nc || nc->fuzz <= 0) {
         if (context->digits <= MC_FAST_MAX_DIGITS &&
-            (op1->dec_fast_flags & RXVM_DEC_FAST_ACTIVE)) {
+            rxvm_value_is_fast_decimal(op1)) {
             value lit_val = {0};
             if (mc_try_parse_value(plugin, context, op2, &lit_val)) {
-                clear_signal_fast(plugin);
-                return mc_fast_compare_values(op1, &lit_val);
+                if (rxvm_value_is_fast_decimal(&lit_val)) {
+                    clear_signal_fast(plugin);
+                    return mc_fast_compare_values(op1, &lit_val);
+                }
+                if (lit_val.kind > RXVM_VAL_CSTR) plugin->release_value_storage(&lit_val);
             }
         }
         mc_view v1, vlit;
@@ -3548,15 +3558,15 @@ int rxvm_mc_compare_string(decplugin *plugin, const value *op1, const char *op2)
 
 static void decimalExtract(decplugin *plugin, char *coefficient, rxinteger *exponent, value *decimal) {
     (void)plugin;
-    if (decimal->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
-        uint64_t c = decimal->dec_fast_coeff;
+    if (rxvm_value_is_fast_decimal(decimal)) {
+        uint64_t c = rxvm_dec_fast_coeff(decimal);
         if (c == 0ULL) {
             memcpy(coefficient, "0", 2);
             *exponent = 0;
             return;
         }
-        int d = (int)decimal->dec_fast_digits;
-        *exponent = (rxinteger)((int32_t)decimal->dec_fast_exp + d - 1);
+        int d = (int)rxvm_dec_fast_digits(decimal);
+        *exponent = (rxinteger)((int32_t)rxvm_dec_fast_exp(decimal) + d - 1);
         while (d > 1) {
             uint64_t q = c / 10ULL;
             if (q * 10ULL != c) break;
@@ -3564,7 +3574,7 @@ static void decimalExtract(decplugin *plugin, char *coefficient, rxinteger *expo
             d--;
         }
         char *out = coefficient;
-        if (decimal->dec_fast_flags & RXVM_DEC_FAST_NEG) *out++ = '-';
+        if (rxvm_dec_fast_is_neg(decimal)) *out++ = '-';
         if (d == 1) {
             *out++ = (char)('0' + (unsigned)c);
             *out = '\0';
@@ -3633,8 +3643,8 @@ void rxvm_mc_extract(decplugin *plugin, char *coefficient, rxinteger *exponent, 
 
 static int decimalIsZero(decplugin *plugin, const value *number) {
     clear_signal_fast(plugin);
-    if (number->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
-        return number->dec_fast_coeff == 0ULL;
+    if (rxvm_value_is_fast_decimal(number)) {
+        return rxvm_dec_fast_coeff(number) == 0ULL;
     }
     mc_view v;
     mc_unpack_value(number, &v);

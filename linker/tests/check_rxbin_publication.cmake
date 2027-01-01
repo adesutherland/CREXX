@@ -46,7 +46,7 @@ foreach(file IN ITEMS report.map report.providers)
 endforeach()
 foreach(name IN ITEMS sample linked)
     file(READ "${scratch}/${name}.rxbin" magic LIMIT 8 HEX)
-    if(NOT magic STREQUAL "6352655878303038") # cReXx008
+    if(NOT magic STREQUAL "6352655878303039") # cReXx009
         message(FATAL_ERROR "Invalid image magic in ${name}")
     endif()
     file(SHA256 "${scratch}/${name}.rxbin" ${name}_hash)

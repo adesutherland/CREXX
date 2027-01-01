@@ -1049,28 +1049,32 @@ static char **build_shell_argv(const char *shell_path, const char *args_text, ch
 
 static char *copy_value_string(value *string_value) {
     char *copy;
+    size_t slen;
 
-    if (!string_value || !string_value->string_value) {
+    if (!string_value || !rxvm_val_is_string(string_value)) {
         return copy_string_external("");
     }
-    copy = malloc(string_value->string_length + 1);
+    slen = rxvm_str_len(string_value);
+    copy = malloc(slen + 1);
     if (!copy) return NULL;
-    if (string_value->string_length) {
-        memcpy(copy, string_value->string_value, string_value->string_length);
+    if (slen) {
+        memcpy(copy, rxvm_str_ptr(string_value), slen);
     }
-    copy[string_value->string_length] = '\0';
+    copy[slen] = '\0';
     return copy;
 }
 
 static int value_string_iequals(value *string_value, const char *text) {
     size_t i;
     size_t text_length;
+    const char *sptr;
 
     if (!string_value || !text) return 0;
     text_length = strlen(text);
-    if (string_value->string_length != text_length) return 0;
+    if (rxvm_str_len(string_value) != text_length) return 0;
+    sptr = rxvm_str_ptr(string_value);
     for (i = 0; i < text_length; i++) {
-        if (tolower((unsigned char)string_value->string_value[i]) !=
+        if (tolower((unsigned char)sptr[i]) !=
             tolower((unsigned char)text[i])) return 0;
     }
     return 1;
@@ -1235,20 +1239,20 @@ static int crexxcmd_get_binding(void *userdata, const char *name, char **out_val
 
     bindings = data->crexx_bindings;
     i = 0;
-    while (i < bindings->num_attributes) {
-        if (i + 2 >= bindings->num_attributes) return 0;
-        if (value_string_iequals(bindings->attributes[i], "VAR")) {
-            if (value_string_iequals(bindings->attributes[i + 1], name)) {
+    while (i < rxvm_num_attrs(bindings)) {
+        if (i + 2 >= rxvm_num_attrs(bindings)) return 0;
+        if (value_string_iequals(rxvm_attr_at(bindings, i), "VAR")) {
+            if (value_string_iequals(rxvm_attr_at(bindings, i + 1), name)) {
                 if (out_value) {
-                    *out_value = copy_value_string(bindings->attributes[i + 2]);
+                    *out_value = copy_value_string(rxvm_attr_at(bindings, i + 2));
                     if (!*out_value) return -1;
                 }
                 return 1;
             }
             i += 3;
-        } else if (value_string_iequals(bindings->attributes[i], "STEM")) {
+        } else if (value_string_iequals(rxvm_attr_at(bindings, i), "STEM")) {
             size_t count = 0;
-            if (value_string_to_size(bindings->attributes[i + 2], &count) != 0) return 0;
+            if (value_string_to_size(rxvm_attr_at(bindings, i + 2), &count) != 0) return 0;
             i += 3 + count;
         } else {
             return 0;
@@ -1272,14 +1276,14 @@ static int crexxcmd_get_stem_count(void *userdata, const char *name, size_t *out
 
     bindings = data->crexx_bindings;
     i = 0;
-    while (i < bindings->num_attributes) {
-        if (i + 2 >= bindings->num_attributes) return 0;
-        if (value_string_iequals(bindings->attributes[i], "VAR")) {
+    while (i < rxvm_num_attrs(bindings)) {
+        if (i + 2 >= rxvm_num_attrs(bindings)) return 0;
+        if (value_string_iequals(rxvm_attr_at(bindings, i), "VAR")) {
             i += 3;
-        } else if (value_string_iequals(bindings->attributes[i], "STEM")) {
+        } else if (value_string_iequals(rxvm_attr_at(bindings, i), "STEM")) {
             size_t count = 0;
-            if (value_string_to_size(bindings->attributes[i + 2], &count) != 0) return 0;
-            if (value_string_iequals(bindings->attributes[i + 1], name)) {
+            if (value_string_to_size(rxvm_attr_at(bindings, i + 2), &count) != 0) return 0;
+            if (value_string_iequals(rxvm_attr_at(bindings, i + 1), name)) {
                 if (out_count) *out_count = count;
                 return 1;
             }
@@ -1306,17 +1310,17 @@ static int crexxcmd_get_stem_value(void *userdata, const char *name, size_t inde
 
     bindings = data->crexx_bindings;
     i = 0;
-    while (i < bindings->num_attributes) {
-        if (i + 2 >= bindings->num_attributes) return 0;
-        if (value_string_iequals(bindings->attributes[i], "VAR")) {
+    while (i < rxvm_num_attrs(bindings)) {
+        if (i + 2 >= rxvm_num_attrs(bindings)) return 0;
+        if (value_string_iequals(rxvm_attr_at(bindings, i), "VAR")) {
             i += 3;
-        } else if (value_string_iequals(bindings->attributes[i], "STEM")) {
+        } else if (value_string_iequals(rxvm_attr_at(bindings, i), "STEM")) {
             size_t count = 0;
-            if (value_string_to_size(bindings->attributes[i + 2], &count) != 0) return 0;
-            if (value_string_iequals(bindings->attributes[i + 1], name)) {
-                if (index > count || i + 2 + index >= bindings->num_attributes) return 0;
+            if (value_string_to_size(rxvm_attr_at(bindings, i + 2), &count) != 0) return 0;
+            if (value_string_iequals(rxvm_attr_at(bindings, i + 1), name)) {
+                if (index > count || i + 2 + index >= rxvm_num_attrs(bindings)) return 0;
                 if (out_value) {
-                    *out_value = copy_value_string(bindings->attributes[i + 2 + index]);
+                    *out_value = copy_value_string(rxvm_attr_at(bindings, i + 2 + index));
                     if (!*out_value) return -1;
                 }
                 return 1;
@@ -2761,9 +2765,9 @@ value* add_new_element(value* array) {
     size_t index;
     size_t num;
 
-    if (!array || array->num_attributes == (size_t)-1) return 0;
+    if (!array || rxvm_num_attrs(array) == (size_t)-1) return 0;
 
-    index = array->num_attributes;
+    index = rxvm_num_attrs(array);
     num = index + 1;
 
     if (num > rxvm_value_max_attributes(array)) {
@@ -2775,8 +2779,8 @@ value* add_new_element(value* array) {
     /* Set the number of attributes to the requested number */
     set_num_attributes(array, num);
 
-    if (!array->attributes || array->num_attributes < num) return 0;
-    return array->attributes[index];
+    if (!rxvm_attrs(array) || rxvm_num_attrs(array) < num) return 0;
+    return rxvm_attr_at(array, index);
 }
 
 /* Create a redirect pipe from a string */
@@ -2796,15 +2800,15 @@ static int redirect_snapshot_input(REDIRECT_COMPLETION *completion, value *sourc
 
     if (!completion || !source) return -1;
     if (completion->transfer_mode == REDIRECT_TRANSFER_INPUT_STRING) {
-        if (redirect_completion_append(completion, source->string_value,
-                                       source->string_length) != 0) return -1;
+        if (redirect_completion_append(completion, rxvm_str_ptr(source),
+                                       rxvm_str_len(source)) != 0) return -1;
         return redirect_completion_append(completion, "\n", 1u);
     }
     if (completion->transfer_mode != REDIRECT_TRANSFER_INPUT_ARRAY) return -1;
-    for (i = 0; i < source->num_attributes; i++) {
-        value *element = source->attributes[i];
-        if (redirect_completion_append(completion, element->string_value,
-                                       element->string_length) != 0 ||
+    for (i = 0; i < rxvm_num_attrs(source); i++) {
+        value *element = rxvm_attr_at(source, i);
+        if (redirect_completion_append(completion, rxvm_str_ptr(element),
+                                       rxvm_str_len(element)) != 0 ||
             redirect_completion_append(completion, "\n", 1u) != 0) return -1;
     }
     return 0;
@@ -3727,21 +3731,23 @@ static int merge_child_variables(SHELLDATA *data) {
     if (!data || !data->environment || !data->variables) return 0;
     while (data->environment[count]) count++;
 
-    for (i = 0; i + 1 < data->variables->num_attributes; i += 2) {
-        value *name_value = data->variables->attributes[i];
-        value *text_value = data->variables->attributes[i + 1];
-        size_t name_length = name_value->string_length;
-        size_t text_length = text_value->string_length;
+    for (i = 0; (size_t)(i + 1) < rxvm_num_attrs(data->variables); i += 2) {
+        value *name_value = rxvm_attr_at(data->variables, (size_t)i);
+        value *text_value = rxvm_attr_at(data->variables, (size_t)(i + 1));
+        size_t name_length = rxvm_str_len(name_value);
+        size_t text_length = rxvm_str_len(text_value);
+        const char *name_ptr = rxvm_str_ptr(name_value);
+        const char *text_ptr = rxvm_str_ptr(text_value);
         char *entry = (char *)malloc(name_length + text_length + 2u);
         size_t j;
         size_t replace = count;
         char **resized;
         if (!entry) return -1;
         for (j = 0; j < name_length; j++) {
-            entry[j] = (char)toupper((unsigned char)name_value->string_value[j]);
+            entry[j] = (char)toupper((unsigned char)name_ptr[j]);
         }
         entry[name_length] = '=';
-        memcpy(entry + name_length + 1u, text_value->string_value, text_length);
+        memcpy(entry + name_length + 1u, text_ptr, text_length);
         entry[name_length + text_length + 1u] = '\0';
 
         for (j = 0; j < count; j++) {
@@ -3971,13 +3977,15 @@ int launchChild(SHELLDATA* data, char **errorText) {
         parent_size = (size_t)(end - current_environment);
         new_size = parent_size + 2u;
         for (i = 0; data->variables &&
-                    i + 1 < data->variables->num_attributes; i += 2) {
+                    (size_t)(i + 1) < rxvm_num_attrs(data->variables); i += 2) {
+            value *nv = rxvm_attr_at(data->variables, (size_t)i);
+            value *tv = rxvm_attr_at(data->variables, (size_t)(i + 1));
             new_size += (size_t)MultiByteToWideChar(
-                CP_UTF8, 0, data->variables->attributes[i]->string_value,
-                (int)data->variables->attributes[i]->string_length, NULL, 0);
+                CP_UTF8, 0, rxvm_str_ptr(nv),
+                (int)rxvm_str_len(nv), NULL, 0);
             new_size += (size_t)MultiByteToWideChar(
-                CP_UTF8, 0, data->variables->attributes[i + 1]->string_value,
-                (int)data->variables->attributes[i + 1]->string_length, NULL, 0);
+                CP_UTF8, 0, rxvm_str_ptr(tv),
+                (int)rxvm_str_len(tv), NULL, 0);
             new_size += 2u;
         }
         pszNewEnvironment = (LPWSTR)rxvm_memory_calloc_bytes(
@@ -3993,15 +4001,17 @@ int launchChild(SHELLDATA* data, char **errorText) {
         FreeEnvironmentStringsW(current_environment);
         cursor = pszNewEnvironment + parent_size;
         for (i = 0; data->variables &&
-                    i + 1 < data->variables->num_attributes; i += 2) {
+                    (size_t)(i + 1) < rxvm_num_attrs(data->variables); i += 2) {
+            value *nv = rxvm_attr_at(data->variables, (size_t)i);
+            value *tv = rxvm_attr_at(data->variables, (size_t)(i + 1));
             cursor += MultiByteToWideChar(
-                CP_UTF8, 0, data->variables->attributes[i]->string_value,
-                (int)data->variables->attributes[i]->string_length,
+                CP_UTF8, 0, rxvm_str_ptr(nv),
+                (int)rxvm_str_len(nv),
                 cursor, (int)(new_size - (size_t)(cursor - pszNewEnvironment)));
             *cursor++ = L'=';
             cursor += MultiByteToWideChar(
-                CP_UTF8, 0, data->variables->attributes[i + 1]->string_value,
-                (int)data->variables->attributes[i + 1]->string_length,
+                CP_UTF8, 0, rxvm_str_ptr(tv),
+                (int)rxvm_str_len(tv),
                 cursor, (int)(new_size - (size_t)(cursor - pszNewEnvironment)));
             *cursor++ = L'\0';
         }
@@ -4251,16 +4261,19 @@ int launchChild(SHELLDATA* data, char **errorText) {
     char *name;
     char *value;
     for (i = 0; !data->environment && data->variables &&
-                i + 1 < data->variables->num_attributes; i += 2) {
+                (size_t)(i + 1) < rxvm_num_attrs(data->variables); i += 2) {
+        struct value *nv = rxvm_attr_at(data->variables, (size_t)i);
+        struct value *tv = rxvm_attr_at(data->variables, (size_t)(i + 1));
+        size_t nlen = rxvm_str_len(nv);
+        size_t tlen = rxvm_str_len(tv);
         /* Variable Name */
-        name = rxspawn_memory_alloc(
-            data->variables->attributes[i]->string_length + 1u);
+        name = rxspawn_memory_alloc(nlen + 1u);
         if (!name) {
             rxspawn_child_launch_fail(launch_status_pipe[1],
                                       RXSPAWN_CHILD_ENVIRONMENT, ENOMEM);
         }
-        memcpy(name, data->variables->attributes[i]->string_value, data->variables->attributes[i]->string_length);
-        name[data->variables->attributes[i]->string_length] = 0;
+        memcpy(name, rxvm_str_ptr(nv), nlen);
+        name[nlen] = 0;
 
         /* Uppercase it - following exported variables convention on posix */
         char *s = name;
@@ -4270,15 +4283,14 @@ int launchChild(SHELLDATA* data, char **errorText) {
         }
 
         /* Variable Value */
-        value = rxspawn_memory_alloc(
-            data->variables->attributes[i + 1]->string_length + 1u);
+        value = rxspawn_memory_alloc(tlen + 1u);
         if (!value) {
             rxspawn_memory_free(name);
             rxspawn_child_launch_fail(launch_status_pipe[1],
                                       RXSPAWN_CHILD_ENVIRONMENT, ENOMEM);
         }
-        memcpy(value, data->variables->attributes[i + 1]->string_value, data->variables->attributes[i + 1]->string_length);
-        value[data->variables->attributes[i + 1]->string_length] = 0;
+        memcpy(value, rxvm_str_ptr(tv), tlen);
+        value[tlen] = 0;
 
         /* Set/export variable */
         if (setenv(name, value, 1) != 0) {

@@ -345,8 +345,10 @@ int rxvm_fiber_fork_reply(rxvm_context *context,
     if (child_frame->return_reg && payload_val) {
         const rxvm_native_payload_ops *rops = rxvm_value_native_ops(payload_val);
         int ref_res = (child_frame->reference_lifetime_flags & 1u) ||
-                      payload_val->reference_payload || payload_val->reference_identity ||
-                      payload_val->num_attributes || (rops && rops->copy);
+                      rxvm_reference_value_payload(payload_val) != 0 ||
+                      rxvm_val_has_ref_target(payload_val) ||
+                      rxvm_num_attrs(payload_val) != 0u ||
+                      (rops && rops->copy);
         int handle_res = (payload_val->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u;
         copy_value(child_frame->return_reg, payload_val);
         if (ref_res) rxvm_fiber_host_mark_ref_ancestors(parent_frame);

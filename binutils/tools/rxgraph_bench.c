@@ -255,7 +255,7 @@ static int read_image_layout(const char *path, ImageLayout *layout) {
         return 0;
     }
     fclose(input);
-    if (memcmp(bytes, "cReXx008", 8u) != 0 ||
+    if (memcmp(bytes, RXBIN009_MAGIC, 8u) != 0 ||
         read_u32_le(bytes + 8u) != RXGRAPH_HEADER_SIZE ||
         read_u32_le(bytes + 24u) != RXGRAPH_SECTION_COUNT ||
         read_u64_le(bytes + 32u) != RXGRAPH_HEADER_SIZE) return 0;
@@ -269,8 +269,8 @@ static int read_image_layout(const char *path, ImageLayout *layout) {
         layout->section_stored_sizes[i] = read_u64_le(row + 24u);
         layout->section_expanded_sizes[i] = read_u64_le(row + 32u);
         if ((layout->section_flags[i] != 0u &&
-             layout->section_flags[i] != RXBIN008_SECTION_LZSS) ||
-            (layout->section_flags[i] == RXBIN008_SECTION_LZSS
+             layout->section_flags[i] != RXBIN009_SECTION_LZSS) ||
+            (layout->section_flags[i] == RXBIN009_SECTION_LZSS
                 ? layout->section_stored_sizes[i] >= layout->section_expanded_sizes[i]
                 : layout->section_stored_sizes[i] != layout->section_expanded_sizes[i])) {
             return 0;

@@ -236,7 +236,7 @@ if(CREXX_DISTRIBUTION_ROOT)
         "${CMAKE_BINARY_DIR}/bin/rexxscript1.rxbin" DESTINATION bin)
     if(NOT CREXX_USE_PORTABLE_TOOLS)
         crexx_add_build_stage(portable-tools REQUIRED_TARGETS
-            crexx rxpp rxdb rxbuild rxbuild_legacy rexxscript_cli rexxscript1_cli rxnano_pack_bin
+            crexx rxpp rxdb rxbuild rxbuild_legacy rexxscript_cli rexxscript1_cli
             classlib_native veclib rxdas crexx-contract llperf
             ui ui_tui ui_catalog ui_contract ui_scene ui_web ui_dialogs
             ui_terminal_view ui_local_resources ui_ansi)

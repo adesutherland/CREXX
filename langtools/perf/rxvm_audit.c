@@ -384,35 +384,50 @@ void rxvm_audit_on_tick(const struct stack_frame *frame, const struct module *mo
 }
 
 static int value_is_scalar_only(const value *v) {
-    return v && !v->string_length && !v->binary_length && !v->num_attributes &&
-           !v->reference_payload && !v->reference_identity &&
-           !rxvm_value_native_ops(v) && !rxvm_value_decimal_length(v);
+    return v && v->kind <= RXVM_VAL_DEC_FAST && !rxvm_val_has_ref_target(v);
 }
 
 static uint64_t hash_value_state(uint64_t h, const value *v, int *ok) {
+    const rxvm_reference_cell *ref_cell;
     if (!v) { *ok = 0; return h; }
     h = fnv1a_u64(h, v->status.all_type_flags);
-    if (v->native_payload_ops) { *ok = 0; return h; }
-    if (v->reference_payload) {
-        h = fnv1a_u64(h, v->reference_payload->id);
-        h = fnv1a_u64(h, (uint64_t)v->reference_payload->state);
-        return fnv1a_u64(h, (uintptr_t)v->reference_payload->target);
+    h = fnv1a_u64(h, (uint64_t)v->kind);
+    if (rxvm_value_native_ops(v)) { *ok = 0; return h; }
+    ref_cell = rxvm_reference_value_payload(v);
+    if (ref_cell) {
+        h = fnv1a_u64(h, ref_cell->id);
+        h = fnv1a_u64(h, (uint64_t)ref_cell->state);
+        return fnv1a_u64(h, (uintptr_t)ref_cell->target);
     }
-    if (v->num_attributes || v->object_type) {
+    if (rxvm_num_attrs(v) || rxvm_value_object_type(v)) {
         h = fnv1a_u64(h, (uintptr_t)v);
-        h = fnv1a_u64(h, (uintptr_t)v->attributes);
-        return fnv1a_u64(h, v->num_attributes);
+        h = fnv1a_u64(h, (uintptr_t)rxvm_attrs(v));
+        return fnv1a_u64(h, rxvm_num_attrs(v));
     }
-    h = fnv1a_u64(h, (uint64_t)v->int_value);
-    uint64_t fbits = 0;
-    memcpy(&fbits, &v->float_value, sizeof(fbits));
-    h = fnv1a_u64(h, fbits);
-    h = fnv1a_u64(h, v->string_length);
-    if (v->string_length && v->string_value) {
-        size_t cap = v->string_length < 64 ? v->string_length : 64;
-        h = fnv1a_bytes(h, v->string_value, cap);
+    if (v->kind == RXVM_VAL_INT64) {
+        return fnv1a_u64(h, (uint64_t)rxvm_get_int(v));
     }
-    if (v->binary_length) { *ok = 0; }
+    if (v->kind == RXVM_VAL_FLOAT64) {
+        uint64_t fbits = 0;
+        double fv = rxvm_get_float(v);
+        memcpy(&fbits, &fv, sizeof(fbits));
+        return fnv1a_u64(h, fbits);
+    }
+    if (v->kind == RXVM_VAL_DEC_FAST) {
+        h = fnv1a_u64(h, v->u.dec_fast_coeff);
+        h = fnv1a_u64(h, (uint64_t)v->val_flags);
+        return fnv1a_u64(h, (uint64_t)(uint16_t)v->meta_i16);
+    }
+    if (v->kind == RXVM_VAL_STR || v->kind == RXVM_VAL_CSTR) {
+        size_t slen = rxvm_str_len(v);
+        size_t cap = slen < 64u ? slen : 64u;
+        h = fnv1a_u64(h, slen);
+        if (cap) h = fnv1a_bytes(h, rxvm_str_ptr(v), cap);
+        return h;
+    }
+    if (v->kind == RXVM_VAL_BIN || v->kind == RXVM_VAL_STEM || v->kind == RXVM_VAL_DEC_HEAP) {
+        *ok = 0;
+    }
     return h;
 }
 
@@ -423,9 +438,9 @@ static void retire_shadow_frame(audit_shadow_frame *sf, int normal_return) {
         if (sf->return_reg) {
             g_audit->ret_reg_total++;
             if (value_is_scalar_only(sf->return_reg)) g_audit->ret_reg_scalar_only++;
-            else if (sf->return_reg->reference_payload) g_audit->ret_reg_reference++;
-            else if (sf->return_reg->num_attributes) g_audit->ret_reg_object++;
-            else if (sf->return_reg->string_length) g_audit->ret_reg_string++;
+            else if (rxvm_reference_value_payload(sf->return_reg)) g_audit->ret_reg_reference++;
+            else if (rxvm_num_attrs(sf->return_reg)) g_audit->ret_reg_object++;
+            else if (rxvm_str_len(sf->return_reg)) g_audit->ret_reg_string++;
         }
     }
     if (sf->outer_activation) {
@@ -581,9 +596,9 @@ void rxvm_audit_on_inst_begin(struct stack_frame *frame, const struct module *mo
         const value *src = locals[inst[2].index];
         g_audit->copy_total++;
         if (value_is_scalar_only(src)) g_audit->copy_scalar_only++;
-        else if (src && src->reference_payload) g_audit->copy_reference++;
-        else if (src && src->num_attributes) g_audit->copy_object++;
-        else if (src && src->string_length) g_audit->copy_string++;
+        else if (src && rxvm_reference_value_payload(src)) g_audit->copy_reference++;
+        else if (src && rxvm_num_attrs(src)) g_audit->copy_object++;
+        else if (src && rxvm_str_len(src)) g_audit->copy_string++;
         else g_audit->copy_other++;
     } else if ((opcode == OP_REQ_REG_REG_STRING || opcode == OP_RNE_REG_REG_STRING) &&
                locals && mod && mod->segment.binary) {
@@ -591,7 +606,7 @@ void rxvm_audit_on_inst_begin(struct stack_frame *frame, const struct module *mo
         const value *lhs = locals[inst[2].index];
         const string_constant *rhs = (const string_constant *)(mod->segment.const_pool + inst[3].index);
         g_audit->loose_cmp_total++;
-        if (lhs && rhs && looks_non_numeric_ascii(lhs->string_value, lhs->string_length) &&
+        if (lhs && rhs && looks_non_numeric_ascii(rxvm_str_ptr(lhs), rxvm_str_len(lhs)) &&
             looks_non_numeric_ascii(rhs->string, rhs->string_len)) {
             g_audit->loose_cmp_non_numeric_ascii++;
         } else {

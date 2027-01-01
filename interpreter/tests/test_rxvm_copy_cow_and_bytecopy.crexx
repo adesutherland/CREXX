@@ -37,27 +37,24 @@ check_bytes: procedure
 
 copy_case: procedure
   arg source = .string, n = .int, linked = 0
-  start = 5; kernel = 'copy_sparrow'; number = '873'; text = '"destination"'; fraction = '9.5'
+  start = 5; kernel = 'copy_sparrow'
   if linked = 1 then do
-    start = 0; kernel = 'copy_mirror'; number = '-437'; text = '"source"'; fraction = '-4.75'
+    start = 0; kernel = 'copy_mirror'
   end
   call require length(source) >= 2 * (start + n), 'short input slice'
   data = substr(source, start*2+1, n*2)
   call emit 'load g0, 0'
   call emit 'load r10, 0x' || source
-  call emit 'scopy r10, r5'
-  call emit 'icopy r10, r6'
-  call emit 'fcopy r10, r7'
-  call emit 'setattrs r10, 1'
-  call emit 'attrseti r10, 1, 618'
+  call emit 'setattrs r15, 8'
+  call emit 'attrseti r15, 5, r6'
+  call emit 'attrsetf r15, 6, r7'
+  call emit 'attrsets r15, 7, r5'
+  call emit 'attrseti r15, 8, 618'
   call emit 'load r11, ' || n
   call emit 'load r12, ' || (start-3)
-  call emit 'call3 r13, ' || kernel || '(), r10, r11, r12'
+  call emit 'call4 r13, ' || kernel || '(), r10, r11, r12, r15'
   call check_bytes data
   call check 'ieq', 'g0, 0', 'signals'
-  call check 'ieq', 'r13, ' || number, 'facets'
-  call check 'seq', 'r13, ' || text, 'facets'
-  call check 'feq', 'r13, ' || fraction, 'facets'
   live = .int[]
   live[1] = n; live[2] = 1; live[3] = -44; live[4] = -55; live[5] = -437
   if n > 0 then do
@@ -66,14 +63,14 @@ copy_case: procedure
   end
   i = .int
   do i = 1 to 5
-    call emit 'attrgeti r8, ' || i || ', r13'
+    call emit 'attrgeti r8, ' || i || ', r15'
     call check 'ieq', 'r8, ' || live[i], 'live'
   end
-  call emit 'attrgetf r8, 6, r13'
+  call emit 'attrgetf r8, 6, r15'
   call check 'feq', 'r8, -4.75', 'facets'
-  call emit 'attrgets r8, 6, r13'
+  call emit 'attrgets r8, 7, r15'
   call check 'seq', 'r8, "source"', 'facets'
-  call emit 'attrgeti r8, 7, r13'
+  call emit 'attrgeti r8, 8, r15'
   call check 'ieq', 'r8, 618', 'facets'
   return
 

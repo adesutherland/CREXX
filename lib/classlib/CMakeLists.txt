@@ -457,7 +457,7 @@ set(_classlib_rexxdoc_check_source "${CMAKE_SOURCE_DIR}/tools/rexxDoc/check_rexx
 set(_classlib_rexxdoc_check_script "${CMAKE_CURRENT_BINARY_DIR}/run_classlib_rexxdoc_coverage.cmake")
 set(_classlib_rexxdoc_check_content "")
 string(APPEND _classlib_rexxdoc_check_content
-  "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"check_rexxdoc_coverage\" \"${_classlib_rexxdoc_check_source}\" WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+  "execute_process(COMMAND \"$<IF:$<TARGET_EXISTS:rxc-b>,$<TARGET_FILE:rxc-b>,$<TARGET_FILE:rxc>>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"check_rexxdoc_coverage\" \"${_classlib_rexxdoc_check_source}\" WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND _classlib_rexxdoc_check_content
   "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed for RexxDoc coverage checker: \${out}\${err}\")\nendif()\n")
 string(APPEND _classlib_rexxdoc_check_content

@@ -746,24 +746,30 @@ endif()
 # Enable testing functionality
 enable_testing()
 
-add_test(
-        NAME rxpa_signature_diagnostics
-        COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc>
-                -DRXAS=$<TARGET_FILE:rxas>
-                -DRXVM=${CREXX_RXVM_EXECUTABLE}
-                -DRXBVM=$<TARGET_FILE:rxbvm>
-                -DLIBRARY=${CMAKE_BINARY_DIR}/bin
-                -DPLUGIN_DIR=$<TARGET_FILE_DIR:_rxpa_bad_signatures>
-                -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
-                -DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/rxpa_signature_diagnostics_ws
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/rxpa_signature_diagnostics.cmake
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(rxpa_signature_diagnostics PROPERTIES
-        LABELS "compiler;diagnostics;rxpa;runtime;optimizer"
-        # Run nested compiler and VM processes without competing test groups.
-        RUN_SERIAL TRUE
-        TIMEOUT 0)
+if(CREXX_BUILD_LEGACY_RXC)
+    set(_rxpa_sig_diag_rxc "$<TARGET_FILE:rxc>")
+    if(TARGET rxc-legacy)
+        set(_rxpa_sig_diag_rxc "$<TARGET_FILE:rxc-legacy>")
+    endif()
+    add_test(
+            NAME rxpa_signature_diagnostics
+            COMMAND ${CMAKE_COMMAND}
+                    -DRXC=${_rxpa_sig_diag_rxc}
+                    -DRXAS=$<TARGET_FILE:rxas>
+                    -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                    -DRXBVM=$<TARGET_FILE:rxbvm>
+                    -DLIBRARY=${CMAKE_BINARY_DIR}/bin
+                    -DPLUGIN_DIR=$<TARGET_FILE_DIR:_rxpa_bad_signatures>
+                    -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                    -DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/rxpa_signature_diagnostics_ws
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/rxpa_signature_diagnostics.cmake
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    set_tests_properties(rxpa_signature_diagnostics PROPERTIES
+            LABELS "compiler;diagnostics;rxpa;runtime;optimizer"
+            # Run nested compiler and VM processes without competing test groups.
+            RUN_SERIAL TRUE
+            TIMEOUT 0)
+endif()
 
 foreach(_mode IN ITEMS noopt opt)
     set(_mode_flag)
@@ -989,9 +995,15 @@ crexx_register_test_prep_targets(
     TESTS rcc_provider_wrong_identity_rejected
     TARGETS rcc_provider_autoload_test _rxpa_dynlink rxvm)
 
-crexx_register_test_prep_targets(
-    TESTS rxpa_signature_diagnostics
-    TARGETS rxc rxas rxvm rxbvm library classlib _rxpa_bad_signatures)
+if(CREXX_BUILD_LEGACY_RXC)
+    set(_rxpa_sig_diag_rxc_tgt rxc)
+    if(TARGET rxc-legacy)
+        set(_rxpa_sig_diag_rxc_tgt rxc-legacy)
+    endif()
+    crexx_register_test_prep_targets(
+        TESTS rxpa_signature_diagnostics
+        TARGETS ${_rxpa_sig_diag_rxc_tgt} rxas rxvm rxbvm library classlib _rxpa_bad_signatures)
+endif()
 
 crexx_register_test_prep_targets(
     TESTS rxpa_external_sdk_consumer

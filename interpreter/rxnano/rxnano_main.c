@@ -238,13 +238,8 @@ static void close_file_ro(mapped_file *mf) {
 static int try_open_module(const char *arg, const char *exe_dir,
                            char *const *lib_dirs, size_t num_lib_dirs,
                            mapped_file *out) {
-#ifdef RXNANO_XIP_ONLY
-    static const char * const EXTS[] = { "", ".rxnbin" };
+    static const char * const EXTS[] = { "", ".rxbin" };
     const size_t num_exts = 2u;
-#else
-    static const char * const EXTS[] = { "", ".rxnbin", ".rxbin" };
-    const size_t num_exts = 3u;
-#endif
     char cand[1024];
     size_t e, d;
 
@@ -411,7 +406,7 @@ static void print_usage(void) {
            "  -h, --help                Print this help message\n"
            "  -v, --version             Print version, profile, and capability summary\n"
            "  -c, --license             Print Copyright & MIT License details\n"
-           "  --autoload                Autoload standard library.rxnbin/.rxbin (default)\n"
+           "  --autoload                Autoload standard library.rxbin (default)\n"
            "  -n, --no-autoload         Do not autoload standard library\n"
            "  -l <dirs>                 Add ';'-separated module/plugin search directories\n"
            "  --provider-path <dirs>    Add ';'-separated RXPA .rxplugin search directories\n"
@@ -427,7 +422,7 @@ static void print_usage(void) {
            "\n"
            "Examples:\n"
            "  rxnano app.rxbin -a arg1 arg2\n"
-           "  rxnano --fixed-arena --arena 32K --mem-stats -n app_linked.rxnbin\n",
+           "  rxnano --fixed-arena --arena 32K --mem-stats -n app_linked.rxbin\n",
            CREXX_VERSION);
 }
 
@@ -522,9 +517,9 @@ int main(int argc, char **argv) {
                    CREXX_VERSION,
                    RXNANO_PROFILE_NAME, (unsigned long)sizeof(nano_value),
 #ifdef RXNANO_XIP_ONLY
-                   "XIP .rxnbin only (RXNANO_XIP_ONLY)",
+                   "XIP RXBIN 009 (.rxbin, RXNANO_XIP_ONLY)",
 #else
-                   "XIP .rxnbin + streaming RXBIN 008 (.rxbin)",
+                   "XIP RXBIN 009 (.rxbin, native + cross-endian + LZSS)",
 #endif
 #ifdef RXNANO_ENABLE_DLOPEN
                    "dlopen (.rxplugin) + static RXPA",
@@ -705,7 +700,7 @@ int main(int argc, char **argv) {
     (void)num_plugin_args;
 #endif
 
-    /* Autoload standard library (preferring zero-copy XIP library.rxnbin if present) */
+    /* Autoload standard library (zero-copy XIP library.rxbin) */
     if (autoload) {
         if (try_open_module("library", exe_dir, lib_dirs, num_lib_dirs, &mapped[num_mapped])) {
             rc = rxnano_load_rxbin(vm, mapped[num_mapped].data, mapped[num_mapped].size);

@@ -1,30 +1,39 @@
-# RXBIN 008 semantic graph design
+# RXBIN 009 semantic graph and universal XIP container design
 
 Status: T6 logical design retained; C3-style/R1 process-local views,
 one-time VM callable/factory binding, generation-guarded site caches, and
-transparent section compression pass the focused Release gate; container magic
-bumped to `008` (`cReXx008` / `RX*8`) for the compacted `RXAS 1.0` 530-opcode
-ISA with the legacy header `feature_flags` word retired to reserved zero;
-graph-seed compaction and late-overlay work remain
+universal compressed halfword / XIP container layout active; container magic
+bumped to `009` (`cReXx009` / `RX*9`) unifying `RXBIN 008` and `.rxnbin`
+(`rxnano-pack.crexx` retired) across all five VMs (`rxbvm`, `rxtvm`, `rxlean`,
+`rxwasm`, `rxnano`) and tools alongside the `UOR64` `64`-byte single-domain
+union register layout (`24 B`/`16 B` on `rxnano`); graph-seed compaction and
+late-overlay work remain
 
-Date: 2026-07-16
+Date: 2026-12-31
 
 Implementation review: the rejected milestone-1 code allocated and walked
 relationships per query, duplicated four type fields on every VM value and
 rescanned VM modules/procedures while resolving dynamic targets. The selected
 first repair preserves the portable six-section seed but materializes dense
 assignability/dispatch/factory/provider views and stable `RxGraphTypeRef`
-descriptors inside `rxbin` after graph build or deserialization. Object values
-now store one descriptor pointer. Isolated descriptor support/dispatch is
-approximately control cost and 64-bit `sizeof(value)` is statically asserted at
-`168` bytes in normal UTF-8 builds and `160` bytes in `NUTF8` builds
-(`interpreter/rxvalue.h`). The VM now binds
+descriptors inside `rxbin` after graph build or deserialization. Under `UOR64`
+(`RXVM_VALUE_LAYOUT_NAME == "UOR64"`, `RXVM_VALUE_ABI_VERSION == 4` in
+`interpreter/rxvalue.h`), `rxvm` and `rxlean` registers are single-domain
+1-cache-line tagged unions statically asserted at `sizeof(value) == 64` bytes
+(with inline `RXVM_VAL_OBJ` storing `RxGraphTypeRef *` directly, `43 B` inline
+`RXVM_VAL_SSO` + UTF-8 rune cursor, and inline `RXVM_VAL_CSTR` literal views,
+while `rxnano` uses its `24 B` LP64 / `16 B` ILP32 `nano_value` union). The VM binds
 every portable callable ID to `proc_runtime *` once per semantic generation,
 materializes bound factory/provider rows, and owns generation-guarded
-method/factory instruction-site caches. RXBIN 008 (continuing the six-section
-container introduced in `007`) compresses each complete section when the measured
-stored form is smaller, while retaining the same re-linkable six-section graph
-and canonical data. The graph seed is still broader than the minimum runtime view. Measurements and repair options are in
+method/factory instruction-site caches. `RXBIN 009` (`cReXx009`) keeps hot
+runtime sections (`RXM9`, `RXQ9` `uint16_t` width-flagged halfword bytecode
+with native `hw_pc` offsets, `RXC9` with an `O(1)` `pool_first[]`+`slot_off[]`
+XIP slot directory and NUL-terminated strings, and 8-byte-aligned `RXG9` graph
+facts) raw and 8-byte aligned by default for zero-copy `mmap`/Flash/CMS `DCSS`
+XIP execution on `rxnano` and fast single-pass `bin_code[]` decoding on
+`rxvm`/`rxlean`/`rxwasm`/`rxforge`, while LZSS-compressing cold `RXD9` metadata
+and `RXI9` graph search indexes on disk by default (with `--compress` for full
+per-section LZSS and `--endian=be` for pre-swapped big-endian XIP). The graph seed is still broader than the minimum runtime view. Measurements and repair options are in
 [`performance/NR-04A-RXBIN-007-IMPLEMENTATION-REVIEW.md`](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/NR-04A-RXBIN-007-IMPLEMENTATION-REVIEW.md); the first repaired
 evidence is in [`performance/evidence/2026-07-16-nr-04a-c3-candidate/`](https://github.com/adesutherland/CREXX/tree/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/evidence/2026-07-16-nr-04a-c3-candidate) and the
 bound/cache gate is in
@@ -32,14 +41,13 @@ bound/cache gate is in
 
 ## 1. Decision and scope
 
-RXBIN 008 (`cReXx008`, superseding `007` after the `RXAS 1.0` 530-opcode ISA
-compaction) is a deliberate format break. `rxas`, `rxlink`, `rxdas`, `rxvm`,
-`rxbvm`, `rxlean`, `rxwasm`, `rxforge`, `rxc` binary imports, `llbinmeta`,
-`rxseq`, packagers, tests, and other RXBIN consumers move together. An `008`
-reader rejects `007` and `006` at the 8-byte magic header check with no
-backward-compatibility fallback, providing a belt-and-braces guard against
-stale pre-`RXAS 1.0` binaries using retired opcode numbering. Repository and
-installed RXBIN artifacts must be rebuilt.
+RXBIN 009 (`cReXx009`, superseding `008` and retiring `.rxnbin` /
+`tools/rxnano-pack.crexx`) is a deliberate format break. `rxas`, `rxlink`,
+`rxdas`, `rxvm`, `rxbvm`, `rxlean`, `rxwasm`, `rxnano`, `rxforge`, `rxc` binary
+imports, `llbinmeta`, `crexx-contract`, `rxdb`, `rxcpack`, tests, and other
+RXBIN consumers move together. A `009` reader rejects `008`, `007`, and `006`
+at the 8-byte magic header check with no backward-compatibility fallback.
+Repository and installed RXBIN artifacts must be rebuilt.
 
 The format adds a first-class semantic graph for fast type, member, callable,
 factory, class, and interface traversal. The graph stores facts and indexes;
@@ -71,11 +79,11 @@ number of changed components is not a selection objective.
 
 ```mermaid
 flowchart LR
-    A["RXAS: module facts"] --> B["008 local graph and numeric operands"]
+    A["RXAS: module facts"] --> B["009 local graph, hw_pc halfwords & numeric operands"]
     B --> C["RXLINK: select, merge, validate, re-ID, reindex"]
-    C --> D["008 sealed image graph and optional policy views"]
-    D --> E["RXVM/RXLEAN/RXFORGE: validated seed and bound ProcRefs"]
-    F["Late 008 or native facts"] --> G["Append-only context overlay"]
+    C --> D["009 sealed XIP image graph & hot/cold sections"]
+    D --> E["RXVM/RXLEAN/RXNANO/RXFORGE: XIP or bound ProcRefs"]
+    F["Late 009 or native facts"] --> G["Append-only context overlay"]
     G --> E
     H["Language policy adapter"] --> C
     H --> E
@@ -129,46 +137,59 @@ Graph IDs and table indexes are fixed-width 32-bit values, with
 are 64-bit. An image exceeding the graph-ID space is rejected rather than
 silently widening the runtime hot representation.
 
-## 3. RXBIN 008 container
+## 3. RXBIN 009 container
 
-RXBIN 008 (continuing the six-section layout introduced in `007`, which replaced
-the native-layout `006` record stream) uses one fixed-width, little-endian
-container. The same shape represents a standalone RXAS result and a linked image;
-a standalone result simply has one module.
+RXBIN 009 (continuing the six-section architecture introduced in `007`/`008`
+while adopting `rxnano`'s compressed width-flagged `uint16_t` halfword bytecode
+and 8-byte-aligned XIP layout) uses one fixed-width container (canonical
+little-endian by default, or pre-swapped big-endian XIP when linked with
+`rxlink --endian=be` under `RXBIN009_FLAG_BIG_ENDIAN`). The same shape
+represents a standalone RXAS result and a linked image; a standalone result
+simply has one module.
 
-The header contains the magic/version (`cReXx008`), header size, reserved zero
-padding (where `007` formerly carried container feature flags), total file size,
-section count, module count, and section-directory offset. Each directory entry
-contains a section kind, flags, alignment, file offset, stored byte size, and
-expanded byte size. No serialized structure contains C `size_t`, native pointers,
-compiler padding, or host-endian fields.
+The header contains the magic/version (`cReXx009`), header size (`64`), structural
+`format_flags` (`RXBIN009_FLAG_BIG_ENDIAN = 1`, `RXBIN009_FLAG_STRIPPED = 2`),
+total file size, section count (`6`), module count, and section-directory offset
+(`64`). Each directory entry contains a section kind, flags, alignment, file
+offset, stored byte size, and expanded byte size. No serialized structure
+contains C `size_t`, native pointers, or compiler padding.
 
-The initial section vocabulary is:
+The six-section vocabulary is:
 
-1. **module directory** — module names, descriptions, flags, globals, and
-   ranges into module-owned instruction/procedure/exposure/metadata data;
-2. **instructions** — packed canonical instruction streams with one range per
-   module;
-3. **constant data** — ordinary constants and procedure/exposure data;
-4. **canonical metadata** — ordered metadata required by generic
-   introspection, source/TRACE, RexxDoc, and tools;
-5. **semantic graph** — normalized nodes, signatures, declared facts, portable
-   procedure references, and graph-local text;
-6. **semantic indexes** — materialized search, adjacency, dispatch, factory,
-   and provider indexes.
+1. **module directory (`RXM9`)** — module names, descriptions, flags, globals,
+   and ranges into module-owned halfword instruction/procedure/exposure/metadata
+   data;
+2. **instructions (`RXQ9`)** — `uint16_t` width-flagged `[w3:2 | w2:2 | w1:2 | op:10]`
+   halfword instruction streams (`w1 == 3` escape halfword for `4..8` operands)
+   with native halfword (`hw_pc`) branch, `.jtable`, `PROC_CONST.start`, and
+   metadata addresses;
+3. **constant data (`RXC9`)** — an 8-byte-aligned `O(1)` XIP slot directory
+   (`pool_first[0..pools]` + `slot_off[0..total_slots-1]`) followed by ordinary
+   constants (with explicit trailing NUL bytes on `STRING_CONST`, `PROC_CONST`,
+   `EXPOSE_PROC_CONST`, and `EXPOSE_REG_CONST` for zero-copy C string views);
+4. **canonical metadata (`RXD9`)** — ordered metadata required by generic
+   introspection, compiler import, `RXI1` inlining capsules, source/TRACE,
+   RexxDoc, and tools;
+5. **semantic graph (`RXG9`)** — normalized nodes, signatures, declared facts,
+   portable `hw_pc` procedure references, and graph-local text padded to
+   `align8(48 + string_bytes)` before 8-byte-aligned fact rows;
+6. **semantic indexes (`RXI9`)** — materialized search, adjacency, dispatch,
+   factory, and provider indexes.
 
 Optional versioned policy views, such as resolved dispatch or assignability
 tables, are a future extension. They are not a seventh base section and cannot
 be emitted under the frozen six-section schema without a feature/schema change.
 
-Source/TRACE and inline stripping operate on their canonical sections and do
-not remove the semantic graph required by execution. RXAS and RXLINK apply the
-same deterministic per-section LZSS storage transform after constructing the
-complete 008 image; a section remains raw when compression is not smaller. The
-reader expands compressed sections before materializing the checked in-memory
-graph and native execution pool. Borrowed or zero-copy views require
-measurement and a later implementation change; they are not claimed by the
-current reader.
+Source/TRACE and inline stripping (`rxlink -s`, setting `RXBIN009_FLAG_STRIPPED`)
+operate on `RXD9` and do not remove the semantic graph required by execution.
+By default, hot sections (`RXM9`, `RXQ9`, `RXC9`, `RXG9`) remain raw and
+8-byte-aligned (`flags = 0`) so `rxnano` (and `rxcpack --c-array` embedded
+`.rodata` images) mount `.rxbin` directly zero-copy in place (`0 B` bytecode or
+literal heap allocation), while cold sections (`RXD9`, `RXI9`) use deterministic
+LZSS compression on disk when smaller (`--compress` enables optional LZSS across
+all six sections for archival transfer). `rxvm`, `rxlean`, `rxwasm`, and
+`rxforge` decode `RXQ9` in a single pass into `bin_code[]` while remapping
+`hw_pc` addresses to `word_pc`.
 
 A linked image owns one semantic graph for all selected modules. It does not
 repeat a per-module graph beside a shared pool. Module origin is retained on
@@ -177,35 +198,35 @@ can recover provenance.
 
 ### 3.1 Frozen base container layout
 
-All integers below are unsigned little-endian unless explicitly marked. File
-offsets and byte sizes are `u64`; IDs and counts are `u32`; signed values are
+All integers below are unsigned little-endian unless `RXBIN009_FLAG_BIG_ENDIAN`
+(`1u << 0`) is set in `format_flags` (note that `.jtable` `BINARY_CONST`
+payloads always keep explicit little-endian target halfwords). File offsets and
+byte sizes are `u64`; IDs and counts are `u32`; signed values are
 two's-complement. The writer emits canonical zero bytes for reserved fields,
-8-byte `RXC8`/`RXD8` record alignment padding, and 8-byte inter-section
-alignment gaps; the reader rejects non-zero bytes in header/directory/module/factory
-reserved fields, `RXC8`/`RXD8` record alignment padding, and inter-section gaps.
-Section starts are eight-byte aligned.
+8-byte `RXC9`/`RXD9`/`RXG9` alignment padding, and 8-byte inter-section
+alignment gaps; the reader rejects non-zero bytes in reserved fields, padding,
+and inter-section gaps. Section starts are eight-byte aligned.
 
 The 64-byte file header is:
 
 | Offset | Width | Field | Required value |
 |---:|---:|---|---|
-| 0 | 8 | magic/version | ASCII `cReXx008` |
+| 0 | 8 | magic/version | ASCII `cReXx009` |
 | 8 | 4 | header size | `64` |
-| 12 | 4 | reserved | zero (former `007` `feature_flags` slot, retired in `008`) |
-| 16 | 8 | total file size | exact container byte count |
+| 12 | 4 | `format_flags` | `0`..`3` (`bit 0` = `BIG_ENDIAN`, `bit 1` = `STRIPPED`) |
+| 16 | 8 | total file size | exact container byte count (8-byte aligned) |
 | 24 | 4 | section count | initially `6` |
 | 28 | 4 | module count | at least `1` |
 | 32 | 8 | section-directory offset | initially `64` |
 | 40 | 24 | reserved | zero |
 
-Container-level feature flags were retired in `RXBIN 008`: every valid `008`
-container covers the unified `RXAS 1.0` 530-opcode (`0..529`) ISA and current
-`META_FUNC..META_AUTOLOAD` metadata schema, while optional host capabilities
-(`DECIMAL`, `FS_IO`, `NET_TLS`, `CONCURRENCY`, `REFLECTION`, `CLOCK`) are owned
-and announced by the executing VM profile (`rxvmcaps.h`, `GETENV("__CREXX_VM_*")`,
-and catchable runtime `NOT_IMPLEMENTED` on excluded opcodes) rather than gated
-by static opcode presence in `.rxbin` headers. Any non-zero value at offset
-`12..15` is rejected as invalid header padding.
+Container-level VM capability flags remain retired (since `008`): offset
+`12..15` carries only structural wire-encoding flags (`BIG_ENDIAN` and
+`STRIPPED`), while optional host capabilities (`DECIMAL`, `FS_IO`, `NET_TLS`,
+`CONCURRENCY`, `REFLECTION`, `CLOCK`) are owned and announced by the executing
+VM profile (`rxvmcaps.h`, `GETENV("__CREXX_VM_*")`, and catchable runtime
+`NOT_IMPLEMENTED` on excluded opcodes). Unknown bits (`format_flags & ~3u`) are
+rejected at header validation.
 
 Each 40-byte directory row contains `kind:u32`, `flags:u32`,
 `alignment:u32`, `reserved:u32`, `file_offset:u64`, `stored_size:u64`, and
@@ -215,12 +236,10 @@ exactly one each of `MODULES=1`, `INSTRUCTIONS=2`, `CONSTANTS=3`,
 only where its schema permits it. Sections may not overlap the header,
 directory, one another, or the end of file. A raw section has flags zero and
 `stored_size == expanded_size`. A compressed section has
-`RXBIN008_SECTION_LZSS`, `stored_size < expanded_size`, and contains the
-bounded 4-KiB-window LZSS stream used by the shared RXBIN codec. Mixed raw and
-compressed sections are canonical; the writer selects compression separately
-for every section.
+`RXBIN009_SECTION_LZSS`, `stored_size < expanded_size`, and contains the
+bounded 4-KiB-window LZSS stream used by the shared RXBIN codec.
 
-The module section begins `RXM8`, schema `1`, module count, and constant-pool
+The module section begins `RXM9`, schema `1`, module count, and constant-pool
 count, followed by one 88-byte record per module and then its UTF-8 name and
 description bytes. A record contains, in order:
 
@@ -230,9 +249,9 @@ description bytes. A record contains, in order:
 | 8 | name byte size including NUL |
 | 8 | description offset within module section |
 | 8 | description byte size including NUL |
-| 8 | instruction offset within instruction section |
-| 8 | packed instruction byte size |
-| 8 | expanded `bin_code` word count |
+| 8 | instruction byte offset (`hw_off * 2`) within `RXQ9` |
+| 8 | packed instruction byte size (`hw_len * 2`) |
+| 8 | expanded `bin_code` word count (`inst_words`) |
 | 4 | constant-pool index |
 | 4 | module flags |
 | 4 | signed globals count |
@@ -241,39 +260,39 @@ description bytes. A record contains, in order:
 | 4 | metadata-head ID or `RX_GRAPH_NONE` |
 | 8 | reserved zero |
 
-The instruction section begins `RXQ8`, schema `1`, then the per-module ranges
-named above. Instructions use the existing bounded variable-integer coding,
-but constant-bearing operands contain pool-local constant IDs and graph-bearing
-operands contain graph IDs. They never contain native byte offsets.
+The instruction section begins `RXQ9`, schema `1` (16-byte header), then the
+2-byte-aligned per-module `uint16_t` halfword ranges named above. Each
+instruction begins with `[w3:2 | w2:2 | w1:2 | op:10]` (`0` = 1 halfword,
+`1` = 2 halfwords / 32-bit, `2` = 4 halfwords / 64-bit; `w1 == 3` introduces an
+escape halfword encoding operand count `4..8` plus 2-bit widths for all
+operands). Constant-bearing operands contain pool-local constant IDs,
+graph-bearing operands contain graph IDs, and branch/`.jtable` targets carry
+module-local halfword offsets (`hw_pc`).
 
-The constant and metadata sections begin `RXC8` and `RXD8` respectively,
-followed by schema `1`, pool count, and record count. Each record has a 24-byte
-envelope (`pool:u32`, `id:u32`, `kind:u32`, `flags:u32`, `payload_size:u64`),
-a kind-specific payload, and zero padding to eight-byte alignment. IDs share
-one namespace within a pool even though semantic metadata has its own section.
-All links between pool records are IDs or `RX_GRAPH_NONE`. String-like payloads
-carry byte and character counts followed by bytes without a native structure
-or terminator; floating values carry IEEE-754 binary64 bits; procedure and
-exposure payloads carry IDs, fixed-width counts/flags, instruction positions,
-and sized UTF-8 names. Metadata begins with `prev:u32`, `next:u32`, and
-`instruction_address:u64`, followed by fixed-width fields for its declared
-kind; every string, procedure, register-description, constant, source-file, or
-inline-payload reference is a pool-local ID.
+The constant section begins `RXC9`, schema `1`, pool count `P`, and constant
+record count, followed at `+16` by `pool_first[0..P]` (`u32`, `pool_first[0] == 0`,
+`pool_first[P] == total_slots`) and `slot_off[0..total_slots-1]` (`u32` byte
+offsets from `RXC9` start, `0` for metadata/unallocated IDs), zero-padded to an
+8-byte `dir_end` boundary before the 24-byte-enveloped (`pool:u32`, `id:u32`,
+`kind:u32`, `flags:u32`, `payload_size:u64`) constant records. Metadata begins
+`RXD9`, schema `1`, pool count, and metadata record count, with 24-byte
+envelopes starting directly at `+16`. IDs share one namespace within a pool
+across `RXC9` and `RXD9`. `STRING_CONST`, `PROC_CONST`, `EXPOSE_PROC_CONST`, and
+`EXPOSE_REG_CONST` include an explicit trailing NUL byte in `payload_size` (not
+included in `STRING_CONST` `byte_len` / `char_len`) so XIP consumers can borrow
+NUL-terminated C strings directly from `.rodata` / `mmap`. Metadata begins with
+`prev:u32`, `next:u32`, and `instruction_address:u64` (in `hw_pc` units).
 
 A procedure without a code address uses `UINT64_MAX` in its serialized start
-field and native `SIZE_MAX` after loading. This sentinel is independent of the
-writer's pointer size. Readers also accept the earlier `UINT32_MAX` spelling
-when the procedure's locals field is `-1` (an import); ordinary code addresses
-still undergo the target's size check.
+field and native `SIZE_MAX` after loading.
 
-Graph facts begin `RXG8`, graph schema `1`; materialized indexes begin `RXI8`,
-index schema `1`. Facts own graph-local text, nodes, signatures, relationships,
-declarations, callables, dispatch rows, and providers. Indexes own the sorted
-hash directories, both adjacency directions, dispatch index, and provider
-index. Both sections repeat their relevant counts and the reader requires exact
-agreement before publishing a graph.
+Graph facts begin `RXG9`, graph schema `1`, with `_strings` zero-padded to
+`align8(48 + string_bytes)` before 8-byte `_frows` (`ProcRef.procedure_offset`
+in `hw_pc` units); materialized indexes begin `RXI9`, index schema `1`. Both
+sections repeat their relevant counts and the reader requires exact agreement
+before publishing a graph.
 
-Existing library archives remain concatenations of complete standalone 008
+Existing library archives remain concatenations of complete standalone `009`
 containers. The reader accepts back-to-back containers and validates and owns
 each independently. A linked image is different: it is one container with one
 graph and one shared pool covering all selected modules.
@@ -400,16 +419,19 @@ question by inventing a language rule.
 The shared implementation belongs in a compiled binutils library, not another
 header-only serializer. Its repository-internal component boundary is:
 
-- `binutils/include/rxbin.h` — declarative 008 container types and limits;
-- `binutils/rxbin008.c` — checked section codec and validation, with
+- `binutils/include/rxbin.h` — declarative `009` container types and limits;
+- `binutils/rxbin009.c` — checked `cReXx009` section codec (`RXM9`/`RXQ9`/`RXC9`/`RXD9`/`RXG9`/`RXI9`), halfword <-> `word_pc` translation, and validation, with
   `binutils/rxbin.c` retaining format-independent helpers;
 - `binutils/include/rxgraph.h` — builder, immutable view, query, remap, and
   policy-adapter API; and
-- `binutils/rxgraph.c` — graph construction, deduplication, indexes, merge, and
-  checked read-only traversal.
+- `binutils/rxgraph.c` — graph construction, deduplication, 8-byte-aligned `RXG9`
+  serialization, indexes, merge, and checked read-only traversal.
 
-The build exposes one `rxbin` library used by RXAS, RXLINK, RXVM,
-RXBVM, RXDAS, RXSEQ, and the compiler binary importer. Existing shared helpers
+The build exposes one `rxbin` library used by `rxas-boot`, `rxvm`,
+`rxbvm`, `rxlean`, and `rxc-boot` (while pure-Rexx `llrxbin.crexx` and
+`llbinmeta.crexx` implement the matching pure-Rexx `cReXx009` producer/reader
+surface for `rxas`, `rxlink`, `rxdas`, `crexx-contract`, and the Level B/G/C
+compilers). Existing shared helpers
 such as signature parsing are compiled into this target rather than duplicated
 across consumers. `platform` remains the OS-specific library; `rxbin` includes
 the portable fixed-width integer definition but does not link `platform`.

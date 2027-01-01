@@ -2,14 +2,9 @@ copy_sparrow() .locals=19
     copy r10, a1
     icopy r3, a2
     icopy r16, a3
-    load r14, "destination"
-    load r1, 873
-    icopy r14, r1
-    load r1, 9.5
-    fcopy r14, r1
     load r4, -44
     load r17, -55
-    setattrs r14, 7
+    null r14
     bresize r14, r3
     blen r9, r14
     load r6, 0
@@ -45,30 +40,19 @@ copy_sparrow_loop:
     bsetu8 r14, r6, r17
     bctp copy_sparrow_loop, r6
 copy_sparrow_end:
-    attrgeti r1, 1, r10
-    attrseti r14, 1, r6
-    attrseti r14, 2, r12
-    attrseti r14, 3, r4
-    attrseti r14, 4, r17
-    attrseti r14, 5, r10
-    attrsetf r14, 6, r10
-    attrsets r14, 6, r10
-    attrseti r14, 7, r1
+    attrseti a4, 1, r6
+    attrseti a4, 2, r12
+    attrseti a4, 3, r4
+    attrseti a4, 4, r17
     ret r14
 
 copy_mirror() .locals=19
     copy r10, a1
     icopy r3, a2
     icopy r16, a3
-    load r14, "destination"
-    load r1, 873
-    icopy r14, r1
-    load r1, 9.5
-    fcopy r14, r1
     load r4, -44
     load r17, -55
     link r14, r10
-    setattrs r14, 7
     bresize r14, r3
     blen r9, r14
     load r6, 0
@@ -82,15 +66,10 @@ copy_mirror_loop:
     bsetu8 r14, r6, r17
     bctp copy_mirror_loop, r6
 copy_mirror_end:
-    attrgeti r1, 1, r10
-    attrseti r14, 1, r6
-    attrseti r14, 2, r12
-    attrseti r14, 3, r4
-    attrseti r14, 4, r17
-    attrseti r14, 5, r10
-    attrsetf r14, 6, r10
-    attrsets r14, 6, r10
-    attrseti r14, 7, r1
+    attrseti a4, 1, r6
+    attrseti a4, 2, r12
+    attrseti a4, 3, r4
+    attrseti a4, 4, r17
     ret r14
 
 copy_base_only() .locals=9

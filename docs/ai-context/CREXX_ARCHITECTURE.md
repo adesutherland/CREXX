@@ -1,7 +1,8 @@
 # cRexx Architecture
 
 `crexx` is a custom Rexx-to-bytecode and native-AOT toolchain built around the
-`RXAS 1.0` (530-opcode ISA) and `RXBIN 008` contracts. On **10 December 2026**,
+`RXAS 1.0` (544-opcode single-domain union ISA) and `RXBIN 009` (`cReXx009`
+universal compressed halfword & XIP container) contracts. On **10 December 2026**,
 Adrian approved the **Release 1 Self-Hosted Pure-Rexx & Simplified C Bootstrap
 Architecture** (**Rexx implemented in Rexx**), dividing the system into two
 clear layers:
@@ -28,10 +29,11 @@ clear layers:
      comparable native C is acceptable in the meantime).
 2. **Native C/C++ Execution/AOT Engines & Simplified Zero-`lemon`/Zero-`re2c` C Bootstrap:**
    - **Execution, AOT & Packaging Engines (`interpreter/ROADMAP.md`):**
-     - `rxvm` (`rxbvm` / `rxtvm` + `--jit`) - RXVM Frontier interpreter & automatic LLVM ORC JIT
-     - `rxforge` (`crexx --forge [--lean] [--target=wasm32]`) - Zero-LLVM native & WebAssembly/WASI AOT compiler (with pre-forged `librxstdlib_forge.a`)
-     - `rxlean` (`librxlean.a`) - Compact static-only VM scaling from VM/370 CMS & MVS/TSO (`ports/single-threaded/`) up to full 6-capability Android & iOS apps (`ports/mobile/`) and WebAssembly (`rxwasm` in `ports/ui-web-wasm/`)
-     - `rxcpack` (`cpacker/`) - Serializes `.rxbin` bytes into C byte arrays for `crexx -native` executable packaging, alongside native `platform/`, `rxpa/`, and `binutils/` (`rxbin008`).
+     - `rxvm` (`rxbvm` / `rxtvm` + tiered micro-batched background `--jit`) - RXVM Frontier interpreter & automatic LLVM ORC JIT over `UOR64` `64`-byte 1-cache-line single-domain union registers
+     - `rxforge` (`crexx --forge [--lean] [--runtime=rxnano] [--target=wasm32|c90|cms370]`) - Parallel `K`-shard native, WebAssembly/WASI, ISO C90, & VM/370 CMS AOT compiler (with pre-forged `librxstdlib_forge.a`)
+     - `rxlean` (`librxlean.a`) - Compact static-only `UOR64` VM scaling from VM/370 CMS & MVS/TSO (`ports/single-threaded/`) up to full 6-capability Android & iOS apps (`ports/mobile/`) and WebAssembly (`rxwasm` in `ports/ui-web-wasm/`)
+     - `rxnano` (`librxnano.a`) - Ultra-compact freestanding & direct `cReXx009` zero-copy XIP VM (`24 B` LP64 / `16 B` ILP32 union registers)
+     - `rxcpack` (`cpacker/`) - Serializes `.rxbin` bytes into 8-byte-aligned C byte arrays (`--c-array` supported for XIP `.rodata`) for `crexx -native` executable packaging, alongside native `platform/`, `rxpa/`, and `binutils/` (`rxbin009`).
    - **Simplified C Bootstrap (`rxc-boot` + `rxas-boot`):** the current C Level B
      compiler and C `rxas` simplify into bootstrap-only **`rxc-boot`** and
      **`rxas-boot`**, used solely to compile and assemble the initial Rexx
@@ -42,7 +44,7 @@ clear layers:
      pass-through** (no full Unicode classification tables), and require **no C
      bootstrap `rxlink`, `rxdas`, `crexx-contract`, `rxdb`, or profiler**
      (pre-`rxlink` bootstrap stages execute and import multi-file or
-     concatenated `RXBIN 008` module streams directly via `rxvm` / `rxbin008`).
+     concatenated `RXBIN 009` module streams directly via `rxvm` / `rxbin009`).
 
 `rxpp` is a first-class preprocessor component for `.rxpp` sources. It runs
 before `rxc` when the wrapper or a build step asks for preprocessing, but `rxc`
@@ -80,7 +82,7 @@ It leaves the normal desktop configuration and language contracts intact.
 Source buffering accepts sequential streams and retains two scanner sentinels.
 The optional [CMS text adapter](../../ports/single-threaded/CMS-TEXT.md) converts
 external text before source/header/import lexical analysis and after RXC
-assembly emission. It does not change UTF-8 buffers or RXBIN 008. RXC/RXAS
+assembly emission. It does not change UTF-8 buffers or RXBIN 009. RXC/RXAS
 `-E` selects external encoding before opening files. The beta 3 native raw
 route uses the shared seven-page codec in the platform layer; `rxlink`, `rxdas`
 and the VM accept the same `-E` selector for supported text files. RXBIN and
@@ -190,7 +192,7 @@ same foundation, coordinating Level O dynamic message dispatch/concurrency ISA
 extensions with RXVM when scoped). Shared Level L IR, transformations, writer
 and tool utilities remain language-neutral; there is no common
 language-dispatch main. Compiler algorithms are pure Rexx; `rxc-boot` and
-`rxas-boot` build the Stage 0/1 seed via link-free `rxvm`/`rxbin008` loading and
+`rxas-boot` build the Stage 0/1 seed via link-free `rxvm`/`rxbin009` loading and
 are absent from user compilation requests.
 
 `stage-product` already includes `stage-l-libraries` and `stage-l-tools`. While
@@ -240,8 +242,8 @@ decision gates.
   Level L (`lib/rxfnsl/` and `langtools/`), and the Stage-1 pure-Rexx compilers
   and tools. Because there is **no C bootstrap `rxlink`, `rxdas`,
   `crexx-contract`, `rxdb`, or profiler**, pre-`rxlink` bootstrap stages execute
-  and import multi-file or concatenated `RXBIN 008` module streams directly via
-  `rxvm` / `rxbin008`.
+  and import multi-file or concatenated `RXBIN 009` module streams directly via
+  `rxvm` / `rxbin009`.
 - **Production Self-Hosted Pipeline:** pure-Rexx `rxpp` (optional) -> pure-Rexx
   Level B / G / C compiler (using `rxlang`/`llast` frontends and Level L
   IR/optimisation/emission) -> pure-Rexx optimising `rxas` -> pure-Rexx `rxlink`
@@ -435,7 +437,7 @@ source compiler. Its planned replacement is a separate migration.
 5. **Assembler (`rxas` — Pure-Rexx Optimising Production Assembler & C `rxas-boot`)**
    - Parses generated `RXAS 1.0` assembly instructions. In bootstrap Stage 0,
      C **`rxas-boot`** uses a hand-written zero-`lemon`/zero-`re2c` parser (with
-     minimal ASCII + permissive UTF-8 pass-through) to emit unlinked `RXBIN 008`
+     minimal ASCII + permissive UTF-8 pass-through) to emit unlinked `RXBIN 009`
      modules directly; in production, pure-Rexx **optimising `rxas`** owns both
      assembly and RXAS-level optimisation (under the Pure Rexx policy, with no
      C/RXPA or LLVM/RXIR helper shims).
@@ -444,14 +446,14 @@ source compiler. Its planned replacement is a separate migration.
      These analyses consume the assembly and shared opcode-semantics tables;
      they do not consume RXC's callable summaries or ASTs. Inlining in the
      compiler expands the caller body seen by this procedure-level analysis.
-   - Translates human-readable IR assembly into packed binary format (`RXBIN 008` bytecode).
+   - Translates human-readable IR assembly into `RXBIN 009` bytecode.
    - Validates `.initializer` metadata against its local `.void`, zero-argument
-     bytecode procedure (`META_INITIALIZER` in `RXBIN 008`).
+     bytecode procedure (`META_INITIALIZER` in `RXBIN 009`).
    - Generates the final executable `.rxbin` bytecode module.
 
 6. **Linker (`rxlink`, optional — Pure Rexx in Release 1; no C bootstrap linker)**
-   - Combines one or more `.rxbin` modules into a single six-section `RXBIN 008` (`cReXx008`) container with one module-directory entry per selected module, shared constant and canonical metadata storage, and one rebuilt image-wide semantic graph (rather than separate on-disk shared-pool and module record streams).
-   - Has **no C bootstrap version** (alongside `rxdas`, `crexx-contract`, `rxdb`, and profiling tools, all of which ship in pure Rexx): bootstrap stages before pure-Rexx `rxlink` is built execute and import multi-file or concatenated `RXBIN 008` module streams directly via `rxvm` / `rxbin008`.
+   - Combines one or more `.rxbin` modules into a six-section `RXBIN 009` (`cReXx009`) container with one directory entry per module, shared constants, canonical metadata and one image-wide semantic graph.
+   - Before the pure-Rexx linker is available, the bootstrap uses `rxvm` and `rxbin009` to load multiple files or concatenated modules directly.
    - Resolves imports and interface-provider relationships up front, while preserving the module boundaries needed by the VM loader.
    - Remaps and preserves ordered initializer metadata without turning the
      private lifecycle procedures into exports.
@@ -459,8 +461,8 @@ source compiler. Its planned replacement is a separate migration.
    - Feeds downstream packaging and contract tools: native C `cpacker/` (`rxcpack`) serializes linked `.rxbin` bytes into C arrays for `crexx -native` executable packaging, and pure-Rexx `crexx-contract` (replacing transitional C `contract/`) exports and checks `crexx.operation-contract/1` JSON contracts.
 
 7. **Execution & AOT Engines (`rxvm`, `rxforge`, `rxlean` — Native C/C++)**
-   - `rxvm` (alongside static `rxlean` and AOT `rxforge`) reads and executes or translates `RXBIN 008` bytecode, including direct multi-file or concatenated `RXBIN 008` module streams during link-free bootstrap stages.
-   - Modules are loaded via `rxldmod` / `rxbin008`.
+   - `rxvm`, `rxlean` and `rxforge` execute or translate `RXBIN 009` bytecode. The loader supports multiple files and concatenated module streams during bootstrap.
+   - Modules are loaded via `rxldmod` / `rxbin009`.
    - Provider resolution and linking precede execution-image preparation;
      `rxvm_initialize()` then advances each mutable module overlay through its
      once-only initializer state before `main` or a public call can enter it.

@@ -63,8 +63,10 @@ main: procedure = .int expose controller gui next_instruction last_instruction m
     if controller.load_library(rxfs..loadpath()) <= 0 then say "Error Loading CREXX Runtime Library Modules"
 
     last_loaded_module = ""
+    loaded_modules_obj = 0
     first_client_module = 0
-    assembler metaloadedmodules first_client_module /* get the number of modules making the debugger - the next modules will be the client  */
+    assembler metaloadedmodules loaded_modules_obj /* get the number of modules making the debugger - the next modules will be the client  */
+    assembler getattrs first_client_module,loaded_modules_obj
     first_client_module = first_client_module + 1
     call controller.set_first_client_module(first_client_module)
     call controller.set_latest_module_only(1)
@@ -202,23 +204,27 @@ stephandler: procedure = .int expose controller gui next_instruction last_instru
         type = ""
         meta_array = 0
         meta_entry = ""
+        meta_count = 0
+        entry_tag = ""
         v = ""
         r_num = 0
         /* Read the addresses backwards but from the address before the code about to be executed */
         do a = addr - 1 to 0 by -1
           /* Get the metadata for that addr */
           assembler metaloaddata meta_array,module,a
-          do i = 1 to meta_array
+          assembler getattrs meta_count,meta_array
+          do i = 1 to meta_count
             assembler attrlink meta_entry,meta_array,i
+            assembler typeof entry_tag,meta_entry
 
-            if meta_entry = ".meta_clear" then do /* Object type */
+            if entry_tag = ".meta_clear" then do /* Object type */
               assembler attrlink symbol,meta_entry,1
               if pos("."reg"@",symbol"@") > 0 then do /* TODO - Rough and ready find */
                 leave a
               end
             end
 
-            else if meta_entry = ".meta_const" then do /* Object type */
+            else if entry_tag = ".meta_const" then do /* Object type */
               assembler attrlink symbol,meta_entry,1
               if pos("."reg"@",symbol"@") > 0 then do /* TODO - Rough and ready find */
                 assembler attrlink type,meta_entry,3
@@ -228,7 +234,7 @@ stephandler: procedure = .int expose controller gui next_instruction last_instru
               end
             end
 
-            else if meta_entry = ".meta_reg" then do /* Object type */
+            else if entry_tag = ".meta_reg" then do /* Object type */
               assembler attrlink symbol,meta_entry,1
               if pos("."reg"@",symbol"@") > 0 then do /* TODO - Rough and ready find */
                 assembler attrlink type,meta_entry,3

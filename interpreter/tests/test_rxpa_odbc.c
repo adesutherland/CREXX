@@ -166,12 +166,12 @@ static int invoke(rxvm_context *context, const char *name,
     if (rxvm_worker_end_execution(&context->worker) !=
             RXVM_WORKER_TRANSITION_OK) failed = 1;
     rxvm_memory_leave(previous_worker);
-    output->integer = result.int_value;
-    output->floating = result.float_value;
-    output->signal = signal.int_value;
-    if (result.string_value) {
+    output->integer = rxvm_get_int(&result);
+    output->floating = rxvm_get_float(&result);
+    output->signal = rxvm_get_int(&signal);
+    if (rxvm_str_len(&result)) {
         snprintf(output->string, sizeof(output->string), "%.*s",
-                 (int)result.string_length, result.string_value);
+                 (int)rxvm_str_len(&result), rxvm_str_ptr(&result));
     }
 
 cleanup:

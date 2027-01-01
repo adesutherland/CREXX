@@ -5,8 +5,8 @@
  *   1. sizeof(nano_value) & 544-entry rxnano_op_table exact agreement with rxbin/rxgraph.
  *   2. Strict zero-malloc fixed-buffer arena execution & deterministic OOM containment.
  *   3. Single-domain union transitions + pointer-stable ATTRLINK & REFMAKE across SETATTRS growth.
- *   4. Hardware-enforced PROT_READ (mprotect) zero-write .rxnbin XIP execution +
- *      cross-endian RXNB/RXNL byte-swapping mounter.
+ *   4. Hardware-enforced PROT_READ (mprotect) zero-write cReXx009 XIP execution +
+ *      cross-endian cReXx009 byte-swapping mounter.
  *   5. Layer-1 static crexxpa.h PROCEDURE() binding over opaque nano_value * handles.
  */
 
@@ -397,7 +397,7 @@ static void test_hybrid_utf8_cursor_cache(void) {
     rxnano_destroy(&vm);
 }
 
-/* Helper to build a minimal self-contained .rxnbin image in either LE ("RXNL") or BE ("RXNB") */
+/* Helper to build a minimal self-contained cReXx009 XIP image in either LE or BE */
 static void put_u16_end(unsigned char *p, uint16_t v, int be) {
     if (be) { p[0] = (unsigned char)(v >> 8u); p[1] = (unsigned char)(v & 0xFFu); }
     else    { p[0] = (unsigned char)(v & 0xFFu); p[1] = (unsigned char)(v >> 8u); }
@@ -412,35 +412,221 @@ static void put_u32_end(unsigned char *p, uint32_t v, int be) {
     }
 }
 
-/* Build a compact .rxnbin image that:
+static void put_u64_end(unsigned char *p, uint64_t v, int be) {
+    if (be) {
+        put_u32_end(p,      (uint32_t)(v >> 32u), 1);
+        put_u32_end(p + 4u, (uint32_t)(v & UINT32_C(0xFFFFFFFF)), 1);
+    } else {
+        put_u32_end(p,      (uint32_t)(v & UINT32_C(0xFFFFFFFF)), 0);
+        put_u32_end(p + 4u, (uint32_t)(v >> 32u), 0);
+    }
+}
+
+typedef struct c009_rec_spec {
+    uint32_t    tag;
+    const char *str;
+    double      fval;
+    uint32_t    next;
+    uint32_t    locals;
+    uint64_t    start;
+    uint32_t    exposed;
+    uint32_t    imported;
+} c009_rec_spec;
+
+static size_t align8_sz(size_t n) {
+    return (n + 7u) & ~(size_t)7u;
+}
+
+static size_t emit_c009_test_container(unsigned char *out,
+                                       size_t cap,
+                                       int be,
+                                       const char *mname,
+                                       const uint16_t *code_words,
+                                       uint32_t cw,
+                                       const c009_rec_spec *recs,
+                                       uint32_t nrecs,
+                                       uint32_t prochead,
+                                       uint32_t exposehead) {
+    size_t mname_sz = strlen(mname) + 1u;
+    size_t sec_off[6], sec_len[6];
+    size_t cur, dir_end, rcur, word_cnt = 0u;
+    uint32_t i, s, pos_hw = 0u;
+
+    while (pos_hw < cw) {
+        uint16_t hdr = code_words[pos_hw++];
+        const rxnano_op_desc *d = &rxnano_op_table[hdr & 0x03FFu];
+        unsigned int wcs[6], a;
+        if (((hdr >> 10u) & 3u) == 3u) {
+            uint16_t esc = code_words[pos_hw++];
+            for (a = 0u; a < d->arity; a++) wcs[a] = (esc >> (a * 2u)) & 3u;
+        } else {
+            wcs[0] = (hdr >> 10u) & 3u;
+            wcs[1] = (hdr >> 12u) & 3u;
+            wcs[2] = (hdr >> 14u) & 3u;
+        }
+        for (a = 0u; a < d->arity; a++) {
+            pos_hw += (wcs[a] == 0u) ? 1u : ((wcs[a] == 1u) ? 2u : 4u);
+        }
+        word_cnt += 1u + (size_t)d->arity;
+    }
+
+    memset(out, 0, cap);
+
+    /* Section 1: RXM9 (16B hdr + 88B row + NUL-terminated mname, 8B-aligned) */
+    cur = 304u;
+    sec_off[0] = cur;
+    memcpy(out + cur, "RXM9", 4u);
+    put_u32_end(out + cur + 4u,  1u, be);
+    put_u32_end(out + cur + 8u,  1u, be);
+    put_u32_end(out + cur + 12u, 1u, be);
+    put_u64_end(out + cur + 16u + 0u,  104u, be);
+    put_u64_end(out + cur + 16u + 8u,  (uint64_t)mname_sz, be);
+    put_u64_end(out + cur + 16u + 16u, 104u, be);
+    put_u64_end(out + cur + 16u + 24u, (uint64_t)mname_sz, be);
+    put_u64_end(out + cur + 16u + 32u, 8u, be);
+    put_u64_end(out + cur + 16u + 40u, (uint64_t)cw * 2u, be);
+    put_u64_end(out + cur + 16u + 48u, (uint64_t)word_cnt, be);
+    put_u32_end(out + cur + 16u + 56u, 0u, be);
+    put_u32_end(out + cur + 16u + 60u, 0u, be);
+    put_u32_end(out + cur + 16u + 64u, 0u, be);
+    put_u32_end(out + cur + 16u + 68u, prochead, be);
+    put_u32_end(out + cur + 16u + 72u, exposehead, be);
+    put_u32_end(out + cur + 16u + 76u, UINT32_MAX, be);
+    put_u64_end(out + cur + 16u + 80u, 0u, be);
+    memcpy(out + cur + 104u, mname, mname_sz);
+    sec_len[0] = align8_sz(104u + mname_sz);
+    cur = align8_sz(sec_off[0] + sec_len[0]);
+
+    /* Section 2: RXQ9 (8B hdr + uint16_t halfwords) */
+    sec_off[1] = cur;
+    memcpy(out + cur, "RXQ9", 4u);
+    put_u32_end(out + cur + 4u, 1u, be);
+    for (i = 0u; i < cw; i++) {
+        put_u16_end(out + cur + 8u + (size_t)i * 2u, code_words[i], be);
+    }
+    sec_len[1] = 8u + (size_t)cw * 2u;
+    cur = align8_sz(sec_off[1] + sec_len[1]);
+
+    /* Section 3: RXC9 (16B hdr + pool_first[2] + slot_off[nrecs] + 8B-aligned records) */
+    sec_off[2] = cur;
+    memcpy(out + cur, "RXC9", 4u);
+    put_u32_end(out + cur + 4u,  1u, be);
+    put_u32_end(out + cur + 8u,  1u, be);
+    put_u32_end(out + cur + 12u, nrecs, be);
+    put_u32_end(out + cur + 16u, 0u, be);
+    put_u32_end(out + cur + 20u, nrecs, be);
+    dir_end = align8_sz(24u + (size_t)nrecs * 4u);
+    rcur = dir_end;
+    for (i = 0u; i < nrecs; i++) {
+        const c009_rec_spec *r = &recs[i];
+        size_t pay_sz = 0u;
+        size_t slen = r->str ? strlen(r->str) : 0u;
+        unsigned char *rh = out + cur + rcur;
+        unsigned char *rp = rh + 24u;
+
+        put_u32_end(out + cur + 24u + (size_t)i * 4u, (uint32_t)rcur, be);
+        if (r->tag == 0u || r->tag == 2u) {
+            pay_sz = 17u + slen;
+            put_u64_end(rp + 0u, (uint64_t)slen, be);
+            put_u64_end(rp + 8u, (uint64_t)slen, be);
+            if (slen > 0u) memcpy(rp + 16u, r->str, slen);
+            rp[16u + slen] = 0u;
+        } else if (r->tag == 3u) {
+            uint64_t fbits = 0u;
+            pay_sz = 8u;
+            memcpy(&fbits, &r->fval, sizeof(fbits));
+            put_u64_end(rp, fbits, be);
+        } else if (r->tag == 4u) {
+            pay_sz = 25u + slen;
+            put_u32_end(rp + 0u,  r->next, be);
+            put_u32_end(rp + 4u,  r->locals, be);
+            put_u64_end(rp + 8u,  r->start, be);
+            put_u32_end(rp + 16u, r->exposed, be);
+            put_u32_end(rp + 20u, (uint32_t)slen, be);
+            if (slen > 0u) memcpy(rp + 24u, r->str, slen);
+            rp[24u + slen] = 0u;
+        } else if (r->tag == 6u) {
+            pay_sz = 17u + slen;
+            put_u32_end(rp + 0u,  r->next, be);
+            put_u32_end(rp + 4u,  r->exposed, be); /* procedure pool_id */
+            put_u32_end(rp + 8u,  r->imported, be);
+            put_u32_end(rp + 12u, (uint32_t)slen, be);
+            if (slen > 0u) memcpy(rp + 16u, r->str, slen);
+            rp[16u + slen] = 0u;
+        }
+        put_u32_end(rh + 0u,  0u, be);
+        put_u32_end(rh + 4u,  i, be);
+        put_u32_end(rh + 8u,  r->tag, be);
+        put_u32_end(rh + 12u, 0u, be);
+        put_u64_end(rh + 16u, (uint64_t)pay_sz, be);
+        rcur = align8_sz(rcur + 24u + pay_sz);
+    }
+    sec_len[2] = rcur;
+    cur = align8_sz(sec_off[2] + sec_len[2]);
+
+    /* Section 4: RXD9 (empty 16B) */
+    sec_off[3] = cur;
+    memcpy(out + cur, "RXD9", 4u);
+    put_u32_end(out + cur + 4u,  1u, be);
+    put_u32_end(out + cur + 8u,  1u, be);
+    put_u32_end(out + cur + 12u, 0u, be);
+    sec_len[3] = 16u;
+    cur = align8_sz(sec_off[3] + sec_len[3]);
+
+    /* Section 5: RXG9 (empty 48B) */
+    sec_off[4] = cur;
+    memcpy(out + cur, "RXG9", 4u);
+    put_u32_end(out + cur + 4u, 1u, be);
+    sec_len[4] = 48u;
+    cur = align8_sz(sec_off[4] + sec_len[4]);
+
+    /* Section 6: RXI9 (empty 40B) */
+    sec_off[5] = cur;
+    memcpy(out + cur, "RXI9", 4u);
+    put_u32_end(out + cur + 4u, 1u, be);
+    sec_len[5] = 40u;
+    cur = sec_off[5] + sec_len[5];
+
+    /* Outer header (64B) + 6-entry directory (240B) */
+    memcpy(out, "cReXx009", 8u);
+    put_u32_end(out + 8u,  64u, be);
+    put_u32_end(out + 12u, be ? 1u : 0u, be);
+    put_u64_end(out + 16u, (uint64_t)cur, be);
+    put_u32_end(out + 24u, 6u, be);
+    put_u32_end(out + 28u, 1u, be);
+    put_u64_end(out + 32u, 64u, be);
+    for (s = 0u; s < 6u; s++) {
+        unsigned char *d = out + 64u + (size_t)s * 40u;
+        put_u32_end(d + 0u,  s + 1u, be);
+        put_u32_end(d + 4u,  0u, be);
+        put_u32_end(d + 8u,  8u, be);
+        put_u32_end(d + 12u, 0u, be);
+        put_u64_end(d + 16u, (uint64_t)sec_off[s], be);
+        put_u64_end(d + 24u, (uint64_t)sec_len[s], be);
+        put_u64_end(d + 32u, (uint64_t)sec_len[s], be);
+    }
+    return cur;
+}
+
+/* Build a compact cReXx009 XIP image that:
  *   1. Sets NUMERIC DIGITS 9, adds two decimals ("123.45" + "876.55" = "1000"), SAYs result
  *   2. Calls native Layer-1 RXPA procedure unitrxpa.sum_tag(19, 23, "RXPA") -> SAYs "RXPA=42"
  *   3. Loops 5 times accumulating 1..5 = 15, SAYs 15, and RETs 0! */
 static size_t build_test_rxnbin(unsigned char *out, int be) {
-    /* Layout (all 8-byte aligned):
-     *   0..31:    rxnano_rxnbin_hdr (32 B)
-     *   32..111:  rxnano_rxnbin_mod_dir[0] (80 B)
-     *   112..135: strs[3] (24 B)
-     *   136..175: procs[2] (40 B: proc 0 = imported unitrxpa.sum_tag, proc 1 = main)
-     *   176..287: code[] (uint16_t stream, 53 halfwords = 106 B)
-     *   288..359: ro_blob */
-    unsigned char ro[96];
-    uint32_t off_mname, off_d1, off_d2, off_tag, off_p0_name, off_p0_exp, off_p1_name, ro_len = 0u;
     uint16_t code_words[64];
-    uint32_t cw = 0u, k;
+    uint32_t cw = 0u;
+    c009_rec_spec recs[6];
 
-    memset(out, 0, 512u);
-    memset(ro, 0, sizeof(ro));
-
-#define ADD_RO(str_) (ro_len); do { size_t l_ = strlen(str_) + 1u; memcpy(ro + ro_len, (str_), l_); ro_len += (uint32_t)l_; } while (0)
-    off_mname   = ADD_RO("xip_mod");
-    off_d1      = ADD_RO("123.45");
-    off_d2      = ADD_RO("876.55");
-    off_tag     = ADD_RO("RXPA");
-    off_p0_name = ADD_RO("sum_tag");
-    off_p0_exp  = ADD_RO("unitrxpa.sum_tag");
-    off_p1_name = ADD_RO("main");
-#undef ADD_RO
+    memset(recs, 0, sizeof(recs));
+    recs[0].tag = 2u; recs[0].str = "123.45";
+    recs[1].tag = 2u; recs[1].str = "876.55";
+    recs[2].tag = 0u; recs[2].str = "RXPA";
+    recs[3].tag = 6u; recs[3].str = "unitrxpa.sum_tag";
+    recs[3].next = UINT32_MAX; recs[3].exposed = 4u; recs[3].imported = 1u;
+    recs[4].tag = 4u; recs[4].str = "sum_tag";
+    recs[4].next = 5u; recs[4].locals = UINT32_MAX; recs[4].start = UINT64_MAX; recs[4].exposed = 3u;
+    recs[5].tag = 4u; recs[5].str = "main";
+    recs[5].next = UINT32_MAX; recs[5].locals = 6u; recs[5].start = 0u; recs[5].exposed = UINT32_MAX;
 
     code_words[cw++] = (uint16_t)OP_NUMSCI_INT_INT_INT; code_words[cw++] = 9u; code_words[cw++] = 1u; code_words[cw++] = 1u;
     code_words[cw++] = (uint16_t)OP_LOAD_REG_DECIMAL;   code_words[cw++] = 0u; code_words[cw++] = 0u;
@@ -451,7 +637,9 @@ static size_t build_test_rxnbin(unsigned char *out, int be) {
     code_words[cw++] = (uint16_t)OP_LOAD_REG_INT;       code_words[cw++] = 2u; code_words[cw++] = 19u;
     code_words[cw++] = (uint16_t)OP_LOAD_REG_INT;       code_words[cw++] = 3u; code_words[cw++] = 23u;
     code_words[cw++] = (uint16_t)OP_LOAD_REG_STRING;    code_words[cw++] = 4u; code_words[cw++] = 2u;
-    code_words[cw++] = (uint16_t)OP_CALL3_REG_FUNC_REG_REG_REG; code_words[cw++] = 5u; code_words[cw++] = 0u;
+    code_words[cw++] = (uint16_t)(OP_CALL3_REG_FUNC_REG_REG_REG | (3u << 10u));
+    code_words[cw++] = 0u;
+    code_words[cw++] = 5u; code_words[cw++] = 4u;
     code_words[cw++] = 2u; code_words[cw++] = 3u; code_words[cw++] = 4u;
     code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 5u;
 
@@ -466,70 +654,14 @@ static size_t build_test_rxnbin(unsigned char *out, int be) {
     code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 1u;
     code_words[cw++] = (uint16_t)OP_RET_INT;            code_words[cw++] = 0u;
 
-    /* Populate strs[3] at offset 112 */
-    put_u32_end(out + 112u, off_d1, be);  put_u32_end(out + 116u, 6u | NANO_STR_ASCII_FLAG, be);
-    put_u32_end(out + 120u, off_d2, be);  put_u32_end(out + 124u, 6u | NANO_STR_ASCII_FLAG, be);
-    put_u32_end(out + 128u, off_tag, be); put_u32_end(out + 132u, 4u | NANO_STR_ASCII_FLAG, be);
-
-    /* Populate procs[2] at offset 136 (20 B each) */
-    put_u32_end(out + 136u, UINT32_MAX, be);
-    put_u32_end(out + 140u, off_p0_name, be);
-    put_u32_end(out + 144u, off_p0_exp, be);
-    put_u32_end(out + 148u, (uint32_t)-1, be);
-    put_u16_end(out + 152u, NANO_PROC_FLG_IMPORTED, be);
-    put_u16_end(out + 154u, 0u, be);
-
-    put_u32_end(out + 156u, 0u, be);
-    put_u32_end(out + 160u, off_p1_name, be);
-    put_u32_end(out + 164u, UINT32_MAX, be);
-    put_u32_end(out + 168u, 6u, be);
-    put_u16_end(out + 172u, 0u, be);
-    put_u16_end(out + 174u, 0u, be);
-
-    /* Populate code[] at offset 176 */
-    for (k = 0u; k < cw; k++) put_u16_end(out + 176u + k * 2u, code_words[k], be);
-
-    /* Populate ro_blob at offset 288 */
-    memcpy(out + 288u, ro, ro_len);
-
-    /* Header at 0..31 & mod_dir at 32..111 */
-    memcpy(out, be ? RXNANO_RXNBIN_MAGIC_BE : RXNANO_RXNBIN_MAGIC_LE, 4u);
-    put_u32_end(out + 4u,  RXNANO_RXNBIN_VERSION, be);
-    put_u32_end(out + 8u,  384u, be);
-    put_u32_end(out + 12u, 1u, be);
-    put_u32_end(out + 16u, 0u, be);
-    put_u32_end(out + 20u, 0u, be);
-    put_u32_end(out + 24u, 32u, be);
-    put_u32_end(out + 28u, 0u, be);
-
-    put_u32_end(out + 32u + 0u,  off_mname, be);
-    put_u32_end(out + 32u + 4u,  288u, be);
-    put_u32_end(out + 32u + 8u,  ro_len, be);
-    put_u32_end(out + 32u + 12u, 176u, be);
-    put_u32_end(out + 32u + 16u, cw, be);
-    put_u32_end(out + 32u + 20u, 112u, be);
-    put_u32_end(out + 32u + 24u, 3u, be);
-    put_u32_end(out + 32u + 28u, 112u, be);
-    put_u32_end(out + 32u + 32u, 0u, be);
-    put_u32_end(out + 32u + 36u, 112u, be);
-    put_u32_end(out + 32u + 40u, 0u, be);
-    put_u32_end(out + 32u + 44u, 136u, be);
-    put_u32_end(out + 32u + 48u, 2u, be);
-    put_u32_end(out + 32u + 52u, 112u, be);
-    put_u32_end(out + 32u + 56u, 0u, be);
-    put_u32_end(out + 32u + 60u, 0u, be);
-    put_u32_end(out + 32u + 64u, 0u, be);
-    put_u32_end(out + 32u + 68u, 0u, be);
-    put_u32_end(out + 32u + 72u, 0u, be);
-    put_u32_end(out + 32u + 76u, UINT32_C(0xFFFF0000), be);
-    return 384u;
+    return emit_c009_test_container(out, 1536u, be, "xip_mod", code_words, cw, recs, 6u, 4u, 3u);
 }
 
 /* 3. Verify PROT_READ zero-write XIP execution, cross-endian mount, Layer-1 RXPA, and strict OOM */
 static void test_prot_read_xip_and_rxpa_and_oom(void) {
     static unsigned char sram_arena[16384];
     static unsigned char tiny_arena[4200];
-    unsigned char be_img[512];
+    unsigned char be_img[1536];
     size_t img_len;
     rxnano_vm vm;
     rxnano_host_ops ops;
@@ -630,30 +762,22 @@ static void test_prot_read_xip_and_rxpa_and_oom(void) {
  *    separation, all 22 FMT_R_R XTOY_REG_REG conversions (distinct + self-alias), and
  *    BEFORE_WRITES failure atomicity without nano_composite allocation */
 static size_t build_sdr01_rxnbin(unsigned char *out) {
-    unsigned char ro[256];
-    uint32_t ro_len = 0u;
-    uint32_t off_mname, off_pname;
-    uint32_t off_s999, off_dlit, off_s19, off_sbad, off_sfl, off_sbin, off_ok;
     uint16_t code_words[256];
-    uint32_t cw = 0u, k;
+    uint32_t cw = 0u;
     uint16_t catch1_pc, catch2_pc, patch_sig1, patch_sig2;
-    double fval = 12.5;
+    c009_rec_spec recs[9];
 
-    memset(out, 0, 1024u);
-    memset(ro, 0, sizeof(ro));
-
-    off_mname = ro_len; memcpy(ro + ro_len, "sdr01mod", 9u); ro_len += 9u;
-    off_pname = ro_len; memcpy(ro + ro_len, "main", 5u);     ro_len += 5u;
-    off_s999  = ro_len; memcpy(ro + ro_len, "999", 4u);      ro_len += 4u;
-    off_dlit  = ro_len; memcpy(ro + ro_len, "1.23456789012", 14u); ro_len += 14u;
-    off_s19   = ro_len; memcpy(ro + ro_len, "1234567890123456789", 20u); ro_len += 20u;
-    off_sbad  = ro_len; memcpy(ro + ro_len, "not_int", 8u);  ro_len += 8u;
-    off_sfl   = ro_len; memcpy(ro + ro_len, "3.5", 4u);      ro_len += 4u;
-    off_sbin  = ro_len; memcpy(ro + ro_len, "Hi!", 4u);      ro_len += 4u;
-    off_ok    = ro_len; memcpy(ro + ro_len, "CONVERSION_ERROR", 17u); ro_len += 17u;
-
-    /* strs[0]="999", [1]="1.23456789012", [2]="1234567890123456789",
-     *      [3]="not_int", [4]="3.5", [5]="Hi!", [6]="CONVERSION_ERROR" */
+    memset(recs, 0, sizeof(recs));
+    recs[0].tag = 0u; recs[0].str = "999";
+    recs[1].tag = 2u; recs[1].str = "1.23456789012";
+    recs[2].tag = 0u; recs[2].str = "1234567890123456789";
+    recs[3].tag = 0u; recs[3].str = "not_int";
+    recs[4].tag = 0u; recs[4].str = "3.5";
+    recs[5].tag = 0u; recs[5].str = "Hi!";
+    recs[6].tag = 0u; recs[6].str = "CONVERSION_ERROR";
+    recs[7].tag = 3u; recs[7].fval = 12.5;
+    recs[8].tag = 4u; recs[8].str = "main";
+    recs[8].next = UINT32_MAX; recs[8].locals = 16u; recs[8].start = 0u; recs[8].exposed = UINT32_MAX;
 
     /* 1) NUMSCI 9,1,1; load r0, "999"; load r0, 1.23456789012d -> kills "999", rounds to 9 digits */
     code_words[cw++] = (uint16_t)OP_NUMSCI_INT_INT_INT; code_words[cw++] = 9u; code_words[cw++] = 1u; code_words[cw++] = 1u;
@@ -682,7 +806,7 @@ static size_t build_sdr01_rxnbin(unsigned char *out) {
     code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 5u; /* "1234567890123456789" */
 
     /* 3) BEFORE_WRITES failure atomicity on STOF_REG_REG ("not_int") leaves destination float untouched */
-    code_words[cw++] = (uint16_t)OP_LOAD_REG_FLOAT;     code_words[cw++] = 6u; code_words[cw++] = 0u; /* 12.5 */
+    code_words[cw++] = (uint16_t)OP_LOAD_REG_FLOAT;     code_words[cw++] = 6u; code_words[cw++] = 7u; /* 12.5 */
     code_words[cw++] = (uint16_t)OP_LOAD_REG_STRING;    code_words[cw++] = 3u; code_words[cw++] = 3u;
     code_words[cw++] = (uint16_t)OP_SIGBR_ID_STRING;
     patch_sig2 = (uint16_t)cw; code_words[cw++] = 0u;   code_words[cw++] = 6u;
@@ -730,70 +854,13 @@ static size_t build_sdr01_rxnbin(unsigned char *out) {
     code_words[cw++] = (uint16_t)OP_SAY_REG;            code_words[cw++] = 10u; /* "43" */
     code_words[cw++] = (uint16_t)OP_RET_INT;            code_words[cw++] = 0u;
 
-    /* Layout:
-     *   0..31    : header
-     *   32..111  : mod_dir[1]
-     *   112..167 : strs[7] (56 B)
-     *   168..175 : floats[1] (8 B, 8-aligned)
-     *   176..195 : procs[1] (20 B)
-     *   196..599 : code[]
-     *   600..855 : ro_blob
-     */
-    put_u32_end(out + 112u, off_s999, 0); put_u32_end(out + 116u, 3u  | NANO_STR_ASCII_FLAG, 0);
-    put_u32_end(out + 120u, off_dlit, 0); put_u32_end(out + 124u, 13u | NANO_STR_ASCII_FLAG, 0);
-    put_u32_end(out + 128u, off_s19,  0); put_u32_end(out + 132u, 19u | NANO_STR_ASCII_FLAG, 0);
-    put_u32_end(out + 136u, off_sbad, 0); put_u32_end(out + 140u, 7u  | NANO_STR_ASCII_FLAG, 0);
-    put_u32_end(out + 144u, off_sfl,  0); put_u32_end(out + 148u, 3u  | NANO_STR_ASCII_FLAG, 0);
-    put_u32_end(out + 152u, off_sbin, 0); put_u32_end(out + 156u, 3u  | NANO_STR_ASCII_FLAG, 0);
-    put_u32_end(out + 160u, off_ok,   0); put_u32_end(out + 164u, 16u | NANO_STR_ASCII_FLAG, 0);
-
-    memcpy(out + 168u, &fval, sizeof(double));
-
-    put_u32_end(out + 176u, 0u, 0);
-    put_u32_end(out + 180u, off_pname, 0);
-    put_u32_end(out + 184u, UINT32_MAX, 0);
-    put_u32_end(out + 188u, 16u, 0);
-    put_u16_end(out + 192u, 0u, 0);
-    put_u16_end(out + 194u, 0u, 0);
-
-    for (k = 0u; k < cw; k++) put_u16_end(out + 196u + k * 2u, code_words[k], 0);
-    memcpy(out + 600u, ro, ro_len);
-
-    memcpy(out, RXNANO_BIG_ENDIAN ? RXNANO_RXNBIN_MAGIC_BE : RXNANO_RXNBIN_MAGIC_LE, 4u);
-    put_u32_end(out + 4u,  RXNANO_RXNBIN_VERSION, 0);
-    put_u32_end(out + 8u,  896u, 0);
-    put_u32_end(out + 12u, 1u, 0);
-    put_u32_end(out + 16u, 0u, 0);
-    put_u32_end(out + 20u, 0u, 0);
-    put_u32_end(out + 24u, 32u, 0);
-    put_u32_end(out + 28u, 0u, 0);
-
-    put_u32_end(out + 32u + 0u,  off_mname, 0);
-    put_u32_end(out + 32u + 4u,  600u, 0);
-    put_u32_end(out + 32u + 8u,  ro_len, 0);
-    put_u32_end(out + 32u + 12u, 196u, 0);
-    put_u32_end(out + 32u + 16u, cw, 0);
-    put_u32_end(out + 32u + 20u, 112u, 0);
-    put_u32_end(out + 32u + 24u, 7u, 0);
-    put_u32_end(out + 32u + 28u, 112u, 0);
-    put_u32_end(out + 32u + 32u, 0u, 0);
-    put_u32_end(out + 32u + 36u, 168u, 0);
-    put_u32_end(out + 32u + 40u, 1u, 0);
-    put_u32_end(out + 32u + 44u, 176u, 0);
-    put_u32_end(out + 32u + 48u, 1u, 0);
-    put_u32_end(out + 32u + 52u, 112u, 0);
-    put_u32_end(out + 32u + 56u, 0u, 0);
-    put_u32_end(out + 32u + 60u, 0u, 0);
-    put_u32_end(out + 32u + 64u, 0u, 0);
-    put_u32_end(out + 32u + 68u, 0u, 0);
-    put_u32_end(out + 32u + 72u, 0u, 0);
-    put_u32_end(out + 32u + 76u, UINT32_C(0xFFFF0000), 0);
-    return 896u;
+    return emit_c009_test_container(out, 2048u, RXNANO_BIG_ENDIAN ? 1 : 0,
+                                    "sdr01mod", code_words, cw, recs, 9u, 8u, UINT32_MAX);
 }
 
 static void test_sdr01_single_domain_and_2op_xtoy(void) {
     static unsigned char arena[32768];
-    unsigned char img[1024];
+    unsigned char img[2048];
     size_t img_len = build_sdr01_rxnbin(img);
     rxnano_vm vm;
     rxnano_host_ops ops;

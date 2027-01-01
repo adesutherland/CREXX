@@ -185,9 +185,10 @@ typedef enum rxvm_auto_op {
     AUTO_OP_BSET,
     AUTO_OP_PGETI,
     AUTO_OP_PSETI,
-    /* Direct call, VM helper, and cold deopt */
+    /* Direct call, dynamic PIC call, VM helper, and cold deopt */
     AUTO_OP_CALL_DIRECT,
     AUTO_OP_CALL_NATIVE,
+    AUTO_OP_CALL_DYNAMIC,
     AUTO_OP_VM_HELPER,
     AUTO_OP_DEOPT
 } rxvm_auto_op;
@@ -413,7 +414,7 @@ _Static_assert(offsetof(rxvm_auto_runtime_abi, pending) == RXVM_AUTO_ABI_PTR_BAS
 #endif
 
 enum {
-    RXVM_AUTO_CALLBACK_COUNT = 26
+    RXVM_AUTO_CALLBACK_COUNT = 29
 };
 
 typedef struct rxvm_auto_callbacks {
@@ -453,14 +454,23 @@ typedef struct rxvm_auto_callbacks {
     int32_t (*call_native)(void *rt, uint32_t caller_id, uint32_t pc, uint32_t next_pc,
                            uint32_t local_proc, void *result, uint32_t argc, void *argv,
                            uint32_t clear_result);
+    int64_t (*get_int_slow)(const void *val_cell);
+    uint64_t (*dcall)(void *rt, uint32_t caller_proc_id, uint32_t call_pc,
+                      uint32_t return_pc, int64_t fn_ptr_val, void *ret_cell,
+                      uint64_t argc, void *a0, void *a1, void *a2, void *a3);
+    void (*set_int_cursor_slow)(void *rt, void *val_cell, int64_t val);
 } rxvm_auto_callbacks;
 
 typedef struct rxvm_auto_layout {
     uint32_t ptr_size;
     uint32_t sig_atomic_bits;
+    uint32_t value_size;
     uint32_t int_offset;
     uint32_t float_offset;
     uint32_t status_offset;
+    uint32_t kind_offset;
+    uint32_t val_flags_offset;
+    uint32_t meta_i16_offset;
     uint32_t dec_fast_exp_offset;
     uint32_t dec_fast_digits_offset;
     uint32_t dec_fast_flags_offset;
@@ -469,11 +479,21 @@ typedef struct rxvm_auto_layout {
     uint32_t string_value_offset;
     uint32_t string_length_offset;
     uint32_t string_chars_offset;
+    uint32_t str_box_byte_len_offset;
+    uint32_t str_box_char_len_offset;
+    uint32_t str_box_data_offset;
+    uint32_t sso_byte_len_offset;
+    uint32_t sso_char_len_offset;
+    uint32_t sso_data_offset;
     uint32_t binary_value_offset;
+    uint32_t bin_cursor_offset;
     uint32_t binary_length_offset;
     uint32_t binary_buffer_length_offset;
+    uint32_t bin_box_ops_offset;
+    uint32_t bin_box_data_offset;
     uint32_t attributes_offset;
     uint32_t num_attributes_offset;
+    uint32_t obj_reserved_offset;
     uint32_t ref_payload_offset;
     uint32_t native_ops_offset;
     uint32_t ref_cell_state_offset;
@@ -502,6 +522,7 @@ typedef struct rxvm_auto_batch {
     const char *dump_object_path;
     const char *cache_dir;
     int *out_cache_hit;
+    const volatile int *abort_flag;
 } rxvm_auto_batch;
 
 /* Direct C callbacks linked into zero-LLVM rxforge executables and librxstdlib_forge.a. */
@@ -516,6 +537,9 @@ int32_t rxvm_auto_cb_req_const_slow(const void *val_cell, const char *str, uint3
 uint64_t rxvm_auto_cb_call_cold(void *rt, uint32_t caller_proc_id, uint32_t call_pc,
                                 uint32_t callee_id, void *ret_cell, uint64_t argc,
                                 void *a0, void *a1, void *a2, void *a3);
+uint64_t rxvm_auto_cb_dcall(void *rt, uint32_t caller_proc_id, uint32_t call_pc,
+                            uint32_t return_pc, int64_t fn_ptr_val, void *ret_cell,
+                            uint64_t argc, void *a0, void *a1, void *a2, void *a3);
 void *rxvm_auto_cb_deopt_leaf(void *rt, uint32_t proc_id, uint32_t pc, uint32_t argc,
                               void *wf_or_null, uint64_t num_lo, uint32_t num_hi);
 void *rxvm_auto_cb_deopt_caller(void *rt, uint32_t proc_id, uint32_t return_pc,
@@ -529,6 +553,7 @@ void rxvm_auto_cb_load_rodata_str(void *rt, void *val_cell, const char *bytes,
 void rxvm_auto_cb_scopy_reg(void *rt, void *dst_cell, void *src_cell);
 void rxvm_auto_cb_copy_reg(void *rt, uint32_t proc_id, void *dst_cell, void *src_cell);
 void rxvm_auto_cb_set_int_slow(void *rt, void *val_cell, int64_t val);
+void rxvm_auto_cb_set_int_cursor_slow(void *rt, void *val_cell, int64_t val);
 void *rxvm_auto_cb_minlink_grow(void *rt, void *root_cell, int64_t one_based);
 void rxvm_auto_cb_store_float_return(void *ret_cell, double val);
 void rxvm_auto_cb_set_float_slow(void *rt, void *val_cell, double val);
@@ -543,10 +568,11 @@ int32_t rxvm_auto_cb_cow_detach_binary(void *val_cell);
 int32_t rxvm_auto_cb_call_native(void *rt, uint32_t caller_id, uint32_t pc, uint32_t next_pc,
                                  uint32_t local_proc, void *result, uint32_t argc, void *argv,
                                  uint32_t clear_result);
+int64_t rxvm_auto_cb_get_int_slow(const void *val_cell);
 
 /* Static zero-LLVM rxforge AOT package ABI (used by app objects and librxstdlib_forge.a). */
 #define RXVM_FORGE_PACKAGE_MAGIC UINT64_C(0x5258464F52473031) /* "RXFORG01" */
-#define RXVM_FORGE_ABI_VERSION 1u
+#define RXVM_FORGE_ABI_VERSION 2u
 
 typedef enum rxvm_forge_target_kind {
     RXVM_FORGE_TARGET_NATIVE = 0,

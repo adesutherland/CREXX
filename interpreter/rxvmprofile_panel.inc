@@ -380,8 +380,8 @@ void rxvm_profile_panel_candidate(const value *dest, const value *source) {
         activation->staging_count = 0;
         return;
     }
-    if (dest->num_attributes || source->num_attributes ||
-            dest->reference_payload || source->reference_payload ||
+    if (rxvm_num_attrs(dest) || rxvm_num_attrs(source) ||
+            rxvm_reference_value_payload(dest) || rxvm_reference_value_payload(source) ||
             rxvm_value_native_ops(dest) || rxvm_value_native_ops(source)) {
         activation->staging_count = 0;
         if (rxvm_value_native_ops(dest) || rxvm_value_native_ops(source)) return;

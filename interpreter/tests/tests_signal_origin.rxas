@@ -70,7 +70,7 @@ typed_relay:
     call3 r1,check_origin(),r0,g0,g1
     brf failed,r1
     attrlink r1,r0,5
-    attrlink r2,r1,5
+    attrlink r2,r1,6
     copy g3,r2
     unlink r2
     unlink r1
@@ -87,9 +87,9 @@ alias_relay:
     call3 r1,check_origin(),r0,g0,g1
     brf failed,r1
     attrlink r1,r0,5
-    attrlink r2,r1,5
+    attrlink r2,r1,6
     attrlink r3,r2,5
-    attrlink r4,r3,5
+    attrlink r4,r3,6
     call1 r5,check_payload(),r4
     unlink r4
     unlink r3
@@ -208,7 +208,7 @@ skip_event() .locals=4
     ieq r1,r0,g1
     unlink r0
     brf skip_failed,r1
-    attrlink r0,a1,5
+    attrlink r0,a1,6
     copy g7,r0
     unlink r0
     ret "__rxsignal_skip"

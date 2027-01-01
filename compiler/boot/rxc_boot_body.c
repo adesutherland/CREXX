@@ -4482,7 +4482,7 @@ static void emit_signal_stmt(RxcBody *b) {
         if (sc == 0) {
             /* Object signal dispatch: call obj.name(), remap SYNTAX -> ERROR, preserve payload() + message() */
             RxcVal obj = read_value(b, eval_expr(b, 1, ""));
-            const char *obj_slot, *mreg, *code_reg, *cmp_reg, *pl_mreg, *pl_reg, *msg_mreg, *msg_reg;
+            const char *obj_slot, *mreg, *code_reg, *cmp_reg, *pl_mreg, *pl_reg, *msg_mreg, *msg_reg, *carry_reg, *lnk_reg;
             int wbase, not_syn_lbl;
             if (b->u->error || !obj.valid) return;
             obj_slot = alloc_reg(b);
@@ -4525,8 +4525,15 @@ static void emit_signal_stmt(RxcBody *b) {
             emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,256", wbase + 1));
             emit_inst(b, "dcall", rxc_arena_printf(&b->u->arena, "%s,%s,r%d", msg_reg, msg_mreg, wbase));
             emit_inst(b, "unlink", rxc_arena_printf(&b->u->arena, "r%d", wbase + 1));
-            emit_inst(b, "scopy", rxc_arena_printf(&b->u->arena, "%s,%s", pl_reg, msg_reg));
-            emit_inst(b, "signal", rxc_arena_printf(&b->u->arena, "%s,%s", code_reg, pl_reg));
+            carry_reg = alloc_reg(b);
+            lnk_reg = alloc_reg(b);
+            emit_inst(b, "setattrs", rxc_arena_printf(&b->u->arena, "%s,3", carry_reg));
+            emit_inst(b, "attrseti", rxc_arena_printf(&b->u->arena, "%s,1,5933584781373192993", carry_reg));
+            emit_inst(b, "attrsets", rxc_arena_printf(&b->u->arena, "%s,2,%s", carry_reg, msg_reg));
+            emit_inst(b, "attrlink", rxc_arena_printf(&b->u->arena, "%s,%s,3", lnk_reg, carry_reg));
+            emit_inst(b, "copy", rxc_arena_printf(&b->u->arena, "%s,%s", lnk_reg, pl_reg));
+            emit_inst(b, "unlink", lnk_reg);
+            emit_inst(b, "signal", rxc_arena_printf(&b->u->arena, "%s,%s", code_reg, carry_reg));
             return;
         }
         if (sc == 31) {

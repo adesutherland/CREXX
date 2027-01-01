@@ -95,9 +95,16 @@ assert_forge_parity: procedure expose rxbvm rxnano rxforge has_llvm bin_dir prov
 
   vargs = .string[]; vargs[1] = '--v'
   is_sanitized = 0
+  max_budget = 256000
+  max_budget_label = '250 KiB'
   cflags_file = bin_dir || '/crexx_native_cflags'
   if rxfs..isfile(cflags_file) = 1 then do
-    if pos('-fsanitize=', qa_common..read_text_file(cflags_file)) > 0 then is_sanitized = 1
+    cf_txt = qa_common..read_text_file(cflags_file)
+    if pos('-fsanitize=', cf_txt) > 0 then is_sanitized = 1
+    if pos('DNDEBUG', cf_txt) = 0 then do
+      max_budget = 327680
+      max_budget_label = '320 KiB Debug'
+    end
   end
   v_c90 = trim_out(vm_command(c90_s_exe, vargs, root, 0))
   if expect_deopt_free = 1 then do
@@ -105,7 +112,7 @@ assert_forge_parity: procedure expose rxbvm rxnano rxforge has_llvm bin_dir prov
     sz_c90 = qa_common..file_size(c90_s_exe)
     call require sz_c90 > 0, label || ' C90 -s binary empty'
     if is_sanitized = 0 then do
-      call require sz_c90 <= 256000, label || ' C90 -s binary exceeded 250 KiB budget: ' || sz_c90
+      call require sz_c90 <= max_budget, label || ' C90 -s binary exceeded ' || max_budget_label || ' budget: ' || sz_c90
     end
     nj_args = .string[]; nj_args[1] = '--no-jit'
     call vm_command c90_s_exe, nj_args, root, 2
@@ -127,7 +134,7 @@ assert_forge_parity: procedure expose rxbvm rxnano rxforge has_llvm bin_dir prov
       sz_ll = qa_common..file_size(ll_s_exe)
       call require sz_ll > 0, label || ' LLVM -s binary empty'
       if is_sanitized = 0 then do
-        call require sz_ll <= 256000, label || ' LLVM -s binary exceeded 250 KiB budget: ' || sz_ll
+        call require sz_ll <= max_budget, label || ' LLVM -s binary exceeded ' || max_budget_label || ' budget: ' || sz_ll
       end
     end
   end
@@ -413,7 +420,7 @@ main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano rxforge host_cc 
   has_llvm = 0
   if argv[9] == '1' then has_llvm = 1
   host_cc  = ''
-  if n >= 10 then host_cc = argv[10]
+  if n >= 10 & argv[10] \== '-' then host_cc = argv[10]
   has_wasm32 = has_llvm
   if n >= 11 then has_wasm32 = argv[11]
   prov_dir = bin_dir || '/providers'

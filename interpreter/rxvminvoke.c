@@ -345,16 +345,17 @@ static int object_matches(value *v, const char *type) {
     size_t len;
     int result;
     rxvm_context *ctx;
-    if (!v || !v->object_type || (v->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED) ||
+    const struct RxGraphTypeRef *vtype = rxvm_value_object_type(v);
+    if (!v || !vtype || (v->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED) ||
         !type || type[0] != '.') return 0;
     if (!strcmp(type, ".object")) return 1;
     name = wire_to_runtime_name(type);
     if (!name) return 0;
     len = strlen(name);
     ctx = current ? current->context : rxvm_active_context_current();
-    result = (v->object_type->name_length == len && !memcmp(v->object_type->name, name, len)) ||
+    result = (vtype->name_length == len && !memcmp(vtype->name, name, len)) ||
              (ctx && rxvm_link_index_class_implements(ctx, 0,
-                      v->object_type->name, v->object_type->name_length, name, len));
+                      vtype->name, vtype->name_length, name, len));
     free(name);
     return result;
 }
@@ -400,29 +401,31 @@ static int dimension_max_elements(const rx_contract_range *range, size_t *max_ou
     return 1;
 }
 static int array_value_matches(value *v, const rx_contract_type *type, unsigned depth) {
-    size_t i, cap = SIZE_MAX;
+    size_t i, cap = SIZE_MAX, nattrs;
     rx_contract_type sub;
     scalar_kind ek;
-    if (!v || depth > 128 || v->reference_payload || !type || !type->dimensions) return 0;
-    if (!dimension_max_elements(&type->ranges[0], &cap) || v->num_attributes > cap) return 0;
+    if (!v || depth > 128 || rxvm_reference_value_payload(v) || !type || !type->dimensions) return 0;
+    nattrs = rxvm_num_attrs(v);
+    if (!dimension_max_elements(&type->ranges[0], &cap) || nattrs > cap) return 0;
     sub.name = type->name;
     sub.referent = NULL;
     sub.dimensions = type->dimensions - 1;
     sub.ranges = sub.dimensions ? type->ranges + 1 : NULL;
     ek = type_kind(&sub);
     if (ek == INV_ABSENT || ek == INV_VOID) return 0;
-    for (i = 0; i < v->num_attributes; ++i) {
-        value *el = v->attributes[i];
-        if (!el || el->reference_payload) return 0;
+    for (i = 0; i < nattrs; ++i) {
+        value *el = rxvm_attr_at(v, i);
+        if (!el || rxvm_reference_value_payload(el)) return 0;
         if (ek == INV_ARRAY) {
             if (!array_value_matches(el, &sub, depth + 1)) return 0;
         } else if (ek == INV_BOOLEAN) {
-            if (el->int_value != 0 && el->int_value != 1) return 0;
+            rxinteger iv = rxvm_get_int(el);
+            if (iv != 0 && iv != 1) return 0;
         } else if (ek == INV_BINARY) {
             if (rxvm_value_native_ops(el)) return 0;
         } else if (ek == INV_NOMINAL) {
             /* Unassigned array slots hold uninitialized objects; populated slots must match sub.name. */
-            if (el->object_type && !(el->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED) &&
+            if (rxvm_value_object_type(el) && !(el->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED) &&
                 !object_matches(el, sub.name)) return 0;
         }
     }
@@ -431,16 +434,20 @@ static int array_value_matches(value *v, const rx_contract_type *type, unsigned 
 /* Bound the deep copy and reject reference-valued descendants before copying.
  * Native nominal payload identity remains with its registered copy owner. */
 static int value_cost(value *v, size_t *remaining, unsigned depth) {
-    size_t i, cost = sizeof(value);
-    if (!v || depth > 128 || v->reference_payload || v->string_length > SIZE_MAX - cost) return 0;
-    cost += v->string_length;
-    if (v->binary_length > SIZE_MAX - cost) return 0;
-    cost += v->binary_length;
+    size_t i, cost = sizeof(value), slen, blen, nattrs;
+    if (!v || depth > 128 || rxvm_reference_value_payload(v)) return 0;
+    slen = rxvm_str_len(v);
+    if (slen > SIZE_MAX - cost) return 0;
+    cost += slen;
+    blen = rxvm_bin_len(v);
+    if (blen > SIZE_MAX - cost) return 0;
+    cost += blen;
     if (rxvm_value_decimal_length(v) > SIZE_MAX - cost) return 0;
     cost += rxvm_value_decimal_length(v);
     if (cost > *remaining) return 0;
     *remaining -= cost;
-    for (i = 0; i < v->num_attributes; ++i) if (!value_cost(v->attributes[i],remaining,depth+1)) return 0;
+    nattrs = rxvm_num_attrs(v);
+    for (i = 0; i < nattrs; ++i) if (!value_cost(rxvm_attr_at(v, i), remaining, depth + 1)) return 0;
     return 1;
 }
 static int contract_admitted_kind(const rx_contract_callable *contract, rx_contract_callable_kind expected_kind) {
@@ -603,11 +610,12 @@ PROCEDURE(make_catalogue) {
     if (NUM_ARGS != 4 || !_arg || !current) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation catalogue requires four vectors") }
     names=ARG0; results=ARG1; arguments=ARG2; providers=ARG3;
     if (!names || !results || !arguments || !providers ||
-        names->num_attributes != results->num_attributes || names->num_attributes != arguments->num_attributes ||
-        names->num_attributes != providers->num_attributes) {
+        rxvm_num_attrs(names) != rxvm_num_attrs(results) ||
+        rxvm_num_attrs(names) != rxvm_num_attrs(arguments) ||
+        rxvm_num_attrs(names) != rxvm_num_attrs(providers)) {
         RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation catalogue vectors differ")
     }
-    count = names->num_attributes;
+    count = rxvm_num_attrs(names);
     if (count > SIZE_MAX / sizeof(invoke_target)) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation catalogue too large") }
     catalogue = calloc(1,sizeof(*catalogue));
     if (!catalogue) { RETURNSIGNAL(SIGNAL_FAILURE,"Cannot allocate invocation catalogue") }
@@ -616,8 +624,8 @@ PROCEDURE(make_catalogue) {
     catalogue->count = count; catalogue->generation = current->context->semantic_generation;
     if (!catalogue->targets) { catalogue->count=0; release_resource(&catalogue->base); RETURNSIGNAL(SIGNAL_FAILURE,"Cannot allocate catalogue entries") }
     for (i=0; i<count; ++i) {
-        char *name=exact_text(names->attributes[i]), *result=exact_text(results->attributes[i]);
-        char *args=exact_text(arguments->attributes[i]), *provider=exact_text(providers->attributes[i]);
+        char *name=exact_text(rxvm_attr_at(names, i)), *result=exact_text(rxvm_attr_at(results, i));
+        char *args=exact_text(rxvm_attr_at(arguments, i)), *provider=exact_text(rxvm_attr_at(providers, i));
         int accepted = populate_catalogue_entry(&catalogue->targets[i], 0, NULL, name, result, args, provider, 0);
         free(name); free(result); free(args); free(provider);
         if (!accepted) { release_resource(&catalogue->base); RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Unavailable or conflicting retained invocation target") }
@@ -632,12 +640,14 @@ PROCEDURE(make_member_catalogue) {
     if (NUM_ARGS != 6 || !_arg || !current) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Member invocation catalogue requires six vectors") }
     names=ARG0; kinds=ARG1; owners=ARG2; results=ARG3; arguments=ARG4; providers=ARG5;
     if (!names || !kinds || !owners || !results || !arguments || !providers ||
-        names->num_attributes != kinds->num_attributes || names->num_attributes != owners->num_attributes ||
-        names->num_attributes != results->num_attributes || names->num_attributes != arguments->num_attributes ||
-        names->num_attributes != providers->num_attributes) {
+        rxvm_num_attrs(names) != rxvm_num_attrs(kinds) ||
+        rxvm_num_attrs(names) != rxvm_num_attrs(owners) ||
+        rxvm_num_attrs(names) != rxvm_num_attrs(results) ||
+        rxvm_num_attrs(names) != rxvm_num_attrs(arguments) ||
+        rxvm_num_attrs(names) != rxvm_num_attrs(providers)) {
         RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation catalogue vectors differ")
     }
-    count = names->num_attributes;
+    count = rxvm_num_attrs(names);
     if (count > SIZE_MAX / sizeof(invoke_target)) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation catalogue too large") }
     catalogue = calloc(1,sizeof(*catalogue));
     if (!catalogue) { RETURNSIGNAL(SIGNAL_FAILURE,"Cannot allocate invocation catalogue") }
@@ -646,10 +656,11 @@ PROCEDURE(make_member_catalogue) {
     catalogue->count = count; catalogue->generation = current->context->semantic_generation;
     if (!catalogue->targets) { catalogue->count=0; release_resource(&catalogue->base); RETURNSIGNAL(SIGNAL_FAILURE,"Cannot allocate catalogue entries") }
     for (i=0; i<count; ++i) {
-        char *name=exact_text(names->attributes[i]), *owner=exact_text(owners->attributes[i]);
-        char *result=exact_text(results->attributes[i]), *args=exact_text(arguments->attributes[i]);
-        char *provider=exact_text(providers->attributes[i]);
-        rxinteger k = kinds->attributes[i] ? kinds->attributes[i]->int_value : -1;
+        char *name=exact_text(rxvm_attr_at(names, i)), *owner=exact_text(rxvm_attr_at(owners, i));
+        char *result=exact_text(rxvm_attr_at(results, i)), *args=exact_text(rxvm_attr_at(arguments, i));
+        char *provider=exact_text(rxvm_attr_at(providers, i));
+        value *kind_el = rxvm_attr_at(kinds, i);
+        rxinteger k = kind_el ? rxvm_get_int(kind_el) : -1;
         int accepted = populate_catalogue_entry(&catalogue->targets[i], k, owner, name, result, args, provider, 1);
         free(name); free(owner); free(result); free(args); free(provider);
         if (!accepted) { release_resource(&catalogue->base); RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Unavailable or conflicting retained invocation target") }
@@ -662,7 +673,7 @@ PROCEDURE(make_binding) {
     invoke_binding *binding;
     rxinteger ordinal;
     if (NUM_ARGS!=2 || !_arg || !ARG0 || !ARG1) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Binding requires catalogue and index") }
-    catalogue=(invoke_catalogue *)resource(ARG0); ordinal=((value *)ARG1)->int_value;
+    catalogue=(invoke_catalogue *)resource(ARG0); ordinal=rxvm_get_int((value *)ARG1);
     if (!valid((invoke_resource *)catalogue,INV_CATALOGUE) || ordinal<1 ||
         (uint64_t)ordinal>catalogue->count || catalogue->generation!=current->context->semantic_generation) {
         RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Stale, foreign or out-of-range invocation binding")
@@ -680,7 +691,7 @@ static void make_scalar(scalar_kind kind, value *payload, const char *nominal, v
     rx_contract_type parsed_array={0};
     rx_contract_error err;
     if (!current || (payload && !value_cost(payload,&budget,0)) ||
-        (kind==INV_BOOLEAN && (!payload || (payload->int_value!=0 && payload->int_value!=1))) ||
+        (kind==INV_BOOLEAN && (!payload || (rxvm_get_int(payload)!=0 && rxvm_get_int(payload)!=1))) ||
         (kind==INV_BINARY && payload && rxvm_value_native_ops(payload)) ||
         (kind==INV_NOMINAL && !object_matches(payload,nominal))) {
         SETINT(signal,SIGNAL_INVALID_ARGUMENTS); SETSTRING(signal,"Invalid invocation scalar"); return;
@@ -697,8 +708,8 @@ static void make_scalar(scalar_kind kind, value *payload, const char *nominal, v
     initialize(&scalar->base,INV_CELL); scalar->kind=kind;
     if (payload) {
         switch (kind) {
-        case INV_INT: case INV_BOOLEAN: scalar->payload.int_value=payload->int_value; break;
-        case INV_FLOAT: scalar->payload.float_value=payload->float_value; break;
+        case INV_INT: case INV_BOOLEAN: set_int(&scalar->payload, rxvm_get_int(payload)); break;
+        case INV_FLOAT: set_float(&scalar->payload, rxvm_get_float(payload)); break;
         case INV_DECIMAL: {
             if (rxvm_value_copy_decimal(&scalar->payload, payload) != 0) {
                 rx_contract_type_free(&parsed_array);
@@ -709,10 +720,15 @@ static void make_scalar(scalar_kind kind, value *payload, const char *nominal, v
             }
             break;
         }
-        case INV_STRING: set_string(&scalar->payload,payload->string_value ? payload->string_value : "",payload->string_length); break;
+        case INV_STRING: set_string(&scalar->payload, rxvm_str_ptr(payload), rxvm_str_len(payload)); break;
         case INV_BINARY:
-            if (prep_binary_buffer(&scalar->payload,payload->binary_length)) { rx_contract_type_free(&parsed_array); release_resource(&scalar->base); SETINT(signal,SIGNAL_FAILURE); SETSTRING(signal,"Cannot copy binary scalar"); return; }
-            if (payload->binary_length) memcpy(scalar->payload.binary_value,payload->binary_value,payload->binary_length);
+            if (set_binary(&scalar->payload, rxvm_bin_ptr(payload), rxvm_bin_len(payload)) != 0) {
+                rx_contract_type_free(&parsed_array);
+                release_resource(&scalar->base);
+                SETINT(signal,SIGNAL_FAILURE);
+                SETSTRING(signal,"Cannot copy binary scalar");
+                return;
+            }
             break;
         case INV_NOMINAL: case INV_ARRAY: copy_value(&scalar->payload,payload); break;
         default: break;
@@ -754,7 +770,7 @@ PROCEDURE(make_array) {
     size_t cap=SIZE_MAX, i;
     invoke_scalar *scalar;
     if (NUM_ARGS!=2 || !_arg || !ARG0 || !ARG1 || !(name=exact_text(ARG0))) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Array capsule requires type name and size") }
-    size = ((value *)ARG1)->int_value;
+    size = rxvm_get_int((value *)ARG1);
     if (size < 0 || (uint64_t)size > INT_MAX ||
         !rx_contract_parse_type(name, strlen(name), &parsed, &err) ||
         type_kind(&parsed) != INV_ARRAY ||
@@ -775,7 +791,7 @@ PROCEDURE(make_array) {
         rx_contract_type elem = { parsed.name, NULL, NULL, 0 };
         if (type_kind(&elem) == INV_NOMINAL) {
             for (i = 0; i < (size_t)size; ++i)
-                scalar->payload.attributes[i]->status.all_type_flags |= RXFLAG_VM_OBJECT_UNINITIALIZED;
+                rxvm_attr_at(&scalar->payload, i)->status.all_type_flags |= RXFLAG_VM_OBJECT_UNINITIALIZED;
         }
     }
     rx_contract_type_free(&parsed);
@@ -799,7 +815,7 @@ SCALAR_GETTER(scalar_nominal,INV_NOMINAL)
 METHODPROCEDURE(scalar_array_len) {
     REQUIRE_CELL
     if (scalar->kind != INV_ARRAY) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Scalar is not an invocation array") }
-    SETINT(RETURN, (rxinteger)scalar->payload.num_attributes);
+    SETINT(RETURN, (rxinteger)rxvm_num_attrs(&scalar->payload));
     RESETSIGNAL
 }
 METHODPROCEDURE(scalar_array_get) {
@@ -813,8 +829,8 @@ METHODPROCEDURE(scalar_array_get) {
     if (!valid((invoke_resource *)scalar, INV_CELL) || NUM_ARGS != 2 || !ARG1 || scalar->kind != INV_ARRAY) {
         RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation array read")
     }
-    index = ((value *)ARG1)->int_value;
-    if (index < 1 || (uint64_t)index > scalar->payload.num_attributes) {
+    index = rxvm_get_int((value *)ARG1);
+    if (index < 1 || (uint64_t)index > rxvm_num_attrs(&scalar->payload)) {
         RETURNSIGNAL(SIGNAL_OUT_OF_RANGE,"Invocation array index out of range")
     }
     if (!scalar->nominal || !rx_contract_parse_type(scalar->nominal, strlen(scalar->nominal), &parsed, &err) || !parsed.dimensions) {
@@ -825,14 +841,15 @@ METHODPROCEDURE(scalar_array_get) {
     sub.dimensions = parsed.dimensions - 1;
     sub.ranges = sub.dimensions ? parsed.ranges + 1 : NULL;
     ek = type_kind(&sub);
-    el = scalar->payload.attributes[(size_t)index - 1];
+    el = rxvm_attr_at(&scalar->payload, (size_t)index - 1);
     if (ek == INV_NOMINAL) {
-        if (!el || !el->object_type || (el->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
+        const struct RxGraphTypeRef *el_type = rxvm_value_object_type(el);
+        if (!el || !el_type || (el->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
             rx_contract_type_free(&parsed);
             make_scalar(INV_ABSENT, NULL, NULL, RETURN, SIGNAL);
             return;
         }
-        sub_type = runtime_to_wire_name(el->object_type->name, el->object_type->name_length);
+        sub_type = runtime_to_wire_name(el_type->name, el_type->name_length);
     } else if (ek == INV_ARRAY) {
         sub_type = format_contract_type(&sub);
     }
@@ -854,7 +871,7 @@ METHODPROCEDURE(scalar_array_set) {
         NUM_ARGS != 3 || !ARG1 || scalar->kind != INV_ARRAY) {
         RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation array write")
     }
-    index = ((value *)ARG1)->int_value;
+    index = rxvm_get_int((value *)ARG1);
     if (!scalar->nominal || !rx_contract_parse_type(scalar->nominal, strlen(scalar->nominal), &parsed, &err) ||
         !parsed.dimensions || !dimension_max_elements(&parsed.ranges[0], &cap)) {
         rx_contract_type_free(&parsed);
@@ -885,17 +902,17 @@ METHODPROCEDURE(scalar_array_set) {
     }
     rx_contract_type_free(&item_arr);
     rx_contract_type_free(&parsed);
-    old_len = scalar->payload.num_attributes;
+    old_len = rxvm_num_attrs(&scalar->payload);
     if ((size_t)index > old_len) {
         if (try_set_num_attributes(&scalar->payload, (size_t)index) != 0) {
             RETURNSIGNAL(SIGNAL_FAILURE,"Cannot grow invocation array")
         }
         if (ek == INV_NOMINAL) {
             for (k = old_len; k < (size_t)index; ++k)
-                scalar->payload.attributes[k]->status.all_type_flags |= RXFLAG_VM_OBJECT_UNINITIALIZED;
+                rxvm_attr_at(&scalar->payload, k)->status.all_type_flags |= RXFLAG_VM_OBJECT_UNINITIALIZED;
         }
     }
-    dest = scalar->payload.attributes[(size_t)index - 1];
+    dest = rxvm_attr_at(&scalar->payload, (size_t)index - 1);
     clear_value(dest);
     if (item->kind == INV_ABSENT) {
         dest->status.all_type_flags |= RXFLAG_VM_OBJECT_UNINITIALIZED;
@@ -925,10 +942,10 @@ static int scalar_matches_contract_type(invoke_scalar *scalar, const rx_contract
 static int raw_cell_matches_contract_type(value *cell, const rx_contract_type *type, size_t *budget) {
     scalar_kind expected = type_kind(type);
     if (!cell || !value_cost(cell, budget, 0)) return 0;
-    if (expected == INV_BOOLEAN) return cell->int_value == 0 || cell->int_value == 1;
+    if (expected == INV_BOOLEAN) return rxvm_get_int(cell) == 0 || rxvm_get_int(cell) == 1;
     if (expected == INV_BINARY) return rxvm_value_native_ops(cell) == NULL;
     if (expected == INV_NOMINAL) {
-        if (!cell->object_type || (cell->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) return 1;
+        if (!rxvm_value_object_type(cell) || (cell->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) return 1;
         return object_matches(cell, type->name);
     }
     if (expected == INV_ARRAY) return array_value_matches(cell, type, 0);
@@ -947,27 +964,28 @@ PROCEDURE(prepare_invocation) {
         !valid(resource(ARG0),INV_BINDING)) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation preparation") }
     binding=(invoke_binding *)resource(ARG0);
     if (binding->catalogue->generation!=current->context->semantic_generation ||
-        ((value *)ARG3)->int_value<0 || ((value *)ARG4)->int_value<0 ||
-        (uint64_t)((value *)ARG3)->int_value>SIZE_MAX || (uint64_t)((value *)ARG4)->int_value>SIZE_MAX) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Stale invocation binding or invalid budget") }
+        rxvm_get_int((value *)ARG3)<0 || rxvm_get_int((value *)ARG4)<0 ||
+        (uint64_t)rxvm_get_int((value *)ARG3)>SIZE_MAX || (uint64_t)rxvm_get_int((value *)ARG4)>SIZE_MAX) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Stale invocation binding or invalid budget") }
     target=&binding->catalogue->targets[binding->ordinal]; vector=ARG1; presence=ARG2;
-    extent=(size_t)((value *)ARG3)->int_value; budget=(size_t)((value *)ARG4)->int_value;
+    extent=(size_t)rxvm_get_int((value *)ARG3); budget=(size_t)rxvm_get_int((value *)ARG4);
     shift = target->contract.kind == RX_CONTRACT_METHOD ? 1u : 0u;
-    if (vector->num_attributes!=extent || presence->num_attributes!=extent || extent < shift) {
+    if (rxvm_num_attrs(vector)!=extent || rxvm_num_attrs(presence)!=extent || extent < shift) {
         RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation argument extent")
     }
     request_proc = target->procedure;
     if (shift) {
-        invoke_scalar *recv = (invoke_scalar *)resource(vector->attributes[0]);
-        rxinteger rpres = presence->attributes[0]->int_value;
+        invoke_scalar *recv = (invoke_scalar *)resource(rxvm_attr_at(vector, 0));
+        rxinteger rpres = rxvm_get_int(rxvm_attr_at(presence, 0));
         if (rpres != 1 || !valid((invoke_resource *)recv, INV_CELL) ||
             recv->kind != INV_NOMINAL || !target->owner_wire ||
             !object_matches(&recv->payload, target->owner_wire)) {
             RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation method receiver does not match contract")
         }
         if (target->is_interface_method) {
-            request_proc = rxvm_invoke_resolve_method(current->context,
-                    recv->payload.object_type->name, recv->payload.object_type->name_length,
-                    target->descriptor, strlen(target->descriptor));
+            const struct RxGraphTypeRef *rtype = rxvm_value_object_type(&recv->payload);
+            request_proc = rtype ? rxvm_invoke_resolve_method(current->context,
+                    rtype->name, rtype->name_length,
+                    target->descriptor, strlen(target->descriptor)) : NULL;
         }
     }
     if (!request_proc || request_proc->start == SIZE_MAX) {
@@ -984,15 +1002,15 @@ PROCEDURE(prepare_invocation) {
     if (storage<sizeof(*request) || storage>budget) { RETURNSIGNAL(SIGNAL_FAILURE,"Invocation resource limit") }
     budget-=storage;
     if (shift) {
-        invoke_scalar *recv = (invoke_scalar *)resource(vector->attributes[0]);
+        invoke_scalar *recv = (invoke_scalar *)resource(rxvm_attr_at(vector, 0));
         if (!value_cost(&recv->payload, &budget, 0)) {
             RETURNSIGNAL(SIGNAL_FAILURE,"Invocation resource limit")
         }
     }
     for (i=0; i < count - shift; ++i) {
         const rx_contract_arg *formal=&target->contract.args[i<fixed ? i : fixed];
-        invoke_scalar *scalar=i<user_extent ? (invoke_scalar *)resource(vector->attributes[i+shift]) : NULL;
-        rxinteger present=i<user_extent ? presence->attributes[i+shift]->int_value : 0;
+        invoke_scalar *scalar=i<user_extent ? (invoke_scalar *)resource(rxvm_attr_at(vector, i+shift)) : NULL;
+        rxinteger present=i<user_extent ? rxvm_get_int(rxvm_attr_at(presence, i+shift)) : 0;
         rx_contract_type type=formal->type;
         if (formal->vararg) { type.dimensions=0; type.ranges=NULL; }
         if ((present!=0 && present!=1) || (i<user_extent && !valid((invoke_resource *)scalar,INV_CELL)) ||
@@ -1019,8 +1037,8 @@ PROCEDURE(prepare_invocation) {
     for (i=0; i<count; ++i) {
         request->arguments[i]=&request->cells[i];
         if (i<extent) {
-            invoke_scalar *scalar=(invoke_scalar *)resource(vector->attributes[i]);
-            request->presence[i]=(unsigned char)presence->attributes[i]->int_value;
+            invoke_scalar *scalar=(invoke_scalar *)resource(rxvm_attr_at(vector, i));
+            request->presence[i]=(unsigned char)rxvm_get_int(rxvm_attr_at(presence, i));
             if (request->presence[i]) {
                 unsigned int abi_flags = 768u;
                 if (shift && i == 0) abi_flags = 256u;
@@ -1079,7 +1097,7 @@ METHODPROCEDURE(invocation_present_get) {
     rxvm_invocation *request=(rxvm_invocation *)resource(ARG0);
     rxinteger index;
     if (!valid((invoke_resource *)request,INV_REQUEST) || NUM_ARGS!=2 || !ARG1) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invalid invocation presence query") }
-    index=((value *)ARG1)->int_value;
+    index=rxvm_get_int((value *)ARG1);
     if (index<1 || (uint64_t)index>request->extent) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation presence index out of range") }
     SETINT(RETURN,request->presence[(size_t)index-1]); RESETSIGNAL
 }
@@ -1093,11 +1111,12 @@ METHODPROCEDURE(invocation_result_get) {
     if (request->state!=INV_COMPLETE || request->result_kind==INV_VOID) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation has no value completion") }
     res_type = &request->binding->catalogue->targets[request->binding->ordinal].contract.result;
     if (request->result_kind == INV_NOMINAL) {
-        if (!request->result.object_type || (request->result.status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
+        const struct RxGraphTypeRef *rtype = rxvm_value_object_type(&request->result);
+        if (!rtype || (request->result.status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
             make_scalar(INV_ABSENT, NULL, NULL, RETURN, SIGNAL);
             return;
         }
-        type_str = runtime_to_wire_name(request->result.object_type->name, request->result.object_type->name_length);
+        type_str = runtime_to_wire_name(rtype->name, rtype->name_length);
     } else if (request->result_kind == INV_ARRAY) {
         type_str = format_contract_type(res_type);
     }
@@ -1118,7 +1137,7 @@ METHODPROCEDURE(invocation_argument_get) {
     if (request->state != INV_COMPLETE || !request->cells) {
         RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Invocation argument window is unavailable")
     }
-    index = ((value *)ARG1)->int_value;
+    index = rxvm_get_int((value *)ARG1);
     if (index < 1 || (uint64_t)index > request->extent || (uint64_t)index > request->count) {
         RETURNSIGNAL(SIGNAL_OUT_OF_RANGE,"Invocation argument index out of range")
     }
@@ -1131,11 +1150,12 @@ METHODPROCEDURE(invocation_argument_get) {
         return;
     }
     if (shift && pos == 0) {
-        if (!cell->object_type || (cell->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
+        const struct RxGraphTypeRef *ctype = rxvm_value_object_type(cell);
+        if (!ctype || (cell->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
             make_scalar(INV_ABSENT, NULL, NULL, RETURN, SIGNAL);
             return;
         }
-        type_str = runtime_to_wire_name(cell->object_type->name, cell->object_type->name_length);
+        type_str = runtime_to_wire_name(ctype->name, ctype->name_length);
         make_scalar(INV_NOMINAL, cell, type_str, RETURN, SIGNAL);
         free(type_str);
         return;
@@ -1148,11 +1168,12 @@ METHODPROCEDURE(invocation_argument_get) {
         if (formal->vararg) { ftype.dimensions = 0; ftype.ranges = NULL; }
         akind = type_kind(&ftype);
         if (akind == INV_NOMINAL) {
-            if (!cell->object_type || (cell->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
+            const struct RxGraphTypeRef *ctype = rxvm_value_object_type(cell);
+            if (!ctype || (cell->status.all_type_flags & RXFLAG_VM_OBJECT_UNINITIALIZED)) {
                 make_scalar(INV_ABSENT, NULL, NULL, RETURN, SIGNAL);
                 return;
             }
-            type_str = runtime_to_wire_name(cell->object_type->name, cell->object_type->name_length);
+            type_str = runtime_to_wire_name(ctype->name, ctype->name_length);
         } else if (akind == INV_ARRAY) {
             type_str = format_contract_type(&ftype);
         }
@@ -1188,10 +1209,13 @@ void rxvm_invoke_complete(rxvm_invocation *request, int returned_value) {
     type=&target->contract.result;
     budget=request->completion_budget;
     if ((request->result_kind!=INV_VOID && !returned_value) ||
-        (request->result_kind==INV_BOOLEAN && request->result.int_value!=0 && request->result.int_value!=1) ||
+        (request->result_kind==INV_BOOLEAN &&
+         (request->result.kind!=RXVM_VAL_INT64 ||
+          (rxvm_get_int(&request->result)!=0 && rxvm_get_int(&request->result)!=1))) ||
         (request->result_kind==INV_NOMINAL && !object_matches(&request->result,type->name)) ||
         (request->result_kind==INV_ARRAY && !array_value_matches(&request->result,type,0)) ||
-        (request->result_kind==INV_BINARY && rxvm_value_native_ops(&request->result)) ||
+        (request->result_kind!=INV_NOMINAL && request->result_kind!=INV_VOID &&
+         rxvm_value_native_ops(&request->result)) ||
         !value_cost(&request->result,&budget,0)) {
         valid_completion = 0;
     }

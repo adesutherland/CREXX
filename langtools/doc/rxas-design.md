@@ -6,7 +6,7 @@ instructions or seal and splice cross-module `RXI1` inline capsules. It supplies
 target records, whole-register assignment and RXAS rendering, `llrxi1capsule`
 for `O(I)` six-duty `RXI1` capsule production, and `llrxi1splice` for `O(1)`
 capsule registry gating, single-pass batch call-site splicing and four-step
-linear post-inline cleanup. `llrxbin` reads and writes multi-module RXBIN 008 images,
+linear post-inline cleanup. `llrxbin` reads and writes multi-module RXBIN 009 images,
 including compressed sections, typed pool references and semantic graph indexes.
 `llrxgraph` builds those facts and binds instructions and task targets to them.
 `llrxlink` selects modules and links them into a single shared-pool image.
@@ -41,9 +41,14 @@ for instruction queries, and `llrxi1capsule` / `llrxi1splice` for `RXI1`
 capsule production and call-site splicing. For binary I/O, construct
 `.llrxbin..image()`, pass the input bytes to `decode(bytes)`, and check its
 return value. On failure, `error()` gives the diagnosis. On success,
-`encode(0)` writes uncompressed sections and `encode(1)` uses LZSS where it
-reduces section size. `moduledata()`, `pooldata()` and `graphdata()` expose
-the decoded structures. Use `compose(modules,pools,graph,compress)` to
+`encode(0)` writes all six sections uncompressed for full XIP, `encode(1)`
+(the default) keeps hot XIP sections (`RXM9`, `RXQ9`, `RXC9`, `RXG9`) raw and
+uses LZSS on cold sections (`RXD9`, `RXI9`) when smaller, and `encode(2)` tries
+LZSS across all six sections. `moduledata()`, `pooldata()` and `graphdata()` expose
+the decoded structures in logical `word_pc` cell coordinates while `llrxbin`
+translates `RXQ9` halfword instructions, `RXC9` `slot_off[]` directories and wire
+NULs, `RXG9` 8-byte alignment padding, and `LE`/`BE` endianness (`compose_options` /
+`encode_options`) internally. Use `compose(modules,pools,graph,compress)` to
 serialize edited snapshots or freshly built components. It checks module
 heads and instruction operands against the supplied pools and graph.
 Module and record IDs are zero-based. A tag-16 inline record can reference
@@ -73,14 +78,14 @@ read this prepared image; they do not invoke native source-compiler services.
 
 For assembly input, pass one NUL-terminated binary module name, its global
 count, procedure/exposure/metadata heads, physical instruction cells, expanded
-RXC8 and RXD8 sections, and the byte cap in that order. An absent head accepts
+RXC9 and RXD9 sections (or internal flat resolved buffers), and the byte cap in that order. An absent head accepts
 `-1` or the wire sentinel `4294967295`. Each instruction starts with a
 little-endian u32 opcode and u32 operand count. Each operand occupies one
 eight-byte cell. A graph operand names a STRING record in the module pool.
 
 `llrxgraph..validate_resolved(...,cap,error,reservedbytes)` admits the physical
 records before optimization. `llrxgraph..encode_resolved(...,cap,image,error,reservedbytes)`
-also resolves metadata, emits the graph and produces a complete RXBIN 008 image.
+also resolves metadata, emits the graph and produces a complete RXBIN 009 image.
 Both return 0 on success, 1 for invalid input and 2 for an exhausted byte cap.
 The portable reservation uses the 64-bit UTF-8 record layout with eight-byte
 alignment, plus the instruction cells. Encoding also charges the final image.
@@ -316,9 +321,12 @@ main: procedure = .int
   return 0
 ```
 
-`link(strip_source, preserve_inline, enable_inline)` defaults to `(0,0,1)`.
+`link(strip_source, preserve_inline, enable_inline, gc_procs, keep_lines, compress_mode, big_endian)`
+defaults to `(0,0,1,0,0,1,0)`.
 Use `(0,1,1)` for a reusable library or `(0,0,0)` for an ordinary-call
-comparison. `image()` returns one RXBIN 008 container. `map_text()` lists
+comparison. `image()` returns one RXBIN 009 container (`cReXx009`), isolating
+jump-table `.jtable` `BINARY_CONST` slots per module and setting `format_flags`
+bits for `BIG_ENDIAN` (`bit 0`) and `STRIPPED` (`bit 1`). `map_text()` lists
 the selected members, unresolved names and providers. `providers_text()`
 projects external archive requirements. Mandatory core declarations in
 `llrxascatalog` come from the build's `rxparse` and `rxinvoke` tables.
@@ -354,7 +362,7 @@ if registered < 0 then do; say sp.last_error(); return 1; end
 splice_res = sp.splice_rxbin(caller_rxbin)
 ```
 
-`seal_rxbin(image, compress = 1)` accepts one RXBIN 008 module. It appends
+`seal_rxbin(image, compress = 1)` accepts one RXBIN 009 module. It appends
 one binary constant containing the `RXI1` capsule for each eligible local
 procedure and identifies it through a tag-16 `META_INLINE` record in the
 module's metadata chain. The symbol is the exposed name, or
@@ -380,7 +388,7 @@ section contents, the analysis and splice results report the shared reader's
 diagnostic under `LL_RXI1_IMPORT` and `LL_RXI1_SPLICE`, respectively.
 
 `svc.analyze_rxbin(image, max_insns = 40)` inspects each local procedure in a
-single-module `RXBIN008` image in `O(I)` time, demotes eligible balanced
+single-module `RXBIN009` image in `O(I)` time, demotes eligible balanced
 read-only scalar `attrlink` spans to typed `attrget{i,f,s}` loads, expands
 implicit-register forms (`inc0`..`dec2`) to explicit register operands, strips
 dead numeric prologues, normalizes returns to per-exit assignments followed

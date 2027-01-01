@@ -23,21 +23,17 @@ trim_out: procedure = .string
   arg text = .string
   return strip(changestr('0d0a'x, text, '0a'x), 'B', '0a'x)
 
-pack_rxnbin: procedure expose rxbvm pack_bin bin_dir root
-  arg in_rxbin = .string, out_rxnbin = .string, endian_flag = .string
+pack_c009_xip: procedure expose rxlink root
+  arg in_rxbin = .string, out_rxbin = .string, endian_flag = .string
   pargs = .string[]
-  pargs[1] = '--no-autoload'
-  pargs[2] = pack_bin
-  pargs[3] = bin_dir || '/rxfnsl-rxas.rxbin'
-  pargs[4] = bin_dir || '/rxfnsl.rxbin'
-  pargs[5] = bin_dir || '/library.rxbin'
-  pargs[6] = bin_dir || '/rxfs.rxplugin'
-  pargs[7] = '-a'
-  pargs[8] = endian_flag
-  pargs[9] = in_rxbin
-  pargs[10] = out_rxnbin
-  out = vm_command(rxbvm, pargs, root, 0)
-  call require rxfs..isfile(out_rxnbin) = 1, 'rxnano-pack failed: ' || out || vm_stderr()
+  pargs[1] = '-s'
+  pargs[2] = '--xip'
+  pargs[3] = endian_flag
+  pargs[4] = '-o'
+  pargs[5] = out_rxbin
+  pargs[6] = in_rxbin
+  out = vm_command(rxlink, pargs, root, 0)
+  call require rxfs..isfile(out_rxbin) = 1, 'rxlink --xip failed: ' || out || vm_stderr()
   return
 
 verify_backend: procedure expose rxbvm root bin_dir lib_le maint_bin maint_le maint_be strat_bin strat_le ref_maint ref_strat inq_bin
@@ -71,11 +67,11 @@ verify_backend: procedure expose rxbvm root bin_dir lib_le maint_bin maint_le ma
   call require so2 == ref_strat, label || ' strategic decimal (128K fixed-arena XIP) mismatch: got [' || so2 || '] expected [' || ref_strat || ']'
   return
 
-exercise: procedure expose repo rxc rxas rxbvm rxnano_def rxnano_full rxnano_bcd pack_bin bin_dir root lib_le maint_bin maint_le maint_be strat_bin strat_le ref_maint ref_strat inq_bin
+exercise: procedure expose repo rxc rxas rxlink rxbvm rxnano_def rxnano_full rxnano_bcd bin_dir root lib_le maint_bin maint_le maint_be strat_bin strat_le ref_maint ref_strat inq_bin
   nl = '0a'x
 
-  lib_le = root || '/library.le.rxnbin'
-  call pack_rxnbin bin_dir || '/library.rxbin', lib_le, '--endian=le'
+  lib_le = root || '/library.le.rxbin'
+  call pack_c009_xip bin_dir || '/library.rxbin', lib_le, '--endian=le'
 
   /* Assemble __CREXX_VM_DECIMAL inquiry probe */
   inq_src = root || '/dec_inq.rxas'
@@ -90,10 +86,10 @@ exercise: procedure expose repo rxc rxas rxbvm rxnano_def rxnano_full rxnano_bcd
   aargs[2] = maint_stem; aargs[3] = repo || '/interpreter/tests/tests_decimal.rxas'
   call vm_command rxas, aargs, root, 0
   maint_bin = maint_stem || '.rxbin'
-  maint_le  = maint_stem || '.le.rxnbin'
-  maint_be  = maint_stem || '.be.rxnbin'
-  call pack_rxnbin maint_bin, maint_le, '--endian=le'
-  call pack_rxnbin maint_bin, maint_be, '--endian=be'
+  maint_le  = maint_stem || '.le.rxbin'
+  maint_be  = maint_stem || '.be.rxbin'
+  call pack_c009_xip maint_bin, maint_le, '--endian=le'
+  call pack_c009_xip maint_bin, maint_be, '--endian=be'
 
   b1 = .string[]; b1[1] = '--no-autoload'; b1[2] = maint_bin
   ref_maint = trim_out(vm_command(rxbvm, b1, root, 0))
@@ -140,8 +136,8 @@ exercise: procedure expose repo rxc rxas rxbvm rxnano_def rxnano_full rxnano_bcd
   aargs[2] = strat_stem; aargs[3] = strat_stem
   call vm_command rxas, aargs, root, 0
   strat_bin = strat_stem || '.rxbin'
-  strat_le  = strat_stem || '.le.rxnbin'
-  call pack_rxnbin strat_bin, strat_le, '--endian=le'
+  strat_le  = strat_stem || '.le.rxbin'
+  call pack_c009_xip strat_bin, strat_le, '--endian=le'
 
   b2 = .string[]; b2[1] = '--no-autoload'; b2[2] = bin_dir || '/library.rxbin'; b2[3] = strat_bin
   ref_strat = trim_out(vm_command(rxbvm, b2, root, 0))
@@ -151,7 +147,7 @@ exercise: procedure expose repo rxc rxas rxbvm rxnano_def rxnano_full rxnano_bcd
   call verify_backend 'rxnano(nano_bcd370)',   rxnano_bcd,  'nano_bcd370'
   return
 
-main: procedure = .int expose repo rxc rxas rxbvm rxnano_def rxnano_full rxnano_bcd pack_bin bin_dir root lib_le maint_bin maint_le maint_be strat_bin strat_le ref_maint ref_strat inq_bin
+main: procedure = .int expose repo rxc rxas rxlink rxbvm rxnano_def rxnano_full rxnano_bcd bin_dir root lib_le maint_bin maint_le maint_be strat_bin strat_le ref_maint ref_strat inq_bin
   arg argv = .string[]
   repo = getenv('CREXX_REPO_ROOT')
   n = argv[0]
@@ -165,11 +161,11 @@ main: procedure = .int expose repo rxc rxas rxbvm rxnano_def rxnano_full rxnano_
   repo        = qa_common..physical_dir_path(repo)
   rxc         = rxfs..abspath(argv[1])
   rxas        = rxfs..abspath(argv[2])
-  rxbvm       = rxfs..abspath(argv[3])
-  rxnano_def  = rxfs..abspath(argv[4])
-  rxnano_full = rxfs..abspath(argv[5])
-  rxnano_bcd  = rxfs..abspath(argv[6])
-  pack_bin    = rxfs..abspath(argv[7])
+  rxlink      = rxfs..abspath(argv[3])
+  rxbvm       = rxfs..abspath(argv[4])
+  rxnano_def  = rxfs..abspath(argv[5])
+  rxnano_full = rxfs..abspath(argv[6])
+  rxnano_bcd  = rxfs..abspath(argv[7])
   bin_dir     = rxfs..abspath(argv[8])
 
   parent = qa_common..physical_dir_path('.')

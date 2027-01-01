@@ -352,7 +352,7 @@ static void freeLocalStringValue(decplugin *plugin, value *local) {
 static void decimalFromString(decplugin *plugin, value *result, const char *string) {
     char *endptr;
     EnsureCapacity(plugin, result);
-    long double *number = result->decimal_value;
+    long double *number = (long double *)rxvm_value_decimal_data(result);
     CLEAR_ERRNO;
 
     // Handle NaN
@@ -401,11 +401,11 @@ static void decimalToString(decplugin *plugin, const value *number, char *string
      * lazy backing storage remains allocated with a zero payload length. */
     plugin->base.signal_number = 0;
     plugin->base.signal_string = NULL;
-    if (!number->decimal_value || rxvm_value_decimal_length(number) == 0) {
+    if (!rxvm_value_decimal_data(number) || rxvm_value_decimal_length(number) == 0) {
         strcpy(string, "nan");
         return;
     }
-    long double decimal_value = *(long double*)number->decimal_value;
+    long double decimal_value = *(const long double *)rxvm_value_decimal_data(number);
     // Handle special cases
     if (isnan(decimal_value)) {
         strcpy(string, "nan");
@@ -432,12 +432,29 @@ static void decimalToString(decplugin *plugin, const value *number, char *string
     initLocalStringValue(plugin, &coefficient_value);
     memset(&exponent_value, 0, sizeof(exponent_value));
     initLocalStringValue(plugin, &formatted_value);
-    decimalExtract(plugin, coefficient_value.string_value,
-                   &exponent_value.int_value, (value*)number);
-    coefficient_value.string_length = strlen(coefficient_value.string_value);
+    {
+        char *coeff_buf = rxvm_mutable_str_ptr(&coefficient_value);
+        rxinteger exp_int = 0;
+        size_t coeff_len;
+        decimalExtract(plugin, coeff_buf, &exp_int, (value*)number);
+        coeff_len = strlen(coeff_buf);
+        if (coefficient_value.kind == RXVM_VAL_SSO) {
+            coefficient_value.u.sso.byte_len = (uint8_t)coeff_len;
+#ifndef NUTF8
+            coefficient_value.u.sso.char_len = (uint8_t)coeff_len;
+#endif
+        } else if (coefficient_value.kind == RXVM_VAL_STR && coefficient_value.u.str) {
+            coefficient_value.u.str->byte_len = (rxvm_string_metric)coeff_len;
+#ifndef NUTF8
+            coefficient_value.u.str->char_len = (rxvm_string_metric)coeff_len;
+#endif
+        }
+        exponent_value.kind = RXVM_VAL_INT64;
+        exponent_value.u.int_value = exp_int;
+    }
     plugin->format_number_components(num_context, &coefficient_value,
                                      &exponent_value, &formatted_value);
-    strcpy(string, formatted_value.string_value);
+    strcpy(string, rxvm_str_ptr(&formatted_value));
     freeLocalStringValue(plugin, &coefficient_value);
     freeLocalStringValue(plugin, &formatted_value);
 
@@ -451,7 +468,7 @@ void decimalFromInt(decplugin *plugin, value *result, const rxinteger value) {
     plugin->base.signal_string = NULL;
     CLEAR_ERRNO;
     EnsureCapacity(plugin, result);
-    long double *number = result->decimal_value;
+    long double *number = (long double *)rxvm_value_decimal_data(result);
     *number = (long double)value;
     *number = round_decimal(*number,
                             ((dbcontext*)(plugin->base.private_context))->digits,
@@ -477,7 +494,7 @@ void decimalToInt(decplugin *plugin, const value *number, rxinteger *int_value) 
     rxinteger exponent;
     char* c = coefficient;
     size_t sig_digits;
-    long double decimalValue = *(long double*)number->decimal_value;
+    long double decimalValue = *(const long double *)rxvm_value_decimal_data(number);
     *int_value = 0;
     char is_neg = 0;
     uint64_t uvalue = 0;
@@ -578,7 +595,7 @@ void decimalFromDouble(decplugin *plugin, value *result, double input) {
     // Special case for 0 and -0
     if (input == 0.0) {
         EnsureCapacity(plugin, result);
-        long double *number = result->decimal_value;
+        long double *number = (long double *)rxvm_value_decimal_data(result);
         if (signbit(input)) {
             *number = -0.0;
         }
@@ -595,7 +612,7 @@ void decimalFromDouble(decplugin *plugin, value *result, double input) {
 /* Convert a rxvmplugin number to a double */
 void decimalToDouble(decplugin *plugin, const value *input, double *result) {
     CLEAR_ERRNO;
-    *result = (double)*(long double*)input->decimal_value;
+    *result = (double)*(const long double *)rxvm_value_decimal_data(input);
     /* Check if *result is a valid number - note that check_signal() works for long double but not double ... */
     if (isnan(*result)) {
         plugin->base.signal_number = RXSIGNAL_CONVERSION_ERROR;
@@ -611,92 +628,101 @@ void decimalToDouble(decplugin *plugin, const value *input, double *result) {
 /* Add two rxvmplugin numbers */
 static void decimalAdd(decplugin *plugin, value *result, const value *op1, const value *op2) {
     CLEAR_ERRNO;
+    long double lhs = *(const long double *)rxvm_value_decimal_data(op1);
+    long double rhs = *(const long double *)rxvm_value_decimal_data(op2);
     EnsureCapacity(plugin, result);
     long double number;
 
-    number = *(long double*)op1->decimal_value + *(long double*)op2->decimal_value;
+    number = lhs + rhs;
     number = round_decimal(number,
                            ((dbcontext*)(plugin->base.private_context))->digits,
                            getNumericStandard(plugin));
     check_signal(plugin, number);
-    *((long double*)result->decimal_value) = number;
+    *((long double *)rxvm_value_decimal_data(result)) = number;
 }
 
 /* Subtract two rxvmplugin numbers */
 static void decimalSub(decplugin *plugin, value *result, const value *op1, const value *op2) {
     CLEAR_ERRNO;
+    long double lhs = *(const long double *)rxvm_value_decimal_data(op1);
+    long double rhs = *(const long double *)rxvm_value_decimal_data(op2);
     EnsureCapacity(plugin, result);
     long double number;
-    number = *(long double*)op1->decimal_value - *(long double*)op2->decimal_value;
+    number = lhs - rhs;
     number = round_decimal(number,
                            ((dbcontext*)(plugin->base.private_context))->digits,
                            getNumericStandard(plugin));
     check_signal(plugin, number);
-    *((long double*)result->decimal_value) = number;
+    *((long double *)rxvm_value_decimal_data(result)) = number;
 }
 
 /* Multiply two rxvmplugin numbers */
 static void decimalMul(decplugin *plugin, value *result, const value *op1, const value *op2) {
     CLEAR_ERRNO;
+    long double lhs = *(const long double *)rxvm_value_decimal_data(op1);
+    long double rhs = *(const long double *)rxvm_value_decimal_data(op2);
     EnsureCapacity(plugin, result);
     long double number;
-    number = *(long double*)op1->decimal_value * *(long double*)op2->decimal_value;
+    number = lhs * rhs;
     number = round_decimal(number,
                            ((dbcontext*)(plugin->base.private_context))->digits,
                            getNumericStandard(plugin));
     check_signal(plugin, number);
-    *((long double*)result->decimal_value) = number;
+    *((long double *)rxvm_value_decimal_data(result)) = number;
 }
 
 /* Divide two rxvmplugin numbers */
 static void decimalDiv(decplugin *plugin, value *result, const value *op1, const value *op2) {
     CLEAR_ERRNO;
+    long double lhs = *(const long double *)rxvm_value_decimal_data(op1);
+    long double rhs = *(const long double *)rxvm_value_decimal_data(op2);
     EnsureCapacity(plugin, result);
     long double number;
-    number = *(long double*)op1->decimal_value / *(long double*)op2->decimal_value;
+    number = lhs / rhs;
     number = round_decimal(number,
                            ((dbcontext*)(plugin->base.private_context))->digits,
                            getNumericStandard(plugin));
     check_signal(plugin, number);
-    *((long double*)result->decimal_value) = number;
+    *((long double *)rxvm_value_decimal_data(result)) = number;
 }
 
 /* Power two rxvmplugin numbers */
 static void decimalPow(decplugin *plugin, value *result, const value *op1, const value *op2) {
     CLEAR_ERRNO;
+    long double lhs = *(const long double *)rxvm_value_decimal_data(op1);
+    long double rhs = *(const long double *)rxvm_value_decimal_data(op2);
     EnsureCapacity(plugin, result);
     long double number;
-    number = powl(*(long double*)op1->decimal_value, *(long double*)op2->decimal_value);
+    number = powl(lhs, rhs);
     number = round_decimal(number,
                            ((dbcontext*)(plugin->base.private_context))->digits,
                            getNumericStandard(plugin));
     check_signal(plugin, number);
-    *((long double*)result->decimal_value) = number;
+    *((long double *)rxvm_value_decimal_data(result)) = number;
 }
 
 /* Change the sign of an rxvmplugin number */
 static void decimalNeg(decplugin *plugin, value *result, const value *op1) {
     CLEAR_ERRNO;
-    if (result->decimal_value != op1->decimal_value)
-        EnsureCapacity(plugin, result);
-    long double *op = op1->decimal_value;
+    long double op_val = *(const long double *)rxvm_value_decimal_data(op1);
+    EnsureCapacity(plugin, result);
     long double number;
-    if (*op == 0.0L) {
+    if (op_val == 0.0L) {
         number = 0.0L;
     } else {
-        number = -(*op);
+        number = -op_val;
         number = round_decimal(number,
                                ((dbcontext*)(plugin->base.private_context))->digits,
                                getNumericStandard(plugin));
         check_signal(plugin, number);
     }
-    *((long double*)result->decimal_value) = number;
+    *((long double *)rxvm_value_decimal_data(result)) = number;
 }
 
 /* Compare two rxvmplugin numbers returning -1, 0, 1 for less than, equal, greater than */
 static int decimalCompare(decplugin *plugin, const value *op1, const value *op2) {
-    long double number1 = *(long double*)op1->decimal_value;
-    long double number2 = *(long double*)op2->decimal_value;
+    long double number1 = *(const long double *)rxvm_value_decimal_data(op1);
+    long double number2 = *(const long double *)rxvm_value_decimal_data(op2);
     if (isnan(number1)) {
         plugin->base.signal_number = RXSIGNAL_CONVERSION_ERROR;
         plugin->base.signal_string = "Invalid operation";
@@ -723,7 +749,7 @@ static int decimalCompare(decplugin *plugin, const value *op1, const value *op2)
 /* Compare an rxvmplugin number to a string representation of a number returning -1, 0, 1 for less than, equal, greater than */
 static int decimalCompareString(decplugin *plugin, const value *op1, const char *op2) {
     char *endptr;
-    long double number1 = *(long double*)op1->decimal_value;
+    long double number1 = *(const long double *)rxvm_value_decimal_data(op1);
     if (isnan(number1)) {
         plugin->base.signal_number = RXSIGNAL_CONVERSION_ERROR;
         plugin->base.signal_string = "Invalid operation";
@@ -809,7 +835,7 @@ static void decimalExtract(decplugin *plugin, char *coefficient,
                            rxinteger *exponent, value *decimal) {
 
     *exponent = 0;
-    long double value = *(long double*)decimal->decimal_value;
+    long double value = *(const long double *)rxvm_value_decimal_data(decimal);
 
     // Handle special cases
     if (isnan(value)) {
@@ -885,36 +911,36 @@ static void decimalExtract(decplugin *plugin, char *coefficient,
 
 /* Is zero? */
 static int decimalIsZero(decplugin *plugin, const value *number) {
-    long double value = *(long double*)number->decimal_value;
+    long double value = *(const long double *)rxvm_value_decimal_data(number);
     return (value == 0.0L || value == -0.0L);
 }
 
 /* Truncate the decimal value to an integer */
 static void decimalTruncate(decplugin *plugin, value *result, const value *op1) {
     CLEAR_ERRNO;
+    long double number = *(const long double *)rxvm_value_decimal_data(op1);
     EnsureCapacity(plugin, result);
-    long double number = *(long double*)op1->decimal_value;
     // Truncate the decimal part
     number = truncl(number);
     number = round_decimal(number,
                            ((dbcontext*)(plugin->base.private_context))->digits,
                            getNumericStandard(plugin));
     check_signal(plugin, number);
-    *((long double*)result->decimal_value) = number;
+    *((long double *)rxvm_value_decimal_data(result)) = number;
 }
 
 /* Round the decimal value to the nearest integer */
 static void decimalRound(decplugin *plugin, value *result, const value *op1) {
     CLEAR_ERRNO;
+    long double number = *(const long double *)rxvm_value_decimal_data(op1);
     EnsureCapacity(plugin, result);
-    long double number = *(long double*)op1->decimal_value;
     // Round to the nearest integer
     number = roundl(number);
     number = round_decimal(number,
                            ((dbcontext*)(plugin->base.private_context))->digits,
                            getNumericStandard(plugin));
     check_signal(plugin, number);
-    *((long double*)result->decimal_value) = number;
+    *((long double *)rxvm_value_decimal_data(result)) = number;
 }
 
 

@@ -2751,10 +2751,16 @@ builder: class
       code = ir.read(codeslot)
       plfn = ir.emit('resolvemethod','.int','%out,%s' || s || ',"rxsig1|payload|.object|"')
       plv = ir.indirect(plfn,'.object',vals,slots)
-      carry = temp('.object'); call ir.store(carry,plv)
+      plslot = temp('.object'); call ir.store(plslot,plv)
       msgfn = ir.emit('resolvemethod','.int','%out,%s' || s || ',"rxsig1|message|.string|"')
       msgv = ir.indirect(msgfn,'.string',vals,slots)
-      call ir.raw('scopy','%s' || carry || ',%v' || msgv)
+      carry = temp('.object'); lnk = temp('.object')
+      call ir.raw('setattrs','%s' || carry || ',3')
+      call ir.raw('attrseti','%s' || carry || ',1,5933584781373192993')
+      call ir.raw('attrsets','%s' || carry || ',2,%v' || msgv)
+      call ir.raw('attrlink','%s' || lnk || ',%s' || carry || ',3')
+      call ir.raw('copy','%s' || lnk || ',%s' || plslot)
+      call ir.raw('unlink','%s' || lnk)
       call ir.raw('signal','%v' || code || ',%s' || carry)
       return
     end

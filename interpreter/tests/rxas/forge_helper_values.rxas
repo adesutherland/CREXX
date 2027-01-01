@@ -28,8 +28,8 @@ again:
     ret r0
 
 values() .locals=15
-    /* REFMAKE replaces its destination. SUBSTRING writes its string
-     * component and preserves a live reference and existing attributes. */
+    /* Single-domain union transitions: REFMAKE, SETATTRS, and SUBSTRING each
+     * own the destination's active domain while keeping surviving references live. */
     load r1,"owner"
     refmake r2,r3
     setattrs r2,1
@@ -40,6 +40,10 @@ values() .locals=15
     refsame r9,r2,r6
     bne failed_make,r9,1
     setattrs r2,1
+    getattrs r9,r2
+    bne failed_make,r9,1
+    refvalid r9,r2
+    bne failed_make,r9,0
     load r3,"A🔥éZ"
     load r4,1
     load r5,2
@@ -47,29 +51,31 @@ values() .locals=15
     seq r9,r2,"🔥é"
     brf failed_slice,r9
     getattrs r9,r2
-    bne failed_slice,r9,1
+    bne failed_slice,r9,0
     refvalid r9,r2
+    bne failed_slice,r9,0
+    refvalid r9,r6
     bne failed_slice,r9,1
     substring r3,r3,r4,r5
     seq r9,r3,"🔥é"
     brf failed_alias,r9
 
-    /* ICOPY and STRLEN preserve the substring, reference and array;
-     * 2-operand STOI_REG_REG performs a whole-register kill on its destination. */
+    /* ICOPY, STRLEN, and 2-operand STOI_REG_REG transition the destination to INT64. */
     stoi r10,a1
     icopy r2,r10
     bne failed_int,r2,37
     strlen r2,r3
     bne failed_int,r2,2
-    seq r9,r2,"🔥é"
+    seq r9,r2,""
     brf failed_int,r9
     getattrs r9,r2
-    bne failed_int,r9,1
+    bne failed_int,r9,0
     refvalid r9,r2
-    bne failed_int,r9,1
+    bne failed_int,r9,0
 
     load r10,"19"
     setattrs r10,1
+    load r10,"19"
     stoi r10,r10
     bne failed_int,r10,19
     seq r9,r10,""
@@ -77,14 +83,12 @@ values() .locals=15
     getattrs r9,r10
     bne failed_int,r9,0
 
-    /* Binary LOAD clears cached string facts. Counting characters must
-     * refresh them without changing the source integer. The blank search
-     * reads and writes the same scalar index across the handler boundary. */
-    load r10,"A🔥 é"
+    /* String LOAD over binary refreshes UTF-8 character metrics cleanly. The
+     * blank search reads and writes the same scalar index across the handler boundary. */
     load r10,0x01
+    load r10,"A🔥 é"
     strlen r9,r10
     bne failed_int,r9,4
-    bne failed_int,r10,19
     load r14,0
     fndblnk r14,r10,r14
     bne failed_search,r14,2
@@ -93,6 +97,7 @@ values() .locals=15
 
     /* Boolean reference queries replace their destination, after reading
      * their source descriptors, including a source which aliases it. */
+    refmake r2,r1
     setattrs r6,1
     refvalid r6,r2
     bne failed_valid,r6,1
@@ -106,16 +111,16 @@ values() .locals=15
     refvalid r9,r6
     bne failed_same,r9,0
 
-    /* Binary LOAD releases the reference, preserving other components.
-     * Move overlapping bytes in the copy without changing the original. */
+    /* Binary LOAD replaces the reference with a clean binary value.
+     * Setting an integer on a binary register sets its BMOVE/BMEMMOVE cursor. */
     load r2,0x0102030405
     refvalid r9,r2
     bne failed_binary,r9,0
     getattrs r9,r2
-    bne failed_binary,r9,1
-    seq r9,r2,"🔥é"
+    bne failed_binary,r9,0
+    seq r9,r2,""
     brf failed_binary,r9
-    bne failed_binary,r2,2
+    bne failed_binary,r2,0
     copy r7,r2
     load r7,0
     load r8,3
@@ -127,12 +132,13 @@ values() .locals=15
     bne failed_move,r9,3
     bgetu8 r9,r2,r10
     bne failed_move,r9,5
+    load r2,2
     bmove r7,r2,r8
     bgetu8 r9,r7,r4
     bne failed_move,r9,4
 
-    /* The decimal callbacks also share this compact frame. Comparison
-     * and 2-op formatting replace a reference, while extraction preserves it. */
+    /* The decimal callbacks also share this compact frame. Comparison,
+     * 2-op formatting, and DEXTR replace references with single-domain values. */
     load r7,21d
     refmake r8,r1
     deq r8,r7,r7
@@ -154,8 +160,13 @@ values() .locals=15
     refmake r8,r1
     refmake r6,r1
     dextr r8,r6,r7
-    refsame r9,r8,r6
-    bne failed_decimal,r9,1
+    seq r9,r8,"2.1"
+    brf failed_decimal,r9
+    bne failed_decimal,r6,1
+    refvalid r9,r8
+    bne failed_decimal,r9,0
+    refvalid r9,r6
+    bne failed_decimal,r9,0
 
     /* The adjacent pair records attribute ownership. Unlinking the view
      * leaves the descriptor valid until its owner removes the slot. */

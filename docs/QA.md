@@ -47,8 +47,8 @@ otherwise successful run from updating the rolling snapshot.
    master, version tags, `all`, `cuda` and the legacy full override.
 2. The macos-15 job [builds one portable bundle](#reusing-build-inputs).
    On a hit it verifies the manifest before exporting the same artifact.
-3. Each selected host builds native tools, providers and launchers using
-   ccache or sccache, runs smoke and checks the extracted Core, SDK and
+3. Each selected host compiles native tools, providers and launchers
+   directly, runs smoke tests and checks the extracted Core, SDK and
    platform installers. Linux also checks 32-bit RXBIN interchange.
 4. A develop push replaces the rebuilt assets on `dev-snapshot`. Verify
    CodeQL, the commit and the SHA-256 records for replacements and retained
@@ -200,10 +200,9 @@ cmake --build "$host" --parallel 30 --target stage-product stage-optional qa-smo
 
 ### Consumers and proof
 
-Set `CCACHE_DIR` or `SCCACHE_DIR` under the runner's temporary directory
-before restoring the compiler cache. Keep that location through compilation
-and cache save. The sanitizer preparation check includes untracked sources
-and the laptop checks require a clean checkout.
+Reuse the verified portable bundle across hosts. Build native components
+in a fresh directory outside the checkout. The sanitizer preparation check
+includes untracked sources and the laptop checks require a clean checkout.
 
 Use a separate fresh directory to build only `rxc-b rxlink crexx` at the
 same parallelism. Inspect executed commands for unexpected compiler,

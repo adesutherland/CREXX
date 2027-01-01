@@ -48,10 +48,11 @@ static void help() {
                         "Usage   : rxcpack [options] input_file_1 input_file_2 ... input_file_n\n"
                         "                           (.rxbin is appended to input file names)\n"
                         "Options :\n"
-                        "  -h              Help Message\n"
-                        "  -c              Copyright & License Details\n"
-                        "  -v, --version   Version\n"
-                        "  -o output_file  Binary Output File (.c is appended - default is input_file_1.c)\n", crexx_build_display);
+                        "  -h                  Help Message\n"
+                        "  -c                  Copyright & License Details\n"
+                        "  -v, --version       Version\n"
+                        "  -o output_file      C Output File (.c is appended unless --c-array output ends in .c/.h)\n"
+                        "  --c-array symbol    Emit const 8-byte-aligned XIP byte array with custom symbol name\n", crexx_build_display);
 }
 
 static void license() {
@@ -78,12 +79,28 @@ int main(int argc, char *argv[])
     char n_input[NAME_BUFFER_SIZE], n_output[NAME_BUFFER_SIZE];
     FILE *f_input, *f_output;
     char *output_file_name = 0;
+    const char *custom_symbol = 0;
 
     platform_install_signal_handlers();
 
     /* Parse arguments  */
-    for (i = 1; i < argc && argv[i][0] == '-'; i++) {
+    for (i = 1; i < (size_t)argc && argv[i][0] == '-'; i++) {
         const char *option = strcmp(argv[i], "--version") == 0 ? "-v" : argv[i];
+        if (strcmp(option, "--c-array") == 0) {
+            i++;
+            if (i >= (size_t)argc || !argv[i][0]) {
+                error_and_exit("Missing symbol name after --c-array");
+            }
+            custom_symbol = argv[i];
+            continue;
+        }
+        if (strncmp(option, "--c-array=", 10) == 0) {
+            if (!option[10]) {
+                error_and_exit("Missing symbol name after --c-array=");
+            }
+            custom_symbol = option + 10;
+            continue;
+        }
         if (strlen(option) > 2) {
             error_and_exit("Invalid argument");
         }
@@ -93,7 +110,7 @@ int main(int argc, char *argv[])
 
             case 'O': /* Output File */
                 i++;
-                if (i >= argc) {
+                if (i >= (size_t)argc) {
                     error_and_exit("Missing output file after -o");
                 }
                 output_file_name = argv[i];
@@ -117,21 +134,53 @@ int main(int argc, char *argv[])
         }
     }
 
-    if (i == argc) {
+    if (i == (size_t)argc) {
         error_and_exit("Missing input source file");
     }
 
-    if (output_file_name) snprintf(n_output, NAME_BUFFER_SIZE, "%s.c", output_file_name);
-    else snprintf(n_output, NAME_BUFFER_SIZE, "%s.c", argv[1]);
+    if (output_file_name) {
+        size_t olen = strlen(output_file_name);
+        if (custom_symbol && olen >= 2u &&
+            (strcmp(output_file_name + olen - 2u, ".c") == 0 ||
+             strcmp(output_file_name + olen - 2u, ".h") == 0)) {
+            snprintf(n_output, NAME_BUFFER_SIZE, "%s", output_file_name);
+        } else {
+            snprintf(n_output, NAME_BUFFER_SIZE, "%s.c", output_file_name);
+        }
+    } else {
+        snprintf(n_output, NAME_BUFFER_SIZE, "%s.c", argv[i]);
+    }
     f_output = fopen(n_output, "w");
     if (f_output == NULL) {
         fprintf(stderr, "%s: can't open %s for writing\n", argv[0], n_output);
         return 2;
     }
-    fprintf(f_output, "/* Auto-generated rxbin file(s) converted to a c array - %s */\n\n#include <stddef.h>\n\nchar %s[] = {", n_output, GLOBAL_SYMBOL);
+    fprintf(f_output,
+            "/* Auto-generated rxbin file(s) converted to an 8-byte-aligned C array - %s */\n\n"
+            "#include <stddef.h>\n\n"
+            "#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n"
+            "#define RXCPACK_ALIGN8 _Alignas(8)\n"
+            "#elif defined(__GNUC__) || defined(__clang__)\n"
+            "#define RXCPACK_ALIGN8 __attribute__((aligned(8)))\n"
+            "#elif defined(_MSC_VER)\n"
+            "#define RXCPACK_ALIGN8 __declspec(align(8))\n"
+            "#else\n"
+            "#define RXCPACK_ALIGN8\n"
+            "#endif\n\n",
+            n_output);
+    if (custom_symbol) {
+        fprintf(f_output, "RXCPACK_ALIGN8 const unsigned char %s[] = {", custom_symbol);
+    } else {
+        fprintf(f_output, "RXCPACK_ALIGN8 char %s[] = {", GLOBAL_SYMBOL);
+    }
 
-    for (a=i; a<argc; a++) {
-        snprintf(n_input, NAME_BUFFER_SIZE, "%s.rxbin", argv[a]);
+    for (a = i; a < (size_t)argc; a++) {
+        size_t alen = strlen(argv[a]);
+        if (alen >= 6u && strcmp(argv[a] + alen - 6u, ".rxbin") == 0) {
+            snprintf(n_input, NAME_BUFFER_SIZE, "%s", argv[a]);
+        } else {
+            snprintf(n_input, NAME_BUFFER_SIZE, "%s.rxbin", argv[a]);
+        }
         f_input = fopen(n_input, "rb");
         if (f_input == NULL) {
             fprintf(stderr, "%s: can't open %s for reading\n", argv[0], n_input);
@@ -185,7 +234,12 @@ int main(int argc, char *argv[])
     }
 
     fprintf(f_output, "\n};\n\n");
-    fprintf(f_output, "size_t %s_l = %zu;\n", GLOBAL_SYMBOL, j);
+    if (custom_symbol) {
+        fprintf(f_output, "const size_t %s_len = %zu;\n", custom_symbol, j);
+        fprintf(f_output, "size_t %s_l = %zu;\n", custom_symbol, j);
+    } else {
+        fprintf(f_output, "size_t %s_l = %zu;\n", GLOBAL_SYMBOL, j);
+    }
     fclose(f_output);
 
     return 0;

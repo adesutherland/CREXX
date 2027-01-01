@@ -106,10 +106,10 @@ static void check_case(const char *path, const char *entry, int unused_result) {
      * assertions here, never dereference the in-run frame witness. */
     probe.recycled = NULL;
     CHECK(finalizers == 1);
-    CHECK(owner->globals[0]->int_value == 0);
-    CHECK(owner->globals[2]->int_value == 1);
-    CHECK(owner->globals[3]->int_value == 29);
-    CHECK(owner->globals[7]->int_value == (unused_result ? 77 : 29));
+    CHECK(rxvm_get_int(owner->globals[0]) == 0);
+    CHECK(rxvm_get_int(owner->globals[2]) == 1);
+    CHECK(rxvm_get_int(owner->globals[3]) == 29);
+    CHECK(rxvm_get_int(owner->globals[7]) == (unused_result ? 77 : 29));
     CHECK(*target->frame_free_list == NULL);
     context->active.output_writer = NULL;
     context->active.output_userdata = NULL;

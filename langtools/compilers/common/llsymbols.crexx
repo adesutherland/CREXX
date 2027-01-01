@@ -1,5 +1,5 @@
-/* cREXX License (MIT). Shared Level B / Level G declaration indexes and RXBIN 008 admission.
- * Uses rxfnsl-rxas-free llbinmeta (multi-container cReXx008 + RXM8/RXC8/RXD8)
+/* cREXX License (MIT). Shared Level B / Level G declaration indexes and RXBIN 009 admission.
+ * Uses rxfnsl-rxas-free llbinmeta (multi-container cReXx009 + RXM9/RXC9/RXD9)
  * and build-dir generated llcoredecl so Stage-1 B/L seed, promoted B/G compilers,
  * standalone c/g packages, and llgdynamic (rxc-g --run) share one implementation
  * with zero rxfnsl-rxas dependency and zero native plugin loading. */
@@ -81,7 +81,7 @@ names: class
   work: method = .int
     return _work
 
-/** Request-local RXBIN 008, contract, and .rxas declaration projection shared
+/** Request-local RXBIN 009, contract, and .rxas declaration projection shared
  * by Level B and Level G. A package can supply several namespaces, including
  * split namespaces such as rxunicode across rxunicode-core.rxbin and rxfnsg.rxbin,
  * Level B register-view (.attr 0..N) layouts, and Level G multi-D/task contracts. */
@@ -682,7 +682,7 @@ imports: class
   readfile: method = .binary
     arg path = .string
     raw = .binary; chunk = .binary; fd = 0; mode = 'rb'
-    status = 0; eof = 0; closed = 0; left = .int; wanted = .int; size = .int
+    status = 0; eof = 0; closed = 0; left = .int; wanted = .int; size = .int; chunkwork = .int
     assembler fopen fd,path,mode
     if fd = 0 then do; _error = 'IMPORT: cannot open ' || path; return raw; end
     do while \eof
@@ -695,11 +695,12 @@ imports: class
       assembler feof eof,fd
       if status <> 0 | (size = 0 & \eof) then do; _error = 'IMPORT: cannot read ' || path; leave; end
       if size > left then do; _error = 'LIMIT: import byte budget exceeded in ' || path; leave; end
-      if \lllimits..admit('compiler.import',_budget,_work,size) then do
+      chunkwork = (size + 63) <idiv> 64
+      if \lllimits..admit('compiler.import',_budget,_work,chunkwork) then do
         _error = 'LIMIT: import work budget exceeded in ' || path
         leave
       end
-      _work = _work+size
+      _work = _work+chunkwork
       if size > 0 then assembler bappend raw,chunk
     end
     assembler fclose closed,fd
@@ -727,9 +728,9 @@ imports: class
     raw = readfile(path)
     if _error \== '' then return
     total = <blen>(raw)
-    if total < 304 then do
+    if total < 264 then do
       call _index.put('seen_full:' || _ns[0] || ':' || path,1)
-      if required then _error = 'IMPORT: invalid RXBIN 008 header in ' || path
+      if required then _error = 'IMPORT: invalid RXBIN 009 header in ' || path
       return
     end
     available = _remaining - total
@@ -781,7 +782,7 @@ imports: class
     end
     if first <= _rows & _index.get('charged:' || path) = 0 then do
       call _index.put('charged:' || path,1)
-      _remaining = available
+      _remaining = _remaining - arch.consumed()
     end
     if \targeted | _index.get('defcnt:' || _ns[0] || ':' || path) = 0 then do
       call _index.put('seen_full:' || _ns[0] || ':' || path,1)

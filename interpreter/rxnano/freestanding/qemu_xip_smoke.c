@@ -89,36 +89,50 @@ static void mcu_read_sensor_direct(rxnano_vm *vm, int argc, nano_value **argv,
     nano_set_int(vm, sig, RXSIGNAL_NONE);
 }
 
+#define U64_BYTES(v) \
+    U32_BYTES((uint32_t)((uint64_t)(v) & UINT32_C(0xFFFFFFFF))), \
+    U32_BYTES((uint32_t)(((uint64_t)(v) >> 32u) & UINT32_C(0xFFFFFFFF)))
 #define U32_BYTES(v) \
     (unsigned char)((v) & 0xFFu), (unsigned char)(((v) >> 8u) & 0xFFu), \
     (unsigned char)(((v) >> 16u) & 0xFFu), (unsigned char)(((v) >> 24u) & 0xFFu)
 #define U16_BYTES(v) \
     (unsigned char)((v) & 0xFFu), (unsigned char)(((v) >> 8u) & 0xFFu)
 
+/* Canonical 960-byte 8B-aligned Little-Endian RXBIN 009 ("cReXx009") XIP image in Flash */
 __attribute__((aligned(8)))
-static const unsigned char g_flash_rxnbin[368] = {
-    'R','X','N','L',
-    U32_BYTES(1u), U32_BYTES(368u), U32_BYTES(1u),
-    U32_BYTES(0u), U32_BYTES(0u),   U32_BYTES(32u), U32_BYTES(0u),
+static const unsigned char g_flash_rxnbin[960] = {
+    /* 0..63: Outer 64-byte cReXx009 header */
+    'c','R','e','X','x','0','0','9',
+    U32_BYTES(64u), U32_BYTES(2u), U64_BYTES(960u),
+    U32_BYTES(6u),  U32_BYTES(1u), U64_BYTES(64u),
+    0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
 
-    U32_BYTES(0u),   U32_BYTES(264u), U32_BYTES(62u),  U32_BYTES(168u), U32_BYTES(45u),
-    U32_BYTES(112u), U32_BYTES(2u),   U32_BYTES(112u), U32_BYTES(0u),   U32_BYTES(112u),
-    U32_BYTES(0u),   U32_BYTES(128u), U32_BYTES(2u),   U32_BYTES(112u), U32_BYTES(0u),
-    U32_BYTES(0u),   U32_BYTES(0u),   U32_BYTES(0u),   U32_BYTES(0u),   U32_BYTES(0xFFFF0000u),
+    /* 64..303: 6 x 40-byte section directory (flags=0 raw 8B-aligned XIP) */
+    U32_BYTES(1u), U32_BYTES(0u), U32_BYTES(8u), U32_BYTES(0u), U64_BYTES(304u), U64_BYTES(120u), U64_BYTES(120u),
+    U32_BYTES(2u), U32_BYTES(0u), U32_BYTES(8u), U32_BYTES(0u), U64_BYTES(424u), U64_BYTES(98u),  U64_BYTES(98u),
+    U32_BYTES(3u), U32_BYTES(0u), U32_BYTES(8u), U32_BYTES(0u), U64_BYTES(528u), U64_BYTES(320u), U64_BYTES(320u),
+    U32_BYTES(4u), U32_BYTES(0u), U32_BYTES(8u), U32_BYTES(0u), U64_BYTES(848u), U64_BYTES(16u),  U64_BYTES(16u),
+    U32_BYTES(5u), U32_BYTES(0u), U32_BYTES(8u), U32_BYTES(0u), U64_BYTES(864u), U64_BYTES(56u),  U64_BYTES(56u),
+    U32_BYTES(6u), U32_BYTES(0u), U32_BYTES(8u), U32_BYTES(0u), U64_BYTES(920u), U64_BYTES(40u),  U64_BYTES(40u),
 
-    U32_BYTES(8u),  U32_BYTES(6u | 0x80000000u),
-    U32_BYTES(15u), U32_BYTES(6u | 0x80000000u),
+    /* 304..423: Section 1 RXM9 (120 B) */
+    'R','X','M','9', U32_BYTES(1u), U32_BYTES(1u), U32_BYTES(1u),
+    U64_BYTES(104u), U64_BYTES(8u),  U64_BYTES(112u), U64_BYTES(8u),
+    U64_BYTES(8u),   U64_BYTES(90u), U64_BYTES(45u),
+    U32_BYTES(0u),   U32_BYTES(0u),  U32_BYTES(0u),
+    U32_BYTES(3u),   U32_BYTES(2u),  U32_BYTES(0xFFFFFFFFu), U64_BYTES(0u),
+    'm','c','u','_','m','o','d',0,
+    'm','c','u','_','m','o','d',0,
 
-    U32_BYTES(0xFFFFFFFFu), U32_BYTES(22u), U32_BYTES(34u), U32_BYTES(0xFFFFFFFFu), U16_BYTES(1u), U16_BYTES(0u),
-    U32_BYTES(0u),          U32_BYTES(50u), U32_BYTES(0xFFFFFFFFu), U32_BYTES(4u),  U16_BYTES(0u), U16_BYTES(0u),
-
+    /* 424..527: Section 2 RXQ9 (98 B + 6 B pad) */
+    'R','X','Q','9', U32_BYTES(1u),
     U16_BYTES(OP_NUMSCI_INT_INT_INT), U16_BYTES(9u), U16_BYTES(1u), U16_BYTES(1u),
     U16_BYTES(OP_LOAD_REG_DECIMAL), U16_BYTES(0u), U16_BYTES(0u),
     U16_BYTES(OP_DADD_REG_REG_DECIMAL), U16_BYTES(1u), U16_BYTES(0u), U16_BYTES(1u),
     U16_BYTES(OP_DTOS_REG_REG), U16_BYTES(1u), U16_BYTES(1u),
     U16_BYTES(OP_SAY_REG), U16_BYTES(1u),
     U16_BYTES(OP_LOAD_REG_INT), U16_BYTES(2u), U16_BYTES(10u),
-    U16_BYTES(OP_CALL1_REG_FUNC_REG), U16_BYTES(3u), U16_BYTES(0u), U16_BYTES(2u),
+    U16_BYTES(OP_CALL1_REG_FUNC_REG), U16_BYTES(3u), U16_BYTES(3u), U16_BYTES(2u),
     U16_BYTES(OP_SAY_REG), U16_BYTES(3u),
     U16_BYTES(OP_LOAD_REG_INT), U16_BYTES(0u), U16_BYTES(100u),
     U16_BYTES(OP_LOAD_REG_INT), U16_BYTES(1u), U16_BYTES(0u),
@@ -129,12 +143,45 @@ static const unsigned char g_flash_rxnbin[368] = {
     U16_BYTES(OP_RET_INT), U16_BYTES(0u),
     0u, 0u, 0u, 0u, 0u, 0u,
 
-    'm','c','u','_','m','o','d',0,
-    '1','2','3','.','4','5',0,
-    '8','7','6','.','5','5',0,
-    'r','e','a','d','_','s','e','n','s','o','r',0,
+    /* 528..847: Section 3 RXC9 (320 B) */
+    'R','X','C','9', U32_BYTES(1u), U32_BYTES(1u), U32_BYTES(5u),
+    U32_BYTES(0u),   U32_BYTES(5u),
+    U32_BYTES(48u),  U32_BYTES(96u), U32_BYTES(144u), U32_BYTES(200u), U32_BYTES(264u),
+    U32_BYTES(0u),
+    /* id 0 @ +48 (48 B): DECIMAL_CONST "123.45" */
+    U32_BYTES(0u), U32_BYTES(0u), U32_BYTES(2u), U32_BYTES(0u), U64_BYTES(23u),
+    U64_BYTES(6u), U64_BYTES(6u), '1','2','3','.','4','5',0, 0,
+    /* id 1 @ +96 (48 B): DECIMAL_CONST "876.55" */
+    U32_BYTES(0u), U32_BYTES(1u), U32_BYTES(2u), U32_BYTES(0u), U64_BYTES(23u),
+    U64_BYTES(6u), U64_BYTES(6u), '8','7','6','.','5','5',0, 0,
+    /* id 2 @ +144 (56 B): EXPOSE_PROC_CONST "mcu.read_sensor" -> proc 3 */
+    U32_BYTES(0u), U32_BYTES(2u), U32_BYTES(6u), U32_BYTES(0u), U64_BYTES(32u),
+    U32_BYTES(0xFFFFFFFFu), U32_BYTES(3u), U32_BYTES(1u), U32_BYTES(15u),
     'm','c','u','.','r','e','a','d','_','s','e','n','s','o','r',0,
-    'm','a','i','n',0
+    /* id 3 @ +200 (64 B): PROC_CONST "read_sensor" (imported, next=4, expose=2) */
+    U32_BYTES(0u), U32_BYTES(3u), U32_BYTES(4u), U32_BYTES(0u), U64_BYTES(36u),
+    U32_BYTES(4u), U32_BYTES(0xFFFFFFFFu), U64_BYTES(UINT64_C(0xFFFFFFFFFFFFFFFF)),
+    U32_BYTES(2u), U32_BYTES(11u),
+    'r','e','a','d','_','s','e','n','s','o','r',0, 0,0,0,0,
+    /* id 4 @ +264 (56 B): PROC_CONST "main" (locals=4, start=0) */
+    U32_BYTES(0u), U32_BYTES(4u), U32_BYTES(4u), U32_BYTES(0u), U64_BYTES(29u),
+    U32_BYTES(0xFFFFFFFFu), U32_BYTES(4u), U64_BYTES(0u),
+    U32_BYTES(0xFFFFFFFFu), U32_BYTES(4u),
+    'm','a','i','n',0, 0,0,0,
+
+    /* 848..863: Section 4 RXD9 (16 B) */
+    'R','X','D','9', U32_BYTES(1u), U32_BYTES(1u), U32_BYTES(0u),
+
+    /* 864..919: Section 5 RXG9 (56 B) */
+    'R','X','G','9', U32_BYTES(1u), U32_BYTES(1u),
+    U32_BYTES(0u), U32_BYTES(0u), U32_BYTES(0u), U32_BYTES(0u), U32_BYTES(0u),
+    U32_BYTES(0u), U32_BYTES(0u), U32_BYTES(0u), U32_BYTES(0u),
+    0,0,0,0,0,0,0,0,
+
+    /* 920..959: Section 6 RXI9 (40 B) */
+    'R','X','I','9', U32_BYTES(1u),
+    U32_BYTES(0u), U32_BYTES(0u), U32_BYTES(0u), U32_BYTES(0u), U32_BYTES(0u),
+    U32_BYTES(0u), U32_BYTES(0u), U32_BYTES(0u), U32_BYTES(0u)
 };
 
 /* Portable 32-bit compiler-rt integer & soft-float helpers for bare-metal Cortex-M0+ & RISC-V */

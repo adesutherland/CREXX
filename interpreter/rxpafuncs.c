@@ -129,30 +129,43 @@ static rxpa_utf8_validation_result rxpa_validate_value_tree(
     if (visit_rc == 0) return RXPA_UTF8_OK;
 
 #ifndef NUTF8
-    {
+    if (rxvm_val_is_string(v)) {
         size_t chars = 0;
+        rxvm_string_metric len = rxvm_str_len(v);
         /* Native code may have written the payload directly without passing
          * through an RXVM string setter.  Validate the bytes, but never retain
          * a non-ASCII certificate supplied before that opaque mutation. */
         clear_string_normalization_certificates(v);
-        if (validate_utf8_bytes(v->string_value, v->string_length, &chars) != 0) {
+        if (validate_utf8_bytes(rxvm_str_ptr(v), len, &chars) != 0) {
             return RXPA_UTF8_INVALID;
         }
-        rxvm_value_set_string_chars_known(v, chars);
+        rxvm_value_set_string_chars_known(v, (rxvm_string_metric)chars);
         string_cache_reset(v);
         /* This is validation, not a value write. The general string-writer
          * helpers also clear object initialization state; leave that state
          * (and any other unrelated VM flags) untouched at this boundary. */
         v->status.all_type_flags |= RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID;
-        if (chars == v->string_length)
+        if (chars == (size_t)len)
             mark_string_normalization_certificates(v, RXFLAG_LANG_NORMAL_FORM_MASK);
     }
 #endif
 
-    for (i = 0; i < v->num_attributes; i++) {
+    if (v->kind == RXVM_VAL_STEM && v->u.stem) {
         rxpa_utf8_validation_result rc;
-        rc = rxpa_validate_value_tree(v->attributes ? v->attributes[i] : NULL, visited);
+        rc = rxpa_validate_value_tree(&v->u.stem->def_val, visited);
         if (rc != RXPA_UTF8_OK) return rc;
+        rc = rxpa_validate_value_tree(&v->u.stem->keys, visited);
+        if (rc != RXPA_UTF8_OK) return rc;
+        rc = rxpa_validate_value_tree(&v->u.stem->values, visited);
+        if (rc != RXPA_UTF8_OK) return rc;
+    } else {
+        size_t nattrs = rxvm_num_attrs(v);
+        value **attrs = rxvm_attrs(v);
+        for (i = 0; i < nattrs; i++) {
+            rxpa_utf8_validation_result rc;
+            rc = rxpa_validate_value_tree(attrs ? attrs[i] : NULL, visited);
+            if (rc != RXPA_UTF8_OK) return rc;
+        }
     }
 
     return RXPA_UTF8_OK;
@@ -160,9 +173,16 @@ static rxpa_utf8_validation_result rxpa_validate_value_tree(
 
 static void rxpa_set_signal(value* signal, rxsignal code, const char* message) {
     if (!signal) return;
-    if (signal->num_attributes) set_num_attributes(signal, 0);
-    set_int(signal, (rxinteger)code);
+    if (rxvm_num_attrs(signal)) set_num_attributes(signal, 0);
+    if ((int)code == 0 && (!message || !*message)) {
+        set_int(signal, 0);
+        return;
+    }
     set_null_string(signal, message ? message : "");
+    if ((int)code > 0 && (int)code < 256) {
+        signal->val_flags |= RXVM_VAL_FLAG_RXPA_SIGNAL;
+        signal->meta_i16 = (int16_t)code;
+    }
 }
 
 static void rxpa_validate_native_outputs(
@@ -480,8 +500,8 @@ int rxvm_string_view(rxpa_attribute_value attribute, const char **data, size_t *
     if (data) *data = NULL;
     if (length) *length = 0;
     if (!val || !data || !length) return -1;
-    *data = val->string_value ? val->string_value : "";
-    *length = val->string_length;
+    *data = rxvm_str_ptr(val);
+    *length = rxvm_str_len(val);
     return 0;
 }
 
@@ -492,12 +512,19 @@ int rxvm_string_set(rxpa_attribute_value destination, const char *data, size_t l
     value *val = (value *)destination;
     char *owned = NULL;
     int status;
+    const char *cur_ptr;
+    size_t cur_cap;
+    size_t cur_len;
     if (!val || (!data && length) || !rxvm_value_string_metric_fits(length)) return -1;
-    if (length && val->string_value && (uintptr_t)data >= (uintptr_t)val->string_value &&
-        (uintptr_t)data - (uintptr_t)val->string_value < RXVM_VALUE_STRING_CAPACITY(val)) {
-        size_t offset = (uintptr_t)data - (uintptr_t)val->string_value;
-        if (offset > val->string_length || length > val->string_length - offset) return -1;
-        owned = rxvm_memory_alloc_bytes(rxvm_memory_current_worker(), length);
+    cur_ptr = rxvm_str_ptr(val);
+    cur_len = rxvm_str_len(val);
+    cur_cap = (val->kind == RXVM_VAL_STR || val->kind == RXVM_VAL_SSO)
+            ? rxvm_str_capacity(val) : cur_len;
+    if (length && cur_cap && (uintptr_t)data >= (uintptr_t)cur_ptr &&
+        (uintptr_t)data - (uintptr_t)cur_ptr < cur_cap) {
+        size_t offset = (uintptr_t)data - (uintptr_t)cur_ptr;
+        if (offset > cur_len || length > cur_len - offset) return -1;
+        owned = (char *)rxvm_memory_alloc_bytes(rxvm_memory_current_worker(), length);
         if (!owned) return -1;
         memcpy(owned, data, length);
         data = owned;
@@ -513,19 +540,20 @@ char* rxvm_getstring(rxpa_attribute_value attributeValue) {
     if (val) {
         char* ret;
         rxpa_pool_node* node;
-        null_terminate_string_buffer(val);
+        size_t slen = rxvm_str_len(val);
+        const char *sptr = rxvm_str_ptr(val);
 #if pluginDEBUG>0
-        printf("Argument String '%s'\n",val->string_value);
+        printf("Argument String '%.*s'\n", (int)slen, sptr);
 #endif
         /* Copy-Out */
-        ret = rxvm_memory_alloc_bytes(rxvm_memory_current_worker(),
-                                      val->string_length + 1u);
+        ret = (char *)rxvm_memory_alloc_bytes(rxvm_memory_current_worker(),
+                                              slen + 1u);
         if (ret) {
-            memcpy(ret, val->string_value, val->string_length);
-            ret[val->string_length] = '\0';
+            if (slen) memcpy(ret, sptr, slen);
+            ret[slen] = '\0';
             /* Track in pool */
-            node = rxvm_memory_alloc_bytes(rxvm_memory_current_worker(),
-                                           sizeof(rxpa_pool_node));
+            node = (rxpa_pool_node *)rxvm_memory_alloc_bytes(
+                    rxvm_memory_current_worker(), sizeof(rxpa_pool_node));
             if (node) {
                 rxpa_pool_node **pool_slot = rxpa_current_pool_slot();
                 node->ptr = ret;
@@ -552,7 +580,20 @@ char* rxvm_getstring(rxpa_attribute_value attributeValue) {
 /* Set a string in an attribute value */
 void rxvm_setstring(rxpa_attribute_value attributeValue, const char* string){
     value* val = (value*)attributeValue;
-    if (val) set_null_string(val, string);
+    if (val) {
+        int16_t sig_code = 0;
+        if (val->kind == RXVM_VAL_INT64 &&
+            val->u.int_value > 0 && val->u.int_value < 256) {
+            sig_code = (int16_t)val->u.int_value;
+        } else if (rxvm_val_has_rxpa_signal(val)) {
+            sig_code = val->meta_i16;
+        }
+        set_null_string(val, string);
+        if (sig_code > 0) {
+            val->val_flags |= RXVM_VAL_FLAG_RXPA_SIGNAL;
+            val->meta_i16 = sig_code;
+        }
+    }
 }
 
 /* Set an integer in an attribute value */
@@ -565,9 +606,9 @@ void rxvm_setint(rxpa_attribute_value attributeValue, rxinteger int_value) {
 rxinteger rxvm_getint(rxpa_attribute_value attributeValue) {
     value* val = (value*)attributeValue;
 #if pluginDEBUG>0
-    printf("Argument INT '%d'\n",val->int_value);
+    printf("Argument INT '%d'\n", (int)rxvm_get_int(val));
 #endif
-    if (val) return val->int_value;
+    if (val) return rxvm_get_int(val);
     else return 0;
 }
 
@@ -581,9 +622,9 @@ void rxvm_setfloat(rxpa_attribute_value attributeValue, double double_value) {
 double rxvm_getfloat(rxpa_attribute_value attributeValue) {
     value* val = (value*)attributeValue;
 #ifdef pluginDEBUG
-    printf("Argument FLOAT '%g'\n",val->float_value);
+    printf("Argument FLOAT '%g'\n", rxvm_get_float(val));
 #endif
-    if (val) return val->float_value;
+    if (val) return rxvm_get_float(val);
     else return 0.0;
 }
 
@@ -616,9 +657,9 @@ int rxvm_isinitialized(rxpa_attribute_value attributeValue) {
 rxinteger rxvm_getnumattrs(rxpa_attribute_value attributeValue) {
     value* val = (value*)attributeValue;
 #ifdef pluginDEBUG
-    printf("Argument NUMATTRS '%d'\n",(int)val->num_attributes);
+    printf("Argument NUMATTRS '%d'\n", (int)rxvm_num_attrs(val));
 #endif
-    if (val) return (rxinteger)val->num_attributes;
+    if (val) return (rxinteger)rxvm_num_attrs(val);
     else return 0;
 }
 
@@ -628,7 +669,7 @@ void rxvm_setnumattrs(rxpa_attribute_value attributeValue, rxinteger numAttrs) {
 #ifdef pluginDEBUG
     printf("Argument SETNUMATTRS '%d'\n",(int)numAttrs);
 #endif
-    if (val) set_num_attributes(val, numAttrs);
+    if (val && numAttrs >= 0) set_num_attributes(val, (size_t)numAttrs);
 }
 
 /* Get the nth child attribute */
@@ -637,8 +678,8 @@ rxpa_attribute_value rxvm_getattr(rxpa_attribute_value attributeValue, rxinteger
 #ifdef pluginDEBUG
     printf("Argument GETATTR '%d'\n",(int)index);
 #endif
-    if (val && index >= 0 && index < val->num_attributes) {
-        return (rxpa_attribute_value)val->attributes[index];
+    if (val && index >= 0 && (size_t)index < rxvm_num_attrs(val)) {
+        return (rxpa_attribute_value)rxvm_attrs(val)[index];
     }
     return NULL;
 }
@@ -649,9 +690,9 @@ rxpa_attribute_value rxvm_insertattr(rxpa_attribute_value attributeValue, rxinte
 #ifdef pluginDEBUG
     printf("Argument INSERTATTR '%d'\n",(int)index);
 #endif
-    if (val && index >= 0 && index <= val->num_attributes) {
+    if (val && index >= 0 && (size_t)index <= rxvm_num_attrs(val)) {
         insert_attributes(val, (size_t)index, 1);
-        return (rxpa_attribute_value)val->attributes[index];
+        return (rxpa_attribute_value)rxvm_attrs(val)[index];
     }
     return NULL;
 }
@@ -662,7 +703,7 @@ void rxvm_removeattr(rxpa_attribute_value attributeValue, rxinteger index) {
 #ifdef pluginDEBUG
     printf("Argument REMOVEATTR '%d'\n",(int)index);
 #endif
-    if (val && index >= 0 && index < val->num_attributes) {
+    if (val && index >= 0 && (size_t)index < rxvm_num_attrs(val)) {
         delete_attributes(val, (size_t)index, 1);
     }
 }
@@ -673,9 +714,11 @@ void rxvm_swapattrs(rxpa_attribute_value attributeValue, rxinteger index1, rxint
 #ifdef pluginDEBUG
     printf("Argument SWAPATTRS '%d' '%d'\n",(int)index1,(int)index2);
 #endif
-    if (val && index1 >= 0 && index1 < val->num_attributes && index2 >= 0 && index2 < val->num_attributes) {
-        value* temp = val->attributes[index1];
-        val->attributes[index1] = val->attributes[index2];
-        val->attributes[index2] = temp;
+    if (val && index1 >= 0 && (size_t)index1 < rxvm_num_attrs(val) &&
+        index2 >= 0 && (size_t)index2 < rxvm_num_attrs(val)) {
+        value **attrs = rxvm_attrs(val);
+        value *temp = attrs[index1];
+        attrs[index1] = attrs[index2];
+        attrs[index2] = temp;
     }
 }

@@ -24,22 +24,23 @@ typedef struct test_state {
     (s)->failures++; } } while (0)
 
 static value *raw_event(test_state *state, value *event) {
-    CHECK(state, event->num_attributes >= 5 && event->attributes);
-    if (event->num_attributes < 5 || !event->attributes) return NULL;
-    CHECK(state, event->attributes[0]->int_value == 1);
-    event = event->attributes[4];
-    CHECK(state, event && event->num_attributes == 5 && event->attributes);
-    return event && event->num_attributes == 5 ? event : NULL;
+    CHECK(state, rxvm_num_attrs(event) >= 5 && rxvm_attrs(event));
+    if (rxvm_num_attrs(event) < 5 || !rxvm_attrs(event)) return NULL;
+    CHECK(state, rxvm_get_int(rxvm_attr_at(event, 0)) == 1);
+    event = rxvm_attr_at(event, 4);
+    CHECK(state, event && rxvm_num_attrs(event) == 6 && rxvm_attrs(event));
+    return event && rxvm_num_attrs(event) == 6 ? event : NULL;
 }
 
 static void check_event(test_state *state, value *event, const char *payload, size_t length) {
     value *raw = raw_event(state, event);
     if (!raw) return;
-    CHECK(state, raw->attributes[0]->int_value == RXSIGNAL_OTHER);
-    CHECK(state, raw->attributes[1]->int_value > 0 && raw->attributes[2]->int_value > 0);
-    CHECK(state, raw->attributes[4]->string_length == length);
-    CHECK(state, !length || !memcmp(raw->attributes[4]->string_value, payload, length));
-    CHECK(state, raw->native_payload_ops != NULL);
+    CHECK(state, rxvm_get_int(rxvm_attr_at(raw, 0)) == RXSIGNAL_OTHER);
+    CHECK(state, rxvm_get_int(rxvm_attr_at(raw, 1)) > 0 &&
+                 rxvm_get_int(rxvm_attr_at(raw, 2)) > 0);
+    CHECK(state, rxvm_str_len(rxvm_attr_at(raw, 4)) == length);
+    CHECK(state, !length || !memcmp(rxvm_str_ptr(rxvm_attr_at(raw, 4)), payload, length));
+    CHECK(state, rxvm_val_has_diag(raw));
 }
 
 static void constructor_payload_ownership(test_state *state, const value *diagnostic) {
@@ -49,50 +50,59 @@ static void constructor_payload_ownership(test_state *state, const value *diagno
     static const unsigned char user_bytes[] = {0x41, 0x00, 0xff, 0x42};
     value signal = {0}, user = {0}, event = {0};
     value *raw, *payload;
-    rxinteger module_number = diagnostic->attributes[1]->int_value;
-    rxinteger address = diagnostic->attributes[2]->int_value;
+    rxinteger module_number = rxvm_get_int(rxvm_attr_at(diagnostic, 1));
+    rxinteger address = rxvm_get_int(rxvm_attr_at(diagnostic, 2));
 
     /* The immediate private native signal cell owns a diagnostic beside its
      * visible fields. Only the raw container may inherit that private owner. */
     set_string(&signal, "native\0message", 14);
-    signal.int_value = RXSIGNAL_OTHER;
+    signal.val_flags |= RXVM_VAL_FLAG_RXPA_SIGNAL;
+    signal.meta_i16 = RXSIGNAL_OTHER;
     rxvm_signal_diagnostic_copy(&signal, diagnostic);
     rxvm_invoke_failure_event_with_diagnostic(&event, RXSIGNAL_OTHER,
             module_number, address, &signal, &signal);
     check_event(state, &event, "native\0message", 14);
     raw = raw_event(state, &event);
     if (raw) {
-        payload = raw->attributes[4];
-        CHECK(state, payload->int_value == RXSIGNAL_OTHER);
-        CHECK(state, !payload->native_payload_ops && !payload->binary_length);
-        CHECK(state, raw->attributes[1]->int_value == module_number &&
-                     raw->attributes[2]->int_value == address);
+        payload = rxvm_attr_at(raw, 4);
+        CHECK(state, rxvm_get_int(payload) == RXSIGNAL_OTHER);
+        CHECK(state, !rxvm_val_has_diag(payload) &&
+                     !rxvm_value_native_ops(payload) &&
+                     !rxvm_bin_len(payload));
+        CHECK(state, rxvm_get_int(rxvm_attr_at(raw, 1)) == module_number &&
+                     rxvm_get_int(rxvm_attr_at(raw, 2)) == address);
     }
-    CHECK(state, signal.native_payload_ops && signal.int_value == RXSIGNAL_OTHER &&
-                 signal.string_length == 14 && !memcmp(signal.string_value, "native\0message", 14));
+    CHECK(state, rxvm_val_has_diag(&signal) &&
+                 rxvm_get_int(&signal) == RXSIGNAL_OTHER &&
+                 rxvm_str_len(&signal) == 14 &&
+                 !memcmp(rxvm_str_ptr(&signal), "native\0message", 14));
     clear_value(&event);
 
     /* A separate user payload owns its own binary bytes. A diagnostic on the
      * raw container must leave that unrelated payload and its copy intact. */
-    set_string(&user, "user\0payload", 12);
-    user.int_value = 123;
     CHECK(state, set_native_payload(&user, user_bytes, sizeof(user_bytes),
                 &user_ops, RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE) == 0);
     rxvm_invoke_failure_event_with_diagnostic(&event, RXSIGNAL_OTHER,
             module_number, address, &user, diagnostic);
-    check_event(state, &event, "user\0payload", 12);
     raw = raw_event(state, &event);
+    CHECK(state, raw != NULL);
     if (raw) {
-        payload = raw->attributes[4];
-        CHECK(state, payload->int_value == 123 && payload->native_payload_ops == &user_ops);
-        CHECK(state, payload->binary_length == sizeof(user_bytes));
-        if (payload->binary_length == sizeof(user_bytes))
-            CHECK(state, !memcmp(payload->binary_value, user_bytes, sizeof(user_bytes)));
-        CHECK(state, raw->native_payload_ops != &user_ops);
+        const rxvm_native_payload_ops *raw_diag_ops = NULL;
+        (void)rxvm_value_get_diag_attachment(raw, NULL, &raw_diag_ops, NULL);
+        CHECK(state, rxvm_get_int(rxvm_attr_at(raw, 0)) == RXSIGNAL_OTHER);
+        CHECK(state, rxvm_get_int(rxvm_attr_at(raw, 1)) == module_number &&
+                     rxvm_get_int(rxvm_attr_at(raw, 2)) == address);
+        CHECK(state, rxvm_val_has_diag(raw) && raw_diag_ops && raw_diag_ops != &user_ops);
+        payload = rxvm_attr_at(raw, 5);
+        CHECK(state, !rxvm_val_has_diag(payload) &&
+                     rxvm_value_native_ops(payload) == &user_ops);
+        CHECK(state, rxvm_bin_len(payload) == sizeof(user_bytes));
+        if (rxvm_bin_len(payload) == sizeof(user_bytes))
+            CHECK(state, !memcmp(rxvm_bin_ptr(payload), user_bytes, sizeof(user_bytes)));
     }
     clear_value(&event);
-    CHECK(state, user.native_payload_ops == &user_ops && user.binary_length == sizeof(user_bytes) &&
-                 user.int_value == 123 && user.string_length == 12);
+    CHECK(state, rxvm_value_native_ops(&user) == &user_ops &&
+                 rxvm_bin_len(&user) == sizeof(user_bytes));
     clear_value(&user);
     clear_value(&signal);
 }
@@ -152,17 +162,24 @@ static void lifecycle(test_state *state) {
     check_event(state, &b, "B", 1);
     raw_b = raw_event(state, &b);
     if (raw_a && raw_b)
-        CHECK(state, raw_a->attributes[2]->int_value != raw_b->attributes[2]->int_value);
+        CHECK(state, rxvm_get_int(rxvm_attr_at(raw_a, 2)) !=
+                     rxvm_get_int(rxvm_attr_at(raw_b, 2)));
     clear_value(&a);
     CHECK(state, call(state, second, "signal_diag.relay", &copied, &relayed) == 0);
     check_event(state, &relayed, "A\0tail", 6);
     raw_a = raw_event(state, &copied); raw_relay = raw_event(state, &relayed);
     if (raw_a && raw_relay) {
-        CHECK(state, raw_a->attributes[1]->int_value == raw_relay->attributes[1]->int_value);
-        CHECK(state, raw_a->attributes[2]->int_value == raw_relay->attributes[2]->int_value);
+        size_t det_len = 0;
+        const rxvm_native_payload_ops *det_ops = NULL;
+        void *det_bytes = NULL;
+        CHECK(state, rxvm_get_int(rxvm_attr_at(raw_a, 1)) ==
+                     rxvm_get_int(rxvm_attr_at(raw_relay, 1)));
+        CHECK(state, rxvm_get_int(rxvm_attr_at(raw_a, 2)) ==
+                     rxvm_get_int(rxvm_attr_at(raw_relay, 2)));
         rxvm_invoke_failure_event_with_diagnostic(&checked, RXSIGNAL_OTHER,
-                raw_a->attributes[1]->int_value, raw_a->attributes[2]->int_value,
-                raw_a->attributes[4], raw_a);
+                rxvm_get_int(rxvm_attr_at(raw_a, 1)),
+                rxvm_get_int(rxvm_attr_at(raw_a, 2)),
+                rxvm_attr_at(raw_a, 4), raw_a);
         check_event(state, &checked, "A\0tail", 6);
         constructor_payload_ownership(state, raw_a);
         /* Descriptor publication must detach even inside a worker binding,
@@ -173,8 +190,9 @@ static void lifecycle(test_state *state) {
             CHECK(state, rxvm_memory_current_worker() == first->worker.memory_worker);
             rxvm_memory_leave(previous);
         }
-        CHECK(state, detached.native_payload_ops && detached.binary_value);
-        CHECK(state, rxvm_memory_owner(detached.binary_value) == NULL);
+        det_bytes = rxvm_value_get_diag_attachment(&detached, &det_len, &det_ops, NULL);
+        CHECK(state, rxvm_val_has_diag(&detached) && det_ops && det_bytes && det_len > 0);
+        CHECK(state, rxvm_memory_owner(det_bytes) == NULL);
     }
     CHECK(state, call(state, first, "signal_diag.fresh", &copied, &fresh) == 0);
     check_event(state, &fresh, "fresh", 5);
@@ -210,14 +228,19 @@ done:
     if (second) rxvm_destroy(second);
     CHECK(state, rxvm_memory_current_worker() == NULL);
     /* No source-context pointer may be needed by a later copy or release. */
-    if (detached.native_payload_ops) {
+    if (rxvm_val_has_diag(&detached)) {
+        size_t det_len = 0, copy_len = 0;
+        const rxvm_native_payload_ops *det_ops = NULL, *copy_ops = NULL;
+        void *det_bytes, *copy_bytes;
         rxvm_memory_worker *previous = rxvm_memory_current_worker();
         rxvm_signal_diagnostic_copy(&detached_copy, &detached);
         CHECK(state, rxvm_memory_current_worker() == previous);
-        CHECK(state, detached_copy.native_payload_ops == detached.native_payload_ops &&
-                     detached_copy.binary_value && detached_copy.binary_length == detached.binary_length);
-        CHECK(state, rxvm_memory_owner(detached.binary_value) == NULL &&
-                     rxvm_memory_owner(detached_copy.binary_value) == NULL);
+        det_bytes = rxvm_value_get_diag_attachment(&detached, &det_len, &det_ops, NULL);
+        copy_bytes = rxvm_value_get_diag_attachment(&detached_copy, &copy_len, &copy_ops, NULL);
+        CHECK(state, copy_ops && copy_ops == det_ops &&
+                     copy_bytes && copy_len == det_len);
+        CHECK(state, rxvm_memory_owner(det_bytes) == NULL &&
+                     rxvm_memory_owner(copy_bytes) == NULL);
     }
     clear_value(&detached);
     clear_value(&detached_copy);
@@ -245,11 +268,11 @@ static void allocation_failures(test_state *state) {
         if (raw) {
             int kind = rxvm_signal_diagnostic_test_state(raw);
             if (!budget) {
-                expected_module = raw->attributes[1]->int_value;
-                expected_address = raw->attributes[2]->int_value;
+                expected_module = rxvm_get_int(rxvm_attr_at(raw, 1));
+                expected_address = rxvm_get_int(rxvm_attr_at(raw, 2));
             }
-            CHECK(state, raw->attributes[1]->int_value == expected_module);
-            CHECK(state, raw->attributes[2]->int_value == expected_address);
+            CHECK(state, rxvm_get_int(rxvm_attr_at(raw, 1)) == expected_module);
+            CHECK(state, rxvm_get_int(rxvm_attr_at(raw, 2)) == expected_address);
             CHECK(state, kind == 3 || kind == 2);
             captured = kind == 2;
         }

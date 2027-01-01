@@ -357,7 +357,7 @@ verify_release_smoke: procedure = .int
   cargs[2] = '--rxbin'; cargs[3] = qa_common..join_path(bin_dir, 'rxllama.rxplugin'); cargs[4] = '-o'; cargs[5] = contract_p
   if run_smoke_cmd(work_dir, logs_dir, 'provider-contract', cargs, '', 0, work_dir, 0, '', cap_cmd, rec_jsons, err_msg) <> 0 then return 1
   c_bytes = readbinary(contract_p)
-  if binlength(c_bytes) < 8 | (binsubstr(c_bytes, 1, 8) as .string) \== 'cReXx008' | ,
+  if binlength(c_bytes) < 8 | (binsubstr(c_bytes, 1, 8) as .string) \== 'cReXx009' | ,
      release_archive..digest(contract_p) \== release_archive..digest(qa_common..join_path(build_dir, 'bin/contracts/rxllama.rxbin')) then do
     err_msg = 'Rebuilt rxllama contract differs from build bin/contracts/rxllama.rxbin'
     return 1

@@ -283,8 +283,13 @@ RXVM_HANDLER(FPOW_REG_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(IPOW_REG_REG_REG, VM_ADVANCE(3);
         DEBUG("TRACE - IPOW R%d,R%d,R%d\n", (int) REG_IDX(1), (int) REG_IDX(2), (int) REG_IDX(3));
-
-        if (!rxinteger_checked_pow(op2R->int_value, op3R->int_value, &op1R->int_value)) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+        {
+            rxinteger exp_v = rxvm_get_int(op3R);
+            rxinteger result = 0;
+            int ok = rxinteger_checked_pow(rxvm_get_int(op2R), exp_v, &result);
+            if (ok || exp_v < 0) set_int(op1R, result);
+            if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+        }
         DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -296,8 +301,13 @@ RXVM_HANDLER(IPOW_REG_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(IPOW_REG_REG_INT, VM_ADVANCE(3);
         DEBUG("TRACE - IPOW R%d,R%d,%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
-
-        if (!rxinteger_checked_pow(op2R->int_value, op3I, &op1R->int_value)) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+        {
+            rxinteger exp_v = op3I;
+            rxinteger result = 0;
+            int ok = rxinteger_checked_pow(rxvm_get_int(op2R), exp_v, &result);
+            if (ok || exp_v < 0) set_int(op1R, result);
+            if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+        }
         DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -309,8 +319,13 @@ RXVM_HANDLER(IPOW_REG_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(IPOW_REG_INT_REG, VM_ADVANCE(3);
         DEBUG("TRACE - IPOW R%d,%d,R%d\n", (int)REG_IDX(1), (int)op2I, (int)REG_IDX(3));
-
-        if (!rxinteger_checked_pow(op2I, op3R->int_value, &op1R->int_value)) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+        {
+            rxinteger exp_v = rxvm_get_int(op3R);
+            rxinteger result = 0;
+            int ok = rxinteger_checked_pow(op2I, exp_v, &result);
+            if (ok || exp_v < 0) set_int(op1R, result);
+            if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+        }
         DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -371,7 +386,7 @@ RXVM_HANDLER(LINKARG_REG_INT, VM_ADVANCE(2);
 
 RXVM_HANDLER(FEXTR_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - FEXTR R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            extract_double_decimal(&(current_frame->num_context), op1R, op2R, op3R->float_value);
+            extract_double_decimal(&(current_frame->num_context), op1R, op2R, rxvm_get_float(op3R));
             DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -383,16 +398,17 @@ RXVM_HANDLER(FEXTR_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(STRLOWER_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - STRLOWER R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+            DEBUG("TRACE - STRLOWER R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
             {
                 set_value_string(op1R, op2R);
                 rxvm_string_ensure_writable(op1R);
                 clear_string_normalization_certificates(op1R);
                 RXVM_BYTE_ONLY(
                 size_t i;
-                for (i = 0; i < op1R->string_length; ++i) {
-                    op1R->string_value[i] =
-                            (char)tolower((unsigned char)op1R->string_value[i]);
+                size_t slen = rxvm_str_len(op1R);
+                char *buf = rxvm_mutable_str_ptr(op1R);
+                for (i = 0; i < slen; ++i) {
+                    buf[i] = (char)tolower((unsigned char)buf[i]);
                 }
                 )
                 RXVM_UTF8_ONLY(
@@ -402,8 +418,8 @@ RXVM_HANDLER(STRLOWER_REG_REG, VM_ADVANCE(2);
                 utf8_int32_t codepoint;
                 utf8_int32_t mapped;
                 REQUIRE_VALID_UTF8_REGISTER(op1R);
-                current = op1R->string_value;
-                end = current + op1R->string_length;
+                current = rxvm_mutable_str_ptr(op1R);
+                end = current + rxvm_str_len(op1R);
                 while (current < end) {
                     next = utf8codepoint(current, &codepoint);
                     mapped = utf8lwrcodepoint(codepoint);
@@ -414,7 +430,7 @@ RXVM_HANDLER(STRLOWER_REG_REG, VM_ADVANCE(2);
                     }
                     current = next;
                 }
-                if (op1R->string_chars == op1R->string_length)
+                if (rxvm_str_chars(op1R) == rxvm_str_len(op1R))
                     mark_ascii_string_valid_count(op1R);
                 )
             }
@@ -429,16 +445,17 @@ RXVM_HANDLER(STRLOWER_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(STRUPPER_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - STRUPPER R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+            DEBUG("TRACE - STRUPPER R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
             {
                 set_value_string(op1R, op2R);
                 rxvm_string_ensure_writable(op1R);
                 clear_string_normalization_certificates(op1R);
                 RXVM_BYTE_ONLY(
                 size_t i;
-                for (i = 0; i < op1R->string_length; ++i) {
-                    op1R->string_value[i] =
-                            (char)toupper((unsigned char)op1R->string_value[i]);
+                size_t slen = rxvm_str_len(op1R);
+                char *buf = rxvm_mutable_str_ptr(op1R);
+                for (i = 0; i < slen; ++i) {
+                    buf[i] = (char)toupper((unsigned char)buf[i]);
                 }
                 )
                 RXVM_UTF8_ONLY(
@@ -448,8 +465,8 @@ RXVM_HANDLER(STRUPPER_REG_REG, VM_ADVANCE(2);
                 utf8_int32_t codepoint;
                 utf8_int32_t mapped;
                 REQUIRE_VALID_UTF8_REGISTER(op1R);
-                current = op1R->string_value;
-                end = current + op1R->string_length;
+                current = rxvm_mutable_str_ptr(op1R);
+                end = current + rxvm_str_len(op1R);
                 while (current < end) {
                     next = utf8codepoint(current, &codepoint);
                     mapped = utf8uprcodepoint(codepoint);
@@ -459,7 +476,7 @@ RXVM_HANDLER(STRUPPER_REG_REG, VM_ADVANCE(2);
                     }
                     current = next;
                 }
-                if (op1R->string_chars == op1R->string_length)
+                if (rxvm_str_chars(op1R) == rxvm_str_len(op1R))
                     mark_ascii_string_valid_count(op1R);
                 )
             }
@@ -476,25 +493,22 @@ RXVM_HANDLER(STRCHAR_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - STRCHAR R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
             {
                 RXVM_UTF8_ONLY(
-                int result;
+                rxinteger idx = op3RI;
                 REQUIRE_VALID_UTF8_REGISTER(op2R);
-                if (op3R->int_value < 0 ||
-                    (size_t)op3R->int_value >= op2R->string_chars) {
+                if (idx < 0 || (size_t)idx >= rxvm_str_chars(op2R)) {
                     SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
                 }
                 else {
-                    string_cache_seek_char(op2R, (size_t)op3R->int_value);
-                    utf8codepoint(op2R->string_value + op2R->string_cache_byte_pos, &result);
-                    REG_RETURN_INT(result)
+                    REG_RETURN_INT(string_get_codepoint_at(op2R, (size_t)idx))
                 }
                 )
                 RXVM_BYTE_ONLY(
-                if (op3R->int_value < 0 ||
-                    (size_t)op3R->int_value >= op2R->string_length) {
+                rxinteger idx = op3RI;
+                if (idx < 0 || (size_t)idx >= rxvm_str_len(op2R)) {
                     SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
                 }
                 else {
-                    REG_RETURN_INT(op2R->string_value[op3R->int_value])
+                    REG_RETURN_INT((unsigned char)rxvm_str_ptr(op2R)[idx])
                 }
                 )
             }
@@ -503,14 +517,14 @@ RXVM_HANDLER(STRCHAR_REG_REG_REG, VM_ADVANCE(3);
 
 )
 #define setCodePointETC()       \
-   {string_cache_seek_char(op2R, (size_t)op3R->int_value); \
-    start = op2R->string_value + op2R->string_cache_byte_pos; \
+   {start = (char *)rxvm_str_ptr(op2R) + string_seek_char_byte_pos(op2R, (size_t)idx); \
     end = utf8codepoint(start, &ch); \
-    bytelen = end - start;}
+    bytelen = (int)(end - start);}
 #define split2hex(chr,into)           \
-    {op1R->string_value[into] = hexconst[(chr>> 4) & 0xF];   \
-     op1R->string_value[into+1] = hexconst[chr & 0xF]  ; \
-     op1R->string_value[into+2] = '\0';  }
+    {char *outp__ = rxvm_mutable_str_ptr(op1R); \
+     outp__[into] = hexconst[(chr>> 4) & 0xF];   \
+     outp__[into+1] = hexconst[chr & 0xF]  ; \
+     outp__[into+2] = '\0';  }
 
 /* ------------------------------------------------------------------------------------
  *  HEXCHAR_REG_REG_REG  op1 = hex(op2[op3])                       pej 04 November 2021
@@ -523,14 +537,18 @@ RXVM_HANDLER(HEXCHAR_REG_REG_REG, VM_ADVANCE(3);
                 static const char hexconst[] = "0123456789ABCDEF";
                 int ch = 0, i, bytelen = 1;
                 unsigned char bytebuf[4] = {0, 0, 0, 0};
-                rxinteger idx = op3R->int_value;
+                rxinteger idx = rxvm_get_int(op3R);
                 rxinteger len;
                 int mode = 0;
 
-                if (op1R->string_value && op1R->string_length >= 5) {
-                    null_terminate_string_buffer(op1R);
-                    if (strstr(op1R->string_value, "UTFV1") != NULL) mode = 1;
-                    else if (strstr(op1R->string_value, "UTFV2") != NULL) mode = 2;
+                if (rxvm_str_len(op1R) >= 5) {
+                    const char *mptr = rxvm_str_ptr(op1R);
+                    size_t mlen = rxvm_str_len(op1R);
+                    size_t mi;
+                    for (mi = 0; mi + 5 <= mlen; ++mi) {
+                        if (memcmp(mptr + mi, "UTFV1", 5) == 0) { mode = 1; break; }
+                        if (memcmp(mptr + mi, "UTFV2", 5) == 0) { mode = 2; break; }
+                    }
                 }
 
                 RXVM_UTF8_ONLY(
@@ -550,7 +568,7 @@ RXVM_HANDLER(HEXCHAR_REG_REG_REG, VM_ADVANCE(3);
                 setCodePointETC()   //calculate Codepoint/length, etc. in a macro, character is in ch
                 )
                 RXVM_BYTE_ONLY(
-                ch = (unsigned char)op2R->string_value[(size_t)idx];
+                ch = (unsigned char)rxvm_str_ptr(op2R)[(size_t)idx];
                 )
                 prep_string_buffer(op1R, 3);
                 split2hex(ch, 0)                    // split the character into their 2 byte hex presentation
@@ -565,7 +583,7 @@ RXVM_HANDLER(HEXCHAR_REG_REG_REG, VM_ADVANCE(3);
                 }
                 )
                 RXVM_BYTE_ONLY(
-                bytebuf[0] = (unsigned char)op2R->string_value[(size_t)idx];
+                bytebuf[0] = (unsigned char)rxvm_str_ptr(op2R)[(size_t)idx];
                 )
                 prep_string_buffer(op1R, 9);
                 for (i = 0; i < 4; ++i) {
@@ -578,14 +596,17 @@ RXVM_HANDLER(HEXCHAR_REG_REG_REG, VM_ADVANCE(3);
             hexm3:
                 RXVM_UTF8_ONLY(
                 setCodePointETC()   //calculate Codepoint/length, etc. in a macro
+                for (i = 0; i < bytelen && i < 4; ++i) {
+                    bytebuf[i] = (unsigned char) start[i];
+                }
                 )
                 RXVM_BYTE_ONLY(
-                start = op2R->string_value + (size_t)idx;
+                bytebuf[0] = (unsigned char)rxvm_str_ptr(op2R)[(size_t)idx];
                 bytelen = 1;
                 )
                 prep_string_buffer(op1R, bytelen * 2 + 1);
-                for (i = 0; i < bytelen; ++i) {
-                    unsigned char b = (unsigned char)start[i];
+                for (i = 0; i < bytelen && i < 4; ++i) {
+                    unsigned char b = bytebuf[i];
                     split2hex(b, i * 2)                     // split the character into their 2 byte hex presentation
                 }
                 finish_ascii_string_write(op1R, (size_t)bytelen * 2);
@@ -604,27 +625,36 @@ RXVM_HANDLER(POSCHAR_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - POSCHAR R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
             {
                 rxinteger result = -1, i;
+                rxinteger target_ch = op3RI;
                 int ch;
 
                 REQUIRE_VALID_UTF8_REGISTER(op2R);
                 RXVM_UTF8_ONLY(
-                for (i = 0; i < op2R->string_chars; i++) {
+                if (__builtin_expect(rxvm_str_chars(op2R) == rxvm_str_len(op2R), 1)) {
+                    if (target_ch >= 0 && target_ch <= 127) {
+                        const char *base_p = rxvm_str_ptr(op2R);
+                        const char *hit_p = (const char *)memchr(base_p, (int)target_ch, rxvm_str_len(op2R));
+                        if (hit_p) result = (rxinteger)(hit_p - base_p);
+                    }
+                } else {
+                    for (i = 0; i < (rxinteger)rxvm_str_chars(op2R); i++) {
+                        ch = string_get_codepoint_at(op2R, (size_t)i);
+                        if (ch == target_ch) {
+                            result = i;
+                            break;
+                        }
+                    }
+                }
                 )
                 RXVM_BYTE_ONLY(
-                for (i = 0; i < op2R->string_length; i++) {
-                )
-                RXVM_UTF8_ONLY(
-                    string_cache_seek_char(op2R, (size_t)i);
-                    utf8codepoint(op2R->string_value + op2R->string_cache_byte_pos, &ch);
-                )
-                RXVM_BYTE_ONLY(
-                    ch=op2R->string_value[i];
-                )
-                    if (ch == op3R->int_value) {
+                for (i = 0; i < (rxinteger)rxvm_str_len(op2R); i++) {
+                    ch = rxvm_str_ptr(op2R)[i];
+                    if (ch == target_ch) {
                         result = i;
                         break;
                     }
                 }
+                )
                 REG_RETURN_INT(result)
             }
             DISPATCH;
@@ -638,7 +668,7 @@ RXVM_HANDLER(POSCHAR_REG_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BGT_ID_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - BGT R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            if (current_locals[REG_IDX(2)]->int_value > current_locals[REG_IDX(3)]->int_value) {
+            if (rxvm_get_int(current_locals[REG_IDX(2)]) > rxvm_get_int(current_locals[REG_IDX(3)])) {
                 VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
             }
@@ -653,7 +683,7 @@ RXVM_HANDLER(BGT_ID_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BGT_ID_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - BGT 0x%x,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            if (current_locals[REG_IDX(2)]->int_value > op3I) {
+            if (rxvm_get_int(current_locals[REG_IDX(2)]) > op3I) {
                VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
             }
@@ -667,7 +697,7 @@ RXVM_HANDLER(BGT_ID_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(BGE_ID_REG_REG, VM_ADVANCE(3);
        DEBUG("TRACE - BGE 0x%x,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-       if (current_locals[REG_IDX(2)]->int_value >= current_locals[REG_IDX(3)]->int_value) {
+       if (rxvm_get_int(current_locals[REG_IDX(2)]) >= rxvm_get_int(current_locals[REG_IDX(3)])) {
           VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
        }
@@ -682,7 +712,7 @@ RXVM_HANDLER(BGE_ID_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BGE_ID_REG_INT, VM_ADVANCE(3);
         DEBUG("TRACE - BGE 0x%x,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-        if (current_locals[REG_IDX(2)]->int_value >= op3I) {
+        if (rxvm_get_int(current_locals[REG_IDX(2)]) >= op3I) {
             VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
         }
@@ -696,7 +726,7 @@ RXVM_HANDLER(BGE_ID_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(BLT_ID_REG_REG, VM_ADVANCE(3);
         DEBUG("TRACE - BLT 0x%x,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-        if (current_locals[REG_IDX(2)]->int_value < current_locals[REG_IDX(3)]->int_value) {
+        if (rxvm_get_int(current_locals[REG_IDX(2)]) < rxvm_get_int(current_locals[REG_IDX(3)])) {
             VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
         }
@@ -710,7 +740,7 @@ RXVM_HANDLER(BLT_ID_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BLT_ID_REG_INT, VM_ADVANCE(3);
         DEBUG("TRACE - BGT 0x%x,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-        if (current_locals[REG_IDX(2)]->int_value < op3I) {
+        if (rxvm_get_int(current_locals[REG_IDX(2)]) < op3I) {
             VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
         }
@@ -724,7 +754,7 @@ RXVM_HANDLER(BLT_ID_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(BLE_ID_REG_REG, VM_ADVANCE(3);
         DEBUG("TRACE - BGE 0x%x,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-        if (current_locals[REG_IDX(2)]->int_value <= current_locals[REG_IDX(3)]->int_value) {
+        if (rxvm_get_int(current_locals[REG_IDX(2)]) <= rxvm_get_int(current_locals[REG_IDX(3)])) {
             VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
         }
@@ -738,7 +768,7 @@ RXVM_HANDLER(BLE_ID_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BLE_ID_REG_INT, VM_ADVANCE(3);
         DEBUG("TRACE - BGE 0x%x,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-        if (current_locals[REG_IDX(2)]->int_value <= op3I) {
+        if (rxvm_get_int(current_locals[REG_IDX(2)]) <= op3I) {
             VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
         }
@@ -752,7 +782,7 @@ RXVM_HANDLER(BLE_ID_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(BNE_ID_REG_REG, VM_ADVANCE(3);
         DEBUG("TRACE - BGE 0x%x,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-        if (current_locals[REG_IDX(2)]->int_value != current_locals[REG_IDX(3)]->int_value) {
+        if (rxvm_get_int(current_locals[REG_IDX(2)]) != rxvm_get_int(current_locals[REG_IDX(3)])) {
             VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
         }
@@ -767,7 +797,7 @@ RXVM_HANDLER(BNE_ID_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BNE_ID_REG_INT, VM_ADVANCE(3);
         DEBUG("TRACE - BGE 0x%x,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-        if (current_locals[REG_IDX(2)]->int_value != op3I) {
+        if (rxvm_get_int(current_locals[REG_IDX(2)]) != op3I) {
             VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
         }
@@ -781,7 +811,7 @@ RXVM_HANDLER(BNE_ID_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(BEQ_ID_REG_REG, VM_ADVANCE(3);
         DEBUG("TRACE - BGE 0x%x,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-        if (current_locals[REG_IDX(2)]->int_value == current_locals[REG_IDX(3)]->int_value) {
+        if (rxvm_get_int(current_locals[REG_IDX(2)]) == rxvm_get_int(current_locals[REG_IDX(3)])) {
             VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
         }
@@ -795,7 +825,7 @@ RXVM_HANDLER(BEQ_ID_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BEQ_ID_REG_INT, VM_ADVANCE(3);
         DEBUG("TRACE - BGE 0x%x,R%d,%d\n", (unsigned int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
-        if (current_locals[REG_IDX(2)]->int_value == op3I) {
+        if (rxvm_get_int(current_locals[REG_IDX(2)]) == op3I) {
             VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
 
         }
@@ -812,7 +842,7 @@ RXVM_HANDLER(BCT_ID_REG, VM_ADVANCE(2);
             {
                 rxinteger counter;
                 int ok = rxinteger_checked_sub(op2RI, 1, &counter);
-                op2R->int_value = counter;
+                set_int(op2R, counter);
                 if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
@@ -835,8 +865,8 @@ RXVM_HANDLER(BCT_ID_REG_REG, VM_ADVANCE(3);
                 rxinteger index;
                 int ok_sub = rxinteger_checked_sub(op2RI, 1, &counter);
                 int ok_add = rxinteger_checked_add(op3RI, 1, &index);
-                op2R->int_value = counter;
-                op3R->int_value = index;
+                set_int(op2R, counter);
+                set_int(op3R, index);
                 if (!ok_sub || !ok_add) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
@@ -854,13 +884,13 @@ RXVM_HANDLER(BCT_ID_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BCF_ID_REG, VM_ADVANCE(2);
             DEBUG("TRACE - BCF R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
-            if (current_locals[REG_IDX(2)]->int_value == 0) {
+            if (rxvm_get_int(current_locals[REG_IDX(2)]) == 0) {
                 VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
             }
             else {
                 rxinteger counter;
                 int ok = rxinteger_checked_sub(op2RI, 1, &counter);
-                op2R->int_value = counter;
+                set_int(op2R, counter);
                 if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
@@ -875,7 +905,7 @@ RXVM_HANDLER(BCF_ID_REG, VM_ADVANCE(2);
 
 RXVM_HANDLER(BCF_ID_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - BCF R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            if (current_locals[REG_IDX(2)]->int_value == 0) {
+            if (rxvm_get_int(current_locals[REG_IDX(2)]) == 0) {
                 VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
             }
             else {
@@ -883,8 +913,8 @@ RXVM_HANDLER(BCF_ID_REG_REG, VM_ADVANCE(3);
                 rxinteger index;
                 int ok_sub = rxinteger_checked_sub(op2RI, 1, &counter);
                 int ok_add = rxinteger_checked_add(op3RI, 1, &index);
-                op2R->int_value = counter;
-                op3R->int_value = index;
+                set_int(op2R, counter);
+                set_int(op3R, index);
                 if (!ok_sub || !ok_add) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
@@ -902,7 +932,7 @@ RXVM_HANDLER(BCTNM_ID_REG, VM_ADVANCE(2);
             {
                 rxinteger counter;
                 int ok = rxinteger_checked_sub(op2RI, 1, &counter);
-                op2R->int_value = counter;
+                set_int(op2R, counter);
                 if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
@@ -925,8 +955,8 @@ RXVM_HANDLER(BCTNM_ID_REG_REG, VM_ADVANCE(3);
                 rxinteger index;
                 int ok_sub = rxinteger_checked_sub(op2RI, 1, &counter);
                 int ok_add = rxinteger_checked_add(op3RI, 1, &index);
-                op2R->int_value = counter;
-                op3R->int_value = index;
+                set_int(op2R, counter);
+                set_int(op3R, index);
                 if (!ok_sub || !ok_add) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
@@ -947,7 +977,7 @@ RXVM_HANDLER(BCTP_ID_REG, VM_ADVANCE(2);
             {
                 rxinteger result;
                 int ok = rxinteger_checked_add(op2RI, 1, &result);
-                op2R->int_value = result;
+                set_int(op2R, result);
                 if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
@@ -967,38 +997,38 @@ RXVM_HANDLER(BCTP_ID_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(FNDBLNK_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - FNDBLNK R%lu R%lu\n", REG_IDX(1), REG_IDX(2));
+            DEBUG("TRACE - FNDBLNK R%zu R%zu\n", REG_IDX(1), REG_IDX(2));
             {
                 rxinteger len;
                 rxinteger result;
+                rxinteger start_idx = rxvm_get_int(op3R);
                 int ch;
                 REQUIRE_VALID_UTF8_REGISTER(op2R);
                 RXVM_UTF8_ONLY(
-                len = (rxinteger) op2R->string_chars;
+                len = (rxinteger) rxvm_str_chars(op2R);
                 RXVM_ASCII_FAST_ONLY(
-                if (len==op2R->string_length) {  /* it is plain ASCII */
-                    if (op3R->int_value>=0) {
-                        result = ascii_fwd_blank((const unsigned char *)op2R->string_value, op3R->int_value, len);
+                if (len == (rxinteger)rxvm_str_len(op2R)) {  /* it is plain ASCII */
+                    if (start_idx >= 0) {
+                        result = ascii_fwd_blank((const unsigned char *)rxvm_str_ptr(op2R), start_idx, len);
                         goto blankfound;
                     } else {
-                        result = -op3R->int_value;   /* Convert to positive index */
+                        result = -start_idx;   /* Convert to positive index */
                         if (result >= len) result = len - 1;  /* Clamp to valid range */
-                        result = ascii_back_blank((unsigned char *)op2R->string_value, result, len);
+                        result = ascii_back_blank((unsigned char *)rxvm_str_ptr(op2R), result, len);
                         goto blankfound;
                     }
                 }
                 )
                 )
                 RXVM_BYTE_ONLY(
-                len = (rxinteger) op2R->string_length;
+                len = (rxinteger) rxvm_str_len(op2R);
                 )
-                for (result = op3R->int_value; result < len; result++) {
+                for (result = start_idx; result < len; result++) {
                     RXVM_UTF8_ONLY(
-                    string_cache_seek_char(op2R, (size_t)result);
-                    utf8codepoint(op2R->string_value + op2R->string_cache_byte_pos, &ch);
+                    ch = string_get_codepoint_at(op2R, (size_t)result);
                     )
                     RXVM_BYTE_ONLY(
-                    ch = op2R->string_value[result];
+                    ch = rxvm_str_ptr(op2R)[result];
                     )
                     if (IS_UNICODE_WHITESPACE(ch)) goto blankfound;
                 }
@@ -1020,24 +1050,24 @@ RXVM_HANDLER(FNDBLNK_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(FNDNBLNK_REG_REG_REG,  VM_ADVANCE(3);
-            DEBUG("TRACE - FNDNBLNK R%lu R%lu\n", REG_IDX(1), REG_IDX(2));
+            DEBUG("TRACE - FNDNBLNK R%zu R%zu\n", REG_IDX(1), REG_IDX(2));
             {
                 rxinteger result;
                 rxinteger len;
                 int ch;
                 REQUIRE_VALID_UTF8_REGISTER(op2R);
 
-                result = op3R->int_value;
+                result = rxvm_get_int(op3R);
                 RXVM_UTF8_ONLY(
-                len = (rxinteger)op2R->string_chars;
+                len = (rxinteger)rxvm_str_chars(op2R);
                 RXVM_ASCII_FAST_ONLY(
-                if (len == op2R->string_length) {
+                if (len == (rxinteger)rxvm_str_len(op2R)) {
                     if (result >= 0) {
-                        result = ascii_fwd_nonblank((const unsigned char *)op2R->string_value, result, len);
+                        result = ascii_fwd_nonblank((const unsigned char *)rxvm_str_ptr(op2R), result, len);
                     } else {
                         result = -result;
                         if (result >= len) result = len - 1;
-                        result = ascii_back_nonblank((unsigned char *)op2R->string_value, result, len);
+                        result = ascii_back_nonblank((unsigned char *)rxvm_str_ptr(op2R), result, len);
                     }
                     REG_RETURN_INT(result)
                     DISPATCH;
@@ -1045,17 +1075,16 @@ RXVM_HANDLER(FNDNBLNK_REG_REG_REG,  VM_ADVANCE(3);
                 )
                 )
                 RXVM_BYTE_ONLY(
-                len = (rxinteger)op2R->string_length;
+                len = (rxinteger)rxvm_str_len(op2R);
                 )
 
                 if (result >= 0) {
                     for (; result < len; result++) {
                         RXVM_UTF8_ONLY(
-                        string_cache_seek_char(op2R, (size_t)result);
-                        utf8codepoint(op2R->string_value + op2R->string_cache_byte_pos, &ch);
+                        ch = string_get_codepoint_at(op2R, (size_t)result);
                         )
                         RXVM_BYTE_ONLY(
-                        ch = op2R->string_value[result];
+                        ch = rxvm_str_ptr(op2R)[result];
                         )
                         if (!IS_UNICODE_WHITESPACE(ch)) break;
                     }
@@ -1065,11 +1094,10 @@ RXVM_HANDLER(FNDNBLNK_REG_REG_REG,  VM_ADVANCE(3);
                     if (result >= len) result = len - 1;
                     for (; result >= 0; result--) {
                         RXVM_UTF8_ONLY(
-                        string_cache_seek_char(op2R, (size_t)result);
-                        utf8codepoint(op2R->string_value + op2R->string_cache_byte_pos, &ch);
+                        ch = string_get_codepoint_at(op2R, (size_t)result);
                         )
                         RXVM_BYTE_ONLY(
-                        ch = op2R->string_value[result];
+                        ch = rxvm_str_ptr(op2R)[result];
                         )
                         if (!IS_UNICODE_WHITESPACE(ch)) break;
                     }
@@ -1087,12 +1115,14 @@ RXVM_HANDLER(FNDNBLNK_REG_REG_REG,  VM_ADVANCE(3);
 
 RXVM_HANDLER(GETBYTE_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - GETBYTE R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-
-    if (op3R->int_value < 0 || (size_t)op3R->int_value >= op2R->binary_length) {
-        REG_RETURN_INT(-1)
-    }
-    else {
-        REG_RETURN_INT((unsigned char)op2R->binary_value[op3R->int_value])
+    {
+        rxinteger idx = rxvm_get_int(op3R);
+        if (idx < 0 || (size_t)idx >= rxvm_bin_len(op2R)) {
+            REG_RETURN_INT(-1)
+        }
+        else {
+            REG_RETURN_INT((unsigned char)rxvm_bin_ptr(op2R)[idx])
+        }
     }
     DISPATCH;
 
@@ -1105,7 +1135,7 @@ RXVM_HANDLER(GETBYTE_REG_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BLEN_REG_REG, VM_ADVANCE(2);
     DEBUG("TRACE - BLEN R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
-    REG_RETURN_INT((rxinteger)op2R->binary_length)
+    REG_RETURN_INT((rxinteger)rxvm_bin_len(op2R))
     DISPATCH;
 
 
@@ -1125,22 +1155,25 @@ RXVM_HANDLER(BLEN_REG_BINARY, VM_ADVANCE(2);
 
 RXVM_HANDLER(BRESIZE_REG_REG, VM_ADVANCE(2);
     DEBUG("TRACE - BRESIZE R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
-    if (op2R->int_value < 0 || (uintmax_t)op2R->int_value > (uintmax_t)SIZE_MAX) {
-        SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-    }
-    else {
-        size_t old_length = rxvm_value_native_ops(op1R) ? 0 : op1R->binary_length;
-        size_t new_length = (size_t)op2R->int_value;
-        if (reserve_binary_buffer(op1R, new_length) != 0) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+    {
+        rxinteger req_len = rxvm_get_int(op2R);
+        if (req_len < 0 || (uintmax_t)req_len > (uintmax_t)SIZE_MAX) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else {
-            if (new_length > old_length) {
-                memset(op1R->binary_value + old_length, 0, new_length - old_length);
-                RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_ZERO_FILL, 1, new_length - old_length);
+            size_t old_length = rxvm_value_native_ops(op1R) ? 0 : rxvm_bin_len(op1R);
+            size_t new_length = (size_t)req_len;
+            if (reserve_binary_buffer(op1R, new_length) != 0) {
+                SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
             }
-            op1R->binary_length = new_length;
-            clear_vm_private_flags(op1R);
+            else {
+                if (new_length > old_length) {
+                    memset(rxvm_mutable_bin_ptr(op1R) + old_length, 0, new_length - old_length);
+                    RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_ZERO_FILL, 1, new_length - old_length);
+                }
+                op1R->u.bin.box->length = new_length;
+                clear_vm_private_flags(op1R);
+            }
         }
     }
     DISPATCH;
@@ -1158,7 +1191,13 @@ RXVM_HANDLER(BCLEAR_REG, VM_ADVANCE(1);
         clear_binary_payload(op1R);
     }
     else {
-        op1R->binary_length = 0;
+        if (op1R->kind == RXVM_VAL_BIN && op1R->u.bin.box) {
+            if (RXVM_VALUE_BINARY_IS_COW(op1R)) {
+                (void)prep_binary_buffer(op1R, 0u);
+            } else {
+                op1R->u.bin.box->length = 0u;
+            }
+        }
         clear_vm_private_flags(op1R);
     }
     DISPATCH;
@@ -1172,17 +1211,21 @@ RXVM_HANDLER(BCLEAR_REG, VM_ADVANCE(1);
 
 RXVM_HANDLER(BFILL_REG_REG, VM_ADVANCE(2);
     DEBUG("TRACE - BFILL R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
-    if (op2R->int_value < 0 || op2R->int_value > 255) {
-        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
-                                      "Binary fill byte out of range (must be 0..255)");
-    }
-    if (op1R->binary_length) {
-        if (rxvm_binary_ensure_writable(op1R) != 0) {
-            RX_PANIC_OOM("detach COW binary buffer", op1R->binary_length, "BFILL");
+    {
+        rxinteger fill_byte = rxvm_get_int(op2R);
+        size_t blen = rxvm_bin_len(op1R);
+        if (fill_byte < 0 || fill_byte > 255) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary fill byte out of range (must be 0..255)");
         }
-        memset(op1R->binary_value, (unsigned char)op2R->int_value, op1R->binary_length);
+        if (blen) {
+            if (rxvm_binary_ensure_writable(op1R) != 0) {
+                RX_PANIC_OOM("detach COW binary buffer", blen, "BFILL");
+            }
+            memset(rxvm_mutable_bin_ptr(op1R), (unsigned char)fill_byte, blen);
+        }
+        clear_vm_private_flags(op1R);
     }
-    clear_vm_private_flags(op1R);
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1195,19 +1238,19 @@ RXVM_HANDLER(BFILL_REG_REG, VM_ADVANCE(2);
 RXVM_HANDLER(BCOPY_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BCOPY R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
-        size_t length = rxvm_value_native_ops(op1R) ? 0 : op1R->binary_length;
+        size_t length = rxvm_value_native_ops(op1R) ? 0 : rxvm_bin_len(op1R);
         size_t offset;
 
-        if (!rxvm_binary_range(op2R, op3R->int_value, length, &offset)) {
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op3R), length, &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else if (reserve_binary_buffer(op1R, length) != 0) {
             SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
         }
         else {
-            op1R->binary_length = length;
+            op1R->u.bin.box->length = length;
             if (length) {
-                memmove(op1R->binary_value, op2R->binary_value + offset, length);
+                memmove(rxvm_mutable_bin_ptr(op1R), rxvm_bin_ptr(op2R) + offset, length);
                 RXVM_PANEL_COPY_BYTES(length);
             }
             clear_vm_private_flags(op1R);
@@ -1223,19 +1266,19 @@ RXVM_HANDLER(BCOPY_REG_BINARY_REG, VM_ADVANCE(3);
           (int)REG_IDX(1), (size_t)(pc + 2)->index, (int)REG_IDX(3));
     {
         string_constant *source = op2S;
-        size_t length = rxvm_value_native_ops(op1R) ? 0 : op1R->binary_length;
+        size_t length = rxvm_value_native_ops(op1R) ? 0 : rxvm_bin_len(op1R);
         size_t offset;
 
-        if (!rxvm_memory_range(source->string_len, op3R->int_value, length, &offset)) {
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op3R), length, &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else if (reserve_binary_buffer(op1R, length) != 0) {
             SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
         }
         else {
-            op1R->binary_length = length;
+            op1R->u.bin.box->length = length;
             if (length) {
-                memcpy(op1R->binary_value, source->string + offset, length);
+                memcpy(rxvm_mutable_bin_ptr(op1R), source->string + offset, length);
                 RXVM_PANEL_COPY_BYTES(length);
             }
             clear_vm_private_flags(op1R);
@@ -1254,11 +1297,11 @@ RXVM_HANDLER(BGETU8_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BGETU8 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op2R, op3R->int_value, 1, &offset)) {
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op3R), 1, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
-        op1R->int_value = (rxinteger)((const unsigned char *)op2R->binary_value)[offset];
+        set_int(op1R, (rxinteger)((const unsigned char *)rxvm_bin_ptr(op2R))[offset]);
     }
     DISPATCH;
 
@@ -1271,11 +1314,11 @@ RXVM_HANDLER(BGETU8_REG_BINARY_REG, VM_ADVANCE(3);
     {
         string_constant *source = op2S;
         size_t offset;
-        if (!rxvm_memory_range(source->string_len, op3R->int_value, 1, &offset)) {
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op3R), 1, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
-        op1R->int_value = (rxinteger)((const unsigned char *)source->string)[offset];
+        set_int(op1R, (rxinteger)((const unsigned char *)source->string)[offset]);
     }
     DISPATCH;
 
@@ -1286,7 +1329,7 @@ RXVM_HANDLER(BGETI8_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BGETI8 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op2R, op3R->int_value, 1, &offset)) {
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op3R), 1, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1303,7 +1346,7 @@ RXVM_HANDLER(BGETI8_REG_BINARY_REG, VM_ADVANCE(3);
     {
         string_constant *source = op2S;
         size_t offset;
-        if (!rxvm_memory_range(source->string_len, op3R->int_value, 1, &offset)) {
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op3R), 1, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1318,7 +1361,7 @@ RXVM_HANDLER(BGETU16_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BGETU16 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op2R, op3R->int_value, 2, &offset)) {
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op3R), 2, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1335,7 +1378,7 @@ RXVM_HANDLER(BGETU16_REG_BINARY_REG, VM_ADVANCE(3);
     {
         string_constant *source = op2S;
         size_t offset;
-        if (!rxvm_memory_range(source->string_len, op3R->int_value, 2, &offset)) {
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op3R), 2, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1350,7 +1393,7 @@ RXVM_HANDLER(BGETI16_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BGETI16 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op2R, op3R->int_value, 2, &offset)) {
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op3R), 2, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1367,7 +1410,7 @@ RXVM_HANDLER(BGETI16_REG_BINARY_REG, VM_ADVANCE(3);
     {
         string_constant *source = op2S;
         size_t offset;
-        if (!rxvm_memory_range(source->string_len, op3R->int_value, 2, &offset)) {
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op3R), 2, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1383,7 +1426,7 @@ RXVM_HANDLER(BGETU32_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         uint32_t result;
-        if (!rxvm_binary_range(op2R, op3R->int_value, 4, &offset)) {
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op3R), 4, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1406,7 +1449,7 @@ RXVM_HANDLER(BGETU32_REG_BINARY_REG, VM_ADVANCE(3);
         string_constant *source = op2S;
         size_t offset;
         uint32_t result;
-        if (!rxvm_memory_range(source->string_len, op3R->int_value, 4, &offset)) {
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op3R), 4, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1426,7 +1469,7 @@ RXVM_HANDLER(BGETI32_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BGETI32 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op2R, op3R->int_value, 4, &offset)) {
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op3R), 4, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1443,7 +1486,7 @@ RXVM_HANDLER(BGETI32_REG_BINARY_REG, VM_ADVANCE(3);
     {
         string_constant *source = op2S;
         size_t offset;
-        if (!rxvm_memory_range(source->string_len, op3R->int_value, 4, &offset)) {
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op3R), 4, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1461,7 +1504,7 @@ RXVM_HANDLER(BGETF64_REG_REG_REG, VM_ADVANCE(3);
         if (sizeof(double) != sizeof(uint64_t)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
         }
-        if (!rxvm_binary_range(op2R, op3R->int_value, 8, &offset)) {
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op3R), 8, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1481,7 +1524,7 @@ RXVM_HANDLER(BGETF64_REG_BINARY_REG, VM_ADVANCE(3);
         if (sizeof(double) != sizeof(uint64_t)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
         }
-        if (!rxvm_memory_range(source->string_len, op3R->int_value, 8, &offset)) {
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op3R), 8, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1497,7 +1540,7 @@ RXVM_HANDLER(BGETI64_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         rxinteger result;
-        if (!rxvm_binary_range(op2R, op3R->int_value, 8, &offset)) {
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op3R), 8, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1519,7 +1562,7 @@ RXVM_HANDLER(BGETI64_REG_BINARY_REG, VM_ADVANCE(3);
         string_constant *source = op2S;
         size_t offset;
         rxinteger result;
-        if (!rxvm_memory_range(source->string_len, op3R->int_value, 8, &offset)) {
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op3R), 8, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1541,11 +1584,11 @@ RXVM_HANDLER(BGETF32_REG_REG_REG, VM_ADVANCE(3);
         if (sizeof(float) != sizeof(uint32_t)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
         }
-        if (!rxvm_binary_range(op2R, op3R->int_value, 4, &offset)) {
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op3R), 4, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
-        REG_RETURN_FLOAT(rxvm_binary_read_f32_le_bytes((const unsigned char *)op2R->binary_value, offset))
+        REG_RETURN_FLOAT(rxvm_binary_read_f32_le_bytes((const unsigned char *)rxvm_bin_ptr(op2R), offset))
     }
     DISPATCH;
 
@@ -1561,7 +1604,7 @@ RXVM_HANDLER(BGETF32_REG_BINARY_REG, VM_ADVANCE(3);
         if (sizeof(float) != sizeof(uint32_t)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
         }
-        if (!rxvm_memory_range(source->string_len, op3R->int_value, 4, &offset)) {
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op3R), 4, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
@@ -1580,12 +1623,13 @@ RXVM_HANDLER(BSETU8_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BSETU8 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op1R, op2R->int_value, 1, &offset) ||
-            op3R->int_value < 0 || op3R->int_value > UINT8_MAX) {
+        rxinteger val = rxvm_get_int(op3R);
+        if (!rxvm_binary_range(op1R, rxvm_get_int(op2R), 1, &offset) ||
+            val < 0 || val > UINT8_MAX) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary u8 write offset or value out of range");
         }
-        rxvm_binary_write_le(op1R, offset, 1, (uint64_t)op3R->int_value);
+        rxvm_binary_write_le(op1R, offset, 1, (uint64_t)val);
     }
     DISPATCH;
 
@@ -1596,12 +1640,13 @@ RXVM_HANDLER(BSETI8_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BSETI8 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op1R, op2R->int_value, 1, &offset) ||
-            op3R->int_value < INT8_MIN || op3R->int_value > INT8_MAX) {
+        rxinteger val = rxvm_get_int(op3R);
+        if (!rxvm_binary_range(op1R, rxvm_get_int(op2R), 1, &offset) ||
+            val < INT8_MIN || val > INT8_MAX) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary i8 write offset or value out of range");
         }
-        rxvm_binary_write_le(op1R, offset, 1, (uint64_t)((uint8_t)op3R->int_value));
+        rxvm_binary_write_le(op1R, offset, 1, (uint64_t)((uint8_t)val));
     }
     DISPATCH;
 
@@ -1612,12 +1657,13 @@ RXVM_HANDLER(BSETU16_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BSETU16 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op1R, op2R->int_value, 2, &offset) ||
-            op3R->int_value < 0 || op3R->int_value > UINT16_MAX) {
+        rxinteger val = rxvm_get_int(op3R);
+        if (!rxvm_binary_range(op1R, rxvm_get_int(op2R), 2, &offset) ||
+            val < 0 || val > UINT16_MAX) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary u16 write offset or value out of range");
         }
-        rxvm_binary_write_le(op1R, offset, 2, (uint64_t)op3R->int_value);
+        rxvm_binary_write_le(op1R, offset, 2, (uint64_t)val);
     }
     DISPATCH;
 
@@ -1628,12 +1674,13 @@ RXVM_HANDLER(BSETI16_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BSETI16 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op1R, op2R->int_value, 2, &offset) ||
-            op3R->int_value < INT16_MIN || op3R->int_value > INT16_MAX) {
+        rxinteger val = rxvm_get_int(op3R);
+        if (!rxvm_binary_range(op1R, rxvm_get_int(op2R), 2, &offset) ||
+            val < INT16_MIN || val > INT16_MAX) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary i16 write offset or value out of range");
         }
-        rxvm_binary_write_le(op1R, offset, 2, (uint64_t)((uint16_t)op3R->int_value));
+        rxvm_binary_write_le(op1R, offset, 2, (uint64_t)((uint16_t)val));
     }
     DISPATCH;
 
@@ -1644,12 +1691,13 @@ RXVM_HANDLER(BSETU32_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BSETU32 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op1R, op2R->int_value, 4, &offset) ||
-            op3R->int_value < 0 || (uintmax_t)op3R->int_value > UINT32_MAX) {
+        rxinteger val = rxvm_get_int(op3R);
+        if (!rxvm_binary_range(op1R, rxvm_get_int(op2R), 4, &offset) ||
+            val < 0 || (uintmax_t)val > UINT32_MAX) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary u32 write offset or value out of range");
         }
-        rxvm_binary_write_le(op1R, offset, 4, (uint64_t)op3R->int_value);
+        rxvm_binary_write_le(op1R, offset, 4, (uint64_t)val);
     }
     DISPATCH;
 
@@ -1660,12 +1708,13 @@ RXVM_HANDLER(BSETI32_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BSETI32 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op1R, op2R->int_value, 4, &offset) ||
-            op3R->int_value < INT32_MIN || op3R->int_value > INT32_MAX) {
+        rxinteger val = rxvm_get_int(op3R);
+        if (!rxvm_binary_range(op1R, rxvm_get_int(op2R), 4, &offset) ||
+            val < INT32_MIN || val > INT32_MAX) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary i32 write offset or value out of range");
         }
-        rxvm_binary_write_le(op1R, offset, 4, (uint64_t)((uint32_t)op3R->int_value));
+        rxvm_binary_write_le(op1R, offset, 4, (uint64_t)((uint32_t)val));
     }
     DISPATCH;
 
@@ -1679,11 +1728,11 @@ RXVM_HANDLER(BSETF64_REG_REG_REG, VM_ADVANCE(3);
         if (sizeof(double) != sizeof(uint64_t)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
         }
-        if (!rxvm_binary_range(op1R, op2R->int_value, 8, &offset)) {
+        if (!rxvm_binary_range(op1R, rxvm_get_int(op2R), 8, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
-        if (rxvm_binary_write_f64_le(op1R, offset, op3R->float_value) != 0) {
+        if (rxvm_binary_write_f64_le(op1R, offset, rxvm_get_float(op3R)) != 0) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
         }
     }
@@ -1696,11 +1745,11 @@ RXVM_HANDLER(BSETI64_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BSETI64 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op1R, op2R->int_value, 8, &offset)) {
+        if (!rxvm_binary_range(op1R, rxvm_get_int(op2R), 8, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
-        rxvm_binary_write_le(op1R, offset, 8, (uint64_t)op3R->int_value);
+        rxvm_binary_write_le(op1R, offset, 8, (uint64_t)rxvm_get_int(op3R));
     }
     DISPATCH;
 
@@ -1714,11 +1763,11 @@ RXVM_HANDLER(BSETF32_REG_REG_REG, VM_ADVANCE(3);
         if (sizeof(float) != sizeof(uint32_t)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
         }
-        if (!rxvm_binary_range(op1R, op2R->int_value, 4, &offset)) {
+        if (!rxvm_binary_range(op1R, rxvm_get_int(op2R), 4, &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Binary byte offset out of range");
         }
-        if (rxvm_binary_write_f32_le(op1R, offset, op3R->float_value) != 0) {
+        if (rxvm_binary_write_f32_le(op1R, offset, rxvm_get_float(op3R)) != 0) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
         }
     }
@@ -1729,10 +1778,13 @@ RXVM_HANDLER(BSETF32_REG_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BCHECKRANGE_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BCHECKRANGE R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-    if (op3R->int_value < 0 ||
-        (uintmax_t)op3R->int_value > (uintmax_t)SIZE_MAX ||
-        !rxvm_binary_range(op1R, op2R->int_value, (size_t)op3R->int_value, 0)) {
-        SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+    {
+        rxinteger width = rxvm_get_int(op3R);
+        if (width < 0 ||
+            (uintmax_t)width > (uintmax_t)SIZE_MAX ||
+            !rxvm_binary_range(op1R, rxvm_get_int(op2R), (size_t)width, 0)) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        }
     }
     DISPATCH;
 
@@ -1749,11 +1801,11 @@ RXVM_HANDLER(PGETI_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         rxinteger result;
-        if (!rxvm_packed_range(op2R, op3R->int_value, sizeof(result), &offset)) {
+        if (!rxvm_packed_range(op2R, rxvm_get_int(op3R), sizeof(result), &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Packed integer item index out of range");
         }
-        memcpy(&result, op2R->binary_value + offset, sizeof(result));
+        memcpy(&result, rxvm_bin_ptr(op2R) + offset, sizeof(result));
         REG_RETURN_INT(result)
     }
     DISPATCH;
@@ -1765,15 +1817,15 @@ RXVM_HANDLER(PSETI_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - PSETI R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        rxinteger source = op3R->int_value;
-        if (!rxvm_packed_range(op1R, op2R->int_value, sizeof(source), &offset)) {
+        rxinteger source = rxvm_get_int(op3R);
+        if (!rxvm_packed_range(op1R, rxvm_get_int(op2R), sizeof(source), &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Packed integer item index out of range");
         }
         if (rxvm_binary_ensure_writable(op1R) != 0) {
-            RX_PANIC_OOM("detach COW binary buffer", op1R->binary_length, "PSETI");
+            RX_PANIC_OOM("detach COW binary buffer", rxvm_bin_len(op1R), "PSETI");
         }
-        memcpy(op1R->binary_value + offset, &source, sizeof(source));
+        memcpy(rxvm_mutable_bin_ptr(op1R) + offset, &source, sizeof(source));
     }
     DISPATCH;
 
@@ -1785,11 +1837,11 @@ RXVM_HANDLER(PGETF_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         double result;
-        if (!rxvm_packed_range(op2R, op3R->int_value, sizeof(result), &offset)) {
+        if (!rxvm_packed_range(op2R, rxvm_get_int(op3R), sizeof(result), &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Packed float item index out of range");
         }
-        memcpy(&result, op2R->binary_value + offset, sizeof(result));
+        memcpy(&result, rxvm_bin_ptr(op2R) + offset, sizeof(result));
         REG_RETURN_FLOAT(result)
     }
     DISPATCH;
@@ -1801,15 +1853,15 @@ RXVM_HANDLER(PSETF_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - PSETF R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        double source = op3R->float_value;
-        if (!rxvm_packed_range(op1R, op2R->int_value, sizeof(source), &offset)) {
+        double source = rxvm_get_float(op3R);
+        if (!rxvm_packed_range(op1R, rxvm_get_int(op2R), sizeof(source), &offset)) {
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
                                           "Packed float item index out of range");
         }
         if (rxvm_binary_ensure_writable(op1R) != 0) {
-            RX_PANIC_OOM("detach COW binary buffer", op1R->binary_length, "PSETF");
+            RX_PANIC_OOM("detach COW binary buffer", rxvm_bin_len(op1R), "PSETF");
         }
-        memcpy(op1R->binary_value + offset, &source, sizeof(source));
+        memcpy(rxvm_mutable_bin_ptr(op1R) + offset, &source, sizeof(source));
     }
     DISPATCH;
 
@@ -1825,11 +1877,11 @@ RXVM_HANDLER(BGETS_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         size_t length;
-        if (!rxvm_find_nul_field((const unsigned char *)op2R->binary_value,
-                                 op2R->binary_length, op3R->int_value, &offset, &length)) {
+        if (!rxvm_find_nul_field((const unsigned char *)rxvm_bin_ptr(op2R),
+                                 rxvm_bin_len(op2R), rxvm_get_int(op3R), &offset, &length)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
-        else if (set_string_validated(op1R, op2R->binary_value + offset, length) != 0) {
+        else if (set_string_validated(op1R, rxvm_bin_ptr(op2R) + offset, length) != 0) {
             SET_SIGNAL(RXSIGNAL_UNICODE_ERROR);
         }
     }
@@ -1846,7 +1898,7 @@ RXVM_HANDLER(BGETS_REG_BINARY_REG, VM_ADVANCE(3);
         size_t offset;
         size_t length;
         if (!rxvm_find_nul_field((const unsigned char *)source->string,
-                                 source->string_len, op3R->int_value, &offset, &length)) {
+                                 source->string_len, rxvm_get_int(op3R), &offset, &length)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else if (set_string_validated(op1R, source->string + offset, length) != 0) {
@@ -1863,17 +1915,19 @@ RXVM_HANDLER(BSETS_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         size_t width;
+        size_t slen = rxvm_str_len(op3R);
         if (
-            !rxvm_checked_size_add(op3R->string_length, 1, &width) ||
-            !rxvm_binary_range(op1R, op2R->int_value, width, &offset)) {
+            !rxvm_checked_size_add(slen, 1, &width) ||
+            !rxvm_binary_range(op1R, rxvm_get_int(op2R), width, &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else if (rxvm_binary_ensure_writable(op1R) != 0) {
             SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
         }
         else {
-            if (op3R->string_length) memcpy(op1R->binary_value + offset, op3R->string_value, op3R->string_length);
-            op1R->binary_value[offset + op3R->string_length] = 0;
+            char *bptr = rxvm_mutable_bin_ptr(op1R);
+            if (slen) memcpy(bptr + offset, rxvm_str_ptr(op3R), slen);
+            bptr[offset + slen] = 0;
             clear_vm_private_flags(op1R);
         }
     }
@@ -1889,15 +1943,16 @@ RXVM_HANDLER(BSETS_REG_REG_STRING, VM_ADVANCE(3);
         size_t offset;
         size_t width;
         if (op3S->string_len == SIZE_MAX || !rxvm_checked_size_add(op3S->string_len, 1, &width) ||
-            !rxvm_binary_range(op1R, op2R->int_value, width, &offset)) {
+            !rxvm_binary_range(op1R, rxvm_get_int(op2R), width, &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else if (rxvm_binary_ensure_writable(op1R) != 0) {
             SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
         }
         else {
-            if (op3S->string_len) memcpy(op1R->binary_value + offset, op3S->string, op3S->string_len);
-            op1R->binary_value[offset + op3S->string_len] = 0;
+            char *bptr = rxvm_mutable_bin_ptr(op1R);
+            if (op3S->string_len) memcpy(bptr + offset, op3S->string, op3S->string_len);
+            bptr[offset + op3S->string_len] = 0;
             clear_vm_private_flags(op1R);
         }
     }
@@ -1915,9 +1970,9 @@ RXVM_HANDLER(BMOVE_REG_REG_REG, VM_ADVANCE(3);
         if (op1R == op2R) {
             SET_SIGNAL(RXSIGNAL_INVALID_ARGUMENTS);
         }
-        else if (!rxvm_rxinteger_to_size(op3R->int_value, &length) ||
-                 !rxvm_binary_range(op2R, op2R->int_value, length, &source_offset) ||
-                 !rxvm_binary_range(op1R, op1R->int_value, length, &target_offset)) {
+        else if (!rxvm_rxinteger_to_size(rxvm_get_int(op3R), &length) ||
+                 !rxvm_binary_range(op2R, rxvm_get_int(op2R), length, &source_offset) ||
+                 !rxvm_binary_range(op1R, rxvm_get_int(op1R), length, &target_offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else if (length && rxvm_binary_ensure_writable(op1R) != 0) {
@@ -1925,7 +1980,7 @@ RXVM_HANDLER(BMOVE_REG_REG_REG, VM_ADVANCE(3);
         }
         else {
             if (length) {
-                memmove(op1R->binary_value + target_offset, op2R->binary_value + source_offset, length);
+                memmove(rxvm_mutable_bin_ptr(op1R) + target_offset, rxvm_bin_ptr(op2R) + source_offset, length);
                 RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_MOVE, 1, length);
             }
             clear_vm_private_flags(op1R);
@@ -1942,9 +1997,9 @@ RXVM_HANDLER(BMEMMOVE_REG_REG_REG, VM_ADVANCE(3);
         size_t source_offset;
         size_t target_offset;
         size_t length;
-        if (!rxvm_rxinteger_to_size(op3R->int_value, &length) ||
-            !rxvm_binary_range(op1R, op1R->int_value, length, &source_offset) ||
-            !rxvm_binary_range(op1R, op2R->int_value, length, &target_offset)) {
+        if (!rxvm_rxinteger_to_size(rxvm_get_int(op3R), &length) ||
+            !rxvm_binary_range(op1R, rxvm_get_int(op1R), length, &source_offset) ||
+            !rxvm_binary_range(op1R, rxvm_get_int(op2R), length, &target_offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else if (length && rxvm_binary_ensure_writable(op1R) != 0) {
@@ -1952,7 +2007,7 @@ RXVM_HANDLER(BMEMMOVE_REG_REG_REG, VM_ADVANCE(3);
         }
         else {
             if (length) {
-                memmove(op1R->binary_value + target_offset, op1R->binary_value + source_offset, length);
+                memmove(rxvm_mutable_bin_ptr(op1R) + target_offset, rxvm_bin_ptr(op1R) + source_offset, length);
                 RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_MOVE, 1, length);
             }
             clear_vm_private_flags(op1R);
@@ -1967,12 +2022,13 @@ RXVM_HANDLER(BCMPB_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BCMPB R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
         size_t offset;
-        if (!rxvm_binary_range(op2R, op1R->int_value, op3R->binary_length, &offset)) {
+        size_t nlen = rxvm_bin_len(op3R);
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op1R), nlen, &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else {
-            int result = rxvm_compare_bytes((const unsigned char *)op2R->binary_value + offset, op3R->binary_length,
-                                            (const unsigned char *)op3R->binary_value, op3R->binary_length);
+            int result = rxvm_compare_bytes((const unsigned char *)rxvm_bin_ptr(op2R) + offset, nlen,
+                                            (const unsigned char *)rxvm_bin_ptr(op3R), nlen);
             REG_RETURN_INT(result)
         }
     }
@@ -1987,12 +2043,13 @@ RXVM_HANDLER(BCMPB_REG_BINARY_REG, VM_ADVANCE(3);
     {
         string_constant *source = op2S;
         size_t offset;
-        if (!rxvm_memory_range(source->string_len, op1R->int_value, op3R->binary_length, &offset)) {
+        size_t nlen = rxvm_bin_len(op3R);
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op1R), nlen, &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else {
-            int result = rxvm_compare_bytes((const unsigned char *)source->string + offset, op3R->binary_length,
-                                            (const unsigned char *)op3R->binary_value, op3R->binary_length);
+            int result = rxvm_compare_bytes((const unsigned char *)source->string + offset, nlen,
+                                            (const unsigned char *)rxvm_bin_ptr(op3R), nlen);
             REG_RETURN_INT(result)
         }
     }
@@ -2007,11 +2064,11 @@ RXVM_HANDLER(BCMPB_REG_REG_BINARY, VM_ADVANCE(3);
     {
         string_constant *needle = op3S;
         size_t offset;
-        if (!rxvm_binary_range(op2R, op1R->int_value, needle->string_len, &offset)) {
+        if (!rxvm_binary_range(op2R, rxvm_get_int(op1R), needle->string_len, &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else {
-            int result = rxvm_compare_bytes((const unsigned char *)op2R->binary_value + offset, needle->string_len,
+            int result = rxvm_compare_bytes((const unsigned char *)rxvm_bin_ptr(op2R) + offset, needle->string_len,
                                             (const unsigned char *)needle->string, needle->string_len);
             REG_RETURN_INT(result)
         }
@@ -2028,7 +2085,7 @@ RXVM_HANDLER(BCMPB_REG_BINARY_BINARY, VM_ADVANCE(3);
         string_constant *source = op2S;
         string_constant *needle = op3S;
         size_t offset;
-        if (!rxvm_memory_range(source->string_len, op1R->int_value, needle->string_len, &offset)) {
+        if (!rxvm_memory_range(source->string_len, rxvm_get_int(op1R), needle->string_len, &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else {
@@ -2047,16 +2104,16 @@ RXVM_HANDLER(BCMPS_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         size_t length;
-        if (!rxvm_find_nul_field((const unsigned char *)op2R->binary_value,
-                                 op2R->binary_length, op1R->int_value, &offset, &length)) {
+        if (!rxvm_find_nul_field((const unsigned char *)rxvm_bin_ptr(op2R),
+                                 rxvm_bin_len(op2R), rxvm_get_int(op1R), &offset, &length)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
-        else if (!rxvm_binary_field_is_valid_utf8(op2R->binary_value + offset, length)) {
+        else if (!rxvm_binary_field_is_valid_utf8(rxvm_bin_ptr(op2R) + offset, length)) {
             SET_SIGNAL(RXSIGNAL_UNICODE_ERROR);
         }
         else {
-            int result = rxvm_compare_bytes((const unsigned char *)op2R->binary_value + offset, length,
-                                            (const unsigned char *)op3R->string_value, op3R->string_length);
+            int result = rxvm_compare_bytes((const unsigned char *)rxvm_bin_ptr(op2R) + offset, length,
+                                            (const unsigned char *)rxvm_str_ptr(op3R), rxvm_str_len(op3R));
             REG_RETURN_INT(result)
         }
     }
@@ -2071,15 +2128,15 @@ RXVM_HANDLER(BCMPS_REG_REG_STRING, VM_ADVANCE(3);
     {
         size_t offset;
         size_t length;
-        if (!rxvm_find_nul_field((const unsigned char *)op2R->binary_value,
-                                 op2R->binary_length, op1R->int_value, &offset, &length)) {
+        if (!rxvm_find_nul_field((const unsigned char *)rxvm_bin_ptr(op2R),
+                                 rxvm_bin_len(op2R), rxvm_get_int(op1R), &offset, &length)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
-        else if (!rxvm_binary_field_is_valid_utf8(op2R->binary_value + offset, length)) {
+        else if (!rxvm_binary_field_is_valid_utf8(rxvm_bin_ptr(op2R) + offset, length)) {
             SET_SIGNAL(RXSIGNAL_UNICODE_ERROR);
         }
         else {
-            int result = rxvm_compare_bytes((const unsigned char *)op2R->binary_value + offset, length,
+            int result = rxvm_compare_bytes((const unsigned char *)rxvm_bin_ptr(op2R) + offset, length,
                                             (const unsigned char *)op3S->string, op3S->string_len);
             REG_RETURN_INT(result)
         }
@@ -2097,7 +2154,7 @@ RXVM_HANDLER(BCMPS_REG_BINARY_REG, VM_ADVANCE(3);
         size_t offset;
         size_t length;
         if (!rxvm_find_nul_field((const unsigned char *)source->string,
-                                 source->string_len, op1R->int_value, &offset, &length)) {
+                                 source->string_len, rxvm_get_int(op1R), &offset, &length)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else if (!rxvm_binary_field_is_valid_utf8(source->string + offset, length)) {
@@ -2105,7 +2162,7 @@ RXVM_HANDLER(BCMPS_REG_BINARY_REG, VM_ADVANCE(3);
         }
         else {
             int result = rxvm_compare_bytes((const unsigned char *)source->string + offset, length,
-                                            (const unsigned char *)op3R->string_value, op3R->string_length);
+                                            (const unsigned char *)rxvm_str_ptr(op3R), rxvm_str_len(op3R));
             REG_RETURN_INT(result)
         }
     }
@@ -2122,7 +2179,7 @@ RXVM_HANDLER(BCMPS_REG_BINARY_STRING, VM_ADVANCE(3);
         size_t offset;
         size_t length;
         if (!rxvm_find_nul_field((const unsigned char *)source->string,
-                                 source->string_len, op1R->int_value, &offset, &length)) {
+                                 source->string_len, rxvm_get_int(op1R), &offset, &length)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else if (!rxvm_binary_field_is_valid_utf8(source->string + offset, length)) {
@@ -2145,16 +2202,20 @@ RXVM_HANDLER(BCMPS_REG_BINARY_STRING, VM_ADVANCE(3);
 
 RXVM_HANDLER(SETBYTE_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - SETBYTE R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-    if (op2R->int_value < 0 || (size_t)op2R->int_value >= op1R->binary_length ||
-        op3R->int_value < 0 || op3R->int_value > 255) {
-        SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-    }
-    else if (rxvm_binary_ensure_writable(op1R) != 0) {
-        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
-    }
-    else {
-        op1R->binary_value[(size_t)op2R->int_value] = (char)(unsigned char)op3R->int_value;
-        clear_vm_private_flags(op1R);
+    {
+        rxinteger idx = rxvm_get_int(op2R);
+        rxinteger byte_val = rxvm_get_int(op3R);
+        if (idx < 0 || (size_t)idx >= rxvm_bin_len(op1R) ||
+            byte_val < 0 || byte_val > 255) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        }
+        else if (rxvm_binary_ensure_writable(op1R) != 0) {
+            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+        }
+        else {
+            rxvm_mutable_bin_ptr(op1R)[(size_t)idx] = (char)(unsigned char)byte_val;
+            clear_vm_private_flags(op1R);
+        }
     }
     DISPATCH;
 
@@ -2196,13 +2257,17 @@ RXVM_HANDLER(BAPPEND_REG_REG, VM_ADVANCE(2);
 RXVM_HANDLER(BSLICE_REG_REG_REG_REG, VM_ADVANCE(4);
     DEBUG("TRACE - BSLICE R%d,R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2),
           (int)REG_IDX(3), (int)REG_IDX(4));
-    if (op4R->int_value < 0) {
-        SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-    }
-    else if (slice_binary(op1R, op2R,
-                          op3R->int_value < 0 ? 0u : (size_t)op3R->int_value,
-                          (size_t)op4R->int_value) != 0) {
-        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+    {
+        rxinteger start = rxvm_get_int(op3R);
+        rxinteger len = rxvm_get_int(op4R);
+        if (len < 0) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        }
+        else if (slice_binary(op1R, op2R,
+                              start < 0 ? 0u : (size_t)start,
+                              (size_t)len) != 0) {
+            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+        }
     }
     DISPATCH;
 
@@ -2215,22 +2280,27 @@ RXVM_HANDLER(BSLICE_REG_REG_REG_REG, VM_ADVANCE(4);
 
 RXVM_HANDLER(BUPDATE_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BUPDATE R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-    if (op2R->int_value < 0 || (size_t)op2R->int_value > op1R->binary_length) {
-        SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-    }
-    else {
-        size_t offset = (size_t)op2R->int_value;
-        if (op3R->binary_length > op1R->binary_length - offset) {
+    {
+        rxinteger raw_offset = rxvm_get_int(op2R);
+        size_t dst_len = rxvm_bin_len(op1R);
+        if (raw_offset < 0 || (size_t)raw_offset > dst_len) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
-        else if (op3R->binary_length && rxvm_binary_ensure_writable(op1R) != 0) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
-        }
         else {
-            if (op3R->binary_length) {
-                memmove(op1R->binary_value + offset, op3R->binary_value, op3R->binary_length);
+            size_t offset = (size_t)raw_offset;
+            size_t src_len = rxvm_bin_len(op3R);
+            if (src_len > dst_len - offset) {
+                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
             }
-            clear_vm_private_flags(op1R);
+            else if (src_len && rxvm_binary_ensure_writable(op1R) != 0) {
+                SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+            }
+            else {
+                if (src_len) {
+                    memmove(rxvm_mutable_bin_ptr(op1R) + offset, rxvm_bin_ptr(op3R), src_len);
+                }
+                clear_vm_private_flags(op1R);
+            }
         }
     }
     DISPATCH;
@@ -2243,9 +2313,9 @@ RXVM_HANDLER(BUPDATE_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(CONCCHAR_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - CONCCHAR R%lu R%lu R%lu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
+            DEBUG("TRACE - CONCCHAR R%zu R%zu R%zu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
             {
-                rxinteger idx = op3R->int_value;
+                rxinteger idx = rxvm_get_int(op3R);
                 rxinteger len;
                 value char_holder = {0};
                 RXVM_UTF8_ONLY(
@@ -2258,12 +2328,11 @@ RXVM_HANDLER(CONCCHAR_REG_REG_REG, VM_ADVANCE(3);
                                                   "CONCCHAR character index out of range");
                 }
                 RXVM_UTF8_ONLY(
-                string_cache_seek_char(op2R, (size_t)idx);
-                utf8codepoint(op2R->string_value + op2R->string_cache_byte_pos, &ch);
-                char_holder.int_value = ch;
+                ch = string_get_codepoint_at(op2R, (size_t)idx);
+                set_int(&char_holder, ch);
                 )
                 RXVM_BYTE_ONLY(
-                char_holder.int_value = (unsigned char)op2R->string_value[(size_t)idx];
+                set_int(&char_holder, (unsigned char)rxvm_str_ptr(op2R)[(size_t)idx]);
                 )
                 string_concat_char(op1R, &char_holder);
             }
@@ -2277,9 +2346,9 @@ RXVM_HANDLER(CONCCHAR_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(TRANSCHAR_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - TRANSCHAR R%lu R%lu R%lu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
+            DEBUG("TRACE - TRANSCHAR R%zu R%zu R%zu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
             {
-                rxinteger val = op1R->int_value;
+                rxinteger val = rxvm_get_int(op1R);
                 rxinteger len, out_len, i;
                 int ch;
 
@@ -2312,30 +2381,30 @@ RXVM_HANDLER(TRANSCHAR_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(DROPCHAR_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - DROPCHAR R%lu R%lu R%lu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
+            DEBUG("TRACE - DROPCHAR R%zu R%zu R%zu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
             {
                 rxinteger i, len1, len2;
                 int found;
-                int ch;
+                int ch2, ch3;
+                value char_holder = {0};
                 REQUIRE_VALID_UTF8_REGISTERS_2(op2R, op3R);
                 GETSTRLEN(len1, op2R)
                 GETSTRLEN(len2, op3R)
-                if (len2 == 0) len2 = (rxinteger) op3R->string_length;
+                if (len2 == 0) len2 = (rxinteger) rxvm_str_len(op3R);
                 for (i = 0; i < len1; i++) {
                     rxinteger j;
-                    GETSTRCHAR(ch, op2R, i)
-                    op2R->int_value = ch;
+                    GETSTRCHAR(ch2, op2R, i)
                     found = 0;
                     for (j = 0; j < len2; j++) {
-                        GETSTRCHAR(ch, op3R, j)
-                        op3R->int_value = ch;
-                        if (op2R->int_value == op3R->int_value) {
+                        GETSTRCHAR(ch3, op3R, j)
+                        if (ch2 == ch3) {
                             found = 1;  // found drop char
                             break;
                         }
                     }
                     if (found == 1) continue;
-                    string_concat_char(op1R, op2R);
+                    set_int(&char_holder, ch2);
+                    string_concat_char(op1R, &char_holder);
                 }
             }
             DISPATCH;
@@ -2348,11 +2417,11 @@ RXVM_HANDLER(DROPCHAR_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(SUBSTRING_REG_REG_REG_REG, VM_ADVANCE(4);
-            DEBUG("TRACE - SUBSTRING R%lu R%lu R%lu R%lu\n", REG_IDX(1), REG_IDX(2),
+            DEBUG("TRACE - SUBSTRING R%zu R%zu R%zu R%zu\n", REG_IDX(1), REG_IDX(2),
                   REG_IDX(3), REG_IDX(4));
             {
-                rxinteger start = op3R->int_value;
-                rxinteger length = op4R->int_value;
+                rxinteger start = rxvm_get_int(op3R);
+                rxinteger length = rxvm_get_int(op4R);
                 REQUIRE_VALID_UTF8_REGISTER(op2R);
                 if (length <= 0) {
                     PUTSTRLEN(op1R, 0);
@@ -2374,11 +2443,11 @@ RXVM_HANDLER(SUBSTRING_REG_REG_REG_REG, VM_ADVANCE(4);
 )
 
 RXVM_HANDLER(SUBSTCUT_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SUBSTCUT R%lu R%lu\n", REG_IDX(1), REG_IDX(2));
+            DEBUG("TRACE - SUBSTCUT R%zu R%zu\n", REG_IDX(1), REG_IDX(2));
 
         /* input parm op2 defines how many leading codepoints remain in the string */
            REQUIRE_VALID_UTF8_REGISTER(op1R);
-           string_truncate_chars(op1R, op2R->int_value <= 0 ? 0u : (size_t)op2R->int_value);
+           string_truncate_chars(op1R, rxvm_get_int(op2R) <= 0 ? 0u : (size_t)rxvm_get_int(op2R));
            DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -2390,9 +2459,9 @@ RXVM_HANDLER(SUBSTCUT_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(PADSTR_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - PADSTR R%lu R%lu R%lu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
+            DEBUG("TRACE - PADSTR R%zu R%zu R%zu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
             {
-                rxinteger count = op3R->int_value;
+                rxinteger count = rxvm_get_int(op3R);
                 rxinteger i;
                 for (i = 0; i < count; i++) {
                     string_concat_char(op1R, op2R);
@@ -2422,47 +2491,51 @@ RXVM_HANDLER(CNOP, VM_ADVANCE(0);
 )
 
 RXVM_HANDLER(STRPOS_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - STRPOS R%lu R%lu R%lu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
+            DEBUG("TRACE - STRPOS R%zu R%zu R%zu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
             {
-                char *charpos;
+                const char *charpos;
                 rxinteger start_pos = op1RI;
                 size_t start_offset;
                 size_t needle_length;
+                size_t hay_length;
+                const char *hay_ptr;
+                const char *needle_ptr;
 
                 REQUIRE_VALID_UTF8_REGISTERS_2(op2R, op3R);
                 if (start_pos <= 0) {
                     REG_RETURN_INT(0);
                 } else {
+                    hay_length = rxvm_str_len(op3R);
+                    hay_ptr = rxvm_str_ptr(op3R);
                     RXVM_UTF8_ONLY(
                     start_offset = (size_t)(start_pos - 1);
-                    if (start_offset >= op3R->string_chars) {
-                        start_offset = op3R->string_length;
+                    if (start_offset >= rxvm_str_chars(op3R)) {
+                        start_offset = hay_length;
                     } else {
-                        string_cache_seek_char(op3R, start_offset);
-                        start_offset = op3R->string_cache_byte_pos;
+                        start_offset = string_seek_char_byte_pos(op3R, start_offset);
                     }
                     )
                     RXVM_BYTE_ONLY(
                     start_offset = (size_t)(start_pos - 1);
                     )
-                    if (start_offset >= op3R->string_length) {
+                    if (start_offset >= hay_length) {
                         REG_RETURN_INT(0);
                     } else {
-                        needle_length = op2R->string_length;
+                        needle_length = rxvm_str_len(op2R);
+                        needle_ptr = rxvm_str_ptr(op2R);
                         charpos = NULL;
                         if (needle_length == 0) {
-                            charpos = op3R->string_value + start_offset;
-                        } else if (needle_length <= op3R->string_length - start_offset) {
-                            char *candidate = op3R->string_value + start_offset;
-                            char *last = op3R->string_value +
-                                         op3R->string_length - needle_length;
+                            charpos = hay_ptr + start_offset;
+                        } else if (needle_length <= hay_length - start_offset) {
+                            const char *candidate = hay_ptr + start_offset;
+                            const char *last = hay_ptr + hay_length - needle_length;
                             while (candidate <= last) {
-                                candidate = (char *)memchr(
+                                candidate = (const char *)memchr(
                                         candidate,
-                                        (unsigned char)op2R->string_value[0],
+                                        (unsigned char)needle_ptr[0],
                                         (size_t)(last - candidate + 1));
                                 if (!candidate) break;
-                                if (memcmp(candidate, op2R->string_value,
+                                if (memcmp(candidate, needle_ptr,
                                            needle_length) == 0) {
                                     charpos = candidate;
                                     break;
@@ -2476,13 +2549,13 @@ RXVM_HANDLER(STRPOS_REG_REG_REG, VM_ADVANCE(3);
                             RXVM_UTF8_ONLY(
                             size_t character_offset = 0;
                             (void)utf8nvalid_count(
-                                    op3R->string_value,
-                                    (size_t)(charpos - op3R->string_value),
+                                    hay_ptr,
+                                    (size_t)(charpos - hay_ptr),
                                     &character_offset);
                             REG_RETURN_INT((rxinteger)(character_offset + 1));
                             )
                             RXVM_BYTE_ONLY(
-                            REG_RETURN_INT((rxinteger)(charpos - op3R->string_value) + 1);
+                            REG_RETURN_INT((rxinteger)(charpos - hay_ptr) + 1);
                             )
                         }
                     }
@@ -2497,7 +2570,7 @@ RXVM_HANDLER(STRPOS_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(APPENDCHAR_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - APPENDCHAR R%lu R%lu\n", REG_IDX(1),
+            DEBUG("TRACE - APPENDCHAR R%zu R%zu\n", REG_IDX(1),
                   REG_IDX(2));
             string_concat_char(op1R, op2R);
             DISPATCH;
@@ -2509,7 +2582,7 @@ RXVM_HANDLER(APPENDCHAR_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(APPEND_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - APPEND R%lu R%lu\n", REG_IDX(1),
+            DEBUG("TRACE - APPEND R%zu R%zu\n", REG_IDX(1),
                   REG_IDX(2));
             string_append(op1R, op2R);
             DISPATCH;
@@ -2521,7 +2594,7 @@ RXVM_HANDLER(APPEND_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(SAPPEND_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SAPPEND R%lu R%lu\n", REG_IDX(1),
+            DEBUG("TRACE - SAPPEND R%zu R%zu\n", REG_IDX(1),
                   REG_IDX(2));
             string_sappend(op1R, op2R);
             DISPATCH;
@@ -2533,14 +2606,14 @@ RXVM_HANDLER(SAPPEND_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(STRLEN_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - STRLEN R%lu R%lu\n", REG_IDX(1),
+            DEBUG("TRACE - STRLEN R%zu R%zu\n", REG_IDX(1),
                   REG_IDX(2));
             REQUIRE_VALID_UTF8_REGISTER(op2R);
             RXVM_UTF8_ONLY(
-            op1R->int_value = (rxinteger)op2R->string_chars;
+            set_int(op1R, (rxinteger)rxvm_str_chars(op2R));
             )
             RXVM_BYTE_ONLY(
-            op1R->int_value = (rxinteger)op2R->string_length;
+            set_int(op1R, (rxinteger)rxvm_str_len(op2R));
             )
             DISPATCH;
 
@@ -2554,7 +2627,7 @@ RXVM_HANDLER(SETFLAGS_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - SETFLAGS R%d R%d %d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
             op1R->status.all_type_flags =
                 RXFLAGS_PUBLIC_MASKED_REPLACE(op1R->status.all_type_flags,
-                                              (uint32_t)op2R->int_value,
+                                              (uint32_t)rxvm_get_int(op2R),
                                               (uint32_t)op3I);
             if (__builtin_expect((op1R->status.all_type_flags & RXFLAG_HEAP_HANDLE) != 0u, 0)) {
                 stack_frame *hf__ = current_frame;
@@ -2593,7 +2666,7 @@ RXVM_HANDLER(SETFLAGS_REG_INT, VM_ADVANCE(2);
 
 RXVM_HANDLER(GETFLAGS_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - GETANDTP R%d R%d %d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
-            op1R->int_value = (rxinteger)((op2R->status.all_type_flags & RXFLAG_READABLE_MASK) & (uint32_t)op3I);
+            set_int(op1R, (rxinteger)((op2R->status.all_type_flags & RXFLAG_READABLE_MASK) & (uint32_t)op3I));
             DISPATCH;
 
 /*
@@ -2670,26 +2743,30 @@ RXVM_HANDLER(RXHASH_REG_REG_REG, VM_ADVANCE(3);
         uint32_t hash = UINT32_C(2166136261);
         size_t i;
         size_t len;
-        rxinteger requested_len = op3R->int_value;
+        size_t slen;
+        const char *sptr;
+        rxinteger requested_len = rxvm_get_int(op3R);
 
         REQUIRE_VALID_UTF8_REGISTER(op2R);
+        slen = rxvm_str_len(op2R);
+        sptr = rxvm_str_ptr(op2R);
 
         if (requested_len <= 0) {
             len = 0;
         }
-        else if ((uint64_t)requested_len > (uint64_t)op2R->string_length) {
-            len = op2R->string_length;
+        else if ((uint64_t)requested_len > (uint64_t)slen) {
+            len = slen;
         }
         else {
             len = (size_t)requested_len;
         }
 
         for (i = 0; i < len; i++) {
-            hash ^= (uint8_t)op2R->string_value[i];
+            hash ^= (uint8_t)sptr[i];
             hash *= UINT32_C(16777619);
         }
 
-        op1R->int_value = (rxinteger)hash;
+        set_int(op1R, (rxinteger)hash);
      }
      DISPATCH;
     /* File IO functions - mapped to C90 functions */
@@ -2721,20 +2798,20 @@ RXVM_HANDLER(FREADLINE_REG_REG, VM_ADVANCE(2);
 )
 #else
 RXVM_HANDLER(FOPEN_REG_REG_REG, VM_ADVANCE(3);
-        DEBUG("TRACE - FOPEN R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+        DEBUG("TRACE - FOPEN R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
         {
             char* filename = reg2nullstring(op2R);
             char* mode = reg2nullstring(op3R);
 
             // If the filename is "stdout", "stderr", or "stdin" we use the C runtime's handle
             if (strcmp(filename, "stdout") == 0) {
-                op1R->int_value = (rxinteger)(uintptr_t)stdout;
+                set_int(op1R, (rxinteger)(uintptr_t)stdout);
             } else if (strcmp(filename, "stderr") == 0) {
-                op1R->int_value = (rxinteger)(uintptr_t)stderr;
+                set_int(op1R, (rxinteger)(uintptr_t)stderr);
             } else if (strcmp(filename, "stdin") == 0) {
-                op1R->int_value = (rxinteger)(uintptr_t)stdin;
+                set_int(op1R, (rxinteger)(uintptr_t)stdin);
             } else {
-                op1R->int_value = (rxinteger)(uintptr_t)rxvm_private_fopen(filename, mode);
+                set_int(op1R, (rxinteger)(uintptr_t)rxvm_private_fopen(filename, mode));
             }
             free(filename);
             free(mode);
@@ -2746,8 +2823,8 @@ RXVM_HANDLER(FOPEN_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(FCLOSE_REG_REG, VM_ADVANCE(2);
-        DEBUG("TRACE - FCLOSE R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-        op1R->int_value = fclose((FILE*)(uintptr_t)op2R->int_value);
+        DEBUG("TRACE - FCLOSE R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+        set_int(op1R, fclose((FILE*)(uintptr_t)rxvm_get_int(op2R)));
         DISPATCH;
 
     /* fflush - op1 rc(int) = fflush op2 file*(int) */
@@ -2755,8 +2832,8 @@ RXVM_HANDLER(FCLOSE_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(FFLUSH_REG_REG, VM_ADVANCE(2);
-        DEBUG("TRACE - FFLUSH R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-        op1R->int_value = rxvm_console_flush(context, (FILE*)(uintptr_t)op2R->int_value);
+        DEBUG("TRACE - FFLUSH R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
+        set_int(op1R, rxvm_console_flush(context, (FILE*)(uintptr_t)rxvm_get_int(op2R)));
         DISPATCH;
 
     /* freadb - op1(binary) = fread op2 file*(int) op3 bytes(int) */
@@ -2764,19 +2841,21 @@ RXVM_HANDLER(FFLUSH_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(FREADB_REG_REG_REG, VM_ADVANCE(3);
-        DEBUG("TRACE - FREADB R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+        DEBUG("TRACE - FREADB R%zu,R%zu,R%zu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
         {
-            if (op3R->int_value < 0) {
+            rxinteger req_bytes = rxvm_get_int(op3R);
+            FILE *stream = (FILE *)(uintptr_t)rxvm_get_int(op2R);
+            if (req_bytes < 0) {
                 SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Invalid binary read size");
             }
-            else if (op3R->int_value == 0) {
+            else if (req_bytes == 0) {
                 if (prep_binary_buffer(op1R, 0) != 0) SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
             }
-            else if (reserve_binary_buffer(op1R, (size_t)op3R->int_value) != 0) {
+            else if (reserve_binary_buffer(op1R, (size_t)req_bytes) != 0) {
                 SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
             }
             else {
-                op1R->binary_length = fread(op1R->binary_value, 1, (size_t)op3R->int_value, (FILE *) (uintptr_t)op2R->int_value);
+                op1R->u.bin.box->length = fread(rxvm_mutable_bin_ptr(op1R), 1, (size_t)req_bytes, stream);
                 clear_vm_private_flags(op1R);
             }
         }
@@ -2787,15 +2866,17 @@ RXVM_HANDLER(FREADB_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(FREADLINE_REG_REG, VM_ADVANCE(2);
-        DEBUG("TRACE - FREADLINE R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+        DEBUG("TRACE - FREADLINE R%zu,R%zu\n", REG_IDX(1), REG_IDX(2));
     {
         int ch;
-        FILE *stream = (FILE*)(uintptr_t)op2R->int_value;
+        rxinteger stream_int = rxvm_get_int(op2R);
+        FILE *stream = (FILE*)(uintptr_t)stream_int;
 
+        prep_string_buffer(op1R, 0u);
         rxvm_value_set_string_length_known(op1R, 0u);
         string_cache_reset(op1R);
 
-        if (op2R->int_value == 0) {
+        if (stream_int == 0) {
             // no file - raise error
             SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "File not open");
         }
@@ -2815,7 +2896,7 @@ RXVM_HANDLER(FREADLINE_REG_REG, VM_ADVANCE(2);
                     if (stream != stdin) {
                         ch = fgetc(stream);
                         if (ch != EOF) ungetc(ch, stream);
-                        else if (op1R->string_length == 0) clearerr(stream);
+                        else if (rxvm_str_len(op1R) == 0) clearerr(stream);
                     }
                     break;
                 }
@@ -2827,7 +2908,7 @@ RXVM_HANDLER(FREADLINE_REG_REG, VM_ADVANCE(2);
                         if (ch == '\n') {
                             ch = fgetc(stream);
                             if (ch != EOF) ungetc(ch, stream);
-                            else if (op1R->string_length == 0) clearerr(stream);
+                            else if (rxvm_str_len(op1R) == 0) clearerr(stream);
                         }
                         else if (ch != EOF) ungetc(ch, stream);
                     }
@@ -2837,9 +2918,9 @@ RXVM_HANDLER(FREADLINE_REG_REG, VM_ADVANCE(2);
                 {
                     rxvm_string_metric next_length =
                             rxvm_value_string_size_add_or_fail(
-                            op1R->string_length, 1u);
+                            rxvm_str_len(op1R), 1u);
                     extend_string_buffer_metric(op1R, next_length);
-                    op1R->string_value[next_length - 1u] = (char)ch;
+                    rxvm_mutable_str_ptr(op1R)[next_length - 1u] = (char)ch;
                 }
             }
         }
@@ -2848,13 +2929,13 @@ RXVM_HANDLER(FREADLINE_REG_REG, VM_ADVANCE(2);
         {
             size_t chars = 0;
             clear_string_normalization_certificates(op1R);
-            if (validate_utf8_bytes(op1R->string_value, op1R->string_length, &chars) != 0) {
+            if (validate_utf8_bytes(rxvm_str_ptr(op1R), rxvm_str_len(op1R), &chars) != 0) {
                 clear_utf8_flags(op1R);
                 SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 in text file read");
             } else {
                 rxvm_value_set_string_chars_known(op1R, chars);
                 string_cache_reset(op1R);
-                if (chars == op1R->string_length)
+                if (chars == rxvm_str_len(op1R))
                     mark_ascii_string_valid_count(op1R);
                 else mark_utf8_valid_count(op1R);
             }

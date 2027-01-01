@@ -303,7 +303,7 @@ The exact operand rules, effects, failures and examples are in
 [`09-io-sockets-processes-and-time.md`](../reference/rxas/instructions/09-io-sockets-processes-and-time.md).
 The instructions are opaque optimization barriers and do not raise VM signals
 when `CONCURRENCY` is enabled (freestanding `rxlean` builds that exclude
-`CONCURRENCY` load `RXBIN 008` modules without rejection and raise catchable
+`CONCURRENCY` load `RXBIN 009` modules without rejection and raise catchable
 `NOT_IMPLEMENTED` `12` only if a `CHAN*` instruction actually executes;
 mobile `rxlean` builds with `CREXX_VM_CAP_CONCURRENCY=ON` enable local `pthread`
 provider `1` and byte-endpoint provider `4` while refusing child-process
@@ -311,11 +311,12 @@ providers `2` and `5` cleanly under `CREXX_VM_NO_PROCESS_SPAWN=1`). Inputs are
 snapshotted before outputs are changed, so a permitted output/input alias is
 deterministic.
 
-Under `RXBIN 008` (`cReXx008`), container-header `feature_flags` are retired
-(header offset `12..15` is reserved zero); runtime capability advertisement
-(`__CREXX_VM_CAPS` / `__CREXX_VM_EXCLUDED_CAPS`) is owned directly by the VM
-profile (`rxvmcaps.h`). Old pre-release process and redirect opcodes are retired
-and stale pre-`008` images are rejected at header validation.
+Under `RXBIN 009` (`cReXx009`), container-header `feature_flags` remain retired
+(header offset `12..15` carries only structural `BIG_ENDIAN` / `STRIPPED` wire
+flags); runtime capability advertisement (`__CREXX_VM_CAPS` /
+`__CREXX_VM_EXCLUDED_CAPS`) is owned directly by the VM profile (`rxvmcaps.h`).
+Old pre-release process and redirect opcodes are retired and stale pre-`009`
+images are rejected at header validation.
 
 The linker preserves sealed `.task` (`META_TASK_TARGET`) bindings as runtime
 contract metadata even when source debug metadata is stripped.

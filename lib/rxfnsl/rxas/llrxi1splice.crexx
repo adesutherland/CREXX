@@ -445,7 +445,7 @@ eval_const_i64: procedure = .int
   if op = 138 then do; res_out = (lv = 0); return 1; end
   return 0
 
-/** Result of 3-pass O(I) physical RXBIN008 optimisation (`optimize_rxbin`). */
+/** Result of 3-pass O(I) physical RXBIN009 optimisation (`optimize_rxbin`). */
 opt_result: class
   _error = .string
   _status = .string
@@ -1316,7 +1316,7 @@ service: class
   last_error: method = .string
     return _last_error
 
-  /** Register binary META_INLINE seals from the modules in a checked RXBIN008 image.
+  /** Register binary META_INLINE seals from the modules in a checked RXBIN009 image.
    * Each module owns the metadata reachable from its head, even when the pool is
    * shared. The symbol in the seal is the export name or module#procedure key.
    * @param image complete callee or linked library image
@@ -7573,7 +7573,7 @@ service: class
 
     n_mods = modules.count()
     if pools.count() <> 1 | n_mods < 1 then do
-      if mode_opt_all then return .splice_result('LL_RXAS_OPT: single shared-pool RXBIN008 required')
+      if mode_opt_all then return .splice_result('LL_RXAS_OPT: single shared-pool RXBIN009 required')
       return .splice_result('Expected a selected shared pool and a provider map')
     end
     count = pools.records(0); _next_record = count
@@ -9280,7 +9280,7 @@ service: class
 
   /** Optimise bound (modules, pools, graph) components directly in memory with bottom-up
    * intra-module RXI1 splicing, 3-pass O(I) optimisation, and optional tag-16 RXI1 sealing
-   * (zero intermediate RXBIN008 binary encode/decode round-trips).
+   * (zero intermediate RXBIN009 binary encode/decode round-trips).
    */
   optimize_components: method = .opt_result
     arg expose modules = .llrxbin..modules, expose pools = .llrxbin..pools, ,
@@ -9301,7 +9301,7 @@ service: class
     if sres.error() \== '' then return .opt_result(sres.error(), 'error', empty, t_work, t_bytes, 0)
     return .opt_result('', 'ok', empty, t_work, t_bytes, t_chg, oi, fi, ol, fl)
 
-  /** Run the 3-pass O(I) physical optimiser across all procedures in a decoded RXBIN008 image. */
+  /** Run the 3-pass O(I) physical optimiser across all procedures in a decoded RXBIN009 image. */
   optimize_image: method = .opt_result
     arg expose decoded_image = .llrxbin..image, base_image = .binary, expose modules = .llrxbin..modules, expose pools = .llrxbin..pools, expose graph = .llrxbin..graph, level = .int, strip_reg_trace = .int
     empty = .binary; encoded = .binary; c_res = .opt_result; t_bytes = .int
@@ -9315,14 +9315,14 @@ service: class
     if <blen>(encoded) = 0 then return .opt_result('LL_RXAS_OPT: ' || decoded_image.error(), 'error', empty, c_res.work(), t_bytes, 0)
     return .opt_result('', 'ok', encoded, c_res.work(), t_bytes, c_res.changes(), c_res.orig_insns(), c_res.final_insns(), c_res.orig_locals(), c_res.final_locals())
 
-  /** Optimise a complete RXBIN008 binary image using the shared 3-pass O(I) physical RXAS optimiser.
-   * @param raw_rxbin valid RXBIN008 binary image
+  /** Optimise a complete RXBIN009 binary image using the shared 3-pass O(I) physical RXAS optimiser.
+   * @param raw_rxbin valid RXBIN009 binary image
    * @param level optimisation level (1 = 3-pass O(I), 2 = 3-pass O(I) + extra Pass 1+2 refinement sweep)
    * @param strip_reg_trace 1 to omit register-backed META_TRACE records (source == 'R' & reg >= 0), 0 to retain
    * @param work_limit optional work budget when bounded_mode = 1
    * @param byte_limit optional byte budget when bounded_mode = 1
    * @param bounded_mode 1 to return unoptimized raw_rxbin with 'partial-work'/'partial-bytes' on budget shortfall
-   * @return opt_result with status, work, bytes, changes, and optimised RXBIN008 image
+   * @return opt_result with status, work, bytes, changes, and optimised RXBIN009 image
    */
   optimize_rxbin: method = .opt_result
     arg raw_rxbin = .binary, level = 1, strip_reg_trace = 1, work_limit = 0, byte_limit = 0, bounded_mode = 0
@@ -9856,11 +9856,11 @@ service: class
     end
     return
 
-  /** Batch-splice registered RXI1 capsules into an RXBIN008 caller module, run the 4-step
+  /** Batch-splice registered RXI1 capsules into an RXBIN009 caller module, run the 4-step
    * O(|F'|) linear post-inline cleanup & local register compaction on modified procedures
    * (with strictly 0 splice ticks and 0 cleanup ticks on unmodified procedures!), and emit
    * complete RXAS 1.0 module text ready for `rxas -n`.
-   * @param image raw RXBIN008 binary image of caller module
+   * @param image raw RXBIN009 binary image of caller module
    * @param max_growth maximum added capsule instructions per caller procedure (default 160; Tier 1 <= 12 ops admitted before Tier 2 > 12 ops)
    * @return splice_result containing RXAS 1.0 text and per-procedure tick/cleanup metrics
    */
@@ -9872,15 +9872,15 @@ service: class
     if \decoded_image.decode(image) then do
       /* Preserve the public distinction between short files, bad magic and
        * unsupported layouts when the codec rejects the outer header. */
-      if decoded_image.error() == 'Invalid RXBIN 008 header' then do
-        if <blen>(image) < 304 then return .splice_result('LL_RXI1_SPLICE: truncated RXBIN008 header')
-        if (<at..binary>(0,8) image) <> ('cReXx008' as .binary) then return .splice_result('LL_RXI1_SPLICE: invalid RXBIN008 magic')
-        return .splice_result('LL_RXI1_SPLICE: unsupported RXBIN008 container layout')
+      if decoded_image.error() == 'Invalid RXBIN 009 header' then do
+        if <blen>(image) < 304 then return .splice_result('LL_RXI1_SPLICE: truncated RXBIN009 header')
+        if (<at..binary>(0,8) image) <> ('cReXx009' as .binary) then return .splice_result('LL_RXI1_SPLICE: invalid RXBIN009 magic')
+        return .splice_result('LL_RXI1_SPLICE: unsupported RXBIN009 container layout')
       end
       return .splice_result('LL_RXI1_SPLICE:' decoded_image.error())
     end
     module_table = decoded_image.moduledata()
-    if module_table.count() <> 1 then return .splice_result('LL_RXI1_SPLICE: single-module RXBIN008 required')
+    if module_table.count() <> 1 then return .splice_result('LL_RXI1_SPLICE: single-module RXBIN009 required')
     pools = decoded_image.pooldata()
     graph = decoded_image.graphdata()
     return splice_module(module_table,pools,graph,0,max_growth)

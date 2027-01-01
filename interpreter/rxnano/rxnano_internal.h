@@ -98,6 +98,30 @@ NANO_INLINE uint64_t nano_read_le64(const unsigned char *p) {
            ((uint64_t)nano_read_le32(p + 4u) << 32u);
 }
 
+NANO_INLINE uint32_t nano_read_be32(const unsigned char *p) {
+    return ((uint32_t)p[0] << 24u) |
+           ((uint32_t)p[1] << 16u) |
+           ((uint32_t)p[2] << 8u)  |
+           (uint32_t)p[3];
+}
+
+NANO_INLINE uint64_t nano_read_be64(const unsigned char *p) {
+    return ((uint64_t)nano_read_be32(p) << 32u) |
+           (uint64_t)nano_read_be32(p + 4u);
+}
+
+NANO_INLINE uint32_t nano_rd32_host(const unsigned char *p) {
+    uint32_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+NANO_INLINE uint64_t nano_rd64_host(const unsigned char *p) {
+    uint64_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
 NANO_INLINE void nano_write_le16(unsigned char *p, uint16_t v) {
     p[0] = (unsigned char)(v & 0xffu);
     p[1] = (unsigned char)((v >> 8u) & 0xffu);
@@ -184,23 +208,36 @@ typedef struct nano_utf8_mru_slot {
     uint32_t    cur_byte;
 } nano_utf8_mru_slot;
 
+#define NANO_METHOD_PIC_SLOTS 4u
+typedef struct nano_method_pic_slot {
+    uint16_t call_mod;
+    uint16_t obj_mod;
+    uint32_t obj_tid;
+    uint32_t member_id;
+    uint32_t handle;
+} nano_method_pic_slot;
+
 typedef struct nano_str {
     uint32_t byte_len;
     uint32_t cap;     /* bit 31 = NANO_STR_HAS_UTF8_TAIL, bits 0..30 = capacity */
     char     data[1]; /* flexible: cap_bytes + 1 bytes (+ aligned nano_utf8_cursor if non-ASCII) */
 } nano_str;
 
+#define NANO_BIN_FLAG_CURSOR UINT32_C(0x40000000)
+
 typedef struct nano_bin {
     uint32_t                       byte_len;
     uint32_t                       cap;
     const rxvm_native_payload_ops *ops;
     uint32_t                       payload_flags;
-    uint32_t                       reserved;
+    uint32_t                       cursor;
     unsigned char                  data[1];
 } nano_bin;
 
 #define NANO_OBJ_INLINE_ATTRS 4u
 #define NANO_OBJ_MAX_CHUNKS   24u
+#define NANO_OBJ_FLAG_HAS_ATTRLINK UINT16_C(0x8000)
+#define NANO_OBJ_NUM_CHUNKS(o_) ((uint16_t)((o_)->num_chunks & UINT16_C(0x7FFF)))
 
 /* Pointer-stable chunked attribute storage so ATTRLINK & REFMAKE pointers
  * never move when SETATTRS / MINATTRS / ATTRINS / ATTRDEL grow an object. */
@@ -306,113 +343,133 @@ typedef struct nano_sig_push_node {
     struct nano_sig_push_node *next;
 } nano_sig_push_node;
 
-/* Immutable module / XIP descriptors (fixed-width 32-bit fields for .rxnbin XIP) */
-#define NANO_STR_ASCII_FLAG UINT32_C(0x80000000)
-#define NANO_STR_LEN_MASK   UINT32_C(0x7FFFFFFF)
-
-typedef struct rxnano_str_desc {
-    uint32_t byte_off;
-    uint32_t len_and_flags; /* bit 31 = NANO_STR_ASCII_FLAG, bits 0..30 = byte_len */
-} rxnano_str_desc;
-
+/* Direct cReXx009 XIP module & procedure descriptors (zero pool SRAM!) */
 #define NANO_PROC_FLG_IMPORTED 0x0001u
 #define NANO_PROC_FLG_EXPOSED  0x0002u
 
 typedef struct rxnano_proc_desc {
-    uint32_t code_hw_off;   /* Entry index in mod->code[] (UINT32_MAX if imported) */
-    uint32_t name_off;      /* Offset in mod->ro_blob */
-    uint32_t expose_off;    /* Offset in mod->ro_blob (UINT32_MAX if not exposed) */
-    int32_t  num_locals;    /* -1 if imported */
-    uint16_t flags;
-    uint16_t pad;
+    uint32_t    pool_id;     /* RXC9 pool record ID (sorted ascending per module) */
+    uint32_t    code_hw_off; /* Entry index in mod->code[] (UINT32_MAX if imported) */
+    int32_t     num_locals;  /* -1 if imported */
+    uint16_t    flags;
+    uint16_t    pad;
+    const char *name;        /* NUL-terminated name directly in XIP RXC9 */
+    const char *expose_name; /* NUL-terminated symbol directly in XIP RXC9, or NULL */
 } rxnano_proc_desc;
-
-typedef struct rxnano_expose_reg_desc {
-    uint32_t index_off;     /* Exported symbol offset in mod->ro_blob */
-    uint32_t global_reg;    /* 0-based global slot in mod->globals[] */
-} rxnano_expose_reg_desc;
 
 typedef struct rxnano_line_desc {
     uint16_t hw_pc;
     uint16_t line;
 } rxnano_line_desc;
 
-/* Pre-packed .rxnbin file header (80 bytes, 8-byte aligned) */
-typedef struct rxnano_rxnbin_hdr {
-    char     magic[4];         /* "RXNL" (LE) or "RXNB" (BE) */
-    uint32_t version;          /* 1 */
-    uint32_t total_bytes;
-    uint32_t module_count;
-    uint32_t rxg8_off;
-    uint32_t rxg8_len;
-    uint32_t mod_dir_off;
-    uint32_t reserved;
-} rxnano_rxnbin_hdr;
-
-/* Per-module directory entry in .rxnbin (80 bytes = 20 x uint32_t, 8-byte aligned) */
-typedef struct rxnano_rxnbin_mod_dir {
-    uint32_t name_off;
-    uint32_t ro_blob_off;
-    uint32_t ro_blob_len;
-    uint32_t code_off;
-    uint32_t code_hw_len;
-    uint32_t strs_off;
-    uint32_t num_strs;
-    uint32_t bins_off;
-    uint32_t num_bins;
-    uint32_t floats_off;
-    uint32_t num_floats;
-    uint32_t procs_off;
-    uint32_t num_procs;
-    uint32_t exp_regs_off;
-    uint32_t num_exp_regs;
-    uint32_t lines_off;
-    uint32_t num_lines;
-    uint32_t providers_off;
-    uint32_t num_providers;
-    uint32_t globals_and_init; /* low 16 = num_globals, high 16 = init_proc_idx (0xFFFF if none) */
-} rxnano_rxnbin_mod_dir;
-
-/* Runtime module view (works identically for RAM-transcoded .rxbin and XIP .rxnbin) */
+/* Runtime module view directly over XIP cReXx009 sections (RXM9, RXQ9, RXC9, RXG9) */
 typedef struct rxnano_module {
-    const char                   *name;
-    const uint16_t               *code;
-    const rxnano_str_desc        *strs;
-    const rxnano_str_desc        *bins;
-    const double                 *floats;
-    const rxnano_proc_desc       *procs;
-    const rxnano_expose_reg_desc *exp_regs;
-    const rxnano_line_desc       *lines;
-    const unsigned char          *ro_blob;
-    const unsigned char          *rxg8;
-    uint32_t                      rxg8_len;
-    uint32_t                      ro_blob_len;
-    uint32_t                      code_hw_len;
-    uint32_t                      num_strs;
-    uint32_t                      num_bins;
-    uint32_t                      num_floats;
-    uint32_t                      num_procs;
-    uint32_t                      num_exp_regs;
-    uint16_t                      num_lines;
-    uint16_t                      num_globals;
-    uint16_t                      init_proc_idx;
-    const uint16_t               *extra_init_procs;
-    uint16_t                      num_extra_inits;
-    uint8_t                       is_xip;
-    uint8_t                       initialized;
-    uint8_t                       initializing;
-
-    /* Required RXPA provider names extracted from RXD8 META_PROVIDER */
-    uint32_t                     *provider_name_offs;
-    uint16_t                      num_providers;
-    uint16_t                      mod_index;
+    const char             *name;
+    const uint16_t         *code;
+    const unsigned char    *rxc9;
+    const uint32_t         *pool_slots;
+    const rxnano_proc_desc *procs;
+    const rxnano_line_desc *lines;
+    const char            **provider_names;
+    const unsigned char    *rxg8; /* RXG9 section base */
+    uint32_t                rxg8_len;
+    uint32_t                rxc9_len;
+    uint32_t                pool_slot_count;
+    uint32_t                expose_head;
+    uint32_t                code_hw_len;
+    uint32_t                num_procs;
+    uint16_t                num_lines;
+    uint16_t                num_providers;
+    uint16_t                num_globals;
+    uint16_t                init_proc_idx;
+    const uint16_t         *extra_init_procs;
+    uint16_t                num_extra_inits;
+    uint16_t                mod_index;
+    uint8_t                 is_xip;
+    uint8_t                 initialized;
+    uint8_t                 initializing;
 
     /* Mutable SRAM state */
-    nano_value                   *globals;         /* num_globals slots (may alias shared exposed globals) */
-    nano_value                  **global_ptrs;     /* indirection for cross-module exposed globals */
-    uint32_t                     *resolved_procs;  /* num_procs -> global 1-based proc_handle (or native bit) */
-    void                         *owned_block;     /* Single RAM allocation when is_xip == 0 */
+    nano_value             *globals;         /* num_globals slots (may alias shared exposed globals) */
+    nano_value            **global_ptrs;     /* indirection for cross-module exposed globals */
+    uint32_t               *resolved_procs;  /* num_procs -> global 1-based proc_handle (or native bit) */
+    void                   *owned_block;     /* Arena allocation when is_xip == 0, else NULL */
 } rxnano_module;
+
+NANO_INLINE uint32_t nano_mod_find_proc_idx(const rxnano_module *mod, uint32_t pool_id) {
+    uint32_t n = mod->num_procs;
+    uint32_t lo, hi, delta;
+    if (n == 0u) return UINT32_MAX;
+    delta = pool_id - mod->procs[0].pool_id;
+    if (delta < n && mod->procs[delta].pool_id == pool_id) return delta;
+    lo = 0u;
+    hi = n;
+    while (lo < hi) {
+        uint32_t mid = lo + ((hi - lo) >> 1u);
+        uint32_t mid_id = mod->procs[mid].pool_id;
+        if (mid_id < pool_id) lo = mid + 1u;
+        else if (mid_id > pool_id) hi = mid;
+        else return mid;
+    }
+    return UINT32_MAX;
+}
+
+NANO_INLINE int nano_rxc9_get_str(const rxnano_module *mod, uint32_t pool_id, int allow_dec,
+                                  const char **out_ptr, uint32_t *out_blen, int *out_ascii) {
+    uint32_t rec_off, tag;
+    uint64_t plen, blen, clen;
+    const unsigned char *rec;
+    if (pool_id >= mod->pool_slot_count || !mod->pool_slots) return 0;
+    rec_off = nano_rd32_host((const unsigned char *)&mod->pool_slots[pool_id]);
+    if (rec_off < 24u || rec_off > mod->rxc9_len || mod->rxc9_len - rec_off < 41u) return 0;
+    rec = mod->rxc9 + rec_off;
+    tag = nano_rd32_host(rec + 8u);
+    if (tag != 0u && !(allow_dec && tag == 2u)) return 0;
+    plen = nano_rd64_host(rec + 16u);
+    if (plen < 17u || plen > (uint64_t)(mod->rxc9_len - rec_off - 24u)) return 0;
+    blen = nano_rd64_host(rec + 24u);
+    clen = nano_rd64_host(rec + 32u);
+    if (17u + blen != plen || blen > UINT32_C(0x7FFFFFFF)) return 0;
+    *out_ptr = (const char *)(rec + 40u);
+    *out_blen = (uint32_t)blen;
+    if (out_ascii) *out_ascii = (blen == clen) ? 1 : 0;
+    return 1;
+}
+
+NANO_INLINE int nano_rxc9_get_bin(const rxnano_module *mod, uint32_t pool_id,
+                                  const unsigned char **out_ptr, size_t *out_blen) {
+    uint32_t rec_off, tag;
+    uint64_t plen, blen;
+    const unsigned char *rec;
+    if (pool_id >= mod->pool_slot_count || !mod->pool_slots) return 0;
+    rec_off = nano_rd32_host((const unsigned char *)&mod->pool_slots[pool_id]);
+    if (rec_off < 24u || rec_off > mod->rxc9_len || mod->rxc9_len - rec_off < 40u) return 0;
+    rec = mod->rxc9 + rec_off;
+    tag = nano_rd32_host(rec + 8u);
+    if (tag != 1u) return 0;
+    plen = nano_rd64_host(rec + 16u);
+    if (plen < 16u || plen > (uint64_t)(mod->rxc9_len - rec_off - 24u)) return 0;
+    blen = nano_rd64_host(rec + 24u);
+    if (16u + blen != plen || blen > (uint64_t)(~(size_t)0)) return 0;
+    *out_ptr = rec + 40u;
+    *out_blen = (size_t)blen;
+    return 1;
+}
+
+NANO_INLINE int nano_rxc9_get_float(const rxnano_module *mod, uint32_t pool_id, double *out_f64) {
+    uint32_t rec_off, tag;
+    uint64_t plen;
+    const unsigned char *rec;
+    if (pool_id >= mod->pool_slot_count || !mod->pool_slots) return 0;
+    rec_off = nano_rd32_host((const unsigned char *)&mod->pool_slots[pool_id]);
+    if (rec_off < 24u || rec_off > mod->rxc9_len || mod->rxc9_len - rec_off < 32u) return 0;
+    rec = mod->rxc9 + rec_off;
+    tag = nano_rd32_host(rec + 8u);
+    plen = nano_rd64_host(rec + 16u);
+    if (tag != 3u || plen != 8u) return 0;
+    memcpy(out_f64, rec + 24u, sizeof(double));
+    return 1;
+}
 
 /* Procedure resolution handle encoding (32-bit pointer-width-neutral):
  *   0                      = unresolved
@@ -584,6 +641,8 @@ struct rxnano_vm {
 
     /* Reference cell tracking & _rxcheckpoint state */
     nano_ref_cell        *active_refs;
+    nano_obj             *quarantined_objs;
+    uint16_t              exec_depth;
     uint32_t              checkpoint_proc_handle;
     char                 *checkpoint_symbol;
     uint8_t               checkpoint_armed;
@@ -609,6 +668,9 @@ struct rxnano_vm {
 
     /* 4-slot MRU rune cursor cache for zero-copy PROT_READ / XIP NANO_KIND_CSTR literals */
     nano_utf8_mru_slot    utf8_mru[NANO_UTF8_MRU_SLOTS];
+
+    /* 4-slot MRU virtual/interface method dispatch cache (64 B total per VM) */
+    nano_method_pic_slot  method_pic[NANO_METHOD_PIC_SLOTS];
 
     /* Optional Nano-Forge AOT active-frame root & checkpoint hooks (0 B interpreter coupling) */
     void (*forge_scan_roots)(struct rxnano_vm *vm,
@@ -648,10 +710,12 @@ nano_frame *nano_frame_detach_to_chunk(rxnano_vm *vm, nano_frame *frame,
 void nano_val_init(nano_value *v);
 void nano_val_clear(rxnano_vm *vm, nano_value *v);
 void nano_val_reset_whole(rxnano_vm *vm, nano_value *v);
+void nano_drain_quarantined_objs(rxnano_vm *vm);
 int  nano_val_copy(rxnano_vm *vm, nano_value *dst, const nano_value *src);
 void nano_val_move(rxnano_vm *vm, nano_value *dst, nano_value *src);
 
 void nano_set_int(rxnano_vm *vm, nano_value *v, int64_t val);
+void nano_set_int_or_bin_cursor(rxnano_vm *vm, nano_value *v, int64_t val);
 int64_t nano_get_int(const nano_value *v);
 
 void nano_set_float(rxnano_vm *vm, nano_value *v, double val);
@@ -659,6 +723,8 @@ double nano_get_float(const nano_value *v);
 
 void nano_set_cstr(rxnano_vm *vm, nano_value *v, const char *ptr, uint32_t len, int is_ascii);
 int  nano_set_str(rxnano_vm *vm, nano_value *v, const char *ptr, size_t len);
+int  nano_append_str_bytes(rxnano_vm *vm, nano_value *v, int add_space,
+                           const char *rhs_ptr, size_t rhs_len);
 void nano_get_str_view(const nano_value *v, const char **out_ptr, size_t *out_len, int *out_ascii);
 
 int  nano_set_bin(rxnano_vm *vm, nano_value *v, const void *ptr, size_t len);
@@ -746,8 +812,10 @@ typedef void (*rxnano_pc_map_cb)(void *ud, uint16_t mod_idx,
                                  const uint32_t *word_to_hw, size_t inst_words);
 int rxnano_load_rxbin_ex(rxnano_vm *vm, const unsigned char *data, size_t size,
                          rxnano_pc_map_cb pc_cb, void *pc_ud);
-int rxnano_serialize_xip(rxnano_vm *vm, int big_endian,
-                         unsigned char **out_buf, size_t *out_len);
+int rxnano_prepare_xip_c009(rxnano_vm *vm,
+                            const unsigned char *rxbin_data, size_t rxbin_size,
+                            int target_big_endian,
+                            unsigned char **out_buf, size_t *out_len);
 
 /* --- rxnano_rxpa.c --- */
 #ifndef RXNANO_NO_LEGACY_RXPA

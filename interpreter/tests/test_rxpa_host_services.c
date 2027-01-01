@@ -27,7 +27,7 @@ static void probe(rxinteger n, rxpa_attribute_value *args,
     (void)sig;
     if (n != 1 || received_host->string_view(args[0], &data, &length) ||
         length != sizeof(text) || memcmp(data, text, sizeof(text)) ||
-        data != ((value *)args[0])->string_value) {
+        data != rxvm_str_ptr((value *)args[0])) {
         set_int(ret, 1); return;
     }
     /* S5-D01: public native output must retain valid embedded U+0000. */
@@ -48,7 +48,7 @@ static void probe(rxinteger n, rxpa_attribute_value *args,
         source[0] = 'y';
         if (received_host->string_view(args[0], &data, &length) || length != 6 || data[0] != 'x'
 #ifndef NUTF8
-            || ((value *)args[0])->string_chars != 3
+            || rxvm_str_chars((value *)args[0]) != 3
 #endif
         ) { set_int(ret, 8); return; }
         /* Invalid input leaves a previously valid destination untouched. */
@@ -59,15 +59,15 @@ static void probe(rxinteger n, rxpa_attribute_value *args,
             || !SETSTRINGLENGTH(received_host, args[0], bad, sizeof(bad))
             || !SETSTRINGLENGTH(received_host, args[0], source + 1, 3)
 #endif
-            || ((value *)args[0])->string_length != 6 ||
-            memcmp(((value *)args[0])->string_value, "x\xf0\x9f\x98\x80\0", 6)) {
+            || rxvm_str_len((value *)args[0]) != 6 ||
+            memcmp(rxvm_str_ptr((value *)args[0]), "x\xf0\x9f\x98\x80\0", 6)) {
             set_int(ret, 9); return;
         }
         if (SETSTRINGLENGTH(received_host, args[0], data, length) ||
             received_host->string_view(args[0], &data, &length) ||
             SETSTRINGLENGTH(received_host, args[0], data + 1, length - 1) ||
-            ((value *)args[0])->string_length != 5 ||
-            memcmp(((value *)args[0])->string_value, "\xf0\x9f\x98\x80\0", 5)) {
+            rxvm_str_len((value *)args[0]) != 5 ||
+            memcmp(rxvm_str_ptr((value *)args[0]), "\xf0\x9f\x98\x80\0", 5)) {
             set_int(ret, 10); return;
         }
     }
@@ -85,32 +85,40 @@ static void probe(rxinteger n, rxpa_attribute_value *args,
         value *object = args[0];
         const RxGraphTypeRef *identity;
         uint32_t before;
-        set_int(object, 73);
         set_num_attributes(object, 1);
-        set_int(object->attributes[0], 91);
-        if (set_native_payload(object, text, sizeof(text), NULL, 0)) {
-            set_int(ret, 4); return;
-        }
+        set_int(rxvm_attr_at(object, 0), 91);
         mark_value_uninitialized_object(object);
         before = object->status.all_type_flags;
         if (SETOBJECTTYPE(received_host, object, "host.box") ||
-            !object->object_type || value_is_uninitialized_object(object) ||
+            !rxvm_value_object_type(object) || value_is_uninitialized_object(object) ||
             object->status.all_type_flags != (before & ~RXFLAG_VM_OBJECT_UNINITIALIZED) ||
-            object->int_value != 73 || object->num_attributes != 1 ||
-            object->attributes[0]->int_value != 91 ||
-            object->binary_length != sizeof(text) || memcmp(object->binary_value, text, sizeof(text))) {
+            rxvm_num_attrs(object) != 1 ||
+            rxvm_get_int(rxvm_attr_at(object, 0)) != 91) {
             set_int(ret, 5); return;
         }
-        identity = object->object_type;
+        identity = rxvm_value_object_type(object);
         if (SETOBJECTTYPE(received_host, object, ".host..box") ||
-            object->object_type != identity ||
+            rxvm_value_object_type(object) != identity ||
             !SETOBJECTTYPE(received_host, object, "host.interface") ||
             !SETOBJECTTYPE(received_host, object, "host.unknown") ||
             !SETOBJECTTYPE(received_host, object, ".int") ||
             !SETOBJECTTYPE(received_host, object, NULL) ||
             !SETOBJECTTYPE(received_host, NULL, "host.box") ||
-            object->object_type != identity || object->attributes[0]->int_value != 91) {
+            rxvm_value_object_type(object) != identity ||
+            rxvm_get_int(rxvm_attr_at(object, 0)) != 91) {
             set_int(ret, 6); return;
+        }
+        /* Also verify SETOBJECTTYPE on a native binary payload (RXVM_VAL_BIN). */
+        if (set_native_payload(object, text, sizeof(text), NULL, 0)) {
+            set_int(ret, 4); return;
+        }
+        mark_value_uninitialized_object(object);
+        if (SETOBJECTTYPE(received_host, object, "host.box") ||
+            rxvm_value_object_type(object) != identity ||
+            value_is_uninitialized_object(object) ||
+            rxvm_bin_len(object) != sizeof(text) ||
+            memcmp(rxvm_bin_ptr(object), text, sizeof(text))) {
+            set_int(ret, 5); return;
         }
     }
     set_int(ret, 0);
@@ -213,23 +221,21 @@ int main(int argc, char **paths) {
         if (!procedure) failed = 1;
         else {
             rxvm_call_native_procedure(procedure, 1, argv, &ret, &sig);
-            if (ret.int_value || sig.int_value) failed = 1;
+            if (rxvm_get_int(&ret) || rxvm_get_int(&sig)) failed = 1;
         }
         /* Native boundary validation must not initialize untouched receivers
          * or their children while refreshing UTF-8 certificates. */
         procedure = context_find_procedure(&context, "host.reject");
         if (!procedure) failed = 1;
         else {
-            set_string(&arg, "", 0);
-            mark_value_uninitialized_object(&arg);
-            /* Independent setup also keeps an earlier failed probe reportable. */
             set_num_attributes(&arg, 1);
-            set_string(arg.attributes[0], "\xc3\xa9", 2);
-            mark_value_uninitialized_object(arg.attributes[0]);
+            mark_value_uninitialized_object(&arg);
+            set_string(rxvm_attr_at(&arg, 0), "\xc3\xa9", 2);
+            mark_value_uninitialized_object(rxvm_attr_at(&arg, 0));
             rxvm_call_native_procedure(procedure, 1, argv, &ret, &sig);
-            if (sig.int_value != SIGNAL_OBJECT_NOT_INITIALIZED ||
+            if (rxvm_get_int(&sig) != SIGNAL_OBJECT_NOT_INITIALIZED ||
                 !value_is_uninitialized_object(&arg) ||
-                !value_is_uninitialized_object(arg.attributes[0])) failed = 1;
+                !value_is_uninitialized_object(rxvm_attr_at(&arg, 0))) failed = 1;
         }
         clear_value(&arg); clear_value(&ret); clear_value(&sig);
         rxvm_active_context_leave(previous); rxvm_memory_leave(worker);

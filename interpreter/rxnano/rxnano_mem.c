@@ -636,6 +636,10 @@ void rxnano_destroy(rxnano_vm *vm) {
             }
         }
     }
+    vm->exec_depth = 0u;
+    if (vm->quarantined_objs) {
+        nano_drain_quarantined_objs(vm);
+    }
 
     nano_rxpa_destroy_sessions(vm);
     for (n = 0u; n < vm->num_natives; n++) {
@@ -653,7 +657,7 @@ void rxnano_destroy(rxnano_vm *vm) {
     memset(vm, 0, sizeof(*vm));
 }
 
-/* Direct Zero-Allocation RXG8 Queries (works straight from XIP Flash or .rodata!) */
+/* Direct Zero-Allocation RXG9 Queries (works straight from XIP Flash or .rodata in LE or BE!) */
 typedef struct nano_rxg8_layout {
     const char          *strings;
     uint32_t             str_sz;
@@ -671,25 +675,35 @@ typedef struct nano_rxg8_layout {
     uint32_t             fact_cnt;
     const unsigned char *providers;
     uint32_t             prov_cnt;
+    int                  is_be;
 } nano_rxg8_layout;
+
+NANO_INLINE uint32_t nano_rxg_rd32(const nano_rxg8_layout *L, const unsigned char *p) {
+    return L->is_be ? nano_read_be32(p) : nano_read_le32(p);
+}
 
 static int nano_rxg8_parse_hdr(const unsigned char *g, uint32_t glen, nano_rxg8_layout *L) {
     uint32_t param_cnt, decl_cnt;
     size_t off;
-    if (!g || glen < 48u || memcmp(g, "RXG8", 4u) != 0 || nano_read_le32(g + 4u) != 1u) return 0;
-    L->str_sz   = nano_read_le32(g + 8u);
-    L->type_cnt = nano_read_le32(g + 12u);
-    L->mem_cnt  = nano_read_le32(g + 16u);
-    param_cnt   = nano_read_le32(g + 20u);
-    L->edge_cnt = nano_read_le32(g + 24u);
-    decl_cnt    = nano_read_le32(g + 28u);
-    L->call_cnt = nano_read_le32(g + 32u);
-    L->disp_cnt = nano_read_le32(g + 36u);
-    L->fact_cnt = nano_read_le32(g + 40u);
-    L->prov_cnt = nano_read_le32(g + 44u);
+    if (!g || glen < 48u || memcmp(g, "RXG9", 4u) != 0) return 0;
+    if (nano_read_le32(g + 4u) == 1u) L->is_be = 0;
+    else if (nano_read_be32(g + 4u) == 1u) L->is_be = 1;
+    else return 0;
 
-    off = 48u;
-    L->strings = (const char *)(g + off); off += L->str_sz;
+    L->str_sz   = nano_rxg_rd32(L, g + 8u);
+    L->type_cnt = nano_rxg_rd32(L, g + 12u);
+    L->mem_cnt  = nano_rxg_rd32(L, g + 16u);
+    param_cnt   = nano_rxg_rd32(L, g + 20u);
+    L->edge_cnt = nano_rxg_rd32(L, g + 24u);
+    decl_cnt    = nano_rxg_rd32(L, g + 28u);
+    L->call_cnt = nano_rxg_rd32(L, g + 32u);
+    L->disp_cnt = nano_rxg_rd32(L, g + 36u);
+    L->fact_cnt = nano_rxg_rd32(L, g + 40u);
+    L->prov_cnt = nano_rxg_rd32(L, g + 44u);
+
+    if (L->str_sz > glen - 48u) return 0;
+    L->strings = (const char *)(g + 48u);
+    off = (48u + (size_t)L->str_sz + 7u) & ~(size_t)7u;
     if (off > glen) return 0;
     L->types = g + off; off += (size_t)L->type_cnt * 24u;
     if (off > glen) return 0;
@@ -716,8 +730,8 @@ const char *nano_rxg8_type_name(const unsigned char *rxg8, uint32_t rxg8_len,
     nano_rxg8_layout L;
     uint32_t noff, nlen;
     if (!nano_rxg8_parse_hdr(rxg8, rxg8_len, &L) || type_id >= L.type_cnt) return NULL;
-    noff = nano_read_le32(L.types + (size_t)type_id * 24u);
-    nlen = nano_read_le32(L.types + (size_t)type_id * 24u + 4u);
+    noff = nano_rxg_rd32(&L, L.types + (size_t)type_id * 24u);
+    nlen = nano_rxg_rd32(&L, L.types + (size_t)type_id * 24u + 4u);
     if (noff >= L.str_sz) return NULL;
     if (out_len) *out_len = nlen;
     return L.strings + noff;
@@ -729,8 +743,8 @@ int nano_rxg8_find_type_by_name(const unsigned char *rxg8, uint32_t rxg8_len,
     uint32_t i;
     if (!nano_rxg8_parse_hdr(rxg8, rxg8_len, &L)) return 0;
     for (i = 0u; i < L.type_cnt; i++) {
-        uint32_t noff = nano_read_le32(L.types + (size_t)i * 24u);
-        uint32_t nlen = nano_read_le32(L.types + (size_t)i * 24u + 4u);
+        uint32_t noff = nano_rxg_rd32(&L, L.types + (size_t)i * 24u);
+        uint32_t nlen = nano_rxg_rd32(&L, L.types + (size_t)i * 24u + 4u);
         if (nlen == name_len && noff + nlen < L.str_sz &&
             memcmp(L.strings + noff, canon_name, name_len) == 0) {
             *out_id = i;
@@ -754,9 +768,9 @@ int nano_rxg8_type_is_a(const unsigned char *rxg8, uint32_t rxg8_len,
         uint32_t e;
         for (e = 0u; e < L.edge_cnt; e++) {
             const unsigned char *ep = L.edges + (size_t)e * 20u;
-            uint32_t from = nano_read_le32(ep);
-            uint32_t to   = nano_read_le32(ep + 4u);
-            uint32_t rel  = nano_read_le32(ep + 8u);
+            uint32_t from = nano_rxg_rd32(&L, ep);
+            uint32_t to   = nano_rxg_rd32(&L, ep + 4u);
+            uint32_t rel  = nano_rxg_rd32(&L, ep + 8u);
             if (from == cur && (rel >= 1u && rel <= 3u)) {
                 if (to == target_type_id) return 1;
                 if (qt < 32u) {
@@ -778,7 +792,7 @@ int nano_rxg8_resolve_method(const unsigned char *rxg8, uint32_t rxg8_len,
     uint32_t depth;
     if (!nano_rxg8_parse_hdr(rxg8, rxg8_len, &L) || member_id >= L.mem_cnt) return 0;
     {
-        uint32_t doff = nano_read_le32(L.members + (size_t)member_id * 32u + 4u);
+        uint32_t doff = nano_rxg_rd32(&L, L.members + (size_t)member_id * 32u + 4u);
         if (out_member_desc) *out_member_desc = (doff < L.str_sz) ? (L.strings + doff) : "?";
     }
     if (cur >= L.type_cnt) return 0;
@@ -786,10 +800,10 @@ int nano_rxg8_resolve_method(const unsigned char *rxg8, uint32_t rxg8_len,
         uint32_t d, e, next_base = UINT32_MAX;
         for (d = 0u; d < L.disp_cnt; d++) {
             const unsigned char *dp = L.dispatches + (size_t)d * 12u;
-            if (nano_read_le32(dp) == cur && nano_read_le32(dp + 4u) == member_id) {
-                uint32_t cid = nano_read_le32(dp + 8u);
+            if (nano_rxg_rd32(&L, dp) == cur && nano_rxg_rd32(&L, dp + 4u) == member_id) {
+                uint32_t cid = nano_rxg_rd32(&L, dp + 8u);
                 if (cid < L.call_cnt) {
-                    uint32_t soff = nano_read_le32(L.callables + (size_t)cid * 40u);
+                    uint32_t soff = nano_rxg_rd32(&L, L.callables + (size_t)cid * 40u);
                     if (soff < L.str_sz) {
                         *out_callable_sym = L.strings + soff;
                         return 1;
@@ -799,8 +813,8 @@ int nano_rxg8_resolve_method(const unsigned char *rxg8, uint32_t rxg8_len,
         }
         for (e = 0u; e < L.edge_cnt; e++) {
             const unsigned char *ep = L.edges + (size_t)e * 20u;
-            if (nano_read_le32(ep) == cur && nano_read_le32(ep + 8u) == 2u) {
-                next_base = nano_read_le32(ep + 4u);
+            if (nano_rxg_rd32(&L, ep) == cur && nano_rxg_rd32(&L, ep + 8u) == 2u) {
+                next_base = nano_rxg_rd32(&L, ep + 4u);
                 break;
             }
         }
@@ -815,11 +829,11 @@ uint32_t nano_rxg8_factory_provider_count(const unsigned char *rxg8, uint32_t rx
     nano_rxg8_layout L;
     uint32_t iface_id, mem_id, p, count = 0u;
     if (!nano_rxg8_parse_hdr(rxg8, rxg8_len, &L) || factory_id >= L.fact_cnt) return 0u;
-    iface_id = nano_read_le32(L.factories + (size_t)factory_id * 16u);
-    mem_id   = nano_read_le32(L.factories + (size_t)factory_id * 16u + 4u);
+    iface_id = nano_rxg_rd32(&L, L.factories + (size_t)factory_id * 16u);
+    mem_id   = nano_rxg_rd32(&L, L.factories + (size_t)factory_id * 16u + 4u);
     if (out_fact_desc) {
         if (mem_id < L.mem_cnt) {
-            uint32_t doff = nano_read_le32(L.members + (size_t)mem_id * 32u + 4u);
+            uint32_t doff = nano_rxg_rd32(&L, L.members + (size_t)mem_id * 32u + 4u);
             *out_fact_desc = (doff < L.str_sz) ? (L.strings + doff) : "?";
         } else {
             *out_fact_desc = "?";
@@ -827,7 +841,7 @@ uint32_t nano_rxg8_factory_provider_count(const unsigned char *rxg8, uint32_t rx
     }
     for (p = 0u; p < L.prov_cnt; p++) {
         const unsigned char *pp = L.providers + (size_t)p * 28u;
-        if (nano_read_le32(pp) == iface_id && nano_read_le32(pp + 4u) == mem_id) count++;
+        if (nano_rxg_rd32(&L, pp) == iface_id && nano_rxg_rd32(&L, pp + 4u) == mem_id) count++;
     }
     return count;
 }
@@ -838,18 +852,18 @@ int nano_rxg8_factory_get_provider(const unsigned char *rxg8, uint32_t rxg8_len,
     nano_rxg8_layout L;
     uint32_t iface_id, mem_id, p, seen = 0u;
     if (!nano_rxg8_parse_hdr(rxg8, rxg8_len, &L) || factory_id >= L.fact_cnt) return 0;
-    iface_id = nano_read_le32(L.factories + (size_t)factory_id * 16u);
-    mem_id   = nano_read_le32(L.factories + (size_t)factory_id * 16u + 4u);
+    iface_id = nano_rxg_rd32(&L, L.factories + (size_t)factory_id * 16u);
+    mem_id   = nano_rxg_rd32(&L, L.factories + (size_t)factory_id * 16u + 4u);
     for (p = 0u; p < L.prov_cnt; p++) {
         const unsigned char *pp = L.providers + (size_t)p * 28u;
-        if (nano_read_le32(pp) == iface_id && nano_read_le32(pp + 4u) == mem_id) {
+        if (nano_rxg_rd32(&L, pp) == iface_id && nano_rxg_rd32(&L, pp + 4u) == mem_id) {
             if (seen == match_ordinal) {
-                uint32_t fc = nano_read_le32(pp + 12u);
-                uint32_t mc = nano_read_le32(pp + 16u);
+                uint32_t fc = nano_rxg_rd32(&L, pp + 12u);
+                uint32_t mc = nano_rxg_rd32(&L, pp + 16u);
                 if (fc >= L.call_cnt) return 0;
-                *out_factory_sym = L.strings + nano_read_le32(L.callables + (size_t)fc * 40u);
+                *out_factory_sym = L.strings + nano_rxg_rd32(&L, L.callables + (size_t)fc * 40u);
                 if (mc != UINT32_MAX && mc < L.call_cnt) {
-                    *out_match_sym = L.strings + nano_read_le32(L.callables + (size_t)mc * 40u);
+                    *out_match_sym = L.strings + nano_rxg_rd32(&L, L.callables + (size_t)mc * 40u);
                 } else {
                     *out_match_sym = NULL;
                 }

@@ -140,7 +140,7 @@ static void check_self_error(const char *image, int selector, int expected, int 
     if (status != expected) fprintf(stderr, "selector=%d target=%d status=%d expected=%d\n",
                                    selector, target_kind, status, expected);
     CHECK(status == expected);
-    CHECK(owner->globals[0]->int_value == 0 && owner->globals[1]->int_value == 0);
+    CHECK(rxvm_get_int(owner->globals[0]) == 0 && rxvm_get_int(owner->globals[1]) == 0);
     if (selector >= 30 && selector <= 32) {
         CHECK(state.arms == 1);
 #ifdef CREXX_VM_INSTRUMENTATION_TEST
@@ -154,7 +154,7 @@ static void check_self_error(const char *image, int selector, int expected, int 
     /* A failed run must leave its embedding context reusable. The requested
      * OTHER event is caught, while false conditional invalid tags stay idle. */
     CHECK(rxvm_call(context, "signaltest.good", 0, NULL) == 0);
-    CHECK(owner->globals[1]->int_value == 1);
+    CHECK(rxvm_get_int(owner->globals[1]) == 1);
     rxvm_destroy(context);
 }
 
@@ -219,7 +219,8 @@ static void check_native_modes(const char *image) {
         state.native_raises = 0;
         set_int(context->modules[0]->globals[0], 0);
         CHECK(rxvm_call(context, (char *)entries[index], 0, NULL) == 0);
-        CHECK(state.native_raises == 1 && context->modules[0]->globals[0]->int_value == 1);
+        CHECK(state.native_raises == 1 &&
+              rxvm_get_int(context->modules[0]->globals[0]) == 1);
         CHECK(sigaction(SIGUSR1, NULL, &restored) == 0);
         CHECK(restored.sa_handler == expected.sa_handler &&
               sigismember(&restored.sa_mask, SIGUSR2) == 1 &&

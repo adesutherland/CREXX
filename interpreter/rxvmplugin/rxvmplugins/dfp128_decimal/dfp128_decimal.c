@@ -203,23 +203,19 @@ static void dfp128_store_quad(decplugin *plugin, dfp128_private_context *priv,
                 uint64_t raw64 = 0ULL;
                 memcpy(&raw64, &dd, 8u);
                 int neg = decQuadIsSigned(dq) != 0u;
-                v->dec_fast_coeff = raw64;
-                v->dec_fast_exp = (int16_t)exp;
-                v->dec_fast_digits = (uint8_t)d;
-                v->dec_fast_flags = (uint8_t)(RXVM_DEC_FAST_ACTIVE | (neg ? RXVM_DEC_FAST_NEG : 0u));
-                if (v->decimal_value) {
-                    rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(v->decimal_value);
-                    if (hdr) hdr->length = 0u;
+                if (__builtin_expect(v->kind > RXVM_VAL_CSTR || rxvm_val_has_diag(v), 0)) {
+                    (void)plugin->reserve_decimal(v, 0u);
                 }
+                v->kind = RXVM_VAL_DEC_FAST;
+                v->val_flags = rxvm_dec_fast_pack_flags(v->val_flags, (uint8_t)d, neg);
+                v->meta_i16 = (int16_t)exp;
+                v->u.dec_fast_coeff = raw64;
                 return;
             }
             priv->dd_ctx.status = 0;
         }
     }
 
-    v->dec_fast_flags = 0u;
-    v->dec_fast_digits = 0u;
-    v->dec_fast_exp = 0;
     dfp128_quad_box *box = (dfp128_quad_box *)plugin->reserve_decimal(v, sizeof(dfp128_quad_box));
     if (!box) RX_PANIC_OOM("reserve dfp128 16-byte Decimal128", sizeof(dfp128_quad_box), "decimal value");
     box->kind = DFP128_KIND_QUAD16;
@@ -248,9 +244,6 @@ static void dfp128_store_decNumber(decplugin *plugin, dfp128_private_context *pr
         }
     }
 
-    v->dec_fast_flags = 0u;
-    v->dec_fast_digits = 0u;
-    v->dec_fast_exp = 0;
     size_t dn_bytes = dfp128_decNumber_bytes(dn->digits > 0 ? (size_t)dn->digits : 1u);
     size_t total = offsetof(dfp128_dn_box, dn) + dn_bytes;
     dfp128_dn_box *box = (dfp128_dn_box *)plugin->reserve_decimal(v, total);
@@ -261,9 +254,10 @@ static void dfp128_store_decNumber(decplugin *plugin, dfp128_private_context *pr
 }
 
 static inline void dfp128_unpack(const value *v, dfp128_view *out) {
-    if (v->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+    if (rxvm_value_is_fast_decimal(v)) {
         decDouble dd;
-        memcpy(&dd, &v->dec_fast_coeff, 8u);
+        uint64_t coeff = rxvm_dec_fast_coeff(v);
+        memcpy(&dd, &coeff, 8u);
         decDoubleToWider(&dd, &out->dq);
         out->is_quad = 1u;
         out->valid = 1u;
@@ -271,10 +265,11 @@ static inline void dfp128_unpack(const value *v, dfp128_view *out) {
         return;
     }
     size_t len = rxvm_value_heap_decimal_length(v);
-    if (v->decimal_value && len >= sizeof(dfp128_quad_box)) {
-        const uint8_t *raw = (const uint8_t *)v->decimal_value;
+    const void *dec_ptr = rxvm_value_decimal_data(v);
+    if (dec_ptr && len >= sizeof(dfp128_quad_box)) {
+        const uint8_t *raw = (const uint8_t *)dec_ptr;
         if (raw[0] == DFP128_KIND_QUAD16) {
-            const dfp128_quad_box *box = (const dfp128_quad_box *)v->decimal_value;
+            const dfp128_quad_box *box = (const dfp128_quad_box *)dec_ptr;
             out->dq = box->dq;
             out->is_quad = 1u;
             out->valid = 1u;
@@ -282,10 +277,10 @@ static inline void dfp128_unpack(const value *v, dfp128_view *out) {
             return;
         }
     }
-    if (v->decimal_value && len >= offsetof(dfp128_dn_box, dn) + sizeof(decNumber)) {
-        const uint8_t *raw = (const uint8_t *)v->decimal_value;
+    if (dec_ptr && len >= offsetof(dfp128_dn_box, dn) + sizeof(decNumber)) {
+        const uint8_t *raw = (const uint8_t *)dec_ptr;
         if (raw[0] == DFP128_KIND_DECNUMBER) {
-            const dfp128_dn_box *box = (const dfp128_dn_box *)v->decimal_value;
+            const dfp128_dn_box *box = (const dfp128_dn_box *)dec_ptr;
             out->is_quad = 0u;
             out->valid = 1u;
             out->dn_ptr = &box->dn;
@@ -634,14 +629,14 @@ static void dfp128_decimalFromInt(decplugin *plugin, value *result, const rxinte
         decDoubleFromInt32(&dd, (int32_t)val);
         uint64_t raw64 = 0ULL;
         memcpy(&raw64, &dd, 8u);
-        result->dec_fast_coeff = raw64;
-        result->dec_fast_exp = 0;
-        result->dec_fast_digits = (uint8_t)decDoubleDigits(&dd);
-        result->dec_fast_flags = (uint8_t)(RXVM_DEC_FAST_ACTIVE | (val < 0 ? RXVM_DEC_FAST_NEG : 0u));
-        if (result->decimal_value) {
-            rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(result->decimal_value);
-            if (hdr) hdr->length = 0u;
+        if (__builtin_expect(result->kind > RXVM_VAL_CSTR || rxvm_val_has_diag(result), 0)) {
+            (void)plugin->reserve_decimal(result, 0u);
         }
+        result->kind = RXVM_VAL_DEC_FAST;
+        result->val_flags = rxvm_dec_fast_pack_flags(
+                result->val_flags, (uint8_t)decDoubleDigits(&dd), val < 0);
+        result->meta_i16 = 0;
+        result->u.dec_fast_coeff = raw64;
         return;
     }
 

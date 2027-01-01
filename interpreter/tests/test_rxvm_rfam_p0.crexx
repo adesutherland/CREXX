@@ -474,15 +474,15 @@ main: procedure = .int expose repo rxc rxas rxlink vm bin_dir rxlean backend for
   bin_dir = rxfs..abspath(argv[5])
   rxlean = ''; backend = ''; forge = ''; cc = ''; lean_archive = ''; generated = ''
   cc_flags = .string[]
-  if n >= 6 & argv[6] \== '' then rxlean = rxfs..abspath(argv[6])
-  if n >= 7 & argv[7] \== '' then backend = rxfs..abspath(argv[7])
-  if n >= 8 & argv[8] \== '' then forge = rxfs..abspath(argv[8])
-  if n >= 9 & argv[9] \== '' then cc = argv[9]
-  if n >= 10 & argv[10] \== '' then lean_archive = rxfs..abspath(argv[10])
-  if n >= 11 & argv[11] \== '' then generated = rxfs..abspath(argv[11])
+  if n >= 6 & argv[6] \== '' & argv[6] \== '-' then rxlean = rxfs..abspath(argv[6])
+  if n >= 7 & argv[7] \== '' & argv[7] \== '-' then backend = rxfs..abspath(argv[7])
+  if n >= 8 & argv[8] \== '' & argv[8] \== '-' then forge = rxfs..abspath(argv[8])
+  if n >= 9 & argv[9] \== '' & argv[9] \== '-' then cc = argv[9]
+  if n >= 10 & argv[10] \== '' & argv[10] \== '-' then lean_archive = rxfs..abspath(argv[10])
+  if n >= 11 & argv[11] \== '' & argv[11] \== '-' then generated = rxfs..abspath(argv[11])
   i = .int
   do i = 12 to n
-    if argv[i] \== '' then call arrayappend cc_flags, argv[i]
+    if argv[i] \== '' & argv[i] \== '-' then call arrayappend cc_flags, argv[i]
   end
 
   panic_cases = 'iushr_neg iushr_64 isext_0 isext_65 sigpushm_zero sigpushm_kill sigpushm_bit31 sigcatchm_kill sigpopm_unmatched'

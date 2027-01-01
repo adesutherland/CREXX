@@ -199,7 +199,7 @@ exporter: class
     if \image.decode(raw) then return fail("cannot read RXBIN '" || _rxbin || "': " || image.error())
     _graph = image.graphdata()
     error = llrxgraph..validate_semantics(_graph)
-    if error \== '' then return fail("cannot read RXBIN '" || _rxbin || "': RXBIN 008 semantic graph is invalid: " || error)
+    if error \== '' then return fail("cannot read RXBIN '" || _rxbin || "': RXBIN 009 semantic graph is invalid: " || error)
     owner = llrxgraph..wire_find(_graph,1,owner_name)
     if owner < 0 | _graph.field(1,owner,3) <> 3 then return fail("operation owner '" || owner_name || "' is not a compiled Level B interface")
     member = -1
@@ -398,7 +398,7 @@ marked: procedure = .int
   end
   return found
 
-/* Names in the RXG8 pool cannot contain a NUL. Sorting a name followed by
+/* Names in the RXG9 pool cannot contain a NUL. Sorting a name followed by
  * this separator preserves the bytewise order even when one is a prefix. */
 sorted_values: procedure = .string[]
   arg names = .string[], values = .string[]
