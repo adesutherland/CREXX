@@ -205,9 +205,8 @@ static void rxvm_vars_destroy_slot_wrapper(value *slot) {
 }
 
 /* Release all child attribute storage owned by an inline rxvm_obj_box.
- * When `allow_quarantine` is non-zero (mid-execution domain transition away
- * from RXVM_VAL_OBJ) and `ATTRLINK` was executed on this object, defer slab
- * reclamation to top-level VM exit so un-unlinked register aliases cannot UAF. */
+ * When changing type during execution, retain linked slabs while an ATTRLINK
+ * alias may still point into them. The outermost exit drains any remainder. */
 RXVM_VARS_COLD_NOINLINE void rxvm_clear_obj_inline_ex(rxvm_obj_box *box,
                                                       int allow_quarantine) {
     size_t i;
@@ -3418,6 +3417,10 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
 
     if (!v || v->kind != RXVM_VAL_OBJ) return;
     box = &v->u.obj_inline;
+    if ((box->reserved & RXVM_OBJ_FLAG_HAS_ATTRLINK) != 0u &&
+        rxvm_attrlink_box_is_live(box)) {
+        return;
+    }
     if (box->max_num_attributes <= 64) return;
     if (box->num_attributes &&
         box->max_num_attributes <= box->num_attributes * 4) return;

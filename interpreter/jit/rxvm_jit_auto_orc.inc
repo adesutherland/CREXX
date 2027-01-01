@@ -252,7 +252,7 @@ static std::string compute_proc_cache_file(const AutoJitSession &session,
                                            bool use_fast_cg) {
     if (!batch.cache_dir || !*batch.cache_dir) return {};
     AutoHash128 h;
-    const uint32_t schema_ver = 17u;
+    const uint32_t schema_ver = 19u;
     h.pod(schema_ver);
     h.str(LLVM_VERSION_STRING);
     h.str(session.tm->getTargetTriple().str());
@@ -623,6 +623,7 @@ struct AutoProcLower {
     llvm::Value *cpool_base_val = nullptr;
     llvm::Value *wf_var = nullptr;
     llvm::Value *wf_base_var = nullptr;
+    llvm::Value *wf_locs_var = nullptr;
     llvm::Value *wf_depth_var = nullptr;
     llvm::Value *inc_cd_var = nullptr;
     llvm::Value *cur_num_lo = nullptr;
@@ -649,6 +650,7 @@ struct AutoProcLower {
     std::vector<llvm::Value *> unboxed_vars{};
     std::vector<llvm::Value *> unboxed_f64_vars{};
     std::vector<llvm::Value *> slot_ptrs{};
+    std::vector<uint8_t> reg_has_link{};
     std::vector<llvm::BasicBlock *> inst_blocks{};
 
     struct DeoptEdge {
@@ -938,9 +940,28 @@ struct AutoProcLower {
         return llvm::ConstantPointerNull::get(ptr);
     }
 
+    void mirror_wf_link_ptr(uint32_t r, llvm::Value *tgt) {
+        if (wf_locs_var && r < desc.nominal_slots) {
+            auto *wl = ir.CreateLoad(ptr, wf_locs_var);
+            ir.CreateStore(tgt, ir.CreateConstInBoundsGEP1_64(ptr, wl, r));
+        }
+    }
+
+    void clear_wf_link_ptr(uint32_t r) {
+        if (wf_locs_var && r < desc.nominal_slots) {
+            auto *wb = ir.CreateLoad(ptr, wf_base_var);
+            auto *wl = ir.CreateLoad(ptr, wf_locs_var);
+            auto *bc = ir.CreateLoad(ptr, ir.CreateConstInBoundsGEP1_64(ptr, wb, r));
+            ir.CreateStore(bc, ir.CreateConstInBoundsGEP1_64(ptr, wl, r));
+        }
+    }
+
     void reset_slot_ptr(uint32_t r) {
         if (!is_any_unboxed(r) && !is_const_ptr(r) && r < slot_ptrs.size() && slot_ptrs[r]) {
             ir.CreateStore(base_cell_of(r), slot_ptrs[r]);
+            if (r < reg_has_link.size() && reg_has_link[r]) {
+                clear_wf_link_ptr(r);
+            }
         }
     }
 
@@ -1416,6 +1437,11 @@ struct AutoProcLower {
         ir.CreateStore(ir.CreateSub(cd, ir.getInt32(1)), cd_ptr);
 
         if (!desc.needs_warm_frame) return;
+        if (wf_locs_var) {
+            for (uint32_t r = 0; r < reg_has_link.size(); ++r) {
+                if (reg_has_link[r]) clear_wf_link_ptr(r);
+            }
+        }
         auto *wf = ir.CreateLoad(ptr, wf_var);
         auto *rf = ir.CreateLoad(i8, byte_gep(wf, lay.frame_ref_flags_offset));
         auto *clean_ok = add_bb("wf.clean");
@@ -1913,6 +1939,8 @@ struct AutoProcLower {
         bool proc_needs_cpool = false;
         bool proc_needs_fslots = false;
         bool proc_needs_dec = false;
+        bool proc_has_links = false;
+        reg_has_link.assign(n_slots, 0u);
         uint32_t native_window = n_slots;
         uint32_t fixed_native_args = 0;
         for (uint32_t r = 0; r < n_slots; ++r) {
@@ -1924,6 +1952,14 @@ struct AutoProcLower {
         for (uint32_t i = 0; i < n_insts; ++i) {
             const auto &ins = desc.insts[i];
             max_pc = std::max(max_pc, raw_pc(ins.pc));
+            if (ins.op == AUTO_OP_LINKATTR1 || ins.op == AUTO_OP_MINLINKATTR1 ||
+                ins.op == AUTO_OP_MINLINKATTR1_IMM || ins.op == AUTO_OP_ELIDED_LINKREF ||
+                ins.op == AUTO_OP_LINK || ins.op == AUTO_OP_LINKREF) {
+                if (ins.r0 < n_slots) {
+                    reg_has_link[ins.r0] = 1u;
+                    proc_has_links = true;
+                }
+            }
             if (ins.op == AUTO_OP_DEC_UNARY || ins.op == AUTO_OP_DEC_RRR ||
                 ins.op == AUTO_OP_DEC_LIT || ins.op == AUTO_OP_BR_DEC_RR) {
                 proc_needs_dec = true;
@@ -2028,6 +2064,9 @@ struct AutoProcLower {
         if (desc.needs_warm_frame) {
             wf_var = ir.CreateAlloca(ptr, nullptr, "wf");
             wf_base_var = ir.CreateAlloca(ptr, nullptr, "wf.base");
+            if (proc_has_links) {
+                wf_locs_var = ir.CreateAlloca(ptr, nullptr, "wf.locs");
+            }
             wf_depth_var = ir.CreateAlloca(i32, nullptr, "wf.depth");
             ir.CreateStore(llvm::ConstantPointerNull::get(ptr), wf_var);
         }
@@ -2268,6 +2307,13 @@ struct AutoProcLower {
 
             auto *wb = ir.CreateLoad(ptr, byte_gep(wf_phi, lay.frame_baselocals_offset));
             ir.CreateStore(wb, wf_base_var);
+            if (wf_locs_var) {
+                auto *wl = ir.CreateLoad(ptr, byte_gep(wf_phi, lay.frame_locals_offset));
+                ir.CreateStore(wl, wf_locs_var);
+                for (uint32_t r = 0; r < reg_has_link.size(); ++r) {
+                    if (reg_has_link[r]) clear_wf_link_ptr(r);
+                }
+            }
             for (uint32_t r = 0; r < desc.owned_locals; ++r) {
                 if (is_used(r) && !is_any_unboxed(r) && slot_ptrs[r]) {
                     auto *bc = ir.CreateLoad(ptr, ir.CreateConstInBoundsGEP1_64(ptr, wb, r));
@@ -3060,6 +3106,7 @@ struct AutoProcLower {
                     }
                     invalidate_cached_obj_reg(ins.r0);
                     ir.CreateStore(tgt, slot_ptrs[ins.r0]);
+                    mirror_wf_link_ptr(ins.r0, tgt);
                     if (ins.flags & 1u) elided_ref_target = tgt;
                     break;
                 }
@@ -3109,6 +3156,7 @@ struct AutoProcLower {
                     tgt_phi->addIncoming(tgt_fast, fast_end);
                     tgt_phi->addIncoming(tgt_slow, slow_end);
                     ir.CreateStore(tgt_phi, slot_ptrs[ins.r0]);
+                    mirror_wf_link_ptr(ins.r0, tgt_phi);
                     if (ins.flags & 1u) elided_ref_target = tgt_phi;
                     break;
                 }
@@ -3116,6 +3164,7 @@ struct AutoProcLower {
                     if (elided_ref_target) {
                         invalidate_cached_obj_reg(ins.r0);
                         ir.CreateStore(elided_ref_target, slot_ptrs[ins.r0]);
+                        mirror_wf_link_ptr(ins.r0, elided_ref_target);
                         elided_ref_target = nullptr;
                     } else {
                         branch_deopt(ins.pc);
@@ -3126,6 +3175,7 @@ struct AutoProcLower {
                     auto *tgt = read_ptr(ins.r1, ins.pc, true);
                     invalidate_cached_obj_reg(ins.r0);
                     ir.CreateStore(tgt, slot_ptrs[ins.r0]);
+                    mirror_wf_link_ptr(ins.r0, tgt);
                     break;
                 }
                 case AUTO_OP_LINKREF: {
@@ -3138,6 +3188,7 @@ struct AutoProcLower {
                                             ir.CreateIsNotNull(tgt)), ins.pc);
                     invalidate_cached_obj_reg(ins.r0);
                     ir.CreateStore(tgt, slot_ptrs[ins.r0]);
+                    mirror_wf_link_ptr(ins.r0, tgt);
                     break;
                 }
                 case AUTO_OP_REFVALID: {
@@ -5544,7 +5595,7 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
                         hdr.abi_version = RXVM_FORGE_ABI_VERSION;
                         hdr.module_count = req->module_count;
                         hdr.compiled_proc_count = batch.proc_count;
-                        hdr.flags = req->target_kind;
+                        hdr.flags = req->target_kind | RXVM_FORGE_PKG_FLAG_WF_LINKS;
                         const bool has_native_snapshot = (req->snapshot != nullptr);
                         const bool strip_snapshot_pkg = (has_native_snapshot && req->strip_mode != 0);
                         if (has_native_snapshot) {
@@ -5871,7 +5922,7 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
     hdr.abi_version = RXVM_FORGE_ABI_VERSION;
     hdr.module_count = req->module_count;
     hdr.compiled_proc_count = batch.proc_count;
-    hdr.flags = req->target_kind;
+    hdr.flags = req->target_kind | RXVM_FORGE_PKG_FLAG_WF_LINKS;
     const bool has_native_snapshot =
         (req->snapshot != nullptr && req->target_kind == RXVM_FORGE_TARGET_NATIVE);
     const bool strip_snapshot_pkg = (has_native_snapshot && req->strip_mode != 0);

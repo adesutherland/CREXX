@@ -236,8 +236,16 @@ RXVM_REF_INLINE void rxvm_reference_value_move_payload(value *dest, value *sourc
     }
 }
 
+typedef int (*rxvm_attrlink_liveness_fn)(value *const *attributes,
+                                         size_t max_num_attributes,
+                                         value *const *attribute_buffers,
+                                         uint32_t num_attribute_buffers);
+
 void rxvm_attrlink_quarantine_enter(void);
 void rxvm_attrlink_quarantine_leave(void);
+int rxvm_attrlink_quarantine_is_active(void);
+void rxvm_attrlink_set_liveness_fn(rxvm_attrlink_liveness_fn fn);
+int rxvm_attrlink_box_is_live(const rxvm_obj_box *box);
 int rxvm_attrlink_quarantine_try_defer(rxvm_obj_box *box,
                                        void (*destroy_slot_fn)(value *),
                                        void (*free_fn)(void *));

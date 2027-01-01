@@ -1524,7 +1524,22 @@ RXVM enforces a unified **Two-Tier Aliasing** model:
   attributes, array slots, and procedure return values. Copying an object or
   attribute preserves its `reference_value` handle cleanly across `copy_value()`.
 
-Attribute arrays therefore use a single pointer array `attributes` (`0..max_num_attributes - 1`), where every slot points permanently to its VM-owned child `value*` (`sizeof(value)` is `168` bytes on 64-bit UTF-8 builds and `160` bytes on `NUTF8`). `set_num_attributes()` owns allocation and capacity growth. Bulk attribute insert/delete instructions (`ATTRINS` and `ATTRDEL`, 1-based index) rotate the single `attributes` pointer array directly and clear the recycled VM-owned child slots.
+Attribute arrays therefore use a single pointer array `attributes` (`0..max_num_attributes - 1`), where every slot points permanently to its VM-owned child `value*` (`sizeof(value)` is `64` bytes under the `UOR64` single-domain union register layout). `set_num_attributes()` owns allocation and capacity growth. Bulk attribute insert/delete instructions (`ATTRINS` and `ATTRDEL`, 1-based index) rotate the single `attributes` pointer array directly and clear the recycled VM-owned child slots.
+
+`ATTRLINK` marks the parent object with `RXVM_OBJ_FLAG_HAS_ATTRLINK`.
+When the parent changes type or the VM tries to shrink its storage, the VM
+checks whether a register or argument still points to one of its child slots.
+This includes interpreter frames, diagnostic callouts, parked fibers and
+JIT or Forge frames that report links. Each nested object owns the same
+check for its own children.
+
+On a type change, `MKREF` identities expire immediately. The VM releases
+unborrowed storage and keeps any storage still in use on a thread-local
+list. If visibility is incomplete, for example during unwind or with an
+older Forge package lacking `RXVM_FORGE_PKG_FLAG_WF_LINKS`, the VM keeps
+the storage. Periodic checks reclaim it after the last borrow ends. The
+outermost VM exit releases the remainder. If the VM cannot allocate a
+list entry, it raises `RX_PANIC_OOM` to protect any surviving aliases.
 
 `ATTRGETI`/`ATTRGETF`/`ATTRGETS` and `ATTRSETI`/`ATTRSETF`/`ATTRSETS`
 access one existing one-based child directly, without a temporary pointer

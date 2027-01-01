@@ -236,6 +236,7 @@ struct rxvm_jit_auto_state {
 
     int is_static_instance;
     uint8_t nano_forge_mode;
+    uint8_t has_unmirrored_aot_pkg;
     uint32_t static_memo_used;
     uint32_t active_pid_count;
     uint32_t active_hslot_count;
@@ -802,8 +803,19 @@ static void *cb_acquire_warm_frame(void *raw_rt, uint32_t proc_id, uint32_t dept
         st->abi.warm_frames[proc_id] = row;
     }
     proc_runtime *proc = st->procs[proc_id].proc;
-    stack_frame *wf = st->hooks.alloc_frame(proc, RXVM_AUTO_MAX_ARGS, st->root_caller_frame);
+    int alloc_argc = RXVM_AUTO_MAX_ARGS;
+    if (st->procs[proc_id].arg_reg + (size_t)alloc_argc < st->procs[proc_id].nominal_slots) {
+        alloc_argc = (int)(st->procs[proc_id].nominal_slots - st->procs[proc_id].arg_reg);
+    }
+    stack_frame *wf = st->hooks.alloc_frame(proc, alloc_argc, st->root_caller_frame);
     if (!wf) return NULL;
+    {
+        size_t a1_idx = (size_t)st->procs[proc_id].arg_reg;
+        for (size_t j = a1_idx; j < wf->nominal_number_locals; ++j) {
+            wf->locals[j] = NULL;
+            wf->baselocals[j] = NULL;
+        }
+    }
     wf->parent = NULL;
     wf->interrupt_table = NULL;
     wf->interrupt_table_owned = 0;
@@ -4425,6 +4437,14 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
     uint8_t needs_wf = (uint8_t)has_native_call;
     uint32_t a0_reg = slot->arg_reg - 1u;
     if (reg_reads[a0_reg] > 0 || reg_writes[a0_reg] > 0) needs_wf = 1;
+    if (!needs_wf && !st->nano_forge_mode) {
+        for (uint32_t r = 0; r < n_slots; ++r) {
+            if (link_writes[r] > 0) {
+                needs_wf = 1;
+                break;
+            }
+        }
+    }
     if (!needs_wf && owned > 0) {
         for (uint32_t pc = start; pc < end; ) {
             unsigned op = code[pc].instruction.opcode;
@@ -7730,6 +7750,27 @@ void rxvm_jit_auto_scan_active_frames(void *raw_st,
     }
 }
 
+int rxvm_jit_auto_links_are_mirrored(const void *raw_st) {
+    const rxvm_jit_auto_state *st = (const rxvm_jit_auto_state *)raw_st;
+    if (!st || st->has_unmirrored_aot_pkg != 0u) return 0;
+    if (st->deopt_bottom != NULL || st->deopt_top != NULL ||
+        st->pending_child != NULL) {
+        return 0;
+    }
+    if (st->ctx) {
+        for (unsigned char pk = 0u; pk < st->ctx->forge_package_count; ++pk) {
+            const rxvm_forge_package_v1 *pkg =
+                (const rxvm_forge_package_v1 *)st->ctx->forge_packages[pk];
+            if (!pkg || !pkg->header) return 0;
+            if (pkg->header->compiled_proc_count > 0u &&
+                (pkg->header->flags & RXVM_FORGE_PKG_FLAG_WF_LINKS) == 0u) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 void rxvm_jit_auto_set_aot_only(rxvm_jit_auto_state *st, int aot_only) {
     if (!st) return;
     st->session_failed = aot_only ? 1 : 0;
@@ -8059,6 +8100,7 @@ static int validate_forge_package_for_host(const rxvm_forge_package_v1 *pkg,
 }
 
 static int bind_registered_forge_packages(rxvm_jit_auto_state *st, rxvm_context *ctx) {
+    if (st) st->has_unmirrored_aot_pkg = 0u;
     if (!st || !ctx || ctx->forge_package_count == 0u || ctx->num_modules == 0u) return 0;
 
     rxvm_auto_layout host_layout;
@@ -8079,6 +8121,10 @@ static int bind_registered_forge_packages(rxvm_jit_auto_state *st, rxvm_context 
         pkg_valid[pk] = 1u;
         st->aot_packages_bound++;
         const rxvm_forge_package_header *hdr = pkg->header;
+        if (hdr->compiled_proc_count > 0u &&
+            (hdr->flags & RXVM_FORGE_PKG_FLAG_WF_LINKS) == 0u) {
+            st->has_unmirrored_aot_pkg = 1u;
+        }
         if (hdr->module_count == 0u) {
             pkg_direct_bound[pk] = 1u;
             continue;

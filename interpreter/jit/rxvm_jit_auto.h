@@ -569,6 +569,7 @@ int32_t rxvm_auto_cb_call_native(void *rt, uint32_t caller_id, uint32_t pc, uint
                                  uint32_t local_proc, void *result, uint32_t argc, void *argv,
                                  uint32_t clear_result);
 int64_t rxvm_auto_cb_get_int_slow(const void *val_cell);
+int rxvm_jit_auto_links_are_mirrored(const void *raw_st);
 
 /* Static zero-LLVM rxforge AOT package ABI (used by app objects and librxstdlib_forge.a). */
 #define RXVM_FORGE_PACKAGE_MAGIC UINT64_C(0x5258464F52473031) /* "RXFORG01" */
@@ -582,6 +583,7 @@ typedef enum rxvm_forge_target_kind {
 enum {
     RXVM_FORGE_PKG_FLAG_HAS_SNAPSHOT = (1u << 8),
     RXVM_FORGE_PKG_FLAG_STRIPPED = (1u << 9),
+    RXVM_FORGE_PKG_FLAG_WF_LINKS = (1u << 10),
     RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN = (1u << 0),
     RXVM_FORGE_SNAP_FLAG_HAS_INITIALIZER = (1u << 1),
     RXVM_FORGE_SNAP_FLAG_NEEDS_GRAPH_OBJ = (1u << 2),

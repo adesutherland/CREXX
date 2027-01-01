@@ -1041,6 +1041,34 @@ if(_crexx_build_jit_orc)
                 TIMEOUT 0)
         crexx_register_test_prep_targets(TESTS rxvm_shared_cpool_forge
                 TARGETS test_rxvm_shared_cpool_forge test_shared_cpool_decoy_bin rxstdlib_forge)
+        set(_attrlink_forge "${CMAKE_CURRENT_BINARY_DIR}/forge_attrlink_lifetime")
+        crexx_add_tool_command(
+                OUTPUT "${_attrlink_forge}.o"
+                BYPRODUCTS "${_attrlink_forge}.rxbin"
+                COMMAND $<TARGET_FILE:rxas> -n -o "${_attrlink_forge}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_attrlink_lifetime.rxas"
+                COMMAND $<TARGET_FILE:rxforge> -O2 -s --no-stdlib --emit-obj
+                        --package-symbol rxforge_pkg_attrlink_lifetime
+                        -o "${_attrlink_forge}.o" "${_attrlink_forge}.rxbin"
+                DEPENDS rxas rxforge rxvm_jit_orc
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_attrlink_lifetime.rxas"
+                VERBATIM)
+        set_source_files_properties("${_attrlink_forge}.o" PROPERTIES EXTERNAL_OBJECT TRUE)
+        add_executable(test_rxvm_attrlink_forge EXCLUDE_FROM_ALL
+                tests/test_rxvm_attrlink_forge.c "${_attrlink_forge}.o")
+        target_include_directories(test_rxvm_attrlink_forge PRIVATE
+                . ./jit ./rxvmplugin ../assembler ../binutils/include
+                ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree
+                ../third_party/utf8 ../interpreter/rxvml)
+        target_link_libraries(test_rxvm_attrlink_forge PRIVATE rxvml rxpashim)
+        add_test(NAME rxvm_attrlink_forge COMMAND test_rxvm_attrlink_forge)
+        set_tests_properties(rxvm_attrlink_forge PROPERTIES
+                LABELS "interpreter;memory;jit;aot;rxforge;regression"
+                PASS_REGULAR_EXPRESSION "RXVM_ATTRLINK_FORGE_PASS"
+                FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+                TIMEOUT 0)
+        crexx_register_test_prep_targets(TESTS rxvm_attrlink_forge
+                TARGETS test_rxvm_attrlink_forge)
         crexx_add_driver_test(rxvm_decimal_regression_pack_rxbvm test_rxvm_decimal_regression_pack
                     $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxvm_jit_orc>
                     $<TARGET_FILE_DIR:db_decimal_dynamic> $<TARGET_FILE:rxforge>)
@@ -2022,6 +2050,36 @@ foreach(_reference_vm rxbvm rxtvm)
                 TIMEOUT 0 LABELS "interpreter;reference;regression")
         crexx_register_test_prep_targets(TESTS reference_owner_cost_${_reference_vm}
                 TARGETS ${_reference_vm} run_tests_reference_owner_cost)
+    endif()
+endforeach()
+
+crexx_add_rxas_vm_binary(tests_attrlink_lifetime "ATTRLINK direct-slot borrow lifetime and reclamation")
+foreach(_attrlink_vm rxbvm rxtvm)
+    if(TARGET ${_attrlink_vm})
+        add_test(NAME attrlink_lifetime_${_attrlink_vm}
+                COMMAND $<TARGET_FILE:${_attrlink_vm}>
+                        "${CMAKE_CURRENT_BINARY_DIR}/tests_attrlink_lifetime.rxbin")
+        set_tests_properties(attrlink_lifetime_${_attrlink_vm} PROPERTIES
+                PASS_REGULAR_EXPRESSION "PASS: ATTRLINK Lifetime Regression Suite"
+                FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+                TIMEOUT 0 LABELS "interpreter;memory;reference;regression")
+        crexx_register_test_prep_targets(TESTS attrlink_lifetime_${_attrlink_vm}
+                TARGETS ${_attrlink_vm} run_tests_attrlink_lifetime)
+        if(_crexx_build_jit_orc AND BUILD_TESTING)
+            add_test(NAME attrlink_lifetime_jit_${_attrlink_vm}
+                    COMMAND ${CMAKE_COMMAND} -E env
+                            CREXX_RXVM_JIT=auto
+                            CREXX_RXVM_JIT_HOT_THRESHOLD=1
+                            CREXX_RXVM_JIT_BACKEND=$<TARGET_FILE:rxvm_jit_orc>
+                            $<TARGET_FILE:${_attrlink_vm}>
+                            "${CMAKE_CURRENT_BINARY_DIR}/tests_attrlink_lifetime.rxbin")
+            set_tests_properties(attrlink_lifetime_jit_${_attrlink_vm} PROPERTIES
+                    PASS_REGULAR_EXPRESSION "PASS: ATTRLINK Lifetime Regression Suite"
+                    FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+                    TIMEOUT 0 LABELS "interpreter;memory;jit;regression")
+            crexx_register_test_prep_targets(TESTS attrlink_lifetime_jit_${_attrlink_vm}
+                    TARGETS ${_attrlink_vm} rxvm_jit_orc run_tests_attrlink_lifetime)
+        endif()
     endif()
 endforeach()
 
@@ -3704,6 +3762,7 @@ crexx_label_smoke_tests(
         rxasregisterflagtests
         rxasutfflagtests
         rxasreferencetests
+        attrlink_lifetime_rxbvm
         rxasbasictests
         rxasstringtests
         rxasdecimaltests-mc
@@ -3981,7 +4040,7 @@ endif()
 if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND CREXX_VM_PROFILING AND TARGET rxtvm)
 
     set(_dispatch_cases
-        register_flags utf_flags attributes references perf2_reference_guards
+        register_flags utf_flags attributes references attrlink_lifetime perf2_reference_guards
         perf2_partial_reference_materialization perf2_exact_relink object_initialization
         signal_call_attrs signal_handler_modes signal_call_unwind signal_mask_bounds
         signal_silent_halt signal_frame_scope signal_nested_pending signal_actions

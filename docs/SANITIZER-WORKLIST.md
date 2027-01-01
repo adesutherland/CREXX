@@ -87,9 +87,20 @@ in [reflection](../interpreter/tests/tests_reflection.rxas). After
 
 The [register-value regression](../interpreter/tests/ts_regvalue_tester.c)
 retains an attribute across that transition, checks its original string,
-then writes an integer and a heap string through the alias. The candidate
-defers freeing linked attribute storage until the outermost VM execution
-exits. Check both the alias and reclamation at teardown.
+then writes an integer and a heap string through the alias. Retaining every
+previously linked array until VM exit caused the cold Level C and G grammar
+generators to retain discarded arrays throughout the build. The VM now checks
+for live pointers before releasing linked storage. It keeps storage when it
+cannot establish that all borrowers have finished, including when an older
+Forge package cannot report its links.
+
+The [lifetime cases](../interpreter/tests/tests_attrlink_lifetime.rxas)
+check nested links and links released out of order, access after the parent
+changes type and cleanup on return and unwind. The native tests also check
+reclamation and allocation failure. Regenerate
+the Level C and G grammars from cold inputs and compare each output with the
+corresponding qualified grammar. Both generators must finish on the hosted
+builders without compromising the alias checks.
 
 The VM team reports a passing macOS replay of the counts test and passing
 `ts_regvalue_tester`, `rxasreflectiontests` and `rxnano_unit` in ordinary

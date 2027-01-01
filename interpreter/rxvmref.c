@@ -308,32 +308,87 @@ typedef struct rxvm_quarantined_obj_node {
 
 static RXVM_QUARANTINE_TLS uint32_t rxvm_tls_quarantine_depth = 0u;
 static RXVM_QUARANTINE_TLS rxvm_quarantined_obj_node *rxvm_tls_quarantine_head = 0;
+static RXVM_QUARANTINE_TLS rxvm_attrlink_liveness_fn rxvm_tls_liveness_fn = 0;
+static RXVM_QUARANTINE_TLS size_t rxvm_tls_quarantine_count = 0u;
+static RXVM_QUARANTINE_TLS size_t rxvm_tls_quarantine_sweep_at = 32u;
+static RXVM_QUARANTINE_TLS uint8_t rxvm_tls_quarantine_sweeping = 0u;
+
+static void rxvm_attrlink_free_quarantined_node(rxvm_quarantined_obj_node *node) {
+    size_t i;
+    if (!node) return;
+    if (node->attributes && node->destroy_slot_fn) {
+        for (i = 0u; i < node->max_num_attributes; i++) {
+            if (node->attributes[i]) {
+                node->destroy_slot_fn(node->attributes[i]);
+            }
+        }
+    }
+    if (node->attribute_buffers && node->free_fn) {
+        for (i = 0u; i < node->num_attribute_buffers; i++) {
+            if (node->attribute_buffers[i]) {
+                node->free_fn(node->attribute_buffers[i]);
+            }
+        }
+        node->free_fn(node->attribute_buffers);
+    }
+    if (node->attributes && node->free_fn) {
+        node->free_fn(node->attributes);
+    }
+    free(node);
+}
 
 static void rxvm_attrlink_quarantine_drain_now(void) {
     rxvm_quarantined_obj_node *node;
     while ((node = rxvm_tls_quarantine_head) != 0) {
-        size_t i;
         rxvm_tls_quarantine_head = node->next;
-        if (node->attributes && node->destroy_slot_fn) {
-            for (i = 0u; i < node->max_num_attributes; i++) {
-                if (node->attributes[i]) {
-                    node->destroy_slot_fn(node->attributes[i]);
-                }
-            }
-        }
-        if (node->attribute_buffers && node->free_fn) {
-            for (i = 0u; i < node->num_attribute_buffers; i++) {
-                if (node->attribute_buffers[i]) {
-                    node->free_fn(node->attribute_buffers[i]);
-                }
-            }
-            node->free_fn(node->attribute_buffers);
-        }
-        if (node->attributes && node->free_fn) {
-            node->free_fn(node->attributes);
-        }
-        free(node);
+        rxvm_attrlink_free_quarantined_node(node);
     }
+    rxvm_tls_quarantine_count = 0u;
+    rxvm_tls_quarantine_sweep_at = 32u;
+}
+
+static void rxvm_attrlink_quarantine_sweep_dead(void) {
+    rxvm_quarantined_obj_node **pp;
+    rxvm_quarantined_obj_node *dead_head = 0;
+    size_t before_count;
+
+    if (!rxvm_tls_liveness_fn || rxvm_tls_quarantine_sweeping) return;
+    rxvm_tls_quarantine_sweeping = 1u;
+    before_count = rxvm_tls_quarantine_count;
+
+    pp = &rxvm_tls_quarantine_head;
+    while (*pp) {
+        rxvm_quarantined_obj_node *cur = *pp;
+        if (!rxvm_tls_liveness_fn(cur->attributes,
+                                  cur->max_num_attributes,
+                                  cur->attribute_buffers,
+                                  cur->num_attribute_buffers)) {
+            *pp = cur->next;
+            cur->next = dead_head;
+            dead_head = cur;
+            if (rxvm_tls_quarantine_count > 0u) rxvm_tls_quarantine_count--;
+        } else {
+            pp = &cur->next;
+        }
+    }
+
+    while (dead_head) {
+        rxvm_quarantined_obj_node *next_dead = dead_head->next;
+        rxvm_attrlink_free_quarantined_node(dead_head);
+        dead_head = next_dead;
+    }
+
+    if (rxvm_tls_quarantine_count < 16u) {
+        rxvm_tls_quarantine_sweep_at = 32u;
+    } else if (rxvm_tls_quarantine_count * 2u >= before_count) {
+        size_t doubled = rxvm_tls_quarantine_count <= (SIZE_MAX / 2u)
+                ? (rxvm_tls_quarantine_count * 2u) : SIZE_MAX;
+        rxvm_tls_quarantine_sweep_at = doubled >= 32u ? doubled : 32u;
+    } else if (rxvm_tls_quarantine_sweep_at <= rxvm_tls_quarantine_count) {
+        rxvm_tls_quarantine_sweep_at = rxvm_tls_quarantine_count + 32u;
+    }
+
+    rxvm_tls_quarantine_sweeping = 0u;
 }
 
 void rxvm_attrlink_quarantine_enter(void) {
@@ -349,6 +404,26 @@ void rxvm_attrlink_quarantine_leave(void) {
     }
 }
 
+int rxvm_attrlink_quarantine_is_active(void) {
+    return rxvm_tls_quarantine_depth != 0u;
+}
+
+void rxvm_attrlink_set_liveness_fn(rxvm_attrlink_liveness_fn fn) {
+    rxvm_tls_liveness_fn = fn;
+}
+
+int rxvm_attrlink_box_is_live(const rxvm_obj_box *box) {
+    if (rxvm_tls_quarantine_depth == 0u || !box ||
+        (!box->attributes && !box->attribute_buffers)) {
+        return 0;
+    }
+    if (!rxvm_tls_liveness_fn) return 1;
+    return rxvm_tls_liveness_fn(box->attributes,
+                                box->max_num_attributes,
+                                box->attribute_buffers,
+                                box->num_attribute_buffers);
+}
+
 int rxvm_attrlink_quarantine_try_defer(rxvm_obj_box *box,
                                        void (*destroy_slot_fn)(value *),
                                        void (*free_fn)(void *)) {
@@ -358,11 +433,23 @@ int rxvm_attrlink_quarantine_try_defer(rxvm_obj_box *box,
         (!box->attributes && !box->attribute_buffers)) {
         return 0;
     }
+    if (rxvm_tls_liveness_fn) {
+        if (!rxvm_tls_quarantine_sweeping &&
+            rxvm_tls_quarantine_count >= rxvm_tls_quarantine_sweep_at) {
+            rxvm_attrlink_quarantine_sweep_dead();
+        }
+        if (!rxvm_tls_liveness_fn(box->attributes,
+                                  box->max_num_attributes,
+                                  box->attribute_buffers,
+                                  box->num_attribute_buffers)) {
+            return 0;
+        }
+    }
     node = (rxvm_quarantined_obj_node *)malloc(sizeof(*node));
     /* Returning zero would let the caller free storage still in use by ATTRLINK. */
     if (!node) RX_PANIC_OOM("retain ATTRLINK storage", sizeof(*node), "object");
     /* Expire any MKREF identity immediately while retaining value storage
-     * until top-level VM execution exits so un-unlinked ATTRLINK slots never UAF. */
+     * while an active ATTRLINK register still borrows a direct slot. */
     if (box->attributes && __builtin_expect(rxvm_references_ever_created != 0u, 0)) {
         for (i = 0u; i < box->max_num_attributes; i++) {
             value *slot = box->attributes[i];
@@ -379,6 +466,7 @@ int rxvm_attrlink_quarantine_try_defer(rxvm_obj_box *box,
     node->free_fn = free_fn;
     node->next = rxvm_tls_quarantine_head;
     rxvm_tls_quarantine_head = node;
+    rxvm_tls_quarantine_count++;
 
     box->attributes = 0;
     box->attribute_buffers = 0;

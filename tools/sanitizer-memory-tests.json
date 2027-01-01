@@ -5,6 +5,7 @@
     "vm": {
       "boundary": "Prepared bytecode only: values, references, arrays, frames, signals/unwind, dispatch, malformed images, allocators, loaders, channels and persistent worker/context teardown.",
       "tests": [
+        "attrlink_lifetime_rxbvm",
         "compact_format_check",
         "crexx_address_unredirected_flush",
         "crexxsaa_cache_tool_clear",

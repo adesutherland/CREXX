@@ -5100,6 +5100,166 @@ void rxvm_fiber_host_free_root_args(stack_frame *frame) {
     free_external_entry_arguments(frame);
 }
 
+#if defined(CREXX_VM_SINGLE_THREADED)
+#define RXVM_EXEC_TLS
+#elif defined(_MSC_VER)
+#define RXVM_EXEC_TLS __declspec(thread)
+#else
+#define RXVM_EXEC_TLS __thread
+#endif
+
+typedef struct rxvm_exec_frame_scope {
+    struct rxvm_exec_frame_scope *previous;
+    rxvm_context *context;
+    stack_frame *const *current_frame_ptr;
+    uint8_t tearing_down;
+} rxvm_exec_frame_scope;
+
+static RXVM_EXEC_TLS rxvm_exec_frame_scope *rxvm_tls_exec_scope_head = 0;
+
+typedef struct rxvm_attrlink_borrow_query {
+    value *const *attributes;
+    size_t max_num_attributes;
+    value *const *attribute_buffers;
+    uint32_t num_attribute_buffers;
+    int found;
+} rxvm_attrlink_borrow_query;
+
+static inline int rxvm_ptr_in_box_slots(const value *p,
+                                        value *const *attributes,
+                                        size_t max_num_attributes,
+                                        value *const *attribute_buffers,
+                                        uint32_t num_attribute_buffers) {
+    size_t i;
+    if (!p) return 0;
+    if (num_attribute_buffers == 1u && attribute_buffers && attribute_buffers[0] &&
+        max_num_attributes > 0u) {
+        uintptr_t addr = (uintptr_t)p;
+        uintptr_t lo = (uintptr_t)attribute_buffers[0];
+        uintptr_t hi = lo + max_num_attributes * sizeof(value);
+        if (hi > lo) {
+            return addr >= lo && addr < hi;
+        }
+    }
+    if (attributes) {
+        for (i = 0u; i < max_num_attributes; i++) {
+            if (attributes[i] == p) return 1;
+        }
+    }
+    return 0;
+}
+
+static int rxvm_frame_borrows_box(const stack_frame *f,
+                                  const rxvm_attrlink_borrow_query *q) {
+    size_t owned;
+    size_t globals;
+    size_t a0_idx;
+    size_t live_slots;
+    size_t r;
+
+    if (!f || !f->locals) return 0;
+    owned = f->procedure ? (size_t)rxvm_owned_local_count(f->procedure) : 0u;
+    globals = (f->procedure && f->procedure->binarySpace)
+            ? (size_t)f->procedure->binarySpace->globals : 0u;
+    a0_idx = owned + globals;
+    live_slots = f->procedure
+            ? (a0_idx + 1u + f->number_args)
+            : f->number_locals;
+    if (live_slots > f->number_locals) live_slots = f->number_locals;
+
+    for (r = 0u; r < live_slots; r++) {
+        const value *p = f->locals[r];
+        if (!p) continue;
+        if (r <= a0_idx && f->baselocals && p == f->baselocals[r]) continue;
+        if (rxvm_ptr_in_box_slots(p, q->attributes, q->max_num_attributes,
+                                  q->attribute_buffers, q->num_attribute_buffers)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int rxvm_frame_chain_borrows_box(const stack_frame *top,
+                                        const rxvm_attrlink_borrow_query *q) {
+    const stack_frame *f;
+    for (f = top; f; f = f->parent) {
+        if (rxvm_frame_borrows_box(f, q)) return 1;
+    }
+    return 0;
+}
+
+static void rxvm_jit_visit_borrow_frame(stack_frame *frame, void *userdata) {
+    rxvm_attrlink_borrow_query *q = (rxvm_attrlink_borrow_query *)userdata;
+    if (!q || q->found) return;
+    if (rxvm_frame_borrows_box(frame, q)) q->found = 1;
+}
+
+static void rxvm_fiber_visit_borrow_chain(stack_frame *top, void *userdata) {
+    rxvm_attrlink_borrow_query *q = (rxvm_attrlink_borrow_query *)userdata;
+    if (!q || q->found) return;
+    if (rxvm_frame_chain_borrows_box(top, q)) q->found = 1;
+}
+
+static int rxvm_active_frames_borrow_box(value *const *attributes,
+                                         size_t max_num_attributes,
+                                         value *const *attribute_buffers,
+                                         uint32_t num_attribute_buffers) {
+    rxvm_attrlink_borrow_query q;
+    const rxvm_exec_frame_scope *sc;
+
+    if (!rxvm_tls_exec_scope_head) return 1;
+
+    q.attributes = attributes;
+    q.max_num_attributes = max_num_attributes;
+    q.attribute_buffers = attribute_buffers;
+    q.num_attribute_buffers = num_attribute_buffers;
+    q.found = 0;
+
+    for (sc = rxvm_tls_exec_scope_head; sc; sc = sc->previous) {
+        rxvm_context *ctx = sc->context;
+        const rxvm_diagnostic_callout_scope *ds;
+        int k;
+
+        if (sc->tearing_down != 0u) return 1;
+        if (!ctx) return 1;
+        if (!rxvm_worker_is_current_thread_owner(&ctx->worker)) return 1;
+        if (ctx->active.invocation_boundary != 0) return 1;
+#ifdef RXVM_AUTO_JIT
+        if ((ctx->reaper.jit_pin_depth > 0u || ctx->auto_subcall_depth > 0u) &&
+            (!ctx->active_jit_state || !ctx->active_jit_scan_frames ||
+             !rxvm_jit_auto_links_are_mirrored(ctx->active_jit_state))) {
+            return 1;
+        }
+#endif
+        if (sc->current_frame_ptr &&
+            rxvm_frame_chain_borrows_box(*sc->current_frame_ptr, &q)) {
+            return 1;
+        }
+        for (ds = ctx->active.diagnostic_callout; ds; ds = ds->previous) {
+            if (rxvm_frame_chain_borrows_box(ds->frame, &q)) return 1;
+        }
+        if (ctx->active_jit_state && ctx->active_jit_scan_frames) {
+            ctx->active_jit_scan_frames(ctx->active_jit_state,
+                                        rxvm_jit_visit_borrow_frame, &q);
+            if (q.found) return 1;
+        }
+        if (ctx->fibers) {
+            rxvm_fiber_scan_frames(ctx, rxvm_fiber_visit_borrow_chain, &q);
+            if (q.found) return 1;
+        }
+        if (ctx->ext_args && ctx->ext_argc > 0) {
+            for (k = 0; k < ctx->ext_argc; k++) {
+                if (rxvm_ptr_in_box_slots(ctx->ext_args[k], attributes,
+                                          max_num_attributes, attribute_buffers,
+                                          num_attribute_buffers)) {
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 int rxvm_fiber_host_own_interrupt_table(stack_frame *frame) {
     return rxsignal_ensure_private_interrupt_table(frame);
 }
@@ -8028,16 +8188,24 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     const void *const *address_map = compatibility_interrupts
             ? sparse_address_map : regular_address_map;
 #endif
+    rxvm_exec_frame_scope exec_frame_scope = {
+        .previous = rxvm_tls_exec_scope_head,
+        .context = context,
+        .current_frame_ptr = &current_frame,
+        .tearing_down = 0u,
+    };
     /* The signal owner transfers pending bits and updates the context,
      * process signal target and worker doorbell together. */
     if (rxvm_signal_enter_execution(context, &pending_interrupts,
                                     &previous_pending_interrupts) != 0) abort();
+    rxvm_tls_exec_scope_head = &exec_frame_scope;
 #ifdef RXVM_AUTO_JIT
     if (!auto_subcall)
 #endif
     {
         previous_memory_worker =
                 rxvm_memory_enter(context->worker.memory_worker);
+        rxvm_attrlink_set_liveness_fn(rxvm_active_frames_borrow_box);
         rxvm_attrlink_quarantine_enter();
     }
     RXVM_INSTRUMENTATION_STATE();
@@ -9017,6 +9185,13 @@ START_OF_INSTRUCTIONS
         goto auto_subcall_exit;
     }
 #endif
+    /* Unwind and frame-free-list teardown mutate context/JIT/fiber pointers and
+     * release stack_frame slabs while destroying register values. Restore the
+     * outer c_entry_root_frame immediately and mark this scope conservative so
+     * no liveness scan touches half-retired frame chains (including nested runs
+     * on the same rxvm_context). */
+    exec_frame_scope.tearing_down = 1u;
+    context->c_entry_root_frame = saved_c_entry_root;
 #ifdef RXVM_AUTO_JIT
     if (jit_auto) {
         context->active_jit_state = saved_active_jit_state;
@@ -9131,11 +9306,15 @@ START_OF_INSTRUCTIONS
 
     RXVM_INSTRUMENTATION_VM_END(context, rc);
 
+    rxvm_tls_exec_scope_head = exec_frame_scope.previous;
 #ifdef RXVM_AUTO_JIT
     if (!auto_subcall)
 #endif
     {
         rxvm_attrlink_quarantine_leave();
+        if (!rxvm_attrlink_quarantine_is_active()) {
+            rxvm_attrlink_set_liveness_fn(0);
+        }
         rxvm_memory_leave(previous_memory_worker);
     }
     if (rxvm_signal_leave_execution(context, &pending_interrupts,

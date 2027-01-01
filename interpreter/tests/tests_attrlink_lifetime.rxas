@@ -1,0 +1,258 @@
+/*
+ * Independent RXAS regression suite for UOR64 ATTRLINK direct-slot borrow
+ * lifetime, immediate unborrowed reclamation, cross-frame borrows, nested
+ * descendants, amortized post-overwrite sweep, and signal-unwind cleanup.
+ */
+
+.globals=0
+
+clobber_parent() .locals=4
+    /* a1 is the caller's parent object while the caller holds an ATTRLINK
+     * to a1.attr[1]. Overwriting a1 inside the callee must retain the
+     * caller-borrowed child slot across rxbvm, rxtvm, ORC JIT, and rxforge. */
+    load a1, 12345
+    ret 1
+
+signal_thrower() .locals=6
+    /* Exercise local ATTRLINK + parent overwrite before raising a caught signal
+     * back to the caller, ensuring both callee and caller links unwind cleanly. */
+    setattrs r1, 4
+    attrlink r2, r1, 2
+    load r2, "callee-borrowed-before-signal"
+    load r1, 77
+    seq r0, r2, "callee-borrowed-before-signal"
+    brf bad_thrower, r0
+    signal "FAILURE", "expected-attrlink-unwind"
+bad_thrower:
+    ret 0
+
+case1_san019_parent_overwrite() .locals=8
+    /* Scalar overwrite of parent while r2 borrows r1.attr[1] without UNLINK. */
+    setattrs r1, 4
+    attrlink r2, r1, 1
+    load r2, "san019-borrowed-scalar"
+    load r1, 99
+    ieq r0, r1, 99
+    brf c1_fail, r0
+    seq r0, r2, "san019-borrowed-scalar"
+    brf c1_fail, r0
+    unlink r2
+
+    /* Heap-STR (>64B) overwrite of parent while r3 borrows r1.attr[3]. */
+    setattrs r1, 4
+    attrlink r3, r1, 3
+    load r3, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-child"
+    load r1, "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210-parent"
+    seq r0, r3, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-child"
+    unlink r3
+    brf c1_fail, r0
+    ret 1
+c1_fail:
+    ret 0
+
+case2_self_step_traversal() .locals=10
+    /* Build a 16-node singly linked list (attr 1 = value, attr 2 = next)
+     * and step cur = cur.next via copy r1, r2; unlink r2. */
+    null r1
+    load r3, 16
+c2_build:
+    igt r0, r3, 0
+    brf c2_walk_init, r0
+    null r4
+    setattrs r4, 2
+    attrlink r5, r4, 1
+    copy r5, r3
+    unlink r5
+    attrlink r5, r4, 2
+    copy r5, r1
+    unlink r5
+    copy r1, r4
+    isub r3, r3, 1
+    br c2_build
+
+c2_walk_init:
+    load r6, 0
+    load r7, 0
+c2_walk:
+    igt r0, r7, 15
+    brt c2_done, r0
+    attrlink r2, r1, 1
+    iadd r6, r6, r2
+    unlink r2
+    attrlink r2, r1, 2
+    copy r1, r2
+    unlink r2
+    iadd r7, r7, 1
+    br c2_walk
+
+c2_done:
+    ieq r0, r6, 136
+    brf c2_fail, r0
+    ret 1
+c2_fail:
+    ret 0
+
+case3_unlinked_churn_reclamation() .locals=8
+    /* 2,000 iterations of 256-slot object allocation, ATTRLINK, UNLINK, and
+     * OBJ -> INT64/STR transition on the same register slot. */
+    load r4, 0
+    load r5, 0
+c3_loop:
+    ilt r0, r4, 2000
+    brf c3_check, r0
+    setattrs r1, 256
+    attrlink r2, r1, 128
+    copy r2, r4
+    iadd r5, r5, r2
+    unlink r2
+    load r1, 0
+    load r1, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    iadd r4, r4, 1
+    br c3_loop
+c3_check:
+    ieq r0, r5, 1999000
+    brf c3_fail, r0
+    ret 1
+c3_fail:
+    ret 0
+
+case4_overlapping_out_of_order_sweep() .locals=10
+    /* Pin r2 to objA.attr[1], overwrite objA, then run 128 post-overwrite
+     * UNLINK iterations on objB to exercise amortized water-mark sweeps. */
+    setattrs r1, 4
+    attrlink r2, r1, 1
+    load r2, "pinned-outer-borrow"
+    load r1, 101
+
+    load r5, 0
+    load r6, 0
+c4_loop:
+    ilt r0, r5, 128
+    brf c4_verify, r0
+    setattrs r3, 8
+    attrlink r4, r3, 5
+    copy r4, r5
+    load r3, 202
+    iadd r6, r6, r4
+    unlink r4
+    iadd r5, r5, 1
+    br c4_loop
+
+c4_verify:
+    ieq r0, r6, 8128
+    brf c4_fail, r0
+    seq r0, r2, "pinned-outer-borrow"
+    unlink r2
+    brf c4_fail, r0
+    ret 1
+c4_fail:
+    unlink r2
+    ret 0
+
+case5_nested_descendant_borrow() .locals=8
+    /* parent -> child -> grandchild: unlink child while keeping grandchild
+     * linked, then overwrite parent. */
+    setattrs r1, 2
+    attrlink r2, r1, 1
+    setattrs r2, 2
+    attrlink r3, r2, 2
+    load r3, "nested-grandchild-alive"
+    unlink r2
+    load r1, "parent-replaced"
+    seq r0, r3, "nested-grandchild-alive"
+    unlink r3
+    brf c5_fail, r0
+    ret 1
+c5_fail:
+    ret 0
+
+case6_cross_frame_borrow() .locals=8
+    /* Caller borrows r1.attr[1] in r2, then passes r1 to clobber_parent(r1)
+     * which transitions r1 from OBJ to INT64 in the callee frame. */
+    load r4, 0
+c6_loop:
+    ilt r0, r4, 32
+    brf c6_ok, r0
+    setattrs r1, 3
+    attrlink r2, r1, 1
+    load r2, "caller-cross-frame-alive"
+    call1 r3, clobber_parent(), r1
+    ieq r0, r1, 12345
+    brf c6_fail, r0
+    seq r0, r2, "caller-cross-frame-alive"
+    unlink r2
+    brf c6_fail, r0
+    iadd r4, r4, 1
+    br c6_loop
+c6_ok:
+    ret 1
+c6_fail:
+    unlink r2
+    ret 0
+
+case7_signal_unwind_cleanup() .locals=8
+    /* Verify caught signal unwind preserves caller ATTRLINK borrows and cleans
+     * up recycled callee/caller frames across repeated invocations. */
+    load r4, 0
+c7_loop:
+    ilt r0, r4, 16
+    brf c7_ok, r0
+    setattrs r1, 2
+    attrlink r2, r1, 1
+    load r2, "caller-survives-signal"
+    sigbr c7_caught, "FAILURE"
+    call r3, signal_thrower()
+    unlink r2
+    ret 0
+c7_caught:
+    load r1, 555
+    seq r0, r2, "caller-survives-signal"
+    unlink r2
+    brf c7_fail, r0
+    iadd r4, r4, 1
+    br c7_loop
+c7_ok:
+    ret 1
+c7_fail:
+    ret 0
+
+main() .locals=4
+    call r1, case1_san019_parent_overwrite()
+    brf fail1, r1
+    call r1, case2_self_step_traversal()
+    brf fail2, r1
+    call r1, case3_unlinked_churn_reclamation()
+    brf fail3, r1
+    call r1, case4_overlapping_out_of_order_sweep()
+    brf fail4, r1
+    call r1, case5_nested_descendant_borrow()
+    brf fail5, r1
+    call r1, case6_cross_frame_borrow()
+    brf fail6, r1
+    call r1, case7_signal_unwind_cleanup()
+    brf fail7, r1
+
+    say "PASS: ATTRLINK Lifetime Regression Suite"
+    ret 0
+
+fail1:
+    say "FAIL: Case 1 (SAN-019 parent overwrite)"
+    ret 1
+fail2:
+    say "FAIL: Case 2 (self-step traversal)"
+    ret 1
+fail3:
+    say "FAIL: Case 3 (unlinked churn reclamation)"
+    ret 1
+fail4:
+    say "FAIL: Case 4 (overlapping out-of-order sweep)"
+    ret 1
+fail5:
+    say "FAIL: Case 5 (nested descendant borrow)"
+    ret 1
+fail6:
+    say "FAIL: Case 6 (cross-frame borrow)"
+    ret 1
+fail7:
+    say "FAIL: Case 7 (signal unwind cleanup)"
+    ret 1

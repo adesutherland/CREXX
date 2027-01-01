@@ -12,13 +12,17 @@
 static size_t test_value_alloc_fail_after = SIZE_MAX;
 static size_t test_value_malloc_calls;
 static size_t test_value_resize_calls;
+static size_t test_value_release_calls;
 static void *test_value_malloc(size_t length);
 static void *test_value_resize(void *pointer, size_t copy_size, size_t length);
+static void test_value_free(void *pointer);
 #define RXVM_VALUE_MALLOC test_value_malloc
 #define RXVM_VALUE_RESIZE test_value_resize
+#define RXVM_VALUE_FREE test_value_free
 #include "rxvmvars.h" // Value functions to be tested
 #undef RXVM_VALUE_MALLOC
 #undef RXVM_VALUE_RESIZE
+#undef RXVM_VALUE_FREE
 #include "rxvmref.h"
 #include "utf.h"      // Your utf8 helper header
 
@@ -35,6 +39,11 @@ static void *test_value_resize(void *pointer, size_t copy_size, size_t length) {
     if (test_value_alloc_fail_after == 0) return 0;
     if (test_value_alloc_fail_after != SIZE_MAX) test_value_alloc_fail_after--;
     return realloc(pointer, length);
+}
+
+static void test_value_free(void *pointer) {
+    if (pointer) ++test_value_release_calls;
+    free(pointer);
 }
 
 /*
@@ -1582,6 +1591,174 @@ static void test_binary_failure_states(void) {
     printf("--- Binary Failure State Tests Finished ---\n");
 }
 
+static const value *test_attrlink_live_ptrs[4];
+
+static int test_attrlink_mock_liveness(value *const *attributes,
+                                       size_t max_num_attributes,
+                                       value *const *attribute_buffers,
+                                       uint32_t num_attribute_buffers) {
+    size_t k;
+    size_t i;
+    for (k = 0u; k < sizeof(test_attrlink_live_ptrs) / sizeof(test_attrlink_live_ptrs[0]); k++) {
+        const value *p = test_attrlink_live_ptrs[k];
+        if (!p) continue;
+        if (num_attribute_buffers == 1u && attribute_buffers && attribute_buffers[0] &&
+            max_num_attributes > 0u) {
+            uintptr_t addr = (uintptr_t)p;
+            uintptr_t lo = (uintptr_t)attribute_buffers[0];
+            uintptr_t hi = lo + max_num_attributes * sizeof(value);
+            if (hi > lo && addr >= lo && addr < hi) return 1;
+            continue;
+        }
+        if (attributes) {
+            for (i = 0u; i < max_num_attributes; i++) {
+                if (attributes[i] == p) return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void test_attrlink_liveness_callback_and_sweep(void) {
+    value unborrowed;
+    value borrowed;
+    value nested_parent;
+    value pinned_parent;
+    value trim_arr;
+    value *borrowed_slot;
+    value *nested_child;
+    value *nested_grandchild;
+    value *pinned_slot;
+    value *trim_slot;
+    size_t large_cap;
+    size_t iter;
+
+    printf("\n--- Running ATTRLINK Liveness Callback and Sweep Tests ---\n");
+
+    memset((void *)test_attrlink_live_ptrs, 0, sizeof(test_attrlink_live_ptrs));
+    rxvm_attrlink_set_liveness_fn(test_attrlink_mock_liveness);
+    rxvm_attrlink_quarantine_enter();
+    CHECK_INT_EQUAL(rxvm_attrlink_quarantine_is_active(), 1,
+                    "quarantine scope reports active");
+
+    /* (a) Unborrowed HAS_ATTRLINK object reclaims its backing slabs immediately. */
+    value_init(&unborrowed);
+    set_num_attributes(&unborrowed, 8u);
+    unborrowed.u.obj_inline.reserved |= RXVM_OBJ_FLAG_HAS_ATTRLINK;
+    set_null_string(rxvm_attr_at(&unborrowed, 0u), "unborrowed-child");
+    CHECK_INT_EQUAL(rxvm_attrlink_box_is_live(&unborrowed.u.obj_inline), 0,
+                    "unborrowed HAS_ATTRLINK box reports not live");
+    test_value_release_calls = 0u;
+    set_int(&unborrowed, 42);
+    CHECK_INT_EQUAL(test_value_release_calls >= 2u, 1,
+                    "unborrowed HAS_ATTRLINK box frees slabs immediately on domain transition");
+    clear_value(&unborrowed);
+
+    /* (b) Borrowed HAS_ATTRLINK slot survives parent domain transitions (SAN-019). */
+    value_init(&borrowed);
+    set_num_attributes(&borrowed, 4u);
+    borrowed.u.obj_inline.reserved |= RXVM_OBJ_FLAG_HAS_ATTRLINK;
+    borrowed_slot = rxvm_attr_at(&borrowed, 1u);
+    set_null_string(borrowed_slot, "san019-still-live");
+    test_attrlink_live_ptrs[0] = borrowed_slot;
+    CHECK_INT_EQUAL(rxvm_attrlink_box_is_live(&borrowed.u.obj_inline), 1,
+                    "borrowed HAS_ATTRLINK box reports live");
+    test_value_release_calls = 0u;
+    set_int(&borrowed, 777);
+    CHECK_SIZE_EQUAL(test_value_release_calls, 0u,
+                     "borrowed HAS_ATTRLINK box defers slab release while slot is live");
+    CHECK_SIZE_EQUAL(rxvm_str_len(borrowed_slot), 17u,
+                     "borrowed slot preserves string length across parent overwrite");
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(borrowed_slot), "san019-still-live", 17u), 0,
+                    "borrowed slot preserves string payload across parent overwrite");
+    test_attrlink_live_ptrs[0] = 0;
+    clear_value(&borrowed);
+
+    /* (c) Nested parent -> child -> grandchild where child was unlinked and only
+     * grandchild remains borrowed: parent frees immediately while child defers. */
+    value_init(&nested_parent);
+    set_num_attributes(&nested_parent, 2u);
+    nested_parent.u.obj_inline.reserved |= RXVM_OBJ_FLAG_HAS_ATTRLINK;
+    nested_child = rxvm_attr_at(&nested_parent, 0u);
+    set_num_attributes(nested_child, 2u);
+    nested_child->u.obj_inline.reserved |= RXVM_OBJ_FLAG_HAS_ATTRLINK;
+    nested_grandchild = rxvm_attr_at(nested_child, 1u);
+    set_null_string(nested_grandchild, "grandchild-survives");
+    test_attrlink_live_ptrs[0] = nested_grandchild;
+    test_value_release_calls = 0u;
+    set_null_string(&nested_parent, "parent-overwritten-with-string");
+    CHECK_INT_EQUAL(test_value_release_calls >= 2u, 1,
+                    "unborrowed outer parent frees its slabs immediately");
+    CHECK_SIZE_EQUAL(rxvm_str_len(nested_grandchild), 19u,
+                     "borrowed grandchild survives outer parent destruction");
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(nested_grandchild), "grandchild-survives", 19u), 0,
+                    "borrowed grandchild bytes remain intact");
+    test_attrlink_live_ptrs[0] = 0;
+    clear_value(&nested_parent);
+
+    /* (d) Out-of-order live sibling + 256-iteration post-overwrite UNLINK churn
+     * triggers amortized water-mark sweeps without disturbing the pinned sibling. */
+    value_init(&pinned_parent);
+    set_num_attributes(&pinned_parent, 4u);
+    pinned_parent.u.obj_inline.reserved |= RXVM_OBJ_FLAG_HAS_ATTRLINK;
+    pinned_slot = rxvm_attr_at(&pinned_parent, 2u);
+    set_null_string(pinned_slot, "pinned-across-sweeps");
+    test_attrlink_live_ptrs[0] = pinned_slot;
+    set_int(&pinned_parent, 1);
+
+    test_value_release_calls = 0u;
+    for (iter = 0u; iter < 256u; iter++) {
+        value temp_obj;
+        value *temp_slot;
+        value_init(&temp_obj);
+        set_num_attributes(&temp_obj, 8u);
+        temp_obj.u.obj_inline.reserved |= RXVM_OBJ_FLAG_HAS_ATTRLINK;
+        temp_slot = rxvm_attr_at(&temp_obj, 3u);
+        set_int(temp_slot, (rxinteger)iter);
+        test_attrlink_live_ptrs[1] = temp_slot;
+        set_int(&temp_obj, 0);
+        CHECK_INT_EQUAL((int)rxvm_get_int(temp_slot), (int)iter,
+                        "temp borrowed slot valid before post-overwrite unlink");
+        test_attrlink_live_ptrs[1] = 0;
+        clear_value(&temp_obj);
+    }
+    CHECK_INT_EQUAL(test_value_release_calls >= 384u, 1,
+                    "water-mark sweep reclaims retired quarantined slabs mid-execution");
+    CHECK_SIZE_EQUAL(rxvm_str_len(pinned_slot), 20u,
+                     "pinned out-of-order sibling length survives sweeps");
+    CHECK_INT_EQUAL(memcmp(rxvm_str_ptr(pinned_slot), "pinned-across-sweeps", 20u), 0,
+                    "pinned out-of-order sibling bytes survive sweeps");
+    test_attrlink_live_ptrs[0] = 0;
+    clear_value(&pinned_parent);
+
+    /* (e) reclaim_attribute_storage skips compaction while borrowed, compacts once unlinked. */
+    value_init(&trim_arr);
+    set_num_attributes(&trim_arr, 128u);
+    large_cap = rxvm_value_max_attributes(&trim_arr);
+    trim_arr.u.obj_inline.reserved |= RXVM_OBJ_FLAG_HAS_ATTRLINK;
+    trim_slot = rxvm_attr_at(&trim_arr, 0u);
+    set_null_string(trim_slot, "keep-in-place");
+    test_attrlink_live_ptrs[0] = trim_slot;
+    set_num_attributes(&trim_arr, 4u);
+    reclaim_attribute_storage(&trim_arr);
+    CHECK_SIZE_EQUAL(rxvm_value_max_attributes(&trim_arr), large_cap,
+                     "reclaim_attribute_storage preserves slab while borrowed");
+    CHECK_POINTER_EQUAL(rxvm_attr_at(&trim_arr, 0u), trim_slot,
+                        "borrowed slot address does not move during suppressed trim");
+    test_attrlink_live_ptrs[0] = 0;
+    reclaim_attribute_storage(&trim_arr);
+    CHECK_INT_EQUAL(rxvm_value_max_attributes(&trim_arr) < large_cap, 1,
+                    "reclaim_attribute_storage trims capacity once unborrowed");
+    clear_value(&trim_arr);
+
+    rxvm_attrlink_quarantine_leave();
+    rxvm_attrlink_set_liveness_fn(0);
+    CHECK_INT_EQUAL(rxvm_attrlink_quarantine_is_active(), 0,
+                    "quarantine scope exits cleanly");
+
+    printf("--- ATTRLINK Liveness Callback and Sweep Tests Finished ---\n");
+}
+
 void test_integer_zero_string_storage() {
     numeric_context context = {
             9, DEFAULT_NUMERIC_FUZZ, DEFAULT_NUMERIC_FORM,
@@ -1632,6 +1809,7 @@ int main() {
     test_typed_string_components();
     test_native_binary_transforms();
     test_binary_failure_states();
+    test_attrlink_liveness_callback_and_sweep();
     test_integer_zero_string_storage();
     // Add more tests with other strings (empty, all-ASCII, all-multibyte, etc.)
 
