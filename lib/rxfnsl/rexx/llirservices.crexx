@@ -365,7 +365,7 @@ evaluate: procedure = .llir..evaluation
  * Values passed in at() are the proven exact operands; operation() retains the
  * original immutable source view for attributes and provenance. */
 dispatch: procedure = .llir..evaluation
-  arg graph = .llir..module, opid = .int, values = .binary[], keys = .string[], context = .binary[], budget = .int
+  arg expose graph = .llir..module, opid = .int, expose values = .binary[], expose keys = .string[], expose context = .binary[], budget = .int
   if budget < 1 then return .llir..evaluation('limit','LL_RESOURCE_LIMIT: ir.evaluation.work budget exhausted')
   store = dereference graph.storage(); contract = dereference store.contract(); schema = dereference contract.data()
   i = .int
@@ -510,7 +510,7 @@ batch: class
     arg value = .int
     return _used[value]
   prepare: method = .void
-    arg graph = .llir..module, budget = .int, entries = .int, bytes = .int
+    arg expose graph = .llir..module, budget = .int, entries = .int, bytes = .int
     _active = 1; _left = budget; _status = 'ok'
     store = dereference graph.storage(); contract = dereference store.contract(); schema = dereference contract.data()
     count = store.count(3) * 5 + store.count(4) * 4 + store.count(2) * 2 + store.count(5) * 2
@@ -519,7 +519,7 @@ batch: class
     end
     _space = bytes - count * 8
     b = .int; op = .int; i = .int; value = .int; opcode = .int; last = .int; slot = .int
-    slotvalue = .int[]; slotepoch = .int[]; epoch = 0; keys = .string[]; context = .binary[]
+    slotvalue = .int[]; slotepoch = .int[]; epoch = 0; keys = .string[]; context = .binary[]; values = .binary[]
     do
       do value = 1 to store.count(4)
         call spend(); _aliases[value] = value
@@ -557,21 +557,23 @@ batch: class
                   _status = 'keep'; _message = 'LL_IR_CONTROL: optimiser requires an explicit continuation contract'; return
                 end
                 if schema.effectvalue(descriptor,1) <> 'none' then epoch = epoch + 1
-                values = .binary[]; literals = 1
-                do i = 1 to store.get(3,op,5)
-                  value = alias(store.operand(op,i))
-                  if _known[value] = 0 then do; literals = 0; leave; end
-                  values[i] = _bits[value]
-                end
-                if literals & store.get(3,op,7) > 0 then do
-                  result = dispatch(graph,op,values,keys,context,_left)
-                  if result.status() = 'invalid' | result.status() = 'limit' then do
-                    _status = result.status(); _message = result.message(); return
+                if schema.canevaluate(descriptor) & store.get(3,op,7) > 0 then do
+                  clear values; literals = 1
+                  do i = 1 to store.get(3,op,5)
+                    value = alias(store.operand(op,i))
+                    if _known[value] = 0 then do; literals = 0; leave; end
+                    values[i] = _bits[value]
                   end
-                  if result.status() = 'constant' then do
-                    _folds[op] = 1; _answers[op] = result as .object; _changed = 1
-                    do i = 1 to result.size()
-                      call remember(store.result(op,i),result.at(i))
+                  if literals then do
+                    result = dispatch(graph,op,values,keys,context,_left)
+                    if result.status() = 'invalid' | result.status() = 'limit' then do
+                      _status = result.status(); _message = result.message(); return
+                    end
+                    if result.status() = 'constant' then do
+                      _folds[op] = 1; _answers[op] = result as .object; _changed = 1
+                      do i = 1 to result.size()
+                        call remember(store.result(op,i),result.at(i))
+                      end
                     end
                   end
                 end
@@ -608,7 +610,7 @@ batch: class
         do while op > 0
           call spend(1 + store.get(3,op,5) + store.get(3,op,7))
           opcode = store.get(3,op,1); discardable = opcode = 1 | opcode = 2 | opcode = 8 | opcode = 9 | _folds[op]
-          if opcode > 16 & _folds[op] = 0 then discardable = pure(schema,opcode - 16)
+          if opcode > 16 & _folds[op] = 0 then discardable = schema.ispure(opcode - 16)
           needed = 0
           do i = 1 to store.get(3,op,7)
             if _used[store.result(op,i)] then needed = 1
@@ -638,16 +640,16 @@ optimise: procedure = .llirservices..change
   plan = .batch(); call plan.prepare(graph,budget,entries,bytes)
   if plan.status() <> 'ok' then return .llirservices..change(plan.status(),plan.message(),graph,empty,empty)
   if plan.changed() = 0 then return .llirservices..change('keep','',graph,empty,empty)
-  source = dereference graph.storage(); contract = dereference source.contract()
-  return transform(owner,contract,0,.llir..evaluation(),plan.remaining(),entries,bytes,plan)
+  source = dereference graph.storage(); contract = dereference source.contract(); targetcon = contract
+  return transform(owner,targetcon,0,.llir..evaluation(),plan.remaining(),entries,bytes,plan)
 
 rewrite: procedure = .llirservices..change
   arg owner = reference .llir..module, opid = .int, facts = .llirservices..facts, budget = 1000000, entries = 1000000, bytes = 67108864
   graph = dereference owner; empty = .int[]
   result = evaluate(owner,opid,facts,budget)
   if result.status() <> 'constant' then return .llirservices..change(result.status(),result.message(),graph,empty,empty)
-  source = dereference graph.storage(); contract = dereference source.contract()
-  return transform(owner,contract,opid,result,budget,entries,bytes)
+  source = dereference graph.storage(); contract = dereference source.contract(); targetcon = contract
+  return transform(owner,targetcon,opid,result,budget,entries,bytes)
 
 lower: procedure = .llirservices..change
   arg owner = reference .llir..module, target = .llir..contract, budget = 1000000, entries = 1000000, bytes = 67108864
@@ -658,23 +660,31 @@ lower: procedure = .llirservices..change
  * normally returning straight-line fragments. Richer effect/control mappings
  * need their own checked obligations before a backend can use them. */
 transform: procedure = .llirservices..change
-  arg owner = reference .llir..module, target = .llir..contract, replace = .int, evaluated = .llir..evaluation, budget = .int, entries = .int, bytes = .int, ?plan = .batch
+  arg owner = reference .llir..module, expose target = .llir..contract, replace = .int, evaluated = .llir..evaluation, budget = .int, entries = .int, bytes = .int, ?plan = .batch
   emptyplan = .batch(); pl_ref = reference emptyplan
   if ?plan then pl_ref = reference plan
   pl = dereference pl_ref
   graph = dereference owner; empty = .int[]; opmap = .int[]; valuemap = .int[]; blockmap = .int[]
+  inputs = .int[]; outputs = .int[]; edges = .int[]; one = .int[]; selected = .int[]
   if graph.error() <> '' then return .llirservices..change('invalid',graph.error(),graph,empty,empty)
   if target.error() <> '' then return .llirservices..change('invalid',target.error(),graph,empty,empty)
   if budget < 1 then return .llirservices..change('limit','LL_RESOURCE_LIMIT: ir.transform.work must be positive',graph,empty,empty)
   source = dereference graph.storage(); contract = dereference source.contract()
   schema = dereference contract.data(); targetschema = dereference target.data()
+  /* Only optimise (plan) and rewrite (replacement) supply the source
+   * contract. Mutable schema copies can diverge before freeze while
+   * retaining the same identity, so lower must resolve its target. */
+  sameschema = (?plan | replace > 0)
   dest = .llir..arena(target,entries,bytes); types = .int[]; work = 0; changed = 0
   i = .int; j = .int; t = .int; row = .int; col = .int; op = .int; b = .int; id = .int
   value = .llir..valuehandle; type = .llir..typeid; originid = .int; newop = .int; codec = .llir..typecodec
   original = .int; alias = .int; feval = .llir..evaluation
   do
     /* A type name is interpreted by its explicitly versioned host family. */
-    do i = 1 to schema.types()
+    if sameschema then do i = 1 to schema.types()
+      types[i] = i
+    end
+    else do i = 1 to schema.types()
       types[i] = targetschema.typeindex(schema.typename(i))
       if types[i] = 0 then return .llirservices..change('invalid','LL_IR_SCHEMA: target lacks type ' || schema.typename(i),graph,empty,empty)
       family = ''; version = 0
@@ -736,7 +746,7 @@ transform: procedure = .llirservices..change
             op = source.get(3,op,3); iterate
           end
         end
-        inputs = .int[]; outputs = .int[]; edges = .int[]
+        clear inputs; clear outputs; clear edges
         do i = 1 to source.get(3,op,5)
           original = source.operand(op,i)
           if pl.active() then original = pl.alias(original)
@@ -763,20 +773,20 @@ transform: procedure = .llirservices..change
               if pl.used(source.result(op,i)) = 0 then iterate
             end
             type = .llir..typeid(target.identity(),outputs[i])
-            constid = dest.constant(type,feval.at(i)); one = .int[]; one[1] = outputs[i]
+            constid = dest.constant(type,feval.at(i)); clear one; one[1] = outputs[i]
             newop = dest.append(destblock,1,empty,one,empty,originid,constid)
             if opmap[op] = 0 then opmap[op] = newop
             valuemap[source.result(op,i)] = dest.result(newop)
           end
         end
         else if branch > 0 then do
-          selected = .int[]; selected[1] = blockmap[branch]
+          clear selected; selected[1] = blockmap[branch]
           originid = dest.origin(source.get(9,originid,1),source.get(9,originid,3 - 1),source.get(9,originid,3),3,originid)
           opmap[op] = dest.append(destblock,5,empty,empty,selected,originid)
         end
         else do
           targetop = opcode
-          if opcode > 16 then targetop = targetschema.opindex(schema.opname(opcode - 16)) + 16
+          if opcode > 16 & \sameschema then targetop = targetschema.opindex(schema.opname(opcode - 16)) + 16
           if targetop = 16 then do
             descriptor = opcode - 16; service = schema.callback(descriptor,3)
             if (service is .llir..lowering) = 0 then return .llirservices..change('keep','LL_IR_LOWERING: no lowering registered for ' || schema.opname(descriptor),graph,empty,empty)
@@ -814,7 +824,7 @@ transform: procedure = .llirservices..change
             changed = 1
           end
           else do
-            if opcode > 16 then do
+            if opcode > 16 & \sameschema then do
               if signature(schema,opcode - 16,targetschema,targetop - 16) = 0 then return .llirservices..change('invalid','LL_IR_SCHEMA: target changed operation contract ' || schema.opname(opcode - 16),graph,empty,empty)
             end
             newop = dest.append(destblock,targetop,inputs,outputs,edges,originid,source.get(3,op,12))
@@ -851,11 +861,11 @@ transform: procedure = .llirservices..change
   return .llirservices..change('invalid','LL_IR_SERVICE: transformation did not return',graph,empty,empty)
 
 pure: procedure = .int
-  arg schema = .llir..schema_data, op = .int
-  return schema.flow(op) = 'next' & schema.effectvalue(op,1) = 'none' & schema.effectvalue(op,2) = 'none' & schema.effectvalue(op,3) = 'returns'
+  arg expose schema = .llir..schema_data, op = .int
+  return schema.ispure(op)
 
 signature: procedure = .int
-  arg source = .llir..schema_data, from = .int, target = .llir..schema_data, dest = .int
+  arg expose source = .llir..schema_data, from = .int, expose target = .llir..schema_data, dest = .int
   if source.flow(from) <> target.flow(dest) | source.minsuccessors(from) <> target.minsuccessors(dest) | source.maxsuccessors(from) <> target.maxsuccessors(dest) then return 0
   do mode = 1 to 3
     if source.effectvalue(from,mode) <> target.effectvalue(dest,mode) then return 0

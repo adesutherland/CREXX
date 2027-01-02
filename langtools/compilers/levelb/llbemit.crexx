@@ -846,7 +846,7 @@ selector: class
     arg fn = .int
     graph = dereference _graph; arena = dereference _arena
     next = 0; largest = -1; needresult = 0; needresolver = 0
-    candidates = .int[]; emitblocks = .int[]; site = .int; op = .llir..opview
+    emitblocks = .int[]; site = .int; op = .llir..opview
     retirehead = .int[]; retirenext = .int[]; defblk = .int; canretire = .int
     uop = .int; ucode = .int; lastuse = .int; scan = .int; rv = .int
     i = .int; j = .int; k = .int; id = .int; count = .int; slot = .int; v = .int; b = .int
@@ -938,8 +938,7 @@ selector: class
       if _direct[v] > 0 then do; _loc[v] = _storage[_direct[v]]; iterate; end
       if _reuse[v] > 0 then do; _loc[v] = _loc[_reuse[v]]; iterate; end
       _loc[v] = 'r' || next
-      if _type[arena.get(4,v,3)] == 'b.integer' then candidates[candidates[0]+1] = next
-      else if transport(arena.get(4,v,3)) == 'copy' then do
+      if transport(arena.get(4,v,3)) == 'copy' then do
         defblk = _index.opblock(id); canretire = 1
         do j = 1 to _index.uses(v)
           uop = _index.use(v,j); ucode = _index.opcode(uop)
@@ -980,9 +979,6 @@ selector: class
     if next = 0 then next = 1
     _target = .llrxas..program(next,_reglimit,_maxwork-_work)
     if largest >= 0 then call _target.window(_callbase,largest+1)
-    if _optimise then do i = 1 to candidates[0]
-      if candidates[i] > 0 then call _target.candidate(candidates[i],'integer')
-    end
     _origin = 0
     header = '.locals=' || next
     if _exposure[fn] \== '' then header = header || ' .expose=' || _exposure[fn]
@@ -1074,7 +1070,7 @@ selector: class
     end
     _curblock = 0
     if _error \== '' then return
-    result = _target.finish(_optimise)
+    result = _target.finish(0)
     if \result.valid() then do; call fail(result.error()); return; end
     burst_n = 0
     do i = headerlines+1 to result.records()

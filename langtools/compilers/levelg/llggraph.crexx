@@ -112,6 +112,9 @@ unit: class
   _trtype = .string[]
   _localcall = .int[]
   _cloned = .int[]
+  _anycall = .int[]
+  _incount = .int[]
+  _hasalias = .int[]
   _in = .int[]
   _inputs = .int[]
   _arg = .int[]
@@ -363,6 +366,12 @@ unit: class
     arg opid = .int
     if opid < 1 | opid > _cloned[0] then return 0
     return _cloned[opid]
+  exportsites: method = .void
+    arg expose sform = .string[], expose smnemonic = .string[], expose sfirst = .int[], expose scount = .int[], expose spart = .string[], expose localcall = .int[], expose cloned = .int[]
+    sform = _sform; smnemonic = _smnemonic
+    sfirst = _sfirst; scount = _scount; spart = _spart
+    localcall = _localcall; cloned = _cloned
+    return
   blockforlabel: method = .int
     arg lbl = .int
     return _blockid[lbl]
@@ -480,6 +489,7 @@ unit: class
       if \charge(1+u.argc(f),64+32*u.argc(f)) then return
       role = u.role(f)
       _result[f] = u.result(f); _expose[f] = u.exported(f); _base[f] = _formtype[0]
+      _anycall[f] = 0; _incount[f] = 0; _hasalias[f] = 0
       _fname[f] = u.symbol(f); _fidentity[f] = u.identity(f)
       _fwireresult[f] = u.wireresult(f); _fsignature[f] = u.arguments(f)
       _fkind[f] = 'b'
@@ -500,6 +510,7 @@ unit: class
   formal: method = .void
     arg t = .string, exposed = .int, optional = .int
     i = _formtype[0]+1; _formtype[i] = t; _alias[i] = exposed; _optional[i] = optional
+    if exposed then _hasalias[_result[0]] = 1
     return
   meta: method = .void
     arg text = .string
@@ -608,7 +619,7 @@ unit: class
     if sharearg then do
       /* Non-rebound non-expose object formal shares incoming a<formal> cell
        * so mutating method calls observe the caller's live object instance. */
-      _roshare[s] = formal; _binding[i] = s; _pinned[s] = 1
+      _roshare[s] = formal; _binding[i] = s; _pinned[s] = 1; _hasalias[_fn] = 1
       if _optional[i] then do
         _presence[i] = append('present','truth')
         if _presence[i] > 0 then _index[_presence[i]] = formal
@@ -736,6 +747,7 @@ unit: class
       _numeric[_fn] = 1; _retain[_fn] = 1
     end
     if left(mnemonic,3) == 'sig' | mnemonic == 'linkarg' | mnemonic == 'exit' | mnemonic == 'bpon' | mnemonic == 'bpoff' then _retain[_fn] = 1
+    if left(mnemonic,4) == 'call' | mnemonic == 'dcall' | left(mnemonic,7) == 'resolve' then _anycall[_fn] = 1
     call recordsite(r,'raw',mnemonic)
     handler = 0; ord = 0
     if operands \== '' then do
@@ -802,6 +814,7 @@ unit: class
     i = .int; s = .int; v = .int; f = .int; isopt = .int; found = .string
     r = append(form,t,target)
     if r = 0 then return 0
+    _anycall[_fn] = 1
     if form \== 'direct' then _retain[_fn] = 1
     call recordsite(r,form,target)
     if resolver > 0 then do; call usevalue(r,resolver); call recordoperand(r,'%v'); end
@@ -816,6 +829,7 @@ unit: class
           _count[r] = <max>(_count[r],_arity[f])
           _prior[r] = _incoming[f]; _incoming[f] = r
           _outgoing[_fn] = _outgoing[_fn]+1
+          _incount[f] = _incount[f]+1
         end
       end
     end
@@ -910,6 +924,8 @@ unit: class
     end
     if draft.error() \== '' then do; call fail(draft.error()); return; end
     value = .llir..valuehandle; args = .object[]; ext = .llir..opdraft; built = .llir..opview
+    mstore = .llir..arena; pnames = .string[]
+    do j = 1 to 16; pnames[j] = 'p' || j; end
     bits = .binary; call binresize bits,8
     previous = -1; endpos = -1; nextopid = 0; t = .int
     do r = 1 to _rows
@@ -947,7 +963,8 @@ unit: class
         otherwise do
           ext = block.operation(_ops[_spec[r]] as .llir..operation,origin)
           do j = 1 to _inputs[r]
-            call ext.input('p' || j,args[j] as .llir..valuehandle)
+            if j > pnames[0] then pnames[j] = 'p' || j
+            call ext.input(pnames[j],args[j] as .llir..valuehandle)
           end
           <at..i64>(0) bits = r
           call ext.attribute('site',bits); built = ext.finish()
@@ -973,9 +990,9 @@ unit: class
       if _trafter[t] > 0 then _trafter[t] = _rowopid[_trafter[t]]
       if _trval[t] > 0 then _trval[t] = _rowvalid[_trval[t]]
     end
-    do i = 1 to _module.operations()
-      opv = _module.operation(i)
-      if opv.name() == 'core.protect' then _dyn_prot[_dyn_prot[0] + 1] = i
+    mstore = dereference _module.storage()
+    do i = 1 to mstore.count(3)
+      if mstore.get(3,i,1) = 10 then _dyn_prot[_dyn_prot[0] + 1] = i
     end
     return
 
@@ -1001,17 +1018,26 @@ unit: class
   transform: method = .void
     r = .int; f = .int; s = .int; ordinal = .int; ok = .int; id = .int
     reason = .string; expansion = .llirservices..change; region = .llirinline..region
-    newid = .int; lbl = .int
+    newid = .int; lbl = .int; hasedit = 0; caninline = 0
     call acyclic()
     if \charge(_rows) then return
     remaining = _maxwork-_work
-    edit = .llirinline..request(reference _module,remaining,remaining,_maxbytes)
+    edit = .llirinline..request
     empty = .int[]; inputs = .int[]; caller = .int[]; callee = .int[]
     selected = 0; sites = .int[]; i = .int; j = .int; row = .int
     do r = 1 to _rows
       f = _call[r]
       if f = 0 then iterate
-      if _retain[f] | _outgoing[f] > 0 | _numeric[_parent[_where[r]]] | _cost[f] > 64 | _count[r] <> _arity[f] then iterate
+      if _retain[f] | _outgoing[f] > 0 | _numeric[_parent[_where[r]]] | _cost[f] > 32 | _count[r] <> _arity[f] then iterate
+      /* No argument, alias or result to specialise. Leave the call to
+       * RXI1 before even one such site triggers a whole-module rebuild. */
+      if _arity[f] = 0 & _result[f] == '.void' then iterate
+      caninline = 0
+      if _anycall[f] = 0 then do
+        if _incount[f] = 1 | (_cost[f] <= 16 & _incount[f] * _cost[f] <= 48) then caninline = 1
+      end
+      else if _hasalias[f] & _incount[f] = 1 then caninline = 1
+      if \caninline then iterate
       inputs = empty; caller = empty; callee = empty; ordinal = 0; ok = 1
       do i = 1 to _arity[f]
         j = _base[f]+i; s = _actualslot[_actual[r]+i]
@@ -1024,6 +1050,10 @@ unit: class
         else do; ok = 0; leave; end
       end
       if \ok then iterate
+      if \hasedit then do
+        edit = .llirinline..request(reference _module,remaining,remaining,_maxbytes)
+        hasedit = 1
+      end
       id = _callid[r]
       reason = edit.select(id,f,inputs,caller,callee)
       if reason == '' then do; selected = selected+1; sites[id] = r; end
@@ -1062,7 +1092,9 @@ unit: class
       end
       _module = expansion.result()
     end
-    if \charge(edit.work()) then return
+    if hasedit then do
+      if \charge(edit.work()) then return
+    end
     arena = dereference _module.storage()
     visits = arena.count(2)+arena.count(3)+arena.count(4)+arena.count(5)
     remaining = _maxwork-_work

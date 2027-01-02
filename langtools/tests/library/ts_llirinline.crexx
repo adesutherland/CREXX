@@ -70,6 +70,7 @@ main: procedure = .int
   graph = makegraph(contract,1,0); edit = .llirinline..request(reference graph); reason = edit.select(2,2,mapping)
   graph = makegraph(contract,4,0); change = edit.change()
   failures = failures + check(change.status() = 'invalid' & pos('OWNER',change.message()) > 0 & edit.regions() = 0,'replaced source publishes no candidate or region authority')
+  failures = failures + repeatandownerprotocol(contract,exactwork)
   failures = failures + exposedcases(contract) + invalidslotmaps(contract)
   say 'failures=' || failures
   return failures
@@ -531,6 +532,108 @@ invalidslotmaps: procedure = .int
     failures = failures + check(reason == expected & change.status() == 'invalid' & change.message() == reason,kind || ' expected ' || expected || ' got ' || reason)
     failures = failures + check(edit.regions() = 0 & bin2x(retained.binary()) == bin2x(saved) & bin2x(graph.binary()) == bin2x(saved),kind || ' publishes neither a new graph nor region')
   end
+  return failures
+
+expiredrequest: procedure = .llirinline..request
+  arg contract = .llir..contract, stage = .int, expose saved = .binary
+  localgraph = makegraph(contract,2,0); saved = localgraph.binary()
+  mapping = .int[]; mapping[1] = 1
+  edit = .llirinline..request(reference localgraph)
+  if stage >= 1 then ignored = edit.select(2,2,mapping)
+  if stage >= 2 then ignoredchange = edit.change()
+  return edit
+
+/* Independent checks for repeatable change()/map/region queries across
+ * straight-line and CFG expansions, replaced or expired source owners,
+ * and sticky refusal states retaining the original verified input module. */
+repeatandownerprotocol: procedure = .int
+  arg contract = .llir..contract, exactwork = .int
+  failures = 0; kind = .int; i = .int; stage = .int
+  mapping = .int[]; mapping[1] = 1; badmap = .int[]; badmap[1] = 0
+  graph = .llir..module; first = .llirservices..change; second = .llirservices..change
+  third = .llirservices..change; g1 = .llir..module; g2 = .llir..module
+  edit = .llirinline..request
+  r1 = .llirinline..region; r2 = .llirinline..region; store = .llir..arena
+  saved = .binary; closedreason = .string; reason = .string; work1 = .int; rem1 = .int
+
+  /* 1. Repeating a successful request preserves status, candidate bytes,
+   *    operation/value/block maps, region coordinates, and cumulative work. */
+  do kind = 1 to 2
+    graph = makegraph(contract,kind,0); saved = graph.binary()
+    store = dereference graph.storage()
+    edit = .llirinline..request(reference graph)
+    reason = edit.select(2,2,mapping)
+    first = edit.change(); work1 = edit.work(); rem1 = edit.remaining()
+    r1 = edit.region(1)
+    closedreason = edit.select(2,2,mapping)
+    second = edit.change(); r2 = edit.region(1)
+    g1 = first.result(); g2 = second.result()
+    failures = failures + check(reason == '' & first.status() == 'changed' & second.status() == 'changed','repeat successful status ' || kind)
+    failures = failures + check(pos('LL_IR_INLINE_LIFECYCLE:',closedreason) = 1,'selection closed after change ' || kind)
+    failures = failures + check(g1.error() == '' & g2.error() == '' & g2.operations() = g1.operations() & bin2x(g1.binary()) == bin2x(g2.binary()),'repeat change preserves published candidate ' || kind)
+    failures = failures + check(bin2x(graph.binary()) == bin2x(saved) & edit.work() = work1 & edit.remaining() = rem1,'repeat queries charge no extra work ' || kind)
+    failures = failures + outcome(reference g2,kind)
+    do i = 1 to store.count(3)
+      failures = failures + check(second.operation(i) = first.operation(i),'repeat operation map ' || kind || ':' || i)
+    end
+    if kind = 2 then failures = failures + check(second.operation(2) > 0 & second.operation(3) > 0,'CFG call entry jump and caller tail remain mapped on repeat query')
+    do i = 1 to store.count(4)
+      failures = failures + check(second.value(i) > 0 & second.value(i) = first.value(i),'repeat value map ' || kind || ':' || i)
+    end
+    do i = 1 to store.count(2)
+      failures = failures + check(second.block(i) > 0 & second.block(i) = first.block(i),'repeat block map ' || kind || ':' || i)
+    end
+    failures = failures + check(edit.regions() = 1 & r2.site() = r1.site() & r2.callee() = r1.callee() & r2.entry() = r1.entry() & r2.continuation() = r1.continuation() & r2.exits() = r1.exits(),'repeat region coordinates ' || kind)
+  end
+
+  /* 2. Replaced owner before and after publication retains the original
+   *    verified input module (not an empty module or the replacement). */
+  graph = makegraph(contract,1,0); saved = graph.binary()
+  edit = .llirinline..request(reference graph); reason = edit.select(2,2,mapping)
+  graph = makegraph(contract,4,0)
+  first = edit.change(); second = edit.change(); g1 = first.result(); g2 = second.result()
+  failures = failures + check(first.status() == 'invalid' & second.status() == 'invalid' & pos('LL_IR_INLINE_OWNER:',second.message()) = 1,'replaced owner status repeats cleanly')
+  failures = failures + check(g1.error() == '' & bin2x(g1.binary()) == bin2x(saved) & bin2x(g2.binary()) == bin2x(saved),'replaced owner retains original verified source module')
+  failures = failures + check(second.operation(2) = 2 & second.value(1) = 1 & second.block(1) = 1 & edit.regions() = 0 & edit.region(1).site() = 0,'replaced owner falls back to identity maps and zero regions')
+
+  graph = makegraph(contract,2,0); saved = graph.binary()
+  edit = .llirinline..request(reference graph); reason = edit.select(2,2,mapping)
+  first = edit.change()
+  graph = makegraph(contract,4,0)
+  second = edit.change(); g2 = second.result()
+  failures = failures + check(first.status() == 'changed' & second.status() == 'invalid' & pos('LL_IR_INLINE_OWNER:',second.message()) = 1,'owner replaced after publication invalidates repeat queries')
+  failures = failures + check(g2.error() == '' & bin2x(g2.binary()) == bin2x(saved) & second.operation(2) = 2 & edit.regions() = 0,'post-publication replaced owner reverts to original source and zero regions')
+
+  /* 3. Expired owner before select, before change, and after initial change. */
+  do stage = 0 to 2
+    edit = expiredrequest(contract,stage,saved)
+    if stage = 0 then do
+      reason = edit.select(2,2,mapping)
+      failures = failures + check(pos('LL_IR_INLINE_OWNER:',reason) = 1,'expired owner rejects select')
+    end
+    first = edit.change(); second = edit.change(); g1 = first.result(); g2 = second.result()
+    failures = failures + check(first.status() == 'invalid' & second.status() == 'invalid' & pos('LL_IR_INLINE_OWNER:',second.message()) = 1,'expired owner status stage ' || stage)
+    failures = failures + check(g1.error() == '' & bin2x(g1.binary()) == bin2x(saved) & bin2x(g2.binary()) == bin2x(saved) & edit.regions() = 0 & edit.region(1).site() = 0,'expired owner retains original verified source stage ' || stage)
+  end
+
+  /* 4. Repeatable refusal states (keep, limit, invalid) and sticky refusal
+   *    diagnostics even if the caller later replaces its variable. */
+  graph = makegraph(contract,5,0); saved = graph.binary()
+  edit = .llirinline..request(reference graph); reason = edit.select(2,2,mapping)
+  first = edit.change(); second = edit.change(); g2 = second.result()
+  failures = failures + check(first.status() == 'keep' & second.status() == 'keep' & edit.refusal(2) == reason & bin2x(g2.binary()) == bin2x(saved) & second.operation(2) = 2,'repeat keep refusal retains source and site reason')
+
+  graph = makegraph(contract,1,0); saved = graph.binary()
+  edit = .llirinline..request(reference graph,exactwork - 1); reason = edit.select(2,2,mapping)
+  first = edit.change(); second = edit.change()
+  graph = makegraph(contract,4,0); third = edit.change(); g2 = third.result()
+  failures = failures + check(first.status() == 'limit' & second.status() == 'limit' & third.status() == 'limit' & third.message() == first.message() & bin2x(g2.binary()) == bin2x(saved),'sticky limit refusal survives repeat queries and owner replacement')
+
+  graph = makegraph(contract,1,0); saved = graph.binary()
+  edit = .llirinline..request(reference graph); reason = edit.select(2,2,badmap)
+  first = edit.change(); second = edit.change()
+  graph = makegraph(contract,4,0); third = edit.change(); g2 = third.result()
+  failures = failures + check(first.status() == 'invalid' & second.status() == 'invalid' & third.status() == 'invalid' & third.message() == first.message() & bin2x(g2.binary()) == bin2x(saved),'sticky invalid-map refusal survives repeat queries and owner replacement')
   return failures
 
 check: procedure = .int

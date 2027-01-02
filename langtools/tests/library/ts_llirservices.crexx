@@ -95,11 +95,42 @@ main: procedure = .int
   change = llirservices..lower(reference graph,source)
   preserved = change.result()
   failures = failures + check(change.status() = 'changed' & preserved.text() = graph.text(),'identity-schema reconstruction')
+  failures = failures + copied_contracts()
   other = graph; expired = .llirservices..facts(reference other); other = folded
   failures = failures + check(expired.valid() = 0,'facts expire on owner replacement')
   failures = failures + flowtest(source)
   say 'failures=' || failures
   return failures
+
+/* Each value copy starts with the same identity. Operation 1 can then
+ * acquire a different name or signature before each copy freezes. */
+copied_contracts: procedure = .int
+  base = .llir..schema()
+  source = fork_contract(base,'add','left')
+  renamed = fork_contract(base,'subtract','left')
+  altered = fork_contract(base,'add','lhs')
+  graph = makegraph(source)
+  failures = check(graph.error() == '' & renamed.error() == '' & altered.error() == '' & ,
+    source.identity() = renamed.identity() & source.identity() = altered.identity() & ,
+    source.manifest() \== renamed.manifest() & source.manifest() \== altered.manifest(),'independent frozen copies share a schema identity')
+  if failures > 0 then return failures
+  saved = graph.binary()
+  change = llirservices..lower(reference graph,renamed)
+  failures = failures + check(change.status() == 'keep' & pos('no lowering registered for demo.add',change.message()) > 0 & ,
+    change.result().binary() == saved & graph.binary() == saved,'different operation at the same ordinal cannot replace demo.add')
+  change = llirservices..lower(reference graph,altered)
+  failures = failures + check(change.status() == 'invalid' & pos('target changed operation contract demo.add',change.message()) > 0 & ,
+    change.result().binary() == saved & graph.binary() == saved,'copied schema cannot change a named input')
+  return failures
+
+fork_contract: procedure = .llir..contract
+  arg registry = .llir..schema, name = .string, first = .string
+  family = registry.family('demo',1)
+  integer = family.type('integer',.llir..intcodec() as .object)
+  op = family.operation(name)
+  call op.input(first,integer); call op.input('right',integer); call op.output('value',integer)
+  call op.state('none'); call op.failure('none'); call op.termination('returns')
+  return registry.finish()
 
 makeschema: procedure = .llir..contract
   arg mode = .string, targetop = .llir..operation

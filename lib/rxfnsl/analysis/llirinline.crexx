@@ -151,6 +151,7 @@ request: class
   _spills = .int[]
   _regions = .object[]
   _result = .llir..module
+  _tmp_types = .int[]
   *: factory
     arg owner = reference .llir..module, work = 1000000, entries = 1000000, bytes = 67108864
     _owner = owner; graph = dereference owner
@@ -418,7 +419,8 @@ request: class
     source = dereference _source; dst_r = reference _dest; dst = dereference dst_r
     do i = 1 to source.poolsize() while dst.error() = ''
       if spend() = 0 then return
-      id = dst.pool(source.bits(i))
+      p_ref = source.bitsref(i); p = dereference p_ref
+      id = dst.pool(p)
     end
     do t = 1 to 13 while dst.error() = ''
       if t = 3 | t = 4 | t = 6 | t = 7 | t = 11 then iterate
@@ -516,16 +518,17 @@ request: class
   /** Schema-directed exact instruction and attribute copying. Auxiliary IDs
    * are remapped by the core owner only for LOAD/STORE's private slot IDs. */
   copyop: method = .int
-    arg oldop = .int, block = .int, inputs = .int[], edges = .int[], origin = .int, aux = .int
+    arg oldop = .int, block = .int, expose inputs = .int[], expose edges = .int[], origin = .int, aux = .int
     i = .int; old = .int; id = .int
-    source = dereference _source; schema = dereference _contract.data(); types = .int[]
+    source = dereference _source; schema = dereference _contract.data()
+    clear _tmp_types
     dst_r = reference _dest; dst = dereference dst_r
     do i = 1 to source.get(3,oldop,7)
-      types[i] = source.get(4,source.result(oldop,i),3)
+      _tmp_types[i] = source.get(4,source.result(oldop,i),3)
     end
-    if spend(1 + inputs[0] + types[0] + edges[0]) = 0 then return 0
+    if spend(1 + inputs[0] + _tmp_types[0] + edges[0]) = 0 then return 0
     opcode = source.get(3,oldop,1)
-    newop = dst.append(block,opcode,inputs,types,edges,origin,aux)
+    newop = dst.append(block,opcode,inputs,_tmp_types,edges,origin,aux)
     if newop = 0 then return 0
     if opcode > 16 then do
       count = schema.arity(opcode - 16,3)
@@ -769,7 +772,7 @@ request: class
         call fail(status,dst.error()); return
       end
       if validowner() = 0 then return
-      _result = .llir..module(_dest); _status = 'changed'
+      _result = .llir..module.adopted(_dest); _status = 'changed'
     on signal as problem
       call fail('invalid','LL_IR_INLINE: ' || problem.name() || ': ' || problem.message())
     end

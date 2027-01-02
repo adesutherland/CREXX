@@ -401,6 +401,7 @@ schema_data: class
   _evaluators = .object[]
   _verifiers = .object[]
   _lowerers = .object[]
+  _opflags = .int[]
   _fieldindex = .binary
   _fieldids = .binary
   _indexready = .int
@@ -665,17 +666,48 @@ schema_data: class
     if which = 1 then return _evaluators[op]
     if which = 2 then return _verifiers[op]
     return _lowerers[op]
+  ispure: method = .int
+    arg op = .int
+    if _indexready then do
+      if op < 1 | op > _ops[0] then return 0
+      return (_opflags[op] <has> 1)
+    end
+    return _flow[op] = 'next' & _states[op] = 'none' & _failures[op] = 'none' & _termination[op] = 'returns'
+  canevaluate: method = .int
+    arg op = .int
+    if _indexready then do
+      if op < 1 | op > _ops[0] then return 0
+      return (_opflags[op] <has> 2)
+    end
+    if _flow[op] <> 'next' | _states[op] <> 'none' | _failures[op] = 'unknown' | _termination[op] <> 'returns' then return 0
+    return (_evaluators[op] is .llir..evaluator)
+  isterminal: method = .int
+    arg op = .int
+    if _indexready then do
+      if op < 1 | op > _ops[0] then return 0
+      return (_opflags[op] <has> 4)
+    end
+    return _flow[op] = 'terminal'
   freeze: method = .int
     _sealed = 1
     if _error <> '' | _indexready then return _error = ''
     /* Derive ordered global IDs once, keeping mutable/poisoned reads on the
      * original field table. Publish owned buffers only after both are complete. */
-    index = .binary; ids = .binary
+    index = .binary; ids = .binary; flags = .int[]; fbits = .int
     fld_ref = reference _fields; fld = dereference fld_ref
     slots = _ops[0] * 3; fields = fld.size()
     call binresize index,slots * 8
     call binresize ids,fields * 4
     i = .int; at = .int; op = .int; mode = .int; count = .int; first = .int
+    do i = 1 to _ops[0]
+      fbits = 0
+      if _flow[i] = 'next' & _states[i] = 'none' & _termination[i] = 'returns' then do
+        if _failures[i] = 'none' then fbits = fbits + 1
+        if _failures[i] <> 'unknown' & (_evaluators[i] is .llir..evaluator) then fbits = fbits + 2
+      end
+      if _flow[i] = 'terminal' then fbits = fbits + 4
+      flags[i] = fbits
+    end
     do i = 0 to slots - 1
       <at..u32>(i * 8) index = 0
       <at..u32>(i * 8 + 4) index = 0
@@ -700,7 +732,7 @@ schema_data: class
       <at..u32>((first + count) * 4) ids = i
       <at..u32>(at + 4) index = count + 1
     end
-    _fieldindex = index; _fieldids = ids; _indexready = 1
+    _opflags = flags; _fieldindex = index; _fieldids = ids; _indexready = 1
     return _error = ''
   manifest: method = .string
     if _manifestready then return _manifest
@@ -972,11 +1004,15 @@ arena: class
   _t12 = .llir..table
   _t13 = .llir..table
   _deferrednames = .int
+  _maxextop = .int
+  _s_in = .int[]
+  _s_ty = .int[]
+  _s_ed = .int[]
   *: factory
     arg contract = .llir..contract, entries = 1000000, bytes = 67108864, deferrednames = 0
     _identity = nextidentity(); _contract = contract; _sealed = 0; _error = contract.error()
     _entries = 0; _bytes = 0; _entrylimit = entries; _bytelimit = bytes
-    _deferrednames = deferrednames
+    _deferrednames = deferrednames; _maxextop = contract.ops()
     _emptypool = ''x as .binary
     if lllimits..allowance(entries) = 0 | lllimits..allowance(bytes) = 0 then _error = 'LL_IR_BUDGET: entries and bytes must be positive'
     if _error = '' & deferrednames <> 0 & deferrednames <> 1 then _error = 'LL_IR_NAME: deferred admission flag must be 0 or 1'
@@ -1411,7 +1447,7 @@ arena: class
     call put(8,id,1,type.id()); call put(8,id,2,dataid)
     return id
   append: method = .int
-    arg blockid = .int, opcode = .int, operands = .int[], types = .int[], edges = .int[], originid = .int, aux = 0
+    arg blockid = .int, opcode = .int, expose operands = .int[], expose types = .int[], expose edges = .int[], originid = .int, aux = 0
     if blockid < 1 | blockid > count(2) then do
       call fail('LL_IR_OWNER: operation requires a blockid'); return 0
     end
@@ -1451,13 +1487,22 @@ arena: class
       call put(7,item,1,edges[i])
     end
     return id
+  appendcore: method = .int
+    arg blockid = .int, opcode = .int, nin = .int, in1 = .int, in2 = .int, nty = .int, ty1 = .int, ned = .int, ed1 = .int, ed2 = .int, originid = .int, aux = 0
+    clear _s_in; clear _s_ty; clear _s_ed
+    if nin >= 1 then _s_in[1] = in1
+    if nin >= 2 then _s_in[2] = in2
+    if nty >= 1 then _s_ty[1] = ty1
+    if ned >= 1 then _s_ed[1] = ed1
+    if ned >= 2 then _s_ed[2] = ed2
+    return append(blockid,opcode,_s_in,_s_ty,_s_ed,originid,aux)
   /** Structural termination is shared by construction and decoded verification. */
   terminal: method = .int
     arg opcode = .int
     if (opcode >= 5 & opcode <= 7) | opcode = 10 then return 1
+    if opcode <= 16 | opcode > _maxextop + 16 then return 0
     con_ref = reference _contract; con = dereference con_ref; schema = dereference con.data()
-    if opcode > 16 & opcode <= schema.ops() + 16 then return schema.flow(opcode - 16) = 'terminal'
-    return 0
+    return schema.isterminal(opcode - 16)
   operand: method = .int
     arg op = .int, index = .int
     if index < 1 | index > get(3,op,5) then call bad('LL_IR_OPERAND: ordinal is outside operation')
@@ -1953,8 +1998,8 @@ block: class
     id = 0
     if at.belongs(_owner) = 0 then call store.fail('LL_IR_OWNER: constant origin belongs to another module')
     if store.error() = '' then do
-      c = store.constant(type,bits); inputs = .int[]; types = .int[]; edges = .int[]; types[1] = type.id()
-      if c > 0 then id = store.append(_id,1,inputs,types,edges,at.id(),c)
+      c = store.constant(type,bits)
+      if c > 0 then id = store.appendcore(_id,1,0,0,0,1,type.id(),0,0,0,at.id(),c)
     end
     return .llir..valuehandle(_owner,store.result(id))
   binary: method = .llir..valuehandle
@@ -1966,11 +2011,7 @@ block: class
     if store.error() = '' then do
       if schema.arity(opcode.id(),1) <> 2 | schema.arity(opcode.id(),2) <> 1 | schema.arity(opcode.id(),3) <> 0 then call store.fail('LL_IR_ARITY: binary shorthand requires two inputs, one result and no attributes')
       else if schema.flow(opcode.id()) <> 'next' then call store.fail('LL_IR_CONTROL: binary shorthand requires next control')
-      else do
-        inputs = .int[]; types = .int[]; edges = .int[]
-        inputs[1] = left.id(); inputs[2] = right.id(); types[1] = schema.fieldtype(opcode.id(),2,1)
-        id = store.append(_id,16 + opcode.id(),inputs,types,edges,at.id())
-      end
+      else id = store.appendcore(_id,16 + opcode.id(),2,left.id(),right.id(),1,schema.fieldtype(opcode.id(),2,1),0,0,0,at.id(),0)
     end
     return .llir..valuehandle(_owner,store.result(id))
   operation: method = .llir..opdraft
@@ -1981,19 +2022,13 @@ block: class
     arg target = .llir..slot, at = .llir..origin
     call require(); store = dereference _owner; id = 0
     if target.belongs(_owner) = 0 | at.belongs(_owner) = 0 then call store.fail('LL_IR_OWNER: load slot or origin belongs to another module')
-    if store.error() = '' then do
-      inputs = .int[]; types = .int[]; edges = .int[]; types[1] = store.get(5,target.id(),2)
-      id = store.append(_id,3,inputs,types,edges,at.id(),target.id())
-    end
+    if store.error() = '' then id = store.appendcore(_id,3,0,0,0,1,store.get(5,target.id(),2),0,0,0,at.id(),target.id())
     return .llir..valuehandle(_owner,store.result(id))
   store: method = .void
     arg target = .llir..slot, input = .llir..valuehandle, at = .llir..origin
     call require(); data = dereference _owner
     if target.belongs(_owner) = 0 | input.belongs(_owner) = 0 | at.belongs(_owner) = 0 then call data.fail('LL_IR_OWNER: store operands belong to another module')
-    if data.error() = '' then do
-      inputs = .int[]; types = .int[]; edges = .int[]; inputs[1] = input.id()
-      id = data.append(_id,4,inputs,types,edges,at.id(),target.id())
-    end
+    if data.error() = '' then id = data.appendcore(_id,4,1,input.id(),0,0,0,0,0,0,at.id(),target.id())
     return
   /** Read the invocation value without changing original presence. */
   readarg: method = .llir..valuehandle
@@ -2006,14 +2041,12 @@ block: class
       if fallback.belongs(_owner) = 0 then call store.fail('LL_IR_OWNER: foreign fallback value')
     end
     if store.error() = '' then do
-      inputs = .int[]; types = .int[]; edges = .int[]
       row = store.get(1,fn,4) + ordinal - 1
-      types[1] = store.get(12,row,2); opcode = 2
       if store.get(12,row,3) <> ?fallback then call store.fail('LL_IR_SIGNATURE: fallback must match argument optionality')
-      if ?fallback then do
-        inputs[1] = fallback.id(); opcode = 9
+      if store.error() = '' then do
+        if ?fallback then id = store.appendcore(_id,9,1,fallback.id(),0,1,store.get(12,row,2),0,0,0,at.id(),ordinal)
+        else id = store.appendcore(_id,2,0,0,0,1,store.get(12,row,2),0,0,0,at.id(),ordinal)
       end
-      if store.error() = '' then id = store.append(_id,opcode,inputs,types,edges,at.id(),ordinal)
     end
     return .llir..valuehandle(_owner,store.result(id))
   hasarg: method = .llir..valuehandle
@@ -2022,28 +2055,19 @@ block: class
     if store.reserve(0,0) = 0 then return .llir..valuehandle(_owner,0)
     if ordinal < 1 | ordinal > store.get(1,fn,5) then call store.fail('LL_IR_SIGNATURE: unknown argument ordinal')
     if at.belongs(_owner) = 0 then call store.fail('LL_IR_OWNER: argument origin belongs to another module')
-    if store.error() = '' then do
-      inputs = .int[]; types = .int[]; edges = .int[]; types[1] = 2
-      id = store.append(_id,8,inputs,types,edges,at.id(),ordinal)
-    end
+    if store.error() = '' then id = store.appendcore(_id,8,0,0,0,1,2,0,0,0,at.id(),ordinal)
     return .llir..valuehandle(_owner,store.result(id))
   jump: method = .void
     arg target = .llir..block, at = .llir..origin
     call require(); store = dereference _owner
     if target.belongs(_owner) = 0 | at.belongs(_owner) = 0 then call store.fail('LL_IR_OWNER: jump target or origin belongs to another module')
-    if store.error() = '' then do
-      inputs = .int[]; types = .int[]; edges = .int[]; edges[1] = target.id()
-      id = store.append(_id,5,inputs,types,edges,at.id())
-    end
+    if store.error() = '' then id = store.appendcore(_id,5,0,0,0,0,0,1,target.id(),0,at.id(),0)
     return
   branch: method = .void
     arg condition = .llir..valuehandle, yes = .llir..block, no = .llir..block, at = .llir..origin
     call require(); store = dereference _owner
     if condition.belongs(_owner) = 0 | yes.belongs(_owner) = 0 | no.belongs(_owner) = 0 | at.belongs(_owner) = 0 then call store.fail('LL_IR_OWNER: branch operands belong to another module')
-    if store.error() = '' then do
-      inputs = .int[]; types = .int[]; edges = .int[]; inputs[1] = condition.id(); edges[1] = yes.id(); edges[2] = no.id()
-      id = store.append(_id,6,inputs,types,edges,at.id())
-    end
+    if store.error() = '' then id = store.appendcore(_id,6,1,condition.id(),0,0,0,2,yes.id(),no.id(),at.id(),0)
     return
   /** Declare protected invocation control without an evaluated condition.
    * @param normal Ordinary continuation after setup.
@@ -2054,28 +2078,19 @@ block: class
     arg normal = .llir..block, exceptional = .llir..block, at = .llir..origin
     call require(); store = dereference _owner
     if normal.belongs(_owner) = 0 | exceptional.belongs(_owner) = 0 | at.belongs(_owner) = 0 then call store.fail('LL_IR_OWNER: protect successors or origin belong to another module')
-    if store.error() = '' then do
-      inputs = .int[]; types = .int[]; edges = .int[]; edges[1] = normal.id(); edges[2] = exceptional.id()
-      id = store.append(_id,10,inputs,types,edges,at.id())
-    end
+    if store.error() = '' then id = store.appendcore(_id,10,0,0,0,0,0,2,normal.id(),exceptional.id(),at.id(),0)
     return
   returnvoid: method = .void
     arg at = .llir..origin
     call require(); store = dereference _owner
     if at.belongs(_owner) = 0 then call store.fail('LL_IR_OWNER: return origin belongs to another module')
-    if store.error() = '' then do
-      inputs = .int[]; types = .int[]; edges = .int[]
-      id = store.append(_id,7,inputs,types,edges,at.id())
-    end
+    if store.error() = '' then id = store.appendcore(_id,7,0,0,0,0,0,0,0,0,at.id(),0)
     return
   returnvalue: method = .void
     arg input = .llir..valuehandle, at = .llir..origin
     call require(); store = dereference _owner
     if input.belongs(_owner) = 0 | at.belongs(_owner) = 0 then call store.fail('LL_IR_OWNER: return value or origin belongs to another module')
-    if store.error() = '' then do
-      inputs = .int[]; types = .int[]; edges = .int[]; inputs[1] = input.id()
-      id = store.append(_id,7,inputs,types,edges,at.id())
-    end
+    if store.error() = '' then id = store.appendcore(_id,7,1,input.id(),0,0,0,0,0,0,at.id(),0)
     return
 
 /** Borrowed valuehandle handle. A reference plus owner serial prevents stale reuse. */
@@ -2386,10 +2401,11 @@ opdraft: class
   _present = .int[]
   _done = .int
   _attributeconstants = .int[]
+  _nextin = .int
   *: factory
     arg owner = reference .llir..arena, blockid = .int, opcode = .llir..operation, at = .llir..origin
     _owner = owner; store = dereference owner; _identity = store.identity()
-    _block = blockid; _op = opcode.id(); _origin = at.id(); _done = 0
+    _block = blockid; _op = opcode.id(); _origin = at.id(); _done = 0; _nextin = 1
     contract = dereference store.contract(); schema = dereference contract.data()
     if opcode.schemaid() <> contract.identity() | _op < 1 | _op > schema.ops() | at.belongs(owner) = 0 then call store.fail('LL_IR_SCHEMA: invalid extension draft contract or origin')
     return
@@ -2404,19 +2420,27 @@ opdraft: class
     if input.belongs(_owner) = 0 then do
       call store.fail('LL_IR_OWNER: extension operand belongs to another module'); return
     end
-    i = schema.fieldordinal(_op,1,name)
+    i = 0
+    if _nextin <= schema.arity(_op,1) then do
+      if schema.fieldname(_op,1,_nextin) == name then i = _nextin
+    end
+    if i = 0 then i = schema.fieldordinal(_op,1,name)
     if i > 0 then do
-      if _inputs[i] <> 0 then call store.fail('LL_IR_INPUT: duplicate input ' || name)
-      _inputs[i] = input.id(); return
+      if i <= _inputs[0] then if _inputs[i] <> 0 then call store.fail('LL_IR_INPUT: duplicate input ' || name)
+      _inputs[i] = input.id(); _nextin = i + 1; return
     end
     call store.fail('LL_IR_INPUT: unknown input ' || name)
     return
   attribute: method = .void
     arg name = .string, bits = .binary
     call require(); store = dereference _owner; contract = dereference store.contract(); schema = dereference contract.data()
-    i = schema.fieldordinal(_op,3,name)
+    i = 0
+    if schema.arity(_op,3) = 1 then do
+      if schema.fieldname(_op,3,1) == name then i = 1
+    end
+    if i = 0 then i = schema.fieldordinal(_op,3,name)
     if i > 0 then do
-      if _present[i] then call store.fail('LL_IR_ATTRIBUTE: duplicate attribute ' || name)
+      if i <= _present[0] then if _present[i] then call store.fail('LL_IR_ATTRIBUTE: duplicate attribute ' || name)
       _attributes[i] = bits; _present[i] = 1; return
     end
     call store.fail('LL_IR_ATTRIBUTE: unknown attribute ' || name)

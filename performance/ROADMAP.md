@@ -22,6 +22,13 @@ ledgers and superseded runs are available in Git history.
 
 ## Current Position
 
+**COMP-PIPE-01 / #766 (1 January 2027).** The
+[compiler plan](../research/level-l/compilers/PLAN.md) owns CC-STEP-11.
+Adrian accepted the final Level B and G Simula comparison on 2 January 2027.
+Keep zero-argument void calls for the assembler and linker. Preserve
+source-level specialisation, observable aliases and diagnostics. The compiler
+plan tracks integration and publication checks separately.
+
 **Level L optimisation authority.** The [comparative strategy](../research/level-l/toolchain/PLAN.md#active-strategy)
 owns focused Rexx/native/LLVM algorithm research and optional RXPA delivery. The [stopped-approach record](../research/level-l/toolchain/PLAN.md#stopped-approach)
 is the sole account of the former interpreted performance programme.

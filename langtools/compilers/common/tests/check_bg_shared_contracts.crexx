@@ -1159,6 +1159,7 @@ main: procedure = .int expose checks failures
    *    Provider Conflicts & Shared CLI Manifests (CC-BG-AC03, CC-BG-AC04)
    * ------------------------------------------------------------------------- */
   call verify_shared_imports_and_cli rxcb, rxcg, tool_path(bindir, 'rxc'), rxas, rxlink, vm, bindir, run_root
+  call verify_single_owner_inlining_witness rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, run_root
 
   if failures = 0 then do
     ignored = qa_common..remove_tree_verified(workdir, run_root)
@@ -1341,7 +1342,7 @@ verify_shared_imports_and_cli: procedure = .void expose checks failures
   chk_ok = qa_common..run_tool_capture(rxcb, chk_args, cout, cerr)
   ignored = qa_common..write_text_file(cli_sib, 'options levelb' || nl || 'namespace cli_helper expose val' || nl || 'val: procedure = .int' || nl || '  return 99' || nl)
   chk_stale = qa_common..run_tool_capture(rxcb, chk_args, cout, cerr)
-  call record_check((chk_ok = 0 & chk_stale <> 0), 'rxcb_project_deps_check_and_invalidation', 'ok=' || chk_ok || ' stale=' || chk_stale)
+  call record_check((chk_ok = 0 & chk_stale = 2), 'rxcb_project_deps_check_and_invalidation', 'ok=' || chk_ok || ' stale=' || chk_stale)
 
   /* Selective F/H project member dependency snapshots across Level B and Level G:
    * - unrelated sibling body edit keeps --check-project-dependencies current (rc=0)
@@ -1474,9 +1475,9 @@ verify_shared_imports_and_cli: procedure = .void expose checks failures
     ignored = qa_common..write_text_file(cons_deps, 'corrupt-snapshot')
     rc_c_corrupt_inv = qa_common..run_tool_capture(sel_tool, c_chk, cout, cerr)
 
-    call record_check((rc_cs = 0 & rc_c_beta_ok = 0 & rc_sc_ns <> 0 & rc_sc_add <> 0 & rc_sc_rem <> 0 & ,
-      rc_sc_ren <> 0 & rc_sc_optn <> 0 & rc_sc_optrx <> 0 & rc_c_trans_inv <> 0 & rc_c_shadow_inv <> 0 & ,
-      rc_c_hdrless_inv <> 0 & rc_c_corrupt_inv <> 0), ,
+    call record_check((rc_cs = 0 & rc_c_beta_ok = 0 & rc_sc_ns = 2 & rc_sc_add = 2 & rc_sc_rem = 2 & ,
+      rc_sc_ren = 2 & rc_sc_optn = 2 & rc_sc_optrx = 2 & rc_c_trans_inv = 2 & rc_c_shadow_inv = 2 & ,
+      rc_c_hdrless_inv = 2 & rc_c_corrupt_inv = 2), ,
       'selective_deps_invalidation_matrix_' || sel_tag, ,
       'cs=' || rc_cs || ' beta_ok=' || rc_c_beta_ok || ' ns=' || rc_sc_ns || ' add=' || rc_sc_add || ,
       ' rem=' || rc_sc_rem || ' ren=' || rc_sc_ren || ' optn=' || rc_sc_optn || ' optrx=' || rc_sc_optrx || ,
@@ -2337,4 +2338,184 @@ verify_order_independent_imports_and_ambiguity: procedure = .void expose checks 
   pargs[6] = f_span_b3; rc5 = qa_common..run_tool_capture(rxcb, pargs, cout, cerr); d5 = lower(cout || cerr)
   pargs[6] = f_span_g3; rc6 = qa_common..run_tool_capture(rxcg, pargs, cout, cerr); d6 = lower(cout || cerr)
   call record_check((rc1 <> 0 & pos('line 5, column 6', d1) > 0 & rc2 <> 0 & pos('line 5, column 6', d2) > 0 & rc3 <> 0 & pos('line 5, column 8', d3) > 0 & rc4 <> 0 & pos('line 5, column 8', d4) > 0 & rc5 <> 0 & pos('line 5, column 11', d5) > 0 & rc6 <> 0 & pos('line 5, column 11', d6) > 0), 'unresolved_callee_span_nested_and_parenless_b_and_g', d1 || ' | ' || d2 || ' | ' || d3 || ' | ' || d4 || ' | ' || d5 || ' | ' || d6)
+  return
+
+count_occurrences: procedure = .int
+  arg haystack = .string, needle = .string
+  cnt = 0; p = 1; nlen = length(needle)
+  if nlen = 0 then return 0
+  do forever
+    p = pos(needle, haystack, p)
+    if p = 0 then leave
+    cnt = cnt + 1
+    p = p + nlen
+  end
+  return cnt
+
+extract_proc_body: procedure = .string
+  arg rxas_txt = .string, proc_head = .string
+  nl = '0a'x; txt = norm_lf(rxas_txt)
+  ppos = 1; plen = length(txt); in_proc = 0; acc = ''
+  np = .int; rawline = .string; sline = .string
+  do while ppos <= plen
+    np = pos(nl, txt, ppos)
+    if np = 0 then np = plen + 1
+    rawline = substr(txt, ppos, np - ppos)
+    ppos = np + 1
+    sline = strip(rawline)
+    if sline == '' then iterate
+    if \in_proc then do
+      if pos(proc_head, sline) = 1 then do
+        in_proc = 1; acc = sline
+      end
+      iterate
+    end
+    if right(sline, 1) \== ':' & (pos('() .locals=', sline) > 0 | pos('() .expose=', sline) > 0) then leave
+    acc = acc || nl || sline
+  end
+  return acc
+
+/* CC-AC-13 (#766): Independent handwritten emitted-RXAS witness verifying:
+ *   1. Call-free tiny arithmetic leaf tiny_dbl() inlines & constant-folds in
+ *      main() (0 calls to tiny_dbl() in main(), folded immediate 42);
+ *   2. Single-site exposed-formal helper once_expose() inlines into main()
+ *      (0 calls to once_expose() in main(), preserving caller-slot mutation);
+ *   3. High-fan-in multi-BIF helper fmt_token() called at 10 sites in
+ *      scan_tokens() is NOT mass-cloned in compiler-emitted RXAS (exact 10
+ *      retained fmt_token() calls in scan_tokens(), 0 BIF calls inside
+ *      scan_tokens(), exact 1 call each to translate/strip/word/substr in the
+ *      entire module, and borrowed a1 formal in scan_tokens());
+ *   4. Execution across rxc-boot, rxc-b (-n & opt), rxc-g (-n & opt), and
+ *      rxc-g --run produces the exact independent expected output. */
+verify_single_owner_inlining_witness: procedure = .void expose checks failures
+  arg rxcboot = .string, rxcb = .string, rxcg = .string, rxas = .string, rxlink = .string, vm = .string, bindir = .string, run_root = .string
+  nl = '0a'x
+  wdir = qa_common..join_path(run_root, 'cc_ac_13_witness')
+  ignored = qa_common..mkdir_p(wdir)
+  body = ,
+    'import rxfnsb' || nl || ,
+    'tiny_dbl: procedure = .int' || nl || ,
+    '  arg v = .int' || nl || ,
+    '  return v + v' || nl || ,
+    'once_expose: procedure = .int' || nl || ,
+    '  arg expose acc = .int, delta = .int' || nl || ,
+    '  acc = acc + delta' || nl || ,
+    '  return acc' || nl || ,
+    'fmt_token: procedure = .string' || nl || ,
+    '  arg raw = .string, idx = .int' || nl || ,
+    '  clean = translate(strip(raw))' || nl || ,
+    '  tok = word(clean, idx)' || nl || ,
+    '  return substr(tok, 1, 3)' || nl || ,
+    'scan_tokens: procedure = .string' || nl || ,
+    '  arg line = .string' || nl || ,
+    '  t1 = fmt_token(line, 1)' || nl || ,
+    '  t2 = fmt_token(line, 2)' || nl || ,
+    '  t3 = fmt_token(line, 3)' || nl || ,
+    '  t4 = fmt_token(line, 4)' || nl || ,
+    '  t5 = fmt_token(line, 5)' || nl || ,
+    '  t6 = fmt_token(line, 6)' || nl || ,
+    '  t7 = fmt_token(line, 7)' || nl || ,
+    '  t8 = fmt_token(line, 8)' || nl || ,
+    '  t9 = fmt_token(line, 9)' || nl || ,
+    '  t10 = fmt_token(line, 10)' || nl || ,
+    '  return t1 || ":" || t2 || ":" || t3 || ":" || t4 || ":" || t5 || ":" || t6 || ":" || t7 || ":" || t8 || ":" || t9 || ":" || t10' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  folded = tiny_dbl(10) + tiny_dbl(11)' || nl || ,
+    '  acc = 10' || nl || ,
+    '  mut = once_expose(acc, 7)' || nl || ,
+    '  res = scan_tokens("  alpha beta gamma delta epsilon zeta eta theta iota kappa  ")' || nl || ,
+    '  say folded || "|" || mut || "|" || acc || "|" || res' || nl || ,
+    '  return 0' || nl
+  exp_out = '42|17|17|ALP:BET:GAM:DEL:EPS:ZET:ETA:THE:IOT:KAP' || nl
+  call verify_four_way_positive 'cc_ac_13_fanout', 1, '', body, exp_out, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, wdir
+
+  b_opt = lower((readbinary(qa_common..join_path(wdir, 'cc_ac_13_fanout_b_opt.rxas'))) as .string)
+  b_noopt = lower((readbinary(qa_common..join_path(wdir, 'cc_ac_13_fanout_b_noopt.rxas'))) as .string)
+  g_opt = lower((readbinary(qa_common..join_path(wdir, 'cc_ac_13_fanout_g_opt.rxas'))) as .string)
+  g_noopt = lower((readbinary(qa_common..join_path(wdir, 'cc_ac_13_fanout_g_noopt.rxas'))) as .string)
+
+  b_main = extract_proc_body(b_opt, 'main()')
+  b_scan = extract_proc_body(b_opt, 'scan_tokens()')
+  b_main_no = extract_proc_body(b_noopt, 'main()')
+  g_main = extract_proc_body(g_opt, 'main()')
+  g_scan = extract_proc_body(g_opt, 'scan_tokens()')
+  g_main_no = extract_proc_body(g_noopt, 'main()')
+
+  b_ok = (count_occurrences(b_main_no, 'tiny_dbl()') = 2 & ,
+    count_occurrences(b_main, 'tiny_dbl()') = 0 & ,
+    count_occurrences(b_main, 'once_expose()') = 0 & ,
+    pos(',42', b_main) > 0 & ,
+    count_occurrences(b_scan, 'fmt_token()') = 10 & ,
+    count_occurrences(b_scan, 'rxfnsb.') = 0 & ,
+    pos(',a1,', b_scan) > 0 & ,
+    pos('scopy r0,a1', b_scan) = 0 & ,
+    count_occurrences(b_opt, ',§rxfnsb.translate()') = 1 & ,
+    count_occurrences(b_opt, ',§rxfnsb.strip()') = 1 & ,
+    count_occurrences(b_opt, ',§rxfnsb.word()') = 1 & ,
+    count_occurrences(b_opt, ',§rxfnsb.substr()') = 1)
+  call record_check(b_ok, 'cc_ac_13_b_handwritten_rxas_witness', b_main || nl || '---SCAN---' || nl || b_scan)
+
+  g_ok = (count_occurrences(g_main_no, 'tiny_dbl()') = 2 & ,
+    count_occurrences(g_main, 'tiny_dbl()') = 0 & ,
+    count_occurrences(g_main, 'once_expose()') = 0 & ,
+    pos(',42', g_main) > 0 & ,
+    count_occurrences(g_scan, 'fmt_token()') = 10 & ,
+    count_occurrences(g_scan, 'rxfnsb.') = 0 & ,
+    pos(',a1,', g_scan) > 0 & ,
+    pos('scopy r0,a1', g_scan) = 0 & ,
+    count_occurrences(g_opt, ',§rxfnsb.translate()') = 1 & ,
+    count_occurrences(g_opt, ',§rxfnsb.strip()') = 1 & ,
+    count_occurrences(g_opt, ',§rxfnsb.word()') = 1 & ,
+    count_occurrences(g_opt, ',§rxfnsb.substr()') = 1)
+  call record_check(g_ok, 'cc_ac_13_g_handwritten_rxas_witness', g_main || nl || '---SCAN---' || nl || g_scan)
+
+  /* A global makes intervening calls potential writes for formal borrowing.
+   * Keep the setter separate from the borrowed scan_tokens() witness. */
+  body = ,
+    'mark_used: procedure = .void expose used' || nl || ,
+    '  used = 1' || nl || ,
+    '  return' || nl || ,
+    'seed: procedure = .int' || nl || ,
+    '  return 19' || nl || ,
+    'main: procedure = .int expose used' || nl || ,
+    '  used = 0' || nl || ,
+    '  call mark_used' || nl || ,
+    '  seeded = seed() + 3' || nl || ,
+    '  say used || "|" || seeded' || nl || ,
+    '  return 0' || nl
+  call verify_four_way_positive 'cc_ac_13_zero', 1, '', body, '1|22' || nl, '', rxcboot, rxcb, rxcg, rxas, rxlink, vm, bindir, wdir
+  call verify_zero_formals wdir, 'b'
+  call verify_zero_formals wdir, 'g'
+  return
+
+/* A zero-formal setter offers no argument, alias or result to fold.
+ * Its call and global write must reach the assembler. A typed result
+ * from seed() still folds with its caller's addition. Handwritten target
+ * with illustrative registers, omitting unrelated instructions:
+ *   main() .locals=...
+ *     call r0,mark_used()
+ *     load r1,22
+ *   mark_used() .locals=1
+ *     .meta "...mark_used"="b" ".void" mark_used() ""
+ *     numsci 18,1,1
+ *     load r0,1
+ *     icopy g0,r0
+ *     ret */
+verify_zero_formals: procedure = .void expose checks failures
+  arg wdir = .string, dialect = .string
+  stem = qa_common..join_path(wdir, 'cc_ac_13_zero_' || dialect)
+  opt = lower(readbinary(stem || '_opt.rxas') as .string)
+  unoptimised = extract_proc_body(lower(readbinary(stem || '_noopt.rxas') as .string), 'main()')
+  caller = extract_proc_body(opt, 'main()')
+  setter = extract_proc_body(opt, 'mark_used()')
+  nl = '0a'x
+  ok = (count_occurrences(unoptimised, ',mark_used()') = 1 & ,
+    count_occurrences(caller, ',mark_used()') = 1 & ,
+    count_occurrences(unoptimised, ',seed()') = 1 & ,
+    count_occurrences(caller, ',seed()') = 0 & ,
+    pos(',22' || nl, caller) > 0 & ,
+    pos('".void" mark_used() ""', setter) > 0 & ,
+    pos(nl || 'icopy g', setter) > 0 & ,
+    pos(nl || 'ret' || nl, setter || nl) > 0)
+  call record_check(ok, 'cc_ac_13_' || dialect || '_zero_formals', unoptimised || nl || caller || nl || setter)
   return

@@ -88,6 +88,9 @@ unit: class
   _incoming = .int[]
   _prior = .int[]
   _outgoing = .int[]
+  _anycall = .int[]
+  _incount = .int[]
+  _hasalias = .int[]
   _module = .llir..module
   _ready = .int
   _output = .llir..output
@@ -173,6 +176,7 @@ unit: class
     do f = 1 to u.procedures()
       if \charge(1+u.argc(f),64+32*u.argc(f)) then return
       _result[f] = u.result(f); _expose[f] = u.exported(f); _base[f] = _formtype[0]
+      _anycall[f] = 0; _incount[f] = 0; _hasalias[f] = 0
       call _targets.set(u.symbol(f),f as .string)
       call _emit.declare(f,u.symbol(f),u.identity(f),u.wireresult(f),_expose[f],u.arguments(f),u.role(f))
       if u.role(f) == 'method' then call formal('.object',1,0)
@@ -185,6 +189,7 @@ unit: class
   formal: method = .void
     arg t = .string, exposed = .int, optional = .int
     i = _formtype[0]+1; _formtype[i] = t; _alias[i] = exposed; _optional[i] = optional
+    if exposed then _hasalias[_result[0]] = 1
     return
   meta: method = .void
     arg text = .string
@@ -560,6 +565,7 @@ unit: class
       _numeric[_fn] = 1; _retain[_fn] = 1
     end
     if left(mnemonic,3) == 'sig' | mnemonic == 'linkarg' | mnemonic == 'exit' then _retain[_fn] = 1
+    if left(mnemonic,4) == 'call' | mnemonic == 'dcall' | left(mnemonic,7) == 'resolve' then _anycall[_fn] = 1
     call _emit.site(r,'raw',mnemonic)
     handler = 0; ord = 0
     if operands \== '' then do
@@ -626,6 +632,7 @@ unit: class
     i = .int; s = .int; v = .int; f = .int; isopt = .int; found = .string
     r = append(form,t,target)
     if r = 0 then return 0
+    _anycall[_fn] = 1
     if form \== 'direct' then _retain[_fn] = 1
     call _emit.site(r,form,target)
     if resolver > 0 then do; call usevalue(r,resolver); call _emit.operand(r,'%v'); end
@@ -638,6 +645,7 @@ unit: class
         _count[r] = <max>(_count[r],_arity[f])
         _prior[r] = _incoming[f]; _incoming[f] = r
         _outgoing[_fn] = _outgoing[_fn]+1
+        _incount[f] = _incount[f]+1
       end
     end
     do i = 1 to _count[r]
@@ -735,6 +743,8 @@ unit: class
     end
     if draft.error() \== '' then do; call fail(draft.error()); return; end
     value = .llir..valuehandle; args = .object[]; ext = .llir..opdraft; built = .llir..opview
+    pnames = .string[]
+    do j = 1 to 16; pnames[j] = 'p' || j; end
     bits = .binary; call binresize bits,8
     previous = -1; endpos = -1
     do r = 1 to _rows
@@ -768,7 +778,8 @@ unit: class
         otherwise do
           ext = block.operation(_ops[_spec[r]] as .llir..operation,origin)
           do j = 1 to _inputs[r]
-            call ext.input('p' || j,args[j] as .llir..valuehandle)
+            if j > pnames[0] then pnames[j] = 'p' || j
+            call ext.input(pnames[j],args[j] as .llir..valuehandle)
           end
           <at..i64>(0) bits = r
           call ext.attribute('site',bits); built = ext.finish()
@@ -809,23 +820,32 @@ unit: class
     end
     return
 
-  /** Expand one original generation of certified acyclic calls with at
-   * most 64 draft rows per site. The input graph bounds candidate count,
-   * so cloned code has a linear bound even for a wide call fan-out.
-   * A retained call owns any frame-dependent operation, unresolved alias or
-   * variadic duty. Formal slot substitution belongs exclusively to llirinline.
-   * Its operation map also keeps raw receiver operands bound to the caller. */
+  /** Expand one original generation of certified acyclic call-free tiny leaves
+   * (or single-site exposed-formal helpers) at source level so constant/branch
+   * folding applies without multiplying external/BIF calls across fan-out;
+   * multi-call helpers remain single procedures for rxas RXI1 sealing and
+   * budgeted bottom-up rxlink splicing. Formal slot substitution belongs
+   * exclusively to llirinline. */
   transform: method = .void
     call acyclic()
     if \charge(_rows) then return
     remaining = _maxwork-_work
-    edit = .llirinline..request(reference _module,remaining,remaining,_maxbytes)
+    edit = .llirinline..request; hasedit = 0; caninline = 0
     empty = .int[]; inputs = .int[]; caller = .int[]; callee = .int[]
     selected = 0; sites = .int[]; i = .int; j = .int; row = .int
     do r = 1 to _rows
       f = _call[r]
       if f = 0 then iterate
-      if _retain[f] | _outgoing[f] > 0 | _numeric[_parent[_where[r]]] | _cost[f] > 64 | _count[r] <> _arity[f] then iterate
+      if _retain[f] | _outgoing[f] > 0 | _numeric[_parent[_where[r]]] | _cost[f] > 32 | _count[r] <> _arity[f] then iterate
+      /* No argument, alias or result to specialise. Leave the call to
+       * RXI1 before even one such site triggers a whole-module rebuild. */
+      if _arity[f] = 0 & _result[f] == '.void' then iterate
+      caninline = 0
+      if _anycall[f] = 0 then do
+        if _incount[f] = 1 | (_cost[f] <= 16 & _incount[f] * _cost[f] <= 48) then caninline = 1
+      end
+      else if _hasalias[f] & _incount[f] = 1 then caninline = 1
+      if \caninline then iterate
       inputs = empty; caller = empty; callee = empty; ordinal = 0; ok = 1
       do i = 1 to _arity[f]
         j = _base[f]+i; s = _actualslot[_actual[r]+i]
@@ -837,6 +857,10 @@ unit: class
         else if s = 0 then do; ordinal = ordinal+1; inputs[i] = ordinal; end
       end
       if \ok then iterate
+      if \hasedit then do
+        edit = .llirinline..request(reference _module,remaining,remaining,_maxbytes)
+        hasedit = 1
+      end
       id = _callid[r]
       reason = edit.select(id,f,inputs,caller,callee)
       if reason == '' then do; selected = selected+1; sites[id] = r; end
@@ -851,7 +875,9 @@ unit: class
       end
       _module = expansion.result()
     end
-    if \charge(edit.work()) then return
+    if hasedit then do
+      if \charge(edit.work()) then return
+    end
     arena = dereference _module.storage()
     visits = arena.count(2)+arena.count(3)+arena.count(4)+arena.count(5)
     remaining = _maxwork-_work

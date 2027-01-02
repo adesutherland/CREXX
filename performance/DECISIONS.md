@@ -15,6 +15,15 @@ baselines and evidence required by unresolved qualification in HEAD.
 
 ## Level L contract ownership
 
+For [#766](../research/level-l/compilers/PLAN.md), keep source-type and
+argument specialisation in B and G. Leave physical register compaction to
+`rxas` and budgeted cross-module expansion to `rxlink`. Cloning a helper at
+every call site can multiply assembler work. A void call with no formals
+can trigger a graph rebuild without any argument or result to specialise.
+Retain those calls in the compiler. Revisit the division only with a
+specific remaining opportunity in the linked code and a measured benefit
+across the toolchain or at execution.
+
 The [selected research plan](../research/level-l/toolchain/PLAN.md#active-strategy)
 owns the reopened bounded Rexx/native/LLVM comparison and static RXPA delivery. Its
 [stopped-approach record](../research/level-l/toolchain/PLAN.md#stopped-approach)
