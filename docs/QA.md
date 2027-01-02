@@ -75,10 +75,17 @@ stand in for another. Check the selected transformation, observable output and
 required failures. Edits confined to the standalone VM suite's Rexx inputs
 or expected results retain focused parity and exercise the changed suite.
 An accompanying interpreter or producer change still expands parity.
-The compiler optimization switch and assembler levels are
-separate controls. Keep the legacy C compiler usable while it seeds the build.
-As the minimal C bootstrap and Rexx B, G and C compilers enter production,
-move language conformance and self-build checks with their owners. Retain
+The compiler optimization switch and assembler levels are separate controls.
+Check source-level folds and typed operations in the emitted RXAS. Check
+assembler folds in the disassembly and cross-module inlining in the linked
+procedure. Compare values and failures with independent expectations on the
+VM. The [instruction witnesses](../compiler/tests/golden/witness/compiler_rxas_checks.rxas)
+show which operations must survive each stage.
+
+The production smoke cases run through the Rexx compilers. Level G owns
+the stem TRACE output check. Level B must reject that instruction. The
+optional `rxc-legacy` tests retain C compiler listing and diagnostic
+comparisons. The bootstrap uses `rxc-boot` and `rxas-boot`. Retain
 native ownership checks for the seed, VM implementations, JIT, Forge, runtime,
 providers and native plugins. A Rexx source edit alone does not require a
 sanitized compiler rebuild.

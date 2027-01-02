@@ -1,0 +1,5 @@
+* Independent payload for the B and G consumers. RXAS seals this exact RET.
+.globals=0
+nanvalue() .locals=0 .expose=numeric_nonfinite_provider.nanvalue
+    .meta "numeric_nonfinite_provider.nanvalue"="b" ".float" nanvalue() ""
+    ret nan(fff8000000001234)

@@ -29,7 +29,7 @@ function(run_stem_trace_case NAME TRACE_MODE EXPECTED)
     set(OUT_BASE "${WORK}/${NAME}")
     set(RXBIN "${WORK}/${NAME}.rxbin")
 
-    file(WRITE "${SOURCE}" "options levelb\nimport rxfnsb\n\nmain: procedure\n  trace ${TRACE_MODE}\n  x = .stem()\n  x.blah = \"sss\"\n  x.tail1.tail2 = \"ttt\"\n  say x.blah\n  say x.tail1.tail2\n  return\n")
+    file(WRITE "${SOURCE}" "options levelg\nimport rxfnsb\n\nmain: procedure\n  trace ${TRACE_MODE}\n  x = .stem()\n  x.blah = \"sss\"\n  x.tail1.tail2 = \"ttt\"\n  say x.blah\n  say x.tail1.tail2\n  return\n")
 
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env "RXCP_EXIT_MODULE=rxcexits" "${RXC}" -i "${BIN_DIR}" -n -o "${OUT_BASE}" "${SOURCE}"

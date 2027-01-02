@@ -324,6 +324,7 @@ if(TARGET rxtvm)
 endif()
 add_test(NAME binary_concat_target
     COMMAND ${CMAKE_COMMAND}
+        "-DCHECK_RXAS=${qa_compiler_rxas_checks}" -DRXDAS=$<TARGET_FILE:rxdas>
         -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink> -DRXBVM=$<TARGET_FILE:rxbvm>
         ${_binary_concat_vms}
@@ -335,7 +336,8 @@ add_test(NAME binary_concat_target
 set_tests_properties(binary_concat_target PROPERTIES
     LABELS "compiler;binary;regression;optimizer-parity"
     RUN_SERIAL TRUE
-    CREXX_PREP_TARGETS "${_binary_concat_prep}")
+    CREXX_QA_DRIVER qa-driver-compiler_rxas_checks
+    CREXX_PREP_TARGETS "${_binary_concat_prep};rxdas")
 
 add_test(NAME binary_storage_selector_dependencies
     COMMAND ${CMAKE_COMMAND}
@@ -1384,9 +1386,51 @@ add_test(NAME robustness_set5_encapsulation
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
 # Example tests
-add_crexx_compiler_test(01_assign rexx_src/01_assign.crexx)
+# Keep the established smoke names. Production tests check the emitted
+# operations and execute the result. Only rxc-legacy owns the C listings.
+function(add_compiler_smoke name variant)
+    crexx_add_driver_test(${name}_${variant} compiler_smoke
+        "${name}" "${variant}" $<TARGET_FILE:rxc> $<TARGET_FILE:rxas>
+        $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_BINARY_DIR}/bin" "${CMAKE_CURRENT_BINARY_DIR}/smoke")
+    set_tests_properties(${name}_${variant} PROPERTIES
+        LABELS "compiler;regression" CREXX_PREP_TARGETS "rxc;rxas;rxbvm;library")
+    if(TARGET rxc-legacy AND NOT name STREQUAL "trace_levelb")
+        set(flags)
+        set(args)
+        set(oracle "${variant}/${name}.rxas")
+        if(variant STREQUAL "noopt")
+            list(APPEND flags -n)
+        elseif(variant STREQUAL "fail")
+            list(APPEND args --expect-fail)
+            set(oracle "errors/${name}.txt")
+        elseif(variant STREQUAL "warn")
+            list(APPEND args --warnings)
+            set(oracle "warnings/${name}.txt")
+        endif()
+        set(src "${name}.crexx")
+        if(name STREQUAL "15_imports")
+            list(APPEND args --copy "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/mymath.crexx")
+        elseif(name STREQUAL "unused_import")
+            set(src unused_import_warning.crexx)
+        endif()
+        if(variant STREQUAL "noopt" OR variant STREQUAL "opt")
+            list(APPEND flags -o "${CMAKE_CURRENT_BINARY_DIR}/legacy_${name}_${variant}")
+        endif()
+        add_test(NAME legacy_${name}_${variant} COMMAND crexx_test_driver ${args}
+            "${CMAKE_CURRENT_SOURCE_DIR}/golden/${oracle}"
+            "${CMAKE_CURRENT_BINARY_DIR}/legacy_${name}_${variant}.rxas"
+            $<TARGET_FILE:rxc-legacy> ${flags} "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${src}")
+        set_tests_properties(legacy_${name}_${variant} PROPERTIES
+            CREXX_EXTENDED_QA legacy-rxc CREXX_PREP_TARGETS "crexx_test_driver;rxc-legacy")
+    endif()
+endfunction()
+
+foreach(case IN ITEMS 01_assign 03_calc 07_loops 08_select 10_procs 15_imports)
+    add_compiler_smoke(${case} noopt)
+    add_compiler_smoke(${case} opt)
+endforeach()
 add_crexx_compiler_test(02_flow rexx_src/02_flow.crexx)
-add_crexx_compiler_test(03_calc rexx_src/03_calc.crexx)
 add_crexx_compiler_test(04_literals rexx_src/04_literals.crexx)
 add_crexx_compiler_test(05_ops_common rexx_src/05_ops_common.crexx)
 add_crexx_compiler_test(05_ops_classic rexx_src/05_ops_classic.crexx)
@@ -1400,8 +1444,6 @@ add_crexx_compiler_test(div_ops_common rexx_src/div_ops_common.crexx)
 add_crexx_compiler_test(div_ops_classic rexx_src/div_ops_classic.crexx)
 add_crexx_compiler_test(06_logic rexx_src/06_logic.crexx)
 add_crexx_compiler_test(named_operators rexx_src/named_operators.crexx)
-add_crexx_compiler_test(07_loops rexx_src/07_loops.crexx)
-add_crexx_compiler_test(08_select rexx_src/08_select.crexx)
 add_crexx_compiler_test(test_select_classic rexx_src/test_select_classic.crexx)
 add_crexx_compiler_test(test_select_c rexx_src/test_select_c.crexx)
 add_crexx_compiler_test(select_dispatch_integer rexx_src/select_dispatch_integer.crexx)
@@ -1411,7 +1453,6 @@ add_crexx_compiler_test(select_dispatch_general rexx_src/select_dispatch_general
 add_crexx_compiler_test(select_dispatch_strings rexx_src/select_dispatch_strings.crexx)
 add_crexx_compiler_test(repro_duplicate_call_argument rexx_src/repro_duplicate_call_argument.crexx)
 add_crexx_compiler_test(09_nested rexx_src/09_nested.crexx)
-add_crexx_compiler_test(10_procs rexx_src/10_procs.crexx)
 add_crexx_compiler_test(11_scope rexx_src/11_scope.crexx)
 add_crexx_compiler_test(12_arrays_lvlb rexx_src/12_arrays_lvlb.crexx)
 add_crexx_compiler_test(array_mutation_statements rexx_src/array_mutation_statements.crexx)
@@ -1425,16 +1466,16 @@ add_crexx_compiler_test(val_magic_01 rexx_src/val_magic_01.crexx)
 add_crexx_compiler_test(val_magic_02 rexx_src/val_magic_02.crexx)
 add_crexx_compiler_test(opt_decimal_safety rexx_src/opt_decimal_safety.crexx)
 add_crexx_compiler_test(opt_numeric_safety rexx_src/opt_numeric_safety.crexx)
-add_crexx_compiler_dep_test(15_imports rexx_src/15_imports.crexx rexx_src/mymath.crexx)
 add_crexx_compiler_dep_test(class_import rexx_src/class_import_main.crexx rexx_src/class_import_lib.crexx)
 add_crexx_parsing_test(16_classes rexx_src/16_classes.crexx)
 
 # Negative tests
-add_crexx_compiler_fail_test(err_01_type rexx_src/err_01_type.crexx err_01_type.txt)
-add_crexx_compiler_fail_test(err_02_syntax rexx_src/err_02_syntax.crexx err_02_syntax.txt)
+add_compiler_smoke(err_01_type fail)
+add_compiler_smoke(err_02_syntax fail)
+add_compiler_smoke(trace_levelb fail)
 add_crexx_compiler_fail_test(err_04_getter rexx_src/err_04_getter.crexx err_04_getter.txt)
 add_crexx_compiler_fail_test(err_05_setter rexx_src/err_05_setter.crexx err_05_setter.txt)
-add_crexx_compiler_fail_test(err_06_missing_method rexx_src/err_06_missing_method.crexx err_06_missing_method.txt)
+add_compiler_smoke(err_06_missing_method fail)
 add_crexx_compiler_fail_test(array_mutation_bad_index rexx_src/array_mutation_bad_index.crexx array_mutation_bad_index.txt)
 add_crexx_compiler_fail_test(array_mutation_bad_value rexx_src/array_mutation_bad_value.crexx array_mutation_bad_value.txt)
 add_crexx_compiler_fail_test(array_mutation_fixed_target rexx_src/array_mutation_fixed_target.crexx array_mutation_fixed_target.txt)
@@ -1602,7 +1643,7 @@ add_crexx_compiler_warning_test(loop rexx_src/loop.crexx loop.txt)
 add_crexx_compiler_warning_test(implicit_member_call_address rexx_src/implicit_member_call_address_warning.crexx implicit_member_call_address.txt)
 add_crexx_compiler_warning_test(implicit_exit_reject_address rexx_src/implicit_exit_reject_address_warning.crexx implicit_exit_reject_address.txt)
 add_crexx_compiler_warning_test(procedure_expose_no_duplicate rexx_src/procedure_expose_no_duplicate_warning.crexx procedure_expose_no_duplicate.txt)
-add_crexx_compiler_warning_test(unused_import rexx_src/unused_import_warning.crexx unused_import.txt)
+add_compiler_smoke(unused_import warn)
 
 add_test(NAME unused_import_used_proc_warn
          COMMAND crexx_test_driver --warnings
@@ -2582,45 +2623,49 @@ add_crexx_isolated_run_test(class_attr_string_promotion rexx_src/class_attr_stri
 add_crexx_run_test(class_attr_register_views rexx_src/class_attr_register_views.crexx)
 add_crexx_run_test(constants_levelb_payloads rexx_src/constants_levelb_payloads.crexx)
 
-# Measure this aggregate in Debug and maintained ASan before CTest registration.
-# It has no library, exits or native-provider dependency.
+# Compile the numeric fixtures independently. The structural checks use
+# the same packaged Rexx driver and disassembler in CTest and manual runs.
 set(_float_fold_args
+        -DRXDAS=$<TARGET_FILE:rxdas>
         -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink> -DRXBVM=$<TARGET_FILE:rxbvm>
         -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src)
-set(_float_fold_tools rxc rxas rxlink rxbvm)
+set(_float_fold_tools rxc rxas rxlink rxbvm rxdas qa-driver-compiler_rxas_checks)
 if(CREXX_THREADED_VM_SUPPORTED)
     list(APPEND _float_fold_args -DRXTVM=$<TARGET_FILE:rxtvm>)
     list(APPEND _float_fold_tools rxtvm)
 endif()
 add_custom_target(qa-measure-float-constant-folding
         COMMAND ${CMAKE_COMMAND} ${_float_fold_args}
+                "-DCHECK_RXAS=${qa_compiler_rxas_checks}"
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/float_fold_measure
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/float_constant_folding_contract.cmake
         DEPENDS ${_float_fold_tools}
         VERBATIM USES_TERMINAL)
-# Isolated B/G x compiler/assembler modes x concrete VMs/import routes measured
-# 0.75 s in Debug and 9.49 s in maintained macOS ASan.
-# Keep generous hang protection and avoid nested tool contention in broad QA.
+# Keep these nested compiler and assembler checks serial in broad QA.
 add_test(NAME float_constant_folding_contract
         COMMAND ${CMAKE_COMMAND} ${_float_fold_args}
+                "-DCHECK_RXAS=${qa_compiler_rxas_checks}"
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/float_fold_contract
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/float_constant_folding_contract.cmake)
 set_tests_properties(float_constant_folding_contract PROPERTIES
+        CREXX_QA_DRIVER qa-driver-compiler_rxas_checks
         LABELS "compiler;numeric;optimizer-parity;correctness"
         RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "${_float_fold_tools}")
 
 set(_numeric_constant_args ${_float_fold_args}
-        -DRXDAS=$<TARGET_FILE:rxdas> -DMUTATE_FLOAT=$<TARGET_FILE:mutate_rxbin_float>)
+        -DMUTATE_FLOAT=$<TARGET_FILE:mutate_rxbin_float>)
 add_custom_target(qa-measure-numeric-constant-values
         COMMAND ${CMAKE_COMMAND} ${_numeric_constant_args} -DVALUES_ONLY=ON
+                "-DCHECK_RXAS=${qa_compiler_rxas_checks}"
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/numeric_values_measure
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/numeric_constant_contract.cmake
         DEPENDS ${_float_fold_tools} rxdas mutate_rxbin_float
         VERBATIM USES_TERMINAL)
 add_custom_target(qa-measure-numeric-constant-contract
         COMMAND ${CMAKE_COMMAND} ${_numeric_constant_args}
+                "-DCHECK_RXAS=${qa_compiler_rxas_checks}"
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/numeric_constant_measure
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/numeric_constant_contract.cmake
         DEPENDS ${_float_fold_tools} rxdas mutate_rxbin_float
@@ -2629,9 +2674,11 @@ add_custom_target(qa-measure-numeric-constant-contract
 # Serialize nested tools to avoid contention on slower hosts.
 add_test(NAME numeric_constant_contract
         COMMAND ${CMAKE_COMMAND} ${_numeric_constant_args}
+                "-DCHECK_RXAS=${qa_compiler_rxas_checks}"
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/numeric_constant_contract
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/numeric_constant_contract.cmake)
 set_tests_properties(numeric_constant_contract PROPERTIES
+        CREXX_QA_DRIVER qa-driver-compiler_rxas_checks
         LABELS "compiler;numeric;optimizer-parity;correctness"
         RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "${_float_fold_tools};rxdas;mutate_rxbin_float")
@@ -9722,8 +9769,10 @@ crexx_label_smoke_tests(
         15_imports_opt
         err_01_type_fail
         err_02_syntax_fail
+        trace_levelb_fail
         err_06_missing_method_fail
         unused_import_warn
+        cri18_scope_warning
         repro_opt_args_run_noopt
         basic_arrays_run_noopt
         13_stems_run_noopt
@@ -9744,11 +9793,11 @@ crexx_label_smoke_tests(
         trace_stem_sugar
         source_semantics
         rxc_diagnostic_catalogs
-        PREP_TARGETS crexx_test_driver rxc rxas rxvm library classlib rxfnsc
+        PREP_TARGETS crexx_test_driver rxc rxc-g rxas rxvm library classlib rxfnsc
 )
 
-# The selected compiler smoke cases exercise the golden driver, compiler and
-# assembler scripts, runtime execution, and the two Level C library surfaces.
+# The selected compiler smoke cases cover production code generation, warnings,
+# runtime execution and the two Level C library surfaces.
 # Their direct native harnesses own any additional generated fixtures.
 crexx_register_test_prep_targets(
         TESTS

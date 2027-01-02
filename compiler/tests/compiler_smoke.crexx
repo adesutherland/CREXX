@@ -1,0 +1,135 @@
+/* Small production compiler contracts. Keep concrete C rxc listings in the
+ * optional legacy suite. Check the source behaviour as well as the RXAS
+ * evidence here, so a missing optimisation cannot hide behind correct output. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if \ok then assembler signal "ERROR",detail
+  return
+
+run: procedure expose work
+  arg tool = .string, args = .string[], expose out = .string, expose err = .string, expected = 0
+  status = qa_common..run_tool_capture(tool,args,out,err,work)
+  out = changestr('0d0a'x,out,'0a'x)
+  err = changestr('0d0a'x,err,'0a'x)
+  call require status = expected, tool || ' returned ' || status || ' ' || out || err
+  if expected = 0 then call require err == '',err
+  else call require out == '', 'diagnostic on stdout ' || out
+  return
+
+/* Match instruction mnemonics only. A quoted source clause, import record
+ * or diagnostic is never evidence that an instruction was emitted. */
+count_op: procedure = .int
+  arg rows = .string[], op = .string, suffix = ''
+  total = 0
+  do i = 1 to rows[0]
+    if word(rows[i],1) == op & right(strip(rows[i]),length(suffix)) == suffix then total = total+1
+  end
+  return total
+
+shape: procedure
+  arg name = .string, mode = .string, text = .string
+  rows = .string[]
+  call qa_common..split_lines text,rows
+  call require pos('main() .locals=', text) > 0 & count_op(rows,'.srcstep') > 0, name || ' missing entry or source location'
+  select
+    when name == '01_assign' then do
+      call require count_op(rows,'load',',10') = 1 & count_op(rows,'say') = 1, 'assign 10 and print'
+      if mode == 'noopt' then call require pos('.main.a"="b" ".int"',text) > 0, 'integer binding a'
+    end
+    when name == '03_calc' then do
+      if mode == 'opt' then call require count_op(rows,'load',',30') = 1 & count_op(rows,'iadd') = 0, 'fold 10+20'
+      else call require count_op(rows,'iadd') = 1, 'unfolded addition'
+    end
+    when name == '07_loops' then call require count_op(rows,'iadd') = 2 & count_op(rows,'br') >= 2, 'two loop increments and back edges'
+    when name == '08_select' then call require count_op(rows,'br') > 0 & count_op(rows,'say') > 0, 'branch and report SELECT result'
+    when name == '10_procs' then do
+      call require pos('myproc() .locals=',text) > 0 & pos('"x=.int"',text) > 0, 'typed procedure and formal'
+      if mode == 'noopt' then call require count_op(rows,'call1') = 1 & pos(',myproc(),',text) > 0, 'call myproc'
+    end
+    when name == '15_imports' then call require count_op(rows,'call1') = 1 & pos('.expose=mymath.myfunc',text) > 0, 'resolve imported function'
+    when name == 'err_01_type' then call require count_op(rows,'stoi') = 1, 'checked string-to-integer conversion'
+    otherwise call require 0, name
+  end
+  return
+
+exercise: procedure expose work
+  arg argv = .string[]
+  name = argv[1]; mode = argv[2]; rxc = argv[3]; rxas = argv[4]; vm = argv[5]
+  fixtures = argv[6]; bin = argv[7]
+  out = ''; err = ''; expected = ''; src = name || '.crexx'
+  if name == 'unused_import' then src = 'unused_import_warning.crexx'
+  call require qa_common..copy_file_overwrite(fixtures || '/rexx_src/' || src,work || '/' || src) = 0, src
+  args = .string[]
+  args[1] = '--no-exe-import'; args[2] = '-i'; args[3] = bin
+  if mode == 'noopt' then args[args[0]+1] = '-n'
+  if name == '15_imports' then do
+    call require qa_common..copy_file_overwrite(fixtures || '/rexx_src/mymath.crexx',work || '/mymath.crexx') = 0, 'copy mymath'
+    args[args[0]+1] = 'mymath.crexx'
+    call run rxc,args,out,err
+    args[args[0]] = src
+    provider = .string[]; provider[1] = 'mymath.rxas'
+    call run rxas,provider,out,err
+  end
+  else args[args[0]+1] = src
+  select
+    when name == 'err_02_syntax' then expected = 'SYNTAX at line 4, column 10'
+    when name == 'err_06_missing_method' then expected = 'CALL at line 4, column 6'
+    when name == 'trace_levelb' then expected = 'PROFILE at line 3, column 3'
+    when name == 'unused_import' then expected = 'LL_COMPILER_IMPORT at line 2, column 8'
+    otherwise nop
+  end
+  if expected \== '' then do
+    call run rxc,args,out,err,1
+    call require pos(src || ': ' || expected,err) > 0,err
+    if name == 'err_02_syntax' then call require pos('expected end',err) > 0,err
+    if name == 'trace_levelb' then call require pos('trace is outside Level B',err) > 0,err
+    if name == 'err_06_missing_method' then call require pos('unknown routine',err) > 0 & pos('something_else',err) > 0,err
+    if name == 'unused_import' then do
+      call require pos('missing namespace unused_warning_dep',err) > 0,err
+      /* A valid but unused dependency must still resolve, and must not
+       * introduce an external call into the consumer. */
+      dep = 'options levelb' || '0a'x || 'namespace unused_warning_dep expose helper' || '0a'x || 'helper: procedure = .int' || '0a'x || '  return 7' || '0a'x
+      call require qa_common..write_text_file(work || '/unused_warning_dep.crexx',dep) = 0, 'write provider'
+      call run rxc,args,out,err
+      text = qa_common..read_text_file(work || '/unused_import_warning.rxas')
+      call require pos('main() .locals=',text) > 0 & pos('helper()',text) = 0, 'unexpected import of helper'
+    end
+    return
+  end
+  call run rxc,args,out,err
+  call shape name,mode,qa_common..read_text_file(work || '/' || name || '.rxas')
+  inputs = .string[]; inputs[1] = name || '.rxas'
+  call run rxas,inputs,out,err
+  images = .string[]; images[1] = '--no-autoload'; images[2] = name || '.rxbin'
+  if name == '15_imports' then images[3] = 'mymath.rxbin'
+  if name == 'err_01_type' then do
+    call run vm,images,out,err,6
+    call require pos('SIGNAL CONVERSION_ERROR',err) > 0 & pos('err_01_type.crexx:4:',err) > 0,err
+    return
+  end
+  call run vm,images,out,err
+  expected = changestr('0d0a'x,qa_common..read_text_file(fixtures || '/golden/run/' || name || '.out'),'0a'x)
+  call require expected \== '' & out == expected,name || ' expected [' || expected || '] got [' || out || ']'
+  return
+
+main: procedure = .int expose work
+  arg argv = .string[]
+  if argv[0] <> 8 then return 2
+  parent = argv[8]
+  if qa_common..mkdir_p(parent) <> 0 then return 1
+  work = parent || '/' || argv[1] || '-' || argv[2] || '-' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  result = 1
+  do
+    call exercise argv
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr argv[1] || ' ' || problem.name() || ' ' || problem.message() || ' at ' || problem.source()
+  end
+  if qa_common..remove_tree_verified(parent,work) <> 0 then return 1
+  return result

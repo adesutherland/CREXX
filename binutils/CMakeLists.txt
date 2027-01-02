@@ -41,8 +41,10 @@ if(BUILD_TESTING)
                 COMMAND "${CMAKE_COMMAND}" "-DPROJECTOR=$<TARGET_FILE:crexx-import-image>"
                     "-DRXAS=$<TARGET_FILE:rxas>" "-DRXLINK=$<TARGET_FILE:rxlink>"
                     "-DRXDAS=$<TARGET_FILE:rxdas>" "-DRXC=$<TARGET_FILE:rxc>"
+                    "-DCHECK_RXAS=${qa_compiler_rxas_checks}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_import_image.cmake")
         set_tests_properties(compiler_import_image PROPERTIES LABELS "unit;binutils;imports;regression"
+                CREXX_QA_DRIVER qa-driver-compiler_rxas_checks
                 TIMEOUT 0 CREXX_PREP_TARGETS "crexx-import-image;rxas;rxlink;rxdas;rxc")
     endif()
 

@@ -31,8 +31,9 @@ string(FIND "${ok_rxas}" "ok.rxpp" ok_file_pos)
 if(ok_file_pos EQUAL -1)
     message(FATAL_ERROR "srcstep did not use mapped file:\n${ok_rxas}")
 endif()
-string(FIND "${ok_rxas}" "say \"a@b\"" ok_say_pos)
-if(ok_say_pos EQUAL -1)
+# The source span quotes the clause; the LOAD holds its decoded operand.
+string(FIND "${ok_rxas}" [=[say \x22a@b\x22]=] ok_say_pos)
+if(ok_say_pos EQUAL -1 OR NOT ok_rxas MATCHES "\n[ \t]*load [^,\n]+,\"a@b\"")
     message(FATAL_ERROR "escaped @ was not stripped into generated code:\n${ok_rxas}")
 endif()
 string(FIND "${ok_rxas}" "@1+9" stale_marker_pos)
@@ -43,9 +44,9 @@ endif()
 set(mapped_fail_src "${WORK}/srcmap_mapped_fail.crexx")
 file(WRITE "${mapped_fail_src}" [=[options levelb srcmap
 @"demo.rxpp"
-@3l"answer = SQUARE(totl + 1)"
+@3l"answer = SQUARE(totl() + 1)"
 @10c
-answer = @+0+16{(@+7+4{totl@} + 1) * (@+7+4{totl@} + 1)@}
+answer = @+0+18{(@+7+6{totl()@} + 1) * (@+7+6{totl()@} + 1)@}
 ]=])
 
 execute_process(
@@ -58,19 +59,19 @@ execute_process(
 if(fail_res EQUAL 0)
     message(FATAL_ERROR "rxc srcmap diagnostic case unexpectedly succeeded")
 endif()
-if(NOT fail_stderr MATCHES "demo\\.rxpp @ 3:17")
+if(NOT fail_stderr MATCHES "demo\\.rxpp: CALL: unknown routine totl at line 3, column 17 ")
     message(FATAL_ERROR "diagnostic was not remapped to original source:\n${fail_stderr}")
 endif()
-if(NOT fail_stderr MATCHES "totl")
+if(NOT fail_stderr MATCHES "answer = SQUARE\\(totl\\(\\) \\+ 1\\)")
     message(FATAL_ERROR "diagnostic did not include mapped source text:\n${fail_stderr}")
 endif()
 
 set(nested_src "${WORK}/srcmap_nested_fail.crexx")
 file(WRITE "${nested_src}" [=[options levelb srcmap
 @"nested.rxpp"
-@7l"answer = OUTER(totl + 1)"
+@7l"answer = OUTER(totl() + 1)"
 @10c
-answer = @+0+17{(@+6+4{totl@} + 1)@}
+answer = @+0+17{(@+6+6{totl()@} + 1)@}
 ]=])
 
 execute_process(
@@ -83,10 +84,10 @@ execute_process(
 if(nested_res EQUAL 0)
     message(FATAL_ERROR "rxc nested source-map diagnostic case unexpectedly succeeded")
 endif()
-if(NOT nested_stderr MATCHES "nested\\.rxpp @ 7:16")
+if(NOT nested_stderr MATCHES "nested\\.rxpp: CALL: unknown routine totl at line 7, column 16 ")
     message(FATAL_ERROR "nested source-map diagnostic did not prefer the inner span:\n${nested_stderr}")
 endif()
-if(NOT nested_stderr MATCHES "totl")
+if(NOT nested_stderr MATCHES "answer = OUTER\\(totl\\(\\) \\+ 1\\)")
     message(FATAL_ERROR "nested source-map diagnostic did not include mapped source text:\n${nested_stderr}")
 endif()
 

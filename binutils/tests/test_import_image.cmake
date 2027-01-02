@@ -231,8 +231,8 @@ if(NOT status MATCHES "^[1-9][0-9]*$")
 endif()
 run("${staged}" "${CMAKE_COMMAND}" -E compare_files accepted.rxbin api.rxbin)
 
-# The real compiler must expand square across modules and emit identical RXAS
-# with either image at the same import path.
+# The compiler consumes the full or projected declarations at the same path.
+# Cross-module expansion consumes the full provider's RXI1 seal at link time.
 file(WRITE "${algebra}/algebra.crexx" [[
 options levelb
 namespace algebra expose square
@@ -254,11 +254,11 @@ compute: procedure = .int
 ]])
 function(compile_caller)
     run("${consumer}" "${RXC}" -x --no-exe-import -i "${imports}" caller.crexx)
+    run("${consumer}" "${RXAS}" caller.rxas)
+    run("${consumer}" "${RXLINK}" -o program caller.rxbin "${algebra}/algebra.rxbin")
+    run("${consumer}" ${CHECK_RXAS} square "${RXDAS}" caller.rxas program.rxbin)
 endfunction()
 compile_caller()
-file(READ "${consumer}/caller.rxas" expected)
-string(TOLOWER "${expected}" expected)
-require_fragment(expected "mult")
 file(COPY_FILE "${consumer}/caller.rxas" "${consumer}/expected.rxas")
 run("${algebra}" "${PROJECTOR}" algebra.rxbin "${contract}")
 compile_caller()

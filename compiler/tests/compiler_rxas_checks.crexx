@@ -1,0 +1,185 @@
+/* Structural checks for the produced RXAS and executable RXDAS instructions.
+ * See golden/witness/compiler_rxas_checks.rxas for the handwritten targets.
+ * Value and signal checks run separately through the public VM commands. */
+options levelb
+import rxfnsb
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+listing: procedure = .string[]
+  arg das = .string, path = .string
+  rows = .string[]
+  if das == '' then do
+    call require qa_common..read_lines_file(path,rows) = 0, 'Cannot read ' || path
+  end
+  else do
+    argv = .string[]
+    argv[1] = path
+    err = ''
+    status = qa_common..run_tool_capture_lines(das,argv,rows,err)
+    call require status = 0 & err == '', das || ' ' || path || ' rc=' || status || ' ' || err
+  end
+  return rows
+
+/* Procedure headers delimit bodies even when the compiler omits blank lines.
+ * RXDAS can place a label before an opcode and a physical alias beside a1. */
+instructions: procedure = .string[]
+  arg rows = .string[], name = .string
+  code = .string[]
+  active = 0
+  i = .int
+  do i = 1 to rows[0]
+    line = strip(rows[i])
+    token = word(line,1)
+    if right(token,2) == '()' then do
+      if active then leave
+      active = (token == name || '()' | right(token,length(name)+3) == '.' || name || '()') & left(word(line,2),8) == '.locals='
+      iterate
+    end
+    if active = 0 | token == '' | left(token,1) == '*' then iterate
+    if right(token,1) == ':' then line = subword(line,2)
+    if line == '' | left(line,1) == '.' then iterate
+    parse var line op operands
+    parse var operands operands ' * 0x' .
+    do while pos(' /* aka ',operands) > 0
+      parse var operands before ' /* aka ' . ' */' after
+      operands = before || after
+    end
+    call arrayappend code, op || ' ' || strip(operands)
+  end
+  call require code[0] > 0, 'Missing procedure ' || name
+  return code
+
+/* Text joins convert their result. Mixed joins convert just the text
+ * operand, on the side dictated by the argument order. */
+check_join: procedure
+  arg rows = .string[], name = .string, opcode = .string
+  code = instructions(rows,name)
+  cast = 0
+  join = 0
+  i = .int
+  do i = 1 to code[0]
+    op = word(code[i],1)
+    if op == 'stobin' then do
+      call require cast = 0, name || ' duplicate STOBIN'
+      cast = i
+    end
+    if op == 'concat' | op == 'sconcat' | op == 'bconcat' then do
+      call require join = 0 & op == opcode, name || ' unexpected ' || code[i]
+      join = i
+    end
+  end
+  call require cast > 0 & join > 0, name || ' requires ' || opcode || ' and stobin'
+  call require cast < code[0] & join < code[0], name || ' missing return'
+  parse value code[cast] with . converted ',' source
+  parse value code[join] with . joined ',' lhs ',' rhs
+  if opcode == 'bconcat' then do
+    call require join = cast+1 & code[join+1] == 'ret ' || joined, name || ' expected STOBIN, BCONCAT, RET'
+    if name == 'byteleft' then call require rhs == converted, name || ' lost converted right operand'
+    else call require lhs == converted, name || ' lost converted left operand'
+  end
+  else call require cast = join+1 & source == joined & code[cast+1] == 'ret ' || converted, name || ' expected one conversion of the text result'
+  return
+
+/* A folded binary literal can be loaded directly. RXAS currently also uses
+ * LOAD of the complete folded text followed by one STOBIN from that register. */
+check_folded: procedure
+  arg rows = .string[]
+  code = instructions(rows,'main')
+  i = .int
+  do i = 1 to code[0]
+    if word(code[i],1) \== 'load' then iterate
+    parse value code[i] with . dst ',' value
+    if upper(value) == '0X63616C6C20312E32300A312E32303A2072657475726E' then return
+    if value == '"call 1.20\n1.20: return"' then do
+      call require i < code[0], 'Missing folded text conversion'
+      parse value code[i+1] with op . ',' source
+      call require op == 'stobin' & source == dst, 'Expected STOBIN on folded text, got ' || code[i+1]
+      return
+    end
+  end
+  call require 0, 'Missing complete folded binary or text literal in main'
+  return
+
+/* The retained argument expression a+b and the folded double must coexist.
+ * Source strings and .srcstep text cannot establish typed literal transport. */
+additions: procedure = .int
+  arg rows = .string[]
+  code = instructions(rows,'main')
+  exact = 0
+  count = 0
+  i = .int
+  do i = 1 to code[0]
+    if word(code[i],1) == 'fadd' then count = count+1
+    if pos(',0.30000000000000004,',code[i] || ',') > 0 then exact = 1
+  end
+  call require exact, 'Missing exact 0.30000000000000004 operand'
+  return count
+
+check_square: procedure
+  arg das = .string, source = .string, image = .string
+  before = instructions(listing('',source),'compute')
+  linked = instructions(listing(das,image),'compute')
+  found = 0
+  i = .int
+  do i = 1 to before[0]
+    if word(before[i],1) == 'call1' & pos('algebra.square(),a1',before[i]) > 0 then found = 1
+  end
+  call require found, 'Missing cross-module call to algebra.square(a1)'
+  found = 0
+  do i = 1 to linked[0]
+    call require left(linked[i],4) \== 'call', 'Unexpanded square in compute'
+    if word(linked[i],1) == 'imult' then do
+      call require i < linked[0], 'Missing square return'
+      parse value linked[i] with . dst ',' operands
+      call require operands == 'a1,a1' & linked[i+1] == 'ret ' || dst, 'Expected IMULT t,a1,a1 then RET t'
+      found = 1
+    end
+  end
+  call require found, 'Missing multiplication in compute'
+  return
+
+check_payload: procedure
+  arg das = .string, image = .string, control = .string
+  code = instructions(listing(das,image),'main')
+  retained = instructions(listing(das,control),'main')
+  found = 0
+  i = .int
+  do i = 1 to code[0]
+    call require pos('nanvalue()',code[i]) = 0, 'NaN provider call retained after inline link'
+    if word(code[i],1) == 'load' & pos(',nan(fff8000000001234)',code[i]) > 0 then found = 1
+  end
+  call require found, 'Missing exact inlined NaN payload in main'
+  found = 0
+  do i = 1 to retained[0]
+    if word(retained[i],1) == 'call' & pos('numeric_nonfinite_provider.nanvalue()',retained[i]) > 0 then found = 1
+  end
+  call require found, 'Missing NaN provider call with --no-inline'
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  select argv[1]
+    when 'concat' then do
+      rows = listing('',argv[2])
+      call check_join rows,'textjoin','concat'
+      call check_join rows,'blankjoin','sconcat'
+      call check_join rows,'byteleft','bconcat'
+      call check_join rows,'byteright','bconcat'
+    end
+    when 'folded' then call check_folded listing(argv[2],argv[3])
+    when 'float' then do
+      before = additions(listing('',argv[3] || '.rxas'))
+      plain = additions(listing(argv[2],argv[3] || '_noopt.rxbin'))
+      folded = additions(listing(argv[2],argv[3] || '_opt.rxbin'))
+      call require before = plain & folded > 0 & folded < plain, 'FADD counts compiler/noopt/opt ' || before || '/' || plain || '/' || folded
+    end
+    when 'square' then call check_square argv[2],argv[3],argv[4]
+    when 'payload' then call check_payload argv[2],argv[3],argv[4]
+    otherwise call require 0, 'Unknown RXAS check ' || argv[1]
+  end
+  return 0

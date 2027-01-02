@@ -184,9 +184,9 @@ string(APPEND CREXX_STATUS_DIAGNOSTICS_CONTENT "execute_process(COMMAND \"$<TARG
 string(APPEND CREXX_STATUS_DIAGNOSTICS_CONTENT "if(NOT res EQUAL 9)\n  message(FATAL_ERROR \"crexx return 9 returned \${res}.\\nstdout:\\n\${out}\\nstderr:\\n\${err}\")\nendif()\n")
 string(APPEND CREXX_STATUS_DIAGNOSTICS_CONTENT "file(WRITE \"\${work}/bad.crexx\" \"options levelb\\nthis is invalid\\n\")\n")
 string(APPEND CREXX_STATUS_DIAGNOSTICS_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:crexx>\" \"bad.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
-string(APPEND CREXX_STATUS_DIAGNOSTICS_CONTENT "if(res EQUAL 0)\n  message(FATAL_ERROR \"crexx bad syntax unexpectedly returned 0\")\nendif()\n")
+string(APPEND CREXX_STATUS_DIAGNOSTICS_CONTENT "if(NOT res EQUAL 1)\n  message(FATAL_ERROR \"crexx invalid source returned \${res}, expected 1\")\nendif()\n")
 string(APPEND CREXX_STATUS_DIAGNOSTICS_CONTENT "if(NOT out STREQUAL \"\")\n  message(FATAL_ERROR \"crexx bad syntax wrote diagnostics to stdout:\\n\${out}\")\nendif()\n")
-string(APPEND CREXX_STATUS_DIAGNOSTICS_CONTENT "string(FIND \"\${err}\" \"rxc error: Error in bad.crexx\" pos)\n")
+string(APPEND CREXX_STATUS_DIAGNOSTICS_CONTENT "string(FIND \"\${err}\" \"> rxc: bad.crexx: TYPE at line 2, column 9\" pos)\n")
 string(APPEND CREXX_STATUS_DIAGNOSTICS_CONTENT "if(pos EQUAL -1)\n  message(FATAL_ERROR \"crexx bad syntax missing stderr diagnostic. stderr:\\n\${err}\")\nendif()\n")
 file(GENERATE OUTPUT "${CREXX_STATUS_DIAGNOSTICS_SCRIPT}" CONTENT "${CREXX_STATUS_DIAGNOSTICS_CONTENT}")
 

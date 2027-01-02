@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-foreach(required IN ITEMS RXC RXAS RXLINK RXBVM SOURCE_DIR WORK_DIR)
+foreach(required IN ITEMS RXC RXAS RXLINK RXDAS CHECK_RXAS RXBVM SOURCE_DIR WORK_DIR)
     if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
         message(FATAL_ERROR "Missing -D${required}=...")
     endif()
@@ -8,7 +8,6 @@ endforeach()
 
 file(MAKE_DIRECTORY "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}/runtime")
-file(WRITE "${WORK_DIR}/commands.log" "")
 set(runners "${RXBVM}")
 if(DEFINED RXTVM AND NOT RXTVM STREQUAL "")
     list(APPEND runners "${RXTVM}")
@@ -18,8 +17,6 @@ function(run_checked)
     execute_process(COMMAND ${ARGV} WORKING_DIRECTORY "${WORK_DIR}"
             OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE result)
     string(JOIN " " command ${ARGV})
-    file(APPEND "${WORK_DIR}/commands.log"
-            "${command}\nexit=${result}\n${out}${err}\n")
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "${command} failed (${result}):\n${out}${err}")
     endif()
@@ -67,19 +64,9 @@ foreach(level IN ITEMS levelb levelg)
         set(stem "${WORK_DIR}/${level}_${cc_mode}")
         run_checked("${RXC}" -x --no-exe-import ${cc_flags}
                 -o "${stem}" "${source_path}")
-        file(READ "${stem}.rxas" assembly)
-        if(NOT assembly MATCHES "0\\.30000000000000004")
-            message(FATAL_ERROR "${stem}: exact typed float transport missing")
-        endif()
-        string(REGEX MATCHALL "\n[ \t]+fadd " adds "${assembly}")
-        list(LENGTH adds add_count_${cc_mode})
         run_matrix("${stem}" "${expected}")
+        run_checked(${CHECK_RXAS} float "${RXDAS}" "${stem}")
     endforeach()
-    if(add_count_opt LESS 1 OR NOT add_count_opt LESS add_count_noopt)
-        message(FATAL_ERROR
-                "${level}: expected retained runtime fadd and enabled constant folding; "
-                "noopt=${add_count_noopt}, opt=${add_count_opt}")
-    endif()
 
     # Import a folded return through source, RXAS and RXBIN inline payloads.
     # Each route is isolated so discovery cannot silently pick a source sibling.

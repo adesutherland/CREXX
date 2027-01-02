@@ -338,7 +338,10 @@ run_compile_cli: procedure = .int
       source = (('options ' || lvl_full || ';') as .binary) || source
     end
     result = svc.compile(source,artifacts,filename,optimise,sourceroots,resolved,importrxas,extraimports,autoload,noexits)
-    if result.status() <> 0 then do; say result.diagnostic(); return 1; end
+    if result.status() <> 0 then do
+      ignored = lineout('stderr',result.diagnostic())
+      return 1
+    end
     if \parseonly then do
       message = llfileoutput..publish(result.output(),outpath)
       if message \== '' then do; say message; return 1; end
@@ -472,27 +475,28 @@ process_with_session: procedure = .int
   srcext = ''
   if dot > 1 then srcext = substr(filename,dot)
 
-  /* Fast dependency-manifest verification without running full compilation. */
+  /* The CLI distinguishes a stale or unreadable snapshot (2) from
+   * ordinary input errors (1). Never compile to decide a cache miss. */
   if checkdeps \== '' then do
-    if \rxfs..isfile(checkdeps) then return 1
+    if \rxfs..isfile(checkdeps) then return 2
     do
       rawdep = readbinary(checkdeps)
       call collect_candidates(resolved,sourceroots,artifacts,importrxas,exedir,clocs,cnames,ckinds,crootk,crooti,sroot_log,broot_log)
       checker = .llprojdeps..manifest.from_existing(rawdep,clocs[0])
-      if checker.invalid() then return 1
+      if checker.invalid() then return 2
       call checker.begin(optimise,importrxas,noexits,levelcode,autoload,srcext,fileloc,filename,rawsource,sourceroots,artifacts,userimports)
       do ci = 1 to clocs[0]
         cmode = checker.recorded_mode(ci)
         cpath = changestr('\',clocs[ci],'/') || '/' || cnames[ci]
-        if \rxfs..isfile(cpath) then return 1
+        if \rxfs..isfile(cpath) then return 2
         cbytes = readbinary(cpath)
         call checker.add_candidate(clocs[ci],cnames[ci],ckinds[ci],cmode,cbytes)
-        if checker.invalid() then return 1
+        if checker.invalid() then return 2
       end
       if checker.matches() then return 0
-      return 1
+      return 2
     on signal
-      return 1
+      return 2
     end
   end
   call collect_candidates(resolved,sourceroots,artifacts,importrxas,exedir,clocs,cnames,ckinds,crootk,crooti,sroot_log,broot_log)

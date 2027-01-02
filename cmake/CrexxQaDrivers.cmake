@@ -70,6 +70,8 @@ crexx_qa_driver(compiler/tests/classic_clock_contract.crexx USES contract_fixtur
 crexx_qa_driver(compiler/tests/classic_expression_contract.crexx USES contract_fixture)
 crexx_qa_driver(compiler/tests/classic_frontend_parity.crexx)
 crexx_qa_driver(compiler/tests/classic_unicode_contract.crexx USES contract_fixture)
+crexx_qa_driver(compiler/tests/compiler_rxas_checks.crexx)
+crexx_qa_driver(compiler/tests/compiler_smoke.crexx)
 crexx_qa_driver(compiler/tests/compiler_load_failures.crexx)
 crexx_qa_driver(compiler/tests/contract_fixture.crexx)
 crexx_qa_driver(compiler/tests/contract_fixture_contract.crexx USES contract_fixture)
