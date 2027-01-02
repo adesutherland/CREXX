@@ -1,9 +1,23 @@
 # cREXX DSLSH Integration
 
-This document is the enduring reference for `rxc --syntaxhighlight` as
-implemented today. It covers the editor-facing contract with DSL Syntax
-Highlighter (DSLSH), the parser-mode design in
-`compiler/rxcp_highlight_controller.c`, and the current roadmap gaps.
+The optional C editor adapter provides the DSL Syntax Highlighter (DSLSH)
+protocol. The production Rexx compiler driver `rxc` rejects
+`--syntaxhighlight`. Editors that allow a separate parser command can use
+`rxc-legacy --syntaxhighlight` without changing the compiler used for builds.
+
+With a sibling `DSL-Syntax-Highlighter` checkout, build the adapter and its
+runtime modules together from the cREXX source root.
+
+```sh
+cmake -S . -B build-editor -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCREXX_BUILD_LEGACY_RXC=ON -DENABLE_PARSER_MODE=ON
+cmake --build build-editor --target rxc-legacy library compiler_exit_bin
+```
+
+Keep `library.rxbin` and `rxcexits.rxbin` beside the parser in
+`build-editor/bin`. Building just the executable can leave these modules
+missing. The adapter parses the legacy dialect, so its diagnostics can
+differ from the production compiler.
 
 For the wider compiler pipeline and the exact point where the immutable source
 tree is created, see [Parsing Pipeline Anatomy](parsing_pipeline_anatomy.md).
@@ -12,7 +26,7 @@ For the top-level toolchain overview, see
 
 ## Scope
 
-This document is about the cREXX compiler (`rxc`) parser-mode integration.
+This document covers the legacy compiler's parser-mode integration.
 
 It does not attempt to describe:
 
@@ -66,7 +80,7 @@ User-visible state lives on the source tree:
 
 ### Highlight controller
 
-`rxc --syntaxhighlight` routes through `compiler/rxcp_highlight_controller.c`.
+`rxc-legacy --syntaxhighlight` routes through `compiler/rxcp_highlight_controller.c`.
 
 The controller emits DSLSH from `source_tree`, not from the rewritten
 `work_ast`. It also owns parser-mode-specific retained state for import and
@@ -102,7 +116,7 @@ then calls the same cREXX parser-mode entry point. The committed parser mirror
 and the editor's real `CodeBuffer` version are not advanced. This is intended
 for completion previews and similar "what would this look like?" queries.
 
-Before the initial parse completes, `rxc` answers DSLSH's `C|EP` request with
+Before the initial parse completes, `rxc-legacy` answers DSLSH's `C|EP` request with
 seed rules for `.rexx`, `.rex`, `.crexx`, `.crx`, and `.the`. This parser-owned
 configuration is the bootstrap path for a new or empty buffer. Rules learned
 from an authoritative parse remain local to that document's `CodeBuffer`, as
@@ -110,24 +124,23 @@ defined by DSLSH's emergency-parsing contract.
 
 ## Manual Parser-Mode Testing
 
-The ctest syntax-highlighting fixtures use DSLSH's `parser_tester` tool. The
-test helper launches the parser command through DSLSH's parser-mode wrapper, so
-tests pass the bare compiler path:
+To check the adapter outside the editor, pass the bare executable path to
+DSLSH's `parser_tester`. The helper adds the parser-mode option itself.
 
 ```sh
-cmake-build-debug/dslsyntax-tools/parser_tester \
+cmake --build build-editor --target parser_tester
+build-editor/dslsyntax-tools/parser_tester \
   -q \
-  -p cmake-build-debug/bin/rxc \
-  -s compiler/tests/rexx_src/levelc_tracer.rexx \
+  -p build-editor/bin/rxc-legacy \
+  -s compiler/tests/rexx_src/01_assign.crexx \
   compiler/tests/highlighting/dump_ast.txt
 ```
 
-For a real editor integration such as THE, configure the parser command to run
-`rxc --syntaxhighlight` directly. Add `-d` only when you want parser-mode debug
-logging:
+For a real editor integration such as THE, configure the full parser command.
+Add `-d` only for parser-mode debug logging.
 
 ```sh
-/Users/adrian/CLionProjects/CREXX/cmake-build-debug/bin/rxc --syntaxhighlight
+/path/to/CREXX/build-editor/bin/rxc-legacy --syntaxhighlight
 ```
 
 For `.rxpp` editor buffers, the prototype parser command is `rxpp-sh`. It writes
@@ -428,7 +441,7 @@ The current implementation is spread across a small number of files:
 ## Level L C frontend and browser integration (design only)
 
 This direction is unimplemented. The current delivered integration remains the
-native `rxc` parser mode described above. Highlighting and running source are
+native `rxc-legacy` parser mode described above. Highlighting and running source are
 separate capabilities: an editor adapter should reuse the Level L C frontend,
 without loading the RXAS selector, IR executor or application host services.
 A frontend supplied as B/L RXBIN still needs RXVM; it is not itself a native

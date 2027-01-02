@@ -1045,9 +1045,10 @@ mutable compiler tree.
 - `ASTNode` instances keep explicit links back to the source tree so later
   rewritten nodes can still report against authored source.
 
-Parser mode (`rxc --syntaxhighlight`) uses the same parser and early source
-preparation, but it routes through `compiler/rxcp_highlight_controller.c` and
-serializes DSLSH from `source_tree`, not from the later rewritten work tree.
+The [optional editor adapter](../../compiler/docs/dslsh_integration.md)
+(`rxc-legacy --syntaxhighlight`) uses the C parser and its early source
+preparation. It routes through `compiler/rxcp_highlight_controller.c` and
+serializes DSLSH from `source_tree`. The Rexx driver `rxc` has no parser mode.
 The controller also keeps retained parser-mode cache state for imports and exit
 discovery across requests.
 
