@@ -81,18 +81,18 @@ analyse: procedure = .llast..facts
         when 'Number' then call result.constant(rexxscriptoperators..number(node.text('spelling')))
         when 'String' then call result.constant(rexxscriptoperators..stringliteral(node.text('spelling')))
         when 'Group' then do
-          operand = pass.get(node.child('value')) as .rexxscriptanalysis..fact
-          if operand.known() then do
-            call result.constant(operand.value()); call result.locate(operand.offset())
+          grouped = pass.get(node.child('value')) as .rexxscriptanalysis..fact
+          if grouped.known() then do
+            call result.constant(grouped.value()); call result.locate(grouped.offset())
           end
         end
         when 'Prefix' then do
-          op = node.child('operator').kind(); child = node.child('value')
-          operand = pass.get(child) as .rexxscriptanalysis..fact
-          if op = 'minus' & strip(child.sourcetext()) = '9223372036854775808' then call result.constant(.RexxValue.fromInt(-9223372036854775808))
-          else if operand.known() then do
-            call result.constant(rexxscriptoperators..unary(op,operand.value()))
-            call result.locate(operand.offset())
+          prefix_op = node.child('operator').kind(); child = node.child('value')
+          argument = pass.get(child) as .rexxscriptanalysis..fact
+          if prefix_op = 'minus' & strip(child.sourcetext()) = '9223372036854775808' then call result.constant(.RexxValue.fromInt(-9223372036854775808))
+          else if argument.known() then do
+            call result.constant(rexxscriptoperators..unary(prefix_op,argument.value()))
+            call result.locate(argument.offset())
           end
         end
         when 'Chain' then do

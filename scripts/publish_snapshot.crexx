@@ -360,6 +360,7 @@ check_codeql: procedure = .int
   endpoint = actions_base || '/workflows/codeql-analysis.yml/runs?event=push&head_sha=' || sha || '&branch=' || branch
 
   raw = ''
+  ignored = .int
   doc = .rxjson..jsondocument('{}')
   runs_node = 0
   rnodes = .int[]

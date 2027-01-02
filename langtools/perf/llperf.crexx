@@ -450,9 +450,9 @@ split_lines: procedure = .int
   do while cur <= slen
     nl = pos(nl_ch, text, cur)
     if nl = 0 then do
-      seg = substr(text, cur)
-      if right(seg, 1) == cr_ch then seg = substr(seg, 1, length(seg) - 1)
-      call arrayappend lines_out, seg
+      last_line = substr(text, cur)
+      if right(last_line, 1) == cr_ch then last_line = substr(last_line, 1, length(last_line) - 1)
+      call arrayappend lines_out, last_line
       leave
     end
     seg = ''

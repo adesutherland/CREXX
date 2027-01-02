@@ -74,6 +74,7 @@ tinyexpr_lex: procedure = .binary expose _tiny_ready _tiny_status _tiny_error_of
   tokens = .binary
   count = 0
   pos = 0
+  start = .int
 
   do while pos < source_len
     byte = <at..u8>(pos) source_bytes
@@ -274,6 +275,7 @@ tinyexpr_parse_primary: procedure = .int expose _tiny_ready _tiny_status _tiny_e
   arg tokens = .binary
 
   kind = tinyexpr_current_kind(tokens)
+  value = .int
 
   select kind
     when TINY_TOK_NUMBER then do

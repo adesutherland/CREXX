@@ -130,19 +130,19 @@ execution: class
       when 'Sequence' then call sequence(node)
       when 'Assignment' then do
         key = upper(strip(node.text('name')))
-        value = expression(node.child('value'))
-        if _status = 0 then call _pool.setValue(key,value)
+        assigned = expression(node.child('value'))
+        if _status = 0 then call _pool.setValue(key,assigned)
       end
       when 'Say' then do
-        value = expression(node.child('value')); text = value.asString()
+        spoken = expression(node.child('value')); text = spoken.asString()
         if _status = 0 then call outputvalue(text,node)
       end
       when 'Collect' then do
-        value = expression(node.child('value'))
+        item = expression(node.child('value'))
         if _status = 0 then do
-          _bytes = _bytes + <blen>(value.asBinary())
+          _bytes = _bytes + <blen>(item.asBinary())
           if _bytes > _maximum then call fail('RS_OUTPUT_LIMIT','collected/output byte limit exceeded',node,2)
-          else _collected[_collected[0] + 1] = value
+          else _collected[_collected[0] + 1] = item
         end
       end
       when 'Invoke' then do
