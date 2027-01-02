@@ -11,6 +11,8 @@ set(CREXX_VM_COMPILE_POOL_DEPTH "" CACHE STRING
         "Override the selected profile's concurrent VM core compile limit")
 set(CREXX_NATIVE_LINK_POOL_DEPTH "" CACHE STRING
         "Override the selected profile's concurrent native link limit")
+set(CREXX_GRAMMAR_POOL_DEPTH "1" CACHE STRING
+        "Concurrent Level C and G grammar generators in Ninja builds")
 
 string(TOLOWER "${CREXX_BUILD_RESOURCE_PROFILE}" _crexx_resource_profile)
 if(_crexx_resource_profile STREQUAL "auto")
@@ -48,7 +50,8 @@ endif()
 
 foreach(_crexx_depth IN ITEMS
         _crexx_vm_compile_depth
-        _crexx_native_link_depth)
+        _crexx_native_link_depth
+        CREXX_GRAMMAR_POOL_DEPTH)
     if(NOT "${${_crexx_depth}}" MATCHES "^[1-9][0-9]*$")
         message(FATAL_ERROR
                 "${_crexx_depth} must resolve to a positive integer, got '${${_crexx_depth}}'")
@@ -69,13 +72,13 @@ set(CREXX_BUILD_RESOURCE_POOLS_ACTIVE OFF)
 if(CMAKE_GENERATOR MATCHES "^Ninja")
     set(CREXX_VM_COMPILE_JOB_POOL crexx_vm_compile)
     set(CREXX_NATIVE_LINK_JOB_POOL crexx_native_link)
-    # A single cold Level C or G grammar can occupy most of a hosted Mac.
-    # Keep unrelated jobs parallel and avoid a dependency between compilers.
+    # Serialize cold grammars on small runners by default. Larger runners
+    # can run both generators without adding a dependency between compilers.
     set(CREXX_GRAMMAR_POOL_ARGS JOB_POOL crexx_grammar)
     set_property(GLOBAL APPEND PROPERTY JOB_POOLS
             "${CREXX_VM_COMPILE_JOB_POOL}=${_crexx_vm_compile_depth}"
             "${CREXX_NATIVE_LINK_JOB_POOL}=${_crexx_native_link_depth}"
-            "crexx_grammar=1")
+            "crexx_grammar=${CREXX_GRAMMAR_POOL_DEPTH}")
     set(CMAKE_JOB_POOL_LINK "${CREXX_NATIVE_LINK_JOB_POOL}")
     set(CREXX_BUILD_RESOURCE_POOLS_ACTIVE ON)
     set(_crexx_resource_backend "Ninja pools")
@@ -97,4 +100,4 @@ endfunction()
 message(STATUS
         "cREXX build resources: profile=${_crexx_resource_profile}, "
         "vm-compile=${_crexx_vm_compile_depth}, native-link=${_crexx_native_link_depth}, "
-        "backend=${_crexx_resource_backend}")
+        "grammar=${CREXX_GRAMMAR_POOL_DEPTH}, backend=${_crexx_resource_backend}")

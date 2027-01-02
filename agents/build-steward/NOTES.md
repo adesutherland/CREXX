@@ -97,7 +97,10 @@ For delivery, the full platform requirements above still apply.
 
 Select `windows-build` in **Functional QA** to build the default Ninja
 `all` target from a fresh checkout on MSVC and MinGW. This manual Debug
-check uses no downloaded SDK and publishes no packages.
+check uses no downloaded SDK and publishes no packages. It configures
+`-DCREXX_GRAMMAR_POOL_DEPTH=2` so the independent C and G grammar
+generators can run together on the Windows runners. Use the default
+depth of one when local memory is limited.
 
 ```sh
 gh workflow run functional-qa.yml --ref develop -f tier=windows-build

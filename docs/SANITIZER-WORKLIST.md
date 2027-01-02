@@ -68,7 +68,8 @@ unchanged replay and scheduling review if that broad QA gate is resumed.
 
 ## SAN-019 — a linked attribute outlives its parent’s object storage
 
-**Open. Owner: RXVM.** The VM team reported an ASan heap-use-after-free
+**Closed for the focused repair on `7b1abd3ac`. RXVM owns the regression.**
+The VM team reported an ASan heap-use-after-free
 in `tests_reflection` on the uncommitted UOR64 / RXBIN 009 change based on
 `2f5d5f9da`. An `ATTRLINK` alias remained live when the parent register
 changed from an object to a scalar. Releasing the object's storage left
@@ -97,17 +98,18 @@ Forge package cannot report its links.
 The [lifetime cases](../interpreter/tests/tests_attrlink_lifetime.rxas)
 check nested links and links released out of order, access after the parent
 changes type and cleanup on return and unwind. The native tests also check
-reclamation and allocation failure. Regenerate
-the Level C and G grammars from cold inputs and compare each output with the
-corresponding qualified grammar. Both generators must finish on the hosted
-builders without compromising the alias checks.
+reclamation and allocation failure. The cold Level C and G generators
+produced byte-identical RXAS to the qualified grammars. Both generators
+also completed on the hosted memory builders.
 
-The VM team reports a passing macOS replay of the counts test and passing
-`ts_regvalue_tester`, `rxasreflectiontests` and `rxnano_unit` in ordinary
-Debug and the ASan runtime panel. The Build Steward must verify the
-maintained Mac and Linux component-memory panels on the final inputs,
-with Linux leak detection enabled during build and test. macOS ASan
-alone cannot establish leak freedom.
+The local Debug and ASan checks passed on both dispatch engines. The
+maintained [macOS ASan](https://github.com/adesutherland/CREXX/actions/runs/53186228964/job/164701020157)
+and [Linux ASan and leak checks](https://github.com/adesutherland/CREXX/actions/runs/53186228964/job/164701020325)
+passed the counts, VM runtime and native component panels, including the
+attribute lifetime, reflection, register value and Nano regressions.
+Linux enabled leak detection for both build and test. macOS supplied
+address checking only. This closes the alias lifetime finding within the
+focused scope above.
 
 ## SAN-018 — optimised provider code retains three live objects
 

@@ -54,7 +54,7 @@ jobs:
         id: configure
         run: |
           git rev-parse HEAD
-          cmake -S . -B cmake-build-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON ${{ matrix.cmake }}
+          cmake -S . -B cmake-build-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCREXX_GRAMMAR_POOL_DEPTH=2 ${{ matrix.cmake }}
       - name: Build all default targets and continue independent work after failures
         run: cmake --build cmake-build-debug --target all --parallel 4 -- -k 0
       - name: Exercise the class library in both compiler modes
