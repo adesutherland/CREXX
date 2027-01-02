@@ -15,10 +15,18 @@ Every compiler module in this directory is authored 100% in `options levelb`
 (`-x`, compiler exits disabled) over shared Level L infrastructure
 (`lib/rxfnsl/` and `langtools/compilers/common/`), preventing bootstrap cycles
 while giving Level G full Unicode 17.0.0 XID lexing, automatic class layout,
-multi-dimensional and mutating arrays, `<eq>` equivalence, built-in `PARSE`,
-`PULL`/`PUSH`/`QUEUE`, `TRACE`, `ON SIGNAL`, `ADDRESS`, `TASK`/`DO PARALLEL`
-(`RXTB` v1 task-barrier sealing), Exit Protocol V2 user exits, and direct
-LLIR v2 execution.
+multi-dimensional and mutating arrays, `<eq>` equivalence, unified `<xxx>`
+polymorphic intrinsics (`<min>`, `<max>`, `<abs>`, `<sign>`, `<has>`, `<ushr>`),
+built-in `PARSE`, `PULL`/`PUSH`/`QUEUE`, passive `TRACE`, `ON SIGNAL`,
+`ADDRESS`, `TASK`/`DO PARALLEL` (`RXTB` v1 task-barrier sealing), Exit Protocol
+V2 user exits, and direct LLIR v2 execution.
+
+For full documentation, see:
+
+- [Level G user guide](doc/levelg-user-guide.md)
+- [Level G architecture](doc/levelg-architecture.md)
+- [Level G conformance and dialect boundaries](doc/levelg-conformance.md)
+- [Definitive Compiler Comparison Matrix](../doc/compiler-comparison-matrix.md)
 
 ## Dialect Boundary (`DEC-01` & `DEC-02`)
 
@@ -36,7 +44,7 @@ LLIR v2 execution.
 - **Rejected by design (`CC-AC-01`):**
   - Authored `ASSEMBLER` blocks/instructions (`#ASSEMBLER_ONLY_LEVELB`).
   - Explicit `with register.N[.view]` attribute mappings in Level G source
-    (`#REGISTER_MAPPING_ONLY_LEVELB`); imported RXBIN 008 `.attr 0..N` layouts
+    (`#REGISTER_MAPPING_ONLY_LEVELB`); imported RXBIN 009 `.attr 0..N` layouts
     from Level B libraries remain consumable through public factories/methods.
   - Dynamic `INTERPRET <string>` inside statically typed Level G frames
     (`DEC-02`); direct file/module execution uses `rxc-g --run` (`llgdynamic`).
@@ -57,8 +65,8 @@ Stage-1 `rxc-b`, while consuming dialect-neutral support services in
 | `llgparse.crexx` | `compilers/levelg/` | Pure-Rexx `PARSE` (`UPPER`, `LOWER`, `TRIM`, `INTO`, `VAR`, `VALUE`, `ARG`, `PULL`, `SOURCE`, `VERSION`, and shorthand forms) compiler emitting validated `rxparse` v1/v2 binary plans. |
 | `llgexits.crexx` | `compilers/levelg/` | In-process Exit Protocol V2 host (`rxcexits.rxbin` + `RXCP_EXIT_MODULE` / `RXCP_DISABLE_EXIT`) over `rxinvoke`, executing `describe()`, `pre_process()`, `process()`, and `map_diagnostic()` and reparsing `{n}` span-mapped fragments strictly as Level G. |
 | `llgtask.crexx` | `compilers/levelg/` | `: task` procedure/method validation, transferable type checks, overlapping expression task waves, `DO PARALLEL [USING ...]`, pending-result mutation/escape checks, 25-signal scope abort guards, and 80-byte `RXTB` v1 task-barrier placeholder computation. |
-| `llggraph.crexx` | `compilers/levelg/` | Emitter-independent checked Level G LLIR v2 builder (`prepare()` & `prepare_dynamic()`, importing `rxfnsl-analysis` only). |
-| `llgemit.crexx` | `compilers/levelg/` *(AOT only; excluded from `llgdynamic`)* | Catalogue-checked `RXAS 1.0` selector over `llirgraph` and `llireffects` (`formalborrows`, `callabi`, `switchplan` -> `.jtable auto`), `llsrcmap`-projected `.srcstep` / `.traceevent` records, and `.task` metadata. |
+| `llggraph.crexx` | `compilers/levelg/` | Emitter-independent checked Level G LLIR v2 builder (`prepare()` & `prepare_dynamic()`, zero-copy `llirservices..optimise` + bounded 1-generation `llirinline`, importing `rxfnsl-analysis` only). |
+| `llgemit.crexx` | `compilers/levelg/` *(AOT only; excluded from `llgdynamic`)* | Catalogue-checked `RXAS 1.0` selector over `llirgraph` and `llireffects` (`formalborrows`, `callabi`, `switchplan` -> `.jtable auto`), `llrxas..program.finish(0)` pass-through to `rxas`, `llsrcmap`-projected `.srcstep` / passive `.traceevent` records, and `.task` metadata. |
 | `llgdynamic.crexx` | `compilers/levelg/` | Direct Level G semantic-IR interpreter (`bin/llgdynamic.rxbin`) over `rxfnsl-execute` (`llirexecute`), `rxinvoke`, `rxparse`, `_rxsysb`, `lldynamicbudget`, and `lldynamicobserve`, executing `llggraph` programs with zero `.rxas`/`.rxbin` emission and zero emitter/assembler/linker/`rxfnsl-rxas` closure. |
 | `llgcompiler.crexx` | `compilers/levelg/` | Reusable bounded in-memory `.llgcompiler..request(...)` SDK facade (`bin/llgcompiler.rxbin`). |
 | `llgcompilecli.crexx` | `compilers/levelg/` | Thin Level G compilation CLI entry delegating to `llprojectcli..run_compile_cli`. |

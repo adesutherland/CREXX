@@ -24,11 +24,14 @@ on generator implementation and qualification details.
 | [IR and analysis](doc/ir-design.md) | Checked IR, semantic services, facts, transformations, resolved procedural inlining and graph/effect proofs. |
 | [RXAS target](doc/rxas-design.md) | Canonical instruction metadata, selected records, register assignment, RXI1 capsules and RXBIN linking. |
 | [IR execution](doc/execute-design.md) | Trusted runtime handlers, manifests, leases, frame lifetime and suspension. |
+| [Production compilers](compilers/README.md) | Promoted pure-Rexx Level B (`rxc-b`), Level G (`rxc-g`), Classic Level C (`rxc-c`, `llrexx`), `rxc` dispatcher, and the [Definitive Compiler Comparison Matrix](compilers/doc/compiler-comparison-matrix.md). |
 | [Performance toolkit](perf/README.md) | `rxbvm_audit` VM sampler/census and `llperf` static Level L scanner, profiler and scaling probe. |
 
-Level L is reusable language-engineering infrastructure. RexxScript 1 is its
-first product consumer; the library has no dependency on RexxScript values,
-compiler AST classes or compiler globals. The product compiler's third_party/re2c/Lemon frontends are maintained separately.
+Level L is reusable language-engineering infrastructure powering `rxlang`,
+RexxScript 1, the promoted pure-Rexx compilers (`langtools/compilers/`), and the
+pure-Rexx assembler/linker toolchain (`langtools/rxas/`, `langtools/rxlink/`).
+The library has no dependency on RexxScript values, compiler AST classes or
+compiler globals.
 
 Build and run from the repository root:
 
@@ -331,10 +334,11 @@ behavior. See the [service reference](doc/user-guide.md#callable-generation-serv
 
 The Level B helpers in `common/` are separately installed libraries:
 `llrxastext` escapes exact bytes and holds source-tagged instruction records;
-`llbinmeta` reads bounded RXBIN008 envelopes and raw callable metadata;
-`llfileoutput` publishes owned writer output atomically. Compiler type/ABI
-admission stays in the research compiler. `tests/services.crexx` is their
-independent consumer, including failed-output preservation.
+`llbinmeta` reads bounded RXBIN 009 (`cReXx009`) envelopes and raw callable metadata;
+`llfileoutput` publishes owned writer output atomically. Dialect type/ABI
+admission lives in `langtools/compilers/common/` and the promoted dialect
+compilers (`langtools/compilers/{levelb,levelg,levelc}/`). `tests/services.crexx`
+is their independent consumer, including failed-output preservation.
 
 The [selected-callable classification API](doc/user-guide.md#selected-callable-classification)
 supplies pool-local procedure/method/factory facts and an opt-in bounded owning

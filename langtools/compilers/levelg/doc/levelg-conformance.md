@@ -5,7 +5,10 @@
 This document records the admitted language profile, dialect boundaries
 (`DEC-01`–`DEC-02`), runtime contracts, and intentional divergences from the
 transitional C `rxc` compiler for `langtools/compilers/levelg/` (`bin/rxc-g`,
-`bin/llgcompiler.rxbin`, and `bin/llgdynamic.rxbin`).
+`bin/llgcompiler.rxbin`, and `bin/llgdynamic.rxbin`). See the
+[Definitive Compiler Comparison Matrix](../../doc/compiler-comparison-matrix.md)
+for cross-compiler comparisons across `rxc-boot`, `rxc-b`, `rxc-g`, `rxc-c`, and
+`rxc`.
 
 ---
 
@@ -14,11 +17,11 @@ transitional C `rxc` compiler for `langtools/compilers/levelg/` (`bin/rxc-g`,
 | Area | Admitted behaviour and verification boundary |
 |---|---|
 | **Lexical & options** | UTF-8 source text; Unicode 17.0.0 `XID_Start` / `XID_Continue` identifiers; `/* ... */` nestable block comments plus selectable `#`, `--`, `//` line comments (`#INCOMPATIBLE_OPTIONS` on conflicting comment flags); `numeric_common` (default) / `numeric_classic`; `srcmap` RXPP `@[...]` origin projection; headerless `.crexx` / `.crx` / non-`.rexx` default to Level G. |
-| **Types & scalars** | `.void`, `.boolean`, `.int` (signed 64-bit), `.float` (IEEE-754 binary64, preserving `-0.0`), `.decimal` (arbitrary-precision, `null`/`nan` default), `.string` (codepoint indexing), `.binary` (raw byte buffer with `<blen>`, `<at..*>`, `<packed..*>`, `<sizeof..*>`), `.object`, user classes, interfaces, `reference .T`, and 1-D / multi-D arrays (`.T[*]`, `.T[n]`, `.T[low to high]`, `.T[d1, d2, ...]`). |
+| **Types, scalars & `<xxx>` intrinsics** | `.void`, `.boolean`, `.int` (signed 64-bit), `.float` (IEEE-754 binary64, preserving `-0.0`), `.decimal` (arbitrary-precision, `null`/`nan` default), `.string` (codepoint indexing), `.binary` (raw byte buffer with `<blen>`, `<at..*>`, `<packed..*>`, `<sizeof..*>`, `<compare..binary>`), `.object`, user classes, interfaces, `reference .T`, and 1-D / multi-D arrays (`.T[*]`, `.T[n]`, `.T[low to high]`, `.T[d1, d2, ...]`). Polymorphic `<min>`, `<max>`, `<abs>`, `<sign>` (`.int`/`.float`/`.decimal`), `<and>..<rem>`, `<ushr>`, and `<has>` (`(a <and> b) <> 0`) use explicit `<xxx>` syntax with zero hidden compiler overrides on bare `foo(...)` BIF names. |
 | **Classes & interfaces** | Automatic 1-based attribute layout; `*: factory` and named factories; `: match` constructors; instance methods; `implements` interface conformance; covariant/interface `rxsig1` dynamic dispatch; property sugar (`obj.prop` / `obj[k]` -> `get` / `set`); `obj.tostring()` coercion; `lhs <eq> rhs` over `.data..ObjectEquatable` (`#EQ_REQUIRES_OBJECT_EQUATABLE`); `<typeof>(x)` (`#LEGACY_TYPEOF_SYNTAX` on bare `typeof(x)`); `initialized(x)`. |
 | **Arrays & mutations** | Nested 1-based attribute representation with custom lower-bound offset adjustment, `[0]` extent queries, and contextual `APPEND arr WITH v`, `INSERT arr WITH v AT i`, `REMOVE arr AT i [FOR n \| TO j]`, and `CLEAR arr`. |
-| **Control & scoping** | `IF`/`ELSE`, `SELECT`/`WHEN`/`OTHERWISE`, `DO` (`TO`/`BY`/`FOR`/`WHILE`/`UNTIL`/`FOREVER`), `LEAVE [label]`, `ITERATE [label]`, `DO ... LEAVE WITH expr ... END` block expressions, mid-body `NUMERIC`, counted-`DO` lexical scope isolation with `#NOT_IN_SAME_SCOPE` warnings, inner-block `refexpire`, non-rebound object-formal receiver sharing, and omitted `EXPOSE` object formal `initialized() = 0`. |
-| **Built-in Rexx instructions** | Native `PARSE` (`UPPER`, `LOWER`, `TRIM`, `INTO`, `VAR`, `VALUE`, `ARG`, `PULL`, `SOURCE`, `VERSION` via v1/v2 `parseplan` and `rxparse.cursor`), `PUSH`/`QUEUE`/`PULL`, `TRACE` (synthesized `__rxtrace_handler`), `DO ... ON SIGNAL` & `SIGNAL ON/OFF/raise`, and `ADDRESS` (including `:var` and `:arr[]` bindings). |
+| **Control & scoping** | `IF`/`ELSE`, `SELECT`/`WHEN`/`OTHERWISE` (with explicit `SELECT CASE` trap refusal), `DO [LABEL name] ... END [name]` (`TO`/`BY`/`FOR`/`WHILE`/`UNTIL`/`FOREVER`), `LEAVE [label]`, `ITERATE [label]`, `DO ... LEAVE WITH expr ... END` block expressions, mid-body `NUMERIC`, counted-`DO` lexical scope isolation with `#NOT_IN_SAME_SCOPE` warnings, inner-block `refexpire`, non-rebound object-formal receiver sharing, and omitted `EXPOSE` object formal `initialized() = 0`. |
+| **Built-in Rexx instructions** | Native `PARSE` (`UPPER`, `LOWER`, `TRIM`, `INTO`, `VAR`, `VALUE`, `ARG`, `PULL`, `SOURCE`, `VERSION` via v1/v2 `parseplan` and `rxparse.cursor`), `PUSH`/`QUEUE`/`PULL`, passive `TRACE` (synthesized `__rxtrace_handler` + `.traceevent` `F`, `C`, `L`, `A`, `V` projection preserving ordinary instruction/frame optimization and omitting folded or overwritten values), `DO ... ON SIGNAL` & `SIGNAL ON/OFF/raise`, and `ADDRESS` (environment selection, `VALUE`, redirects, and `:var` / `:arr[]` / `:stem.` bindings). |
 | **Concurrency (`Gate F`)** | `: task` procedures and methods, transferable scalar / `.channelvalue` / concrete `to_channel`+`from_channel` codec validation (`#TASK_NONTRANSFERABLE_TYPE`, `#TASK_NONTRANSFERABLE_RECEIVER`, `#TASK_EXPOSED_ARGUMENT`, `#TASK_REFERENCE_TYPE`), overlapping expression task waves, `DO PARALLEL [USING ...]` (`#PARALLEL_SCOPE_TYPE`, `#PARALLEL_SCOPE_REUSED`, `#PENDING_TASK_RESULT_MUTATION`, `#TASK_NESTED_WAIT`, `#TASK_DYNAMIC_TARGET`, `#TASKWORK_ADAPTER_REQUIRED`), 25-signal abort guard, and 80-byte `RXTB` v1 sealing. |
 | **Compiler exits** | Sandboxed Exit Protocol V2 host (`llgexits`) loading `rxcexits.rxbin` and `RXCP_EXIT_MODULE` via `loadmodule` + `rxinvoke`, supporting `describe()`, `pre_process()`, `process()`, hoisted bindings, deduplicated `file_tail` helpers, `{n}` token mapping, and `-x` / `RXCP_DISABLE_EXIT` disablement. |
 | **Direct `--run` mode (`DEC-02`)** | `rxc-g --run [--] file [arg ...]` and embedded `llgdynamic` execute validated `crexx.g` LLIR v2 over `llirexecute` + `rxinvoke` + `rxparse` with fuel/frame/value/byte budgets, `.srcmap` diagnostics, and deterministic resource cleanup. |
@@ -32,7 +35,7 @@ transitional C `rxc` compiler for `langtools/compilers/levelg/` (`bin/rxc-g`,
    fragments.
 2. **`#REGISTER_MAPPING_ONLY_LEVELB`:** Explicit `with register.N[.view]`
    attribute clauses are rejected in Level G source. Pre-compiled Level B
-   modules exporting `.attr 0..N` views in RXBIN 008 metadata remain importable
+   modules exporting `.attr 0..N` views in RXBIN 009 metadata remain importable
    by Level G consumers.
 3. **Dynamic `INTERPRET` (`DEC-02`):** In-language `INTERPRET <string>` belongs
    exclusively to Classic Level C (`rxc-c` / `llrexx`) and is rejected in

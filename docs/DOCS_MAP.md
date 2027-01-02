@@ -80,15 +80,17 @@ dialect targets.
 
 | Source owner | Responsibility |
 | --- | --- |
-| `compiler`, `assembler` | Transitional C compiler, hand-written C99 bootstrap assembler and parser service. The [Rexx assembler](../langtools/rxas/) owns optimisation. |
-| `linker`, `disassembler`, `contract` | Maintained consumer tests for [rxlink](../langtools/rxlink/), [rxdas](../langtools/doc/user-guide.md#inspecting-rxbin-008-images) and [crexx-contract](../langtools/contract/README.md). Command implementations live in `langtools`. Shared graph and encoding services live in `lib/rxfnsl/rxas`. |
+| `compiler/boot`, `assembler` | Hand-written ISO C99 Stage-0 bootstrap compiler ([rxc-boot](../compiler/boot/README.md)) and bootstrap assembler (`rxas-boot`). |
+| `compiler` | Optional legacy C compiler (`rxc-legacy`, `CREXX_BUILD_LEGACY_RXC=ON`) and editor `--syntaxhighlight` parser service, plus historical compiler contract notebooks (`compiler/docs`). |
+| `langtools/compilers` | Promoted pure-Rexx production compilers (`rxc-b`, `rxc-g`, `rxc-c`, `llrexx`, `rxc`), per-compiler guides, and the [Definitive Compiler Comparison Matrix](../langtools/compilers/doc/compiler-comparison-matrix.md). |
+| `linker`, `disassembler`, `contract` | Maintained consumer tests for [rxlink](../langtools/rxlink/), [rxdas](../langtools/rxdas/) and [crexx-contract](../langtools/contract/README.md). Command implementations live in `langtools` (alongside optimising [rxas](../langtools/rxas/)). Shared graph and encoding services live in `lib/rxfnsl/rxas`. |
 | `interpreter`, `preprocessor`, `debugger`, `cpacker` | VM execution, preprocessing, debugging and native packaging, with their component tests |
 | `binutils`, `platform`, `rxpa`, `messages` | Shared binary/platform/provider contracts and diagnostic data |
 | `driver` | `crexx`, build worker, supported `crxc` wrapper and driver tests |
 | `langtools` | Level L tool implementation, common tool libraries, guides, examples, and Level L SDK/tool tests (`langtools/tests/`) |
 | `lib/rxfnsl` | Generic Level L SDK libraries and build inputs (SDK and tool tests live in `langtools/tests/`) |
-| `research/level-l/compilers` | Research implementations for Classic C and typed G/B and their compiler plan |
-| `research/level-l/toolchain`, `research/level-l/rxir` | The [toolchain plan](../research/level-l/toolchain/PLAN.md#active-strategy) owns the pure-Rexx assembler work leading to production promotion. Native adapters and the LLVM/RXIR prototype remain comparative research. |
+| `research/level-l/compilers`, `research/netrexx`, `research/oorexx` | Core compiler plan (`PLAN.md`), remaining historical Level C research notes/fixtures, and post-Release-1 pure-Rexx Level N (`NetRexx`) and Level O (`ooRexx`) compilers. |
+| `research/level-l/toolchain`, `research/level-l/rxir` | The toolchain plan (`research/level-l/toolchain/PLAN.md`) owns the pure-Rexx assembler work leading to production promotion. Native adapters and the LLVM/RXIR prototype remain comparative research. |
 | `research/rxc`, `research/rxvm-jit` | Dormant native compiler experiment and standalone hot-region LLVM JIT experiments |
 | `agents` | Role instructions, operating notes, and roadmaps (`agents/build-steward`, `agents/rxas`) |
 | `tools/rxbuild`, `tools/build-system/{levelg,audit}`, `tools/texttools` | Named build tools, build-graph observation and document generation |

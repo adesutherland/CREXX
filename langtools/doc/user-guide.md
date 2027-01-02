@@ -41,7 +41,7 @@ embedding Level L or building a compiler.
 - [Resource limits](#resource-limits)
 - [Tool libraries and callable generation](#level-l-tool-ownership-and-callable-generation)
 - [Callable metadata classification](#selected-callable-classification)
-- [Research C and G compilers](#research-c-and-g-compilers)
+- [Production B, G and C compilers](#production-b-g-and-c-compilers)
 - [IR argument presence and defaults](#ir-argument-presence-and-defaults)
 - [RexxScript: a larger example](#rexxscript-a-larger-example)
 - [Troubleshooting](#troubleshooting)
@@ -4207,17 +4207,22 @@ still apply. Use the serial default when copying or worker setup dominates.
 
 <a id="compiling-cg-source-into-shared-ir"></a>
 <a id="compiling-cg-source-to-rxas"></a>
+<a id="research-c-and-g-compilers"></a>
 
-## Research C and G compilers
+## Production B, G and C compilers
 
-Source-language compiler documentation is separate from the production SDK.
-When the optional `research/` tree is present,
-`research/level-l/compilers/doc/levelc-user-guide.md` owns
-the selected research language profiles and build requirements, and
-`research/level-l/toolchain/langtools/doc/compiler-guide.md`
-retains earlier G examples and prepared-inlining details. Experimental target
-and native inline-command integration is unavailable in the production tools;
-those archived commands are not current instructions.
+Source-language compiler implementations and guides live alongside the SDK under
+[`langtools/compilers/`](../compilers/README.md), with zero dependency in the
+reverse direction (`rxfnsl` never imports a source compiler):
+
+- [Definitive Compiler Comparison Matrix](../compilers/doc/compiler-comparison-matrix.md)
+- [Level B compiler user guide (`rxc-b`, `llbcompiler`)](../compilers/levelb/doc/levelb-user-guide.md)
+- [Level G compiler user guide (`rxc-g`, `llgcompiler`, `llgdynamic`)](../compilers/levelg/doc/levelg-user-guide.md)
+- [Classic Level C compiler user guide (`rxc-c`, `llrexx`, `llccompiler`, `llcdynamic`)](../compilers/levelc/doc/levelc-user-guide.md)
+
+Experimental research notes (such as `research/level-l/toolchain/langtools/doc/compiler-guide.md`,
+when the optional `research/` tree is present) are archived reference material,
+not current production instructions.
 
 ## IR argument presence and defaults
 

@@ -93,6 +93,7 @@ check_tree: procedure
       when folder == 'langtools/common' | folder == 'langtools/rexx' | folder == 'lib/rxfnsl/rexx' then owner = 'sdk'
       when pos('langtools/compilers/common/', path) = 1 then owner = 'common'
       when pos('langtools/compilers/levelb/', path) = 1 then owner = 'levelb'
+      when folder == 'langtools/compilers/levelg' then owner = 'levelg'
       when pos('langtools/compilers/levelc/', path) = 1 then owner = 'levelc'
       when folder == 'research/level-l/compilers/typed' then owner = 'typed'
       when folder == 'research/level-l/compilers/levelg' then owner = 'levelg'
@@ -104,7 +105,7 @@ check_tree: procedure
 
 layout: procedure
   arg root = .string, research = .int
-  required = 'langtools/rxlang.crexx langtools/doc/user-guide.md langtools/examples/settings.levell langtools/tests/library/ts_llir.crexx'
+  required = 'langtools/rxlang.crexx langtools/doc/user-guide.md langtools/examples/settings.levell langtools/tests/library/ts_llir.crexx langtools/compilers/README.md langtools/compilers/doc/compiler-comparison-matrix.md'
   i = .int; path = ''
   do i = 1 to words(required)
     path = word(required, i)

@@ -1,5 +1,22 @@
 # rxc - the cRexx Compiler
 
+`bin/rxc` is the public pure-Rexx multi-dialect compiler dispatcher. It inspects
+`--level` (if given), the leading `options levelb` / `levelg` / `levelc`
+(`classic`) clause, or the input file extension (`.rexx` -> Level C; `.crexx`,
+`.crx`, `.rxpp`, and other extensions -> Level G) and routes the request to the
+dedicated pure-Rexx compiler (`bin/rxc-b`, `bin/rxc-g`, or `bin/rxc-c`) with no
+automatic legacy C fallback (`rxc --run` exits with status `2` and prints
+`ERROR: Use crexx --run to execute a source file`, whereas `crexx --run` and the
+dedicated `rxc-g --run`, `rxc-c --run`, and `llrexx` commands execute source
+directly). For side-by-side dialect capabilities,
+see the
+[Definitive Compiler Comparison Matrix](../../../langtools/compilers/doc/compiler-comparison-matrix.md)
+and the per-compiler user guides for
+[Level B](../../../langtools/compilers/levelb/doc/levelb-user-guide.md),
+[Level G](../../../langtools/compilers/levelg/doc/levelg-user-guide.md),
+[Level C](../../../langtools/compilers/levelc/doc/levelc-user-guide.md), and
+Stage-0 [rxc-boot](../../../compiler/boot/doc/rxc-boot-user-guide.md).
+
 ## Command Line Options
 
 \fontspec{IBM Plex Mono}
@@ -37,8 +54,8 @@ The recommended source extensions are:
 - `.crexx`: canonical cRexx source, defaulting to Level G when no
   `options level...` clause is present
 - `.crx`: short cRexx source alias, also defaulting to Level G
-- `.rexx`: compatibility/classic source, defaulting to incremental Level C
-  lowering
+- `.rexx`: Classic Rexx source, defaulting to the promoted pure-Rexx Level C
+  compiler (`rxc-c`) when no `options level...` clause is present
 
 An initial source file may also use another extension, such as `.the` for an
 editor macro integration. That extension is added to source-root discovery for
@@ -181,34 +198,25 @@ say 0.5**2 'should be 0.25'
 
  This works because, for a large number of operations, the \code{rxc} compiler can assume the result is never going to be different, and will determine that result during compile time. In the same vein, results from operations that are not displayed or handled further in the program, will lead to the operation being skipped entirely.
 
-## Debugging and Validation
+## Legacy C Compiler Debugging (`rxc-legacy` Only)
 
-For compiler developers and advanced users, `rxc` provides debug modes that enable internal validation of the AST and Symbol table and stress‑test the fixpoint loop.
+When the optional transitional C compiler is explicitly built
+(`-DCREXX_BUILD_LEGACY_RXC=ON`, producing `rxc-legacy`), `rxc-legacy` retains
+internal C AST/Symbol fixpoint validation switches (`-d2` structural validator
+and `-d3` idempotency stress test; pure-Rexx `rxc`, `rxc-b`, and `rxc-g` accept
+and ignore `-d*` flags other than `-dp` parse-only validation):
 
-- `-d2` — Structural Validator
-  - Runs the built‑in AST/Symbol validator between passes.
-  - Catches parent/child inconsistencies, broken bi‑directional symbol links, and illegal scope parentage.
+- `-d2` — Structural Validator (`rxc-legacy` only)
+  - Runs the C AST/Symbol validator between passes.
+- `-d3` — Validator + Idempotency Stress Test (`rxc-legacy` only)
+  - Forces extra C fixpoint-walker iterations to check idempotency.
 
-- `-d3` — Validator + Idempotency Stress Test
-  - Everything in `-d2`, plus: the fixpoint loop is forced to run extra iterations and selected walkers are invoked multiple times per iteration.
-  - Proves walker idempotency and overall convergence.
-
-Example:
+Example (`rxc-legacy` only):
 
 ```sh
-# Validate (structure only)
-rxc -d2 -o out input.rexx
-
-# Stress idempotency and convergence
-rxc -d3 -o out input.rexx
+rxc-legacy -d2 -o out input.rexx
+rxc-legacy -d3 -o out input.rexx
 ```
 
-Notes:
-
-- These modes are for diagnostics and do not change user‑visible semantics.
-
-- All walkers inside the fixpoint loop are designed to be idempotent.
-
-- See also: `compiler/docs/fixpoint_idempotency_and_scope.md` for design details.
-
-- See also: `compiler/docs/testing.md` for information on regression testing and how to update golden files.
+See `compiler/docs/fixpoint_idempotency_and_scope.md` and
+`compiler/docs/testing.md` for legacy C compiler internals.

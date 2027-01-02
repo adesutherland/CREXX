@@ -14,10 +14,13 @@ Keeping Level G separate from the static bootstrap compiler (`rxc-b`) avoids
 self-hosting bootstrap cycles while allowing the application dialect to evolve.
 
 Read [Level G architecture](levelg-architecture.md) for module ownership,
-IR/RXAS lowering, `RXTB` sealing, Exit Protocol V2 hosting, and the `llgdynamic`
-execution bridge. Read [Level G conformance](levelg-conformance.md) for the
-admitted language surface, `DEC-01` dialect boundaries, and documented legacy
-`rxc` bug exclusions.
+IR/RXAS lowering, `#766` single-owner optimization boundaries, `RXTB` sealing,
+Exit Protocol V2 hosting, and the `llgdynamic` execution bridge. Read
+[Level G conformance](levelg-conformance.md) for the admitted language surface,
+`DEC-01` dialect boundaries, and documented legacy `rxc` bug exclusions, and
+consult the [Definitive Compiler Comparison Matrix](../../doc/compiler-comparison-matrix.md)
+for side-by-side differences across `rxc-boot`, `rxc-b`, `rxc-g`, `rxc-c`, and
+`rxc`.
 
 ---
 
@@ -36,20 +39,27 @@ Supported compilation options:
 
 | Option | Meaning |
 |---|---|
-| `-i dir1[;dir2...]` | Add RXBIN 008 / `.rxplugin` / `contracts/*.rxbin` import search directories (repeatable). |
+| `-i dir1[;dir2...]` | Add RXBIN 009 / `.rxplugin` / `contracts/*.rxbin` import search directories (repeatable). |
 | `-s`, `--source dir1[;dir2...]` | Add sibling/project source import search directories (repeatable). |
 | `-o output_stem` | Destination stem or `.rxas` path. Failed requests publish zero output and preserve any prior file. |
 | `-l location` | Working location directory for relative input/output stems. |
-| `-n` | Disable Tier-1 LLIR semantic folding and 1-generation `llirinline` call inlining. |
+| `-n` | Disable Tier-1 LLIR semantic folding and bounded 1-generation `llirinline` call inlining. |
 | `-x` | Disable user compiler exits (`rxcexits.rxbin` / `RXCP_EXIT_MODULE`). Built-in Level G `PARSE`, `PULL`, `PUSH`, `QUEUE`, `TRACE`, `SIGNAL`, and `ADDRESS` remain active. |
+| `--level levelg` | Explicitly select Level G (`g` or `levelg`). |
+| `-E UTF8` | Confirm source encoding (`UTF8` or `ASCII`). |
+| `--diagnostics raw` | Emit raw warning/error codes without localized prose (also enabled by `CREXX_DIAGNOSTICS=raw`). |
 | `--import ns` | Inject an imported namespace before user clauses (repeatable). |
 | `--import-rxas` | Admit `.rxas` header scanning in `-i` directories when no `.rxbin` is present. |
 | `--no-exe-import` | Do not append the compiler executable's directory to `-i` roots. |
 | `--autoload` / `--no-autoload` | Enable (default) or suppress `.meta` runtime autoload hints. |
 | `-dp` | Parse, run exits, and type-check without writing `.rxas` output. |
-| `--project-dependencies <file>` | Write a `crexx.project-dependencies/v1` SHA-256 dependency manifest for `crexx` incremental builds. |
-| `--check-project-dependencies <file>` | Verify an existing `crexx.project-dependencies/v1` manifest (`0` current, `1` stale/invalid). |
+| `--project-dependencies <file>` | Write a `crexx.project-dependencies/v1` selective `F`/`H` SHA-256 dependency manifest for `crexx` incremental builds. |
+| `--check-project-dependencies <file>` | Verify an existing `crexx.project-dependencies/v1` manifest (`0` current, `2` stale/missing/invalid). |
 | `--import-resolution-report <file>` | Write deterministic JSON provenance for every candidate and selected import. |
+
+All compilation, input, and publication errors write to `stderr` and return exit
+status `1`; CLI usage errors and `--check-project-dependencies` cache misses
+return exit status `2`.
 
 ### Direct source interpretation (`rxc-g --run`)
 
@@ -101,9 +111,17 @@ linker dependency:
     property sugar (`obj.prop` -> `obj.get("prop")`, `obj.prop = v` ->
     `call obj.set("prop", v)`), automatic `obj.tostring()` coercion, and
     `<typeof>(expr)` / `initialized(expr)`.
+  - Explicit angle-bracket `<xxx>` intrinsics (`<min>`, `<max>`, `<abs>`,
+    `<sign>` polymorphic across `.int`, `.float`, and `.decimal`; bitwise
+    `<and>..<rem>`, `<ushr>`, `<has>`; `<typeof>`, `<initialized>`, `<refvalid>`,
+    `<refsame>`, `<blen>`, `<sizeof..*>`, `<at..*>`, `<packed..*>`,
+    `<compare..binary>`) with **zero** hidden compiler overrides on ordinary
+    `foo(...)` function names — leaving `library.rxbin`, `rxfnsg.rxbin`, and
+    user procedures/overloads/macros completely authoritative for bare calls.
   - Built-in `PARSE` (`UPPER`, `LOWER`, `TRIM`, `INTO`, `VAR`, `VALUE ... WITH`,
     `ARG`, `PULL`, `SOURCE`, `VERSION`, literal/variable/positional patterns),
-    `PUSH` / `QUEUE` / `PULL`, `TRACE`, and `SIGNAL ON/OFF`.
+    `PUSH` / `QUEUE` / `PULL`, `DO LABEL name ... END [name]`, passive `TRACE`,
+    and `SIGNAL ON/OFF`.
   - Structured concurrency (`: task` procedures and methods, overlapping task
     expressions, `DO PARALLEL [USING pool_or_scope] ... END`, and 80-byte
     `RXTB` v1 sealing).

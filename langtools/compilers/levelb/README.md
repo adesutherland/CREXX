@@ -1,13 +1,31 @@
-# Production Pure-Rexx Level B Compiler (`rxc-b` and `llbcompiler`)
+# Production Pure-Rexx Level B Compiler (`rxc-b`, `llbcompiler`, and `rxc`)
 
 `langtools/compilers/levelb/` owns the promoted Release 1 pure-Rexx Level B
-infrastructure compiler (`bin/rxc-b`) and the reusable Level B service
-(`bin/llbcompiler.rxbin`). Invoke `rxc-b` explicitly to select this compiler.
-The public `bin/rxc` is a Level B program. It dispatches compilation to
-`rxc-b`, `rxc-g` or `rxc-c` using `--level` or the leading OPTIONS clause.
-Headerless `.rexx` selects Classic and other sources default to G. Missing
-siblings fail explicitly. Use `crexx --run` for direct G execution.
-B and G share project manifest handling in `common/llprojectcli.crexx`.
+infrastructure compiler (`bin/rxc-b`), the reusable in-memory Level B compiler
+service (`bin/llbcompiler.rxbin`), and the public multi-dialect compiler
+dispatcher (`bin/rxc`).
+
+Invoke `rxc-b` explicitly (or `rxc --level levelb` / `options levelb`) to select
+Level B. Without `--level`, `bin/rxc` inspects the leading `OPTIONS` clause:
+headerless `.rexx` sources route to Classic `rxc-c`, `options levelb` routes to
+`rxc-b`, and other sources default to `rxc-g`. (`rxc --run` fails closed with
+`rc = 2` printing `ERROR: Use crexx --run to execute a source file`; dedicated
+`rxc-g --run`, `rxc-c --run`, and `llrexx` run Level G and Classic C directly.)
+
+## Documentation
+
+- [Level B user guide](doc/levelb-user-guide.md) — CLI options, exit statuses,
+  project dependency snapshots, `<xxx>` intrinsics, `register.N` views, inline
+  `ASSEMBLER`, and embedding `llbcompiler.rxbin`.
+- [Level B architecture](doc/levelb-architecture.md) — `G0 -> G1 == G2`
+  self-hosting bootstrap, `levelb.rxl` -> `llbfront` -> `llbbody` -> `llbir` ->
+  `llbemit` pipeline, reflective `VALUE`/`SYMBOL` metadata, and `#766`
+  single-owner optimization boundary.
+- [Level B conformance](doc/levelb-conformance.md) — locked-down Release 1
+  surface (`DEC-01`, `CC-AC-11`, `CC-AC-12`), enforced negative boundaries, and
+  legacy C `rxc` defects eliminated.
+- [Definitive Compiler Comparison Matrix](../doc/compiler-comparison-matrix.md) —
+  side-by-side comparison across `rxc-boot`, `rxc-b`, `rxc-g`, and `rxc-c`.
 
 ## Scope and dialect boundary (`DEC-01`)
 
@@ -24,9 +42,9 @@ Level B is cREXX's static, closed infrastructure and bootstrap dialect:
   1-D `CLEAR <place>`, procedures, classes, interfaces, factories, methods,
   `match` constructors, automatic attribute slots plus optional explicit
   `with register.N[.view]` and `register.N.flags.<partition>` views (including
-  `register.0` views), references (`reference`/`dereference`), named integer bit
-  operators (`<and>`, `<or>`, `<xor>`, `<not>`, `<shl>`, `<shr>`, `<ushr>`,
-  `<has>`, `<set>`, `<clear>`, `<idiv>`, `<mod>`, `<rem>`), polymorphic
+  `register.0` views), references (`reference`/`dereference`/`snapshot`), named
+  integer bit operators (`<and>`, `<or>`, `<xor>`, `<not>`, `<shl>`, `<shr>`,
+  `<ushr>`, `<has>`, `<set>`, `<clear>`, `<idiv>`, `<mod>`, `<rem>`), polymorphic
   angle-bracket expression intrinsics (`<min>`, `<max>`, `<abs>`, `<sign>`,
   `<blen>`, `<typeof>`, `<initialized>`, `<refvalid>`, `<sizeof..*>`,
   `<at..*>`, `<packed..*>`, `<compare..binary>`), optional/exposed/variadic
@@ -58,19 +76,15 @@ Level B is cREXX's static, closed infrastructure and bootstrap dialect:
 
 ## Modules and delivered products
 
-Level B is a standalone Stage-1 bootstrap compiler (`options levelb -x`) in
-`langtools/compilers/levelb/` consuming dialect-neutral support services in
-`langtools/compilers/common/` and `langtools/common/` with zero Level G coupling:
-
 | File / Product | Owner | Responsibility |
 |---|---|---|
 | `levelb.rxl` | `compilers/levelb/` | Level L UTF-8 Unicode 17.0.0 XID lexer and LR(1) clause grammar (`llbgrammar`). |
-| `llbinmeta.crexx`, `llcoredecl.crexx` | `langtools/common/` | Pure-Rexx `rxfnsb`-only multi-container `cReXx008` / `RXM8` metadata reader and build-dir generated core VM/signal declarations. |
-| `llscalar.crexx`, `llsymbols.crexx`, `llsrcmap.crexx`, `llprojdeps.crexx`, `llcompile.crexx`, `llprojectcli.crexx` | `compilers/common/` | Shared numeric/operator promotion, order-independent RXBIN 008 / `contracts/*.rxbin` / `--import-rxas` declaration reader, `@` source-map projection, bounded request/warning/diagnostic session, and CLI/manifest handling. |
+| `llbinmeta.crexx`, `llcoredecl.crexx` | `langtools/common/` | Pure-Rexx `rxfnsb`-only multi-container `cReXx009` / `RXM9` metadata reader and build-dir generated core VM/signal declarations. |
+| `llscalar.crexx`, `lltypedimports.crexx`, `llsymbols.crexx`, `llsrcmap.crexx`, `llprojdeps.crexx`, `llcompile.crexx`, `llprojectcli.crexx` | `compilers/common/` | Shared numeric/operator promotion, order-independent RXBIN 009 / `contracts/*.rxbin` / `--import-rxas` declaration reader, `@` source-map projection, bounded request/warning/diagnostic session, and CLI/manifest handling. |
 | `llbfront.crexx` | `compilers/levelb/` | Level B clause layout, `options` policy, class/interface/slot binder (`with register.N`), multi-file namespace & `-s` source discovery, and native provider contract admission. |
-| `llbbody.crexx` | `compilers/levelb/` | Level B lexical scope/shadowing, statement, expression, control-flow, `ADDRESS`, `ON SIGNAL`, `register.N` view, and inline `ASSEMBLER` lowering. |
-| `llbir.crexx` | `compilers/levelb/` | Checked Level B LLIR v2 construction, constant/branch folding, and `llirinline` non-recursive leaf/helper inlining. |
-| `llbemit.crexx` | `compilers/levelb/` | Catalogue-checked RXAS 1.0 instruction, `.meta`, `formalborrow`, `callabi`, `switchplan` `.jtable auto`, and `llsrcmap`-projected `.srcstep` selector. |
+| `llbbody.crexx` | `compilers/levelb/` | Level B lexical scope/shadowing, statement, expression, control-flow, static `PARSEPLAN` v1, `ADDRESS`, `ON SIGNAL`, `register.N` view, and inline `ASSEMBLER` lowering. |
+| `llbir.crexx` | `compilers/levelb/` | Checked Level B LLIR v2 construction, constant/branch folding, and single-owner `llirinline` tiny-leaf/exposed-helper inlining. |
+| `llbemit.crexx` | `compilers/levelb/` | Catalogue-checked RXAS 1.0 instruction, reflective `.meta`, `formalborrows`, lean call ABI, `switchplan` `.jtable auto`, and `llsrcmap`-projected `.srcstep` selector. |
 | `llbcompiler.crexx` | `compilers/levelb/` | Reusable in-memory `.llbcompiler..request(...)` SDK facade (`bin/llbcompiler.rxbin`). |
 | `llbcompilecli.crexx` | `compilers/levelb/` | Level B CLI entry delegating to `llprojectcli..run_compile_cli` (`rxc-b --help` banner and flags). |
 | `rxc-b.crexx` | `compilers/levelb/` | Dedicated Level B compiler executable (`bin/rxc-b`, aliased in CMake as `llrxc-b`). |

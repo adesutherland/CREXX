@@ -95,6 +95,11 @@ For delivery, the full platform requirements above still apply.
 
 ## Reproduce a full Windows build
 
+Use the full Windows builds only to troubleshoot a source build. Normal
+publication checks the installed MSVC and MinGW SDKs using the portable
+images built on Mac ARM. A timeout in a troubleshooting run does not
+block publication or call for an automatic retry.
+
 Select `windows-build` in **Functional QA** to build the default Ninja
 `all` target from a fresh checkout on MSVC and MinGW. This manual Debug
 check uses no downloaded SDK and publishes no packages. It configures

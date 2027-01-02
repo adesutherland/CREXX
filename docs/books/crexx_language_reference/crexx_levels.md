@@ -4,22 +4,35 @@ cRexx uses language levels to name related Rexx-family language surfaces
 without pretending they are all implemented by the same compiler. The letters
 are a map, not a compatibility promise.
 
-For the Release 1 beta line, Level B is the supported cRexx language documented
-by this reference. Other levels are either historical context, project
-direction, or editor/tooling targets unless their documentation explicitly says
-that a compiler feature is implemented and tested.
+For Release 1, cRexx ships three promoted pure-Rexx production compilers —
+**Level B** (`rxc-b`), **Level G** (`rxc-g` and `rxc-g --run`), and **Classic
+Level C** (`rxc-c` and `llrexx`) — routed through the public `rxc` and `crexx`
+commands and seeded from raw source by the hand-written ISO C99 Stage-0
+bootstrap compiler (`rxc-boot`) and `rxas-boot`. All four compilers are built on
+the self-hosted **Level L** (`rxlang` / `rxfnsl`) language-engineering platform.
+Consult the
+[Definitive Compiler Comparison Matrix](../../../langtools/compilers/doc/compiler-comparison-matrix.md)
+for the complete side-by-side specification.
 
 ## Summary
 
-- Level B will be used for current cRexx programs
-- Level C represents Classic Rexx compatibility work with real DSLSH
-  syntax highlighting / parser-mode progress, but not yet a release compiler
-  language
-- Levels E and N are planned DSLSH syntax-highlighting targets for
-  Object Rexx and NetRexx source, not as languages that cRexx intends to compile
-  or run
-- Level G has an implemented initial task/parallel surface and libraries;
-  Levels D and L remain directions for future language work
+- **Level B** (`options levelb`, `rxc-b`) is the static, closed systems,
+  standard-library, and bootstrap dialect (1-D arrays, classes/interfaces,
+  optional `with register.N` views, and inline `ASSEMBLER`).
+- **Level G** (`options levelg`, `rxc-g`, `rxc-g --run`) is the general-purpose
+  typed application dialect (default for headerless `.crexx`/`.crx` files,
+  owning multi-dimensional/mutating arrays, `<eq>`, full `PARSE`, `PUSH`/`QUEUE`/`PULL`,
+  passive `TRACE`, `: task` / `DO PARALLEL`, user compiler exits, and direct IR
+  interpretation).
+- **Level C** (`options levelc`, `rxc-c`, `llrexx`) is the promoted untyped
+  Classic Rexx compiler and direct IR interpreter (default for headerless
+  `.rexx` files, supporting `LC-I-01..25`, all 95 Classic + Unicode BIFs,
+  `INTERPRET`, and `.rexx` source calls).
+- **Level L** (`options levell`, `rxlang`, `lib/rxfnsl`) is the production
+  pure-Rexx lexer/parser generator, semantic IR, optimizer, RXAS/RXBIN, and IR
+  execution framework powering all pure-Rexx compilers and `rxas`/`rxlink`.
+- **Levels N (`NetRexx`) and O (`ooRexx`)** are post-Release-1 pure-Rexx
+  compilers actively developed under `research/netrexx` and `research/oorexx`.
 
 ## Level B: Current cRexx
 
@@ -46,13 +59,13 @@ different:
 | Level | Meaning | Current project status |
 |-------|---------|------------------------|
 | Level A | Early compact Rexx proof-of-concept foundation. | Historical only. Not a release target. |
-| Level B | Current typed cRexx foundation language. | Implemented and documented as the Release 1 beta user language. |
-| Level C | Classic Rexx compatibility. | Not a release compiler language yet. A dedicated DSLSH syntax-highlighting / parser-mode front end now exists as the first concrete compatibility slice. |
-| Level D | A cRexx-compatible extension direction above Classic Rexx. | Direction only. Not a release language yet. |
-| Level E | Object Rexx / ooRexx relationship point. | Planned only as a DSLSH syntax-highlighting target. cRexx does not plan to compile or run ooRexx as Level E. |
-| Level G | General-purpose modern cRexx built on Level B. | Task declarations, ordinary-call task expressions, `DO PARALLEL`, concurrency classes, concurrent HTTP, mathematics, and explicit Unicode text services are implemented behind `OPTIONS LEVELG`; Level G is not the stable baseline language for this release. |
-| Level L | Language-engineering cRexx direction for parser, grammar, AST, and symbol-table work. | Directional, with an initial `rxfnsl` generated-output proving demo; not a release language yet.|
-| Level N | NetRexx relationship point: Rexx-family syntax with Java/JVM integration. | Planned only as a DSLSH syntax-highlighting target. cRexx does not plan to compile or run NetRexx as Level N.|
+| Level B | Static typed cRexx systems, runtime-library, and bootstrap language (`rxc-b`, seeded by C99 `rxc-boot`). | Production Release 1 dialect (`G0 -> G1 == G2` self-hosted). See the [Level B user guide](../../../langtools/compilers/levelb/doc/levelb-user-guide.md). |
+| Level C | Untyped Classic Rexx language (`rxc-c` and `llrexx`). | Production Release 1 Classic compiler and direct IR interpreter (`LC-I-01..25`, 95 BIFs, `INTERPRET`, and `llcbrowser`). See the [Level C user guide](../../../langtools/compilers/levelc/doc/levelc-user-guide.md). |
+| Level D | Dynamic/gradually typed extension direction above Classic Rexx. | Direction only. Not a release language yet. |
+| Level G | General-purpose modern typed cRexx application language (`rxc-g` and `rxc-g --run`). | Production Release 1 application dialect (default for `.crexx`/`.crx`): OOP, multi-D/mutating arrays, `<eq>`, full `PARSE`, queues, passive `TRACE`, `: task` / `DO PARALLEL`, user exits, and `--run` IR execution. See the [Level G user guide](../../../langtools/compilers/levelg/doc/levelg-user-guide.md). |
+| Level L | Language-engineering specification language and SDK (`rxlang` and `lib/rxfnsl`). | Production Release 1 DFA/LR/LL/PEG/Earley generator, checked LLIR v2, `RXI1` optimizer/linker, and IR execution SDK. See the [Level L user guide](../../../langtools/doc/user-guide.md). |
+| Level N | NetRexx dialect (`rxc-n`). | Post-Release-1 pure-Rexx compiler in `research/netrexx` targeting RXVM / `rxforge`. |
+| Level O | Object Rexx / ooRexx dialect (`rxc-o`, `llorexx`; formerly referred to as Level E in early notes). | Post-Release-1 pure-Rexx compiler and interpreter in `research/oorexx` targeting Frontier RXVM. |
 
 ## DSLSH And Compatibility
 
@@ -60,21 +73,20 @@ DSLSH syntax-highlighting support is allowed to be wider than the compiler. It
 can help users edit and diagnose Rexx-family source without claiming that cRexx
 can execute that source.
 
-Level C is the first example of that split. The project has Level C parser-mode
-and syntax-highlighting work for Classic Rexx source, and normal `rxc`
-compilation now lowers a proven subset of Classic Rexx into the canonical
-Level B runtime path. Classic constructs outside that implemented slice still
-fail closed with a Level C unsupported-shape diagnostic. This lets the project
-build useful editor support, standard-diagnostic experience, and incremental
-runtime coverage without claiming full Classic Rexx compatibility before the
-remaining lowering / runtime work is complete.
+Level C supports Classic Rexx compilation with `rxc-c` and direct execution
+with `llrexx` or `rxc-c --run`. The production commands `rxc` and `rxc-c`
+reject `--syntaxhighlight`. Editors with a separate parser command can use
+the [optional DSLSH adapter](../../../compiler/docs/dslsh_integration.md)
+through `rxc-legacy --syntaxhighlight`. Its diagnostics can differ from the
+production compiler's.
 
-Level C owns the Classic Rexx byte-text compatibility decision. Direct Level C
-BIF calls carry a `RexxClassicConfig` through `RexxBifCallContext`: `BYTE` is
-the default compatibility profile and `UTF8` is the opt-in text profile. This
-library/runtime configuration does not require a compiler or lowering change.
-Per-value `RexxValue` flags describe text/binary validity but do not select the
-profile. See [Unicode](unicode.md) for the exact contracts.
+Level C owns the Classic Rexx Latin-1 ordinal (`00–FF` <-> `U+0000–U+00FF`) and
+ordinary Classic casing compatibility contract over Unicode codepoint strings.
+Direct Level C runtime calls carry a `RexxClassicConfig` (`UTF8` in the Release 1
+compiler and `llrexx`, with `BYTE` retained for direct low-level B callers). See
+[Unicode](unicode.md) and the
+[Level C user guide](../../../langtools/compilers/levelc/doc/levelc-user-guide.md)
+for exact contracts.
 
 Level G already owns the initial structured-concurrency surface above
 Level B. Its syntax is enabled only by `OPTIONS LEVELG` and lowers through the
@@ -94,17 +106,15 @@ module does not change ordinary equality, codepoint indexing, or text I/O. See
 [Unicode](unicode.md) and [Unicode text
 services](../crexx_library_reference/unicode.md).
 
-Level L currently uses the Level B-derived compiler pipeline plus
-`options levell` for library-shaped experiments. Its first concrete library,
-`rxfnsl`, is a generated-output proof rather than a generator: it shows what a
-future lexer/parser generator might emit using binary constants, packed token
-records, and direct RXAS binary-memory operations. That target shape should be
-proved by examples before deciding whether to port a generator such as re2c or
-adapt a generator backend to emit cRexx/RXAS directly.
+Level L (`rxlang`, `options levell`, `.rxl`/`.levell`) is the self-hosted
+language-engineering platform (`L0 -> L1 == L2`) delivering packed UTF-8 DFA
+lexers, LR(1)/LL(1)/PEG/Earley parsers, checked LLIR v2 (`rxfnsl`,
+`rxfnsl-analysis`), `RXAS 1.0` / `RXI1` / `RXBIN 009` assembly and linking
+(`rxfnsl-rxas`), and bounded semantic-IR execution (`rxfnsl-execute`).
 
-Levels E and N should be understood in that same tooling sense. They reserve
-clear names for Object Rexx and NetRexx editor support, but they are not cRexx
-runtime or source-compatibility commitments.
+Levels N (`NetRexx`) and O (`ooRexx`) build on that same pure-Rexx Level L
+foundation inside `research/` as post-Release-1 dialects; they are outside the
+default Release 1 SDK build until formally promoted.
 
 ## Defaults
 

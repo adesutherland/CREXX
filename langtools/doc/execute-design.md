@@ -200,8 +200,10 @@ The independent neutral fixtures qualify this component profile. They do not
 establish the complete Classic instruction inventory, a live compiled caller's
 pool/labels/conditions, checked VM call windows, RexxScript migration or installed,
 platform or production acceptance. Classic integration belongs to the
-[dynamic execution architecture](../../research/level-l/compilers/doc/architecture.md#dynamic-execution-strategy)
-and its [conformance and known limitations](../../research/level-l/compilers/doc/levelc-conformance.md).
+[Level C dynamic execution architecture](../compilers/levelc/doc/levelc-architecture.md#dynamic-execution-strategy)
+and its [conformance and known limitations](../compilers/levelc/doc/levelc-conformance.md),
+and Level G `--run` integration belongs to the
+[Level G architecture](../compilers/levelg/doc/levelg-architecture.md).
 Source frontends retain lexical/prepared-binding definition snapshots and reuse
 their own calling-contract owner; these records are neither generic L leases nor
 permission to load host code from saved IR.
