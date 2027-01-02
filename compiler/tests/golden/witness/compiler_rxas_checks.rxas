@@ -3,13 +3,27 @@
  * Public procedures remain callable even when their callers inline them. */
 .globals=0
 
-/* The binary value of 'call 1.20' || LF || '1.20: return'. */
-main() .locals=1
+/* The original= line passes this exact value to bin2x. Its inlined body
+ * reads the bytes with GETBYTE. Copies do not change the value. */
+main() .locals=3
     .meta "binary_concat_target.main"="b" ".int" main() ""
     load r0,0x63616c6c20312e32300a312e32303a2072657475726e
+    load r1,0
+    getbyte r2,r0,r1
     ret 0
 
-/* Equivalent when RXAS folds text but leaves the final conversion. */
+/* Before folding, both concatenations are text. Only their complete result
+ * is converted. RXAS -n preserves whichever form the compiler supplies. */
+constructed() .locals=6
+    load r0,"call 1.20"
+    load r1,"\n"
+    concat r2,r0,r1
+    load r3,"1.20: return"
+    concat r4,r2,r3
+    stobin r5,r4
+    ret r5
+
+/* Optimised RXAS must reach this or the direct binary load in main. */
 foldedtext() .locals=2
     load r0,"call 1.20\n1.20: return"
     stobin r1,r0
@@ -36,13 +50,29 @@ byteright() .locals=2 .expose=binary_concat_target.byteright
     bconcat r1,r0,a2
     ret r1
 
-/* The runtime sum depends on arguments. The literal sum 0.1 + 0.2 folds
- * in RXAS and must survive transport as the adjacent double above 0.3. */
-runtimecomparison() .locals=2
-    .meta "fold.runtimecomparison"="b" ".int" runtimecomparison() "a=.float,b=.float"
-    fadd r0,a1,a2
-    feq r1,r0,0.30000000000000004
-    ret r1
+/* The command-line sum survives every stage. In main the display and loose
+ * comparisons may each retain another FADD across FTOS/STOF. All other
+ * sums are pure constants and must fold by the end of optimised RXAS. */
+runtimecomparison() .locals=6
+    .meta "fold.runtimecomparison"="b" ".int" runtimecomparison() "argv=.string[*]"
+    attrgets r0,1,a1
+    attrgets r1,2,a1
+    stof r2,r0
+    stof r3,r1
+    fadd r4,r2,r3
+    feq r5,r4,0.30000000000000004
+    ret r5
+
+/* Literal 0.1 + 0.2 minus c and integral 1.0 + 1.0 minus a must carry
+ * typed double operands, whether folded by the compiler or assembler. */
+residual() .locals=1
+    .meta "fold.residual"="b" ".float" residual() "c=.float"
+    fsub r0,0.30000000000000004,a1
+    ret r0
+integral() .locals=1
+    .meta "fold.integral"="b" ".float" integral() "a=.float"
+    fsub r0,2.0,a1
+    ret r0
 
 /* The provider is separately callable. Cross-module inlining must contribute
  * the multiplication to compute itself, with both operands taken from x. */

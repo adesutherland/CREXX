@@ -65,8 +65,8 @@ foreach(level IN ITEMS levelb levelg)
         run_checked("${RXC}" -x --no-exe-import ${cc_flags}
                 -o "${stem}" "${source_path}")
         run_matrix("${stem}" "${expected}")
-        run_checked(${CHECK_RXAS} float "${RXDAS}" "${stem}")
     endforeach()
+    run_checked(${CHECK_RXAS} float "${RXDAS}" "${WORK_DIR}/${level}")
 
     # Import a folded return through source, RXAS and RXBIN inline payloads.
     # Each route is isolated so discovery cannot silently pick a source sibling.

@@ -54,6 +54,28 @@ instructions: procedure = .string[]
   call require code[0] > 0, 'Missing procedure ' || name
   return code
 
+/* These fixture operands have one reaching definition. Follow it through
+ * the copies in -n output, ignoring argument flag changes. */
+writer: procedure = .int
+  arg code = .string[], before = .int, slot = .string
+  do i = before-1 to 1 by -1
+    parse value code[i] with op dst ',' source
+    if dst \== slot | op == 'setflags' then iterate
+    if op == 'bcopy' | op == 'fcopy' | op == 'scopy' then slot = source
+    else return i
+  end
+  return 0
+
+/* RXAS may put an immediate directly on the consuming instruction. */
+literal: procedure = .string
+  arg code = .string[], before = .int, slot = .string
+  if left(slot,1) \== 'r' then return slot
+  index = writer(code,before,slot)
+  if index = 0 then return ''
+  parse value code[index] with op . ',' value
+  if op == 'load' then return value
+  return ''
+
 /* Text joins convert their result. Mixed joins convert just the text
  * operand, on the side dictated by the argument order. */
 check_join: procedure
@@ -85,40 +107,114 @@ check_join: procedure
   else call require cast = join+1 & source == joined & code[cast+1] == 'ret ' || converted, name || ' expected one conversion of the text result'
   return
 
-/* A folded binary literal can be loaded directly. RXAS currently also uses
- * LOAD of the complete folded text followed by one STOBIN from that register. */
-check_folded: procedure
-  arg rows = .string[]
+/* Follow the first bin2x argument through to the byte reader if inlined.
+ * BLEN alone can use a separate constant, leaving the bytes unchecked.
+ * Return 0 for the source expression, 1 for folded text, 2 for binary. */
+construction: procedure = .int
+  arg rows = .string[], stage = .string
   code = instructions(rows,'main')
-  i = .int
   do i = 1 to code[0]
-    if word(code[i],1) \== 'load' then iterate
-    parse value code[i] with . dst ',' value
-    if upper(value) == '0X63616C6C20312E32300A312E32303A2072657475726E' then return
-    if value == '"call 1.20\n1.20: return"' then do
-      call require i < code[0], 'Missing folded text conversion'
-      parse value code[i+1] with op . ',' source
-      call require op == 'stobin' & source == dst, 'Expected STOBIN on folded text, got ' || code[i+1]
-      return
+    parse value code[i] with op . ',' target ',' slot
+    if op == 'getbyte' then slot = target
+    else if op \== 'call1' | right(target,8) \== '.bin2x()' then iterate
+    binary = writer(code,i,slot)
+    call require binary > 0, stage || ' missing binary producer'
+    parse value code[binary] with op . ',' source
+    if op == 'load' then do
+      call require upper(source) == '0X63616C6C20312E32300A312E32303A2072657475726E', stage || ' wrong binary literal'
+      return 2
     end
+    call require op == 'stobin', stage || ' expected conversion of the complete text'
+    text = writer(code,binary,source)
+    call require text > 0, stage || ' missing text producer'
+    parse value code[text] with op . ',' lhs ',' rhs
+    if op == 'load' then do
+      call require lhs == '"call 1.20\n1.20: return"' | lhs == '"call 1.20\x0A1.20: return"', stage || ' wrong folded text'
+      return 1
+    end
+    call require op == 'concat' & literal(code,text,rhs) == '"1.20: return"', stage || ' expected text suffix'
+    prefix = writer(code,text,lhs)
+    call require prefix > 0, stage || ' missing prefix'
+    parse value code[prefix] with op . ',' lhs ',' rhs
+    lf = literal(code,prefix,rhs)
+    call require op == 'concat' & literal(code,prefix,lhs) == '"call 1.20"' & (lf == '"\x0A"' | lf == '"\n"'), stage || ' expected text prefix and LF'
+    return 0
   end
-  call require 0, 'Missing complete folded binary or text literal in main'
-  return
+  call require 0, stage || ' missing bin2x consumer in main'
+  return -1
+
+check_concat: procedure = .int
+  arg das = .string, stem = .string
+  rows = listing('',stem || '.rxas')
+  call check_join rows,'textjoin','concat'
+  call check_join rows,'blankjoin','sconcat'
+  call check_join rows,'byteleft','bconcat'
+  call check_join rows,'byteright','bconcat'
+  before = construction(rows,stem || '.rxas')
+  plain = construction(listing(das,stem || '_noopt.rxbin'),stem || ' rxas -n')
+  folded = construction(listing(das,stem || '_opt.rxbin'),stem || ' rxas')
+  linked = construction(listing(das,stem || '_opt-linked.rxbin'),stem || ' rxlink')
+  call require plain = before, stem || ' rxas -n changed the construction'
+  call require folded > 0 & folded >= plain, stem || ' rxas lost the constant fold'
+  call require linked >= folded, stem || ' rxlink lost the constant fold'
+  return before
+
+/* Distinguish the argv floats from the FTOS/STOF display round trips. */
+input_index: procedure = .string
+  arg code = .string[], before = .int, slot = .string
+  cast = writer(code,before,slot)
+  if cast = 0 then return ''
+  parse value code[cast] with op . ',' source
+  if op \== 'stof' then return ''
+  read = writer(code,cast,source)
+  if read = 0 then return ''
+  parse value code[read] with op . ',' index ',' .
+  if op \== 'attrgets' then return ''
+  return literal(code,read,index)
 
 /* The retained argument expression a+b and the folded double must coexist.
  * Source strings and .srcstep text cannot establish typed literal transport. */
 additions: procedure = .int
-  arg rows = .string[]
+  arg rows = .string[], stage = .string, optimized = 0
   code = instructions(rows,'main')
   exact = 0
+  residual = 0
+  integral = 0
+  runtime = 0
   count = 0
-  i = .int
   do i = 1 to code[0]
-    if word(code[i],1) == 'fadd' then count = count+1
-    if pos(',0.30000000000000004,',code[i] || ',') > 0 then exact = 1
+    parse value code[i] with op . ',' lhs ',' rhs
+    if op == 'fadd' then do
+      count = count+1
+      a = input_index(code,i,lhs)
+      b = input_index(code,i,rhs)
+      if (a == '1' & b == '2') | (a == '2' & b == '1') then runtime = runtime+1
+      if optimized then call require literal(code,i,lhs) == '' | literal(code,i,rhs) == '', stage || ' unfolded ' || code[i]
+    end
+    if op == 'feq' then do
+      if literal(code,i,lhs) == '0.30000000000000004' | literal(code,i,rhs) == '0.30000000000000004' then exact = 1
+    end
+    if op == 'fsub' then do
+      value = literal(code,i,lhs)
+      if value == '0.30000000000000004' & input_index(code,i,rhs) == '3' then residual = 1
+      if value == '2.0' & input_index(code,i,rhs) == '1' then integral = 1
+    end
   end
-  call require exact, 'Missing exact 0.30000000000000004 operand'
+  call require runtime = 1, stage || ' missing unique sum of two runtime float inputs'
+  call require exact & integral, stage || ' missing exact FEQ or typed 2.0 subtraction'
+  if optimized then do
+    /* Only the argv sum and the two display/reparse expressions may remain. */
+    call require count <= 3 & residual, stage || ' expected folded 0.30000000000000004 minus c and at most three FADDs, got ' || count
+  end
   return count
+
+check_float: procedure = .int
+  arg das = .string, stem = .string
+  before = additions(listing('',stem || '.rxas'),stem || '.rxas')
+  plain = additions(listing(das,stem || '_noopt.rxbin'),stem || ' rxas -n')
+  folded = additions(listing(das,stem || '_opt.rxbin'),stem || ' rxas',1)
+  call require before = plain & folded <= plain, stem || ' FADD counts compiler/noopt/opt ' || before || '/' || plain || '/' || folded
+  return before
 
 check_square: procedure
   arg das = .string, source = .string, image = .string
@@ -165,18 +261,14 @@ main: procedure = .int
   arg argv = .string[]
   select argv[1]
     when 'concat' then do
-      rows = listing('',argv[2])
-      call check_join rows,'textjoin','concat'
-      call check_join rows,'blankjoin','sconcat'
-      call check_join rows,'byteleft','bconcat'
-      call check_join rows,'byteright','bconcat'
+      plain = check_concat(argv[2],argv[3] || '/noopt')
+      opt = check_concat(argv[2],argv[3] || '/opt')
+      call require opt >= plain, 'Compiler optimisation lost the binary fold'
     end
-    when 'folded' then call check_folded listing(argv[2],argv[3])
     when 'float' then do
-      before = additions(listing('',argv[3] || '.rxas'))
-      plain = additions(listing(argv[2],argv[3] || '_noopt.rxbin'))
-      folded = additions(listing(argv[2],argv[3] || '_opt.rxbin'))
-      call require before = plain & folded > 0 & folded < plain, 'FADD counts compiler/noopt/opt ' || before || '/' || plain || '/' || folded
+      unoptimized = check_float(argv[2],argv[3] || '_noopt')
+      optimized = check_float(argv[2],argv[3] || '_opt')
+      call require optimized <= unoptimized, argv[3] || ' compiler increased FADDs from ' || unoptimized || ' to ' || optimized
     end
     when 'square' then call check_square argv[2],argv[3],argv[4]
     when 'payload' then call check_payload argv[2],argv[3],argv[4]
