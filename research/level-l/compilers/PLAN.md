@@ -86,8 +86,31 @@ completed dotted key and source literal in `llgbody` using existing passive
 `tracepoint` records with mask 4. Require `-n` to report `F A` for construction,
 `C L A` for each literal assignment and `C V` for each read, including a
 multi-segment key. Results mode shows only `A` and `V`. Check the exact output
-in `run_trace_stem_sugar.cmake`. Keep ordinary instructions and frame sizes
+in `trace_stem_sugar.crexx`. Keep ordinary instructions and frame sizes
 unchanged and omit unavailable optimised values using the existing projection.
+
+**CC-STEP-12 review follow-up, 2 January 2027 (CC-AC-13, CC-AC-14) — local QA complete, hosted checks open.**
+Adrian approved the compiler and build review repairs. Keep the accepted
+optimisation boundary and the existing package and platform scope.
+
+1. Project Level G stem assignments only from a surviving, unchanged value.
+   A call operand alone does not prove preservation. Attribute a variable
+   key to its own statement or omit an unavailable optimised observation.
+   Check results and intermediates in both modes against handwritten output.
+   Compare ordinary instructions and frames with and without tracing. Add no
+   register, copy, live range or optimisation barrier for display.
+2. Report B/G input, compile and publication failures on stderr with status
+   1. Keep the snapshot miss at 2. Test invalid input and output destinations,
+   resolved and missing imports, and an unused import versus a used one.
+   Reuse established namespace usage facts for warnings. Avoid speculative
+   diagnostics on implicit or unresolved consumers.
+3. Distinguish compiler structure, assembler folding and linked inlining.
+   Test the typed operations, final values and conversion errors separately.
+   Preserve the C compiler's diagnostic checks and direct optional DSLSH
+   tests to its adapter. Keep the default Rexx build independent of it.
+4. Run affected fixtures, the ordinary source, smoke and optimiser checks,
+   then verify the refreshed packages and hosted platform checks. Preserve
+   both full Windows Debug builds and their class-library tests.
 
 | Step | Scope, dependencies and status |
 |---|---|

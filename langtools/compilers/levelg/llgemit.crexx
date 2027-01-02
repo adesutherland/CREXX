@@ -1311,10 +1311,10 @@ selector: class
     return 'O'
 
   reg_overwritten: method = .int
-    arg res_ref = reference .llrxas..allocation, k_def = .int, k_pos = .int, regname = .string
+    arg res_ref = reference .llrxas..allocation, k_def = .int, k_pos = .int, regname = .string, assignment = .int
     res = dereference res_ref
     m = .int; rline = .string; sp = .int; mnem = .string; ops = .string
-    c1 = .int; c2 = .int; op1 = .string; op2 = .string; padded = .string
+    c1 = .int; c2 = .int; op1 = .string; op2 = .string; padded = .string; hit = .int
     if k_def <= 0 | k_pos < k_def then return 1
     do m = k_def + 1 to k_pos
       rline = strip(res.text(m))
@@ -1335,8 +1335,15 @@ selector: class
       end
       if mnem == 'call' | left(mnem,4) == 'call' | mnem == 'dcall' then do
         padded = ',' || space(ops,0) || ','
-        if pos(',' || regname || ',',padded) > 0 then return 1
-        iterate
+        hit = pos(',' || regname || ',',padded)
+        if hit = 0 then iterate
+        /* rxfnsb.stem.set reads its value in STEMSET / STEMRESET. Only
+         * accept the assignment at this call when the first occurrence is
+         * the final operand, excluding the result, receiver and key. */
+        if assignment & m = k_pos & mnem == 'call3' & op2 == '§rxfnsb.stem.set()' then do
+          if hit + length(regname) + 1 = length(padded) then iterate
+        end
+        return 1
       end
       if mnem == 'sigcatch' then do
         if op2 == regname then return 1
@@ -1387,6 +1394,12 @@ selector: class
       if regstr == '' then return ''
       defop = _index.definition(vid)
       if defop <= 0 then return ''
+      /* A slot-backed dotted tail belongs to its own read. If forwarding
+       * or coalescing removed that read, the preceding record may belong
+       * to another clause, even when it still holds exactly this value. */
+      if ir.traceslot(t) > 0 then do
+        if after_op <> defop | _index.opcode(defop) <> 3 | _skip[defop] then return ''
+      end
       if _index.opcode(defop) = 2 then k_def = headerlines
       else if \_skip[defop] then do
         if defop <= od[0] then def_ti = od[defop]
@@ -1412,7 +1425,7 @@ selector: class
       phys = res.assigned(virt)
       if phys < 0 | phys >= res.locals() then return ''
       if _optimise then do
-        if reg_overwritten(res_ref,k_def,k_pos,'r' || phys) then return ''
+        if reg_overwritten(res_ref,k_def,k_pos,'r' || phys,kind == 'A') then return ''
       end
       bank = '"r"'; refnum = phys
     end
@@ -1421,7 +1434,7 @@ selector: class
     end
     else if prefix == 'a' then do
       if _optimise then do
-        if reg_overwritten(res_ref,k_def,k_pos,'a' || (rest as .int)) then return ''
+        if reg_overwritten(res_ref,k_def,k_pos,'a' || (rest as .int),kind == 'A') then return ''
       end
       bank = '""'; refnum = res.locals() + _irglobals + (rest as .int)
     end

@@ -12,12 +12,12 @@ require: procedure
   return
 
 run: procedure expose work
-  arg tool = .string, args = .string[], expose out = .string, expose err = .string, expected = 0
+  arg tool = .string, args = .string[], expose out = .string, expose err = .string, expected = 0, warning = ''
   status = qa_common..run_tool_capture(tool,args,out,err,work)
   out = changestr('0d0a'x,out,'0a'x)
   err = changestr('0d0a'x,err,'0a'x)
   call require status = expected, tool || ' returned ' || status || ' ' || out || err
-  if expected = 0 then call require err == '',err
+  if expected = 0 then call require err == warning,'expected [' || warning || '] on stderr, got [' || err || ']'
   else call require out == '', 'diagnostic on stdout ' || out
   return
 
@@ -28,6 +28,37 @@ count_op: procedure = .int
   total = 0
   do i = 1 to rows[0]
     if word(rows[i],1) == op & right(strip(rows[i]),length(suffix)) == suffix then total = total+1
+  end
+  return total
+
+/* Inspect only the caller. Retaining the public procedure is required even
+ * when the call is inlined. Ignore the disassembler's trailing commentary. */
+caller: procedure = .string
+  arg text = .string
+  rows = .string[]
+  call qa_common..split_lines text,rows
+  body = ''; active = 0
+  do i = 1 to rows[0]
+    op = word(rows[i],1)
+    if right(op,2) == '()' & left(word(rows[i],2),8) == '.locals=' then do
+      if active then leave
+      active = (op == 'main()')
+    end
+    else if active then do
+      line = rows[i]
+      comment = pos(' * 0x',line)
+      if comment > 0 then line = left(line,comment-1)
+      body = body || strip(line) || '0a'x
+    end
+  end
+  call require body \== '', 'missing main body'
+  return body
+
+call_count: procedure = .int
+  arg rows = .string[]
+  total = 0
+  do i = 1 to rows[0]
+    if left(word(rows[i],1),4) == 'call' then total = total+1
   end
   return total
 
@@ -49,7 +80,10 @@ shape: procedure
     when name == '08_select' then call require count_op(rows,'br') > 0 & count_op(rows,'say') > 0, 'branch and report SELECT result'
     when name == '10_procs' then do
       call require pos('myproc() .locals=',text) > 0 & pos('"x=.int"',text) > 0, 'typed procedure and formal'
-      if mode == 'noopt' then call require count_op(rows,'call1') = 1 & pos(',myproc(),',text) > 0, 'call myproc'
+      body = caller(text)
+      call qa_common..split_lines body,rows
+      if mode == 'noopt' then call require count_op(rows,'call1') = 1 & pos(',myproc(),',body) > 0, 'call myproc'
+      else call require call_count(rows) = 0 & count_op(rows,'say') = 3 & count_op(rows,'load',',"Inside Proc"') = 1 & count_op(rows,'load',',10') = 1, 'inline myproc 10 into main'
     end
     when name == '15_imports' then call require count_op(rows,'call1') = 1 & pos('.expose=mymath.myfunc',text) > 0, 'resolve imported function'
     when name == 'err_01_type' then call require count_op(rows,'stoi') = 1, 'checked string-to-integer conversion'
@@ -57,16 +91,112 @@ shape: procedure
   end
   return
 
+check_link: procedure
+  arg argv = .string[], expected = .string, keep = .int
+  args = .string[]; out = ''; err = ''
+  base = 'linked'
+  if keep then do
+    args[1] = '--no-inline'
+    base = 'retained'
+  end
+  args[args[0]+1] = '-o'; args[args[0]+1] = base
+  args[args[0]+1] = '15_imports.rxbin'; args[args[0]+1] = 'mymath.rxbin'
+  call run argv[9],args,out,err
+  dump = .string[]; dump[1] = base || '.rxbin'
+  call run argv[10],dump,out,err
+  body = caller(out)
+  rows = .string[]
+  call qa_common..split_lines body,rows
+  call require pos('myfunc() .locals=',space(out,1)) > 0 & pos('.expose=mymath.myfunc',out) > 0, 'public myfunc'
+  if keep then call require count_op(rows,'call1') = 1 & pos('mymath.myfunc()',body) > 0, 'retain imported call'
+  else call require call_count(rows) = 0 & count_op(rows,'load',',100') = 1 & count_op(rows,'say') = 1, 'inline square of 10'
+  images = .string[]; images[1] = '--no-autoload'; images[2] = dump[1]
+  call run argv[5],images,out,err
+  call require out == expected,base || ' output ' || out
+  return
+
+check_io: procedure expose work
+  arg rxc = .string, level = .string
+  args = .string[]; out = ''; err = ''
+  args[1] = '--level'; args[2] = level; args[3] = '--no-exe-import'; args[4] = '-x'
+  args[5] = 'missing.crexx'
+  call run rxc,args,out,err,1
+  call require pos('missing.crexx: cannot open source file',err) > 0,err
+  src = level || '.crexx'
+  call require qa_common..write_text_file(work || '/' || src,'options ' || level || '0a'x || 'say 1' || '0a'x) = 0,src
+  args[6] = 'absent/output'; args[7] = src
+  args[5] = '--check-project-dependencies'
+  call run rxc,args,out,err,2
+  call require err == '' & rxfs..pathkind(work || '/' || level || '.rxas') = 0,'snapshot miss must not compile'
+  do i = 1 to 3
+    args[5] = word('-o --project-dependencies --import-resolution-report',i)
+    call run rxc,args,out,err,1
+    call require pos('LL_COMPILER_OUTPUT',err) > 0 & pos('absent',err) > 0,args[5] || ' ' || err
+  end
+  return
+
+/* The C diagnostic catalogue cannot specify the Rexx compiler's rejection
+ * point. In particular, native B statements do not use certified exits. */
+check_levelb: procedure expose work
+  arg rxc = .string, fixtures = .string, bin = .string
+  i = .int
+  files = 'qualified_namespace_dep_a qualified_namespace_dep_b reference_identity_distinct_fail reference_identity_variance_fail' ,
+          'err_address_exit_disabled err_parse_exit_disabled err_parse_inline_then_exit_disabled err_trace_exit_disabled' ,
+          'procedure_expose_no_duplicate_warning int64_literal_overflow'
+  do i = 1 to words(files)
+    file = word(files,i) || '.crexx'
+    call require qa_common..copy_file_overwrite(fixtures || '/rexx_src/' || file,work || '/' || file) = 0,file
+  end
+  args = .string[]; out = ''; err = ''
+  args[1] = '--no-exe-import'; args[2] = '-i'; args[3] = bin; args[4] = '-x'
+  args[5] = 'procedure_expose_no_duplicate_warning.crexx'
+  call run rxc,args,out,err
+  do i = 1 to 3
+    stem = 'err_' || word('address parse parse_inline_then',i) || '_exit_disabled'
+    args[5] = stem || '.crexx'
+    call run rxc,args,out,err
+    text = qa_common..read_text_file(work || '/' || stem || '.rxas')
+    rows = .string[]
+    call qa_common..split_lines caller(text),rows
+    if i = 1 then call require pos(',§_rxsysb._address(),',text) > 0,stem
+    else call require count_op(rows,'parseplan') = 1,stem
+  end
+  args[5] = 'err_trace_exit_disabled.crexx'
+  call run rxc,args,out,err,1
+  call require pos('PROFILE at line 4',err) > 0 & pos('trace is outside Level B',err) > 0,err
+  args[5] = 'int64_literal_overflow.crexx'
+  call run rxc,args,out,err,1
+  call require pos('TYPE at line 6',err) > 0 & pos('outside signed 64-bit range',err) > 0,err
+  do plain = 0 to 1
+    if plain then args[5] = '-n'
+    args[5+plain] = 'reference_identity_distinct_fail.crexx'
+    call run rxc,args,out,err,1
+    call require pos('TYPE at line 10',err) > 0 & pos('reference .qnsb..widget to reference .qnsa..widget',err) > 0,err
+    args[5+plain] = 'reference_identity_variance_fail.crexx'
+    call run rxc,args,out,err,1
+    call require pos('TYPE at line 9',err) > 0 & pos('..item to reference ',err) > 0 & pos('..readable',err) > 0,err
+  end
+  return
+
 exercise: procedure expose work
-  arg argv = .string[]
+  arg argv = .string[], plain = 0
   name = argv[1]; mode = argv[2]; rxc = argv[3]; rxas = argv[4]; vm = argv[5]
   fixtures = argv[6]; bin = argv[7]
   out = ''; err = ''; expected = ''; src = name || '.crexx'
+  if name == 'levelb_diagnostics' then do
+    call check_levelb rxc,fixtures,bin
+    return
+  end
+  if name == 'cli_io' then do
+    call check_io rxc,'levelb'
+    call check_io rxc,'levelg'
+    return
+  end
   if name == 'unused_import' then src = 'unused_import_warning.crexx'
   call require qa_common..copy_file_overwrite(fixtures || '/rexx_src/' || src,work || '/' || src) = 0, src
   args = .string[]
   args[1] = '--no-exe-import'; args[2] = '-i'; args[3] = bin
-  if mode == 'noopt' then args[args[0]+1] = '-n'
+  if mode == 'noopt' | plain then args[args[0]+1] = '-n'
   if name == '15_imports' then do
     call require qa_common..copy_file_overwrite(fixtures || '/rexx_src/mymath.crexx',work || '/mymath.crexx') = 0, 'copy mymath'
     args[args[0]+1] = 'mymath.crexx'
@@ -95,15 +225,26 @@ exercise: procedure expose work
        * introduce an external call into the consumer. */
       dep = 'options levelb' || '0a'x || 'namespace unused_warning_dep expose helper' || '0a'x || 'helper: procedure = .int' || '0a'x || '  return 7' || '0a'x
       call require qa_common..write_text_file(work || '/unused_warning_dep.crexx',dep) = 0, 'write provider'
-      call run rxc,args,out,err
+      warning = changestr('0d0a'x,qa_common..read_text_file(fixtures || '/golden/warnings/unused_import.txt'),'0a'x)
+      call require warning \== '', 'missing unused import oracle'
+      call run rxc,args,out,err,0,warning
+      call require out == '', 'warning on stdout'
       text = qa_common..read_text_file(work || '/unused_import_warning.rxas')
       call require pos('main() .locals=',text) > 0 & pos('helper()',text) = 0, 'unexpected import of helper'
+      consumer = 'options levelb' || '0a'x || 'import unused_warning_dep' || '0a'x || 'say helper()' || '0a'x
+      call require qa_common..write_text_file(work || '/' || src,consumer) = 0, 'write consumer'
+      call run rxc,args,out,err
+      /* A skipped sibling does not mean the whole namespace was unused. */
+      call require qa_common..write_text_file(work || '/sibling.crexx',changestr('helper',dep,'unused_helper')) = 0, 'write sibling'
+      call run rxc,args,out,err
     end
     return
   end
   call run rxc,args,out,err
   call shape name,mode,qa_common..read_text_file(work || '/' || name || '.rxas')
-  inputs = .string[]; inputs[1] = name || '.rxas'
+  inputs = .string[]
+  if mode == 'noopt' | plain then inputs[1] = '-n'
+  inputs[inputs[0]+1] = name || '.rxas'
   call run rxas,inputs,out,err
   images = .string[]; images[1] = '--no-autoload'; images[2] = name || '.rxbin'
   if name == '15_imports' then images[3] = 'mymath.rxbin'
@@ -115,18 +256,26 @@ exercise: procedure expose work
   call run vm,images,out,err
   expected = changestr('0d0a'x,qa_common..read_text_file(fixtures || '/golden/run/' || name || '.out'),'0a'x)
   call require expected \== '' & out == expected,name || ' expected [' || expected || '] got [' || out || ']'
+  if name == '15_imports' & mode == 'opt' then do
+    call check_link argv,expected,1
+    call check_link argv,expected,0
+  end
   return
 
 main: procedure = .int expose work
   arg argv = .string[]
-  if argv[0] <> 8 then return 2
+  if argv[0] <> 10 then return 2
   parent = argv[8]
   if qa_common..mkdir_p(parent) <> 0 then return 1
-  work = parent || '/' || argv[1] || '-' || argv[2] || '-' || random(10000,99999)
-  if rxfs..mkdir(work) <> 0 then return 1
+  do attempt = 1 to 5
+    work = parent || '/' || argv[1] || '-' || argv[2] || '-' || random(10000,99999)
+    if rxfs..mkdir(work) = 0 then leave
+    if rxfs..pathkind(work) <> 2 | attempt = 5 then return 1
+  end
   result = 1
   do
     call exercise argv
+    if argv[1] == 'err_01_type' then call exercise argv,1
     result = 0
   on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
     call qa_common..write_stderr argv[1] || ' ' || problem.name() || ' ' || problem.message() || ' at ' || problem.source()

@@ -185,8 +185,14 @@ cli_usage: procedure = .int
   say '  --import-resolution-report <file>    Write import resolution JSON report'
   return 2
 
+/* Keep diagnostics out of stdout, including when producing a side file. */
+cli_failure: procedure = .int
+  arg diagnostic = .string
+  ignored = lineout('stderr',diagnostic)
+  return 1
+
 /** Shared Level B / Level G compilation CLI runner. Returns 0 on success,
- * 1 on compile/IO/manifest-mismatch error, and 2 on usage error. */
+ * 1 on compile or I/O failure, and 2 on usage error or snapshot miss. */
 run_compile_cli: procedure = .int
   arg argv = .string[], cmdname = .string, dialect_char = .string, dialect_label = .string, ,
       default_level_code = .int, exts = .string, err_prefix = .string, exit_note = .string, ,
@@ -314,10 +320,7 @@ run_compile_cli: procedure = .int
   end
 
   resolved = resolve_source_input(sourcefile,location,exts)
-  if resolved == '' then do
-    say err_prefix || ': ' || sourcefile || ': cannot open source file'
-    return 1
-  end
+  if resolved == '' then return cli_failure(err_prefix || ': ' || sourcefile || ': cannot open source file')
 
   slash = max(lastpos('/',resolved),lastpos('\',resolved))
   filename = substr(resolved,slash+1)
@@ -338,13 +341,10 @@ run_compile_cli: procedure = .int
       source = (('options ' || lvl_full || ';') as .binary) || source
     end
     result = svc.compile(source,artifacts,filename,optimise,sourceroots,resolved,importrxas,extraimports,autoload,noexits)
-    if result.status() <> 0 then do
-      ignored = lineout('stderr',result.diagnostic())
-      return 1
-    end
+    if result.status() <> 0 then return cli_failure(result.diagnostic())
     if \parseonly then do
       message = llfileoutput..publish(result.output(),outpath)
-      if message \== '' then do; say message; return 1; end
+      if message \== '' then return cli_failure(message)
     end
     if projdeps \== '' | importreport \== '' then do
       project_status = process_with_session(cmdname,resolved,rawsource,sourceroots,artifacts,exedir,userimports,optimise,importrxas,noexits,levelcode,autoload,projdeps,checkdeps,importreport,1,reference result)
@@ -356,8 +356,7 @@ run_compile_cli: procedure = .int
       ignored = lineout('stderr',result.warnings(rawdiag) || '0a'x || result.warningcount() || ' warning(s) in source file')
     end
   on signal as problem
-    say err_prefix || ': ' || sourcefile || ': ' || problem.name() || ' ' || problem.message()
-    return 1
+    return cli_failure(err_prefix || ': ' || sourcefile || ': ' || problem.name() || ' ' || problem.message())
   end
   return 0
 
@@ -525,7 +524,7 @@ process_with_session: procedure = .int
       call dep.add_candidate(clocs[ci],cnames[ci],ckinds[ci],cmode,cbytes)
     end
     depmsg = llfileoutput..publish(dep.serialize(),projdeps)
-    if depmsg \== '' then do; say depmsg; return 1; end
+    if depmsg \== '' then return cli_failure(depmsg)
   end
   if importreport \== '' then do
     rep = .llprojdeps..report(cmdname,version(),filename,importrxas,exedir \== '')
@@ -545,6 +544,6 @@ process_with_session: procedure = .int
       call rep.add_candidate(cstage,cmod,clogical,ckinds[ci],crootk[ci],crooti[ci],csha,'available',1,'candidate')
     end
     repmsg = llfileoutput..publish(rep.render(),importreport)
-    if repmsg \== '' then do; say repmsg; return 1; end
+    if repmsg \== '' then return cli_failure(repmsg)
   end
   return 0

@@ -9,6 +9,22 @@
 \end{terminaloutput}
 \fontspec{Minion Pro}
 
+## Compiler diagnostics
+
+Level B and G report source, compilation and output failures on standard
+error and exit with status 1. An output failure includes a dependency
+snapshot or import report that could not be written. A missing or stale
+snapshot during `--check-project-dependencies` returns 2 without compiling.
+Warnings go to standard error and allow successful compilation. Use
+`CREXX_DIAGNOSTICS=raw` to compare warning codes without their descriptions.
+
+Level B can warn with `#UNUSED_IMPORT` when it resolves an explicit source
+import and can skip all its providers because none of their exported names
+is mentioned. The warning is conservative. A second provider in the same
+namespace can supply the name being used. Binary-only imports and implicit
+dependencies do not establish this warning. An unresolved namespace is an
+error.
+
 ## Import Search Roots
 
 `rxc` separates automatic import discovery into two root classes:

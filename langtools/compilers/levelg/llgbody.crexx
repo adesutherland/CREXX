@@ -418,7 +418,7 @@ builder: class
     return '%s' || addressslot(x)
 
   readvalue: method = .int
-    arg x = .int
+    arg x = .int, dotted = 0
     tgt = .string; before = .int; v = .int; pk = .int; desc = .string; s = .int; psym = .string
     vals = .int[]; slots = .int[]; opts = .int[]
     if x >= 0 | _error \== '' then return x
@@ -462,19 +462,24 @@ builder: class
     end
     if _cell[id] > 0 then do
       if _usestrace & istracesym(psym) then do
-        if \ir.optimising() then do
+        /* Observe a dotted tail after its read. At clause entry a pre-read
+         * event would still be displayed under the preceding clause. */
+        if \dotted & \ir.optimising() then do
           call ir.tracepoint('V',6,t,0,psym,_cell[id])
           return ir.read(_cell[id])
         end
         v = ir.read(_cell[id])
-        if v > 0 then call ir.tracepoint('V',6,t,v,psym)
+        if v > 0 then do
+          if dotted then call ir.tracepoint('V',6,t,v,psym,_cell[id])
+          else call ir.tracepoint('V',6,t,v,psym)
+        end
         return v
       end
       return ir.read(_cell[id])
     end
     suffix = component(t)
     if _key[id] == '' then do
-      if _usestrace & \ir.optimising() & istracesym(psym) & left(_base[id],1) == 'g' then do
+      if _usestrace & \dotted & \ir.optimising() & istracesym(psym) & left(_base[id],1) == 'g' then do
         call ir.tracepoint('V',6,t,0,psym,0,_base[id])
         return ir.emit(transport(t),t,'%out,' || _base[id])
       end
@@ -2016,6 +2021,7 @@ builder: class
       end
     end
     hasconst = 0; conststr = ''; keyval = 0; count = 0
+    keyslot = 0
     cur = firsttok
     do forever
       raw = u.raw(cur); low = u.text(cur); k = u.kind(cur)
@@ -2030,7 +2036,14 @@ builder: class
       else do
         seglow = substr(low,2); segraw = substr(raw,2)
         vp = lookup(seglow)
-        if vp <> 0 then segval = convert(vp,'.string')
+        if vp <> 0 then do
+          /* A single string tail and its completed key share one read. */
+          if _usestrace & vp < 0 then do
+            if count = 1 & _type[-vp] == '.string' then keyslot = _cell[-vp]
+            vp = readvalue(vp,1)
+          end
+          segval = convert(vp,'.string')
+        end
         else do
           lit = u.sharedconstant(seglow)
           if lit > 0 then segval = convert(sharedvalue(lit),'.string')
@@ -2069,7 +2082,8 @@ builder: class
     /* Observe the complete key once, before an assignment evaluates its RHS. */
     p = propplace(receiver,keyval)
     if _usestrace & p < 0 & keyval > 0 then do
-      if istracesym(_placesym[-p]) then call ir.tracepoint('C',4,'.string',keyval,_placesym[-p])
+      if count <> 1 then keyslot = 0
+      if istracesym(_placesym[-p]) then call ir.tracepoint('C',4,'.string',keyval,_placesym[-p],keyslot)
     end
     return p
 

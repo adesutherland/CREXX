@@ -83,7 +83,13 @@ VM. The [instruction witnesses](../compiler/tests/golden/witness/compiler_rxas_c
 show which operations must survive each stage.
 
 The production smoke cases run through the Rexx compilers. Level G owns
-the stem TRACE output check. Level B must reject that instruction. The
+the stem TRACE output check. Compare the traced procedure with its
+untraced control in each mode, including the frame size. Level B must
+reject that instruction. The [smoke witnesses](../compiler/tests/golden/witness/compiler_smoke.rxas)
+distinguish a local procedure inlined by the compiler from an imported
+call inlined by the linker. Check both linked images without autoloading.
+The CLI checks cover standard error, exit status, snapshot misses and
+the distinction between a missing, unused and used source import. The
 optional `rxc-legacy` tests retain C compiler listing and diagnostic
 comparisons. The bootstrap uses `rxc-boot` and `rxas-boot`. Retain
 native ownership checks for the seed, VM implementations, JIT, Forge, runtime,

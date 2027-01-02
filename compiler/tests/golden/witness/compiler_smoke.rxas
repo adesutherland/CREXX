@@ -1,0 +1,46 @@
+/* Independent main-body targets for compiler_smoke.crexx. Registers are
+ * illustrative. A retained public entry can coexist with an inlined call. */
+.globals=0
+main() .locals=6
+    .meta "program.main"="b" ".int" main() ""
+    load r0,"Main Start"
+    say r0
+    load r1,10
+    load r2,"Inside Proc"
+    itos r3,r1
+    sconcat r4,r2,r3
+    say r4
+    load r5,"Main End"
+    say r5
+    ret 0
+
+/* With compiler inlining disabled the caller passes 10 to this body. */
+retained() .locals=2
+    load r0,10
+    call1 r1,myproc(),r0
+    ret 0
+myproc() .locals=3
+    .meta "program.myproc"="b" ".void" myproc() "x=.int"
+    load r0,"Inside Proc"
+    itos r1,a1
+    sconcat r2,r0,r1
+    say r2
+    ret
+
+/* Imported square before linking or with --no-inline, then the same
+ * computation once rxlink can inspect the provider. */
+imported() .locals=3
+    load r0,10
+    call1 r1,myfunc(),r0
+    itos r2,r1
+    say r2
+    ret 0
+linked() .locals=2
+    load r0,100
+    itos r1,r0
+    say r1
+    ret 0
+myfunc() .locals=1 .expose=mymath.myfunc
+    .meta "mymath.myfunc"="b" ".int" myfunc() "x=.int"
+    imult r0,a1,a1
+    ret r0

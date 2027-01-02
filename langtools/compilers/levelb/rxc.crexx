@@ -204,7 +204,7 @@ main: procedure = .int
   if targetlevel == '' then targetlevel = 'b'
   compiler = sibling_tool('rxc-' || targetlevel)
   if compiler == '' then do
-    say 'ERROR: Required compiler rxc-' || targetlevel || ' is unavailable'
+    ignored = lineout('stderr','ERROR: Required compiler rxc-' || targetlevel || ' is unavailable')
     return 1
   end
   if targetlevel == 'c' then return forward_levelc(compiler,reference argv)

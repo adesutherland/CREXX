@@ -63,13 +63,13 @@ foreach(mode IN ITEMS opt noopt)
     foreach(member IN LISTS dependencies)
         file(RENAME "${work}/${member}.crexx" "${binary}/${member}.crexx")
         run_checked("${mode} compile binary provider ${member}" "${RXC}" ${options}
-            --no-exe-import -i "${binary}\;${imports}" -o "${binary}/${member}" "${binary}/${member}.crexx")
+            --no-exe-import -i "${binary}" -i "${imports}" -o "${binary}/${member}" "${binary}/${member}.crexx")
         run_checked("${mode} assemble binary provider ${member}" "${RXAS}"
             -o "${binary}/${member}" "${binary}/${member}.rxas")
         file(RENAME "${binary}/${member}.crexx" "${binary}/${member}.source")
     endforeach()
     run_checked("${mode} binary ${KIND}" "${RXC}" ${options} --no-exe-import
-        -i "${binary}\;${imports}" -s "${work}" -o "${primary}" "${work}/${primary}.crexx")
+        -i "${binary}" -i "${imports}" -s "${work}" -o "${primary}" "${work}/${primary}.crexx")
 
     # A genuine source import must still load and validate the extension.
     file(WRITE "${work}/extension.crexx" "options levelb\nnamespace _rxsysb expose issue699extension\nissue699extension: procedure = .int\n  arg value = .int\n  return value + 1\n")

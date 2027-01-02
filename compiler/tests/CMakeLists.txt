@@ -89,7 +89,7 @@ if (ENABLE_PARSER_MODE)
     set(RXC_HELP_SYNTAXHIGHLIGHT_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxc_help_syntaxhighlight.cmake")
     file(GENERATE OUTPUT "${RXC_HELP_SYNTAXHIGHLIGHT_SCRIPT}" CONTENT
 "execute_process(
-    COMMAND \"$<TARGET_FILE:rxc>\" -h
+    COMMAND \"$<TARGET_FILE:rxc-legacy>\" -h
     WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"
     OUTPUT_VARIABLE out
     ERROR_VARIABLE err
@@ -105,7 +105,7 @@ if(out MATCHES \"--parser\")
   message(FATAL_ERROR \"rxc help still advertises --parser instead of --syntaxhighlight.\\nSTDOUT:\\n\${out}\\nSTDERR:\\n\${err}\")
 endif()
 execute_process(
-    COMMAND \"$<TARGET_FILE:rxc>\" --help
+    COMMAND \"$<TARGET_FILE:rxc-legacy>\" --help
     WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"
     OUTPUT_VARIABLE long_out
     ERROR_VARIABLE long_err
@@ -124,7 +124,8 @@ endif()
     add_test(NAME rxc_help_syntaxhighlight
              COMMAND ${CMAKE_COMMAND} -P "${RXC_HELP_SYNTAXHIGHLIGHT_SCRIPT}"
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-    set_tests_properties(rxc_help_syntaxhighlight PROPERTIES LABELS "compiler;syntax_highlighting")
+    set_tests_properties(rxc_help_syntaxhighlight PROPERTIES
+        LABELS "compiler;syntax_highlighting" CREXX_PREP_TARGETS rxc-legacy)
 
     function(add_crexx_syntax_highlight_test NAME SOURCE_FILE)
         set(options)
@@ -139,15 +140,15 @@ endif()
         set(HIGHLIGHT_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/highlighting/${NAME}")
         string(APPEND SCRIPT_CONTENT "file(MAKE_DIRECTORY \"${HIGHLIGHT_WORK_DIR}\")\n")
 
-        set(parser "$<TARGET_FILE:rxc>")
+        set(parser "$<TARGET_FILE:rxc-legacy>")
         if(HL_IMPORTS)
-            # The editor searches beside rxc. Limit its scan to the declared
+            # The editor searches beside rxc-legacy. Limit its scan to the declared
             # imports so unrelated linked tools cannot influence the result.
             set(parser_dir "${HIGHLIGHT_WORK_DIR}/${CREXX_TEST_CONFIG_DIR}bin")
-            set(parser "${parser_dir}/$<TARGET_FILE_NAME:rxc>")
+            set(parser "${parser_dir}/$<TARGET_FILE_NAME:rxc-legacy>")
             string(APPEND SCRIPT_CONTENT
                    "file(MAKE_DIRECTORY \"${parser_dir}\")\n"
-                   "file(COPY_FILE \"$<TARGET_FILE:rxc>\" \"${parser}\" ONLY_IF_DIFFERENT)\n")
+                   "file(COPY_FILE \"$<TARGET_FILE:rxc-legacy>\" \"${parser}\" ONLY_IF_DIFFERENT)\n")
             foreach(module IN LISTS HL_IMPORTS)
                 string(APPEND SCRIPT_CONTENT
                        "file(COPY_FILE \"${CMAKE_BINARY_DIR}/bin/${module}.rxbin\" \"${parser_dir}/${module}.rxbin\" ONLY_IF_DIFFERENT)\n")
@@ -188,11 +189,15 @@ endif()
                  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
         set_tests_properties(${NAME} PROPERTIES
                 LABELS "compiler;syntax_highlighting;stage0"
+                CREXX_PREP_TARGETS "rxc-legacy;parser_tester;compiler_exit_bin;library"
                 # The fake editor takes an asynchronous parser snapshot. Keep
                 # the existing parser lock and also isolate that snapshot from
                 # compiler/runtime tests which launch CPU-heavy child processes.
                 RESOURCE_LOCK syntax_highlighting_parser
                 RUN_SERIAL TRUE)
+        if("rxfnsc" IN_LIST HL_IMPORTS)
+            set_property(TEST ${NAME} APPEND PROPERTY CREXX_PREP_TARGETS rxfnsc)
+        endif()
     endfunction()
 endif()
 
@@ -457,23 +462,26 @@ macro(add_crexx_compiler_test NAME SOURCE_FILE)
     set_property(TEST ${NAME}_noopt ${NAME}_opt PROPERTY CREXX_EXTENDED_QA legacy-rxc)
 endmacro()
 
-# Macro to add a compiler warning test
-macro(add_crexx_compiler_warning_test NAME SOURCE_FILE GOLDEN_FILE)
-    add_test(NAME ${NAME}_warn
-             COMMAND crexx_test_driver --warnings
-             ${CMAKE_CURRENT_SOURCE_DIR}/golden/warnings/${GOLDEN_FILE}
-             ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_warn.txt
-             $<TARGET_FILE:rxc> ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
-endmacro()
+# Exact diagnostic catalogues belong to the optional C compiler. The
+# production smoke driver checks codes, streams and the failing stage.
+function(add_legacy_diagnostic name source golden flag)
+    if(TARGET rxc-legacy)
+        add_test(NAME ${name} COMMAND crexx_test_driver ${flag}
+            ${CMAKE_CURRENT_SOURCE_DIR}/golden/${golden}
+            ${CMAKE_CURRENT_BINARY_DIR}/${name}.txt
+            $<TARGET_FILE:rxc-legacy> ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/${source})
+        set_tests_properties(${name} PROPERTIES CREXX_EXTENDED_QA legacy-rxc
+            CREXX_PREP_TARGETS "crexx_test_driver;rxc-legacy;library;compiler_exit_bin")
+    endif()
+endfunction()
 
-# Macro to add a compiler failure test
-macro(add_crexx_compiler_fail_test NAME SOURCE_FILE GOLDEN_FILE)
-    add_test(NAME ${NAME}_fail
-             COMMAND crexx_test_driver --expect-fail
-             ${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/${GOLDEN_FILE}
-             ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_fail.txt
-             $<TARGET_FILE:rxc> ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
-endmacro()
+function(add_crexx_compiler_warning_test name source golden)
+    add_legacy_diagnostic(${name}_warn ${source} warnings/${golden} --warnings)
+endfunction()
+
+function(add_crexx_compiler_fail_test name source golden)
+    add_legacy_diagnostic(${name}_fail ${source} errors/${golden} --expect-fail)
+endfunction()
 
 # Macro to add a compiler test with one dependency
 # NAME: Name of the test
@@ -1392,10 +1400,11 @@ function(add_compiler_smoke name variant)
     crexx_add_driver_test(${name}_${variant} compiler_smoke
         "${name}" "${variant}" $<TARGET_FILE:rxc> $<TARGET_FILE:rxas>
         $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_SOURCE_DIR}"
-        "${CMAKE_BINARY_DIR}/bin" "${CMAKE_CURRENT_BINARY_DIR}/smoke")
+        "${CMAKE_BINARY_DIR}/bin" "${CMAKE_CURRENT_BINARY_DIR}/smoke"
+        $<TARGET_FILE:rxlink> $<TARGET_FILE:rxdas>)
     set_tests_properties(${name}_${variant} PROPERTIES
-        LABELS "compiler;regression" CREXX_PREP_TARGETS "rxc;rxas;rxbvm;library")
-    if(TARGET rxc-legacy AND NOT name STREQUAL "trace_levelb")
+        LABELS "compiler;regression" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxdas;rxbvm;library")
+    if(TARGET rxc-legacy AND NOT name MATCHES "^(trace_levelb|cli_io|levelb_diagnostics)$")
         set(flags)
         set(args)
         set(oracle "${variant}/${name}.rxas")
@@ -1473,6 +1482,8 @@ add_crexx_parsing_test(16_classes rexx_src/16_classes.crexx)
 add_compiler_smoke(err_01_type fail)
 add_compiler_smoke(err_02_syntax fail)
 add_compiler_smoke(trace_levelb fail)
+add_compiler_smoke(cli_io errors)
+add_compiler_smoke(levelb_diagnostics contracts)
 add_crexx_compiler_fail_test(err_04_getter rexx_src/err_04_getter.crexx err_04_getter.txt)
 add_crexx_compiler_fail_test(err_05_setter rexx_src/err_05_setter.crexx err_05_setter.txt)
 add_compiler_smoke(err_06_missing_method fail)
@@ -1522,30 +1533,31 @@ add_crexx_compiler_fail_test(reference_source_refvalid_nonref rexx_src/reference
 add_crexx_compiler_fail_test(reference_source_comparison rexx_src/reference_source_comparison_fail.crexx reference_source_comparison_fail.txt)
 add_crexx_compiler_fail_test(reference_source_refsame_nonref rexx_src/reference_source_refsame_nonref_fail.crexx reference_source_refsame_nonref_fail.txt)
 add_crexx_compiler_fail_test(reference_source_refsame_type rexx_src/reference_source_refsame_type_fail.crexx reference_source_refsame_type_fail.txt)
-foreach(_reference_identity_mode IN ITEMS noopt opt)
-    set(_reference_identity_flags)
-    if(_reference_identity_mode STREQUAL "noopt")
-        set(_reference_identity_flags -n)
-    endif()
-    foreach(_reference_identity_failure IN ITEMS distinct variance shape)
-        set(_reference_identity_name "reference_identity_${_reference_identity_failure}")
-        set(_reference_identity_copies)
-        if(_reference_identity_failure STREQUAL "distinct")
-            set(_reference_identity_copies
-                    --copy "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/qualified_namespace_dep_a.crexx"
-                    --copy "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/qualified_namespace_dep_b.crexx")
+if(TARGET rxc-legacy)
+    foreach(mode IN ITEMS noopt opt)
+        set(flags)
+        if(mode STREQUAL "noopt")
+            set(flags -n)
         endif()
-        add_test(NAME ${_reference_identity_name}_${_reference_identity_mode}_fail
-                COMMAND crexx_test_driver --expect-fail ${_reference_identity_copies}
-                "${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/${_reference_identity_name}_fail.txt"
-                "${CMAKE_CURRENT_BINARY_DIR}/${_reference_identity_name}_${_reference_identity_mode}_fail.txt"
-                $<TARGET_FILE:rxc> ${_reference_identity_flags}
-                "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${_reference_identity_name}_fail.crexx")
-        set_tests_properties(${_reference_identity_name}_${_reference_identity_mode}_fail PROPERTIES
-                LABELS "reference;compiler;source"
-                CREXX_PREP_TARGETS "rxc;crexx_test_driver")
+        foreach(reason IN ITEMS distinct variance shape)
+            set(name "reference_identity_${reason}")
+            set(copies)
+            if(reason STREQUAL "distinct")
+                set(copies --copy "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/qualified_namespace_dep_a.crexx"
+                           --copy "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/qualified_namespace_dep_b.crexx")
+            endif()
+            add_test(NAME ${name}_${mode}_fail
+                COMMAND crexx_test_driver --expect-fail ${copies}
+                "${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/${name}_fail.txt"
+                "${CMAKE_CURRENT_BINARY_DIR}/${name}_${mode}_fail.txt"
+                $<TARGET_FILE:rxc-legacy> ${flags}
+                "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${name}_fail.crexx")
+            set_tests_properties(${name}_${mode}_fail PROPERTIES
+                LABELS "reference;compiler;source" CREXX_EXTENDED_QA legacy-rxc
+                CREXX_PREP_TARGETS "rxc-legacy;crexx_test_driver;library;compiler_exit_bin")
+        endforeach()
     endforeach()
-endforeach()
+endif()
 add_crexx_compiler_fail_test(eq_levelb rexx_src/eq_levelb_fail.crexx eq_levelb_fail.txt)
 add_crexx_compiler_fail_test(eq_missing_interface rexx_src/eq_missing_interface_fail.crexx eq_missing_interface_fail.txt)
 add_crexx_compiler_fail_test(eq_nonobject rexx_src/eq_nonobject_fail.crexx eq_nonobject_fail.txt)
@@ -1612,29 +1624,12 @@ add_crexx_compiler_fail_test(legacy_arg_call_removed rexx_src/legacy_arg_call_re
 add_crexx_compiler_fail_test(legacy_arg_stem_removed rexx_src/legacy_arg_stem_removed.crexx legacy_arg_stem_removed.txt)
 add_crexx_compiler_fail_test(legacy_typeof_removed rexx_src/legacy_typeof_removed.crexx legacy_typeof_removed.txt)
 add_crexx_compiler_fail_test(legacy_refvalid_removed rexx_src/legacy_refvalid_removed.crexx legacy_refvalid_removed.txt)
-add_test(NAME err_address_exit_disabled_fail
-         COMMAND crexx_test_driver --expect-fail
-         ${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/err_address_exit_disabled.txt
-         ${CMAKE_CURRENT_BINARY_DIR}/err_address_exit_disabled_fail.txt
-         $<TARGET_FILE:rxc> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_address_exit_disabled.crexx)
-
-add_test(NAME err_parse_exit_disabled_fail
-         COMMAND crexx_test_driver --expect-fail
-         ${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/err_parse_exit_disabled.txt
-         ${CMAKE_CURRENT_BINARY_DIR}/err_parse_exit_disabled_fail.txt
-         $<TARGET_FILE:rxc> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_parse_exit_disabled.crexx)
-
-add_test(NAME err_parse_inline_then_exit_disabled_fail
-         COMMAND crexx_test_driver --expect-fail
-         ${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/err_parse_inline_then_exit_disabled.txt
-         ${CMAKE_CURRENT_BINARY_DIR}/err_parse_inline_then_exit_disabled_fail.txt
-         $<TARGET_FILE:rxc> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_parse_inline_then_exit_disabled.crexx)
-
-add_test(NAME err_trace_exit_disabled_fail
-         COMMAND crexx_test_driver --expect-fail
-         ${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/err_trace_exit_disabled.txt
-         ${CMAKE_CURRENT_BINARY_DIR}/err_trace_exit_disabled_fail.txt
-         $<TARGET_FILE:rxc> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_trace_exit_disabled.crexx)
+# Only the C compiler implements these statements as certified exits.
+foreach(keyword IN ITEMS address parse parse_inline_then trace)
+    set(case_name "err_${keyword}_exit_disabled")
+    add_legacy_diagnostic(${case_name}_fail rexx_src/${case_name}.crexx
+        errors/${case_name}.txt --expect-fail -x)
+endforeach()
 
 add_crexx_compiler_fail_test(err_parse_missing_arguments rexx_src/err_parse_missing_arguments.crexx err_parse_missing_arguments.txt)
 
@@ -2661,14 +2656,14 @@ add_custom_target(qa-measure-numeric-constant-values
                 "-DCHECK_RXAS=${qa_compiler_rxas_checks}"
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/numeric_values_measure
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/numeric_constant_contract.cmake
-        DEPENDS ${_float_fold_tools} rxdas mutate_rxbin_float
+        DEPENDS ${_float_fold_tools} mutate_rxbin_float
         VERBATIM USES_TERMINAL)
 add_custom_target(qa-measure-numeric-constant-contract
         COMMAND ${CMAKE_COMMAND} ${_numeric_constant_args}
                 "-DCHECK_RXAS=${qa_compiler_rxas_checks}"
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/numeric_constant_measure
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/numeric_constant_contract.cmake
-        DEPENDS ${_float_fold_tools} rxdas mutate_rxbin_float
+        DEPENDS ${_float_fold_tools} mutate_rxbin_float
         VERBATIM USES_TERMINAL)
 # Final isolated workload: Debug 1.34 s, maintained Apple ASan 25 s.
 # Serialize nested tools to avoid contention on slower hosts.
@@ -2681,7 +2676,7 @@ set_tests_properties(numeric_constant_contract PROPERTIES
         CREXX_QA_DRIVER qa-driver-compiler_rxas_checks
         LABELS "compiler;numeric;optimizer-parity;correctness"
         RUN_SERIAL TRUE
-        CREXX_PREP_TARGETS "${_float_fold_tools};rxdas;mutate_rxbin_float")
+        CREXX_PREP_TARGETS "${_float_fold_tools};mutate_rxbin_float")
 add_crexx_run_test(binary_memory_source rexx_src/binary_memory_source.crexx)
 add_crexx_run_test(binary_memory_span_oob rexx_src/binary_memory_span_oob.crexx)
 add_crexx_run_test(binary_memory_packed_lookup rexx_src/binary_memory_packed_lookup.crexx)
@@ -9488,15 +9483,9 @@ add_test(NAME trace_event_metadata
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_trace_event_metadata.cmake)
 set_tests_properties(trace_event_metadata PROPERTIES LABELS "compiler;stage4")
 
-add_test(NAME trace_stem_sugar
-        COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc>
-        -DRXAS=$<TARGET_FILE:rxas>
-        -DRXVM=${CREXX_RXVM_EXECUTABLE}
-        -DBIN_DIR=${CMAKE_BINARY_DIR}/bin
-        -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library
-        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/trace_stem_sugar
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/run_trace_stem_sugar.cmake)
+crexx_add_driver_test(trace_stem_sugar trace_stem_sugar
+        $<TARGET_FILE:rxc> $<TARGET_FILE:rxas> ${CREXX_RXVM_EXECUTABLE}
+        "${CMAKE_BINARY_DIR}/bin" "${CMAKE_CURRENT_BINARY_DIR}/trace_stem_sugar")
 set_tests_properties(trace_stem_sugar PROPERTIES LABELS "compiler;stage4")
 
 add_test(NAME trace_array_lengths
@@ -9588,6 +9577,7 @@ add_test(NAME rxc_diagnostic_catalogs
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(rxc_diagnostic_catalogs PROPERTIES LABELS "compiler;diagnostics")
 
+if(TARGET rxc-legacy)
 set(RXC_DIAGNOSTIC_LOCALIZATION_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxc_diagnostic_localization.cmake")
 set(RXC_DIAGNOSTIC_LOCALIZATION_CONTENT "")
 string(APPEND RXC_DIAGNOSTIC_LOCALIZATION_CONTENT
@@ -9600,7 +9590,7 @@ string(APPEND RXC_DIAGNOSTIC_LOCALIZATION_CONTENT
        "set(literal_continuation_src \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/literal_continuation_suffix_error.crexx\")\n"
        "function(run_diag label locale source suffix expected unexpected)\n"
        "  execute_process(\n"
-       "    COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=localized\" \"CREXX_DIAGNOSTIC_LOCALE=\${locale}\" \"$<TARGET_FILE:rxc>\" -n -o \"\${label}_\${suffix}_diag\" \"\${source}\"\n"
+       "    COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=localized\" \"CREXX_DIAGNOSTIC_LOCALE=\${locale}\" \"$<TARGET_FILE:rxc-legacy>\" -n -o \"\${label}_\${suffix}_diag\" \"\${source}\"\n"
        "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "    OUTPUT_VARIABLE out\n"
        "    ERROR_VARIABLE err\n"
@@ -9626,7 +9616,7 @@ string(APPEND RXC_DIAGNOSTIC_LOCALIZATION_CONTENT
        "endfunction()\n"
        "function(run_diag_fail label locale source suffix expected unexpected)\n"
        "  execute_process(\n"
-       "    COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=localized\" \"CREXX_DIAGNOSTIC_LOCALE=\${locale}\" \"$<TARGET_FILE:rxc>\" -n -o \"\${label}_\${suffix}_diag\" \"\${source}\"\n"
+       "    COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=localized\" \"CREXX_DIAGNOSTIC_LOCALE=\${locale}\" \"$<TARGET_FILE:rxc-legacy>\" -n -o \"\${label}_\${suffix}_diag\" \"\${source}\"\n"
        "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "    OUTPUT_VARIABLE out\n"
        "    ERROR_VARIABLE err\n"
@@ -9732,7 +9722,7 @@ set(RXC_DIAGNOSTIC_RAW_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxc_diagnostic_raw.cm
 set(RXC_DIAGNOSTIC_RAW_CONTENT "")
 string(APPEND RXC_DIAGNOSTIC_RAW_CONTENT
        "execute_process(\n"
-       "  COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=raw\" \"$<TARGET_FILE:rxc>\" -o raw_diag \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_warning.crexx\"\n"
+       "  COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=raw\" \"$<TARGET_FILE:rxc-legacy>\" -o raw_diag \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_warning.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE out\n"
        "  ERROR_VARIABLE err\n"
@@ -9754,7 +9744,10 @@ file(GENERATE OUTPUT "${RXC_DIAGNOSTIC_RAW_SCRIPT}" CONTENT "${RXC_DIAGNOSTIC_RA
 add_test(NAME rxc_diagnostic_raw
          COMMAND ${CMAKE_COMMAND} -P "${RXC_DIAGNOSTIC_RAW_SCRIPT}"
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(rxc_diagnostic_raw PROPERTIES LABELS "compiler;diagnostics")
+set_tests_properties(rxc_diagnostic_raw rxc_diagnostic_localization PROPERTIES
+        LABELS "compiler;diagnostics" CREXX_EXTENDED_QA legacy-rxc
+        CREXX_PREP_TARGETS "rxc-legacy;library;compiler_exit_bin")
+endif()
 
 crexx_label_smoke_tests(
         rxc_help_syntaxhighlight
@@ -9766,10 +9759,13 @@ crexx_label_smoke_tests(
         07_loops_noopt
         08_select_opt
         10_procs_noopt
+        10_procs_opt
         15_imports_opt
         err_01_type_fail
         err_02_syntax_fail
         trace_levelb_fail
+        cli_io_errors
+        levelb_diagnostics_contracts
         err_06_missing_method_fail
         unused_import_warn
         cri18_scope_warning
@@ -9821,7 +9817,7 @@ endif()
 if(ENABLE_PARSER_MODE)
     crexx_register_test_prep_targets(
             TESTS rxc_help_syntaxhighlight syntaxhighlight_trace_keywords
-            TARGETS parser_tester)
+            TARGETS rxc-legacy parser_tester library compiler_exit_bin)
     crexx_register_test_prep_targets(
             TESTS syntaxhighlight_trace_keywords
             TARGETS compiler_exit_bin)
@@ -10309,9 +10305,6 @@ crexx_register_test_prep_targets(TESTS e2_active_context_isolation TARGETS test_
 crexx_register_test_prep_targets(
     TESTS inferred_member_import_chain_contract
     TARGETS rxc rxas ${_qa_runtime_vms} library)
-
-crexx_register_test_prep_targets(TESTS syntaxhighlight_root_file syntaxhighlight_syntax_error
-        syntaxhighlight_srcmap_generated syntaxhighlight_empty TARGETS rxc parser_tester)
 
 # The legacy C frontend's AST and register choices have their own broad
 # checks. Keep normal runtime, rejection, import and compatibility tests in

@@ -28,6 +28,10 @@ b_pipeline: class implements .llcompile..pipeline
     if front.importsresolved() then call st.setwantednamespaces(front.wantednamespaces())
     frontwork = front.work()
     if \st.debit(frontwork) then return empty
+    unused = front.unusedimports()
+    do wi = 1 to unused[0]
+      call st.addunusedimport(front.start(unused[wi]),front.raw(unused[wi]))
+    end
     if front.procedures() = 0 then do
       meta = front.meta()
       if front.error() \== '' then do; call st.fail(front.error(),front.offset()); return empty; end

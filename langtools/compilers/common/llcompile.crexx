@@ -76,6 +76,13 @@ state: class
     _warnat[idx] = at_off; _warnprior[idx] = prior_off; _warnsym[idx] = sym
     return
 
+  /** Import warnings have one source position. Reserve -1 for the absent
+   * prior binding, since valid source offsets start at zero. */
+  addunusedimport: method = .void
+    arg at_off = .int, sym = .string
+    call addwarning(at_off,-1,sym)
+    return
+
   warningcount: method = .int
     return _warnat[0]
   warnoffset: method = .int
@@ -282,23 +289,30 @@ session: class
         if loc.valid() then do
           wfile = loc.filename(); wline = loc.line(); wcol = loc.column(); mapped = 1
         end
-        ploc = _map.location(poff,poff)
-        if ploc.valid() then do
-          pline = ploc.line(); pcol = ploc.column(); pmapped = 1
+        if poff >= 0 then do
+          ploc = _map.location(poff,poff)
+          if ploc.valid() then do
+            pline = ploc.line(); pcol = ploc.column(); pmapped = 1
+          end
         end
       end
-      if \mapped | \pmapped then do
+      if \mapped | (poff >= 0 & \pmapped) then do
         if \haspos then do; positions = .llsource..index(_state.cleansource()); haspos = 1; end
         if \mapped then do
           at = positions.position(woff)
           if at.error() == '' then do; wline = at.line(); wcol = at.column(); end
         end
-        if \pmapped then do
+        if poff >= 0 & \pmapped then do
           pat = positions.position(poff)
           if pat.error() == '' then do; pline = pat.line(); pcol = pat.column(); end
         end
       end
-      if raw then do
+      if poff < 0 then do
+        entry = 'Warning in ' || wfile || ' @ ' || wline || ':' || wcol || ' - #UNUSED_IMPORT'
+        if \raw then entry = entry || ': Import is recognised but not used.'
+        entry = entry || ', "' || _state.warnsymbol(wi) || '"'
+      end
+      else if raw then do
         entry = 'Warning in ' || wfile || ' @ ' || wline || ':' || wcol || ' - #NOT_IN_SAME_SCOPE line="' || pline || '" column="' || pcol || '", "' || _state.warnsymbol(wi) || '"'
       end
       else do

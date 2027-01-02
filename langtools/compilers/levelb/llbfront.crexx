@@ -147,6 +147,7 @@ unit: class
   _links = .int[]
   _res_ok = .int
   _wanted_ns = .string[]
+  _unusedimport = .int[]
 
   *: factory
     arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1
@@ -205,6 +206,15 @@ unit: class
   wantednamespaces: method = .string[]
     call run()
     return _wanted_ns
+  /** Explicit import name tokens whose source providers were all skipped
+   * because none of their exports occurs in the primary source. */
+  unusedimports: method = .int[]
+    call run()
+    tokens = .int[]
+    do i = 1 to _unusedimport[0]
+      if _unusedimport[i] then tokens[tokens[0]+1] = i
+    end
+    return tokens
   fail: method = .void
     arg token = .int, detail = .string
     if _error \== '' then return
@@ -1765,6 +1775,9 @@ unit: class
       tag = table.kind(i)
       wire = table.name(i); name = lower(wire); sep = pos('.',name)
       ns = left(name,sep-1); at = _index.get('import:' || ns)
+      /* One skipped sibling cannot establish non-use of a split namespace.
+       * Any admitted declaration, including types and globals, rules it out. */
+      if at > 0 & at <= _unusedimport[0] then _unusedimport[at] = 0
       direct = (at > 0 | ns == _ns)
       if \llbinmeta..validname(wire) then do; call fail(at,'IMPORT: invalid metadata identity'); return; end
       /* Recompiling against an earlier package must not merge an old
@@ -2334,7 +2347,13 @@ unit: class
                 leave
               end
             end
-            if \needed then iterate
+            if \needed then do
+              /* Use the existing identifier/type index before optimisation.
+               * Only authored imports qualify. RXPP may inject rxfnsb. */
+              at = _index.get('import:' || filens)
+              if text(at-1) == 'import' & filens \== _ns & filens \== 'rxfnsb' then _unusedimport[at] = 1
+              iterate
+            end
           end
           sub = .unit.headeronly(cand_raw[k],ent,lllimits..remaining(_cap,_work),_nesting,_bytes)
           if sub.status() <> 0 then do

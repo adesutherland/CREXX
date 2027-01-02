@@ -1,0 +1,169 @@
+/* Level G passive stem observations. Keep the TRACE configuration in main
+ * so the entire exercise() frame can be compared with the untraced control. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if \ok then assembler signal "ERROR",detail
+  return
+
+run: procedure = .string expose work
+  arg tool = .string, args = .string[]
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(tool,args,out,err,work)
+  call require status = 0 & err == '',tool || ' returned ' || status || ' ' || out || err
+  return changestr('0d0a'x,out,'0a'x)
+
+program: procedure = .string
+  arg mode = .string
+  nl = '0a'x
+  setting = ''
+  if mode \== '' then setting = '  trace ' || mode
+  /* The uncalled control setter writes its exposed third operand. Its own
+   * numeric context keeps the call in the optimised compiler output. */
+  return 'options levelg' || nl || 'namespace probe expose gkey' || nl || 'import rxfnsb' || nl || ,
+    'main: procedure' || nl || setting || nl || ,
+    '  call exercise' || nl || '  return' || nl || ,
+    'exercise: procedure' || nl || ,
+    '  x = .stem()' || nl || ,
+    '  x.blah = "sss"' || nl || ,
+    '  x.tail1.tail2 = "ttt"' || nl || ,
+    '  say x.blah' || nl || ,
+    '  say x.tail1.tail2' || nl || ,
+    '  i = "alpha"' || nl || ,
+    '  x.i = "value"' || nl || ,
+    '  say x.i' || nl || ,
+    '  x.i.ready = "joined"' || nl || ,
+    '  say x.i.ready' || nl || ,
+    '  gkey = "bravo"' || nl || ,
+    '  x.gkey = "global"' || nl || ,
+    '  say x.gkey' || nl || ,
+    '  return' || nl || nl || ,
+    'unrelated: procedure' || nl || ,
+    '  y = .other()' || nl || '  y.a = "other"' || nl || '  return' || nl || ,
+    'other: class' || nl || '  *: factory' || nl || '    return' || nl || ,
+    '  set: method = .void' || nl || '    arg key = .string, expose value = .string' || nl || ,
+    '    numeric digits 15' || nl || '    value = "changed"' || nl || '    return' || nl
+
+expected: procedure = .string
+  arg mode = .string, noopt = .int
+  nl = '0a'x
+  if mode == '' then return 'sss' || nl || 'ttt' || nl || 'value' || nl || 'joined' || nl || 'global' || nl
+  inter = mode == 'intermediates'
+  tail = ''
+  if noopt then do
+    tail = '       >V>   "alpha"' || nl
+    if inter then tail = tail || '       >C>   "alpha"' || nl
+  end
+  text = '     6 *-*   call exercise' || nl || '     9 *-*   x = .stem()' || nl
+  if inter then text = text || '       >F>   ""' || nl
+  text = text || '       >=>   ""' || nl || '    10 *-*   x.blah = \"sss\"' || nl
+  if inter then text = text || '       >C>   "blah"' || nl || '       >L>   "sss"' || nl
+  text = text || '       >=>   "sss"' || nl || '    11 *-*   x.tail1.tail2 = \"ttt\"' || nl
+  if inter then text = text || '       >C>   "tail1.tail2"' || nl || '       >L>   "ttt"' || nl
+  text = text || '       >=>   "ttt"' || nl || '    12 *-*   say x.blah' || nl
+  if inter then text = text || '       >C>   "blah"' || nl
+  text = text || '       >V>   "sss"' || nl || 'sss' || nl || '    13 *-*   say x.tail1.tail2' || nl
+  if inter then text = text || '       >C>   "tail1.tail2"' || nl
+  text = text || '       >V>   "ttt"' || nl || 'ttt' || nl || '    14 *-*   i = \"alpha\"' || nl
+  if inter then text = text || '       >L>   "alpha"' || nl
+  text = text || '       >=>   "alpha"' || nl || '    15 *-*   x.i = \"value\"' || nl || tail
+  if inter then text = text || '       >L>   "value"' || nl
+  text = text || '       >=>   "value"' || nl || '    16 *-*   say x.i' || nl || tail
+  /* The read feeding the concatenation survives. C names the completed key. */
+  tail = '       >V>   "alpha"' || nl
+  if inter then tail = tail || '       >C>   "alpha.ready"' || nl
+  text = text || '       >V>   "value"' || nl || 'value' || nl || '    17 *-*   x.i.ready = \"joined\"' || nl || tail
+  if inter then text = text || '       >L>   "joined"' || nl
+  text = text || '       >=>   "joined"' || nl || '    18 *-*   say x.i.ready' || nl || tail
+  text = text || '       >V>   "joined"' || nl || 'joined' || nl || '    19 *-*   gkey = \"bravo\"' || nl
+  if inter then text = text || '       >L>   "bravo"' || nl
+  /* The global reads survive in both modes, unlike the forwarded local. */
+  tail = '       >V>   "bravo"' || nl
+  if inter then tail = tail || '       >C>   "bravo"' || nl
+  text = text || '       >=>   "bravo"' || nl || '    20 *-*   x.gkey = \"global\"' || nl || tail
+  if inter then text = text || '       >L>   "global"' || nl
+  text = text || '       >=>   "global"' || nl || '    21 *-*   say x.gkey' || nl || tail
+  return text || '       >V>   "global"' || nl || 'global' || nl || '    22 *-*   return' || nl || '     7 *-*   return' || nl
+
+/* Handwritten RXAS target at each assignment, with symbolic registers.
+ *   .srcstep S 0 17 ...
+ *   load rV,"value"
+ *   ... normal argument flags ...
+ *   call3 rD,§rxfnsb.stem.set(),rX,rK,rV
+ *   .traceevent "A" 6 "R" "S" "r" V S 0 0 "x" ""
+ * An arbitrary .other.set call has no such preservation guarantee. */
+ordinary: procedure = .string
+  arg path = .string, traced = .int, noopt = .int
+  rows = .string[]
+  call require qa_common..read_lines_file(path,rows) = 0,path
+  body = ''; active = 0; setters = 0; other = 0; anchor = ''
+  do i = 1 to rows[0]
+    line = strip(rows[i]); op = word(line,1)
+    if right(op,2) == '()' then active = (op == 'exercise()')
+    if op == '.srcstep' then anchor = word(line,2)
+    if op == 'call3' then do
+      parse var line . ',' target ',' . ',' . ',' value
+      if active & target == '§rxfnsb.stem.set()' then do
+        setters = setters + 1
+        if traced then do
+          event = '.traceevent "A" 6 "R" "S" "r" ' || substr(value,2) || ' ' || anchor || ' 0 0 "x" ""'
+          call require left(value,1) == 'r' & strip(rows[i+1]) == event,line || ' should be followed by ' || event
+        end
+      end
+      if target == '§probe.other.set()' then do
+        other = other + 1
+        if \noopt then call require word(rows[i+1],1) \== '.traceevent','Unproven value after ' || line
+      end
+    end
+    /* This straight-line procedure has one module-numbered entry label. */
+    if active & right(op,1) \== ':' & op \== '.srcstep' & op \== '.traceevent' then body = body || line || '0a'x
+  end
+  call require setters = 5 & other = 1 & pos('exercise() .locals=',body) = 1,path || ' missing setter or frame'
+  return body
+
+exercise_case: procedure = .string expose work
+  arg argv = .string[], mode = .string, noopt = .int
+  bin = argv[4]
+  call require qa_common..write_text_file(work || '/probe.crexx',program(mode)) = 0,'write probe'
+  compiler = .string[]; assembler_args = .string[]; vm = .string[]
+  compiler[1] = '--no-exe-import'; compiler[2] = '-i'; compiler[3] = bin
+  if noopt then compiler[4] = '-n'
+  compiler[compiler[0]+1] = 'probe.crexx'
+  call run argv[1],compiler
+  code = ordinary(work || '/probe.rxas',mode \== '',noopt)
+  assembler_args[1] = 'probe.rxas'
+  vm[1] = '--no-autoload'; vm[2] = bin || '/library.rxbin'; vm[3] = 'probe.rxbin'
+  want = expected(mode,noopt)
+  /* Preserve the original -n compiler/default assembler smoke as well. */
+  do pass = 0 to noopt
+    if pass then do; assembler_args[1] = '-n'; assembler_args[2] = 'probe.rxas'; end
+    call run argv[2],assembler_args
+    got = run(argv[3],vm)
+    call require got == want,mode || ' compiler -n=' || noopt || ' assembler -n=' || pass || ' expected [' || want || '] got [' || got || ']'
+  end
+  return code
+
+main: procedure = .int expose work
+  arg argv = .string[]
+  if argv[0] <> 5 then return 2
+  parent = argv[5]
+  if qa_common..mkdir_p(parent) <> 0 then return 1
+  work = parent || '/stem-' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  result = 1
+  do
+    do noopt = 0 to 1
+      control = exercise_case(argv,'',noopt)
+      call require exercise_case(argv,'results',noopt) == control,'TRACE R changed exercise()'
+      call require exercise_case(argv,'intermediates',noopt) == control,'TRACE I changed exercise()'
+    end
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.name() || ' ' || problem.message() || ' at ' || problem.source()
+  end
+  if qa_common..remove_tree_verified(parent,work) <> 0 then return 1
+  return result
